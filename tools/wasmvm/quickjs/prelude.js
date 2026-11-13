@@ -2534,11 +2534,36 @@
       parent: () => window, top: () => window, frameElement: () => wrap(info(doc, 12)), length: () => 0,
       location: () => frameLocation(doc) };
     w = new Proxy(window, {
-      get(t, p) { return Object.prototype.hasOwnProperty.call(own, p) ? own[p]() : Reflect.get(t, p, t); },
+      get(t, p) {
+        if (Object.prototype.hasOwnProperty.call(own, p)) return own[p]();
+        const v = Reflect.get(t, p, t);
+        return typeof v === 'function' && preludeNames !== null && !preludeNames.has(p) ? frameEntry(doc, v) : v;
+      },
       has(t, p) { return Object.prototype.hasOwnProperty.call(own, p) || Reflect.has(t, p); },
     });
     frameWindows.set(doc, w);
     return w;
+  };
+  // A function a page script made, read through a frame's window (`frame.contentWindow.run`):
+  // the frames of this realm share its global object, so the function is the global one; called
+  // this way it runs with the frame's document as `document` (its relevant global's), so that
+  // URLs it resolves (XMLHttpRequest.open, fetch) are against the frame's base URL (HTML
+  // §8.1.3.4 "API base URL"). The names the prelude defined are left as they are.
+  let preludeNames = null;
+  const frameEntries = new WeakMap();
+  const frameEntry = (doc, f) => {
+    let m = frameEntries.get(f);
+    if (!m) frameEntries.set(f, m = new Map());
+    let g = m.get(doc);
+    if (!g) {
+      g = function (...args) {
+        const prev = scriptDocument;
+        scriptDocument = wrap(doc);
+        try { return f.apply(this, args); } finally { scriptDocument = prev; }
+      };
+      m.set(doc, g);
+    }
+    return g;
   };
   // encoding100: a same-origin frame's Location: its document's URL (node_query 171) and
   // that URL's parts as the URL class (Lean's URL parser) gives them. Read only here.
@@ -4608,6 +4633,8 @@
     setHandler(t, name, onBody && name === 'error' ? function (m, s, l, c, e) { return f.call(this, m); } : f);
   };
 
+  // The global names the prelude defined (`frameEntry`), taken once with the realm.
+  preludeNames = new Set(Object.getOwnPropertyNames(globalThis));
   return {
     // Lean runs a timer (target -1) or an animation frame callback (target -2, `arg` the time).
     call(id, target, arg) {

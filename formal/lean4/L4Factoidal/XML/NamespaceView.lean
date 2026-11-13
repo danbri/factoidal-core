@@ -57,12 +57,16 @@ def namespaceViews (version : String) (parent : NsScope) (nodes : List Node) :
 
 /-- Parse and validate namespace well-formedness, including duplicate expanded
 attributes, undeclared prefixes and reserved bindings, before exposing names. -/
-def parseNamespaceView (src : String) : Except String NamespaceNode := do
-  let d ← (parseXML src).mapError (fun e => s!"XML: {e.message} at {e.position}")
+def parseNamespaceViewWith (resolve : Resolver) (src : String) : Except String NamespaceNode := do
+  let d ← (parseXMLWith resolve src).mapError (fun e => s!"XML: {e.message} at {e.position}")
   if !d.namespaceWellFormed then throw "XML namespace well-formedness violation"
   match namespaceView ((d.decl.map (·.version)).getD "1.0") initialScope d.root with
   | some root => pure root
   | none => throw "XML namespace resolution failed"
+
+/-- `parseNamespaceViewWith` reading no external entity. -/
+def parseNamespaceView (src : String) : Except String NamespaceNode :=
+  parseNamespaceViewWith (fun _ => none) src
 
 private def foreignName (n : ExpandedName) : String :=
   "{" ++ n.namespace_.getD "" ++ "}" ++ n.localPart

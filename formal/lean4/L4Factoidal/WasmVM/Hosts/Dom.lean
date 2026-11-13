@@ -795,7 +795,7 @@ namespace browsers use for it) with the parser's message. -/
 def parsererrorNS : String := "http://www.mozilla.org/newlayout/xml/parsererror.xml"
 
 def xmlDocument (contentType source : String) : Dom :=
-  let d := match parseXmlDocument source with
+  let d := match parseXmlDocumentWith (xhtmlEntityResolver source) source with
     | .ok d => d
     | .error msg => Id.run do
       let d : Dom := { nodes := #[{ type := .document, doc := 0, htmlDoc := false }] }
