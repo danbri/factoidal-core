@@ -122,6 +122,9 @@ def query (html : String) (commands : List (String × String)) (q : String) : Bo
 -- a line break where white-space keeps line feeds is a line feed (editing/other/insertlinebreak-with-white-space-style)
 #guard run "<div style=\"white-space:pre\">a[]bc</div>" [("insertlinebreak", "")] == "<div style=\"white-space:pre\">a\nbc</div>"
 #guard run "<div style=\"white-space:pre\">abc[]</div>" [("insertlinebreak", "")] == "<div style=\"white-space:pre\">abc\n<br></div>"
+-- a block span splits like a paragraph (editing/other/insertparagraph-in-editing-host-cannot-have-div)
+#guard run "<span style=\"display:block\">a[]b</span>" [("insertparagraph", "")] ==
+  "<span style=\"display:block\">a</span><span style=\"display:block\">b</span>"
 -- nothing outside the editing host changes: a selection outside it enables no command
 #guard (let (d, _, _) := setup "foo"
   let p := ((d.treeOrder 0 true).find? fun n => isHtml d n ["p"]).getD 0

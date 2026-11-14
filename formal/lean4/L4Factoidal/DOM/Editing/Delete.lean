@@ -1149,11 +1149,14 @@ def insertParagraph : M Unit := do
   setActive ⟨⟨node, offset⟩, ⟨node, offset⟩⟩
   let e ← get
   let d := e.dom
+  -- a single-line container, or (as browsers) an editable `span` laid out as a block
+  let splittable := fun (c : NodeId) =>
+    isSingleLineContainer d c || (isHtml d c ["span"] && isEditable e c && displayOf e c == "block")
   let mut container := node
   for _ in [0:d.size + 1] do
     match parentOf d container with
     | some p =>
-      if !isSingleLineContainer d container && isEditable e p && inSameEditingHost e node p then container := p else break
+      if !splittable container && isEditable e p && inSameEditingHost e node p then container := p else break
     | none => break
   if isEditable e container && isSingleLineContainer d container && sameHostO e node (parentOf d container) &&
       isHtml d container ["p", "div"] then
@@ -1163,12 +1166,13 @@ def insertParagraph : M Unit := do
       | some p => if !isHtml d outer ["dd", "dt", "li"] && isEditable e p then outer := p else break
       | none => break
     if isHtml d outer ["dd", "dt", "li"] then container := outer
-  if !isEditable e container || !inSameEditingHost e container node || !isSingleLineContainer d container then
-    -- in an editing host that is an inline box no paragraph can be made: a line break
-    -- (browsers; the draft wraps the line in a new block inside the inline host)
+  if !isEditable e container || !inSameEditingHost e container node || !splittable container then
+    -- in an editing host that is an inline box, or that can not have the default
+    -- paragraph element as a child (a `span`, a `p`), no paragraph can be made: a line
+    -- break (browsers; the draft wraps the line in a new block inside the host)
     match editingHostOf e node with
     | some h =>
-      if isInlineNode e h then
+      if isInlineNode e h || !isAllowedChild e (.name e.sep) h then
         lineBreakAtCaret
         return
     | none => pure ()
