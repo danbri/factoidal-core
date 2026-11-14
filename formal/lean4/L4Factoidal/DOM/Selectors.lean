@@ -253,7 +253,7 @@ def plainPseudoClasses : List String :=
   ["root", "empty", "first-child", "last-child", "only-child", "first-of-type", "last-of-type",
    "only-of-type", "scope", "link", "any-link", "checked", "disabled", "enabled", "hover", "active",
    "focus", "focus-within", "focus-visible", "visited", "target", "defined", "popover-open", "modal",
-   "heading"]
+   "heading", "read-write", "read-only"]
 
 /-- The most compound selectors in one complex selector, and the deepest nesting of
 `:not()`, `:is()` and `:nth-child(… of …)`: matching recurses once per compound and once
@@ -597,6 +597,33 @@ theorem headingLevel_rank (d : Dom) (k : NodeId) (n : Nat) (h : headingLevel d k
   · cases h
   · rename_i hr; simpa using hr
 
+/-- The `contenteditable` state that an element and its ancestors give it (HTML §6.8.1): the
+nearest element with a valid `contenteditable` value decides; `false` decides no. -/
+def editableEl (d : Dom) (k : NodeId) : Bool := Id.run do
+  let mut cur := some k
+  for _ in [0:d.size + 1] do
+    match cur with
+    | none => return false
+    | some p =>
+      let y := d.get p
+      if y.type == .element && y.ns == some htmlNS then
+        match (y.attrs.find? fun a => a.ns.isNone && a.lname == "contenteditable").map (lowerAscii ·.value) with
+        | some "" | some "true" | some "plaintext-only" => return true
+        | some "false" => return false
+        | _ => pure ()
+      cur := y.parent
+  return false
+
+/-- `:read-write` (HTML §4.16.3): an `input` to which `readonly` applies and a `textarea`,
+each neither readonly nor disabled, and an editable element. -/
+def readWrite (d : Dom) (k : NodeId) : Bool :=
+  (isHtml d k ["input"] &&
+    ["text", "search", "url", "tel", "email", "password", "date", "month", "week", "time",
+     "datetime-local", "number"].contains (lowerAscii ((attrVal? d k "type").getD "text")) &&
+    (attrVal? d k "readonly").isNone && !disabledEl d k) ||
+  (isHtml d k ["textarea"] && (attrVal? d k "readonly").isNone && !disabledEl d k) ||
+  ((d.get k).type == .element && editableEl d k)
+
 def langOf (d : Dom) (k : NodeId) : Option String := Id.run do
   let mut cur := some k
   for _ in [0:d.size + 1] do
@@ -667,6 +694,8 @@ def matchSimple (d : Dom) (scope : Option NodeId) : Nat → NodeId → Simple �
       | "modal" => x.states / 2 % 2 == 1
       -- `:heading` and `:heading(levels)` (whatwg/html PR 11086)
       | "heading" => (headingLevel d k).isSome
+      | "read-write" => readWrite d k
+      | "read-only" => !readWrite d k
       -- the focused element (`Node.states` bit 8, set by the page's `focus()`); a shadow host
       -- has the focus when an element of its shadow tree has it (Selectors 4 §9.4), and
       -- `:focus-within` reads the shadow-including descendants

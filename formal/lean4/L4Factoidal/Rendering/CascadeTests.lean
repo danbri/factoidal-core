@@ -212,4 +212,18 @@ private def heads (html sel : String) : List Bool :=
 #guard heads "<h1></h1><h2></h2>" ":heading" == [true, true] && heads "<h1></h1><h2></h2>" ":heading(1, 3)" == [true, false]
 #guard (DOM.Selectors.parse ":heading(a)").isNone && (DOM.Selectors.parse ":heading()").isNone
 
+/-! `:read-write` and `:read-only` (html/semantics/selectors/pseudo-classes/readwrite-readonly.html). -/
+private def matching (html sel : String) (tags : List String) : List Bool :=
+  let d := DOM.parseHtmlDocument html
+  match DOM.Selectors.parse sel with
+  | some l => ((List.range d.size).filter fun i => tags.contains (d.get i).lname).map
+      fun i => DOM.Selectors.matchList d none DOM.Selectors.matchFuel i l
+  | none => []
+
+#guard matching "<input><input readonly><input disabled><input type=checkbox><textarea></textarea><textarea readonly></textarea>"
+  ":read-write" ["input", "textarea"] == [true, false, false, false, true, false]
+#guard matching "<div contenteditable><p>x</p><span contenteditable=false>y</span></div><p>z</p>" ":read-write" ["div", "p", "span"] ==
+  [true, true, false, false]
+#guard matching "<input readonly><p>z</p>" ":read-only" ["input", "p"] == [true, true]
+
 end L4Factoidal.Rendering.CascadeTests
