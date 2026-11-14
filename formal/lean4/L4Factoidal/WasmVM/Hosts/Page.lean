@@ -488,7 +488,7 @@ def serveExtra (mem : Nat) (mo nm : String) (args : Array Value) (h : Host) (st 
         if Hosts.Dom.editOps.contains (a 1) then
           -- editing (`Hosts.Dom.editOp`): the algorithms read styles, so they get the rules of
           -- the page's style sheets (`Host.editRules`, no layout); 175 changes the tree
-          let (h, ix) := if a 1 == 177 || a 1 == 178 then (h, Hosts.Dom.editIndex "") else h.editRules
+          let (h, ix) := if a 1 ≥ 177 then (h, Hosts.Dom.editIndex "") else h.editRules
           let ds := h.dom
           let h := { h with dom := emptyDomHost }
           let (dom, answer) := Hosts.Dom.editOp ds ix (a 0) (a 1) q

@@ -21,6 +21,7 @@ import L4Factoidal.DOM.Reflect
 import L4Factoidal.Rendering.CssSupports
 import L4Factoidal.HTML.FormSubmission
 import L4Factoidal.DOM.Editing.Keys
+import L4Factoidal.DOM.Editing.TextControl
 import L4Factoidal.Rendering.Style
 
 namespace L4Factoidal.WasmVM.Hosts.Dom
@@ -727,11 +728,17 @@ an editing host (the selection moves into it).
 
 178 `Selection.modify`: `q` is "alter direction granularity" (`selModify`).
 
+179 a command in a focused text control (`Editing.textEdit`): `q` is the command (with a
+leading "?" to ask only whether it is enabled there: "1" or "0"), U+0000, "1" for a
+`textarea`, U+0000, the selection start and end (UTF-16 offsets), U+0000, the command's
+value, U+0000, the control's value. The answer is "" when the command is not enabled in a
+text control, else "start end inputType" ("-" for no `input` event), U+0000, the new value.
+
 The answer of 175 for a command that fires `input` is "1", U+0000, the editing host, U+0000,
 the `inputType`, and U+0000 and the `data` when there is one. -/
 
 /-- The ops of `editOp`. -/
-def editOps : List Nat := [175, 176, 177, 178]
+def editOps : List Nat := [175, 176, 177, 178, 179]
 
 /-- The rules of the page's style sheets, in buckets (`Rendering.CSS.RuleIndex`), from
 the text of the sheets. `Hosts.Page` keeps the index of the last text, so a page's sheets
@@ -881,6 +888,25 @@ def editOpM (ix : L4Factoidal.Rendering.CSS.RuleIndex) (id op : Nat) (q : String
       | _ => throw (-2)
     | _ => throw (-2)
   | 178 => selModify q; return ""
+  | 179 =>
+    -- a command in a text control (`Editing.textEdit`): the page gives the control's value
+    -- and selection (UTF-16 offsets) and applies the answer; nothing of the document changes
+    match q.splitOn "\x00" with
+    | command :: multi :: start :: stop :: arg :: rest =>
+      let chars := ("\x00".intercalate rest).toList
+      let t : L4Factoidal.DOM.Editing.TextSel :=
+        { chars, start := L4Factoidal.DOM.Editing.indexOfUnits chars (start.toNat?.getD 0),
+          stop := L4Factoidal.DOM.Editing.indexOfUnits chars (stop.toNat?.getD 0) }
+      let t := if t.start ≤ t.stop then t else { t with stop := t.start }
+      let query := command.startsWith "?"
+      let name := L4Factoidal.DOM.Editing.lower (if query then (command.drop 1).toString else command)
+      match L4Factoidal.DOM.Editing.textEdit (multi == "1") name arg.toList t with
+      | none => return if query then "0" else ""
+      | some (r, inputType) =>
+        if query then return "1"
+        return s!"{L4Factoidal.DOM.Editing.unitsOfIndex r.chars r.start} {L4Factoidal.DOM.Editing.unitsOfIndex r.chars r.stop} {inputType.getD "-"}" ++
+          "\x00" ++ String.ofList r.chars
+    | _ => throw (-2)
   | 177 =>
     let s ← get
     let d := s.dom

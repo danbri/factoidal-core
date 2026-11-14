@@ -4252,10 +4252,47 @@
   // The algorithms are the engine's (DOM.Editing, node_query ops 175 to 177); this is the
   // WebIDL glue. No method throws for a command name: an unknown command answers false or ''.
   const editQuery = (k, s) => { const r = n.query(0, k, s); return typeof r === 'string' ? r : ''; };
+  // The focused text control (an input with a text selection, or a textarea), if any: a
+  // command then edits its value and selection (DOM.Editing.textEdit, op 179).
+  const miscEdit = ['stylewithcss', 'usecss', 'defaultparagraphseparator', 'selectall'];
+  const editControl = () => {
+    const el = document.activeElement;
+    if (el === null || el === undefined || el === document.body) return null;
+    if (el.localName === 'textarea') return el;
+    if (el.localName === 'input') { try { return typeof el.selectionStart === 'number' ? el : null; } catch { return null; } }
+    return null;
+  };
+  const controlQuery = (el, command, value) => editQuery(179,
+    [command, el.localName === 'textarea' ? '1' : '0', el.selectionStart, el.selectionEnd, value, el.value].join('\u0000'));
+  // The document commands (styleWithCSS and the like) work from a text control only when
+  // the control is in editable content.
+  const controlInEditable = el => el.parentElement !== null && el.parentElement.isContentEditable === true;
+  const controlCommand = (el, commandId, value) => {
+    let command = String(commandId).toLowerCase(), text = String(value);
+    if (miscEdit.includes(command) && command !== 'selectall') return null;
+    if (command === 'inserthtml') { const t = document.createElement('template'); t.innerHTML = text; text = t.content.textContent; command = 'inserttext'; }
+    const r = controlQuery(el, command, text);
+    if (r === '') return false;
+    const at = r.indexOf('\u0000'), [start, end, inputType] = r.slice(0, at).split(' '), next = r.slice(at + 1);
+    if (next !== el.value) el.value = next;
+    el.setSelectionRange(Number(start), Number(end));
+    if (inputType !== '-') {
+      const e = new InputEvent('input', { bubbles: true, cancelable: false, inputType, data: inputType === 'insertText' ? text : null });
+      state(e).trusted = true;
+      dispatch(el, e);
+    }
+    return true;
+  };
   for (const [k, f] of Object.entries({
     execCommand(commandId, showUI = false, value = '') {
       needArgs(arguments, 1, 'execCommand');
       if (this !== document) return false;
+      const control = editControl();
+      if (control !== null) {
+        const done = controlCommand(control, commandId, value);
+        if (done !== null) return done;
+        if (!controlInEditable(control)) return false;
+      }
       const r = selChanging(() => editQuery(175, String(commandId) + '\u0000' + String(value)))().split('\u0000');
       if (r[0] !== '1') return false;
       if (r.length > 2) {
@@ -4266,7 +4303,17 @@
       }
       return true;
     },
-    queryCommandEnabled(commandId) { needArgs(arguments, 1, 'queryCommandEnabled'); return this === document && editQuery(176, 'e\u0000' + String(commandId)) === '1'; },
+    queryCommandEnabled(commandId) {
+      needArgs(arguments, 1, 'queryCommandEnabled');
+      if (this !== document) return false;
+      const control = editControl();
+      if (control !== null) {
+        const command = String(commandId).toLowerCase();
+        if (!miscEdit.includes(command) || command === 'selectall') return controlQuery(control, '?' + command, '') === '1';
+        if (!controlInEditable(control)) return false;
+      }
+      return editQuery(176, 'e\u0000' + String(commandId)) === '1';
+    },
     queryCommandIndeterm(commandId) { needArgs(arguments, 1, 'queryCommandIndeterm'); return this === document && editQuery(176, 'i\u0000' + String(commandId)) === '1'; },
     queryCommandState(commandId) { needArgs(arguments, 1, 'queryCommandState'); return this === document && editQuery(176, 's\u0000' + String(commandId)) === '1'; },
     queryCommandSupported(commandId) { needArgs(arguments, 1, 'queryCommandSupported'); return editQuery(176, 'u\u0000' + String(commandId)) === '1'; },
