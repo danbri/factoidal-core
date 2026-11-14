@@ -1275,6 +1275,18 @@ def leaveLinkEdge (e : Ed) (bp : BP) : Option BP := Id.run do
     cur := p
   return none
 
+/-- Inside a link. Says: a caret that is neither at the start nor at the end of its node
+is never moved out of a link, so text typed inside a link's text joins the link. Does not
+say: what happens at the edges (the caret leaves the link when its node is the first or
+last content of the link; tested). -/
+theorem leaveLinkEdge_inside (e : Ed) (bp : BP) (h0 : bp.offset ≠ 0)
+    (h1 : bp.offset ≠ nodeLength e.dom bp.node) : leaveLinkEdge e bp = none := by
+  have a : (bp.offset == nodeLength e.dom bp.node) = false := by simpa using h1
+  have b : (bp.offset == 0) = false := by simpa using h0
+  unfold leaveLinkEdge
+  simp only [a, b]
+  split <;> rfl
+
 /-- Insert one character (not a newline) at the active range. -/
 def insertChar (c : Char) : M Unit := do
   let e ← get
