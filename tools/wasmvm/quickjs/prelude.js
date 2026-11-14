@@ -4230,11 +4230,12 @@
     selectAllChildren(node) { needArgs(arguments, 1, 'selectAllChildren'); op(0, 148, String(nodeId(node))); },
     deleteFromDocument() { op(0, 149); },
     containsNode(node, allowPartialContainment = false) { needArgs(arguments, 1, 'containsNode'); return op(0, 150, nodeId(node) + ' ' + (allowPartialContainment ? 1 : 0)) === '1'; },
-    modify() {},
+    // Selection API "modify": the engine moves the focus (DOM.Editing.modifyFocus, op 178).
+    modify(alter = '', direction = '', granularity = '') { n.query(0, 178, [alter, direction, granularity].map(String).join(' ')); },
     getComposedRanges() { const s = selState(); return s ? [new StaticRange({ startContainer: wrap(s.b[0]), startOffset: s.b[1], endContainer: wrap(s.b[2]), endOffset: s.b[3] })] : []; },
     toString() { const s = selState(); return s ? op(s.k, 111) : ''; },
   })) define(Selection.prototype, k, ['addRange', 'removeRange', 'removeAllRanges', 'empty', 'collapse', 'setPosition', 'collapseToStart',
-    'collapseToEnd', 'extend', 'setBaseAndExtent', 'selectAllChildren', 'deleteFromDocument'].includes(k) ? selChanging(f) : f);
+    'collapseToEnd', 'extend', 'setBaseAndExtent', 'selectAllChildren', 'deleteFromDocument', 'modify'].includes(k) ? selChanging(f) : f);
   for (const [k, f] of Object.entries({
     anchorNode() { const s = selState(); return s ? wrap(s.dir === 2 ? s.b[2] : s.b[0]) : null; },
     anchorOffset() { const s = selState(); return s ? (s.dir === 2 ? s.b[3] : s.b[1]) : 0; },

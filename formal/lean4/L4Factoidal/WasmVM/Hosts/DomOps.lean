@@ -725,11 +725,13 @@ left.
 ("1" or "0"); "d" the design mode ("on" or "off"); "d1" and "d0" set it; "f" `focus()` of
 an editing host (the selection moves into it).
 
+178 `Selection.modify`: `q` is "alter direction granularity" (`selModify`).
+
 The answer of 175 for a command that fires `input` is "1", U+0000, the editing host, U+0000,
 the `inputType`, and U+0000 and the `data` when there is one. -/
 
 /-- The ops of `editOp`. -/
-def editOps : List Nat := [175, 176, 177]
+def editOps : List Nat := [175, 176, 177, 178]
 
 /-- The declarations the page's style sheets give element `n`, lowest priority first: the
 author rules that match it (`Rendering.CSS.matchedRules`), ordered by importance,
@@ -796,6 +798,57 @@ def editRun {α : Type} (sheet : String) (prog : L4Factoidal.DOM.Editing.M α) :
   modify fun s => { s with edit := flags }
   return a
 
+/-- The editing state of the page for a decision that reads no style. -/
+def editView (s : State) : L4Factoidal.DOM.Editing.Ed :=
+  L4Factoidal.DOM.Editing.Ed.start s.dom (s.selection.bind fun k => (s.live.ranges[k]?).join) s.edit {}
+
+/-- The editing host a key edits: the affected editing host of the selection. -/
+def keyHost (s : State) : Option Nat := L4Factoidal.DOM.Editing.affectedHost (editView s)
+
+/-- The element key events are fired at: the editing host of the selection, else the
+`body`, else the document element (the page has no focus model beyond this). -/
+def keyTarget (s : State) : Nat :=
+  match keyHost s with
+  | some h => h
+  | none => (L4Factoidal.DOM.Editing.bodyOf (editView s)).getD 0
+
+/-- `Selection.modify(alter, direction, granularity)` (op 178, `q` the three words): the
+focus moves (`Editing.modifyFocus`), inside the editing host of the selection when there
+is one, else inside the `body`; with "move" the selection collapses there (a selection
+that is not collapsed collapses to its end or start for one character), with "extend" the
+anchor stays. -/
+def selModify (q : String) : Op Unit := do
+  let s ← get
+  let d := s.dom
+  let some rid := s.selection | return
+  let r ← getRange rid
+  let (alter, direction, granularity) := match (q.splitOn " ").map L4Factoidal.DOM.Editing.lower with
+    | [a, b, c] => (a, b, c)
+    | _ => ("", "", "")
+  let forward := direction == "forward" || direction == "right"
+  if !forward && direction != "backward" && direction != "left" then return
+  let ed := editView s
+  let host := keyHost s
+  let limit := host.getD ((L4Factoidal.DOM.Editing.bodyOf ed).getD 0)
+  let backwards := s.selDirection == 2
+  let anchor := if backwards then r.stop else r.start
+  let focus := if backwards then r.start else r.stop
+  if alter == "move" then
+    let target :=
+      if !r.collapsed && granularity == "character" then some (if forward then r.stop else r.start)
+      else L4Factoidal.DOM.Editing.modifyFocus ed limit host.isSome focus forward granularity
+    match target with
+    | some bp => setRange rid ⟨bp, bp⟩; setSelection (some rid) 0
+    | none => pure ()
+  else if alter == "extend" then
+    match L4Factoidal.DOM.Editing.modifyFocus ed limit host.isSome focus forward granularity with
+    | some bp =>
+      if position d bp anchor == .before then
+        setRange rid ⟨bp, anchor⟩; setSelection (some rid) 2
+      else
+        setRange rid ⟨anchor, bp⟩; setSelection (some rid) 1
+    | none => pure ()
+
 def editOpM (sheet : String) (id op : Nat) (q : String) : Op String := do
   let b := fun (v : Bool) => if v then "1" else "0"
   match op with
@@ -822,6 +875,7 @@ def editOpM (sheet : String) (id op : Nat) (q : String) : Op String := do
       | "v" => editRun sheet (L4Factoidal.DOM.Editing.queryValue command)
       | _ => throw (-2)
     | _ => throw (-2)
+  | 178 => selModify q; return ""
   | 177 =>
     let s ← get
     let d := s.dom
@@ -858,20 +912,6 @@ def editOp (s : State) (sheet : String) (id op : Nat) (q : String) : State × Ex
   | .error e => (s, .error e)
 
 /-! ## Keys in editable content (`Hosts.PageEvents.key`) -/
-
-/-- The editing state of the page for a decision that reads no style. -/
-def editView (s : State) : L4Factoidal.DOM.Editing.Ed :=
-  L4Factoidal.DOM.Editing.Ed.start s.dom (s.selection.bind fun k => (s.live.ranges[k]?).join) s.edit {}
-
-/-- The editing host a key edits: the affected editing host of the selection. -/
-def keyHost (s : State) : Option Nat := L4Factoidal.DOM.Editing.affectedHost (editView s)
-
-/-- The element key events are fired at: the editing host of the selection, else the
-`body`, else the document element (the page has no focus model beyond this). -/
-def keyTarget (s : State) : Nat :=
-  match keyHost s with
-  | some h => h
-  | none => (L4Factoidal.DOM.Editing.bodyOf (editView s)).getD 0
 
 /-- Run the editing command of a key: the state after it, whether the action was taken,
 and the `input` event to fire (host, `inputType`, `data`). -/

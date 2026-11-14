@@ -9,7 +9,7 @@ Also checked on each input here: the block-extended range contains the range (an
 counterexample to its idempotence), "restore the values" after "record the values" changes
 nothing, and "delete the selection" leaves a collapsed range inside the editing host.
 -/
-import L4Factoidal.DOM.Editing.Commands
+import L4Factoidal.DOM.Editing.Keys
 import L4Factoidal.DOM.Fragment
 import L4Factoidal.DOM.OfHtml
 
@@ -159,6 +159,31 @@ def query (html : String) (commands : List (String × String)) (q : String) : Bo
   let ed := Ed.start d (some ⟨⟨p, 0⟩, ⟨p, 1⟩⟩) {} {}
   let (ok, ed') := (execCommand "bold" "").run ed
   !ok && ed'.log.isEmpty)
+
+/-- The focus after `Selection.modify("move", direction, granularity)` from the caret of
+`html`: the data of its Text node and the offset. -/
+def modified (html : String) (forward : Bool) (granularity : String) : Option (String × Nat) :=
+  let (d, div, sel) := setup html
+  let ed := Ed.start d sel {} {}
+  (modifyFocus ed div true (activeOf ed).stop forward granularity).map fun bp => ((d.get bp.node).data, bp.offset)
+
+-- Selection.modify by character and by word (selection/contenteditable/modify-around-inline-element-boundary)
+#guard modified "ab[]c" true "character" == some ("abc", 3)
+#guard modified "abc []<b>def</b>" true "character" == some ("def", 1)
+#guard modified "abc <b>[]def</b>" false "character" == some ("abc ", 3)
+#guard modified "foo []bar baz" true "word" == some ("foo bar baz", 7)
+#guard modified "foo bar[] baz" false "word" == some ("foo bar baz", 4)
+#guard modified "<p>fo[]o</p><p>bar</p>" true "paragraphboundary" == some ("foo", 3)
+-- keys: what each does, and the caret keys
+#guard keyCommand { key := "a" } == some ("inserttext", "a")
+#guard keyCommand { key := "b", ctrl := true } == some ("bold", "")
+#guard keyCommand { key := "ArrowLeft" } == none
+#guard (let (d, _, sel) := setup "<p>ab[]c</p>"
+  let ed := Ed.start d sel {} {}
+  (caretKey ed { key := "ArrowRight" }).map (·.start.offset)) == some 3
+#guard (let (d, _, sel) := setup "<p>ab[]c</p>"
+  let ed := Ed.start d sel {} {}
+  (caretKey ed { key := "Home" }).map (·.start.offset)) == some 0
 
 /-- The inputs the properties below are checked on. -/
 def inputs : List String :=

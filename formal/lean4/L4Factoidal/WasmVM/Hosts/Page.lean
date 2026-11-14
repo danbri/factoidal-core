@@ -472,7 +472,7 @@ def serveExtra (mem : Nat) (mo nm : String) (args : Array Value) (h : Host) (st 
         if Hosts.Dom.editOps.contains (a 1) then
           -- editing (`Hosts.Dom.editOp`): the algorithms read styles, so they get the text of
           -- the page's style sheets (measure op 40, no layout); 175 changes the tree
-          let (h, f) := if a 1 == 177 then (h, none) else h.measured
+          let (h, f) := if a 1 == 177 || a 1 == 178 then (h, none) else h.measured
           let sheet := match f with
             | some f => (f 0 40).getD ""
             | none => ""

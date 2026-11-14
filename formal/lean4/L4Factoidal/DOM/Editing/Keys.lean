@@ -81,14 +81,16 @@ theorem keyCommand_named :
     keyCommand { key := "Enter", shift := true } = some ("insertlinebreak", "") := by
   refine ⟨rfl, rfl, rfl, rfl⟩
 
-/-- A Text node a caret can be in: editable, with data, and not a collapsed whitespace node. -/
-def isCaretText (e : Ed) (n : NodeId) : Bool :=
-  isText e.dom n && isEditable e n && !(e.dom.get n).data.isEmpty && !isCollapsedWhitespaceNode e n
+/-- A Text node a caret can be in: with data, not a collapsed whitespace node, and (with
+`editableOnly`) editable. -/
+def isCaretText (e : Ed) (n : NodeId) (editableOnly : Bool := true) : Bool :=
+  isText e.dom n && (!editableOnly || isEditable e n) && !(e.dom.get n).data.isEmpty &&
+    !isCollapsedWhitespaceNode e n
 
 /-- The caret position one character after `bp`, inside the editing host `host`: in the
 same Text node, else in the next Text node (after its first character when no line break
 or block boundary lies between). -/
-def caretAfter (e : Ed) (host : NodeId) (bp : BP) : Option BP := Id.run do
+def caretAfter (e : Ed) (host : NodeId) (bp : BP) (editableOnly : Bool := true) : Option BP := Id.run do
   let d := e.dom
   if isText d bp.node && bp.offset < nodeLength d bp.node then
     let c := (splitAtUnits (d.get bp.node).data bp.offset).2.toList.head?
@@ -104,7 +106,7 @@ def caretAfter (e : Ed) (host : NodeId) (bp : BP) : Option BP := Id.run do
     | some c =>
       if !d.isInclusiveAncestor host c then return none
       if isHtml d c ["br"] || (isEl d c && isBlockNode e c) then broke := true
-      if isCaretText e c then
+      if isCaretText e c editableOnly then
         if broke then return some ⟨c, 0⟩
         let ch := (d.get c).data.toList.head?
         return some ⟨c, (ch.map unitsOf).getD 1⟩
@@ -112,7 +114,7 @@ def caretAfter (e : Ed) (host : NodeId) (bp : BP) : Option BP := Id.run do
   return none
 
 /-- The caret position one character before `bp`, inside the editing host `host`. -/
-def caretBefore (e : Ed) (host : NodeId) (bp : BP) : Option BP := Id.run do
+def caretBefore (e : Ed) (host : NodeId) (bp : BP) (editableOnly : Bool := true) : Option BP := Id.run do
   let d := e.dom
   if isText d bp.node && bp.offset > 0 then
     let c := (splitAtUnits (d.get bp.node).data bp.offset).1.toList.getLast?
@@ -127,7 +129,7 @@ def caretBefore (e : Ed) (host : NodeId) (bp : BP) : Option BP := Id.run do
     | some c =>
       if !d.isInclusiveAncestor host c || c == host then return none
       if isHtml d c ["br"] || (isEl d c && isBlockNode e c) then broke := true
-      if isCaretText e c then
+      if isCaretText e c editableOnly then
         let len := nodeLength d c
         if broke then return some ⟨c, len⟩
         let ch := (d.get c).data.toList.getLast?
@@ -196,5 +198,42 @@ def caretKey (e : Ed) (k : KeyInput) : Option Rng :=
         let bp := lastCaret e block
         some (if k.shift then ⟨r.start, bp⟩ else ⟨bp, bp⟩)
       | _ => none
+
+/-- The character after a caret position in a Text node, if any. -/
+def charAfter (d : Dom) (bp : BP) : Option Char :=
+  if isText d bp.node then (splitAtUnits (d.get bp.node).data bp.offset).2.toList.head? else none
+
+/-- `Selection.modify`: the focus moved by one `granularity` (Selection API, "modify").
+Done: `character`, `word` (to the end of the next word, or the start of the previous
+one), `lineboundary` and `paragraphboundary` (the ends of the caret's block; lines inside
+a block are not told apart), `documentboundary` (the ends of `limit`). `none` for the
+others (`line`, `sentence`, ...) and when there is nowhere to go. -/
+def modifyFocus (e : Ed) (limit : NodeId) (editableOnly : Bool) (focus : BP) (forward : Bool)
+    (granularity : String) : Option BP :=
+  let step := fun (bp : BP) => if forward then caretAfter e limit bp editableOnly else caretBefore e limit bp editableOnly
+  match granularity with
+  | "character" => step focus
+  | "word" => Id.run do
+    -- forward: over spaces, then over the word; backward: over spaces, then to the word's start
+    let mut cur := focus
+    let mut inWord := false
+    for _ in [0:4096] do
+      match step cur with
+      | none => break
+      | some nx =>
+        -- the character that the step passed over
+        let passed := if forward then charAfter e.dom cur else charAfter e.dom nx
+        let space := match passed with
+          | some c => isWs c || c == Char.ofNat 0xa0
+          | none => true
+        if inWord && (space || nx.node != cur.node) then break
+        if !space then inWord := true
+        cur := nx
+    return if cur == focus then none else some cur
+  | "lineboundary" | "paragraphboundary" =>
+    let block := ((chain e.dom focus.node).toList.reverse.find? fun a => isBlockNode e a || a == limit).getD limit
+    some (if forward then lastCaret e block else firstCaret e block)
+  | "documentboundary" => some (if forward then lastCaret e limit else firstCaret e limit)
+  | _ => none
 
 end L4Factoidal.DOM.Editing
