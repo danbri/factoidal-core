@@ -409,6 +409,8 @@ async function engineBackend():Promise<{run:Run;info:Record<string,unknown>;engi
   const http=serve?.fetcher;
   const readText=async(url:string):Promise<string|undefined>=>{
     if(new URL(url).pathname==="/resources/testharnessreport.js"&&isWptHost(url))return await Deno.readTextFile(join(here,"testharnessreport.js"));
+    // test_driver's vendor file is the runner's too (testdriver-vendor.js of this directory).
+    if(new URL(url).pathname==="/resources/testdriver-vendor.js"&&isWptHost(url))return await Deno.readTextFile(join(here,"testdriver-vendor.js"));
     if(http){try{const r=await http.fetch(url);if(!r.ok){await r.body?.cancel();return undefined;}return await r.text();}catch{return undefined;}}
     const path=scriptFile(url);if(!path)return undefined;
     try{let source=await Deno.readTextFile(path);
