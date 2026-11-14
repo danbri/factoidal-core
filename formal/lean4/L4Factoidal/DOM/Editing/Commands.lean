@@ -28,15 +28,30 @@ def supportedCommands : List String :=
 
 def isSupported (command : String) : Bool := supportedCommands.contains command
 
+/-- The commands that change formatting: not enabled in a `plaintext-only` editing host
+(HTML §6.8.1: only raw text is editable there). -/
+def stylingCommands : List String :=
+  ["backcolor", "bold", "createlink", "fontname", "fontsize", "forecolor", "hilitecolor", "italic",
+   "removeformat", "strikethrough", "subscript", "superscript", "underline", "unlink"] ++ blockCommands
+
+/-- The innermost editing host around the active range's common ancestor is
+`contenteditable=plaintext-only`. -/
+def inPlaintextHost (e : Ed) : Bool :=
+  match (chain e.dom (commonAncestor e.dom (activeOf e))).toList.reverse.find? (isEditingHost e) with
+  | some h => contentEditable e.dom h == "plaintext-only"
+  | none => false
+
 /-- "Enabled": a miscellaneous command, or there is an active range whose start and end
-nodes are editable or editing hosts, inside one editing host. -/
+nodes are editable or editing hosts, inside one editing host (and for a formatting
+command, not a `plaintext-only` one). -/
 def isEnabled (e : Ed) (command : String) : Bool :=
   miscCommands.contains command ||
     (hasActive e &&
       (let r := activeOf e
        (isEditable e r.start.node || isEditingHost e r.start.node) &&
        (isEditable e r.stop.node || isEditingHost e r.stop.node) &&
-       (chain e.dom (commonAncestor e.dom r)).any (isEditingHost e)))
+       (chain e.dom (commonAncestor e.dom r)).any (isEditingHost e)) &&
+      !(stylingCommands.contains command && inPlaintextHost e))
 
 /-- Enabled. Says: with no active range, only the miscellaneous commands are enabled.
 Does not say: that a command with an active range is enabled (its ends must be editable). -/
