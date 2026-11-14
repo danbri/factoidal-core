@@ -51,8 +51,12 @@ def overlaps (a b : Area) : Bool :=
 /-- Kind: algebraic law. Says: sharing a cell is symmetric. Does not say: anything about
 areas with a span of 0, which share no cell with any area. -/
 theorem overlaps_comm (a b : Area) : a.overlaps b = b.overlaps a := by
-  simp only [overlaps, Bool.eq_iff_iff, Bool.and_eq_true, decide_eq_true_eq]
-  constructor <;> (intro h; exact ⟨⟨⟨h.1.1.2, h.1.1.1⟩, h.2⟩, h.1.2⟩)
+  unfold overlaps
+  generalize decide (a.row < b.rowEnd) = p
+  generalize decide (b.row < a.rowEnd) = q
+  generalize decide (a.col < b.colEnd) = r
+  generalize decide (b.col < a.colEnd) = s
+  cases p <;> cases q <;> cases r <;> cases s <;> rfl
 
 theorem swap_swap (a : Area) : a.swap.swap = a := rfl
 
@@ -479,7 +483,7 @@ theorem placeAll_indices (dense : Bool) (explicitCols : Nat) (items : List Item)
   simp only [List.map_nil, List.append_nil]
   exact (List.reverse_perm _).trans ((placementOrder_perm items).map _)
 
-theorem foldl_step_honoured (dense : Bool) (order : List (Item × Nat)) (st : State)
+theorem foldl_step_honoured (dense : Bool) (all order : List (Item × Nat)) (st : State)
     (h : ∀ p ∈ st.placed, ∃ x ∈ all, p.index = x.2 ∧ Honoured x.1 p)
     (hsub : ∀ x ∈ order, x ∈ all) :
     ∀ p ∈ (order.foldl (step dense) st).placed, ∃ x ∈ all, p.index = x.2 ∧ Honoured x.1 p := by
@@ -662,8 +666,8 @@ def shift (raw : List RawItem) : List Item × Nat × Nat :=
   let rowLead := leading (raw.map (·.row))
   let colLead := leading (raw.map (·.col))
   (raw.map fun r =>
-    { row := r.row.map fun v => (v + rowLead).toNat, rowSpan := max 1 r.rowSpan,
-      col := r.col.map fun v => (v + colLead).toNat, colSpan := max 1 r.colSpan },
+    { row := r.row.map fun v => (v + Int.ofNat rowLead).toNat, rowSpan := max 1 r.rowSpan,
+      col := r.col.map fun v => (v + Int.ofNat colLead).toNat, colSpan := max 1 r.colSpan },
    rowLead, colLead)
 
 theorem shift_length (raw : List RawItem) : (shift raw).1.length = raw.length := by
