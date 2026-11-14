@@ -80,9 +80,38 @@ the draft's text the code follows them, with a comment at each place:
 - `formatBlock` takes the sectioning blocks (`article`, `blockquote`, `section`, ...).
 - A colour command with a value that is not a colour answers true and changes nothing.
 - No `beforeinput` for `execCommand`; `input` carries `inputType` and `data`.
+- A line break is U+000A where white-space keeps line feeds (`pre`, `pre-wrap`, `pre-line`),
+  with a `br` after a line feed that ends its block.
+- `insertParagraph` makes a line break in an editing host that is an inline box or that
+  can not have the paragraph element as a child; a paragraph is a block box (an inline
+  `div` is content of its line; a `span` that is a block, or a flex or grid item, splits).
+- Two blocks with different white-space join by the first line of the second only, kept
+  in a `span` with that block's white-space.
+- The canonical space sequence alternates from U+00A0 (Blink and WebKit), not from U+0020.
+- Text typed at the edge of a link stays outside it; typing does not make links.
+- `insertHTML` puts inline markup between the halves of the inline elements at the caret.
+- A selection inside a void element is before the element. Formatting commands are not
+  enabled in a `plaintext-only` editing host.
 
 "Collapsed line break" and "extraneous line break" are defined by layout in the draft. Here
 they are decided on the tree (`contentAfter`, `contentBefore` in `Core.lean`).
+
+## Keys and `test_driver`
+
+A key of the user in an editing host becomes an editing command (`DOM/Editing/Keys.lean`,
+`keyCommand`): Backspace, Delete, Enter, Shift+Enter, a character, Control or Meta with B,
+I, U; ArrowLeft, ArrowRight, Home and End move the caret. `Hosts.PageEvents.key` fires
+`keydown` at the editing host of the selection; when it is not canceled, `beforeinput`
+(cancelable, with the target range the command would delete: the command is run on a copy
+of the state, `Editing.targetRange`), then the command, then `input`; `keyup` on release.
+The script session takes it as action `key` (BubblePopJS sessions).
+
+The WPT runner serves its own `/resources/testdriver-vendor.js`
+(`tests/browser-wpt/testdriver-vendor.js`): `send_keys` and the key actions of
+`action_sequence` leave the page as console lines, as results do, and the runner gives the
+engine the keys. Pages that load `testdriver.js` settle in 16 ms slices of virtual time, so
+a request is seen before the test's own timeout; other pages settle in one call as before.
+Pointer actions and `click` are not done.
 
 ## Proved, tested, open
 
@@ -99,8 +128,10 @@ Proved (Lean theorems, no `sorry`, axioms only `propext`, `Classical.choice`, `Q
 - Inline style: `getDecl_setDecl`, `getDecl_removeDecl`, `setDecl_idem`.
 - `parseHex_toHex` (an opaque colour survives its hexadecimal form),
   `cssSizeToLegacy_legacySizeToCss`, `legacyOfPx_mono`.
-- `canonicalSpaceSequence_length` (n characters for n spaces) and `_chars` (only U+0020
-  and U+00A0). `alignmentValue_mem`.
+- `canonicalSpaceSequence_length` (n characters for n spaces), `_chars` (only U+0020 and
+  U+00A0) and `_no_pair` (no two adjacent U+0020). `alignmentValue_mem`.
+- `keyCommand_printable` (a single character with no Control, Meta or Alt inserts exactly
+  that character), `keyCommand_modified` (no text with Control or Meta), `keyCommand_named`.
 
 Tested only:
 
@@ -124,5 +155,5 @@ Open:
   each one, with no cache; a command on a large page with large sheets will be slow. A page
   that does not call these methods pays nothing (no code runs outside ops 175 to 177).
 - Not done: `copy`, `cut`, `paste`, `undo`, `redo`; commands in `input` and `textarea`;
-  key events to editing commands (most of `editing/other`, `input-events`);
-  `beforeinput` and `getTargetRanges()`; `contenteditable=plaintext-only` rules.
+  `execCommand` of a frame's document; ArrowUp and ArrowDown, word and line deletion;
+  pointer actions of `test_driver`; `insertHTML` as text in a `plaintext-only` host.
