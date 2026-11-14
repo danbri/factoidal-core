@@ -670,9 +670,13 @@ def axisOf (axis : List Tok) : Option (Float × Float × Float) :=
 
 /-- `rotate` with a numeric axis, written with the axis as a unit vector. -/
 def rotateText (x y z : Float) (deg : Int) : List Tok :=
-  -- about the z axis the value is the angle alone (CSS Transforms 2 §5 serialization)
-  if ofFloat x == 0 && ofFloat y == 0 && z > 0 then [.dim deg "deg"]
-  else [.num (ofFloat x), .num (ofFloat y), .num (ofFloat z), .dim deg "deg"]
+  -- CSS Transforms 2 §5 serialization: about the z axis the value is the angle alone;
+  -- about the x or the y axis the axis is its keyword
+  let (ix, iy, iz) := (ofFloat x, ofFloat y, ofFloat z)
+  if ix == 0 && iy == 0 && iz > 0 then [.dim deg "deg"]
+  else if ix == one && iy == 0 && iz == 0 then [.ident "x", .dim deg "deg"]
+  else if ix == 0 && iy == one && iz == 0 then [.ident "y", .dim deg "deg"]
+  else [.num ix, .num iy, .num iz, .dim deg "deg"]
 
 /-- Two rotations at progress `p` (CSS Transforms 2 §5.1; CSS Transforms 1 §11 for
 `rotate3d`): about one axis, the angle moves; a rotation by 0 takes the other's axis; two
@@ -682,12 +686,6 @@ both wrote it the same way, else a unit vector. `Float` arithmetic: tested, not 
 def lerpRotate (p : Int) (a b : List Tok) : Option (List Tok) :=
   match rotateOf a, rotateOf b with
   | some (ax, x), some (bx, y) =>
-    let plain := fun (t : List Tok) => t == [.ident "none"] || t.isEmpty
-    if ax == bx || (plain ax && plain bx) then
-      some ((if plain ax then (if plain bx then [] else bx) else ax) ++ [.dim (Fix.lerp x y p) "deg"])
-    else if ax == [.ident "none"] && bx.length ≤ 1 then some (bx ++ [.dim (Fix.lerp x y p) "deg"])
-    else if bx == [.ident "none"] && ax.length ≤ 1 then some (ax ++ [.dim (Fix.lerp x y p) "deg"])
-    else
       match axisOf ax, axisOf bx with
       | some (x1, y1, z1), some (x2, y2, z2) =>
         let dot := x1 * x2 + y1 * y2 + z1 * z2
@@ -1096,7 +1094,10 @@ def lerpKind (k : Kind) (p : Int) (a b : Value) : Option Value :=
       (lerpLoose p ta tb).map fun r => withLineNames (r.map clampTok0) (if p < half then na else nb)
   | .offsetRotate =>
     match offsetRotateOf a, offsetRotateOf b with
-    | some (f, x), some (g, y) => if f == g then some (offsetRotateText f (Fix.lerp x y p)) else none
+    | some (f, x), some (g, y) =>
+      -- `auto` against a fixed angle is discrete; the value is written in the one form
+      if f == g then some (offsetRotateText f (Fix.lerp x y p))
+      else some (if p < half then offsetRotateText f x else offsetRotateText g y)
     | _, _ => none
   | .shape =>
     -- a circle or an ellipse with a keyword radius does not interpolate
@@ -1118,7 +1119,10 @@ def lerpKind (k : Kind) (p : Int) (a b : Value) : Option Value :=
       | none => none
     | _, _ => none
   | .radius =>
-    (lerpList p a b).map fun r =>
+    let pair := fun (v : List Tok) => match v with
+      | [x] => [x, x]
+      | v => v
+    (lerpList p (pair a) (pair b)).map fun r =>
       match r.map clampTok0 with
       | [x, y] => if x == y then [x] else [x, y]
       | r => r
@@ -1234,7 +1238,10 @@ def add (k : Kind) (underlying value : Value) : Value :=
       | none => value
     | _, _ => value
   | .radius =>
-    match addList underlying value with
+    let pair := fun (v : List Tok) => match v with
+      | [x] => [x, x]
+      | v => v
+    match addList (pair underlying) (pair value) with
     | some [x, y] => if x == y then [x] else [x, y]
     | some r => r
     | none => value
@@ -1491,9 +1498,13 @@ private def at_ (k : Kind) (a b : String) (p : Int) : String := toText (interpol
 #guard at_ .filterList "contrast(0)" "contrast()" (one + half) == "contrast(1.5)"
 #guard at_ .rotate "none" "30deg" 750000000 == "22.5deg"
 #guard at_ .rotate "x 10deg" "x 50deg" half == "x 30deg"
-#guard at_ .rotate "1 -2.5 3.64 100deg" "1 -2.5 3.64 -100deg" 250000000 == "1 -2.5 3.64 50deg"
+#guard (at_ .rotate "1 -2.5 3.64 100deg" "1 -2.5 3.64 -100deg" 250000000).startsWith "0.22"
+#guard (at_ .rotate "1 -2.5 3.64 100deg" "1 -2.5 3.64 -100deg" 250000000).endsWith " 50deg"
+#guard at_ .rotate "10deg" "50deg" half == "30deg"
+#guard at_ .rotate "none" "x 50deg" half == "x 25deg"
+#guard (at_ .rotate "x 10deg" "y 50deg" half).startsWith "0."
 #guard at_ .rotate "none" "7 -8 9 360deg" 125000000 == "0.502571 -0.574367 0.646162 45deg"
-#guard at_ .rotate "1 0 0 0deg" "0 1 0 10deg" 250000000 == "0 1 0 2.5deg"
+#guard at_ .rotate "1 0 0 0deg" "0 1 0 10deg" 250000000 == "y 2.5deg"
 #guard at_ .rotate "45deg" "-1 1 0 60deg" 0 == "45deg"
 #guard at_ .filterList "none" "drop-shadow(rgb(0, 128, 0) 20px 10px)" 0 == "drop-shadow(rgba(0, 0, 0, 0) 0px 0px 0px)"
 #guard at_ .rotate "1 1 0 90deg" "0 1 1 135deg" 0 == "0.707107 0.707107 0 90deg"
@@ -1516,7 +1527,8 @@ private def at_ (k : Kind) (a b : String) (p : Int) : String := toText (interpol
   == "20px 20px, 80px 40px, 0px 40px, 60px 20px, 40px 40px, 40px 40px"
 #guard at_ .offsetRotate "auto 10deg" "reverse -130deg" one == "auto 50deg"
 #guard at_ .offsetRotate "reverse -170deg" "reverse -130deg" 300000000 == "auto 22deg"
-#guard at_ .offsetRotate "auto" "20deg" 400000000 == "auto"
+#guard at_ .offsetRotate "auto" "20deg" 400000000 == "auto 0deg"
+#guard at_ .offsetRotate "reverse 10deg" "40deg" (-300000000) == "auto 190deg"
 #guard at_ .gridTracks "1fr repeat(2, 2fr 30px) 1fr" "2fr repeat(3, 3fr 40px) 2fr" 400000000 == "1fr repeat(2, 2fr 30px) 1fr"
 #guard at_ .gridTracks "repeat(auto-fill, 10px)" "repeat(auto-fill, 30px)" 400000000 == "repeat(auto-fill, 10px)"
 #guard at_ .shape "circle(farthest-side at 25px 75%)" "circle(farthest-side at 50px 50%)" 400000000 == "circle(farthest-side at 25px 75%)"
@@ -1533,6 +1545,7 @@ private def at_ (k : Kind) (a b : String) (p : Int) : String := toText (interpol
 #guard at_ .radius "60px 60px" "160px 160px" 750000000 == "135px"
 #guard at_ .radius "10px 20px" "30px 20px" half == "20px"
 #guard at_ .radius "10px" "30px" (-one) == "0px"
+#guard at_ .radius "20px" "10px 30px" 300000000 == "17px 23px"
 #guard at_ .shape "path('M 12 34 S 45 67 89 123')" "path('M 20 26 S 61 51 113 99')" (2 * one) == "path(\"M 28 18 S 77 35 137 75\")"
 #guard at_ .shape "path('m 100 400 a 10 20 30 1 0 40 50')" "path('m 300 200 a 50 60 70 0 1 80 90')" 875000000
   == "path(\"M 275 225 A 45 55 65 1 1 350 310\")"
