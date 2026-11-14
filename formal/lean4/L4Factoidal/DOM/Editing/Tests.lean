@@ -135,6 +135,12 @@ def query (html : String) (commands : List (String × String)) (q : String) : Bo
 -- a flex item splits like a paragraph (editing/data/insertparagraph.js)
 #guard run "<div style=display:flex><span>a[]bc</span></div>" [("insertparagraph", "")] ==
   "<div style=\"display:flex\"><span>a</span><span>bc</span></div>"
+-- text typed at the edge of a link stays outside it (editing/other/typing-around-link-element-*)
+#guard run "<p><a href=\"about:blank\">abc[]</a></p>" [("inserttext", "X"), ("inserttext", "Y")] ==
+  "<p><a href=\"about:blank\">abc</a>XY</p>"
+#guard run "<p><b><a href=\"about:blank\">[]abc</a></b></p>" [("inserttext", "X")] ==
+  "<p><b>X<a href=\"about:blank\">abc</a></b></p>"
+#guard run "<p><a href=\"about:blank\">a[]bc</a></p>" [("inserttext", "X")] == "<p><a href=\"about:blank\">aXbc</a></p>"
 -- nothing outside the editing host changes: a selection outside it enables no command
 #guard (let (d, _, _) := setup "foo"
   let p := ((d.treeOrder 0 true).find? fun n => isHtml d n ["p"]).getD 0

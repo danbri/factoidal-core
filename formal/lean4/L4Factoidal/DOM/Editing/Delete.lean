@@ -1287,6 +1287,28 @@ def insertParagraph : M Unit := do
     caret ← appendEmptyLine c2 (if c2 == newContainer then wrappers else [])
   setActive ⟨⟨caret, 0⟩, ⟨caret, 0⟩⟩
 
+/-- A caret at the very start or end of the content of a link (`a` with `href`): the
+point just outside the link, on that side. Text typed at the edge of a link does not
+join the link (browsers; `editing/other/typing-around-link-element-*`). -/
+def leaveLinkEdge (e : Ed) (bp : BP) : Option BP := Id.run do
+  let d := e.dom
+  let isLink := fun (n : NodeId) => isHtml d n ["a"] && hasAttr d n "href"
+  if !(chain d bp.node).any isLink then return none
+  let atEnd := bp.offset == nodeLength d bp.node
+  let atStart := bp.offset == 0
+  -- inside the content, or in an emptied link (its content was just replaced): stay
+  if atEnd == atStart then return none
+  let mut cur := bp.node
+  for _ in [0:d.size + 1] do
+    let some p := parentOf d cur | return none
+    if !isEditable e cur then return none
+    let i := indexOf d cur
+    if isLink cur then return some ⟨p, if atEnd then i + 1 else i⟩
+    if atEnd && i + 1 != (kidsOf d p).size then return none
+    if !atEnd && i != 0 then return none
+    cur := p
+  return none
+
 /-- Insert one character (not a newline) at the active range. -/
 def insertChar (c : Char) : M Unit := do
   let e ← get
@@ -1306,6 +1328,11 @@ def insertChar (c : Char) : M Unit := do
   let overrides ← recordCurrentOverrides
   setActive ⟨⟨node, offset⟩, ⟨node, offset⟩⟩
   canonicalizeWhitespace node offset
+  let e ← get
+  let r := activeOf e
+  match leaveLinkEdge e r.start with
+  | some out => setActive ⟨out, out⟩
+  | none => pure ()
   let e ← get
   let d := e.dom
   let r := activeOf e
@@ -1327,9 +1354,8 @@ def insertChar (c : Char) : M Unit := do
   canonicalizeWhitespace r.start.node r.start.offset false
   let r ← getActive
   canonicalizeWhitespace r.stop.node r.stop.offset false
-  if isWs c then
-    let r ← getActive
-    autolink r.start.node r.start.offset
+  -- The draft autolinks here (a URL or address before a typed space becomes a link);
+  -- browsers do not, and the WPT expectations are theirs. `autolink` is kept, unused.
   collapseActive false
 
 /-- The `insertText` command: each character in turn; a newline is `insertParagraph`. -/
