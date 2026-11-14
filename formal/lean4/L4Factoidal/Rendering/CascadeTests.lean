@@ -1,4 +1,5 @@
 import L4Factoidal.Rendering.Style
+import L4Factoidal.DOM.Selectors
 
 /-! Checks of the cascade's rule buckets and element-key table (realperf, record
 docs/designissues/2026-11-09-real-site-layout-speed.md).
