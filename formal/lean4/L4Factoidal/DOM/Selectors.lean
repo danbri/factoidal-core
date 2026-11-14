@@ -1045,7 +1045,9 @@ def matchSimple (d : Dom) (scope : Option NodeId) : Nat → NodeId → Simple �
       | "dir(rtl)" => isRtl d k
       | _ =>
         if n.startsWith "heading(" then
-          isHtml d k ((((n.drop 8).dropEnd 1).toString.splitOn ",").map fun l => "h" ++ toString l.toNat!)
+          -- only h1 to h6 are headings (HTML §4.3.6)
+          isHtml d k (((((n.drop 8).dropEnd 1).toString.splitOn ",").map (·.toNat!)).filter (fun l => 1 ≤ l && l ≤ 6)
+            |>.map fun l => "h" ++ toString l)
         else false
     | .nth kind a b of =>
       let x := d.get k
