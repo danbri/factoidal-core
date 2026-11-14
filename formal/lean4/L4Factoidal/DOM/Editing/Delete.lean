@@ -292,6 +292,11 @@ def rangeInsertNode (node : NodeId) : M Unit := do
   let r ← getActive
   if r.collapsed then setActive { r with stop := ⟨parent, newOffset⟩ }
 
+/-- Set the data of a CharacterData node. -/
+def setData (n : NodeId) (data : String) : M Unit := do
+  let len ← rd fun e => nodeLength e.dom n
+  replaceData n 0 len data
+
 /-- "Extract" a range (DOM §5.5): the fragment. `fuel` bounds the recursion by the
 tree's depth. The caller sets any range of its own. -/
 def extractRange : Nat → Rng → M NodeId
@@ -303,7 +308,7 @@ def extractRange : Nat → Rng → M NodeId
     let (sn, so, en, eo) := (r.start.node, r.start.offset, r.stop.node, r.stop.offset)
     if sn == en && Dom.isCharacterData (d.get sn) then
       let c ← cloneNode sn false
-      replaceData c 0 (nodeLength d c) (substringUnits (d.get sn).data so (eo - so))
+      setData c (substringUnits (d.get sn).data so (eo - so))
       appendChild frag c
       replaceData sn so (eo - so) ""
       return frag
@@ -315,7 +320,7 @@ def extractRange : Nat → Rng → M NodeId
       if Dom.isCharacterData (d.get f) then
         let len := nodeLength d sn
         let c ← cloneNode sn false
-        replaceData c 0 (nodeLength d c) (substringUnits (d.get sn).data so (len - so))
+        setData c (substringUnits (d.get sn).data so (len - so))
         appendChild frag c
         replaceData sn so (len - so) ""
       else
@@ -328,7 +333,7 @@ def extractRange : Nat → Rng → M NodeId
       let d ← rd (·.dom)
       if Dom.isCharacterData (d.get l) then
         let c ← cloneNode en false
-        replaceData c 0 (nodeLength d c) (substringUnits (d.get en).data 0 eo)
+        setData c (substringUnits (d.get en).data 0 eo)
         appendChild frag c
         replaceData en 0 eo ""
       else
@@ -356,6 +361,51 @@ def mergeBlockOf (e : Ed) (n : NodeId) : Option NodeId := Id.run do
 def collapseActive (toStart : Bool) : M Unit := do
   let r ← getActive
   if toStart then setActive ⟨r.start, r.start⟩ else setActive ⟨r.stop, r.stop⟩
+
+/-- Where the first line of block `eb` ends: before a `br` (`some br`), before a block
+child, at a line feed in a Text node whose white-space keeps line feeds (the node with
+`true`), or at the end of the block. -/
+def firstLineEnd (e : Ed) (eb : NodeId) : BP × Option NodeId × Bool := Id.run do
+  let d := e.dom
+  for n in d.treeOrder eb false do
+    if isHtml d n ["br"] then
+      return (⟨(parentOf d n).getD eb, indexOf d n⟩, some n, false)
+    if isEl d n && isBlockNode e n then
+      return (⟨(parentOf d n).getD eb, indexOf d n⟩, none, false)
+    if isText d n && preserves e n || (isText d n && (match parentOf d n with
+        | some p => whiteSpaceOf e p == "pre-line"
+        | none => false)) then
+      let (pre, post) := ((d.get n).data.toList.span (· != '\n'))
+      if !post.isEmpty then return (⟨n, utf16Length (String.ofList pre)⟩, some n, true)
+  return (⟨eb, nodeLength d eb⟩, none, false)
+
+/-- Move the first line of block `eb` to the end of block `sb`, inside a `span` with the
+white-space `ws` of `eb`; the line break that ended the line is removed, and so is what
+the move left empty at the start of `eb`. -/
+def moveFirstLine (sb eb : NodeId) (ws : String) : M Unit := do
+  let e ← get
+  let d := e.dom
+  let (stop, breaker, isFeed) := firstLineEnd e eb
+  let frag ← extractRange (d.size + 1) ⟨⟨eb, 0⟩, stop⟩
+  let d ← rd (·.dom)
+  if hasKids d frag then
+    let span ← createElement "span"
+    setAttr span "style" ("white-space: " ++ ws)
+    appendChild span frag
+    appendChild sb span
+  match breaker with
+  | some b => if isFeed then replaceData b 0 1 "" else removeNode b
+  | none => pure ()
+  -- what the move left empty at the start of the end block
+  for _ in [0:d.size + 1] do
+    let e ← get
+    let d := e.dom
+    match firstChild d eb with
+    | some c =>
+      let empty := (d.treeOrder c true).all fun m =>
+        (isText d m && (d.get m).data.isEmpty) || (isEl d m && isInlineNode e m && !isHtml d m ["br", "img"])
+      if empty && isEditable e c then removeNode c else break
+    | none => break
 
 /-- "Delete the selection". -/
 def deleteSelection (blockMerging : Bool := true) (stripWrappers : Bool := true) (backward : Bool := false) : M Unit := do
@@ -528,8 +578,13 @@ def deleteSelection (blockMerging : Bool := true) (stripWrappers : Bool := true)
       | none => pure ()
     let e ← get
     let d := e.dom
-    values := recordValues e (kidsOf d eb)
-    for c in kidsOf d eb do movePreservingRanges c sb none
+    if whiteSpaceOf e sb != whiteSpaceOf e eb then
+      -- blocks with different white-space: only the first line of the end block joins the
+      -- start block, in a span that keeps its white-space (browsers; the draft moves all)
+      moveFirstLine sb eb (whiteSpaceOf e eb)
+    else
+      values := recordValues e (kidsOf d eb)
+      for c in kidsOf d eb do movePreservingRanges c sb none
     for _ in [0:d.size + 1] do
       let d ← rd (·.dom)
       if hasKids d ebCur then break

@@ -111,6 +111,17 @@ def query (html : String) (commands : List (String × String)) (q : String) : Bo
 #guard run "foo[]bar" [("inserthorizontalrule", "")] == "foo<hr>bar"
 #guard run "foo[]bar" [("inserthtml", "<b>ab</b>")] == "foo<b>ab</b>bar"
 #guard run "foo[]bar" [("insertimage", "/img/lion.svg")] == "foo<img src=\"/img/lion.svg\">bar"
+-- blocks with different white-space (editing/other/join-different-white-space-style-paragraphs.html):
+-- only the first line joins, in a span that keeps its white-space
+#guard run "<div style=\"white-space:normal\">abc[]</div><div style=\"white-space:pre\">def</div>" [("forwarddelete", "")] ==
+  "<div style=\"white-space:normal\">abc<span style=\"white-space: pre\">def</span></div>"
+#guard run "<div style=\"white-space:normal\">abc</div><div style=\"white-space:pre\">[]def\nghi</div>" [("delete", "")] ==
+  "<div style=\"white-space:normal\">abc<span style=\"white-space: pre\">def</span></div><div style=\"white-space:pre\">ghi</div>"
+#guard run "<div style=\"white-space:pre\">abc[]</div><div style=\"white-space:normal\"><b>def<br></b>ghi</div>" [("forwarddelete", "")] ==
+  "<div style=\"white-space:pre\">abc<span style=\"white-space: normal\"><b>def</b></span></div><div style=\"white-space:normal\">ghi</div>"
+-- a line break where white-space keeps line feeds is a line feed (editing/other/insertlinebreak-with-white-space-style)
+#guard run "<div style=\"white-space:pre\">a[]bc</div>" [("insertlinebreak", "")] == "<div style=\"white-space:pre\">a\nbc</div>"
+#guard run "<div style=\"white-space:pre\">abc[]</div>" [("insertlinebreak", "")] == "<div style=\"white-space:pre\">abc\n<br></div>"
 -- nothing outside the editing host changes: a selection outside it enables no command
 #guard (let (d, _, _) := setup "foo"
   let p := ((d.treeOrder 0 true).find? fun n => isHtml d n ["p"]).getD 0
