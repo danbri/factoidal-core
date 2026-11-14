@@ -764,6 +764,9 @@ def Session.runJobsP (s : Session) : Prog Session := do
 /-- Event flags of `qjs_dispatch`: 1 bubbles, 2 cancelable, 4 composed. -/
 def flagsOf (type : String) : Nat :=
   if type == "click" || type.startsWith "mouse" || type.startsWith "pointer" then 7
+  -- keys and `beforeinput` bubble, can be canceled and are composed; `input` can not be canceled
+  else if type == "keydown" || type == "keyup" || type == "keypress" || type == "beforeinput" then 7
+  else if type == "input" then 5
   else if type == "DOMContentLoaded" then 1
   else 0
 

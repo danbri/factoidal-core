@@ -20,7 +20,7 @@ import L4Factoidal.WasmVM.Hosts.Dom
 import L4Factoidal.DOM.Reflect
 import L4Factoidal.Rendering.CssSupports
 import L4Factoidal.HTML.FormSubmission
-import L4Factoidal.DOM.Editing.Commands
+import L4Factoidal.DOM.Editing.Keys
 import L4Factoidal.Rendering.Style
 
 namespace L4Factoidal.WasmVM.Hosts.Dom
@@ -855,6 +855,36 @@ def editOp (s : State) (sheet : String) (id op : Nat) (q : String) : State × Ex
   match (editOpM sheet id op q).run s with
   | .ok (a, s') => (s', .ok a)
   | .error e => (s, .error e)
+
+/-! ## Keys in editable content (`Hosts.PageEvents.key`) -/
+
+/-- The editing state of the page for a decision that reads no style. -/
+def editView (s : State) : L4Factoidal.DOM.Editing.Ed :=
+  L4Factoidal.DOM.Editing.Ed.start s.dom (s.selection.bind fun k => (s.live.ranges[k]?).join) s.edit {}
+
+/-- The editing host a key edits: the affected editing host of the selection. -/
+def keyHost (s : State) : Option Nat := L4Factoidal.DOM.Editing.affectedHost (editView s)
+
+/-- The element key events are fired at: the editing host of the selection, else the
+`body`, else the document element (the page has no focus model beyond this). -/
+def keyTarget (s : State) : Nat :=
+  match keyHost s with
+  | some h => h
+  | none => (L4Factoidal.DOM.Editing.bodyOf (editView s)).getD 0
+
+/-- Run the editing command of a key: the state after it, whether the action was taken,
+and the `input` event to fire (host, `inputType`, `data`). -/
+def editKey (s : State) (sheet command value : String) :
+    State × Bool × Option (Nat × String × Option String) :=
+  match (editRun sheet (L4Factoidal.DOM.Editing.execCommandWithEvent command value)).run s with
+  | .ok ((ok, ev), s') => (s', ok, ev)
+  | .error _ => (s, false, none)
+
+/-- ArrowLeft or ArrowRight in an editing host: the selection moves. -/
+def caretMove (s : State) (k : L4Factoidal.DOM.Editing.KeyInput) : State :=
+  match L4Factoidal.DOM.Editing.caretKey (editView s) k, s.selection with
+  | some r, some rid => { s with live := { s.live with ranges := s.live.ranges.set! rid (some r) } }
+  | _, _ => s
 
 /-- Run op `op`: the state after it (unchanged when it throws) and the answer. -/
 def domOp (s : State) (id op : Nat) (q : String) : State × Except Int String :=
