@@ -2037,7 +2037,7 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
   -- `getComputedStyle` (op 20) reads the cascade alone: no layout for it
   -- with the styles: the flat tree and the rules that match an element, for the computed
   -- value of a property outside the layout profile (`ComputedGeneric`, made when asked for)
-  let styled : Thunk (Except String (Array Rendering.CSS.Computed × DOM.Dom × (Nat → List Rendering.CSS.Match))) := Thunk.mk fun _ => do
+  let styled : Thunk (Except String (Array Rendering.CSS.Computed × DOM.Dom × (Nat → List Rendering.CSS.Match) × List Rendering.CSS.Rule)) := Thunk.mk fun _ => do
     let percent ← scalePercent request
     let textScale := cssTextScale percent (zoomUnit request)
     -- The media environment of the layout (`layOutDOMIn`), so that the computed values a script
@@ -2058,7 +2058,7 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
         let ix : Thunk Rendering.CSS.RuleIndex := Thunk.mk fun _ => Rendering.CSS.RuleIndex.build rules
         let ks : Thunk Rendering.CSS.ElemKeys := Thunk.mk fun _ => Rendering.CSS.ElemKeys.of flat
         fun id => ix.get.matched (ks.get.get flat) flat id state
-    return (styles, flat, matchesOf)
+    return (styles, flat, matchesOf, rules)
   -- 40: the text of the document's style sheets, with no layout: the editing algorithms
   -- (`Hosts.Dom.editOp`, `document.execCommand`) read the styles of nodes from it
   let sheetText : Thunk String := Thunk.mk fun _ =>
@@ -2081,11 +2081,12 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
       match styled.get with
       -- CSSOM §9 getComputedStyle: an element that is not connected to the page's
       -- document has no computed style (the declaration is empty)
-      | .ok (styles, flat, matchesOf) => if node < dom.size && (dom.get node).type == .element && dom.connected node then
+      | .ok (styles, flat, matchesOf, rules) => if node < dom.size && (dom.get node).type == .element && dom.connected node then
           let c := styles[node]?.getD {}
           let view : Rendering.ComputedGeneric.View :=
             { dom := flat, matchesOf := matchesOf, styles := styles, viewportW := width, viewportH := height,
               -- the `@property` registrations of the page's sheets, read when a custom property is asked
+              rules := rules,
               registered := Thunk.mk fun _ =>
                 Rendering.ComputedGeneric.registrationsOfDocument dom ++ Rendering.ComputedGeneric.registrationsOf sheetText.get }
           -- 36: the custom properties that apply to the element (35 is the hit test); 200 + k: the k-th property's value
