@@ -833,14 +833,15 @@ def editOpM (sheet : String) (id op : Nat) (q : String) : Op String := do
     | "d1" => set { s with edit := { s.edit with design := true } }; return ""
     | "d0" => set { s with edit := { s.edit with design := false } }; return ""
     | "f" =>
-      -- `focus()` of an editing host: the selection moves into it (a caret at its start)
-      -- unless it is in it already
+      -- `focus()` of an editing host: the selection moves into it (a caret at its first
+      -- caret position, `Editing.firstCaret`) unless it is in it already
       if id ≥ d.size || !L4Factoidal.DOM.Editing.isEditingHost ed id then return ""
       let inside := match s.selection.bind fun k => (s.live.ranges[k]?).join with
         | some r => d.isInclusiveAncestor id r.start.node
         | none => false
       if inside then return ""
-      let r : Rng := ⟨⟨id, 0⟩, ⟨id, 0⟩⟩
+      let bp := L4Factoidal.DOM.Editing.firstCaret ed id
+      let r : Rng := ⟨bp, bp⟩
       match s.selection with
       | some k => setRange k r
       | none =>

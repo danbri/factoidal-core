@@ -135,9 +135,40 @@ def caretBefore (e : Ed) (host : NodeId) (bp : BP) : Option BP := Id.run do
       cur := prevNode d c
   return none
 
-/-- The active range after ArrowLeft or ArrowRight: a selection collapses to its start or
-end; a caret moves one character; with Shift the end (ArrowRight) or the start
-(ArrowLeft) moves. `none` when the key moves nothing. -/
+/-- The first caret position in `n`: in its first Text node, else before the first node
+that is not a container of inline content (`{}<br>`), else in the innermost first element. -/
+def firstCaret (e : Ed) (n : NodeId) : BP := Id.run do
+  let d := e.dom
+  let mut cur := n
+  for _ in [0:d.size + 1] do
+    match firstChild d cur with
+    | some c =>
+      if isText d c then return ⟨c, 0⟩
+      if !isEl d c || isHtml d c ["br", "img", "hr", "input", "select", "textarea", "button", "table"] ||
+          contentEditable d c == "false" then return ⟨cur, 0⟩
+      cur := c
+    | none => return ⟨cur, 0⟩
+  return ⟨cur, 0⟩
+
+/-- The last caret position in `n`: at the end of its last Text node, else after its last node. -/
+def lastCaret (e : Ed) (n : NodeId) : BP := Id.run do
+  let d := e.dom
+  let mut cur := n
+  for _ in [0:d.size + 1] do
+    match lastChild d cur with
+    | some c =>
+      if isText d c then return ⟨c, nodeLength d c⟩
+      if !isEl d c || isHtml d c ["br", "img", "hr", "input", "select", "textarea", "button", "table"] ||
+          contentEditable d c == "false" then
+        -- a `br` that ends the block is not a place after which one types
+        return if isHtml d c ["br"] then ⟨cur, indexOf d c⟩ else ⟨cur, nodeLength d cur⟩
+      cur := c
+    | none => return ⟨cur, nodeLength d cur⟩
+  return ⟨cur, nodeLength d cur⟩
+
+/-- The active range after ArrowLeft, ArrowRight, Home or End: a selection collapses to
+its start or end; a caret moves one character, or to an end of its block; with Shift one
+end of the range moves. `none` when the key moves nothing. -/
 def caretKey (e : Ed) (k : KeyInput) : Option Rng :=
   if !hasActive e || k.ctrl || k.cmd || k.alt then none
   else
@@ -154,6 +185,16 @@ def caretKey (e : Ed) (k : KeyInput) : Option Rng :=
         if k.shift then (caretBefore e host r.start).map fun bp => ⟨bp, r.stop⟩
         else if !r.collapsed then some ⟨r.start, r.start⟩
         else (caretBefore e host r.start).map fun bp => ⟨bp, bp⟩
+      -- Home and End go to the ends of the block of the caret (lines inside a block are
+      -- not told apart: no layout is read here)
+      | "Home" =>
+        let block := ((chain e.dom r.start.node).toList.reverse.find? fun a => isBlockNode e a || a == host).getD host
+        let bp := firstCaret e block
+        some (if k.shift then ⟨bp, r.stop⟩ else ⟨bp, bp⟩)
+      | "End" =>
+        let block := ((chain e.dom r.stop.node).toList.reverse.find? fun a => isBlockNode e a || a == host).getD host
+        let bp := lastCaret e block
+        some (if k.shift then ⟨r.start, bp⟩ else ⟨bp, bp⟩)
       | _ => none
 
 end L4Factoidal.DOM.Editing
