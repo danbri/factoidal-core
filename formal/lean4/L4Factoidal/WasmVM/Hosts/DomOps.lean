@@ -709,7 +709,7 @@ def domOpM (id op : Nat) (q : String) : Op String := do
 
 /-! ## Editing (W3C Editing APIs draft; the algorithms are `DOM.Editing`)
 
-`node_query` ops 175 to 177, served by `editOp` (`Hosts.Page` gives it the text of the
+`node_query` ops 175 to 178, served by `editOp` (`Hosts.Page` gives it the rules of the
 page's style sheets, which the editing algorithms read styles from).
 
 175 `execCommand`: `q` is the command, U+0000, the value; "1" or "0". The algorithm runs on
@@ -733,15 +733,21 @@ the `inputType`, and U+0000 and the `data` when there is one. -/
 /-- The ops of `editOp`. -/
 def editOps : List Nat := [175, 176, 177, 178]
 
+/-- The rules of the page's style sheets, in buckets (`Rendering.CSS.RuleIndex`), from
+the text of the sheets. `Hosts.Page` keeps the index of the last text, so a page's sheets
+are parsed once for all its editing commands and queries. -/
+def editIndex (sheet : String) : L4Factoidal.Rendering.CSS.RuleIndex :=
+  L4Factoidal.Rendering.CSS.RuleIndex.build
+    (if sheet.isEmpty then [] else ((L4Factoidal.Rendering.CSS.parseIn { medium := "screen" } sheet).toOption).getD [])
+
 /-- The declarations the page's style sheets give element `n`, lowest priority first: the
-author rules that match it (`Rendering.CSS.matchedRules`), ordered by importance,
-specificity and source order (CSS Cascade 4 §6.1). The user agent's rules are not here:
-`Editing.uaDecls` has the defaults that editing reads. -/
-def editSheet (rules : List L4Factoidal.Rendering.CSS.Rule) (d : Dom) (n : Nat) : L4Factoidal.DOM.Editing.Decls := Id.run do
-  if rules.isEmpty then return []
+author rules that match it (`RuleIndex.matched`: only the rules of the element's buckets
+are tried), ordered by importance, specificity and source order (CSS Cascade 4 §6.1). The
+user agent's rules are not here: `Editing.uaDecls` has the defaults that editing reads. -/
+def editSheet (ix : L4Factoidal.Rendering.CSS.RuleIndex) (d : Dom) (n : Nat) : L4Factoidal.DOM.Editing.Decls := Id.run do
   let mut out : Array (List Nat × String × String) := #[]
   let mut order := 0
-  for (origin, rule, matched) in L4Factoidal.Rendering.CSS.matchedRules d n rules do
+  for (origin, rule, matched) in ix.matched (L4Factoidal.Rendering.CSS.readKeys d) d n do
     if origin == 1 then
       let spec := matched.foldl (fun (m : Nat × Nat × Nat) sel =>
         if m.1 < sel.specificity.1 || (m.1 == sel.specificity.1 && (m.2.1 < sel.specificity.2.1 ||
@@ -749,6 +755,7 @@ def editSheet (rules : List L4Factoidal.Rendering.CSS.Rule) (d : Dom) (n : Nat) 
       for dcl in rule.declarations do
         out := out.push ([if dcl.important then 1 else 0, spec.1, spec.2.1, spec.2.2, order], dcl.property, dcl.value)
         order := order + 1
+  if out.isEmpty then return []
   let le := fun (a b : List Nat × String × String) => !(decide (b.1 < a.1))
   return ((out.toList.mergeSort le).map fun (_, p, v) => (p, v))
 
@@ -769,12 +776,10 @@ def primCommand (doc : Nat) : L4Factoidal.DOM.Editing.Prim → Command
 /-- Run an editing program on the page: the arena, the selection's range and the
 document's editing flags go in; the program's changes are run as typed commands, and its
 active range and flags are kept. -/
-def editRun {α : Type} (sheet : String) (prog : L4Factoidal.DOM.Editing.M α) : Op α := do
+def editRun {α : Type} (ix : L4Factoidal.Rendering.CSS.RuleIndex) (prog : L4Factoidal.DOM.Editing.M α) : Op α := do
   let s ← get
-  let rules := if sheet.isEmpty then [] else
-    ((L4Factoidal.Rendering.CSS.parseIn { medium := "screen" } sheet).toOption).getD []
   let sel := s.selection.bind fun k => (s.live.ranges[k]?).join
-  let ed := L4Factoidal.DOM.Editing.Ed.start s.dom sel s.edit { sheet := editSheet rules }
+  let ed := L4Factoidal.DOM.Editing.Ed.start s.dom sel s.edit { sheet := editSheet ix }
   let (a, ed) := prog.run ed
   let log := ed.log
   let size := ed.dom.size
@@ -849,13 +854,13 @@ def selModify (q : String) : Op Unit := do
         setRange rid ⟨anchor, bp⟩; setSelection (some rid) 1
     | none => pure ()
 
-def editOpM (sheet : String) (id op : Nat) (q : String) : Op String := do
+def editOpM (ix : L4Factoidal.Rendering.CSS.RuleIndex) (id op : Nat) (q : String) : Op String := do
   let b := fun (v : Bool) => if v then "1" else "0"
   match op with
   | 175 =>
     match q.splitOn "\x00" with
     | command :: rest =>
-      let (ok, ev) ← editRun sheet (L4Factoidal.DOM.Editing.execCommandWithEvent command ("\x00".intercalate rest))
+      let (ok, ev) ← editRun ix (L4Factoidal.DOM.Editing.execCommandWithEvent command ("\x00".intercalate rest))
       match ev with
       | some (host, inputType, data) =>
         return b ok ++ "\x00" ++ toString host ++ "\x00" ++ inputType ++ (match data with
@@ -868,11 +873,11 @@ def editOpM (sheet : String) (id op : Nat) (q : String) : Op String := do
     | [which, command] =>
       let command := L4Factoidal.DOM.Editing.lower command
       match which with
-      | "e" => return b (← editRun sheet (L4Factoidal.DOM.Editing.queryEnabled command))
-      | "i" => return b (← editRun sheet (L4Factoidal.DOM.Editing.queryIndeterm command))
-      | "s" => return b (← editRun sheet (L4Factoidal.DOM.Editing.queryState command))
+      | "e" => return b (← editRun ix (L4Factoidal.DOM.Editing.queryEnabled command))
+      | "i" => return b (← editRun ix (L4Factoidal.DOM.Editing.queryIndeterm command))
+      | "s" => return b (← editRun ix (L4Factoidal.DOM.Editing.queryState command))
       | "u" => return b (L4Factoidal.DOM.Editing.isSupported command)
-      | "v" => editRun sheet (L4Factoidal.DOM.Editing.queryValue command)
+      | "v" => editRun ix (L4Factoidal.DOM.Editing.queryValue command)
       | _ => throw (-2)
     | _ => throw (-2)
   | 178 => selModify q; return ""
@@ -905,9 +910,9 @@ def editOpM (sheet : String) (id op : Nat) (q : String) : Op String := do
     | _ => throw (-2)
   | _ => throw (-2)
 
-/-- Run editing op `op` with the text of the page's style sheets. -/
-def editOp (s : State) (sheet : String) (id op : Nat) (q : String) : State × Except Int String :=
-  match (editOpM sheet id op q).run s with
+/-- Run editing op `op` with the rules of the page's style sheets. -/
+def editOp (s : State) (ix : L4Factoidal.Rendering.CSS.RuleIndex) (id op : Nat) (q : String) : State × Except Int String :=
+  match (editOpM ix id op q).run s with
   | .ok (a, s') => (s', .ok a)
   | .error e => (s, .error e)
 
@@ -915,19 +920,17 @@ def editOp (s : State) (sheet : String) (id op : Nat) (q : String) : State × Ex
 
 /-- Run the editing command of a key: the state after it, whether the action was taken,
 and the `input` event to fire (host, `inputType`, `data`). -/
-def editKey (s : State) (sheet command value : String) :
+def editKey (s : State) (ix : L4Factoidal.Rendering.CSS.RuleIndex) (command value : String) :
     State × Bool × Option (Nat × String × Option String) :=
-  match (editRun sheet (L4Factoidal.DOM.Editing.execCommandWithEvent command value)).run s with
+  match (editRun ix (L4Factoidal.DOM.Editing.execCommandWithEvent command value)).run s with
   | .ok ((ok, ev), s') => (s', ok, ev)
   | .error _ => (s, false, none)
 
 /-- The target range of the `beforeinput` event of a key's editing command
 (`Editing.targetRange`): the page is not changed. -/
-def editTarget (s : State) (sheet command value : String) : Option Rng :=
-  let rules := if sheet.isEmpty then [] else
-    ((L4Factoidal.Rendering.CSS.parseIn { medium := "screen" } sheet).toOption).getD []
+def editTarget (s : State) (ix : L4Factoidal.Rendering.CSS.RuleIndex) (command value : String) : Option Rng :=
   let ed := L4Factoidal.DOM.Editing.Ed.start s.dom (s.selection.bind fun k => (s.live.ranges[k]?).join) s.edit
-    { sheet := editSheet rules }
+    { sheet := editSheet ix }
   ((L4Factoidal.DOM.Editing.targetRange command value).run ed).1
 
 /-- ArrowLeft or ArrowRight in an editing host: the selection moves. -/
