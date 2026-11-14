@@ -172,9 +172,8 @@ def kindOf (property : String) : Value.Kind :=
       "border-bottom-left-radius", "border-bottom-right-radius", "tab-size", "text-decoration-thickness",
       "block-size", "inline-size", "min-block-size", "min-inline-size", "max-block-size", "max-inline-size",
       "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
-      "stroke-width", "stroke-miterlimit", "r", "rx", "ry", "font-size-adjust", "border-image-width",
-      "border-image-outset", "mask-border-width", "mask-border-outset", "row-rule-width", "zoom",
-      "background-size", "mask-size", "contain-intrinsic-width", "contain-intrinsic-height",
+      "stroke-width", "stroke-miterlimit", "r", "rx", "ry", "font-size-adjust", "row-rule-width", "zoom",
+      "contain-intrinsic-width", "contain-intrinsic-height",
       "scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left",
       "font-stretch"].contains property then .nonNegative
   else if ["z-index", "order"].contains property then .integer
@@ -185,9 +184,23 @@ def kindOf (property : String) : Value.Kind :=
   else if property == "visibility" then .visibility
   else if property == "transform" then .transformList
   else if property == "filter" || property == "backdrop-filter" then .filterList
-  else if property == "box-shadow" || property == "text-shadow" then .shadowList
+  else if property == "box-shadow" then .shadowList 4
+  else if property == "text-shadow" then .shadowList 3
   else if property == "translate" then .translate
   else if property == "scale" then .scale
+  else if property == "rotate" then .rotate
+  else if ["border-image-slice", "border-image-width", "border-image-outset", "mask-border-slice",
+      "mask-border-width", "mask-border-outset"].contains property then .sides
+  else if property == "grid-template-columns" || property == "grid-template-rows" then .gridTracks
+  else if ["background-position", "background-position-x", "background-position-y", "background-size",
+      "mask-position", "mask-size", "-webkit-mask-position", "-webkit-mask-size"].contains property then .repeatable
+  else if property == "aspect-ratio" then .ratio
+  else if property == "offset-rotate" then .offsetRotate
+  else if property == "clip-path" || property == "shape-outside" || property == "offset-path" then .shape
+  -- images, counters and the clip margin do not interpolate (CSS Images 3 §6, CSS Lists 3 §4)
+  else if ["border-image-source", "mask-border-source", "list-style-image", "background-image", "mask-image",
+      "-webkit-mask-image", "content", "cursor", "counter-increment", "counter-reset", "counter-set",
+      "overflow-clip-margin"].contains property then .discrete
   else if property == "display" || property == "overlay" then .avoid "none"
   else if property == "content-visibility" then .avoid "hidden"
   else .generic

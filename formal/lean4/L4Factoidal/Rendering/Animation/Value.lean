@@ -203,7 +203,10 @@ def tokText : Tok → String
   | .num n => Fix.formatCss n
   | .dim n u => Fix.formatCss n ++ u
   | .lp px pct =>
-    if px < 0 then s!"calc({Fix.formatCss pct}% - {Fix.formatCss (-px)}px)"
+    -- with no length part the value is the percentage; with a 0% part it stays a
+    -- `calc()`, which depends on the percentage basis (as browsers serialize it)
+    if px == 0 then Fix.formatCss pct ++ "%"
+    else if px < 0 then s!"calc({Fix.formatCss pct}% - {Fix.formatCss (-px)}px)"
     else s!"calc({Fix.formatCss pct}% + {Fix.formatCss px}px)"
   | .color r g b a =>
     if a ≥ one then s!"rgb({channel r}, {channel g}, {channel b})"
@@ -306,13 +309,35 @@ inductive Kind where
   /-- A list of filter functions (Filter Effects 1 §2.1): as transform lists, with each
   function's own neutral value and range. -/
   | filterList
-  /-- A comma list of shadows (CSS Backgrounds 3 §6.2.1): the shorter list is padded with
-  transparent shadows of zero size; a blur radius is not negative. -/
-  | shadowList
+  /-- A comma list of shadows (CSS Backgrounds 3 §6.2.1) of `lengths` lengths each (4 for
+  `box-shadow`, 3 for `text-shadow`): the shorter list is padded with transparent shadows
+  of zero size; a blur radius is not negative. -/
+  | shadowList (lengths : Nat)
   /-- `translate` (CSS Transforms 2 §5): up to three lengths; missing ones are 0. -/
   | translate
   /-- `scale` (CSS Transforms 2 §5): up to three numbers; missing ones are the first, then 1. -/
   | scale
+  /-- `rotate` (CSS Transforms 2 §5): an angle, about one axis; `none` is 0 about the
+  other value's axis. -/
+  | rotate
+  /-- One to four values for the four sides, with an optional `fill` (`border-image-slice`,
+  `border-image-width`, `border-image-outset` and the `mask-border-*` ones): each side by
+  itself, none below 0. -/
+  | sides
+  /-- Grid track lists (CSS Grid 2 §7.2.4): lists of one shape; each track size by itself,
+  discrete where two sizes do not combine; none below 0. -/
+  | gridTracks
+  /-- A comma list that repeats (CSS Backgrounds 3 §3.6.1 "repeatable list"): both lists are
+  repeated to their least common multiple. -/
+  | repeatable
+  /-- A ratio (CSS Sizing 4 §5.1 `aspect-ratio`): by the logarithm of the ratio. -/
+  | ratio
+  /-- `offset-rotate` (Motion Path 1 §4.5): `auto` or not, and an angle; `reverse` is
+  `auto` with 180deg more. -/
+  | offsetRotate
+  /-- Basic shapes (CSS Shapes 1 §3.2): component-wise, but a circle or an ellipse with a
+  keyword radius does not interpolate. -/
+  | shape
   deriving DecidableEq, Repr, Inhabited
 
 /-- A number of a non-negative kind. -/
@@ -529,6 +554,121 @@ def scaleOf (v : List Tok) : Option (Int × Int × Int) :=
 def scaleText (x y z : Int) : List Tok :=
   if z == one then (if x == y then [.num x] else [.num x, .num y]) else [.num x, .num y, .num z]
 
+/-- A shadow with `n` lengths: the blur radius and the spread distance a shadow leaves out
+are 0. -/
+def shadowFull (n : Nat) (item : List Tok) : List Tok := Id.run do
+  let dims := (item.filter fun t => match t with | .dim _ _ => true | .lp _ _ => true | _ => false).length
+  if dims ≥ n || dims == 0 then return item
+  -- after the last length
+  let mut out : Array Tok := #[]
+  let mut seen := 0
+  for t in item do
+    out := out.push t
+    match t with
+    | .dim _ _ | .lp _ _ =>
+      seen := seen + 1
+      if seen == dims then
+        for _ in [0:n - dims] do out := out.push (.dim 0 "px")
+    | _ => pure ()
+  return out.toList
+
+/-- A filter function with its argument: one left out is the function's default (Filter
+Effects 1 §2: 1 for the amounts, 0px for `blur`, 0deg for `hue-rotate`). -/
+def filterFull (item : List Tok) : List Tok :=
+  match item with
+  | [.op name, .close] =>
+    if name == "blur" then [.op name, .dim 0 "px", .close]
+    else if name == "hue-rotate" then [.op name, .dim 0 "deg", .close]
+    else if ["brightness", "contrast", "opacity", "saturate", "grayscale", "invert", "sepia"].contains name then
+      [.op name, .num one, .close]
+    else item
+  | _ => item
+
+/-- `rotate` as an axis (tokens before the angle) and an angle in degrees; `none` is no
+axis and 0. -/
+def rotateOf (v : List Tok) : Option (List Tok × Int) :=
+  if isNone v then some ([.ident "none"], 0)
+  else match v.reverse with
+    | .dim a "deg" :: axis => some (axis.reverse, a)
+    | _ => none
+
+/-- Up to four values for the sides as four, and whether `fill` is there (CSS Backgrounds
+3 §6.3: one value is all sides, two are top/bottom and left/right, three leave left as
+right). -/
+def sidesOf (v : List Tok) : Option (Tok × Tok × Tok × Tok × Bool) :=
+  let fill := v.contains (.ident "fill")
+  match v.filter (· != .ident "fill") with
+  | [a] => some (a, a, a, a, fill)
+  | [a, b] => some (a, b, a, b, fill)
+  | [a, b, c] => some (a, b, c, b, fill)
+  | [a, b, c, d] => some (a, b, c, d, fill)
+  | _ => none
+
+/-- Four sides in their shortest form, with `fill` after them. -/
+def sidesText (t r b l : Tok) (fill : Bool) : List Tok :=
+  let vs := if l == r then (if b == t then (if r == t then [t] else [t, r]) else [t, r, b]) else [t, r, b, l]
+  if fill then vs ++ [.ident "fill"] else vs
+
+/-- Two track lists of one shape at progress `p`: the parentheses, commas and slashes must
+agree; a pair of sizes that does not combine is the nearer one (CSS Grid 2 §7.2.4). -/
+def lerpLoose (p : Int) (a b : List Tok) : Option (List Tok) :=
+  if a.length != b.length then none else
+  (a.zip b).mapM fun (x, y) =>
+    match x, y with
+    | .op n, .op m => if n == m then some x else none
+    | .op _, _ | _, .op _ => none
+    | .close, .close => some x
+    | .close, _ | _, .close => none
+    | .comma, .comma => some x
+    | .comma, _ | _, .comma => none
+    | .slash, .slash => some x
+    | .slash, _ | _, .slash => none
+    | _, _ => match lerpTok p x y with
+      | some t => some t
+      | none => some (if p < half then x else y)
+
+/-- The greatest common divisor, by Euclid's steps (at most `fuel`). -/
+def gcdGo : Nat → Nat → Nat → Nat
+  | 0, a, _ => a
+  | fuel + 1, a, b => if b == 0 then a else gcdGo fuel b (a % b)
+
+/-- A list repeated to `n` items. -/
+def repeatTo {α : Type} (n : Nat) (xs : List α) : List α :=
+  if xs.isEmpty then [] else (List.range n).filterMap fun i => xs[i % xs.length]?
+
+/-- Two comma lists repeated to their least common multiple (at most 64 items). -/
+def repeated (a b : List (List Tok)) : Option (List (List Tok) × List (List Tok)) :=
+  if a.isEmpty || b.isEmpty then none
+  else
+    let n := a.length * b.length / gcdGo 64 a.length b.length
+    if n > 64 then none else some (repeatTo n a, repeatTo n b)
+
+/-- A ratio `w / h` (or one number, over 1) as a `Float`; none when it is not a ratio or
+is not positive. -/
+def ratioOf (v : List Tok) : Option Float :=
+  let f := fun (n : Int) => Float.ofInt n / Float.ofInt Fix.scale
+  match v with
+  | [.num a] => if a > 0 then some (f a) else none
+  | [.num a, .slash, .num b] => if a > 0 && b > 0 then some (f a / f b) else none
+  | _ => none
+
+/-- `offset-rotate` as whether it follows the path and its angle in degrees. -/
+def offsetRotateOf (v : List Tok) : Option (Bool × Int) :=
+  match v with
+  | [.ident "auto"] => some (true, 0)
+  | [.ident "reverse"] => some (true, Fix.ofInt 180)
+  | [.ident "auto", .dim a "deg"] | [.dim a "deg", .ident "auto"] => some (true, a)
+  | [.ident "reverse", .dim a "deg"] | [.dim a "deg", .ident "reverse"] => some (true, a + Fix.ofInt 180)
+  | [.dim a "deg"] => some (false, a)
+  | _ => none
+
+def offsetRotateText (auto : Bool) (a : Int) : List Tok :=
+  if auto then [.ident "auto", .dim a "deg"] else [.dim a "deg"]
+
+/-- The tokens that follow each `repeat(`: the counts of a track list. -/
+def repeatHeads (v : List Tok) : List Tok :=
+  (v.zip (v.drop 1)).filterMap fun (x, y) => if x == .op "repeat" then some y else none
+
 /-- The interpolation of a kind that is a list or has components to fill in; none when
 the values do not interpolate. -/
 def lerpKind (k : Kind) (p : Int) (a b : Value) : Option Value :=
@@ -536,10 +676,12 @@ def lerpKind (k : Kind) (p : Int) (a b : Value) : Option Value :=
   | .transformList =>
     (zipItems (lerpList p) transformIdentity (if isNone a then [] else items a) (if isNone b then [] else items b)).map joinItems
   | .filterList =>
-    (zipItems (lerpList p) filterNeutral (if isNone a then [] else items a) (if isNone b then [] else items b)).map
+    (zipItems (lerpList p) filterNeutral
+      (if isNone a then [] else (items a).map filterFull) (if isNone b then [] else (items b).map filterFull)).map
       fun r => joinItems (r.map filterClamp)
-  | .shadowList =>
-    (zipItems (lerpList p) shadowNeutral (if isNone a then [] else commaItems a) (if isNone b then [] else commaItems b)).map
+  | .shadowList n =>
+    (zipItems (lerpList p) shadowNeutral
+      (if isNone a then [] else (commaItems a).map (shadowFull n)) (if isNone b then [] else (commaItems b).map (shadowFull n))).map
       fun r => joinCommas (r.map shadowClamp)
   | .translate =>
     match translateOf a b, translateOf b a with
@@ -551,6 +693,47 @@ def lerpKind (k : Kind) (p : Int) (a b : Value) : Option Value :=
   | .scale =>
     match scaleOf a, scaleOf b with
     | some (x, y, z), some (x', y', z') => some (scaleText (Fix.lerp x x' p) (Fix.lerp y y' p) (Fix.lerp z z' p))
+    | _, _ => none
+  | .rotate =>
+    match rotateOf a, rotateOf b with
+    | some (ax, x), some (bx, y) =>
+      -- one axis: the same, or `none` beside an axis
+      let axis := if ax == bx then some ax else if ax == [.ident "none"] then some bx else if bx == [.ident "none"] then some ax else none
+      axis.map fun ax => (if ax == [.ident "none"] then [] else ax) ++ [.dim (Fix.lerp x y p) "deg"]
+    | _, _ => none
+  | .sides =>
+    match sidesOf a, sidesOf b with
+    | some (t, r, bo, l, f), some (t', r', bo', l', f') =>
+      if f != f' then none else
+      match lerpTok p t t', lerpTok p r r', lerpTok p bo bo', lerpTok p l l' with
+      | some x1, some x2, some x3, some x4 => some (sidesText (clampTok0 x1) (clampTok0 x2) (clampTok0 x3) (clampTok0 x4) f)
+      | _, _, _, _ => none
+    | _, _ => none
+  | .gridTracks =>
+    -- CSS Grid 2 §7.2.4: lists with an auto-repeat, or whose repeats differ, do not interpolate
+    let heads := repeatHeads a
+    if heads != repeatHeads b || heads.any (fun t => t == .ident "auto-fill" || t == .ident "auto-fit") then none
+    else (lerpLoose p a b).map fun r => r.map clampTok0
+  | .offsetRotate =>
+    match offsetRotateOf a, offsetRotateOf b with
+    | some (f, x), some (g, y) => if f == g then some (offsetRotateText f (Fix.lerp x y p)) else none
+    | _, _ => none
+  | .shape =>
+    let keyword := fun (v : List Tok) => v.any fun t =>
+      t == .ident "closest-side" || t == .ident "farthest-side" || t == .ident "closest-corner" || t == .ident "farthest-corner"
+    if keyword a || keyword b then none else lerpList p a b
+  | .repeatable =>
+    match repeated (commaItems a) (commaItems b) with
+    | some (xs, ys) => (zipItems (lerpList p) (fun _ => none) xs ys).map joinCommas
+    | none => none
+  | .ratio =>
+    match ratioOf a, ratioOf b with
+    | some x, some y =>
+      let t := Float.ofInt p / Float.ofInt Fix.scale
+      let r := Float.exp (Float.log x + (Float.log y - Float.log x) * t)
+      if r.isFinite && r > 0 then
+        some [.num ((r * Float.ofInt Fix.scale).round.toInt64.toInt), .slash, .num one]
+      else none
     | _, _ => none
   | _ => (lerpList p a b).map (finish k)
 
@@ -619,6 +802,19 @@ def addGo : List Tok → List Tok → List Tok → Option (List Tok)
 
 def addList (a b : List Tok) : Option (List Tok) := addGo a b []
 
+/-- As `lerpLoose`, for addition: a pair that does not add is the second value's. -/
+def addLoose (a b : List Tok) : Option (List Tok) :=
+  if a.length != b.length then none else
+  (a.zip b).mapM fun (x, y) =>
+    match x, y with
+    | .op n, .op m => if n == m then some x else none
+    | .op _, _ | _, .op _ => none
+    | .close, .close => some x
+    | .close, _ | _, .close => none
+    | _, _ => match addTok x y with
+      | some t => some t
+      | none => some y
+
 /-- `x + y - n` of two components and the neutral component `n` between them (the sum
 of two filter amounts counts the neutral value once). -/
 def accTok (n x y : Tok) : Option Tok :=
@@ -645,8 +841,33 @@ def add (k : Kind) (underlying value : Value) : Value :=
   | .discrete | .visibility | .avoid _ => value
   | .transformList | .filterList =>
     joinItems ((if isNone underlying then [] else items underlying) ++ (if isNone value then [] else items value))
-  | .shadowList =>
+  | .shadowList _ =>
     joinCommas ((if isNone underlying then [] else commaItems underlying) ++ (if isNone value then [] else commaItems value))
+  | .rotate =>
+    match rotateOf underlying, rotateOf value with
+    | some (ax, x), some (bx, y) =>
+      let axis := if ax == bx then some ax else if ax == [.ident "none"] then some bx else if bx == [.ident "none"] then some ax else none
+      match axis with
+      | some ax => (if ax == [.ident "none"] then [] else ax) ++ [.dim (x + y) "deg"]
+      | none => value
+    | _, _ => value
+  | .sides =>
+    match sidesOf underlying, sidesOf value with
+    | some (t, r, bo, l, f), some (t', r', bo', l', f') =>
+      match addTok t t', addTok r r', addTok bo bo', addTok l l' with
+      | some x1, some x2, some x3, some x4 => if f == f' then sidesText x1 x2 x3 x4 f else value
+      | _, _, _, _ => value
+    | _, _ => value
+  | .gridTracks => (addLoose underlying value).getD value
+  | .repeatable =>
+    match repeated (commaItems underlying) (commaItems value) with
+    | some (xs, ys) => ((zipItems addList (fun _ => none) xs ys).map joinCommas).getD value
+    | none => value
+  | .ratio | .shape => value
+  | .offsetRotate =>
+    match offsetRotateOf underlying, offsetRotateOf value with
+    | some (f, x), some (g, y) => if f == g then offsetRotateText f (x + y) else value
+    | _, _ => value
   | .translate =>
     match translateOf underlying value, translateOf value underlying with
     | some (x, y, z), some (x', y', z') =>
@@ -677,9 +898,10 @@ def accumulate (k : Kind) (underlying value : Value) : Value :=
         (if isNone underlying then [] else items underlying) (if isNone value then [] else items value) with
     | some r => joinItems r
     | none => value
-  | .shadowList =>
+  | .shadowList n =>
     match zipItems addList shadowNeutral
-        (if isNone underlying then [] else commaItems underlying) (if isNone value then [] else commaItems value) with
+        (if isNone underlying then [] else (commaItems underlying).map (shadowFull n))
+        (if isNone value then [] else (commaItems value).map (shadowFull n)) with
     | some r => joinCommas r
     | none => value
   | .scale =>
@@ -845,9 +1067,9 @@ private def at_ (k : Kind) (a b : String) (p : Int) : String := toText (interpol
 #guard parse "--x" == [.ident "--x"]
 #guard at_ .generic "10px" "20px" 300000000 == "13px"
 #guard at_ .generic "10px" "20px" (-300000000) == "7px"
-#guard at_ .generic "0px" "100%" half == "calc(50% + 0px)"
+#guard at_ .generic "0px" "100%" half == "50%"
 #guard at_ .generic "10px" "100%" 0 == "calc(0% + 10px)"
-#guard at_ .generic "10px" "100%" one == "calc(100% + 0px)"
+#guard at_ .generic "10px" "100%" one == "100%"
 #guard at_ .generic "10px 20px 30px" "20% 30% 40px" 0 == "calc(0% + 10px) calc(0% + 20px) 30px"
 #guard at_ .generic "repeat(2, 1fr 20px)" "repeat(2, 3fr 40px)" half == "repeat(2, 2fr 30px)"
 #guard at_ .generic "repeat(2, 1fr)" "repeat(3, 1fr)" 400000000 == "repeat(2, 1fr)"
@@ -889,8 +1111,32 @@ private def at_ (k : Kind) (a b : String) (p : Int) : String := toText (interpol
 #guard at_ .filterList "brightness(0.5)" "none" (one + one) == "brightness(1.5)"
 #guard at_ .filterList "grayscale(0)" "grayscale(1)" (one + half) == "grayscale(1)"
 #guard at_ .filterList "none" "drop-shadow(rgb(0, 128, 0) 20px 10px)" half == "drop-shadow(rgba(0, 128, 0, 0.5) 10px 5px)"
-#guard at_ .shadowList "none" "rgb(0, 0, 0) 20px 20px 20px 20px" 300000000 == "rgba(0, 0, 0, 0.3) 6px 6px 6px 6px"
-#guard at_ .shadowList "rgb(0, 0, 0) 15px 10px 5px" "rgb(255, 165, 0) -15px -10px 25px" (-300000000) == "rgb(0, 0, 0) 24px 16px 0px"
+#guard at_ (.shadowList 4) "none" "rgb(0, 0, 0) 20px 20px 20px 20px" 300000000 == "rgba(0, 0, 0, 0.3) 6px 6px 6px 6px"
+#guard at_ (.shadowList 3) "rgb(0, 0, 0) 15px 10px 5px" "rgb(255, 165, 0) -15px -10px 25px" (-300000000) == "rgb(0, 0, 0) 24px 16px 0px"
+#guard at_ (.shadowList 4) "rgba(255, 255, 0, 0.5) 10px 20px" "none" 600000000 == "rgba(255, 255, 0, 0.2) 4px 8px 0px 0px"
+#guard at_ .filterList "contrast(0)" "contrast()" (one + half) == "contrast(1.5)"
+#guard at_ .rotate "none" "30deg" 750000000 == "22.5deg"
+#guard at_ .rotate "x 10deg" "x 50deg" half == "x 30deg"
+#guard at_ .rotate "x 10deg" "y 50deg" 400000000 == "x 10deg"
+#guard at_ .sides "190% 180% 290% 280%" "90% 80%" 250000000 == "165% 155% 240% 230%"
+#guard at_ .sides "100 fill" "200 300 500 fill" one == "200 300 500 fill"
+#guard at_ .sides "10" "30" half == "20"
+#guard at_ .gridTracks "1fr 1fr 1fr" "2fr auto 2fr" 600000000 == "1.6fr auto 1.6fr"
+#guard at_ .gridTracks "minmax(10px, 1fr) minmax(20px, 2fr)" "minmax(20px, 2fr) minmax(30px, auto)" 400000000
+  == "minmax(14px, 1.4fr) minmax(24px, 2fr)"
+#guard at_ .gridTracks "1fr 1fr" "1fr" 400000000 == "1fr 1fr"
+#guard at_ .repeatable "0px 0px, 80px 0px" "40px 40px, 80px 80px, 0px 80px" half
+  == "20px 20px, 80px 40px, 0px 40px, 60px 20px, 40px 40px, 40px 40px"
+#guard at_ .offsetRotate "auto 10deg" "reverse -130deg" one == "auto 50deg"
+#guard at_ .offsetRotate "reverse -170deg" "reverse -130deg" 300000000 == "auto 22deg"
+#guard at_ .offsetRotate "auto" "20deg" 400000000 == "auto"
+#guard at_ .gridTracks "1fr repeat(2, 2fr 30px) 1fr" "2fr repeat(3, 3fr 40px) 2fr" 400000000 == "1fr repeat(2, 2fr 30px) 1fr"
+#guard at_ .gridTracks "repeat(auto-fill, 10px)" "repeat(auto-fill, 30px)" 400000000 == "repeat(auto-fill, 10px)"
+#guard at_ .shape "circle(farthest-side at 25px 75%)" "circle(farthest-side at 50px 50%)" 400000000 == "circle(farthest-side at 25px 75%)"
+#guard at_ .shape "circle(10px at 25px 75%)" "circle(20px at 50px 50%)" half == "circle(15px at 37.5px 62.5%)"
+#guard at_ .ratio "1 / 2" "2 / 1" half == "1 / 1"
+#guard at_ .ratio "0.5" "2" 0 == "0.5 / 1"
+#guard toText (add .sides (parse "100 200 300 400 fill") (parse "100 fill")) == "200 300 400 500 fill"
 #guard at_ .translate "none" "100px" 250000000 == "25px"
 #guard at_ .translate "0px" "-100px -50px 100px" 750000000 == "-75px -37.5px 75px"
 #guard at_ .translate "none" "8px 80% 800px" 0 == "0px 0%"
@@ -901,7 +1147,7 @@ private def at_ (k : Kind) (a b : String) (p : Int) : String := toText (interpol
 #guard toText (accumulate .filterList (parse "brightness(0.25)") (parse "brightness(0.5)")) == "brightness(-0.25)"
 #guard toText (add .scale (parse "2 1") (parse "3 1")) == "6 1"
 #guard toText (add .translate (parse "none") (parse "100px")) == "100px"
-#guard toText (add .shadowList (parse "rgb(10, 20, 30) 1px 2px 3px 4px") (parse "rgb(100, 100, 100) 10px 20px 30px 40px"))
+#guard toText (add (.shadowList 4) (parse "rgb(10, 20, 30) 1px 2px 3px 4px") (parse "rgb(100, 100, 100) 10px 20px 30px 40px"))
   == "rgb(10, 20, 30) 1px 2px 3px 4px, rgb(100, 100, 100) 10px 20px 30px 40px"
 #guard interpolable .generic (parse "10px") (parse "50%")
 #guard !interpolable .generic (parse "10px") (parse "auto")
