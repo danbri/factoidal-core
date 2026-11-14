@@ -134,11 +134,29 @@ def action (command value : String) : M Bool := do
       | some r => return r
       | none => return false
 
+/-- The elements with no content (HTML §13.1.2 "void elements"). -/
+def voidNames : List String :=
+  ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]
+
+/-- A boundary point inside a void element is the point just before the element: nothing
+can be put in it (browsers edit before it). -/
+def leaveVoid (d : Dom) (bp : BP) : BP :=
+  if isHtml d bp.node voidNames then
+    match parentOf d bp.node with
+    | some p => ⟨p, indexOf d bp.node⟩
+    | none => bp
+  else bp
+
 /-- `document.execCommand(command, showUI, value)`: the command name in any case. -/
 def execCommand (command value : String) : M Bool := do
   let command := lower command
   if !isSupported command then return false
   if !(← rd fun e => isEnabled e command) then return false
+  if !miscCommands.contains command then
+    let e ← get
+    let r := activeOf e
+    let r' : Rng := ⟨leaveVoid e.dom r.start, leaveVoid e.dom r.stop⟩
+    if r' != r then setActive r'
   action command value
 
 /-- Unsupported. Says: `execCommand` of a command that is not supported answers false
