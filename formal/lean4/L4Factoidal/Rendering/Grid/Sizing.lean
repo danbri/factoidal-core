@@ -681,11 +681,14 @@ theorem sizeTracks_le_max (tracks : Array TrackFn) (gap : Nat) (items : Array Co
   simp only [sizeTracks]
   have h0 := initBase_fixed tracks i u hmin
   have e4 : ∀ b c, (raise tracks (fun t => t.autoMax) false b c).getD i 0 = b.getD i 0 :=
-    fun b c => raise_eq_of_not_ok _ _ _ _ _ i (by simp [TrackFn.autoMax, hmax])
+    fun b c => raise_eq_of_not_ok _ _ _ _ _ i
+      (by show TrackFn.autoMax (tracks.getD i default) = false; unfold TrackFn.autoMax; rw [hmax])
   have e3 : ∀ b c, (raise tracks (fun t => t.isFlexible) false b c).getD i 0 = b.getD i 0 :=
-    fun b c => raise_eq_of_not_ok _ _ _ _ _ i (by simp [TrackFn.isFlexible, hmax])
+    fun b c => raise_eq_of_not_ok _ _ _ _ _ i
+      (by show TrackFn.isFlexible (tracks.getD i default) = false; unfold TrackFn.isFlexible; rw [hmax])
   have e1 : ∀ b c, (raise tracks (fun t => !t.min.isFixed) false b c).getD i 0 = b.getD i 0 :=
-    fun b c => raise_eq_of_not_ok _ _ _ _ _ i (by simp [MinFn.isFixed, hmin])
+    fun b c => raise_eq_of_not_ok _ _ _ _ _ i
+      (by show (!(tracks.getD i default).min.isFixed) = false; rw [hmin]; rfl)
   rw [e4, e3]
   apply raise_le_fixed _ _ _ _ i v hmax
   rw [e1, h0]
