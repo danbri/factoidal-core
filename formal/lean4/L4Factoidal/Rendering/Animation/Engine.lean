@@ -129,6 +129,8 @@ structure Access where
   candidates : List Nat
   /-- The text of the page's style sheets. -/
   sheet : Unit → String
+  /-- The longhands of a property name: those of a shorthand, or the name itself. -/
+  longhands : String → List String := fun p => [p]
 
 namespace State
 
@@ -319,7 +321,10 @@ whose end value is no longer the property's value is cancelled, and replaced fro
 current value when the new value interpolates with it. -/
 def updateTransitions (s : State) (ac : Access) (e : Nat) : State := Id.run do
   let connected := ac.connected e
-  let specs := if connected then Css.transitions (ac.decls e) else []
+  -- a transition of a shorthand is one of each of its longhands (CSS Transitions 1 §2.1)
+  let specs := (if connected then Css.transitions (ac.decls e) else []).flatMap fun t =>
+    if t.property == "all" || t.property == "none" then [t]
+    else (ac.longhands t.property).map fun l => { t with property := l }
   let mut s := s
   let running := owned s e isCssTransition
   -- running transitions: keep, cancel or replace

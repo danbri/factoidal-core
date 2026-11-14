@@ -1491,11 +1491,17 @@ def animatedIndex (animated : List (Nat × String × String × Bool)) : Std.Hash
   animated.foldl (fun m (id, property, value, transition) =>
     let old := m.getD id []
     let origin := if transition then 3 else 2
-    let d : Declaration := ⟨property, value, transition⟩
+    -- as the declarations of a style sheet: a shorthand of the profile is its longhands
+    -- (a custom property keeps its name as written)
+    let ds : List Declaration :=
+      if property.startsWith "--" then [⟨property, value, transition⟩]
+      else match declarations (property ++ ":" ++ value) with
+        | .ok ds => if ds.isEmpty then [⟨property, value, transition⟩] else ds.map fun d => { d with important := transition }
+        | .error _ => [⟨property, value, transition⟩]
     let (mine, others) := old.partition (·.1 == origin)
     let rule : Rule := match mine with
-      | (_, r, _) :: _ => { r with declarations := r.declarations ++ [d] }
-      | [] => { selectors := [any], declarations := [d] }
+      | (_, r, _) :: _ => { r with declarations := r.declarations ++ ds }
+      | [] => { selectors := [any], declarations := ds }
     m.insert id (others ++ [(origin, rule, [any])])) {}
 
 /-- `matchesOf` with the animated values of `state` after the rules of each element. A
