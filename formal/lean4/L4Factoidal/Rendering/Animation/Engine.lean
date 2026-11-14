@@ -396,11 +396,13 @@ def ordered (s : State) (keep : Nat → Bool := fun _ => true) : List (Nat × An
 /-- Web Animations 1 §5.4.2 the effect stack: each animation in composite order gives
 the value of each property of its keyframes at its progress, over the value below it
 (the computed style without animations at the bottom). The answer is the top of each
-stack. -/
-def overrides (s : State) (ac : Access) : List Override := Id.run do
+stack. `keep` picks the target elements: the stack of an
+element reads that element's animations alone, so the answer for some elements is the
+part of the whole answer on those elements. -/
+def overridesWhere (s : State) (ac : Access) (keep : Nat → Bool) : List Override := Id.run do
   let mut stack : Std.HashMap (Nat × String) (Value × Bool) := {}
   let mut keys : Array (Nat × String) := #[]
-  for (_, a) in ordered s ac.connected do
+  for (_, a) in ordered s (fun t => ac.connected t && keep t) do
     let some eff := s.effectOf a | continue
     let some e := eff.target | continue
     let some p := s.progressOf a | continue
@@ -421,6 +423,9 @@ def overrides (s : State) (ac : Access) : List Override := Id.run do
   return keys.toList.filterMap fun k =>
     (stack[k]?).map fun (v, t) => { node := k.1, property := k.2, value := Value.toText v, transition := t }
 
+/-- The effect stack of every element (`overridesWhere`). -/
+def overrides (s : State) (ac : Access) : List Override := overridesWhere s ac fun _ => true
+
 /-- The state with the animated values of this style change noted (`lastAnimated`). -/
 def noteAnimated (s : State) (ovs : List Override) : State :=
   { s with lastAnimated := ovs.filterMap fun o => if o.transition then none else some (o.node, o.property) }
@@ -437,6 +442,24 @@ def styleChange (s : State) (ac : Access) : State := Id.run do
     s := updateAnimations s ac e
     s := updateTransitions s ac e
   return s
+
+/-- A style change in which only the styles of the elements that `keep` holds of can
+have changed, and the sheets are as they were: the CSS animations and the transitions of
+`elements` (those of them that declare one now) and of the owners of live ones among the
+kept. The other elements' animations stay as they are: their declarations and their
+before-change and after-change styles are the same. -/
+def styleChangeOn (s : State) (ac : Access) (keep : Nat → Bool) (elements : List Nat) : State :=
+  let owners := s.liveCss.filterMap fun i =>
+    (s.anims[i]?).bind fun a => if a.dead then none else a.owner.bind fun o => if keep o then some o else none
+  ((elements ++ owners).eraseDups).foldl (fun s e => updateTransitions (updateAnimations s ac e) ac e) s
+
+/-- Kind: correctness (the empty case). Says: a style change that names no element and
+finds no live CSS animation or transition leaves the state as it is. Does not say: that a
+style change of some elements equals the whole style change when only those elements
+changed (tested below, not proved). -/
+theorem styleChangeOn_none (s : State) (ac : Access) (keep : Nat → Bool) (h : s.liveCss = []) :
+    styleChangeOn s ac keep [] = s := by
+  simp [styleChangeOn, h]
 
 /-- The callback number of the animation frame the engine asks for (the page's script
 objects answer it with op 67). -/
@@ -569,6 +592,25 @@ private def acA : Access := acOf [(5, [("width", "50px")])]
 #guard (styleChange (styleChange {} acA) acA).anims.size == 1
 -- the name leaves: cancelled
 #guard overrides (styleChange (styleChange {} acA) (acOf [(5, [("width", "50px")])] [] "")) (acOf [(5, [("width", "50px")])] [] "") == []
+-- a style change of one element (`styleChangeOn`) and its effect stack (`overridesWhere`):
+-- two elements with the animation; element 6 alone is looked at again, element 5 keeps
+-- the values it had, and the two parts are the whole answer
+private def acTwo : Access := acOf [(5, [("width", "50px")]), (6, [("width", "70px")])]
+  [(5, [("animation-name", "a1"), ("animation-duration", "100s"), ("animation-delay", "-50s"), ("animation-timing-function", "linear")]),
+   (6, [("animation-name", "a1"), ("animation-duration", "100s"), ("animation-delay", "-50s"), ("animation-timing-function", "linear")])]
+  "@keyframes a1 {from {width:10px;}to {width:20px;}}"
+private def acOne : Access := { acTwo with decls := fun e => if e == 6 then [] else acTwo.decls e, candidates := [5] }
+private def sTwo : State := styleChange {} acTwo
+#guard (overrides sTwo acTwo).length == 2
+#guard overridesWhere sTwo acTwo (· == 6) == (overrides sTwo acTwo).filter (·.node == 6)
+#guard (overrides sTwo acTwo).filter (·.node != 6) ++ overridesWhere sTwo acTwo (· == 6) == overrides sTwo acTwo
+-- element 6 no longer names the animation: the style change of element 6 alone cancels
+-- it, as the whole style change does
+#guard overrides (styleChangeOn sTwo acOne (· == 6) []) acOne == overrides (styleChange sTwo acOne) acOne
+#guard overrides (styleChangeOn sTwo acOne (· == 6) []) acOne == [{ node := 5, property := "width", value := "15px" }]
+-- a style change of no element changes nothing
+#guard (styleChangeOn sTwo acTwo (fun _ => false) []).anims.size == sTwo.anims.size
+
 -- a neutral `from` keyframe takes the underlying value and the element's timing function
 private def acN : Access := acOf [(5, [("width", "50px")])]
   [(5, [("animation-name", "a1"), ("animation-duration", "100s"), ("animation-delay", "-50s"),

@@ -87,4 +87,49 @@ def declarationText (v : ComputedGeneric.View) (id : Nat) : String := Id.run do
     out := out ++ "}"
   return out ++ CSS.attrValue (v.dom.get id) "style"
 
+/-! ## Tests: styles again for part of the tree (`CSS.restyleWith`)
+
+A page before and after a write of one element's `style` attribute, or with an animated
+value on one element: the styles of the page before with that element's subtree styled
+again are the styles of the whole cascade of the page after. -/
+
+private def firstWithId (dom : DOM.Dom) (name : String) : Option Nat :=
+  (List.range dom.size).find? fun i => CSS.attrValue (dom.get i) "id" == name
+
+private def restyleAgrees (before after sheet : String) (animated : List (String × String × Bool) := []) : Bool :=
+  let d0 := DOM.parseHtmlDocument before
+  let d1 := DOM.parseHtmlDocument after
+  match CSS.parse sheet, firstWithId d1 "t" with
+  | .ok rules, some t =>
+    let state : CSS.ElementState := { animated := animated.map fun (p, v, tr) => (t, p, v, tr) }
+    match CSS.computeAll d0 rules, CSS.computeAll d1 rules 1 state with
+    | .ok s0, .ok s1 =>
+      let ix := CSS.RuleIndex.build rules
+      let matchesOf := CSS.withAnimated state fun id => ix.matched (CSS.readKeys d1) d1 id state
+      (match CSS.restyleWith matchesOf d1 s0 [t] with
+        | .ok s => s.toList.map ComputedValues.text == s1.toList.map ComputedValues.text
+        | .error _ => false)
+    | _, _ => false
+  | _, _ => false
+
+private def restylePage (style : String) : String :=
+  "<div><p id=\"t\" style=\"" ++ style ++ "\">a <b>b</b></p><p>c <i>d</i></p></div>"
+-- a new value of the element and of what its descendants inherit
+#guard restyleAgrees (restylePage "color: red") (restylePage "color: blue; width: 20px") "p { margin-left: 3px } b { width: 5px }"
+-- the declaration leaves
+#guard restyleAgrees (restylePage "font-size: 30px") (restylePage "") "p { line-height: 2 }"
+-- an animated value on the element, with the same document
+#guard restyleAgrees (restylePage "width: 10px") (restylePage "width: 10px") "" [("width", "44px", false), ("color", "rgb(1, 2, 3)", true)]
+-- and it is a change: the styles before are not the styles after
+#guard (match CSS.computeAll (DOM.parseHtmlDocument (restylePage "color: red")) [], CSS.computeAll (DOM.parseHtmlDocument (restylePage "color: blue")) [] with
+  | .ok a, .ok b => a.toList.map ComputedValues.text != b.toList.map ComputedValues.text
+  | _, _ => false)
+-- a rule that reads the `style` attribute is seen (the styles are then made whole)
+#guard (match CSS.parse "p[style] { color: red } div:not([style*=x]) { color: blue }" with
+  | .ok rules => CSS.readsStyleAttribute rules
+  | .error _ => false)
+#guard (match CSS.parse "p[title] { color: red } .a > b { color: blue }" with
+  | .ok rules => !CSS.readsStyleAttribute rules
+  | .error _ => false)
+
 end L4Factoidal.Rendering.Animation.Computed

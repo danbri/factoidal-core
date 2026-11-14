@@ -2030,31 +2030,47 @@ when a read first asks, then the answers from that one layout. `overrides` are t
 values of the page's running animations: the cascade and the layout take them
 (`CSS.withAnimated`).
 
+`carry` is what an earlier measure of the page left, with the nodes to style again
+(`Page.Measure`): the rules, their buckets and the element state are taken from it, and
+the styles are its styles with those subtrees styled again (`CSS.restyleWith`); with
+none, the cascade of the document. The second answer is what this measure leaves.
+
 For the animation engine (`Page.animationAccess`), with no layout: 24 the cascaded
 animation and transition longhands of a node; 25 the text of the document's sheets; 27
 the computed text of "property U+0000 value" in the node's style; 28 the elements whose
 rules or `style` attribute declare an animation or a transition, as node numbers; 29 the
 computed text of the property named; 26 the declarations of the node's rules and `style`
 attribute as one text, or with "names" the longhands they declare. -/
-def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts.Page.Measure := fun dom width height overrides =>
+def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts.Page.Measure := fun dom width height overrides carry =>
   let request := withAnimated (layoutRequest request) overrides
   let held := heldNamed h ((namedImages request).toOption.getD [])
   let laid : Thunk (Except String Laid) := Thunk.mk fun _ => layOutDOM h request none dom width height held (none,none) kept
   -- what the cascade reads: the flat tree, the rules, the tree scopes, the element state
   let inputs : Thunk (Except String (DOM.Dom × List Rendering.CSS.Rule × Option Rendering.CSS.TreeScope × Rendering.CSS.ElementState × Float)) :=
-    Thunk.mk fun _ => do
-      let textScale := cssTextScale (← scalePercent request) (zoomUnit request)
-      let (rules,_) ← rulesWith kept dom request
-      let state := withPointer dom (← elementState dom (baseURL dom (str request "url")) request) (none,none)
-      let (flat,rules,treeScope) := flatView kept dom {medium := medium request} rules
-      return (flat,rules,treeScope,state,textScale)
+    Thunk.mk fun _ =>
+      match carry with
+      | some (c,_) =>
+        -- as the measure before read them (`Page.Carry`: nothing they read was written since),
+        -- with the animated values of now
+        .ok (dom,c.rules,none,{c.state with animated := overrides.map fun o => (o.node,o.property,o.value,o.transition)},1)
+      | none => do
+        let textScale := cssTextScale (← scalePercent request) (zoomUnit request)
+        let (rules,_) ← rulesWith kept dom request
+        let state := withPointer dom (← elementState dom (baseURL dom (str request "url")) request) (none,none)
+        let (flat,rules,treeScope) := flatView kept dom {medium := medium request} rules
+        return (flat,rules,treeScope,state,textScale)
+  -- the rules in their buckets: those of the measure before, or made when first asked for
+  let index : Thunk Rendering.CSS.RuleIndex := Thunk.mk fun _ =>
+    match carry, inputs.get with
+    | some (c,_), _ => c.index
+    | none, .ok (_,rules,_,_,_) => Rendering.CSS.RuleIndex.build rules
+    | none, .error _ => Rendering.CSS.RuleIndex.build []
   -- `getComputedStyle` (op 20) reads the cascade alone: no layout for it
   -- with the styles: the view of `ComputedGeneric`, for the computed value of a property
   -- outside the layout profile (made when asked for): the flat tree and the rules that match
   -- an element, with the animated values after them (`CSS.withAnimated`), as in `computeFor`
   let styled : Thunk (Except String Rendering.ComputedGeneric.View) := Thunk.mk fun _ => do
     let (flat,rules,treeScope,state,textScale) ← inputs.get
-    let styles ← Rendering.CSS.computeFor treeScope flat rules textScale state
     -- the rule buckets of `computeFor`, built again only if such a value is asked for
     let matchesOf : Nat → List Rendering.CSS.Match := match treeScope with
       | some ts =>
@@ -2062,11 +2078,33 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
         let ks : Thunk Rendering.CSS.ElemKeys := Thunk.mk fun _ => Rendering.CSS.ElemKeys.of ts.tree
         fun id => ix.get.matched (ks.get.get ts.tree) ts id state
       | none =>
-        let ix : Thunk Rendering.CSS.RuleIndex := Thunk.mk fun _ => Rendering.CSS.RuleIndex.build rules
-        let ks : Thunk Rendering.CSS.ElemKeys := Thunk.mk fun _ => Rendering.CSS.ElemKeys.of flat
-        fun id => ix.get.matched (ks.get.get flat) flat id state
-    return { dom := flat, matchesOf := Rendering.CSS.withAnimated state matchesOf, styles := styles,
+        match carry with
+        -- a few elements are asked for: their keys are read when a rule tests them
+        | some _ => fun id => index.get.matched (Rendering.CSS.readKeys flat) flat id state
+        | none =>
+          let ks : Thunk Rendering.CSS.ElemKeys := Thunk.mk fun _ => Rendering.CSS.ElemKeys.of flat
+          fun id => index.get.matched (ks.get.get flat) flat id state
+    let matchesOf := Rendering.CSS.withAnimated state matchesOf
+    -- the styles: those of the measure before with the named subtrees styled again
+    -- (`CSS.restyleWith`), or the cascade of the document
+    let whole := fun (_ : Unit) => Rendering.CSS.computeFor treeScope flat rules textScale state
+    let styles ← match carry with
+      | some (c,roots) =>
+        (match Rendering.CSS.restyleWith matchesOf flat c.styles roots with
+          | .ok styles => pure styles
+          | .error _ => whole ())
+      | none => whole ()
+    return { dom := flat, matchesOf := matchesOf, styles := styles,
              viewportW := width, viewportH := height }
+  -- what this measure leaves for the next (`Page.Carry`): for a page with no shadow tree, at
+  -- text scale 1, whose rules do not read the `style` attribute
+  let left : Thunk (Option WasmVM.Hosts.Page.Carry) := Thunk.mk fun _ =>
+    match styled.get, inputs.get with
+    | .ok view, .ok (_,rules,none,state,textScale) =>
+      if textScale == 1 && (carry.isSome || !Rendering.CSS.readsStyleAttribute rules) then
+        some { index := index.get, rules := rules, state := {state with animated := []}, styles := view.styles }
+      else none
+    | _, _ => none
   -- the position of each computed style name, for the reads by name of the animation engine
   let nameIndex : Thunk (Std.HashMap String Nat) := Thunk.mk fun _ => Rendering.Animation.Computed.nameIndex ()
   -- the rules that declare an animation or a transition (none on most pages)
@@ -2099,7 +2137,7 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
   let element := fun (node : Nat) => node < dom.size && (dom.get node).type == .element
   -- 22: the device pixel ratio of the layout request (`zoomUnit`/100), with no layout
   -- 23: the `@font-face` faces of the page and the state of each (`document.fonts`)
-  fun node op q => if op == 22 then some (Rendering.FloatFormat.format (Float.ofNat (zoomUnit request) / 100))
+  let answers : WasmVM.Hosts.Page.Answers := fun node op q => if op == 22 then some (Rendering.FloatFormat.format (Float.ofNat (zoomUnit request) / 100))
     else if op == 23 then some (fontFacesAnswer h dom request)
     else if op == 40 then some sheetText.get
     else if op == 24 then
@@ -2152,6 +2190,7 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
     else match laid.get with
     | .ok l => readAnswer l node op
     | .error _ => none
+  (answers,left)
 
 /-! ### The layouts of the last keys, kept
 

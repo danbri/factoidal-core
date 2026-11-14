@@ -1560,6 +1560,18 @@ def Computed.scaleText (s : Computed) (scale : Float) : Computed :=
   let height := (s.lineHeightFactor.map (size*·)).getD (s.lineHeight*scale)
   {s with fontSize := size, lineHeight := height}
 
+/-- The style of node `id` under the style `parent` of its parent: an element's cascade
+(`computedFrom`); any other node, and an SVG element inside SVG, takes what is inherited.
+The step of `computeAllWith` and of `restyleWith`. -/
+def styleOfNode (matchesOf : Nat → List Match) (dom : Dom) (id : Nat) (parent : Computed) : Except String Computed :=
+  let n := dom.get id
+  let svgDescendant := n.ns == some DOM.svgNS && (n.parent.map (fun p => (dom.get p).ns == some DOM.svgNS)).getD false
+  if n.type == .element && !svgDescendant then computedFrom dom id (matchesOf id) parent else pure {parent with
+    display := .inline, width := .auto, height := .auto,
+    margin := {}, padding := {}, background := none, clipOverflow := false,
+    borderStyle := .none, borderWidth := ⟨3,3,3,3⟩, borderColor := none,
+    autoMarginLeft := false, autoMarginRight := false, unicodeBidi := .normal}
+
 /-- Visit parents before children, using a work list and bounded arena size.
 `matchesOf id` are the rules that match element `id`, in sheet order. -/
 def computeAllWith (matchesOf : Nat → List Match) (dom : Dom) (textScale : Float := 1) : Except String (Array Computed) := do
@@ -1572,15 +1584,80 @@ def computeAllWith (matchesOf : Nat → List Match) (dom : Dom) (textScale : Flo
     | id::rest =>
       let n := dom.get id
       let parent := (n.parent.bind (styles[·]?)).getD {}
-      let svgDescendant := n.ns == some DOM.svgNS && (n.parent.map (fun p => (dom.get p).ns == some DOM.svgNS)).getD false
-      let style ← if n.type == .element && !svgDescendant then computedFrom dom id (matchesOf id) parent else pure {parent with
-        display := .inline, width := .auto, height := .auto,
-        margin := {}, padding := {}, background := none, clipOverflow := false,
-        borderStyle := .none, borderWidth := ⟨3,3,3,3⟩, borderColor := none,
-        autoMarginLeft := false, autoMarginRight := false, unicodeBidi := .normal}
+      let style ← styleOfNode matchesOf dom id parent
       styles := styles.set! id style
       pending := n.kids.toList ++ rest
   throw "DOM style traversal exceeds arena bound"
+
+/-! ### Styles again for part of the tree
+
+A write of an element's `style` attribute, or a new animated value of an element,
+changes the declarations of that element alone: the styles that can differ are its own
+and those of its descendants (by inheritance). `restyleWith` gives the styles of the
+whole tree from the styles before the change by styling those subtrees again, so a
+script that writes one element's style and reads a computed value pays for one subtree,
+not for the document. This holds only when no rule reads the `style` attribute
+(`readsStyleAttribute`) and the text scale is 1 (`computeAllWith` scales at its end);
+the caller (`WebDocument.measure`) checks both. -/
+
+/-- The styles `base` with the subtrees of `roots` styled again, parents before children
+(the step of `computeAllWith`). `base` must be the styles of the same tree with text
+scale 1. A root inside another root's subtree is styled twice, last with its new parent. -/
+def restyleWith (matchesOf : Nat → List Match) (dom : Dom) (base : Array Computed) (roots : List Nat) :
+    Except String (Array Computed) :=
+  if roots.isEmpty then .ok base
+  else if base.size != dom.size then .error "styles of another tree"
+  else Id.run do
+    let mut pending := roots
+    let mut styles := base
+    for _ in [:(dom.size + 1) * (roots.length + 1)] do
+      match pending with
+      | [] => return .ok styles
+      | id::rest =>
+        let n := dom.get id
+        let parent := (n.parent.bind (styles[·]?)).getD {}
+        match styleOfNode matchesOf dom id parent with
+        | .ok style =>
+          styles := styles.set! id style
+          pending := n.kids.toList ++ rest
+        | .error e => return .error e
+    return .error "DOM style traversal exceeds arena bound"
+
+/-- Kind: correctness (the empty case). Says: with no subtree to style again, the styles
+are the ones given, for every tree and rule set. Does not say: that the styles of the
+subtrees styled again are those of the whole cascade (`computeAllWith`) after the change;
+that is tested on pages (`Animation.Computed`), not proved. -/
+theorem restyleWith_nil (matchesOf : Nat → List Match) (dom : Dom) (base : Array Computed) :
+    restyleWith matchesOf dom base [] = .ok base := by
+  simp [restyleWith]
+
+/-- A selector of `sels` tests the attribute `name`, also inside `:not()`, `:is()` and
+`:nth-child(… of …)`. A work list, bounded: past the bound the answer is yes. -/
+def selectorsReadAttr (name : String) (sels : List DOM.Selectors.Complex) : Bool := Id.run do
+  let mut pending := sels
+  for _ in [:4096] do
+    match pending with
+    | [] => return false
+    | .mk parts :: rest =>
+      let mut more := rest
+      for (_, simples) in parts do
+        for s in simples do
+          match s with
+          | .attr _ n _ _ _ _ => if n.toLower == name then return true
+          | .nth _ _ _ (some inner) => more := inner ++ more
+          | .not inner => more := inner ++ more
+          | .is inner => more := inner ++ more
+          | _ => pure ()
+      pending := more
+  return true
+
+/-- A rule's selector tests the `style` attribute: a write of that attribute can then
+change which rules match, and the styles are not those of `restyleWith`. -/
+def readsStyleAttribute (rules : List Rule) : Bool :=
+  rules.any fun r => r.selectors.any fun s =>
+    match s.complex with
+    | some c => selectorsReadAttr "style" [c]
+    | none => false
 
 /-! ### Animated values in the cascade
 
@@ -1615,9 +1692,12 @@ def animatedIndex (animated : List (Nat × String × String × Bool)) : Std.Hash
 state with none is `matchesOf` itself: no table is built. -/
 def withAnimated (state : ElementState) (matchesOf : Nat → List Match) : Nat → List Match :=
   if state.animated.isEmpty then matchesOf else
-  let ix := animatedIndex state.animated
-  fun id => match ix[id]? with
-    | some ms => matchesOf id ++ ms
+  -- the values by element once; an element's are read as declarations when it is styled
+  -- (a page with many animations pays that for the elements a cascade visits)
+  let groups : Std.HashMap Nat (List (Nat × String × String × Bool)) :=
+    state.animated.foldl (fun m item => m.insert item.1 (item :: m.getD item.1 [])) {}
+  fun id => match groups[id]? with
+    | some items => matchesOf id ++ (animatedIndex items.reverse).getD id []
     | none => matchesOf id
 
 /-- With no animated value the cascade is that of the rules alone. -/
