@@ -28,6 +28,7 @@ node of the document. The parser and the matcher are total: each takes fuel (`pa
 -/
 import L4Factoidal.DOM.Arena
 import L4Factoidal.DOM.CustomElements
+import L4Factoidal.HTML.Dimension
 
 namespace L4Factoidal.DOM.Selectors
 open L4Factoidal.DOM
@@ -251,7 +252,8 @@ def legacyPseudoElements : List String := ["before", "after", "first-line", "fir
 def plainPseudoClasses : List String :=
   ["root", "empty", "first-child", "last-child", "only-child", "first-of-type", "last-of-type",
    "only-of-type", "scope", "link", "any-link", "checked", "disabled", "enabled", "hover", "active",
-   "focus", "focus-within", "focus-visible", "visited", "target", "defined", "popover-open", "modal"]
+   "focus", "focus-within", "focus-visible", "visited", "target", "defined", "popover-open", "modal",
+   "heading"]
 
 /-- The most compound selectors in one complex selector, and the deepest nesting of
 `:not()`, `:is()` and `:nth-child(… of …)`: matching recurses once per compound and once
@@ -417,6 +419,14 @@ def compound : Nat → PM (List Simple)
               let _ ← skipWs
               expectClose
               out := out.push (.is l)
+            | "heading" =>
+              -- `:heading(1, 3)`: a comma-separated list of integers (the heading levels);
+              -- kept as the plain pseudo-class "heading:" and the levels
+              let t ← argText
+              bump
+              let levels := (t.splitOn ",").map (·.trimAscii.toString)
+              if levels.any (fun l => l.isEmpty || !l.all Char.isDigit) then fail
+              out := out.push (.pseudo ("heading:" ++ ",".intercalate levels))
             | "lang" =>
               let t ← argText
               bump
@@ -538,6 +548,55 @@ def disabledEl (d : Dom) (k : NodeId) : Bool := Id.run do
       cur := (d.get p).parent
   return false
 
+/-- The rank of an `h1`–`h6` element of HTML (1 to 6), 0 for any other node. -/
+def headingRank (x : Node) : Nat :=
+  if x.type != .element || x.ns != some htmlNS then 0 else
+  match x.lname with
+  | "h1" => 1 | "h2" => 2 | "h3" => 3 | "h4" => 4 | "h5" => 5 | "h6" => 6 | _ => 0
+
+/-- The heading offset of node `k` (whatwg/html PR 11086): the `headingoffset` values
+(non-negative integers; anything else counts 0) of the node and its ancestors, up to and
+including the nearest one with `headingreset`, at most 9. -/
+def headingOffset (d : Dom) (k : NodeId) : Nat := Id.run do
+  let mut offset := 0
+  let mut cur := some k
+  for _ in [0:d.size + 1] do
+    match cur with
+    | none => break
+    | some p =>
+      let y := d.get p
+      if y.type == .element then
+        let v := ((y.attrs.find? fun a => a.ns.isNone && a.lname == "headingoffset").bind fun a =>
+          L4Factoidal.HTML.Dimension.parseNonNegative a.value).getD 0
+        offset := min 9 (offset + v)
+        if y.attrs.any fun a => a.ns.isNone && a.lname == "headingreset" then break
+      cur := y.parent
+  return offset
+
+/-- The heading level of an `h1`–`h6` element (HTML "heading level"): its rank plus its
+heading offset, at most 9; `none` for other nodes. -/
+def headingLevel (d : Dom) (k : NodeId) : Option Nat :=
+  if headingRank (d.get k) == 0 then none else some (min 9 (headingRank (d.get k) + headingOffset d k))
+
+/-- Says: a heading level is between 1 and 9. -/
+theorem headingLevel_bounds (d : Dom) (k : NodeId) (n : Nat) (h : headingLevel d k = some n) :
+    1 ≤ n ∧ n ≤ 9 := by
+  unfold headingLevel at h
+  split at h
+  · cases h
+  · rename_i hr
+    cases h
+    simp only [beq_iff_eq] at hr
+    omega
+
+/-- Says: only the six heading elements have a level. -/
+theorem headingLevel_rank (d : Dom) (k : NodeId) (n : Nat) (h : headingLevel d k = some n) :
+    headingRank (d.get k) ≠ 0 := by
+  unfold headingLevel at h
+  split at h
+  · cases h
+  · rename_i hr; simpa using hr
+
 def langOf (d : Dom) (k : NodeId) : Option String := Id.run do
   let mut cur := some k
   for _ in [0:d.size + 1] do
@@ -606,6 +665,8 @@ def matchSimple (d : Dom) (scope : Option NodeId) : Nat → NodeId → Simple �
       | "defined" => !(x.ns == some htmlNS && CustomElements.validName x.lname) || x.states / 4 % 2 == 1
       | "popover-open" => x.states % 2 == 1
       | "modal" => x.states / 2 % 2 == 1
+      -- `:heading` and `:heading(levels)` (whatwg/html PR 11086)
+      | "heading" => (headingLevel d k).isSome
       -- the focused element (`Node.states` bit 8, set by the page's `focus()`); a shadow host
       -- has the focus when an element of its shadow tree has it (Selectors 4 §9.4), and
       -- `:focus-within` reads the shadow-including descendants
@@ -615,7 +676,12 @@ def matchSimple (d : Dom) (scope : Option NodeId) : Nat → NodeId → Simple �
            | some s => (CustomElements.reach d s).any fun j => (d.get j).states / 8 % 2 == 1
            | none => false)
       | "focus-within" => (CustomElements.reach d k).any fun j => (d.get j).states / 8 % 2 == 1
-      | _ => false
+      | other =>
+        if other.startsWith "heading:" then
+          match headingLevel d k with
+          | some l => ((other.drop 8).toString.splitOn ",").any fun t => t.toNat? == some l
+          | none => false
+        else false
     | .nth kind a b of =>
       let x := d.get k
       if x.parent.isNone then false else

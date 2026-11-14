@@ -192,4 +192,24 @@ private def isPx (v : Float) : CSS.Length → Bool
 #guard hinted "<input type=image width=40 hspace=2>" "" "input" fun s => isPx 40 s.width && s.margin.left == 2
 #guard hinted "<input width=40>" "" "input" fun s => match s.width with | .auto => true | _ => false
 
+/-! Heading levels and `:heading` (html/semantics/sections/headingoffset-and-headingreset.html). -/
+private def levels (html : String) : List (Option Nat) :=
+  let d := DOM.parseHtmlDocument html
+  ((List.range d.size).filter fun i => DOM.Selectors.headingRank (d.get i) != 0).map (DOM.Selectors.headingLevel d)
+
+private def heads (html sel : String) : List Bool :=
+  let d := DOM.parseHtmlDocument html
+  match DOM.Selectors.parse sel with
+  | some l => ((List.range d.size).filter fun i => (d.get i).lname.startsWith "h" && (d.get i).lname.length == 2).map
+      fun i => DOM.Selectors.matchList d none DOM.Selectors.matchFuel i l
+  | none => []
+
+#guard levels "<div headingoffset=1><h1></h1><h3></h3><div headingoffset=2><h1></h1><div headingreset><h1></h1></div></div></div>" ==
+  [some 2, some 4, some 4, some 1]
+#guard levels "<div headingoffset=8><h1></h1><h6></h6></div><div headingoffset=-3><h2></h2></div><h1 headingoffset=3></h1>" ==
+  [some 9, some 9, some 2, some 4]
+#guard heads "<h1></h1><div headingoffset=1><h1></h1></div><p></p>" ":heading(2)" == [false, true]
+#guard heads "<h1></h1><h2></h2>" ":heading" == [true, true] && heads "<h1></h1><h2></h2>" ":heading(1, 3)" == [true, false]
+#guard (DOM.Selectors.parse ":heading(a)").isNone && (DOM.Selectors.parse ":heading()").isNone
+
 end L4Factoidal.Rendering.CascadeTests
