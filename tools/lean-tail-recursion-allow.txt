@@ -2374,3 +2374,7 @@ L4Factoidal_XPath4_atomInBodyF  # (c) the nesting of a simple type definition, f
 L4Factoidal_XPath4_castToBodyF  # (c) the nesting of a simple type definition, fuel 16; the tokens of a list value are a loop (castTokens)
 L4Factoidal_XPath4_generalizedF  # (c) the nesting of a simple type definition, fuel 16
 L4Factoidal_XPath4_pureLeavesF  # (c) the nesting of a simple type definition, fuel 16; the members are a loop (leavesAll)
+# --- Added 2026-11-14, the accessible name (HTML/AccessibleRole.lean) ---
+L4Factoidal_HTML_AccessibleRole_textAlternative*  # (b) the text alternative walks the element nesting of one document; fuel is the arena size and decreases at each element
+L4Factoidal_HTML_AccessibleRole_childrenText*  # (b) one call per child of one element, each into textAlternative with less fuel; depth is the element nesting of the document
+L4Factoidal_HTML_AccessibleRole_hostLabel*  # (b) a label's content through childrenText with less fuel; depth is the element nesting of the document

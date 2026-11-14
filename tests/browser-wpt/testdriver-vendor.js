@@ -10,7 +10,7 @@
 // file names the element of a request (its tree path from the document) and passes the
 // request on. A console line does this in the WPT runner only; no browser host reads it.
 //
-// Done: click, send_keys, action_sequence (key, pointer, wheel and none sources), get_computed_role.
+// Done: click, send_keys, action_sequence (key, pointer, wheel and none sources), get_computed_role, get_computed_label.
 // Not done (each rejects with "not implemented"): the other hooks of test_driver_internal.
 (function () {
   'use strict';
@@ -62,6 +62,10 @@
   // "Get Computed Role" (WebDriver §12.4.9): the engine's computed role of the element.
   window.test_driver_internal.get_computed_role = function (element) {
     return attempt(() => request({ computed: 'role', element: refOf(element)[ELEMENT] }));
+  };
+  // "Get Computed Label" (WebDriver §12.4.10): the engine's accessible name of the element.
+  window.test_driver_internal.get_computed_label = function (element) {
+    return attempt(() => request({ computed: 'label', element: refOf(element)[ELEMENT] }));
   };
   // "Perform Actions" (WebDriver §15.7): an element origin is named by its path.
   window.test_driver_internal.action_sequence = function (actions) {
