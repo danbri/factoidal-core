@@ -305,8 +305,9 @@ def updateAnimations (s : State) (ac : Access) (e : Nat) : State := Id.run do
 /-- A new transition of `property` on `e` from `before` to `after` (computed text): the
 keyframes `from` and `to`, fill `backwards`, playing (CSS Transitions 2 §5). -/
 def startTransition (s : State) (e : Nat) (property before after : String) (spec : Css.TransitionSpec) : State :=
-  let timing : Timing := { delay := spec.delay, duration := some (.fin spec.duration), fill := .backwards }
-  let (s, ei) := addEffect s { target := some e, keyframes := Effect.fromTo property before after spec.easing, timing }
+  -- CSS Transitions 2 §5: the timing function is the effect's; the two keyframes are linear
+  let timing : Timing := { delay := spec.delay, duration := some (.fin spec.duration), fill := .backwards, easing := spec.easing }
+  let (s, ei) := addEffect s { target := some e, keyframes := Effect.fromTo property before after, timing }
   let rec_ : AnimRec := {
     effect := some ei, origin := .cssTransition property, owner := some e,
     fromText := before, toText := after }
