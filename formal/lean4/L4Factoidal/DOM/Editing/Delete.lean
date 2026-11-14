@@ -362,45 +362,47 @@ def collapseActive (toStart : Bool) : M Unit := do
   let r ← getActive
   if toStart then setActive ⟨r.start, r.start⟩ else setActive ⟨r.stop, r.stop⟩
 
-/-- Where the first line of block `eb` ends: before a `br` (`some br`), before a block
-child, at a line feed in a Text node whose white-space keeps line feeds (the node with
-`true`), or at the end of the block. -/
-def firstLineEnd (e : Ed) (eb : NodeId) : BP × Option NodeId × Bool := Id.run do
+/-- Where the line that starts at child `from_` of block `eb` ends: before a `br`
+(`some br`), before a block node, at a line feed in a Text node whose white-space keeps
+line feeds (the node, with `true`), or at the end of the block. -/
+def lineEndFrom (e : Ed) (eb : NodeId) (from_ : Nat) : BP × Option NodeId × Bool := Id.run do
   let d := e.dom
-  for n in d.treeOrder eb false do
-    if isHtml d n ["br"] then
-      return (⟨(parentOf d n).getD eb, indexOf d n⟩, some n, false)
-    if isEl d n && isBlockNode e n then
-      return (⟨(parentOf d n).getD eb, indexOf d n⟩, none, false)
-    if isText d n && preserves e n || (isText d n && (match parentOf d n with
-        | some p => whiteSpaceOf e p == "pre-line"
-        | none => false)) then
-      let (pre, post) := ((d.get n).data.toList.span (· != '\n'))
-      if !post.isEmpty then return (⟨n, utf16Length (String.ofList pre)⟩, some n, true)
+  let keepsFeeds := fun (n : NodeId) => match parentOf d n with
+    | some p => ["pre", "pre-wrap", "pre-line", "break-spaces"].contains (whiteSpaceOf e p)
+    | none => false
+  for top in (kidsOf d eb).extract from_ (kidsOf d eb).size do
+    for n in d.treeOrder top true do
+      if isHtml d n ["br"] then
+        return (⟨(parentOf d n).getD eb, indexOf d n⟩, some n, false)
+      if isEl d n && isBlockNode e n then
+        return (⟨(parentOf d n).getD eb, indexOf d n⟩, none, false)
+      if isText d n && keepsFeeds n then
+        let (pre, post) := ((d.get n).data.toList.span (· != '\n'))
+        if !post.isEmpty then return (⟨n, utf16Length (String.ofList pre)⟩, some n, true)
   return (⟨eb, nodeLength d eb⟩, none, false)
 
-/-- Move the first line of block `eb` to the end of block `sb`, inside a `span` with the
-white-space `ws` of `eb`; the line break that ended the line is removed, and so is what
-the move left empty at the start of `eb`. -/
-def moveFirstLine (sb eb : NodeId) (ws : String) : M Unit := do
+/-- Move the line that starts at child `from_` of block `eb` into `dest` (before its child
+`before`, else at its end), inside a `span` with the white-space `ws` of `eb`; the line
+break that ended the line is removed, and so is what the move left empty in `eb`. -/
+def moveFirstLine (dest : NodeId) (before : Option NodeId) (eb : NodeId) (from_ : Nat) (ws : String) : M Unit := do
   let e ← get
   let d := e.dom
-  let (stop, breaker, isFeed) := firstLineEnd e eb
-  let frag ← extractRange (d.size + 1) ⟨⟨eb, 0⟩, stop⟩
+  let (stop, breaker, isFeed) := lineEndFrom e eb from_
+  let frag ← extractRange (d.size + 1) ⟨⟨eb, from_⟩, stop⟩
   let d ← rd (·.dom)
   if hasKids d frag then
     let span ← createElement "span"
     setAttr span "style" ("white-space: " ++ ws)
     appendChild span frag
-    appendChild sb span
+    insertBefore dest span before
   match breaker with
   | some b => if isFeed then replaceData b 0 1 "" else removeNode b
   | none => pure ()
-  -- what the move left empty at the start of the end block
+  -- what the move left empty where the line was
   for _ in [0:d.size + 1] do
     let e ← get
     let d := e.dom
-    match firstChild d eb with
+    match (kidsOf d eb)[from_]? with
     | some c =>
       let empty := (d.treeOrder c true).all fun m =>
         (isText d m && (d.get m).data.isEmpty) || (isEl d m && isInlineNode e m && !isHtml d m ["br", "img"])
@@ -528,6 +530,24 @@ def deleteSelection (blockMerging : Bool := true) (stripWrappers : Bool := true)
     if !isInlineNodeO e (firstChild d eb) then
       restoreStatesAndValues overrides
       return
+    if whiteSpaceOf e sb != whiteSpaceOf e eb then
+      -- a block inside the start block, with another white-space: its first line leaves it
+      -- in a span that keeps its white-space (browsers)
+      moveFirstLine sb (some ref) eb 0 (whiteSpaceOf e eb)
+      for _ in [0:d.size + 1] do
+        let e ← get
+        let d := e.dom
+        if hasKids d ebCur || ebCur == sb || !isEditable e ebCur then break
+        match parentOf d ebCur with
+        | some p => removeNode ebCur; ebCur := p
+        | none => break
+      let d ← rd (·.dom)
+      if !hasKids d sb then
+        let br ← createElement "br"
+        appendChild sb br
+      removeExtraneousLineBreaksAtTheEndOf sb
+      restoreStatesAndValues overrides
+      return
     let mut children : Array NodeId := #[(firstChild d eb).getD eb]
     for _ in [0:d.size + 1] do
       if !isHtml d children.back! ["br"] && isInlineNodeO e (d.nextSibling children.back!) then
@@ -560,6 +580,16 @@ def deleteSelection (blockMerging : Bool := true) (stripWrappers : Bool := true)
       | none => pure ()
     let e ← get
     let d := e.dom
+    if whiteSpaceOf e sb != whiteSpaceOf e eb then
+      -- the line after the start block, with another white-space, joins it in a span
+      moveFirstLine sb none eb (indexOf d ref + 1) (whiteSpaceOf e eb)
+      let d ← rd (·.dom)
+      if !hasKids d sb then
+        let br ← createElement "br"
+        appendChild sb br
+      removeExtraneousLineBreaksAtTheEndOf sb
+      restoreStatesAndValues overrides
+      return
     let mut nodesToMove : Array NodeId := #[]
     if let some ns := d.nextSibling ref then
       if !isBlockNode e ns then nodesToMove := nodesToMove.push ns
@@ -581,7 +611,7 @@ def deleteSelection (blockMerging : Bool := true) (stripWrappers : Bool := true)
     if whiteSpaceOf e sb != whiteSpaceOf e eb then
       -- blocks with different white-space: only the first line of the end block joins the
       -- start block, in a span that keeps its white-space (browsers; the draft moves all)
-      moveFirstLine sb eb (whiteSpaceOf e eb)
+      moveFirstLine sb none eb 0 (whiteSpaceOf e eb)
     else
       values := recordValues e (kidsOf d eb)
       for c in kidsOf d eb do movePreservingRanges c sb none

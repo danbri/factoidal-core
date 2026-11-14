@@ -119,6 +119,10 @@ def query (html : String) (commands : List (String × String)) (q : String) : Bo
   "<div style=\"white-space:normal\">abc<span style=\"white-space: pre\">def</span></div><div style=\"white-space:pre\">ghi</div>"
 #guard run "<div style=\"white-space:pre\">abc[]</div><div style=\"white-space:normal\"><b>def<br></b>ghi</div>" [("forwarddelete", "")] ==
   "<div style=\"white-space:pre\">abc<span style=\"white-space: normal\"><b>def</b></span></div><div style=\"white-space:normal\">ghi</div>"
+#guard run "abc[]<div style=\"white-space:pre\">def\nghi</div>" [("forwarddelete", "")] ==
+  "abc<span style=\"white-space: pre\">def</span><div style=\"white-space:pre\">ghi</div>"
+#guard run "<div style=\"white-space:pre\">abc[]</div>def<br>ghi" [("forwarddelete", "")] ==
+  "<div style=\"white-space:pre\">abc<span style=\"white-space: normal\">def</span></div>ghi"
 -- a line break where white-space keeps line feeds is a line feed (editing/other/insertlinebreak-with-white-space-style)
 #guard run "<div style=\"white-space:pre\">a[]bc</div>" [("insertlinebreak", "")] == "<div style=\"white-space:pre\">a\nbc</div>"
 #guard run "<div style=\"white-space:pre\">abc[]</div>" [("insertlinebreak", "")] == "<div style=\"white-space:pre\">abc\n<br></div>"
