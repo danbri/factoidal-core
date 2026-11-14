@@ -15,11 +15,13 @@ shapes are not interpolable and flip at 50% (Web Animations 1 §5.2 "discrete").
 property's `Kind` adds what its definition says of the result: not negative, a whole
 number, in [0, 1], or `visibility`'s rule.
 
-Theorems: at progress 0 the result is the start value and at 1 the end value
-(`interpolate_zero`, `interpolate_one`); a value interpolated with itself is itself
-(`interpolate_self`); a non-negative kind gives no negative number (`nonNegative_range`);
-a number token interpolates between its ends for a progress in [0, 1] (`lerpTok_num`,
-with `Fix.lerp_between`).
+Theorems: at progress 0 each component of a component-wise result is the start value's
+component, and at 1 the end value's, exactly, or that component written as a mixed
+length-percentage with the other part 0 (`lerpTok_zero`, `lerpTok_one`: the form CSS
+Values 4 §3.1 gives a length interpolated with a percentage); a value interpolated with
+itself is itself (`interpolate_self`); a non-negative kind gives no negative number
+(`nonNegative_range`); a number token interpolates between its ends for a progress in
+[0, 1] (`lerpTok_num`, with `Fix.lerp_between`).
 -/
 import L4Factoidal.Rendering.Animation.Fix
 
@@ -147,9 +149,10 @@ def tokenize (text : String) : List Tok := Id.run do
           else out := out.push (.ident (String.singleton c)); rest := r
   return out.toList
 
-/-- A length-percentage from its two parts, in its shortest form. -/
-def mkLp (px pct : Int) : Tok :=
-  if pct == 0 then .dim px "px" else if px == 0 then .dim pct "%" else .lp px pct
+/-- A length-percentage from its two parts. A part that is 0 stays: a length interpolated
+with a percentage is `calc(0% + 10px)` at the length's end (CSS Values 4 §3.1), which is
+what a browser serializes. -/
+def mkLp (px pct : Int) : Tok := .lp px pct
 
 /-- A colour function or a `calc(P% ± Lpx)` at the head of `ts`, as one token, with the
 number of tokens it takes: `rgb(r, g, b)`, `rgba(r, g, b, a)` (CSS Color 4 §15.2
@@ -177,9 +180,15 @@ def collapse (ts : List Tok) : List Tok := Id.run do
     match rest with
     | [] => break
     | t :: r =>
-      match headGroup rest with
-      | some (g, k) => out := out.push g; rest := rest.drop k
-      | none => out := out.push t; rest := r
+      match rest with
+      | .op "repeat" :: .num n :: r' =>
+        -- the count of `repeat()` (CSS Grid 2 §7.2.3) is part of the shape, not a quantity
+        out := (out.push (.op "repeat")).push (.ident (Fix.formatCss n))
+        rest := r'
+      | _ =>
+        match headGroup rest with
+        | some (g, k) => out := out.push g; rest := rest.drop k
+        | none => out := out.push t; rest := r
   return out.toList
 
 /-- The tokens of a computed value. -/
@@ -227,6 +236,8 @@ def toText (v : Value) : String := toTextGo none v ""
 /-- Premultiplied interpolation of two sRGB colours (CSS Color 4 §12.3; legacy colours
 interpolate in sRGB). A result with alpha 0 is transparent black. -/
 def lerpColor (p r1 g1 b1 a1 r2 g2 b2 a2 : Int) : Tok :=
+  -- the ends are the colours themselves (premultiplying and dividing again rounds)
+  if p == 0 then .color r1 g1 b1 a1 else if p == one then .color r2 g2 b2 a2 else
   let a := Fix.clamp 0 one (Fix.lerp a1 a2 p)
   if a == 0 then .color 0 0 0 0 else
   let ch := fun (c1 c2 : Int) =>
@@ -323,13 +334,12 @@ def interpolable (k : Kind) (a b : Value) : Bool :=
   | .visibility => a == b || a == [.ident "visible"] || b == [.ident "visible"]
   | _ => (lerpList half a b).isSome
 
-/-- The value at progress `p` between `a` and `b` (Web Animations 1 §5.2). At 0 it is
-`a`, at 1 it is `b`; equal values stay; shapes that agree move component-wise; others
-flip at 50%. -/
+/-- The value at progress `p` between `a` and `b` (Web Animations 1 §5.2): equal values
+stay; shapes that agree move component-wise (also at 0 and 1, where a length that meets
+a percentage is in its `calc()` form, as CSS Values 4 §3.1 computes it); others flip at
+50%. -/
 def interpolate (k : Kind) (a b : Value) (p : Int) : Value :=
-  if p == 0 then a
-  else if p == one then b
-  else if a == b then a
+  if a == b then a
   else match k with
     | .discrete => if p < half then a else b
     | .avoid off =>
@@ -392,25 +402,67 @@ def add (k : Kind) (underlying value : Value) : Value :=
 
 /-! ## Theorems -/
 
-/-- Kind: interpolation end point. Says: at progress 0 the animated value is the start
-value, for every kind and every pair of values. Does not say: anything near 0. -/
-theorem interpolate_zero (k : Kind) (a b : Value) : interpolate k a b 0 = a := by
-  simp [interpolate]
+/-- `t` is the component `a`, or `a` written as a mixed length-percentage whose other
+part is 0 (`10px` as `calc(0% + 10px)`, `50%` as `calc(50% + 0px)`). -/
+def sameTok (t a : Tok) : Prop :=
+  t = a ∨ (∃ x, a = .dim x "px" ∧ t = .lp x 0) ∨ (∃ y, a = .dim y "%" ∧ t = .lp 0 y)
 
-/-- Kind: interpolation end point. Says: at progress 1 the animated value is the end
-value, for every kind and every pair of values. Does not say: anything near 1. -/
-theorem interpolate_one (k : Kind) (a b : Value) : interpolate k a b one = b := by
-  simp [interpolate, one, Fix.scale]
+/-- Kind: interpolation end point. Says: at progress 0 a component-wise interpolation
+gives the start component, exactly, or that component in its mixed length-percentage form
+with the other part 0 (when a length meets a percentage). Does not say: anything near 0;
+nor that values of different shapes interpolate (they flip at 50%, so at 0 they are the
+start value). -/
+theorem lerpTok_zero (a b t : Tok) (h : lerpTok 0 a b = some t) : sameTok t a := by
+  unfold sameTok
+  cases a <;> cases b <;> simp only [lerpTok, mkLp, lerpColor, Fix.lerp_zero] at h <;>
+    first
+    | (injection h with h; subst h; simp)
+    | (split at h <;> first
+        | (injection h with h; subst h; simp_all)
+        | (split at h <;> first
+            | (injection h with h; subst h; simp_all)
+            | (split at h <;> first
+                | (injection h with h; subst h; simp_all)
+                | simp at h)
+            | simp at h)
+        | simp at h)
+    | simp at h
+
+/-- Kind: interpolation end point. Says: at progress 1 a component-wise interpolation
+gives the end component, exactly, or that component in its mixed length-percentage form
+with the other part 0. Does not say: anything near 1. -/
+theorem lerpTok_one (a b t : Tok) (h : lerpTok one a b = some t) : sameTok t b := by
+  unfold sameTok
+  have hone : (one == (0 : Int)) = false := by decide
+  cases a <;> cases b <;> simp only [lerpTok, mkLp, lerpColor, Fix.lerp_one, hone] at h <;>
+    first
+    | (injection h with h; subst h; simp)
+    | (split at h <;> first
+        | (injection h with h; subst h; simp_all)
+        | (split at h <;> first
+            | (injection h with h; subst h; simp_all)
+            | (split at h <;> first
+                | (injection h with h; subst h; simp_all)
+                | simp at h)
+            | simp at h)
+        | simp at h)
+    | simp at h
+
+/-- Kind: interpolation end point. Says: values of a discrete kind are the start value
+at progress 0 and the end value at progress 1. Does not say: this of the other kinds
+(`lerpTok_zero` and `lerpTok_one` say what their components are). -/
+theorem discrete_ends (a b : Value) :
+    interpolate .discrete a b 0 = a ∧ interpolate .discrete a b one = b := by
+  unfold interpolate
+  by_cases h : a = b
+  · subst h; simp
+  · have h' : (a == b) = false := by simpa using h
+    simp [h', half, one, Fix.scale]
 
 /-- Kind: interpolation identity. Says: a value interpolated with itself is itself, at
 every progress and for every kind. Does not say: more. -/
 theorem interpolate_self (k : Kind) (a : Value) (p : Int) : interpolate k a a p = a := by
-  unfold interpolate
-  split
-  · rfl
-  · split
-    · rfl
-    · simp
+  simp [interpolate]
 
 /-- Kind: arithmetic of one component. Says: two number tokens interpolate to the number
 `Fix.lerp` gives, so `Fix.lerp_zero`, `Fix.lerp_one`, `Fix.lerp_self` and
@@ -464,19 +516,15 @@ theorem nonNegative_range (a b : Value) (p : Int)
   unfold interpolate
   split
   · exact ha
-  · split
-    · exact hb
+  · simp only
+    split
+    · intro t ht
+      simp only [finish, List.mem_map] at ht
+      obtain ⟨t', _, rfl⟩ := ht
+      exact clampTok0_nonNeg t'
     · split
       · exact ha
-      · simp only
-        split
-        · intro t ht
-          simp only [finish, List.mem_map] at ht
-          obtain ⟨t', _, rfl⟩ := ht
-          exact clampTok0_nonNeg t'
-        · split
-          · exact ha
-          · exact hb
+      · exact hb
 
 /-- Kind: range. Says: for `opacity`'s kind, a number of a component-wise result is in
 [0, 1] after `finish`. Does not say: this of the start and end values themselves. -/
@@ -506,7 +554,13 @@ private def at_ (k : Kind) (a b : String) (p : Int) : String := toText (interpol
 #guard parse "--x" == [.ident "--x"]
 #guard at_ .generic "10px" "20px" 300000000 == "13px"
 #guard at_ .generic "10px" "20px" (-300000000) == "7px"
-#guard at_ .generic "0px" "100%" half == "calc(50% + 0px)" || at_ .generic "0px" "100%" half == "50%"
+#guard at_ .generic "0px" "100%" half == "calc(50% + 0px)"
+#guard at_ .generic "10px" "100%" 0 == "calc(0% + 10px)"
+#guard at_ .generic "10px" "100%" one == "calc(100% + 0px)"
+#guard at_ .generic "10px 20px 30px" "20% 30% 40px" 0 == "calc(0% + 10px) calc(0% + 20px) 30px"
+#guard at_ .generic "repeat(2, 1fr 20px)" "repeat(2, 3fr 40px)" half == "repeat(2, 2fr 30px)"
+#guard at_ .generic "repeat(2, 1fr)" "repeat(3, 1fr)" 400000000 == "repeat(2, 1fr)"
+#guard toText (parse "calc(0% + 10px)") == "calc(0% + 10px)"
 #guard at_ .generic "10px" "100%" half == "calc(50% + 5px)"
 #guard at_ .generic "calc(50% - 25px)" "calc(100% - 10px)" 250000000 == "calc(62.5% - 21.25px)"
 #guard at_ .nonNegative "10px" "20px" (-2 * one) == "0px"

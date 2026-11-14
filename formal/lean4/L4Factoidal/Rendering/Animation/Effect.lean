@@ -10,7 +10,8 @@ tokens, in the context of the target element) and the underlying value for neutr
 keyframes and for the `add` and `accumulate` composite operations.
 
 Theorems: with the two keyframes `from` and `to`, the effect value at progress 0 is the
-`from` value and at 1 the `to` value (`fromTo_zero`, `fromTo_one`); offsets computed for
+interpolation of the two values at 0 and at 1 that at 1 (`fromTo_zero`, `fromTo_one`),
+whose components are those of `from` and of `to` (`Value.lerpTok_zero`, `lerpTok_one`); offsets computed for
 keyframes with none are in [0, 1] when the given ones are (`spread` tests).
 -/
 import L4Factoidal.Rendering.Animation.Value
@@ -156,30 +157,32 @@ theorem fromTo_pks (prop a b : String) (e : Easing) (va vb : Value)
 /-- Kind: effect value end point (Web Animations 1 §5.3.4). Says: for the keyframes
 `from` and `to` of a property whose values compute, with any keyframe easing that maps 0
 to 0 (every easing but a step function with a jump at the start), the effect value at
-iteration progress 0 is the computed `from` value, for every kind and underlying value.
+iteration progress 0 is the interpolation of the computed `from` and `to` values at 0
+(`Value.lerpTok_zero`: the `from` components), for every kind and underlying value.
 Does not say: anything of keyframes with `add` or `accumulate`. -/
 theorem fromTo_zero (prop a b : String) (e : Easing) (kind : Value.Kind) (underlying va vb : Value)
     (compute : String → Option Value) (ha : compute a = some va) (hb : compute b = some vb)
     (he : e.eval 0 = 0) :
-    value (fromTo prop a b e) .replace prop kind 0 underlying compute = some va := by
+    value (fromTo prop a b e) .replace prop kind 0 underlying compute = some (Value.interpolate kind va vb 0) := by
   have h0 : (Fix.div 0 1000000000).getD 0 = 0 := by decide
   unfold value
   rw [fromTo_pks prop a b e va vb compute ha hb]
-  simp [fromTo, interval, resolved, h0, he, Value.interpolate, one, Fix.scale]
+  simp [fromTo, interval, resolved, h0, he, one, Fix.scale]
 
 /-- Kind: effect value end point. Says: for the keyframes `from` and `to` of a property
 whose values compute, with any keyframe easing that maps 1 to 1, the effect value at
-iteration progress 1 is the computed `to` value. Does not say: anything of other
-keyframe lists. -/
+iteration progress 1 is the interpolation of the computed values at 1
+(`Value.lerpTok_one`: the `to` components). Does not say: anything of other keyframe
+lists. -/
 theorem fromTo_one (prop a b : String) (e : Easing) (kind : Value.Kind) (underlying va vb : Value)
     (compute : String → Option Value) (ha : compute a = some va) (hb : compute b = some vb)
     (he : e.eval one = one) :
-    value (fromTo prop a b e) .replace prop kind one underlying compute = some vb := by
+    value (fromTo prop a b e) .replace prop kind one underlying compute = some (Value.interpolate kind va vb one) := by
   have he' : e.eval 1000000000 = 1000000000 := he
   have h1 : (Fix.div 1000000000 1000000000).getD 0 = 1000000000 := by decide
   unfold value
   rw [fromTo_pks prop a b e va vb compute ha hb]
-  simp [fromTo, interval, resolved, h1, he', Value.interpolate, one, Fix.scale]
+  simp [fromTo, interval, resolved, h1, he', one, Fix.scale]
 
 /-! ## Tests -/
 
