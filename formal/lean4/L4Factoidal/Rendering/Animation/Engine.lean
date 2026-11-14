@@ -199,6 +199,7 @@ def kindOf (property : String) : Value.Kind :=
   else if ["background-position", "background-position-x", "background-position-y", "background-size",
       "mask-position", "mask-size", "-webkit-mask-position", "-webkit-mask-size"].contains property then .repeatable
   else if property == "aspect-ratio" then .ratio
+  else if property == "font-style" then .fontStyle
   else if ["column-rule-color", "column-rule-width", "row-rule-color", "row-rule-width"].contains property then .gapList
   else if ["border-top-left-radius", "border-top-right-radius", "border-bottom-left-radius",
       "border-bottom-right-radius"].contains property then .radius

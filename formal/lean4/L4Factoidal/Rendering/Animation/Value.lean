@@ -344,6 +344,9 @@ inductive Kind where
   /-- A corner radius (CSS Backgrounds 3 §5.1): one or two values, none below 0; two equal
   values are written once. -/
   | radius
+  /-- `font-style` (CSS Fonts 4 §2.4): `normal` is `oblique 0deg`; the angle stays in
+  [-90deg, 90deg]; `italic` is discrete. -/
+  | fontStyle
   deriving DecidableEq, Repr, Inhabited
 
 /-- A number of a non-negative kind. -/
@@ -645,6 +648,76 @@ def rotateOf (v : List Tok) : Option (List Tok × Int) :=
   else match v.reverse with
     | .dim a "deg" :: axis => some (axis.reverse, a)
     | _ => none
+
+def toFloat (n : Int) : Float := Float.ofInt n / Float.ofInt Fix.scale
+def ofFloat (x : Float) : Int := if x.isFinite then (x * Float.ofInt Fix.scale).round.toInt64.toInt else 0
+
+/-- The axis of a `rotate` value as a unit vector: three numbers, `x`, `y`, `z`, or no
+axis (the z axis). None for a zero vector or other tokens. -/
+def axisOf (axis : List Tok) : Option (Float × Float × Float) :=
+  match axis with
+  | [] | [.ident "none"] | [.ident "z"] => some (0, 0, 1)
+  | [.ident "x"] => some (1, 0, 0)
+  | [.ident "y"] => some (0, 1, 0)
+  | [.num x, .num y, .num z] =>
+    let (fx, fy, fz) := (toFloat x, toFloat y, toFloat z)
+    let len := Float.sqrt (fx * fx + fy * fy + fz * fz)
+    if len > 0 then some (fx / len, fy / len, fz / len) else none
+  | _ => none
+
+/-- `rotate` with a numeric axis, written with the axis as a unit vector. -/
+def rotateText (x y z : Float) (deg : Int) : List Tok :=
+  [.num (ofFloat x), .num (ofFloat y), .num (ofFloat z), .dim deg "deg"]
+
+/-- Two rotations at progress `p` (CSS Transforms 2 §5.1; CSS Transforms 1 §11 for
+`rotate3d`): about one axis, the angle moves; a rotation by 0 takes the other's axis; two
+different axes turn through the shortest arc between the two rotations (spherical
+interpolation of the quaternions). The axis of the result is as the values wrote it when
+both wrote it the same way, else a unit vector. `Float` arithmetic: tested, not proved. -/
+def lerpRotate (p : Int) (a b : List Tok) : Option (List Tok) :=
+  match rotateOf a, rotateOf b with
+  | some (ax, x), some (bx, y) =>
+    let plain := fun (t : List Tok) => t == [.ident "none"] || t.isEmpty
+    if ax == bx || (plain ax && plain bx) then
+      some ((if plain ax then (if plain bx then [] else bx) else ax) ++ [.dim (Fix.lerp x y p) "deg"])
+    else if ax == [.ident "none"] && bx.length ≤ 1 then some (bx ++ [.dim (Fix.lerp x y p) "deg"])
+    else if bx == [.ident "none"] && ax.length ≤ 1 then some (ax ++ [.dim (Fix.lerp x y p) "deg"])
+    else
+      match axisOf ax, axisOf bx with
+      | some (x1, y1, z1), some (x2, y2, z2) =>
+        let dot := x1 * x2 + y1 * y2 + z1 * z2
+        if dot > 0.999999 || ax == [.ident "none"] || x == 0 then
+          -- one direction, or nothing to turn from: the end's axis
+          some (rotateText x2 y2 z2 (Fix.lerp x y p))
+        else if bx == [.ident "none"] || y == 0 then some (rotateText x1 y1 z1 (Fix.lerp x y p))
+        else
+          let rad := fun (d : Int) => toFloat d * 3.141592653589793 / 180
+          let h1 := rad x / 2
+          let h2 := rad y / 2
+          let (qx1, qy1, qz1, qw1) := (x1 * Float.sin h1, y1 * Float.sin h1, z1 * Float.sin h1, Float.cos h1)
+          let (qx2, qy2, qz2, qw2) := (x2 * Float.sin h2, y2 * Float.sin h2, z2 * Float.sin h2, Float.cos h2)
+          let d := qx1 * qx2 + qy1 * qy2 + qz1 * qz2 + qw1 * qw2
+          let d := if d > 1 then 1 else if d < -1 then -1 else d
+          let theta := Float.acos d
+          let t := toFloat p
+          let (w1, w2) := if Float.sin theta < 0.000001 && Float.sin theta > -0.000001 then (1 - t, t)
+            else (Float.sin ((1 - t) * theta) / Float.sin theta, Float.sin (t * theta) / Float.sin theta)
+          let (qx, qy, qz, qw) := (w1 * qx1 + w2 * qx2, w1 * qy1 + w2 * qy2, w1 * qz1 + w2 * qz2, w1 * qw1 + w2 * qw2)
+          let qw := if qw > 1 then 1 else if qw < -1 then -1 else qw
+          let angle := 2 * Float.acos qw
+          let sn := Float.sqrt (1 - qw * qw)
+          if sn < 0.000001 then some (rotateText 0 0 1 0)
+          else some (rotateText (qx / sn) (qy / sn) (qz / sn) (ofFloat (angle * 180 / 3.141592653589793)))
+      | _, _ => none
+  | _, _ => none
+
+/-- `font-style` as an oblique angle in degrees: `normal` is 0, `oblique` 14deg. -/
+def obliqueOf (v : List Tok) : Option Int :=
+  match v with
+  | [.ident "normal"] => some 0
+  | [.ident "oblique"] => some (Fix.ofInt 14)
+  | [.ident "oblique", .dim a "deg"] => some a
+  | _ => none
 
 /-- Up to four values for the sides as four, and whether `fill` is there (CSS Backgrounds
 3 §6.3: one value is all sides, two are top/bottom and left/right, three leave left as
@@ -959,10 +1032,13 @@ def lerpKind (k : Kind) (p : Int) (a b : Value) : Option Value :=
     | _, _ => none
   | .rotate =>
     match rotateOf a, rotateOf b with
-    | some (ax, x), some (bx, y) =>
-      -- one axis: the same, or `none` beside an axis
-      let axis := if ax == bx then some ax else if ax == [.ident "none"] then some bx else if bx == [.ident "none"] then some ax else none
-      axis.map fun ax => (if ax == [.ident "none"] then [] else ax) ++ [.dim (Fix.lerp x y p) "deg"]
+    | some _, some _ => lerpRotate p a b
+    | _, _ => none
+  | .fontStyle =>
+    match obliqueOf a, obliqueOf b with
+    | some x, some y =>
+      let r := Fix.clamp (Fix.ofInt (-90)) (Fix.ofInt 90) (Fix.lerp x y p)
+      some (if r == 0 then [.ident "normal"] else [.ident "oblique", .dim r "deg"])
     | _, _ => none
   | .sides =>
     match sidesOf a, sidesOf b with
@@ -1371,7 +1447,15 @@ private def at_ (k : Kind) (a b : String) (p : Int) : String := toText (interpol
 #guard at_ .filterList "contrast(0)" "contrast()" (one + half) == "contrast(1.5)"
 #guard at_ .rotate "none" "30deg" 750000000 == "22.5deg"
 #guard at_ .rotate "x 10deg" "x 50deg" half == "x 30deg"
-#guard at_ .rotate "x 10deg" "y 50deg" 400000000 == "x 10deg"
+#guard at_ .rotate "1 -2.5 3.64 100deg" "1 -2.5 3.64 -100deg" 250000000 == "1 -2.5 3.64 50deg"
+#guard at_ .rotate "none" "7 -8 9 360deg" 125000000 == "0.502571 -0.574367 0.646162 45deg"
+#guard at_ .rotate "1 0 0 0deg" "0 1 0 10deg" 250000000 == "0 1 0 2.5deg"
+#guard at_ .rotate "1 1 0 90deg" "0 1 1 135deg" 0 == "0.707107 0.707107 0 90deg"
+#guard (at_ .rotate "45deg" "-1 1 0 60deg" 875000000).startsWith "-0.70246 0.70246 0.114452 53.199"
+#guard at_ .fontStyle "normal" "oblique 10deg" 300000000 == "oblique 3deg"
+#guard at_ .fontStyle "oblique -90deg" "oblique 90deg" half == "normal"
+#guard at_ .fontStyle "oblique -90deg" "oblique 90deg" (-one) == "oblique -90deg"
+#guard at_ .fontStyle "italic" "oblique 90deg" 400000000 == "italic"
 #guard at_ .sides "190% 180% 290% 280%" "90% 80%" 250000000 == "165% 155% 240% 230%"
 #guard at_ .sides "100 fill" "200 300 500 fill" one == "200 300 500 fill"
 #guard at_ .sides "10" "30" half == "20"
