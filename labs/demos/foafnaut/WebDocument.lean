@@ -2087,6 +2087,7 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
             { dom := flat, matchesOf := matchesOf, styles := styles, viewportW := width, viewportH := height,
               -- the `@property` registrations of the page's sheets, read when a custom property is asked
               rules := rules,
+              functions := Thunk.mk fun _ => Rendering.ComputedGeneric.functionsOf sheetText.get,
               registered := Thunk.mk fun _ =>
                 Rendering.ComputedGeneric.registrationsOfDocument dom ++ Rendering.ComputedGeneric.registrationsOf sheetText.get }
           -- 36: the custom properties that apply to the element (35 is the hit test); 200 + k: the k-th property's value
