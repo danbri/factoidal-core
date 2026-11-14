@@ -182,12 +182,15 @@ def pointer (s : σ) (kind : PointerKind) (node : Nat) (init : String) : σ :=
       else e.moveNow s target init
   (e.advance s (e.loop s).clock).1
 
-/-- The init of an `InputEvent` as JSON: its `inputType` and `data`. -/
-def inputInit (inputType : String) (data : Option String) : String :=
+/-- The init of an `InputEvent` as JSON: its `inputType`, `data` and target ranges (each
+"start node, start offset, end node, end offset"). -/
+def inputInit (inputType : String) (data : Option String) (ranges : List L4Factoidal.DOM.Range.Rng := []) : String :=
+  let n := fun (k : Nat) => L4Factoidal.JSON.Json.number (toString k)
   (L4Factoidal.JSON.Json.object [("inputType", .string inputType),
     ("data", match data with
       | some v => .string v
-      | none => .null)]).toString
+      | none => .null),
+    ("ranges", .array (ranges.map fun r => .array [n r.start.node, n r.start.offset, n r.stop.node, n r.stop.offset]))]).toString
 
 /-- A key of the user (`up`: its release). `keydown` is fired at the editing host of the
 selection (else the `body`). When it is not canceled and the key edits
@@ -208,13 +211,16 @@ def key (s : σ) (up : Bool) (init : String) (k : L4Factoidal.DOM.Editing.KeyInp
         | some (command, value), some host =>
           let inputType := L4Factoidal.DOM.Editing.inputTypeOf command
           let data := L4Factoidal.DOM.Editing.inputDataOf command value
-          let (s, prevented) := e.dispatchWith s host "beforeinput" (inputInit inputType data)
+          let (h, f) := (e.host s).measured
+          let sheet := match f with
+            | some f => (f 0 40).getD ""
+            | none => ""
+          let s := e.setHost s h
+          let ranges := (Hosts.Dom.editTarget h.dom sheet command value).toList
+          let (s, prevented) := e.dispatchWith s host "beforeinput" (inputInit inputType data ranges)
           if prevented then s
           else
-            let (h, f) := (e.host s).measured
-            let sheet := match f with
-              | some f => (f 0 40).getD ""
-              | none => ""
+            let h := e.host s
             let ds := h.dom
             let h := { h with dom := emptyDomHost }
             let (dom, ok, ev) := Hosts.Dom.editKey ds sheet command value

@@ -68,6 +68,9 @@ structure Ed where
   valueOv : List (String × String) := []
   /-- The active range for which the overrides were set. -/
   ovRange : Option Rng := none
+  /-- The range the command deletes first ("delete the selection" notes it): the target
+  range of the command's `beforeinput` event (Input Events §4.1.2 `getTargetRanges()`). -/
+  target : Option Rng := none
   env : Env := {}
 
 instance : Inhabited Ed := ⟨{ dom := {} }⟩

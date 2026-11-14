@@ -216,6 +216,35 @@ def execCommandWithEvent (command value : String) : M (Bool × Option (NodeId ×
     | none => rd affectedHost
   return (ok, host.map fun h => (h, inputTypeOf c, inputDataOf c value))
 
+/-- A boundary point moved down to the end of the inline content before it. -/
+def descendBack (e : Ed) (bp : BP) : BP := Id.run do
+  let d := e.dom
+  let mut cur := bp
+  for _ in [0:d.size + 1] do
+    if cur.offset == 0 then break
+    match (kidsOf d cur.node)[cur.offset - 1]? with
+    | some c => if isInlineNode e c && nodeLength d c != 0 && !isHtml d c ["br", "img"] then cur := ⟨c, nodeLength d c⟩ else break
+    | none => break
+  return cur
+
+/-- A boundary point moved down to the start of the inline content after it. -/
+def descendForward (e : Ed) (bp : BP) : BP := Id.run do
+  let d := e.dom
+  let mut cur := bp
+  for _ in [0:d.size + 1] do
+    match (kidsOf d cur.node)[cur.offset]? with
+    | some c => if isInlineNode e c && nodeLength d c != 0 && !isHtml d c ["br", "img"] then cur := ⟨c, 0⟩ else break
+    | none => break
+  return cur
+
+/-- The target range of a command's `beforeinput` event: the range the command would
+delete first, with its ends in the innermost inline content; none for a command that
+deletes nothing. The command runs on a copy of the state; nothing is kept. -/
+def targetRange (command value : String) : M (Option Rng) := do
+  let e ← get
+  let (_, e') := (execCommand command value).run { e with target := none, log := #[] }
+  return e'.target.map fun r => ⟨descendBack e r.start, descendForward e r.stop⟩
+
 def queryEnabled (command : String) : M Bool := do
   let command := lower command
   if !isSupported command then return false

@@ -275,6 +275,7 @@
     constructor(type, init = undefined) {
       super(type, init); const s = state(this), d = initOf(init);
       s.data = d.data === undefined || d.data === null ? null : String(d.data); s.isComposing = !!d.isComposing; s.inputType = String(d.inputType ?? '');
+      s.ranges = Array.isArray(d.ranges) ? d.ranges : Array.isArray(d.targetRanges) ? d.targetRanges : [];
     }
   }
   getters(InputEvent, ['data', 'isComposing', 'inputType']);
@@ -4277,7 +4278,12 @@
   // The page of a script session does not scroll (as window.scrollTo): nothing to bring into view.
   if (!('scrollIntoView' in Element.prototype)) define(Element.prototype, 'scrollIntoView', function scrollIntoView() {});
   if (!('dataTransfer' in InputEvent.prototype)) Object.defineProperty(InputEvent.prototype, 'dataTransfer', { get() { return null; }, configurable: true, enumerable: true });
-  if (!('getTargetRanges' in InputEvent.prototype)) define(InputEvent.prototype, 'getTargetRanges', function getTargetRanges() { return []; });
+  // Input Events §4.1.2: the ranges the engine gave a beforeinput of an editing command
+  // (node numbers and offsets), or the StaticRanges of a script's init.
+  if (!('getTargetRanges' in InputEvent.prototype)) define(InputEvent.prototype, 'getTargetRanges', function getTargetRanges() {
+    return (state(this).ranges ?? []).map(r => Array.isArray(r)
+      ? new StaticRange({ startContainer: wrap(r[0]), startOffset: r[1], endContainer: wrap(r[2]), endOffset: r[3] }) : r);
+  });
   if (!('contentEditable' in HTMLElement.prototype)) Object.defineProperty(HTMLElement.prototype, 'contentEditable', {
     get() { const r = n.query(nodeId(this), 177, 'c'); return typeof r === 'string' ? r : 'inherit'; },
     set(v) {

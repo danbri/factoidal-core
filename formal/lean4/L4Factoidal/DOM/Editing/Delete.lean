@@ -374,6 +374,7 @@ def moveFirstLine (dest : NodeId) (before : Option NodeId) (eb : NodeId) (from_ 
 def deleteSelection (blockMerging : Bool := true) (stripWrappers : Bool := true) (backward : Bool := false) : M Unit := do
   if !(← rd hasActive) then return
   let r ← getActive
+  modify fun e => if e.target.isNone then { e with target := some r } else e
   canonicalizeWhitespace r.start.node r.start.offset
   let r ← getActive
   canonicalizeWhitespace r.stop.node r.stop.offset

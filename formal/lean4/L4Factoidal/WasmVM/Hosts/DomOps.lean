@@ -880,6 +880,15 @@ def editKey (s : State) (sheet command value : String) :
   | .ok ((ok, ev), s') => (s', ok, ev)
   | .error _ => (s, false, none)
 
+/-- The target range of the `beforeinput` event of a key's editing command
+(`Editing.targetRange`): the page is not changed. -/
+def editTarget (s : State) (sheet command value : String) : Option Rng :=
+  let rules := if sheet.isEmpty then [] else
+    ((L4Factoidal.Rendering.CSS.parseIn { medium := "screen" } sheet).toOption).getD []
+  let ed := L4Factoidal.DOM.Editing.Ed.start s.dom (s.selection.bind fun k => (s.live.ranges[k]?).join) s.edit
+    { sheet := editSheet rules }
+  ((L4Factoidal.DOM.Editing.targetRange command value).run ed).1
+
 /-- ArrowLeft or ArrowRight in an editing host: the selection moves. -/
 def caretMove (s : State) (k : L4Factoidal.DOM.Editing.KeyInput) : State :=
   match L4Factoidal.DOM.Editing.caretKey (editView s) k, s.selection with
