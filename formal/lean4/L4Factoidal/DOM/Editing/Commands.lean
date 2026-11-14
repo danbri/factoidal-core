@@ -34,13 +34,6 @@ def stylingCommands : List String :=
   ["backcolor", "bold", "createlink", "fontname", "fontsize", "forecolor", "hilitecolor", "italic",
    "removeformat", "strikethrough", "subscript", "superscript", "underline", "unlink"] ++ blockCommands
 
-/-- The innermost editing host around the active range's common ancestor is
-`contenteditable=plaintext-only`. -/
-def inPlaintextHost (e : Ed) : Bool :=
-  match (chain e.dom (commonAncestor e.dom (activeOf e))).toList.reverse.find? (isEditingHost e) with
-  | some h => contentEditable e.dom h == "plaintext-only"
-  | none => false
-
 /-- "Enabled": a miscellaneous command, or there is an active range whose start and end
 nodes are editable or editing hosts, inside one editing host (and for a formatting
 command, not a `plaintext-only` one). -/

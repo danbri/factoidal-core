@@ -984,74 +984,6 @@ def insertHorizontalRule : M Unit := do
   fixDisallowedAncestorsO (some hr)
   collapseAfter hr
 
-/-- Split the inline elements around the (collapsed) active range, up to its block: the
-caret ends between the halves (or before, or after, an element it was at the edge of).
-Markup that `insertHTML` inserts does not take the inline formatting of the insertion
-point (browsers; `editing/other/inserthtml-do-not-preserve-inline-styles.html`). -/
-def splitInlineAtCaret : M Unit := do
-  let bound ← rd fun e => e.dom.size + 1
-  for _ in [0:bound] do
-    let e ← get
-    let d := e.dom
-    let bp := (activeOf e).start
-    let node := bp.node
-    let some p := parentOf d node | break
-    let i := indexOf d node
-    if isText d node then
-      if bp.offset == 0 then setActive ⟨⟨p, i⟩, ⟨p, i⟩⟩
-      else if bp.offset == nodeLength d node then setActive ⟨⟨p, i + 1⟩, ⟨p, i + 1⟩⟩
-      else
-        let _ ← splitText node bp.offset
-        setActive ⟨⟨p, i + 1⟩, ⟨p, i + 1⟩⟩
-    else if isEl d node && isInlineNode e node && isEditable e node then
-      if bp.offset == 0 then setActive ⟨⟨p, i⟩, ⟨p, i⟩⟩
-      else if bp.offset == (kidsOf d node).size then setActive ⟨⟨p, i + 1⟩, ⟨p, i + 1⟩⟩
-      else
-        let clone ← cloneNode node false
-        removeAttr clone "id"
-        insertBefore p clone (d.nextSibling node)
-        for c in (kidsOf d node).extract bp.offset (kidsOf d node).size do appendChild clone c
-        setActive ⟨⟨p, i + 1⟩, ⟨p, i + 1⟩⟩
-    else break
-
-/-- The `insertHTML` command. -/
-def insertHTML (value : String) : M Unit := do
-  deleteSelection
-  let e ← get
-  if !startIsEditable e then return
-  let d := e.dom
-  let r := activeOf e
-  -- the context of the fragment parse: the start node, or its parent for a Text node
-  let ctx := if isEl d r.start.node then some r.start.node else d.parentElement r.start.node
-  let (ns, name) := match ctx with
-    | some c =>
-      let x := d.get c
-      if x.lname == "html" && x.ns == some htmlNS then (htmlNS, "body") else (x.ns.getD "", x.lname)
-    | none => (htmlNS, "body")
-  let frag ← parseFragment ns name value
-  -- inline markup (no block among it): it goes between the halves of the inline elements
-  -- at the caret; a block is placed by "fix disallowed ancestors", which keeps the values
-  if (← rd fun e => (kidsOf e.dom frag).any (isEl e.dom) &&
-      !(kidsOf e.dom frag).any (isProhibitedParagraphChild e.dom)) then splitInlineAtCaret
-  let e ← get
-  let d := e.dom
-  let some last := lastChild d frag | return
-  let descendants := d.treeOrder frag false
-  let r := activeOf e
-  if isBlockNode e r.start.node then
-    for n in (kidsOf d r.start.node).filter fun n =>
-        isEditable e n && isCollapsedBlockProp e n && indexOf d n ≥ r.start.offset do
-      removeNode n
-  rangeInsertNode frag
-  let e ← get
-  let d := e.dom
-  let sn := (activeOf e).start.node
-  if isBlockNode e sn && !(kidsOf d sn).any (isVisible e) then
-    let br ← createElement "br"
-    appendChild sn br
-  collapseAfter last
-  for n in descendants do fixDisallowedAncestorsO (some n)
-
 /-- The `insertImage` command. -/
 def insertImage (value : String) : M Unit := do
   deleteSelection (stripWrappers := false)
@@ -1391,6 +1323,132 @@ def insertChar (c : Char) : M Unit := do
   -- The draft autolinks here (a URL or address before a typed space becomes a link);
   -- browsers do not, and the WPT expectations are theirs. `autolink` is kept, unused.
   collapseActive false
+
+/-- Split the inline elements around the (collapsed) active range, up to its block: the
+caret ends between the halves (or before, or after, an element it was at the edge of).
+Markup that `insertHTML` inserts does not take the inline formatting of the insertion
+point (browsers; `editing/other/inserthtml-do-not-preserve-inline-styles.html`). -/
+def splitInlineAtCaret : M Unit := do
+  let bound ← rd fun e => e.dom.size + 1
+  for _ in [0:bound] do
+    let e ← get
+    let d := e.dom
+    let bp := (activeOf e).start
+    let node := bp.node
+    let some p := parentOf d node | break
+    let i := indexOf d node
+    if isText d node then
+      if bp.offset == 0 then setActive ⟨⟨p, i⟩, ⟨p, i⟩⟩
+      else if bp.offset == nodeLength d node then setActive ⟨⟨p, i + 1⟩, ⟨p, i + 1⟩⟩
+      else
+        let _ ← splitText node bp.offset
+        setActive ⟨⟨p, i + 1⟩, ⟨p, i + 1⟩⟩
+    else if isEl d node && isInlineNode e node && isEditable e node then
+      if bp.offset == 0 then setActive ⟨⟨p, i⟩, ⟨p, i⟩⟩
+      else if bp.offset == (kidsOf d node).size then setActive ⟨⟨p, i + 1⟩, ⟨p, i + 1⟩⟩
+      else
+        let clone ← cloneNode node false
+        removeAttr clone "id"
+        insertBefore p clone (d.nextSibling node)
+        for c in (kidsOf d node).extract bp.offset (kidsOf d node).size do appendChild clone c
+        setActive ⟨⟨p, i + 1⟩, ⟨p, i + 1⟩⟩
+    else break
+
+/-- Runs of whitespace as one space, none at the ends (a line of collapsed text). -/
+def collapseLine (s : String) : String :=
+  " ".intercalate ((String.ofList (s.toList.map fun c => if isWs c then ' ' else c)).splitOn " " |>.filter (!·.isEmpty))
+
+/-- The text of a fragment as lines, as it would show: no text of elements that are not
+rendered (`script`, `style`, `noscript`, ...), whitespace collapsed outside `pre`, a new
+line at each `br`, block boundary and (in `pre`) line feed. -/
+def plainLines (e : Ed) (frag : NodeId) : List String := Id.run do
+  let d := e.dom
+  let hidden := fun (n : NodeId) => (chain d n).any fun a =>
+    isHtml d a (hiddenTags ++ ["noscript", "noframes", "head"])
+  let inPre := fun (n : NodeId) => (chain d n).any fun a => isHtml d a ["pre", "listing", "xmp", "plaintext", "textarea"]
+  let blockOf := fun (n : NodeId) => (chain d n).toList.reverse.find? fun a => a != n && isEl d a && blockTags.contains (d.get a).lname
+  let mut lines : Array String := #[]
+  let mut cur : String := ""
+  let mut started := false
+  let mut curBlock : Option NodeId := none
+  for n in d.treeOrder frag false do
+    if hidden n then continue
+    if isHtml d n ["br"] then
+      lines := lines.push cur
+      cur := ""
+      started := true
+      continue
+    if isText d n then
+      let b := blockOf n
+      if started && b != curBlock && !cur.isEmpty then
+        lines := lines.push cur
+        cur := ""
+      curBlock := b
+      started := true
+      if inPre n then
+        match (d.get n).data.splitOn "\n" with
+        | first :: rest =>
+          cur := cur ++ first
+          for piece in rest do
+            lines := lines.push cur
+            cur := piece
+        | [] => pure ()
+      else cur := cur ++ (String.ofList ((d.get n).data.toList.map fun c => if isWs c then ' ' else c))
+  if !cur.isEmpty || !lines.isEmpty then lines := lines.push cur
+  -- collapse each line that has no run of two spaces to keep (text outside `pre` was
+  -- already mapped to spaces; a `pre` line is kept as it is)
+  return lines.toList
+
+/-- The `insertHTML` command. -/
+def insertHTML (value : String) : M Unit := do
+  deleteSelection
+  let e ← get
+  if !startIsEditable e then return
+  if inPlaintextHost e then
+    -- a `plaintext-only` editing host takes the text of the markup, line by line
+    let frag ← parseFragment htmlNS "div" value
+    let e ← get
+    let d := e.dom
+    let pre := (d.treeOrder frag false).any fun n => isHtml d n ["pre", "listing", "xmp", "plaintext", "textarea"]
+    let lines := (plainLines e frag).map fun l => if pre then l else collapseLine l
+    let mut first := true
+    for line in lines do
+      if !first then lineBreakAtCaret
+      first := false
+      for c in line.toList do insertChar c
+    return
+  let d := e.dom
+  let r := activeOf e
+  -- the context of the fragment parse: the start node, or its parent for a Text node
+  let ctx := if isEl d r.start.node then some r.start.node else d.parentElement r.start.node
+  let (ns, name) := match ctx with
+    | some c =>
+      let x := d.get c
+      if x.lname == "html" && x.ns == some htmlNS then (htmlNS, "body") else (x.ns.getD "", x.lname)
+    | none => (htmlNS, "body")
+  let frag ← parseFragment ns name value
+  -- inline markup (no block among it): it goes between the halves of the inline elements
+  -- at the caret; a block is placed by "fix disallowed ancestors", which keeps the values
+  if (← rd fun e => (kidsOf e.dom frag).any (isEl e.dom) &&
+      !(kidsOf e.dom frag).any (isProhibitedParagraphChild e.dom)) then splitInlineAtCaret
+  let e ← get
+  let d := e.dom
+  let some last := lastChild d frag | return
+  let descendants := d.treeOrder frag false
+  let r := activeOf e
+  if isBlockNode e r.start.node then
+    for n in (kidsOf d r.start.node).filter fun n =>
+        isEditable e n && isCollapsedBlockProp e n && indexOf d n ≥ r.start.offset do
+      removeNode n
+  rangeInsertNode frag
+  let e ← get
+  let d := e.dom
+  let sn := (activeOf e).start.node
+  if isBlockNode e sn && !(kidsOf d sn).any (isVisible e) then
+    let br ← createElement "br"
+    appendChild sn br
+  collapseAfter last
+  for n in descendants do fixDisallowedAncestorsO (some n)
 
 /-- The `insertText` command: each character in turn; a newline is `insertParagraph`. -/
 def insertText (value : String) : M Unit := do

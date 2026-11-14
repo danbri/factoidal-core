@@ -146,6 +146,13 @@ def query (html : String) (commands : List (String × String)) (q : String) : Bo
 #guard run "<b>a[]c</b>" [("inserthtml", "<font face=\"monospace\">b</font>")] ==
   "<b>a</b><font face=\"monospace\">b</font><b>c</b>"
 #guard run "<b>abc[]</b>" [("inserthtml", "<i>def</i>")] == "<b>abc</b><i>def</i>"
+-- a plaintext-only editing host takes text only (editing/plaintext-only/insertHTML.html, styling-commands.html)
+#guard run "<div contenteditable=\"plaintext-only\">A[]B</div>" [("inserthtml", "<div>abc</div><div>d  ef</div>")] ==
+  "<div contenteditable=\"plaintext-only\">Aabc<br>d efB</div>"
+#guard run "<div contenteditable=\"plaintext-only\">A[]B</div>" [("inserthtml", "<script>x</script><b>y</b>")] ==
+  "<div contenteditable=\"plaintext-only\">AyB</div>"
+#guard run "<div contenteditable=\"plaintext-only\">a[b]c</div>" [("bold", "")] ==
+  "<div contenteditable=\"plaintext-only\">abc</div>"
 -- nothing outside the editing host changes: a selection outside it enables no command
 #guard (let (d, _, _) := setup "foo"
   let p := ((d.treeOrder 0 true).find? fun n => isHtml d n ["p"]).getD 0

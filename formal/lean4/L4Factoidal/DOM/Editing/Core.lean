@@ -391,6 +391,13 @@ def setRangeAt (k : Nat) (r : Rng) : M Unit :=
 
 def setActive (r : Rng) : M Unit := setRangeAt 0 r
 
+/-- The innermost editing host around the active range's common ancestor is
+`contenteditable=plaintext-only`. -/
+def inPlaintextHost (e : Ed) : Bool :=
+  match (chain e.dom (commonAncestor e.dom (activeOf e))).toList.reverse.find? (isEditingHost e) with
+  | some h => contentEditable e.dom h == "plaintext-only"
+  | none => false
+
 /-- `range.setStart(node, offset)` (DOM §5.5): the end follows a start that is after it. -/
 def setStart (n : NodeId) (o : Nat) : M Unit := do
   let r ← getActive
