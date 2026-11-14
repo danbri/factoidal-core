@@ -639,6 +639,9 @@ def filterFull (item : List Tok) : List Tok :=
     else if ["brightness", "contrast", "opacity", "saturate", "grayscale", "invert", "sepia"].contains name then
       [.op name, .num one, .close]
     else item
+  | .op "drop-shadow" :: rest =>
+    -- a shadow's blur radius left out is 0px
+    .op "drop-shadow" :: shadowFull 3 rest.dropLast ++ [.close]
   | _ => item
 
 /-- `rotate` as an axis (tokens before the angle) and an angle in degrees; `none` is no
@@ -667,7 +670,9 @@ def axisOf (axis : List Tok) : Option (Float × Float × Float) :=
 
 /-- `rotate` with a numeric axis, written with the axis as a unit vector. -/
 def rotateText (x y z : Float) (deg : Int) : List Tok :=
-  [.num (ofFloat x), .num (ofFloat y), .num (ofFloat z), .dim deg "deg"]
+  -- about the z axis the value is the angle alone (CSS Transforms 2 §5 serialization)
+  if ofFloat x == 0 && ofFloat y == 0 && z > 0 then [.dim deg "deg"]
+  else [.num (ofFloat x), .num (ofFloat y), .num (ofFloat z), .dim deg "deg"]
 
 /-- Two rotations at progress `p` (CSS Transforms 2 §5.1; CSS Transforms 1 §11 for
 `rotate3d`): about one axis, the angle moves; a rotation by 0 takes the other's axis; two
@@ -1440,7 +1445,7 @@ private def at_ (k : Kind) (a b : String) (p : Int) : String := toText (interpol
 #guard at_ .filterList "blur(6px)" "blur(10px) hue-rotate(180deg)" half == "blur(8px) hue-rotate(90deg)"
 #guard at_ .filterList "brightness(0.5)" "none" (one + one) == "brightness(1.5)"
 #guard at_ .filterList "grayscale(0)" "grayscale(1)" (one + half) == "grayscale(1)"
-#guard at_ .filterList "none" "drop-shadow(rgb(0, 128, 0) 20px 10px)" half == "drop-shadow(rgba(0, 128, 0, 0.5) 10px 5px)"
+#guard at_ .filterList "none" "drop-shadow(rgb(0, 128, 0) 20px 10px)" half == "drop-shadow(rgba(0, 128, 0, 0.5) 10px 5px 0px)"
 #guard at_ (.shadowList 4) "none" "rgb(0, 0, 0) 20px 20px 20px 20px" 300000000 == "rgba(0, 0, 0, 0.3) 6px 6px 6px 6px"
 #guard at_ (.shadowList 3) "rgb(0, 0, 0) 15px 10px 5px" "rgb(255, 165, 0) -15px -10px 25px" (-300000000) == "rgb(0, 0, 0) 24px 16px 0px"
 #guard at_ (.shadowList 4) "rgba(255, 255, 0, 0.5) 10px 20px" "none" 600000000 == "rgba(255, 255, 0, 0.2) 4px 8px 0px 0px"
@@ -1450,6 +1455,8 @@ private def at_ (k : Kind) (a b : String) (p : Int) : String := toText (interpol
 #guard at_ .rotate "1 -2.5 3.64 100deg" "1 -2.5 3.64 -100deg" 250000000 == "1 -2.5 3.64 50deg"
 #guard at_ .rotate "none" "7 -8 9 360deg" 125000000 == "0.502571 -0.574367 0.646162 45deg"
 #guard at_ .rotate "1 0 0 0deg" "0 1 0 10deg" 250000000 == "0 1 0 2.5deg"
+#guard at_ .rotate "45deg" "-1 1 0 60deg" 0 == "45deg"
+#guard at_ .filterList "none" "drop-shadow(rgb(0, 128, 0) 20px 10px)" 0 == "drop-shadow(rgba(0, 0, 0, 0) 0px 0px 0px)"
 #guard at_ .rotate "1 1 0 90deg" "0 1 1 135deg" 0 == "0.707107 0.707107 0 90deg"
 #guard (at_ .rotate "45deg" "-1 1 0 60deg" 875000000).startsWith "-0.70246 0.70246 0.114452 53.199"
 #guard at_ .fontStyle "normal" "oblique 10deg" 300000000 == "oblique 3deg"
