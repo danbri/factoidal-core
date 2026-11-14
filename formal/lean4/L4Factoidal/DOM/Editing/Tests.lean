@@ -141,6 +141,11 @@ def query (html : String) (commands : List (String × String)) (q : String) : Bo
 #guard run "<p><b><a href=\"about:blank\">[]abc</a></b></p>" [("inserttext", "X")] ==
   "<p><b>X<a href=\"about:blank\">abc</a></b></p>"
 #guard run "<p><a href=\"about:blank\">a[]bc</a></p>" [("inserttext", "X")] == "<p><a href=\"about:blank\">aXbc</a></p>"
+-- inline markup is inserted between the halves of the inline element at the caret
+-- (editing/other/inserthtml-do-not-preserve-inline-styles.html)
+#guard run "<b>a[]c</b>" [("inserthtml", "<font face=\"monospace\">b</font>")] ==
+  "<b>a</b><font face=\"monospace\">b</font><b>c</b>"
+#guard run "<b>abc[]</b>" [("inserthtml", "<i>def</i>")] == "<b>abc</b><i>def</i>"
 -- nothing outside the editing host changes: a selection outside it enables no command
 #guard (let (d, _, _) := setup "foo"
   let p := ((d.treeOrder 0 true).find? fun n => isHtml d n ["p"]).getD 0

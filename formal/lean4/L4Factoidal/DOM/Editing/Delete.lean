@@ -984,6 +984,36 @@ def insertHorizontalRule : M Unit := do
   fixDisallowedAncestorsO (some hr)
   collapseAfter hr
 
+/-- Split the inline elements around the (collapsed) active range, up to its block: the
+caret ends between the halves (or before, or after, an element it was at the edge of).
+Markup that `insertHTML` inserts does not take the inline formatting of the insertion
+point (browsers; `editing/other/inserthtml-do-not-preserve-inline-styles.html`). -/
+def splitInlineAtCaret : M Unit := do
+  let bound ← rd fun e => e.dom.size + 1
+  for _ in [0:bound] do
+    let e ← get
+    let d := e.dom
+    let bp := (activeOf e).start
+    let node := bp.node
+    let some p := parentOf d node | break
+    let i := indexOf d node
+    if isText d node then
+      if bp.offset == 0 then setActive ⟨⟨p, i⟩, ⟨p, i⟩⟩
+      else if bp.offset == nodeLength d node then setActive ⟨⟨p, i + 1⟩, ⟨p, i + 1⟩⟩
+      else
+        let _ ← splitText node bp.offset
+        setActive ⟨⟨p, i + 1⟩, ⟨p, i + 1⟩⟩
+    else if isEl d node && isInlineNode e node && isEditable e node then
+      if bp.offset == 0 then setActive ⟨⟨p, i⟩, ⟨p, i⟩⟩
+      else if bp.offset == (kidsOf d node).size then setActive ⟨⟨p, i + 1⟩, ⟨p, i + 1⟩⟩
+      else
+        let clone ← cloneNode node false
+        removeAttr clone "id"
+        insertBefore p clone (d.nextSibling node)
+        for c in (kidsOf d node).extract bp.offset (kidsOf d node).size do appendChild clone c
+        setActive ⟨⟨p, i + 1⟩, ⟨p, i + 1⟩⟩
+    else break
+
 /-- The `insertHTML` command. -/
 def insertHTML (value : String) : M Unit := do
   deleteSelection
@@ -999,6 +1029,10 @@ def insertHTML (value : String) : M Unit := do
       if x.lname == "html" && x.ns == some htmlNS then (htmlNS, "body") else (x.ns.getD "", x.lname)
     | none => (htmlNS, "body")
   let frag ← parseFragment ns name value
+  -- inline markup (no block among it): it goes between the halves of the inline elements
+  -- at the caret; a block is placed by "fix disallowed ancestors", which keeps the values
+  if (← rd fun e => (kidsOf e.dom frag).any (isEl e.dom) &&
+      !(kidsOf e.dom frag).any (isProhibitedParagraphChild e.dom)) then splitInlineAtCaret
   let e ← get
   let d := e.dom
   let some last := lastChild d frag | return
