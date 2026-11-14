@@ -652,6 +652,136 @@ def ratioOf (v : List Tok) : Option Float :=
   | [.num a, .slash, .num b] => if a > 0 && b > 0 then some (f a / f b) else none
   | _ => none
 
+/-! ### Path data (SVG 2 §9.3) inside `path()` -/
+
+/-- The number of arguments of a path command (upper case). -/
+def pathArgs : Char → Option Nat
+  | 'M' | 'L' | 'T' => some 2
+  | 'H' | 'V' => some 1
+  | 'C' => some 6
+  | 'S' | 'Q' => some 4
+  | 'A' => some 7
+  | 'Z' => some 0
+  | _ => none
+
+/-- Path data as commands with their numbers, each command absolute and in upper case
+(SVG 2 §9.3: a relative command is its absolute one from the current point; numbers
+after a command's own repeat it, a move then draws lines). None when the text is not path
+data. One pass, no recursion. -/
+def pathOf (text : String) : Option (List (Char × List Int)) := Id.run do
+  let mut rest := text.toList
+  let mut out : Array (Char × List Int) := #[]
+  let mut cmd : Option Char := none
+  let mut args : Array Int := #[]
+  -- the current point and the start of the subpath
+  let mut cx : Int := 0
+  let mut cy : Int := 0
+  let mut sx : Int := 0
+  let mut sy : Int := 0
+  let mut ok := true
+  for _ in [0:text.length + 2] do
+    -- a command with all its numbers is one segment
+    match cmd with
+    | some c =>
+      let up := c.toUpper
+      let rel := c.isLower
+      match pathArgs up with
+      | some n =>
+        if args.size == n then
+          let a := args.toList
+          let seg : List Int := match up, a with
+            | 'H', [x] => [if rel then x + cx else x]
+            | 'V', [y] => [if rel then y + cy else y]
+            | 'A', [rx, ry, rot, large, sweep, x, y] => [rx, ry, rot, large, sweep, if rel then x + cx else x, if rel then y + cy else y]
+            | _, xs => (xs.zip (List.range xs.length)).map fun (v, i) => if rel then (if i % 2 == 0 then v + cx else v + cy) else v
+          match up, seg.reverse with
+          | 'H', x :: _ => cx := x
+          | 'V', y :: _ => cy := y
+          | 'Z', _ => cx := sx; cy := sy
+          | _, y :: x :: _ => cx := x; cy := y
+          | _, _ => pure ()
+          if up == 'M' then sx := cx; sy := cy
+          out := out.push (up, seg)
+          args := #[]
+          -- more numbers repeat the command; after a move they are lines
+          cmd := if n == 0 then none else some (if c == 'M' then 'L' else if c == 'm' then 'l' else c)
+      | none => ok := false
+    | none => pure ()
+    match rest with
+    | [] => break
+    | c :: r =>
+      if c.isWhitespace || c == ',' then rest := r
+      else if c.isAlpha && (pathArgs c.toUpper).isSome && c != 'e' && c != 'E' then
+        if !args.isEmpty then ok := false
+        cmd := some c
+        rest := r
+      else match takeNumber rest with
+        | some (numText, r') =>
+          match Fix.parse (String.ofList numText) with
+          | some v => args := args.push v; rest := r'
+          | none => ok := false; rest := r'
+        | none => ok := false; rest := r
+  if !ok || !args.isEmpty || out.isEmpty then return none
+  return some out.toList
+
+/-- The functions `path("…")` of a value with the path data as tokens: each command an
+identifier, each number a number, so two paths of the same commands interpolate
+component-wise (CSS Shapes 2 §3.1). A string that is not path data stays. -/
+def expandPaths (v : List Tok) : List Tok := Id.run do
+  let mut out : Array Tok := #[]
+  let mut inPath := false
+  for t in v do
+    match t with
+    | .op "path" => inPath := true; out := out.push t
+    | .close => inPath := false; out := out.push t
+    | .str body =>
+      let inner := if body.length ≥ 2 then ((body.drop 1).toString.dropEnd 1).toString else body
+      match (if inPath then pathOf inner else none) with
+      | some segs =>
+        for (c, args) in segs do
+          out := out.push (.ident (String.singleton c))
+          for a in args do out := out.push (.num a)
+      | none => out := out.push t
+    | _ => out := out.push t
+  return out.toList
+
+/-- The inverse of `expandPaths`: the command and number tokens of each `path(` as one
+string, the two flags of an arc 0 or 1. -/
+def collapsePaths (v : List Tok) : List Tok := Id.run do
+  let mut out : Array Tok := #[]
+  let mut inPath := false
+  let mut text := ""
+  let mut cmd := ""
+  let mut k : Nat := 0
+  for t in v do
+    if inPath then
+      match t with
+      | .close =>
+        if !text.isEmpty then out := out.push (.str ("\"" ++ text ++ "\""))
+        out := out.push t
+        inPath := false
+        text := ""
+      | .ident c =>
+        if c.length == 1 && (c.toList.head?.bind pathArgs).isSome then
+          text := (if text.isEmpty then "" else text ++ " ") ++ c
+          cmd := c
+          k := 0
+        else out := out.push t
+      | .num n =>
+        if cmd.isEmpty then out := out.push t
+        else
+          let n := if cmd == "A" && (k == 3 || k == 4) then (if n == 0 then 0 else one) else n
+          text := text ++ " " ++ Fix.formatCss n
+          k := k + 1
+      | _ => out := out.push t
+    else
+      out := out.push t
+      if t == .op "path" then
+        inPath := true
+        text := ""
+        cmd := ""
+  return out.toList
+
 /-- `offset-rotate` as whether it follows the path and its angle in degrees. -/
 def offsetRotateOf (v : List Tok) : Option (Bool × Int) :=
   match v with
@@ -719,9 +849,12 @@ def lerpKind (k : Kind) (p : Int) (a b : Value) : Option Value :=
     | some (f, x), some (g, y) => if f == g then some (offsetRotateText f (Fix.lerp x y p)) else none
     | _, _ => none
   | .shape =>
-    let keyword := fun (v : List Tok) => v.any fun t =>
+    -- a circle or an ellipse with a keyword radius does not interpolate
+    let round := fun (v : List Tok) => v.contains (.op "circle") || v.contains (.op "ellipse")
+    let keyword := fun (v : List Tok) => round v && v.any fun t =>
       t == .ident "closest-side" || t == .ident "farthest-side" || t == .ident "closest-corner" || t == .ident "farthest-corner"
-    if keyword a || keyword b then none else lerpList p a b
+    if keyword a || keyword b then none
+    else (lerpList p (expandPaths a) (expandPaths b)).map collapsePaths
   | .repeatable =>
     match repeated (commaItems a) (commaItems b) with
     | some (xs, ys) => (zipItems (lerpList p) (fun _ => none) xs ys).map joinCommas
@@ -863,7 +996,8 @@ def add (k : Kind) (underlying value : Value) : Value :=
     match repeated (commaItems underlying) (commaItems value) with
     | some (xs, ys) => ((zipItems addList (fun _ => none) xs ys).map joinCommas).getD value
     | none => value
-  | .ratio | .shape => value
+  | .ratio => value
+  | .shape => ((addList (expandPaths underlying) (expandPaths value)).map collapsePaths).getD value
   | .offsetRotate =>
     match offsetRotateOf underlying, offsetRotateOf value with
     | some (f, x), some (g, y) => if f == g then offsetRotateText f (x + y) else value
@@ -1136,6 +1270,16 @@ private def at_ (k : Kind) (a b : String) (p : Int) : String := toText (interpol
 #guard at_ .shape "circle(10px at 25px 75%)" "circle(20px at 50px 50%)" half == "circle(15px at 37.5px 62.5%)"
 #guard at_ .ratio "1 / 2" "2 / 1" half == "1 / 1"
 #guard at_ .ratio "0.5" "2" 0 == "0.5 / 1"
+#guard at_ .shape "path('M 12 34 S 45 67 89 123')" "path('M 20 26 S 61 51 113 99')" (2 * one) == "path(\"M 28 18 S 77 35 137 75\")"
+#guard at_ .shape "path('m 100 400 a 10 20 30 1 0 40 50')" "path('m 300 200 a 50 60 70 0 1 80 90')" 875000000
+  == "path(\"M 275 225 A 45 55 65 1 1 350 310\")"
+#guard at_ .shape "path('m 10 20 l 40 50 z l 40 60 z m 60 70 l 90 60 z t 70 130')" "path('M 210 220 L 170 190 Z L 90 120 Z M 110 130 L 200 230 Z T 220 220')" 0
+  == "path(\"M 10 20 L 50 70 Z L 50 80 Z M 70 90 L 160 150 Z T 140 220\")"
+#guard at_ .shape "path('M 0 0 H 200')" "path('M 0 0 L 300 0')" 400000000 == "path('M 0 0 H 200')"
+#guard at_ .shape "path('M0 0H 200')" "path('M0 0H 300')" (one + half) == "path(\"M 0 0 H 350\")"
+#guard at_ .shape "ray(-10deg farthest-corner at 100% 100px)" "ray(-50deg farthest-corner at 100% 100px)" (2 * one)
+  == "ray(-90deg farthest-corner at 100% 100px)"
+#guard at_ .shape "url(\"#a\")" "path('M 0 0 H 300')" 600000000 == "path('M 0 0 H 300')"
 #guard toText (add .sides (parse "100 200 300 400 fill") (parse "100 fill")) == "200 300 400 500 fill"
 #guard at_ .translate "none" "100px" 250000000 == "25px"
 #guard at_ .translate "0px" "-100px -50px 100px" 750000000 == "-75px -37.5px 75px"
