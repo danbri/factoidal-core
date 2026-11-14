@@ -184,8 +184,8 @@ def easingOf (text : Option String) : Except String Easing :=
 /-- The property-value pairs of a keyframe: the names that are properties, with the
 values the property takes (§6.6.3 step 8: "if the property value is invalid according to
 the syntax for the property, discard the property-value pair"). The pair is the
-longhands the cascade reads for it (`CSS.declarations` expands the shorthands of the
-style profile), and the pair as given for `getKeyframes()`. -/
+longhands of the property table for it (`CssValues.expand`), and the pair as given for
+`getKeyframes()`. -/
 def pairsOf (supports : String → String → Bool) (ps : List (String × String)) :
     List (String × String) × List (String × String) :=
   ps.foldl (fun (props, shown) (idl, value) =>
@@ -195,9 +195,7 @@ def pairsOf (supports : String → String → Bool) (ps : List (String × String
       if !supports css value then (props, shown)
       else
         let longs := if css.startsWith "--" then [(css, value)]
-          else match CSS.declarations (css ++ ":" ++ value) with
-            | .ok ds => ds.map fun d => (d.property, d.value)
-            | .error _ => [(css, value)]
+          else (CssValues.expand css value).getD [(css, value)]
         (longs.foldl (fun acc (k, v) => Css.setProp acc k v) props, shown ++ [(idl, value)])) ([], [])
 
 def stringPairs (j : Option Json) : List (String × String) :=

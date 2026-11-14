@@ -14,6 +14,7 @@ Theorems: a `<time>` reads back from its text (`time` tests); the lists of an el
 animation properties are repeated to the number of names (`nth` is total, `nth_lt`).
 -/
 import L4Factoidal.Rendering.Style
+import L4Factoidal.Rendering.CssValues.Declaration
 import L4Factoidal.Rendering.Animation.Effect
 import L4Factoidal.Rendering.Animation.Timing
 
@@ -135,7 +136,7 @@ def keyframeBlock (body : String) : List CssKeyframe := Id.run do
   let mut out : Array CssKeyframe := #[]
   for (sel, decls) in blocks body do
     let some offsets := (commaList sel).mapM keyframeOffset | continue
-    let ds := (CSS.declarations decls).toOption.getD []
+    let ds := CssValues.Block.parse decls
     for o in offsets do
       let idx := match out.findIdx? (·.offset == o) with
         | some i => i
@@ -143,16 +144,19 @@ def keyframeBlock (body : String) : List CssKeyframe := Id.run do
       let mut k : CssKeyframe := out[idx]?.getD { offset := o }
       for d in ds do
         if d.important then continue
-        if d.property == "animation-timing-function" then
+        if d.name == "animation-timing-function" then
           match Easing.parse d.value with
           | some e => k := { k with easing := some e }
           | none => pure ()
-        else if d.property == "animation-composition" then
+        else if d.name == "animation-composition" then
           match Composite.parse (trim d.value).toLower with
           | some c => k := { k with composite := some c }
           | none => pure ()
-        else if d.property.startsWith "animation" || d.property.startsWith "transition" then pure ()
-        else k := { k with props := setProp k.props d.property d.value }
+        else if d.name.startsWith "animation" || d.name.startsWith "transition" then pure ()
+        else
+          -- the longhands of the property table for the declaration (a shorthand is expanded)
+          for (name, value) in (CssValues.expand d.name d.value).getD [(d.name, d.value)] do
+            k := { k with props := setProp k.props name value }
       out := if idx < out.size then out.set! idx k else out.push k
   -- by offset; an insertion sort keeps the order of equal offsets
   let sorted := out.toList.foldl (fun acc k =>

@@ -19,6 +19,7 @@ import L4Factoidal.Rendering.SfntProfile
 import L4Factoidal.FrameCost.Band
 import L4Factoidal.FrameCost.Lru
 import L4Factoidal.Rendering.ComputedValues
+import L4Factoidal.Rendering.ComputedGeneric
 import WebRepaint
 import L4Factoidal.WHATWG.Encoding.Sniff
 import WebHit
@@ -2033,8 +2034,8 @@ For the animation engine (`Page.animationAccess`), with no layout: 24 the cascad
 animation and transition longhands of a node; 25 the text of the document's sheets; 27
 the computed text of "property U+0000 value" in the node's style; 28 the elements whose
 rules or `style` attribute declare an animation or a transition, as node numbers; 29 the
-computed text of the longhand named; 26 the longhands declared for the node outside the
-layout profile. -/
+computed text of the property named; 26 the longhands the node's rules and `style`
+attribute declare. -/
 def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts.Page.Measure := fun dom width height overrides =>
   let request := withAnimated (layoutRequest request) overrides
   let held := heldNamed h ((namedImages request).toOption.getD [])
@@ -2048,9 +2049,26 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
       let (flat,rules,treeScope) := flatView kept dom {medium := medium request} rules
       return (flat,rules,treeScope,state,textScale)
   -- `getComputedStyle` (op 20) reads the cascade alone: no layout for it
-  let styled : Thunk (Except String (Array Rendering.CSS.Computed)) := Thunk.mk fun _ => do
+  -- with the styles: the view of `ComputedGeneric`, for the computed value of a property
+  -- outside the layout profile (made when asked for): the flat tree and the rules that match
+  -- an element, with the animated values after them (`CSS.withAnimated`), as in `computeFor`
+  let styled : Thunk (Except String Rendering.ComputedGeneric.View) := Thunk.mk fun _ => do
     let (flat,rules,treeScope,state,textScale) ← inputs.get
-    Rendering.CSS.computeFor treeScope flat rules textScale state
+    let styles ← Rendering.CSS.computeFor treeScope flat rules textScale state
+    -- the rule buckets of `computeFor`, built again only if such a value is asked for
+    let matchesOf : Nat → List Rendering.CSS.Match := match treeScope with
+      | some ts =>
+        let ix : Thunk Rendering.CSS.ScopedIndex := Thunk.mk fun _ => Rendering.CSS.ScopedIndex.build rules
+        let ks : Thunk Rendering.CSS.ElemKeys := Thunk.mk fun _ => Rendering.CSS.ElemKeys.of ts.tree
+        fun id => ix.get.matched (ks.get.get ts.tree) ts id state
+      | none =>
+        let ix : Thunk Rendering.CSS.RuleIndex := Thunk.mk fun _ => Rendering.CSS.RuleIndex.build rules
+        let ks : Thunk Rendering.CSS.ElemKeys := Thunk.mk fun _ => Rendering.CSS.ElemKeys.of flat
+        fun id => ix.get.matched (ks.get.get flat) flat id state
+    return { dom := flat, matchesOf := Rendering.CSS.withAnimated state matchesOf, styles := styles,
+             viewportW := width, viewportH := height }
+  -- the position of each computed style name, for the reads by name of the animation engine
+  let nameIndex : Thunk (Std.HashMap String Nat) := Thunk.mk fun _ => Rendering.Animation.Computed.nameIndex ()
   -- the rules that declare an animation or a transition (none on most pages)
   let animationRules : Thunk (List Rendering.CSS.Rule) := Thunk.mk fun _ =>
     match inputs.get with
@@ -2078,35 +2096,30 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
     match WebAccept.accept (WebAccept.mode request) fun m => sheetsIn m dom request {medium := medium request} with
     | .ok (sheets,_) => sheetSource sheets
     | .error _ => ""
+  let element := fun (node : Nat) => node < dom.size && (dom.get node).type == .element
   -- 22: the device pixel ratio of the layout request (`zoomUnit`/100), with no layout
   -- 23: the `@font-face` faces of the page and the state of each (`document.fonts`)
   fun node op q => if op == 22 then some (Rendering.FloatFormat.format (Float.ofNat (zoomUnit request) / 100))
     else if op == 23 then some (fontFacesAnswer h dom request)
     else if op == 40 then some sheetText.get
     else if op == 24 then
-      if node < dom.size && (dom.get node).type == .element then
+      if element node then
         some (Rendering.Animation.Css.cascadedText
           (Rendering.Animation.Css.cascaded (if animationRules.get.isEmpty then [] else matchedOf node)
             (Rendering.CSS.attrValue (dom.get node) "style")))
       else some ""
     else if op == 25 then some sheetText.get
-    -- 26: the longhands declared for the node that are not of the layout profile: none
-    -- (the profile computes every property it reads)
-    else if op == 26 then some ""
+    else if op == 26 then
+      match styled.get with
+      | .ok view =>
+        if element node && dom.connected node then
+          some ("\x00".intercalate (Rendering.Animation.Computed.declaredNames view node))
+        else some ""
+      | .error _ => some ""
     else if op == 27 then
       match styled.get, q.splitOn "\x00" with
-      | .ok styles, [property, value] =>
-        if node < dom.size && (dom.get node).type == .element then
-          let c := styles[node]?.getD {}
-          let v := value.trimAscii.toString.toLower
-          -- the CSS-wide keywords of a keyframe: the parent's value, or the initial one
-          if v == "inherit" then
-            let parent := ((dom.get node).parent.bind (styles[·]?)).getD {}
-            (Rendering.ComputedValues.values parent).lookup property
-          else if v == "initial" then (Rendering.ComputedValues.values {}).lookup property
-          else (Rendering.CSS.applyDeclaration c property value).bind fun c' =>
-            (Rendering.ComputedValues.values c').lookup property
-        else none
+      | .ok view, [property, value] =>
+        if element node then Rendering.Animation.Computed.computeIn nameIndex.get view node property value else none
       | _, _ => none
     else if op == 28 then
       let rules := animationRules.get
@@ -2118,19 +2131,17 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
       some (" ".intercalate (ids.map toString))
     else if op == 29 then
       match styled.get with
-      | .ok styles =>
-        if node < dom.size && (dom.get node).type == .element && dom.connected node then
-          (Rendering.ComputedValues.values (styles[node]?.getD {})).lookup q
-        else none
+      | .ok view =>
+        if element node && dom.connected node then Rendering.Animation.Computed.valueOf nameIndex.get view node q else none
       | .error _ => none
     else if op == 20 || op ≥ 200 then
       match styled.get with
       -- CSSOM §9 getComputedStyle: an element that is not connected to the page's
       -- document has no computed style (the declaration is empty)
-      | .ok styles => if node < dom.size && (dom.get node).type == .element && dom.connected node then
-          let c := styles[node]?.getD {}
+      | .ok view => if element node && dom.connected node then
+          let c := view.styles[node]?.getD {}
           some (if op == 20 then Rendering.ComputedValues.text c
-            else (((Rendering.ComputedValues.values c)[op - 200]?).map (·.2)).getD "")
+            else Rendering.ComputedGeneric.valueAt view node (op - 200))
         else some ""
       | .error _ => none
     else match laid.get with

@@ -34,6 +34,7 @@ import L4Factoidal.EventLoop.Dispatch
 import L4Factoidal.HTML.FrameSessions
 import L4Factoidal.JSON.Serialize
 import L4Factoidal.Rendering.Animation.Api
+import L4Factoidal.Rendering.Animation.Computed
 
 namespace L4Factoidal.WasmVM.Hosts.Page
 open L4Factoidal.WasmVM
