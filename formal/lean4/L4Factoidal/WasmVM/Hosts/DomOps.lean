@@ -918,12 +918,13 @@ def editOp (s : State) (ix : L4Factoidal.Rendering.CSS.RuleIndex) (id op : Nat) 
 
 /-! ## Keys in editable content (`Hosts.PageEvents.key`) -/
 
-/-- Run the editing command of a key: the state after it, whether the action was taken,
-and the `input` event to fire (host, `inputType`, `data`). -/
+/-- Run the editing command of a key: the state after it, whether the action was taken
+and changed the document, and the `input` event to fire (host, `inputType`, `data`). -/
 def editKey (s : State) (ix : L4Factoidal.Rendering.CSS.RuleIndex) (command value : String) :
     State × Bool × Option (Nat × String × Option String) :=
   match (editRun ix (L4Factoidal.DOM.Editing.execCommandWithEvent command value)).run s with
-  | .ok ((ok, ev), s') => (s', ok, ev)
+  -- a key whose command changed nothing fires no `input` event
+  | .ok ((ok, ev), s') => (s', ok && s'.changes != s.changes, ev)
   | .error _ => (s, false, none)
 
 /-- The target range of the `beforeinput` event of a key's editing command

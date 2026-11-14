@@ -250,10 +250,13 @@ def descendForward (e : Ed) (bp : BP) : BP := Id.run do
 
 /-- The target range of a command's `beforeinput` event: the range the command would
 delete first, with its ends in the innermost inline content; none for a command that
-deletes nothing. The command runs on a copy of the state; nothing is kept. -/
+deletes nothing, and the selection itself for a command that would change nothing. The
+command runs on a copy of the state; nothing is kept. -/
 def targetRange (command value : String) : M (Option Rng) := do
   let e ← get
   let (_, e') := (execCommand command value).run { e with target := none, log := #[] }
+  -- a command that would change nothing targets the selection as it is
+  if e'.log.isEmpty then return if hasActive e then some (activeOf e) else none
   return e'.target.map fun r => ⟨descendBack e r.start, descendForward e r.stop⟩
 
 def queryEnabled (command : String) : M Bool := do
