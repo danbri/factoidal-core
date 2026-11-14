@@ -2320,3 +2320,11 @@ L4Factoidal_Rendering_CssTyped_ofWire  # (c) the nesting of a typed numeric valu
 L4Factoidal_Rendering_CssTyped_calcJson  # (c) the nesting of a calculation tree, at most 66
 L4Factoidal_Rendering_CssTyped_calcEq  # (c) the nesting of a calculation tree, at most 66
 L4Factoidal_Rendering_CssTyped_unparsedJson  # (c) the nesting of var() fallbacks, at most 64 (parseCVs)
+L4Factoidal_Rendering_CssRegister_hasFontRelative  # (c) the nesting of one value, at most maxNesting + 2 = 66
+L4Factoidal_Rendering_CssValues_propsOf  # (c) the nesting of a grammar of the property table, fuel 24
+L4Factoidal_Rendering_CssValues_simpleRefs  # (c) the nesting of a grammar of the property table, fuel 24
+L4Factoidal_Rendering_CssValues_unparse  # (c) the nesting of a grammar of the property table, fuel 24
+L4Factoidal_Rendering_CssValues_expandF  # (c) fuel 4: a shorthand whose parts are shorthands
+L4Factoidal_Rendering_CssValues_recombineF  # (c) fuel 4: a shorthand whose parts are shorthands
+L4Factoidal_Rendering_CssValues_filterComputed  # (c) the nesting of one value, fuel 8
+L4Factoidal_Rendering_CSS_complexSpecificity  # (c) the nesting of a selector, at most DOM.Selectors.maxNesting = 32
