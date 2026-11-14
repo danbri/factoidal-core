@@ -10100,6 +10100,50 @@
     'IDBCursorWithValue', 'IDBRecord', 'IDBTransaction', 'IDBDatabase', 'DOMStringList', 'QuotaExceededError', 'FileSystemHandle',
     'FileSystemFileHandle', 'FileSystemDirectoryHandle', 'FileSystemWritableFileStream', 'FileSystemSyncAccessHandle', 'StorageManager', 'Lock', 'LockManager',
     'ML', 'MLContext', 'MLGraph', 'MLOperand', 'MLTensor', 'MLGraphBuilder']);
+  // ---- Navigator (HTML §8.9.1): an interface with a prototype, as Web IDL has it. The members
+  // of the navigator made above (and those other sections add to it) become accessors of
+  // Navigator.prototype that read it; NavigatorID's legacy values are Gecko's (this browser
+  // is neither Chrome nor WebKit), plugins and MIME types are empty (HTML §8.9.1.6).
+  {
+    // HTML §8.9.1.3: registerProtocolHandler and unregisterProtocolHandler. Whether the call
+    // may go on is Lean's (HTML.ProtocolHandler, node_query 198); no handler is kept.
+    const protocolHandlerCheck = (what, args) => {
+      if (args.length < 2) throw new TypeError(`Failed to execute '${what}' on 'Navigator': 2 arguments required, but only ${args.length} present.`);
+      const scheme = String(args[0]), url = String(args[1]);
+      const r = n.query(0, 198, href + '\u0000' + scheme + '\u0000' + url);
+      if (r === 'S') throw new DOMException(`Failed to execute '${what}' on 'Navigator': The scheme '${scheme}' or the URL '${url}' is not allowed for this document.`, 'SecurityError');
+      if (r === 'Y') throw new DOMException(`Failed to execute '${what}' on 'Navigator': The URL '${url}' is invalid.`, 'SyntaxError');
+    };
+    const protocolHandlers = {
+      registerProtocolHandler(scheme, url) { protocolHandlerCheck('registerProtocolHandler', arguments); },
+      unregisterProtocolHandler(scheme, url) { protocolHandlerCheck('unregisterProtocolHandler', arguments); },
+    };
+    const plain = globalThis.navigator;
+    class Navigator { constructor() { throw new TypeError('Illegal constructor'); } }
+    const nav = Object.create(Navigator.prototype);
+    const own = o => { if (o !== nav) throw new TypeError("Illegal invocation: 'Navigator'"); };
+    class PluginArray { constructor() { throw new TypeError('Illegal constructor'); } }
+    class MimeTypeArray { constructor() { throw new TypeError('Illegal constructor'); } }
+    for (const C of [PluginArray, MimeTypeArray]) {
+      Object.defineProperty(C.prototype, 'length', { get() { return 0; }, configurable: true, enumerable: true });
+      for (const k of ['item', 'namedItem']) Object.defineProperty(C.prototype, k, { value: function () { return null; }, writable: true, configurable: true, enumerable: true });
+    }
+    Object.defineProperty(PluginArray.prototype, 'refresh', { value: function refresh() {}, writable: true, configurable: true, enumerable: true });
+    const plugins = Object.create(PluginArray.prototype), mimeTypes = Object.create(MimeTypeArray.prototype);
+    const extra = { appCodeName: 'Mozilla', appName: 'Netscape', product: 'Gecko', productSub: '20100101', vendor: '', vendorSub: '',
+      pdfViewerEnabled: false, plugins, mimeTypes };
+    const getter = (k, get) => Object.defineProperty(Navigator.prototype, k, { get() { own(this); return get(); }, configurable: true, enumerable: true });
+    for (const k of Object.getOwnPropertyNames(plain)) {
+      const d = Object.getOwnPropertyDescriptor(plain, k);
+      getter(k, d.get ? () => d.get.call(plain) : () => d.value);
+    }
+    getter('appVersion', () => String(plain.userAgent).replace(/^Mozilla\//, ''));
+    for (const [k, v] of Object.entries(extra)) if (!(k in Navigator.prototype)) getter(k, () => v);
+    for (const [k, f] of Object.entries({ ...protocolHandlers, javaEnabled() { own(this); return false; } }))
+      Object.defineProperty(Navigator.prototype, k, { value: f, writable: true, configurable: true, enumerable: true });
+    def('Navigator', Navigator); def('PluginArray', PluginArray); def('MimeTypeArray', MimeTypeArray);
+    def('navigator', nav); def('clientInformation', nav);
+  }
   // HTML §10.2.1: WorkerGlobalScope, DedicatedWorkerGlobalScope, WorkerLocation, WorkerNavigator.
   const makeWorkerScope = (url, name) => {
     inWorker = true;
