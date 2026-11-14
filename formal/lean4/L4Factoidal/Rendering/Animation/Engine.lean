@@ -179,8 +179,8 @@ def kindOf (property : String) : Value.Kind :=
       "stroke-width", "stroke-miterlimit", "r", "rx", "ry", "font-size-adjust", "zoom",
       "contain-intrinsic-width", "contain-intrinsic-height",
       "scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left",
-      "font-stretch"].contains property then .nonNegative
-  else if ["z-index", "order"].contains property then .integer
+      "font-stretch", "font-width"].contains property then .nonNegative
+  else if ["z-index", "order", "math-depth"].contains property then .integer
   else if ["column-count", "orphans", "widows"].contains property then .positiveInteger
   else if ["opacity", "fill-opacity", "stroke-opacity", "stop-opacity", "flood-opacity",
       "shape-image-threshold"].contains property then .unit
@@ -197,7 +197,7 @@ def kindOf (property : String) : Value.Kind :=
       "mask-border-width", "mask-border-outset"].contains property then .sides
   else if property == "grid-template-columns" || property == "grid-template-rows" then .gridTracks
   else if ["background-position", "background-position-x", "background-position-y", "background-size",
-      "mask-position", "mask-size", "-webkit-mask-position", "-webkit-mask-size"].contains property then .repeatable
+      "mask-position", "mask-size", "-webkit-mask-position", "-webkit-mask-size", "stroke-dasharray"].contains property then .repeatable
   else if property == "aspect-ratio" then .ratio
   else if property == "font-style" then .fontStyle
   else if ["column-rule-color", "column-rule-width", "row-rule-color", "row-rule-width"].contains property then .gapList
