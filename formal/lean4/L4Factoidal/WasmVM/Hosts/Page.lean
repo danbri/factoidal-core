@@ -395,9 +395,7 @@ def animationAccess (dom : Arena) (base : Answers) (prev : Option Answers) : L4F
     decls := fun n => L4Factoidal.Rendering.Animation.Css.ofCascadedText ((base n 24 "").getD "")
     candidates := (((base 0 28 "").getD "").splitOn " ").filterMap String.toNat?
     sheet := fun _ => (base 0 25 "").getD ""
-    longhands := fun p => match L4Factoidal.Rendering.CssValues.lookup (L4Factoidal.Rendering.CssValues.propertyName p) with
-      | some row => if row.longhands.isEmpty then [p] else row.longhands
-      | none => [p] }
+    longhands := L4Factoidal.Rendering.Animation.Css.longhandsOf }
 
 /-- Ask for an animation frame for the page's animations, once (`Animation.frameHandle`:
 the page's script objects answer it with op 67). -/

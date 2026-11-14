@@ -195,7 +195,7 @@ def pairsOf (supports : String → String → Bool) (ps : List (String × String
       if !supports css value then (props, shown)
       else
         let longs := if css.startsWith "--" then [(css, value)]
-          else (CssValues.expand css value).getD [(css, value)]
+          else Css.expandDecl css value
         (longs.foldl (fun acc (k, v) => Css.setProp acc k v) props, shown ++ [(idl, value)])) ([], [])
 
 def stringPairs (j : Option Json) : List (String × String) :=

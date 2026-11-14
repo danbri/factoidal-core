@@ -15,6 +15,7 @@ over the property table (`Rendering.CssValues`) and `getComputedStyle`'s answers
   the cheap test that comes first.
 -/
 import L4Factoidal.Rendering.ComputedGeneric
+import L4Factoidal.Rendering.Animation.Css
 import Std.Data.HashMap
 
 namespace L4Factoidal.Rendering.Animation.Computed
@@ -64,11 +65,9 @@ def declaredNames (v : ComputedGeneric.View) (id : Nat) : List String := Id.run 
   let mut out : Array String := #[]
   let add := fun (out : Array String) (name : String) =>
     let p := CssValues.propertyName name
-    match CssValues.lookup p with
-    | some row =>
-      if row.longhands.isEmpty then (if out.contains p then out else out.push p)
-      else row.longhands.foldl (fun o l => if o.contains l then o else o.push l) out
-    | none => if CssValues.isCustom p && !out.contains p then out.push p else out
+    if CssValues.isCustom p then (if out.contains p then out else out.push p)
+    else if (CssValues.lookup p).isNone then out
+    else (Css.longhandsOf p).foldl (fun o l => if o.contains l then o else o.push l) out
   for (_, rule, _) in v.matchesOf id do
     for d in rule.declarations do out := add out d.property
   for d in CssValues.Block.parse (CSS.attrValue (v.dom.get id) "style") do out := add out d.name

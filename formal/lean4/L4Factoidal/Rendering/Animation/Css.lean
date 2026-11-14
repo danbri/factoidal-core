@@ -129,6 +129,29 @@ def keyframeOffset (sel : String) : Option Int :=
 def setProp (xs : List (String × String)) (k v : String) : List (String × String) :=
   if xs.any (·.1 == k) then xs.map fun (k', v') => if k' == k then (k, v) else (k', v') else xs ++ [(k, v)]
 
+/-- The longhands of a property name as the animation engine treats it: those of a
+shorthand the property table expands; a shorthand the table keeps whole (it has no generic
+shape there, `background-position` is one) is its own longhand, as a longhand is. -/
+def longhandsOf (property : String) : List String :=
+  let p := CssValues.propertyName property
+  match CssValues.lookup p with
+  | some row => if row.longhands.isEmpty || (CssValues.shapeOf row).isNone then [p] else row.longhands
+  | none => [p]
+
+/-- A declaration as the longhand declarations of `longhandsOf`: a CSS-wide keyword on a
+shorthand kept whole stays on that shorthand. -/
+def expandDecl (name value : String) : List (String × String) :=
+  match CssValues.expand name value with
+  | some pairs =>
+    let p := CssValues.propertyName name
+    if longhandsOf p == [p] && pairs.any (·.1 != p) then [(p, CssValues.trimText value)] else pairs
+  | none => [(name, value)]
+
+#guard longhandsOf "background-position" == ["background-position"]
+#guard longhandsOf "margin" == ["margin-top", "margin-right", "margin-bottom", "margin-left"]
+#guard expandDecl "background-position" "inherit" == [("background-position", "inherit")]
+#guard (expandDecl "margin" "inherit").length == 4
+
 /-- The keyframes of the body of one `@keyframes` rule, by offset, keyframes of one
 offset merged (later declarations win). A keyframe whose selector is not valid is
 dropped; `!important` declarations are ignored (CSS Animations 1 §3). -/
@@ -155,7 +178,7 @@ def keyframeBlock (body : String) : List CssKeyframe := Id.run do
         else if d.name.startsWith "animation" || d.name.startsWith "transition" then pure ()
         else
           -- the longhands of the property table for the declaration (a shorthand is expanded)
-          for (name, value) in (CssValues.expand d.name d.value).getD [(d.name, d.value)] do
+          for (name, value) in expandDecl d.name d.value do
             k := { k with props := setProp k.props name value }
       out := if idx < out.size then out.set! idx k else out.push k
   -- by offset; an insertion sort keeps the order of equal offsets
