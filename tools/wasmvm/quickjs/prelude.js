@@ -4258,9 +4258,8 @@
   const editControl = () => {
     const el = document.activeElement;
     if (el === null || el === undefined || el === document.body) return null;
-    if (el.localName === 'textarea') return el;
-    if (el.localName === 'input') { try { return typeof el.selectionStart === 'number' ? el : null; } catch { return null; } }
-    return null;
+    if (el.localName !== 'textarea' && el.localName !== 'input') return null;
+    try { return typeof el.selectionStart === 'number' && typeof el.setSelectionRange === 'function' ? el : null; } catch { return null; }
   };
   const controlQuery = (el, command, value) => editQuery(179,
     [command, el.localName === 'textarea' ? '1' : '0', el.selectionStart, el.selectionEnd, value, el.value].join('\u0000'));
