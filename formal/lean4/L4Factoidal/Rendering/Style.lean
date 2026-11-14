@@ -3,6 +3,7 @@ import L4Factoidal.DOM.OfHtml
 import L4Factoidal.Unicode.Bidi
 import L4Factoidal.Rendering.MediaQuery
 import L4Factoidal.Rendering.CssValues.Properties
+import L4Factoidal.DOM.Selectors
 import Std.Data.TreeMap
 import Std.Data.HashMap
 
@@ -10,7 +11,10 @@ import Std.Data.HashMap
 Selectors: universal, type, id and class compound selectors, selector lists and
 descendants, and the pseudo-classes `:link`, `:visited`, `:any-link`, `:hover`
 and `:active` (Selectors Level 4 §8 and §9) over an `ElementState` that the
-host supplies. CSS error handling applies: what this profile does not understand
+host supplies: the small grammar, matched here. Any other selector that
+`DOM.Selectors` reads (combinators, attribute selectors, structural and functional
+pseudo-classes) is matched by `DOM.Selectors`, the matcher of `querySelector`
+(`Selector.full`). CSS error handling applies: what this profile does not understand
 is dropped, and the rest of the sheet still applies. A page is never refused
 for its style sheet. -/
 namespace L4Factoidal.Rendering.CSS
@@ -157,10 +161,17 @@ structure Compound where
   of the rule's shadow tree, and the other fields test that host. -/
   host : Bool := false
   deriving Repr
+instance : Repr Selectors.Complex := ⟨fun _ _ => Std.Format.text "<selector>"⟩
 structure Selector where
   /-- Rightmost compound first; ancestors follow. -/
   parts : List Compound
   specificity : Nat × Nat × Nat
+  /-- A selector outside the small grammar, as `DOM.Selectors` reads it (a combinator `>`,
+  `+` or `~`, an attribute selector, a structural or functional pseudo-class). `parts` is
+  then one compound, the key (`keyOf`): the id, the classes and the type that the
+  selector's subject compound names. The selector matches an element that the key matches
+  and that `DOM.Selectors` matches; the rule buckets index the key. -/
+  full : Option Selectors.Complex := none
   /-- `::slotted(compound)` after the rightmost compound (CSS Scoping 1 §3.2.2): the
   selector matches an element assigned to a slot that `parts` matches. -/
   slotted : Option Compound := none
@@ -180,6 +191,10 @@ structure ElementState where
 structure Rule where
   selectors : List Selector
   declarations : List Declaration
+  /-- Those of `declarations` that the layout profile reads (`Declaration.readable`), when a
+  reader of sheets has worked them out (`Rule.forLayout`, by `CSS.readSheet`); none: not
+  worked out, and the cascade of the layout profile takes `declarations`. -/
+  layout : Option (List Declaration) := none
   /-- The shadow root whose style sheet the rule is from (CSS Scoping 1 §3.1); none for
   the document's. -/
   scope : Option Nat := none
@@ -300,6 +315,134 @@ private def selector (s : String) : Except String Selector := do
   let specificity := if slotted.isSome then (specificity.1, specificity.2.1, specificity.2.2 + 1) else specificity
   return {parts := parts.reverse, specificity, slotted}
 
+/-! ### Selectors outside the small grammar (2026-11-14)
+
+The small grammar above reads what the first pages needed. Real sheets use the rest of
+Selectors Level 4 in a quarter to two thirds of their rules, and a rule with one selector
+that was not read was dropped whole. A selector that the small grammar does not read is
+now read by `DOM.Selectors.parse`, the parser of `querySelector`, and matched by its
+matcher (`Selector.full`). A page whose selectors are all of the small grammar takes
+none of this path (`Selector.fullMatches_none`). -/
+
+/-- Specificities add over the simple selectors of a complex selector (Selectors 4 §17). -/
+def specAdd (a b : Nat × Nat × Nat) : Nat × Nat × Nat := (a.1+b.1, a.2.1+b.2.1, a.2.2+b.2.2)
+/-- `a` is below `b` in the order of specificities: ids, then classes, then types. -/
+def specLT (a b : Nat × Nat × Nat) : Bool :=
+  a.1 < b.1 || (a.1 == b.1 && (a.2.1 < b.2.1 || (a.2.1 == b.2.1 && a.2.2 < b.2.2)))
+/-- The greater of two specificities: `:is()`, `:not()` and `:nth-child(… of S)` count as
+their most specific argument (Selectors 4 §17). -/
+def specMax (a b : Nat × Nat × Nat) : Nat × Nat × Nat := if specLT a b then b else a
+
+/-- Fuel of the specificity functions: three steps for each level of `:is()`/`:not()`
+nesting, which `DOM.Selectors.parse` bounds by `maxNesting`. -/
+def specFuel : Nat := 3 * Selectors.maxNesting + 3
+
+mutual
+/-- Selectors 4 §17: an id counts in the first number; a class, an attribute selector and a
+pseudo-class in the second; a type selector and a pseudo-element in the third; the
+universal selector and `:where()` count nothing; `:is()`, `:not()` count as their most
+specific argument, and `:nth-child(An+B of S)` as a pseudo-class plus the most specific
+of `S`. -/
+def specSimple : Nat → Selectors.Simple → Nat × Nat × Nat
+  | 0, _ => (0,0,0)
+  | fuel+1, s => match s with
+    | .type _ none => (0,0,0)
+    | .type _ (some _) => (0,0,1)
+    | .id _ => (1,0,0)
+    | .cls _ => (0,1,0)
+    | .attr _ _ _ _ _ _ => (0,1,0)
+    | .pseudo _ => (0,1,0)
+    | .lang _ => (0,1,0)
+    | .nth _ _ _ none => (0,1,0)
+    | .nth _ _ _ (some l) => specAdd (0,1,0) (specList fuel l)
+    | .not l => specList fuel l
+    | .is l => specList fuel l
+    | .whereIs _ => (0,0,0)
+    | .never => (0,0,1)
+def specComplex : Nat → Selectors.Complex → Nat × Nat × Nat
+  | 0, _ => (0,0,0)
+  | fuel+1, .mk parts => parts.foldl (fun acc p => p.2.foldl (fun a s => specAdd a (specSimple fuel s)) acc) (0,0,0)
+def specList : Nat → List Selectors.Complex → Nat × Nat × Nat
+  | 0, _ => (0,0,0)
+  | fuel+1, l => l.foldl (fun acc c => specMax acc (specComplex fuel c)) (0,0,0)
+end
+
+/-- The key of a simple selector, added to the compound `c`: an id (the first one), a
+class, or a type name in lower case (a name with an upper-case letter is compared
+without case on HTML elements and with case on others, so it gives no key). -/
+def keyStep (c : Compound) : Selectors.Simple → Compound
+  | .id v => if c.id.isNone then {c with id := some v} else c
+  | .cls v => {c with classes := c.classes ++ [v]}
+  | .type _ (some n) => if c.tag.isNone && n == Selectors.lowerAscii n then {c with tag := some n} else c
+  | _ => c
+/-- The key of a complex selector: the id, classes and type that its subject compound (the
+last one) names. An element that the selector matches has them (`fullMatches` tests the
+key first; `Selector.bucket` indexes it). -/
+def keyOf : Selectors.Complex → Compound
+  | .mk parts => match parts.getLast? with
+    | none => {}
+    | some (_,simples) => simples.foldl keyStep {}
+/-- A complex selector with a pseudo-element: it matches no element. -/
+def namesPseudoElement : Selectors.Complex → Bool
+  | .mk parts => parts.any fun p => p.2.any fun | .never => true | _ => false
+/-- A selector of the cascade from a complex selector of `DOM.Selectors`. -/
+def Selector.ofComplex (c : Selectors.Complex) : Selector :=
+  {parts := [keyOf c], specificity := specComplex specFuel c, full := some c}
+
+/-- Pseudo-classes and pseudo-elements that are valid CSS and that this engine does not
+match yet. A selector with one of them matches nothing here; it is not an invalid
+selector, so the other selectors of its rule stand. (`-webkit-` pseudo-elements are in the
+list because browsers read any of them as valid; `-moz-` and `-ms-` ones are invalid
+elsewhere and sheets rely on that.) -/
+def unmatchedPseudos : List String :=
+  ["::before", "::after", "::first-line", "::first-letter", "::placeholder", "::marker", "::selection",
+   "::backdrop", "::file-selector-button", "::-webkit-", "::part(", "::slotted(", "::cue", "::highlight(",
+   "::target-text", "::spelling-error", "::grammar-error", "::details-content", "::view-transition",
+   ":has(", ":placeholder-shown", ":required", ":optional", ":invalid", ":valid", ":read-only",
+   ":read-write", ":indeterminate", ":default", ":in-range", ":out-of-range", ":target-within",
+   ":fullscreen", ":modal", ":open", ":popover-open", ":autofill", ":user-valid", ":user-invalid",
+   ":dir(", ":state(", ":host"]
+
+/-- One selector of a selector list, read. -/
+inductive ReadSelector where
+  /-- a selector the cascade matches -/
+  | sel (s : Selector)
+  /-- valid CSS that matches nothing here (`unmatchedPseudos`, a pseudo-element) -/
+  | unmatched
+  /-- not a selector: the rule is dropped (CSS Syntax 3 §9.1, Selectors 4 §4.1) -/
+  | invalid
+
+/-- A selector: by the small grammar, else by `DOM.Selectors`. -/
+def readSelector (text : String) : ReadSelector :=
+  match selector text with
+  | .ok s => .sel s
+  | .error _ =>
+    match Selectors.parse text with
+    | some [c] => if namesPseudoElement c then .unmatched else .sel (Selector.ofComplex c)
+    | _ =>
+      let lower := text.toLower
+      if unmatchedPseudos.any (fun p => (lower.splitOn p).length > 1) then .unmatched else .invalid
+
+/-- The selectors of a rule's prelude that can match; none when one of them is invalid, or
+when none can match: the rule is then dropped. -/
+def selectorList (prelude : String) : Option (List Selector) :=
+  let reads := (splitTopCommas prelude).map readSelector
+  if reads.any (fun | .invalid => true | _ => false) then none else
+  match reads.filterMap (fun | .sel s => some s | _ => none) with
+  | [] => none
+  | sels => some sels
+
+/-- `:where()` adds nothing to a specificity. -/
+theorem specSimple_where (fuel : Nat) (l : List Selectors.Complex) : specSimple fuel (.whereIs l) = (0,0,0) := by
+  cases fuel <;> rfl
+/-- `:is()` and `:not()` have the same specificity: that of their most specific argument. -/
+theorem specSimple_is_not (fuel : Nat) (l : List Selectors.Complex) : specSimple fuel (.is l) = specSimple fuel (.not l) := by
+  cases fuel <;> rfl
+/-- `specMax` gives one of its arguments, and neither is above it. -/
+theorem specMax_cases (a b : Nat × Nat × Nat) : (specMax a b = a ∧ specLT a b = false) ∨ (specMax a b = b ∧ specLT a b = true) := by
+  unfold specMax
+  cases h : specLT a b <;> simp
+
 private def expandEdges (key value : String) (important : Bool) : Except String (List Declaration) := do
   let values ← match words value with
     | [a] => pure [a,a,a,a]
@@ -385,50 +528,75 @@ def mediaMatches (medium queries : String) : Bool :=
     | [kind] => kind == medium || kind == "all"
     | _ => false
 
-/-- Rules of a sheet in the media environment `env` (`MediaQuery.Env`: the media type,
-and the viewport and colour scheme when the host gives them). The rules of an `@media`
-block whose query list holds in `env` (`MediaQuery.applies`) are read in place; a list
-that `MediaQuery` can not read does not hold. Other at-rules are skipped whole, as is an
-`@media` block in an `@media` block. A rule with a selector this profile can not read
-is dropped whole, as CSS drops an invalid selector list. Only the first 131072
-characters of a sheet are read. -/
-def parseInBlocks (env : MediaQuery.Env) (source : String) : Except String (List Rule) := do
-  let mut out : List Rule := []
-  for (head,body) in topLevel (comments (source.take 131072).toString) do
+/-- The most characters of a sheet text that are read: the limit on the bytes of all the
+sheets of a document (`WebDocument.sheetsIn`, 2 MiB). Until 2026-11-14 it was 131072, of
+the page's sheets joined: a third of gov.uk's sheet, half of Wikipedia's. -/
+def maxSheetChars : Nat := 2097152
+
+/-- The deepest nesting of conditional at-rules (`@media`, `@supports`, `@layer`) that is
+read; the rules of a deeper block are skipped. -/
+def maxAtDepth : Nat := 8
+
+/-- The name of an at-rule, in lower case: `@media` of `@media (width > 1px)`. -/
+def atName (head : String) : String :=
+  (String.ofList (head.toList.takeWhile fun c => !(c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '(' || c == '{'))).toLower
+/-- An at-rule's prelude after its name. -/
+def atRest (head : String) : String := (head.drop (atName head).length).toString
+
+/-- The style rule blocks of a sheet's top-level blocks, each as (the media query lists of
+the `@media` blocks it sits in, outermost first; its prelude; its body). Conditional group
+rules (CSS Conditional 3) are opened: an `@media` block adds its query list; an `@supports`
+block is read when `supports` says its condition holds, else skipped; an `@layer` block is
+read in place (the order of cascade layers is not modelled: its rules count as unlayered).
+Other at-rules (`@font-face`, `@keyframes`, `@container`, `@page`, ...) are skipped whole.
+The fuel is the nesting depth (`maxAtDepth`). -/
+def rawBlocks (supports : String → Bool) : Nat → List String → List (String × String) → List (List String × String × String)
+  | 0, _, _ => []
+  | fuel+1, queries, blocks => blocks.flatMap fun (head,body) =>
     let head := trim head
-    let blocks := if !head.startsWith "@" then [(head,body)]
-      else if (head.take 6).toString.toLower == "@media" && MediaQuery.applies env (head.drop 6).toString
-        then topLevel body
-      else []
-    for (inner,content) in blocks do
-      if !(trim inner).startsWith "@" then
-        if let .ok selectors := (inner.splitOn ",").mapM selector then
-          out := {selectors, declarations := ← declarations content} :: out
+    if !head.startsWith "@" then [(queries,head,body)] else
+    match atName head with
+    | "@media" => rawBlocks supports fuel (queries ++ [atRest head]) (topLevel body)
+    | "@supports" => if supports (trim (atRest head)) then rawBlocks supports fuel queries (topLevel body) else []
+    | "@layer" => rawBlocks supports fuel queries (topLevel body)
+    | _ => []
+
+/-- The rules of a sheet, each with the query lists of the `@media` blocks it sits in
+(none outside one), before any media environment is read: what `parseInRaw` filters.
+`supports` answers the conditions of `@supports` blocks. A rule with an invalid selector
+is dropped whole, as CSS drops an invalid selector list (`selectorList`). Only the first
+`maxSheetChars` characters of a sheet are read. -/
+def parseRawWith (supports : String → Bool) (source : String) : Except String (List (List String × Rule)) := do
+  let mut out : List (List String × Rule) := []
+  for (queries,inner,content) in rawBlocks supports maxAtDepth [] (topLevel (comments (source.take maxSheetChars).toString)) do
+    if let some selectors := selectorList inner then
+      out := (queries,{selectors, declarations := ← declarations content}) :: out
   return out.reverse
 
-/-- The rules of a sheet, each with the query list of its `@media` block (none outside
-one), before any media environment is read: what `parseIn` filters. -/
-def parseRaw (source : String) : Except String (List (Option String × Rule)) := do
-  let mut out : List (Option String × Rule) := []
-  for (head,body) in topLevel (comments (source.take 131072).toString) do
-    let head := trim head
-    let blocks : List (Option String × String × String) := if !head.startsWith "@" then [(none,head,body)]
-      else if (head.take 6).toString.toLower == "@media" then
-        let query := (head.drop 6).toString
-        (topLevel body).map fun (inner,content) => (some query,inner,content)
-      else []
-    for (query,inner,content) in blocks do
-      if !(trim inner).startsWith "@" then
-        if let .ok selectors := (inner.splitOn ",").mapM selector then
-          out := (query,{selectors, declarations := ← declarations content}) :: out
-  return out.reverse
+/-- `parseRawWith` with every `@supports` block skipped: the reading of this module alone.
+The page's cascade reads its sheets with `CSS.readSheet` (`CssSupports`), which answers
+the conditions. -/
+def parseRaw (source : String) : Except String (List (List String × Rule)) := parseRawWith (fun _ => false) source
 
 /-- The rules of `parseRaw` that hold in the media environment `env`: those outside an
-`@media` block or in one whose query list holds. A relayout at another width needs only
-this step; a host may keep what `parseRaw` read (realperf: reading Wikipedia's sheets
+`@media` block or in blocks whose query lists all hold. A relayout at another width needs
+only this step; a host may keep what `parseRaw` read (realperf: reading Wikipedia's sheets
 again was 30 ms of each relayout). -/
-def parseInRaw (env : MediaQuery.Env) (raw : List (Option String × Rule)) : List Rule :=
-  raw.filterMap fun (query,rule) => if query.all (MediaQuery.applies env) then some rule else none
+def parseInRaw (env : MediaQuery.Env) (raw : List (List String × Rule)) : List Rule :=
+  raw.filterMap fun (queries,rule) => if queries.all (MediaQuery.applies env) then some rule else none
+
+/-- Rules of a sheet in the media environment `env` (`MediaQuery.Env`: the media type,
+and the viewport and colour scheme when the host gives them), with the blocks read in
+place: the rules of an `@media` block apply when its query list, and those of the `@media`
+blocks around it, hold in `env` (`MediaQuery.applies`); a list that `MediaQuery` can not
+read does not hold. `@supports` blocks are skipped (`parseRaw`). -/
+def parseInBlocks (env : MediaQuery.Env) (source : String) : Except String (List Rule) := do
+  let mut out : List Rule := []
+  for (queries,inner,content) in rawBlocks (fun _ => false) maxAtDepth [] (topLevel (comments (source.take maxSheetChars).toString)) do
+    if queries.all (MediaQuery.applies env) then
+      if let some selectors := selectorList inner then
+        out := {selectors, declarations := ← declarations content} :: out
+  return out.reverse
 
 /-- Rules of a sheet in the media environment `env`: `parseRaw`, then `parseInRaw`. Agrees
 with `parseInBlocks`, which reads the blocks in place (`CascadeTests`). -/
@@ -442,10 +610,10 @@ def parseFor (medium source : String) : Except String (List Rule) := parseIn {me
 /-- The descriptor blocks of the `@font-face` rules of a sheet (CSS Fonts 4 §4.1), in
 order, with those inside an `@media` block whose query list holds in `env` (by default
 the media type `medium` with no viewport). Only
-the first 131072 characters of a sheet are read, as for `parseFor`. -/
+the first `maxSheetChars` characters of a sheet are read, as for `parseFor`. -/
 def fontFaceBlocks (medium source : String) (env : MediaQuery.Env := {medium}) : List String := Id.run do
   let mut out : List String := []
-  for (head,body) in topLevel (comments (source.take 131072).toString) do
+  for (head,body) in topLevel (comments (source.take maxSheetChars).toString) do
     let head := trim head
     let blocks := if (head.take 6).toString.toLower == "@media" && MediaQuery.applies env (head.drop 6).toString
         then topLevel body else [(head,body)]
@@ -482,7 +650,7 @@ structure ElemKey where
   classes : List String := []
   id : String := ""
   deriving Inhabited
-def ElemKey.read (n : DOM.Node) : ElemKey := ⟨words (attrValue n "class"), attrValue n "id"⟩
+def ElemKey.read (n : DOM.Node) : ElemKey := ⟨Selectors.wsSplit (attrValue n "class"), attrValue n "id"⟩
 /-- The keys of each node, read from the arena when asked: the reference. -/
 def readKeys (dom : Dom) : Nat → ElemKey := fun i => ElemKey.read (dom.get i)
 
@@ -507,11 +675,26 @@ private def partsMatchK (keys : Nat → ElemKey) (dom : Dom) (state : ElementSta
     | none => false
     | some id => partsMatchK keys dom state rest (dom.get id).parent
 
+/-- The `DOM.Selectors` part of a selector on element `id` of `dom`: true for a selector of
+the small grammar; else the answer of the matcher of `querySelector`. In a style sheet
+`:scope` is `:root` (Selectors 4 §3.3: no scoping root). The user-state pseudo-classes
+(`:hover`, `:focus`, ...) of such a selector match nothing (`DOM.Selectors`). -/
+def Selector.fullMatches (sel : Selector) (dom : Dom) (id : Nat) : Bool :=
+  match sel.full with
+  | none => true
+  | some c => Selectors.matchComplex dom none Selectors.matchFuel id c
+
+/-- A selector of the small grammar takes none of the `DOM.Selectors` path. -/
+theorem Selector.fullMatches_none (sel : Selector) (dom : Dom) (id : Nat) (h : sel.full = none) :
+    sel.fullMatches dom id = true := by
+  simp [Selector.fullMatches, h]
+
 /-- `selectorMatches` with the element keys `keys` (`readKeys dom` or a table of them). -/
 def selectorMatchesK (keys : Nat → ElemKey) (dom : Dom) (id : Nat) (sel : Selector) (state : ElementState := {}) : Bool :=
   match sel.parts with
   | [] => false
-  | head::rest => sel.slotted.isNone && compoundMatchesK keys dom state id head && partsMatchK keys dom state rest (dom.get id).parent
+  | head::rest => sel.slotted.isNone && compoundMatchesK keys dom state id head && partsMatchK keys dom state rest (dom.get id).parent &&
+      sel.fullMatches dom id
 
 def selectorMatches (dom : Dom) (id : Nat) (sel : Selector) (state : ElementState := {}) : Bool :=
   selectorMatchesK (readKeys dom) dom id sel state
@@ -600,7 +783,8 @@ def selectorMatchesInK (keys : Nat → ElemKey) (ts : TreeScope) (state : Elemen
     match sel.slotted with
     | none =>
       (head.host || ts.scopeOf id == scope) &&
-        compoundInK keys ts state scope id head && partsInK keys ts state scope rest (upIn ts scope id)
+        compoundInK keys ts state scope id head && partsInK keys ts state scope rest (upIn ts scope id) &&
+        sel.fullMatches ts.tree id
     | some c =>
       scope.isSome && compoundFieldsK keys ts.tree state id c &&
       match ts.tree.findSlot id with
@@ -834,6 +1018,39 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
 /-- A value or property this profile can not use leaves the style as it was. -/
 private def applyOrKeep (s : Computed) (d : Declaration) : Computed :=
   (apply s d).toOption.getD s
+
+/-- The layout profile reads the declaration: its property is one of the profile and its
+value one that `apply` takes. A `display` declaration always counts: a `display` value that
+the profile does not lay out (`flex`, `grid`, ...) must still win over a less specific
+`display: none`, or a menu that a class opens would stay shut; the element then has the
+display of its tag, as before. -/
+def Declaration.readable (d : Declaration) : Bool := d.property == "display" || (apply {} d).toOption.isSome
+
+/-- The rule with its declarations for the layout profile worked out. CSS drops a declaration
+with a value that is not valid when the sheet is read (CSS Syntax 3 §5.4.4, CSS 2.1 §4.2), so
+an earlier declaration of the property stands: sheets rely on it (`font-size:16px;
+font-size:1rem`, `color:#1d70b8; color:var(--link)`). Before 2026-11-14 the later
+declaration won the cascade and was dropped after, and the element kept its inherited
+value. `declarations` stays whole: `getComputedStyle` (`ComputedGeneric`) reads properties
+outside the profile from it. -/
+def Rule.forLayout (r : Rule) : Rule := {r with layout := some (r.declarations.filter Declaration.readable)}
+/-- The declarations of a rule that take part in the cascade of the layout profile. -/
+def Rule.layoutDeclarations (r : Rule) : List Declaration := r.layout.getD r.declarations
+
+/-- Working the layout declarations out changes nothing else of a rule, and doing it twice is
+doing it once. -/
+theorem Rule.forLayout_idem (r : Rule) : r.forLayout.forLayout = r.forLayout := rfl
+/-- Each layout declaration of a worked-out rule is a declaration of the rule that the
+profile reads. -/
+theorem Rule.forLayout_sound (r : Rule) (d : Declaration) (h : d ∈ r.forLayout.layoutDeclarations) :
+    d ∈ r.declarations ∧ d.readable = true := by
+  simpa [Rule.forLayout, Rule.layoutDeclarations, List.mem_filter] using h
+/-- A rule whose declarations the profile all reads keeps them all: a sheet written in the
+profile is read as before. -/
+theorem Rule.forLayout_all (r : Rule) (h : ∀ d ∈ r.declarations, d.readable = true) :
+    r.forLayout.layoutDeclarations = r.declarations := by
+  simp only [Rule.forLayout, Rule.layoutDeclarations, Option.getD_some]
+  exact List.filter_eq_self.mpr h
 
 /-- The declarations of `rules` and of `style` attributes that this profile can not
 read, each once, in source order, as "property: value (reason)". Such a declaration is
@@ -1081,7 +1298,7 @@ theorem selectorMatchesK_admits (keys : Nat → ElemKey) (dom : Dom) (id : Nat) 
   | cons c rest =>
     rw [hp] at h
     simp only [Bool.and_eq_true] at h
-    obtain ⟨⟨hs, hc⟩, _⟩ := h
+    obtain ⟨⟨⟨hs, hc⟩, _⟩, _⟩ := h
     unfold compoundMatchesK at hc
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
     have hsome : sel.slotted.isSome = false := by
@@ -1114,7 +1331,7 @@ theorem selectorMatchesInK_admits (keys : Nat → ElemKey) (ts : TreeScope) (sta
     cases hs : sel.slotted with
     | none =>
       simp only [hs, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
-      obtain ⟨⟨hscope, hc⟩, _⟩ := h
+      obtain ⟨⟨⟨hscope, hc⟩, _⟩, _⟩ := h
       unfold compoundInK at hc
       simp only [Bool.and_eq_true] at hc
       obtain ⟨hhost, hfields⟩ := hc
@@ -1409,7 +1626,7 @@ def computedFrom (dom : Dom) (id : Nat) (matched : List Match) (parent : Compute
   for (origin,rule,matched) in matched do
     let specificity := matched.foldl (fun m s => if lexLE [m.1,m.2.1,m.2.2] [s.specificity.1,s.specificity.2.1,s.specificity.2.2] then s.specificity else m) (0,0,0)
     let onlyVisited := matched.all (·.visitedDependent)
-    for d in rule.declarations do
+    for d in rule.layoutDeclarations do
       if !onlyVisited || visitedProperties.contains d.property then
         let context := if (origin == 1 && rule.scope.isSome) == d.important then 1 else 0
         let key := [if d.important then 1 else 0,origin*2+context,0,specificity.1,specificity.2.1,specificity.2.2,order]

@@ -158,3 +158,18 @@ def escape (s : String) : String := Id.run do
 #guard !CSS.supportsDeclaration "color" "red !important"
 
 end L4Factoidal.Rendering.CssSupports
+
+namespace L4Factoidal.Rendering.CSS
+/-- The rules of a sheet as a page's cascade reads them: `parseRawWith`, with the condition of
+each `@supports` block answered by `CssSupports.supportsText`, the function behind
+`CSS.supports()`. So a sheet and a script that ask the same question get the same answer
+(CSS Conditional 3 §6, §8.1). Each rule has its declarations for the layout profile worked
+out (`Rule.forLayout`), once for the sheet and not once for each element. -/
+def readSheet (source : String) : Except String (List (List String × Rule)) :=
+  (parseRawWith CssSupports.supportsText source).map fun rules => rules.map fun (queries,rule) => (queries,rule.forLayout)
+
+#guard ((readSheet "@supports (display:block){p{color:red}} @supports (frob:nicate){q{color:red}}").toOption.map List.length) == some 1
+#guard ((readSheet "@supports not (frob:nicate){p{color:red}}").toOption.map List.length) == some 1
+#guard ((readSheet "@media screen{@supports (color:red){p{color:red}}}").toOption.map fun l => l.map (·.1.length)) == some [1]
+#guard ((parseRaw "@supports (display:block){p{color:red}}").toOption.map List.length) == some 0
+end L4Factoidal.Rendering.CSS

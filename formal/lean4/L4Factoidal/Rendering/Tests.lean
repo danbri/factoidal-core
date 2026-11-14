@@ -242,7 +242,7 @@ private def framedPaint := (framedClip.lower identity []).head?
 
 -- CSS error handling: what is not understood is dropped, the rest still applies.
 private def rules (source : String) : Nat := ((CSS.parse source).toOption.map List.length).getD 999
-#guard rules ".a > b{color:red} p{color:blue}" == 1
+#guard rules ".a > b{color:red} p{color:blue}" == 2
 #guard rules "@media (max-width: 800px) { .a { color: red } } p{color:blue}" == 1
 -- `@media` blocks of a media type apply for that type only (issue 1268, printing).
 private def rulesFor (medium source : String) : Nat := ((CSS.parseFor medium source).toOption.map List.length).getD 999
@@ -259,11 +259,31 @@ private def rulesAt (width : Float) (source : String) : Nat :=
 #guard rulesAt 400 "@media screen and (max-width: 600px) { .a { color: red } } @media print { p{color:red} }" == 1
 #guard rulesAt 800 "@media (prefers-color-scheme: dark) { p{color:white} } @media not (prefers-color-scheme: dark) { p{color:black} }" == 1
 #guard rulesAt 800 "@media (hover: hover) { p{color:red} } p{color:blue}" == 1
+#guard rulesAt 800 "@media screen{@media (min-width: 500px){p{color:red}}}" == 1
+#guard rulesAt 400 "@media screen{@media (min-width: 500px){p{color:red}}}" == 0
+-- A sheet longer than the old limit of 131072 characters is read to its end.
+#guard rules ("/*" ++ String.join (List.replicate 14000 "0123456789") ++ "*/p{color:blue}") == 1
 -- SVG width and height attributes in em and rem (BBC News icons: width="1em"), in both modes.
 #guard (CSS.computeAll (DOM.parseHtmlDocument "<p><svg width='1em' height='2rem' viewBox='0 0 32 32'></svg></p>") []).toOption.isSome
 #guard CSS.mediaMatches "print" "all" && !CSS.mediaMatches "screen" "print" && !CSS.mediaMatches "print" "print and (color)"
 #guard rules "@import 'x.css'; @charset \"utf-8\"; p{color:blue}" == 1
-#guard rules "a:focus, p{color:red} p{color:blue}" == 1
+#guard rules "a:focus, p{color:red} p{color:blue}" == 2
+-- A selector list (2026-11-14): an invalid selector drops its rule (Selectors 4 §4.1); a valid
+-- one that matches nothing here (a pseudo-element, `:has()`) drops only itself.
+#guard rules "p, a:::b{color:red} p{color:blue}" == 1
+#guard rules "p:-moz-any-link, q{color:red} p{color:blue}" == 1
+#guard rules "p::before{color:red} p{color:blue}" == 1
+#guard rules "p::before, p{color:red}" == 1
+#guard rules "input::placeholder, p:has(a), p{color:red}" == 1
+#guard rules "p,{color:red} q{color:blue}" == 1
+-- Conditional group rules: `@layer` blocks are read in place; `@media` in `@media` needs both;
+-- `@supports` blocks are skipped by `parse` (no answers) and answered by `CSS.readSheet`.
+#guard rules "@layer base{p{color:red}} q{color:blue}" == 2
+#guard rules "@layer a, b; p{color:red}" == 1
+#guard rules "@supports (display:block){p{color:red}}" == 0
+#guard rules "@media screen{@media screen{p{color:red}}}" == 1
+#guard rules "@media screen{@media print{p{color:red}}}" == 0
+#guard rules "@container (min-width: 1px){p{color:red}} @keyframes k{from{color:red}} q{color:blue}" == 1
 #guard rules "a:hover, p{color:red} p{color:blue}" == 2
 #guard rules "p{color:blue" == 1
 #guard rules "p{color:blue} /* never closed" == 1
@@ -356,6 +376,63 @@ private def fills (r : Except String (Scene × Array Box)) : List (Nat × Nat ×
 -- A pressed link paints its glyphs and underline red.
 #guard (fills (runState "<a id='a' href='u'>AA</a>" css (some "a"))).contains (255,0,0)
 #guard !(fills (runState "<a id='a' href='u'>AA</a>" css)).contains (255,0,0)
+
+-- Selectors outside the small grammar are matched by `DOM.Selectors` (2026-11-14): combinators,
+-- attribute selectors, structural and functional pseudo-classes, escaped names.
+private def redAt (html css id : String) : Option Bool :=
+  (computedAt html css id).toOption.map fun s => s.color.r == 1
+#guard redAt "<ul><li id='x'>a</li></ul>" "ul > li{color:red}" "x" == some true
+#guard redAt "<ul><div><li id='x'>a</li></div></ul>" "ul > li{color:red}" "x" == some false
+#guard redAt "<p>a</p><p id='x'>b</p>" "p + p{color:red}" "x" == some true
+#guard redAt "<p id='x'>a</p><p>b</p>" "p + p{color:red}" "x" == some false
+#guard redAt "<h1>a</h1><p>b</p><p id='x'>c</p>" "h1 ~ p{color:red}" "x" == some true
+#guard redAt "<input id='x' type='text'>" "input[type=text]{color:red}" "x" == some true
+#guard redAt "<input id='x' type='submit'>" "input[type=text]{color:red}" "x" == some false
+#guard redAt "<a id='x' href='https://e.example/a.pdf'>a</a>" "a[href$='.pdf']{color:red}" "x" == some true
+#guard redAt "<div hidden id='x'>a</div>" "[hidden]{color:red}" "x" == some true
+#guard redAt "<p id='x' class='a'>a</p>" "p:not(.b){color:red}" "x" == some true
+#guard redAt "<p id='x' class='b'>a</p>" "p:not(.b){color:red}" "x" == some false
+#guard redAt "<ul><li id='x'>a</li><li>b</li></ul>" "li:first-child{color:red}" "x" == some true
+#guard redAt "<ul><li>a</li><li id='x'>b</li></ul>" "li:first-child{color:red}" "x" == some false
+#guard redAt "<ul><li>a</li><li id='x'>b</li><li>c</li></ul>" "li:nth-child(2n){color:red}" "x" == some true
+#guard redAt "<ul><li>a</li><li id='x'>b</li></ul>" "li:last-child{color:red}" "x" == some true
+#guard redAt "<p id='x' class='a'>a</p>" ":is(h1, p).a{color:red}" "x" == some true
+#guard redAt "<p id='x' class='a'>a</p>" ":is(h1, h2).a{color:red}" "x" == some false
+#guard redAt "<html><body id='x'></body></html>" ":root > body{color:red}" "x" == some true
+#guard redAt "<p id='x' class='a:b'>a</p>" ".a\\:b{color:red}" "x" == some true
+-- The key of the subject compound (its id, classes and type) is tested first and changes no answer.
+#guard redAt "<div class='n'><p id='x' class='k'>a</p></div>" "div.n > p.k{color:red}" "x" == some true
+#guard redAt "<div class='n'><p id='x' class='j'>a</p></div>" "div.n > p.k{color:red}" "x" == some false
+#guard redAt "<div class='n'><p id='x' class='k'>a</p></div>" "div.m > p.k{color:red}" "x" == some false
+#guard redAt "<div><p id='x' class='k\tj'>a</p></div>" "div > .j{color:red}" "x" == some true
+-- Specificity (Selectors 4 §17): `:where()` counts nothing; `:is()` and `:not()` count their most
+-- specific argument; an attribute selector counts as a class; combinators count nothing.
+#guard redAt "<p id='x' class='a'>a</p>" "p{color:red} :where(#x){color:blue}" "x" == some true
+#guard redAt "<p id='x' class='a'>a</p>" "p:is(#x){color:red} p.a.a{color:blue}" "x" == some true
+#guard redAt "<p id='x' class='a'>a</p>" "p:not(#y){color:red} p.a.a{color:blue}" "x" == some true
+#guard redAt "<p id='x' class='a'>a</p>" "p[class]{color:red} p{color:blue}" "x" == some true
+#guard redAt "<ul><li id='x' class='a'>a</li></ul>" ".a{color:red} ul > li{color:blue}" "x" == some true
+#guard CSS.specComplex CSS.specFuel (((Selectors.parse "ul#n > li.a:not(.b, #c)[x]:first-child").getD []).headD default) == (2,3,2)
+#guard CSS.specComplex CSS.specFuel (((Selectors.parse ":where(#a .b) *").getD []).headD default) == (0,0,0)
+-- A declaration the layout profile does not read is dropped when the sheet is read (`Rule.forLayout`),
+-- so an earlier one stands; a `display` value it does not lay out still wins over `display:none`.
+private def sizeAt (html css id : String) : Option Float :=
+  let dom := DOM.parseHtmlDocument html
+  match dom.getElementById 0 id, (CSS.parse css).toOption with
+  | some idx, some rules => ((CSS.computeAll dom (rules.map CSS.Rule.forLayout)).toOption.bind (·[idx]?)).map (·.fontSize)
+  | _, _ => none
+#guard sizeAt "<p id='x'>a</p>" "p{font-size:20px;font-size:1.25frob}" "x" == some 20
+#guard sizeAt "<p id='x' class='a'>a</p>" "p{font-size:20px} .a{font-size:var(--s)}" "x" == some 20
+#guard sizeAt "<p id='x'>a</p>" "p{font-size:20px;font-size:24px}" "x" == some 24
+#guard ((CSS.parse ".m{display:none} .m.open{display:flex}").toOption.map fun rules =>
+  rules.map fun r => r.forLayout.layoutDeclarations.length) == some [1,1]
+#guard ((CSS.parse "p{color:red;float:left;color:var(--c)}").toOption.map fun rules =>
+  rules.map fun r => (r.forLayout.layoutDeclarations.length, r.forLayout.declarations.length)) == some [(1,3)]
+-- A selector list: an invalid selector drops the rule; a valid one that matches nothing here drops itself.
+#guard redAt "<p id='x'>a</p>" "p, a:::b{color:red}" "x" == some false
+#guard redAt "<p id='x'>a</p>" "p::before, p{color:red}" "x" == some true
+#guard redAt "<p id='x'>a</p>" "input::placeholder, p:has(a), p{color:red}" "x" == some true
+#guard redAt "<p id='x'>a</p>" "p::before{color:red}" "x" == some false
 
 -- Shadow trees (CSS Scoping 1): the layout is of the flat tree; each rule matches in its
 -- own tree; `:host` and `::slotted()` reach across; the document's normal declarations win.

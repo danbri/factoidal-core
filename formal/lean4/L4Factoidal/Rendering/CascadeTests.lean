@@ -105,7 +105,8 @@ private def sameRules (env : MediaQuery.Env) (source : String) : Bool :=
 #guard sameRules {width := some 300, height := some 600, dark := some true} mediaSheet
 #guard sameRules {medium := "print"} mediaSheet
 #guard sameRules {width := some 800} sheet
-#guard ((parseIn {width := some 800} mediaSheet).toOption.map List.length) == some 6
+-- 7 since 2026-11-14: the `@media screen` block inside `@media all` is read too.
+#guard ((parseIn {width := some 800} mediaSheet).toOption.map List.length) == some 7
 
 /-! Pages with shadow trees: the scoped buckets (`ScopedIndex`) against the plain loop
 (`matchedRulesIn`, the premise of `CSS.computeAllIn_eq_linear`), on every node, and the

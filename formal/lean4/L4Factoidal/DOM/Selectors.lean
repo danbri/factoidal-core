@@ -63,6 +63,8 @@ inductive Simple where
   | nth (kind : NthKind) (a b : Int) (of : Option (List Complex))
   | not (sels : List Complex)
   | is (sels : List Complex)
+  /-- `:where()`: matches as `:is()`; kept apart because its specificity is zero (Selectors 4 §17) -/
+  | whereIs (sels : List Complex)
   | lang (ranges : List String)
   /-- a pseudo-element: never the subject -/
   | never
@@ -411,11 +413,16 @@ def compound : Nat → PM (List Simple)
               let _ ← skipWs
               expectClose
               out := out.push (.not l)
-            | "is" | "where" | "matches" | "-webkit-any" =>
+            | "is" | "matches" | "-webkit-any" =>
               let l ← selectorList fuel
               let _ ← skipWs
               expectClose
               out := out.push (.is l)
+            | "where" =>
+              let l ← selectorList fuel
+              let _ ← skipWs
+              expectClose
+              out := out.push (.whereIs l)
             | "lang" =>
               let t ← argText
               bump
@@ -616,6 +623,7 @@ def matchSimple (d : Dom) (scope : Option NodeId) : Nat → NodeId → Simple �
         nthOk a b pos
     | .not l => !matchList d scope fuel k l
     | .is l => matchList d scope fuel k l
+    | .whereIs l => matchList d scope fuel k l
     | .lang ranges => match langOf d k with
       | some v => ranges.any fun r =>
           let r := lowerAscii r

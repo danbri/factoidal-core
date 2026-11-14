@@ -20,6 +20,7 @@ import L4Factoidal.FrameCost.Band
 import L4Factoidal.FrameCost.Lru
 import L4Factoidal.Rendering.ComputedValues
 import L4Factoidal.Rendering.ComputedGeneric
+import L4Factoidal.Rendering.CssSupports
 import WebRepaint
 import L4Factoidal.WHATWG.Encoding.Sniff
 import WebHit
@@ -157,8 +158,8 @@ trees by their source, the last eight sheets by their text, and the last two ima
 stores (`WebRender.StoresKept`) in `Kept`, a field of its state. A layout looks them up
 there, and gives back what it made (`Made`), which the engine adds (`Kept.add`). -/
 
-/-- A style sheet's text, read (`CSS.parseRaw`). -/
-abbrev RawSheet := Except String (List (Option String × Rendering.CSS.Rule))
+/-- A style sheet's text, read (`CSS.readSheet`: `@supports` conditions answered). -/
+abbrev RawSheet := Except String (List (List String × Rendering.CSS.Rule))
 
 structure Kept where
   parsed : Array (String × Bool × Except String DOM.Dom) := #[]
@@ -199,16 +200,16 @@ def parseIn (kept : Kept) (html : String) (xhtml : Bool) : Except String DOM.Dom
   | some (_,_,d) => (d,{})
   | none => let d := parseFresh html xhtml; (d,{parsed := some (html,xhtml,d)})
 
-/-- The rules of a sheet's text: the kept ones, or `CSS.parseRaw`, also given back. -/
+/-- The rules of a sheet's text: the kept ones, or `CSS.readSheet`, also given back. -/
 def sheetIn (kept : Kept) (source : String) : RawSheet × Made :=
   match kept.sheets.find? (·.1 == source) with
   | some (_,r) => (r,{})
-  | none => let r := Rendering.CSS.parseRaw source; (r,{sheet := some (source,r)})
+  | none => let r := Rendering.CSS.readSheet source; (r,{sheet := some (source,r)})
 
 /-- A table is valid when each entry is what it keeps: the parse of its source, the
 rules of its text, the image store of its keys and bytes. -/
 def Kept.Valid (kept : Kept) : Prop :=
-  (∀ e ∈ kept.parsed, e.2.2 = parseFresh e.1 e.2.1) ∧ (∀ e ∈ kept.sheets, e.2 = Rendering.CSS.parseRaw e.1) ∧
+  (∀ e ∈ kept.parsed, e.2.2 = parseFresh e.1 e.2.1) ∧ (∀ e ∈ kept.sheets, e.2 = Rendering.CSS.readSheet e.1) ∧
   WebRender.StoresValid kept.stores
 
 /-- Refinement: from a valid table, `parseIn` gives `parseFresh`. -/
@@ -225,9 +226,9 @@ theorem parseIn_eq (kept : Kept) (valid : kept.Valid) (html : String) (xhtml : B
     rw [v, sat.1, sat.2]
   · rfl
 
-/-- Refinement: from a valid table, `sheetIn` gives `CSS.parseRaw`. -/
+/-- Refinement: from a valid table, `sheetIn` gives `CSS.readSheet`. -/
 theorem sheetIn_eq (kept : Kept) (valid : kept.Valid) (source : String) :
-    (sheetIn kept source).1 = Rendering.CSS.parseRaw source := by
+    (sheetIn kept source).1 = Rendering.CSS.readSheet source := by
   unfold sheetIn
   split
   · next _ s raw h =>
