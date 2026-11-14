@@ -61,7 +61,9 @@ private def four := "<div id=c><div id=a>AA</div><div id=b>B</div><div id=d>DDD<
 #guard box four "#c{display:grid;grid-template-columns:50px 50px;grid-auto-rows:10px} #a{grid-row:span 2}" "a" == some (0,0,50,20)
 -- Dense packing fills the hole a wide item leaves.
 #guard box four "#c{display:grid;grid-template-columns:50px 50px 50px} #b{grid-column:span 3}" "d" == some (0,14,50,7)
-#guard box four "#c{display:grid;grid-template-columns:50px 50px 50px;grid-auto-flow:dense} #b{grid-column:span 3} #d{grid-column:span 2}" "e" == some (50,0,50,7)
+#guard box four "#c{display:grid;grid-template-columns:50px 50px 50px} #b{grid-column:span 3} #d{grid-column:span 2}" "d" == some (0,14,100,7)
+#guard box four "#c{display:grid;grid-template-columns:50px 50px 50px;grid-auto-flow:dense} #b{grid-column:span 3} #d{grid-column:span 2}" "d" == some (50,0,100,7)
+#guard box four "#c{display:grid;grid-template-columns:50px 50px 50px;grid-auto-flow:dense} #b{grid-column:span 3} #d{grid-column:span 2}" "e" == some (0,14,50,7)
 -- Column flow fills columns; new columns take `grid-auto-columns`.
 #guard box four "#c{display:grid;grid-template-rows:10px 10px;grid-auto-flow:column;grid-auto-columns:30px}" "b" == some (0,10,30,10)
 #guard box four "#c{display:grid;grid-template-rows:10px 10px;grid-auto-flow:column;grid-auto-columns:30px}" "d" == some (30,0,30,10)
@@ -75,7 +77,9 @@ private def four := "<div id=c><div id=a>AA</div><div id=b>B</div><div id=d>DDD<
 #guard box four "#c{display:grid;grid-template-columns:repeat(auto-fill,60px);gap:20px}" "d" == some (0,27,60,7)
 -- minmax() and fit-content().
 #guard box four "#c{display:grid;grid-template-columns:minmax(20px,60px) 1fr}" "b" == some (60,0,140,7)
-#guard box four "#c{display:grid;grid-template-columns:fit-content(15px) 1fr}" "b" == some (15,0,185,7)
+-- fit-content(15px) is not below the min-content width (18 for DDD); fit-content(100px) is the max-content width.
+#guard box four "#c{display:grid;grid-template-columns:fit-content(15px) 1fr}" "b" == some (18,0,182,7)
+#guard box four "#c{display:grid;grid-template-columns:fit-content(100px) 1fr}" "b" == some (18,0,182,7)
 -- Alignment of an item in its area: its fit-content width, its own height.
 #guard box four "#c{display:grid;grid-template-columns:50px;grid-template-rows:21px} #a{justify-self:end;align-self:center}" "a" == some (38,7,12,7)
 #guard box four "#c{display:grid;grid-template-columns:50px;grid-template-rows:21px;justify-items:center;align-items:end}" "a" == some (19,14,12,7)
