@@ -4,6 +4,7 @@ import L4Factoidal.Unicode.Bidi
 import L4Factoidal.Rendering.MediaQuery
 import L4Factoidal.Rendering.CssValues.Properties
 import L4Factoidal.Rendering.FlexStyle
+import L4Factoidal.Rendering.GridStyle
 import Std.Data.TreeMap
 import Std.Data.HashMap
 
@@ -145,6 +146,8 @@ structure Computed where
   flex : FlexStyle := {}
   /-- Positioning, floats and box sizing (`Rendering/BoxPosition.lean`). -/
   pos : PositionStyle := {}
+  /-- The grid container and grid item values (`Rendering/GridStyle.lean`). -/
+  grid : GridStyle := {}
   deriving Repr
 instance : Inhabited Computed := ⟨{}⟩
 
@@ -351,7 +354,10 @@ def declarations (s : String) : Except String (List Declaration) := do
         else match layoutShorthand key value with
           -- `flex`, `flex-flow`, `gap`, `place-*`: their longhands, so the cascade orders them
           | some longhands => longhands.map fun (k,v) => ⟨k,v,important⟩
-          | none => [⟨key,value,important⟩]
+          | none => match gridShorthand key value with
+            -- `grid`, `grid-template`, `grid-area`, `grid-row`, `grid-column`: their longhands
+            | some longhands => longhands.map fun (k,v) => ⟨k,v,important⟩
+            | none => [⟨key,value,important⟩]
       for declaration in expanded do out := declaration :: out
   return out.reverse
 
@@ -873,6 +879,7 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
     if let some flex := s.flex.set s.fontSize property d.value then return {s with flex}
     if let some align := s.align.set s.fontSize property d.value then return {s with align}
     if let some pos := s.pos.set s.fontSize property d.value then return {s with pos}
+    if let some grid := s.grid.set s.fontSize property d.value then return {s with grid}
     throw s!"unsupported CSS property: {d.property}"
 
 /-- A value or property this profile can not use leaves the style as it was. -/
