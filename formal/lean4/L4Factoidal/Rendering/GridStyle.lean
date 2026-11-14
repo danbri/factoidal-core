@@ -147,7 +147,9 @@ def gridLineOf (cvs : List CssValues.CV) : Option Grid.Line :=
     | _ => none).head?
   let span := idents.any fun s => CssValues.lower s == "span"
   let name := (idents.filter fun s => CssValues.lower s != "span").head?
-  if span then some (.span (number.getD 1).toNat name)
+  if span then
+    -- `span` alone is not a grid line (§8.3: a number or a name follows)
+    if number.isNone && name.isNone then none else some (.span (number.getD 1).toNat name)
   else match number, name with
     | some n, _ => some (.index n name)
     | none, some s => if CssValues.lower s == "auto" then some .auto else some (.ident s)

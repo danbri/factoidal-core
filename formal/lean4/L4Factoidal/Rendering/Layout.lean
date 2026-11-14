@@ -2,6 +2,7 @@ import L4Factoidal.Rendering.Style
 import L4Factoidal.Rendering.FontFace
 import L4Factoidal.Rendering.TableLayout
 import L4Factoidal.Rendering.FlexLayout
+import L4Factoidal.Rendering.GridLayout
 import L4Factoidal.Unicode.ScriptDirection
 import L4Factoidal.Unicode.LineBreak
 
@@ -1073,6 +1074,9 @@ def intrinsic (dom : Dom) (styles : Array Computed) (font : FontProfile) (embedd
         if s.display.isFlex then
           let (a,b) ← flexIntrinsic children s (collectItems dom styles id)
           return (a+add,b+add)
+        if s.display.isGrid then
+          let (a,b) ← gridIntrinsic children s (collectItems dom styles id)
+          return (a+add,b+add)
         let lead := if n.lname == "li" then (textItems id s (listMarker dom id)).toArray
           else if n.lname == "img" then altItems id s n else #[]
         let (a,b) ← flowWidths id n.kids lead
@@ -1322,6 +1326,9 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
           | _ => none
       let content ← if s.display.isFlex then
           flexLayout children s (collectItems dom styles id)
+            {x := innerX, y := innerY, width, height := definite, minHeight, maxHeight}
+        else if s.display.isGrid then
+          gridLayout children s (collectItems dom styles id)
             {x := innerX, y := innerY, width, height := definite, minHeight, maxHeight}
         else flow s id n.kids lead innerX innerY width
       if contentOnly then return content

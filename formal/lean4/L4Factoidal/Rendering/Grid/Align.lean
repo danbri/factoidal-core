@@ -68,13 +68,14 @@ theorem contentOffsets_within (d : Distribution) (free n : Nat) :
         omega
   · simp only [contentOffsets]
     cases n with
-    | zero => simp; exact Nat.div_le_self _ _
+    | zero => simp
     | succ m =>
       have h1 : (m + 1 + 1) * (free / (m + 1 + 1)) ≤ free := by rw [Nat.mul_comm]; exact Nat.div_mul_le_self _ _
       have h2 : (m + 1 + 1) * (free / (m + 1 + 1)) = (m + 1) * (free / (m + 1 + 1)) + free / (m + 1 + 1) :=
         Nat.succ_mul _ _
       have h3 : (m + 1) * (free / (m + 1 + 1)) = m * (free / (m + 1 + 1)) + free / (m + 1 + 1) := Nat.succ_mul _ _
       simp only [Nat.add_sub_cancel]
+      generalize free / (m + 1 + 1) = q at h1 h2 h3 ⊢
       omega
 
 /-- The offset of the first track and the addition to each gap for any free space: with
@@ -92,7 +93,7 @@ def contentOffsetsInt (d : Distribution) (free : Int) (n : Nat) : Int × Int :=
 /-- The start of every track: the first at `offset`, each next one after the track
 before it, the gap and `between`. -/
 def trackStarts (sizes : Array Nat) (gap : Nat) (offset between : Int) : Array Int :=
-  (sizes.foldl (fun (acc : Array Int × Int) s => (acc.1.push acc.2, acc.2 + (s : Int) + (gap : Int) + between))
+  (sizes.foldl (fun (acc : Array Int × Int) (s : Nat) => (acc.1.push acc.2, acc.2 + Int.ofNat s + Int.ofNat gap + between))
     (#[], offset)).1
 
 /-- The start and the size of the area of the tracks `start` up to `start + span`:
@@ -100,7 +101,7 @@ from the start of the first to the end of the last, the gaps between them includ
 def spanExtent (starts : Array Int) (sizes : Array Nat) (start span : Nat) : Int × Nat :=
   let s := starts.getD start 0
   let last := start + span - 1
-  (s, (starts.getD last 0 + (sizes.getD last 0 : Int) - s).toNat)
+  (s, (starts.getD last 0 + Int.ofNat (sizes.getD last 0) - s).toNat)
 
 /-- `justify-self` and `align-self` as the layout uses them (`normal` and `stretch`
 start at the start edge; the size of a stretched item is set by the layout). -/

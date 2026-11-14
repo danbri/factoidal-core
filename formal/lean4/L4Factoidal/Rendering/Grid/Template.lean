@@ -295,14 +295,14 @@ def resolveSide (names : Array (List String)) (tracks : Nat) (isEnd : Bool) : Li
 /-- The end line of `span n name` from start line `s`: the `n`th line named `name` after
 `s`; past the explicit grid every implicit line has the name. -/
 def spanEnd (names : Array (List String)) (tracks : Nat) (s : Int) (n : Nat) (name : String) : Int :=
-  let after := (occurrences names name).filter fun i => s < (i : Int)
+  let after := (occurrences names name).filter fun (i : Nat) => s < Int.ofNat i
   match after[n - 1]? with
   | some i => (i : Int)
   | none => max (tracks : Int) s + ((n : Int) - (after.length : Int))
 
 /-- The start line of `span n name` back from end line `e`. -/
 def spanStart (names : Array (List String)) (e : Int) (n : Nat) (name : String) : Int :=
-  let before := ((occurrences names name).filter fun i => (i : Int) < e).reverse
+  let before := ((occurrences names name).filter fun (i : Nat) => Int.ofNat i < e).reverse
   match before[n - 1]? with
   | some i => (i : Int)
   | none => min 0 e - ((n : Int) - (before.length : Int))
