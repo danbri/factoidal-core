@@ -308,6 +308,21 @@ replay of the log. -/
 theorem applyPrim_refused (e : Ed) (p : Prim) (h : permitted e p = false) : applyPrim e p = e := by
   simp [applyPrim, h]
 
+/-- The guard, read off. Says: a permitted insertion goes into a parent that is in no
+document or inside an editing host, a permitted removal comes out of such a parent, and a
+permitted change of an attribute or of character data is of such a node. So no permitted
+change has a node of the document outside every editing host as its place. Does not say:
+that the inserted node itself came from inside the host (its old parent is checked by
+`permitted` too, not stated here), nor that `touchable` survives later changes. -/
+theorem permitted_touchable (e : Ed) :
+    (∀ parent node child, permitted e (.insertBefore parent node child) = true → touchable e parent = true) ∧
+    (∀ parent node, permitted e (.remove parent node) = true → touchable e parent = true) ∧
+    (∀ node name value, permitted e (.setAttr node name value) = true → touchable e node = true) ∧
+    (∀ node name, permitted e (.removeAttr node name) = true → touchable e node = true) ∧
+    (∀ node offset count data, permitted e (.replaceData node offset count data) = true → touchable e node = true) ∧
+    (∀ node offset r, permitted e (.splitText node offset r) = true → touchable e node = true) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> intros <;> simp_all [permitted]
+
 /-- The log only grows, by at most one change per `applyPrim`. -/
 theorem applyPrim_log (e : Ed) (p : Prim) :
     (applyPrim e p).log = e.log ∨ (applyPrim e p).log = e.log.push p := by
