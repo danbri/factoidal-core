@@ -48,14 +48,37 @@ by bisection over exact integers (numerators over 10²⁷), so the tests' curve 
 The cascade gives a property's computed value as canonical CSS text. `Value.parse` reads it into a
 flat list of tokens (number, dimension, colour, mixed length-percentage, identifier, function name,
 parenthesis, comma, slash). Two values interpolate when the lists have the same shape: numeric
-components move, everything else must be equal; `px` and `%` combine to `calc(P% + Lpx)`; colours
-interpolate premultiplied in sRGB. Other pairs are discrete (flip at 50%). A property's `Kind` adds its
-range: not negative, whole number, [0, 1], font weight, `visibility`. The result is text again, and
-goes back through the cascade, so `getComputedStyle` serializes it with the same code as any value.
+components move, everything else must be equal; `px` and `%` combine to `calc(P% + Lpx)` (also at the
+two ends, as browsers compute it); colours interpolate premultiplied in sRGB. Other pairs are discrete
+(flip at 50%). The result is text again, and goes back through the cascade, so `getComputedStyle`
+serializes it with the same code as any value.
 
-This is one representation for every property the table computes: a property needs no code here unless
-its animation type is more than its value's shape. Transform lists of different functions, filters and
-shadows against `none`, and `path()` strings are not done yet (open list).
+A property's `Kind` (`Engine.kindOf`) says what its definition adds to that:
+
+| Kind | Properties | Rule |
+|---|---|---|
+| `generic` | most | component-wise by shape, else discrete |
+| `nonNegative`, `integer`, `positiveInteger`, `unit`, `fontWeight` | sizes, `z-index`, `column-count`, `opacity`, `font-weight` | the range or rounding of the property |
+| `visibility`, `avoid` | `visibility`; `display`, `overlay`, `content-visibility` | the shown value holds between a hidden one and another |
+| `discrete` | images, counters | always flips |
+| `transformList`, `filterList` | `transform`; `filter`, `backdrop-filter` | functions of one name pair up; the shorter list is padded with identities; `add` joins the lists, `accumulate` sums over the neutral value |
+| `shadowList n` | `box-shadow` (4), `text-shadow` (3) | shadows pair up, padded with transparent ones; blur not negative |
+| `translate`, `scale`, `rotate` | the individual transforms | missing components filled; `rotate` about one axis, or the shortest arc between two (quaternions, `Float`) |
+| `sides` | `border-image-*`, `mask-border-*` | one to four values as four |
+| `gridTracks` | `grid-template-columns/rows` | each track size by itself, discrete where two do not combine; no auto-repeat |
+| `repeatable`, `gapList` | `background-position/size`, `mask-position/size`; gap rules | lists repeated to their least common multiple |
+| `ratio` | `aspect-ratio` | by the logarithm (`Float`) |
+| `offsetRotate` | `offset-rotate` | `reverse` is `auto` + 180deg |
+| `shape` | `clip-path`, `shape-outside`, `offset-path` | `inset()`, `rect()`, `xywh()` as one form; `path()` data as absolute commands, number by number; no keyword radii |
+| `radius`, `fontStyle` | corner radii; `font-style` | two equal radii once; `normal` is `oblique 0deg` |
+
+The value layer was written against the tests' own cases: the 2,345 cases of the 322 interpolation
+files were extracted with a stubbed `test_interpolation` and run through `CssValues.computed`,
+`Value.interpolate` and the helper's `normalizeValue` with no engine (the sources compiled as one file,
+`lean --run`). That check is a development tool, not a score.
+
+Not done: transform lists of different functions (matrix interpolation), modern colour spaces,
+`shape()`, grid line names, `corner-shape`.
 
 ### Timing, effects, playback (`Timing`, `Effect`, `Model`)
 
@@ -118,10 +141,13 @@ Proved (axioms: propext, Classical.choice, Quot.sound):
   `clamp_between`, `clamp_idem`.
 - `Easing.evalSteps_mono` (a step function does not decrease, over all inputs), `stepOf_range`,
   `eval_linear`, `eval_ends` (keyword and cubic easings map 0 to 0 and 1 to 1).
-- `Value.interpolate_zero`, `interpolate_one`, `interpolate_self`, `lerpTok_num`, `lerpTok_dim`,
-  `lerpList_length`, `nonNegative_range`, `unit_range`.
+- `Value.lerpTok_zero`, `lerpTok_one` (at progress 0 and 1 each component of a component-wise result
+  is the start or end component, or that component as a mixed length-percentage with the other part 0),
+  `discrete_ends`, `interpolate_self`, `lerpTok_num`, `lerpTok_dim`, `lerpList_length`,
+  `nonNegative_range`, `unit_range`.
 - `Timing.simple_range`, `directed_range`, `at_idle`, `before_no_fill`, `after_no_fill`.
-- `Effect.fromTo_zero`, `fromTo_one`.
+- `Effect.fromTo_zero`, `fromTo_one` (the effect value of from/to keyframes at 0 and 1 is the
+  interpolation of the two computed values there).
 - `Player.idle_iff`, `cancel_idle`, `hold_fixed`, `running_time`.
 - `CSS.withAnimated_none`, `Css.nth_lt`.
 
@@ -133,9 +159,12 @@ Open:
 
 - x-monotonicity of a cubic Bézier with x1, x2 in [0, 1] (the bisection assumes it) is not proved.
 - parse∘serialize = id for values and easings is tested, not proved.
-- CSS animation and transition events; reversing-adjusted start values of transitions; `linear()`.
-- Transform lists of different functions (matrix interpolation), filter and shadow lists against
-  `none`, `path()`, repeatable lists of different lengths.
+- Reversing-adjusted start values of transitions; `linear()`; `animation-range` and timelines other
+  than the document's.
+- `rotate` between two axes and `aspect-ratio` use `Float` (sqrt, sin, acos, log, exp): tested, not
+  proved. The list kinds (padding, joining, least common multiple) are tested, not proved.
+- Animated values are in the cascade that scripts read (computed style, layout reads). The frame the
+  window paints does not take them yet: an animation is visible to scripts, not on screen.
 - An animation object is never freed while its page lives.
 - The frame's part of the model is driven from a frame callback the prelude asks for, so it runs with
   the page's own frame callbacks in request order, not before all of them.
