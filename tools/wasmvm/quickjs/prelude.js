@@ -5371,17 +5371,18 @@
   // finished states and gives the events of CSS animations and transitions (op 67); each
   // animation a script holds that is pending or running gets its acts; the events are
   // dispatched. Lean asks for the frame (callback ANIMATION_FRAME) while its animations
-  // need one; a script object asks through op 67 "ask".
+  // need one (pending, running, or with events to look for); a script object asks through
+  // op 67 "ask" when a call left its animation pending or running.
   const ANIMATION_FRAME = 0x7FFFFFF1;
-  const watched = new Set();
   let animEvents = [];
   const askAnimFrame = () => { op(0, 67, 'ask'); };
   const onAnimFrame = () => {
     const r = JSON.parse(op(0, 67, ''));
-    for (const a of [...watched]) {
-      const s = aop(aid(a), 65, '');
-      applyActs(a, s);
-      if (!s.pending && s.playState !== 'running') watched.delete(a);
+    // the animations whose promises or playback events changed in this frame: those a
+    // script holds apply the acts; the acts of the others are dropped
+    for (const id of r.acts ?? []) {
+      const a = animObjs.get(id), s = aop(id, 65, '');
+      if (a) applyActs(a, s);
     }
     for (const [type, target, name, elapsed] of r.events ?? []) {
       const el = wrap(target);
@@ -5394,7 +5395,7 @@
     }
     const evs = animEvents; animEvents = [];
     for (const [a, e] of evs) { try { dispatch(a, e); } catch (x) { report(x); } }
-    if (watched.size > 0 || animEvents.length > 0) askAnimFrame();
+    if (animEvents.length > 0) askAnimFrame();
   };
   callbacks.set(ANIMATION_FRAME, onAnimFrame);
   const abortError = () => new DOMException('The animation was cancelled.', 'AbortError');
@@ -5422,7 +5423,7 @@
         }
       }
     }
-    if (s.pending || s.playState === 'running') { watched.add(a); askAnimFrame(); }
+    if (s.pending || s.playState === 'running') askAnimFrame();
     return s;
   };
   const call = (a, req) => applyActs(a, aop(aid(a), 64, req));
