@@ -1140,16 +1140,22 @@ def insertParagraph : M Unit := do
   setActive ⟨⟨node, offset⟩, ⟨node, offset⟩⟩
   let e ← get
   let d := e.dom
-  -- a single-line container, or (as browsers) an editable `span` laid out as a block
+  -- a single-line container that is a block, or an editable `span` laid out as a block
+  -- (browsers split by the box, where the draft goes by the element name alone)
+  let inlineBox := fun (c : NodeId) => ["inline", "inline-block", "inline-table"].contains (displayOf e c)
+  let flexItem := fun (c : NodeId) => match parentOf d c with
+    | some p => ["flex", "inline-flex", "grid", "inline-grid"].contains (displayOf e p)
+    | none => false
   let splittable := fun (c : NodeId) =>
-    isSingleLineContainer d c || (isHtml d c ["span"] && isEditable e c && displayOf e c == "block")
+    (isSingleLineContainer d c && !inlineBox c) ||
+      (isHtml d c ["span"] && isEditable e c && (displayOf e c == "block" || flexItem c))
   let mut container := node
   for _ in [0:d.size + 1] do
     match parentOf d container with
     | some p =>
       if !splittable container && isEditable e p && inSameEditingHost e node p then container := p else break
     | none => break
-  if isEditable e container && isSingleLineContainer d container && sameHostO e node (parentOf d container) &&
+  if isEditable e container && splittable container && sameHostO e node (parentOf d container) &&
       isHtml d container ["p", "div"] then
     let mut outer := container
     for _ in [0:d.size + 1] do
@@ -1169,7 +1175,11 @@ def insertParagraph : M Unit := do
     | none => pure ()
     let tag := e.sep
     let nr := blockExtend e (activeOf e)
-    let mut nodeList := (containedNodes d nr fun n => isAllowedChildOfName e (.node n) "p").extract 0 1
+    -- the line to wrap: nodes a `p` may hold, and (as browsers) a single-line container
+    -- that is an inline box, which is content of the line, not a paragraph
+    let lineNode := fun (n : NodeId) =>
+      isAllowedChildOfName e (.node n) "p" || (isSingleLineContainer d n && inlineBox n && isEditable e n)
+    let mut nodeList := (containedNodes d nr lineNode).extract 0 1
     if nodeList.isEmpty then
       if !isAllowedChild e (.name tag) (activeOf e).start.node then return
       let c ← createElement tag
@@ -1180,7 +1190,7 @@ def insertParagraph : M Unit := do
       return
     for _ in [0:d.size + 1] do
       match d.nextSibling nodeList.back! with
-      | some ns => if isAllowedChildOfName e (.node ns) "p" then nodeList := nodeList.push ns else break
+      | some ns => if lineNode ns then nodeList := nodeList.push ns else break
       | none => break
     match ← wrap nodeList (fun _ _ => false) (do return some (← createElement tag)) with
     | some c => container := c

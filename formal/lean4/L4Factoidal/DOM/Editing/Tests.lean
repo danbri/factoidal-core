@@ -129,6 +129,12 @@ def query (html : String) (commands : List (String × String)) (q : String) : Bo
 -- a block span splits like a paragraph (editing/other/insertparagraph-in-editing-host-cannot-have-div)
 #guard run "<span style=\"display:block\">a[]b</span>" [("insertparagraph", "")] ==
   "<span style=\"display:block\">a</span><span style=\"display:block\">b</span>"
+-- an inline box is content of the line, not a paragraph (editing/other/insertparagraph-with-white-space-style)
+#guard run "<div style=\"display:inline; white-space:pre\">a[]bc</div>" [("insertparagraph", "")] ==
+  "<div><div style=\"display:inline; white-space:pre\">a</div></div><div><div style=\"display:inline; white-space:pre\">bc</div></div>"
+-- a flex item splits like a paragraph (editing/data/insertparagraph.js)
+#guard run "<div style=display:flex><span>a[]bc</span></div>" [("insertparagraph", "")] ==
+  "<div style=\"display:flex\"><span>a</span><span>bc</span></div>"
 -- nothing outside the editing host changes: a selection outside it enables no command
 #guard (let (d, _, _) := setup "foo"
   let p := ((d.treeOrder 0 true).find? fun n => isHtml d n ["p"]).getD 0
