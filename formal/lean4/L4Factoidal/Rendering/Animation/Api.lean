@@ -111,7 +111,7 @@ def computedJson (t : Timing) (localTime : Option Int) (backwards : Bool) : List
    ("iterationStart", jnum t.iterationStart), ("iterations", jext t.iterations),
    ("duration", jext t.iterationDuration),
    ("direction", .string (directionText t.direction)), ("easing", .string t.easing.toText),
-   ("endTime", jext t.endTime), ("activeDuration", jext t.activeDuration),
+   ("endTime", jext t.endTime), ("activeDuration", jext t.activeDuration), ("startTime", jnum 0),
    ("localTime", jopt localTime), ("progress", jopt (t.progress localTime backwards)),
    ("currentIteration", match t.currentIteration localTime backwards with
       | some (.fin n) => .number (toString n)
@@ -395,6 +395,15 @@ def snapshot (s : State) (id : Nat) : State × String :=
       ("timeline", .bool a.timeline), ("kind", .string kind), ("name", .string name),
       ("id", .string a.idText),
       ("owner", match a.owner with | some o => .number (toString o) | none => .null),
+      -- Web Animations 2 §4.4.4 overall progress: the current time over the effect end, in [0, 1]
+      ("overallProgress", match a.player.currentTime tl, s.effectOf a with
+        | some c, some e =>
+          match e.timing.endTime with
+          | .fin en =>
+            if en == 0 then jnum (if c < 0 then 0 else Fix.one)
+            else jnum (Fix.clamp 0 Fix.one ((Fix.div c en).getD 0))
+          | .inf => jnum 0
+        | _, _ => .null),
       ("acts", .array (a.player.out.map actJson))]
     ({ s with anims := s.anims.modify id fun a => { a with player := { a.player with out := [] } } }, j.toString)
 

@@ -5482,6 +5482,7 @@
     get playState() { return snap(this).playState; }
     get replaceState() { aid(this); return 'active'; }
     get pending() { return snap(this).pending; }
+    get overallProgress() { return snap(this).overallProgress; }
     get ready() { snap(this); return animState.get(this).ready; }
     get finished() { snap(this); return animState.get(this).finished; }
     cancel() { call(this, { m: 'cancel' }); }
