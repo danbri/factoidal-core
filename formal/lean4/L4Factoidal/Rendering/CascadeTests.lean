@@ -226,4 +226,11 @@ private def matching (html sel : String) (tags : List String) : List Bool :=
   [true, true, false, false]
 #guard matching "<input readonly><p>z</p>" ":read-only" ["input", "p"] == [true, true]
 
+-- `:dir()` (html/dom/elements/global-attributes/dir-assorted.window.html)
+#guard matching "<div dir=rtl><p>x</p><span dir=ltr>y</span></div><p>z</p>" ":dir(rtl)" ["div", "p", "span"] == [true, true, false, false]
+#guard matching "<div dir=auto>א</div><div dir=auto>aא</div><bdi>א</bdi><div dir=auto><b dir=rtl>x</b>a</div>" ":dir(rtl)" ["div", "bdi"] ==
+  [true, false, true, false]
+#guard matching "<div dir=rtl><input type=tel></div>" ":dir(ltr)" ["input"] == [true]
+#guard (DOM.Selectors.parse ":dir(up)").isNone && (DOM.Selectors.parse ":dir(LTR)").isSome
+
 end L4Factoidal.Rendering.CascadeTests

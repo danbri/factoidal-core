@@ -29,6 +29,7 @@ node of the document. The parser and the matcher are total: each takes fuel (`pa
 import L4Factoidal.DOM.Arena
 import L4Factoidal.DOM.CustomElements
 import L4Factoidal.HTML.Dimension
+import L4Factoidal.Unicode.Bidi
 
 namespace L4Factoidal.DOM.Selectors
 open L4Factoidal.DOM
@@ -419,6 +420,12 @@ def compound : Nat → PM (List Simple)
               let _ ← skipWs
               expectClose
               out := out.push (.is l)
+            | "dir" =>
+              let t ← argText
+              bump
+              let v := lowerAscii t.trimAscii.toString
+              if v != "ltr" && v != "rtl" then fail
+              out := out.push (.pseudo ("dir:" ++ v))
             | "heading" =>
               -- `:heading(1, 3)`: a comma-separated list of integers (the heading levels);
               -- kept as the plain pseudo-class "heading:" and the levels
@@ -624,6 +631,69 @@ def readWrite (d : Dom) (k : NodeId) : Bool :=
   (isHtml d k ["textarea"] && (attrVal? d k "readonly").isNone && !disabledEl d k) ||
   ((d.get k).type == .element && editableEl d k)
 
+/-- The first strong direction of a text: `some true` right-to-left, `some false`
+left-to-right, `none` when it has no strong character (HTML §3.2.6.4). -/
+def strongDirection (t : String) : Option Bool :=
+  t.toList.findSome? fun c => match L4Factoidal.Unicode.bidiClassOf c with
+    | .L => some false
+    | .R | .AL => some true
+    | _ => none
+
+/-- A valid `dir` attribute value of an HTML element: "ltr", "rtl" or "auto". -/
+def dirAttr (d : Dom) (k : NodeId) : Option String :=
+  let x := d.get k
+  if x.type != .element || x.ns != some htmlNS then none else
+  match (attrVal? d k "dir").map lowerAscii with
+  | some v => if v == "ltr" || v == "rtl" || v == "auto" then some v else none
+  | none => none
+
+/-- The "auto directionality" of element `k` (HTML §3.2.6.4): for a text control its value,
+else the first strong character of its descendant text, skipping `bdi`, `script`, `style`
+and `textarea` elements and elements with a valid `dir` attribute. -/
+def autoDirection (d : Dom) (k : NodeId) : Option Bool := Id.run do
+  if isHtml d k ["input"] then return strongDirection ((attrVal? d k "value").getD "")
+  if isHtml d k ["textarea"] then return strongDirection ((d.textContent k).getD "")
+  let mut pending : List NodeId := (d.get k).kids.toList
+  for _ in [0:d.size + 1] do
+    match pending with
+    | [] => return none
+    | c :: rest =>
+      pending := rest
+      let x := d.get c
+      if x.type == .text then
+        if let some r := strongDirection x.data then return some r
+      else if x.type == .element then
+        if !(isHtml d c ["bdi", "script", "style", "textarea"]) && (dirAttr d c).isNone then
+          pending := x.kids.toList ++ pending
+  return none
+
+/-- The directionality of element `k` (HTML §3.2.6.4): `true` for rtl. A valid `dir`
+decides (`auto`, and `bdi` with none, by `autoDirection`, ltr when it finds nothing); an
+`input` of type `tel` with none is ltr; else the parent element's (a shadow root's host's),
+and ltr at the top. -/
+def isRtl (d : Dom) (k : NodeId) : Bool := Id.run do
+  let mut cur := k
+  for _ in [0:d.size + 1] do
+    let x := d.get cur
+    match dirAttr d cur with
+    | some "ltr" => return false
+    | some "rtl" => return true
+    | some _ => return (autoDirection d cur).getD false
+    | none =>
+      if isHtml d cur ["bdi"] then return (autoDirection d cur).getD false
+      if isHtml d cur ["input"] && lowerAscii ((attrVal? d cur "type").getD "") == "tel" then return false
+      match x.parent with
+      | none => return false
+      | some p =>
+        let y := d.get p
+        if y.type == .element then cur := p
+        else if y.type == .fragment then
+          match y.host with
+          | some h => cur := h
+          | none => return false
+        else return false
+  return false
+
 def langOf (d : Dom) (k : NodeId) : Option String := Id.run do
   let mut cur := some k
   for _ in [0:d.size + 1] do
@@ -706,7 +776,9 @@ def matchSimple (d : Dom) (scope : Option NodeId) : Nat → NodeId → Simple �
            | none => false)
       | "focus-within" => (CustomElements.reach d k).any fun j => (d.get j).states / 8 % 2 == 1
       | other =>
-        if other.startsWith "heading:" then
+        if other == "dir:rtl" then isRtl d k
+        else if other == "dir:ltr" then !isRtl d k
+        else if other.startsWith "heading:" then
           match headingLevel d k with
           | some l => ((other.drop 8).toString.splitOn ",").any fun t => t.toNat? == some l
           | none => false
