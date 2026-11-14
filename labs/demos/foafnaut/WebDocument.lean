@@ -2123,7 +2123,8 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
       | _, _ => none
     else if op == 28 then
       let rules := animationRules.get
-      let ids := (List.range dom.size).filter fun id =>
+      -- the elements of the document's tree only: what left the document animates nothing
+      let ids := (dom.treeOrder 0).toList.filter fun id =>
         let n := dom.get id
         n.type == .element &&
           (Rendering.Animation.Css.mentions (Rendering.CSS.attrValue n "style") ||

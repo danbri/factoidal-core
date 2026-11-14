@@ -102,6 +102,10 @@ structure State where
   the last style change: the before-change style holds those values, so a difference
   from the style without animations starts no transition there. -/
   lastAnimated : List (Nat × String) := []
+  /-- The CSS animations and transitions that style has not cancelled or retired, by
+  number: what a style change looks at, so that its work does not grow with the
+  animations a page has had. -/
+  liveCss : List Nat := []
   deriving Inhabited
 
 /-- What the engine reads of the page at a style change. -/
@@ -217,7 +221,8 @@ def addEffect (s : State) (e : EffectRec) : State × Nat :=
 
 def addAnim (s : State) (a : AnimRec) : State × Nat :=
   let i := s.anims.size
-  let s := { s with anims := s.anims.push { a with seq := s.nextSeq }, nextSeq := s.nextSeq + 1 }
+  let s := { s with anims := s.anims.push { a with seq := s.nextSeq }, nextSeq := s.nextSeq + 1,
+                    liveCss := if a.owner.isSome then i :: s.liveCss else s.liveCss }
   let s := match a.effect with
     | some e => { s with effects := s.effects.modify e fun r => { r with anim := some i } }
     | none => s
@@ -225,15 +230,16 @@ def addAnim (s : State) (a : AnimRec) : State × Nat :=
 
 /-- Cancel an animation of style and take it off the page. -/
 def kill (s : State) (i : Nat) : State :=
-  { s with anims := s.anims.modify i fun a =>
+  { s with liveCss := s.liveCss.erase i
+           anims := s.anims.modify i fun a =>
       { a with player := a.player.cancel (s.tl a) (s.effEnd a), dead := true } }
 
 /-- The animations of class `pick` owned by element `e`, by index. -/
 def owned (s : State) (e : Nat) (pick : Origin → Bool) : List Nat :=
-  (List.range s.anims.size).filter fun i =>
+  (s.liveCss.filter fun i =>
     match s.anims[i]? with
     | some a => !a.dead && a.owner == some e && pick a.origin
-    | none => false
+    | none => false).reverse
 
 def isCssAnimation : Origin → Bool
   | .cssAnimation _ => true
@@ -415,7 +421,7 @@ def noteAnimated (s : State) (ovs : List Override) : State :=
 the sheets as they are now, then the CSS animations and the transitions of every element
 that declares one or owns one. The answer is the state after it. -/
 def styleChange (s : State) (ac : Access) : State := Id.run do
-  let owners := s.anims.toList.filterMap fun a => if a.dead then none else a.owner
+  let owners := s.liveCss.filterMap fun i => (s.anims[i]?).bind fun a => if a.dead then none else a.owner
   let elements := (ac.candidates ++ owners).eraseDups
   if elements.isEmpty then return s
   let mut s := withSheet s (ac.sheet ())
@@ -516,7 +522,8 @@ def tick (s : State) (connected : Nat → Bool := fun _ => true) : State := Id.r
       -- a transition past its end is over: retired, with no further event
       let a' := if isCssTransition a'.origin && a'.phase == .after then { a' with dead := true, phase := .idle } else a'
       if a' != a || !evs.isEmpty then
-        s := { s with anims := s.anims.set! i a', events := s.events ++ evs.toArray }
+        s := { s with anims := s.anims.set! i a', events := s.events ++ evs.toArray,
+                      liveCss := if a'.dead then s.liveCss.erase i else s.liveCss }
   return s
 
 /-- Whether the page needs another animation frame for its animations: an event waits, an
