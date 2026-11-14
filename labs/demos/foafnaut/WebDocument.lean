@@ -2034,8 +2034,8 @@ For the animation engine (`Page.animationAccess`), with no layout: 24 the cascad
 animation and transition longhands of a node; 25 the text of the document's sheets; 27
 the computed text of "property U+0000 value" in the node's style; 28 the elements whose
 rules or `style` attribute declare an animation or a transition, as node numbers; 29 the
-computed text of the property named; 26 the longhands the node's rules and `style`
-attribute declare. -/
+computed text of the property named; 26 the declarations of the node's rules and `style`
+attribute as one text, or with "names" the longhands they declare. -/
 def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts.Page.Measure := fun dom width height overrides =>
   let request := withAnimated (layoutRequest request) overrides
   let held := heldNamed h ((namedImages request).toOption.getD [])
@@ -2113,7 +2113,9 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
       match styled.get with
       | .ok view =>
         if element node && dom.connected node then
-          some ("\x00".intercalate (Rendering.Animation.Computed.declaredNames view node))
+          -- with "names": the declared longhands; else the declarations as one text
+          some (if q == "names" then "\x00".intercalate (Rendering.Animation.Computed.declaredNames view node)
+            else Rendering.Animation.Computed.declarationText view node)
         else some ""
       | .error _ => some ""
     else if op == 27 then

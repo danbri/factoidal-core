@@ -11,7 +11,8 @@ over the property table (`Rendering.CssValues`) and `getComputedStyle`'s answers
   keywords resolved against the parent and the initial value.
 - `declaredNames`: the longhands the rules that match an element and its `style`
   attribute declare: the properties whose value can differ between two style changes
-  without an inherited value changing.
+  without an inherited value changing. `declarationText`: those declarations as one text,
+  the cheap test that comes first.
 -/
 import L4Factoidal.Rendering.ComputedGeneric
 import Std.Data.HashMap
@@ -72,5 +73,19 @@ def declaredNames (v : ComputedGeneric.View) (id : Nat) : List String := Id.run 
     for d in rule.declarations do out := add out d.property
   for d in CssValues.Block.parse (CSS.attrValue (v.dom.get id) "style") do out := add out d.name
   return out.toList
+
+/-- The declarations that the cascade of element `id` reads, as one text: those of the
+rules that match it, in order, and its `style` attribute. Two style changes with the same
+text give the element the same declared values, so only a change of this text makes the
+engine compare the element's values outside the layout profile (a page whose every
+element has a transition pays this text, not a cascade, for each element). -/
+def declarationText (v : ComputedGeneric.View) (id : Nat) : String := Id.run do
+  let mut out := ""
+  for (origin, rule, _) in v.matchesOf id do
+    out := out ++ toString origin ++ "{"
+    for d in rule.declarations do
+      out := out ++ d.property ++ ":" ++ d.value ++ (if d.important then "!;" else ";")
+    out := out ++ "}"
+  return out ++ CSS.attrValue (v.dom.get id) "style"
 
 end L4Factoidal.Rendering.Animation.Computed
