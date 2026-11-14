@@ -153,6 +153,9 @@ structure Computed where
   computed value. Empty on a page that declares none; an element that declares none
   shares its parent's map. -/
   vars : CssVars.Vars := {}
+  /-- A list item draws its marker (`list-style-type` is not `none`, CSS Lists 3 §3.2;
+  inherited). -/
+  listMarker : Bool := true
   deriving Repr
 instance : Inhabited Computed := ⟨{}⟩
 
@@ -943,6 +946,17 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
     let v ← match factor with | none => pixels d.value | some n => pure (n*s.fontSize)
     if v <= 0 then throw "line-height must be positive"
     return {s with lineHeight := v, lineHeightFactor := factor}
+  -- `list-style-type` and the `list-style` shorthand: `none` draws no marker
+  | "list-style-type" => return {s with listMarker := (trim d.value).toLower != "none"}
+  | "list-style" =>
+    match CssValues.expand "list-style" d.value with
+    | some ls =>
+      -- a `none` that the image took is also the type's when no type is written (CSS
+      -- Lists 3 §3.4: `list-style: none` sets both)
+      let t := ls.lookup "list-style-type"
+      let none := (words d.value.toLower).contains "none"
+      return {s with listMarker := !(t == some "none" || (none && t == some "disc"))}
+    | none => throw "unsupported CSS list-style"
   -- `white-space` and `white-space-collapse` (CSS Text 4 §3): white space and line breaks
   -- kept (`pre`, `pre-wrap`, `pre-line`, `break-spaces`, `preserve`) or collapsed
   | "white-space" | "white-space-collapse" =>
@@ -1237,6 +1251,7 @@ def copyProperty (property : String) (source s : Computed) : Option Computed :=
                  lineHeight := lineHeightOf source.fontSize source.lineHeightFactor source.lineHeight}
   | "visibility" => some {s with visible := source.visible}
   | "white-space" | "white-space-collapse" => some {s with preformatted := source.preformatted}
+  | "list-style" | "list-style-type" => some {s with listMarker := source.listMarker}
   | "overflow" => some {s with clipOverflow := source.clipOverflow}
   | "text-decoration" | "text-decoration-line" => some {s with underline := source.underline}
   | "border-width" => some {s with borderWidth := source.borderWidth}
@@ -1262,7 +1277,7 @@ def copyProperty (property : String) (source s : Computed) : Option Computed :=
 them). -/
 def inheritedProperties : List String :=
   ["color","font","font-size","font-family","line-height","visibility","border-spacing","border-collapse",
-   "caption-side","text-align","direction","white-space","white-space-collapse"]
+   "caption-side","text-align","direction","white-space","white-space-collapse","list-style","list-style-type"]
 
 /-- The style a CSS-wide keyword takes the property from (CSS Cascade 4 §7.3): `inherit`
 the parent's; `initial` the initial values (the fields of an empty `Computed`); `unset`
@@ -2035,7 +2050,7 @@ def computedFrom (dom : Dom) (id : Nat) (matched : List Match) (parent : Compute
     margin := startMargin n.lname fontSize,
     borderSpacingX := parent.borderSpacingX, borderSpacingY := parent.borderSpacingY,
     borderCollapse := parent.borderCollapse, captionBottom := parent.captionBottom,
-    textAlign := parent.textAlign, direction := parent.direction, vars := parent.vars}
+    textAlign := parent.textAlign, direction := parent.direction, vars := parent.vars, listMarker := parent.listMarker}
   -- HTML §3.2.6.4 and §15.3.5: the `dir` attribute sets `direction` and isolates the
   -- element; `bdi` isolates, and `bdo` overrides with isolation. Author CSS wins.
   if n.ns == some DOM.htmlNS || n.ns.isNone then

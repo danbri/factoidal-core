@@ -55,7 +55,7 @@ def sameShape (a b : Computed) : Bool :=
     lineHeightFactor,visible,clipOverflow,underline,decorationColor,preformatted,borderWidth,borderStyle,
     _borderColor,borderSpacingX,borderSpacingY,borderCollapse,captionBottom,verticalAlign,tableFixed,
     minWidth,maxWidth,minHeight,maxHeight,objectFit,textAlign,direction,unicodeBidi,autoMarginLeft,autoMarginRight,
-    autoMarginTop,autoMarginBottom,align,flex,pos,_vars⟩ =>
+    autoMarginTop,autoMarginBottom,align,flex,pos,_vars,listMarker⟩ =>
   display == b.display && lengthEq width b.width && lengthEq height b.height &&
   edgesEq margin b.margin && edgesEq padding b.padding &&
   background.isSome == b.background.isSome && fontSize == b.fontSize && fontFamily == b.fontFamily &&
@@ -69,7 +69,7 @@ def sameShape (a b : Computed) : Bool :=
   lengthEq minWidth b.minWidth && lengthEq maxWidth b.maxWidth &&
   lengthEq minHeight b.minHeight && lengthEq maxHeight b.maxHeight && objectFit == b.objectFit &&
   textAlign == b.textAlign && direction == b.direction && unicodeBidi == b.unicodeBidi &&
-  autoMarginLeft == b.autoMarginLeft && autoMarginRight == b.autoMarginRight &&
+  autoMarginLeft == b.autoMarginLeft && autoMarginRight == b.autoMarginRight && listMarker == b.listMarker &&
   autoMarginTop == b.autoMarginTop && autoMarginBottom == b.autoMarginBottom &&
   align.same b.align && flex.same b.flex && pos.same b.pos
 

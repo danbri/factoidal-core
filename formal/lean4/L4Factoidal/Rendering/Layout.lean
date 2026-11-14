@@ -1166,7 +1166,7 @@ def intrinsic (dom : Dom) (styles : Array Computed) (font : FontProfile) (embedd
         if s.display.isFlex then
           let (a,b) ← flexIntrinsic children s (collectItems dom styles id)
           return (a+add,b+add)
-        let lead := if n.lname == "li" then (textItems id s (listMarker dom id)).toArray
+        let lead := if n.lname == "li" && s.listMarker then (textItems id s (listMarker dom id)).toArray
           else if n.lname == "img" then altItems id s n else #[]
         let (a,b) ← flowWidths id n.kids lead
         return (a+add,b+add)
@@ -1573,7 +1573,7 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
         let (sw,sh) ← svgSize n sized available
         let nodes ← embedding id s sw sh
         return replaced sw sh (fun cx cy => [.group none (translate cx cy) nodes]) {s with background := none}
-      let lead := if n.lname == "li" then (textItems id s (listMarker dom id)).toArray
+      let lead := if n.lname == "li" && s.listMarker then (textItems id s (listMarker dom id)).toArray
         else if n.lname == "img" then altItems id s n else #[]
       -- CSS 2.1 §10.7: the height within `min-height` and `max-height` (px; a percentage has
       -- no definite basis here). An imposed height is the parent's and is not clamped again.
