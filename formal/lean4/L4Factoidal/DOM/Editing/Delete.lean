@@ -7,9 +7,9 @@ whitespace", "Deleting the selection", the equivalent points of a boundary point
 `insertHTML`, `insertImage`, `insertLineBreak`, `insertParagraph`, `insertText`. The Range
 algorithms "insert" and "extract" (DOM §5.5) are here as functions of the editing state.
 
-Proved: `canonicalSpaceSequence_length` (the sequence for `n` spaces has `n` characters)
-and `canonicalSpaceSequence_chars` (only U+0020 and U+00A0). That no two U+0020 are
-adjacent is tested on the first lengths, not proved.
+Proved: `canonicalSpaceSequence_length` (the sequence for `n` spaces has `n` characters),
+`canonicalSpaceSequence_chars` (only U+0020 and U+00A0) and `canonicalSpaceSequence_no_pair`
+(no two U+0020 are adjacent).
 Tested only (the WPT cases): the tree algorithms.
 -/
 import L4Factoidal.DOM.Editing.Block
@@ -21,105 +21,66 @@ open L4Factoidal.DOM L4Factoidal.DOM.Range
 
 def nbsp : Char := Char.ofNat 0xa0
 
-/-- The repeated pairs before the last two or three characters: `k` pairs. -/
-def spacePairs (nbStart : Bool) : Nat → List Char
-  | 0 => []
-  | k + 1 => (if nbStart then [nbsp, ' '] else [' ', nbsp]) ++ spacePairs nbStart k
-
-/-- The last characters of a sequence of length two or three. -/
-def spaceTail (three nbStart nbEnd : Bool) : List Char :=
-  if three then
-    match nbStart, nbEnd with
-    | false, false => [' ', nbsp, ' ']
-    | true, false => [nbsp, nbsp, ' ']
-    | false, true => [' ', nbsp, nbsp]
-    | true, true => [nbsp, ' ', nbsp]
-  else
-    match nbStart, nbEnd with
-    | false, false => [nbsp, ' ']
-    | true, false => [nbsp, ' ']
-    | false, true => [' ', nbsp]
-    | true, true => [nbsp, nbsp]
+/-- The character at index `i` of a canonical space sequence of length `n`. -/
+def spaceAt (n : Nat) (nbStart nbEnd : Bool) (i : Nat) : Char :=
+  if n == 1 then (if !nbStart && !nbEnd then ' ' else nbsp)
+  else if i % 2 == 0 || (nbEnd && i + 1 == n) then nbsp else ' '
 
 /-- "Canonical space sequence" of length `n`: spaces and no-break spaces that render as
-`n` spaces, with a no-break space where a space would collapse (at a line start when
-`nbStart`, at a line end when `nbEnd`). -/
+`n` spaces. One space is U+0020, unless it is at a line start (`nbStart`) or a line end
+(`nbEnd`), where it would collapse. A longer run alternates, U+00A0 first, and ends with
+U+00A0 at a line end. This is the sequence Blink and WebKit write
+(`editing/whitespaces/chrome-compat`); the draft's sequence starts with U+0020 when it is
+not at a line start. Both render the same. -/
 def canonicalSpaceSequence (n : Nat) (nbStart nbEnd : Bool) : List Char :=
-  if n == 0 then []
-  else if n == 1 then (if !nbStart && !nbEnd then [' '] else [nbsp])
-  else
-    -- n = 2 + 2k (tail of two) or 3 + 2k (tail of three)
-    let three := n % 2 == 1
-    let k := (n - (if three then 3 else 2)) / 2
-    spacePairs nbStart k ++ spaceTail three nbStart nbEnd
-
-theorem spacePairs_length (nbStart : Bool) (k : Nat) : (spacePairs nbStart k).length = 2 * k := by
-  induction k with
-  | zero => rfl
-  | succ k ih => cases nbStart <;> simp [spacePairs, ih] <;> omega
-
-theorem spaceTail_length (three nbStart nbEnd : Bool) :
-    (spaceTail three nbStart nbEnd).length = if three then 3 else 2 := by
-  cases three <;> cases nbStart <;> cases nbEnd <;> rfl
+  (List.range n).map (spaceAt n nbStart nbEnd)
 
 /-- Length. Says: the canonical space sequence for `n` has exactly `n` characters, so
 replacing a run of `n` spaces by it keeps every offset after the run. Does not say: that
 the sequence renders as `n` spaces in every font (it does by CSS white-space rules when no
-two U+0020 are adjacent and none is at a collapsing edge). -/
+two U+0020 are adjacent and none is at a collapsing edge: `canonicalSpaceSequence_no_pair`
+and the `#guard` below). -/
 theorem canonicalSpaceSequence_length (n : Nat) (nbStart nbEnd : Bool) :
     (canonicalSpaceSequence n nbStart nbEnd).length = n := by
-  unfold canonicalSpaceSequence
-  by_cases h0 : n = 0
-  · simp [h0]
-  · by_cases h1 : n = 1
-    · subst h1; cases nbStart <;> cases nbEnd <;> rfl
-    · have hb0 : (n == 0) = false := by simpa using h0
-      have hb1 : (n == 1) = false := by simpa using h1
-      simp only [hb0, hb1, Bool.false_eq_true, if_false, List.length_append, spacePairs_length, spaceTail_length]
-      by_cases h3 : n % 2 = 1
-      · have : (n % 2 == 1) = true := by simpa using h3
-        simp only [this, if_true]
-        omega
-      · have : (n % 2 == 1) = false := by simpa using h3
-        simp only [this, Bool.false_eq_true, if_false]
-        omega
+  simp [canonicalSpaceSequence]
 
 def isSpaceOrNbsp (c : Char) : Bool := c == ' ' || c == nbsp
 
-theorem spacePairs_all (nbStart : Bool) (k : Nat) : (spacePairs nbStart k).all isSpaceOrNbsp = true := by
-  induction k with
-  | zero => rfl
-  | succ k ih =>
-    cases nbStart
-    · have : spacePairs false (k + 1) = [' ', nbsp] ++ spacePairs false k := rfl
-      rw [this, List.all_append, ih]; decide
-    · have : spacePairs true (k + 1) = [nbsp, ' '] ++ spacePairs true k := rfl
-      rw [this, List.all_append, ih]; decide
-
-theorem spaceTail_all (three nbStart nbEnd : Bool) : (spaceTail three nbStart nbEnd).all isSpaceOrNbsp = true := by
-  cases three <;> cases nbStart <;> cases nbEnd <;> decide
+theorem spaceAt_chars (n : Nat) (nbStart nbEnd : Bool) (i : Nat) : isSpaceOrNbsp (spaceAt n nbStart nbEnd i) = true := by
+  unfold spaceAt
+  repeat' split
+  all_goals decide
 
 /-- Characters. Says: the canonical space sequence holds only U+0020 and U+00A0. Does
-not say: where each one is (tested by `#guard`). -/
+not say: where each one is (`canonicalSpaceSequence_no_pair`, and the `#guard` below). -/
 theorem canonicalSpaceSequence_chars (n : Nat) (nbStart nbEnd : Bool) :
     (canonicalSpaceSequence n nbStart nbEnd).all isSpaceOrNbsp = true := by
-  unfold canonicalSpaceSequence
-  split
-  · rfl
-  · split
-    · cases nbStart <;> cases nbEnd <;> decide
-    · rw [List.all_append, spacePairs_all, spaceTail_all]; rfl
+  simp [canonicalSpaceSequence, List.all_map, spaceAt_chars]
 
+/-- No collapse. Says: in a sequence of two or more, of two adjacent positions one holds
+U+00A0, so no two U+0020 are adjacent and the run can not collapse. Does not say: anything
+about the characters next to the run in the text. -/
+theorem canonicalSpaceSequence_no_pair (n : Nat) (nbStart nbEnd : Bool) (i : Nat) (h : 2 ≤ n) :
+    spaceAt n nbStart nbEnd i = nbsp ∨ spaceAt n nbStart nbEnd (i + 1) = nbsp := by
+  have h1 : (n == 1) = false := by simp; omega
+  unfold spaceAt
+  simp only [h1, Bool.false_eq_true, if_false]
+  by_cases he : i % 2 = 0
+  · left; simp [he]
+  · right
+    have : (i + 1) % 2 = 0 := by omega
+    simp [this]
+
+#guard canonicalSpaceSequence 1 false false == [' ']
+#guard canonicalSpaceSequence 1 true false == [nbsp]
 #guard canonicalSpaceSequence 2 false false == [nbsp, ' ']
-#guard canonicalSpaceSequence 3 false false == [' ', nbsp, ' ']
-#guard canonicalSpaceSequence 4 false false == [' ', nbsp, nbsp, ' ']
+#guard canonicalSpaceSequence 3 false false == [nbsp, ' ', nbsp]
+#guard canonicalSpaceSequence 4 false true == [nbsp, ' ', nbsp, nbsp]
 #guard canonicalSpaceSequence 5 true true == [nbsp, ' ', nbsp, ' ', nbsp]
-#guard canonicalSpaceSequence 6 false true == [' ', nbsp, ' ', nbsp, ' ', nbsp]
--- no two adjacent U+0020, and none at a non-breaking edge, for the first lengths
+-- no U+0020 at a non-breaking edge, for the first lengths
 #guard (List.range 12).all fun n => [false, true].all fun a => [false, true].all fun b =>
   let s := canonicalSpaceSequence n a b
-  (s.zip (s.drop 1)).all (fun (x, y) => !(x == ' ' && y == ' ')) &&
-    (!a || s.head? != some ' ') && (!b || s.getLast? != some ' ')
+  (!a || s.head? != some ' ') && (!b || s.getLast? != some ' ')
 
 /-! ## Characters of a Text node at UTF-16 offsets -/
 

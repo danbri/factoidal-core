@@ -4274,6 +4274,8 @@
     get() { return this === document ? editQuery(177, 'd') : 'off'; },
     set(v) { v = String(v).toLowerCase(); if (this === document && (v === 'on' || v === 'off')) n.query(0, 177, v === 'on' ? 'd1' : 'd0'); },
     configurable: true, enumerable: true });
+  // The page of a script session does not scroll (as window.scrollTo): nothing to bring into view.
+  if (!('scrollIntoView' in Element.prototype)) define(Element.prototype, 'scrollIntoView', function scrollIntoView() {});
   if (!('dataTransfer' in InputEvent.prototype)) Object.defineProperty(InputEvent.prototype, 'dataTransfer', { get() { return null; }, configurable: true, enumerable: true });
   if (!('getTargetRanges' in InputEvent.prototype)) define(InputEvent.prototype, 'getTargetRanges', function getTargetRanges() { return []; });
   if (!('contentEditable' in HTMLElement.prototype)) Object.defineProperty(HTMLElement.prototype, 'contentEditable', {
