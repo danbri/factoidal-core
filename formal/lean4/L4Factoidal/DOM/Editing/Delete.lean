@@ -988,11 +988,21 @@ def insertImage (value : String) : M Unit := do
   rangeInsertNode img
   collapseAfter img
 
-/-- The `insertLineBreak` command. -/
-def insertLineBreak : M Unit := do
-  deleteSelection (stripWrappers := false)
+/-- Does the white-space of the content at the active range's start keep line feeds
+(`pre`, `pre-wrap`, `pre-line`, `break-spaces`). -/
+def keepsNewlines (e : Ed) : Bool :=
+  let n := (activeOf e).start.node
+  let el := if isEl e.dom n then some n else parentOf e.dom n
+  match el with
+  | some el => ["pre", "pre-wrap", "pre-line", "break-spaces"].contains (whiteSpaceOf e el)
+  | none => false
+
+/-- A line break at the (collapsed) active range. Where white-space keeps line feeds it
+is a U+000A character in the text, as browsers do (the draft always inserts a `br`); a
+line feed that ends its block gets a `br` after it, so that the new line shows. Else a
+`br`, and a second one when the first would be a collapsed line break. -/
+def lineBreakAtCaret : M Unit := do
   let e ← get
-  if !startIsEditable e then return
   let d := e.dom
   let sn := (activeOf e).start.node
   if isEl d sn && !isAllowedChild e (.name "br") sn then return
@@ -1000,6 +1010,38 @@ def insertLineBreak : M Unit := do
     match parentOf d sn with
     | some p => if !isAllowedChild e (.name "br") p then return
     | none => return
+  if keepsNewlines e then
+    let r := activeOf e
+    let mut node := r.start.node
+    let mut offset := r.start.offset
+    if offset ≥ 1 then
+      if let some k := (kidsOf d node)[offset - 1]? then
+        if isText d k then
+          node := k
+          offset := nodeLength d k
+    if let some k := (kidsOf d node)[offset]? then
+      if isText d k then
+        node := k
+        offset := 0
+    setActive ⟨⟨node, offset⟩, ⟨node, offset⟩⟩
+    let text ← if isText d node then do
+        replaceData node offset 0 "\n"
+        pure node
+      else do
+        let t ← createText "\n"
+        rangeInsertNode t
+        offset := 0
+        pure t
+    let caret : BP := ⟨text, offset + 1⟩
+    setActive ⟨caret, caret⟩
+    let e ← get
+    let d := e.dom
+    if caret.offset == nodeLength d text && !contentAfter e text then
+      let br ← createElement "br"
+      match parentOf d text with
+      | some p => insertBefore p br (d.nextSibling text)
+      | none => pure ()
+    return
   leaveTextEdge
   let br ← createElement "br"
   rangeInsertNode br
@@ -1008,6 +1050,12 @@ def insertLineBreak : M Unit := do
     let br2 ← createElement "br"
     rangeInsertNode br2
     collapseAfter br
+
+/-- The `insertLineBreak` command. -/
+def insertLineBreak : M Unit := do
+  deleteSelection (stripWrappers := false)
+  if !(← rd startIsEditable) then return
+  lineBreakAtCaret
 
 /-- Give an empty block its line: a `br`, inside shallow copies of `wrappers` (innermost
 first, without `id`). The node the `br` is in. The draft appends the `br` alone; browsers
@@ -1061,6 +1109,14 @@ def insertParagraph : M Unit := do
       | none => break
     if isHtml d outer ["dd", "dt", "li"] then container := outer
   if !isEditable e container || !inSameEditingHost e container node || !isSingleLineContainer d container then
+    -- in an editing host that is an inline box no paragraph can be made: a line break
+    -- (browsers; the draft wraps the line in a new block inside the inline host)
+    match editingHostOf e node with
+    | some h =>
+      if isInlineNode e h then
+        lineBreakAtCaret
+        return
+    | none => pure ()
     let tag := e.sep
     let nr := blockExtend e (activeOf e)
     let mut nodeList := (containedNodes d nr fun n => isAllowedChildOfName e (.node n) "p").extract 0 1
