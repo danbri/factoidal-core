@@ -1329,7 +1329,7 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
             {x := innerX, y := innerY, width, height := definite, minHeight, maxHeight}
         else if s.display.isGrid then
           gridLayout children s (collectItems dom styles id)
-            {x := innerX, y := innerY, width, height := definite, minHeight, maxHeight}
+            {x := innerX, y := innerY, width, height := definite, minHeight, maxHeight, source := some id}
         else flow s id n.kids lead innerX innerY width
       if contentOnly then return content
       let height := definite.getD (clampOpt minHeight maxHeight content.height)

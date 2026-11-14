@@ -25,7 +25,7 @@ once and is then framed at its final height; an item that is such a container is
 out a second time only when its final height differs from its natural height. A
 document with no grid container never reaches this module.
 
-Not here yet: baseline alignment (read as start), collapsed `auto-fit` tracks, subgrid
+Not here yet: baseline alignment (read as start), subgrid
 (laid out as a nested grid), positioned children, percentage tracks resolved a second
 time against a content-sized container, `aspect-ratio`. -/
 namespace L4Factoidal.Rendering.Layout
@@ -156,8 +156,67 @@ def gridItemWidth (kids : Children) (item : Item) (is : Computed) (areaW : Float
         pure (min (c-e) (max (a-e) (areaW-e)))
   return max 0 (clampOpt ((CSS.resolve areaW is.minWidth).getD 0) (CSS.resolve areaW is.maxWidth) content)+padH
 
-/-- The sizes of the tracks of an axis with their gaps, in units. -/
-def gridExtent (sizes : Array Nat) (gap : Nat) : Nat := sizes.toList.sum+gap*(sizes.size-1)
+/-- The tracks of an axis that are collapsed (§7.2.3.2): the tracks of a
+`repeat(auto-fit, …)` that no item spans. `spans` are the start track and the span of
+every item in this axis. -/
+def gridCollapsed (axis : Grid.Axis) (lead count : Nat) (spans : Array (Nat × Nat)) : Array Bool :=
+  if !axis.autoFit.any id then Array.replicate count false
+  else Array.ofFn (n := count) fun i =>
+    decide (lead ≤ i.val) && axis.autoFit.getD (i.val - lead) false &&
+      !spans.any fun sp => decide (sp.1 ≤ i.val) && decide (i.val < sp.1 + sp.2)
+
+/-- The tracks that are not collapsed. -/
+def gridLive (sizes : Array Nat) (collapsed : Array Bool) : Nat :=
+  ((List.range sizes.size).filter fun i => !collapsed.getD i false).length
+
+/-- The used sizes of the tracks of an axis (§12): `Grid.sizeTracks` over the tracks that
+are not collapsed; a collapsed track is 0 and takes no gap. With no collapsed track
+(every grid without `auto-fit`) this is `Grid.sizeTracks` itself. -/
+def gridSizes (fns : Array Grid.TrackFn) (collapsed : Array Bool) (gap : Nat) (items : Array Grid.Contribution)
+    (space : Grid.Space) (stretch : Bool) : Array Nat :=
+  if !collapsed.any id then Grid.sizeTracks fns gap items space stretch
+  else
+    -- `before[i]`: the tracks before track `i` that are not collapsed
+    let before := (List.range fns.size).foldl (fun (acc : Array Nat) i =>
+      acc.push (acc.getD i 0 + (if collapsed.getD i false then 0 else 1))) #[0]
+    let live := ((List.range fns.size).filter fun i => !collapsed.getD i false).map fun i => fns.getD i default
+    let moved := items.map fun c =>
+      {c with start := before.getD c.start 0, span := before.getD (c.start + c.span) 0 - before.getD c.start 0}
+    let sizes := Grid.sizeTracks live.toArray gap moved space stretch
+    Array.ofFn (n := fns.size) fun i => if collapsed.getD i.val false then 0 else sizes.getD (before.getD i.val 0) 0
+
+/-- The sizes of the tracks of an axis with the gaps between those not collapsed, in units. -/
+def gridExtent (sizes : Array Nat) (collapsed : Array Bool) (gap : Nat) : Nat :=
+  sizes.toList.sum+gap*(gridLive sizes collapsed-1)
+
+/-- The start of every track: the first at `offset`, each next one after the track
+before it, the gap and `between`; a collapsed track starts where the next track does and
+adds nothing (`Grid.trackStarts` when no track is collapsed). -/
+def gridStarts (sizes : Array Nat) (collapsed : Array Bool) (gap : Nat) (offset between : Int) : Array Int :=
+  if !collapsed.any id then Grid.trackStarts sizes gap offset between
+  else ((List.range sizes.size).foldl (fun (acc : Array Int × Int) i =>
+    if collapsed.getD i false then (acc.1.push acc.2, acc.2)
+    else (acc.1.push acc.2, acc.2 + Int.ofNat (sizes.getD i 0) + Int.ofNat gap + between)) (#[], offset)).1
+
+/-- The resolved value of `grid-template-columns` or `grid-template-rows` of a grid
+container (§7.2.6): the used size of every track, implicit tracks included, with the
+names of the lines of the explicit grid; `none` for no tracks. -/
+def gridResolvedText (axis : Grid.Axis) (lead : Nat) (sizes : Array Nat) : String :=
+  if sizes.isEmpty then "none"
+  else
+    let names := fun (line : Nat) =>
+      if line < lead then []
+      else match axis.names.getD (line - lead) [] with
+        | [] => []
+        | ns => ["[" ++ " ".intercalate ns ++ "]"]
+    let parts := (List.range sizes.size).foldl (fun (acc : Array String) i =>
+      (acc ++ (names i).toArray).push (CssValues.fmtRat (((sizes.getD i 0 : Nat) : Rat) / 64) ++ "px")) #[]
+    " ".intercalate (parts ++ (names sizes.size).toArray).toList
+
+/-- The name of the record of a grid container's used tracks in its fragment: an empty
+group whose id is this name, the resolved columns and the resolved rows, separated by
+tabs. -/
+def gridRecordName (source : Nat) : String := s!"grid-tracks {source}"
 
 /-- The contents of a grid container in its content box `box`: the grid formatting
 context. The result's `height` is the height of the content box. -/
@@ -174,14 +233,15 @@ def gridLayout (kids : Children) (s : Computed) (items0 : Array Item) (box : Con
   let styles := items.map kids.style
   -- §12.3 step 1: the columns.
   let colFns := gridTrackFns plan.colAxis g.autoColumns plan.colLead plan.cols (some availW)
+  let colCollapsed := gridCollapsed plan.colAxis plan.colLead plan.cols (plan.areas.map fun a => (a.col, a.colSpan))
   let mut colItems : Array Grid.Contribution := #[]
   for i in [0:n] do
     let a := plan.areas.getD i default
     colItems := colItems.push (← gridInlineContribution kids items[i]! styles[i]! a.col a.colSpan)
-  let colSizes := Grid.sizeTracks colFns colGap colItems (.definite availW) (gridStretches s.align.justifyContent)
-  let colFree : Int := Int.ofNat availW - Int.ofNat (gridExtent colSizes colGap)
-  let colSpread := Grid.contentOffsetsInt (gridDistribution s.align.justifyContent rtl) colFree colSizes.size
-  let colStarts := Grid.trackStarts colSizes colGap colSpread.1 colSpread.2
+  let colSizes := gridSizes colFns colCollapsed colGap colItems (.definite availW) (gridStretches s.align.justifyContent)
+  let colFree : Int := Int.ofNat availW - Int.ofNat (gridExtent colSizes colCollapsed colGap)
+  let colSpread := Grid.contentOffsetsInt (gridDistribution s.align.justifyContent rtl) colFree (gridLive colSizes colCollapsed)
+  let colStarts := gridStarts colSizes colCollapsed colGap colSpread.1 colSpread.2
   -- §12.3 step 2: each item at the width its columns give it; its height is what it asks
   -- of its rows.
   let mut laid : Array (Result × Float × Float × Float × Float) := #[]   -- measured, x, border-box width, natural border-box height, area width
@@ -221,20 +281,26 @@ def gridLayout (kids : Children) (s : Computed) (items0 : Array Item) (box : Con
   -- within its min-height and max-height; when those change the height, the rows are
   -- sized again in it.
   let rowFns := gridTrackFns plan.rowAxis g.autoRows plan.rowLead plan.rows availH
+  let rowCollapsed := gridCollapsed plan.rowAxis plan.rowLead plan.rows (plan.areas.map fun a => (a.row, a.rowSpan))
   let stretchRows := gridStretches s.align.alignContent
-  let firstRows := Grid.sizeTracks rowFns rowGap rowItems
+  let firstRows := gridSizes rowFns rowCollapsed rowGap rowItems
     (match availH with | some h => .definite h | none => .indefinite) stretchRows
   let contentH := match box.height with
     | some h => h
-    | none => clampOpt box.minHeight box.maxHeight (gridPx (gridExtent firstRows rowGap))
-  let rowSizes := if box.height.isNone && gridUnits contentH != gridExtent firstRows rowGap then
-      Grid.sizeTracks rowFns rowGap rowItems (.definite (gridUnits contentH)) stretchRows
+    | none => clampOpt box.minHeight box.maxHeight (gridPx (gridExtent firstRows rowCollapsed rowGap))
+  let rowSizes := if box.height.isNone && gridUnits contentH != gridExtent firstRows rowCollapsed rowGap then
+      gridSizes rowFns rowCollapsed rowGap rowItems (.definite (gridUnits contentH)) stretchRows
     else firstRows
-  let rowFree : Int := Int.ofNat (gridUnits contentH) - Int.ofNat (gridExtent rowSizes rowGap)
-  let rowSpread := Grid.contentOffsetsInt (gridDistribution s.align.alignContent false) rowFree rowSizes.size
-  let rowStarts := Grid.trackStarts rowSizes rowGap rowSpread.1 rowSpread.2
+  let rowFree : Int := Int.ofNat (gridUnits contentH) - Int.ofNat (gridExtent rowSizes rowCollapsed rowGap)
+  let rowSpread := Grid.contentOffsetsInt (gridDistribution s.align.alignContent false) rowFree (gridLive rowSizes rowCollapsed)
+  let rowStarts := gridStarts rowSizes rowCollapsed rowGap rowSpread.1 rowSpread.2
+  -- §7.2.6: the used tracks, kept in the fragment for `getComputedStyle` (an empty group).
+  let mut out : Result := match box.source with
+    | some source => {nodes := #[.group (some (gridRecordName source ++ "\t" ++
+        gridResolvedText plan.colAxis plan.colLead colSizes ++ "\t" ++
+        gridResolvedText plan.rowAxis plan.rowLead rowSizes)) ⟨1,0,0,1,0,0⟩ []]}
+    | none => {}
   -- §11: each item in its area.
-  let mut out : Result := {}
   for i in [0:n] do
     let item := items[i]!
     let is := styles[i]!
@@ -274,12 +340,13 @@ def gridIntrinsic (kids : Children) (s : Computed) (items0 : Array Item) : Excep
   let colGap := gridUnits (match s.align.columnGap with | .px v => max 0 v | _ => 0)
   let plan := gridPlan kids s items none none colGap 0
   let colFns := gridTrackFns plan.colAxis s.grid.autoColumns plan.colLead plan.cols none
+  let collapsed := gridCollapsed plan.colAxis plan.colLead plan.cols (plan.areas.map fun a => (a.col, a.colSpan))
   let mut colItems : Array Grid.Contribution := #[]
   for i in [0:items.size] do
     let a := plan.areas.getD i default
     colItems := colItems.push (← gridInlineContribution kids items[i]! (kids.style items[i]!) a.col a.colSpan)
-  let lo := Grid.sizeTracks colFns colGap colItems .minContent false
-  let hi := Grid.sizeTracks colFns colGap colItems .maxContent false
-  return (gridPx (gridExtent lo colGap),gridPx (gridExtent hi colGap))
+  let lo := gridSizes colFns collapsed colGap colItems .minContent false
+  let hi := gridSizes colFns collapsed colGap colItems .maxContent false
+  return (gridPx (gridExtent lo collapsed colGap),gridPx (gridExtent hi collapsed colGap))
 
 end L4Factoidal.Rendering.Layout

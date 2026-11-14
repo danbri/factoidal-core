@@ -103,6 +103,11 @@
     return xs.length >= count ? xs : new Array(count).fill(0);
   };
   const layoutOf = el => query(nodeId(el), 17, 8);
+  const offsetOf = el => {
+    const s = n.query(nodeId(el), 37, '');
+    const xs = typeof s === 'string' && s !== '' ? s.split(' ').map(Number) : [];
+    return xs.length >= 3 ? xs : [0, 0, -1];
+  };
   // WebIDL: two required `double` arguments (TypeError when missing or not finite).
   const pointArgs = (args, what) => {
     if (args.length < 2) throw new TypeError(`Failed to execute '${what}' on 'Document': 2 arguments required, but only ${args.length} present.`);
@@ -998,9 +1003,11 @@
     blur() {}
     get offsetWidth() { return Math.round(layoutOf(this)[2]); }
     get offsetHeight() { return Math.round(layoutOf(this)[3]); }
-    get offsetLeft() { return Math.round(layoutOf(this)[0]); }
-    get offsetTop() { return Math.round(layoutOf(this)[1]); }
-    get offsetParent() { return this.isConnected && this.localName !== 'body' && this.localName !== 'html' ? document.body : null; }
+    // CSSOM View 7: the offset parent and the offsets from its padding edge are decided by the
+    // engine (measure op 37, Rendering.Offset): "left top parent", parent -1 for none.
+    get offsetLeft() { return Math.round(offsetOf(this)[0]); }
+    get offsetTop() { return Math.round(offsetOf(this)[1]); }
+    get offsetParent() { const p = offsetOf(this)[2]; return p >= 0 && this.isConnected ? wrap(p) : null; }
   }
   const clicking = new WeakSet();
   const styles = new WeakMap();

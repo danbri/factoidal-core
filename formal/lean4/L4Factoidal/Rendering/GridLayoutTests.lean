@@ -1,4 +1,5 @@
 import L4Factoidal.Rendering.Layout
+import L4Factoidal.Rendering.GridResolved
 
 /-! Grid layout through `Layout.render`, on a monospace test face (6 px advance, 7 px
 line): the border boxes of containers and items. Original fixtures; the expected numbers
@@ -105,5 +106,30 @@ private def four := "<div id=c><div id=a>AA</div><div id=b>B</div><div id=d>DDD<
   "#c{display:grid;grid-template-columns:80px} #a{display:grid;grid-template-columns:1fr 1fr}" "y" == some (40,0,40,7)
 -- Block flow goes on after the grid.
 #guard box (four ++ "<p id=p>after</p>") "#c{display:grid;grid-template-columns:50px 100px} p{margin:0}" "p" == some (0,14,200,7)
+
+/-- The resolved `grid-template-columns` and `grid-template-rows` of the element with this id. -/
+private def tracks (html extra id : String) : Option (String × String) := do
+  let dom := DOM.parseHtmlDocument html
+  let n ← dom.getElementById 0 id
+  let (scene,_) ← (render html extra).toOption
+  gridRecord n gridRecordFuel scene.tree
+
+-- Resolved values (§7.2.6): used sizes of every track, with the names of explicit lines.
+#guard tracks four "#c{display:grid;grid-template-columns:50px 1fr}" "c" == some ("50px 150px", "7px 7px")
+#guard tracks four "#c{display:grid;grid-template-columns:[a] 50px [b c] 100px [d];grid-auto-rows:10px}" "c" ==
+  some ("[a] 50px [b c] 100px [d]", "10px 10px")
+#guard tracks four "#c{display:grid;grid-template-columns:repeat(4,1fr)}" "c" == some ("50px 50px 50px 50px", "7px")
+#guard tracks four "#c{display:grid;grid-template-columns:repeat(2,20%) auto}" "c" == some ("40px 40px 120px", "7px 7px")
+#guard (tracks "<div id=c></div>" "#c{display:grid}" "c") == some ("none", "none")
+#guard (tracks four "#c{display:block}" "c") == none
+-- An item before the explicit grid: the implicit track comes first, with no line name.
+#guard (tracks "<div id=c><div id=a style='width:10px'></div></div>" "#c{display:grid;grid-template-columns:[x] 30px [y];justify-content:start} #a{grid-column:auto / 1}" "c").map (·.1) ==
+  some "10px [x] 30px [y]"
+-- repeat(auto-fit): the tracks no item is in collapse to 0 and take no gap.
+#guard (tracks four "#c{display:grid;grid-template-columns:repeat(auto-fit,30px);gap:10px;justify-content:start}" "c").map (·.1) ==
+  some "30px 30px 30px 30px 0px"
+#guard box four "#c{display:grid;grid-template-columns:repeat(auto-fit,30px);gap:10px;justify-content:center}" "a" == some (25,0,30,7)
+#guard (tracks four "#c{display:grid;grid-template-columns:repeat(auto-fill,30px);gap:10px;justify-content:start}" "c").map (·.1) ==
+  some "30px 30px 30px 30px 30px"
 
 end L4Factoidal.Rendering.GridLayoutTests

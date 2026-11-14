@@ -1,4 +1,6 @@
-import L4Factoidal.DOM.Arena
+import L4Factoidal.Rendering.Fragment
+import L4Factoidal.Rendering.ComputedGeneric
+import L4Factoidal.Rendering.FloatFormat
 
 /-! `offsetParent`, `offsetLeft` and `offsetTop` (CSSOM View §7, "Extensions to the
 HTMLElement interface").
@@ -15,6 +17,7 @@ function, so that the caller reads it from the property table when asked for and
 before); the lab's layout read (`WebDocument.measure`, op 37) supplies the boxes. -/
 namespace L4Factoidal.Rendering.Offset
 open L4Factoidal.DOM
+open L4Factoidal.Rendering
 
 /-- The element is what §7 step 2 looks for in an ancestor. -/
 def stops (dom : Dom) (positioned : Nat → Bool) (staticChild : Bool) (a : Nat) : Bool :=
@@ -82,5 +85,35 @@ def offsets (x y : Float) (parent : Option (Float × Float × Float × Float)) :
   match parent with
   | none => (x, y)
   | some (px, py, borderLeft, borderTop) => (x - px - borderLeft, y - py - borderTop)
+
+/-- The border box of a node in a layout: the union of its boxes, as left, top, right and
+bottom edges; `none` when the node has no box. -/
+def borderBox (boxes : Array Layout.Box) (node : Nat) : Option (Float × Float × Float × Float) :=
+  boxes.foldl (init := none) fun acc b =>
+    if b.source != node then acc
+    else match acc with
+      | none => some (b.x, b.y, b.x + b.width, b.y + b.height)
+      | some (x0, y0, x1, y1) => some (min x0 b.x, min y0 b.y, max x1 (b.x + b.width), max y1 (b.y + b.height))
+
+/-- The answer of the layout read for `offsetLeft`, `offsetTop` and `offsetParent` of
+`node`: "left top parent", with -1 for no offset parent. `position` of an element is read
+from the property table through `view`, for the element and its ancestors up to the
+offset parent only. An element with no box answers "0 0 -1". -/
+def answer (boxes : Array Layout.Box) (view : ComputedGeneric.View) (node : Nat) : String :=
+  let position := fun (id : Nat) => ComputedGeneric.computedOf view id "position"
+  match borderBox boxes node with
+  | none => "0 0 -1"
+  | some (x, y, _, _) =>
+    match offsetParent view.dom position node with
+    | none => s!"{FloatFormat.format x} {FloatFormat.format y} -1"
+    | some a =>
+      let body := (view.dom.get a).lname == "body"
+      let reference : Option (Float × Float × Float × Float) :=
+        if body && position a == "static" then none
+        else (borderBox boxes a).map fun (ax, ay, _, _) =>
+          let e : CSS.Edges := if body then {} else ((view.styles[a]?).map (·.borderEdges)).getD {}
+          (ax, ay, e.left, e.top)
+      let o := offsets x y reference
+      s!"{FloatFormat.format o.1} {FloatFormat.format o.2} {a}"
 
 end L4Factoidal.Rendering.Offset

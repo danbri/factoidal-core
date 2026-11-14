@@ -20,6 +20,8 @@ import L4Factoidal.FrameCost.Band
 import L4Factoidal.FrameCost.Lru
 import L4Factoidal.Rendering.ComputedValues
 import L4Factoidal.Rendering.ComputedGeneric
+import L4Factoidal.Rendering.OffsetParent
+import L4Factoidal.Rendering.GridResolved
 import WebRepaint
 import L4Factoidal.WHATWG.Encoding.Sniff
 import WebHit
@@ -2037,6 +2039,11 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
   fun node op => if op == 22 then some (Rendering.FloatFormat.format (Float.ofNat (zoomUnit request) / 100))
     else if op == 23 then some (fontFacesAnswer h dom request)
     else if op == 40 then some sheetText.get
+    -- grid: the resolved `grid-template-columns` and `grid-template-rows` of a grid container
+    -- are its used track sizes (CSS Grid 2 §7.2.6), read from its layout; any other value is
+    -- the computed value below
+    else if let some r := (if op ≥ 200 then Rendering.Layout.gridResolvedAt
+        (fun _ => match laid.get with | .ok l => l.scene.tree | .error _ => []) node (op - 200) else none) then some r
     else if op == 20 || op ≥ 200 then
       match styled.get with
       -- CSSOM §9 getComputedStyle: an element that is not connected to the page's
@@ -2048,6 +2055,14 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
               { dom := flat, matchesOf := matchesOf, styles := styles, viewportW := width, viewportH := height } node (op - 200))
         else some ""
       | .error _ => none
+    -- 37: `offsetLeft`, `offsetTop` and `offsetParent` (CSSOM View §7), "left top parent":
+    -- the boxes of the layout, and `position` from the property table (`Rendering.Offset`)
+    else if op == 37 then
+      match laid.get, styled.get with
+      | .ok l, .ok (styles, flat, matchesOf) =>
+        some (Rendering.Offset.answer l.boxes
+          { dom := flat, matchesOf := matchesOf, styles := styles, viewportW := width, viewportH := height } node)
+      | _, _ => none
     else match laid.get with
     | .ok l => readAnswer l node op
     | .error _ => none
