@@ -30,7 +30,7 @@ def nearest (dom : Dom) (positioned : Nat → Bool) (staticChild : Bool) : Nat �
   | 0, _ => none
   | _ + 1, none => none
   | fuel + 1, some a =>
-    if (dom.get a).type != .element then none
+    if (dom.get a).type ≠ .element then none
     else if stops dom positioned staticChild a then some a
     else nearest dom positioned staticChild fuel (dom.get a).parent
 
@@ -64,7 +64,7 @@ theorem nearest_stops (dom : Dom) (positioned : Nat → Bool) (staticChild : Boo
         split at h
         · rename_i hs
           cases h
-          exact ⟨by simpa using ht, hs⟩
+          exact ⟨Decidable.of_not_not ht, hs⟩
         · exact ih _ h
 
 /-- Kind: conformance. Says: the root element, the `body` and an element with
