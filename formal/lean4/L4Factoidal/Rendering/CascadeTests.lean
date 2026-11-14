@@ -234,4 +234,8 @@ private def matching (html sel : String) (tags : List String) : List Bool :=
 #guard matching "<div dir=rtl><input type=tel></div>" ":dir(ltr)" ["input"] == [true]
 #guard (L4Factoidal.DOM.Selectors.parse ":dir(up)").isNone && (L4Factoidal.DOM.Selectors.parse ":dir(LTR)").isSome
 
+-- `:indeterminate` (html/semantics/selectors/pseudo-classes/indeterminate.html)
+#guard matching "<input type=radio name=a><input type=radio name=a><input type=radio name=b checked><input type=radio name=b><progress></progress><progress value=1></progress>"
+  ":indeterminate" ["input", "progress"] == [true, true, false, false, true, false]
+
 end L4Factoidal.Rendering.CascadeTests

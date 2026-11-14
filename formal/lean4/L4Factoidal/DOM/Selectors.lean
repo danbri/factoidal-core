@@ -254,7 +254,7 @@ def plainPseudoClasses : List String :=
   ["root", "empty", "first-child", "last-child", "only-child", "first-of-type", "last-of-type",
    "only-of-type", "scope", "link", "any-link", "checked", "disabled", "enabled", "hover", "active",
    "focus", "focus-within", "focus-visible", "visited", "target", "defined", "popover-open", "modal",
-   "heading", "read-write", "read-only"]
+   "heading", "read-write", "read-only", "indeterminate"]
 
 /-- The most compound selectors in one complex selector, and the deepest nesting of
 `:not()`, `:is()` and `:nth-child(… of …)`: matching recurses once per compound and once
@@ -621,6 +621,32 @@ def editableEl (d : Dom) (k : NodeId) : Bool := Id.run do
       cur := y.parent
   return false
 
+/-- The nearest `form` ancestor of a node (its form owner when it has no `form` attribute). -/
+def formAncestor (d : Dom) (k : NodeId) : Option NodeId := Id.run do
+  let mut cur := (d.get k).parent
+  for _ in [0:d.size + 1] do
+    match cur with
+    | none => return none
+    | some p => if isHtml d p ["form"] then return some p else cur := (d.get p).parent
+  return none
+
+def radioChecked (d : Dom) (k : NodeId) : Bool :=
+  ((d.get k).checkedness.getD (attrVal? d k "checked").isSome)
+
+/-- `:indeterminate` (HTML §4.16.3), as far as the tree tells: a radio button whose group
+(the same non-empty name, tree and form) has no checked button, and a `progress` element
+with no `value` attribute. (A checkbox's indeterminate flag is a script's, not here.) -/
+def indeterminate (d : Dom) (k : NodeId) : Bool :=
+  (isHtml d k ["progress"] && (attrVal? d k "value").isNone) ||
+  (isHtml d k ["input"] && lowerAscii ((attrVal? d k "type").getD "") == "radio" &&
+    (match attrVal? d k "name" with
+     | none | some "" => !radioChecked d k
+     | some nm =>
+       let root := d.root k
+       let form := formAncestor d k
+       !((d.treeOrder root).any fun j => isHtml d j ["input"] && lowerAscii ((attrVal? d j "type").getD "") == "radio" &&
+          attrVal? d j "name" == some nm && formAncestor d j == form && radioChecked d j)))
+
 /-- `:read-write` (HTML §4.16.3): an `input` to which `readonly` applies and a `textarea`,
 each neither readonly nor disabled, and an editable element. -/
 def readWrite (d : Dom) (k : NodeId) : Bool :=
@@ -766,6 +792,7 @@ def matchSimple (d : Dom) (scope : Option NodeId) : Nat → NodeId → Simple �
       | "heading" => (headingLevel d k).isSome
       | "read-write" => readWrite d k
       | "read-only" => !readWrite d k
+      | "indeterminate" => indeterminate d k
       -- the focused element (`Node.states` bit 8, set by the page's `focus()`); a shadow host
       -- has the focus when an element of its shadow tree has it (Selectors 4 §9.4), and
       -- `:focus-within` reads the shadow-including descendants
