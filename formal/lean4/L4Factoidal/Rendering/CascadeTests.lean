@@ -195,13 +195,13 @@ private def isPx (v : Float) : CSS.Length → Bool
 /-! Heading levels and `:heading` (html/semantics/sections/headingoffset-and-headingreset.html). -/
 private def levels (html : String) : List (Option Nat) :=
   let d := DOM.parseHtmlDocument html
-  ((List.range d.size).filter fun i => DOM.Selectors.headingRank (d.get i) != 0).map (DOM.Selectors.headingLevel d)
+  ((List.range d.size).filter fun i => L4Factoidal.DOM.Selectors.headingRank (d.get i) != 0).map (L4Factoidal.DOM.Selectors.headingLevel d)
 
 private def heads (html sel : String) : List Bool :=
   let d := DOM.parseHtmlDocument html
-  match DOM.Selectors.parse sel with
+  match L4Factoidal.DOM.Selectors.parse sel with
   | some l => ((List.range d.size).filter fun i => (d.get i).lname.startsWith "h" && (d.get i).lname.length == 2).map
-      fun i => DOM.Selectors.matchList d none DOM.Selectors.matchFuel i l
+      fun i => L4Factoidal.DOM.Selectors.matchList d none L4Factoidal.DOM.Selectors.matchFuel i l
   | none => []
 
 #guard levels "<div headingoffset=1><h1></h1><h3></h3><div headingoffset=2><h1></h1><div headingreset><h1></h1></div></div></div>" ==
@@ -210,14 +210,14 @@ private def heads (html sel : String) : List Bool :=
   [some 9, some 9, some 2, some 4]
 #guard heads "<h1></h1><div headingoffset=1><h1></h1></div><p></p>" ":heading(2)" == [false, true]
 #guard heads "<h1></h1><h2></h2>" ":heading" == [true, true] && heads "<h1></h1><h2></h2>" ":heading(1, 3)" == [true, false]
-#guard (DOM.Selectors.parse ":heading(a)").isNone && (DOM.Selectors.parse ":heading()").isNone
+#guard (L4Factoidal.DOM.Selectors.parse ":heading(a)").isNone && (L4Factoidal.DOM.Selectors.parse ":heading()").isNone
 
 /-! `:read-write` and `:read-only` (html/semantics/selectors/pseudo-classes/readwrite-readonly.html). -/
 private def matching (html sel : String) (tags : List String) : List Bool :=
   let d := DOM.parseHtmlDocument html
-  match DOM.Selectors.parse sel with
+  match L4Factoidal.DOM.Selectors.parse sel with
   | some l => ((List.range d.size).filter fun i => tags.contains (d.get i).lname).map
-      fun i => DOM.Selectors.matchList d none DOM.Selectors.matchFuel i l
+      fun i => L4Factoidal.DOM.Selectors.matchList d none L4Factoidal.DOM.Selectors.matchFuel i l
   | none => []
 
 #guard matching "<input><input readonly><input disabled><input type=checkbox><textarea></textarea><textarea readonly></textarea>"
@@ -231,6 +231,6 @@ private def matching (html sel : String) (tags : List String) : List Bool :=
 #guard matching "<div dir=auto>א</div><div dir=auto>aא</div><bdi>א</bdi><div dir=auto><b dir=rtl>x</b>a</div>" ":dir(rtl)" ["div", "bdi"] ==
   [true, false, true, false]
 #guard matching "<div dir=rtl><input type=tel></div>" ":dir(ltr)" ["input"] == [true]
-#guard (DOM.Selectors.parse ":dir(up)").isNone && (DOM.Selectors.parse ":dir(LTR)").isSome
+#guard (L4Factoidal.DOM.Selectors.parse ":dir(up)").isNone && (L4Factoidal.DOM.Selectors.parse ":dir(LTR)").isSome
 
 end L4Factoidal.Rendering.CascadeTests
