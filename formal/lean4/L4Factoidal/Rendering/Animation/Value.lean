@@ -300,6 +300,19 @@ inductive Kind where
   for the whole of (0, 1): `display` with `none` (CSS Display 4 §2.9),
   `content-visibility` with `hidden` (CSS Containment 2 §4.2), `overlay` with `none`. -/
   | avoid (off : String)
+  /-- A list of transform functions (CSS Transforms 1 §11): functions of one name pair up;
+  the shorter list is padded with identity functions; `none` is the empty list. -/
+  | transformList
+  /-- A list of filter functions (Filter Effects 1 §2.1): as transform lists, with each
+  function's own neutral value and range. -/
+  | filterList
+  /-- A comma list of shadows (CSS Backgrounds 3 §6.2.1): the shorter list is padded with
+  transparent shadows of zero size; a blur radius is not negative. -/
+  | shadowList
+  /-- `translate` (CSS Transforms 2 §5): up to three lengths; missing ones are 0. -/
+  | translate
+  /-- `scale` (CSS Transforms 2 §5): up to three numbers; missing ones are the first, then 1. -/
+  | scale
   deriving DecidableEq, Repr, Inhabited
 
 /-- A number of a non-negative kind. -/
@@ -325,6 +338,222 @@ def finish : Kind → List Tok → List Tok
   | .fontWeight, ts => ts.map (rangeTok one (Fix.ofInt 1000))
   | _, ts => ts
 
+/-! ### Lists of functions and of shadows -/
+
+/-- The top-level items of a value: a function with its arguments is one item, any other
+token is one item. One pass. -/
+def items (v : List Tok) : List (List Tok) := Id.run do
+  let mut out : Array (List Tok) := #[]
+  let mut cur : Array Tok := #[]
+  let mut depth : Nat := 0
+  for t in v do
+    match t with
+    | .op _ =>
+      depth := depth + 1
+      cur := cur.push t
+    | .close =>
+      cur := cur.push t
+      depth := depth - 1
+      if depth == 0 then
+        out := out.push cur.toList
+        cur := #[]
+    | _ => if depth == 0 then out := out.push [t] else cur := cur.push t
+  if !cur.isEmpty then out := out.push cur.toList
+  return out.toList
+
+/-- The parts of a value between its top-level commas. -/
+def commaItems (v : List Tok) : List (List Tok) := Id.run do
+  let mut out : Array (List Tok) := #[]
+  let mut cur : Array Tok := #[]
+  let mut depth : Nat := 0
+  for t in v do
+    match t with
+    | .op _ =>
+      depth := depth + 1
+      cur := cur.push t
+    | .close =>
+      depth := depth - 1
+      cur := cur.push t
+    | .comma =>
+      if depth == 0 then
+        out := out.push cur.toList
+        cur := #[]
+      else cur := cur.push t
+    | _ => cur := cur.push t
+  if !cur.isEmpty then out := out.push cur.toList
+  return out.toList
+
+def isNone (v : List Tok) : Bool := v == [.ident "none"]
+
+/-- The items joined again; `none` for no item. -/
+def joinItems (xs : List (List Tok)) : List Tok := if xs.isEmpty then [.ident "none"] else xs.flatten
+
+/-- The parts joined with commas; `none` for no part. -/
+def joinCommas (xs : List (List Tok)) : List Tok :=
+  match xs with
+  | [] => [.ident "none"]
+  | first :: rest => rest.foldl (fun acc x => acc ++ [.comma] ++ x) first
+
+/-- The identity function of a transform function's name and arguments (CSS Transforms 1
+§11: "the identity transform function" that pads a shorter list): 1 for a scale, 0
+otherwise, the axis of `rotate3d` kept. None for `perspective`. -/
+def transformIdentity (item : List Tok) : Option (List Tok) :=
+  match item with
+  | .op name :: rest =>
+    if name == "matrix" then some (parse "matrix(1, 0, 0, 1, 0, 0)")
+    else if name == "matrix3d" then some (parse "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)")
+    else if name == "perspective" then none
+    else if name == "rotate3d" then
+      some (.op name :: rest.map fun t => match t with
+        | .dim _ u => .dim 0 u
+        | t => t)
+    else
+      let unit : Int := if name.startsWith "scale" then one else 0
+      some (.op name :: rest.map fun t => match t with
+        | .num _ => .num unit
+        | .dim _ u => .dim 0 u
+        | .lp _ _ => .dim 0 "px"
+        | t => t)
+  | _ => none
+
+/-- The neutral value of a filter function (Filter Effects 1 §2.1 "the initial value for
+interpolation"): 1 for `brightness`, `contrast`, `opacity` and `saturate`; 0 for the
+others; a transparent shadow of zero size for `drop-shadow`. None for a `url()`. -/
+def filterNeutral (item : List Tok) : Option (List Tok) :=
+  match item with
+  | .op name :: rest =>
+    if ["brightness", "contrast", "opacity", "saturate"].contains name then
+      some (.op name :: rest.map fun t => match t with
+        | .num _ => .num one
+        | .dim _ u => if u == "%" then .dim (100 * one) u else .dim 0 u
+        | t => t)
+    else if ["blur", "grayscale", "invert", "sepia", "hue-rotate", "drop-shadow"].contains name then
+      some (.op name :: rest.map fun t => match t with
+        | .num _ => .num 0
+        | .dim _ u => .dim 0 u
+        | .color _ _ _ _ => .color 0 0 0 0
+        | t => t)
+    else none
+  | _ => none
+
+/-- The numbers of a filter function in the range the function takes (Filter Effects 1
+§2: no negative amount or radius; `grayscale`, `invert`, `opacity` and `sepia` at most 1). -/
+def filterClamp (item : List Tok) : List Tok :=
+  match item with
+  | .op name :: rest =>
+    if name == "hue-rotate" || name == "drop-shadow" then item
+    else
+      let top : Option Int := if ["grayscale", "invert", "opacity", "sepia"].contains name then some one else none
+      .op name :: rest.map fun t => match t with
+        | .num n => .num (match top with | some hi => Fix.clamp 0 hi n | none => max 0 n)
+        | .dim n u => .dim (max 0 n) u
+        | t => t
+  | _ => item
+
+/-- A shadow with no effect, of the shape of `item`: zero lengths, a transparent colour. -/
+def shadowNeutral (item : List Tok) : Option (List Tok) :=
+  some (item.map fun t => match t with
+    | .dim _ u => .dim 0 u
+    | .lp _ _ => .dim 0 "px"
+    | .color _ _ _ _ => .color 0 0 0 0
+    | t => t)
+
+/-- A shadow with its blur radius (the third length) not below 0. -/
+def shadowClamp (item : List Tok) : List Tok := Id.run do
+  let mut seen : Nat := 0
+  let mut out : Array Tok := #[]
+  for t in item do
+    match t with
+    | .dim n u =>
+      seen := seen + 1
+      out := out.push (if seen == 3 then .dim (max 0 n) u else t)
+    | _ => out := out.push t
+  return out.toList
+
+/-- Two lists of items combined pairwise by `f`, the shorter padded with the `neutral` of
+the other's item; none when a pair does not combine or an item has no neutral. -/
+def zipItems (f : List Tok → List Tok → Option (List Tok)) (neutral : List Tok → Option (List Tok))
+    (a b : List (List Tok)) : Option (List (List Tok)) := Id.run do
+  let mut out : Array (List Tok) := #[]
+  for i in [0:max a.length b.length] do
+    let r := match a[i]?, b[i]? with
+      | some x, some y => f x y
+      | some x, none => (neutral x).bind fun z => f x z
+      | none, some y => (neutral y).bind fun z => f z y
+      | none, none => none
+    match r with
+    | some t => out := out.push t
+    | none => return none
+  return some out.toList
+
+/-- The three components of `translate` (lengths or percentages) or `scale` (numbers):
+`none` and missing components are `fill`. -/
+def three (fill : Tok) (v : List Tok) : Option (Tok × Tok × Tok) :=
+  if isNone v then some (fill, fill, fill)
+  else match v with
+    | [x] => some (x, fill, fill)
+    | [x, y] => some (x, y, fill)
+    | [x, y, z] => some (x, y, z)
+    | _ => none
+
+/-- A component of the shape of `t` with its number 0 (the missing component beside `t`). -/
+def zeroLike (t : Tok) : Tok :=
+  match t with
+  | .dim _ u => .dim 0 u
+  | _ => .dim 0 "px"
+
+/-- `translate` as its three components, a missing one 0 in the unit of the other value's
+component (so `none` beside `80%` is `0%`). -/
+def translateOf (v other : List Tok) : Option (Tok × Tok × Tok) :=
+  match three (.ident "") v, three (.ident "") other with
+  | some (x, y, z), some (x', y', z') =>
+    let fill := fun (t t' : Tok) => if t == .ident "" then zeroLike t' else t
+    some (fill x x', fill y y', fill z z')
+  | _, _ => none
+
+/-- `translate` from its components (CSS Transforms 2 §5 serialization): a z of 0px is
+left out, then a y of 0px. -/
+def translateText (x y z : Tok) : List Tok :=
+  if z == .dim 0 "px" then (if y == .dim 0 "px" then [x] else [x, y]) else [x, y, z]
+
+/-- `scale` as three numbers: one number is both x and y; z is 1. -/
+def scaleOf (v : List Tok) : Option (Int × Int × Int) :=
+  if isNone v then some (one, one, one)
+  else match v with
+    | [.num x] => some (x, x, one)
+    | [.num x, .num y] => some (x, y, one)
+    | [.num x, .num y, .num z] => some (x, y, z)
+    | _ => none
+
+/-- `scale` from its numbers: a z of 1 is left out, then a y equal to x. -/
+def scaleText (x y z : Int) : List Tok :=
+  if z == one then (if x == y then [.num x] else [.num x, .num y]) else [.num x, .num y, .num z]
+
+/-- The interpolation of a kind that is a list or has components to fill in; none when
+the values do not interpolate. -/
+def lerpKind (k : Kind) (p : Int) (a b : Value) : Option Value :=
+  match k with
+  | .transformList =>
+    (zipItems (lerpList p) transformIdentity (if isNone a then [] else items a) (if isNone b then [] else items b)).map joinItems
+  | .filterList =>
+    (zipItems (lerpList p) filterNeutral (if isNone a then [] else items a) (if isNone b then [] else items b)).map
+      fun r => joinItems (r.map filterClamp)
+  | .shadowList =>
+    (zipItems (lerpList p) shadowNeutral (if isNone a then [] else commaItems a) (if isNone b then [] else commaItems b)).map
+      fun r => joinCommas (r.map shadowClamp)
+  | .translate =>
+    match translateOf a b, translateOf b a with
+    | some (x, y, z), some (x', y', z') =>
+      match lerpTok p x x', lerpTok p y y', lerpTok p z z' with
+      | some rx, some ry, some rz => some (translateText rx ry rz)
+      | _, _, _ => none
+    | _, _ => none
+  | .scale =>
+    match scaleOf a, scaleOf b with
+    | some (x, y, z), some (x', y', z') => some (scaleText (Fix.lerp x x' p) (Fix.lerp y y' p) (Fix.lerp z z' p))
+    | _, _ => none
+  | _ => (lerpList p a b).map (finish k)
+
 /-- Whether two values interpolate component-wise for the kind (Web Animations 1 §5.2;
 CSS Transitions 2 §3.2 starts no transition between values that do not, unless
 `transition-behavior: allow-discrete`). -/
@@ -332,7 +561,7 @@ def interpolable (k : Kind) (a b : Value) : Bool :=
   match k with
   | .discrete | .avoid _ => false
   | .visibility => a == b || a == [.ident "visible"] || b == [.ident "visible"]
-  | _ => (lerpList half a b).isSome
+  | _ => (lerpKind k half a b).isSome
 
 /-- The value at progress `p` between `a` and `b` (Web Animations 1 §5.2): equal values
 stay; shapes that agree move component-wise (also at 0 and 1, where a length that meets
@@ -351,8 +580,8 @@ def interpolate (k : Kind) (a b : Value) (p : Int) : Value :=
         if p ≤ 0 then a else if p ≥ one then b else [.ident "visible"]
       else if p < half then a else b
     | _ =>
-      match lerpList p a b with
-      | some r => finish k r
+      match lerpKind k p a b with
+      | some r => r
       | none => if p < half then a else b
 
 /-! ## Addition and accumulation (Web Animations 1 §5.2, CSS Values 4 §3.2, §3.3) -/
@@ -390,15 +619,74 @@ def addGo : List Tok → List Tok → List Tok → Option (List Tok)
 
 def addList (a b : List Tok) : Option (List Tok) := addGo a b []
 
-/-- `value` added to `underlying` (composite operation `add` and `accumulate`, for
-values that add component-wise): the sum, or `value` when they do not add (Web
-Animations 1 §5.2: "not additive" values replace). -/
+/-- `x + y - n` of two components and the neutral component `n` between them (the sum
+of two filter amounts counts the neutral value once). -/
+def accTok (n x y : Tok) : Option Tok :=
+  match n, x, y with
+  | .num c, .num a, .num b => some (.num (a + b - c))
+  | .dim c _, .dim a u, .dim b v => if u == v then some (.dim (a + b - c) u) else none
+  | _, a, b => addTok a b
+
+/-- Two items of one shape accumulated component by component over the neutral item. -/
+def accItem (neutral : List Tok → Option (List Tok)) (x y : List Tok) : Option (List Tok) :=
+  match neutral x with
+  | some n =>
+    if n.length == x.length && x.length == y.length then
+      ((n.zip (x.zip y)).mapM fun (c, a, b) => accTok c a b)
+    else none
+  | none => none
+
+/-- `value` added to `underlying` (composite operation `add`, Web Animations 1 §5.2):
+lists of functions and of shadows are joined; `translate` adds, `scale` multiplies (the
+product of two scales); other values add component-wise, or `value` replaces when they
+do not add. -/
 def add (k : Kind) (underlying value : Value) : Value :=
   match k with
   | .discrete | .visibility | .avoid _ => value
+  | .transformList | .filterList =>
+    joinItems ((if isNone underlying then [] else items underlying) ++ (if isNone value then [] else items value))
+  | .shadowList =>
+    joinCommas ((if isNone underlying then [] else commaItems underlying) ++ (if isNone value then [] else commaItems value))
+  | .translate =>
+    match translateOf underlying value, translateOf value underlying with
+    | some (x, y, z), some (x', y', z') =>
+      match addTok x x', addTok y y', addTok z z' with
+      | some rx, some ry, some rz => translateText rx ry rz
+      | _, _, _ => value
+    | _, _ => value
+  | .scale =>
+    match scaleOf underlying, scaleOf value with
+    | some (x, y, z), some (x', y', z') => scaleText (Fix.mul x x') (Fix.mul y y') (Fix.mul z z')
+    | _, _ => value
   | _ => match addList underlying value with
     | some r => finish k r
     | none => value
+
+/-- `value` accumulated onto `underlying` (composite operation `accumulate`, Web
+Animations 1 §5.2): lists pair up as in interpolation and each pair accumulates over its
+neutral value; `scale` is x + y - 1; other values as `add`. -/
+def accumulate (k : Kind) (underlying value : Value) : Value :=
+  match k with
+  | .transformList =>
+    match zipItems (accItem transformIdentity) transformIdentity
+        (if isNone underlying then [] else items underlying) (if isNone value then [] else items value) with
+    | some r => joinItems r
+    | none => value
+  | .filterList =>
+    match zipItems (accItem filterNeutral) filterNeutral
+        (if isNone underlying then [] else items underlying) (if isNone value then [] else items value) with
+    | some r => joinItems r
+    | none => value
+  | .shadowList =>
+    match zipItems addList shadowNeutral
+        (if isNone underlying then [] else commaItems underlying) (if isNone value then [] else commaItems value) with
+    | some r => joinCommas r
+    | none => value
+  | .scale =>
+    match scaleOf underlying, scaleOf value with
+    | some (x, y, z), some (x', y', z') => scaleText (x + x' - one) (y + y' - one) (z + z' - one)
+    | _, _ => value
+  | _ => add k underlying value
 
 /-! ## Theorems -/
 
@@ -516,13 +804,16 @@ theorem nonNegative_range (a b : Value) (p : Int)
   unfold interpolate
   split
   · exact ha
-  · simp only
-    split
-    · intro t ht
-      simp only [finish, List.mem_map] at ht
+  · simp only [lerpKind]
+    cases hl : lerpList p a b with
+    | some r =>
+      intro t ht
+      simp only [Option.map, finish, List.mem_map] at ht
       obtain ⟨t', _, rfl⟩ := ht
       exact clampTok0_nonNeg t'
-    · split
+    | none =>
+      simp only [Option.map]
+      split
       · exact ha
       · exact hb
 
@@ -589,6 +880,29 @@ private def at_ (k : Kind) (a b : String) (p : Int) : String := toText (interpol
 #guard at_ .generic "translate(10px, 20px)" "translate(30px, 40px)" half == "translate(20px, 30px)"
 #guard at_ .generic "rotate(30deg)" "rotate(330deg)" 250000000 == "rotate(105deg)"
 #guard at_ .generic "1px 2px" "3px" half == "3px"
+#guard at_ .transformList "translate(100px)" "translate(200px) rotate(720deg)" 250000000 == "translate(125px) rotate(180deg)"
+#guard at_ .transformList "none" "rotate(90deg)" half == "rotate(45deg)"
+#guard at_ .transformList "scale(2)" "none" half == "scale(1.5)"
+#guard at_ .transformList "translate(10px)" "rotate(90deg)" 400000000 == "translate(10px)"
+#guard at_ .filterList "none" "hue-rotate(20deg)" 300000000 == "hue-rotate(6deg)"
+#guard at_ .filterList "blur(6px)" "blur(10px) hue-rotate(180deg)" half == "blur(8px) hue-rotate(90deg)"
+#guard at_ .filterList "brightness(0.5)" "none" (one + one) == "brightness(1.5)"
+#guard at_ .filterList "grayscale(0)" "grayscale(1)" (one + half) == "grayscale(1)"
+#guard at_ .filterList "none" "drop-shadow(rgb(0, 128, 0) 20px 10px)" half == "drop-shadow(rgba(0, 128, 0, 0.5) 10px 5px)"
+#guard at_ .shadowList "none" "rgb(0, 0, 0) 20px 20px 20px 20px" 300000000 == "rgba(0, 0, 0, 0.3) 6px 6px 6px 6px"
+#guard at_ .shadowList "rgb(0, 0, 0) 15px 10px 5px" "rgb(255, 165, 0) -15px -10px 25px" (-300000000) == "rgb(0, 0, 0) 24px 16px 0px"
+#guard at_ .translate "none" "100px" 250000000 == "25px"
+#guard at_ .translate "0px" "-100px -50px 100px" 750000000 == "-75px -37.5px 75px"
+#guard at_ .translate "none" "8px 80% 800px" 0 == "0px 0%"
+#guard at_ .scale "none" "4 3 2" 125000000 == "1.375 1.25 1.125"
+#guard at_ .scale "26 17 9" "2 1" 875000000 == "5 3 2"
+#guard toText (add .filterList (parse "brightness(0)") (parse "brightness(1.5)")) == "brightness(0) brightness(1.5)"
+#guard toText (accumulate .filterList (parse "blur(10px) saturate(0.75)") (parse "blur(90px)")) == "blur(100px) saturate(0.75)"
+#guard toText (accumulate .filterList (parse "brightness(0.25)") (parse "brightness(0.5)")) == "brightness(-0.25)"
+#guard toText (add .scale (parse "2 1") (parse "3 1")) == "6 1"
+#guard toText (add .translate (parse "none") (parse "100px")) == "100px"
+#guard toText (add .shadowList (parse "rgb(10, 20, 30) 1px 2px 3px 4px") (parse "rgb(100, 100, 100) 10px 20px 30px 40px"))
+  == "rgb(10, 20, 30) 1px 2px 3px 4px, rgb(100, 100, 100) 10px 20px 30px 40px"
 #guard interpolable .generic (parse "10px") (parse "50%")
 #guard !interpolable .generic (parse "10px") (parse "auto")
 #guard !interpolable .discrete (parse "10px") (parse "20px")

@@ -183,6 +183,11 @@ def kindOf (property : String) : Value.Kind :=
       "shape-image-threshold"].contains property then .unit
   else if property == "font-weight" then .fontWeight
   else if property == "visibility" then .visibility
+  else if property == "transform" then .transformList
+  else if property == "filter" || property == "backdrop-filter" then .filterList
+  else if property == "box-shadow" || property == "text-shadow" then .shadowList
+  else if property == "translate" then .translate
+  else if property == "scale" then .scale
   else if property == "display" || property == "overlay" then .avoid "none"
   else if property == "content-visibility" then .avoid "hidden"
   else .generic

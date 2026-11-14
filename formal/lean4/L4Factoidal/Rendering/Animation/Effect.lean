@@ -107,7 +107,8 @@ def resolved (kind : Value.Kind) (underlying : Value) (k : PK) : Value :=
   | none => underlying
   | some v => match k.composite with
     | .replace => v
-    | .add | .accumulate => Value.add kind underlying v
+    | .add => Value.add kind underlying v
+    | .accumulate => Value.accumulate kind underlying v
 
 /-- The last keyframe at or before `p` (and before 1) with the one after it; the first
 pair when none is. A loop: the recursive call is a tail call. -/
