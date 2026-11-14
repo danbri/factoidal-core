@@ -1006,6 +1006,38 @@ def offsetRotateOf (v : List Tok) : Option (Bool × Int) :=
 def offsetRotateText (auto : Bool) (a : Int) : List Tok :=
   if auto then [.ident "auto", .dim a "deg"] else [.dim a "deg"]
 
+/-- A track list without its line names (`[a b]`), and the names with the number of
+tokens before each. One pass. -/
+def stripLineNames (v : List Tok) : List Tok × List (Nat × List Tok) := Id.run do
+  let mut tracks : Array Tok := #[]
+  let mut names : Array (Nat × List Tok) := #[]
+  let mut cur : Array Tok := #[]
+  let mut inside := false
+  for t in v do
+    if inside then
+      cur := cur.push t
+      if t == .ident "]" then
+        names := names.push (tracks.size, cur.toList)
+        cur := #[]
+        inside := false
+    else if t == .ident "[" then
+      inside := true
+      cur := #[t]
+    else tracks := tracks.push t
+  return (tracks.toList, names.toList)
+
+/-- The inverse of `stripLineNames`. -/
+def withLineNames (tracks : List Tok) (names : List (Nat × List Tok)) : List Tok := Id.run do
+  let mut out : Array Tok := #[]
+  let arr := tracks.toArray
+  for i in [0:arr.size + 1] do
+    for (k, group) in names do
+      if k == i then out := out ++ group.toArray
+    match arr[i]? with
+    | some t => out := out.push t
+    | none => pure ()
+  return out.toList
+
 /-- The tokens that follow each `repeat(`: the counts of a track list. -/
 def repeatHeads (v : List Tok) : List Tok :=
   (v.zip (v.drop 1)).filterMap fun (x, y) => if x == .op "repeat" then some y else none
@@ -1057,7 +1089,11 @@ def lerpKind (k : Kind) (p : Int) (a b : Value) : Option Value :=
     -- CSS Grid 2 §7.2.4: lists with an auto-repeat, or whose repeats differ, do not interpolate
     let heads := repeatHeads a
     if heads != repeatHeads b || heads.any (fun t => t == .ident "auto-fill" || t == .ident "auto-fit") then none
-    else (lerpLoose p a b).map fun r => r.map clampTok0
+    else
+      -- the sizes interpolate; the line names are those of the nearer value
+      let (ta, na) := stripLineNames a
+      let (tb, nb) := stripLineNames b
+      (lerpLoose p ta tb).map fun r => withLineNames (r.map clampTok0) (if p < half then na else nb)
   | .offsetRotate =>
     match offsetRotateOf a, offsetRotateOf b with
     | some (f, x), some (g, y) => if f == g then some (offsetRotateText f (Fix.lerp x y p)) else none
@@ -1176,7 +1212,10 @@ def add (k : Kind) (underlying value : Value) : Value :=
       | some x1, some x2, some x3, some x4 => if f == f' then sidesText x1 x2 x3 x4 f else value
       | _, _, _, _ => value
     | _, _ => value
-  | .gridTracks => (addLoose underlying value).getD value
+  | .gridTracks =>
+    let (ta, _) := stripLineNames underlying
+    let (tb, nb) := stripLineNames value
+    ((addLoose ta tb).map fun r => withLineNames r nb).getD value
   | .repeatable =>
     match repeated (commaItems underlying) (commaItems value) with
     | some (xs, ys) => ((zipItems addList (fun _ => none) xs ys).map joinCommas).getD value
@@ -1470,6 +1509,9 @@ private def at_ (k : Kind) (a b : String) (p : Int) : String := toText (interpol
 #guard at_ .gridTracks "minmax(10px, 1fr) minmax(20px, 2fr)" "minmax(20px, 2fr) minmax(30px, auto)" 400000000
   == "minmax(14px, 1.4fr) minmax(24px, 2fr)"
 #guard at_ .gridTracks "1fr 1fr" "1fr" 400000000 == "1fr 1fr"
+#guard at_ .gridTracks "1fr [a b] 1fr [d] 1fr" "2fr [c] auto 2fr" 400000000 == "1.4fr [ a b ] 1fr [ d ] 1.4fr"
+#guard at_ .gridTracks "1fr [a b] 1fr [d] 1fr" "2fr [c] auto 2fr" 600000000 == "1.6fr [ c ] auto 1.6fr"
+#guard at_ .gridTracks "[a] 1fr" "2fr [b]" (2 * one) == "3fr [ b ]"
 #guard at_ .repeatable "0px 0px, 80px 0px" "40px 40px, 80px 80px, 0px 80px" half
   == "20px 20px, 80px 40px, 0px 40px, 60px 20px, 40px 40px, 40px 40px"
 #guard at_ .offsetRotate "auto 10deg" "reverse -130deg" one == "auto 50deg"
