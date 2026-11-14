@@ -1094,10 +1094,7 @@ def lerpKind (k : Kind) (p : Int) (a b : Value) : Option Value :=
       (lerpLoose p ta tb).map fun r => withLineNames (r.map clampTok0) (if p < half then na else nb)
   | .offsetRotate =>
     match offsetRotateOf a, offsetRotateOf b with
-    | some (f, x), some (g, y) =>
-      -- `auto` against a fixed angle is discrete; the value is written in the one form
-      if f == g then some (offsetRotateText f (Fix.lerp x y p))
-      else some (if p < half then offsetRotateText f x else offsetRotateText g y)
+    | some (f, x), some (g, y) => if f == g then some (offsetRotateText f (Fix.lerp x y p)) else none
     | _, _ => none
   | .shape =>
     -- a circle or an ellipse with a keyword radius does not interpolate
@@ -1527,8 +1524,7 @@ private def at_ (k : Kind) (a b : String) (p : Int) : String := toText (interpol
   == "20px 20px, 80px 40px, 0px 40px, 60px 20px, 40px 40px, 40px 40px"
 #guard at_ .offsetRotate "auto 10deg" "reverse -130deg" one == "auto 50deg"
 #guard at_ .offsetRotate "reverse -170deg" "reverse -130deg" 300000000 == "auto 22deg"
-#guard at_ .offsetRotate "auto" "20deg" 400000000 == "auto 0deg"
-#guard at_ .offsetRotate "reverse 10deg" "40deg" (-300000000) == "auto 190deg"
+#guard at_ .offsetRotate "auto" "20deg" 400000000 == "auto"
 #guard at_ .gridTracks "1fr repeat(2, 2fr 30px) 1fr" "2fr repeat(3, 3fr 40px) 2fr" 400000000 == "1fr repeat(2, 2fr 30px) 1fr"
 #guard at_ .gridTracks "repeat(auto-fill, 10px)" "repeat(auto-fill, 30px)" 400000000 == "repeat(auto-fill, 10px)"
 #guard at_ .shape "circle(farthest-side at 25px 75%)" "circle(farthest-side at 50px 50%)" 400000000 == "circle(farthest-side at 25px 75%)"
