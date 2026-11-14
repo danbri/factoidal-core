@@ -338,6 +338,12 @@ inductive Kind where
   /-- Basic shapes (CSS Shapes 1 §3.2): component-wise, but a circle or an ellipse with a
   keyword radius does not interpolate. -/
   | shape
+  /-- A comma list of gap rule values (CSS Gaps 1 §3): an integer `repeat()` is its items,
+  then as a repeatable list; no number below 0. -/
+  | gapList
+  /-- A corner radius (CSS Backgrounds 3 §5.1): one or two values, none below 0; two equal
+  values are written once. -/
+  | radius
   deriving DecidableEq, Repr, Inhabited
 
 /-- A number of a non-negative kind. -/
@@ -362,6 +368,54 @@ def finish : Kind → List Tok → List Tok
   | .unit, ts => ts.map (rangeTok 0 one)
   | .fontWeight, ts => ts.map (rangeTok one (Fix.ofInt 1000))
   | _, ts => ts
+
+/-! ### Sums of components (for `add` and `accumulate`, below) -/
+
+def addColor (r1 g1 b1 a1 r2 g2 b2 a2 : Int) : Tok :=
+  let a := Fix.clamp 0 one (a1 + a2)
+  if a == 0 then .color 0 0 0 0 else
+  let ch := fun (c1 c2 : Int) =>
+    Fix.clamp 0 (Fix.ofInt 255) ((Fix.div (Fix.mul c1 a1 + Fix.mul c2 a2) a).getD 0)
+  .color (ch r1 r2) (ch g1 g2) (ch b1 b2) a
+
+/-- The sum of two components; none when they do not add. -/
+def addTok : Tok → Tok → Option Tok
+  | .num a, .num b => some (.num (a + b))
+  | .dim a u, .dim b v =>
+    if u == v then some (.dim (a + b) u)
+    else if u == "px" && v == "%" then some (mkLp a b)
+    else if u == "%" && v == "px" then some (mkLp b a)
+    else none
+  | .lp x y, .lp x' y' => some (mkLp (x + x') (y + y'))
+  | .lp x y, .dim b v =>
+    if v == "px" then some (mkLp (x + b) y) else if v == "%" then some (mkLp x (y + b)) else none
+  | .dim a u, .lp x y =>
+    if u == "px" then some (mkLp (a + x) y) else if u == "%" then some (mkLp x (a + y)) else none
+  | .color r1 g1 b1 a1, .color r2 g2 b2 a2 => some (addColor r1 g1 b1 a1 r2 g2 b2 a2)
+  | a, b => if a == b then some a else none
+
+def addGo : List Tok → List Tok → List Tok → Option (List Tok)
+  | [], [], acc => some acc.reverse
+  | a :: as, b :: bs, acc =>
+    match addTok a b with
+    | some t => addGo as bs (t :: acc)
+    | none => none
+  | _, _, _ => none
+
+def addList (a b : List Tok) : Option (List Tok) := addGo a b []
+
+/-- As `lerpLoose`, for addition: a pair that does not add is the second value's. -/
+def addLoose (a b : List Tok) : Option (List Tok) :=
+  if a.length != b.length then none else
+  (a.zip b).mapM fun (x, y) =>
+    match x, y with
+    | .op n, .op m => if n == m then some x else none
+    | .op _, _ | _, .op _ => none
+    | .close, .close => some x
+    | .close, _ | _, .close => none
+    | _, _ => match addTok x y with
+      | some t => some t
+      | none => some y
 
 /-! ### Lists of functions and of shadows -/
 
@@ -782,6 +836,85 @@ def collapsePaths (v : List Tok) : List Tok := Id.run do
         cmd := ""
   return out.toList
 
+/-! ### `inset()`, `rect()` and `xywh()` as one form (CSS Shapes 1 §3.1) -/
+
+/-- 100% minus a length-percentage. -/
+def fromFull (t : Tok) : Option Tok :=
+  match t with
+  | .dim n "%" => some (.dim (100 * one - n) "%")
+  | .dim n "px" => some (if n == 0 then .dim (100 * one) "%" else .lp (-n) (100 * one))
+  | .lp px pct => some (.lp (-px) (100 * one - pct))
+  | _ => none
+
+/-- The sum of two length-percentages. -/
+def lpSum (a b : Tok) : Option Tok := addTok a b
+
+/-- `inset()`, `rect()` or `xywh()` as `inset()` with four sides and its `round` part: the
+function's tokens, canonical. `rect(top right bottom left)` gives the right and bottom
+edges from the top left corner (`auto` is the edge itself); `xywh(x y w h)` gives a corner
+and a size. None for another function or a form not read. -/
+def insetOf (item : List Tok) : Option (List Tok) :=
+  match item with
+  | .op name :: rest =>
+    let body := rest.dropLast
+    let sides := body.takeWhile (· != .ident "round")
+    let round := body.drop sides.length
+    let round := if round.isEmpty then [.ident "round", .dim 0 "px"] else round
+    let pack := fun (t r b l : Tok) => some (.op "inset" :: t :: r :: b :: l :: round ++ [.close])
+    if name == "inset" then
+      match sidesOf sides with
+      | some (t, r, b, l, _) => pack t r b l
+      | none => none
+    else if name == "rect" then
+      match sides with
+      | [t, r, b, l] =>
+        let zero := Tok.dim 0 "%"
+        let t' := if t == .ident "auto" then zero else t
+        let l' := if l == .ident "auto" then zero else l
+        match (if r == .ident "auto" then some zero else fromFull r), (if b == .ident "auto" then some zero else fromFull b) with
+        | some r', some b' => pack t' r' b' l'
+        | _, _ => none
+      | _ => none
+    else if name == "xywh" then
+      match sides with
+      | [x, y, w, h] =>
+        match (lpSum x w).bind fromFull, (lpSum y h).bind fromFull with
+        | some r', some b' => pack y r' b' x
+        | _, _ => none
+      | _ => none
+    else none
+  | _ => none
+
+/-- An `inset()` of `insetOf`'s form in its shortest form: equal sides once, a `round 0px`
+left out. -/
+def insetText (item : List Tok) : List Tok :=
+  match item with
+  | .op "inset" :: t :: r :: b :: l :: rest =>
+    let round := rest.dropLast
+    let round := if round == [.ident "round", .dim 0 "px"] then [] else round
+    .op "inset" :: sidesText t r b l false ++ round ++ [.close]
+  | _ => item
+
+/-- The shapes of a value with each `inset()`, `rect()` and `xywh()` as a canonical
+`inset()`; whether one was there. -/
+def insetForm (v : List Tok) : List Tok × Bool :=
+  let its := items v
+  let conv := its.map fun it => (insetOf it).getD it
+  (conv.flatten, its.any fun it => (insetOf it).isSome)
+
+/-- An integer `repeat(n, …)` of a comma list as its items, `n` times (at most 64 items);
+none for `repeat(auto, …)`. -/
+def expandRepeats (v : List Tok) : Option (List (List Tok)) :=
+  (commaItems v).foldlM (fun acc item =>
+    match item with
+    | .op "repeat" :: .ident n :: .comma :: rest =>
+      match n.toNat? with
+      | some k =>
+        let inner := commaItems rest.dropLast
+        if k * inner.length > 64 then none else some (acc ++ (List.replicate k inner).flatten)
+      | none => none
+    | _ => some (acc ++ [item])) []
+
 /-- `offset-rotate` as whether it follows the path and its angle in degrees. -/
 def offsetRotateOf (v : List Tok) : Option (Bool × Int) :=
   match v with
@@ -854,7 +987,24 @@ def lerpKind (k : Kind) (p : Int) (a b : Value) : Option Value :=
     let keyword := fun (v : List Tok) => round v && v.any fun t =>
       t == .ident "closest-side" || t == .ident "farthest-side" || t == .ident "closest-corner" || t == .ident "farthest-corner"
     if keyword a || keyword b then none
-    else (lerpList p (expandPaths a) (expandPaths b)).map collapsePaths
+    else
+      -- `inset()`, `rect()` and `xywh()` meet as `inset()`
+      let (ia, ha) := insetForm a
+      let (ib, hb) := insetForm b
+      if ha && hb then (lerpList p ia ib).map fun r => ((items r).map insetText).flatten
+      else (lerpList p (expandPaths a) (expandPaths b)).map collapsePaths
+  | .gapList =>
+    match expandRepeats a, expandRepeats b with
+    | some xs, some ys =>
+      match repeated xs ys with
+      | some (xs, ys) => (zipItems (lerpList p) (fun _ => none) xs ys).map fun r => joinCommas (r.map fun it => it.map clampTok0)
+      | none => none
+    | _, _ => none
+  | .radius =>
+    (lerpList p a b).map fun r =>
+      match r.map clampTok0 with
+      | [x, y] => if x == y then [x] else [x, y]
+      | r => r
   | .repeatable =>
     match repeated (commaItems a) (commaItems b) with
     | some (xs, ys) => (zipItems (lerpList p) (fun _ => none) xs ys).map joinCommas
@@ -901,52 +1051,6 @@ def interpolate (k : Kind) (a b : Value) (p : Int) : Value :=
       | none => if p < half then a else b
 
 /-! ## Addition and accumulation (Web Animations 1 §5.2, CSS Values 4 §3.2, §3.3) -/
-
-def addColor (r1 g1 b1 a1 r2 g2 b2 a2 : Int) : Tok :=
-  let a := Fix.clamp 0 one (a1 + a2)
-  if a == 0 then .color 0 0 0 0 else
-  let ch := fun (c1 c2 : Int) =>
-    Fix.clamp 0 (Fix.ofInt 255) ((Fix.div (Fix.mul c1 a1 + Fix.mul c2 a2) a).getD 0)
-  .color (ch r1 r2) (ch g1 g2) (ch b1 b2) a
-
-/-- The sum of two components; none when they do not add. -/
-def addTok : Tok → Tok → Option Tok
-  | .num a, .num b => some (.num (a + b))
-  | .dim a u, .dim b v =>
-    if u == v then some (.dim (a + b) u)
-    else if u == "px" && v == "%" then some (mkLp a b)
-    else if u == "%" && v == "px" then some (mkLp b a)
-    else none
-  | .lp x y, .lp x' y' => some (mkLp (x + x') (y + y'))
-  | .lp x y, .dim b v =>
-    if v == "px" then some (mkLp (x + b) y) else if v == "%" then some (mkLp x (y + b)) else none
-  | .dim a u, .lp x y =>
-    if u == "px" then some (mkLp (a + x) y) else if u == "%" then some (mkLp x (a + y)) else none
-  | .color r1 g1 b1 a1, .color r2 g2 b2 a2 => some (addColor r1 g1 b1 a1 r2 g2 b2 a2)
-  | a, b => if a == b then some a else none
-
-def addGo : List Tok → List Tok → List Tok → Option (List Tok)
-  | [], [], acc => some acc.reverse
-  | a :: as, b :: bs, acc =>
-    match addTok a b with
-    | some t => addGo as bs (t :: acc)
-    | none => none
-  | _, _, _ => none
-
-def addList (a b : List Tok) : Option (List Tok) := addGo a b []
-
-/-- As `lerpLoose`, for addition: a pair that does not add is the second value's. -/
-def addLoose (a b : List Tok) : Option (List Tok) :=
-  if a.length != b.length then none else
-  (a.zip b).mapM fun (x, y) =>
-    match x, y with
-    | .op n, .op m => if n == m then some x else none
-    | .op _, _ | _, .op _ => none
-    | .close, .close => some x
-    | .close, _ | _, .close => none
-    | _, _ => match addTok x y with
-      | some t => some t
-      | none => some y
 
 /-- `x + y - n` of two components and the neutral component `n` between them (the sum
 of two filter amounts counts the neutral value once). -/
@@ -997,7 +1101,23 @@ def add (k : Kind) (underlying value : Value) : Value :=
     | some (xs, ys) => ((zipItems addList (fun _ => none) xs ys).map joinCommas).getD value
     | none => value
   | .ratio => value
-  | .shape => ((addList (expandPaths underlying) (expandPaths value)).map collapsePaths).getD value
+  | .shape =>
+    let (ia, ha) := insetForm underlying
+    let (ib, hb) := insetForm value
+    if ha && hb then ((addList ia ib).map fun r => ((items r).map insetText).flatten).getD value
+    else ((addList (expandPaths underlying) (expandPaths value)).map collapsePaths).getD value
+  | .gapList =>
+    match expandRepeats underlying, expandRepeats value with
+    | some xs, some ys =>
+      match repeated xs ys with
+      | some (xs, ys) => ((zipItems addList (fun _ => none) xs ys).map joinCommas).getD value
+      | none => value
+    | _, _ => value
+  | .radius =>
+    match addList underlying value with
+    | some [x, y] => if x == y then [x] else [x, y]
+    | some r => r
+    | none => value
   | .offsetRotate =>
     match offsetRotateOf underlying, offsetRotateOf value with
     | some (f, x), some (g, y) => if f == g then offsetRotateText f (x + y) else value
@@ -1270,6 +1390,16 @@ private def at_ (k : Kind) (a b : String) (p : Int) : String := toText (interpol
 #guard at_ .shape "circle(10px at 25px 75%)" "circle(20px at 50px 50%)" half == "circle(15px at 37.5px 62.5%)"
 #guard at_ .ratio "1 / 2" "2 / 1" half == "1 / 1"
 #guard at_ .ratio "0.5" "2" 0 == "0.5 / 1"
+#guard at_ .shape "inset(10% 20% 30% 40%) border-box" "xywh(20% 50% 60% 20%) border-box" half == "inset(30% 20% 30% 30%) border-box"
+#guard at_ .shape "rect(auto auto auto auto)" "rect(80% 20% 20% 80%)" 875000000 == "inset(70%)"
+#guard at_ .shape "xywh(0px 10% 100px 40% round 20px)" "rect(20% 50% 200px 20px)" 0 == "inset(10% calc(100% - 100px) 50% 0px round 20px)"
+#guard at_ .shape "inset(1px 2px)" "inset(101px 102px 101px 102px)" one == "inset(101px 102px)"
+#guard at_ .gapList "repeat(2, rgb(255, 0, 0))" "rgb(0, 0, 255)" 0 == "rgb(255, 0, 0), rgb(255, 0, 0)"
+#guard at_ .gapList "repeat(1, 20px)" "repeat(2, 30px, 30px)" 600000000 == "26px, 26px, 26px, 26px"
+#guard at_ .gapList "repeat(auto, 20px)" "30px" 400000000 == "repeat(auto, 20px)"
+#guard at_ .radius "60px 60px" "160px 160px" 750000000 == "135px"
+#guard at_ .radius "10px 20px" "30px 20px" half == "20px"
+#guard at_ .radius "10px" "30px" (-one) == "0px"
 #guard at_ .shape "path('M 12 34 S 45 67 89 123')" "path('M 20 26 S 61 51 113 99')" (2 * one) == "path(\"M 28 18 S 77 35 137 75\")"
 #guard at_ .shape "path('m 100 400 a 10 20 30 1 0 40 50')" "path('m 300 200 a 50 60 70 0 1 80 90')" 875000000
   == "path(\"M 275 225 A 45 55 65 1 1 350 310\")"

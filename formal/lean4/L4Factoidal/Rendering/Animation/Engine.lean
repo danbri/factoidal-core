@@ -171,12 +171,10 @@ def kindOf (property : String) : Value.Kind :=
   if ["width", "height", "min-width", "min-height", "max-width", "max-height", "padding-top", "padding-right",
       "padding-bottom", "padding-left", "border-top-width", "border-right-width", "border-bottom-width",
       "border-left-width", "font-size", "line-height", "border-spacing", "flex-basis", "outline-width",
-      "column-width", "column-gap", "row-gap", "perspective", "shape-margin", "column-rule-width",
-      "flex-grow", "flex-shrink", "border-top-left-radius", "border-top-right-radius",
-      "border-bottom-left-radius", "border-bottom-right-radius", "tab-size", "text-decoration-thickness",
+      "column-width", "column-gap", "row-gap", "perspective", "shape-margin", "flex-grow", "flex-shrink", "tab-size", "text-decoration-thickness",
       "block-size", "inline-size", "min-block-size", "min-inline-size", "max-block-size", "max-inline-size",
       "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
-      "stroke-width", "stroke-miterlimit", "r", "rx", "ry", "font-size-adjust", "row-rule-width", "zoom",
+      "stroke-width", "stroke-miterlimit", "r", "rx", "ry", "font-size-adjust", "zoom",
       "contain-intrinsic-width", "contain-intrinsic-height",
       "scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left",
       "font-stretch"].contains property then .nonNegative
@@ -199,6 +197,9 @@ def kindOf (property : String) : Value.Kind :=
   else if ["background-position", "background-position-x", "background-position-y", "background-size",
       "mask-position", "mask-size", "-webkit-mask-position", "-webkit-mask-size"].contains property then .repeatable
   else if property == "aspect-ratio" then .ratio
+  else if ["column-rule-color", "column-rule-width", "row-rule-color", "row-rule-width"].contains property then .gapList
+  else if ["border-top-left-radius", "border-top-right-radius", "border-bottom-left-radius",
+      "border-bottom-right-radius"].contains property then .radius
   else if property == "offset-rotate" then .offsetRotate
   else if property == "clip-path" || property == "shape-outside" || property == "offset-path" then .shape
   -- images, counters and the clip margin do not interpolate (CSS Images 3 §6, CSS Lists 3 §4)
