@@ -28,6 +28,7 @@ for(const second of [b,near]){
     writes.push([key,old,value]); values.set(key,value)
     await t.put(bytes(key),bytes(value)); roots.push(hex(t.root()))
   }
+  assert.equal(roots.at(-1),second===b?'c193ca18a6e3dc67081dc569c9593cd28fe2b8163a8f3af004c70356b560ee49':'c2e6c3c480933ab18fb6d0b678ac2606c3cccdb40eef86fcc34a5376c9f1ca4c','independent Python full-rebuild root pin')
   const actual=call(initial,bag,writes)
   assert.deepEqual(actual,['root:'+roots.at(-1),...roots]); comparisons+=roots.length
   const refuse=(w,expected,bg=bag)=>{assert.deepEqual(call(initial,bg,w),[expected]);controls++}

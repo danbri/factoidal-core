@@ -75,7 +75,7 @@ jobs:
           assert result["passed"],result
           symbols,_=audit.command(["nm","--no-sort",str(p)])
           defs={name for name,kind in audit.symbols_from_nm(symbols) if kind in ("T","t")}
-          assert defs & {"lp_evm__cleanroom_EVMCleanroom_SparseSequence_step","lp_evm__cleanroom_EVMCleanroom_SparseSequence_select___rarg"}, "missing native step entry"
+          assert defs & {"lp_evm__cleanroom_EVMCleanroom_SparseSequence_step","lp_evm__cleanroom_EVMCleanroom_SparseSequence_step___rarg"}, "missing native step entry"
           PY
       - name: Independent full-trie differential and refusal controls
         working-directory: formal/lean4/evm-cleanroom
