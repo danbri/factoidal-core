@@ -105,16 +105,22 @@ def insert (a : Keccak.Acceptance) (s : SparseSequence.State a) (key value : Arr
   if value.isEmpty then throw (.internal "empty-insertion-value")
   if value.size > MPT.maxNodeBytes then throw .resourceLimit
   let old ← fromMPT (MPTPathStore.select a s.store s.root key)
-  if ho : MPT.lookup a s.root key old.proof = .ok none then
+  match ho : MPT.lookup a s.root key old.proof with
+  | .ok none =>
     let ref : MPT.Reference := if s.root = MPT.emptyRoot a then .empty else .hash s.root true
     let projected ← walk a s.store.db value MPT.maxSteps ref (MPT.nibbles key) []
     let store ← fromMPT (MPTPathStore.extend a s.store projected.nodes)
     let next : SparseSequence.State a := { root := projected.root, store }
     let new ← fromMPT (MPTPathStore.select a store projected.root key)
-    if hn : MPT.lookup a next.root key new.proof = .ok (some value) then
-      return { next, oldProof := old.proof, newProof := new.proof, oldChecked := ho, newChecked := hn }
-    else throw (.internal "new-insertion-path-mismatch")
-  else throw (.witness "insertion-key-present")
+    match hn : MPT.lookup a next.root key new.proof with
+    | .ok (some observed) =>
+      if eq : observed = value then
+        have newChecked : MPT.lookup a next.root key new.proof = .ok (some value) := by
+          simpa only [eq] using hn
+        return { next, oldProof := old.proof, newProof := new.proof, oldChecked := ho, newChecked }
+      else throw (.internal "new-insertion-path-mismatch")
+    | _ => throw (.internal "new-insertion-path-mismatch")
+  | _ => throw (.witness "insertion-key-present")
 
 /-- Kind: executable linkage.
 Says: successful insertion checks actual old absence and actual new membership.
