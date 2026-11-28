@@ -17,7 +17,9 @@ def parseWrites (args : List String) (acc : List SparseSequence.Write) :
 
 def parse (root count : String) (args : List String) :
     Except String (Array UInt8 × Array (Array UInt8) × List SparseSequence.Write) := do
-  let n ← count.toNat?.toExcept "node-count"
+  let n ← match count.toNat? with
+    | some n => .ok n
+    | none => .error "node-count"
   if n > args.length then throw "node-count"
   let r ← parseBytecode root
   let bag ← (args.take n).mapM parseBytecode
