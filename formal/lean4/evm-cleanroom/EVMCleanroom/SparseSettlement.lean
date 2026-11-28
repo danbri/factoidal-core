@@ -1,10 +1,10 @@
 import EVMCleanroom.SignedTransaction
-import EVMCleanroom.SparseSequence
+import EVMCleanroom.SparseInsert
 
 /-! Project the covered settled inventory of actual signed-list execution
-onto its authenticated parent trie. Only existing-account and existing-nonzero
-storage replacement is implemented. This is not a complete block transition:
-system operations, account/slot insertion and deletion, and complete effect
+onto its authenticated parent trie. Existing-account replacement, nonzero storage replacement and
+storage insertion are implemented. This is not a complete block transition:
+system operations, account insertion/deletion, slot deletion, and complete effect
 coverage/refinement remain separate obligations. -/
 namespace EVMCleanroom.SparseSettlement
 
@@ -32,7 +32,10 @@ def projectSlot (a : Keccak.Acceptance) (state : SparseSequence.State a)
   let (old, new) := slots
   if old.key != new.key then throw (.internal "slot-inventory")
   if old.value = new.value then return state
-  if old.value = 0 then throw (.unsupported "storage-insertion-not-yet")
+  if old.value = 0 then
+    let out ← SparseInsert.insert a state (WitnessAdmission.storageKey a old.key)
+      (SignedTransaction.encodeScalar new.value)
+    return out.next
   if new.value = 0 then throw (.unsupported "storage-deletion-not-yet")
   let write : SparseSequence.Write := {
     key := WitnessAdmission.storageKey a old.key

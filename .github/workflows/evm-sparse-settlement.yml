@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'formal/lean4/evm-cleanroom/EVMCleanroom/SparseSettlement*.lean'
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/SparseInsert.lean'
       - 'formal/lean4/evm-cleanroom/lakefile-sparse-settlement.toml'
       - 'formal/lean4/evm-cleanroom/scripts/witness/sparse-settlement.mjs'
       - '.github/workflows/evm-sparse-settlement.yml'
@@ -37,15 +38,16 @@ jobs:
           ulimit -v 4194304
           test "$(cat evm-cleanroom/lean-toolchain)" = leanprover/lean4:v4.33.1
           git rev-parse HEAD HEAD^{tree}
-          git ls-tree -r HEAD -- evm-cleanroom/EVMCleanroom/SparseSettlement.lean evm-cleanroom/EVMCleanroom/SparseSettlementProbe.lean evm-cleanroom/EVMCleanroom/SparseSequence.lean evm-cleanroom/EVMCleanroom/SignedTransaction.lean evm-cleanroom/EVMCleanroom/WitnessAdmission.lean evm-cleanroom/EVMCleanroom/SparseReplace.lean evm-cleanroom/EVMCleanroom/MPTPathStore.lean evm-cleanroom/EVMCleanroom/MPT.lean evm-cleanroom/EVMCleanroom/CanonicalRLP.lean evm-cleanroom/EVMCleanroom/Keccak.lean evm-cleanroom/lakefile-sparse-settlement.toml
+          git ls-tree -r HEAD -- evm-cleanroom/EVMCleanroom/SparseInsert.lean evm-cleanroom/EVMCleanroom/SparseSettlement.lean evm-cleanroom/EVMCleanroom/SparseSettlementProbe.lean evm-cleanroom/EVMCleanroom/SparseSequence.lean evm-cleanroom/EVMCleanroom/SignedTransaction.lean evm-cleanroom/EVMCleanroom/WitnessAdmission.lean evm-cleanroom/EVMCleanroom/SparseReplace.lean evm-cleanroom/EVMCleanroom/MPTPathStore.lean evm-cleanroom/EVMCleanroom/MPT.lean evm-cleanroom/EVMCleanroom/CanonicalRLP.lean evm-cleanroom/EVMCleanroom/Keccak.lean evm-cleanroom/lakefile-sparse-settlement.toml
           flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml build evm-sparse-settlement-probe evm-raw-signed
           flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/SparseSettlement.lean" 2>&1 | tee "$RUNNER_TEMP/sparse-axioms.txt"
+          flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/SparseInsert.lean" 2>&1 | tee -a "$RUNNER_TEMP/sparse-axioms.txt"
           python3 - <<'PY'
           import os,re
           from pathlib import Path
           log=Path(os.environ["RUNNER_TEMP"],"sparse-axioms.txt").read_text()
-          for name in ("projected_source","slot_unchanged"):
-              lines=[line for line in log.splitlines() if f"EVMCleanroom.SparseSettlement.{name}'" in line]
+          for module,name in (("SparseSettlement","projected_source"),("SparseSettlement","slot_unchanged"),("SparseInsert","insert_checked"),("SparseInsert","walk_zero")):
+              lines=[line for line in log.splitlines() if f"EVMCleanroom.{module}.{name}'" in line]
               assert len(lines)==1, (name,lines)
               line=lines[0]
               if "does not depend on any axioms" not in line:
@@ -103,7 +105,7 @@ jobs:
           native=json.loads((root/"sparse-native.json").read_text())
           runtime=json.loads((root/"sparse-runtime.json").read_text())
           assert runtime["passed"] and runtime["sha256"] == native["executableSha256"] == hashlib.sha256(Path(".lake/build/bin/evm-sparse-settlement-probe").read_bytes()).hexdigest()
-          assert native["signedOccurrences"] == 344 and native["rootComparisons"] >= 10 and native["rootComparisons"] + len(native["structuralRefusals"]) == 30 and len(native["executionRefusals"]) == 6 and native["controls"] == 5,native
+          assert native["signedOccurrences"] == 344 and native["rootComparisons"] == 26 and native["rootComparisons"] + len(native["structuralRefusals"]) == 30 and len(native["executionRefusals"]) == 6 and native["controls"] == 5,native
           assert native["baselineSha256"] == hashlib.sha256(Path(".lake/build/bin/evm-raw-signed").read_bytes()).hexdigest()
           PY
       - uses: actions/upload-artifact@v4
