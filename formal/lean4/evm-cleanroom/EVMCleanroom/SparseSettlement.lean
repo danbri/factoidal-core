@@ -137,7 +137,7 @@ theorem projected_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
 store exactly. Does not say: the input root is canonical. -/
 theorem slot_unchanged (a : Keccak.Acceptance) (state : SparseSequence.State a)
     (slot : Slot) : projectSlot a state (slot, slot) = .ok state := by
-  simp [projectSlot]
+  simp [projectSlot] <;> rfl
 
 #print axioms projected_source
 #print axioms slot_unchanged
