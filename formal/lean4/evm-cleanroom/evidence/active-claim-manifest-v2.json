@@ -93,7 +93,7 @@
     "scripts/rpc/evidence/ethereum-mainnet-26473707-swaprouter-factory.json": "f65142e9ea2680bcae1f37a08474b0220b8e671f",
     "scripts/rpc/evidence/ethereum-mainnet-26473707-swaprouter-code-proof.json": "63e3d0056f977342910b11b5977b0ba8081a6825",
     "scripts/rpc/evidence/ethereum-sepolia-12191766-swaprouter02-factory.json": "a3ea5a1a4a2c118a32e92c9aeee7c05c4f2a9de2",
-    "EVMCleanroom/CallTransaction.lean": "bfe041102597e4e21c1bcda73f453f408dfbe8a9",
+    "EVMCleanroom/CallTransaction.lean": "df674a63839c2d2f39aa92a167f6e29610917fb5",
     "EVMCleanroom/CallTransactionProofs.lean": "52f1e16235dc83648d9858c0a18410026ebacf4d",
     "EVMCleanroom/HashLogProofs.lean": "71107d9dcdae0cd7fa5246607dee95ddff1ff37c",
     "EVMCleanroom/HashLogTests.lean": "bb5929112dfebaa2e70ca2c29fbd47eea360d97e",
@@ -136,7 +136,7 @@
     "scripts/differential/blobhash-transactions.mjs": "db671648c3f4de03358d476095d15bafd5d297cb",
     "EVMCleanroom/HeaderFeeCLI.lean": "b9b60510f076961fe5ab3ce91c2459a79f3a5df3",
     "EVMCleanroom/TransactionCodec.lean": "110f8a39824da63c7c2a34491fff8bffe4dcde5d",
-    "EVMCleanroom/TransactionList.lean": "c4fb3fc24cacc38af56388cf2dfb5ca51c18455e",
+    "EVMCleanroom/TransactionList.lean": "245ea8819a2bbc414b45326a7bc5857bb6453090",
     "EVMCleanroom/TransactionListCLI.lean": "32dfc99e602cf4d5bd42ff0c65a873e49ea74861",
     "EVMCleanroom/TransactionListProofs.lean": "1375565a13158d63e1631a57a7c66279c9048c1e",
     "EVMCleanroom/TransactionListTests.lean": "362f22cf0f6d8f5211358281638a30b9ab832c32",
@@ -5142,6 +5142,28 @@
       "general residual traversal completeness",
       "full Ethereum refinement",
       "merge clearance"
+    ]
+  },
+  "empty_list_presence_revision": {
+    "status": "candidate-pending-hosted-compiler-and-native-evidence",
+    "base_commit": "957f41a505946fff9b64a8e98a8f6fb1e905e318",
+    "source_blobs": {
+      "EVMCleanroom/CallTransaction.lean": "df674a63839c2d2f39aa92a167f6e29610917fb5",
+      "EVMCleanroom/TransactionList.lean": "245ea8819a2bbc414b45326a7bc5857bb6453090",
+      "EVMCleanroom/SignedTransaction.lean": "7fa5c236a86d167838082719cf9bec5096595cc1",
+      "EVMCleanroom/SparseSettlement.lean": "0c8d95c9b99d305be0e2dc501b8128a84b0b8d75",
+      "scripts/witness/sparse-settlement.mjs": "49f6c10386428fcc1df706951aee11b31021fdda"
+    },
+    "scope": "Only zero-user-transaction signed lists may retain authenticated present-but-empty accounts; nonempty signed and decoded paths retain existing refusal. This is not block execution or complete EIP-161 lifecycle.",
+    "candidate_theorems": [
+      "EVMCleanroom.SignedTransaction.empty_loop_preserves",
+      "EVMCleanroom.SignedTransaction.empty_finish_preserves"
+    ],
+    "expected_native_cases": 4,
+    "expected_native_controls": 16,
+    "independent_python_roots": [
+      "eb037fabb73fbbe659338d434af64d375af8bd14f78efaa432e6d46f47f0d55c",
+      "97686813b3cb884bab8b00c7569ee949aa3e6d29b57a85133892c4c9c1b9f042"
     ]
   }
 }

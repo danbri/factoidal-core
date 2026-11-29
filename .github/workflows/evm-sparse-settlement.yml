@@ -48,11 +48,12 @@ jobs:
           flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/SparseInsert.lean" 2>&1 | tee -a "$RUNNER_TEMP/sparse-axioms.txt"
           flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/SparseDelete.lean" 2>&1 | tee -a "$RUNNER_TEMP/sparse-axioms.txt"
           flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/World.lean" 2>&1 | tee -a "$RUNNER_TEMP/sparse-axioms.txt"
+          flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/SignedTransaction.lean" 2>&1 | tee -a "$RUNNER_TEMP/sparse-axioms.txt"
           python3 - <<'PY'
           import os,re
           from pathlib import Path
           log=Path(os.environ["RUNNER_TEMP"],"sparse-axioms.txt").read_text()
-          for module,name in (("World","rememberCreatedSlot_recorded"),("World","rememberCreatedSlot_full"),("SparseSettlement","inserted_storage_account_checked"),("SparseSettlement","inserted_account_checked"),("SparseSettlement","deleted_account_checked"),("SparseSettlement","projected_source"),("SparseSettlement","slot_unchanged"),("SparseInsert","insert_checked"),("SparseInsert","walk_zero"),("SparseDelete","delete_checked"),("SparseDelete","finish_nil")):
+          for module,name in (("SignedTransaction","empty_loop_preserves"),("SignedTransaction","empty_finish_preserves"),("World","rememberCreatedSlot_recorded"),("World","rememberCreatedSlot_full"),("SparseSettlement","inserted_storage_account_checked"),("SparseSettlement","inserted_account_checked"),("SparseSettlement","deleted_account_checked"),("SparseSettlement","projected_source"),("SparseSettlement","slot_unchanged"),("SparseInsert","insert_checked"),("SparseInsert","walk_zero"),("SparseDelete","delete_checked"),("SparseDelete","finish_nil")):
               lines=[line for line in log.splitlines() if f"EVMCleanroom.{module}.{name}'" in line]
               assert len(lines)==1, (name,lines)
               line=lines[0]
@@ -115,6 +116,7 @@ jobs:
           assert len(native["accountLifecycle"]) == 2 and sum(c["occurrences"] for c in native["accountLifecycle"]) == 1 and native["lifecycleControls"] == 2,native
           assert len(native["deletionLifecycle"]) == 1 and native["deletionLifecycle"][0]["occurrences"] == 1 and native["deletionControls"] == 2,native
           assert len(native["storageLifecycle"]) == 2 and sum(c["occurrences"] for c in native["storageLifecycle"]) == 2 and native["storageLifecycleControls"] == 6,native
+          assert len(native["emptyPresenceCases"]) == 4 and native["emptyPresenceControls"] == 16,native
           assert native["baselineSha256"] == hashlib.sha256(Path(".lake/build/bin/evm-raw-signed").read_bytes()).hexdigest()
           PY
       - uses: actions/upload-artifact@v4

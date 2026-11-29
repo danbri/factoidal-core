@@ -257,6 +257,56 @@ try {
     assert.deepEqual(projected,{status:'projected',root:postPin},id)
     collisionCases.push(actual)
   }
+  // Zero user transactions perform no touches. Preserve authenticated
+  // present-but-empty leaves, including storage-only leaves, and absence.
+  // Roots independently pinned by the stdlib Python trie oracle.
+  const emptyPresenceCases=[]
+  let emptyPresenceControls=0
+  const emptySeed=tests.find(t=>t.id==='empty-list')
+  for(const [id,slots,opened] of [
+    ['empty',[],[]],
+    ['storage-unopened',[{key:'5',value:'123'}],[]],
+    ['storage-zero-opened',[{key:'0',value:'0'},{key:'5',value:'123'}],['0']],
+    ['storage-nonzero-opened',[{key:'5',value:'123'}],['5']]
+  ]){
+    const target={address:'501',exists:true,balance:'0',nonce:'0',codeHex:'',storage:slots}
+    const absent={address:'502',exists:false,balance:'0',nonce:'0',codeHex:'',storage:[]}
+    const live={address:'503',exists:true,balance:'9',nonce:'1',codeHex:'',storage:[]}
+    const hidden={address:'500',exists:true,balance:'3',nonce:'1',codeHex:'',storage:[]}
+    const pre=await buildStateWitness([target,absent,live,hidden])
+    const pin=slots.length?'97686813b3cb884bab8b00c7569ee949aa3e6d29b57a85133892c4c9c1b9f042':
+      'eb037fabb73fbbe659338d434af64d375af8bd14f78efaa432e6d46f47f0d55c'
+    assert.equal(pre.stateRoot,pin,id)
+    assert.notEqual(pre.stateRoot,'1dd936a431d1fb47965b874d1f7937c3342f0eb94ca590f380b356d3886df58e')
+    const variant=request(emptySeed)
+    assert.equal(variant.transactions.length,0)
+    variant.accounts=pre.accounts.filter(a=>a.address!==hidden.address)
+    variant.accounts[0].storage=variant.accounts[0].storage.filter(s=>opened.includes(s.key))
+    variant.parentHeader[3]=pin
+    variant.childHeader[0]=hex(keccak(RLP.encode(variant.parentHeader.map(bytes))))
+    const settled=call(signed,'--raw-signed-list',variant)
+    assert.equal(settled.status,emptySeed.expected.status,id)
+    assert.deepEqual(settled.receipts,[],id)
+    assert.deepEqual(settled.accounts,[{...target,storage:slots.filter(s=>opened.includes(s.key))},absent,live],id)
+    const projected=call(probe,'--project-signed-list',variant)
+    assert.deepEqual(projected,{status:'projected',root:pin},id)
+    emptyPresenceCases.push({id,root:pin,projected})
+    for(const mutate of [
+      x=>{x.accounts[0].accountProof=[]},
+      x=>{x.accounts[0].codeHex='00'},
+      x=>{x.childHeader[10]='01'},
+      x=>{x.transactions=request(seed).transactions}
+    ]){
+      const bad=clone(variant);mutate(bad)
+      const result=call(probe,'--project-signed-list',bad)
+      assert(!('root' in result),id)
+      assert(['rejected','indeterminate'].includes(result.status),id)
+      if(bad.transactions.length) assert.equal(result.reason,'authenticated-empty-account-profile',id)
+      emptyPresenceControls++
+    }
+  }
+  assert.equal(emptyPresenceCases.length,4)
+  assert.equal(emptyPresenceControls,16)
   assert.equal(collisionCases.length,4)
   assert.equal(tests.length,36);assert.equal(signedOccurrences,344)
   assert.equal(executionRefusals.length,6)
@@ -283,5 +333,5 @@ try {
   assert.equal(deletionLifecycle.length,1);assert.equal(deletionLifecycle[0].occurrences,1);assert.equal(deletionControls,2)
   assert.equal(storageLifecycle.length,2);assert.equal(storageLifecycleControls,6)
   assert.equal(storageLifecycle.reduce((n,c)=>n+c.occurrences,0),2)
-  console.log(JSON.stringify({collisionCases,accountLifecycle,lifecycleControls,deletionLifecycle,deletionControls,storageLifecycle,storageLifecycleControls,signedOccurrences,rootComparisons:roots.length,structuralRefusals:refusals,executionRefusals,controls,roots,executableSha256:digest(readFileSync(probe)),baselineSha256:digest(readFileSync(signed))}))
+  console.log(JSON.stringify({emptyPresenceCases,emptyPresenceControls,collisionCases,accountLifecycle,lifecycleControls,deletionLifecycle,deletionControls,storageLifecycle,storageLifecycleControls,signedOccurrences,rootComparisons:roots.length,structuralRefusals:refusals,executionRefusals,controls,roots,executableSha256:digest(readFileSync(probe)),baselineSha256:digest(readFileSync(signed))}))
 }finally{rmSync(dir,{recursive:true,force:true})}

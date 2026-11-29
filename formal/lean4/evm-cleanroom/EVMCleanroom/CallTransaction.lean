@@ -149,6 +149,16 @@ def WitnessAccount.valid (w : WitnessAccount) : Bool :=
    else w.balance == 0 && w.nonce == 0 && w.code.isEmpty && !w.residualStorage &&
      w.storage.all (fun entry => entry.value == 0))
 
+/-- Shape of an authenticated inventory, independently of EIP-161 liveness.
+    Present empty accounts are permitted only by the empty signed-list path;
+    the ordinary transaction runner continues to use `valid`. -/
+def WitnessAccount.validAuthenticated (w : WitnessAccount) : Bool :=
+  if !w.present then w.valid
+  else
+    decide (w.address < addressBound ∧ w.balance < modulus ∧ w.nonce < nonceBound ∧
+      (w.storage.map (·.key)).Nodup) &&
+    w.storage.all (fun entry => decide (entry.key < modulus ∧ entry.value < modulus))
+
 /-- Input-dependent costs are derived from the envelope itself. Duplicate
     access-list entries are charged individually and warmed only as a set. -/
 def accountingInput (tx : Envelope) (block : BlockContext) (sender : Account) : TxAccounting.Input :=

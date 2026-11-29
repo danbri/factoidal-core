@@ -62,7 +62,7 @@ inductive Failure where
 
 /-- Validate aggregate resource and initial witness bounds before list execution.
     Individual envelopes retain the ordinary/blob runner's admission checks. -/
-def preflight (p : Input) : Except Failure Unit :=
+def preflight (p : Input) (allowPresentEmpty : Bool := false) : Except Failure Unit :=
   if !countFits maxTransactions p.transactions then .error (.indeterminate (.frame .resourceLimit))
   else if witnessResources p.initialWitnesses then .error (.indeterminate (.frame .resourceLimit))
   else if p.transactions.any (fun e => e.blob.any (fun b => b.hashes.size > 128)) then
@@ -70,7 +70,8 @@ def preflight (p : Input) : Except Failure Unit :=
   else if reservedFuel p.transactions > maxReservedFuel || inputBytes p > maxInputBytes then
     .error (.indeterminate (.frame .resourceLimit))
   else if !(decide ((p.initialWitnesses.map (·.address)).Nodup) &&
-      p.initialWitnesses.all WitnessAccount.valid) then .error (.indeterminate .invalidWitness)
+      p.initialWitnesses.all (if allowPresentEmpty then WitnessAccount.validAuthenticated
+        else WitnessAccount.valid)) then .error (.indeterminate .invalidWitness)
   else .ok ()
 
 /-- Refresh covered values from the actual settled world. The address and slot

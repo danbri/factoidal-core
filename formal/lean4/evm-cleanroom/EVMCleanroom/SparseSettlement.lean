@@ -173,7 +173,10 @@ def projectAccount (a : Keccak.Acceptance) (state : SparseSequence.State a)
   if !TransactionList.countFits maxKeysPerAccount new.storage then throw .resourceLimit
   let extra := new.storage.drop old.storage.length
   if new.code.size > WitnessAdmission.maxCodeBytes then throw .resourceLimit
-  if !new.valid then throw (.internal "settled-account-shape")
+  -- Existing present empty leaves may survive a zero-entry signed list.
+  -- Insertion and deletion still use the restricted transaction profile.
+  if !new.valid && !(old.present && new.present && new.validAuthenticated) then
+    throw (.internal "settled-account-shape")
   if !old.present then
     if !new.present then return state
     if new.storage.isEmpty then
