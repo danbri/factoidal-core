@@ -73,23 +73,38 @@ def preflight (p : Input) : Except Failure Unit :=
       p.initialWitnesses.all WitnessAccount.valid) then .error (.indeterminate .invalidWitness)
   else .ok ()
 
-/-- Refresh covered values from the actual settled world. Addresses remain
-    fixed; new keys come only from the selected world's creation write journal. -/
+/-- Refresh covered values from the actual settled world. The address and slot
+    inventory stay fixed; no new state witness is accepted from the host. -/
 def refreshWitness (world : World.TxWorld) (w : WitnessAccount) : WitnessAccount :=
   let account := world.accounts w.address
-  let extra := world.createdSlotWrites.filterMap (fun (address, key) =>
-    if address == w.address && !w.storage.any (fun slot => slot.key == key) then
-      some ({ key, value := account.storage key } : Slot)
-    else none)
   { address := w.address
     present := CallValue.accountAlive account
     balance := account.balance
     nonce := account.nonce
     code := account.code
-    storage := w.storage.map (fun slot => { key := slot.key, value := account.storage slot.key }) ++ extra }
+    storage := w.storage.map (fun slot => { key := slot.key, value := account.storage slot.key }) }
 
 def refreshWitnesses (world : World.TxWorld) (ws : List WitnessAccount) : List WitnessAccount :=
   ws.map (refreshWitness world)
+
+/-- Extend only the storage inventory using the selected world's creation
+    journal; the ordinary refresh then reads all values from that world. -/
+def extendWitness (world : World.TxWorld) (w : WitnessAccount) : WitnessAccount :=
+  let extra := world.createdSlotWrites.filterMap (fun (address, key) =>
+    if address == w.address && !w.storage.any (fun slot => slot.key == key) then
+      some ({ key := key, value := 0 } : Slot)
+    else none)
+  { w with storage := w.storage ++ extra }
+
+def extendWitnesses (world : World.TxWorld) (ws : List WitnessAccount) : List WitnessAccount :=
+  ws.map (extendWitness world)
+
+theorem extendWitnesses_addresses (world : World.TxWorld) (ws : List WitnessAccount) :
+    (extendWitnesses world ws).map (·.address) = ws.map (·.address) := by
+  simp [extendWitnesses, extendWitness, List.map_map, Function.comp_def]
+
+def refreshSettledWitnesses (world : World.TxWorld) (ws : List WitnessAccount) : List WitnessAccount :=
+  refreshWitnesses world (extendWitnesses world ws)
 
 /-- Only derived prefix counters and the checked common header environment
     enter each request. The next witnessWorld creates fresh transaction state. -/
@@ -189,7 +204,7 @@ def advance (cursor : Cursor) (entry : Entry) (step : Transition) : Except Failu
   let bytes := cursor.observationBytes + observationBytes step
   if bytes > maxObservationBytes then .error (.indeterminate (.frame .resourceLimit))
   else
-    let witnesses := refreshWitnesses step.result.world cursor.witnesses
+    let witnesses := refreshSettledWitnesses step.result.world cursor.witnesses
     if witnessResources witnesses then .error (.indeterminate (.frame .resourceLimit))
     else .ok {
       witnesses
