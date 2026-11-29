@@ -1,4 +1,4 @@
-use std::ffi::{c_char, c_void};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::Path;
 use std::ptr::NonNull;
 use std::time::Duration;
@@ -6,6 +6,7 @@ use std::time::Duration;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
 use crate::engine::Library;
+use crate::navigation::Clipboard;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -17,6 +18,12 @@ pub struct Event {
     pub b: i32,
     pub time: u32,
     pub flags: u32,
+}
+
+struct ClipboardFunctions {
+    copy: unsafe extern "C" fn() -> *mut c_char,
+    write: unsafe extern "C" fn(*const c_char) -> i32,
+    free: unsafe extern "C" fn(*mut c_void),
 }
 
 pub struct Window {
@@ -31,10 +38,13 @@ pub struct Window {
     #[cfg(target_os = "macos")]
     history: unsafe extern "C" fn(i32, i32),
     event_clock: Option<unsafe extern "C" fn() -> u32>,
+    clipboard: Option<ClipboardFunctions>,
+    #[cfg(target_os = "macos")]
+    surface_state: Option<unsafe extern "C" fn(*mut f64)>,
 }
 
 impl Window {
-    pub fn open(path: &Path, size: [u32; 2], measure: bool) -> Result<Self> {
+    pub fn open(path: &Path, size: [u32; 2], measure: bool, chrome: bool) -> Result<Self> {
         let library = Library::open(path)?;
         // SAFETY: these signatures are the window bridge's ABI. The library
         // stays open while its handles and function pointers are in use.
@@ -67,6 +77,28 @@ impl Window {
         let surface_system = function!(c"ng_surface_system", unsafe extern "C" fn() -> i32);
         #[cfg(target_os = "linux")]
         let window_handle = function!(c"ng_window_handle", unsafe extern "C" fn() -> *mut c_void);
+
+        let clipboard = if chrome {
+            Some(ClipboardFunctions {
+                copy: function!(c"ng_clipboard_copy", unsafe extern "C" fn() -> *mut c_char),
+                write: function!(
+                    c"ng_clipboard_write",
+                    unsafe extern "C" fn(*const c_char) -> i32
+                ),
+                free: function!(c"ng_free", unsafe extern "C" fn(*mut c_void)),
+            })
+        } else {
+            None
+        };
+        #[cfg(target_os = "macos")]
+        let surface_state = if chrome {
+            Some(function!(
+                c"ng_surface_state",
+                unsafe extern "C" fn(*mut f64)
+            ))
+        } else {
+            None
+        };
 
         // SAFETY: called from main. Both bridges require their main thread and
         // return null if a native window could not be created.
@@ -109,6 +141,9 @@ impl Window {
             #[cfg(target_os = "macos")]
             history,
             event_clock,
+            clipboard,
+            #[cfg(target_os = "macos")]
+            surface_state,
         })
     }
 
@@ -139,6 +174,17 @@ impl Window {
         let _ = (back, forward);
     }
 
+    pub fn shell_scale(&self) -> u32 {
+        #[cfg(target_os = "macos")]
+        if let Some(surface_state) = self.surface_state {
+            // SAFETY: the bridge writes 18 doubles on the main thread.
+            let mut state = [0.0; 18];
+            unsafe { surface_state(state.as_mut_ptr()) };
+            return (state[9].round() as u32).max(1);
+        }
+        1
+    }
+
     pub fn wait_and_pump(&self, max_wait: Duration) {
         // SAFETY: all window calls are made on main while the library is live.
         unsafe {
@@ -156,6 +202,34 @@ impl Window {
         let mut event = Event::default();
         // SAFETY: the bridge's event size was checked at construction.
         (unsafe { (self.next)(&mut event) } == 1).then_some(event)
+    }
+}
+
+impl Clipboard for Window {
+    fn read(&self) -> String {
+        let Some(clipboard) = &self.clipboard else {
+            return String::new();
+        };
+        // SAFETY: on main, the live bridge allocates a nul-terminated snapshot.
+        // Free it through the same bridge once the text has been copied.
+        unsafe {
+            let pointer = (clipboard.copy)();
+            if pointer.is_null() {
+                return String::new();
+            }
+            let text = CStr::from_ptr(pointer).to_string_lossy().into_owned();
+            (clipboard.free)(pointer.cast());
+            text
+        }
+    }
+
+    fn write(&self, text: &str) {
+        if let Some(clipboard) = &self.clipboard
+            && let Ok(text) = CString::new(text)
+        {
+            // SAFETY: on main, the live bridge copies the supplied UTF-8 during the call.
+            unsafe { (clipboard.write)(text.as_ptr()) };
+        }
     }
 }
 
