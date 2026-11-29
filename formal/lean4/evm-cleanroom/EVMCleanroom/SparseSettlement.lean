@@ -4,9 +4,8 @@ import EVMCleanroom.SparseDelete
 /-! Project the covered settled inventory of actual signed-list execution
 onto its authenticated parent trie. Existing-account replacement, nonzero storage replacement and
 storage insertion and deletion, and insertion of newly present accounts with
-empty storage inventory, and deletion of settled absent accounts are implemented.
-This is not a complete block transition: system operations, slot-bearing creation,
-and complete effect
+empty or derived storage inventory, and deletion of settled absent accounts are implemented.
+This is not a complete block transition: system operations and complete effect
 coverage/refinement remain separate obligations. -/
 namespace EVMCleanroom.SparseSettlement
 
@@ -89,6 +88,46 @@ theorem inserted_account_checked (a : Keccak.Acceptance) (state : SparseSequence
       out.checked.newProof = .ok (some out.encoded) :=
   ⟨out.encoding, out.checked.oldChecked, out.checked.newChecked⟩
 
+/-- Construct new storage from authenticated absence (an empty initial trie).
+    Only values in the actual settled inventory are inserted. -/
+def projectNewSlots (a : Keccak.Acceptance) (state : SparseSequence.State a)
+    (slots : List Slot) : Except SparseReplace.Error (SparseSequence.State a) :=
+  slots.foldlM (fun acc slot => projectSlot a acc ({ key := slot.key, value := 0 }, slot)) state
+
+structure NewStorageAccountChecked (a : Keccak.Acceptance) (state : SparseSequence.State a)
+    (w : WitnessAccount) where
+  storage : SparseSequence.State a
+  encoded : Array UInt8
+  encoding : accountBytes a w storage.root = .ok encoded
+  checked : SparseInsert.Checked a { state with store := storage.store }
+    (WitnessAdmission.accountKey a w.address) encoded
+
+def insertNewAccountWithStorage (a : Keccak.Acceptance) (state : SparseSequence.State a)
+    (w : WitnessAccount) : Except SparseReplace.Error (NewStorageAccountChecked a state w) := do
+  if !w.present || !w.valid then throw (.internal "new-account-shape")
+  if w.code.size > WitnessAdmission.maxCodeBytes ||
+      !TransactionList.countFits maxKeysPerAccount w.storage then throw .resourceLimit
+  let storage ← projectNewSlots a { root := MPT.emptyRoot a, store := state.store } w.storage
+  match h : accountBytes a w storage.root with
+  | .error why => throw why
+  | .ok encoded =>
+    let checked ← SparseInsert.insert a { state with store := storage.store }
+      (WitnessAdmission.accountKey a w.address) encoded
+    return { storage, encoded, encoding := h, checked }
+
+/-- Kind: executable account insertion linkage.
+    Says: the outer leaf binds the actual account encoding with the constructed
+    storage root, with checked old absence and new membership.
+    Does not say: the storage inventory is complete or the trie is canonical. -/
+theorem inserted_storage_account_checked (a : Keccak.Acceptance) (state : SparseSequence.State a)
+    (w : WitnessAccount) (out : NewStorageAccountChecked a state w)
+    (_h : insertNewAccountWithStorage a state w = .ok out) :
+    accountBytes a w out.storage.root = .ok out.encoded ∧
+    MPT.lookup a state.root (WitnessAdmission.accountKey a w.address) out.checked.oldProof = .ok none ∧
+    MPT.lookup a out.checked.next.root (WitnessAdmission.accountKey a w.address)
+      out.checked.newProof = .ok (some out.encoded) :=
+  ⟨out.encoding, out.checked.oldChecked, out.checked.newChecked⟩
+
 /-- Deletion binds the exact old account encoding to authenticated membership
 and proves absence under the new root. The discarded storage subtree need
 not be opened. This is not a proof of the execution engine's deletion policy. -/
@@ -128,14 +167,21 @@ def projectAccount (a : Keccak.Acceptance) (state : SparseSequence.State a)
     (pair : WitnessAccount × WitnessAccount) :
     Except SparseReplace.Error (SparseSequence.State a) := do
   let (old, new) := pair
-  if old.address != new.address || old.storage.map (·.key) != new.storage.map (·.key) then
+  if old.address != new.address ||
+      old.storage.map (·.key) != (new.storage.take old.storage.length).map (·.key) then
     throw (.internal "account-inventory")
+  if !TransactionList.countFits maxKeysPerAccount new.storage then throw .resourceLimit
+  let extra := new.storage.drop old.storage.length
   if new.code.size > WitnessAdmission.maxCodeBytes then throw .resourceLimit
   if !new.valid then throw (.internal "settled-account-shape")
   if !old.present then
     if !new.present then return state
-    let inserted ← insertNewAccount a state new
-    return inserted.checked.next
+    if new.storage.isEmpty then
+      let inserted ← insertNewAccount a state new
+      return inserted.checked.next
+    else
+      let inserted ← insertNewAccountWithStorage a state new
+      return inserted.checked.next
   let key := WitnessAdmission.accountKey a old.address
   let selected ← SparseReplace.fromMPT (MPTPathStore.select a state.store state.root key)
   let raw ← match selected.value with
@@ -148,8 +194,11 @@ def projectAccount (a : Keccak.Acceptance) (state : SparseSequence.State a)
   if !new.present then
     let deleted ← deleteOldAccount a state old leaf.storageRoot raw
     return deleted.checked.next
+  if !extra.isEmpty && leaf.storageRoot != MPT.emptyRoot a then
+    throw (.unsupported "expanded-nonempty-storage")
   let storage : SparseSequence.State a := { root := leaf.storageRoot, store := state.store }
   let storage ← (old.storage.zip new.storage).foldlM (projectSlot a) storage
+  let storage ← projectNewSlots a storage extra
   let value ← accountBytes a new storage.root
   if value = raw then return { state with store := storage.store }
   let out ← SparseSequence.step a { state with store := storage.store } { key, old := raw, value }
@@ -216,6 +265,7 @@ theorem slot_unchanged (a : Keccak.Acceptance) (state : SparseSequence.State a)
     (slot : Slot) : projectSlot a state (slot, slot) = .ok state := by
   simp [projectSlot] <;> rfl
 
+#print axioms inserted_storage_account_checked
 #print axioms inserted_account_checked
 #print axioms deleted_account_checked
 #print axioms projected_source

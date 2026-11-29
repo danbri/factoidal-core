@@ -73,16 +73,20 @@ def preflight (p : Input) : Except Failure Unit :=
       p.initialWitnesses.all WitnessAccount.valid) then .error (.indeterminate .invalidWitness)
   else .ok ()
 
-/-- Refresh covered values from the actual settled world. The address and slot
-    inventory stay fixed; no new state witness is accepted from the host. -/
+/-- Refresh covered values from the actual settled world. Addresses remain
+    fixed; new keys come only from the selected world's creation write journal. -/
 def refreshWitness (world : World.TxWorld) (w : WitnessAccount) : WitnessAccount :=
   let account := world.accounts w.address
+  let extra := world.createdSlotWrites.filterMap (fun (address, key) =>
+    if address == w.address && !w.storage.any (fun slot => slot.key == key) then
+      some ({ key, value := account.storage key } : Slot)
+    else none)
   { address := w.address
     present := CallValue.accountAlive account
     balance := account.balance
     nonce := account.nonce
     code := account.code
-    storage := w.storage.map (fun slot => { key := slot.key, value := account.storage slot.key }) }
+    storage := w.storage.map (fun slot => { key := slot.key, value := account.storage slot.key }) ++ extra }
 
 def refreshWitnesses (world : World.TxWorld) (ws : List WitnessAccount) : List WitnessAccount :=
   ws.map (refreshWitness world)
@@ -184,8 +188,11 @@ def initial (p : Input) : Cursor := { witnesses := p.initialWitnesses }
 def advance (cursor : Cursor) (entry : Entry) (step : Transition) : Except Failure Cursor :=
   let bytes := cursor.observationBytes + observationBytes step
   if bytes > maxObservationBytes then .error (.indeterminate (.frame .resourceLimit))
-  else .ok {
-    witnesses := refreshWitnesses step.result.world cursor.witnesses
+  else
+    let witnesses := refreshWitnesses step.result.world cursor.witnesses
+    if witnessResources witnesses then .error (.indeterminate (.frame .resourceLimit))
+    else .ok {
+    witnesses
     gasUsed := cursor.gasUsed + step.result.charge.used
     blobGasUsed := cursor.blobGasUsed + step.blobGasUsed
     receiptsRev := receiptOf entry step :: cursor.receiptsRev
