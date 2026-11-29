@@ -192,12 +192,12 @@ def advance (cursor : Cursor) (entry : Entry) (step : Transition) : Except Failu
     let witnesses := refreshWitnesses step.result.world cursor.witnesses
     if witnessResources witnesses then .error (.indeterminate (.frame .resourceLimit))
     else .ok {
-    witnesses
-    gasUsed := cursor.gasUsed + step.result.charge.used
-    blobGasUsed := cursor.blobGasUsed + step.blobGasUsed
-    receiptsRev := receiptOf entry step :: cursor.receiptsRev
-    observationBytes := bytes
-    index := cursor.index + 1 }
+      witnesses
+      gasUsed := cursor.gasUsed + step.result.charge.used
+      blobGasUsed := cursor.blobGasUsed + step.blobGasUsed
+      receiptsRev := receiptOf entry step :: cursor.receiptsRev
+      observationBytes := bytes
+      index := cursor.index + 1 }
 
 structure IndexedFailure where
   index : Nat

@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'formal/lean4/evm-cleanroom/EVMCleanroom/SparseSettlement*.lean'
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/World.lean'
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/CallOpcode.lean'
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/TransactionList.lean'
       - 'formal/lean4/evm-cleanroom/EVMCleanroom/SparseInsert.lean'
       - 'formal/lean4/evm-cleanroom/EVMCleanroom/SparseDelete.lean'
       - 'formal/lean4/evm-cleanroom/lakefile-sparse-settlement.toml'
@@ -39,16 +42,17 @@ jobs:
           ulimit -v 4194304
           test "$(cat evm-cleanroom/lean-toolchain)" = leanprover/lean4:v4.33.1
           git rev-parse HEAD HEAD^{tree}
-          git ls-tree -r HEAD -- evm-cleanroom/EVMCleanroom/SparseDelete.lean evm-cleanroom/EVMCleanroom/SparseInsert.lean evm-cleanroom/EVMCleanroom/SparseSettlement.lean evm-cleanroom/EVMCleanroom/SparseSettlementProbe.lean evm-cleanroom/EVMCleanroom/SparseSequence.lean evm-cleanroom/EVMCleanroom/SignedTransaction.lean evm-cleanroom/EVMCleanroom/WitnessAdmission.lean evm-cleanroom/EVMCleanroom/SparseReplace.lean evm-cleanroom/EVMCleanroom/MPTPathStore.lean evm-cleanroom/EVMCleanroom/MPT.lean evm-cleanroom/EVMCleanroom/CanonicalRLP.lean evm-cleanroom/EVMCleanroom/Keccak.lean evm-cleanroom/lakefile-sparse-settlement.toml
+          git ls-tree -r HEAD -- evm-cleanroom/EVMCleanroom/World.lean evm-cleanroom/EVMCleanroom/CallOpcode.lean evm-cleanroom/EVMCleanroom/TransactionList.lean evm-cleanroom/EVMCleanroom/SparseDelete.lean evm-cleanroom/EVMCleanroom/SparseInsert.lean evm-cleanroom/EVMCleanroom/SparseSettlement.lean evm-cleanroom/EVMCleanroom/SparseSettlementProbe.lean evm-cleanroom/EVMCleanroom/SparseSequence.lean evm-cleanroom/EVMCleanroom/SignedTransaction.lean evm-cleanroom/EVMCleanroom/WitnessAdmission.lean evm-cleanroom/EVMCleanroom/SparseReplace.lean evm-cleanroom/EVMCleanroom/MPTPathStore.lean evm-cleanroom/EVMCleanroom/MPT.lean evm-cleanroom/EVMCleanroom/CanonicalRLP.lean evm-cleanroom/EVMCleanroom/Keccak.lean evm-cleanroom/lakefile-sparse-settlement.toml
           flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml build evm-sparse-settlement-probe evm-raw-signed
           flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/SparseSettlement.lean" 2>&1 | tee "$RUNNER_TEMP/sparse-axioms.txt"
           flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/SparseInsert.lean" 2>&1 | tee -a "$RUNNER_TEMP/sparse-axioms.txt"
           flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/SparseDelete.lean" 2>&1 | tee -a "$RUNNER_TEMP/sparse-axioms.txt"
+          flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/World.lean" 2>&1 | tee -a "$RUNNER_TEMP/sparse-axioms.txt"
           python3 - <<'PY'
           import os,re
           from pathlib import Path
           log=Path(os.environ["RUNNER_TEMP"],"sparse-axioms.txt").read_text()
-          for module,name in (("SparseSettlement","inserted_account_checked"),("SparseSettlement","deleted_account_checked"),("SparseSettlement","projected_source"),("SparseSettlement","slot_unchanged"),("SparseInsert","insert_checked"),("SparseInsert","walk_zero"),("SparseDelete","delete_checked"),("SparseDelete","finish_nil")):
+          for module,name in (("World","rememberCreatedSlot_recorded"),("World","rememberCreatedSlot_full"),("SparseSettlement","inserted_storage_account_checked"),("SparseSettlement","inserted_account_checked"),("SparseSettlement","deleted_account_checked"),("SparseSettlement","projected_source"),("SparseSettlement","slot_unchanged"),("SparseInsert","insert_checked"),("SparseInsert","walk_zero"),("SparseDelete","delete_checked"),("SparseDelete","finish_nil")):
               lines=[line for line in log.splitlines() if f"EVMCleanroom.{module}.{name}'" in line]
               assert len(lines)==1, (name,lines)
               line=lines[0]
@@ -110,6 +114,7 @@ jobs:
           assert native["signedOccurrences"] == 344 and native["rootComparisons"] == 30 and len(native["structuralRefusals"]) == 0 and len(native["executionRefusals"]) == 6 and native["controls"] == 5,native
           assert len(native["accountLifecycle"]) == 2 and sum(c["occurrences"] for c in native["accountLifecycle"]) == 1 and native["lifecycleControls"] == 2,native
           assert len(native["deletionLifecycle"]) == 1 and native["deletionLifecycle"][0]["occurrences"] == 1 and native["deletionControls"] == 2,native
+          assert len(native["storageLifecycle"]) == 2 and sum(c["occurrences"] for c in native["storageLifecycle"]) == 2 and native["storageLifecycleControls"] == 6,native
           assert native["baselineSha256"] == hashlib.sha256(Path(".lake/build/bin/evm-raw-signed").read_bytes()).hexdigest()
           PY
       - uses: actions/upload-artifact@v4

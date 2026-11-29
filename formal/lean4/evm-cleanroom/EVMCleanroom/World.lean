@@ -165,7 +165,17 @@ theorem rememberCreatedSlot_recorded (w next : TxWorld) (address key : Nat)
     · cases h
       simp
 
+/-- Kind: resource boundary.
+    Says: a new key beyond the transaction-local journal cap is refused.
+    Does not say: this cap is an Ethereum consensus limit. -/
+theorem rememberCreatedSlot_full (w : TxWorld) (address key : Nat)
+    (hFresh : (address, key) ∉ w.createdSlotWrites)
+    (hFull : maxCreatedSlotWrites ≤ w.createdSlotWrites.length) :
+    rememberCreatedSlot w address key = .error .resourceLimit := by
+  simp [rememberCreatedSlot, hFresh, hFull]
+
 #print axioms rememberCreatedSlot_recorded
+#print axioms rememberCreatedSlot_full
 
 /-- Replace one account while keeping transaction-original storage and context. -/
 def putAccount (w : TxWorld) (address : Nat) (account : Account) : TxWorld :=

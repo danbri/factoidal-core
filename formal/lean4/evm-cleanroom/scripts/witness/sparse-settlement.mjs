@@ -36,6 +36,7 @@ try {
   let signedOccurrences=0,controls=0
   const accountLifecycle=[];let lifecycleControls=0
   const deletionLifecycle=[];let deletionControls=0
+  const storageLifecycle=[];let storageLifecycleControls=0
   for(const test of tests){
     const input=request(test);signedOccurrences+=input.transactions.length
     const baseline=call(signed,'--raw-signed-list',input)
@@ -150,6 +151,63 @@ try {
         deletionControls++
       }
     }
+    // CREATE initcode writes slot 2, which is not in the supplied account
+    // inventory. Both absent and prefunded targets must retain the write.
+    if(test.id==='single-blobhash')for(const funded of [false,true]){
+      const creator='193',beneficiary='196'
+      const created=bytesToBigInt(keccak(RLP.encode([fixed(193n,20),nat(1n)])).slice(12)).toString()
+      assert.equal(created,'1282900946827683926337994319681257826831656668961')
+      const initial=clone(test.baseline.accounts)
+      const code='65602a600255005f526006601a5ff05000'
+      initial.find(a=>a.address===creator).codeHex=code
+      const target={address:created,exists:funded,balance:funded?'13':'0',nonce:'0',codeHex:'',storage:[]}
+      initial.push(target)
+      const expected=clone(initial)
+      const sender=expected.find(a=>a.address===test.baseline.transactions[0].transaction.sender)
+      assert.equal(sender.nonce,'7')
+      sender.balance='999999999493276';sender.nonce='8'
+      const parent=expected.find(a=>a.address===creator)
+      parent.balance='5007';parent.nonce='2'
+      expected.find(a=>a.address===beneficiary).balance='225398'
+      expected[expected.length-1]={...target,exists:true,nonce:'1',storage:[{key:'2',value:'42'}]}
+      const hidden={address:'500',exists:true,balance:'3',nonce:'1',codeHex:'',storage:[]}
+      const pre=await buildStateWitness([...initial,hidden])
+      const post=await buildStateWitness([...expected,hidden])
+      const pins=funded?[
+        '9b6ff29efcb3081d6e4e18a82b6fe7ad1252538446d1bb9b0817a4e85bceb0d9',
+        '6df9f5bc6c2e7ece6a43a90c7ddc5272d31bec8230732edcf69e69943b3e2851'
+      ]:[
+        '018565f7d24c9f858b0129f880b8b8336f20b21361a9c5bf6e0a0b90818144f9',
+        '1cde9b8a50a0b8534e57d0547108da473cb027d4f2869987f2f8ef8821c21f0f'
+      ]
+      assert.deepEqual([pre.stateRoot,post.stateRoot],pins)
+      // Independently demonstrate that dropping the slot or changing its value
+      // changes the root, so matching the root cannot conceal a lost write.
+      for(const storage of [[],[{key:'2',value:'43'}]]){
+        const wrong=clone(expected);wrong[wrong.length-1].storage=storage
+        assert.notEqual((await buildStateWitness([...wrong,hidden])).stateRoot,post.stateRoot)
+        storageLifecycleControls++
+      }
+      const variant=clone(input)
+      variant.accounts=pre.accounts.filter(a=>a.address!==hidden.address)
+      assert.deepEqual(variant.accounts.find(a=>a.address===created).storage,[])
+      variant.parentHeader[3]=pre.stateRoot
+      variant.childHeader[0]=hex(keccak(RLP.encode(variant.parentHeader.map(bytes))))
+      variant.childHeader[10]=hex(nat(75129n))
+      const settled=call(signed,'--raw-signed-list',variant)
+      assert.equal(settled.status,baseline.status)
+      assert.deepEqual(settled.accounts,expected)
+      assert.equal(settled.receipts.length,1)
+      assert.equal(String(settled.receipts[0].gasUsed),'75129')
+      assert.equal(String(settled.receipts[0].beneficiaryTip),'225387')
+      assert.equal(String(settled.receipts[0].blobGasUsed),'131072')
+      assert.deepEqual(call(probe,'--project-signed-list',variant),{status:'projected',root:post.stateRoot})
+      storageLifecycle.push({funded,initialRoot:pre.stateRoot,root:post.stateRoot,occurrences:variant.transactions.length})
+      const missing=clone(variant);missing.accounts=missing.accounts.filter(a=>a.address!==created)
+      const refused=call(probe,'--project-signed-list',missing)
+      assert.equal(refused.status,'indeterminate');assert(!('root' in refused))
+      storageLifecycleControls++
+    }
     const boundary=structural(test.baseline.accounts,baseline.accounts)
     if(boundary){
       assert.deepEqual(actual,{status:'projectionRefused',reason:'unsupported:'+boundary},test.id)
@@ -182,5 +240,7 @@ try {
   assert.equal(accountLifecycle.length,2);assert.equal(lifecycleControls,2)
   assert.equal(accountLifecycle.reduce((n,c)=>n+c.occurrences,0),1)
   assert.equal(deletionLifecycle.length,1);assert.equal(deletionLifecycle[0].occurrences,1);assert.equal(deletionControls,2)
-  console.log(JSON.stringify({accountLifecycle,lifecycleControls,deletionLifecycle,deletionControls,signedOccurrences,rootComparisons:roots.length,structuralRefusals:refusals,executionRefusals,controls,roots,executableSha256:digest(readFileSync(probe)),baselineSha256:digest(readFileSync(signed))}))
+  assert.equal(storageLifecycle.length,2);assert.equal(storageLifecycleControls,6)
+  assert.equal(storageLifecycle.reduce((n,c)=>n+c.occurrences,0),2)
+  console.log(JSON.stringify({accountLifecycle,lifecycleControls,deletionLifecycle,deletionControls,storageLifecycle,storageLifecycleControls,signedOccurrences,rootComparisons:roots.length,structuralRefusals:refusals,executionRefusals,controls,roots,executableSha256:digest(readFileSync(probe)),baselineSha256:digest(readFileSync(signed))}))
 }finally{rmSync(dir,{recursive:true,force:true})}
