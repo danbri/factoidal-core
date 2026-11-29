@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure interleaved desktop startup and optional X11 input during rendering."""
+"""Measure interleaved desktop startup and optional desktop input during rendering."""
 
 import argparse
 from collections import deque
@@ -64,7 +64,34 @@ def x11_click(window):
     return started
 
 
-def measure_window(command, environment, frame_type, timeout, expected_engine=None, clicks=0, frames=0):
+def mac_input_probe(path, host):
+    from ctypes import CDLL, POINTER, c_double, c_int, c_ubyte
+
+    library = CDLL(str(path))
+    library.probe_click.argtypes = c_int, c_double
+    library.probe_swatch.argtypes = c_int, c_double, POINTER(c_ubyte)
+    # These AppKit window points include the title bar and the Deno browser chrome.
+    button_y, swatch_y = (95, 175) if host == "deno" else (58, 98)
+
+    def swatch(pid):
+        pixel = (c_ubyte * 3)()
+        return bytes(pixel) if library.probe_swatch(pid, swatch_y, pixel) else b""
+
+    def click(pid):
+        started = time.perf_counter()
+        if not library.probe_click(pid, button_y):
+            raise RuntimeError("the Foafnaut benchmark window must stay in front")
+        return started
+
+    def window_pid(pid):
+        return pid
+
+    return window_pid, swatch, click
+
+
+def measure_window(command, environment, frame_type, timeout, expected_engine=None,
+                   clicks=0, frames=0, mac_probe=None):
+    find_window, read_swatch, send_click = mac_probe or (x11_window, x11_swatch, x11_click)
     tail = deque(maxlen=24)
     started = time.perf_counter()
     process = subprocess.Popen(
@@ -90,7 +117,7 @@ def measure_window(command, environment, frame_type, timeout, expected_engine=No
                     break
                 now = time.perf_counter()
                 if now >= next_poll:
-                    last_pixel = x11_swatch(window)
+                    last_pixel = read_swatch(window)
                     sampled = time.perf_counter()
                     colour_index = (len(pointer_latencies) + int(click_started is not None)) % 2
                     colour = SWATCH_COLOURS[colour_index]
@@ -100,7 +127,7 @@ def measure_window(command, environment, frame_type, timeout, expected_engine=No
                             if len(pointer_latencies) == clicks:
                                 next_poll = math.inf
                                 continue
-                        click_started = x11_click(window)
+                        click_started = send_click(window)
                     next_poll = time.perf_counter() + PIXEL_POLL_SECONDS
                 if not selector.select(min(remaining, next_poll - now)):
                     continue
@@ -123,6 +150,8 @@ def measure_window(command, environment, frame_type, timeout, expected_engine=No
                         if record.get("presented") is not True:
                             continue
                         if result is None:
+                            if mac_probe and (record["width"], record["height"]) != (960, 480):
+                                raise RuntimeError("the Mac input fixture needs a 2× Retina window")
                             result = {
                                 "spawnToPresentReportMs": (received - started) * 1000,
                                 "firstFrameMs": record["totalMs"],
@@ -137,7 +166,7 @@ def measure_window(command, environment, frame_type, timeout, expected_engine=No
                                 break
                             # Start only after the animated fixture has presented extra frames.
                             if clicks and window is None and len(frame_times) >= 3:
-                                window = x11_window(process.pid)
+                                window = find_window(process.pid)
                                 next_poll = time.perf_counter()
     finally:
         peak_rss = stop_and_reap(process)
@@ -195,13 +224,17 @@ def main():
     parser.add_argument("--timeout", type=float, default=30)
     parser.add_argument("--frames", type=int, default=0,
                         help="collect at least this many frames after the first present")
-    parser.add_argument("--x11-clicks", type=int, default=0,
+    parser.add_argument("--clicks", "--x11-clicks", type=int, default=0,
                         help="click the active input-latency fixture this many times per launch")
+    parser.add_argument("--mac-probe", type=Path,
+                        help="use the compiled Mac input probe in place of X11")
     args = parser.parse_args()
-    if args.runs < 1 or args.timeout <= 0 or min(args.x11_clicks, args.frames) < 0:
-        parser.error("runs and timeout must be positive, x11-clicks and frames cannot be negative")
-    if args.x11_clicks and not os.environ.get("DISPLAY"):
-        parser.error("--x11-clicks needs an X11 display")
+    if args.runs < 1 or args.timeout <= 0 or min(args.clicks, args.frames) < 0:
+        parser.error("runs and timeout must be positive, clicks and frames cannot be negative")
+    if args.mac_probe and (sys.platform != "darwin" or not args.clicks):
+        parser.error("--mac-probe requires macOS and --clicks")
+    if args.clicks and not args.mac_probe and not os.environ.get("DISPLAY"):
+        parser.error("--clicks needs an X11 display or --mac-probe")
     rust, deno, engine, window, fixture = (
         str(path.resolve(strict=True)) for path in
         (args.rust, args.deno, args.engine, args.window_library, args.fixture)
@@ -219,6 +252,10 @@ def main():
     environment = {**os.environ, "FOAFNAUT_NATIVE_PERF": "1", "FOAFNAUT_AUDIO_SINK": "null"}
     observations = {name: [] for name in commands}
     dimensions = set()
+    mac_probes = {
+        host: mac_input_probe(args.mac_probe.resolve(strict=True), host)
+        for host in commands
+    } if args.mac_probe else {}
     with open("/tmp/foafnaut-timing.lock", "a+b") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         before = os.getloadavg()
@@ -227,7 +264,7 @@ def main():
                 result = measure_window(
                     commands[name], environment, kinds[name], args.timeout,
                     expected_engine=engine_sha if name == "deno" else None,
-                    clicks=args.x11_clicks, frames=args.frames,
+                    clicks=args.clicks, frames=args.frames, mac_probe=mac_probes.get(name),
                 )
                 if index:
                     observations[name].append(result)

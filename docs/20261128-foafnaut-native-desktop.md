@@ -293,21 +293,60 @@ after was 3.45 and 2.92 for the first set and 1.80 and 2.94 for the second.
 Run the first-frame harness with the animated fixture and `--frames 25`
 to reproduce this measurement.
 
-## Pointer release during continuous rendering
+## Visible input during continuous rendering
 
-The Rust performance trace records a pointer release when its engine
-turn supplies updated commands. It reads the platform event clock after
-the next present returns. The first paired run collected no Deno queued-release
-samples during continuous rendering. The comparison harness now opens
-the same 108-tile animated fixture in both hosts, waits for three
-additional presented frames, then issues one X11 click at a time and
-observes the resulting red-to-blue or blue-to-red swatch. It reports
-host frame durations and elapsed time from launching the click command
-to observing the expected pixel, with 20 clicks per launch and five
-measured launches per host. This latency includes input injection and
-pixel sampling. Host queue-to-present traces remain separate diagnostics.
-The [paired pixel benchmark](https://github.com/danbri/factoidal-builds/actions/runs/46265451702)
-uses the verified engine and packaged Deno baseline.
+The harness opens the same 108-tile animated fixture in both hosts, waits
+for three additional presented frames, then issues one native click at a
+time. It observes the red-to-blue and blue-to-red swatch changes. This
+elapsed time includes synthetic input delivery and compositor capture.
+There are 20 clicks per launch and five interleaved measured launches per
+host, plus a warm-up. Host queue-to-present traces remain diagnostic.
+
+The [Linux startup data](https://github.com/danbri/factoidal-builds/actions/runs/46299513127/artifacts/15325701244)
+and [Linux input and render data](https://github.com/danbri/factoidal-builds/actions/runs/46299513127/artifacts/15325476630)
+use Xvfb, llvmpipe and 480 × 240 backing pixels. Both hosts used the
+verified engine at `5364aadfd4ef` and Mesa immediate presentation, an
+opt-in CI diagnostic after repeated stalls in the default mode.
+In the separate startup run, medians were 1,243.4 ms and 865.0 ms to
+first present report, and 406.6 MiB and 289.1 MiB peak RSS, for Deno
+and Rust respectively. The Linux window smoke in the same CI run
+used its normal presentation settings and passed.
+
+| Host and measure | Samples | p50 | p95 | p99 | Maximum |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Linux Deno frame | 310 | 46.0 ms | 95.5 ms | 111.6 ms | 129.8 ms |
+| Linux Rust frame | 214 | 34.4 ms | 38.1 ms | 38.9 ms | 39.2 ms |
+| Linux Deno click to pixel | 100 | 169.8 ms | 210.9 ms | 221.8 ms | 293.7 ms |
+| Linux Rust click to pixel | 100 | 266.3 ms | 346.6 ms | 433.4 ms | 449.1 ms |
+| Mac Deno frame | 246 | 10.4 ms | 25.0 ms | 27.5 ms | 29.2 ms |
+| Mac Rust frame | 329 | 8.6 ms | 9.4 ms | 11.5 ms | 15.7 ms |
+| Mac Deno click to pixel | 100 | 99.6 ms | 139.8 ms | 145.9 ms | 155.8 ms |
+| Mac Rust click to pixel | 100 | 79.9 ms | 143.0 ms | 150.2 ms | 150.6 ms |
+
+The Mac used Metal with a 960 × 480 backing window and the same engine. The
+Rust executable and its libraries came from the verified Finder package.
+Median peak RSS during that run was 451.5 MiB for Deno and 235.9 MiB
+for Rust.
+Core Graphics delivered clicks and captured a single composited point.
+The front window must belong to the benchmark process before every click.
+Build the local probe and use the same harness arguments as for the first
+present run, with the animated fixture, `--clicks 20` and `--mac-probe`:
+
+```sh
+clang -dynamiclib -framework CoreGraphics -framework CoreFoundation \
+  labs/demos/foafnaut/native-desktop/bench-macos-probe.c -o /tmp/foafnaut-mac-probe.dylib
+```
+
+Use `--mac-probe /tmp/foafnaut-mac-probe.dylib` from a Retina desktop
+session whose benchmark process has Screen Recording and input permissions.
+
+## Updated Apple Silicon Finder package
+
+CI published the app built at `159ba1fb7`, with the verified `5364aadfd4ef`
+engine and pipeline reuse. The extracted package passed its SHA-256
+manifest, strict app signature verification, render-plan ABI and scripted
+click, timer and session-isolation checks on the shared Mac.
+[Apple Silicon CI archive](https://github.com/danbri/factoidal-builds/actions/runs/46305973185/artifacts/15327887263)
 
 ## Linux window systems
 
