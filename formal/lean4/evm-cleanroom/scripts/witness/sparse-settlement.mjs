@@ -217,6 +217,47 @@ try {
       roots.push({id:test.id,root:actual.root})
     }
   }
+  // Independently pinned EIP-7610 collision expectations. Opening a zero slot
+  // or a nonzero slot must not change the result for the same authenticated root.
+  const collisionCases=[]
+  const seed=tests.find(t=>t.id==='single-blobhash')
+  const creator='193', created='1282900946827683926337994319681257826831656668961'
+  for(const [id,slots,opened] of [
+    ['empty-unopened',[],[]],
+    ['hidden-unopened',[{key:'2',value:'42'}],[]],
+    ['hidden-zero-opened',[{key:'1',value:'0'},{key:'2',value:'42'}],['1']],
+    ['visible-nonzero',[{key:'2',value:'42'}],['2']]
+  ]){
+    const collision=slots.length>0
+    const initial=clone(seed.baseline.accounts)
+    initial.find(a=>a.address===creator).codeHex='65602a600255005f526006601a5ff05000'
+    initial.push({address:created,exists:true,balance:'13',nonce:'0',codeHex:'',storage:slots})
+    const hidden={address:'500',exists:true,balance:'3',nonce:'1',codeHex:'',storage:[]}
+    const pre=await buildStateWitness([...initial,hidden])
+    const prePin=collision?'4f7dc4e4d608d7da34513e1faeeb92a108ce771e521de8f173b270d4e936747b':'9b6ff29efcb3081d6e4e18a82b6fe7ad1252538446d1bb9b0817a4e85bceb0d9'
+    const postPin=collision?'a7f73dd571f61ce1277f0f58a268b023c609c8eab64390f6033e22bea556ca7e':'6df9f5bc6c2e7ece6a43a90c7ddc5272d31bec8230732edcf69e69943b3e2851'
+    assert.equal(pre.stateRoot,prePin,id+' independent pre-root')
+    const variant=request(seed)
+    variant.accounts=pre.accounts.filter(a=>a.address!==hidden.address)
+    const target=variant.accounts.find(a=>a.address===created)
+    target.storage=target.storage.filter(s=>opened.includes(s.key))
+    variant.parentHeader[3]=pre.stateRoot
+    variant.childHeader[0]=hex(keccak(RLP.encode(variant.parentHeader.map(bytes))))
+    variant.childHeader[10]=hex(nat(collision?99268n:75129n))
+    const settled=call(signed,'--raw-signed-list',variant)
+    const projected=call(probe,'--project-signed-list',variant)
+    const receipt=settled.receipts?.[0]
+    const actual={id,status:settled.status,gas:receipt?.gasUsed,tip:receipt?.beneficiaryTip,nonce:settled.accounts?.find(a=>a.address===created)?.nonce,projected}
+    console.error(JSON.stringify({residualCollision:actual}))
+    assert.equal(settled.status,seed.expected.status,id)
+    assert.equal(String(receipt.gasUsed),collision?'99268':'75129',id)
+    assert.equal(String(receipt.beneficiaryTip),collision?'297804':'225387',id)
+    assert.equal(String(receipt.blobGasUsed),'131072',id)
+    assert.equal(actual.nonce,collision?'0':'1',id)
+    assert.deepEqual(projected,{status:'projected',root:postPin},id)
+    collisionCases.push(actual)
+  }
+  assert.equal(collisionCases.length,4)
   assert.equal(tests.length,36);assert.equal(signedOccurrences,344)
   assert.equal(executionRefusals.length,6)
   assert.equal(roots.length+refusals.length,30)
@@ -242,5 +283,5 @@ try {
   assert.equal(deletionLifecycle.length,1);assert.equal(deletionLifecycle[0].occurrences,1);assert.equal(deletionControls,2)
   assert.equal(storageLifecycle.length,2);assert.equal(storageLifecycleControls,6)
   assert.equal(storageLifecycle.reduce((n,c)=>n+c.occurrences,0),2)
-  console.log(JSON.stringify({accountLifecycle,lifecycleControls,deletionLifecycle,deletionControls,storageLifecycle,storageLifecycleControls,signedOccurrences,rootComparisons:roots.length,structuralRefusals:refusals,executionRefusals,controls,roots,executableSha256:digest(readFileSync(probe)),baselineSha256:digest(readFileSync(signed))}))
+  console.log(JSON.stringify({collisionCases,accountLifecycle,lifecycleControls,deletionLifecycle,deletionControls,storageLifecycle,storageLifecycleControls,signedOccurrences,rootComparisons:roots.length,structuralRefusals:refusals,executionRefusals,controls,roots,executableSha256:digest(readFileSync(probe)),baselineSha256:digest(readFileSync(signed))}))
 }finally{rmSync(dir,{recursive:true,force:true})}

@@ -82,7 +82,17 @@ def refreshWitness (world : World.TxWorld) (w : WitnessAccount) : WitnessAccount
     balance := account.balance
     nonce := account.nonce
     code := account.code
-    storage := w.storage.map (fun slot => { key := slot.key, value := account.storage slot.key }) }
+    storage := w.storage.map (fun slot => { key := slot.key, value := account.storage slot.key })
+    residualStorage := if CallValue.accountAlive account then w.residualStorage else false }
+
+/-- Kind: executable metadata projection.
+Says: the ordered refresh preserves residual metadata for the surviving account.
+Does not say: normative lifecycle correctness or complete authenticated storage. -/
+theorem refreshWitness_residual (world : World.TxWorld) (w : WitnessAccount) :
+    (refreshWitness world w).residualStorage =
+      (if CallValue.accountAlive (world.accounts w.address) then w.residualStorage else false) := rfl
+
+#print axioms refreshWitness_residual
 
 def refreshWitnesses (world : World.TxWorld) (ws : List WitnessAccount) : List WitnessAccount :=
   ws.map (refreshWitness world)
