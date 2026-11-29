@@ -112,3 +112,7 @@ CI passed its render-plan, headless click, session, timer and null-sink audio
 checks. The packaged window still showed black at the expected red swatch
 under Xvfb after the redraw change. The local Podman guest did not complete
 its SSH handshake, so the archive has not run under emulation on this Mac.
+
+The Linux window check captures presentation stages from the Rust host and
+prints them if the pixel check fails. The test bounds shutdown of its own
+fixture process so a stuck driver cannot delay the result.

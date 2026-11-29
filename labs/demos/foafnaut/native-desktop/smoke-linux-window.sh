@@ -13,17 +13,21 @@ if [[ ${FOAFNAUT_WINDOW_SMOKE_DISPLAY:-} != private ]]; then
 fi
 
 log=$(mktemp)
-"$1" "$2" --window "$3" >"$log" 2>&1 &
+FOAFNAUT_NATIVE_GPU_TRACE=1 "$1" "$2" --window "$3" >"$log" 2>&1 &
 host=$!
 cleanup() {
   local result=$?
-  if kill -0 "$host" 2>/dev/null; then
-    kill "$host"
-  fi
-  wait "$host" 2>/dev/null || true
   if (( result != 0 )); then
     cat "$log" >&2
   fi
+  if kill -TERM "$host" 2>/dev/null; then
+    local deadline=$((SECONDS + 3))
+    while kill -0 "$host" 2>/dev/null && (( SECONDS < deadline )); do
+      sleep 0.1
+    done
+    kill -KILL "$host" 2>/dev/null || true
+  fi
+  wait "$host" 2>/dev/null || true
   rm -f "$log"
 }
 trap cleanup EXIT

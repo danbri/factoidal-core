@@ -101,16 +101,25 @@ pub struct Gpu<'window> {
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
     config: Option<wgpu::SurfaceConfiguration>,
+    trace: bool,
 }
 
 impl<'window> Gpu<'window> {
     pub fn open(window: &'window Window) -> Result<Self> {
+        let trace = std::env::var_os("FOAFNAUT_NATIVE_GPU_TRACE").is_some();
+        if trace {
+            eprintln!("native GPU: opening surface");
+        }
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
         let surface = window.surface(&instance)?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             compatible_surface: Some(&surface),
             ..Default::default()
         }))?;
+        if trace {
+            let info = adapter.get_info();
+            eprintln!("native GPU: adapter {} ({:?})", info.name, info.backend);
+        }
         let caps = surface.get_capabilities(&adapter);
         let format = [
             wgpu::TextureFormat::Bgra8Unorm,
@@ -134,10 +143,18 @@ impl<'window> Gpu<'window> {
             queue,
             format,
             config: None,
+            trace,
         })
     }
 
+    fn trace(&self, stage: &str) {
+        if self.trace {
+            eprintln!("native GPU: {stage}");
+        }
+    }
+
     pub fn present(&mut self, engine: &Engine, scene: Scene) -> Result<()> {
+        self.trace("requesting frame plan");
         if scene.abi != "lean-svg-v1" || scene.data.iter().any(|x| !x.is_finite()) {
             return Err("invalid native scene payload".into());
         }
@@ -188,6 +205,7 @@ impl<'window> Gpu<'window> {
         }
         let error_scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result = self.draw(scene, plan);
+        self.trace("checking frame validation");
         if let Some(error) = pollster::block_on(error_scope.pop()) {
             return Err(error.into());
         }
@@ -210,10 +228,12 @@ impl<'window> Gpu<'window> {
                 alpha_mode: wgpu::CompositeAlphaMode::Opaque,
                 view_formats: vec![],
             };
+            self.trace("configuring surface");
             self.surface.configure(&self.device, &config);
             self.config = Some(config);
         }
 
+        self.trace("creating frame pipeline");
         let shader = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -286,6 +306,7 @@ impl<'window> Gpu<'window> {
                 },
             ],
         });
+        self.trace("acquiring surface texture");
         let mut texture = Some(self.surface.get_current_texture()?);
         let view = texture
             .as_ref()
@@ -346,11 +367,14 @@ impl<'window> Gpu<'window> {
                 }
                 Command::EndPass => drop(pass.take().ok_or("endPass outside pass")?),
                 Command::Submit if pass.is_none() => {
+                    self.trace("submitting frame");
                     self.queue
                         .submit([encoder.take().ok_or("duplicate submit")?.finish()]);
                 }
                 Command::Present if encoder.is_none() => {
+                    self.trace("presenting frame");
                     texture.take().ok_or("duplicate present")?.present();
+                    self.trace("frame presented");
                 }
                 _ => return Err("out-of-order native GPU command".into()),
             }
