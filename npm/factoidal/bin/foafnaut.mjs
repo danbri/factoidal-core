@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// foafnaut: start the Foafnaut web browser (macOS) in its own window.
-// This launcher only chooses, installs and starts a macOS app. All page work is in that app.
+// foafnaut: start the Foafnaut web browser in its own window.
+// The launcher chooses and starts the desktop package. The selected host does all page work.
 // Layout: $FOAFNAUT_HOME (default ~/.foafnaut), versions/<12 hex>/, current -> versions/<12 hex>,
 // config.json {"bleedingEdge":"/path/to/App.app"}.
 //
@@ -12,15 +12,17 @@
 //   foafnaut --which/--list  what runs, what is installed, what is newest
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ReleaseError, assetUrl, mainReleases } from './foafnaut-releases.mjs';
 
-const HELP = `foafnaut: the Foafnaut web browser (macOS, Apple silicon)
+const HELP = `foafnaut: the Foafnaut web browser
 
-  foafnaut [PAGE]                  open PAGE in the installed build (no network check)
+  foafnaut [PAGE]                  open PAGE in the installed macOS build (no network check)
+  foafnaut --native [PAGE]         start an extracted native package (Apple silicon or Linux x86-64)
+  foafnaut --deno [PAGE]           use the Deno build (macOS, or an extracted Linux x86-64 release)
   foafnaut --update                install the newest build of main and make it the one
                                    that runs; prints what it replaced
   foafnaut --latest [PAGE]         --update, then open PAGE
@@ -33,13 +35,19 @@ const HELP = `foafnaut: the Foafnaut web browser (macOS, Apple silicon)
 PAGE is an http(s) or file: URL or an HTML file (or --url URL, --html FILE); none opens the
 start page. --verbose prints the choice and follows the trace; --detach returns at once.
 
-App options, passed to the app: --perf-summary, --check-pixels, --wasm-engine,
+Deno app options: --perf-summary, --check-pixels, --wasm-engine,
 --native-engine PATH, --font FILE, --bitmap-font, --follow-links,
 --be-liberal-in-what-we-accept (draw pages that use features the browser skips, listing them
 in the console, Option-Command-J); more after --, and in --dev-help.
 
-Environment: FOAFNAUT_APP runs that app outright; FOAFNAUT_HOME (default ~/.foafnaut);
-GITHUB_TOKEN is used by --update if set. Trace: ~/Library/Logs/foafnaut/trace.jsonl.
+The native package accepts --url URL or --file FILE. With no page it opens its built-in page.
+Use --native --which to verify the selected package. --latest and --update use macOS Deno releases.
+FOAFNAUT_NATIVE_PACKAGE (or config.json "nativePackage") selects the directory containing
+the extracted native package and SHA256SUMS. The default is ~/.foafnaut/native.
+On Linux, --deno reads FOAFNAUT_DENO_PACKAGE (or config.json "denoPackage"), default ~/.foafnaut/deno.
+
+Environment: FOAFNAUT_APP selects the macOS Deno app; FOAFNAUT_HOME defaults to ~/.foafnaut.
+GITHUB_TOKEN is used by --update if set. Deno macOS trace: ~/Library/Logs/foafnaut/trace.jsonl.
 Old names still work: --install-latest (now --update), foafnaut-latest, foafnaut-bleedingedge.
 
 EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NOT CREATE PUBLIC SERVICES USING THIS WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW.
@@ -267,7 +275,7 @@ export function list({ env = process.env, out = (s) => console.log(s) } = {}) {
 const APP_FLAGS = ['--perf-summary', '--check-pixels', '--wasm-engine', '--bitmap-font', '--follow-links', '--idle-checks-only', '--trace-input', '--be-liberal-in-what-we-accept'];
 const APP_VALUES = ['--native-engine', '--font'];
 
-function pageArgs(page) {
+function pageArgs(page, fileFlag = '--html') {
   if (page === undefined) return [];
   if (/^https?:\/\//i.test(page)) return ['--url', page];
   // file:///abs/path is a URL; file:name.html has no // and is relative to here.
@@ -275,14 +283,15 @@ function pageArgs(page) {
   else if (/^file:/i.test(page)) page = decodeURIComponent(page.slice(5));
   const path = resolve(page);
   if (!existsSync(path)) fail(`no such file: ${page}`);
-  return ['--html', path];
+  return [fileFlag, path];
 }
 
 /** Reads the command line: {channel, action, page, verbose, detach, app_, notes}. Throws LaunchError. */
 export function parseArgs(argv, channel = 'current') {
   const split = argv.indexOf('--');
   const options = split < 0 ? argv : argv.slice(0, split);
-  const r = { channel, action: 'run', page: undefined, verbose: false, detach: false, app_: [], extra: split < 0 ? [] : argv.slice(split + 1), notes: [] };
+  const r = { channel, host: 'default', action: 'run', page: undefined, verbose: false, detach: false, app_: [], extra: split < 0 ? [] : argv.slice(split + 1), notes: [] };
+  let nativeFile = false;
   const setPage = (value) => { if (r.page !== undefined) fail('give one page'); if (value === undefined) fail('a page option needs a value'); r.page = value; };
   // Each of these picks the build or the action; two of them together have no one meaning.
   const picks = options.filter((a) => ['--latest', '--bleeding-edge', '--update', '--install-latest', '--list'].includes(a));
@@ -291,7 +300,11 @@ export function parseArgs(argv, channel = 'current') {
     const arg = options[i];
     if (arg === '--help' || arg === '-h') return { ...r, action: 'help' };
     if (arg === '--dev-help') return { ...r, action: 'dev-help' };
-    if (arg === '--latest') r.channel = 'latest';
+    if (arg === '--native' || arg === '--deno') {
+      const host = arg.slice(2);
+      if (r.host !== 'default' && r.host !== host) fail('--native and --deno can not be used together');
+      r.host = host;
+    } else if (arg === '--latest') r.channel = 'latest';
     else if (arg === '--bleeding-edge') r.channel = 'bleeding-edge';
     else if (arg === '--update') r.action = 'update';
     else if (arg === '--install-latest') { r.action = 'update'; r.notes.push('--install-latest is now called --update; it does the same'); }
@@ -302,12 +315,97 @@ export function parseArgs(argv, channel = 'current') {
     else if (arg === '--detach') r.detach = true;
     else if (arg === '--url' || arg === '--html') setPage(options[++i]);
     else if (arg.startsWith('--url=') || arg.startsWith('--html=')) setPage(arg.slice(arg.indexOf('=') + 1));
+    else if (arg === '--file' || arg.startsWith('--file=')) {
+      nativeFile = true;
+      setPage(arg === '--file' ? options[++i] : arg.slice('--file='.length));
+    }
     else if (APP_FLAGS.includes(arg)) r.app_.push(arg);
     else if (APP_VALUES.includes(arg)) { if (options[i + 1] === undefined) fail(`${arg} needs a value`); r.app_.push(arg, options[++i]); }
     else if (arg.startsWith('-')) fail(`unknown option ${arg}; see --help`);
     else setPage(arg);
   }
+  if (nativeFile && r.host !== 'native') fail('--file is a native package option; use --native or give one page');
   return r;
+}
+
+const MAC_NATIVE_FILES = ['foafnaut', 'foafnaut-native-desktop', 'libweb-render.dylib', 'libnative-window.dylib'];
+const LINUX_NATIVE_FILES = ['foafnaut', 'foafnaut-native-desktop', 'libweb-render.so', 'libnative-window.so'];
+const LINUX_DENO_FILES = ['foafnaut', 'libnative-window.so', 'BUILD-INFO.json'];
+
+async function checkDesktopPackage(dir, required) {
+  const manifest = join(dir, 'SHA256SUMS');
+  if (!existsSync(manifest)) fail(`${dir} has no SHA256SUMS; select the extracted Foafnaut CI package or release directory`);
+  try {
+    const root = realpathSync(dir);
+    const checked = new Set();
+    const digests = new Map();
+    for (const line of readFileSync(manifest, 'utf8').trimEnd().split('\n')) {
+      const entry = /^([0-9a-f]{64}) [ *](.+)$/i.exec(line);
+      if (!entry) fail(`invalid checksum entry in ${manifest}`);
+      const [, expected, name] = entry;
+      const member = relative(root, resolve(root, name));
+      if (isAbsolute(name) || !member || member === '..' || member.startsWith(`..${sep}`) || checked.has(member)) {
+        fail(`invalid checksum path in ${manifest}: ${name}`);
+      }
+      const file = realpathSync(join(root, member));
+      const resolved = relative(root, file);
+      if (isAbsolute(resolved) || resolved === '..' || resolved.startsWith(`..${sep}`) || !statSync(file).isFile()) {
+        fail(`checksum path leaves the package or is not a file: ${name}`);
+      }
+      if (!digests.has(file)) {
+        const hash = createHash('sha256');
+        for await (const bytes of createReadStream(file)) hash.update(bytes);
+        digests.set(file, hash.digest('hex'));
+      }
+      if (digests.get(file) !== expected.toLowerCase()) fail(`SHA-256 check failed for ${name}`);
+      checked.add(member);
+    }
+    for (const name of required) {
+      if (!checked.has(name)) fail(`${manifest} does not cover ${name}`);
+    }
+  } catch (error) {
+    if (error instanceof LaunchError) throw error;
+    fail(`cannot verify ${dir}: ${error.message}`);
+  }
+}
+
+async function runDesktopPackage(r, env) {
+  const { platform, arch } = process;
+  const native = r.host === 'native';
+  if (!(platform === 'darwin' && arch === 'arm64' && native) && !(platform === 'linux' && arch === 'x64')) {
+    fail(`the ${r.host} package is unavailable on ${platform}/${arch}`);
+  }
+  if (r.channel !== 'current' || !['run', 'which', 'version'].includes(r.action) || (native && r.action === 'version')) {
+    fail(`this option is unavailable with --${r.host}; use --help for package launch options`);
+  }
+  const cfg = config(env);
+  const dir = resolve(native
+    ? env.FOAFNAUT_NATIVE_PACKAGE || cfg.nativePackage || join(home(env), 'native')
+    : env.FOAFNAUT_DENO_PACKAGE || cfg.denoPackage || join(home(env), 'deno'));
+  const required = native
+    ? platform === 'darwin' ? MAC_NATIVE_FILES : LINUX_NATIVE_FILES
+    : LINUX_DENO_FILES;
+  await checkDesktopPackage(dir, required);
+  const program = join(dir, 'foafnaut');
+  if (r.action === 'which') {
+    console.log(`foafnaut: verified ${r.host} package at ${dir}`);
+    return;
+  }
+  const args = r.action === 'version' ? ['--version'] :
+    [...pageArgs(r.page, native ? '--file' : '--html'), ...r.app_, ...r.extra];
+  if (r.action === 'run') console.error(`foafnaut: starting ${r.host} package at ${dir}`);
+  if (r.detach && r.action === 'run') {
+    const child = spawn(program, args, { env, detached: true, stdio: 'ignore' });
+    await new Promise((done, reject) => {
+      child.once('spawn', done);
+      child.once('error', reject);
+    }).catch((error) => fail(`unable to start ${program}: ${error.message}`));
+    child.unref();
+    return;
+  }
+  const run = spawnSync(program, args, { env, stdio: 'inherit' });
+  if (run.error) fail(`unable to start ${program}: ${run.error.message}`);
+  process.exitCode = run.status ?? 1;
 }
 
 /** The app to run, and a line saying which it is. */
@@ -340,6 +438,10 @@ export async function main(argv, channel = 'current', env = process.env) {
     if (r.action === 'help') { process.stdout.write(HELP); return; }
     if (r.action === 'dev-help') { process.stdout.write(DEV_HELP); return; }
     for (const n of r.notes) console.error(`foafnaut: ${n}`);
+    if (r.host === 'native' || (r.host === 'deno' && process.platform === 'linux')) {
+      await runDesktopPackage(r, env);
+      return;
+    }
     if (r.action === 'list') { list({ env }); return; }
     if (r.action === 'which') { await which({ env, channel: r.channel }); return; }
     if (process.platform !== 'darwin') fail('the Foafnaut app is for macOS only; elsewhere use the Hub page in a WebGPU browser');
