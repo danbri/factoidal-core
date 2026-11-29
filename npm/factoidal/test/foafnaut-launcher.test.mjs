@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -231,4 +231,125 @@ test('Textnaut carries the same release lookup', () => {
   const textnaut = join(here, '..', '..', 'textnaut', 'lib', 'releases.mjs');
   if (!existsSync(textnaut)) return; // the installed package has no sibling
   assert.equal(readFileSync(textnaut, 'utf8'), readFileSync(join(here, '..', 'bin', 'foafnaut-releases.mjs'), 'utf8'));
+});
+
+const LAUNCHER = fileURLToPath(new URL('../bin/foafnaut.mjs', import.meta.url));
+
+function desktopFixture(t, files, { platform = 'darwin', arch = 'arm64', native = true, status = 0 } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'foafnaut-desktop-test-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, 'extracted package');
+  mkdirSync(dir);
+  const log = join(root, 'launch-args');
+  const setup = join(root, 'platform.mjs');
+  writeFileSync(setup, [
+    "import process from 'node:process';",
+    "Object.defineProperty(process, 'platform', { value: " + JSON.stringify(platform) + " });",
+    "Object.defineProperty(process, 'arch', { value: " + JSON.stringify(arch) + " });",
+  ].join('\n'));
+  for (const file of files) {
+    const content = file === 'foafnaut'
+      ? '#!/bin/sh\nprintf "%s\\n" "$@" > "$LAUNCH_ARGS"\nexit ' + status + '\n'
+      : file + '\n';
+    writeFileSync(join(dir, file), content, { mode: file === 'foafnaut' ? 0o755 : 0o644 });
+  }
+  const manifest = join(dir, 'SHA256SUMS');
+  writeFileSync(manifest, files.map((file) =>
+    digest(readFileSync(join(dir, file))) + '  ' + (native ? file : './' + file) + '\n').join(''));
+  const env = {
+    PATH: process.env.PATH, FOAFNAUT_HOME: root, LAUNCH_ARGS: log,
+    [native ? 'FOAFNAUT_NATIVE_PACKAGE' : 'FOAFNAUT_DENO_PACKAGE']: dir,
+  };
+  const run = (...args) => spawnSync(process.execPath, ['--import', setup, LAUNCHER, ...args], {
+    cwd: root, env, encoding: 'utf8',
+  });
+  return { dir, env, log, manifest, root, run };
+}
+
+const NATIVE_FILES = ['foafnaut', 'foafnaut-native-desktop'];
+const MAC_FILES = [...NATIVE_FILES, 'libweb-render.dylib', 'libnative-window.dylib'];
+const LINUX_FILES = [...NATIVE_FILES, 'libweb-render.so', 'libnative-window.so'];
+
+test('host options select explicitly and the original launcher remains the default', () => {
+  assert.equal(parseArgs([]).host, 'default');
+  assert.equal(parseArgs(['--native']).host, 'native');
+  assert.equal(parseArgs(['--deno', '--latest']).host, 'deno');
+  assert.throws(() => parseArgs(['--native', '--deno']), /can not be used together/);
+});
+
+test('the macOS native entry verifies the extracted package and forwards an HTTPS URL', (t) => {
+  const { env, log, run } = desktopFixture(t, MAC_FILES, { status: 7 });
+  env.FOAFNAUT_APP = '/missing/deno.app';
+  const result = run('--native', 'https://example.org/path?q=one&b=two');
+  assert.equal(result.status, 7, result.stderr);
+  assert.match(result.stderr, /starting native package/);
+  assert.equal(readFileSync(log, 'utf8'), '--url\nhttps://example.org/path?q=one&b=two\n');
+});
+
+test('the Linux native entry reads config.json and uses the native file argument', (t) => {
+  const { dir, env, log, root, run } = desktopFixture(t, LINUX_FILES, { platform: 'linux', arch: 'x64' });
+  delete env.FOAFNAUT_NATIVE_PACKAGE;
+  writeFileSync(join(root, 'config.json'), JSON.stringify({ nativePackage: dir }));
+  writeFileSync(join(root, 'page #1.html'), '<p>capture arguments</p>');
+  const result = run('--file', 'page #1.html', '--native');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(log, 'utf8'), '--file\n' + join(root, 'page #1.html') + '\n');
+  const which_ = run('--native', '--which');
+  assert.equal(which_.status, 0, which_.stderr);
+  assert.match(which_.stdout, /verified native package/);
+});
+
+test('selecting native reports a corrupt, incomplete, or missing package before executing it', (t) => {
+  const { dir, env, log, manifest, run } = desktopFixture(t, MAC_FILES);
+  const sums = readFileSync(manifest, 'utf8');
+  writeFileSync(join(dir, 'libweb-render.dylib'), 'corrupt');
+  let result = run('--native');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /SHA-256 check failed for libweb-render.dylib/);
+  writeFileSync(join(dir, 'libweb-render.dylib'), 'libweb-render.dylib\n');
+  writeFileSync(manifest, sums.split('\n').filter((line) => !line.endsWith('  foafnaut')).join('\n'));
+  result = run('--native');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /does not cover foafnaut/);
+  env.FOAFNAUT_NATIVE_PACKAGE = join(dir, 'missing');
+  result = run('--native');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /has no SHA256SUMS/);
+  assert.equal(existsSync(log), false);
+});
+
+test('a manifest entry cannot escape the package through a symlink', (t) => {
+  const { dir, log, manifest, root, run } = desktopFixture(t, MAC_FILES);
+  const outside = join(root, 'outside');
+  writeFileSync(outside, 'outside');
+  symlinkSync(outside, join(dir, 'outside'));
+  writeFileSync(manifest, readFileSync(manifest, 'utf8') + digest(Buffer.from('outside')) + '  outside\n');
+  const result = run('--native');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /checksum path leaves the package/);
+  assert.equal(existsSync(log), false);
+});
+
+test('the Linux Deno entry uses the published Linux package layout and Deno arguments', (t) => {
+  const { log, root, run } = desktopFixture(t, ['foafnaut', 'libnative-window.so', 'BUILD-INFO.json'],
+    { platform: 'linux', arch: 'x64', native: false });
+  writeFileSync(join(root, 'view.html'), '<p>view</p>');
+  const result = run('--deno', 'view.html', '--follow-links');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(log, 'utf8'), '--html\n' + join(root, 'view.html') + '\n--follow-links\n');
+});
+
+test('the default and explicit macOS Deno entries still use open and Deno page arguments', (t) => {
+  const { dir, env, log, root, run } = desktopFixture(t, MAC_FILES);
+  const app = join(dir, 'Installed Foafnaut.app');
+  mkdirSync(app);
+  writeFileSync(join(root, 'open'), '#!/bin/sh\nprintf "%s\\n" "$@" > "$LAUNCH_ARGS"\n', { mode: 0o755 });
+  env.FOAFNAUT_APP = app;
+  env.PATH = root + ':' + env.PATH;
+  const expected = '-n\n-W\n' + app + '\n--args\n--url\nhttps://example.org/\n';
+  for (const args of [[], ['--deno']]) {
+    const result = run(...args, 'https://example.org/');
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(log, 'utf8'), expected);
+  }
 });
