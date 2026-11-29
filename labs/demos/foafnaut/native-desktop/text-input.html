@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Foafnaut native text input fixture</title>
+<style>
+  body { margin: 0; }
+  input { display: block; box-sizing: border-box; width: 200px; height: 80px; }
+  #swatch { width: 120px; height: 100px; background-color: #b03030; }
+</style>
+<input id="field" aria-label="Type foaf">
+<div id="swatch"></div>
+<script>
+  const field = document.getElementById('field');
+  field.addEventListener('input', (event) => {
+    if (event.isTrusted && field.value === 'foaf') {
+      document.getElementById('swatch').style.backgroundColor = '#2050a0';
+    }
+  });
+</script>

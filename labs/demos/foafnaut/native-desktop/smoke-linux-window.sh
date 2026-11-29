@@ -2,8 +2,8 @@
 # Verify the displayed frame on an isolated X11 screen, including native mouse delivery.
 set -euo pipefail
 
-if [[ $# != 3 && $# != 4 ]]; then
-  echo "Usage: $0 RUST_HOST LIBWEB_RENDER LIBNATIVE_WINDOW [CLICK_FIXTURE_HTML]" >&2
+if [[ $# != 3 && $# != 4 && ( $# != 5 || $5 != --type ) ]]; then
+  echo "Usage: $0 RUST_HOST LIBWEB_RENDER LIBNATIVE_WINDOW [FIXTURE_HTML [--type]]" >&2
   exit 2
 fi
 
@@ -13,7 +13,7 @@ if [[ ${FOAFNAUT_WINDOW_SMOKE_DISPLAY:-} != private ]]; then
 fi
 
 launch=("$1" "$2" --window "$3")
-if (( $# == 4 )); then
+if (( $# >= 4 )); then
   launch+=(--file "$4")
 fi
 
@@ -78,5 +78,11 @@ wait_for_pixel() {
 
 wait_for_pixel 176 48 48
 xdotool mousemove --window "$window" 30 30 click 1
-wait_for_pixel 32 80 160
-echo 'PASS: the native pointer click changed the displayed Foafnaut swatch from red to blue'
+if (( $# == 5 )); then
+  xdotool type --clearmodifiers foaf
+  wait_for_pixel 32 80 160
+  echo 'PASS: trusted native text input changed the displayed Foafnaut swatch from red to blue'
+else
+  wait_for_pixel 32 80 160
+  echo 'PASS: the native pointer click changed the displayed Foafnaut swatch from red to blue'
+fi

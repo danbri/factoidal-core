@@ -178,3 +178,13 @@ the caches or building Lean. A Linux CI job waits on the exact engine
 run, with a deadline, before the package job takes a macOS runner slot.
 [Engine retry](https://github.com/danbri/factoidal-builds/actions/runs/46253274178)
 · [Dependent package](https://github.com/danbri/factoidal-builds/actions/runs/46253391379)
+
+## Committed text from the native window
+
+AppKit and SDL already emit committed Unicode text as window event 9.
+The Rust host sends that text to the engine's existing script-session key
+operation. The engine chooses focus, editing and event dispatch. The
+terminal API check confirmed that an engine hit test and click focused
+the input, the text `foaf` reached it, and its trusted input listener
+changed the swatch from red to blue. The Linux window test also types
+the text through X11 and checks the actual displayed image.

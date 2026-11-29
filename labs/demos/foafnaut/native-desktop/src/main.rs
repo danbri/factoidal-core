@@ -478,6 +478,29 @@ fn show_document(
             let Some((session, wake)) = &mut scripting else {
                 continue;
             };
+            // Both platform bridges send committed Unicode scalars as event 9.
+            // The engine decides focus, default editing and event dispatch.
+            if event.kind == 9 {
+                if let Ok(scalar) = u32::try_from(event.a)
+                    && let Some(text) = char::from_u32(scalar)
+                {
+                    let turn = page.call(
+                        "",
+                        &json!({
+                            "op":"scriptSession","action":"key","session":session,
+                            "text":text.to_string()
+                        }),
+                        size,
+                    )?;
+                    check_turn(&turn)?;
+                    wake.observe(&turn)?;
+                    if let Some(updated) = turn.get("commands") {
+                        commands = updated.clone();
+                        dirty = true;
+                    }
+                }
+                continue;
+            }
             let kind = match event.kind {
                 2 if (event.flags >> 16) & 3 == 0 => {
                     down = true;
