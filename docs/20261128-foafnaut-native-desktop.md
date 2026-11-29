@@ -272,6 +272,27 @@ There are too few launches for p99. These are software-Vulkan results
 from a GitHub runner. The Mac run uses Metal and has a different backing
 size.
 
+## Sustained Metal rendering on Apple Silicon
+
+The same 108-tile animated HTML fixture ran at 960 × 480 backing pixels
+on both hosts. Each set has five interleaved launches and 25 presented
+frames per launch after first present. These are host frame durations
+from the instrumentation in each implementation.
+
+| Host and checkpoint | Samples | p50 | p95 | p99 | Maximum |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Deno before | 125 | 5.9 ms | 10.8 ms | 19.6 ms | 20.0 ms |
+| Rust before | 125 | 10.2 ms | 14.0 ms | 15.2 ms | 16.1 ms |
+| Deno alongside the second Rust build | 125 | 6.2 ms | 13.7 ms | 18.3 ms | 18.4 ms |
+| Rust with pipeline reuse | 125 | 5.6 ms | 9.1 ms | 9.4 ms | 12.6 ms |
+
+Rust reused the previous wgpu pipeline only when the complete WGSL and
+pipeline descriptor matched. Each frame still uses the current engine
+scene data and validates its plan. The 1-minute load average before and
+after was 3.45 and 2.92 for the first set and 1.80 and 2.94 for the second.
+Run the first-frame harness with the animated fixture and `--frames 25`
+to reproduce this measurement.
+
 ## Pointer release during continuous rendering
 
 The Rust performance trace records a pointer release when its engine

@@ -64,7 +64,7 @@ def x11_click(window):
     return started
 
 
-def measure_window(command, environment, frame_type, timeout, expected_engine=None, clicks=0):
+def measure_window(command, environment, frame_type, timeout, expected_engine=None, clicks=0, frames=0):
     tail = deque(maxlen=24)
     started = time.perf_counter()
     process = subprocess.Popen(
@@ -84,7 +84,7 @@ def measure_window(command, environment, frame_type, timeout, expected_engine=No
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(process.stdout, selectors.EVENT_READ)
-            while result is None or len(pointer_latencies) < clicks:
+            while result is None or len(pointer_latencies) < clicks or len(frame_times) < frames:
                 remaining = deadline - time.perf_counter()
                 if remaining <= 0:
                     break
@@ -98,7 +98,8 @@ def measure_window(command, environment, frame_type, timeout, expected_engine=No
                         if click_started is not None:
                             pointer_latencies.append((sampled - click_started) * 1000)
                             if len(pointer_latencies) == clicks:
-                                break
+                                next_poll = math.inf
+                                continue
                         click_started = x11_click(window)
                     next_poll = time.perf_counter() + PIXEL_POLL_SECONDS
                 if not selector.select(min(remaining, next_poll - now)):
@@ -128,10 +129,12 @@ def measure_window(command, environment, frame_type, timeout, expected_engine=No
                                 "width": record["width"],
                                 "height": record["height"],
                             }
-                            if not clicks:
+                            if not clicks and not frames:
                                 break
                         else:
                             frame_times.append(record["totalMs"])
+                            if len(frame_times) == frames and len(pointer_latencies) == clicks:
+                                break
                             # Start only after the animated fixture has presented extra frames.
                             if clicks and window is None and len(frame_times) >= 3:
                                 window = x11_window(process.pid)
@@ -146,14 +149,18 @@ def measure_window(command, environment, frame_type, timeout, expected_engine=No
             f"got {len(pointer_latencies)} of {clicks} visible swatch changes from {command[0]}, last pixel {list(last_pixel or b'')}:\n"
             + "\n".join(tail)
         )
+    if len(frame_times) < frames:
+        raise RuntimeError(f"got {len(frame_times)} of {frames} requested frames from {command[0]}")
     if expected_engine is not None and (
         not engine_witness or engine_witness.get("backend") != "native"
         or engine_witness.get("sha256") != expected_engine
     ):
         raise RuntimeError(f"Deno did not attest the matching native engine: {engine_witness}")
     result["peakRssMiB"] = peak_rss / (1048576 if sys.platform == "darwin" else 1024)
+    if clicks or frames:
+        result["frameTimesMs"] = frame_times
     if clicks:
-        result.update(frameTimesMs=frame_times, clickCommandToObservedPixelMs=pointer_latencies)
+        result["clickCommandToObservedPixelMs"] = pointer_latencies
     return result
 
 
@@ -186,11 +193,13 @@ def main():
         parser.add_argument(f"--{label}", type=Path, required=True)
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--timeout", type=float, default=30)
+    parser.add_argument("--frames", type=int, default=0,
+                        help="collect at least this many frames after the first present")
     parser.add_argument("--x11-clicks", type=int, default=0,
                         help="click the active input-latency fixture this many times per launch")
     args = parser.parse_args()
-    if args.runs < 1 or args.timeout <= 0 or args.x11_clicks < 0:
-        parser.error("runs and timeout must be positive, x11-clicks cannot be negative")
+    if args.runs < 1 or args.timeout <= 0 or min(args.x11_clicks, args.frames) < 0:
+        parser.error("runs and timeout must be positive, x11-clicks and frames cannot be negative")
     if args.x11_clicks and not os.environ.get("DISPLAY"):
         parser.error("--x11-clicks needs an X11 display")
     rust, deno, engine, window, fixture = (
@@ -218,7 +227,7 @@ def main():
                 result = measure_window(
                     commands[name], environment, kinds[name], args.timeout,
                     expected_engine=engine_sha if name == "deno" else None,
-                    clicks=args.x11_clicks,
+                    clicks=args.x11_clicks, frames=args.frames,
                 )
                 if index:
                     observations[name].append(result)
@@ -232,8 +241,8 @@ def main():
             metric: summary([row[metric] for row in rows])
             for metric in ("spawnToPresentReportMs", "firstFrameMs", "peakRssMiB")
         }
-        if args.x11_clicks:
-            for metric in ("frameTimesMs", "clickCommandToObservedPixelMs"):
+        for metric in ("frameTimesMs", "clickCommandToObservedPixelMs"):
+            if metric in rows[0]:
                 metrics[metric] = {
                     "pooled": summary([sample for row in rows for sample in row[metric]]),
                     "perRunP95": summary([summary(row[metric])["p95"] for row in rows]),

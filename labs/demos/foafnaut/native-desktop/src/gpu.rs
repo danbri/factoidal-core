@@ -43,7 +43,7 @@ struct Params {
     usage: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Pipeline {
     layout: String,
@@ -95,12 +95,19 @@ enum Command {
     Present,
 }
 
+struct CompiledPipeline {
+    descriptor: Pipeline,
+    wgsl: String,
+    handle: wgpu::RenderPipeline,
+}
+
 pub struct Gpu<'window> {
     surface: wgpu::Surface<'window>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
     config: Option<wgpu::SurfaceConfiguration>,
+    pipeline: Option<CompiledPipeline>,
     trace: bool,
 }
 
@@ -143,6 +150,7 @@ impl<'window> Gpu<'window> {
             queue,
             format,
             config: None,
+            pipeline: None,
             trace,
         })
     }
@@ -233,36 +241,50 @@ impl<'window> Gpu<'window> {
             self.config = Some(config);
         }
 
-        self.trace("creating frame pipeline");
-        let shader = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: None,
-                source: wgpu::ShaderSource::Wgsl(scene.wgsl.into()),
+        // Reuse only the exact shader and descriptor supplied by the engine.
+        // The surface format and device are fixed for this window.
+        if self
+            .pipeline
+            .as_ref()
+            .is_none_or(|cached| cached.descriptor != plan.pipeline || cached.wgsl != scene.wgsl)
+        {
+            self.trace("creating frame pipeline");
+            let shader = self
+                .device
+                .create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: None,
+                    source: wgpu::ShaderSource::Wgsl(scene.wgsl.as_str().into()),
+                });
+            let pipeline = self
+                .device
+                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: None,
+                    layout: None,
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some(&plan.pipeline.vertex_entry),
+                        buffers: &[],
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some(&plan.pipeline.fragment_entry),
+                        targets: &[Some(self.format.into())],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                });
+            self.pipeline = Some(CompiledPipeline {
+                descriptor: plan.pipeline,
+                wgsl: scene.wgsl,
+                handle: pipeline,
             });
-        let pipeline = self
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: None,
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(&plan.pipeline.vertex_entry),
-                    buffers: &[],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(&plan.pipeline.fragment_entry),
-                    targets: &[Some(self.format.into())],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
+        }
+        let pipeline = &self.pipeline.as_ref().expect("pipeline initialised").handle;
         let data = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -345,7 +367,7 @@ impl<'window> Gpu<'window> {
                 Command::SetPipeline => pass
                     .as_mut()
                     .ok_or("setPipeline outside pass")?
-                    .set_pipeline(&pipeline),
+                    .set_pipeline(pipeline),
                 Command::SetBindGroup => pass
                     .as_mut()
                     .ok_or("setBindGroup outside pass")?
