@@ -12,3 +12,5 @@ pollster = "0.4"
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 wgpu = { version = "28", default-features = false, features = ["std", "metal", "vulkan", "wgsl"] }
+curl = "0.4"
+url = "2.5"

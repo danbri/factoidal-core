@@ -9,6 +9,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::engine::{Engine, Session};
+use crate::network;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -46,7 +47,7 @@ impl Document {
         if u64::try_from(bytes.len())? > SOURCE_LIMIT {
             return Err("HTML file exceeds 16 MiB".into());
         }
-        let html = engine.decode_document(&bytes)?;
+        let html = engine.decode_document(&bytes, "")?;
         if u64::try_from(html.len())? > SOURCE_LIMIT {
             return Err("decoded HTML exceeds 16 MiB".into());
         }
@@ -64,6 +65,19 @@ impl Document {
         Ok(Document {
             html: Cow::Owned(html),
             url: Cow::Owned(url),
+        })
+    }
+
+    pub fn navigate(engine: &Engine, url: &str) -> Result<Document> {
+        let mut session = engine.session()?;
+        let fetched = network::navigation(&mut session, url, "")?;
+        let html = engine.decode_document(&fetched.bytes, &fetched.content_type)?;
+        if u64::try_from(html.len())? > SOURCE_LIMIT {
+            return Err("decoded HTML exceeds 16 MiB".into());
+        }
+        Ok(Document {
+            html: Cow::Owned(html),
+            url: Cow::Owned(fetched.url),
         })
     }
 

@@ -1,6 +1,7 @@
 mod document;
 mod engine;
 mod gpu;
+mod network;
 mod window;
 
 use std::error::Error;
@@ -620,18 +621,32 @@ fn show_document(
 fn open_file(library: &Path, path: &Path, window: Option<&Path>) -> Result<(), Box<dyn Error>> {
     let engine = Engine::open(library)?;
     let document = Document::open(&engine, path)?;
+    show_or_check(&engine, &document, window)
+}
+
+fn open_url(library: &Path, url: &str, window: Option<&Path>) -> Result<(), Box<dyn Error>> {
+    let engine = Engine::open(library)?;
+    let document = Document::navigate(&engine, url)?;
+    show_or_check(&engine, &document, window)
+}
+
+fn show_or_check(
+    engine: &Engine,
+    document: &Document,
+    window: Option<&Path>,
+) -> Result<(), Box<dyn Error>> {
     if let Some(window) = window {
-        return show_document(&engine, window, &document, None);
+        return show_document(engine, window, document, None);
     }
 
     let mut page = engine.session()?;
     let scripts = document.script_count(&mut page, SIZE)?;
-    let first = start_document(&mut page, &document, scripts, SIZE)?;
+    let first = start_document(&mut page, document, scripts, SIZE)?;
     let empty_commands = Value::Array(Vec::new());
     let commands = first
         .as_ref()
         .map_or(&empty_commands, |turn| &turn["commands"]);
-    let scene = frame_at(&mut page, &document, commands, SIZE)?;
+    let scene = frame_at(&mut page, document, commands, SIZE)?;
     println!(
         "{}",
         json!({
@@ -645,7 +660,7 @@ fn open_file(library: &Path, path: &Path, window: Option<&Path>) -> Result<(), B
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    const USAGE: &str = "Usage: foafnaut-native-desktop LIBWEB_RENDER [--check-render-plan | --check-audio | --check-file HTML_FILE | --window LIBNATIVE_WINDOW [--audio | --file HTML_FILE]]";
+    const USAGE: &str = "Usage: foafnaut-native-desktop LIBWEB_RENDER [--check-render-plan | --check-audio | --check-file HTML_FILE | --check-url URL | --window LIBNATIVE_WINDOW [--audio | --file HTML_FILE | --url URL]]";
     let mut args = std::env::args_os().skip(1);
     let library = args.next().ok_or(USAGE)?;
     let library = Path::new(&library);
@@ -663,6 +678,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         (Some(flag), Some(file), None, None) if flag == "--check-file" => {
             open_file(library, Path::new(&file), None)
         }
+        (Some(flag), Some(url), None, None) if flag == "--check-url" => {
+            open_url(library, url.to_str().ok_or("URL must be UTF-8")?, None)
+        }
         (Some(flag), Some(window), None, None) if flag == "--window" => {
             show_fixture(library, Path::new(&window), FIXTURE)
         }
@@ -673,6 +691,15 @@ fn main() -> Result<(), Box<dyn Error>> {
             if flag == "--window" && mode == "--file" && args.next().is_none() =>
         {
             open_file(library, Path::new(&file), Some(Path::new(&window)))
+        }
+        (Some(flag), Some(window), Some(mode), Some(url))
+            if flag == "--window" && mode == "--url" && args.next().is_none() =>
+        {
+            open_url(
+                library,
+                url.to_str().ok_or("URL must be UTF-8")?,
+                Some(Path::new(&window)),
+            )
         }
         _ => Err(USAGE.into()),
     }

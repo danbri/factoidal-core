@@ -108,7 +108,8 @@ impl Engine {
         }
     }
 
-    pub fn decode_document(&self, bytes: &[u8]) -> Result<String> {
+    pub fn decode_document(&self, bytes: &[u8], content_type: &str) -> Result<String> {
+        let content_type = CString::new(content_type)?;
         let symbol = self.library.symbol(c"web_document_decode2_call_bin")?;
         let length = u32::try_from(bytes.len())?;
         // SAFETY: the engine copies this live byte slice and the three
@@ -118,7 +119,7 @@ impl Engine {
             decode(
                 bytes.as_ptr(),
                 length,
-                c"".as_ptr(),
+                content_type.as_ptr(),
                 c"".as_ptr(),
                 c"".as_ptr(),
             )
