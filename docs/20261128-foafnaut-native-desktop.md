@@ -284,3 +284,23 @@ frame and queue-to-present distributions, with 20 clicks per launch
 and five measured launches per host. These are host timing reports.
 Display scan-out and latency to a measured pixel change are separate
 measurements.
+
+## Linux window systems
+
+The Linux bridge gets native handles through SDL. It supplies Xlib handles
+on X11 and a Wayland display and surface on Wayland. Rust gives either
+pair to the same wgpu renderer. The engine, event queue and script input
+path are shared.
+
+The Wayland check launches a private Weston compositor in Xvfb. Weston
+uses its kiosk shell, so its output shows the fixture without a desktop
+panel. The prebuilt Foafnaut client is forced to use SDL Wayland and gets
+no X11 display variable. The harness samples the compositor's visible
+output and sends it a pointer click through the enclosing test display.
+Weston passes the input to the Wayland client.
+[Weston options on Ubuntu 24.04](https://manpages.ubuntu.com/manpages/noble/man1/weston.1.html)
+
+The [prior Linux benchmark run](https://github.com/danbri/factoidal-builds/actions/runs/46259932299)
+archived the verified package but timed out inside the software Vulkan
+present call during the X11 display check. The Wayland workflow takes
+that prebuilt archive and performs its own display check independently.

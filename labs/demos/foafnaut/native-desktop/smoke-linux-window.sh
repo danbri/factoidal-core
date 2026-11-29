@@ -7,35 +7,70 @@ if [[ $# != 3 && $# != 4 && ( $# != 5 || $5 != --type ) ]]; then
   exit 2
 fi
 
+backend=${FOAFNAUT_WINDOW_SMOKE_BACKEND:-x11}
+if [[ $backend != x11 && $backend != wayland ]]; then
+  echo "Unknown Linux window test backend: $backend" >&2
+  exit 2
+fi
 if [[ ${FOAFNAUT_WINDOW_SMOKE_DISPLAY:-} != private ]]; then
   exec xvfb-run -a -s '-screen 0 800x600x24' \
-    env FOAFNAUT_WINDOW_SMOKE_DISPLAY=private SDL_VIDEODRIVER=x11 "$0" "$@"
+    env FOAFNAUT_WINDOW_SMOKE_DISPLAY=private "$0" "$@"
 fi
 
-launch=("$1" "$2" --window "$3")
+scratch=$(mktemp -d)
+processes=()
+cleanup() {
+  local result=$? pid deadline
+  if (( result != 0 )); then
+    for log in "$scratch/weston.log" "$scratch/host.log"; do
+      if [[ -f $log ]]; then
+        cat "$log" >&2
+      fi
+    done
+  fi
+  for pid in "${processes[@]}"; do
+    kill -TERM "$pid" 2>/dev/null || true
+  done
+  deadline=$((SECONDS + 3))
+  for pid in "${processes[@]}"; do
+    while kill -0 "$pid" 2>/dev/null && (( SECONDS < deadline )); do
+      sleep 0.1
+    done
+    kill -KILL "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
+  rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+
+launch=(env SDL_VIDEODRIVER="$backend" FOAFNAUT_NATIVE_GPU_TRACE=1)
+window_title='^Foafnaut$'
+if [[ $backend == wayland ]]; then
+  # Xvfb drives and samples the compositor. The client connects only to Wayland.
+  export XDG_RUNTIME_DIR="$scratch" WAYLAND_DISPLAY=foafnaut-test
+  weston --backend=x11 --shell=kiosk --renderer=pixman --no-config \
+    --socket="$WAYLAND_DISPLAY" --width=640 --height=480 --idle-time=0 \
+    >"$scratch/weston.log" 2>&1 &
+  weston_pid=$!
+  processes+=("$weston_pid")
+  deadline=$((SECONDS + 10))
+  while [[ ! -S $scratch/$WAYLAND_DISPLAY ]]; do
+    if ! kill -0 "$weston_pid" 2>/dev/null || (( SECONDS >= deadline )); then
+      echo "Weston did not start the test Wayland display" >&2
+      exit 1
+    fi
+    sleep 0.1
+  done
+  launch=(env -u DISPLAY -u WAYLAND_SOCKET SDL_VIDEODRIVER=wayland FOAFNAUT_NATIVE_GPU_TRACE=1)
+  window_title='^Weston'
+fi
+launch+=("$1" "$2" --window "$3")
 if (( $# >= 4 )); then
   launch+=(--file "$4")
 fi
-
-log=$(mktemp)
-FOAFNAUT_NATIVE_GPU_TRACE=1 "${launch[@]}" >"$log" 2>&1 &
+"${launch[@]}" >"$scratch/host.log" 2>&1 &
 host=$!
-cleanup() {
-  local result=$?
-  if (( result != 0 )); then
-    cat "$log" >&2
-  fi
-  if kill -TERM "$host" 2>/dev/null; then
-    local deadline=$((SECONDS + 3))
-    while kill -0 "$host" 2>/dev/null && (( SECONDS < deadline )); do
-      sleep 0.1
-    done
-    kill -KILL "$host" 2>/dev/null || true
-  fi
-  wait "$host" 2>/dev/null || true
-  rm -f "$log"
-}
-trap cleanup EXIT
+processes+=("$host")
 
 require_host() {
   if ! kill -0 "$host" 2>/dev/null; then
@@ -48,7 +83,7 @@ window=''
 deadline=$((SECONDS + 30))
 while (( SECONDS < deadline )); do
   require_host
-  window=$(xdotool search --onlyvisible --name '^Foafnaut$' 2>/dev/null | head -n 1) || true
+  window=$(xdotool search --onlyvisible --name "$window_title" 2>/dev/null | head -n 1) || true
   [[ -z "$window" ]] || break
   sleep 0.1
 done
@@ -84,5 +119,5 @@ if (( $# == 5 )); then
   echo 'PASS: trusted native text input changed the displayed Foafnaut swatch from red to blue'
 else
   wait_for_pixel 32 80 160
-  echo 'PASS: the native pointer click changed the displayed Foafnaut swatch from red to blue'
+  echo "PASS: the native pointer click changed the displayed Foafnaut swatch from red to blue ($backend)"
 fi
