@@ -116,3 +116,13 @@ its SSH handshake, so the archive has not run under emulation on this Mac.
 The Linux window check captures presentation stages from the Rust host and
 prints them if the pixel check fails. The test bounds shutdown of its own
 fixture process so a stuck driver cannot delay the result.
+
+The next [Linux CI package](https://github.com/danbri/factoidal-builds/actions/runs/46210097903/artifacts/15289531178)
+passed the initial red pixel and the blue pixel after the X11 click.
+This is one passing displayed-window run after the earlier failures.
+
+The [standalone Apple Silicon engine run](https://github.com/danbri/factoidal-builds/actions/runs/46210493444)
+builds the same engine commit for macOS. The focused host workflow can
+consume its engine archive and produce the Apple Silicon desktop package.
+The verifier accepted a real Apple Silicon engine archive and refused an
+incorrect source commit in a local check.

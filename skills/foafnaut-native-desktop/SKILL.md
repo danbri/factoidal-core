@@ -1,6 +1,6 @@
 ---
 name: foafnaut-native-desktop
-description: Find and run the prebuilt Deno-free Foafnaut desktop client from GitHub Actions. Use for Linux x86-64 builds on Apple Silicon macOS, Intel emulation, Rosetta, Docker or Podman launchers, and native desktop package or displayed-window checks.
+description: Find and run prebuilt Foafnaut Linux x86-64 browser releases and Deno-free desktop CI packages on Apple Silicon. Use for Mac-side launchers, Rosetta or Podman emulation, and Podman VM startup, Ignition, or window diagnostics.
 ---
 
 # Foafnaut native desktop packages
@@ -39,49 +39,86 @@ gh run download RUN_ID --repo danbri/factoidal-builds \
 
 ## Run the archive on Apple Silicon
 
-1. Use the Mac-side launcher when you can verify its path and arguments. Search
-   the repository's `tools/` and the shared tools checkout. The
-   [Foafnaut Linux rig](../../tools/foafnaut-linux-rig/run.sh) starts the Deno
-   host inside Linux. The
-   [Factoidal Podman check](../../tools/podman-fly-smoke.sh) uses
-   `linux/amd64` for the query server. The path to the Mac-side native desktop
-  launcher remains to be verified.
-2. For a direct container run, use an existing Docker or Podman Linux VM with
-   `--platform linux/amd64`. Check that the guest reports `x86_64`. Use a
-   runtime compatible with the CI runner's Linux distribution. The focused
-   native-window job uses Ubuntu 24.04. Check `docker context ls` or
-   `podman machine list` before choosing a backend. The managed Mac can stop
-   a Podman VM when the command that started it exits. If that happens, keep
-   startup and the container run in the same shell.
-   [Podman machine audit](../../docs/20260831-podman-machine-audit.md)
-3. Extract the archive in Linux and run `sha256sum -c SHA256SUMS` from the
-   package directory. Run `./foafnaut-native-desktop ./libweb-render.so
-   --check-render-plan` for the headless ABI check. For an interactive Linux
-   display, run `./foafnaut` with SDL2 and Vulkan available. For a headless
-   window test, use Xvfb, xauth, xdotool, ImageMagick and Mesa software Vulkan.
-   Run the bundled test as shown below. Confirm that the displayed swatch
-   starts red and changes to blue after the X11 pointer click.
+Use the [Mac-side launcher](../../tools/foafnaut-linux-rig/run-prebuilt-on-mac.sh)
+with an existing Podman machine. `FOAFNAUT_PODMAN_CONNECTION` selects the VM.
+The launcher streams the archive into Ubuntu 24.04, checks the guest
+architecture and package files, and executes the prebuilt binary there.
 
 ```sh
-./smoke-linux-window.sh "$PWD/foafnaut-native-desktop" \
-  "$PWD/libweb-render.so" "$PWD/libnative-window.so"
+FOAFNAUT_PODMAN_CONNECTION=foafnaut-linux-fresh \
+  tools/foafnaut-linux-rig/run-prebuilt-on-mac.sh --check \
+  ~/Desktop/foafnaut-native-linux-x86_64.zip
 ```
 
-For a headless preflight, stream the archive into the guest if the VM
-cannot see the Mac's download directory. Run Podman against the selected VM.
+Success ends with
+`{"nativeRenderPlan":"svg-window","storageLimitRefused":true}`.
+For the interactive browser, download the published
+[`foafnaut-browser-linux-x86_64` release](https://github.com/danbri/factoidal-builds/blob/main/latest/foafnaut-browser-linux-x86_64.json).
+Run the same launcher with `--browser PATH_TO_RELEASE_TARBALL [URL]`. In
+this mode the guest installs SDL2, Mesa Vulkan, Xvfb and x11vnc. Open
+`vnc://127.0.0.1:5909` in Screen Sharing when prompted. The port is bound to
+the Mac's loopback address. The experimental Deno-free package is a click
+fixture. The standard Linux release supports navigation.
+
+The [Foafnaut Linux rig](../../tools/foafnaut-linux-rig/run.sh) runs the Deno
+host from a checkout inside Linux. The [Linux release check](../../labs/demos/foafnaut/check-linux-browser.py)
+tests the published executable inside Xvfb. The Deno-free CI ZIP includes
+`smoke-linux-window.sh` for the red-to-blue displayed-pixel check.
+
+## Recover a Podman VM that never becomes reachable
+
+Podman on macOS runs containers in a Linux VM. A refused Podman SSH
+connection comes before any browser code. Check `podman machine list`.
+For a machine stuck on **Currently starting**, read its guest log in
+another Terminal tab. Replace `NAME` with the exact VM name.
 
 ```sh
-podman run --rm -i --platform linux/amd64 docker.io/library/ubuntu:24.04 \
-  sh -ec '
-    test "$(uname -m)" = x86_64
-    tar -xzf -
-    cd foafnaut-native-linux-x86_64
-    sha256sum -c SHA256SUMS
-    ./foafnaut-native-desktop ./libweb-render.so --check-render-plan
-  ' < foafnaut-native-linux-x86_64.tar.gz
+tail -n 40 "$(getconf DARWIN_USER_TEMP_DIR)/podman/NAME.log"
 ```
+
+If the log shows Ignition entering emergency mode after
+`dial vsock host(2):1024: connect: connection reset by peer`, restarting
+the same VM may repeat the failure. Stop that test VM. If a start or stop
+command hangs, inspect its PID, parent and arguments before acting.
+Only terminate processes that belong to the failed test VM and that you
+are authorised to stop. After the processes exit, a successful
+`podman --log-level=debug machine stop NAME` can clear the stale state.
+
+A fresh disposable VM booted when the old VM repeated that Ignition
+failure. Initialise and start the replacement from the user's Terminal.
+Keep the existing VM until you know what it holds.
+
+```sh
+podman machine init --now --cpus 2 --memory 4096 --disk-size 12 foafnaut-linux-fresh
+podman --connection foafnaut-linux-fresh run --rm --platform linux/amd64 \
+  docker.io/library/ubuntu:24.04 uname -m
+```
+
+Proceed with the existing ZIP when that prints `x86_64`. If the fresh VM
+fails the same way, use another Linux runtime. The managed Mac can also
+stop a VM when the command that started it exits. Use the user's Terminal
+for startup and the run if that happens.
+[Podman machine audit](../../docs/20260831-podman-machine-audit.md)
 
 Report the CI result and the local emulation result separately. The null-sink
 audio check measures delivery of frames to the sink. Physical audio and an
 AppKit window need checks on their respective native devices.
 [Desktop worknote](../../docs/20261128-foafnaut-native-desktop.md)
+
+
+## Apple Silicon package
+
+Find the `foafnaut-native-darwin-arm64` artefact from the focused
+[Foafnaut host tests workflow](https://github.com/danbri/factoidal-builds/actions/workflows/foafnaut-host-tests.yml).
+It contains the Rust launcher, the AppKit bridge, the matching engine and a
+checksum manifest. Extract it on macOS, check `shasum -a 256 -c SHA256SUMS`
+inside the package and run `./foafnaut` to open the fixture. Click the red
+swatch and check that it turns blue. The cloud job checks the render-plan
+ABI, scripts, session isolation, timers and null-sink audio. Record any
+visible window and audible device checks separately.
+
+When only the matching
+[standalone macOS engine artefact](https://github.com/danbri/factoidal-builds/actions/workflows/foafnaut-macos.yml)
+exists, the package job takes `core_ref` (host SHA), `engines_run_id` (the
+standalone engine workflow run) and `native_macos_engine_sha` (engine SHA).
+Check for an existing engine artefact before starting an engine build.
