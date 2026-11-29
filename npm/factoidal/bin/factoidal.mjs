@@ -38,11 +38,14 @@ import {
 import { sbm11Api, setDefaultSbm11Reader } from '../lib/sbm11.mjs'
 import { nodeDefaultReaderFactory } from '../lib/sbm11-node.mjs'
 import { runQt4, Qt4UsageError } from './qt4.mjs'
+import { FactoidalError } from '../lib/errors.mjs'
+import { endpointUrl, readEndpoint, ReadCommandError, runRepl } from './repl.mjs'
 
 const EXIT_OK = 0
 const EXIT_FAILURE = 1
 const EXIT_USAGE = 2
 const EXIT_NOT_WIRED = 3
+const EXIT_NONCONFORMING = 4
 
 // Progress is reported about every 16 MiB; the packer feeds 65,536 bytes
 // a time, so this is the window that catches one feed per report.
@@ -108,7 +111,10 @@ commands:
   version                     print the package and engine versions
   sample-store [DIR]          pack a small built-in store and print its path
   inspect  STORE              report what the activated manifest commits
-  query    STORE [QUERY]      evaluate a SPARQL query against a store
+  query    STORE [QUERY]      evaluate SPARQL against a store, RDF file or endpoint
+  repl                        start an interactive read-only session
+  shacl    SHAPES --data RDF  validate an RDF file against a SHACL shapes graph
+  shex     SCHEMA --data RDF  validate a focus node against a ShEx schema
   xpath4   EXPRESSION         XPath 4.0 over --input XML_FILE (optional)
   xquery   QUERY              XQuery 4.0 over --input XML_FILE (optional)
   xslt4    STYLESHEET_FILE    XSLT 4.0 over --input XML_FILE (optional)
@@ -146,13 +152,48 @@ global options:
 
 exit codes:
   0 success   1 failure   2 usage error   3 not yet wired (${ISSUE})
+  4 validation found non-conforming data
 
 STORE is a collection root: the directory that holds CURRENT. Make one from
 an RDF file with pack and activate, or try a small built-in one:
 
   factoidal query "$(factoidal sample-store)" 'SELECT * WHERE { ?s ?p ?o } LIMIT 5'`
 
+const REPL_COMMANDS = `.data PATH          open an RDF document
+.store PATH         select a persisted store
+.endpoint URL       select an HTTP(S) SPARQL endpoint
+.format table|json  select the output format
+.context            show the selected source and output format
+.shacl PATH         validate the selected RDF document against a shapes graph
+.shex PATH          validate the selected RDF document with --focus and optional --shape
+.run                submit the buffered SPARQL query
+.clear              discard the buffered query
+.help               show these commands
+.quit               exit the session`
+
 const COMMAND_USAGE = {
+  repl: `factoidal repl - interactive SPARQL and RDF validation
+usage: factoidal repl [--data RDF | --store STORE | --endpoint URL] [--syntax FORMAT] [--json]
+Enter SPARQL on one or more lines, then enter .run on its own line.
+Piped input uses the same commands. EOF submits a buffered query.
+The last operation supplies the exit status.
+Validation status is 0 for conforms, 4 for non-conforms, 1 for operational failure
+or 2 for invalid CLI arguments.
+
+${REPL_COMMANDS}
+
+Set --focus and --shape when starting the session to use them in .shex.`,
+  shacl: `factoidal shacl - validate RDF against a SHACL shapes graph
+usage: factoidal shacl SHAPES --data RDF [--syntax FORMAT] [--shapes-syntax FORMAT] [--json]
+Exit status is 0 for conforms, 4 for non-conforms, 1 for operational failure
+or 2 for invalid CLI arguments.`,
+  shex: `factoidal shex - validate one node against a ShExC or ShExJ schema
+usage: factoidal shex SCHEMA --data RDF --focus TERM [--shape TERM] [--syntax FORMAT] [--json]
+Use N-Triples terms such as '<urn:example:node>' and '<urn:example:shape>'.
+Omit --shape to use the schema's start shape.
+Exit status is 0 for conforms, 4 for non-conforms, 1 for operational failure
+or 2 for invalid CLI arguments.`,
+
   xpath4: `factoidal xpath4 - evaluate XPath 4.0
 usage: factoidal xpath4 [EXPRESSION] [--expression TEXT | --file PATH] [--input XML_FILE] [--format json|adaptive|xml]
 Supply exactly one expression source. No --input means no context item.
@@ -207,16 +248,21 @@ options:
   query: `factoidal query - evaluate a SPARQL query against a store
 
 usage: factoidal query STORE [QUERY] [options]
+       factoidal query [QUERY] --data RDF [--syntax FORMAT] [--json]
+       factoidal query [QUERY] --endpoint URL [--json]
 
 QUERY is the query text. Give it as the second argument, or with --query,
 or in a file with --file.
 
-The command reads CURRENT and the manifest, asks the engine which
+For a store, the command reads CURRENT and the manifest, asks the engine which
 artifacts the query needs, reads exactly those, and hands their bytes to
 the engine's storeQuery operation. The engine verifies every artifact
 against the SHA-256 the manifest commits before it answers.
 
 options:
+  --data RDF         read an RDF document through the Lean engine
+  --syntax FORMAT    RDF syntax for --data (otherwise detected by the engine)
+  --endpoint URL     send a read query to an HTTP(S) SPARQL endpoint
   --query TEXT       the query text
   --file PATH        read the query text from a file
   --format FORMAT    table (default), json, nquads, turtle
@@ -1331,7 +1377,10 @@ const VALUE_OPTIONS = {
   version: new Set([]),
   'sample-store': new Set([]),
   inspect: new Set(['generation']),
-  query: new Set(['query', 'file', 'format', 'limit', 'base', 'generation']),
+  query: new Set(['query', 'file', 'format', 'limit', 'base', 'generation', 'data', 'endpoint', 'syntax']),
+  repl: new Set(['data', 'store', 'endpoint', 'syntax', 'focus', 'shape', 'shapes-syntax']),
+  shacl: new Set(['data', 'syntax', 'shapes-syntax']),
+  shex: new Set(['data', 'syntax', 'focus', 'shape']),
   pack: new Set(['layout', 'syntax', 'chunk-bytes', 'base', 'batch-bytes']),
   activate: new Set([]),
   update: new Set(['update', 'file']),
@@ -1826,7 +1875,15 @@ async function onBiggerStack (options, quiet, retry) {
 }
 
 async function commandQuery (positional, options) {
-  if (positional.length < 1) throw new UsageError('query needs a STORE')
+  if (options.data !== undefined || options.endpoint !== undefined) {
+    const source = await openReadSource(options)
+    try {
+      return await queryReadSource(source, queryText(['', ...positional], options), options)
+    } finally {
+      source.dataset?.dispose()
+    }
+  }
+  if (positional.length < 1) throw new UsageError('query needs a STORE, --data RDF or --endpoint URL')
   if (typeof options.base === 'string') {
     throw new UsageError(
       'the store query operation takes no base argument; put a BASE clause ' +
@@ -1886,6 +1943,139 @@ async function commandQuery (positional, options) {
     err(`mode ${result.mode}, ${plural(result.shards, 'artifact')}, ${blobBytes} bytes read, plan declares ${plural(plan.rows, 'block row')}`)
   }
   return renderQueryResult(engine, result, format, limit, quiet)
+}
+
+// Read operations shared by one-shot commands and the session.
+function readRdfText (path) {
+  try {
+    return qt4Host.readText(path)
+  } catch (error) {
+    if (error instanceof TypeError) throw new ReadCommandError('input is not valid UTF-8')
+    throw error
+  }
+}
+
+async function openReadSource (options) {
+  const choices = ['data', 'store', 'endpoint'].filter((name) => options[name] !== undefined)
+  if (choices.length > 1) throw new UsageError('choose one of --data, --store and --endpoint')
+  const [kind] = choices
+  if (kind === undefined) return null
+  const path = options[kind]
+  if (!path) throw new UsageError(`--${kind} needs a value`)
+  if (kind === 'endpoint') {
+    const url = endpointUrl(path)
+    return { kind, url, label: url.origin }
+  }
+  if (kind === 'store') return { kind, label: path }
+  const { parse } = await import('../index.mjs')
+  const dataset = await parse(readRdfText(path), { format: options.syntax })
+  return { kind, dataset, label: path }
+}
+
+async function queryReadSource (source, sparql, options) {
+  if (!source) throw new UsageError('select a source with .data, .store or .endpoint')
+  if (!sparql.trim()) throw new UsageError('enter SPARQL before .run')
+  if (source.kind === 'store') return await commandQuery([source.label, sparql], options)
+  if (options.base !== undefined || options.generation !== undefined || options.explain !== undefined) {
+    throw new UsageError('--base, --generation and --explain are unavailable for RDF documents and endpoints')
+  }
+  const format = queryFormat(options)
+  const limit = queryLimit(options, format)
+  const { parseSparqlStructure } = await import('../index.mjs')
+  const { form } = await parseSparqlStructure(sparql)
+  const graph = form === 'construct' || form === 'describe'
+  const answer = source.kind === 'endpoint'
+    ? await readEndpoint(source.url, sparql, form)
+    : await source.dataset.query(sparql, { output: graph ? 'ntriples' : 'json' })
+  if (!graph && (form === 'ask'
+    ? typeof answer?.boolean !== 'boolean'
+    : !Array.isArray(answer?.head?.vars) || !Array.isArray(answer?.results?.bindings))) {
+    throw new ReadCommandError('invalid SPARQL results document')
+  }
+  const result = graph ? { kind: form, nquads: answer }
+    : form === 'ask' ? { kind: form, boolean: answer.boolean } : { kind: form, srj: answer }
+  return renderQueryResult(await loadEngine(), result, format, limit, options.quiet === true)
+}
+
+async function validateReadSource (kind, source, path, options) {
+  if (!source?.dataset) throw new UsageError(`${kind} needs an RDF document selected by --data or .data`)
+  if (!path) throw new UsageError(`${kind} needs a shapes or schema file`)
+  let result
+  if (kind === 'shacl') {
+    const { conforms, report } = await source.dataset.validateShacl(readRdfText(path),
+      { format: options['shapes-syntax'] })
+    try {
+      result = { conforms, report: report.toString('turtle') }
+    } finally {
+      report.dispose()
+    }
+  } else {
+    if (!options.focus) throw new UsageError('shex needs --focus TERM')
+    const { focus, shape } = options
+    const conforms = await source.dataset.validateShex(readRdfText(path), { focus, shape })
+    result = { conforms, focus, ...(shape === undefined ? {} : { shape }) }
+  }
+  if (options.json === true) out(JSON.stringify(result, null, 2))
+  else {
+    out(result.conforms ? 'Conforms' : 'Does not conform')
+    if (result.report) out(result.report.trimEnd())
+    if (result.focus) out(`Focus ${result.focus}${result.shape ? ` against ${result.shape}` : ''}`)
+  }
+  return result.conforms ? EXIT_OK : EXIT_NONCONFORMING
+}
+
+async function commandValidate (kind, positional, options) {
+  if (positional.length !== 1) throw new UsageError(`${kind} needs one shapes or schema file`)
+  const source = await openReadSource(options)
+  try {
+    return await validateReadSource(kind, source, positional[0], options)
+  } finally {
+    source?.dataset?.dispose()
+  }
+}
+
+async function commandRepl (positional, options) {
+  if (positional.length !== 0) throw new UsageError('repl takes no positional arguments')
+  let source = await openReadSource(options)
+  let format = options.json === true ? 'json' : 'table'
+  try {
+    const session = {
+      query: (sparql) => runCommand('query', () => queryReadSource(source, sparql, { format, quiet: true })),
+      command: (name, argument) => runCommand('repl', async () => {
+        switch (name) {
+          case '.help':
+            err(REVIEW_WARNING + '\n')
+            err(REPL_COMMANDS)
+            return
+          case '.context':
+            err(`${source ? `${source.kind} ${source.label}` : 'No source selected'}, format ${format}`)
+            return
+          case '.data':
+          case '.store':
+          case '.endpoint': {
+            const kind = name.slice(1)
+            const replacement = await openReadSource({ [kind]: argument, syntax: options.syntax })
+            source?.dataset?.dispose()
+            source = replacement
+            if (kind === 'endpoint') err(`factoidal repl: WARNING: ${REVIEW_WARNING}`)
+            return
+          }
+          case '.format':
+            if (argument !== 'json' && argument !== 'table') throw new UsageError('use .format table or .format json')
+            format = argument
+            return
+          case '.shacl':
+          case '.shex':
+            return await validateReadSource(name.slice(1), source, argument, { ...options, json: format === 'json' })
+          default:
+            throw new UsageError(`unknown session command ${name}; enter .help`)
+        }
+      })
+    }
+    return await runRepl(session)
+  } finally {
+    source?.dataset?.dispose()
+  }
 }
 
 function renderQueryResult (engine, result, format, limit, quiet) {
@@ -3402,6 +3592,9 @@ const COMMANDS = {
   'sample-store': (positional, options) => commandSampleStore(positional, options),
   inspect: commandInspect,
   query: commandQuery,
+  repl: commandRepl,
+  shacl: (positional, options) => commandValidate('shacl', positional, options),
+  shex: (positional, options) => commandValidate('shex', positional, options),
   pack: commandPack,
   activate: commandActivate,
   update: commandUpdate,
@@ -3461,23 +3654,26 @@ async function main () {
     out(COMMAND_USAGE[command])
     return EXIT_OK
   }
-  if (WARNED_COMMANDS.has(command)) {
+  if (WARNED_COMMANDS.has(command) || parsed.options.endpoint !== undefined) {
     err(`factoidal ${command}: WARNING: ${REVIEW_WARNING}`)
   }
+  return runCommand(command, () => COMMANDS[command](parsed.positional, parsed.options), true)
+}
+
+async function runCommand (command, action, showUsage = false) {
   try {
-    return await COMMANDS[command](parsed.positional, parsed.options)
+    return await action()
   } catch (error) {
     if (error instanceof UsageError || error instanceof Qt4UsageError) {
       err(`factoidal ${command}: ${error.message}`)
-      err('')
-      err(COMMAND_USAGE[command])
+      if (showUsage) err('\n' + COMMAND_USAGE[command])
       return EXIT_USAGE
     }
     if (error instanceof StoreHostError) {
       err(`factoidal ${command}: ${error.code}: ${error.message}`)
       return EXIT_FAILURE
     }
-    if (error instanceof StoreOperationError) {
+    if (error instanceof StoreOperationError || error instanceof FactoidalError || error instanceof ReadCommandError) {
       err(`factoidal ${command}: ${error.message}`)
       return EXIT_FAILURE
     }
