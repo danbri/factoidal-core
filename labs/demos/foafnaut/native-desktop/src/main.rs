@@ -65,14 +65,14 @@ fn start_document(
     if plan["engine"] != "bubblepop" {
         return Err(format!("unexpected fresh page-script setting: {plan}").into());
     }
-    let turn = document.request(
-        page,
-        &json!({
-            "op":"scriptSession","action":"start","url":document.url,"resources":[],
-            "engine":plan["engine"],"width":size[0],"height":size[1]
-        }),
-        size,
-    )?;
+    let mut start = json!({
+        "op":"scriptSession","action":"start","url":document.url,"resources":document.scripts,
+        "engine":plan["engine"],"width":size[0],"height":size[1]
+    });
+    if let Some(layout) = document.layout_options() {
+        start["layout"] = layout;
+    }
+    let turn = document.request(page, &start, size)?;
     check_turn(&turn)?;
     Ok(Some(turn))
 }
@@ -660,6 +660,8 @@ fn show_or_check(
             "url": document.url,
             "scriptRan": first.is_some(),
             "logs": first.as_ref().map(|turn| &turn["logs"]),
+            "stylesheets": document.stylesheet_count(),
+            "externalScripts": document.scripts.len(),
             "sceneFloats": scene["data"].as_array().map(Vec::len)
         })
     );

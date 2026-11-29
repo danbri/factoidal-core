@@ -5,7 +5,9 @@ use std::fs::OpenOptions;
 use std::io::Read as _;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::engine::{Engine, Session};
@@ -16,9 +18,26 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 // Same input bound as the native HTML engine's C-string transport.
 const SOURCE_LIMIT: u64 = 16 * 1024 * 1024;
 
+const MAX_RESOURCES: usize = 64;
+const MAX_RESOURCE_BYTES: usize = 32 * 1024 * 1024;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Resource {
+    node_id: u64,
+    url: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    src: String,
+}
+
 pub struct Document {
     pub html: Cow<'static, str>,
     pub url: Cow<'static, str>,
+    stylesheets: Vec<Value>,
+    pub scripts: Vec<Value>,
+    remote: bool,
 }
 
 impl Document {
@@ -26,6 +45,9 @@ impl Document {
         Document {
             html: Cow::Borrowed(html),
             url: Cow::Borrowed(url),
+            stylesheets: Vec::new(),
+            scripts: Vec::new(),
+            remote: false,
         }
     }
 
@@ -65,6 +87,9 @@ impl Document {
         Ok(Document {
             html: Cow::Owned(html),
             url: Cow::Owned(url),
+            stylesheets: Vec::new(),
+            scripts: Vec::new(),
+            remote: false,
         })
     }
 
@@ -75,10 +100,68 @@ impl Document {
         if u64::try_from(html.len())? > SOURCE_LIMIT {
             return Err("decoded HTML exceeds 16 MiB".into());
         }
-        Ok(Document {
+        let mut document = Document {
             html: Cow::Owned(html),
             url: Cow::Owned(fetched.url),
-        })
+            stylesheets: Vec::new(),
+            scripts: Vec::new(),
+            remote: true,
+        };
+        document.load_external(&mut session)?;
+        Ok(document)
+    }
+
+    fn load_external(&mut self, session: &mut Session<'_>) -> Result<()> {
+        let inspection = self.request(session, &json!({"op":"inspect","url":self.url}), [1, 1])?;
+        let styles: Vec<Resource> = serde_json::from_value(inspection["stylesheets"].clone())?;
+        let scripts: Vec<Resource> = serde_json::from_value(inspection["scripts"].clone())?;
+        let external_scripts = scripts
+            .into_iter()
+            .filter(|item| item.kind == "classic" && !item.src.is_empty());
+        let resources = styles
+            .into_iter()
+            .map(|item| ("style", item))
+            .chain(external_scripts.map(|item| ("script", item)));
+        let mut remaining = MAX_RESOURCE_BYTES;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        for (index, (kind, item)) in resources.enumerate() {
+            if index == MAX_RESOURCES || remaining == 0 {
+                return Err("document resource limit exceeded".into());
+            }
+            let fetched = network::subresource(
+                session,
+                kind,
+                &item.url,
+                &self.url,
+                remaining.min(SOURCE_LIMIT as usize),
+                deadline,
+            )?;
+            let source = String::from_utf8_lossy(&fetched.bytes);
+            remaining = remaining
+                .checked_sub(source.len())
+                .ok_or("decoded resources exceed 32 MiB")?;
+            if source.len() > SOURCE_LIMIT as usize {
+                return Err("decoded resource exceeds 16 MiB".into());
+            }
+            let resource = json!({"nodeId":item.node_id,"url":fetched.url,"source":source});
+            if kind == "style" {
+                self.stylesheets.push(resource);
+            } else {
+                self.scripts.push(resource);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn stylesheet_count(&self) -> usize {
+        self.stylesheets.len()
+    }
+
+    pub fn layout_options(&self) -> Option<Value> {
+        if !self.remote {
+            return None;
+        }
+        Some(json!({"url":self.url,"resources":self.stylesheets,"liberal":true}))
     }
 
     pub fn request(
@@ -87,7 +170,13 @@ impl Document {
         request: &Value,
         size: [u32; 2],
     ) -> Result<Value> {
-        page.call(&self.html, request, size)
+        if !self.remote || request["op"] == "scriptSession" {
+            return page.call(&self.html, request, size);
+        }
+        let mut request = request.clone();
+        request["liberal"] = json!(true);
+        request["resources"] = json!(self.stylesheets);
+        page.call(&self.html, &request, size)
     }
 
     pub fn script_count(&self, page: &mut Session<'_>, size: [u32; 2]) -> Result<u64> {

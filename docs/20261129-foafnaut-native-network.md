@@ -22,3 +22,37 @@ changed. The local-file and embedded-fixture paths do no network work.
 The first checkpoint loads the initial document. Fetching resources
 listed by the engine, linking and Back, moving loads off the window
 thread and verifying the packaged flow on Linux are pending.
+
+## Linked stylesheet and script loading
+
+The Rust host sends Lean's `subresource` wires for the linked sheets and
+classic scripts that `inspect` lists. It gives Lean the final response
+headers before handing the allowed bytes to the document. The rendered
+layout and script layout calls both receive the sheets. During normal
+web browsing, the engine uses its existing liberal rendering mode.
+Lean also decides whether the main response is a page or a download.
+
+The native host loaded `https://example.com/` with its external script.
+It loaded `https://www.iana.org/help/example-domains` with one external
+stylesheet and three classic scripts, then compiled the scene. A
+controlled visible stylesheet/image/link/Back test is still pending.
+
+## Rust compiler compatibility
+
+wgpu 29.0.4 replaces the affected Metal dependency `block 0.1.6` with
+`objc2-metal` and `block2`. The recovered Metal window waits and retries
+when an occluded surface or a timeout interrupts acquisition. The
+prebuilt Mac and Linux packages passed their focused CI checks.
+[Apple Silicon](https://github.com/danbri/factoidal-builds/actions/runs/46312120876)
+[Linux X11](https://github.com/danbri/factoidal-builds/actions/runs/46312120793)
+
+The same engine, animated fixture and 960 × 480 backing viewport were
+used for five interleaved warm launches per build on the Mac. A
+separate build from the networking checkpoint provided the wgpu 28
+baseline. There are too few launches for p99.
+
+| Metric | wgpu 28 p50 | wgpu 29 p50 | wgpu 28 p95 / max | wgpu 29 p95 / max |
+| --- | ---: | ---: | ---: | ---: |
+| Spawn to first present report | 316.2 ms | 387.5 ms | 320.2 ms | 392.0 ms |
+| First-frame host work | 15.8 ms | 9.7 ms | 16.0 ms | 9.9 ms |
+| Peak resident memory | 170.8 MiB | 179.5 MiB | 170.9 MiB | 179.8 MiB |

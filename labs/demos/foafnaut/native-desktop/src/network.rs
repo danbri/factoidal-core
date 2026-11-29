@@ -168,56 +168,106 @@ pub struct Fetched {
 }
 
 pub fn navigation(session: &mut Session<'_>, url: &str, initiator: &str) -> Result<Fetched> {
-    let start = json!({
-        "op":"navigation","action":"start","url":url,"method":"GET","initiator":initiator
-    });
-    let deadline = Instant::now() + NAVIGATION_TIMEOUT;
+    fetch(
+        session,
+        "navigation",
+        json!({"url":url,"method":"GET","initiator":initiator}),
+        MAX_DOCUMENT,
+        Instant::now() + NAVIGATION_TIMEOUT,
+    )
+}
+
+pub fn subresource(
+    session: &mut Session<'_>,
+    kind: &str,
+    url: &str,
+    document_url: &str,
+    limit: usize,
+    deadline: Instant,
+) -> Result<Fetched> {
+    fetch(
+        session,
+        "subresource",
+        json!({"kind":kind,"url":url,"documentURL":document_url}),
+        limit,
+        deadline,
+    )
+}
+
+fn fetch(
+    session: &mut Session<'_>,
+    operation: &str,
+    mut start: Value,
+    body_limit: usize,
+    deadline: Instant,
+) -> Result<Fetched> {
+    start["op"] = json!(operation);
+    start["action"] = json!("start");
     let mut answer = session.call("", &start, [1, 1])?;
     let mut bytes = Vec::new();
+    let mut head = Value::Null;
     for _ in 0..MAX_STEPS {
         if let Some(done) = answer.get("done") {
-            if done["statusClass"] != "ok" && done["statusClass"] != "error-page" {
-                return Err("the engine did not classify the navigation as a page response".into());
+            let url = done["url"].as_str().ok_or("transfer result has no URL")?;
+            let content_type = done["type"].as_str().unwrap_or_default();
+            if operation == "navigation" {
+                if done["statusClass"] != "ok" && done["statusClass"] != "error-page" {
+                    return Err(
+                        "the engine did not classify the navigation as a page response".into(),
+                    );
+                }
+                let disposition = head["headers"]
+                    .as_array()
+                    .and_then(|headers| {
+                        headers.iter().find_map(|field| {
+                            (field[0] == "content-disposition")
+                                .then(|| field[1].as_str())
+                                .flatten()
+                        })
+                    })
+                    .unwrap_or_default();
+                let decision = session.call(
+                    "",
+                    &json!({"op":"download","url":url,"contentType":content_type,"disposition":disposition}),
+                    [1, 1],
+                )?;
+                if decision["action"] != "show" {
+                    return Err("the engine requested a download".into());
+                }
             }
             return Ok(Fetched {
-                url: done["url"]
-                    .as_str()
-                    .ok_or("navigation result has no URL")?
-                    .to_owned(),
-                content_type: done["type"].as_str().unwrap_or_default().to_owned(),
+                url: url.to_owned(),
+                content_type: content_type.to_owned(),
                 bytes,
             });
         }
         if let Some(reason) = answer["fail"].as_str() {
             return Err(reason.to_owned().into());
         }
-        let id = answer["id"]
-            .as_u64()
-            .ok_or("navigation result has no transfer ID")?;
+        let id = answer["id"].as_u64().ok_or("transfer result has no ID")?;
         let wire = Wire::deserialize(&answer["wire"])?;
         let timeout = deadline.saturating_duration_since(Instant::now());
         if timeout.is_zero() {
             break;
         }
         // A failed transfer is a network failure answer, not a new routing decision.
-        let (head, body) = wire
-            .answer(timeout, MAX_DOCUMENT)
+        (head, bytes) = wire
+            .answer(timeout, body_limit)
             .unwrap_or_else(|_| (json!({"id":wire.id,"status":0}), Vec::new()));
-        bytes = body;
         answer = session.call(
             "",
-            &json!({"op":"navigation","action":"answer","id":id,"answer":head}),
+            &json!({"op":operation,"action":"answer","id":id,"answer":head}),
             [1, 1],
         )?;
     }
     if let Some(id) = answer["id"].as_u64() {
         session.call(
             "",
-            &json!({"op":"navigation","action":"cancel","id":id}),
+            &json!({"op":operation,"action":"cancel","id":id}),
             [1, 1],
         )?;
     }
-    Err("navigation exceeded the host time or step limit".into())
+    Err("transfer exceeded the host time or step limit".into())
 }
 
 #[cfg(test)]
