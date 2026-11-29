@@ -274,8 +274,8 @@ def residualStorage (a : Keccak.Acceptance) (root : Array UInt8)
     if members.isEmpty then return false
     else throw (.invalidWitness "residual-empty-root-members")
   else if members.isEmpty then return true
-  else residualLoop a (MPT.maxSteps * members.length)
-    [{ reference := .hash root true, keys := members }]
+  else
+    residualLoop a (MPT.maxSteps * members.length) [{ reference := .hash root true, keys := members }]
 
 def accountFromLeaf (input : AccountInput) (leaf : AccountLeaf)
     (storage : List Slot) (residual : Bool) : WitnessAccount :=
