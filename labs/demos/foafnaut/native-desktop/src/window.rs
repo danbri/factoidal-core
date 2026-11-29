@@ -28,10 +28,11 @@ pub struct Window {
     wait: unsafe extern "C" fn(f64) -> i32,
     show: unsafe extern "C" fn(),
     hide: unsafe extern "C" fn(),
+    event_clock: Option<unsafe extern "C" fn() -> u32>,
 }
 
 impl Window {
-    pub fn open(path: &Path, size: [u32; 2]) -> Result<Self> {
+    pub fn open(path: &Path, size: [u32; 2], measure: bool) -> Result<Self> {
         let library = Library::open(path)?;
         // SAFETY: these signatures are the window bridge's ABI. The library
         // stays open while its handles and function pointers are in use.
@@ -53,6 +54,11 @@ impl Window {
         let wait = function!(c"ng_wait_event", unsafe extern "C" fn(f64) -> i32);
         let show = function!(c"ng_show_after_surface", unsafe extern "C" fn());
         let hide = function!(c"ng_hide", unsafe extern "C" fn());
+        let event_clock = if measure {
+            Some(function!(c"ng_event_clock", unsafe extern "C" fn() -> u32))
+        } else {
+            None
+        };
         #[cfg(target_os = "linux")]
         let surface_system = function!(c"ng_surface_system", unsafe extern "C" fn() -> i32);
         #[cfg(target_os = "linux")]
@@ -96,6 +102,7 @@ impl Window {
             wait,
             show,
             hide,
+            event_clock,
         })
     }
 
@@ -122,6 +129,11 @@ impl Window {
             (self.wait)(max_wait.as_secs_f64() * 1000.0);
             (self.pump)();
         }
+    }
+
+    pub fn event_time(&self) -> Option<u32> {
+        // SAFETY: the function belongs to the live bridge and is called on main.
+        self.event_clock.map(|clock| unsafe { clock() })
     }
 
     pub fn next(&self) -> Option<Event> {

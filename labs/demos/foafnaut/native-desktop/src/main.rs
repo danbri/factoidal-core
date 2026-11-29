@@ -433,7 +433,8 @@ fn show_document(
     known_scripts: Option<u64>,
 ) -> Result<(), Box<dyn Error>> {
     let mut page = engine.session()?;
-    let window = Window::open(window_library, SIZE)?;
+    let measure = std::env::var_os("FOAFNAUT_NATIVE_PERF").is_some();
+    let window = Window::open(window_library, SIZE, measure)?;
     let mut gpu = Gpu::open(&window)?;
     let mut size = SIZE;
     // Both bridges queue the initial physical backing size on window creation.
@@ -457,7 +458,8 @@ fn show_document(
     let mut dirty = true;
     let mut down = false;
     let mut last_pointer = None;
-    let measure = std::env::var_os("FOAFNAUT_NATIVE_PERF").is_some();
+    let mut frame = 0u64;
+    let mut queued_releases = Vec::new();
 
     loop {
         if dirty {
@@ -466,14 +468,25 @@ fn show_document(
                 serde_json::from_value(frame_at(&mut page, document, &commands, size)?)?;
             gpu.present(engine, scene)?;
             if let Some(frame_start) = frame_start {
+                let total_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
+                let presented_at = window.event_time().ok_or("missing window event clock")?;
+                frame += 1;
                 println!(
                     "{}",
                     json!({
-                        "type":"foafnaut-native-frame","width":size[0],"height":size[1],
-                        "totalMs":frame_start.elapsed().as_secs_f64() * 1000.0,
-                        "presented":true
+                        "type":"foafnaut-native-frame","frame":frame,
+                        "width":size[0],"height":size[1],"totalMs":total_ms,"presented":true
                     })
                 );
+                for queued_at in queued_releases.drain(..) {
+                    println!(
+                        "{}",
+                        json!({
+                            "type":"foafnaut-native-input-latency","kind":"pointer-up",
+                            "ms":presented_at.wrapping_sub(queued_at),"from":"queued","frame":frame
+                        })
+                    );
+                }
             }
             dirty = false;
         }
@@ -589,6 +602,9 @@ fn show_document(
             if let Some(updated) = turn.get("commands") {
                 commands = updated.clone();
                 dirty = true;
+                if measure && kind == "up" {
+                    queued_releases.push(event.time);
+                }
             }
         }
         if let Some((session, wake)) = &mut scripting

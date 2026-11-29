@@ -253,3 +253,34 @@ python3 labs/demos/foafnaut/native-desktop/bench-first-frame.py \
   --window-library /path/to/libnative-window.dylib \
   --fixture labs/demos/foafnaut/native-desktop/click.html
 ```
+
+## First presented frame on Linux x86-64
+
+The [Linux CI comparison](https://github.com/danbri/factoidal-builds/actions/runs/46259454647/artifacts/15309900272)
+used five interleaved observations per host after warm-up, the same native
+engine at `5364aadfd4ef` and the same click fixture at 480 × 240 backing
+pixels. Xvfb and Mesa llvmpipe supplied the display and Vulkan driver.
+The 1-minute load average was 2.93 before the run and 2.46 after it.
+
+| Measure | Deno p50 | Rust p50 | Deno p95 / max | Rust p95 / max | Deno CV | Rust CV |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Spawn to first present report, ms | 1,571.8 | 1,156.6 | 1,598.7 | 1,160.4 | 0.81% | 0.56% |
+| Host frame start to first present report, ms | 1,079.8 | 945.3 | 1,107.8 | 955.7 | 1.19% | 0.79% |
+| Process peak resident memory through reap, MiB | 407.0 | 286.9 | 407.1 | 287.0 | 0.033% | 0.024% |
+
+There are too few launches for p99. These are software-Vulkan results
+from a GitHub runner. The Mac run uses Metal and has a different backing
+size.
+
+## Pointer release during continuous rendering
+
+The Rust performance trace records a pointer release when its engine
+turn supplies updated commands. It reads the platform event clock after
+the next present returns. The X11 harness also collects the Deno host's
+existing queued-pointer-release and frame traces. It opens the same
+108-tile animated HTML fixture in both hosts, waits for three additional
+presented frames, and issues one real X11 click at a time. It reports
+frame and queue-to-present distributions, with 20 clicks per launch
+and five measured launches per host. These are host timing reports.
+Display scan-out and latency to a measured pixel change are separate
+measurements.

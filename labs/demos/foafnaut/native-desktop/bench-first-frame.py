@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Interleave desktop hosts and measure the first successful present report."""
+"""Measure interleaved desktop startup and optional X11 input during rendering."""
 
 import argparse
 from collections import deque
@@ -34,7 +34,22 @@ def stop_and_reap(process):
     raise RuntimeError(f"child {process.pid} did not stop")
 
 
-def first_present(command, environment, frame_type, timeout, expected_engine=None):
+def x11_click(pid, window):
+    if window is None:
+        windows = subprocess.check_output(
+            ["xdotool", "search", "--onlyvisible", "--pid", str(pid)], text=True, timeout=3
+        ).splitlines()
+        if len(windows) != 1:
+            raise RuntimeError(f"expected one visible window from {pid}, got {windows}")
+        window = windows[0]
+    subprocess.run(
+        ["xdotool", "mousemove", "--window", window, "30", "100", "click", "1"],
+        check=True, timeout=3,
+    )
+    return window
+
+
+def measure_window(command, environment, frame_type, timeout, expected_engine=None, clicks=0):
     tail = deque(maxlen=24)
     started = time.perf_counter()
     process = subprocess.Popen(
@@ -44,11 +59,15 @@ def first_present(command, environment, frame_type, timeout, expected_engine=Non
     pending = b""
     result = None
     engine_witness = None
+    window = None
+    frame_times = []
+    pointer_latencies = []
+    input_type = frame_type.removesuffix("-frame") + "-input-latency"
     deadline = started + timeout
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(process.stdout, selectors.EVENT_READ)
-            while result is None:
+            while result is None or len(pointer_latencies) < clicks:
                 remaining = deadline - time.perf_counter()
                 if remaining <= 0 or not selector.select(remaining):
                     break
@@ -65,29 +84,53 @@ def first_present(command, environment, frame_type, timeout, expected_engine=Non
                         record = json.loads(line)
                     except ValueError:
                         continue
-                    if record.get("type") != frame_type:
-                        continue
-                    if isinstance(record.get("engine"), dict):
-                        engine_witness = record["engine"]
-                    if record.get("presented") is True:
-                        result = {
-                            "spawnToPresentReportMs": (received - started) * 1000,
-                            "firstFrameMs": record["totalMs"],
-                            "width": record["width"],
-                            "height": record["height"],
-                        }
-                        break
+                    if record.get("type") == frame_type:
+                        if isinstance(record.get("engine"), dict):
+                            engine_witness = record["engine"]
+                        if record.get("presented") is not True:
+                            continue
+                        if result is None:
+                            result = {
+                                "spawnToPresentReportMs": (received - started) * 1000,
+                                "firstFrameMs": record["totalMs"],
+                                "width": record["width"],
+                                "height": record["height"],
+                            }
+                            if not clicks:
+                                break
+                        else:
+                            frame_times.append(record["totalMs"])
+                            # Start only after the animated fixture has presented extra frames.
+                            if clicks and window is None and len(frame_times) >= 3:
+                                window = x11_click(process.pid, window)
+                    if (
+                        window is not None
+                        and record.get("type") == input_type
+                        and record.get("kind") == "pointer-up"
+                        and record.get("from") == "queued"
+                    ):
+                        pointer_latencies.append(record["ms"])
+                        if len(pointer_latencies) == clicks:
+                            break
+                        x11_click(process.pid, window)
     finally:
         peak_rss = stop_and_reap(process)
         process.stdout.close()
     if result is None:
         raise RuntimeError(f"no successful {frame_type} report from {command[0]}:\n" + "\n".join(tail))
+    if len(pointer_latencies) != clicks:
+        raise RuntimeError(
+            f"got {len(pointer_latencies)} of {clicks} pointer release timings from {command[0]}:\n"
+            + "\n".join(tail)
+        )
     if expected_engine is not None and (
         not engine_witness or engine_witness.get("backend") != "native"
         or engine_witness.get("sha256") != expected_engine
     ):
         raise RuntimeError(f"Deno did not attest the matching native engine: {engine_witness}")
     result["peakRssMiB"] = peak_rss / (1048576 if sys.platform == "darwin" else 1024)
+    if clicks:
+        result.update(frameTimesMs=frame_times, pointerReleaseToPresentMs=pointer_latencies)
     return result
 
 
@@ -120,9 +163,13 @@ def main():
         parser.add_argument(f"--{label}", type=Path, required=True)
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--timeout", type=float, default=30)
+    parser.add_argument("--x11-clicks", type=int, default=0,
+                        help="click the active input-latency fixture this many times per launch")
     args = parser.parse_args()
-    if args.runs < 1 or args.timeout <= 0:
-        parser.error("runs and timeout must be positive")
+    if args.runs < 1 or args.timeout <= 0 or args.x11_clicks < 0:
+        parser.error("runs and timeout must be positive, x11-clicks cannot be negative")
+    if args.x11_clicks and not os.environ.get("DISPLAY"):
+        parser.error("--x11-clicks needs an X11 display")
     rust, deno, engine, window, fixture = (
         str(path.resolve(strict=True)) for path in
         (args.rust, args.deno, args.engine, args.window_library, args.fixture)
@@ -145,9 +192,10 @@ def main():
         before = os.getloadavg()
         for index in range(args.runs + 1):
             for name in commands:
-                result = first_present(
+                result = measure_window(
                     commands[name], environment, kinds[name], args.timeout,
                     expected_engine=engine_sha if name == "deno" else None,
+                    clicks=args.x11_clicks,
                 )
                 if index:
                     observations[name].append(result)
@@ -155,6 +203,19 @@ def main():
         after = os.getloadavg()
     if len(dimensions) != 1:
         raise RuntimeError(f"frame dimensions differ: {sorted(dimensions)}")
+    result_summaries = {}
+    for name, rows in observations.items():
+        metrics = {
+            metric: summary([row[metric] for row in rows])
+            for metric in ("spawnToPresentReportMs", "firstFrameMs", "peakRssMiB")
+        }
+        if args.x11_clicks:
+            for metric in ("frameTimesMs", "pointerReleaseToPresentMs"):
+                metrics[metric] = {
+                    "pooled": summary([sample for row in rows for sample in row[metric]]),
+                    "perRunP95": summary([summary(row[metric])["p95"] for row in rows]),
+                }
+        result_summaries[name] = metrics
     print(json.dumps({
         "engineSha256": engine_sha,
         "fixtureSha256": digest(Path(fixture)),
@@ -163,11 +224,7 @@ def main():
         "loadAfter": after,
         "commands": commands,
         "runs": observations,
-        "summary": {
-            name: {metric: summary([row[metric] for row in rows])
-                   for metric in ("spawnToPresentReportMs", "firstFrameMs", "peakRssMiB")}
-            for name, rows in observations.items()
-        },
+        "summary": result_summaries,
     }, indent=2))
 
 
