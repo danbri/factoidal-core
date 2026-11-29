@@ -68,3 +68,29 @@ trusted click to the fixture, lets the engine render a tone and checks that the
 sink consumed frames and the page observed the context close. The sink and
 autoplay policy are the existing engine implementation. The smoke does not
 measure waveform fidelity or exercise a physical audio device.
+
+## Optional desktop package
+
+Build the fixture from a verified engine library that exports
+`web_render_plan`. The package builder runs on the target operating system.
+Use the repository root for the command below.
+
+```sh
+labs/demos/foafnaut/native-desktop/package.sh /path/to/libweb-render.so /path/to/new-package
+/path/to/new-package/foafnaut
+```
+
+On macOS, use `libweb-render.dylib` and the Apple command-line tools.
+On Linux, the build needs a C compiler, pkg-config and SDL2 development headers
+(2.0.18 or newer). Linux presentation needs SDL2, Vulkan and an X11 or Wayland
+display. In a Linux VM on a Mac, the automated window check uses Xvfb and Mesa
+software Vulkan. Run the same `smoke-linux-window.sh` command above with the
+three paths inside the package.
+
+The builder compiles the Rust executable and the platform window bridge, copies
+the verified engine into a new directory and checks the render-plan ABI before
+publishing the directory. The launcher starts the click fixture from any
+working directory. The output includes checksums for the launcher, executable,
+libraries and notices. Rust and the platform development tools are required
+at build time. The fixture launcher needs the packaged files and the platform
+graphics libraries at run time.
