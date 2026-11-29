@@ -368,6 +368,68 @@ try {
       nonemptyPresenceControls++
     }
   }
+  // A direct zero-value call touches and deletes a present-empty account.
+  // Funding the same empty recipient retains the actual new balance. The
+  // absent controls have equal final roots but different authenticated inputs.
+  const touchedPresenceCases=[]
+  let touchedPresenceControls=0
+  const zeroSeed=tests.find(t=>t.id==='beneficiary-tip-funds-next-sender')
+  for(const [id,source,value,price,tip,postPin] of [
+    ['zero',zeroSeed,0n,5n,63000n,'9aad9f413f53ad22f04ce71c2a741204b0407a41dc5c80d26cd86e8b95926639'],
+    ['positive',ordinary,3n,7n,105000n,'2228ac784668dba540437d2369ebf338d383cb3ef3b7af817c0a2104e4e098c7']
+  ]){
+    const decoded=source.request.transactions[0].transaction
+    assert.equal(decoded.to,'193');assert.equal(decoded.value,String(value))
+    assert.equal(decoded.nonce,'7');assert.equal(decoded.dataHex,'')
+    const sender=decoded.sender
+    assert.equal(sender,BigInt('0x7e5f4552091a69125d5dfcb7b8c2659029395bdf').toString())
+    for(const present of [true,false]){
+      const initial=[
+        {address:sender,exists:true,balance:'1000000000000000',nonce:'7',codeHex:'',storage:[]},
+        {address:'193',exists:present,balance:'0',nonce:'0',codeHex:'',storage:[]},
+        {address:'196',exists:true,balance:'11',nonce:'1',codeHex:'',storage:[]},
+        {address:'501',exists:true,balance:'0',nonce:'0',codeHex:'',storage:[]}
+      ]
+      const expected=clone(initial)
+      expected[0].nonce='8';expected[0].balance=(1000000000000000n-21000n*price-value).toString()
+      expected[1].exists=value!==0n;expected[1].balance=value.toString()
+      expected[2].balance=(11n+tip).toString()
+      const pre=await buildStateWitness(initial), post=await buildStateWitness(expected)
+      const prePin=present?'31c4d6ced4bd1819aa213a4b0c8d8c1adb64a43910e1bc99cf739a7c7e9fd278':
+        'b157468853db06187461bf6519440d38be82c7d6ba2219a3984b95b238d15889'
+      assert.equal(pre.stateRoot,prePin,id);assert.equal(post.stateRoot,postPin,id)
+      const variant=request(ordinary)
+      variant.accounts=pre.accounts
+      variant.transactions=[request(source).transactions[0]]
+      variant.parentHeader[3]=prePin
+      variant.childHeader[0]=hex(keccak(RLP.encode(variant.parentHeader.map(bytes))))
+      variant.childHeader[10]=hex(nat(21000n))
+      const settled=call(signed,'--raw-signed-list',variant)
+      assert.equal(settled.status,'executed',id)
+      assert.deepEqual(settled.accounts,expected,id)
+      assert.deepEqual(settled.receipts,[source.expected.receipts[0]],id)
+      assert.deepEqual(call(probe,'--project-signed-list',variant),{status:'projected',root:postPin},id)
+      touchedPresenceCases.push({id,present,occurrences:1,pre:prePin,root:postPin})
+      const bad=clone(variant);bad.accounts.find(a=>a.address==='193').accountProof=[]
+      const refusal=call(probe,'--project-signed-list',bad)
+      assert.equal(refusal.status,'indeterminate',id);assert(!('root' in refusal))
+      touchedPresenceControls++
+      // Keep storage-only destinations outside this restricted lifecycle.
+      const storageOnly=clone(initial)
+      storageOnly[1].exists=true;storageOnly[1].storage=[{key:'5',value:'123'}]
+      const committed=await buildStateWitness(storageOnly)
+      const blocked=clone(variant);blocked.accounts=committed.accounts
+      blocked.accounts.find(a=>a.address==='193').storage=[]
+      blocked.parentHeader[3]=committed.stateRoot
+      blocked.childHeader[0]=hex(keccak(RLP.encode(blocked.parentHeader.map(bytes))))
+      const no=call(probe,'--project-signed-list',blocked)
+      assert.equal(no.status,'indeterminate',id)
+      assert.equal(no.reason,'authenticated-empty-account-profile',id);assert(!('root' in no))
+      touchedPresenceControls++
+    }
+  }
+  assert.equal(touchedPresenceCases.length,4)
+  assert.equal(touchedPresenceControls,8)
   assert.equal(nonemptyPresenceCases.length,4)
   assert.equal(nonemptyPresenceCases.reduce((n,x)=>n+x.occurrences,0),12)
   assert.equal(nonemptyPresenceControls,16)
@@ -399,5 +461,5 @@ try {
   assert.equal(deletionLifecycle.length,1);assert.equal(deletionLifecycle[0].occurrences,1);assert.equal(deletionControls,2)
   assert.equal(storageLifecycle.length,2);assert.equal(storageLifecycleControls,6)
   assert.equal(storageLifecycle.reduce((n,c)=>n+c.occurrences,0),2)
-  console.log(JSON.stringify({nonemptyPresenceCases,nonemptyPresenceControls,emptyPresenceCases,emptyPresenceControls,collisionCases,accountLifecycle,lifecycleControls,deletionLifecycle,deletionControls,storageLifecycle,storageLifecycleControls,signedOccurrences,rootComparisons:roots.length,structuralRefusals:refusals,executionRefusals,controls,roots,executableSha256:digest(readFileSync(probe)),baselineSha256:digest(readFileSync(signed))}))
+  console.log(JSON.stringify({touchedPresenceCases,touchedPresenceControls,nonemptyPresenceCases,nonemptyPresenceControls,emptyPresenceCases,emptyPresenceControls,collisionCases,accountLifecycle,lifecycleControls,deletionLifecycle,deletionControls,storageLifecycle,storageLifecycleControls,signedOccurrences,rootComparisons:roots.length,structuralRefusals:refusals,executionRefusals,controls,roots,executableSha256:digest(readFileSync(probe)),baselineSha256:digest(readFileSync(signed))}))
 }finally{rmSync(dir,{recursive:true,force:true})}

@@ -248,6 +248,37 @@ theorem ordinary_restore (old settled : CallTransaction.WitnessAccount)
     (h : protectedWitness old = false) : protectedRestore (old, settled) = settled := by
   simp [protectedRestore, h]
 
+/-- A direct empty-code recipient with proven empty storage has the same
+ordinary execution view as an absent account; the authenticated original
+record remains in the cursor for final projection. -/
+def recipientView (w : CallTransaction.WitnessAccount) :
+    CallTransaction.WitnessAccount :=
+  { w with present := false }
+
+/-- Kind: executable inventory projection.
+Says: the recipient view changes neither address nor covered storage.
+Does not say: arbitrary present accounts can be represented as absent. -/
+theorem recipient_view_inventory (w : CallTransaction.WitnessAccount) :
+    (recipientView w).address = w.address ∧
+    (recipientView w).storage = w.storage := ⟨rfl, rfl⟩
+
+def restoreAfterTouch (dest : Nat)
+    (pair : CallTransaction.WitnessAccount × CallTransaction.WitnessAccount) :
+    CallTransaction.WitnessAccount :=
+  if pair.1.address == dest then pair.2 else protectedRestore pair
+
+/-- Kind: executable settlement selection.
+Says: the direct destination selects the actual settled witness, not the
+protected original.
+Does not say: the general rollback-aware EIP-161 deletion rule is proved. -/
+theorem touched_restore (dest : Nat) (old settled : CallTransaction.WitnessAccount)
+    (h : (old.address == dest) = true) :
+    restoreAfterTouch dest (old, settled) = settled := by
+  simp [restoreAfterTouch, h]
+
+#print axioms recipient_view_inventory
+#print axioms touched_restore
+
 /-- Access-list warmth alone is not an EIP-161 touch. Exclude all accounts
 which can be changed by the admitted direct transaction and any executable
 destination code or precompile. Only ordinary type 0/1/2 calls are admitted
@@ -259,7 +290,8 @@ def protectedProfile (input : TransactionList.Input)
   !tx.create && decide (tx.kind ≤ 2) &&
     !World.PrecompileSet.cancun.active tx.to &&
     !(cursor.witnesses.any (fun w => protectedWitness w &&
-      (w.address == tx.sender || w.address == tx.to || w.address == coinbase))) &&
+      (w.address == tx.sender || w.address == coinbase ||
+        (w.address == tx.to && w.account.hasStorage)))) &&
     (cursor.witnesses.find? (fun w => w.address == tx.to)).any
       (fun w => w.code.isEmpty || w.code == #[0])
 
@@ -271,12 +303,17 @@ def runProtectedEntry (a : Keccak.Acceptance) (input : TransactionList.Input)
     Except TransactionList.Failure TransactionList.Cursor := do
   if !protectedProfile input cursor entry then
     throw (.indeterminate (.unsupported "authenticated-empty-account-profile"))
-  let visible := cursor.witnesses.filter (fun w => !protectedWitness w)
+  let visible := cursor.witnesses.filterMap fun w =>
+    if !protectedWitness w then some w
+    else if w.address == entry.tx.to then some (recipientView w) else none
   let step ← TransactionList.runEntry a input fees visible cursor.gasUsed cursor.blobGasUsed entry
+  if cursor.witnesses.any (fun w => protectedWitness w && w.address == entry.tx.to) &&
+      !step.result.receiptStatus then
+    throw (.indeterminate (.unsupported "authenticated-empty-account-rollback"))
   let next ← TransactionList.advance cursor entry step
   if cursor.witnesses.map (·.address) != next.witnesses.map (·.address) then
     throw (.indeterminate .invalidWitness)
-  return { next with witnesses := (cursor.witnesses.zip next.witnesses).map protectedRestore }
+  return { next with witnesses := (cursor.witnesses.zip next.witnesses).map (restoreAfterTouch entry.tx.to) }
 
 #print axioms protected_restore
 #print axioms ordinary_restore

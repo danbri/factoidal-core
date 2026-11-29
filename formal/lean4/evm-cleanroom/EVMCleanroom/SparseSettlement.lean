@@ -139,7 +139,7 @@ structure DeletedAccountChecked (a : Keccak.Acceptance) (state : SparseSequence.
 def deleteOldAccount (a : Keccak.Acceptance) (state : SparseSequence.State a)
     (old : WitnessAccount) (root raw : Array UInt8) :
     Except SparseReplace.Error (DeletedAccountChecked a state old root raw) := do
-  if !old.present || !old.valid then throw (.internal "old-account-shape")
+  if !old.present || !old.validAuthenticated then throw (.internal "old-account-shape")
   match h : accountBytes a old root with
   | .error why => throw why
   | .ok encoded =>
