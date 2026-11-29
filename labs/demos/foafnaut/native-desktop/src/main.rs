@@ -1,3 +1,4 @@
+mod document;
 mod engine;
 mod gpu;
 mod window;
@@ -6,6 +7,7 @@ use std::error::Error;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use document::Document;
 use engine::{DeviceLimits, Engine, Session};
 use gpu::{Gpu, Scene};
 use serde_json::{Value, json};
@@ -30,32 +32,48 @@ const URL: &str = "file:///click.html";
 const SIZE: [u32; 2] = [480, 240];
 
 fn start(page: &mut Session<'_>, size: [u32; 2]) -> Result<Value, Box<dyn Error>> {
-    start_document(page, FIXTURE, size)
+    start_fixture(page, FIXTURE, size)
+}
+
+fn start_fixture(
+    page: &mut Session<'_>,
+    html: &'static str,
+    size: [u32; 2],
+) -> Result<Value, Box<dyn Error>> {
+    start_document(page, &Document::embedded(html, URL), 1, size)?
+        .ok_or_else(|| "the engine declined to run the fixture scripts".into())
 }
 
 fn start_document(
     page: &mut Session<'_>,
-    html: &str,
+    document: &Document,
+    scripts: u64,
     size: [u32; 2],
-) -> Result<Value, Box<dyn Error>> {
+) -> Result<Option<Value>, Box<dyn Error>> {
     let plan = page.call(
         "",
-        &json!({"op":"scriptPlan","setting":"","scripts":1,"host":"native"}),
+        &json!({"op":"scriptPlan","setting":"","scripts":scripts,"host":"native"}),
         size,
     )?;
-    if plan["engine"] != "bubblepop" || plan["run"] != true {
+    if !plan["run"]
+        .as_bool()
+        .ok_or("the engine returned no script decision")?
+    {
+        return Ok(None);
+    }
+    if plan["engine"] != "bubblepop" {
         return Err(format!("unexpected fresh page-script setting: {plan}").into());
     }
-    let turn = page.call(
-        html,
+    let turn = document.request(
+        page,
         &json!({
-            "op":"scriptSession","action":"start","url":URL,"resources":[],
+            "op":"scriptSession","action":"start","url":document.url,"resources":[],
             "engine":plan["engine"],"width":size[0],"height":size[1]
         }),
         size,
     )?;
     check_turn(&turn)?;
-    Ok(turn)
+    Ok(Some(turn))
 }
 
 fn check_turn(turn: &Value) -> Result<(), Box<dyn Error>> {
@@ -135,7 +153,7 @@ impl Wake {
 
 fn check_timer(engine: &Engine) -> Result<(), Box<dyn Error>> {
     let mut page = engine.session()?;
-    let start = start_document(
+    let start = start_fixture(
         &mut page,
         "<!doctype html><script>setTimeout(() => console.log('timer fired'), 20);</script>",
         SIZE,
@@ -165,7 +183,7 @@ fn check_audio(library: &Path) -> Result<(), Box<dyn Error>> {
     }
     let engine = Engine::open(library)?;
     let mut page = engine.session()?;
-    let start = start_document(&mut page, AUDIO_PAGE, SIZE)?;
+    let start = start_fixture(&mut page, AUDIO_PAGE, SIZE)?;
     let mut wake = Wake::new(&start)?;
     if wake.due.is_some() {
         return Err("audio scheduled a wake before activation".into());
@@ -224,12 +242,12 @@ fn check_audio(library: &Path) -> Result<(), Box<dyn Error>> {
 
 fn frame_at(
     page: &mut Session<'_>,
-    html: &str,
+    document: &Document,
     commands: &Value,
     size: [u32; 2],
 ) -> Result<Value, Box<dyn Error>> {
-    let request = json!({"url":URL,"commands":commands,"checks":false});
-    let answer = page.call(html, &request, size)?;
+    let request = json!({"url":document.url,"commands":commands,"checks":false});
+    let answer = document.request(page, &request, size)?;
     if answer["data"].as_array().is_none_or(Vec::is_empty) {
         return Err("native engine returned no scene data".into());
     }
@@ -237,7 +255,7 @@ fn frame_at(
 }
 
 fn frame(page: &mut Session<'_>, commands: &Value) -> Result<Value, Box<dyn Error>> {
-    frame_at(page, FIXTURE, commands, SIZE)
+    frame_at(page, &Document::embedded(FIXTURE, URL), commands, SIZE)
 }
 
 fn click_once(page: &mut Session<'_>, turn: &Value) -> Result<Value, Box<dyn Error>> {
@@ -369,8 +387,25 @@ fn check_render_plan(library: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn show_fixture(library: &Path, window_library: &Path, html: &str) -> Result<(), Box<dyn Error>> {
-    let engine = Engine::open(library)?;
+fn show_fixture(
+    library: &Path,
+    window_library: &Path,
+    html: &'static str,
+) -> Result<(), Box<dyn Error>> {
+    show_document(
+        &Engine::open(library)?,
+        window_library,
+        &Document::embedded(html, URL),
+        Some(1),
+    )
+}
+
+fn show_document(
+    engine: &Engine,
+    window_library: &Path,
+    document: &Document,
+    known_scripts: Option<u64>,
+) -> Result<(), Box<dyn Error>> {
     let mut page = engine.session()?;
     let window = Window::open(window_library, SIZE)?;
     let mut gpu = Gpu::open(&window)?;
@@ -381,21 +416,33 @@ fn show_fixture(library: &Path, window_library: &Path, html: &str) -> Result<(),
             size = [u32::try_from(event.a)?, u32::try_from(event.b)?];
         }
     }
-    let start = start_document(&mut page, html, size)?;
-    let session = &start["session"];
-    let mut wake = Wake::new(&start)?;
-    let mut commands = start["commands"].clone();
+    let scripts = match known_scripts {
+        Some(count) => count,
+        None => document.script_count(&mut page, size)?,
+    };
+    let start = start_document(&mut page, document, scripts, size)?;
+    let mut scripting = start
+        .as_ref()
+        .map(|turn| Wake::new(turn).map(|wake| (&turn["session"], wake)))
+        .transpose()?;
+    let mut commands = start
+        .as_ref()
+        .map_or_else(|| Value::Array(Vec::new()), |turn| turn["commands"].clone());
     let mut dirty = true;
     let mut down = false;
     let mut last_pointer = None;
 
     loop {
         if dirty {
-            let scene: Scene = serde_json::from_value(frame_at(&mut page, html, &commands, size)?)?;
-            gpu.present(&engine, scene)?;
+            let scene: Scene =
+                serde_json::from_value(frame_at(&mut page, document, &commands, size)?)?;
+            gpu.present(engine, scene)?;
             dirty = false;
         }
-        window.wait_and_pump(wake.wait());
+        let wait = scripting
+            .as_ref()
+            .map_or(Duration::from_millis(250), |(_, wake)| wake.wait());
+        window.wait_and_pump(wait);
         while let Some(event) = window.next() {
             if event.kind == 6 {
                 return Ok(());
@@ -409,23 +456,28 @@ fn show_fixture(library: &Path, window_library: &Path, html: &str) -> Result<(),
                 let next = [u32::try_from(event.a)?, u32::try_from(event.b)?];
                 if next != size {
                     size = next;
-                    let resize = page.call(
-                        "",
-                        &json!({
-                            "op":"scriptSession","action":"resize","session":session,
-                            "width":size[0],"height":size[1]
-                        }),
-                        size,
-                    )?;
-                    check_turn(&resize)?;
-                    wake.observe(&resize)?;
-                    if let Some(updated) = resize.get("commands") {
-                        commands = updated.clone();
+                    if let Some((session, wake)) = &mut scripting {
+                        let resize = page.call(
+                            "",
+                            &json!({
+                                "op":"scriptSession","action":"resize","session":session,
+                                "width":size[0],"height":size[1]
+                            }),
+                            size,
+                        )?;
+                        check_turn(&resize)?;
+                        wake.observe(&resize)?;
+                        if let Some(updated) = resize.get("commands") {
+                            commands = updated.clone();
+                        }
                     }
                     dirty = true;
                 }
                 continue;
             }
+            let Some((session, wake)) = &mut scripting else {
+                continue;
+            };
             let kind = match event.kind {
                 2 if (event.flags >> 16) & 3 == 0 => {
                     down = true;
@@ -445,10 +497,10 @@ fn show_fixture(library: &Path, window_library: &Path, html: &str) -> Result<(),
             let hit = if kind == "cancel" {
                 last_pointer.take().unwrap_or(Value::Null)
             } else {
-                page.call(
-                    html,
+                document.request(
+                    &mut page,
                     &json!({
-                        "op":"nodeAt","url":URL,"commands":commands,
+                        "op":"nodeAt","url":document.url,"commands":commands,
                         "x":event.a.max(0),"y":event.b.max(0)
                     }),
                     size,
@@ -478,7 +530,8 @@ fn show_fixture(library: &Path, window_library: &Path, html: &str) -> Result<(),
                 dirty = true;
             }
         }
-        if let Some(turn) = wake.advance(&mut page, session, size)?
+        if let Some((session, wake)) = &mut scripting
+            && let Some(turn) = wake.advance(&mut page, session, size)?
             && let Some(updated) = turn.get("commands")
         {
             commands = updated.clone();
@@ -487,23 +540,62 @@ fn show_fixture(library: &Path, window_library: &Path, html: &str) -> Result<(),
     }
 }
 
+fn open_file(library: &Path, path: &Path, window: Option<&Path>) -> Result<(), Box<dyn Error>> {
+    let engine = Engine::open(library)?;
+    let document = Document::open(&engine, path)?;
+    if let Some(window) = window {
+        return show_document(&engine, window, &document, None);
+    }
+
+    let mut page = engine.session()?;
+    let scripts = document.script_count(&mut page, SIZE)?;
+    let first = start_document(&mut page, &document, scripts, SIZE)?;
+    let empty_commands = Value::Array(Vec::new());
+    let commands = first
+        .as_ref()
+        .map_or(&empty_commands, |turn| &turn["commands"]);
+    let scene = frame_at(&mut page, &document, commands, SIZE)?;
+    println!(
+        "{}",
+        json!({
+            "url": document.url,
+            "scriptRan": first.is_some(),
+            "logs": first.as_ref().map(|turn| &turn["logs"]),
+            "sceneFloats": scene["data"].as_array().map(Vec::len)
+        })
+    );
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
-    const USAGE: &str = "Usage: foafnaut-native-desktop LIBWEB_RENDER [--check-render-plan | --check-audio | --window LIBNATIVE_WINDOW [--audio]]";
+    const USAGE: &str = "Usage: foafnaut-native-desktop LIBWEB_RENDER [--check-render-plan | --check-audio | --check-file HTML_FILE | --window LIBNATIVE_WINDOW [--audio | --file HTML_FILE]]";
     let mut args = std::env::args_os().skip(1);
     let library = args.next().ok_or(USAGE)?;
-    match (args.next().as_deref(), args.next(), args.next()) {
-        (None, None, None) => smoke(Path::new(&library)),
-        (Some(flag), None, None) if flag == "--check-render-plan" => {
-            check_render_plan(Path::new(&library))
+    let library = Path::new(&library);
+    match (
+        args.next().as_deref(),
+        args.next(),
+        args.next(),
+        args.next(),
+    ) {
+        (None, None, None, None) => smoke(library),
+        (Some(flag), None, None, None) if flag == "--check-render-plan" => {
+            check_render_plan(library)
         }
-        (Some(flag), None, None) if flag == "--check-audio" => check_audio(Path::new(&library)),
-        (Some(flag), Some(window), None) if flag == "--window" => {
-            show_fixture(Path::new(&library), Path::new(&window), FIXTURE)
+        (Some(flag), None, None, None) if flag == "--check-audio" => check_audio(library),
+        (Some(flag), Some(file), None, None) if flag == "--check-file" => {
+            open_file(library, Path::new(&file), None)
         }
-        (Some(flag), Some(window), Some(mode))
-            if flag == "--window" && mode == "--audio" && args.next().is_none() =>
+        (Some(flag), Some(window), None, None) if flag == "--window" => {
+            show_fixture(library, Path::new(&window), FIXTURE)
+        }
+        (Some(flag), Some(window), Some(mode), None) if flag == "--window" && mode == "--audio" => {
+            show_fixture(library, Path::new(&window), AUDIO_PAGE)
+        }
+        (Some(flag), Some(window), Some(mode), Some(file))
+            if flag == "--window" && mode == "--file" && args.next().is_none() =>
         {
-            show_fixture(Path::new(&library), Path::new(&window), AUDIO_PAGE)
+            open_file(library, Path::new(&file), Some(Path::new(&window)))
         }
         _ => Err(USAGE.into()),
     }

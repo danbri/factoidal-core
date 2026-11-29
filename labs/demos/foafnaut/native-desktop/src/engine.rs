@@ -11,6 +11,13 @@ type FreeSession = unsafe extern "C" fn(*mut c_void);
 type Call =
     unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, u32, u32) -> *mut c_char;
 type FreeAnswer = unsafe extern "C" fn(*mut c_char);
+type Decode = unsafe extern "C" fn(
+    *const u8,
+    u32,
+    *const c_char,
+    *const c_char,
+    *const c_char,
+) -> *mut c_char;
 type RenderPlan = unsafe extern "C" fn(
     *const c_char,
     *const c_char,
@@ -99,6 +106,34 @@ impl Engine {
                 library,
             })
         }
+    }
+
+    pub fn decode_document(&self, bytes: &[u8]) -> Result<String> {
+        let symbol = self.library.symbol(c"web_document_decode2_call_bin")?;
+        let length = u32::try_from(bytes.len())?;
+        // SAFETY: the engine copies this live byte slice and the three
+        // NUL-terminated strings before returning.
+        let result = unsafe {
+            let decode = std::mem::transmute::<*mut c_void, Decode>(symbol.as_ptr());
+            decode(
+                bytes.as_ptr(),
+                length,
+                c"".as_ptr(),
+                c"".as_ptr(),
+                c"".as_ptr(),
+            )
+        };
+        let result = NonNull::new(result).ok_or("the engine returned no decoded document")?;
+        // SAFETY: the result is an owned, NUL-terminated string from the engine.
+        let html = (|| {
+            let text = unsafe { CStr::from_ptr(result.as_ptr()) }.to_str()?;
+            let (_, html) = text
+                .split_once('\n')
+                .ok_or("the engine returned no encoding label")?;
+            Ok(html.to_owned())
+        })();
+        unsafe { (self.free_answer)(result.as_ptr()) };
+        html
     }
 
     pub fn render_plan(

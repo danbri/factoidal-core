@@ -54,3 +54,18 @@ jobs:
           cargo clippy --locked -- -D warnings
           cargo run --locked --release -- "$library"
           FOAFNAUT_AUDIO_SINK=null cargo run --locked --release -- "$library" --check-audio
+      - name: Open a local file through the engine
+        working-directory: labs/demos/foafnaut/native-desktop
+        env:
+          LIBRARY: ${{ matrix.library }}
+        run: |
+          set -euo pipefail
+          library="$(find "$RUNNER_TEMP/engine" -type f -name "$LIBRARY" -print -quit)"
+          test -n "$library"
+          doc="$RUNNER_TEMP/local #.html"
+          printf '<!doctype html><meta charset=windows-1252><p>Local</p><script>console.log("caf\351")</script>\n' > "$doc"
+          target/release/foafnaut-native-desktop "$library" --check-file "$doc" \
+            | python3 -c 'import json,sys; value=json.load(sys.stdin); assert value["url"].endswith("/local%20%23.html"); assert value["logs"] == ["café"]; assert value["scriptRan"] and value["sceneFloats"] > 0'
+          printf '<!doctype html><meta charset=utf-8><p>Local</p>\n' > "$doc"
+          target/release/foafnaut-native-desktop "$library" --check-file "$doc" \
+            | python3 -c 'import json,sys; value=json.load(sys.stdin); assert value["scriptRan"] is False and value["sceneFloats"] > 0'

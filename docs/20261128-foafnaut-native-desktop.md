@@ -146,3 +146,20 @@ once to send the trusted pointer event through the AppKit or SDL bridge.
 The engine generates a short 440 Hz tone and closes the audio context.
 Use the platform's audio device for this check. The package's default
 launcher still opens the red-to-blue fixture.
+
+## Open a local HTML file
+
+Run `./foafnaut --file /path/to/page.html` with the native package.
+The host opens the explicit path and sends the file bytes to the engine.
+The engine sniffs the encoding, inspects the document, decides whether its
+scripts run, and produces the scene. The host translates the selected
+absolute path into a file URL for the engine.
+
+This stage loads one local HTML document, with inline script and style.
+Fetching subresources and following links are later milestones in the
+[desktop host issue](https://github.com/danbri/factoidal-core/issues/1233).
+The headless `--check-file` command uses the same file reader, decoder,
+script start and scene path. On Apple Silicon, it passed with a plain
+document, an inline Windows-1252 script, and an event-handler attribute.
+A file name with spaces and a hash produced an escaped file URL. The
+reader refused a FIFO and a regular file one byte above 16 MiB.
