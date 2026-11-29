@@ -188,3 +188,20 @@ terminal API check confirmed that an engine hit test and click focused
 the input, the text `foaf` reached it, and its trusted input listener
 changed the swatch from red to blue. The Linux window test also types
 the text through X11 and checks the actual displayed image.
+
+## Native Apple Silicon window and Finder package
+
+The [Apple Silicon CI package](https://github.com/danbri/factoidal-builds/actions/runs/46253391379/artifacts/15307813188)
+passed its eight checksum checks on this Mac. The render-plan check,
+scripted click, independent sessions, timer and null-sink audio passed.
+A local AppKit test wrapper used the same archived executable and
+libraries. The Metal window displayed the initial red swatch, then a real
+click on **Change colour** turned it blue.
+
+The package builder now creates `Foafnaut Native.app`. The bundle carries
+its launcher, Rust executable, engine, AppKit bridge and notices. The
+package keeps its command-line entry point for `--file` and `--audio`.
+A local build passed its checksum and ad hoc signature checks. A copy of
+the app moved outside the package also validated its signature and
+passed the render-plan ABI check with its bundled engine. The audible
+tone check is still pending.

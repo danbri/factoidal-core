@@ -64,10 +64,56 @@ bundle=\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd -P)
 exec "\$bundle/foafnaut-native-desktop" "\$bundle/libweb-render.$extension" --window "\$bundle/libnative-window.$extension" "\$@"
 LAUNCHER
 chmod 755 "$stage/foafnaut"
+
+if [[ $extension == dylib ]]; then
+  app='Foafnaut Native.app'
+  contents="$stage/$app/Contents"
+  mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Resources"
+  mv "$stage/foafnaut-native-desktop" "$contents/MacOS/"
+  ln -s "$app/Contents/MacOS/foafnaut-native-desktop" "$stage/foafnaut-native-desktop"
+  for library in libweb-render.dylib libnative-window.dylib; do
+    mv "$stage/$library" "$contents/Frameworks/"
+    ln -s "$app/Contents/Frameworks/$library" "$stage/$library"
+  done
+  cp "$stage/LICENSE" "$stage/GMP-NOTICE.txt" "$contents/Resources/"
+  cat > "$contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>launch-foafnaut</string>
+    <key>CFBundleIdentifier</key>
+    <string>org.factoidal.foafnaut.native-desktop</string>
+    <key>CFBundleName</key>
+    <string>Foafnaut Native</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+</dict>
+</plist>
+PLIST
+  cat > "$contents/MacOS/launch-foafnaut" <<'APP_LAUNCHER'
+#!/bin/sh
+set -eu
+macos=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+frameworks="$(dirname -- "$macos")/Frameworks"
+exec "$macos/foafnaut-native-desktop" "$frameworks/libweb-render.dylib" \
+  --window "$frameworks/libnative-window.dylib" "$@"
+APP_LAUNCHER
+  chmod 755 "$contents/MacOS/launch-foafnaut"
+  codesign --sign - "$stage/$app"
+  codesign --verify --strict "$stage/$app"
+fi
+
 (
   cd -- "$stage"
   shasum -a 256 LICENSE GMP-NOTICE.txt foafnaut foafnaut-native-desktop \
     "libweb-render.$extension" "libnative-window.$extension" > SHA256SUMS
+  if [[ $extension == dylib ]]; then
+    find "$app" -type f -exec shasum -a 256 {} + | LC_ALL=C sort >> SHA256SUMS
+  fi
 )
 # Use mkdir as the claim so another packager cannot take the output path.
 output="$output_parent/$output_name"
