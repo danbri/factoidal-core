@@ -2,8 +2,8 @@
 # Verify the displayed frame on an isolated X11 screen, including native mouse delivery.
 set -euo pipefail
 
-if [[ $# != 3 ]]; then
-  echo "Usage: $0 RUST_HOST LIBWEB_RENDER LIBNATIVE_WINDOW" >&2
+if [[ $# != 3 && $# != 4 ]]; then
+  echo "Usage: $0 RUST_HOST LIBWEB_RENDER LIBNATIVE_WINDOW [CLICK_FIXTURE_HTML]" >&2
   exit 2
 fi
 
@@ -12,8 +12,13 @@ if [[ ${FOAFNAUT_WINDOW_SMOKE_DISPLAY:-} != private ]]; then
     env FOAFNAUT_WINDOW_SMOKE_DISPLAY=private SDL_VIDEODRIVER=x11 "$0" "$@"
 fi
 
+launch=("$1" "$2" --window "$3")
+if (( $# == 4 )); then
+  launch+=(--file "$4")
+fi
+
 log=$(mktemp)
-FOAFNAUT_NATIVE_GPU_TRACE=1 "$1" "$2" --window "$3" >"$log" 2>&1 &
+FOAFNAUT_NATIVE_GPU_TRACE=1 "${launch[@]}" >"$log" 2>&1 &
 host=$!
 cleanup() {
   local result=$?

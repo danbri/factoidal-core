@@ -163,3 +163,18 @@ script start and scene path. On Apple Silicon, it passed with a plain
 document, an inline Windows-1252 script, and an event-handler attribute.
 A file name with spaces and a hash produced an escaped file URL. The
 reader refused a FIFO and a regular file one byte above 16 MiB.
+
+## Screen Sharing and the hosted macOS retry
+
+The owner later saw a live Foafnaut window in the emulated Linux guest
+through Mac Screen Sharing. The window showed `example.com`. The owner
+reported slow performance and font issues. This is a user-observed result
+for the published Linux browser. The Deno-free fixture's emulated
+presentation timeout is a separate result.
+
+The standalone Mac engine retry uses GitHub-hosted Apple Silicon.
+The workflow now checks whether the compiler can start before restoring
+the caches or building Lean. A Linux CI job waits on the exact engine
+run, with a deadline, before the package job takes a macOS runner slot.
+[Engine retry](https://github.com/danbri/factoidal-builds/actions/runs/46253274178)
+· [Dependent package](https://github.com/danbri/factoidal-builds/actions/runs/46253391379)
