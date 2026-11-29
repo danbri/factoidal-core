@@ -279,6 +279,54 @@ theorem touched_restore (dest : Nat) (old settled : CallTransaction.WitnessAccou
 #print axioms recipient_view_inventory
 #print axioms touched_restore
 
+/-- Positive direct funding of an empty-code storage-only account can use
+the absent view because no storage operation executes. Preserve the keys for
+the existing bounded runner; restore the original values after settlement. -/
+def storageRecipientView (w : CallTransaction.WitnessAccount) :
+    CallTransaction.WitnessAccount :=
+  { w with present := false, residualStorage := false
+    storage := w.storage.map (fun slot => { slot with value := 0 }) }
+
+/-- Kind: executable inventory projection.
+Says: the temporary view retains address and key inventory.
+Does not say: arbitrary executable accounts can use this view. -/
+theorem storage_recipient_inventory (w : CallTransaction.WitnessAccount) :
+    (storageRecipientView w).address = w.address ∧
+    (storageRecipientView w).storage.map (·.key) = w.storage.map (·.key) := by
+  constructor
+  · rfl
+  · simp [storageRecipientView, List.map_map, Function.comp_def]
+
+def restoreFundedStorage (old settled : CallTransaction.WitnessAccount) :
+    CallTransaction.WitnessAccount :=
+  { settled with storage := old.storage, residualStorage := old.residualStorage }
+
+/-- Kind: executable settlement projection.
+Says: the funded record retains the actual settled account fields and
+the original covered storage values and residual storage marker.
+Does not say: arbitrary storage effects or deletion/recreation are correct. -/
+theorem funded_storage_restore (old settled : CallTransaction.WitnessAccount) :
+    (restoreFundedStorage old settled).address = settled.address ∧
+    (restoreFundedStorage old settled).present = settled.present ∧
+    (restoreFundedStorage old settled).balance = settled.balance ∧
+    (restoreFundedStorage old settled).nonce = settled.nonce ∧
+    (restoreFundedStorage old settled).code = settled.code ∧
+    (restoreFundedStorage old settled).storage = old.storage ∧
+    (restoreFundedStorage old settled).residualStorage = old.residualStorage :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+def storageFundingTarget (dest : Nat) (w : CallTransaction.WitnessAccount) : Bool :=
+  protectedWitness w && w.address == dest && w.account.hasStorage
+
+def restoreAfterFunding (dest : Nat)
+    (pair : CallTransaction.WitnessAccount × CallTransaction.WitnessAccount) :
+    CallTransaction.WitnessAccount :=
+  if storageFundingTarget dest pair.1 then restoreFundedStorage pair.1 pair.2
+  else restoreAfterTouch dest pair
+
+#print axioms storage_recipient_inventory
+#print axioms funded_storage_restore
+
 /-- Access-list warmth alone is not an EIP-161 touch. Exclude all accounts
 which can be changed by the admitted direct transaction and any executable
 destination code or precompile. Only ordinary type 0/1/2 calls are admitted
@@ -291,7 +339,7 @@ def protectedProfile (input : TransactionList.Input)
     !World.PrecompileSet.cancun.active tx.to &&
     !(cursor.witnesses.any (fun w => protectedWitness w &&
       (w.address == tx.sender || w.address == coinbase ||
-        (w.address == tx.to && w.account.hasStorage)))) &&
+        (w.address == tx.to && w.account.hasStorage && tx.value == 0)))) &&
     (cursor.witnesses.find? (fun w => w.address == tx.to)).any
       (fun w => w.code.isEmpty || w.code == #[0])
 
@@ -305,7 +353,9 @@ def runProtectedEntry (a : Keccak.Acceptance) (input : TransactionList.Input)
     throw (.indeterminate (.unsupported "authenticated-empty-account-profile"))
   let visible := cursor.witnesses.filterMap fun w =>
     if !protectedWitness w then some w
-    else if w.address == entry.tx.to then some (recipientView w) else none
+    else if w.address == entry.tx.to then
+      some (if w.account.hasStorage then storageRecipientView w else recipientView w)
+    else none
   let step ← TransactionList.runEntry a input fees visible cursor.gasUsed cursor.blobGasUsed entry
   if cursor.witnesses.any (fun w => protectedWitness w && w.address == entry.tx.to) &&
       !step.result.receiptStatus then
@@ -313,7 +363,11 @@ def runProtectedEntry (a : Keccak.Acceptance) (input : TransactionList.Input)
   let next ← TransactionList.advance cursor entry step
   if cursor.witnesses.map (·.address) != next.witnesses.map (·.address) then
     throw (.indeterminate .invalidWitness)
-  return { next with witnesses := (cursor.witnesses.zip next.witnesses).map (restoreAfterTouch entry.tx.to) }
+  if cursor.witnesses.any (storageFundingTarget entry.tx.to) &&
+      !(next.witnesses.find? (fun w => w.address == entry.tx.to)).any
+        (fun w => w.present && w.balance != 0) then
+    throw (.indeterminate (.unsupported "authenticated-storage-funding-settlement"))
+  return { next with witnesses := (cursor.witnesses.zip next.witnesses).map (restoreAfterFunding entry.tx.to) }
 
 #print axioms protected_restore
 #print axioms ordinary_restore
