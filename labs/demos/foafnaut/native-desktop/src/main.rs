@@ -457,12 +457,24 @@ fn show_document(
     let mut dirty = true;
     let mut down = false;
     let mut last_pointer = None;
+    let measure = std::env::var_os("FOAFNAUT_NATIVE_PERF").is_some();
 
     loop {
         if dirty {
+            let frame_start = measure.then(Instant::now);
             let scene: Scene =
                 serde_json::from_value(frame_at(&mut page, document, &commands, size)?)?;
             gpu.present(engine, scene)?;
+            if let Some(frame_start) = frame_start {
+                println!(
+                    "{}",
+                    json!({
+                        "type":"foafnaut-native-frame","width":size[0],"height":size[1],
+                        "totalMs":frame_start.elapsed().as_secs_f64() * 1000.0,
+                        "presented":true
+                    })
+                );
+            }
             dirty = false;
         }
         let wait = scripting

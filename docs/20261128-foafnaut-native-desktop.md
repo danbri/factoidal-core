@@ -216,3 +216,40 @@ delivered 4,096 frames through CoreAudio on this Mac at 48 kHz with two
 channels. The check needed access to the host audio device outside the
 command sandbox. This measures the callback's frame consumption.
 The audible result still needs a listening check.
+
+## First presented frame on Apple Silicon
+
+The AC-powered M1 Mac ran five measured launches per host, interleaved
+under the shared timing lock after one warm-up per host. Both used the
+same `click.html` file, the exact hosted engine at `5364aadfd4ef`
+and a 480 × 240 point window (960 × 480 backing pixels). The Deno
+host was the installed 0.38.1 executable from `92fc7ebec4e5`. Its
+first-frame trace attested the same native engine SHA-256. Deno used its
+normal layered window with the splash, saved state and spare worker off.
+Rust used the fixture window. The hosts draw different browser chrome.
+The 1-minute load average was 1.69 before the run and 3.22 after it.
+
+| Measure | Deno p50 | Rust p50 | Deno p95 / max | Rust p95 / max | Deno CV | Rust CV |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Spawn to first present report, ms | 549.3 | 304.7 | 583.6 | 306.6 | 2.67% | 1.41% |
+| Host frame start to first present report, ms | 110.1 | 10.4 | 112.7 | 10.4 | 1.72% | 1.37% |
+| Process peak resident memory through reap, MiB | 380.1 | 166.3 | 380.2 | 166.6 | 0.014% | 0.123% |
+
+The parent measures from before spawning the child to receiving its
+first successful present trace. The host frame timers start inside
+each host before scene work and end after the present call. No display
+scan-out timestamp was measured. Five launches are too few for p99.
+Sustained frame time, input latency under GPU load and the paired Linux
+run remain in the [desktop milestone](https://github.com/danbri/factoidal-core/issues/1233).
+
+Run the harness with the packaged Deno executable, Rust executable,
+matching engine and native window bridge:
+
+```sh
+python3 labs/demos/foafnaut/native-desktop/bench-first-frame.py \
+  --deno /path/to/native-webgpu-html-darwin-arm64 \
+  --rust /path/to/foafnaut-native-desktop \
+  --engine /path/to/libweb-render.dylib \
+  --window-library /path/to/libnative-window.dylib \
+  --fixture labs/demos/foafnaut/native-desktop/click.html
+```
