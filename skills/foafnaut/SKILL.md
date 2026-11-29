@@ -23,6 +23,9 @@ This skill changes slowly. The handoff record goes stale first: check it against
 
 Agents: read [AGENT-BRIEF.md](AGENT-BRIEF.md) first; it is the standard brief.
 
+For the Deno-free host, including a prebuilt Linux x86-64 package on Apple
+Silicon, use [the native desktop skill](../foafnaut-native-desktop/SKILL.md).
+
 Every command here was read from the scripts at commit `6f08a9824` (2026-11-09). When a
 command and a script disagree, the script is correct. Fix this file.
 

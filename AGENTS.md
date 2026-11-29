@@ -12,6 +12,10 @@ Read first, in this order:
 3. [`skills/codex-claude-interop/SKILL.md`](skills/codex-claude-interop/SKILL.md): how Codex and Claude
    sessions share work (coordination log, files in `/tmp`, `wip/` branches) and the Codex worker recipe.
 
+For the Deno-free native desktop client or a Linux x86-64 build on Apple Silicon, read
+[`skills/foafnaut-native-desktop/SKILL.md`](skills/foafnaut-native-desktop/SKILL.md).
+The Mac runs the cloud CI package in a Linux guest.
+
 Core rules, in short (the linked files are the authority):
 
 - Decisions about web content are made in Lean; the hosts move bytes. No JavaScript copies of Lean logic, no

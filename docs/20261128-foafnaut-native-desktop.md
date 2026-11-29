@@ -102,3 +102,13 @@ Xvfb showed a black pixel where the fixture should be red. The host now
 requests a redraw when either platform bridge reports that its window can
 present after an exposure or visibility change. The displayed-pixel test
 still checks the initial red swatch and the blue swatch after a click.
+
+The first complete archive uses host commit `b5f3ad2ae` and engine commit
+`5364aadfd4ef`. Use the [CI artefact](https://github.com/danbri/factoidal-builds/actions/runs/46205384538/artifacts/15286804107)
+on a Linux x86-64 runtime. The
+[native desktop skill](../skills/foafnaut-native-desktop/SKILL.md) records
+the download and emulation procedure.
+CI passed its render-plan, headless click, session, timer and null-sink audio
+checks. The packaged window still showed black at the expected red swatch
+under Xvfb after the redraw change. The local Podman guest did not complete
+its SSH handshake, so the archive has not run under emulation on this Mac.

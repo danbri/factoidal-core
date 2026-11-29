@@ -2028,6 +2028,9 @@ session.
   browser with its own engine: code map, build, test, run and measure, the
   shared-machine rules, traps with their cost, how to land. Handoff:
   `docs/designissues/2026-11-09-foafnaut-handoff.md`.
+- [`foafnaut-native-desktop`](skills/foafnaut-native-desktop/SKILL.md) —
+  find the Deno-free desktop package built by cloud CI and run the Linux
+  x86-64 binary on an Apple Silicon Mac with Docker or Podman.
 - [`code-zones`](skills/code-zones/SKILL.md) — tag source files, inspect the dependency matrix and
   module crossings, and propose cross-zone theorems.
 - [`theorem-pipeline`](skills/theorem-pipeline/SKILL.md) — the standing theorem list: statement first,
