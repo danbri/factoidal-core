@@ -1,4 +1,4 @@
 interface:
   display_name: "Foafnaut Native Desktop"
   short_description: "Run prebuilt Foafnaut desktop packages"
-  default_prompt: "Use $foafnaut-native-desktop to find and run the prebuilt x86-64 Linux host on this Mac."
+  default_prompt: "Use $foafnaut-native-desktop to run the prebuilt Linux browser on this Mac or diagnose its Podman VM."

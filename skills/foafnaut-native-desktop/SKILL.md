@@ -56,14 +56,35 @@ For the interactive browser, download the published
 [`foafnaut-browser-linux-x86_64` release](https://github.com/danbri/factoidal-builds/blob/main/latest/foafnaut-browser-linux-x86_64.json).
 Run the same launcher with `--browser PATH_TO_RELEASE_TARBALL [URL]`. In
 this mode the guest installs SDL2, Mesa Vulkan, Xvfb and x11vnc. Open
-`vnc://127.0.0.1:5909` in Screen Sharing when prompted. The port is bound to
-the Mac's loopback address. The experimental Deno-free package is a click
+`vnc://127.0.0.1:5909` in Screen Sharing when prompted and enter the
+temporary VNC password printed by the launcher. The port is bound to the
+Mac's loopback address. The experimental Deno-free package is a click
 fixture. The standard Linux release supports navigation.
+
+The forwarded port can exist before VNC starts. Wait for the password
+prompt. If startup appears stuck or Screen Sharing shows black, run the
+launcher with `--diagnose` against the same Podman connection. It reports
+the matching container, its processes and the last 60 log lines, with the
+VNC password line removed.
+
+- If only Xvfb and `xvfb-run` are present and the wrapper is PID 1, the wrapper
+  can wait indefinitely. The X server skips the readiness signal to PID 1.
+  The Mac launcher starts Xvfb directly and waits for its X socket.
+  [X server readiness code](https://github.com/XQuartz/xorg-server/blob/master/os/connection.c)
+- If `qemu-x86_64-static` appears in the process list, that run uses QEMU.
+  A guest `uname -m` result of `x86_64` identifies the binary architecture.
+  If Foafnaut and x11vnc are both running while the screen is black, record
+  the browser CPU time and whether it has reported a first frame. A VNC
+  connection only verifies the display transport. See the worknote for
+  the observed black-screen run.
 
 The [Foafnaut Linux rig](../../tools/foafnaut-linux-rig/run.sh) runs the Deno
 host from a checkout inside Linux. The [Linux release check](../../labs/demos/foafnaut/check-linux-browser.py)
 tests the published executable inside Xvfb. The Deno-free CI ZIP includes
-`smoke-linux-window.sh` for the red-to-blue displayed-pixel check.
+`smoke-linux-window.sh` for the red-to-blue displayed-pixel check. The focused
+workflow can also take `native_wayland_package_run` to run an existing package
+through nested Weston, with native Wayland on the client. Record both the
+client backend and the enclosing display when reporting that result.
 
 ## Recover a Podman VM that never becomes reachable
 
