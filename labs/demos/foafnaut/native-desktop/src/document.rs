@@ -106,13 +106,14 @@ impl Document {
         })
     }
 
-    pub fn navigate(
+    pub async fn navigate(
         engine: &Engine,
         session: &mut Session<'_>,
         url: &str,
         initiator: &str,
+        background: bool,
     ) -> Result<Document> {
-        let fetched = network::navigation(session, url, initiator)?;
+        let fetched = network::navigation(session, url, initiator, background).await?;
         let html = engine.decode_document(&fetched.bytes, &fetched.content_type)?;
         if u64::try_from(html.len())? > SOURCE_LIMIT {
             return Err("decoded HTML exceeds 16 MiB".into());
@@ -126,11 +127,11 @@ impl Document {
             base_url: String::new(),
             images: Vec::new(),
         };
-        document.load_external(session)?;
+        document.load_external(session, background).await?;
         Ok(document)
     }
 
-    fn load_external(&mut self, session: &mut Session<'_>) -> Result<()> {
+    async fn load_external(&mut self, session: &mut Session<'_>, background: bool) -> Result<()> {
         let inspection = self.request(session, &json!({"op":"inspect","url":self.url}), [1, 1])?;
         self.base_url = inspection["baseURL"]
             .as_str()
@@ -158,7 +159,9 @@ impl Document {
                 &self.url,
                 remaining.min(SOURCE_LIMIT as usize),
                 deadline,
-            )?;
+                background,
+            )
+            .await?;
             let source = String::from_utf8_lossy(&fetched.bytes);
             remaining = remaining
                 .checked_sub(source.len())
@@ -190,7 +193,9 @@ impl Document {
                     &self.url,
                     remaining.min(SOURCE_LIMIT as usize),
                     deadline,
-                );
+                    background,
+                )
+                .await;
                 let Ok(fetched) = fetched else {
                     // The engine lays out missing images using their fallback.
                     continue;

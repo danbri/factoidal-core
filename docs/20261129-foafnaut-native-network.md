@@ -61,9 +61,8 @@ baseline. There are too few launches for p99.
 
 The document loader fetches engine-listed images via `subresource`.
 It registers the approved bytes once in the same engine session that
-lays out the page. Frame requests carry each image key and SHA-256
-rather than the image bytes. Missing or refused images use the
-engine's existing fallback.
+lays out the page. Frame requests refer to each stored image by key
+and SHA-256. Missing or refused images use the engine's existing fallback.
 
 On Apple Silicon, the IANA example-domains page supplied one linked
 stylesheet, one image and three external scripts. The native host
@@ -87,5 +86,23 @@ real click to `/links/2/1` and presented the first page again after
 Command–[. The scripted fixture and engine proofs were unchanged.
 The Linux packaged window check drives the same URLs using X11 click
 and Alt–Left. The combined controlled test that also samples pixels
-for the stylesheet and image remains open. Network loading still
-runs on the window thread during navigation.
+for the stylesheet and image remains open.
+
+The packaged Ubuntu CI check passed its resource and input checks.
+The Apple Silicon Finder package passed CI, SHA-256 verification and
+strict code-signature verification.
+[Linux x86-64 archive](https://github.com/danbri/factoidal-builds/actions/runs/46314677649/artifacts/15332065160)
+[Apple Silicon archive](https://github.com/danbri/factoidal-builds/actions/runs/46314677457/artifacts/15331557148)
+
+## Network waits after a link or Back
+
+A navigation triggered in the window now polls one prepared load
+while the current display and its timers remain live. Only a
+Lean-issued DNS or HTTP wire goes to the worker. Lean continues to
+choose redirects and endpoints. One load runs at a time. Initial
+`--url` loading still happens before the window opens.
+
+The transport regression held the response pending until the test
+released it, then returned the redirect to the caller. The Mac
+window again presented both HTTPS pages and returned to the first
+on Command–[.

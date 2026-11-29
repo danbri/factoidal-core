@@ -1,5 +1,9 @@
 // The native transport executes one wire returned by Lean. It never follows redirects.
+use std::future::poll_fn;
 use std::net::{IpAddr, ToSocketAddrs};
+use std::sync::mpsc;
+use std::task::Poll;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -12,6 +16,7 @@ use crate::engine::Session;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+const MAX_RESOLVED_ADDRESSES: usize = 256;
 const MAX_HEADERS: usize = 64 * 1024;
 const MAX_DOCUMENT: usize = 16 * 1024 * 1024;
 const NAVIGATION_TIMEOUT: Duration = Duration::from_secs(10);
@@ -57,12 +62,17 @@ impl Wire {
             let addresses: Vec<String> = match host {
                 Host::Domain(domain) => (domain, port)
                     .to_socket_addrs()?
-                    .take(256)
+                    .take(MAX_RESOLVED_ADDRESSES + 1)
                     .map(|addr| addr.ip().to_string())
                     .collect(),
                 Host::Ipv4(addr) => vec![addr.to_string()],
                 Host::Ipv6(addr) => vec![addr.to_string()],
             };
+            // Refuse the entire result if it cannot be forwarded. Truncating it
+            // could hide an address the engine would have rejected.
+            if addresses.len() > MAX_RESOLVED_ADDRESSES {
+                return Err("resolver returned too many addresses".into());
+            }
             return Ok((json!({"id":self.id,"addresses":addresses}), Vec::new()));
         }
         // A numeric URL needs no DNS. For a name, Lean must supply its pin.
@@ -168,23 +178,31 @@ pub struct Fetched {
     pub bytes: Vec<u8>,
 }
 
-pub fn navigation(session: &mut Session<'_>, url: &str, initiator: &str) -> Result<Fetched> {
+pub async fn navigation(
+    session: &mut Session<'_>,
+    url: &str,
+    initiator: &str,
+    background: bool,
+) -> Result<Fetched> {
     fetch(
         session,
         "navigation",
         json!({"url":url,"method":"GET","initiator":initiator}),
         MAX_DOCUMENT,
         Instant::now() + NAVIGATION_TIMEOUT,
+        background,
     )
+    .await
 }
 
-pub fn subresource(
+pub async fn subresource(
     session: &mut Session<'_>,
     kind: &str,
     url: &str,
     document_url: &str,
     limit: usize,
     deadline: Instant,
+    background: bool,
 ) -> Result<Fetched> {
     fetch(
         session,
@@ -192,15 +210,18 @@ pub fn subresource(
         json!({"kind":kind,"url":url,"documentURL":document_url}),
         limit,
         deadline,
+        background,
     )
+    .await
 }
 
-fn fetch(
+async fn fetch(
     session: &mut Session<'_>,
     operation: &str,
     mut start: Value,
     body_limit: usize,
     deadline: Instant,
+    background: bool,
 ) -> Result<Fetched> {
     start["op"] = json!(operation);
     start["action"] = json!("start");
@@ -261,9 +282,7 @@ fn fetch(
             break;
         }
         // A failed transfer is a network failure answer, not a new routing decision.
-        (head, bytes) = wire
-            .answer(timeout, body_limit)
-            .unwrap_or_else(|_| (json!({"id":wire.id,"status":0}), Vec::new()));
+        (head, bytes) = complete_wire(wire, timeout, body_limit, background).await;
         answer = session.call(
             "",
             &json!({"op":operation,"action":"answer","id":id,"answer":head}),
@@ -280,11 +299,45 @@ fn fetch(
     Err("transfer exceeded the host time or step limit".into())
 }
 
+async fn complete_wire(
+    wire: Wire,
+    timeout: Duration,
+    body_limit: usize,
+    background: bool,
+) -> (Value, Vec<u8>) {
+    let id = wire.id;
+    let failed = || (json!({"id":id,"status":0}), Vec::new());
+    if !background {
+        return wire
+            .answer(timeout, body_limit)
+            .unwrap_or_else(|_| failed());
+    }
+    let (send, receive) = mpsc::sync_channel(1);
+    let worker = thread::Builder::new()
+        .name("foafnaut-network".into())
+        .spawn(move || {
+            let answer = wire.answer(timeout, body_limit).ok();
+            let _ = send.send(answer);
+        });
+    if worker.is_err() {
+        return failed();
+    }
+    // The window loop polls a single live load. Only the owned wire goes to the
+    // worker. Engine sessions and all routing decisions stay on the window thread.
+    poll_fn(|_| match receive.try_recv() {
+        Ok(Some(answer)) => Poll::Ready(answer),
+        Ok(None) | Err(mpsc::TryRecvError::Disconnected) => Poll::Ready(failed()),
+        Err(mpsc::TryRecvError::Empty) => Poll::Pending,
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
+    use std::future::Future;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
-    use std::thread;
+    use std::task::{Context, Waker};
 
     use super::*;
 
@@ -292,6 +345,7 @@ mod tests {
     fn transport_pins_the_socket_and_returns_the_redirect() -> Result<()> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
+        let (release, wait_for_release) = mpsc::channel();
         let server = thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
             socket
@@ -312,6 +366,9 @@ mod tests {
                     .to_ascii_lowercase()
                     .contains(&format!("host: foafnaut.invalid:{port}\r\n"))
             );
+            wait_for_release
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap();
             socket.write_all(b"HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 6\r\nConnection: close\r\n\r\nreturn").unwrap();
         });
 
@@ -325,7 +382,18 @@ mod tests {
             port: Some(port),
             tor: false,
         };
-        let (head, body) = wire.answer(Duration::from_secs(2), 16)?;
+        let mut request = Box::pin(complete_wire(wire, Duration::from_secs(2), 16, true));
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(request.as_mut().poll(&mut context).is_pending());
+        release.send(())?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let (head, body) = loop {
+            if let Poll::Ready(answer) = request.as_mut().poll(&mut context) {
+                break answer;
+            }
+            assert!(Instant::now() < deadline, "transport did not finish");
+            thread::sleep(Duration::from_millis(1));
+        };
         assert_eq!(
             head,
             json!({"id":41,"status":302,"headers":[

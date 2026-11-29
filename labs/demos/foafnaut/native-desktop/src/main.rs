@@ -6,7 +6,10 @@ mod network;
 mod window;
 
 use std::error::Error;
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
+use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
 use document::Document;
@@ -431,6 +434,34 @@ fn show_fixture(
     )
 }
 
+type PageLoad<'a> = Pin<Box<dyn Future<Output = Result<LoadedPage<'a>, Box<dyn Error>>> + 'a>>;
+
+struct LoadedPage<'a> {
+    document: Document,
+    session: Session<'a>,
+    scripting: Option<Value>,
+    destination: navigation::Destination,
+}
+
+async fn load_page<'a>(
+    engine: &'a Engine,
+    destination: navigation::Destination,
+    initiator: String,
+    size: [u32; 2],
+) -> Result<LoadedPage<'a>, Box<dyn Error>> {
+    let mut session = engine.session()?;
+    let document =
+        Document::navigate(engine, &mut session, &destination.url, &initiator, true).await?;
+    let scripts = document.script_count(&mut session, size)?;
+    let scripting = start_document(&mut session, &document, scripts, size)?;
+    Ok(LoadedPage {
+        document,
+        session,
+        scripting,
+        destination,
+    })
+}
+
 fn show_document<'a>(
     engine: &'a Engine,
     mut page: Session<'a>,
@@ -469,6 +500,8 @@ fn show_document<'a>(
         .remote
         .then(|| navigation::Browser::open(&mut page, &document.url, &window))
         .transpose()?;
+    let mut pending: Option<PageLoad<'a>> = None;
+    let mut context = Context::from_waker(Waker::noop());
 
     loop {
         let mut retry_present = false;
@@ -517,6 +550,11 @@ fn show_document<'a>(
         } else {
             wait
         };
+        let wait = if pending.is_some() {
+            wait.min(Duration::from_millis(16))
+        } else {
+            wait
+        };
         window.wait_and_pump(wait);
         let mut destination = None;
         while let Some(event) = window.next() {
@@ -552,6 +590,7 @@ fn show_document<'a>(
                 continue;
             }
             if let Some(browser) = &mut browser
+                && pending.is_none()
                 && destination.is_none()
                 && !matches!(event.kind, 3 | 9)
             {
@@ -638,26 +677,36 @@ fn show_document<'a>(
                 }
             }
         }
-        if let Some(destination) = destination
+        if let Some(destination) = destination {
+            pending = Some(Box::pin(load_page(
+                engine,
+                destination,
+                document.url.to_string(),
+                size,
+            )));
+        }
+        if let Some(load) = &mut pending
+            && let Poll::Ready(result) = load.as_mut().poll(&mut context)
             && let Some(browser) = &mut browser
         {
-            let mut next_page = engine.session()?;
-            let next = Document::navigate(engine, &mut next_page, &destination.url, &document.url)
-                .and_then(|next| {
-                    let script_count = next.script_count(&mut next_page, size)?;
-                    let start = start_document(&mut next_page, &next, script_count, size)?;
-                    Ok((next, start))
-                });
-            match next {
-                Ok((next, start)) => {
-                    browser.committed(&mut next_page, &next.url, destination, &window)?;
-                    document = next;
-                    page = next_page;
-                    scripting = start
+            pending = None;
+            match result {
+                Ok(mut next) => {
+                    browser.committed(
+                        &mut next.session,
+                        &next.document.url,
+                        next.destination,
+                        &window,
+                    )?;
+                    document = next.document;
+                    page = next.session;
+                    scripting = next
+                        .scripting
                         .as_ref()
                         .map(|turn| Wake::new(turn).map(|wake| (turn["session"].clone(), wake)))
                         .transpose()?;
-                    commands = start
+                    commands = next
+                        .scripting
                         .map_or_else(|| Value::Array(Vec::new()), |turn| turn["commands"].clone());
                     dirty = true;
                     down = false;
@@ -687,7 +736,7 @@ fn open_file(library: &Path, path: &Path, window: Option<&Path>) -> Result<(), B
 fn open_url(library: &Path, url: &str, window: Option<&Path>) -> Result<(), Box<dyn Error>> {
     let engine = Engine::open(library)?;
     let mut page = engine.session()?;
-    let document = Document::navigate(&engine, &mut page, url, "")?;
+    let document = pollster::block_on(Document::navigate(&engine, &mut page, url, "", false))?;
     show_or_check(&engine, page, document, window)
 }
 
