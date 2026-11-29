@@ -1528,7 +1528,7 @@
         "Quot.sound",
         "propext"
       ],
-      "scope": "The actual LOG0\u2013LOG4 dispatcher prices and commits the active address, stack topics in pop order and the expanded data window.",
+      "scope": "The actual LOG0–LOG4 dispatcher prices and commits the active address, stack topics in pop order and the expanded data window.",
       "provenance": "Actual Lean 4.33.1 #print axioms on the source tree of fb5812620c0feb2334fa016861baeab6f7f89879 (witness-limited call transaction integration)."
     },
     {
@@ -5073,8 +5073,7 @@
     "runtime_source_modules": 422,
     "source_pins": 170,
     "prior_runtime_evidence": "evidence/2026-11-25-mpt-witness/pre-import-pruning/"
-  }
-,
+  },
   "creation_inventory_revision": {
     "status": "pending-fresh-native-and-kernel-evidence",
     "historical_claim_records_preserved": true,
@@ -5112,7 +5111,10 @@
       "observed_commit": "b5b6470697f127fe862a6eb593961f8c007ad0e3",
       "observed_seed_job": "https://github.com/danbri/factoidal-core/actions/runs/46281542457/job/141404640217",
       "observed_ordered_list_job": "https://github.com/danbri/factoidal-core/actions/runs/46281542345/job/141404639488",
-      "observed_axioms_both_inventory_and_find": ["propext", "Quot.sound"],
+      "observed_axioms_both_inventory_and_find": [
+        "propext",
+        "Quot.sound"
+      ],
       "repair": "Use direct list rewrites and definitional equality, avoiding simp congruence under the composed address function. Historical assertions unchanged; actual fresh compiler audit required."
     },
     "third_repair": {
@@ -5145,7 +5147,7 @@
     ]
   },
   "empty_list_presence_revision": {
-    "status": "candidate-pending-hosted-compiler-and-native-evidence",
+    "status": "verified-historical-checkpoint",
     "base_commit": "957f41a505946fff9b64a8e98a8f6fb1e905e318",
     "source_blobs": {
       "EVMCleanroom/CallTransaction.lean": "df674a63839c2d2f39aa92a167f6e29610917fb5",
@@ -5164,6 +5166,31 @@
     "independent_python_roots": [
       "eb037fabb73fbbe659338d434af64d375af8bd14f78efaa432e6d46f47f0d55c",
       "97686813b3cb884bab8b00c7569ee949aa3e6d29b57a85133892c4c9c1b9f042"
-    ]
+    ],
+    "verified_commit": "c4fab573b755af6ed690bda52a5811d5ce41dac5",
+    "verified_native_job": "https://github.com/danbri/factoidal-core/actions/runs/46298601498/job/141458127324",
+    "actual_axioms": {
+      "empty_loop_preserves": [
+        "propext",
+        "Quot.sound"
+      ],
+      "empty_finish_preserves": []
+    }
+  },
+  "nonempty_untouched_presence_revision": {
+    "status": "candidate-pending-hosted-compiler-and-native-evidence",
+    "base_commit": "c4fab573b755af6ed690bda52a5811d5ce41dac5",
+    "scope": "Authenticated present-empty unrelated witnesses survive ordinary direct non-precompile calls to empty or singleton STOP code. No general touch/deletion or creation lifecycle; all other present-empty profiles refuse.",
+    "source_blobs": {
+      "EVMCleanroom/SignedTransaction.lean": "59006d49c5d8e106c49b58eb853a494e2406725e",
+      "scripts/witness/sparse-settlement.mjs": "d309edef70f59acbe9fc1b01b13143c1a75fecdc"
+    },
+    "candidate_theorems": [
+      "EVMCleanroom.SignedTransaction.protected_restore",
+      "EVMCleanroom.SignedTransaction.ordinary_restore"
+    ],
+    "expected_native_cases": 4,
+    "expected_native_signed_occurrences": 12,
+    "expected_native_controls": 16
   }
 }

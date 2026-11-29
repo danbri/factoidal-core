@@ -305,6 +305,72 @@ try {
       emptyPresenceControls++
     }
   }
+  // A direct STOP transfer has no child effects. Keep the independently
+  // authenticated present-empty records across all three signed wire types.
+  const ordinary=tests.find(t=>t.id==='ordinary-mixed-types')
+  const normal=call(signed,'--raw-signed-list',request(ordinary))
+  assert.deepEqual(normal.receipts,ordinary.expected.receipts)
+  assert.equal('0x'+(await buildStateWitness(normal.accounts)).stateRoot,ordinary.expected.stateRoot)
+  const nonemptyPresenceCases=[]
+  let nonemptyPresenceControls=0
+  for(const [id,slots,opened] of [
+    ['empty',[],[]],
+    ['storage-unopened',[{key:'5',value:'123'}],[]],
+    ['storage-zero-opened',[{key:'0',value:'0'},{key:'5',value:'123'}],['0']],
+    ['storage-nonzero-opened',[{key:'5',value:'123'}],['5']]
+  ]){
+    const target={address:'501',exists:true,balance:'0',nonce:'0',codeHex:'',storage:slots}
+    const hidden={address:'500',exists:true,balance:'3',nonce:'1',codeHex:'',storage:[]}
+    const initial=clone(ordinary.baseline.accounts)
+    const pre=await buildStateWitness([...initial,target,hidden])
+    const post=await buildStateWitness([...normal.accounts,target,hidden])
+    const pruned=await buildStateWitness([...normal.accounts,hidden])
+    assert.notEqual(post.stateRoot,pruned.stateRoot,id)
+    const variant=request(ordinary)
+    variant.accounts=pre.accounts.filter(a=>a.address!==hidden.address)
+    const admitted=variant.accounts.find(a=>a.address===target.address)
+    admitted.storage=admitted.storage.filter(s=>opened.includes(s.key))
+    variant.parentHeader[3]=pre.stateRoot
+    variant.childHeader[0]=hex(keccak(RLP.encode(variant.parentHeader.map(bytes))))
+    const settled=call(signed,'--raw-signed-list',variant)
+    assert.equal(settled.status,normal.status,id)
+    assert.deepEqual(settled.receipts,ordinary.expected.receipts,id)
+    assert.deepEqual(settled.accounts,[...normal.accounts,{...target,storage:slots.filter(s=>opened.includes(s.key))}],id)
+    assert.deepEqual(call(probe,'--project-signed-list',variant),{status:'projected',root:post.stateRoot},id)
+    nonemptyPresenceCases.push({id,occurrences:variant.transactions.length,pre:pre.stateRoot,root:post.stateRoot})
+    const badProof=clone(variant)
+    badProof.accounts.find(a=>a.address===target.address).accountProof=[]
+    const badResult=call(probe,'--project-signed-list',badProof)
+    assert.equal(badResult.status,'indeterminate',id)
+    assert(!('root' in badResult),id)
+    nonemptyPresenceControls++
+    const feeTarget=clone(variant)
+    feeTarget.childHeader[2]=hex(fixed(501n,20))
+    const feeResult=call(probe,'--project-signed-list',feeTarget)
+    assert.equal(feeResult.status,'indeterminate',id)
+    assert.equal(feeResult.reason,'authenticated-empty-account-profile',id)
+    assert(!('root' in feeResult),id)
+    nonemptyPresenceControls++
+    for(const code of ['5f00','']){
+      const changed=clone(initial)
+      const destination=changed.find(a=>a.address==='193')
+      destination.codeHex=code
+      if(code===''){destination.balance='0';destination.nonce='0'}
+      const witness=await buildStateWitness([...changed,target,hidden])
+      const candidate=clone(variant)
+      candidate.accounts=witness.accounts.filter(a=>a.address!==hidden.address)
+      candidate.parentHeader[3]=witness.stateRoot
+      candidate.childHeader[0]=hex(keccak(RLP.encode(candidate.parentHeader.map(bytes))))
+      const refusal=call(probe,'--project-signed-list',candidate)
+      assert.equal(refusal.status,'indeterminate',id)
+      assert.equal(refusal.reason,'authenticated-empty-account-profile',id)
+      assert(!('root' in refusal),id)
+      nonemptyPresenceControls++
+    }
+  }
+  assert.equal(nonemptyPresenceCases.length,4)
+  assert.equal(nonemptyPresenceCases.reduce((n,x)=>n+x.occurrences,0),12)
+  assert.equal(nonemptyPresenceControls,16)
   assert.equal(emptyPresenceCases.length,4)
   assert.equal(emptyPresenceControls,16)
   assert.equal(collisionCases.length,4)
@@ -333,5 +399,5 @@ try {
   assert.equal(deletionLifecycle.length,1);assert.equal(deletionLifecycle[0].occurrences,1);assert.equal(deletionControls,2)
   assert.equal(storageLifecycle.length,2);assert.equal(storageLifecycleControls,6)
   assert.equal(storageLifecycle.reduce((n,c)=>n+c.occurrences,0),2)
-  console.log(JSON.stringify({emptyPresenceCases,emptyPresenceControls,collisionCases,accountLifecycle,lifecycleControls,deletionLifecycle,deletionControls,storageLifecycle,storageLifecycleControls,signedOccurrences,rootComparisons:roots.length,structuralRefusals:refusals,executionRefusals,controls,roots,executableSha256:digest(readFileSync(probe)),baselineSha256:digest(readFileSync(signed))}))
+  console.log(JSON.stringify({nonemptyPresenceCases,nonemptyPresenceControls,emptyPresenceCases,emptyPresenceControls,collisionCases,accountLifecycle,lifecycleControls,deletionLifecycle,deletionControls,storageLifecycle,storageLifecycleControls,signedOccurrences,rootComparisons:roots.length,structuralRefusals:refusals,executionRefusals,controls,roots,executableSha256:digest(readFileSync(probe)),baselineSha256:digest(readFileSync(signed))}))
 }finally{rmSync(dir,{recursive:true,force:true})}

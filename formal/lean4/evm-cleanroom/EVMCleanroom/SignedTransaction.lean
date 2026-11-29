@@ -230,15 +230,69 @@ def failure : Failure → TransactionList.Failure
   | .invalidSignature => .rejected "invalid-signature"
   | .malformed why => .rejected ("signed-envelope: " ++ why)
 
+/-- Preserve authenticated presence only for a direct, non-precompile call
+whose code cannot execute any instruction other than STOP. This is a narrow
+non-touching profile, not a general EIP-161 journal. -/
+def protectedWitness (w : CallTransaction.WitnessAccount) : Bool :=
+  w.present && !CallValue.accountAlive w.account
+
+def protectedRestore (pair : CallTransaction.WitnessAccount × CallTransaction.WitnessAccount) :
+    CallTransaction.WitnessAccount :=
+  if protectedWitness pair.1 then pair.1 else pair.2
+
+theorem protected_restore (old settled : CallTransaction.WitnessAccount)
+    (h : protectedWitness old = true) : protectedRestore (old, settled) = old := by
+  simp [protectedRestore, h]
+
+theorem ordinary_restore (old settled : CallTransaction.WitnessAccount)
+    (h : protectedWitness old = false) : protectedRestore (old, settled) = settled := by
+  simp [protectedRestore, h]
+
+/-- Access-list warmth alone is not an EIP-161 touch. Exclude all accounts
+which can be changed by the admitted direct transaction and any executable
+destination code or precompile. Only ordinary type 0/1/2 calls are admitted
+through this restricted path. -/
+def protectedProfile (input : TransactionList.Input)
+    (cursor : TransactionList.Cursor) (entry : TransactionList.Entry) : Bool :=
+  let tx := entry.tx
+  let coinbase := HeaderRLP.readNat input.child 2
+  !tx.create && decide (tx.kind ≤ 2) &&
+    !World.PrecompileSet.cancun.active tx.to &&
+    !(cursor.witnesses.any (fun w => protectedWitness w &&
+      (w.address == tx.sender || w.address == tx.to || w.address == coinbase))) &&
+    (cursor.witnesses.find? (fun w => w.address == tx.to)).any
+      (fun w => w.code.isEmpty || w.code == #[0])
+
+/-- Run the existing settled transaction, without exposing protected
+witnesses to the restricted world representation. Recombine the exact
+authenticated records in their original order only after address matching. -/
+def runProtectedEntry (a : Keccak.Acceptance) (input : TransactionList.Input)
+    (fees : Nat × Nat) (cursor : TransactionList.Cursor) (entry : TransactionList.Entry) :
+    Except TransactionList.Failure TransactionList.Cursor := do
+  if !protectedProfile input cursor entry then
+    throw (.indeterminate (.unsupported "authenticated-empty-account-profile"))
+  let visible := cursor.witnesses.filter (fun w => !protectedWitness w)
+  let step ← TransactionList.runEntry a input fees visible cursor.gasUsed cursor.blobGasUsed entry
+  let next ← TransactionList.advance cursor entry step
+  if cursor.witnesses.map (·.address) != next.witnesses.map (·.address) then
+    throw (.indeterminate .invalidWitness)
+  return { next with witnesses := (cursor.witnesses.zip next.witnesses).map protectedRestore }
+
+#print axioms protected_restore
+#print axioms ordinary_restore
+
 def runOne (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     (input : TransactionList.Input) (fees : Nat × Nat) (cursor : TransactionList.Cursor)
     (raw : RawEntry) : Except TransactionList.Failure TransactionList.Cursor :=
   match admitEntry a c raw with
   | .error why => .error (failure why)
   | .ok entry =>
-    match TransactionList.runEntry a input fees cursor.witnesses cursor.gasUsed cursor.blobGasUsed entry with
-    | .error e => .error e
-    | .ok transition => TransactionList.advance cursor entry transition
+    if WitnessAdmission.hasUnusableEmptyAccount cursor.witnesses then
+      runProtectedEntry a input fees cursor entry
+    else
+      match TransactionList.runEntry a input fees cursor.witnesses cursor.gasUsed cursor.blobGasUsed entry with
+      | .error e => .error e
+      | .ok transition => TransactionList.advance cursor entry transition
 
 /-- Recover signatures in execution order, not by eagerly rejecting a later
 signature ahead of an earlier failing transition. -/
@@ -264,26 +318,23 @@ def run (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     match WitnessAdmission.admit a (HeaderRLP.field parent 3) accounts with
     | .error error => .indeterminate none error.unavailable
     | .ok witnesses =>
-      if !entries.isEmpty && WitnessAdmission.hasUnusableEmptyAccount witnesses then
-        .indeterminate none (.unsupported "authenticated-empty-account-profile")
+      let input : TransactionList.Input := { parent, child, initialWitnesses := witnesses, transactions := [] }
+      if entries.foldl (fun acc e => acc+e.raw.size) (TransactionList.inputBytes input) >
+          TransactionList.maxInputBytes then .indeterminate none (.frame .resourceLimit)
       else
-        let input : TransactionList.Input := { parent, child, initialWitnesses := witnesses, transactions := [] }
-        if entries.foldl (fun acc e => acc+e.raw.size) (TransactionList.inputBytes input) >
-            TransactionList.maxInputBytes then .indeterminate none (.frame .resourceLimit)
-        else
-          match TransactionList.preflight input entries.isEmpty with
-          | .error reason => TransactionList.refusal none reason
-          | .ok () =>
-            let time := HeaderRLP.readNat child 11
-            if time < HeaderRLP.cancunTime || time ≥ HeaderRLP.pragueTime then
-              .indeterminate none (.unsupported "outside-cancun-transaction-rules")
-            else
-              match HeaderRLP.checkedFeePair a parent child with
-              | .error _ => .indeterminate none (.unsupported "header-pair-refused")
-              | .ok fees =>
-                match loop a c input fees (TransactionList.initial input) entries with
-                | .error fail => TransactionList.refusal (some fail.index) fail.reason
-                | .ok cursor => TransactionList.finish input cursor
+        match TransactionList.preflight input true with
+        | .error reason => TransactionList.refusal none reason
+        | .ok () =>
+          let time := HeaderRLP.readNat child 11
+          if time < HeaderRLP.cancunTime || time ≥ HeaderRLP.pragueTime then
+            .indeterminate none (.unsupported "outside-cancun-transaction-rules")
+          else
+            match HeaderRLP.checkedFeePair a parent child with
+            | .error _ => .indeterminate none (.unsupported "header-pair-refused")
+            | .ok fees =>
+              match loop a c input fees (TransactionList.initial input) entries with
+              | .error fail => TransactionList.refusal (some fail.index) fail.reason
+              | .ok cursor => TransactionList.finish input cursor
 
 /-- Kind: executable linkage.
 Says: successful call admission uses the actual recovery result and nonempty destination.
