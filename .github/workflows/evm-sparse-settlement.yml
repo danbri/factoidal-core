@@ -48,7 +48,7 @@ jobs:
           import os,re
           from pathlib import Path
           log=Path(os.environ["RUNNER_TEMP"],"sparse-axioms.txt").read_text()
-          for module,name in (("SparseSettlement","projected_source"),("SparseSettlement","slot_unchanged"),("SparseInsert","insert_checked"),("SparseInsert","walk_zero"),("SparseDelete","delete_checked"),("SparseDelete","finish_nil")):
+          for module,name in (("SparseSettlement","inserted_account_checked"),("SparseSettlement","projected_source"),("SparseSettlement","slot_unchanged"),("SparseInsert","insert_checked"),("SparseInsert","walk_zero"),("SparseDelete","delete_checked"),("SparseDelete","finish_nil")):
               lines=[line for line in log.splitlines() if f"EVMCleanroom.{module}.{name}'" in line]
               assert len(lines)==1, (name,lines)
               line=lines[0]
@@ -108,6 +108,7 @@ jobs:
           runtime=json.loads((root/"sparse-runtime.json").read_text())
           assert runtime["passed"] and runtime["sha256"] == native["executableSha256"] == hashlib.sha256(Path(".lake/build/bin/evm-sparse-settlement-probe").read_bytes()).hexdigest()
           assert native["signedOccurrences"] == 344 and native["rootComparisons"] == 30 and len(native["structuralRefusals"]) == 0 and len(native["executionRefusals"]) == 6 and native["controls"] == 5,native
+          assert len(native["accountLifecycle"]) == 2 and sum(c["occurrences"] for c in native["accountLifecycle"]) == 1 and native["lifecycleControls"] == 2,native
           assert native["baselineSha256"] == hashlib.sha256(Path(".lake/build/bin/evm-raw-signed").read_bytes()).hexdigest()
           PY
       - uses: actions/upload-artifact@v4

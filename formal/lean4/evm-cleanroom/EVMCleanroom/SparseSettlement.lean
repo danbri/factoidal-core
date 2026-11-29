@@ -3,8 +3,9 @@ import EVMCleanroom.SparseDelete
 
 /-! Project the covered settled inventory of actual signed-list execution
 onto its authenticated parent trie. Existing-account replacement, nonzero storage replacement and
-storage insertion and deletion are implemented. This is not a complete block transition:
-system operations, account insertion/deletion, and complete effect
+storage insertion and deletion, and insertion of newly present accounts with
+empty storage inventory are implemented. This is not a complete block transition:
+system operations, account deletion, slot-bearing creation, and complete effect
 coverage/refinement remain separate obligations. -/
 namespace EVMCleanroom.SparseSettlement
 
@@ -53,6 +54,40 @@ def accountBytes (a : Keccak.Acceptance) (w : WitnessAccount) (root : Array UInt
     SignedTransaction.encodeScalar w.nonce, SignedTransaction.encodeScalar w.balance,
     SparseReplace.encodeBytes root, SparseReplace.encodeBytes (MPT.hashBytes a w.code)]
 
+/-- An account insertion carries the actual account encoding equation and the
+checked old-absence/new-membership result for the secure address key. -/
+structure NewAccountChecked (a : Keccak.Acceptance) (state : SparseSequence.State a)
+    (w : WitnessAccount) where
+  encoded : Array UInt8
+  encoding : accountBytes a w (MPT.emptyRoot a) = .ok encoded
+  checked : SparseInsert.Checked a state (WitnessAdmission.accountKey a w.address) encoded
+
+/-- The admitted absent-account profile has no requested storage slots.
+Do not invent initial storage for a slot-bearing creation. -/
+def insertNewAccount (a : Keccak.Acceptance) (state : SparseSequence.State a)
+    (w : WitnessAccount) : Except SparseReplace.Error (NewAccountChecked a state w) := do
+  if !w.present || !w.valid then throw (.internal "new-account-shape")
+  if !w.storage.isEmpty then throw (.unsupported "new-account-storage-not-yet")
+  if w.code.size > WitnessAdmission.maxCodeBytes then throw .resourceLimit
+  match h : accountBytes a w (MPT.emptyRoot a) with
+  | .error why => throw why
+  | .ok encoded =>
+    let checked ← SparseInsert.insert a state (WitnessAdmission.accountKey a w.address) encoded
+    return { encoded, encoding := h, checked }
+
+/-- Kind: executable account insertion linkage.
+Says: successful insertion checks old absence and new membership of the actual
+settled account encoding with empty storage root, at the secure address key.
+Does not say: the full state transition is covered or the old root is canonical. -/
+theorem inserted_account_checked (a : Keccak.Acceptance) (state : SparseSequence.State a)
+    (w : WitnessAccount) (out : NewAccountChecked a state w)
+    (_h : insertNewAccount a state w = .ok out) :
+    accountBytes a w (MPT.emptyRoot a) = .ok out.encoded ∧
+    MPT.lookup a state.root (WitnessAdmission.accountKey a w.address) out.checked.oldProof = .ok none ∧
+    MPT.lookup a out.checked.next.root (WitnessAdmission.accountKey a w.address)
+      out.checked.newProof = .ok (some out.encoded) :=
+  ⟨out.encoding, out.checked.oldChecked, out.checked.newChecked⟩
+
 /-- The current outer root supplies the storage root, not the host or a stale
 proof. All other account fields are checked against the admitted old inventory.
 Storage updates extend the same bounded node store before rebuilding the outer
@@ -66,7 +101,10 @@ def projectAccount (a : Keccak.Acceptance) (state : SparseSequence.State a)
   if new.code.size > WitnessAdmission.maxCodeBytes then throw .resourceLimit
   if !new.valid then throw (.internal "settled-account-shape")
   if old.present != new.present then
-    throw (.unsupported (if old.present then "account-deletion-not-yet" else "account-insertion-not-yet"))
+    if old.present then throw (.unsupported "account-deletion-not-yet")
+    else
+      let inserted ← insertNewAccount a state new
+      return inserted.checked.next
   if !old.present then return state
   let key := WitnessAdmission.accountKey a old.address
   let selected ← SparseReplace.fromMPT (MPTPathStore.select a state.store state.root key)
@@ -145,6 +183,7 @@ theorem slot_unchanged (a : Keccak.Acceptance) (state : SparseSequence.State a)
     (slot : Slot) : projectSlot a state (slot, slot) = .ok state := by
   simp [projectSlot] <;> rfl
 
+#print axioms inserted_account_checked
 #print axioms projected_source
 #print axioms slot_unchanged
 

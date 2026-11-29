@@ -34,6 +34,7 @@ try {
   const tests=await buildTransactionLists()
   const roots=[],refusals=[],executionRefusals=[]
   let signedOccurrences=0,controls=0
+  const accountLifecycle=[];let lifecycleControls=0
   for(const test of tests){
     const input=request(test);signedOccurrences+=input.transactions.length
     const baseline=call(signed,'--raw-signed-list',input)
@@ -51,6 +52,53 @@ try {
     assert.deepEqual(baseline.receipts,test.expected.receipts,test.id)
     const full=await buildStateWitness(baseline.accounts)
     assert.equal('0x'+full.stateRoot,test.expected.stateRoot,test.id+' reference full root')
+    // New fixtures deliberately retain a leaf whose witness is not supplied.
+    // Receipt/fee data and original root are pinned by the retained evidence.
+    if(['single-blobhash','empty-list'].includes(test.id)){
+      const active=test.id==='single-blobhash', beneficiary='196'
+      const initial=clone(test.baseline.accounts), expected=clone(baseline.accounts)
+      const hidden={address:'500',exists:true,balance:'3',nonce:'1',codeHex:'',storage:[]}
+      const absent={address:beneficiary,exists:false,balance:'0',nonce:'0',codeHex:'',storage:[]}
+      const old=initial.find(a=>a.address===beneficiary)
+      assert.deepEqual(old,{...absent,exists:true,balance:'11',nonce:'1'})
+      initial[initial.indexOf(old)]=clone(absent)
+      const final=expected.find(a=>a.address===beneficiary)
+      const tip=test.expected.receipts.reduce((sum,r)=>sum+BigInt(r.beneficiaryTip),0n)
+      assert.equal(final.balance,(11n+tip).toString())
+      assert.equal(final.nonce,'1')
+      assert.equal(tip,active?81111n:0n)
+      expected[expected.indexOf(final)]={...absent,exists:active,balance:tip.toString()}
+      const pre=await buildStateWitness([...initial,hidden])
+      const post=await buildStateWitness([...expected,hidden])
+      // Independent local Python/OpenSSL RLP+MPT reconstruction pins.
+      const pins=active?[
+        '87ebd8c72288481e874d37a08ebb86313a83e5051c643a13edd9587b148a14de',
+        '6e7e7ad51fef3470a9fb51bfea04e6698463460018272175f1dfed127429fcbf'
+      ]:[
+        '3871752e52963113c1a67a1cd7d91dcdec81efa64b1ea2a5f4df677b3de7e0b0',
+        '3871752e52963113c1a67a1cd7d91dcdec81efa64b1ea2a5f4df677b3de7e0b0'
+      ]
+      assert.deepEqual([pre.stateRoot,post.stateRoot],pins)
+      const variant=clone(input)
+      variant.accounts=pre.accounts.filter(a=>a.address!==hidden.address)
+      variant.parentHeader[3]=pre.stateRoot
+      variant.childHeader[0]=hex(keccak(RLP.encode(variant.parentHeader.map(bytes))))
+      const settled=call(signed,'--raw-signed-list',variant)
+      assert.equal(settled.status,baseline.status)
+      assert.deepEqual(settled.receipts,test.expected.receipts)
+      assert.deepEqual(settled.accounts,expected)
+      assert.deepEqual(call(probe,'--project-signed-list',variant),{status:'projected',root:post.stateRoot})
+      accountLifecycle.push({id:test.id,initialRoot:pre.stateRoot,root:post.stateRoot,occurrences:variant.transactions.length})
+      if(active)for(const mutate of [
+        x=>{x.accounts.find(a=>a.address===beneficiary).accountProof=[]},
+        x=>{x.accounts.find(a=>a.address===beneficiary).storage=[{key:'0',proof:[]}]}
+      ]){
+        const bad=clone(variant);mutate(bad)
+        const refused=call(probe,'--project-signed-list',bad)
+        assert.equal(refused.status,'indeterminate');assert.equal(refused.index,null);assert(!('root' in refused))
+        lifecycleControls++
+      }
+    }
     const boundary=structural(test.baseline.accounts,baseline.accounts)
     if(boundary){
       assert.deepEqual(actual,{status:'projectionRefused',reason:'unsupported:'+boundary},test.id)
@@ -80,5 +128,7 @@ try {
   assert.equal(call(probe,'--project-signed-list',original,[flags[0]],2).status,'inputError');controls++
   const injected=clone(original);injected.transactions[0].sender='0'
   assert.equal(call(probe,'--project-signed-list',injected,flags,2).status,'inputError');controls++
-  console.log(JSON.stringify({signedOccurrences,rootComparisons:roots.length,structuralRefusals:refusals,executionRefusals,controls,roots,executableSha256:digest(readFileSync(probe)),baselineSha256:digest(readFileSync(signed))}))
+  assert.equal(accountLifecycle.length,2);assert.equal(lifecycleControls,2)
+  assert.equal(accountLifecycle.reduce((n,c)=>n+c.occurrences,0),1)
+  console.log(JSON.stringify({accountLifecycle,lifecycleControls,signedOccurrences,rootComparisons:roots.length,structuralRefusals:refusals,executionRefusals,controls,roots,executableSha256:digest(readFileSync(probe)),baselineSha256:digest(readFileSync(signed))}))
 }finally{rmSync(dir,{recursive:true,force:true})}
