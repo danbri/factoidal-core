@@ -93,7 +93,7 @@
     "scripts/rpc/evidence/ethereum-mainnet-26473707-swaprouter-factory.json": "f65142e9ea2680bcae1f37a08474b0220b8e671f",
     "scripts/rpc/evidence/ethereum-mainnet-26473707-swaprouter-code-proof.json": "63e3d0056f977342910b11b5977b0ba8081a6825",
     "scripts/rpc/evidence/ethereum-sepolia-12191766-swaprouter02-factory.json": "a3ea5a1a4a2c118a32e92c9aeee7c05c4f2a9de2",
-    "EVMCleanroom/CallTransaction.lean": "760b2cbc2323d91da731a7719993609906acad8e",
+    "EVMCleanroom/CallTransaction.lean": "bfe041102597e4e21c1bcda73f453f408dfbe8a9",
     "EVMCleanroom/CallTransactionProofs.lean": "52f1e16235dc83648d9858c0a18410026ebacf4d",
     "EVMCleanroom/HashLogProofs.lean": "71107d9dcdae0cd7fa5246607dee95ddff1ff37c",
     "EVMCleanroom/HashLogTests.lean": "bb5929112dfebaa2e70ca2c29fbd47eea360d97e",
@@ -136,9 +136,9 @@
     "scripts/differential/blobhash-transactions.mjs": "db671648c3f4de03358d476095d15bafd5d297cb",
     "EVMCleanroom/HeaderFeeCLI.lean": "b9b60510f076961fe5ab3ce91c2459a79f3a5df3",
     "EVMCleanroom/TransactionCodec.lean": "110f8a39824da63c7c2a34491fff8bffe4dcde5d",
-    "EVMCleanroom/TransactionList.lean": "733bfb381104d21d4ab8c9c6ac9b50a69fdfb69f",
+    "EVMCleanroom/TransactionList.lean": "c4fb3fc24cacc38af56388cf2dfb5ca51c18455e",
     "EVMCleanroom/TransactionListCLI.lean": "32dfc99e602cf4d5bd42ff0c65a873e49ea74861",
-    "EVMCleanroom/TransactionListProofs.lean": "c606f747a95a288d6ccaa560adc1c03df3885a6e",
+    "EVMCleanroom/TransactionListProofs.lean": "9c4a9a774b0cb23caa8a4c923f2c09f93bccc9fb",
     "EVMCleanroom/TransactionListTests.lean": "362f22cf0f6d8f5211358281638a30b9ab832c32",
     "evidence/active-london-claims.json": "7cd70f62e53a9e3b02fa8088608bf152a06e852d",
     "lakefile-london.toml": "1499bba3f28b0cc01e37575113b4be6fe51197e1",
@@ -157,8 +157,8 @@
     "EVMCleanroom/CanonicalRLP.lean": "973a0360d2806707e828dfaa2af406dbc86b3b95",
     "EVMCleanroom/CanonicalRLPTests.lean": "0ff14367da267ea241579f0129327bb3193626ba",
     "EVMCleanroom/MPT.lean": "29c7a91e3269243865ac912b9bdb44784caeb915",
-    "EVMCleanroom/WitnessAdmission.lean": "8d803c4d3ef2c677a6df26f4f4d851a80f8dada4",
-    "EVMCleanroom/WitnessAdmissionProofs.lean": "17fc82f8ff15fff9a6547dff25748532b118b837",
+    "EVMCleanroom/WitnessAdmission.lean": "2903bcff4898556464584ea1daa61efae19d1df3",
+    "EVMCleanroom/WitnessAdmissionProofs.lean": "bdbf8ada46c11853b546e52a8de0f0cb0162fe6d",
     "EVMCleanroom/WitnessJSON.lean": "3349d175fc6359129dff2bc297643fdfec1139ed",
     "EVMCleanroom/WitnessPrimitiveCLI.lean": "2a03f61abb4081ff94ae99156fc490927442f034",
     "evidence/2026-11-24-transaction-list/list-execution.json": "73f0123db40a290545c9b5b4a7f8659405dd4388",
@@ -5082,5 +5082,53 @@
     "advance_checked_current_scope": "Successful advance returns the actual journal-extended and refreshed witness inventory and the same counters and receipt-order invariants.",
     "fixed_inventory_refresh_scope": "The original refreshWitness and refreshWitnesses functions and their claims are retained; the actual advance first extends the inventory, then invokes these functions. Address inventory preservation is proved separately in extendWitnesses_addresses.",
     "axiom_expectations": "Retained expected dependency sets are unchanged; actual reports on the new head are required. Historical reports are not evidence of the changed statements."
+  },
+  "residual_storage_revision": {
+    "status": "pending-fresh-exact-head-gates",
+    "historical_claim_records_preserved": true,
+    "observed_source_commit": "fb4ad074969d79753984361ed2ea3b3f289fae11",
+    "observed_checkout": "73eec04718a3febd548259b72a59ce32cbb0dfea",
+    "observed_tree": "c5e7e148226ba19b478ea3959ab3cb273770d262",
+    "observed_native_job": "https://github.com/danbri/factoidal-core/actions/runs/46277207767/job/141391031826",
+    "observed_seed_job": "https://github.com/danbri/factoidal-core/actions/runs/46277207688/job/141391111887",
+    "selected_axiom_comparison": {
+      "matched": 322,
+      "drifted": 2,
+      "missing": 0,
+      "drifted_names": [
+        "EVMCleanroom.TransactionList.refreshWitnesses_inventory",
+        "EVMCleanroom.TransactionList.refreshWitnesses_find"
+      ],
+      "historical_expected": [
+        "propext"
+      ],
+      "observed": [
+        "propext",
+        "Quot.sound"
+      ]
+    },
+    "repair": "Use definitional address projection in both inventory proofs; retain statements and expected axiom sets, require fresh compiler audit. No runtime change.",
+    "new_projection_report": {
+      "name": "EVMCleanroom.TransactionList.refreshWitness_residual",
+      "source": "EVMCleanroom/TransactionList.lean",
+      "blob": "c4fb3fc24cacc38af56388cf2dfb5ca51c18455e",
+      "axioms_printed": [],
+      "scope": "Residual metadata is retained for a surviving account according to the current liveness predicate; this does not prove normative account lifecycle or complete storage."
+    },
+    "checked_account_fields_current_scope": "In addition to the previous fields, successful admission requires the actual residualStorage computation to return the residual bit used by accountFromLeaf. Prior report used propext and Quot.sound on observed checkout. Canonical fixed-width trie and hash assumptions remain.",
+    "native_regression": {
+      "fixture_source_blob": "a4c8cd67eee640bedf669618e4f729e327dc9171",
+      "collision_cases": 4,
+      "retained_roots": 30,
+      "retained_signed_occurrences": 344,
+      "execution_refusals": 6,
+      "structural_refusals": 0
+    },
+    "not_claimed": [
+      "complete account presence or EIP-161 lifecycle",
+      "general residual traversal completeness",
+      "full Ethereum refinement",
+      "merge clearance"
+    ]
   }
 }
