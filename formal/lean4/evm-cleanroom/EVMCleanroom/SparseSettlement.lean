@@ -4,8 +4,9 @@ import EVMCleanroom.SparseDelete
 /-! Project the covered settled inventory of actual signed-list execution
 onto its authenticated parent trie. Existing-account replacement, nonzero storage replacement and
 storage insertion and deletion, and insertion of newly present accounts with
-empty storage inventory are implemented. This is not a complete block transition:
-system operations, account deletion, slot-bearing creation, and complete effect
+empty storage inventory, and deletion of settled absent accounts are implemented.
+This is not a complete block transition: system operations, slot-bearing creation,
+and complete effect
 coverage/refinement remain separate obligations. -/
 namespace EVMCleanroom.SparseSettlement
 
@@ -88,6 +89,37 @@ theorem inserted_account_checked (a : Keccak.Acceptance) (state : SparseSequence
       out.checked.newProof = .ok (some out.encoded) :=
   ⟨out.encoding, out.checked.oldChecked, out.checked.newChecked⟩
 
+/-- Deletion binds the exact old account encoding to authenticated membership
+and proves absence under the new root. The discarded storage subtree need
+not be opened. This is not a proof of the execution engine's deletion policy. -/
+structure DeletedAccountChecked (a : Keccak.Acceptance) (state : SparseSequence.State a)
+    (old : WitnessAccount) (root raw : Array UInt8) where
+  encoding : accountBytes a old root = .ok raw
+  checked : SparseDelete.Checked a state (WitnessAdmission.accountKey a old.address) raw
+
+def deleteOldAccount (a : Keccak.Acceptance) (state : SparseSequence.State a)
+    (old : WitnessAccount) (root raw : Array UInt8) :
+    Except SparseReplace.Error (DeletedAccountChecked a state old root raw) := do
+  if !old.present || !old.valid then throw (.internal "old-account-shape")
+  match h : accountBytes a old root with
+  | .error why => throw why
+  | .ok encoded =>
+    if hRaw : encoded = raw then
+      let encoding : accountBytes a old root = .ok raw := by simpa only [hRaw] using h
+      let checked ← SparseDelete.delete a state (WitnessAdmission.accountKey a old.address) raw
+      return { encoding, checked }
+    else throw (.witness "old-account-encoding-mismatch")
+
+theorem deleted_account_checked (a : Keccak.Acceptance) (state : SparseSequence.State a)
+    (old : WitnessAccount) (root raw : Array UInt8)
+    (out : DeletedAccountChecked a state old root raw)
+    (_h : deleteOldAccount a state old root raw = .ok out) :
+    accountBytes a old root = .ok raw ∧
+    MPT.lookup a state.root (WitnessAdmission.accountKey a old.address) out.checked.oldProof = .ok (some raw) ∧
+    MPT.lookup a out.checked.next.root (WitnessAdmission.accountKey a old.address)
+      out.checked.newProof = .ok none :=
+  ⟨out.encoding, out.checked.oldChecked, out.checked.newChecked⟩
+
 /-- The current outer root supplies the storage root, not the host or a stale
 proof. All other account fields are checked against the admitted old inventory.
 Storage updates extend the same bounded node store before rebuilding the outer
@@ -100,12 +132,10 @@ def projectAccount (a : Keccak.Acceptance) (state : SparseSequence.State a)
     throw (.internal "account-inventory")
   if new.code.size > WitnessAdmission.maxCodeBytes then throw .resourceLimit
   if !new.valid then throw (.internal "settled-account-shape")
-  if old.present != new.present then
-    if old.present then throw (.unsupported "account-deletion-not-yet")
-    else
-      let inserted ← insertNewAccount a state new
-      return inserted.checked.next
-  if !old.present then return state
+  if !old.present then
+    if !new.present then return state
+    let inserted ← insertNewAccount a state new
+    return inserted.checked.next
   let key := WitnessAdmission.accountKey a old.address
   let selected ← SparseReplace.fromMPT (MPTPathStore.select a state.store state.root key)
   let raw ← match selected.value with
@@ -115,6 +145,9 @@ def projectAccount (a : Keccak.Acceptance) (state : SparseSequence.State a)
   if leaf.nonce != old.nonce || leaf.balance != old.balance ||
       leaf.codeHash != MPT.hashBytes a old.code then
     throw (.witness "old-account-mismatch")
+  if !new.present then
+    let deleted ← deleteOldAccount a state old leaf.storageRoot raw
+    return deleted.checked.next
   let storage : SparseSequence.State a := { root := leaf.storageRoot, store := state.store }
   let storage ← (old.storage.zip new.storage).foldlM (projectSlot a) storage
   let value ← accountBytes a new storage.root
@@ -184,6 +217,7 @@ theorem slot_unchanged (a : Keccak.Acceptance) (state : SparseSequence.State a)
   simp [projectSlot] <;> rfl
 
 #print axioms inserted_account_checked
+#print axioms deleted_account_checked
 #print axioms projected_source
 #print axioms slot_unchanged
 

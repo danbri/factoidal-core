@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {buildTransactionLists} from './transaction-lists.mjs'
-import {buildStateWitness, checkSources, clone, digest, bytes, hex, RLP, keccak} from './oracle.mjs'
+import {buildStateWitness, checkSources, clone, digest, bytes, hex, RLP, keccak, nat, fixed, bytesToBigInt} from './oracle.mjs'
 checkSources()
 const probe=fileURLToPath(new URL('../../.lake/build/bin/evm-sparse-settlement-probe',import.meta.url))
 const signed=fileURLToPath(new URL('../../.lake/build/bin/evm-raw-signed',import.meta.url))
@@ -35,6 +35,7 @@ try {
   const roots=[],refusals=[],executionRefusals=[]
   let signedOccurrences=0,controls=0
   const accountLifecycle=[];let lifecycleControls=0
+  const deletionLifecycle=[];let deletionControls=0
   for(const test of tests){
     const input=request(test);signedOccurrences+=input.transactions.length
     const baseline=call(signed,'--raw-signed-list',input)
@@ -99,6 +100,56 @@ try {
         lifecycleControls++
       }
     }
+    // EIP-6780: prefunded account created and destroyed in this transaction.
+    // The original signed call bytes remain unchanged. All expected balances,
+    // gas, and both secure roots are pinned to independent arithmetic/trie reconstruction.
+    if(test.id==='single-blobhash'){
+      const creator='193',beneficiary='196'
+      const created=bytesToBigInt(keccak(RLP.encode([fixed(193n,20),nat(1n)])).slice(12)).toString()
+      assert.equal(created,'1282900946827683926337994319681257826831656668961')
+      const initial=clone(test.baseline.accounts)
+      initial.find(a=>a.address===creator).codeHex='6260c1ff5f526003601d5ff05000'
+      const funded={address:created,exists:true,balance:'13',nonce:'0',codeHex:'',storage:[]}
+      initial.push(funded)
+      const expected=clone(initial)
+      const sender=expected.find(a=>a.address===test.baseline.transactions[0].transaction.sender)
+      assert.equal(sender.nonce,'7')
+      sender.balance='999999999578791';sender.nonce='8'
+      const parent=expected.find(a=>a.address===creator)
+      parent.balance='5020';parent.nonce='2'
+      expected.find(a=>a.address===beneficiary).balance='174089'
+      expected[expected.length-1]={...funded,exists:false,balance:'0'}
+      const hidden={address:'500',exists:true,balance:'3',nonce:'1',codeHex:'',storage:[]}
+      const pre=await buildStateWitness([...initial,hidden])
+      const post=await buildStateWitness([...expected,hidden])
+      assert.deepEqual([pre.stateRoot,post.stateRoot],[
+        '1b129362ff3af4e987bc4250e2c40ada5c59265727e706318d5c154549d1db86',
+        '96626133a98a42883c2d35929b9ae136db80d48f721ff414bb9878bab027c052'])
+      const variant=clone(input)
+      variant.accounts=pre.accounts.filter(a=>a.address!==hidden.address)
+      variant.parentHeader[3]=pre.stateRoot
+      variant.childHeader[0]=hex(keccak(RLP.encode(variant.parentHeader.map(bytes))))
+      variant.childHeader[10]=hex(nat(58026n))
+      const settled=call(signed,'--raw-signed-list',variant)
+      assert.equal(settled.status,baseline.status)
+      assert.deepEqual(settled.accounts,expected)
+      assert.equal(settled.receipts.length,1)
+      const receipt=settled.receipts[0]
+      assert.equal(String(receipt.gasUsed),'58026')
+      assert.equal(String(receipt.beneficiaryTip),'174078')
+      assert.equal(String(receipt.blobGasUsed),'131072')
+      assert.deepEqual(call(probe,'--project-signed-list',variant),{status:'projected',root:post.stateRoot})
+      deletionLifecycle.push({id:'prefunded-create-selfdestruct',initialRoot:pre.stateRoot,root:post.stateRoot,occurrences:variant.transactions.length})
+      for(const mutate of [
+        x=>{x.accounts.find(a=>a.address===created).accountProof=[]},
+        x=>{x.accounts=x.accounts.filter(a=>a.address!==created)}
+      ]){
+        const bad=clone(variant);mutate(bad)
+        const refused=call(probe,'--project-signed-list',bad)
+        assert.equal(refused.status,'indeterminate');assert(!('root' in refused))
+        deletionControls++
+      }
+    }
     const boundary=structural(test.baseline.accounts,baseline.accounts)
     if(boundary){
       assert.deepEqual(actual,{status:'projectionRefused',reason:'unsupported:'+boundary},test.id)
@@ -130,5 +181,6 @@ try {
   assert.equal(call(probe,'--project-signed-list',injected,flags,2).status,'inputError');controls++
   assert.equal(accountLifecycle.length,2);assert.equal(lifecycleControls,2)
   assert.equal(accountLifecycle.reduce((n,c)=>n+c.occurrences,0),1)
-  console.log(JSON.stringify({accountLifecycle,lifecycleControls,signedOccurrences,rootComparisons:roots.length,structuralRefusals:refusals,executionRefusals,controls,roots,executableSha256:digest(readFileSync(probe)),baselineSha256:digest(readFileSync(signed))}))
+  assert.equal(deletionLifecycle.length,1);assert.equal(deletionLifecycle[0].occurrences,1);assert.equal(deletionControls,2)
+  console.log(JSON.stringify({accountLifecycle,lifecycleControls,deletionLifecycle,deletionControls,signedOccurrences,rootComparisons:roots.length,structuralRefusals:refusals,executionRefusals,controls,roots,executableSha256:digest(readFileSync(probe)),baselineSha256:digest(readFileSync(signed))}))
 }finally{rmSync(dir,{recursive:true,force:true})}
