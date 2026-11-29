@@ -419,8 +419,11 @@ fn show_fixture(
     window_library: &Path,
     html: &'static str,
 ) -> Result<(), Box<dyn Error>> {
+    let engine = Engine::open(library)?;
+    let page = engine.session()?;
     show_document(
-        &Engine::open(library)?,
+        &engine,
+        page,
         window_library,
         &Document::embedded(html, URL),
         Some(1),
@@ -429,11 +432,11 @@ fn show_fixture(
 
 fn show_document(
     engine: &Engine,
+    mut page: Session<'_>,
     window_library: &Path,
     document: &Document,
     known_scripts: Option<u64>,
 ) -> Result<(), Box<dyn Error>> {
-    let mut page = engine.session()?;
     let measure = std::env::var_os("FOAFNAUT_NATIVE_PERF").is_some();
     let window = Window::open(window_library, SIZE, measure)?;
     let mut gpu = Gpu::open(&window)?;
@@ -628,25 +631,26 @@ fn show_document(
 fn open_file(library: &Path, path: &Path, window: Option<&Path>) -> Result<(), Box<dyn Error>> {
     let engine = Engine::open(library)?;
     let document = Document::open(&engine, path)?;
-    show_or_check(&engine, &document, window)
+    let page = engine.session()?;
+    show_or_check(&engine, page, &document, window)
 }
 
 fn open_url(library: &Path, url: &str, window: Option<&Path>) -> Result<(), Box<dyn Error>> {
     let engine = Engine::open(library)?;
-    let document = Document::navigate(&engine, url)?;
-    show_or_check(&engine, &document, window)
+    let mut page = engine.session()?;
+    let document = Document::navigate(&engine, &mut page, url)?;
+    show_or_check(&engine, page, &document, window)
 }
 
 fn show_or_check(
     engine: &Engine,
+    mut page: Session<'_>,
     document: &Document,
     window: Option<&Path>,
 ) -> Result<(), Box<dyn Error>> {
     if let Some(window) = window {
-        return show_document(engine, window, document, None);
+        return show_document(engine, page, window, document, None);
     }
-
-    let mut page = engine.session()?;
     let scripts = document.script_count(&mut page, SIZE)?;
     let first = start_document(&mut page, document, scripts, SIZE)?;
     let empty_commands = Value::Array(Vec::new());
@@ -662,6 +666,7 @@ fn show_or_check(
             "logs": first.as_ref().map(|turn| &turn["logs"]),
             "stylesheets": document.stylesheet_count(),
             "externalScripts": document.scripts.len(),
+            "images": document.image_count(),
             "sceneFloats": scene["data"].as_array().map(Vec::len)
         })
     );

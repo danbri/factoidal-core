@@ -2,6 +2,7 @@
 use std::net::{IpAddr, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use curl::easy::{Easy, List};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -233,6 +234,15 @@ fn fetch(
                 )?;
                 if decision["action"] != "show" {
                     return Err("the engine requested a download".into());
+                }
+            }
+            if let Some(encoded) = done["bodyBase64"].as_str() {
+                if encoded.len() > body_limit.div_ceil(3) * 4 {
+                    return Err("inline resource exceeds the byte limit".into());
+                }
+                bytes = STANDARD.decode(encoded)?;
+                if bytes.len() > body_limit {
+                    return Err("inline resource exceeds the byte limit".into());
                 }
             }
             return Ok(Fetched {

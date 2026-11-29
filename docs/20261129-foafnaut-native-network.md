@@ -56,3 +56,19 @@ baseline. There are too few launches for p99.
 | Spawn to first present report | 316.2 ms | 387.5 ms | 320.2 ms | 392.0 ms |
 | First-frame host work | 15.8 ms | 9.7 ms | 16.0 ms | 9.9 ms |
 | Peak resident memory | 170.8 MiB | 179.5 MiB | 170.9 MiB | 179.8 MiB |
+
+## External images
+
+The document loader fetches engine-listed images via `subresource`.
+It registers the approved bytes once in the same engine session that
+lays out the page. Frame requests carry each image key and SHA-256
+rather than the image bytes. Missing or refused images use the
+engine's existing fallback.
+
+On Apple Silicon, the IANA example-domains page supplied one linked
+stylesheet, one image and three external scripts. The native host
+compiled that page and successfully presented a 960 × 480 Metal frame
+in 1,296 ms from process launch, including HTTPS and engine startup.
+The embedded scripted fixture and the transport regressions still passed.
+Pixel-level checking of the individual stylesheet and image remains part
+of the packaged navigation acceptance test.

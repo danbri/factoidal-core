@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::engine::{Engine, Session};
 use crate::network;
@@ -32,12 +33,19 @@ struct Resource {
     src: String,
 }
 
+#[derive(Deserialize)]
+struct Image {
+    key: String,
+    url: String,
+}
+
 pub struct Document {
     pub html: Cow<'static, str>,
     pub url: Cow<'static, str>,
     stylesheets: Vec<Value>,
     pub scripts: Vec<Value>,
     remote: bool,
+    images: Vec<Value>,
 }
 
 impl Document {
@@ -48,6 +56,7 @@ impl Document {
             stylesheets: Vec::new(),
             scripts: Vec::new(),
             remote: false,
+            images: Vec::new(),
         }
     }
 
@@ -90,12 +99,12 @@ impl Document {
             stylesheets: Vec::new(),
             scripts: Vec::new(),
             remote: false,
+            images: Vec::new(),
         })
     }
 
-    pub fn navigate(engine: &Engine, url: &str) -> Result<Document> {
-        let mut session = engine.session()?;
-        let fetched = network::navigation(&mut session, url, "")?;
+    pub fn navigate(engine: &Engine, session: &mut Session<'_>, url: &str) -> Result<Document> {
+        let fetched = network::navigation(session, url, "")?;
         let html = engine.decode_document(&fetched.bytes, &fetched.content_type)?;
         if u64::try_from(html.len())? > SOURCE_LIMIT {
             return Err("decoded HTML exceeds 16 MiB".into());
@@ -106,8 +115,9 @@ impl Document {
             stylesheets: Vec::new(),
             scripts: Vec::new(),
             remote: true,
+            images: Vec::new(),
         };
-        document.load_external(&mut session)?;
+        document.load_external(session)?;
         Ok(document)
     }
 
@@ -150,7 +160,39 @@ impl Document {
                 self.scripts.push(resource);
             }
         }
+        let images: Vec<Image> = serde_json::from_value(inspection["images"].clone())?;
+        if !images.is_empty() {
+            let info = session.call("", &json!({"op":"imageInfo"}), [1, 1])?;
+            if info["held"].as_u64().is_none() {
+                return Err("engine does not expose held images".into());
+            }
+            for image in images.into_iter().take(MAX_RESOURCES) {
+                if remaining == 0 || Instant::now() >= deadline {
+                    break;
+                }
+                let fetched = network::subresource(
+                    session,
+                    "image",
+                    &image.url,
+                    &self.url,
+                    remaining.min(SOURCE_LIMIT as usize),
+                    deadline,
+                );
+                let Ok(fetched) = fetched else {
+                    // The engine lays out missing images using their fallback.
+                    continue;
+                };
+                remaining -= fetched.bytes.len();
+                let sha256 = format!("{:x}", Sha256::digest(&fetched.bytes));
+                session.load_image(&fetched.bytes, &image.key, &sha256)?;
+                self.images.push(json!({"key":image.key,"sha256":sha256}));
+            }
+        }
         Ok(())
+    }
+
+    pub fn image_count(&self) -> usize {
+        self.images.len()
     }
 
     pub fn stylesheet_count(&self) -> usize {
@@ -161,7 +203,9 @@ impl Document {
         if !self.remote {
             return None;
         }
-        Some(json!({"url":self.url,"resources":self.stylesheets,"liberal":true}))
+        Some(
+            json!({"url":self.url,"resources":self.stylesheets,"heldImages":self.images,"liberal":true}),
+        )
     }
 
     pub fn request(
@@ -176,6 +220,9 @@ impl Document {
         let mut request = request.clone();
         request["liberal"] = json!(true);
         request["resources"] = json!(self.stylesheets);
+        if !self.images.is_empty() {
+            request["heldImages"] = json!(self.images);
+        }
         page.call(&self.html, &request, size)
     }
 

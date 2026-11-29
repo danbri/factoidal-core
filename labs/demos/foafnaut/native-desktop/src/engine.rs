@@ -18,6 +18,8 @@ type Decode = unsafe extern "C" fn(
     *const c_char,
     *const c_char,
 ) -> *mut c_char;
+type LoadImage =
+    unsafe extern "C" fn(*mut c_void, *const u8, u32, *const c_char, *const c_char) -> *mut c_char;
 type RenderPlan = unsafe extern "C" fn(
     *const c_char,
     *const c_char,
@@ -196,6 +198,27 @@ pub struct Session<'a> {
 }
 
 impl Session<'_> {
+    pub fn load_image(&mut self, bytes: &[u8], key: &str, sha256: &str) -> Result<()> {
+        let address = self.engine.library.symbol(c"web_session_image_call_bin")?;
+        let length = u32::try_from(bytes.len())?;
+        let key = CString::new(key)?;
+        let sha256 = CString::new(sha256)?;
+        // SAFETY: the C shim copies the bytes and strings during this call.
+        // The session is still live and exclusively borrowed.
+        let result = unsafe {
+            let load = std::mem::transmute::<*mut c_void, LoadImage>(address.as_ptr());
+            load(
+                self.handle.as_ptr(),
+                bytes.as_ptr(),
+                length,
+                key.as_ptr(),
+                sha256.as_ptr(),
+            )
+        };
+        self.engine.read_answer(result)?;
+        Ok(())
+    }
+
     pub fn call(&mut self, html: &str, request: &Value, size: [u32; 2]) -> Result<Value> {
         let html = CString::new(html)?;
         let request = CString::new(serde_json::to_vec(request)?)?;
