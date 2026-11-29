@@ -12,7 +12,7 @@
     "EVMCleanroom/Storage.lean": "abd954bf4e88476fa76a8f3bb1f3b0ac3b3554e3",
     "EVMCleanroom/Proofs.lean": "958b0902387dff4a4b65e581ed314dd7dba1be6c",
     "EVMCleanroom/Frame.lean": "3f2c57e8a7ecf23b251458a0ed3d275cd6187d77",
-    "EVMCleanroom/World.lean": "0be4eee087228c22afe7f401270aceb256349d05",
+    "EVMCleanroom/World.lean": "eba74c1ea6b76349ab739f4e20dd4d3d055333c2",
     "EVMCleanroom/Value.lean": "e33e27e36c7fed1293f11032438b534343d156b8",
     "EVMCleanroom/CallGas.lean": "0e389700b3060609ee337eda3676617bc69f6d4c",
     "EVMCleanroom/Call.lean": "c7f2f3f581d76d3ca74ea018791ec5b7e61f224d",
@@ -35,7 +35,7 @@
     "scripts/eels/run-lean-prague-all-types.mjs": "6ce55f663e30feac6c2cf69c1cc8c569a8a0e783",
     "scripts/eels/prague-all-selftest.mjs": "adc1aac3e3432c08aeb7ee91f0543221619d5f3f",
     "scripts/check-prague-six-ledger.py": "172c20294186c72e9430bc060e7ea239060f3265",
-    "EVMCleanroom/CallOpcode.lean": "0620e9efba510c51d53f371ccb2e0c1764ce6965",
+    "EVMCleanroom/CallOpcode.lean": "949ff53801255eed96628814e62bd9fac620a951",
     "scripts/differential/call-opcode.mjs": "6aaccd5b55f2199df0be769ba8c9ac78c7ee45fa",
     "EVMCleanroom/FrontierTransfer.lean": "a85feceae4af9c1370d661f43ec8f7fcd4837531",
     "scripts/eels/replay-first-mainnet.mjs": "27bb7f161b209c644875aec883f86170f9b17161",
@@ -136,9 +136,9 @@
     "scripts/differential/blobhash-transactions.mjs": "db671648c3f4de03358d476095d15bafd5d297cb",
     "EVMCleanroom/HeaderFeeCLI.lean": "b9b60510f076961fe5ab3ce91c2459a79f3a5df3",
     "EVMCleanroom/TransactionCodec.lean": "110f8a39824da63c7c2a34491fff8bffe4dcde5d",
-    "EVMCleanroom/TransactionList.lean": "0e08a940a7a51590a68c176a41fdf07a5b37df79",
+    "EVMCleanroom/TransactionList.lean": "733bfb381104d21d4ab8c9c6ac9b50a69fdfb69f",
     "EVMCleanroom/TransactionListCLI.lean": "32dfc99e602cf4d5bd42ff0c65a873e49ea74861",
-    "EVMCleanroom/TransactionListProofs.lean": "c6fb15e7b6e381daeaa976d8884d915a219aa1f1",
+    "EVMCleanroom/TransactionListProofs.lean": "c606f747a95a288d6ccaa560adc1c03df3885a6e",
     "EVMCleanroom/TransactionListTests.lean": "362f22cf0f6d8f5211358281638a30b9ab832c32",
     "evidence/active-london-claims.json": "7cd70f62e53a9e3b02fa8088608bf152a06e852d",
     "lakefile-london.toml": "1499bba3f28b0cc01e37575113b4be6fe51197e1",
@@ -5073,5 +5073,14 @@
     "runtime_source_modules": 422,
     "source_pins": 170,
     "prior_runtime_evidence": "evidence/2026-11-25-mpt-witness/pre-import-pruning/"
+  }
+,
+  "creation_inventory_revision": {
+    "status": "pending-fresh-native-and-kernel-evidence",
+    "historical_claim_records_preserved": true,
+    "advance_exact_current_scope": "Both retained-observation and expanded-witness resource budgets must pass; the exact settled witness inventory now includes journal-derived keys. The earlier unconditional witness-budget scope is superseded for this revision.",
+    "advance_checked_current_scope": "Successful advance returns the actual journal-extended and refreshed witness inventory and the same counters and receipt-order invariants.",
+    "fixed_inventory_refresh_scope": "The original refreshWitness and refreshWitnesses functions and their claims are retained; the actual advance first extends the inventory, then invokes these functions. Address inventory preservation is proved separately in extendWitnesses_addresses.",
+    "axiom_expectations": "Retained expected dependency sets are unchanged; actual reports on the new head are required. Historical reports are not evidence of the changed statements."
   }
 }
