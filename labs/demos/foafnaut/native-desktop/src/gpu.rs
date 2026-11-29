@@ -117,7 +117,7 @@ impl<'window> Gpu<'window> {
         if trace {
             eprintln!("native GPU: opening surface");
         }
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let surface = window.surface(&instance)?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             compatible_surface: Some(&surface),
@@ -161,7 +161,7 @@ impl<'window> Gpu<'window> {
         }
     }
 
-    pub fn present(&mut self, engine: &Engine, scene: Scene) -> Result<()> {
+    pub fn present(&mut self, engine: &Engine, scene: Scene) -> Result<bool> {
         self.trace("requesting frame plan");
         if scene.abi != "lean-svg-v1" || scene.data.iter().any(|x| !x.is_finite()) {
             return Err("invalid native scene payload".into());
@@ -180,9 +180,11 @@ impl<'window> Gpu<'window> {
             size,
             floats,
             &DeviceLimits {
-                uniform_bytes: limits.max_uniform_buffer_binding_size,
+                uniform_bytes:
+                    u32::try_from(limits.max_uniform_buffer_binding_size).unwrap_or(u32::MAX),
                 texture_dimension: limits.max_texture_dimension_2d,
-                storage_bytes: limits.max_storage_buffer_binding_size,
+                storage_bytes:
+                    u32::try_from(limits.max_storage_buffer_binding_size).unwrap_or(u32::MAX),
                 buffer_bytes: u32::try_from(limits.max_buffer_size).unwrap_or(u32::MAX),
             },
         )?)?;
@@ -207,7 +209,7 @@ impl<'window> Gpu<'window> {
             || plan.pass.store != "store"
             || tile_bytes == 0
             || tile_bytes > limits.max_buffer_size
-            || tile_bytes > u64::from(limits.max_storage_buffer_binding_size)
+            || tile_bytes > limits.max_storage_buffer_binding_size
         {
             return Err("unsupported or inconsistent native render plan".into());
         }
@@ -220,7 +222,7 @@ impl<'window> Gpu<'window> {
         result
     }
 
-    fn draw(&mut self, scene: Scene, plan: Plan) -> Result<()> {
+    fn draw(&mut self, scene: Scene, plan: Plan) -> Result<bool> {
         if self
             .config
             .as_ref()
@@ -329,7 +331,21 @@ impl<'window> Gpu<'window> {
             ],
         });
         self.trace("acquiring surface texture");
-        let mut texture = Some(self.surface.get_current_texture()?);
+        let mut texture = Some(match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(texture) => texture,
+            wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
+                self.config = None;
+                texture
+            }
+            wgpu::CurrentSurfaceTexture::Outdated => {
+                self.config = None;
+                return Ok(false);
+            }
+            wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Timeout => {
+                return Ok(false);
+            }
+            status => return Err(format!("native surface acquisition failed: {status:?}").into()),
+        });
         let view = texture
             .as_ref()
             .unwrap()
@@ -404,6 +420,6 @@ impl<'window> Gpu<'window> {
         if texture.is_some() {
             return Err("native plan did not present its frame".into());
         }
-        Ok(())
+        Ok(true)
     }
 }

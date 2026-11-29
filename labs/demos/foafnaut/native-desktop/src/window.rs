@@ -111,7 +111,7 @@ impl Window {
         // borrows this Window and is dropped before the window is hidden.
         let surface = unsafe {
             instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
-                raw_display_handle: self.display,
+                raw_display_handle: Some(self.display),
                 raw_window_handle: self.window,
             })
         }?;

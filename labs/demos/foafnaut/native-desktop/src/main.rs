@@ -463,12 +463,13 @@ fn show_document(
     let mut queued_releases = Vec::new();
 
     loop {
+        let mut retry_present = false;
         if dirty {
             let frame_start = measure.then(Instant::now);
             let scene: Scene =
                 serde_json::from_value(frame_at(&mut page, document, &commands, size)?)?;
-            gpu.present(engine, scene)?;
-            if let Some(frame_start) = frame_start {
+            let presented = gpu.present(engine, scene)?;
+            if presented && let Some(frame_start) = frame_start {
                 let total_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
                 let presented_at = window.event_time().ok_or("missing window event clock")?;
                 frame += 1;
@@ -489,11 +490,17 @@ fn show_document(
                     );
                 }
             }
-            dirty = false;
+            dirty = !presented;
+            retry_present = !presented;
         }
         let wait = scripting
             .as_ref()
             .map_or(Duration::from_millis(250), |(_, wake)| wake.wait());
+        let wait = if retry_present {
+            wait.clamp(Duration::from_millis(16), Duration::from_millis(50))
+        } else {
+            wait
+        };
         window.wait_and_pump(wait);
         while let Some(event) = window.next() {
             if event.kind == 6 {
