@@ -138,7 +138,7 @@
     "EVMCleanroom/TransactionCodec.lean": "110f8a39824da63c7c2a34491fff8bffe4dcde5d",
     "EVMCleanroom/TransactionList.lean": "c4fb3fc24cacc38af56388cf2dfb5ca51c18455e",
     "EVMCleanroom/TransactionListCLI.lean": "32dfc99e602cf4d5bd42ff0c65a873e49ea74861",
-    "EVMCleanroom/TransactionListProofs.lean": "d4d6a20eebe1e85c589571e6187542eec7c389c4",
+    "EVMCleanroom/TransactionListProofs.lean": "1375565a13158d63e1631a57a7c66279c9048c1e",
     "EVMCleanroom/TransactionListTests.lean": "362f22cf0f6d8f5211358281638a30b9ab832c32",
     "evidence/active-london-claims.json": "7cd70f62e53a9e3b02fa8088608bf152a06e852d",
     "lakefile-london.toml": "1499bba3f28b0cc01e37575113b4be6fe51197e1",
@@ -5114,6 +5114,12 @@
       "observed_ordered_list_job": "https://github.com/danbri/factoidal-core/actions/runs/46281542345/job/141404639488",
       "observed_axioms_both_inventory_and_find": ["propext", "Quot.sound"],
       "repair": "Use direct list rewrites and definitional equality, avoiding simp congruence under the composed address function. Historical assertions unchanged; actual fresh compiler audit required."
+    },
+    "third_repair": {
+      "observed_commit": "23dd7d9f5deb2eab899ba6dad7c6b7c1c9e61750",
+      "observed_seed_job": "https://github.com/danbri/factoidal-core/actions/runs/46286865460/job/141421375903",
+      "observed_failure": "List.length_map requires its explicit function argument; the two rw steps leave definitional composition equalities as goals. Build failed; its generated error-recovery terms are not proof evidence.",
+      "repair": "Supply the explicit map function and close the two observed goals with rfl; use only the two established propositions to simplify the conjunction. Historical statements and axiom assertions unchanged; fresh compilation required."
     },
     "new_projection_report": {
       "name": "EVMCleanroom.TransactionList.refreshWitness_residual",
