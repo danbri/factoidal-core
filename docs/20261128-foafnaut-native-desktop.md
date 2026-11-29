@@ -205,3 +205,14 @@ A local build passed its checksum and ad hoc signature checks. A copy of
 the app moved outside the package also validated its signature and
 passed the render-plan ABI check with its bundled engine. The audible
 tone check is still pending.
+
+## CoreAudio device check
+
+The audio check accepts `FOAFNAUT_AUDIO_SINK=coreaudio` on macOS.
+It checks that the engine selected CoreAudio, saw an output device,
+consumed frames and closed the context. The null-sink check remains
+available for CI. The [matching Apple Silicon engine](https://github.com/danbri/factoidal-builds/actions/runs/46253274178)
+delivered 4,096 frames through CoreAudio on this Mac at 48 kHz with two
+channels. The check needed access to the host audio device outside the
+command sandbox. This measures the callback's frame consumption.
+The audible result still needs a listening check.

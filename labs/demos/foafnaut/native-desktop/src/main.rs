@@ -178,9 +178,11 @@ fn check_timer(engine: &Engine) -> Result<(), Box<dyn Error>> {
 }
 
 fn check_audio(library: &Path) -> Result<(), Box<dyn Error>> {
-    if std::env::var("FOAFNAUT_AUDIO_SINK").as_deref() != Ok("null") {
-        return Err("run the audio smoke with FOAFNAUT_AUDIO_SINK=null".into());
-    }
+    let sink = match std::env::var("FOAFNAUT_AUDIO_SINK").as_deref() {
+        Ok("null") => "null",
+        Ok("coreaudio") if cfg!(target_os = "macos") => "coreaudio",
+        _ => return Err("set FOAFNAUT_AUDIO_SINK=null, or coreaudio on macOS".into()),
+    };
     let engine = Engine::open(library)?;
     let mut page = engine.session()?;
     let start = start_fixture(&mut page, AUDIO_PAGE, SIZE)?;
@@ -208,7 +210,7 @@ fn check_audio(library: &Path) -> Result<(), Box<dyn Error>> {
     check_turn(&click)?;
     wake.observe(&click)?;
 
-    let mut samples_taken = false;
+    let mut frames_read = 0;
     let mut running = false;
     let mut turn = click;
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -217,20 +219,44 @@ fn check_audio(library: &Path) -> Result<(), Box<dyn Error>> {
         let items = audio["items"]
             .as_array()
             .ok_or("engine returned no audio runs")?;
-        samples_taken |= items
-            .iter()
-            .any(|item| item["read"].as_u64().unwrap_or(0) > 0);
+        for item in items {
+            if let Some(error) = item["sinkError"].as_str().filter(|error| !error.is_empty()) {
+                return Err(format!("audio sink refused: {error}").into());
+            }
+            frames_read = frames_read.max(
+                item["read"]
+                    .as_u64()
+                    .ok_or("audio run has no frame count")?,
+            );
+        }
         let logs = turn["logs"].as_array().ok_or("script answer has no logs")?;
         running |= logs.iter().any(|line| line == "audio running");
         if logs.iter().any(|line| line == "audio closed") {
-            if running && samples_taken {
-                println!(
-                    "{}",
-                    json!({"audioSink":"null","activated":true,"consumedFrames":true,"closed":true})
+            if !running || frames_read == 0 {
+                return Err(
+                    "the audio closed without reporting running and delivering frames".into(),
                 );
-                return Ok(());
             }
-            return Err("the audio closed without reporting running and delivering frames".into());
+            if audio["spec"] != sink {
+                return Err(
+                    format!("the engine selected a different audio output: {audio}").into(),
+                );
+            }
+            let device = &audio["device"];
+            if sink == "coreaudio"
+                && (device["rate"].as_u64().unwrap_or(0) == 0
+                    || device["channels"].as_u64().unwrap_or(0) == 0)
+            {
+                return Err("CoreAudio reported no output device".into());
+            }
+            println!(
+                "{}",
+                json!({
+                    "audioSink":sink,"activated":true,"consumedFrames":true,
+                    "framesRead":frames_read,"device":device,"closed":true
+                })
+            );
+            return Ok(());
         }
         std::thread::sleep(wake.wait());
         if let Some(next) = wake.advance(&mut page, &start["session"], SIZE)? {
