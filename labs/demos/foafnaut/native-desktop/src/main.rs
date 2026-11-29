@@ -277,7 +277,20 @@ fn frame_at(
     commands: &Value,
     size: [u32; 2],
 ) -> Result<Value, Box<dyn Error>> {
-    let request = json!({"url":document.url,"commands":commands,"checks":false});
+    frame_with_shell(page, document, commands, size, None)
+}
+
+fn frame_with_shell(
+    page: &mut Session<'_>,
+    document: &Document,
+    commands: &Value,
+    size: [u32; 2],
+    shell: Option<Value>,
+) -> Result<Value, Box<dyn Error>> {
+    let mut request = json!({"url":document.url,"commands":commands,"checks":false});
+    if let Some(shell) = shell {
+        request["shell"] = shell;
+    }
     let answer = document.request(page, &request, size)?;
     if answer["data"].as_array().is_none_or(Vec::is_empty) {
         return Err("native engine returned no scene data".into());
@@ -431,6 +444,7 @@ fn show_fixture(
         window_library,
         Document::embedded(html, URL),
         Some(1),
+        false,
     )
 }
 
@@ -439,25 +453,25 @@ type PageLoad<'a> = Pin<Box<dyn Future<Output = Result<LoadedPage<'a>, Box<dyn E
 struct LoadedPage<'a> {
     document: Document,
     session: Session<'a>,
-    scripting: Option<Value>,
     destination: navigation::Destination,
 }
 
 async fn load_page<'a>(
     engine: &'a Engine,
     destination: navigation::Destination,
-    initiator: String,
-    size: [u32; 2],
 ) -> Result<LoadedPage<'a>, Box<dyn Error>> {
     let mut session = engine.session()?;
-    let document =
-        Document::navigate(engine, &mut session, &destination.url, &initiator, true).await?;
-    let scripts = document.script_count(&mut session, size)?;
-    let scripting = start_document(&mut session, &document, scripts, size)?;
+    let document = Document::navigate(
+        engine,
+        &mut session,
+        &destination.url,
+        &destination.initiator,
+        true,
+    )
+    .await?;
     Ok(LoadedPage {
         document,
         session,
-        scripting,
         destination,
     })
 }
@@ -468,9 +482,10 @@ fn show_document<'a>(
     window_library: &Path,
     mut document: Document,
     known_scripts: Option<u64>,
+    chrome: bool,
 ) -> Result<(), Box<dyn Error>> {
     let measure = std::env::var_os("FOAFNAUT_NATIVE_PERF").is_some();
-    let window = Window::open(window_library, SIZE, measure)?;
+    let window = Window::open(window_library, SIZE, measure, chrome)?;
     let mut gpu = Gpu::open(&window)?;
     let mut size = SIZE;
     // Both bridges queue the initial physical backing size on window creation.
@@ -479,11 +494,27 @@ fn show_document<'a>(
             size = [u32::try_from(event.a)?, u32::try_from(event.b)?];
         }
     }
+    let mut browser = document
+        .remote
+        .then(|| {
+            navigation::Browser::open(
+                &mut page,
+                &document.url,
+                chrome.then(|| window.shell_scale()),
+            )
+        })
+        .transpose()?;
+    if let Some(browser) = &browser {
+        window.set_history(browser.history.can_back, browser.history.can_forward);
+    }
+    let page_size = browser
+        .as_ref()
+        .map_or(Ok(size), |browser| browser.page_size(&mut page, size))?;
     let scripts = match known_scripts {
         Some(count) => count,
         None => document.script_count(&mut page, size)?,
     };
-    let start = start_document(&mut page, &document, scripts, size)?;
+    let start = start_document(&mut page, &document, scripts, page_size)?;
     let mut scripting = start
         .as_ref()
         .map(|turn| Wake::new(turn).map(|wake| (turn["session"].clone(), wake)))
@@ -496,10 +527,6 @@ fn show_document<'a>(
     let mut last_pointer = None;
     let mut frame = 0u64;
     let mut queued_releases = Vec::new();
-    let mut browser = document
-        .remote
-        .then(|| navigation::Browser::open(&mut page, &document.url, &window))
-        .transpose()?;
     let mut pending: Option<PageLoad<'a>> = None;
     let mut context = Context::from_waker(Waker::noop());
 
@@ -507,7 +534,8 @@ fn show_document<'a>(
         let mut retry_present = false;
         if dirty {
             let frame_start = measure.then(Instant::now);
-            let mut frame_answer = frame_at(&mut page, &document, &commands, size)?;
+            let shell = browser.as_ref().and_then(navigation::Browser::shell);
+            let mut frame_answer = frame_with_shell(&mut page, &document, &commands, size, shell)?;
             let links = if browser.is_some() {
                 frame_answer["webRender"]["links"].take()
             } else {
@@ -557,7 +585,7 @@ fn show_document<'a>(
         };
         window.wait_and_pump(wait);
         let mut destination = None;
-        while let Some(event) = window.next() {
+        while let Some(mut event) = window.next() {
             if event.kind == 6 {
                 return Ok(());
             }
@@ -570,14 +598,22 @@ fn show_document<'a>(
                 let next = [u32::try_from(event.a)?, u32::try_from(event.b)?];
                 if next != size {
                     size = next;
+                    if let Some(chrome) =
+                        browser.as_mut().and_then(|browser| browser.chrome.as_mut())
+                    {
+                        chrome.set_scale(window.shell_scale());
+                    }
                     if let Some((session, wake)) = &mut scripting {
+                        let page_size = browser
+                            .as_ref()
+                            .map_or(Ok(size), |browser| browser.page_size(&mut page, size))?;
                         let resize = page.call(
                             "",
                             &json!({
                                 "op":"scriptSession","action":"resize","session":session,
-                                "width":size[0],"height":size[1]
+                                "width":page_size[0],"height":page_size[1]
                             }),
-                            size,
+                            page_size,
                         )?;
                         check_turn(&resize)?;
                         wake.observe(&resize)?;
@@ -589,12 +625,30 @@ fn show_document<'a>(
                 }
                 continue;
             }
-            if let Some(browser) = &mut browser
-                && pending.is_none()
-                && destination.is_none()
-                && !matches!(event.kind, 3 | 9)
-            {
-                destination = browser.input(&mut page, &document.base_url, &event)?;
+            if let Some(browser) = &mut browser {
+                if let Some(outcome) = browser.address_input(
+                    &mut page,
+                    &document.url,
+                    &document.base_url,
+                    &event,
+                    &window,
+                )? {
+                    dirty |= outcome.redraw;
+                    if outcome.destination.is_some() {
+                        destination = outcome.destination;
+                    }
+                    if outcome.consumed {
+                        if event.kind != 4 || !down {
+                            continue;
+                        }
+                        // A page drag released over chrome ends without a page click.
+                        event.kind = 14;
+                    }
+                }
+                if pending.is_none() && destination.is_none() && !matches!(event.kind, 3 | 9) {
+                    destination =
+                        browser.input(&mut page, &document.url, &document.base_url, &event)?;
+                }
             }
             let Some((session, wake)) = &mut scripting else {
                 continue;
@@ -641,14 +695,14 @@ fn show_document<'a>(
             let hit = if kind == "cancel" {
                 last_pointer.take().unwrap_or(Value::Null)
             } else {
-                document.request(
-                    &mut page,
-                    &json!({
-                        "op":"nodeAt","url":document.url,"commands":commands,
-                        "x":event.a.max(0),"y":event.b.max(0)
-                    }),
-                    size,
-                )?
+                let mut request = json!({
+                    "op":"nodeAt","url":document.url,"commands":commands,
+                    "x":event.a.max(0),"y":event.b.max(0)
+                });
+                if let Some(shell) = browser.as_ref().and_then(navigation::Browser::shell) {
+                    request["shell"] = shell;
+                }
+                document.request(&mut page, &request, size)?
             };
             let Some(node) = hit["node"].as_u64() else {
                 continue;
@@ -678,35 +732,35 @@ fn show_document<'a>(
             }
         }
         if let Some(destination) = destination {
-            pending = Some(Box::pin(load_page(
-                engine,
-                destination,
-                document.url.to_string(),
-                size,
-            )));
+            if let Some(chrome) = browser.as_mut().and_then(|browser| browser.chrome.as_mut()) {
+                chrome.navigation_started();
+            }
+            pending = Some(Box::pin(load_page(engine, destination)));
         }
         if let Some(load) = &mut pending
             && let Poll::Ready(result) = load.as_mut().poll(&mut context)
             && let Some(browser) = &mut browser
         {
             pending = None;
+            let result = result.and_then(|mut next| {
+                // The window may have been resized while the transfer was pending.
+                let scripts = next.document.script_count(&mut next.session, size)?;
+                let page_size = browser.page_size(&mut next.session, size)?;
+                let scripting =
+                    start_document(&mut next.session, &next.document, scripts, page_size)?;
+                Ok((next, scripting))
+            });
             match result {
-                Ok(mut next) => {
-                    browser.committed(
-                        &mut next.session,
-                        &next.document.url,
-                        next.destination,
-                        &window,
-                    )?;
+                Ok((mut next, initial_turn)) => {
+                    browser.committed(&mut next.session, &next.document.url, next.destination)?;
+                    window.set_history(browser.history.can_back, browser.history.can_forward);
                     document = next.document;
                     page = next.session;
-                    scripting = next
-                        .scripting
+                    scripting = initial_turn
                         .as_ref()
                         .map(|turn| Wake::new(turn).map(|wake| (turn["session"].clone(), wake)))
                         .transpose()?;
-                    commands = next
-                        .scripting
+                    commands = initial_turn
                         .map_or_else(|| Value::Array(Vec::new()), |turn| turn["commands"].clone());
                     dirty = true;
                     down = false;
@@ -730,14 +784,19 @@ fn open_file(library: &Path, path: &Path, window: Option<&Path>) -> Result<(), B
     let engine = Engine::open(library)?;
     let document = Document::open(&engine, path)?;
     let page = engine.session()?;
-    show_or_check(&engine, page, document, window)
+    show_or_check(&engine, page, document, window, false)
 }
 
-fn open_url(library: &Path, url: &str, window: Option<&Path>) -> Result<(), Box<dyn Error>> {
+fn open_url(
+    library: &Path,
+    url: &str,
+    window: Option<&Path>,
+    chrome: bool,
+) -> Result<(), Box<dyn Error>> {
     let engine = Engine::open(library)?;
     let mut page = engine.session()?;
     let document = pollster::block_on(Document::navigate(&engine, &mut page, url, "", false))?;
-    show_or_check(&engine, page, document, window)
+    show_or_check(&engine, page, document, window, chrome)
 }
 
 fn show_or_check<'a>(
@@ -745,9 +804,10 @@ fn show_or_check<'a>(
     mut page: Session<'a>,
     document: Document,
     window: Option<&Path>,
+    chrome: bool,
 ) -> Result<(), Box<dyn Error>> {
     if let Some(window) = window {
-        return show_document(engine, page, window, document, None);
+        return show_document(engine, page, window, document, None, chrome);
     }
     let scripts = document.script_count(&mut page, SIZE)?;
     let first = start_document(&mut page, &document, scripts, SIZE)?;
@@ -772,7 +832,7 @@ fn show_or_check<'a>(
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    const USAGE: &str = "Usage: foafnaut-native-desktop LIBWEB_RENDER [--check-render-plan | --check-audio | --check-file HTML_FILE | --check-url URL | --window LIBNATIVE_WINDOW [--audio | --file HTML_FILE | --url URL]]";
+    const USAGE: &str = "Usage: foafnaut-native-desktop LIBWEB_RENDER [--check-render-plan | --check-audio | --check-file HTML_FILE | --check-url URL | --window LIBNATIVE_WINDOW [--audio | --file HTML_FILE | --url URL | --browser URL]]";
     let mut args = std::env::args_os().skip(1);
     let library = args.next().ok_or(USAGE)?;
     let library = Path::new(&library);
@@ -790,9 +850,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         (Some(flag), Some(file), None, None) if flag == "--check-file" => {
             open_file(library, Path::new(&file), None)
         }
-        (Some(flag), Some(url), None, None) if flag == "--check-url" => {
-            open_url(library, url.to_str().ok_or("URL must be UTF-8")?, None)
-        }
+        (Some(flag), Some(url), None, None) if flag == "--check-url" => open_url(
+            library,
+            url.to_str().ok_or("URL must be UTF-8")?,
+            None,
+            false,
+        ),
         (Some(flag), Some(window), None, None) if flag == "--window" => {
             show_fixture(library, Path::new(&window), FIXTURE)
         }
@@ -805,14 +868,110 @@ fn main() -> Result<(), Box<dyn Error>> {
             open_file(library, Path::new(&file), Some(Path::new(&window)))
         }
         (Some(flag), Some(window), Some(mode), Some(url))
-            if flag == "--window" && mode == "--url" && args.next().is_none() =>
+            if flag == "--window"
+                && (mode == "--url" || mode == "--browser")
+                && args.next().is_none() =>
         {
             open_url(
                 library,
                 url.to_str().ok_or("URL must be UTF-8")?,
                 Some(Path::new(&window)),
+                mode == "--browser",
             )
         }
         _ => Err(USAGE.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use window::Event;
+
+    struct Clipboard(RefCell<String>);
+
+    impl navigation::Clipboard for Clipboard {
+        fn read(&self) -> String {
+            self.0.borrow().clone()
+        }
+
+        fn write(&self, text: &str) {
+            self.0.replace(text.to_owned());
+        }
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_engine_draws_and_routes_address_chrome() -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let first = "https://example.org/";
+        let second = "https://example.net/";
+        let document = Document::embedded(FIXTURE, first);
+        let mut browser = navigation::Browser::open(&mut page, first, Some(1))?;
+        let commands = json!([]);
+        let flat = frame_at(&mut page, &document, &commands, SIZE)?;
+        let framed = frame_with_shell(&mut page, &document, &commands, SIZE, browser.shell())?;
+        assert_eq!(browser.page_size(&mut page, SIZE)?, [480, 201]);
+        assert_ne!(flat["data"], framed["data"]);
+        assert_eq!(framed["height"], SIZE[1]);
+        browser.shown(framed["webRender"]["links"].clone(), SIZE);
+
+        let clipboard = Clipboard(RefCell::new(String::new()));
+        let input = |browser: &mut navigation::Browser, page: &mut Session<'_>, kind, a, b| {
+            browser.address_input(
+                page,
+                first,
+                first,
+                &Event {
+                    kind,
+                    a,
+                    b,
+                    ..Event::default()
+                },
+                &clipboard,
+            )
+        };
+        for kind in [2, 4] {
+            assert!(
+                input(&mut browser, &mut page, kind, 190, 18)?
+                    .expect("address press")
+                    .consumed
+            );
+        }
+        assert_eq!(browser.shell().unwrap()["focused"], true);
+        assert_eq!(browser.shell().unwrap()["anchor"], 0);
+        for scalar in second.chars() {
+            assert!(
+                input(&mut browser, &mut page, 9, scalar as i32, 0)?
+                    .expect("address edit")
+                    .consumed
+            );
+        }
+        assert_eq!(browser.shell().unwrap()["address"], second);
+        let (kind, key) = if cfg!(target_os = "macos") {
+            (5, 36)
+        } else {
+            (16, 13)
+        };
+        let destination = input(&mut browser, &mut page, kind, key, 0)?
+            .and_then(|outcome| outcome.destination)
+            .expect("Return submitted an HTTPS address");
+        assert_eq!(destination.url, second);
+        assert!(destination.initiator.is_empty());
+        browser.committed(&mut page, second, destination)?;
+        assert_eq!(browser.shell().unwrap()["canBack"], true);
+        input(&mut browser, &mut page, 2, 18, 18)?;
+        let back = input(&mut browser, &mut page, 4, 18, 18)?
+            .and_then(|outcome| outcome.destination)
+            .expect("the Back control picked a history entry");
+        assert_eq!(back.url, first);
+        assert!(back.initiator.is_empty());
+        browser.committed(&mut page, first, back)?;
+        assert_eq!(browser.shell().unwrap()["canBack"], false);
+        assert_eq!(browser.shell().unwrap()["canForward"], true);
+        Ok(())
     }
 }
