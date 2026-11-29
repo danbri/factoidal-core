@@ -106,3 +106,18 @@ The transport regression held the response pending until the test
 released it, then returned the redirect to the caller. The Mac
 window again presented both HTTPS pages and returned to the first
 on Command–[.
+
+## Transport review
+
+An independent Claude Code review of `41c9c54b0` found that a stalled
+resolver could hold a browser load open. The host now bounds each
+answer wait, including DNS, to the request deadline. One live worker
+and one queue slot bound outstanding resolver work. Libcurl no longer
+adds implicit Accept or compression preferences. The host sends
+stylesheet failures to Lean's existing resource diagnostics, and
+unavailable images use the existing layout fallback.
+
+Three transport tests passed on Apple Silicon. They cover expired DNS,
+endpoint refusal and a pinned redirect with explicit headers. The
+native host still loaded the stylesheet and image from IANA and
+followed the HTTPBin redirect to its HTML page.

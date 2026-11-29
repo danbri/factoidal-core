@@ -1,7 +1,7 @@
 // The native transport executes one wire returned by Lean. It never follows redirects.
 use std::future::poll_fn;
 use std::net::{IpAddr, ToSocketAddrs};
-use std::sync::mpsc;
+use std::sync::{OnceLock, mpsc};
 use std::task::Poll;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -104,7 +104,7 @@ impl Wire {
         client.ssl_verify_peer(true)?;
         client.ssl_verify_host(true)?;
         client.timeout(timeout)?;
-        client.accept_encoding("")?;
+        client.http_content_decoding(false)?;
         client.path_as_is(true)?;
         // This handle performs exactly one wire. Pin every connection it could
         // open to the selected socket, leaving the URL authority for HTTP and TLS.
@@ -113,6 +113,14 @@ impl Wire {
         client.connect_to(endpoints)?;
 
         let mut headers = List::new();
+        if !self
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("accept"))
+        {
+            // Empty with a colon suppresses libcurl's implicit Accept field.
+            headers.append("Accept:")?;
+        }
         for (name, value) in &self.headers {
             if name.is_empty()
                 || name
@@ -277,12 +285,15 @@ async fn fetch(
         }
         let id = answer["id"].as_u64().ok_or("transfer result has no ID")?;
         let wire = Wire::deserialize(&answer["wire"])?;
-        let timeout = deadline.saturating_duration_since(Instant::now());
-        if timeout.is_zero() {
+        if deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+            == 0
+        {
             break;
         }
         // A failed transfer is a network failure answer, not a new routing decision.
-        (head, bytes) = complete_wire(wire, timeout, body_limit, background).await;
+        (head, bytes) = complete_wire(wire, deadline, body_limit, background).await;
         answer = session.call(
             "",
             &json!({"op":operation,"action":"answer","id":id,"answer":head}),
@@ -299,35 +310,98 @@ async fn fetch(
     Err("transfer exceeded the host time or step limit".into())
 }
 
+type WireAnswer = (Value, Vec<u8>);
+
+struct Transfer {
+    wire: Wire,
+    deadline: Instant,
+    body_limit: usize,
+    reply: mpsc::SyncSender<Option<WireAnswer>>,
+}
+
+fn transfer_worker() -> Option<&'static mpsc::SyncSender<Transfer>> {
+    static WORKER: OnceLock<Option<mpsc::SyncSender<Transfer>>> = OnceLock::new();
+    WORKER
+        .get_or_init(|| {
+            // One resolver can be blocked by the OS. Use a single worker and one
+            // queue slot so timeouts cannot accumulate abandoned resolver threads.
+            let (send, receive) = mpsc::sync_channel::<Transfer>(1);
+            thread::Builder::new()
+                .name("foafnaut-network".into())
+                .spawn(move || {
+                    for transfer in receive {
+                        let timeout = transfer.deadline.saturating_duration_since(Instant::now());
+                        let answer = if timeout.as_millis() > 0 {
+                            transfer.wire.answer(timeout, transfer.body_limit).ok()
+                        } else {
+                            None
+                        };
+                        let _ = transfer.reply.send(answer);
+                    }
+                })
+                .ok()?;
+            Some(send)
+        })
+        .as_ref()
+}
+
 async fn complete_wire(
     wire: Wire,
-    timeout: Duration,
+    deadline: Instant,
     body_limit: usize,
     background: bool,
-) -> (Value, Vec<u8>) {
+) -> WireAnswer {
     let id = wire.id;
-    let failed = || (json!({"id":id,"status":0}), Vec::new());
-    if !background {
-        return wire
-            .answer(timeout, body_limit)
-            .unwrap_or_else(|_| failed());
-    }
-    let (send, receive) = mpsc::sync_channel(1);
-    let worker = thread::Builder::new()
-        .name("foafnaut-network".into())
-        .spawn(move || {
-            let answer = wire.answer(timeout, body_limit).ok();
-            let _ = send.send(answer);
-        });
-    if worker.is_err() {
+    let resolve = wire.resolve;
+    let failed = || {
+        let head = if resolve {
+            json!({"id":id,"addresses":[]})
+        } else {
+            json!({"id":id,"status":0})
+        };
+        (head, Vec::new())
+    };
+    if deadline
+        .saturating_duration_since(Instant::now())
+        .as_millis()
+        == 0
+    {
         return failed();
     }
-    // The window loop polls a single live load. Only the owned wire goes to the
-    // worker. Engine sessions and all routing decisions stay on the window thread.
-    poll_fn(|_| match receive.try_recv() {
-        Ok(Some(answer)) => Poll::Ready(answer),
-        Ok(None) | Err(mpsc::TryRecvError::Disconnected) => Poll::Ready(failed()),
-        Err(mpsc::TryRecvError::Empty) => Poll::Pending,
+    let Some(worker) = transfer_worker() else {
+        return failed();
+    };
+    let (reply, receive) = mpsc::sync_channel(1);
+    if worker
+        .try_send(Transfer {
+            wire,
+            deadline,
+            body_limit,
+            reply,
+        })
+        .is_err()
+    {
+        return failed();
+    }
+    if !background {
+        return receive
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .ok()
+            .flatten()
+            .unwrap_or_else(failed);
+    }
+
+    // Only the owned wire goes to the worker. Engine sessions and routing
+    // decisions remain on the window thread.
+    poll_fn(|_| {
+        if Instant::now() >= deadline {
+            return Poll::Ready(failed());
+        }
+        match receive.try_recv() {
+            Ok(Some(answer)) => Poll::Ready(answer),
+            Ok(None) | Err(mpsc::TryRecvError::Disconnected) => Poll::Ready(failed()),
+            Err(mpsc::TryRecvError::Empty) => Poll::Pending,
+        }
     })
     .await
 }
@@ -361,6 +435,9 @@ mod tests {
                 request.push_str(&line);
             }
             assert!(request.starts_with("GET /start HTTP/"));
+            let request_lower = request.to_ascii_lowercase();
+            assert!(!request_lower.contains("\r\naccept:"));
+            assert!(!request_lower.contains("\r\naccept-encoding:"));
             assert!(
                 request
                     .to_ascii_lowercase()
@@ -382,7 +459,12 @@ mod tests {
             port: Some(port),
             tor: false,
         };
-        let mut request = Box::pin(complete_wire(wire, Duration::from_secs(2), 16, true));
+        let mut request = Box::pin(complete_wire(
+            wire,
+            Instant::now() + Duration::from_secs(2),
+            16,
+            true,
+        ));
         let mut context = Context::from_waker(Waker::noop());
         assert!(request.as_mut().poll(&mut context).is_pending());
         release.send(())?;
@@ -402,6 +484,17 @@ mod tests {
         );
         assert_eq!(body, b"return");
         server.join().unwrap();
+        Ok(())
+    }
+
+    #[test]
+    fn expired_dns_wire_returns_resolver_failure() -> Result<()> {
+        let wire = Wire::deserialize(json!({
+            "id":8,"method":"","url":"https://foafnaut.invalid/","headers":[],"resolve":true
+        }))?;
+        let (head, body) = pollster::block_on(complete_wire(wire, Instant::now(), 16, false));
+        assert_eq!(head, json!({"id":8,"addresses":[]}));
+        assert!(body.is_empty());
         Ok(())
     }
 

@@ -43,6 +43,7 @@ pub struct Document {
     pub html: Cow<'static, str>,
     pub url: Cow<'static, str>,
     stylesheets: Vec<Value>,
+    stylesheet_failures: Vec<Value>,
     pub scripts: Vec<Value>,
     pub remote: bool,
     pub base_url: String,
@@ -55,6 +56,7 @@ impl Document {
             html: Cow::Borrowed(html),
             url: Cow::Borrowed(url),
             stylesheets: Vec::new(),
+            stylesheet_failures: Vec::new(),
             scripts: Vec::new(),
             remote: false,
             base_url: String::new(),
@@ -99,6 +101,7 @@ impl Document {
             html: Cow::Owned(html),
             url: Cow::Owned(url),
             stylesheets: Vec::new(),
+            stylesheet_failures: Vec::new(),
             scripts: Vec::new(),
             remote: false,
             base_url: String::new(),
@@ -122,6 +125,7 @@ impl Document {
             html: Cow::Owned(html),
             url: Cow::Owned(fetched.url),
             stylesheets: Vec::new(),
+            stylesheet_failures: Vec::new(),
             scripts: Vec::new(),
             remote: true,
             base_url: String::new(),
@@ -148,32 +152,36 @@ impl Document {
             .chain(external_scripts.map(|item| ("script", item)));
         let mut remaining = MAX_RESOURCE_BYTES;
         let deadline = Instant::now() + Duration::from_secs(20);
-        for (index, (kind, item)) in resources.enumerate() {
-            if index == MAX_RESOURCES || remaining == 0 {
-                return Err("document resource limit exceeded".into());
+        for (kind, item) in resources.take(MAX_RESOURCES) {
+            let loaded = async {
+                if remaining == 0 {
+                    return Err::<_, Box<dyn Error>>("document resource limit exceeded".into());
+                }
+                let fetched = network::subresource(
+                    session,
+                    kind,
+                    &item.url,
+                    &self.url,
+                    remaining.min(SOURCE_LIMIT as usize),
+                    deadline,
+                    background,
+                )
+                .await?;
+                let source = String::from_utf8_lossy(&fetched.bytes);
+                if source.len() > SOURCE_LIMIT as usize || source.len() > remaining {
+                    return Err("decoded document resource limit exceeded".into());
+                }
+                remaining -= source.len();
+                Ok(json!({"nodeId":item.node_id,"url":fetched.url,"source":source}))
             }
-            let fetched = network::subresource(
-                session,
-                kind,
-                &item.url,
-                &self.url,
-                remaining.min(SOURCE_LIMIT as usize),
-                deadline,
-                background,
-            )
-            .await?;
-            let source = String::from_utf8_lossy(&fetched.bytes);
-            remaining = remaining
-                .checked_sub(source.len())
-                .ok_or("decoded resources exceed 32 MiB")?;
-            if source.len() > SOURCE_LIMIT as usize {
-                return Err("decoded resource exceeds 16 MiB".into());
-            }
-            let resource = json!({"nodeId":item.node_id,"url":fetched.url,"source":source});
-            if kind == "style" {
-                self.stylesheets.push(resource);
-            } else {
-                self.scripts.push(resource);
+            .await;
+            match loaded {
+                Ok(resource) if kind == "style" => self.stylesheets.push(resource),
+                Ok(resource) => self.scripts.push(resource),
+                Err(error) if kind == "style" => self.stylesheet_failures.push(json!({
+                    "nodeId":item.node_id,"url":item.url,"reason":error.to_string()
+                })),
+                Err(error) => return Err(error),
             }
         }
         let images: Vec<Image> = serde_json::from_value(inspection["images"].clone())?;
@@ -202,8 +210,12 @@ impl Document {
                 };
                 remaining -= fetched.bytes.len();
                 let sha256 = format!("{:x}", Sha256::digest(&fetched.bytes));
-                session.load_image(&fetched.bytes, &image.key, &sha256)?;
-                self.images.push(json!({"key":image.key,"sha256":sha256}));
+                if session
+                    .load_image(&fetched.bytes, &image.key, &sha256)
+                    .is_ok()
+                {
+                    self.images.push(json!({"key":image.key,"sha256":sha256}));
+                }
             }
         }
         Ok(())
@@ -222,7 +234,8 @@ impl Document {
             return None;
         }
         Some(
-            json!({"url":self.url,"resources":self.stylesheets,"heldImages":self.images,"liberal":true}),
+            json!({"url":self.url,"resources":self.stylesheets,"heldImages":self.images,
+                   "resourceFailures":self.stylesheet_failures,"liberal":true}),
         )
     }
 
@@ -238,6 +251,9 @@ impl Document {
         let mut request = request.clone();
         request["liberal"] = json!(true);
         request["resources"] = json!(self.stylesheets);
+        if !self.stylesheet_failures.is_empty() {
+            request["resourceFailures"] = json!(self.stylesheet_failures);
+        }
         if !self.images.is_empty() {
             request["heldImages"] = json!(self.images);
         }
