@@ -44,7 +44,6 @@ cleanup() {
 trap cleanup EXIT
 
 launch=(env SDL_VIDEODRIVER="$backend" FOAFNAUT_NATIVE_GPU_TRACE=1)
-window_title='^Foafnaut$'
 if [[ $backend == wayland ]]; then
   # Xvfb drives and samples the compositor. The client connects only to Wayland.
   export XDG_RUNTIME_DIR="$scratch" WAYLAND_DISPLAY=foafnaut-test
@@ -62,7 +61,6 @@ if [[ $backend == wayland ]]; then
     sleep 0.1
   done
   launch=(env -u DISPLAY -u WAYLAND_SOCKET SDL_VIDEODRIVER=wayland FOAFNAUT_NATIVE_GPU_TRACE=1)
-  window_title='^Weston'
 fi
 launch+=("$1" "$2" --window "$3")
 if (( $# >= 4 )); then
@@ -83,7 +81,11 @@ window=''
 deadline=$((SECONDS + 30))
 while (( SECONDS < deadline )); do
   require_host
-  window=$(xdotool search --onlyvisible --name "$window_title" 2>/dev/null | head -n 1) || true
+  if [[ $backend == wayland ]]; then
+    window=$(sed -nE 's/.*x11 output [0-9]+x[0-9]+, window id ([0-9]+).*/\1/p' "$scratch/weston.log" | head -n 1)
+  else
+    window=$(xdotool search --onlyvisible --name '^Foafnaut$' 2>/dev/null | head -n 1) || true
+  fi
   [[ -z "$window" ]] || break
   sleep 0.1
 done
