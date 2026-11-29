@@ -24,12 +24,6 @@ function structural(initial,final){
     assert.deepEqual(a.storage.map(s=>s.key),b.storage.map(s=>s.key))
     if(a.exists!==b.exists) return a.exists?'account-deletion-not-yet':'account-insertion-not-yet'
     if(!a.exists)continue
-    for(let j=0;j<a.storage.length;j++){
-      const old=BigInt(a.storage[j].value),value=BigInt(b.storage[j].value)
-      if(old!==value){
-          if(value===0n)return 'storage-deletion-not-yet'
-      }
-    }
   }
   return null
 }
@@ -69,10 +63,10 @@ try {
   assert.equal(tests.length,36);assert.equal(signedOccurrences,344)
   assert.equal(executionRefusals.length,6)
   assert.equal(roots.length+refusals.length,30)
-  assert.equal(roots.length,26,'storage insertion must add one full-state root')
+  assert.equal(roots.length,30,'storage deletion must add all four previously refused full-state roots')
   assert(roots.some(r=>r.id==='original-storage-reset'))
-  assert.equal(refusals.length,4)
-  assert(refusals.every(r=>r.reason==='storage-deletion-not-yet'))
+  assert.equal(refusals.length,0)
+  for(const id of ['refund-reset','exception-middle-keeps-blob-burn','recipient-is-beneficiary','refund-restores-block-gas-pool']) assert(roots.some(r=>r.id===id),id)
   const original=request(tests.find(t=>t.id==='single-blobhash'))
   for(const mutate of [
     x=>{x.accounts[0].accountProof=[]},
