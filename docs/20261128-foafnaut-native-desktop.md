@@ -94,3 +94,11 @@ working directory. The output includes checksums for the launcher, executable,
 libraries and notices. Rust and the platform development tools are required
 at build time. The fixture launcher needs the packaged files and the platform
 graphics libraries at run time.
+
+The cloud workflow builds the Linux x86-64 package with the existing verified
+native worker. The Mac's Linux VM runs the resulting archive. The first
+package run passed the render-plan, session, timer and null-sink audio checks.
+Xvfb showed a black pixel where the fixture should be red. The host now
+requests a redraw when either platform bridge reports that its window can
+present after an exposure or visibility change. The displayed-pixel test
+still checks the initial red swatch and the blue swatch after a click.

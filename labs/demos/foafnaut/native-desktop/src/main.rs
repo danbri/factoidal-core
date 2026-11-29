@@ -399,6 +399,11 @@ fn show_fixture(library: &Path, window_library: &Path) -> Result<(), Box<dyn Err
             if event.kind == 6 {
                 return Ok(());
             }
+            // The platform may expose the window after its first presentation.
+            if event.kind == 8 && event.a != 0 {
+                dirty = true;
+                continue;
+            }
             if event.kind == 1 && event.a > 0 && event.b > 0 {
                 let next = [u32::try_from(event.a)?, u32::try_from(event.b)?];
                 if next != size {
