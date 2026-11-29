@@ -34,19 +34,34 @@ def stop_and_reap(process):
     raise RuntimeError(f"child {process.pid} did not stop")
 
 
-def x11_click(pid, window):
-    if window is None:
-        windows = subprocess.check_output(
-            ["xdotool", "search", "--onlyvisible", "--pid", str(pid)], text=True, timeout=3
-        ).splitlines()
-        if len(windows) != 1:
-            raise RuntimeError(f"expected one visible window from {pid}, got {windows}")
-        window = windows[0]
+SWATCH_COLOURS = ((176, 48, 48), (32, 80, 160))
+PIXEL_POLL_SECONDS = 0.01
+
+
+def x11_window(pid):
+    windows = subprocess.check_output(
+        ["xdotool", "search", "--onlyvisible", "--pid", str(pid)], text=True, timeout=3
+    ).splitlines()
+    if len(windows) != 1:
+        raise RuntimeError(f"expected one visible window from {pid}, got {windows}")
+    return windows[0]
+
+
+def x11_swatch(window):
+    # The fixture's swatch covers this point with or without browser chrome.
+    return subprocess.check_output(
+        ["import", "-window", window, "-crop", "1x1+30+140", "-depth", "8", "rgb:-"],
+        timeout=3,
+    )
+
+
+def x11_click(window):
+    started = time.perf_counter()
     subprocess.run(
-        ["xdotool", "mousemove", "--window", window, "30", "100", "click", "1"],
+        ["xdotool", "mousemove", "--window", window, "30", "60", "click", "1"],
         check=True, timeout=3,
     )
-    return window
+    return started
 
 
 def measure_window(command, environment, frame_type, timeout, expected_engine=None, clicks=0):
@@ -62,15 +77,32 @@ def measure_window(command, environment, frame_type, timeout, expected_engine=No
     window = None
     frame_times = []
     pointer_latencies = []
-    input_type = frame_type.removesuffix("-frame") + "-input-latency"
+    click_started = None
+    next_poll = math.inf
+    last_pixel = None
     deadline = started + timeout
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(process.stdout, selectors.EVENT_READ)
             while result is None or len(pointer_latencies) < clicks:
                 remaining = deadline - time.perf_counter()
-                if remaining <= 0 or not selector.select(remaining):
+                if remaining <= 0:
                     break
+                now = time.perf_counter()
+                if now >= next_poll:
+                    last_pixel = x11_swatch(window)
+                    sampled = time.perf_counter()
+                    colour_index = (len(pointer_latencies) + int(click_started is not None)) % 2
+                    colour = SWATCH_COLOURS[colour_index]
+                    if len(last_pixel) == 3 and sum((a - b) ** 2 for a, b in zip(last_pixel, colour)) <= 12:
+                        if click_started is not None:
+                            pointer_latencies.append((sampled - click_started) * 1000)
+                            if len(pointer_latencies) == clicks:
+                                break
+                        click_started = x11_click(window)
+                    next_poll = time.perf_counter() + PIXEL_POLL_SECONDS
+                if not selector.select(min(remaining, next_poll - now)):
+                    continue
                 chunk = os.read(process.stdout.fileno(), 65536)
                 received = time.perf_counter()
                 if not chunk:
@@ -102,17 +134,8 @@ def measure_window(command, environment, frame_type, timeout, expected_engine=No
                             frame_times.append(record["totalMs"])
                             # Start only after the animated fixture has presented extra frames.
                             if clicks and window is None and len(frame_times) >= 3:
-                                window = x11_click(process.pid, window)
-                    if (
-                        window is not None
-                        and record.get("type") == input_type
-                        and record.get("kind") == "pointer-up"
-                        and record.get("from") == "queued"
-                    ):
-                        pointer_latencies.append(record["ms"])
-                        if len(pointer_latencies) == clicks:
-                            break
-                        x11_click(process.pid, window)
+                                window = x11_window(process.pid)
+                                next_poll = time.perf_counter()
     finally:
         peak_rss = stop_and_reap(process)
         process.stdout.close()
@@ -120,7 +143,7 @@ def measure_window(command, environment, frame_type, timeout, expected_engine=No
         raise RuntimeError(f"no successful {frame_type} report from {command[0]}:\n" + "\n".join(tail))
     if len(pointer_latencies) != clicks:
         raise RuntimeError(
-            f"got {len(pointer_latencies)} of {clicks} pointer release timings from {command[0]}:\n"
+            f"got {len(pointer_latencies)} of {clicks} visible swatch changes from {command[0]}, last pixel {list(last_pixel or b'')}:\n"
             + "\n".join(tail)
         )
     if expected_engine is not None and (
@@ -130,7 +153,7 @@ def measure_window(command, environment, frame_type, timeout, expected_engine=No
         raise RuntimeError(f"Deno did not attest the matching native engine: {engine_witness}")
     result["peakRssMiB"] = peak_rss / (1048576 if sys.platform == "darwin" else 1024)
     if clicks:
-        result.update(frameTimesMs=frame_times, pointerReleaseToPresentMs=pointer_latencies)
+        result.update(frameTimesMs=frame_times, clickCommandToObservedPixelMs=pointer_latencies)
     return result
 
 
@@ -210,7 +233,7 @@ def main():
             for metric in ("spawnToPresentReportMs", "firstFrameMs", "peakRssMiB")
         }
         if args.x11_clicks:
-            for metric in ("frameTimesMs", "pointerReleaseToPresentMs"):
+            for metric in ("frameTimesMs", "clickCommandToObservedPixelMs"):
                 metrics[metric] = {
                     "pooled": summary([sample for row in rows for sample in row[metric]]),
                     "perRunP95": summary([summary(row[metric])["p95"] for row in rows]),
