@@ -55,6 +55,10 @@ tar -xzf - -C "$work"
 if [[ $1 == --check ]]; then
   cd "$work/foafnaut-native-linux-x86_64"
   sha256sum -c SHA256SUMS
+  if ldd ./foafnaut-native-desktop | awk '/libcurl\.so.*not found/ { missing = 1 } END { exit !missing }'; then
+    apt-get update -qq
+    apt-get install -qy --no-install-recommends libcurl4t64 ca-certificates
+  fi
   exec ./foafnaut-native-desktop ./libweb-render.so --check-render-plan
 fi
 

@@ -44,7 +44,8 @@ pub struct Document {
     pub url: Cow<'static, str>,
     stylesheets: Vec<Value>,
     pub scripts: Vec<Value>,
-    remote: bool,
+    pub remote: bool,
+    pub base_url: String,
     images: Vec<Value>,
 }
 
@@ -56,6 +57,7 @@ impl Document {
             stylesheets: Vec::new(),
             scripts: Vec::new(),
             remote: false,
+            base_url: String::new(),
             images: Vec::new(),
         }
     }
@@ -99,12 +101,18 @@ impl Document {
             stylesheets: Vec::new(),
             scripts: Vec::new(),
             remote: false,
+            base_url: String::new(),
             images: Vec::new(),
         })
     }
 
-    pub fn navigate(engine: &Engine, session: &mut Session<'_>, url: &str) -> Result<Document> {
-        let fetched = network::navigation(session, url, "")?;
+    pub fn navigate(
+        engine: &Engine,
+        session: &mut Session<'_>,
+        url: &str,
+        initiator: &str,
+    ) -> Result<Document> {
+        let fetched = network::navigation(session, url, initiator)?;
         let html = engine.decode_document(&fetched.bytes, &fetched.content_type)?;
         if u64::try_from(html.len())? > SOURCE_LIMIT {
             return Err("decoded HTML exceeds 16 MiB".into());
@@ -115,6 +123,7 @@ impl Document {
             stylesheets: Vec::new(),
             scripts: Vec::new(),
             remote: true,
+            base_url: String::new(),
             images: Vec::new(),
         };
         document.load_external(session)?;
@@ -123,6 +132,10 @@ impl Document {
 
     fn load_external(&mut self, session: &mut Session<'_>) -> Result<()> {
         let inspection = self.request(session, &json!({"op":"inspect","url":self.url}), [1, 1])?;
+        self.base_url = inspection["baseURL"]
+            .as_str()
+            .unwrap_or(&self.url)
+            .to_owned();
         let styles: Vec<Resource> = serde_json::from_value(inspection["stylesheets"].clone())?;
         let scripts: Vec<Resource> = serde_json::from_value(inspection["scripts"].clone())?;
         let external_scripts = scripts

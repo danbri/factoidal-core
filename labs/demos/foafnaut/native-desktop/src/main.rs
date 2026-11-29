@@ -1,6 +1,7 @@
 mod document;
 mod engine;
 mod gpu;
+mod navigation;
 mod network;
 mod window;
 
@@ -425,16 +426,16 @@ fn show_fixture(
         &engine,
         page,
         window_library,
-        &Document::embedded(html, URL),
+        Document::embedded(html, URL),
         Some(1),
     )
 }
 
-fn show_document(
-    engine: &Engine,
-    mut page: Session<'_>,
+fn show_document<'a>(
+    engine: &'a Engine,
+    mut page: Session<'a>,
     window_library: &Path,
-    document: &Document,
+    mut document: Document,
     known_scripts: Option<u64>,
 ) -> Result<(), Box<dyn Error>> {
     let measure = std::env::var_os("FOAFNAUT_NATIVE_PERF").is_some();
@@ -451,10 +452,10 @@ fn show_document(
         Some(count) => count,
         None => document.script_count(&mut page, size)?,
     };
-    let start = start_document(&mut page, document, scripts, size)?;
+    let start = start_document(&mut page, &document, scripts, size)?;
     let mut scripting = start
         .as_ref()
-        .map(|turn| Wake::new(turn).map(|wake| (&turn["session"], wake)))
+        .map(|turn| Wake::new(turn).map(|wake| (turn["session"].clone(), wake)))
         .transpose()?;
     let mut commands = start
         .as_ref()
@@ -464,14 +465,26 @@ fn show_document(
     let mut last_pointer = None;
     let mut frame = 0u64;
     let mut queued_releases = Vec::new();
+    let mut browser = document
+        .remote
+        .then(|| navigation::Browser::open(&mut page, &document.url, &window))
+        .transpose()?;
 
     loop {
         let mut retry_present = false;
         if dirty {
             let frame_start = measure.then(Instant::now);
-            let scene: Scene =
-                serde_json::from_value(frame_at(&mut page, document, &commands, size)?)?;
+            let mut frame_answer = frame_at(&mut page, &document, &commands, size)?;
+            let links = if browser.is_some() {
+                frame_answer["webRender"]["links"].take()
+            } else {
+                Value::Null
+            };
+            let scene: Scene = serde_json::from_value(frame_answer)?;
             let presented = gpu.present(engine, scene)?;
+            if presented && let Some(browser) = &mut browser {
+                browser.shown(links, size);
+            }
             if presented && let Some(frame_start) = frame_start {
                 let total_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
                 let presented_at = window.event_time().ok_or("missing window event clock")?;
@@ -480,7 +493,7 @@ fn show_document(
                     "{}",
                     json!({
                         "type":"foafnaut-native-frame","frame":frame,
-                        "width":size[0],"height":size[1],"totalMs":total_ms,"presented":true
+                        "width":size[0],"height":size[1],"totalMs":total_ms,"presented":true,"url":document.url
                     })
                 );
                 for queued_at in queued_releases.drain(..) {
@@ -505,6 +518,7 @@ fn show_document(
             wait
         };
         window.wait_and_pump(wait);
+        let mut destination = None;
         while let Some(event) = window.next() {
             if event.kind == 6 {
                 return Ok(());
@@ -536,6 +550,12 @@ fn show_document(
                     dirty = true;
                 }
                 continue;
+            }
+            if let Some(browser) = &mut browser
+                && destination.is_none()
+                && !matches!(event.kind, 3 | 9)
+            {
+                destination = browser.input(&mut page, &document.base_url, &event)?;
             }
             let Some((session, wake)) = &mut scripting else {
                 continue;
@@ -618,6 +638,35 @@ fn show_document(
                 }
             }
         }
+        if let Some(destination) = destination
+            && let Some(browser) = &mut browser
+        {
+            let mut next_page = engine.session()?;
+            let next = Document::navigate(engine, &mut next_page, &destination.url, &document.url)
+                .and_then(|next| {
+                    let script_count = next.script_count(&mut next_page, size)?;
+                    let start = start_document(&mut next_page, &next, script_count, size)?;
+                    Ok((next, start))
+                });
+            match next {
+                Ok((next, start)) => {
+                    browser.committed(&mut next_page, &next.url, destination, &window)?;
+                    document = next;
+                    page = next_page;
+                    scripting = start
+                        .as_ref()
+                        .map(|turn| Wake::new(turn).map(|wake| (turn["session"].clone(), wake)))
+                        .transpose()?;
+                    commands = start
+                        .map_or_else(|| Value::Array(Vec::new()), |turn| turn["commands"].clone());
+                    dirty = true;
+                    down = false;
+                    last_pointer = None;
+                    queued_releases.clear();
+                }
+                Err(error) => eprintln!("Foafnaut navigation failed: {error}"),
+            }
+        }
         if let Some((session, wake)) = &mut scripting
             && let Some(turn) = wake.advance(&mut page, session, size)?
             && let Some(updated) = turn.get("commands")
@@ -632,32 +681,32 @@ fn open_file(library: &Path, path: &Path, window: Option<&Path>) -> Result<(), B
     let engine = Engine::open(library)?;
     let document = Document::open(&engine, path)?;
     let page = engine.session()?;
-    show_or_check(&engine, page, &document, window)
+    show_or_check(&engine, page, document, window)
 }
 
 fn open_url(library: &Path, url: &str, window: Option<&Path>) -> Result<(), Box<dyn Error>> {
     let engine = Engine::open(library)?;
     let mut page = engine.session()?;
-    let document = Document::navigate(&engine, &mut page, url)?;
-    show_or_check(&engine, page, &document, window)
+    let document = Document::navigate(&engine, &mut page, url, "")?;
+    show_or_check(&engine, page, document, window)
 }
 
-fn show_or_check(
-    engine: &Engine,
-    mut page: Session<'_>,
-    document: &Document,
+fn show_or_check<'a>(
+    engine: &'a Engine,
+    mut page: Session<'a>,
+    document: Document,
     window: Option<&Path>,
 ) -> Result<(), Box<dyn Error>> {
     if let Some(window) = window {
         return show_document(engine, page, window, document, None);
     }
     let scripts = document.script_count(&mut page, SIZE)?;
-    let first = start_document(&mut page, document, scripts, SIZE)?;
+    let first = start_document(&mut page, &document, scripts, SIZE)?;
     let empty_commands = Value::Array(Vec::new());
     let commands = first
         .as_ref()
         .map_or(&empty_commands, |turn| &turn["commands"]);
-    let scene = frame_at(&mut page, document, commands, SIZE)?;
+    let scene = frame_at(&mut page, &document, commands, SIZE)?;
     println!(
         "{}",
         json!({

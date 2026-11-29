@@ -28,6 +28,8 @@ pub struct Window {
     wait: unsafe extern "C" fn(f64) -> i32,
     show: unsafe extern "C" fn(),
     hide: unsafe extern "C" fn(),
+    #[cfg(target_os = "macos")]
+    history: unsafe extern "C" fn(i32, i32),
     event_clock: Option<unsafe extern "C" fn() -> u32>,
 }
 
@@ -54,6 +56,8 @@ impl Window {
         let wait = function!(c"ng_wait_event", unsafe extern "C" fn(f64) -> i32);
         let show = function!(c"ng_show_after_surface", unsafe extern "C" fn());
         let hide = function!(c"ng_hide", unsafe extern "C" fn());
+        #[cfg(target_os = "macos")]
+        let history = function!(c"ng_set_history", unsafe extern "C" fn(i32, i32));
         let event_clock = if measure {
             Some(function!(c"ng_event_clock", unsafe extern "C" fn() -> u32))
         } else {
@@ -102,6 +106,8 @@ impl Window {
             wait,
             show,
             hide,
+            #[cfg(target_os = "macos")]
+            history,
             event_clock,
         })
     }
@@ -121,6 +127,16 @@ impl Window {
     pub fn show(&self) {
         // SAFETY: all window calls are made on main while the library is live.
         unsafe { (self.show)() };
+    }
+
+    pub fn set_history(&self, back: bool, forward: bool) {
+        #[cfg(target_os = "macos")]
+        // SAFETY: this is a main-thread call while the AppKit bridge is loaded.
+        unsafe {
+            (self.history)(back.into(), forward.into())
+        };
+        #[cfg(target_os = "linux")]
+        let _ = (back, forward);
     }
 
     pub fn wait_and_pump(&self, max_wait: Duration) {

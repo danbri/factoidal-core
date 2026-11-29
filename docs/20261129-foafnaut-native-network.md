@@ -72,3 +72,20 @@ in 1,296 ms from process launch, including HTTPS and engine startup.
 The embedded scripted fixture and the transport regressions still passed.
 Pixel-level checking of the individual stylesheet and image remains part
 of the packaged navigation acceptance test.
+
+## Following links and going Back
+
+The host captures the link regions of its last presented frame. It asks
+the existing Lean hit, pointer, link-routing and history operations about
+the input. A successful navigation opens and prepares the new document
+in a fresh engine session before replacing the current page. The previous
+page stays visible if the request fails. Mac Back uses AppKit's menu
+command, and Linux uses SDL key input translated through Lean's key table.
+
+The Mac window presented `https://httpbin.org/links/2/0`, followed a
+real click to `/links/2/1` and presented the first page again after
+Command–[. The scripted fixture and engine proofs were unchanged.
+The Linux packaged window check drives the same URLs using X11 click
+and Alt–Left. The combined controlled test that also samples pixels
+for the stylesheet and image remains open. Network loading still
+runs on the window thread during navigation.
