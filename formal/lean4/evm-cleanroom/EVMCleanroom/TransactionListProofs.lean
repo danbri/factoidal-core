@@ -170,9 +170,10 @@ theorem refreshWitnesses_inventory (world : TxWorld)
     (ws : List CallTransaction.WitnessAccount) :
     (refreshWitnesses world ws).length = ws.length ∧
     (refreshWitnesses world ws).map (·.address) = ws.map (·.address) := by
-  have hAddress (w : CallTransaction.WitnessAccount) :
-      (refreshWitness world w).address = w.address := rfl
-  simp [refreshWitnesses, List.map_map, Function.comp_def, hAddress]
+  constructor
+  · exact List.length_map
+  · change ((ws.map (refreshWitness world)).map (·.address)) = ws.map (·.address)
+    rw [List.map_map]
 
 /-- Kind: executable lookup correspondence.
     Says: account lookup in refreshed witnesses selects the same original
@@ -182,9 +183,9 @@ theorem refreshWitnesses_find (world : TxWorld)
     (ws : List CallTransaction.WitnessAccount) (address : Nat) :
     (refreshWitnesses world ws).find? (fun w => w.address == address) =
       (ws.find? (fun w => w.address == address)).map (refreshWitness world) := by
-  have hAddress (w : CallTransaction.WitnessAccount) :
-      (refreshWitness world w).address = w.address := rfl
-  simp [refreshWitnesses, List.find?_map, Function.comp_def, hAddress]
+  change ((ws.map (refreshWitness world)).find? (fun w => w.address == address)) =
+    (ws.find? (fun w => w.address == address)).map (refreshWitness world)
+  rw [List.find?_map]
 
 /-- Kind: executable witness coverage preservation.
     Says: the next real request's account and slot coverage is exactly the
