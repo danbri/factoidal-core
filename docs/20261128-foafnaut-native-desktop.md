@@ -126,3 +126,23 @@ builds the same engine commit for macOS. The focused host workflow can
 consume its engine archive and produce the Apple Silicon desktop package.
 The verifier accepted a real Apple Silicon engine archive and refused an
 incorrect source commit in a local check.
+
+## Audio device check and Linux emulation
+
+The same cloud Linux archive ran on this Apple Silicon Mac through the
+`foafnaut-linux-fresh` Podman VM. Ubuntu reported `x86_64`. All package
+checksums matched. The render plan, scripted click, session isolation,
+timer and null-sink audio passed with the downloaded binaries.
+
+The emulated displayed-window check selected Vulkan through Mesa llvmpipe.
+It completed scene planning, surface acquisition and queue submission. The
+log stopped at the present call, and Xvfb still showed a black swatch when
+the test timed out. The same archive passed the displayed-window check on
+the x86-64 CI runner.
+
+The optional package also accepts `./foafnaut --audio`. This shows the
+same Web Audio fixture that the null-sink check exercises. Click **Play**
+once to send the trusted pointer event through the AppKit or SDL bridge.
+The engine generates a short 440 Hz tone and closes the audio context.
+Use the platform's audio device for this check. The package's default
+launcher still opens the red-to-blue fixture.

@@ -61,7 +61,7 @@ cat > "$stage/foafnaut" <<LAUNCHER
 #!/bin/sh
 set -eu
 bundle=\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd -P)
-exec "\$bundle/foafnaut-native-desktop" "\$bundle/libweb-render.$extension" --window "\$bundle/libnative-window.$extension"
+exec "\$bundle/foafnaut-native-desktop" "\$bundle/libweb-render.$extension" --window "\$bundle/libnative-window.$extension" "\$@"
 LAUNCHER
 chmod 755 "$stage/foafnaut"
 (

@@ -12,6 +12,20 @@ use serde_json::{Value, json};
 use window::Window;
 
 const FIXTURE: &str = include_str!("../click.html");
+const AUDIO_PAGE: &str = r#"<!doctype html>
+<style>body{margin:0} button{width:200px;height:80px}</style>
+<button id="go">Play</button>
+<script>
+const ctx = new AudioContext();
+document.getElementById('go').addEventListener('click', () => {
+  const tone = new OscillatorNode(ctx, {frequency: 440});
+  tone.connect(ctx.destination);
+  tone.onended = () => ctx.close().then(() => console.log('audio closed'));
+  tone.start();
+  tone.stop(ctx.currentTime + 0.10);
+  ctx.resume().then(() => console.log('audio running'));
+});
+</script>"#;
 const URL: &str = "file:///click.html";
 const SIZE: [u32; 2] = [480, 240];
 
@@ -149,20 +163,6 @@ fn check_audio(library: &Path) -> Result<(), Box<dyn Error>> {
     if std::env::var("FOAFNAUT_AUDIO_SINK").as_deref() != Ok("null") {
         return Err("run the audio smoke with FOAFNAUT_AUDIO_SINK=null".into());
     }
-    const AUDIO_PAGE: &str = r#"<!doctype html>
-<style>body{margin:0} button{width:200px;height:80px}</style>
-<button id="go">Play</button>
-<script>
-const ctx = new AudioContext();
-document.getElementById('go').addEventListener('click', () => {
-  const tone = new OscillatorNode(ctx, {frequency: 440});
-  tone.connect(ctx.destination);
-  tone.onended = () => ctx.close().then(() => console.log('audio closed'));
-  tone.start();
-  tone.stop(ctx.currentTime + 0.10);
-  ctx.resume().then(() => console.log('audio running'));
-});
-</script>"#;
     let engine = Engine::open(library)?;
     let mut page = engine.session()?;
     let start = start_document(&mut page, AUDIO_PAGE, SIZE)?;
@@ -224,11 +224,12 @@ document.getElementById('go').addEventListener('click', () => {
 
 fn frame_at(
     page: &mut Session<'_>,
+    html: &str,
     commands: &Value,
     size: [u32; 2],
 ) -> Result<Value, Box<dyn Error>> {
     let request = json!({"url":URL,"commands":commands,"checks":false});
-    let answer = page.call(FIXTURE, &request, size)?;
+    let answer = page.call(html, &request, size)?;
     if answer["data"].as_array().is_none_or(Vec::is_empty) {
         return Err("native engine returned no scene data".into());
     }
@@ -236,7 +237,7 @@ fn frame_at(
 }
 
 fn frame(page: &mut Session<'_>, commands: &Value) -> Result<Value, Box<dyn Error>> {
-    frame_at(page, commands, SIZE)
+    frame_at(page, FIXTURE, commands, SIZE)
 }
 
 fn click_once(page: &mut Session<'_>, turn: &Value) -> Result<Value, Box<dyn Error>> {
@@ -368,7 +369,7 @@ fn check_render_plan(library: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn show_fixture(library: &Path, window_library: &Path) -> Result<(), Box<dyn Error>> {
+fn show_fixture(library: &Path, window_library: &Path, html: &str) -> Result<(), Box<dyn Error>> {
     let engine = Engine::open(library)?;
     let mut page = engine.session()?;
     let window = Window::open(window_library, SIZE)?;
@@ -380,7 +381,7 @@ fn show_fixture(library: &Path, window_library: &Path) -> Result<(), Box<dyn Err
             size = [u32::try_from(event.a)?, u32::try_from(event.b)?];
         }
     }
-    let start = start(&mut page, size)?;
+    let start = start_document(&mut page, html, size)?;
     let session = &start["session"];
     let mut wake = Wake::new(&start)?;
     let mut commands = start["commands"].clone();
@@ -390,7 +391,7 @@ fn show_fixture(library: &Path, window_library: &Path) -> Result<(), Box<dyn Err
 
     loop {
         if dirty {
-            let scene: Scene = serde_json::from_value(frame_at(&mut page, &commands, size)?)?;
+            let scene: Scene = serde_json::from_value(frame_at(&mut page, html, &commands, size)?)?;
             gpu.present(&engine, scene)?;
             dirty = false;
         }
@@ -445,7 +446,7 @@ fn show_fixture(library: &Path, window_library: &Path) -> Result<(), Box<dyn Err
                 last_pointer.take().unwrap_or(Value::Null)
             } else {
                 page.call(
-                    FIXTURE,
+                    html,
                     &json!({
                         "op":"nodeAt","url":URL,"commands":commands,
                         "x":event.a.max(0),"y":event.b.max(0)
@@ -487,7 +488,7 @@ fn show_fixture(library: &Path, window_library: &Path) -> Result<(), Box<dyn Err
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    const USAGE: &str = "Usage: foafnaut-native-desktop LIBWEB_RENDER [--check-render-plan | --check-audio | --window LIBNATIVE_WINDOW]";
+    const USAGE: &str = "Usage: foafnaut-native-desktop LIBWEB_RENDER [--check-render-plan | --check-audio | --window LIBNATIVE_WINDOW [--audio]]";
     let mut args = std::env::args_os().skip(1);
     let library = args.next().ok_or(USAGE)?;
     match (args.next().as_deref(), args.next(), args.next()) {
@@ -497,7 +498,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         (Some(flag), None, None) if flag == "--check-audio" => check_audio(Path::new(&library)),
         (Some(flag), Some(window), None) if flag == "--window" => {
-            show_fixture(Path::new(&library), Path::new(&window))
+            show_fixture(Path::new(&library), Path::new(&window), FIXTURE)
+        }
+        (Some(flag), Some(window), Some(mode))
+            if flag == "--window" && mode == "--audio" && args.next().is_none() =>
+        {
+            show_fixture(Path::new(&library), Path::new(&window), AUDIO_PAGE)
         }
         _ => Err(USAGE.into()),
     }
