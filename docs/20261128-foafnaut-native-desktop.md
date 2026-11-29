@@ -276,14 +276,17 @@ size.
 
 The Rust performance trace records a pointer release when its engine
 turn supplies updated commands. It reads the platform event clock after
-the next present returns. The X11 harness also collects the Deno host's
-existing queued-pointer-release and frame traces. It opens the same
-108-tile animated HTML fixture in both hosts, waits for three additional
-presented frames, and issues one real X11 click at a time. It reports
-frame and queue-to-present distributions, with 20 clicks per launch
-and five measured launches per host. These are host timing reports.
-Display scan-out and latency to a measured pixel change are separate
-measurements.
+the next present returns. The first paired run collected no Deno queued-release
+samples during continuous rendering. The comparison harness now opens
+the same 108-tile animated fixture in both hosts, waits for three
+additional presented frames, then issues one X11 click at a time and
+observes the resulting red-to-blue or blue-to-red swatch. It reports
+host frame durations and elapsed time from launching the click command
+to observing the expected pixel, with 20 clicks per launch and five
+measured launches per host. This latency includes input injection and
+pixel sampling. Host queue-to-present traces remain separate diagnostics.
+The [paired pixel benchmark](https://github.com/danbri/factoidal-builds/actions/runs/46265451702)
+uses the verified engine and packaged Deno baseline.
 
 ## Linux window systems
 
@@ -304,3 +307,11 @@ The [prior Linux benchmark run](https://github.com/danbri/factoidal-builds/actio
 archived the verified package but timed out inside the software Vulkan
 present call during the X11 display check. The Wayland workflow takes
 that prebuilt archive and performs its own display check independently.
+
+On 2026-11-29 the [Wayland re-run](https://github.com/danbri/factoidal-builds/actions/runs/46262090467/job/141344296871)
+passed with that archive. The sampled output changed from RGB
+(176, 48, 48) to (32, 80, 160) after a pointer click. The unchanged
+[first attempt](https://github.com/danbri/factoidal-builds/actions/runs/46262090467/job/141343840118)
+stalled in the software Vulkan present call. Native Wayland presentation
+and pointer delivery are verified in CI with nested Weston. The
+intermittent software Vulkan stall is still open.
