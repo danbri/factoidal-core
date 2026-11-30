@@ -89,6 +89,38 @@ in front of mimalloc's heap, and its shipped build already uses initial-exec thr
   link runs ThinLTO over the engine (about 1 minute on 4 vCPUs). Other executables do not change.
 - `leanjs` size: 14,624,672 to about 14,942,424 bytes (+2.2%).
 
+## Landing state (2026-11-30)
+
+The default on x86-64 Linux on branch `wip/471-jit-next` (commit `b5a865208`): `leanjsLto` in
+`lakefile.lean` is `get_config? leanjsLto != some "off"` on that platform; `-R -K leanjsLto=off`
+builds without it. Not on `main` yet: owner, 2026-11-30, relayed by the coordinator, work on this
+issue continues in branches.
+
+Why the blocker is gone: `danbri/factoidal-builds` commit `ec44d5d6` (2026-11-27 00:36) installs
+`libc++-dev libc++abi-dev libgmp-dev` before `lake build leanjs` on x86-64 Linux, in job `lean`.
+Run https://github.com/danbri/factoidal-builds/actions/runs/45927320655 (core `37b229d2c803`)
+ran that job with the change and published `linux-x86_64` (`publish` needs job `lean`). The run's
+own conclusion was read from its published release, not from the Actions API, which this session
+could not reach.
+
+Measured on the branch, Linux 4-vCPU VM, Lean 4.33.1, both programs from `92fc7ebec` (main) and
+`b5a865208` (main plus this change); no `-K` for the default build, `-R -K leanjsLto=off` for the
+plain one:
+
+| | plain | LTO default | ratio |
+|---|---|---|---|
+| size, bytes | 16,809,024 | 17,124,000 | 1.019 |
+| acorn (N=1), instructions | 2,226,470,645 | 2,114,277,944 | 0.950 |
+| immutable (N=1000) | 2,127,553,732 | 2,034,692,489 | 0.956 |
+| lodash (N=1000) | 1,490,734,413 | 1,422,348,051 | 0.954 |
+| marked (N=6) | 415,624,408 | 387,953,304 | 0.933 |
+| pako (N=32) | 4,066,811,348 | 3,899,390,219 | 0.959 |
+| geometric mean | | | **0.950** |
+
+Same result line from every library. Test262 `test/language` verdict lists byte-identical
+(5,986 pass, 314 fail, 1 skip). Build time of `lake build -R leanjs` from a built workspace: 6 min
+56 s plain, 6 min 19 s LTO (both mostly the rebuild that `-R` forces).
+
 ## Landing state (2026-11-25)
 
 Landed on `main` as opt-in (`-K leanjsLto=on`), not as the default. Reason: the `leanjs` step of
