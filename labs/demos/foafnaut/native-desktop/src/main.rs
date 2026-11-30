@@ -840,6 +840,7 @@ fn show_fixture(
         |_, _| Ok(Document::embedded(html, URL)),
         Some(1),
         false,
+        false,
     )
 }
 
@@ -1103,6 +1104,14 @@ impl<'a> Tab<'a> {
         })
     }
 
+    fn save_launch_visit(&mut self, profile: Option<&ProfileStore>) {
+        if self.document.remote
+            && let Some(store) = profile
+        {
+            record_profile_visit(store, &mut self.page, &self.document.url, &self.title, "");
+        }
+    }
+
     fn sync_window(&self, window: &Window) {
         window.set_title(&self.title);
         if let Some(browser) = &self.browser {
@@ -1267,6 +1276,7 @@ fn show_document<'a>(
     initial: impl FnOnce(&mut Session<'a>, Viewport) -> Result<Document, Box<dyn Error>>,
     known_scripts: Option<u64>,
     chrome: bool,
+    bootstrap_url: bool,
 ) -> Result<(), Box<dyn Error>> {
     let measure = std::env::var_os("FOAFNAUT_NATIVE_PERF").is_some();
     let window = Window::open(window_library, SIZE, measure, chrome)?;
@@ -1283,7 +1293,12 @@ fn show_document<'a>(
         size,
         backing_scale,
     };
-    let document = initial(&mut page, viewport)?;
+    let mut initial = Some(initial);
+    let document = if bootstrap_url {
+        Document::embedded("", document::BLANK_URL)
+    } else {
+        initial.take().expect("initial document loader")(&mut page, viewport)?
+    };
     let mut active = 0;
     let mut tabs = vec![Tab::new(
         engine,
@@ -1295,18 +1310,12 @@ fn show_document<'a>(
     )?];
     let profile = chrome.then(ProfileStore::discover).flatten();
     let start = &mut tabs[active];
-    let mut window_theme = settings::read_theme(&mut start.page, profile.as_ref());
-    if start.document.remote
-        && let Some(store) = &profile
-    {
-        record_profile_visit(
-            store,
-            &mut start.page,
-            &start.document.url,
-            &start.title,
-            "",
-        );
-    }
+    let mut window_theme = if bootstrap_url {
+        Value::Null
+    } else {
+        settings::read_theme(&mut start.page, profile.as_ref())
+    };
+    start.save_launch_visit(profile.as_ref());
     start.sync_window(&window);
     let mut dirty = true;
     let mut down = false;
@@ -1416,6 +1425,25 @@ fn show_document<'a>(
                 .filter(|_| queued_wheel.is_some())
                 .map(|_| Instant::now());
             let presented = gpu.present(engine, scene)?;
+            if presented && let Some(load) = initial.take() {
+                // Keep the established surface but discard the provisional tab and its
+                // history, link receipts and engine session before the launch URL starts.
+                if measure {
+                    println!(
+                        "{}",
+                        json!({"type":"foafnaut-native-bootstrap-frame","presented":true})
+                    );
+                }
+                window.wait_and_pump(Duration::ZERO);
+                let mut page = engine.session()?;
+                let document = load(&mut page, viewport)?;
+                let mut tab = Tab::new(engine, page, document, known_scripts, chrome, viewport)?;
+                window_theme = settings::read_theme(&mut tab.page, profile.as_ref());
+                tab.save_launch_visit(profile.as_ref());
+                tab.sync_window(&window);
+                tabs[active] = tab;
+                continue;
+            }
             if presented && let Some(browser) = browser.as_mut() {
                 browser.shown(link_frame, size);
             }
@@ -1494,6 +1522,9 @@ fn show_document<'a>(
                     // Process the next queued event against the resized frame.
                     break;
                 }
+                continue;
+            }
+            if initial.is_some() {
                 continue;
             }
             if event.kind == 11 {
@@ -2056,7 +2087,15 @@ fn open_browser(library: &Path, window: &Path) -> Result<(), Box<dyn Error>> {
     let engine = Engine::open(library)?;
     let page = engine.session()?;
     let document = Document::embedded("", document::BLANK_URL);
-    show_document(&engine, page, window, |_, _| Ok(document), None, true)
+    show_document(
+        &engine,
+        page,
+        window,
+        |_, _| Ok(document),
+        None,
+        true,
+        false,
+    )
 }
 
 fn open_url(
@@ -2068,6 +2107,9 @@ fn open_url(
     let engine = Engine::open(library)?;
     let mut page = engine.session()?;
     if let Some(window) = window {
+        let bootstrap_url = cfg!(target_os = "linux")
+            && chrome
+            && std::env::var_os("FOAFNAUT_NATIVE_BOOTSTRAP_URL").is_some_and(|value| value == "1");
         return show_document(
             &engine,
             page,
@@ -2075,6 +2117,7 @@ fn open_url(
             |page, viewport| load_initial_url(&engine, page, url, chrome, Some(viewport)),
             None,
             chrome,
+            bootstrap_url,
         );
     }
     let document = load_initial_url(&engine, &mut page, url, chrome, None)?;
@@ -2108,7 +2151,15 @@ fn show_or_check<'a>(
     chrome: bool,
 ) -> Result<(), Box<dyn Error>> {
     if let Some(window) = window {
-        return show_document(engine, page, window, |_, _| Ok(document), None, chrome);
+        return show_document(
+            engine,
+            page,
+            window,
+            |_, _| Ok(document),
+            None,
+            chrome,
+            false,
+        );
     }
     let description = document.describe(&mut page, SIZE)?;
     let first = start_document(
