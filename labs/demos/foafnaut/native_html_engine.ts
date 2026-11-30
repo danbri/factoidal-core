@@ -32,6 +32,7 @@ export type HTMLArtifact = {
 rows, the page layer in band rows from page row `bandTop`, and the WGSL that puts them
 in the window. `keepFrom`..`keepTo` are the scrolls that this band shows with no new render. */
 /** The answer of fontFaces: the used faces and how many @font-face rules the page has. */
+export type BundledFontPlan={fonts:{path:string;family:string;sha256:string;mode:number}[]};
 export type WebFontFaces={faces:{family:string;sources:string[]}[];rules:number};
 export type HTMLLayerPlace = {top:number;view:number;bandTop:number;bandHeight:number;keepFrom:number;keepTo:number;composite:string;hoverRules?:boolean;scrollLimit?:number;
   /** WebPaint: an SVG animation runs or will begin by the clock (draw the next frame); the page has animations (send its clicks). */
@@ -50,6 +51,9 @@ export type Inspection = {
   title:string;
   scripts:{kind:string;type:string;src:string;nodeId:number;url:string}[];
   stylesheets:{nodeId:number;url:string}[];
+  /** The engine's preflight when inspect was asked with webFontHint. */
+  mayHaveWebFonts?:boolean;
+  backgroundImages?:{key:string;url:string}[];
   /** Images that Lean wants (SVG `image`, HTML `img`), by store key; an older engine lists none for `img`. */
   images?:{key:string;url:string}[];
   /** The icon Lean chose for the tab (HTML §4.6.7.8), or null. */
@@ -545,6 +549,7 @@ export type RemoteEngine={
   /** Web fonts (CSS Fonts 4 §4, WebDocument.fontFaces): the @font-face faces the page's rendered
   text uses, each with its URLs to try in order; then each fetched face goes in with webFontLoad
   (Lean checks it with the font policy and holds it by SHA-256). */
+  bundledFonts(source:string,options:Record<string,unknown>):BundledFontPlan;
   fontFaces(source:string,options:Record<string,unknown>):WebFontFaces;
   webFontLoad(bytes:Uint8Array,fontSha256:string):{webFont:string;glyphs:number;held:number};
   /** One step of a subresource transfer (WebDocument op `subresource`, Net.Subresource): the
@@ -638,6 +643,7 @@ function remoteMethods(k:Kernel):RemoteEngine {
       doc("",{op:"fontLoad",fontBase64,fontFamily,fontSha256,...(fallback==="serif"?{serif:true}:fallback==="mono"?{mono:true}:fallback?{fallback:true}:{})}),
     fontLoadBytes:(bytes,fontFamily,fontSha256,fallback=false)=>then(k.font(bytes,fontFamily,fontSha256,fallback),checkedAnswer),
     fontRequests:(source,options)=>doc(source,{...options,op:"fontRequests"}),
+    bundledFonts:(source,options)=>doc(source,{...options,op:"bundledFonts"}),
     fontFaces:(source,options)=>doc(source,{...options,op:"fontFaces"}),
     webFontLoad:(bytes,fontSha256)=>then(k.font(bytes,"",fontSha256,"web"),checkedAnswer),
     subresource:request=>doc("",{...request,op:"subresource"}),
@@ -763,6 +769,7 @@ export async function loadHTML(nativeEngine?:string,answers:"bytes"|"text"="byte
     Standard's decoders); undefined for an engine from before (the host then reads UTF-8). */
     /** The setting for pages that declare no encoding, as Lean stores it (WebState.encodingSetting),
     and the settings page section for it; undefined for an engine from before. */
+    torSettingsNote:(source:string)=>(documentCall("",{op:"torSettingsNote",source}) as {html:string}).html,
     /** The search engine chosen in Settings, as Lean keeps it (WebRoute.searchSetting: "" for
     none), the settings section for it, the browser's search page for typed words, and the
     Outside page; undefined for an engine from before (the feature is then off). */

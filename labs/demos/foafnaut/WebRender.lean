@@ -279,10 +279,9 @@ def embedding (dom : DOM.Dom) (id : Nat) (style : Rendering.CSS.Computed) (width
 
 Before 2026-11-14 an `img` was its `src`: one with `srcset` alone, or whose `picture` has
 the sources, showed its alt text. The source is now chosen by `HTML.ImageSource`
-(`sourceSet`, `selectFrom`: the selection `img.currentSrc` answers with), in one nominal
-environment, so that the list a host fetches (`inspect`) and every layout name the same
-image whatever the window's size. Candidates in a format the engine does not decode are
-passed over, and the `src` stands when nothing else is left. -/
+(`sourceSet`, `selectFrom`: the selection `img.currentSrc` answers with). The host can
+supply an initial viewport; discovery (`inspect`) and layout share that environment.
+Candidates in unsupported formats are passed over, and `src` stands when none is left. -/
 
 /-- Formats excluded as alternate source-set candidates. -/
 def undecodablePath (url : String) : Bool :=
@@ -306,18 +305,18 @@ def plainSource (dom : DOM.Dom) (id : Nat) : Option String :=
 
 /-- The source chosen among the candidates of the element's source set that the engine can
 decode; the `src` when there is none. -/
-def chosenRequest (dom : DOM.Dom) (id : Nat) : Option (String × Rat) :=
+def chosenRequest (dom : DOM.Dom) (id : Nat) (env : HTML.ImageSource.Env := sourceEnv) : Option (String × Rat) :=
   let fallback := fun _ : Unit => (plainSource dom id).map (·,1)
-  let (set,size) := HTML.ImageSource.sourceSet dom id sourceEnv
-  match HTML.ImageSource.selectFrom sourceEnv.dpr size (set.filter fun s => !undecodablePath s.url) with
+  let (set,size) := HTML.ImageSource.sourceSet dom id env
+  match HTML.ImageSource.selectFrom env.dpr size (set.filter fun s => !undecodablePath s.url) with
   | some (source,density) =>
     let url := source.url.trimAscii.toString
     if url.isEmpty then fallback () else some (url,density)
   | none => fallback ()
 
 /-- The image and current pixel density for this element. -/
-def imageRequest (dom : DOM.Dom) (id : Nat) : Option (String × Rat) :=
-  if plainImage dom id then (plainSource dom id).map (·,1) else chosenRequest dom id
+def imageRequest (dom : DOM.Dom) (id : Nat) (env : HTML.ImageSource.Env := sourceEnv) : Option (String × Rat) :=
+  if plainImage dom id then (plainSource dom id).map (·,1) else chosenRequest dom id env
 
 /-- The URL, as written, of the image an `img` shows. -/
 def imageSource (dom : DOM.Dom) (id : Nat) : Option String :=
@@ -327,9 +326,16 @@ def imageSource (dom : DOM.Dom) (id : Nat) : Option String :=
 `picture` shows its `src`, as before: no source set is made for it. Does not say: which
 candidate another `img` shows (that is `HTML.ImageSource.selectFrom`, with
 `selectFrom_mem`: one of the element's own sources). -/
+theorem imageRequest_plain (dom : DOM.Dom) (id : Nat) (env : HTML.ImageSource.Env)
+    (h : plainImage dom id = true) :
+    imageRequest dom id env = (plainSource dom id).map (·,1) := by
+  simp [imageRequest, h]
+
 theorem imageSource_plain (dom : DOM.Dom) (id : Nat) (h : plainImage dom id = true) :
     imageSource dom id = plainSource dom id := by
-  cases hs : plainSource dom id <;> simp [imageSource, imageRequest, h, hs]
+  unfold imageSource
+  rw [imageRequest_plain dom id sourceEnv h]
+  cases plainSource dom id <;> simp
 
 /-- An image handled by the static decoder in an `object` or `embed`. An explicit type
 takes precedence over a filename; the URL can also be a typed data URL. -/
@@ -355,12 +361,13 @@ private def embeddedImageSource (n : DOM.Node) : Option String := do
 
 /-- HTML images, image embeds and video posters, keyed by the node that displays them.
 Resolve each nonempty source with the same image-store key as SVG images. -/
-def htmlImageRequests (dom : DOM.Dom) (base : Option String) : List (Nat × String × Rat) := Id.run do
+def htmlImageRequests (dom : DOM.Dom) (base : Option String)
+    (env : HTML.ImageSource.Env := sourceEnv) : List (Nat × String × Rat) := Id.run do
   let mut out : Array (Nat × String × Rat) := #[]
   for id in [0:dom.size] do
     let n := dom.get id
     if DOM.Dom.isHtmlElement n "img" then
-      if let some (src,density) := imageRequest dom id then out := out.push (id,NativeSVG.imageKey base src,density)
+      if let some (src,density) := imageRequest dom id env then out := out.push (id,NativeSVG.imageKey base src,density)
     else if DOM.Dom.isHtmlElement n "video" then
       let poster := (Rendering.CSS.attrValue n "poster").trimAscii.toString
       if !poster.isEmpty then out := out.push (id,NativeSVG.imageKey base poster,1)
@@ -368,8 +375,9 @@ def htmlImageRequests (dom : DOM.Dom) (base : Option String) : List (Nat × Stri
   return out.toList
 
 /-- Fetch and store keys depend on the URL alone. -/
-def htmlImageKeys (dom : DOM.Dom) (base : Option String) : List (Nat × String) :=
-  (htmlImageRequests dom base).map fun (id,key,_) => (id,key)
+def htmlImageKeys (dom : DOM.Dom) (base : Option String)
+    (env : HTML.ImageSource.Env := sourceEnv) : List (Nat × String) :=
+  (htmlImageRequests dom base env).map fun (id,key,_) => (id,key)
 
 /-! ### An SVG document as the image of an `img` (2026-11-14)
 
@@ -901,8 +909,9 @@ theorem storeIn_made_decodes (kept : StoresKept) (valid : StoresValid kept) (key
 
 /-- The keys of a document's image store, in the order `makeReplacedIn` asks for them: the
 images of its SVG content, then the `img` elements'. -/
-def storeKeys (dom : DOM.Dom) (documentURL : Option String) : Except String (List String) := do
-  let imgs := (htmlImageKeys dom documentURL).map (·.2)
+def storeKeys (dom : DOM.Dom) (documentURL : Option String)
+    (env : HTML.ImageSource.Env := sourceEnv) : Except String (List String) := do
+  let imgs := (htmlImageKeys dom documentURL env).map (·.2)
   if !(dom.nodes.any (fun node => node.type == .element && node.ns == some DOM.svgNS)) then return imgs
   let (_,tree) ← documentNamespaceTree dom
   return NativeSVG.imageKeys tree documentURL ++ imgs
@@ -915,8 +924,8 @@ store yet: on a page with large images and SVG image files the first turn of its
 took 150 s in place of 8 (lean-lang.org, 2026-11-14). The work is the first frame's, done
 once and earlier; a page with no image makes an empty store. -/
 def storeAhead (kept : StoresKept) (dom : DOM.Dom) (documentURL : Option String)
-    (images : List (String × ByteArray)) : Option StoreEntry :=
-  match storeKeys dom documentURL with
+    (images : List (String × ByteArray)) (env : HTML.ImageSource.Env := sourceEnv) : Option StoreEntry :=
+  match storeKeys dom documentURL env with
   | .ok keys => if keys.isEmpty then none else (storeIn kept keys images).2
   | .error _ => none
 
@@ -955,10 +964,11 @@ to glyph paths first, with `fonts`, the fonts that draw HTML text
 glyph outlines go to the reader as numbers in a table. -/
 def makeReplacedIn (kept : StoresKept) (words : NativeSVGText.Words) (dom : DOM.Dom) (documentURL : Option String := none)
     (images : List (String × ByteArray) := []) (fonts : Array Rendering.SfntProfile.Font := #[])
-    (cascade : Option (Array Rendering.CSS.Computed) := none) :
+    (cascade : Option (Array Rendering.CSS.Computed) := none)
+    (env : HTML.ImageSource.Env := sourceEnv) :
     Except String (Rendering.Layout.Embedding × Rendering.Layout.Pictures ×
       Option StoreEntry × NativeSVGText.Words) := do
-  let imgs := htmlImageRequests dom documentURL
+  let imgs := htmlImageRequests dom documentURL env
   if !(dom.nodes.any (fun node => node.type == .element && node.ns == some DOM.svgNS)) then
     let (store,made) := storeIn kept (imgs.map (·.2.1)) images
     let found := requestedPictures store imgs
@@ -989,10 +999,10 @@ def makeReplacedIn (kept : StoresKept) (words : NativeSVGText.Words) (dom : DOM.
 draws a refused root as nothing). The fallback of liberal mode when the SVG of a document
 can not be read at all: the rest of the page is still drawn. -/
 def makeReplacedNoSvg (kept : StoresKept) (dom : DOM.Dom) (documentURL : Option String)
-    (images : List (String × ByteArray)) (refusal : String) :
+    (images : List (String × ByteArray)) (refusal : String) (env : HTML.ImageSource.Env := sourceEnv) :
     Rendering.Layout.Embedding × Rendering.Layout.Pictures ×
       Option StoreEntry × NativeSVGText.Words :=
-  let imgs := htmlImageRequests dom documentURL
+  let imgs := htmlImageRequests dom documentURL env
   let (store,made) := storeIn kept (imgs.map (·.2.1)) images
   let found := requestedPictures store imgs
   (fun _ _ _ _ => .error refusal,(fun id => found.get? id),made,{})

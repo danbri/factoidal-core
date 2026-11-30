@@ -1,6 +1,11 @@
 import WebDocument
 
 open L4Factoidal
+
+#guard WebDocument.bundledFontRuns (DOM.parseHtmlDocument
+  "<title>題</title><style>/* বাংলা */</style><script>const a = 'ש'</script><template>ไทย</template><p>&#x531;&amp;</p>") ==
+  #["Ա&"]
+
 private def json (fields : List (String × JSON.Json)) : JSON.Json := .object fields
 private def resource (id : Nat) (source : String) : JSON.Json :=
   json [("nodeId",.number (toString id)),("source",.string source)]
@@ -190,6 +195,21 @@ private def findOf (query : String) (current : Nat := 0)
 #guard findOf "LO   WORLD" == some (1,0,1)
 #guard findOf "zzz" == some (0,0,0)
 #guard findOf "" == some (0,0,0)
+-- A native wheel answer uses the current laid-out page and clamps at both ends.
+private def wheelPosition (offset : Nat) (motion : Int) : Option Nat := do
+  let output ← (WebDocument.run "<p style='height:600px'>Tall page</p>"
+    (json [("shell",json [("scroll",.number (toString offset))]),("nativeScroll",.bool true),
+      ("wheelMotion",.number (toString motion))]) 400 240).toOption
+  let (value,_) ← (JSON.parseJsonText output).toOption
+  match value.field? "scrollPosition" with | some (.number n) => n.toNat? | _ => none
+
+#guard wheelPosition 0 0 == none
+#guard wheelPosition 0 (-17) == some 17
+#guard wheelPosition 17 20 == some 0
+#guard match wheelPosition 0 (-4000) with
+  | some bottom => bottom > 250 && bottom < 600 && wheelPosition bottom (-5) == some bottom
+  | none => false
+
 -- A frame with find draws its marks: more primitives than the same frame without.
 private def findPrimitives (find : Bool) : Option Nat := do
   let output ← (WebDocument.run "<p>one two one</p>" (json ([("binary",.bool false)] ++
@@ -519,6 +539,24 @@ private def keysOf (html : String) : List String :=
 #guard !WebRender.undecodablePath "https://e.test/a.JPG.WEBP?x=1#f" && WebRender.undecodablePath "x.avif" && !WebRender.undecodablePath "x.webp.png"
 #guard WebRender.plainImage (DOM.parseHtmlDocument "<img id=i src='a.png'>") ((DOM.parseHtmlDocument "<img id=i src='a.png'>").getElementById 0 "i" |>.getD 0)
 
+-- Discovery and the layout store use the same initial CSS viewport and density.
+private def responsiveDom := DOM.parseHtmlDocument
+  "<img src='fallback.jpg' srcset='small.jpg 360w, medium.jpg 580w, large.jpg 920w, retina.jpg 1520w' sizes='(min-width: 48em) 50vw, 100vw'>"
+private def responsiveViewport := json [("imageViewport", .array [.number "2560", .number "1600", .number "2"])]
+private def responsiveURL := "https://e.test/"
+private def inspectedImageKeys (request : JSON.Json) : List String :=
+  match (WebDocument.inspect responsiveDom responsiveURL request).toOption.bind
+    (·.field? "images") with
+  | some (.array images) => images.filterMap fun image =>
+    match image.field? "key" with
+    | some (.string key) => some key
+    | _ => none
+  | _ => []
+#guard inspectedImageKeys (json []) == ["https://e.test/large.jpg"]
+#guard inspectedImageKeys responsiveViewport == ["https://e.test/retina.jpg"]
+#guard (WebRender.storeKeys responsiveDom (some responsiveURL)
+  (WebDocument.imageSourceEnv responsiveViewport)).toOption == some (inspectedImageKeys responsiveViewport)
+
 -- `@import` (2026-11-14; before, no import was followed): `inspect` names the sheets to fetch,
 -- the host gives them in `imported`, and each is read before the sheet that imports it, under
 -- the import's conditions. A nested import is asked for once its parent is given.
@@ -729,6 +767,65 @@ private def sameAsText (layers : Bool) : Bool :=
   | _, _ => false
 #guard sameAsText false
 #guard sameAsText true
+
+/-! Native hit-testing uses the presented frame's typed links. -/
+private def nativeOldLink : Rendering.LinkRegion := ⟨7,"old",10,10,20,20⟩
+private def nativeNewLink : Rendering.LinkRegion := ⟨9,"new",10,10,20,20⟩
+
+private def nativeLinksAboveOldLimit : Bool :=
+  let long := String.ofList (List.replicate 2000 'a')
+  let remote : Rendering.LinkRegion := ⟨8,long,60,60,20,20⟩
+  let regions := (Array.replicate 550 remote).push nativeOldLink
+  let rejected := match Rendering.Links.decode (Rendering.Links.encode regions) with
+    | .error message => message == "link regions: input exceeds 1MiB"
+    | .ok _ => false
+  let frames := ({} : WebDocument.NativeLinkFrames).issue 0 100 100 regions.toList
+  rejected && frames.hit 1 12 12 == "{\"sourceNode\":7,\"href\":\"old\"}" &&
+    frames.hit 1 1 1 == "null"
+
+#guard nativeLinksAboveOldLimit
+
+private def nativeRetainsPresented : Bool :=
+  let start := ({} : WebDocument.NativeLinkFrames).issue 0 100 100 [nativeOldLink]
+  let failed := start.issue 1 100 100 [nativeNewLink]
+  let retried := failed.issue 1 100 100 [nativeNewLink]
+  let advanced := retried.issue 3 100 100 []
+  let old := "{\"sourceNode\":7,\"href\":\"old\"}"
+  let new := "{\"sourceNode\":9,\"href\":\"new\"}"
+  let hit := WebDocument.nativeLinkHit retried
+  start.hit 1 12 12 == old && failed.hit 1 12 12 == old && retried.hit 1 12 12 == old &&
+    retried.hit 2 12 12 == "null" && advanced.hit 1 12 12 == "null" &&
+    advanced.hit 3 12 12 == new && retried.hit 0 12 12 == "null" &&
+    hit (json [("frame",.number "1"),("x",.number "-1"),("y",.number "12")]) == "null" &&
+    hit (json [("frame",.number "1"),("x",.number "12"),("y",.number "100")]) == "null" &&
+    hit (json [("frame",.number "1"),("x",.string "12"),("y",.number "12")]) == "null"
+
+#guard nativeRetainsPresented
+
+private def nativePlainRender : Option Bool := do
+  let source := "<a href='next' style='display:block;width:80px;height:30px'>Link</a>"
+  let fields : List (String × JSON.Json) := [("op",.string "render"),("url",.string "https://e.test/"),("checks",.bool false),
+    ("shell",.object [("scroll",.number "0")])]
+  let (engine,native) := Id.run (WebDocument.answerIn (M := Id) {} false source
+    (json (("nativeLinkFrame",.number "0")::fields)) 320 240)
+  let (engine,legacy) := Id.run (WebDocument.answerIn (M := Id) engine false source (json fields) 320 240)
+  let native ← JSON.parseJson? (← native.toOption).1
+  let legacy ← JSON.parseJson? (← legacy.toOption).1
+  let nativeLinks ← (native.field? "webRender").bind (·.field? "links")
+  let legacyLinks ← (legacy.field? "webRender").bind (·.field? "links")
+  let regions ← (Rendering.Links.decode legacyLinks.toString).toOption
+  let region ← regions.head?
+  let x := region.x + region.width / 2
+  let y := region.y + region.height / 2
+  let (_,picked) := Id.run (WebDocument.answerIn (M := Id) engine false ""
+    (json [("op",.string "nativeLinkHit"),("frame",.number "1"),("x",.number (toString x)),
+      ("y",.number (toString y))]) 1 1)
+  return native.field? "nativeLinkFrame" == some (.number "1") &&
+    (legacy.field? "nativeLinkFrame").isNone && nativeLinks == .array [] &&
+    (picked.toOption.map (·.1)) == some (Rendering.Links.targetJSON (some region))
+
+#guard nativePlainRender == some true
+
 -- Other answers have no section.
 #guard (WebDocument.answerUncached true "" (json [("op",.string "shellSubmit"),("address",.string "a")]) 1 1).toOption.map (·.2.size) == some 0
 -- The layout of `packAnswer`.

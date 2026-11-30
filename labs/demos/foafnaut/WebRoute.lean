@@ -522,10 +522,84 @@ def route (site : Site) (base href : String) : Route :=
   | .ok target => decide site base target
   | .error reason => .refuse (String.ofList (clean href.toList)) reason
 
+/-- Route a link with the committed document identity supplied separately from the
+base used to resolve relative addresses. The host supplies the committed identity. -/
+def routeFromDocument (site : Site) (document base href : String) : Route :=
+  match analyze base href with
+  | .ok (.foafnaut rest) => fromPage site document (foafnautRoute site rest)
+  | .ok target => decide site base target
+  | .error reason => .refuse (String.ofList (clean href.toList)) reason
+
+/-- Compatibility with callers whose committed document is also their base URL. -/
+theorem routeFromDocument_same (site : Site) (base href : String) :
+    routeFromDocument site base base href = route site base href := by
+  cases h : analyze base href with
+  | error _ => simp [routeFromDocument, route, h]
+  | ok target => cases target <;> simp [routeFromDocument, route, decide, h]
+
 /-- `route`, with `about:foafnaut` (version and build) as the page `foafnaut:about`. -/
 def routeAddress (site : Site) (base href : String) : Route :=
   if clean href.toList == "about:foafnaut".toList then foafnautRoute site "about".toList
   else route site base href
+
+/-- Preserve the About shortcut when routing with a committed document identity. -/
+def routeAddressFromDocument (site : Site) (document base href : String) : Route :=
+  if clean href.toList == "about:foafnaut".toList then foafnautRoute site "about".toList
+  else routeFromDocument site document base href
+
+/-- The native runner can hand a top-level GET back to the ordinary link router.
+Only the UA-approved form target crosses this seam. A new tab needs a press/key
+and an available slot; a named/unsupported target is never treated as the current tab. -/
+def nativeFormRoute (site : Site) (document base url method target : String)
+    (activated : Bool) (active tabs : Nat) : Option (Route × Option WebHistory.TabChange) := do
+  if method != "get" then none else
+    let after ← if target.isEmpty then some none
+      else if target == "_blank" && activated then (WebHistory.openTab active tabs true).map some
+      else none
+    match routeAddressFromDocument site document base url with
+    | r@(.navigate _) | r@(.page _ _) => some (r, after)
+    | _ => none
+
+/-- The trusted Settings form transports one URL field as an opaque value.
+Only an activated, same-tab GET from the committed Settings document can provide it. -/
+def storageRootForm (site : Site) (document base url method target : String) (activated : Bool) :
+    Option String := do
+  if document != pageURL site "settings" || !activated || method != "get" || !target.isEmpty then
+    none
+  else
+    let .ok (.foafnaut rest) := analyze base url | none
+    let [path, field] := (String.ofList rest).splitOn "?" | none
+    if path == "settings" && field.startsWith "pod=" && !(field.contains '&') && !(field.contains '#') &&
+        field.utf8ByteSize ≤ 16384 then
+      some (decodeQuery (field.drop 4).toString)
+    else none
+
+theorem storageRootForm_untrusted (site : Site) (document base url method target : String)
+    (h : document ≠ pageURL site "settings") (activated : Bool) :
+    storageRootForm site document base url method target activated = none := by
+  simp [storageRootForm, h]
+
+theorem nativeFormRoute_noPOST (site : Site) (document base url target : String)
+    (activated : Bool) (active tabs : Nat) :
+    nativeFormRoute site document base url "post" target activated active tabs = none := by
+  simp [nativeFormRoute]
+
+#print axioms storageRootForm_untrusted
+#print axioms nativeFormRoute_noPOST
+
+#guard (nativeFormRoute {} "https://example.test/" "https://example.test/" "https://example.test/?q=a%26b"
+  "get" "" true 0 1).any (fun (r,c) => r == .navigate "https://example.test/?q=a%26b" && c.isNone)
+#guard (nativeFormRoute {} "" "" "https://example.test/" "get" "_blank" true 0 1).any
+  (fun (_,c) => c == some (.openTab 1))
+#guard (nativeFormRoute {} "" "" "https://example.test/" "get" "_blank" false 0 1).isNone
+#guard (nativeFormRoute {} "" "" "https://example.test/" "get" "_blank" true 0 WebHistory.tabLimit).isNone
+#guard (storageRootForm {} "foafnaut:settings" "https://example.test/"
+  "FOAFNAUT:settings?pod=https%3A%2F%2Fpod.example%2Fguest%2F" "get" "" true) ==
+  some "https://pod.example/guest/"
+#guard (storageRootForm {} "foafnaut:settings" "" "foafnaut:settings?pod=" "get" "" true) == some ""
+#guard (storageRootForm {} "https://example.test/" "foafnaut:settings"
+  "foafnaut:settings?pod=guest" "get" "" true).isNone
+#guard (storageRootForm {} "foafnaut:settings" "" "foafnaut:settings?pod=x&pod=y" "get" "" true).isNone
 
 /-- A browser command or page typed as `:NAME ARGUMENT` routes as `foafnaut:NAME/ARGUMENT`. -/
 def commandRoute (site : Site) (name argument : String) : Route :=
@@ -541,6 +615,10 @@ private def native : Site := {pages := "file:///lab/pages/",files := true}
 #guard routeAddress native "file:///lab/pages/index.html" "foafnaut:graph" == route native "file:///lab/pages/index.html" "foafnaut:graph"
 #guard route hub here "FOAFNAUT:graph" == .graph && route hub here " foafnaut:graph\n" == .graph
 #guard route hub here "foafnaut:settings" == .page "settings" "https://danbri.github.io/factoidal-core/web/hub/foafnaut/pages/settings.html"
+#guard routeFromDocument {} "foafnaut:settings" "https://example.com/" "foafnaut:permit-audio/on" ==
+  .command "permit-audio" "on"
+#guard routeFromDocument {} "https://example.com/" "https://example.org/dir/" "next" ==
+  .navigate "https://example.org/dir/next"
 #guard route hub here "foafnaut:sparql/q=ASK+%7B%7D" == .page "sparql" "foafnaut:sparql/q=ASK+%7B%7D"
 #guard route hub here "foafnaut:wasm" == .page "wasm" "foafnaut:wasm"
 #guard route hub here "foafnaut:console" == .page "console" "foafnaut:console"
@@ -759,19 +837,18 @@ theorem native_web_navigates (site : Site) (base href : String) (w : Web)
   have hs : sameSite site w = false := by simp [sameSite, he]
   simp [route, h, decide, hs, he]
 
-/-- Says: a link on a page other than Settings never gives a settings-only command (it never
-chooses the search engine, and never lets pages make sound before they are used). Does not say:
-anything of the address bar (`commandRoute`), where the person types the command. -/
-theorem settings_only_from_settings (site : Site) (base href cmd argument : String)
-    (hn : cmd ∈ settingsOnly) (hb : base ≠ pageURL site "settings") :
-    route site base href ≠ .command cmd argument := by
+/-- Authority invariant. A link can give a settings-only command only from the committed
+Settings document, for any base URL. Typed address bar commands follow `commandRoute`. -/
+theorem settings_only_from_document (site : Site) (document base href cmd argument : String)
+    (hn : cmd ∈ settingsOnly) (hd : document ≠ pageURL site "settings") :
+    routeFromDocument site document base href ≠ .command cmd argument := by
   intro h
-  unfold route at h
-  split at h
-  · rename_i target _
+  unfold routeFromDocument at h
+  cases ha : analyze base href with
+  | ok target =>
     cases target with
     | foafnaut rest =>
-      simp only [decide] at h
+      simp only [ha] at h
       generalize foafnautRoute site rest = r at h
       cases r with
       | command name arg =>
@@ -782,24 +859,31 @@ theorem settings_only_from_settings (site : Site) (base href cmd argument : Stri
           simp only [Route.command.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
           apply hc
-          simp [List.contains_iff_mem, hn, hb]
+          simp [hn, hd]
       | _ => simp [fromPage] at h
     | web w =>
-      simp only [decide] at h
+      simp only [ha, decide] at h
       split at h
       · simp at h
       · split at h
         · simp at h
         · unfold outsideOrPress at h; split at h <;> simp at h
-    | file url => simp only [decide] at h; split at h <;> simp at h
+    | file url => simp only [ha, decide] at h; split at h <;> simp at h
     | other scheme url =>
-      simp only [decide] at h
+      simp only [ha, decide] at h
       split at h
       · unfold outsideOrPress at h; split at h <;> simp at h
       · split at h
         · simp at h
         · split at h <;> simp at h
-  · simp at h
+  | error _ => simp [ha] at h
+
+/-- For callers with identical committed and base URLs, the same authority invariant applies. -/
+theorem settings_only_from_settings (site : Site) (base href cmd argument : String)
+    (hn : cmd ∈ settingsOnly) (hb : base ≠ pageURL site "settings") :
+    route site base href ≠ .command cmd argument := by
+  rw [← routeFromDocument_same site base href]
+  exact settings_only_from_document site base base href cmd argument hn hb
 
 /-- An http(s) address of the site's own origin always loads in the tab. -/
 theorem same_site_navigates (site : Site) (base href : String) (w : Web)

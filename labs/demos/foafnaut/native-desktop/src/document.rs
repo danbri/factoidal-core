@@ -1,0 +1,460 @@
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::error::Error;
+use std::fmt::Write as _;
+use std::fs::OpenOptions;
+use std::io::Read as _;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::Viewport;
+use crate::download::Navigation;
+use crate::engine::{Engine, Session};
+use crate::network;
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+// Same input bound as the native HTML engine's C-string transport.
+const SOURCE_LIMIT: u64 = 16 * 1024 * 1024;
+
+pub const BLANK_URL: &str = "about:blank";
+
+const MAX_RESOURCES: usize = 64;
+const MAX_RESOURCE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_FONT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_PAGE_FONT_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Resource {
+    node_id: u64,
+    url: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    src: String,
+}
+
+#[derive(Deserialize)]
+struct Image {
+    key: String,
+    url: String,
+}
+
+#[derive(Deserialize)]
+struct WebFontFace {
+    sources: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct WebFontPlan {
+    faces: Vec<WebFontFace>,
+}
+
+#[derive(Clone)]
+pub struct Description {
+    pub scripts: u64,
+    pub has_form: bool,
+    pub tab_title: String,
+}
+
+pub struct Document {
+    pub html: Cow<'static, str>,
+    pub url: Cow<'static, str>,
+    stylesheets: Vec<Value>,
+    stylesheet_failures: Vec<Value>,
+    pub scripts: Vec<Value>,
+    pub remote: bool,
+    pub base_url: String,
+    images: Vec<Value>,
+    web_fonts: Vec<Value>,
+    description: Option<Description>,
+    image_viewport: Option<Viewport>,
+}
+
+impl Document {
+    pub fn embedded(html: &'static str, url: &'static str) -> Document {
+        Document {
+            html: Cow::Borrowed(html),
+            url: Cow::Borrowed(url),
+            stylesheets: Vec::new(),
+            stylesheet_failures: Vec::new(),
+            scripts: Vec::new(),
+            remote: false,
+            base_url: String::new(),
+            images: Vec::new(),
+            web_fonts: Vec::new(),
+            description: None,
+            image_viewport: None,
+        }
+    }
+
+    pub fn internal(html: String, url: String) -> Document {
+        Document {
+            html: Cow::Owned(html),
+            url: Cow::Owned(url),
+            ..Self::embedded("", "")
+        }
+    }
+
+    pub fn open(engine: &Engine, path: &Path) -> Result<Document> {
+        let path = path.canonicalize()?;
+        let mut file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() {
+            return Err("open a regular HTML file".into());
+        }
+        if metadata.len() > SOURCE_LIMIT {
+            return Err("HTML file exceeds 16 MiB".into());
+        }
+        let mut bytes = Vec::new();
+        (&mut file).take(SOURCE_LIMIT + 1).read_to_end(&mut bytes)?;
+        if u64::try_from(bytes.len())? > SOURCE_LIMIT {
+            return Err("HTML file exceeds 16 MiB".into());
+        }
+        let html = engine.decode_document(&bytes, "")?;
+        if u64::try_from(html.len())? > SOURCE_LIMIT {
+            return Err("decoded HTML exceeds 16 MiB".into());
+        }
+
+        // Convert the native absolute path into a file URL before it crosses the
+        // ABI. The engine interprets and resolves the URL.
+        let mut url = String::from("file://");
+        for &byte in path.as_os_str().as_encoded_bytes() {
+            if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+                url.push(char::from(byte));
+            } else {
+                write!(url, "%{byte:02X}")?;
+            }
+        }
+        Ok(Document {
+            html: Cow::Owned(html),
+            url: Cow::Owned(url),
+            stylesheets: Vec::new(),
+            stylesheet_failures: Vec::new(),
+            scripts: Vec::new(),
+            remote: false,
+            base_url: String::new(),
+            images: Vec::new(),
+            web_fonts: Vec::new(),
+            description: None,
+            image_viewport: None,
+        })
+    }
+
+    pub async fn navigate(
+        engine: &Engine,
+        session: &mut Session<'_>,
+        url: &str,
+        initiator: &str,
+        background: bool,
+        allow_download: bool,
+        image_viewport: Option<Viewport>,
+    ) -> Result<Navigation<Self>> {
+        let fetched =
+            match network::navigation(session, url, initiator, background, allow_download).await? {
+                Navigation::Page(page) => page,
+                Navigation::Download(download) => return Ok(Navigation::Download(download)),
+            };
+        let html = engine.decode_document(&fetched.bytes, &fetched.content_type)?;
+        if u64::try_from(html.len())? > SOURCE_LIMIT {
+            return Err("decoded HTML exceeds 16 MiB".into());
+        }
+        let mut document = Document {
+            html: Cow::Owned(html),
+            url: Cow::Owned(fetched.url),
+            stylesheets: Vec::new(),
+            stylesheet_failures: Vec::new(),
+            scripts: Vec::new(),
+            remote: true,
+            base_url: String::new(),
+            images: Vec::new(),
+            web_fonts: Vec::new(),
+            description: None,
+            image_viewport,
+        };
+        document.load_external(session, background).await?;
+        Ok(Navigation::Page(document))
+    }
+
+    async fn load_external(&mut self, session: &mut Session<'_>, background: bool) -> Result<()> {
+        let inspect = json!({"op":"inspect","url":self.url,"webFontHint":true,"tabTitleHint":true});
+        let inspection = self.request(session, &inspect, [1, 1])?;
+        self.description = Some(Self::describe_inspection(&inspection)?);
+        self.base_url = inspection["baseURL"]
+            .as_str()
+            .unwrap_or(&self.url)
+            .to_owned();
+        let styles: Vec<Resource> = serde_json::from_value(inspection["stylesheets"].clone())?;
+        let scripts: Vec<Resource> = serde_json::from_value(inspection["scripts"].clone())?;
+        let external_scripts = scripts
+            .into_iter()
+            .filter(|item| item.kind == "classic" && !item.src.is_empty());
+        let resources = styles
+            .into_iter()
+            .map(|item| ("style", item))
+            .chain(external_scripts.map(|item| ("script", item)));
+        let mut remaining = MAX_RESOURCE_BYTES;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        for (kind, item) in resources.take(MAX_RESOURCES) {
+            let loaded = async {
+                if remaining == 0 {
+                    return Err::<_, Box<dyn Error>>("document resource limit exceeded".into());
+                }
+                let fetched = network::subresource(
+                    session,
+                    kind,
+                    &item.url,
+                    &self.url,
+                    remaining.min(SOURCE_LIMIT as usize),
+                    deadline,
+                    background,
+                )
+                .await?;
+                let source = String::from_utf8_lossy(&fetched.bytes);
+                if source.len() > SOURCE_LIMIT as usize || source.len() > remaining {
+                    return Err("decoded document resource limit exceeded".into());
+                }
+                remaining -= source.len();
+                Ok(json!({"nodeId":item.node_id,"url":fetched.url,"source":source}))
+            }
+            .await;
+            match loaded {
+                Ok(resource) if kind == "style" => self.stylesheets.push(resource),
+                Ok(resource) => self.scripts.push(resource),
+                Err(error) if kind == "style" => self.stylesheet_failures.push(json!({
+                    "nodeId":item.node_id,"url":item.url,"reason":error.to_string()
+                })),
+                Err(error) => return Err(error),
+            }
+        }
+        let images: Vec<Image> = serde_json::from_value(inspection["images"].clone())?;
+        if !images.is_empty() {
+            let info = session.call("", &json!({"op":"imageInfo"}), [1, 1])?;
+            if info["held"].as_u64().is_none() {
+                return Err("engine does not expose held images".into());
+            }
+            for image in images.into_iter().take(MAX_RESOURCES) {
+                if remaining == 0 || Instant::now() >= deadline {
+                    break;
+                }
+                let fetched = network::subresource(
+                    session,
+                    "image",
+                    &image.url,
+                    &self.url,
+                    remaining.min(SOURCE_LIMIT as usize),
+                    deadline,
+                    background,
+                )
+                .await;
+                let Ok(fetched) = fetched else {
+                    // The engine lays out missing images using their fallback.
+                    continue;
+                };
+                remaining -= fetched.bytes.len();
+                let sha256 = format!("{:x}", Sha256::digest(&fetched.bytes));
+                if session
+                    .load_image(&fetched.bytes, &image.key, &sha256)
+                    .is_ok()
+                {
+                    self.images.push(json!({"key":image.key,"sha256":sha256}));
+                }
+            }
+        }
+        let mut may_have_fonts = inspection["mayHaveWebFonts"] == true;
+        if !may_have_fonts && !self.stylesheets.is_empty() {
+            // Reuse the inspection that used to run to count scripts after loading.
+            // It now sees the linked stylesheets as well as the original document.
+            let with_sheets = self.request(session, &inspect, [1, 1])?;
+            may_have_fonts = with_sheets["mayHaveWebFonts"] == true;
+        }
+        if may_have_fonts {
+            self.load_web_fonts(session, deadline, background).await?;
+        }
+        Ok(())
+    }
+
+    async fn load_web_fonts(
+        &mut self,
+        session: &mut Session<'_>,
+        deadline: Instant,
+        background: bool,
+    ) -> Result<()> {
+        let request = json!({"op":"fontFaces","url":self.url});
+        let Ok(reply) = self.request(session, &request, [1, 1]) else {
+            // The page can use its other font families if no plan is available.
+            return Ok(());
+        };
+        let plan: WebFontPlan = serde_json::from_value(reply)?;
+        let mut known = HashMap::new();
+        let mut remaining = MAX_PAGE_FONT_BYTES;
+        for face in &plan.faces {
+            for source in &face.sources {
+                if remaining == 0 || Instant::now() >= deadline {
+                    return Ok(());
+                }
+                match known.get(source) {
+                    Some(true) => break,
+                    Some(false) => continue,
+                    None => {}
+                }
+                let fetched = network::subresource(
+                    session,
+                    "font",
+                    source,
+                    &self.url,
+                    remaining.min(MAX_FONT_BYTES),
+                    deadline,
+                    background,
+                )
+                .await;
+                let Ok(fetched) = fetched else {
+                    known.insert(source, false);
+                    continue;
+                };
+                let sha256 = format!("{:x}", Sha256::digest(&fetched.bytes));
+                let loaded = session.load_web_font(&fetched.bytes, &sha256).is_ok();
+                known.insert(source, loaded);
+                if loaded {
+                    remaining -= fetched.bytes.len();
+                    self.web_fonts.push(json!({"url":source,"sha256":sha256}));
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn image_count(&self) -> usize {
+        self.images.len()
+    }
+
+    pub fn stylesheet_count(&self) -> usize {
+        self.stylesheets.len()
+    }
+
+    pub fn layout_options(&self) -> Option<Value> {
+        if !self.remote {
+            return None;
+        }
+        let mut options = json!({"url":self.url,"resources":self.stylesheets,"heldImages":self.images,
+                                 "resourceFailures":self.stylesheet_failures,"liberal":true});
+        self.add_web_fonts(&mut options);
+        self.add_image_viewport(&mut options);
+        Some(options)
+    }
+
+    pub fn request(
+        &self,
+        page: &mut Session<'_>,
+        request: &Value,
+        size: [u32; 2],
+    ) -> Result<Value> {
+        if !self.remote || request["op"] == "scriptSession" {
+            return page.call(&self.html, request, size);
+        }
+        let mut request = request.clone();
+        request["liberal"] = json!(true);
+        request["resources"] = json!(self.stylesheets);
+        if !self.stylesheet_failures.is_empty() {
+            request["resourceFailures"] = json!(self.stylesheet_failures);
+        }
+        if !self.images.is_empty() {
+            request["heldImages"] = json!(self.images);
+        }
+        self.add_web_fonts(&mut request);
+        self.add_image_viewport(&mut request);
+        page.call(&self.html, &request, size)
+    }
+
+    fn add_image_viewport(&self, request: &mut Value) {
+        if let Some(viewport) = self.image_viewport {
+            request["imageViewport"] =
+                json!([viewport.size[0], viewport.size[1], viewport.backing_scale]);
+        }
+    }
+
+    fn add_web_fonts(&self, request: &mut Value) {
+        if !self.web_fonts.is_empty() {
+            request["webFonts"] = json!(self.web_fonts);
+        }
+    }
+
+    pub fn describe(&self, page: &mut Session<'_>, size: [u32; 2]) -> Result<Description> {
+        if let Some(description) = &self.description {
+            return Ok(description.clone());
+        }
+        let reply = self.request(
+            page,
+            &json!({"op":"inspect","url":self.url,"tabTitleHint":true}),
+            size,
+        )?;
+        Self::describe_inspection(&reply)
+    }
+
+    fn describe_inspection(reply: &Value) -> Result<Description> {
+        let tab_title = reply["tabTitle"]
+            .as_str()
+            .ok_or("the engine returned no tab title")?;
+        Ok(Description {
+            scripts: Self::count_scripts(reply)?,
+            has_form: reply["hasForm"] == true,
+            tab_title: tab_title.to_owned(),
+        })
+    }
+
+    fn count_scripts(reply: &Value) -> Result<u64> {
+        let scripts = reply["scripts"]
+            .as_array()
+            .ok_or("the engine returned no script descriptors")?;
+        let modules = reply["modules"]
+            .as_u64()
+            .ok_or("the engine returned no module script count")?;
+        let handlers = reply["handlers"]
+            .as_bool()
+            .ok_or("the engine returned no event handler flag")?;
+        let classic = scripts
+            .iter()
+            .filter(|script| script["kind"] != "data")
+            .count();
+        Ok(u64::try_from(classic)? + modules + u64::from(handlers))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn script_layout_keeps_the_initial_image_viewport_on_resize() {
+        let mut document = Document {
+            remote: true,
+            ..Document::embedded("", "https://example.test/")
+        };
+        assert!(
+            document
+                .layout_options()
+                .unwrap()
+                .get("imageViewport")
+                .is_none()
+        );
+
+        document.image_viewport = Some(Viewport {
+            size: [2560, 1600],
+            backing_scale: 2,
+        });
+        let mut resized = json!({});
+        Viewport::unscaled([900, 600]).apply_script_layout(&document, &mut resized);
+        assert_eq!(resized["layout"]["imageViewport"], json!([2560, 1600, 2]));
+        assert!(resized["layout"].get("zoomUnit").is_none());
+    }
+}

@@ -12,6 +12,7 @@
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
+#include "native_coordinates.h"
 
 /* `flags` (issue 1031), as in native_window.m: for pointer kinds 2, 4 and 13, bits 0-3 the
    modifiers (1 Shift, 2 Super, 4 Alt, 8 Control), bits 8-15 the click count, bits 16-17 the
@@ -41,11 +42,7 @@ static void enqueue_flags(uint32_t kind, int32_t a, int32_t b, uint32_t flags) {
     if ((kind == 1 || kind == 3) && last->kind == kind) {
       last->a = a; last->b = b; last->flags = flags; return;
     }
-    if (kind == 11 && last->kind == 11) {
-      int64_t sum = (int64_t)last->a + a;
-      last->a = sum > INT32_MAX ? INT32_MAX : sum < INT32_MIN ? INT32_MIN : (int32_t)sum;
-      return;
-    }
+    if (kind == 11 && last->kind == 11 && ng_merge_wheel(&last->a, a)) return;
   }
   if (head + count == capacity && head) {
     memmove(events, events + head, count * sizeof(*events)); head = 0;

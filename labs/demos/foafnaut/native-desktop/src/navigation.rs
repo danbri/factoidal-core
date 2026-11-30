@@ -1,0 +1,848 @@
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::engine::Session;
+use crate::window::Event;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct History {
+    history: Value,
+    pub url: Option<String>,
+    pub can_back: bool,
+    pub can_forward: bool,
+}
+
+pub struct Destination {
+    pub url: String,
+    pub page: Option<String>,
+    pub profile_edit: Option<Value>,
+    pub history: Option<History>,
+    pub initiator: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+pub enum TabChange {
+    Open { active: usize },
+    Select { active: usize },
+    Close { index: usize, active: usize },
+    CloseWindow,
+}
+
+pub struct TabIntent {
+    pub change: TabChange,
+    pub destination: Option<Destination>,
+}
+
+fn tab_change(answer: &Value) -> Result<Option<TabChange>> {
+    Ok(serde_json::from_value(answer["tabChange"].clone())?)
+}
+
+enum Route {
+    Console,
+    Preference(Value),
+    Navigate(Destination),
+}
+
+pub enum LinkAction {
+    Console,
+    Preference(Value),
+    Navigate(Destination),
+    Tab(TabIntent),
+}
+
+pub enum NavigationEnd<'a> {
+    Loaded(&'a str),
+    Failed,
+    Stopped,
+}
+
+pub struct Browser {
+    pub history: History,
+    pub chrome: Option<Chrome>,
+    link_frame: u64,
+    viewport: [u32; 2],
+    scroll: u64,
+    displayed_scroll: u64,
+    find_shell: Value,
+    pub theme: Value,
+    press: Option<(i32, i32, u32, Value)>,
+    tabs: Value,
+    active: usize,
+    navigation: Value,
+    pub home: String,
+}
+
+impl Browser {
+    pub fn open(page: &mut Session<'_>, url: &str, scale: Option<u32>) -> Result<Self> {
+        let empty = json!({"entries":[],"index":0});
+        let history = push(page, &empty, url)?;
+        let mut browser = Self {
+            history,
+            chrome: scale.map(|scale| Chrome::new(url, scale)),
+            link_frame: 0,
+            viewport: [0, 0],
+            scroll: 0,
+            displayed_scroll: 0,
+            find_shell: Value::Null,
+            theme: Value::Null,
+            press: None,
+            tabs: json!([{}]),
+            active: 0,
+            navigation: Value::Null,
+            home: url.to_owned(),
+        };
+        if let Some(shell) = browser.shell() {
+            let answer = commit_focus(page, url, false, false)?;
+            if answer == "address"
+                && let Some(chrome) = &mut browser.chrome
+            {
+                chrome.focus(page, &shell, url)?;
+            }
+        }
+        Ok(browser)
+    }
+
+    pub fn set_tabs(&mut self, tabs: Value, active: usize) {
+        self.tabs = tabs;
+        self.active = active;
+    }
+
+    fn tab_count(&self) -> usize {
+        self.tabs.as_array().map_or(0, Vec::len)
+    }
+
+    pub fn switch_away(&mut self) {
+        self.press = None;
+        if let Some(chrome) = &mut self.chrome {
+            chrome.pressed = None;
+        }
+    }
+
+    pub fn shell(&self) -> Option<Value> {
+        let chrome = self.chrome.as_ref()?;
+        let mut data = chrome.field.clone();
+        data["focused"] = json!(chrome.focused);
+        data["canBack"] = json!(self.history.can_back);
+        data["canForward"] = json!(self.history.can_forward);
+        data["scale"] = json!(chrome.scale);
+        if !self.theme.is_null() {
+            data["theme"] = self.theme.clone();
+        }
+        data["scroll"] = json!(self.scroll);
+        data["tabs"] = self.tabs.clone();
+        data["active"] = json!(self.active);
+        data["loading"] = self.navigation["loading"].clone();
+        data["loadFailed"] = self.navigation["failed"].clone();
+        if let Some(fields) = self.find_shell.as_object() {
+            data.as_object_mut()
+                .expect("shell fields")
+                .extend(fields.clone());
+        }
+        Some(data)
+    }
+
+    pub fn set_find_shell(&mut self, fields: &Value) {
+        self.find_shell = fields.clone();
+    }
+
+    pub fn focus_find(&mut self, url: &str) {
+        let display = self.navigation["display"].as_str().unwrap_or(url);
+        if let Some(chrome) = &mut self.chrome {
+            chrome.reset(display);
+        }
+    }
+
+    pub fn begin_navigation(
+        &mut self,
+        page: &mut Session<'_>,
+        committed: &str,
+        target: &str,
+    ) -> Result<u64> {
+        let reply = self.navigation_reply(page, "start", 0, committed, target)?;
+        if reply["applied"] != true {
+            return Err("the engine could not start the navigation".into());
+        }
+        let serial = reply["serial"]
+            .as_u64()
+            .ok_or("missing navigation generation")?;
+        if let Some(chrome) = &mut self.chrome {
+            chrome.reset(reply["display"].as_str().ok_or("missing pending address")?);
+        }
+        self.navigation = reply;
+        Ok(serial)
+    }
+
+    pub fn finish_navigation(
+        &mut self,
+        page: &mut Session<'_>,
+        serial: u64,
+        committed: &str,
+        end: NavigationEnd<'_>,
+    ) -> Result<bool> {
+        let (action, target) = match end {
+            NavigationEnd::Loaded(url) => ("done", url),
+            NavigationEnd::Failed => ("failed", ""),
+            NavigationEnd::Stopped => ("stop", ""),
+        };
+        let reply = self.navigation_reply(page, action, serial, committed, target)?;
+        if reply["applied"] != true {
+            return Ok(false);
+        }
+        if action != "done"
+            && reply["resetField"] == true
+            && let Some(chrome) = &mut self.chrome
+        {
+            chrome.reset(
+                reply["display"]
+                    .as_str()
+                    .ok_or("missing committed address")?,
+            );
+        }
+        self.navigation = reply;
+        Ok(true)
+    }
+
+    fn navigation_reply(
+        &self,
+        page: &mut Session<'_>,
+        action: &str,
+        serial: u64,
+        committed: &str,
+        target: &str,
+    ) -> Result<Value> {
+        page.call(
+            "",
+            &json!({
+                "op":"shellPendingNavigation", "action":action, "serial":serial,
+                "url":target, "state":self.navigation, "committed":committed,
+                "typed":self.chrome.as_ref().is_some_and(|chrome| chrome.typed)
+            }),
+            [1, 1],
+        )
+    }
+
+    pub fn page_size(&self, page: &mut Session<'_>, size: [u32; 2]) -> Result<[u32; 2]> {
+        let Some(shell) = self.shell() else {
+            return Ok(size);
+        };
+        let answer = page.call(
+            "",
+            &json!({"op":"shellInfo","shell":shell,"width":size[0]}),
+            [1, 1],
+        )?;
+        let top = answer["full"].as_u64().ok_or("missing chrome height")?;
+        Ok([size[0], size[1].saturating_sub(u32::try_from(top)?).max(1)])
+    }
+
+    pub fn link_frame(&self) -> u64 {
+        self.link_frame
+    }
+
+    pub fn shown(&mut self, link_frame: u64, size: [u32; 2]) {
+        self.link_frame = link_frame;
+        self.viewport = size;
+        self.displayed_scroll = self.scroll;
+    }
+
+    pub fn rendered_scroll(&mut self, position: Option<u64>) {
+        if let Some(position) = position {
+            self.scroll = position;
+        }
+    }
+
+    pub fn displayed_shell(&self) -> Option<Value> {
+        let mut shell = self.shell()?;
+        shell["scroll"] = json!(self.displayed_scroll);
+        Some(shell)
+    }
+
+    pub fn committed(
+        &mut self,
+        page: &mut Session<'_>,
+        url: &str,
+        destination: Destination,
+    ) -> Result<()> {
+        self.history = match destination.history {
+            Some(history) => history,
+            None => push(page, &self.history.history, url)?,
+        };
+        if let Some(chrome) = &mut self.chrome {
+            let focus = commit_focus(page, url, chrome.focused, chrome.typed)?;
+            if focus == "page" {
+                chrome.reset(url);
+            } else if url == crate::document::BLANK_URL {
+                chrome.reset(url);
+                chrome.focus(page, &chrome.field.clone(), url)?;
+            }
+        }
+        self.link_frame = 0;
+        self.scroll = 0;
+        self.displayed_scroll = 0;
+        self.press = None;
+        Ok(())
+    }
+
+    pub fn input(
+        &mut self,
+        page: &mut Session<'_>,
+        url: &str,
+        base_url: &str,
+        event: &Event,
+    ) -> Result<Option<LinkAction>> {
+        if let Some(code) = command_for(page, event)? {
+            return Ok(history_destination(self.command(page, code)?)?.map(LinkAction::Navigate));
+        }
+        if event.kind == 14 {
+            self.press = None;
+        }
+        if self.link_frame == 0 {
+            return Ok(None);
+        }
+        let button = (event.flags >> 16) & 3;
+        if event.kind == 2 {
+            let target = page.native_link_hit(self.link_frame, event.a, event.b)?;
+            self.press = target["href"]
+                .is_string()
+                .then_some((event.a, event.b, button, target));
+            return Ok(None);
+        }
+        if event.kind != 4 {
+            return Ok(None);
+        }
+        let Some((x, y, pressed_button, pressed)) = self.press.take() else {
+            return Ok(None);
+        };
+        let click = page.call(
+            "",
+            &json!({
+                "op":"pointerUp","selection":[x,y,event.a,event.b],"clicks":(event.flags >> 8) & 255
+            }),
+            [1, 1],
+        )?;
+        if pressed_button != button
+            || click["action"] != "click"
+            || pressed != page.native_link_hit(self.link_frame, event.a, event.b)?
+        {
+            return Ok(None);
+        }
+        let platform = if cfg!(target_os = "macos") {
+            "mac"
+        } else {
+            "other"
+        };
+        let gesture = page.call(
+            "",
+            &json!({
+                "op":"linkGesture","tabChanges":true,"platform":platform,"button":button,"modifiers":event.flags & 15,
+                "active":self.active,"tabs":if self.chrome.is_some() { self.tab_count() } else { 0 }
+            }),
+            [1, 1],
+        )?;
+        let tab = tab_change(&gesture)?;
+        if gesture["gesture"] != "follow" && tab.is_none() {
+            return Ok(None);
+        }
+        let mut destination =
+            match route(page, url, base_url, "href", &pressed["href"], &self.home)? {
+                Some(Route::Navigate(destination)) => destination,
+                Some(Route::Preference(effect)) if gesture["gesture"] == "follow" => {
+                    return Ok(Some(LinkAction::Preference(effect)));
+                }
+                Some(Route::Console) if gesture["gesture"] == "follow" => {
+                    return Ok(Some(LinkAction::Console));
+                }
+                _ => return Ok(None),
+            };
+        destination.initiator = url.to_owned();
+        Ok(Some(match tab {
+            Some(change) => LinkAction::Tab(TabIntent {
+                change,
+                destination: Some(destination),
+            }),
+            None => LinkAction::Navigate(destination),
+        }))
+    }
+
+    pub fn form_input(
+        &self,
+        page: &mut Session<'_>,
+        url: &str,
+        base: &str,
+        nav: Value,
+        activated: bool,
+    ) -> Result<Option<LinkAction>> {
+        let mut answer = page.call(
+            "",
+            &json!({"op":"shellRoute","document":url,"base":base,"form":nav,
+                "activated":activated,"active":self.active,"storageRootForm":crate::settings::STORAGE_ROOT_FORM,
+                "tabs":if self.chrome.is_some() {self.tab_count()} else {0}}),
+            [1, 1],
+        )?;
+        if answer["route"] == "command" && answer["preference"].is_object() {
+            return Ok(Some(LinkAction::Preference(answer["preference"].take())));
+        }
+        let Some(mut destination) = route_destination(&answer) else {
+            return Ok(None);
+        };
+        destination.initiator = url.to_owned();
+        Ok(Some(match tab_change(&answer)? {
+            Some(change) => LinkAction::Tab(TabIntent {
+                change,
+                destination: Some(destination),
+            }),
+            None => LinkAction::Navigate(destination),
+        }))
+    }
+
+    pub fn command(&self, page: &mut Session<'_>, code: u64) -> Result<Value> {
+        command_answer(
+            page,
+            &self.history,
+            self.chrome.as_ref().is_some_and(|chrome| chrome.focused),
+            code,
+            self.active,
+            self.tab_count(),
+        )
+    }
+
+    pub fn address_input(
+        &mut self,
+        page: &mut Session<'_>,
+        url: &str,
+        base: &str,
+        event: &Event,
+        clipboard: &impl Clipboard,
+    ) -> Result<Option<ChromeOutcome>> {
+        if !matches!(event.kind, 2 | 4 | 5 | 9 | 10 | 14 | 16) {
+            return Ok(None);
+        }
+        let Some(shell) = self.shell() else {
+            return Ok(None);
+        };
+        let display = self.navigation["display"].as_str().unwrap_or(url);
+        let active = self.active;
+        let tab_count = self.tab_count();
+        let command = command_for(page, event)?
+            .map(|code| self.command(page, code))
+            .transpose()?;
+        let chrome = self.chrome.as_mut().expect("a shell has chrome");
+        let mut outcome = ChromeOutcome {
+            consumed: true,
+            ..ChromeOutcome::default()
+        };
+        if let Some(command) = command {
+            if let Some(change) = tab_change(&command)? {
+                outcome.tab = Some(TabIntent {
+                    change,
+                    destination: None,
+                });
+                return Ok(Some(outcome));
+            }
+            match command["action"].as_str() {
+                Some("focusAddress") => {
+                    chrome.focus(page, &shell, display)?;
+                    outcome.address_focused = true;
+                    outcome.redraw = true;
+                }
+                Some("console") => outcome.console = Some("toggle"),
+                Some("settings") => {
+                    if let Some(Route::Navigate(destination)) =
+                        route(page, url, base, "address", &json!(":settings"), &self.home)?
+                    {
+                        outcome.destination = Some(destination);
+                    }
+                }
+                Some("stop") if self.navigation["loading"] == true => {
+                    outcome.stop = true;
+                }
+                Some("find") => outcome.find = Some("open"),
+                Some("findNext") => outcome.find = Some("next"),
+                Some("findPrevious") => outcome.find = Some("previous"),
+                Some("back" | "forward" | "reload") => {
+                    outcome.destination = history_destination(command)?;
+                }
+                Some(action) if command["target"] == "address" => {
+                    if !chrome.focused {
+                        chrome.focus(page, &shell, display)?;
+                    }
+                    outcome.address_focused = true;
+                    let text = if action == "paste" {
+                        clipboard.read()
+                    } else {
+                        String::new()
+                    };
+                    let reply = edit(page, &chrome.field, action, &text)?;
+                    if let Some(text) = reply["clipboard"].as_str() {
+                        clipboard.write(text);
+                    }
+                    chrome.field = reply;
+                    chrome.typed = true;
+                    outcome.redraw = true;
+                }
+                _ => return Ok(None),
+            }
+            return Ok(Some(outcome));
+        }
+        if event.kind == 14 {
+            chrome.pressed = None;
+        }
+        if matches!(event.kind, 2 | 4) && event.a >= 0 && event.b >= 0 {
+            let hit = page.call(
+                "",
+                &json!({"op":"shellHit","tabChanges":true,"shell":shell,"width":self.viewport[0],"home":self.home,"x":event.a,"y":event.b}),
+                [1, 1],
+            )?;
+            let control = hit["control"].as_str();
+            if event.kind == 2 {
+                chrome.pressed = control
+                    .filter(|_| (event.flags >> 16) & 3 == 0)
+                    .map(str::to_owned);
+            } else {
+                let pressed = chrome.pressed.take();
+                if pressed.is_some() && pressed.as_deref() == control {
+                    match control {
+                        Some("reload") if hit["navigationAction"] == "stop" => {
+                            outcome.stop = true;
+                        }
+                        Some("address") => {
+                            chrome.focus(page, &shell, display)?;
+                            outcome.address_focused = true;
+                            outcome.redraw = true;
+                        }
+                        Some("find") => outcome.find = Some("open"),
+                        _ if hit.get("destination").is_some() => {
+                            outcome.destination = route_destination(&hit["destination"]);
+                        }
+                        Some(name @ ("back" | "forward" | "reload")) => {
+                            // Names are from shellHit. The existing native command ABI assigns
+                            // these three history commands the corresponding menu event codes.
+                            let code = match name {
+                                "back" => 6,
+                                "forward" => 7,
+                                _ => 8,
+                            };
+                            outcome.destination = history_destination(command_answer(
+                                page,
+                                &self.history,
+                                chrome.focused,
+                                code,
+                                active,
+                                tab_count,
+                            )?)?;
+                        }
+                        _ => {
+                            if let Some(change) = tab_change(&hit)? {
+                                outcome.tab = Some(TabIntent {
+                                    change,
+                                    destination: None,
+                                });
+                            }
+                        }
+                    }
+                }
+                if pressed.is_some() {
+                    return Ok(Some(outcome));
+                }
+            }
+            if control.is_some() {
+                return Ok(Some(outcome));
+            }
+            if chrome.focused && event.kind == 2 {
+                chrome.reset(display);
+                outcome.consumed = false;
+                outcome.redraw = true;
+                return Ok(Some(outcome));
+            }
+            return Ok(None);
+        }
+        if !chrome.focused {
+            return Ok(None);
+        }
+        if event.kind == 9 {
+            if let Some(text) = u32::try_from(event.a).ok().and_then(char::from_u32) {
+                chrome.typed = true;
+                chrome.field = page.call(
+                    "",
+                    &json!({"op":"shellText","shell":shell,"text":text}),
+                    [1, 1],
+                )?;
+            }
+        } else if let Some((key, modifiers)) = field_key(event) {
+            match key {
+                36 => match route(
+                    page,
+                    url,
+                    base,
+                    "address",
+                    &chrome.field["address"],
+                    &self.home,
+                )? {
+                    Some(Route::Navigate(destination)) => outcome.destination = Some(destination),
+                    Some(Route::Preference(effect)) => {
+                        chrome.reset(display);
+                        outcome.preference = Some(effect);
+                    }
+                    Some(Route::Console) => {
+                        chrome.reset(display);
+                        outcome.console = Some("open");
+                    }
+                    None => {}
+                },
+                53 => chrome.reset(display),
+                _ => {
+                    chrome.typed = true;
+                    chrome.field = page.call(
+                        "",
+                        &json!({"op":"shellKey","shell":shell,"key":key,"modifiers":modifiers}),
+                        [1, 1],
+                    )?
+                }
+            }
+        } else {
+            return Ok(None);
+        }
+        outcome.redraw = true;
+        Ok(Some(outcome))
+    }
+}
+
+#[derive(Default)]
+pub struct ChromeOutcome {
+    pub preference: Option<Value>,
+    pub find: Option<&'static str>,
+    pub address_focused: bool,
+    pub console: Option<&'static str>,
+    pub tab: Option<TabIntent>,
+    pub destination: Option<Destination>,
+    pub consumed: bool,
+    pub stop: bool,
+    pub redraw: bool,
+}
+
+pub trait Clipboard {
+    fn read(&self) -> String;
+    fn write(&self, text: &str);
+}
+
+pub struct Chrome {
+    field: Value,
+    focused: bool,
+    typed: bool,
+    scale: u32,
+    pressed: Option<String>,
+}
+
+impl Chrome {
+    fn new(url: &str, scale: u32) -> Self {
+        Self {
+            field: json!({"address":url}),
+            focused: false,
+            typed: false,
+            scale,
+            pressed: None,
+        }
+    }
+
+    fn reset(&mut self, url: &str) {
+        self.field = json!({"address":url});
+        self.focused = false;
+        self.typed = false;
+        self.pressed = None;
+    }
+
+    pub fn set_scale(&mut self, scale: u32) {
+        self.scale = scale;
+    }
+
+    fn focus(&mut self, page: &mut Session<'_>, shell: &Value, url: &str) -> Result<()> {
+        self.field = edit(page, shell, "focus", url)?;
+        self.focused = true;
+        Ok(())
+    }
+}
+
+fn commit_focus(page: &mut Session<'_>, url: &str, focused: bool, typed: bool) -> Result<Value> {
+    let mut answer = page.call(
+        "",
+        &json!({"op":"shellCommitFocus","url":url,"focused":focused,"typed":typed}),
+        [1, 1],
+    )?;
+    Ok(answer["focus"].take())
+}
+
+fn edit(page: &mut Session<'_>, shell: &Value, action: &str, text: &str) -> Result<Value> {
+    page.call(
+        "",
+        &json!({"op":"shellEdit","shell":shell,"action":action,"text":text}),
+        [1, 1],
+    )
+}
+
+fn command_answer(
+    page: &mut Session<'_>,
+    history: &History,
+    focused: bool,
+    code: u64,
+    active: usize,
+    tabs: usize,
+) -> Result<Value> {
+    page.call("", &json!({
+        "op":"command","tabChanges":true,"command":code,"history":history.history,"textScalePercent":100,"focused":focused,
+        "active":active,"tabs":tabs
+    }), [1, 1])
+}
+
+fn history_destination(answer: Value) -> Result<Option<Destination>> {
+    if !matches!(
+        answer["action"].as_str(),
+        Some("back" | "forward" | "reload")
+    ) {
+        return Ok(None);
+    }
+    let page = answer["page"].as_str().map(str::to_owned);
+    let history: History = serde_json::from_value(answer)?;
+    Ok(history.url.clone().map(|url| Destination {
+        url,
+        page,
+        profile_edit: None,
+        history: Some(history),
+        initiator: String::new(),
+    }))
+}
+
+fn route(
+    page: &mut Session<'_>,
+    document: &str,
+    base: &str,
+    kind: &str,
+    input: &Value,
+    home: &str,
+) -> Result<Option<Route>> {
+    let mut request = json!({"op":"shellRoute","origin":"","document":document,"base":base,"files":false,"home":home,"nativeProfile":true});
+    request[kind] = input.clone();
+    let mut answer = page.call("", &request, [1, 1])?;
+    if answer["route"] == "command" && answer["preference"].is_object() {
+        return Ok(Some(Route::Preference(answer["preference"].take())));
+    }
+    if answer["route"] == "page"
+        && answer["name"] == "console"
+        && answer["url"] == "foafnaut:console"
+    {
+        return Ok(Some(Route::Console));
+    }
+    Ok(route_destination(&answer).map(Route::Navigate))
+}
+
+fn route_destination(answer: &Value) -> Option<Destination> {
+    let page = match answer["route"].as_str()? {
+        "navigate" => None,
+        "page" => {
+            let name = answer["name"].as_str()?;
+            if !matches!(name, "settings" | "bookmarks" | "history" | "about") {
+                return None;
+            }
+            Some(name.to_owned())
+        }
+        _ => return None,
+    };
+    Some(Destination {
+        url: answer["url"].as_str()?.to_owned(),
+        page,
+        profile_edit: answer.get("profileEdit").cloned(),
+        history: None,
+        initiator: String::new(),
+    })
+}
+
+pub fn field_key(event: &Event) -> Option<(i32, i32)> {
+    if cfg!(target_os = "macos") && event.kind == 5 {
+        return Some((event.a, event.b));
+    }
+    if !cfg!(target_os = "linux") || event.kind != 16 {
+        return None;
+    }
+    // Translate SDL key symbols to the codes the existing shellKey wire takes.
+    let key = match event.a {
+        13 | 1_073_741_912 => 36, // Return, keypad Enter
+        9 => 48,                  // Tab
+        27 => 53,                 // Escape
+        8 => 51,                  // Backspace
+        127 => 117,               // Delete
+        1_073_741_904 => 123,     // Left
+        1_073_741_903 => 124,     // Right
+        1_073_741_898 => 115,     // Home
+        1_073_741_901 => 119,     // End
+        _ => return None,
+    };
+    Some((key, event.b))
+}
+
+fn push(page: &mut Session<'_>, history: &Value, url: &str) -> Result<History> {
+    let result = page.call(
+        "",
+        &json!({"op":"historyPush","history":history,"url":url}),
+        [1, 1],
+    )?;
+    Ok(serde_json::from_value(result)?)
+}
+
+fn command_for(page: &mut Session<'_>, event: &Event) -> Result<Option<u64>> {
+    if event.kind == 10 {
+        return Ok(u64::try_from(event.a).ok());
+    }
+    if cfg!(target_os = "macos") && event.kind == 5 {
+        let answer = page.call(
+            "",
+            &json!({
+                "op":"pageKey","key":event.a,"modifiers":event.b
+            }),
+            [1, 1],
+        )?;
+        return Ok(answer["command"].as_u64());
+    }
+    if !cfg!(target_os = "linux") || event.kind != 16 {
+        return Ok(None);
+    }
+    // SDL supplies a platform key code. Lean's key table assigns its command.
+    let key = match event.a {
+        1_073_741_904 => "ArrowLeft",
+        1_073_741_903 => "ArrowRight",
+        9 if event.b & 8 != 0 => "Tab",
+        1_073_741_899 if event.b & 8 != 0 => "PageUp",
+        1_073_741_902 if event.b & 8 != 0 => "PageDown",
+        49..=57 if event.b & 8 != 0 => {
+            const DIGITS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+            DIGITS[usize::try_from(event.a - 49)?]
+        }
+        97 if event.b & 8 != 0 => "a",
+        99 if event.b & 8 != 0 => "c",
+        102 if event.b & 8 != 0 => "f",
+        103 if event.b & 8 != 0 => "g",
+        106 if event.b & 8 != 0 => "j",
+        108 if event.b & 8 != 0 => "l",
+        116 if event.b & 8 != 0 => "t",
+        118 if event.b & 8 != 0 => "v",
+        119 if event.b & 8 != 0 => "w",
+        120 if event.b & 8 != 0 => "x",
+        121 if event.b & 8 != 0 => "y",
+        122 if event.b & 8 != 0 => "z",
+        _ => return Ok(None),
+    };
+    let modifier = [(1, "shift"), (8, "control"), (4, "alt"), (2, "command")]
+        .into_iter()
+        .filter_map(|(mask, token)| (event.b & mask != 0).then_some(token))
+        .collect::<Vec<_>>()
+        .join("+");
+    let answer = page.call(
+        "",
+        &json!({
+            "op":"keyCommand","platform":"other","modifier":modifier,"key":key
+        }),
+        [1, 1],
+    )?;
+    Ok(answer["command"].as_u64())
+}

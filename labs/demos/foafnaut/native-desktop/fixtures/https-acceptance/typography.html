@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Foafnaut typography parity</title>
+<style>
+body { margin: 0; background: #fff; color: #000; }
+#edge { width: 16px; height: 4px; background: #2068a0; }
+p { margin: 0; padding-left: 8px; height: 28px; font: 20px/28px sans-serif; }
+.serif { font-family: serif; }
+.mono { font-family: monospace; }
+#sans { background: #f1dddd; }
+#serif { background: #dcebd8; }
+#mono-narrow { background: #dde9f2; }
+#mono-wide { background: #f0e4c8; }
+#armenian { background: #ecddf1; }
+</style>
+<div id="edge"></div>
+<p><span id="sans">iiiiWWWW Font advance</span></p>
+<p class="serif"><span id="serif">iiiiWWWW Font advance</span></p>
+<p class="mono"><span id="mono-narrow">iiiiiiiiii</span></p>
+<p class="mono"><span id="mono-wide">WWWWWWWWWW</span></p>
+<p lang="hy"><span id="armenian">Բարի Բարի</span></p>
+</html>

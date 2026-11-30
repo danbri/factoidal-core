@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Foafnaut native input latency</title>
+<style>
+  body { margin: 0; }
+  button { display: block; width: 160px; height: 80px; }
+  #swatch { width: 120px; height: 100px; background-color: #b03030; }
+  #tiles { position: absolute; top: 0; left: 168px; width: 304px; font-size: 0; }
+  .tile { display: inline-block; width: 22px; height: 16px; margin: 1px; }
+</style>
+<button id="hit">Change colour</button>
+<div id="swatch"></div>
+<div id="tiles"></div>
+<script>
+  const colours = ['#aa4028', '#155c92', '#30654b', '#866239'];
+  const hit = document.getElementById('hit');
+  const swatch = document.getElementById('swatch');
+  const grid = document.getElementById('tiles');
+  const tiles = [];
+  for (let i = 0; i < 108; i++) {
+    const tile = document.createElement('span');
+    tile.className = 'tile';
+    grid.appendChild(tile);
+    tiles.push(tile);
+  }
+  let frame = 0;
+  function paint() {
+    frame++;
+    for (let i = 0; i < tiles.length; i++) {
+      tiles[i].style.backgroundColor = colours[(frame + i) % colours.length];
+    }
+  }
+  paint();
+  setInterval(paint, 16);
+  let clicks = 0;
+  hit.addEventListener('click', (event) => {
+    if (event.isTrusted) {
+      clicks++;
+      swatch.style.backgroundColor = clicks % 2 ? '#2050a0' : '#b03030';
+      hit.textContent = 'Clicks ' + clicks;
+    }
+  });
+</script>

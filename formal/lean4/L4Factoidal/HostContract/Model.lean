@@ -109,6 +109,7 @@ def ops : List OpSpec :=
     ⟨"epubReader", .query, []⟩,
     ⟨"nodeAt", .query, [.pointer]⟩, ⟨"selectedText", .query, []⟩, ⟨"findInPage", .query, []⟩,
     ⟨"printLayout", .query, [.print]⟩, ⟨"fontFaces", .query, []⟩, ⟨"fontRequests", .query, []⟩,
+    ⟨"bundledFonts", .query, []⟩,
     ⟨"droppedCSS", .query, []⟩, ⟨"subresource", .query, [.network]⟩, ⟨"sourcePage", .query, []⟩,
     ⟨"xmlStylesheet", .query, []⟩, ⟨"xslt", .query, []⟩, ⟨"press", .query, [.pointer]⟩,
     ⟨"pointerUp", .query, [.pointer]⟩, ⟨"pointerCursor", .query, [.pointer]⟩,
@@ -118,6 +119,7 @@ def ops : List OpSpec :=
     ⟨"graphPage", .query, []⟩, ⟨"sparqlPage", .query, []⟩, ⟨"sparqlInfo", .query, []⟩,
     ⟨"sparqlExplain", .query, []⟩, ⟨"wasmPage", .query, []⟩, ⟨"wasmInfo", .query, []⟩,
     ⟨"wasmSpecSample", .query, []⟩, ⟨"scriptPlan", .query, []⟩, ⟨"scriptChoices", .query, []⟩,
+    ⟨"torSettingsNote", .query, []⟩,
     ⟨"encodingChoices", .query, []⟩, ⟨"searchPage", .query, []⟩, ⟨"searchChoices", .query, []⟩,
     ⟨"searchSetting", .query, []⟩, ⟨"outsidePage", .query, []⟩,
     -- what a navigation response does (show or save as a download): decided from its headers
@@ -129,6 +131,8 @@ def ops : List OpSpec :=
     ⟨"shellContext", .query, [.pointer]⟩, ⟨"linkGesture", .query, [.pointer]⟩,
     ⟨"shellHit", .query, [.pointer]⟩, ⟨"shellActions", .query, []⟩, ⟨"shellSubmit", .query, []⟩,
     ⟨"shellLink", .query, []⟩, ⟨"shellRoute", .query, []⟩, ⟨"shellCommitFocus", .query, []⟩, ⟨"shellInfo", .query, []⟩,
+    ⟨"shellPendingNavigation", .query, []⟩, ⟨"stateProfile", .query, []⟩,
+    ⟨"findWindow", .query, [.keyboard]⟩, ⟨"desktopSettingsPage", .query, []⟩,
     ⟨"keyTable", .query, [.keyboard]⟩, ⟨"findEdit", .query, [.keyboard]⟩,
     -- counters and host facts
     ⟨"frameWork", .counter, []⟩, ⟨"imageInfo", .counter, []⟩, ⟨"cpuInfo", .counter, []⟩,
@@ -146,7 +150,7 @@ def namesDistinct : List String → Bool
   | n :: ns => !ns.contains n && namesDistinct ns
 
 #guard namesDistinct opNames
-#guard opNames.length == 78
+#guard opNames.length == 84
 
 /-- The kind of an operation; an unknown one is treated as `state` (compared least). -/
 def kindOf (name : String) : Kind := ((opSpec? name).map (·.kind)).getD .state
@@ -162,11 +166,20 @@ theorem cookies_contract : kindOf "cookies" = .query ∧ needsOf "cookies" = [] 
 /-- Page-commit focus is a pure answer to the navigation state; it needs no shell capability. -/
 theorem shellCommitFocus_contract : kindOf "shellCommitFocus" = .query ∧ needsOf "shellCommitFocus" = [] := by decide
 
+/-- The pending chrome reducer is a pure query over a host-held value. -/
+theorem shellPendingNavigation_contract :
+    kindOf "shellPendingNavigation" = .query ∧ needsOf "shellPendingNavigation" = [] := by decide
+
 /-- Kind: contract classification. Says: navigation changes the table of in-flight
 requests and requires the network capability. Does not say: which requests the engine permits. -/
 theorem navigation_contract : kindOf "navigation" = .state ∧ needsOf "navigation" = [.network] := by decide
 
 #print axioms navigation_contract
+/-- Kind: contract classification. Says: adding the Tor note needs no host capability.
+Does not say: how the host isolates the Tor worker. -/
+theorem torSettingsNote_contract : kindOf "torSettingsNote" = .query ∧ needsOf "torSettingsNote" = [] := by decide
+
+#print axioms torSettingsNote_contract
 #print axioms cookies_contract
 #print axioms shellCommitFocus_contract
 

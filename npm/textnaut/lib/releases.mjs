@@ -13,8 +13,11 @@ export const BUILDS = 'danbri/factoidal-builds';
 export const CORE = 'danbri/factoidal-core';
 const API = 'https://api.github.com';
 
-/** The pointer the macOS release lane keeps (schema darwin-status/1). HEAD is the default branch. */
-export const pointerUrl = (builds = BUILDS) => `https://raw.githubusercontent.com/${builds}/HEAD/latest/darwin-status.json`;
+/** The pointer the release lane keeps on its default branch. */
+export const pointerUrl = (builds = BUILDS, target = 'darwin-arm64') => {
+  const file = target === 'darwin-arm64' ? 'darwin-status' : `foafnaut-${target}`;
+  return `https://raw.githubusercontent.com/${builds}/HEAD/latest/${file}.json`;
+};
 /** A release file's download URL; it follows from the tag, so no asset list is needed. */
 export const assetUrl = (tag, name, builds = BUILDS) => `https://github.com/${builds}/releases/download/${tag}/${name}`;
 export const tagPattern = (target) => new RegExp(`^build-([0-9a-f]{12})-foafnaut-${target}$`);
@@ -77,16 +80,20 @@ export async function listReleases({ builds = BUILDS, fetchImpl = globalThis.fet
   return all;
 }
 
-/** The macOS lane's pointer, as a candidate {tag, sha12, publishedAt}, or undefined. Never throws. */
+/** A lane's pointer, as a candidate {tag, sha12, publishedAt}, or undefined. Never throws. */
 export async function readPointer({ builds = BUILDS, fetchImpl = globalThis.fetch, target = 'darwin-arm64' } = {}) {
-  if (target !== 'darwin-arm64') return undefined;
+  const native = target === 'native-darwin-arm64' || target === 'native-linux-x86_64';
+  if (!native && target !== 'darwin-arm64') return undefined;
   try {
-    const reply = await fetchImpl(pointerUrl(builds), { headers: { 'user-agent': 'foafnaut' }, redirect: 'follow' });
+    const reply = await fetchImpl(pointerUrl(builds, target), { headers: { 'user-agent': 'foafnaut' }, redirect: 'follow' });
     if (!reply.ok) return undefined;
     const status = await reply.json();
-    const r = status?.newest_release ?? status?.mac_release;
+    const r = native ? status : status?.newest_release ?? status?.mac_release;
     const m = typeof r?.tag === 'string' && tagPattern(target).exec(r.tag);
-    return m ? { tag: r.tag, sha12: m[1], publishedAt: r.published_at ?? '', fromPointer: true } : undefined;
+    if (!m) return undefined;
+    if (native && (r.set !== `foafnaut-${target}` || typeof r.source_commit !== 'string' ||
+      !/^[0-9a-f]{40}$/.test(r.source_commit) || !r.source_commit.startsWith(m[1]))) return undefined;
+    return { tag: r.tag, sha12: m[1], publishedAt: r.published_at ?? '', fromPointer: true };
   } catch {
     return undefined;
   }
@@ -128,7 +135,8 @@ export async function mainReleases({ target = 'darwin-arm64', builds = BUILDS, c
   }
   if (listing.error) {
     if (!pointer) throw listing.error;
-    notes.push(`${listing.error.message}; using the macOS lane's pointer alone`);
+    const lane = target === 'darwin-arm64' ? 'macOS lane' : `foafnaut-${target} release set`;
+    notes.push(`${listing.error.message}; using the ${lane}'s pointer alone`);
   }
   const candidates = [...byTag.values()].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt)).slice(0, maxCompare);
   if (pointer && !candidates.some((c) => c.tag === pointer.tag)) candidates.push(byTag.get(pointer.tag) ?? pointer);
@@ -138,8 +146,8 @@ export async function mainReleases({ target = 'darwin-arm64', builds = BUILDS, c
   const where = new Map(shas.map((s, i) => [s, settled[i]]));
   const failures = settled.filter((s) => s.status === 'rejected');
   if (failures.length === shas.length) {
-    // Nothing could be checked against main. The lane's pointer only ever names a main build.
-    if (!pointer) throw failures[0].reason;
+    // Keep the legacy macOS pointer fallback. Native installs always require an ancestry check.
+    if (!pointer || target !== 'darwin-arm64') throw failures[0].reason;
     notes.push(`${failures[0].reason.message}; using the macOS lane's pointer unchecked`);
     return { releases: [{ ...pointer, commit: undefined, committedAt: undefined, aheadBy: undefined }], current: undefined, notes };
   }

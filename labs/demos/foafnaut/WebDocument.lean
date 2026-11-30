@@ -1,6 +1,8 @@
 import WebRenderFontRequests
+import WebBundledFonts
 import L4Factoidal.Epub
 import L4Factoidal.DOM.OfXml
+import L4Factoidal.DOM.Forms
 import WebRenderScript
 import WebXslt
 import L4Factoidal.Syntax.IriResolve
@@ -20,6 +22,8 @@ import WebScripts
 import WebAudioRun
 import L4Factoidal.Net.Subresource
 import L4Factoidal.Net.Navigation
+import L4Factoidal.Net.NativeHttpCookies
+import L4Factoidal.Net.TorSetting
 import L4Factoidal.Prim.Bytes
 import L4Factoidal.Rendering.SfntProfile
 import L4Factoidal.FrameCost.Band
@@ -170,14 +174,30 @@ def suppliedImages (request : JSON.Json) : Except String (List (String × ByteAr
 /-- SVG `image` and HTML `img` references that the host must fetch, by key and URL,
 in document order. A page with more than `maxDocumentImages` gets the first ones;
 the others show their alt text. -/
-private def imageRequests (dom : DOM.Dom) (base : String) : Except String (List JSON.Json) := do
+private def imageRequests (dom : DOM.Dom) (base : String) (env : HTML.ImageSource.Env) : Except String (List JSON.Json) := do
   let svgKeys ← if dom.nodes.any (fun node => node.type == .element && node.ns == some DOM.svgNS) then do
       let (_,tree) ← WebRender.documentNamespaceTree dom
       pure (NativeSVG.imageKeys tree (some base))
     else pure []
-  let htmlKeys := (WebRender.htmlImageKeys dom (some base)).map (·.2)
+  let htmlKeys := (WebRender.htmlImageKeys dom (some base) env).map (·.2)
   let keys := ((svgKeys ++ htmlKeys).eraseDups.filter (!·.toLower.startsWith "data:")).take maxDocumentImages
   return keys.map fun key => .object [("key",.string key),("url",.string key)]
+
+/-- The physical viewport at resource discovery, and its device scale. Keep it with
+the document so laying the same bytes out after a resize still uses the fetched key. -/
+def imageSourceEnv (request : JSON.Json) : HTML.ImageSource.Env :=
+  match request.field? "imageViewport" with
+  | some (.array [.number w, .number h, .number scale]) =>
+    match w.toNat?, h.toNat?, scale.toNat? with
+    | some w, some h, some scale =>
+      if w == 0 || h == 0 || scale == 0 then WebRender.sourceEnv
+      else
+        let ratio : Rat := scale
+        { viewportW := (w : Rat) / ratio
+          viewportH := (h : Rat) / ratio
+          dpr := ratio }
+    | _, _, _ => WebRender.sourceEnv
+  | _ => WebRender.sourceEnv
 
 /-- The tree of `html` in the XML syntax (`xhtml`) or the HTML syntax. -/
 def parseFresh (html : String) (xhtml : Bool) : Except String DOM.Dom :=
@@ -424,17 +444,8 @@ def iconPrepare (bytes : ByteArray) (scale : Nat) : Except String JSON.Json := d
   return .object [("kind",.string "bitmap"),("width",.number (toString b.width)),("height",.number (toString b.height)),
     ("rgba",.string (NativeSVG.base64Bytes b.rgba))]
 
-/-- The text of the first HTML `title` element, with white space collapsed. -/
-def documentTitle (dom : DOM.Dom) : String := Id.run do
-  for id in dom.treeOrder 0 do
-    let n := dom.get id
-    if DOM.Dom.isHtmlElement n "title" then
-      let text := n.kids.foldl (fun acc kid =>
-        let child := dom.get kid
-        if child.type == .text then acc ++ child.data else acc) ""
-      let spaced := text.replace "\t" " " |>.replace "\n" " " |>.replace "\r" " "
-      return " ".intercalate ((spaced.splitOn " ").filter (· != ""))
-  return ""
+/-- The title used by inspection and reported by live script turns. -/
+abbrev documentTitle := WebRenderScript.documentTitle
 
 /-- The supplied source of a stylesheet `link`, none when the host supplied none. -/
 private def supplied (request : JSON.Json) (id : Nat) : Except String (Option String) := do
@@ -508,6 +519,9 @@ def importEdges (text : String) : List Rendering.ImportTree.Edge :=
   if (text.toLower.splitOn "@import").length < 2 then [] else
   (Rendering.SheetReader.imports text).map fun i => { url := i.url, wrap := wrapImport i }
 
+private def inlineStylesheet (n : DOM.Node) : Bool :=
+  DOM.Dom.isHtmlElement n "style" || (n.type == .element && n.ns == some DOM.svgNS && n.lname == "style")
+
 /-- The document's sheets in `env`, in tree order, each with the URL its own URLs resolve
 against (the document's base for a `style` element, the sheet's URL for a supplied one,
 CSS Values 4 §4.5.1), with the skip points of mode `m`: a `media` that can not be read, a
@@ -522,8 +536,7 @@ def sheetsIn (m : WebAccept.Mode) (dom : DOM.Dom) (request : JSON.Json) (env : R
   let mut ds : List WebAccept.Diagnostic := []
   for id in dom.treeOrder 0 do
     let n := dom.get id
-    let inline := DOM.Dom.isHtmlElement n "style" ||
-      (n.type == .element && n.ns == some DOM.svgNS && n.lname == "style")
+    let inline := inlineStylesheet n
     if !inline && !(stylesheet n && Rendering.CSS.hasAttribute n "href") then continue
     let (active,d) ← activeSheetIn m env n id
     ds := ds ++ d
@@ -841,14 +854,37 @@ def hasHandlerAttributes (dom : DOM.Dom) : Bool :=
     n.type == .element && n.attrs.any fun a =>
       a.ns.isNone && a.lname.length > 2 && a.lname.startsWith "on" && (a.lname.drop 2).all Char.isAlpha
 
-def inspectIn (m : WebAccept.Mode) (dom : DOM.Dom) (url : String) (scripting : Bool) :
+/-- Only a preflight for `fontFaces`. SheetReader removes comments before taking
+the literal at-rule name and lowercases it. Strings and other inactive occurrences
+may produce this hint without producing a face. -/
+private def sheetMayHaveWebFonts (source : String) : Bool :=
+  source.contains '@' &&
+    ((Rendering.SheetReader.stripComments source).toLower.splitOn "@font-face").length > 1
+
+theorem sheetMayHaveWebFonts_noAtRule (source : String) (h : source.contains '@' = false) :
+    sheetMayHaveWebFonts source = false := by
+  simp [sheetMayHaveWebFonts, h]
+
+#guard sheetMayHaveWebFonts "@FONT/**/-FACE { font-family: F; src: url(f.woff2) }"
+#guard !(sheetMayHaveWebFonts "@media screen { p { font-family: F } }")
+
+def inspectIn (m : WebAccept.Mode) (dom : DOM.Dom) (url : String) (scripting : Bool)
+    (webFontHint : Bool := false) (env : HTML.ImageSource.Env := WebRender.sourceEnv) :
     Except String (JSON.Json × List WebAccept.Diagnostic) := do
   let base := baseURL dom url
   let snapshot := WebRenderScript.snapshot dom
   let mut sheets : List JSON.Json := []
   let mut ds : List WebAccept.Diagnostic := []
+  let mut mayHaveWebFonts := false
+  let mut hasForm := false
   for id in dom.treeOrder 0 do
     let n := dom.get id
+    if !hasForm && DOM.Forms.isHtml dom id ["input", "button", "textarea", "select"] &&
+        !(DOM.Dom.isHtmlElement n "input" && (attr n "type").toLower == "hidden") &&
+        (DOM.Forms.formOwner dom id).isSome && !DOM.Forms.disabledControl dom id then
+      hasForm := true
+    if webFontHint && !mayHaveWebFonts && inlineStylesheet n then
+      mayHaveWebFonts := sheetMayHaveWebFonts ((dom.textContent id).getD "")
     -- The host fetches the sheets of the screen and of print: it prints the page it shows.
     if stylesheet n && Rendering.CSS.hasAttribute n "href" then
       let (fetch,d) ← fetchSheetIn m n id
@@ -864,16 +900,19 @@ def inspectIn (m : WebAccept.Mode) (dom : DOM.Dom) (url : String) (scripting : B
   let modules := if scripting then (records.filter (fun s => str s "kind" == "module")).length else 0
   let scripts := scripts.map fun script =>
     match script with
-    | .object fields => .object (fields ++ [("url",.string (Syntax.resolveIri base (str script "src")))])
+    | .object fields => JSON.Json.object (fields ++ [("url",.string (Syntax.resolveIri base (str script "src")))])
     | other => other
-  return (.object [("nodes",(snapshot.field? "nodes").getD (.array [])),
+  let fontHint : List (String × JSON.Json) :=
+    if mayHaveWebFonts then [("mayHaveWebFonts",.bool true)] else []
+  let formHint : List (String × JSON.Json) := if hasForm then [("hasForm",.bool true)] else []
+  return (JSON.Json.object ([("nodes",(snapshot.field? "nodes").getD (.array [])),
     ("scripts",.array scripts),("modules",.number (toString modules)),
     -- An event handler content attribute (HTML §8.1.8.1) is page script too: `<body onload>`
     -- runs with no script element, so the host starts a script session for it.
     ("handlers",.bool (scripting && hasHandlerAttributes dom)),
-    ("stylesheets",.array sheets.reverse),("images",.array (← imageRequests dom base)),
+    ("stylesheets",.array sheets.reverse),("images",.array (← imageRequests dom base env)),
     ("baseURL",.string base),("title",.string (documentTitle dom)),
-    ("icon",match iconURL dom base with | some url => .string url | none => .null)],ds ++ d)
+    ("icon",match iconURL dom base with | some url => .string url | none => .null)] ++ fontHint ++ formHint),ds ++ d)
 
 /-- The URLs of the sheets that the page's sheets import, at any depth through the sheets
 the request gives (`imported`), and that it does not give: what a host fetches next
@@ -917,21 +956,51 @@ def backgroundImageRequests (dom : DOM.Dom) (url : String) (request : JSON.Json)
   ((texts ++ given).flatMap fun (b,t) => backgroundUrlsOf b t).eraseDups.filter
     (!·.toLower.startsWith "data:") |>.take maxBackgroundImages
 
+/-- A possible font face in the sheet text already supplied by the host. -/
+private def suppliedWebFontHint (request : JSON.Json) (field : String) : Bool :=
+  match request.field? field with
+  | some (.array items) => items.any fun item =>
+    match item.field? "source" with
+    | some (.string source) => sheetMayHaveWebFonts source
+    | _ => false
+  | _ => false
+
 /-- What the host fetches for a page, in the mode of `request`. In liberal mode the answer
 has `diagnostics`, the skips (`WebAccept.Diagnostic.json`), when there are any. With sheets
 that import others, `imports`: the URLs of the imported sheets the request does not give.
-With background images in its sheets or styles, `backgroundImages` (`{key,url}`). -/
+With background images in its sheets or styles, `backgroundImages` (`{key,url}`).
+With `webFontHint: true`, `mayHaveWebFonts` says whether a sheet could contain a font-face rule.
+`tabTitleHint` asks for the bounded title used by a tab strip. `hasForm` is included
+when the document has an enabled, visible-kind form control. -/
 def inspect (dom : DOM.Dom) (url : String) (request : JSON.Json := .object []) : Except String JSON.Json := do
-  let (answer,ds) ← WebAccept.accept (WebAccept.mode request) fun m => inspectIn m dom url (scripting request)
+  let webFontHint := request.field? "webFontHint" == some (.bool true)
+  let (answer,ds) ← WebAccept.accept (WebAccept.mode request) fun m =>
+    inspectIn m dom url (scripting request) webFontHint (imageSourceEnv request)
+  let needsHint := webFontHint && answer.field? "mayHaveWebFonts" != some (.bool true)
   let lacking := importsLacking dom url request
   let backgrounds := backgroundImageRequests dom url request
-  let more : List (String × JSON.Json) :=
+  let tabTitle : List (String × JSON.Json) :=
+    match request.field? "tabTitleHint", answer.field? "title" with
+    | some (.bool true), some (.string title) => [("tabTitle",.string (title.take 256).toString)]
+    | _, _ => []
+  let more : List (String × JSON.Json) := tabTitle ++
     (if lacking.isEmpty then [] else [("imports",.array (lacking.map fun u => .object [("url",.string u)]))]) ++
     (if backgrounds.isEmpty then [] else [("backgroundImages",.array (backgrounds.map fun u => .object [("key",.string u),("url",.string u)]))]) ++
-    (if ds.isEmpty then [] else [("diagnostics",WebAccept.diagnosticsJSON ds)])
+    (if ds.isEmpty then [] else [("diagnostics",WebAccept.diagnosticsJSON ds)]) ++
+    (if needsHint then
+      [("mayHaveWebFonts",.bool (suppliedWebFontHint request "resources" || suppliedWebFontHint request "imported"))]
+    else [])
   match answer with
   | .object fields => return .object (fields ++ more)
   | _ => return answer
+
+#guard ((inspect (DOM.parseHtmlDocument "<style>@FONT/**/-FACE { font-family: F; src: url(f.woff2) }</style>")
+  "https://example.test/" (.object [("webFontHint",.bool true)])).toOption.bind
+  (·.field? "mayHaveWebFonts")) == some (.bool true)
+
+#guard ((inspect (DOM.parseHtmlDocument "<p>@font-face is a CSS rule</p>")
+  "https://example.test/" (.object [("webFontHint",.bool true)])).toOption.bind
+  (·.field? "mayHaveWebFonts")) == some (.bool false)
 
 private def float (j : JSON.Json) : Except String Float :=
   match j with
@@ -974,7 +1043,8 @@ private def history (request : JSON.Json) : Except String WebHistory.History := 
 private def historyFields (h : WebHistory.History) (url : Option String) : List (String × JSON.Json) :=
   [("history",.object [("entries",.array (h.entries.toList.map .string)),("index",.number (toString h.index))]),
    ("url",match url with | some value => .string value | none => .null),
-   ("canBack",.bool h.canBack),("canForward",.bool h.canForward)]
+   ("canBack",.bool h.canBack),("canForward",.bool h.canForward)] ++
+  (url.map WebShell.desktopPageFields).getD []
 
 /-! ### Press acknowledgement (issue 1268)
 
@@ -1052,6 +1122,54 @@ theorem pickIn_eq (links : Option (String × List Rendering.LinkRegion)) (valid 
   · rfl
   · revert h; cases decodeKept links regions with
     | mk l r => cases r <;> intro h <;> simp only at h <;> rw [← h] <;> rfl
+
+/-- A native plain frame's typed links in window coordinates. -/
+structure NativeLinkFrame where
+  token : Nat
+  width : Nat
+  height : Nat
+  regions : List Rendering.LinkRegion
+
+structure NativeLinkFrames where
+  latest : Option NativeLinkFrame := none
+  presented : Option NativeLinkFrame := none
+  serial : Nat := 0
+
+def NativeLinkFrames.find (frames : NativeLinkFrames) (token : Nat) : Option NativeLinkFrame :=
+  (frames.latest.filter (·.token == token)).orElse fun _ =>
+    frames.presented.filter (·.token == token)
+
+/-- Issue a token after a plain render succeeds. A render tells us which
+previous frame the window actually presented, so the last visible frame
+survives even when this new frame cannot be presented. -/
+def NativeLinkFrames.issue (frames : NativeLinkFrames) (previous width height : Nat)
+    (regions : List Rendering.LinkRegion) : NativeLinkFrames :=
+  let serial := frames.serial + 1
+  { serial, latest := some ⟨serial,width,height,regions⟩
+    presented := if previous == 0 then none
+      else (frames.find previous).orElse fun _ => frames.presented }
+
+def NativeLinkFrame.hit (frame : NativeLinkFrame) (x y : Float) : String :=
+  if !x.isFinite || !y.isFinite || x < 0 || y < 0 ||
+      x >= Float.ofNat frame.width || y >= Float.ofNat frame.height then "null"
+  else Rendering.Links.targetJSON (Rendering.hitLink frame.regions x y)
+
+/-- The host supplies the token of the frame it actually presented. At
+the first click this can already be the latest issue, before a new render
+has acknowledged that presentation. -/
+def NativeLinkFrames.hit (frames : NativeLinkFrames) (token : Nat) (x y : Float) : String :=
+  if token == 0 then "null"
+  else ((frames.find token).map fun f => f.hit x y).getD "null"
+
+theorem NativeLinkFrames.hit_stale (frames : NativeLinkFrames) (token : Nat) (x y : Float)
+    (h : frames.find token = none) : frames.hit token x y = "null" := by
+  simp [NativeLinkFrames.hit, h]
+
+theorem NativeLinkFrames.issue_retains_presented (frames : NativeLinkFrames)
+    (previous width height : Nat) (regions : List Rendering.LinkRegion) (frame : NativeLinkFrame)
+    (h : frames.find previous = some frame) (nonzero : previous ≠ 0) :
+    (frames.issue previous width height regions).presented = some frame := by
+  simp [NativeLinkFrames.issue, h, nonzero]
 
 /-- The answer to `press`: `control` for a chrome control; `sourceNode` and `href` for a
 link of the page layer (`linksText` or `links`, in band rows, as the frame answered them, picked at
@@ -1152,6 +1270,19 @@ def textZoomAnswer (request : JSON.Json) : Except String String := do
     ("min",n (WebSelection.unitPercent WebSelection.minPercent unit)),("max",n (WebSelection.unitPercent WebSelection.maxShown unit)),
     ("step",n WebSelection.textStep)] ++ refused)).toString
 
+private def tabChangeFields (change : Option WebHistory.TabChange) : List (String × JSON.Json) :=
+  let number := fun (n : Nat) => JSON.Json.number (toString n)
+  let fields : List (String × JSON.Json) := match change with
+    | none => []
+    | some (.openTab active) => [("action",.string "open"),("active",number active)]
+    | some (.select active) => [("action",.string "select"),("active",number active)]
+    | some (.close index active) => [("action",.string "close"),("index",number index),("active",number active)]
+    | some .closeWindow => [("action",.string "closeWindow")]
+  if fields.isEmpty then [] else [("tabChange",.object fields)]
+
+private def wantsTabChanges (request : JSON.Json) : Bool :=
+  request.field? "tabChanges" == some (.bool true)
+
 /-- Input decisions need no document, so they do not parse one. -/
 private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : String) (request : JSON.Json) : ExceptT String M (Option String) := do
   if op == "textZoom" then return some (← textZoomAnswer request)
@@ -1176,7 +1307,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
       | some n => [("scrollTo",JSON.Json.number (toString n))] | none => []
     let fields := [("action",JSON.Json.string action)] ++
       (if WebShell.addressCommands.contains action then [("target",JSON.Json.string target)] else []) ++
-      [("textScalePercent",.number (toString (WebSelection.commandPercent command percent (zoomUnit request))))] ++ tab ++ scrollTo
+      [("textScalePercent",.number (toString (WebSelection.commandPercent command percent (zoomUnit request))))] ++ tab ++ scrollTo ++
+      (if wantsTabChanges request then tabChangeFields (WebHistory.commandTabChange command (nat "active") (nat "tabs")) else [])
     if (request.field? "history").isNone then return some (JSON.Json.object fields).toString
     let (next,url) := WebHistory.apply command (← history request)
     return some (JSON.Json.object (fields ++ historyFields next url)).toString
@@ -1190,14 +1322,27 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     return some (JSON.Json.object [("setting",.string value),("name",.string (WebRenderScript.engineName value))]).toString
   if op == "scriptPlan" then
     let scripts := match request.field? "scripts" with | some (.number n) => n.toNat?.getD 0 | _ => 0
-    return some (WebRenderScript.plan (str request "setting") scripts (str request "host" "native")
-      (str request "unavailable") (str request "failure")).json.toString
+    let inputOnly := scripts == 0 && request.field? "formInput" == some (.bool true)
+    return some (if inputOnly then WebRenderScript.formInputPlan
+      else WebRenderScript.plan (str request "setting") scripts (str request "host" "native")
+        (str request "unavailable") (str request "failure")).json.toString
   -- The default encoding of pages that declare none (WebState.encodingSetting, the
   -- settings page section).
   if op == "encodingSetting" then
     return some (JSON.Json.object [("setting",.string (WebState.encodingSetting (str request "setting")))]).toString
   if op == "encodingChoices" then
     return some (JSON.Json.object [("html",.string (WebState.encodingChoicesHTML (str request "setting") (str request "locale")))]).toString
+  if op == "desktopSettingsPage" then
+    let available : Net.TlsSetting.Availability :=
+      {nativeRustls := request.field? "nativeRustls" == some (.bool true)}
+    let profile := request.field? "profile" == some (.bool true)
+    let theme := (WebState.themeChoice (str request "theme")).getD "next"
+    let form := request.field? "storageRootForm" == some (.bool true)
+    let html := Net.TorSetting.withIsolationNote (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form)
+    return some (JSON.Json.object [("source",.string html)]).toString
+  if op == "torSettingsNote" then
+    let some (.string source) := request.field? "source" | throw "settings source required"
+    return some (JSON.Json.object [("html",.string (Net.TorSetting.withIsolationNote source))]).toString
   if op == "scriptChoices" then
     return some (JSON.Json.object [("html",.string (WebRenderScript.choicesHTML (str request "setting") (str request "host" "native")))]).toString
   -- The tab icon from the bytes of an icon resource (`iconPrepare`).
@@ -1216,16 +1361,24 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let answer := WebHistory.keyCommand (str request "platform" "") (str request "modifier" "") (str request "key" "")
     return some (JSON.Json.object [("command",match answer with
       | some value => .number (toString value) | none => .null)]).toString
+  if op == "shellPendingNavigation" then return some (WebShell.pendingNavigationAnswer request).toString
   if op == "shellHit" then
     let shell := WebShell.Shell.ofJson ((request.field? "shell").getD .null)
     let some (.number x) := request.field? "x" | throw "x required"
     let some (.number y) := request.field? "y" | throw "y required"
     let some (.number width) := request.field? "width" | throw "width required"
     let control := WebShell.hit shell (width.toNat?.getD 1) (x.toNat?.getD 0) (y.toNat?.getD 0)
+    let tab := if wantsTabChanges request then
+      tabChangeFields (control.bind fun name => WebHistory.controlTabChange name shell.active shell.tabs.size) else []
     -- `how` (tap, hold or context) and `touch`: whether this press opens the address menu.
-    return some (JSON.Json.object [("control",match control with
-      | some name => .string name | none => .null),
-      ("menu",.bool (WebShell.opensMenu control (str request "how" "tap") (request.field? "touch" == some (.bool true))))]).toString
+    let menu := WebShell.opensMenu control (str request "how" "tap") (request.field? "touch" == some (.bool true))
+    let stop := WebShell.navigationControl shell control
+    let navigation := if stop.isEmpty then [] else [("navigationAction",.string stop)]
+    let destination := match WebShell.desktopControlRoute control (str request "home") with
+      | some route => [("destination", WebShell.routeJson route)]
+      | none => []
+    return some (JSON.Json.object ([("control",match control with
+      | some name => .string name | none => .null), ("menu",.bool menu)] ++ tab ++ navigation ++ destination)).toString
   -- The address menu's action table (WebShell.menuActions): the buttons in CSS px and the
   -- text Copy writes. Empty with the menu closed; an engine without the op has no menu.
   if op == "shellActions" then
@@ -1277,6 +1430,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let modifiers := match request.field? "modifiers" with | some (.number m) => m.toNat?.getD 0 | _ => 0
     let (query,step) := WebShell.findEdit (str request "query") typed code modifiers
     return some (JSON.Json.object [("query",.string query),("step",.string step.name)]).toString
+  if op == "findWindow" then return some (← WebShell.findWindow request).toString
   if op == "shellText" then
     return some (WebShell.Shell.ofJson ((request.field? "shell").getD .null) |>.typed (str request "text")).editJson.toString
   if op == "shellKey" then
@@ -1306,7 +1460,10 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   -- What a press does by its button and modifiers (issue 1031): follow, a tab, or the menu.
   if op == "linkGesture" then
     let num (k : String) : Nat := match request.field? k with | some (.number n) => n.toNat?.getD 0 | _ => 0
-    return some (JSON.Json.object [("gesture",.string (WebShell.linkGesture (str request "platform" "other") (num "button") (num "modifiers")))]).toString
+    let gesture := WebShell.linkGesture (str request "platform" "other") (num "button") (num "modifiers")
+    let change := if wantsTabChanges request && (gesture == "backgroundTab" || gesture == "foregroundTab") then
+      WebHistory.openTab (num "active") (num "tabs") (gesture == "foregroundTab") else none
+    return some (JSON.Json.object ([("gesture",.string gesture)] ++ tabChangeFields change)).toString
   if op == "shellSubmit" then return some (WebShell.submit (str request "address")).json.toString
   -- Where the keyboard focus goes when a page commits (issue 1077): "page" or "address".
   if op == "shellCommitFocus" then
@@ -1323,14 +1480,49 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   -- Where a link or an address goes (WebRoute; owner, 2026-11-08): the final action, which
   -- the hosts do with no URL test of their own. `origin` is the site the browser loads
   -- pages from ("" for every site), `pages` its folder of pages, `files` whether it reads
-  -- local files, `base` the address of the page the link is on.
+  -- local files, and `base` the URL used to resolve a relative link. When the host supplies
+  -- `document`, settings authority uses that committed document identity.
   -- `outside` is the address whose Outside page the tab shows ("" for any other page), so a
   -- link to it is that page's button; `search` is the search engine chosen in Settings.
   if op == "shellRoute" then
     let site : WebRoute.Site := {origin := str request "origin",pages := str request "pages",files := (request.field? "files" == some (.bool true)),outside := str request "outside"}
+    if let some form := request.field? "form" then
+      let document := str request "document"
+      let base := str request "base"
+      let method := str form "method"
+      let target := str form "target"
+      let url := str form "url"
+      let activated := request.field? "activated" == some (.bool true)
+      if request.field? "storageRootForm" == some (.bool true) then
+        if let some root := WebRoute.storageRootForm site document base url method target activated then
+          let preference : JSON.Json := .object [("action",.string "storageRoot"),
+            ("argument",.string root),("refreshSettings",.bool true)]
+          return some (JSON.Json.object [("route",.string "command"),("preference",preference)]).toString
+      let nat := fun (name : String) => match request.field? name with
+        | some (.number n) => n.toNat?.getD 0
+        | _ => 0
+      let some (route,change) := WebRoute.nativeFormRoute site document base url method target
+        activated (nat "active") (nat "tabs") | return some "{}"
+      let .object fields := WebShell.routeJson route | return some "{}"
+      return some (JSON.Json.object (fields ++ tabChangeFields change)).toString
     let route := match request.field? "address" with
       | some (.string address) => WebShell.routeAddress {site with outside := ""} (str request "base") address (str request "search")
-      | _ => WebRoute.routeAddress site (str request "base") (str request "href")
+      | _ => match request.field? "document" with
+        | some (.string document) => WebRoute.routeAddressFromDocument site document (str request "base") (str request "href")
+        | _ => WebRoute.routeAddress site (str request "base") (str request "href")
+    let route := match route with
+      | .command "home" "" => (WebShell.desktopHomeRoute (str request "home")).getD route
+      | _ => route
+    if request.field? "nativeProfile" == some (.bool true) then
+      if let .command name argument := route then
+        let typed := match request.field? "address" with | some (.string _) => true | _ => false
+        let onSettings := WebShell.desktopPageName (str request "document") == some "settings"
+        if let some effect := WebState.themeCommand typed onSettings name argument then
+          return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
+        if let some action := WebState.profileEdit typed name then
+          return some (JSON.Json.object [("route", .string "page"), ("name", .string "bookmarks"),
+            ("url", .string (WebRoute.pageURL {} "bookmarks")),
+            ("profileEdit", .object [("action", .string action), ("argument", .string argument)])]).toString
     return some (WebShell.routeJson route).toString
   -- Words typed in the address bar (owner, 2026-11-16: no default search engine). The page
   -- `foafnaut:search/WORDS`, from the stored `resources` and the open `tabs` the host passes:
@@ -1358,6 +1550,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   if let some answer ← WebGesture.op op request then return some answer
   -- WebAssembly run by Lean's own engine, WasmVM (WebWasm; issue 1244).
   if let some answer ← WebWasm.op op request then return some answer
+  if op == "stateProfile" then return some (← WebState.profileTransaction request)
   -- Bookmarks, history, settings and tabs as LWS resources (WebState; browser_state_test.ts).
   if let some answer ← WebState.op op request then return some answer
   -- The SPARQL planner drawn as live debug (WebSparql; owner, 2026-11-08).
@@ -1783,11 +1976,13 @@ structure PlainKey where
   shell : Option WebShell.Shell
   width : Nat
   height : Nat
+  scrollContent : Nat
   fonts : List (String × String)
   live : Bool
   form : Nat × Nat
   checks : Bool
   tree : Bool
+  nativeLinks : Bool
   deriving BEq
 
 /-- The chrome layer of a layers answer. -/
@@ -1796,15 +1991,32 @@ def chromeArtifact (shell : WebShell.Shell) (page : Rendering.Scene) (width : Na
     (form : NativeSVG.DataForm) (checks tree : Bool) : Except String (String × Array ByteArray) :=
   WebRender.artifactWith (chromeLayer shell page width addressFont) #[] face live form checks tree
 
+/-- The exact link motion used by the plain composite. Here only the
+links move, so a native frame need not render the chrome twice. -/
+def plainLinkRegions (scene : Rendering.Scene) (shell : Option WebShell.Shell)
+    (width : Nat) : Array Rendering.LinkRegion :=
+  match shell with
+  | none => scene.links
+  | some s =>
+    let offset := Float.ofNat (WebShell.height s width) - Float.ofNat s.scroll
+    Rendering.moveLinks (· + offset) scene.links
+
+theorem plainLinkRegions_compose (scene : Rendering.Scene) (shell : WebShell.Shell)
+    (width height : Nat) (font : WebShell.AddressFont) :
+    plainLinkRegions scene (some shell) width = (WebShell.compose shell scene width height font).links := rfl
+
 /-- The answer of a render with no layers: the page near the scroll with the marks, under the
 chrome when there is a shell. -/
 def plainArtifact (scene : Rendering.Scene) (marks : List Rendering.Node) (shell : Option WebShell.Shell)
     (width height : Nat) (addressFont : WebShell.AddressFont) (boxes : Array Rendering.Layout.Box)
-    (face : Option Rendering.FontProvider.Face) (live : Bool) (form : NativeSVG.DataForm) (checks tree : Bool) :
+    (face : Option Rendering.FontProvider.Face) (live : Bool) (form : NativeSVG.DataForm)
+    (checks tree : Bool) (scrollContent : Nat := 0) (nativeLinks : Bool := false) :
     Except String (String × Array ByteArray) :=
   let scrolled := Float.ofNat ((shell.map (·.scroll)).getD 0)
   let near := nearNodes (scrolled-512) (scrolled+Float.ofNat height+512) scene.tree
-  let page := {scene with tree := near ++ marks}
+  let indicator := if scrollContent == 0 then [] else
+    (shell.map fun s => WebShell.scrollIndicator s width (height - WebShell.height s width) scrollContent).getD []
+  let page := {scene with tree := near ++ marks ++ indicator, links := if nativeLinks then #[] else scene.links}
   WebRender.artifactWith (WebPaint.cull (match shell with
     | some value => WebShell.compose value page width height addressFont
     | none => page)) boxes face live form checks tree
@@ -2337,6 +2549,22 @@ def madeWants (g : Rendering.FontFaceRule.Generic) (held : List String) (made : 
 def madeWantsSerif (held : List String) (made : Except String (DOM.Dom × Array Rendering.CSS.Computed)) : Bool :=
   madeWants .serif held made
 
+/-- Text from the parsed tree, so numeric and named references agree with layout.
+Raw template, style and script data cannot request a page font. -/
+def bundledFontRuns (dom : DOM.Dom) : Array String := Id.run do
+  let mut runs := #[]
+  for id in dom.treeOrder 0 do
+    let node := dom.get id
+    if node.type == .text && !node.data.all Char.isWhitespace &&
+        !Rendering.SfntProfile.inUnrendered dom id then
+      runs := runs.push node.data
+  return runs
+
+private def bundledFontAnswer (requested : Array WebBundledFonts.Resource) : String :=
+  (JSON.Json.object [("fonts",.array (requested.toList.map fun resource =>
+    JSON.Json.object [("path",.string resource.path),("family",.string resource.family),
+      ("sha256",.string resource.sha256),("mode",.number (toString resource.mode))]))]).toString
+
 /-- The layout of `dom` with a cascade already made for it (`made`, from
 `Generated.styled`): what `Layout.renderWithStyles` does after its own cascade. -/
 def drawMade (dom : DOM.Dom) (made : DOM.Dom × Array Rendering.CSS.Computed) (font : Rendering.Layout.FontProfile)
@@ -2546,7 +2774,7 @@ page with no animation sends no such field and its key is as before. `partialNot
 no "Partial page" note, `layOutDOMIn`) is the WPT reftest runner's; it was missing from this
 list on 2026-11-22 and the note stayed in its pictures. -/
 def layoutFields : List String := ["commands","resources","images","heldImages","url","syntax","fontData","textScalePercent","graphModel",
-  "visited","media","liberal","scripting","resourceFailures","zoomUnit","webFonts","animated","imported","partialNote"]
+  "visited","media","liberal","scripting","resourceFailures","zoomUnit","imageViewport","webFonts","animated","imported","partialNote"]
 
 /-- The request with only `layoutFields`, in that order. -/
 def layoutRequest (request : JSON.Json) : JSON.Json :=
@@ -2588,6 +2816,9 @@ structure Laid where
   textScale : Float := 1
   state : Rendering.CSS.ElementState := {}
   styles : Thunk (Except String (Array Rendering.CSS.Computed)) := Thunk.pure (.ok #[])
+  /-- Laid-out page height in backing rows. A host that needs scrolling forces it
+  once for this layout. -/
+  scrollRows : Thunk Nat := Thunk.pure 0
   /-- The node tree of a page with shadow trees, whose `dom` is its flat tree. -/
   treeScope : Option Rendering.CSS.TreeScope := none
   /-- What liberal mode skipped (`WebAccept`); empty in strict mode. -/
@@ -2718,18 +2949,19 @@ the document with no SVG at all (`WebRender.makeReplacedNoSvg`). Its type has no
 liberal mode no SVG content refuses the page (`liberalSvg_ok`, `liberalSvg_noSvg`). -/
 def liberalSvg (kept : Kept) (dom : DOM.Dom) (documentURL : Option String)
     (images : List (String × ByteArray)) (svgFonts : Array Rendering.SfntProfile.Font)
-    (cascade : Option (Array Rendering.CSS.Computed) := none) :
+    (cascade : Option (Array Rendering.CSS.Computed) := none)
+    (env : HTML.ImageSource.Env := WebRender.sourceEnv) :
     Rendering.Layout.Embedding × Rendering.Layout.Pictures × DOM.Dom × List WebAccept.Diagnostic ×
       Option WebRender.StoreEntry × NativeSVGText.Words :=
-  match WebRender.makeReplacedIn kept.stores kept.words dom documentURL images svgFonts cascade with
+  match WebRender.makeReplacedIn kept.stores kept.words dom documentURL images svgFonts cascade env with
   | .ok (e,p,s,w) => (e,p,dom,[],s,w)
   | .error e =>
     let (bare,n) := stripSvg dom
     let skipped : List WebAccept.Diagnostic := [{skip := .svgContent, «where» := s!"{n} inline svg elements", refusal := e}]
-    match WebRender.makeReplacedIn kept.stores kept.words bare documentURL images svgFonts with
+    match WebRender.makeReplacedIn kept.stores kept.words bare documentURL images svgFonts none env with
     | .ok (e',p,s,w) => (e',p,bare,skipped,s,w)
     | .error _ =>
-      let (e',p,s,w) := WebRender.makeReplacedNoSvg kept.stores bare documentURL images e
+      let (e',p,s,w) := WebRender.makeReplacedNoSvg kept.stores bare documentURL images e env
       (e',p,bare,skipped,s,w)
 
 /-- Kind: equivalence. Says: liberal mode is strict mode on a document whose SVG is read: the
@@ -2965,6 +3197,7 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   -- SVG text is drawn with the fonts of the HTML text.
   let svgFonts := (h.font.map (·.fonts)).getD #[] ++ faceFonts.filterMap id
   let images := (← suppliedImages request) ++ heldBytes h held
+  let imageEnv := imageSourceEnv request
   -- The SVG of the page is read here. In liberal mode a refusal of it (the SVG reader reads all
   -- inline `svg` roots of the document together) lays the page out with no inline `svg`.
   let documentURL := if url.isEmpty then none else some url
@@ -2978,9 +3211,9 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
     | some g => pure (WebGraph.embedding g,Rendering.Layout.noPictures,dom,([] : List WebAccept.Diagnostic),none,({} : NativeSVGText.Words))
     | none => match m with
       | .strict => do
-        let (e,p,s,w) ← WebRender.makeReplacedIn kept.stores kept.words dom documentURL images svgFonts cascade
+        let (e,p,s,w) ← WebRender.makeReplacedIn kept.stores kept.words dom documentURL images svgFonts cascade imageEnv
         pure (e,p,dom,[],s,w)
-      | .liberal => pure (liberalSvg kept dom documentURL images svgFonts cascade)
+      | .liberal => pure (liberalSvg kept dom documentURL images svgFonts cascade imageEnv)
   modify (·.merge {store := madeStore,words := madeWords})
   -- The liberal fallback may have removed SVG roots and changed selector matches.
   let state ← if d0.isEmpty then pure state else
@@ -3022,7 +3255,7 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   -- (a map, made once here: as a function-valued `match`, it was made again for each
   -- picture the layout asked for; see `WebRender.picturesOf`)
   let redrawn : Std.TreeMap Nat Rendering.Layout.Picture × Nat := match made with
-    | .ok (_,styles) => redrawnPictures images (WebRender.htmlImageKeys dom documentURL) styles pictures
+    | .ok (_,styles) => redrawnPictures images (WebRender.htmlImageKeys dom documentURL imageEnv) styles pictures
     | .error _ => ({},0)
   let picturesWanted := redrawn.2
   let pictures := withPictures redrawn.1 pictures
@@ -3177,6 +3410,10 @@ theorem toDevice_sources (l : Laid) (unit width rows : Nat) :
     (l.toDevice unit width rows).dom = l.dom ∧ (l.toDevice unit width rows).rules = l.rules := by
   simp [Laid.toDevice, sceneToDevice, boxToDevice, linkToDevice, Array.map_map, Function.comp_def]
 
+private def Laid.withScrollRows (l : Laid) : Laid :=
+  let boxes := l.boxes
+  {l with scrollRows := Thunk.mk fun _ => WebPrint.contentHeight boxes}
+
 /-- Parse, script check, cascade and layout of a render. It reads only the key: the
 request it reads is `key.request`, which has only `layoutFields`. With `graphModel`
 (the FOAF graph page) the document is `WebGraph.skeleton` of the model, not `key.html`,
@@ -3197,11 +3434,11 @@ def layOut (h : Holds) (key : LayoutKey) (kept : Kept := {}) : Except String Lai
   let unit := if graph.isSome then 100 else zoomUnit request
   if unit == 100 then
     let laid ← layOutDOM h (if graph.isSome then withoutField "zoomUnit" request else request) graph dom key.width rows key.held key.pointer kept
-    return {laid with made := laid.made.merge madeParse}
+    return {laid.withScrollRows with made := laid.made.merge madeParse}
   else
     let (cssWidth,cssRows,_) := layoutInputs key.width rows 0 unit
     let laid ← layOutDOM h request graph dom (max 1 cssWidth) (max 1 cssRows) key.held key.pointer kept
-    return {laid.toDevice unit key.width rows with made := laid.made.merge madeParse}
+    return {(laid.toDevice unit key.width rows).withScrollRows with made := laid.made.merge madeParse}
 
 /-! ### Layout reads of page scripts
 
@@ -3359,7 +3596,7 @@ def storeAheadOf (h : Holds) (kept : Kept) (html : String) (request : JSON.Json)
   | .ok dom, .ok supplied =>
     let url := baseURL dom (str layout "url")
     let images := supplied ++ heldBytes h (heldNamed h ((namedImages layout).toOption.getD []))
-    WebRender.storeAhead kept.stores dom (if url.isEmpty then none else some url) images
+    WebRender.storeAhead kept.stores dom (if url.isEmpty then none else some url) images (imageSourceEnv layout)
   | _, _ => none
 
 /-- The page's `@font-face` faces that the engine holds, each named by its rule's family
@@ -3932,6 +4169,8 @@ structure Engine where
   frameWork : Nat × Nat × Nat := (0,0,0)
   /-- The link regions of the frame on screen, decoded once, by their text (`decodeKept`). -/
   links : Option (String × List Rendering.LinkRegion) := none
+  /-- Native-only typed link frames, kept independently of the legacy text slot. -/
+  nativeLinks : NativeLinkFrames := {}
   /-- The last layout number given (`Laid.serial`). -/
   serial : Nat := 0
   /-- The last paint-only scene: the number of its layout, its values' key (`paintKey`),
@@ -4068,6 +4307,30 @@ def withWants (laid : Laid) (answer : String × Array ByteArray) : String × Arr
     let more := (if laid.wantsSerif then ",\"wantsSerif\":true" else "") ++ (if laid.wantsMono then ",\"wantsMono\":true" else "")
     ((text.dropEnd 1).toString ++ more ++ "}",sections)
 
+/-- The native frame reports the page offset it actually used. -/
+private def withScrollPosition (scroll : Option Nat) (answer : String × Array ByteArray) :
+    String × Array ByteArray :=
+  match scroll with
+  | none => answer
+  | some position =>
+    let (text,sections) := answer
+    if !text.endsWith "}" then answer else
+    ((text.dropEnd 1).toString ++ ",\"scrollPosition\":" ++ toString position ++ "}",sections)
+
+private def withNativeLinkFrame (token : Nat) (answer : String × Array ByteArray) :
+    String × Array ByteArray :=
+  let (text,sections) := answer
+  if !text.endsWith "}" then answer else
+  ((text.dropEnd 1).toString ++ ",\"nativeLinkFrame\":" ++ toString token ++ "}",sections)
+
+def nativeLinkHit (frames : NativeLinkFrames) (request : JSON.Json) : String :=
+  let point := fun key => match request.field? key with
+    | some (.number n) => (Rendering.CSS.number n).toOption
+    | _ => none
+  match point "x", point "y" with
+  | some x, some y => frames.hit (natField request "frame") x y
+  | _, _ => "null"
+
 /-- What the accessibility tree reads of a layout (`HTML.AccessibleTree.Env`): an element
 with `display: none` makes no box, `visibility` hides one, and the border boxes. With no
 computed styles (a layout that kept none) the markup decides what makes no box. -/
@@ -4161,6 +4424,18 @@ abbrev DocM (M : Type → Type) := ExceptT String (StateT Engine M)
   | .ok a => pure a
   | .error e => throw e
 
+private def nativeHttpCookies (request : JSON.Json) : Option Net.NativeHttpCookies.State := do
+  let .number time ← request.field? "cookieNow" | none
+  let now ← time.toNat?
+  let storage := str request "cookieJar"
+  let jar := if storage.isEmpty then {} else Net.Cookies.Jar.ofWire storage
+  return { now, jar }
+
+private def nativeCookieReply (out : JSON.Json) (jar : Option Net.Cookies.Jar) : String :=
+  match out, jar with
+  | .object fields, some j => (JSON.Json.object (fields ++ [("cookieJar", .string j.wire)])).toString
+  | _, _ => out.toString
+
 /-- An answer of op `subresource`: the request for the host to make, done, or failed. -/
 def subresourceJson : Net.Subresource.Out → JSON.Json
   | .wire id w => .object [("id", WebScripts.num id), ("wire", WebScripts.wireJson w)]
@@ -4190,12 +4465,17 @@ def subresourceOp (tab : Net.Subresource.Table) (request : JSON.Json) : Net.Subr
       | "use-credentials" => some true
       | _ => some false
     let (tab, o) := Net.Subresource.start tab page (str request "kind") (str request "url") doc policy cors
+    let o := (nativeHttpCookies request).elim o fun state => Net.NativeHttpCookies.resourceWire tab state o
     (tab, some o, (subresourceJson o).toString)
   | "answer" =>
     let id := match request.field? "id" with | some (.number n) => n.toNat?.getD 0 | _ => 0
     let (_, a) := WebScripts.netAnswer ((request.field? "answer").getD .null)
+    let cookies := nativeHttpCookies request
+    let updated := cookies.bind fun state => Net.NativeHttpCookies.resourceResponse tab state id a
     let (tab, o) := Net.Subresource.answer tab id a
-    (tab, some o, (subresourceJson o).toString)
+    let o := cookies.elim o fun state =>
+      Net.NativeHttpCookies.resourceWire tab { state with jar := updated.getD state.jar } o
+    (tab, some o, nativeCookieReply (subresourceJson o) updated)
   | "cancel" =>
     let id := match request.field? "id" with | some (.number n) => n.toNat?.getD 0 | _ => 0
     (Net.Subresource.cancel tab id, none, "{}")
@@ -4216,8 +4496,8 @@ chosen address), `referrerPolicy` (the initiator's; "" for the default), for a f
 `bodyBase64` and `bodyType`, and `tor` (`true`: Tor mode; every wire is marked `tor`, and every
 hop of one navigation has the partition of its first URL's origin, theorems
 `NavigationTheorems.Nav.start_tor`, `answer_tor`, `answer_partition`). `answer`: `id` and the
-host's `answer` to the wire. `cancel`: `id`. The host keeps the bytes and fields of the last
-answer; the wires carry no cookie (gap, issue 1060). -/
+host's `answer` to the wire. `cancel`: `id`. The native host supplies its
+session cookie state and clock on each step. -/
 def navigationOp (tab : Net.Navigation.Table) (request : JSON.Json) : Net.Navigation.Table × String :=
   match str request "action" with
   | "start" =>
@@ -4228,12 +4508,17 @@ def navigationOp (tab : Net.Navigation.Table) (request : JSON.Json) : Net.Naviga
       | _ => none
     let (tab, o) := Net.Navigation.start tab (str request "url") method (str request "initiator") policy body
       (str request "bodyType") (request.field? "tor" == some (.bool true))
+    let o := (nativeHttpCookies request).elim o fun state => Net.NativeHttpCookies.navigationWire tab state o
     (tab, (navigationJson o).toString)
   | "answer" =>
     let id := match request.field? "id" with | some (.number n) => n.toNat?.getD 0 | _ => 0
     let (_, a) := WebScripts.netAnswer ((request.field? "answer").getD .null)
+    let cookies := nativeHttpCookies request
+    let updated := cookies.bind fun state => Net.NativeHttpCookies.navigationResponse tab state id a
     let (tab, o) := Net.Navigation.answer tab id a
-    (tab, (navigationJson o).toString)
+    let o := cookies.elim o fun state =>
+      Net.NativeHttpCookies.navigationWire tab { state with jar := updated.getD state.jar } o
+    (tab, nativeCookieReply (navigationJson o) updated)
   | "cancel" =>
     let id := match request.field? "id" with | some (.number n) => n.toNat?.getD 0 | _ => 0
     (Net.Navigation.cancel tab id, "{}")
@@ -4278,6 +4563,8 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     (request : JSON.Json) (width height : Nat) : DocM M (String × Array ByteArray) := do
   let .object fields := request | throw "document request must be an object"
   if (fields.map Prod.fst).eraseDups.length != fields.length then throw "duplicate document request field"
+  if str request "op" == "nativeLinkHit" then
+    return (nativeLinkHit (← get).nativeLinks request,#[])
   if str request "op" == "epubReader" then
     -- The host transports bytes. The EPUB reader sets all limits and generates passive HTML.
     if html.utf8ByteSize > (Epub.maxArchiveBytes + 2) / 3 * 4 then throw "EPUB archive size limit exceeded"
@@ -4404,6 +4691,9 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     | .ok none => pure ()
     | .error x => throw x
   let op := str request "op" "render"
+  if op == "bundledFonts" && str request "purpose" == "session" then
+    let holds := (← get).holds
+    return (bundledFontAnswer (WebBundledFonts.standardRequests holds.font.isNone false false []),#[])
   if op != "render" && op != "selectedText" && op != "findInPage" && op != "printLayout" && op != "nodeAt" &&
       op != "accessibilityTree" then
     let dom ← stepState fun e => match prepareDOMIn e.kept html request with
@@ -4411,18 +4701,48 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       | .error x => (e,.error x)
     validateResources dom request
     if op == "inspect" then return ((← inspect dom (str request "url") request).toString,#[])
-    let _ ← classicScripts request (WebRenderScript.scriptRecords dom)
-    let textScale := cssTextScale (← scalePercent request) (zoomUnit request)
-    let rules ← stepState fun e => match rulesWith e.kept dom request with
+    let svgText := fun (d : DOM.Dom) => d.nodes.any fun n =>
+      n.type == .element && n.ns == some DOM.svgNS && n.lname == "text"
+    if op == "bundledFonts" && request.field? "fallbackOnly" == some (.bool true) then
+      let held := ((← get).holds.font.map (fun h => h.fonts.toList.map (·.family))).getD []
+      return (bundledFontAnswer (WebBundledFonts.requests (bundledFontRuns dom) (svgText dom) held),#[])
+    if op != "bundledFonts" then
+      discard <| classicScripts request (WebRenderScript.scriptRecords dom)
+    let scale ← scalePercent request
+    let unit := zoomUnit request
+    let textScale := cssTextScale scale unit
+    let shell := (request.field? "shell").map WebShell.Shell.ofJson
+    let rows := max 1 (height - layoutTop shell width)
+    let (cssWidth,cssRows,_) := layoutInputs width rows 0 unit
+    let env := if op == "bundledFonts" then mediaEnv (medium request) (max 1 cssWidth) (max 1 cssRows) (scale * 100 / unit)
+      else { medium := medium request }
+    let rules ← stepState fun e => match rulesWith e.kept dom request env with
       | .ok (rules,made) => ({e with kept := e.kept.add made},.ok rules)
       | .error x => (e,.error x)
+    if op == "bundledFonts" then
+      let holds := (← get).holds
+      let held := (holds.font.map (fun h => h.fonts.toList.map (·.family))).getD []
+      let rawRuns := bundledFontRuns dom
+      let shellMono := shell.isSome && holds.mono.isEmpty
+      if rawRuns.isEmpty && !Rendering.Generated.used rules then
+        return (bundledFontAnswer (WebBundledFonts.standardRequests false false shellMono []),#[])
+      let url := str request "url"
+      let state ← elementState dom url request
+      let (drawn,styles) ← Rendering.Generated.styled none (styleAttributesAbsolute dom url) rules textScale state
+      let drawn := Rendering.Generated.flattenContents drawn styles
+      let runs := bundledFontRuns drawn
+      let standard := WebBundledFonts.standardRequests
+        (holds.font.isNone && !runs.isEmpty)
+        (holds.serif.isEmpty && textWantsSerif held drawn styles)
+        (holds.mono.isEmpty && (shell.isSome || textWants .monospace held drawn styles)) []
+      return (bundledFontAnswer (standard ++ WebBundledFonts.requests runs (svgText drawn) held),#[])
     if op == "droppedCSS" then
       return ((JSON.Json.object [("dropped",.array ((Rendering.CSS.droppedDeclarations dom rules).toList.map .string))]).toString,#[])
     -- The `@font-face` faces that the rendered text uses (CSS Fonts 4 §4.8), with the
     -- URLs to fetch in order: the host fetches only these.
     if op == "fontFaces" then
       let faces ← fontFaces dom request
-      let held := (((← get).holds.font).map (fun h => h.fonts.toList.map (·.family))).getD []
+      let held := ((← get).holds.font.map (fun h => h.fonts.toList.map (·.family))).getD []
       -- a face the text uses now, or one the page's rules name (text a script adds later).
       -- When the rules name every face, all are fetched and the text is not asked
       -- (`facesFetched`: that question is a cascade of the whole page).
@@ -4476,6 +4796,19 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     pure (← modifyGet (·.paint laid values),running)
   let boxes := laid.boxes
   let face := laid.face
+  let scroll := if request.field? "nativeScroll" == some (.bool true) then
+    shell.bind fun value =>
+      let motion := match request.field? "wheelMotion" with
+        | some (.number n) => n.toInt?.getD 0
+        | _ => 0
+      if motion == 0 && value.scroll == 0 then none else
+      let (view,_) := layersBand value width height
+      let limit := scrollLimit laid.scrollRows.get view
+      some (WebHistory.wheelScroll value.scroll limit motion)
+    else none
+  let shell := match scroll with
+    | some position => shell.map fun value => {value with scroll := position}
+    | none => shell
   -- Printing (issue 1268): the host lays the document out at the paper width, with
   -- `media:"print"`, and `height` the rows of one page. The answer is the pages.
   if op == "printLayout" then
@@ -4523,18 +4856,24 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     | some (q,_) => WebSelection.findMatches items q
     | none => #[]
   let current := match finding with
-    | some (_,c) => if found.isEmpty then 0 else c % found.size
+    | some (_,c) => WebShell.findIndex c found.size
     | none => 0
   -- The count, the current match (from 0, wrapped) and its rectangles in page rows, so the
   -- host can scroll it into view.
   if op == "findInPage" then
     let number := fun (f : Float) => JSON.Json.number (toString f.round)
-    let rects := match found[current]? with
-      | some (low,high) => (WebSelection.rangeRects items low high).toList.map fun (x,y,w,h) =>
-        JSON.Json.array [number x,number y,number w,number h]
-      | none => []
-    return ((JSON.Json.object [("count",.number (toString found.size)),("current",.number (toString current)),
-      ("rects",.array rects)]).toString,#[])
+    let matchRects := match found[current]? with
+      | some (low,high) => WebSelection.rangeRects items low high
+      | none => #[]
+    let rects := matchRects.toList.map fun (x,y,w,h) => JSON.Json.array [number x,number y,number w,number h]
+    let scroll := if request.field? "revealFind" == some (.bool true) then
+        let rect := matchRects[0]?.map fun (_,y,_,h) => (y.round.toUInt64.toNat,h.round.toUInt64.toNat)
+        let view := (shell.map fun value => (layersBand value width height).1).getD (max 1 height)
+        let before := (shell.map (·.scroll)).getD 0
+        [("scroll",JSON.Json.number (toString (WebShell.findReveal before laid.scrollRows.get view rect)))]
+      else []
+    return ((JSON.Json.object ([("count",.number (toString found.size)),("current",.number (toString current)),
+      ("rects",.array rects)] ++ scroll)).toString,#[])
   if op == "selectedText" then
     return ((JSON.Json.object [("text",.string (match chosen with
       | some value => WebSelection.text items value
@@ -4621,9 +4960,15 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       return withWants laid <| withDiagnostics request laid answer
   -- The answer of the last frame when its inputs are these (`PlainKey`): the layout's own
   -- scene (no paint values; a number the engine gave), no marks.
+  -- A wheel frame already needed the content height to clamp movement. An untouched
+  -- view at the top still leaves that measurement lazy.
+  let scrollContent := if scroll.isSome then laid.scrollRows.get else 0
+  let nativeFrame := match request.field? "nativeLinkFrame" with
+    | some (.number token) => token.toNat?
+    | _ => none
   let plainKey : Option PlainKey :=
     if laid.paint.empty && laid.serial != 0 && marks.isEmpty then
-      some ⟨laid.serial,shell,width,height,holds.fontNames,live,formCode form,checks,tree⟩
+      some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree,nativeFrame.isSome⟩
     else none
   let answer ← match plainKey,(← get).plainKept with
     | some key,some (k,answer) =>
@@ -4632,14 +4977,26 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         pure answer
       else
         let answer ← plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree
+          scrollContent nativeFrame.isSome
         modify fun e => {e with plainKept := some (key,answer)}
         pure answer
     | some key,none =>
       let answer ← plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree
+        scrollContent nativeFrame.isSome
       modify fun e => {e with plainKept := some (key,answer)}
       pure answer
-    | none,_ => plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree
-  return withWants laid <| withDiagnostics request laid answer
+    | none,_ =>
+      plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree
+        scrollContent nativeFrame.isSome
+  let answer ← match nativeFrame with
+    | none => pure answer
+    | some previous =>
+      let regions := (plainLinkRegions scene shell width).toList
+      let token ← modifyGet fun e =>
+        let nativeLinks := e.nativeLinks.issue previous width height regions
+        (nativeLinks.serial, {e with nativeLinks})
+      pure (withNativeLinkFrame token answer)
+  return withScrollPosition scroll <| withWants laid <| withDiagnostics request laid answer
 
 /-- The layout source of the engine: `Engine.frame`, which keeps layouts in the state. -/
 def keptFrame {M : Type → Type} [Monad M] (key : LayoutKey) : DocM M Laid := stepState (·.frame key)

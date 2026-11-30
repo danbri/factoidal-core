@@ -6,6 +6,12 @@ layout: hub.njk
 
 # foafnaut2525 project status
 
+## 0.39.0 source cut
+
+30 November 2026. Foafnaut adds BubbleWrap, an optional native desktop host for Apple Silicon and Linux x86-64. The 9254 preview passed 23 installed Apple Silicon probes and visible Linux checks for live tab titles and browser controls. Publication and the release-build comparison are pending. [Apple Silicon evidence](https://github.com/danbri/factoidal-builds/actions/runs/46522152314/artifacts/15427253523) and [Linux evidence](https://github.com/danbri/factoidal-builds/actions/runs/46515748948).
+
+## 8 November snapshot
+
 8 November 2026. The engine that this note describes renders it too: choose Project status in the Lean HTML page below. The rendering is plain ASCII text with no script.
 
 foafnaut2525 is a web rendering engine written in Lean. It aims to become a browser. It is not the FOAF social network application that it is named after.

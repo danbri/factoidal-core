@@ -4,6 +4,7 @@ import WebRoute
 import WebSelection
 import L4Factoidal.Rendering.Smil
 import L4Factoidal.HTML.AccessibleTree
+import L4Factoidal.Net.TlsSetting
 
 /-! The browser's own face: tabs, the address bar and its buttons, drawn into the
 same scene as the page, so one WebGPU pass draws the window. The default look is flat
@@ -54,6 +55,7 @@ structure Shell where
   canBack : Bool := false
   canForward : Bool := false
   loading : Bool := false
+  loadFailed : Bool := false
   /-- Backing pixels for one logical pixel. -/
   scale : Nat := 1
   theme : String := "next"
@@ -167,6 +169,10 @@ in proportion. -/
 def height (s : Shell) (width : Nat) : Nat :=
   let full := fullHeight s width
   full-(full-min full (stripHeight s))*min 100 s.collapse/100
+
+/-- Kind: presentation. Loading feedback and load errors do not resize the page. -/
+theorem height_navigation_feedback (s : Shell) (width : Nat) (loading failed : Bool) :
+    height {s with loading, loadFailed := failed} width = height s width := rfl
 
 theorem height_classic (s : Shell) (width : Nat) (h : s.collapse = 0) : height s width = fullHeight s width := by
   simp [height,h]
@@ -434,6 +440,13 @@ def hit (s : Shell) (width x y : Nat) : Option String :=
   | some box => some box.name
   | none => some "chrome"
 
+/-- The existing Reload box acts as Stop while the selected tab is loading. -/
+def navigationControl (s : Shell) (control : Option String) : String :=
+  if control == some "reload" && s.loading then "stop" else ""
+
+#guard navigationControl {loading := true} (hit {loading := true} 800 68 36) == "stop"
+#guard navigationControl {} (some "reload") == ""
+
 /-! ### The chrome for assistive technology
 
 The controls are drawn, and most are icons, so a screen reader is given them in words: a
@@ -451,7 +464,7 @@ def controlLabel (s : Shell) (name : String) : String :=
   match name.splitOn ":" with
   | ["back"] => "Back"
   | ["forward"] => "Forward"
-  | ["reload"] => "Reload"
+  | ["reload"] => if s.loading then "Stop loading" else "Reload"
   | ["home"] => "Home"
   | ["address"] => "Address"
   | ["find"] => "Find in page"
@@ -522,6 +535,32 @@ def pointer (s : Shell) (control : Option String) (onPage : Bool) : Pointer :=
 
 private def paint (c : Rendering.Color) (x y w h : Nat) : Rendering.Node :=
   .paint {primitive := {geometry := .rect (Float.ofNat x) (Float.ofNat y) (Float.ofNat w) (Float.ofNat h),style := {fill := .solid c}}}
+
+private def scrollThumbLength (view content scale : Nat) : Nat :=
+  min view (max (18 * scale) (view * view / content))
+
+private def scrollThumbOffset (view length limit position : Nat) : Nat :=
+  let travel := view - length
+  min travel (position * travel / limit)
+
+/-- Kind: bounds. The entire indicator stays inside the page viewport. -/
+private theorem scrollThumb_fits (view content scale limit position : Nat) :
+    scrollThumbOffset view (scrollThumbLength view content scale) limit position +
+      scrollThumbLength view content scale ≤ view := by
+  have lengthBound : scrollThumbLength view content scale ≤ view := Nat.min_le_left _ _
+  have offsetBound : scrollThumbOffset view (scrollThumbLength view content scale) limit position ≤
+      view - scrollThumbLength view content scale := Nat.min_le_left _ _
+  omega
+
+/-- A read-only scroll-position indicator, in page coordinates, for native desktop frames.
+Its outline keeps the thumb visible against both light and dark page content. -/
+def scrollIndicator (s : Shell) (width view content : Nat) : List Rendering.Node :=
+  let u := unit s
+  if content ≤ view || view < 18 * u || width < 10 * u then [] else
+    let rows := scrollThumbLength view content u
+    let y := s.scroll + scrollThumbOffset view rows (content - view) s.scroll
+    [paint (hex 248 249 251) (width - 7 * u) y (5 * u) rows,
+     paint (hex 59 66 77) (width - 6 * u) (y + u) (3 * u) (rows - 2 * u)]
 
 /-- NeXT bevel: light on the top and left, dark on the bottom and right. -/
 private def bevel (s : Shell) (t : Theme) (face : Rendering.Color) (raised : Bool) (x y w h : Nat) : List Rendering.Node :=
@@ -658,14 +697,26 @@ private def tabNodes (s : Shell) (t : Theme) (width : Nat) (box : Box) (index : 
   bevel s t face true box.x box.y box.w (box.h+(if active then u else 0)) ++ mark ++ iconPaint ++
     text colour (fit s title room) (box.x+7*u+shift) (box.y+(box.h-7*dot s)/2+u) (dot s)
 
+private def addressStatusWidth (s : Shell) (box : Box) : Nat :=
+  if s.loadFailed && !s.focused && box.w >= 180*unit s then 78*unit s else 0
+
+private def addressStatus (s : Shell) (t : Theme) (box : Box) : List Rendering.Node :=
+  let width := addressStatusWidth s box
+  if width == 0 then [] else
+    let size := smallDot s
+    text t.muted "Load failed" (box.x+box.w-width) (box.y+(box.h-7*size)/2) size
+
+private def shownAddress (s : Shell) (room : Nat) : String :=
+  if (s.loading || s.loadFailed) && !s.focused then fit s s.address room else fitEnd s s.address room
+
 private def addressNodes (s : Shell) (t : Theme) (box : Box) : List Rendering.Node :=
   let u := unit s
   let size := dot s
   let textX := box.x+22*u
   let textY := box.y+(box.h-7*size)/2
-  let room := box.w-28*u
+  let room := box.w-28*u-addressStatusWidth s box
   let prompt := text t.accent ">" (box.x+8*u) textY size
-  let shown := if s.focused then fitEnd s s.address room else fitEnd s s.address room
+  let shown := shownAddress s room
   -- The column of address position `i` in the shown text: the start of a long
   -- address is cut off, so the columns count from its end.
   let column := fun (i : Nat) => min shown.length (i+shown.length-s.address.length)
@@ -684,7 +735,7 @@ private def addressNodes (s : Shell) (t : Theme) (box : Box) : List Rendering.No
     then [paint t.selected (textX+lo*charWidth s-u) (textY-u) ((hi-lo)*charWidth s) (7*size+2*u)] else []
   -- As in a macOS text field, a selection hides the caret.
   let cursor := if s.focused && hi == lo then [paint t.accent (textX+column s.cursor*charWidth s) (textY-u) (5*size) (7*size+2*u)] else []
-  bevel s t t.well false box.x box.y box.w box.h ++ prompt ++ marked ++ cursor ++ body
+  bevel s t t.well false box.x box.y box.w box.h ++ prompt ++ marked ++ cursor ++ body ++ addressStatus s t box
 
 /-- What the find field shows after the text: the current match and the count, or none. -/
 def findLabel (s : Shell) : String :=
@@ -851,8 +902,8 @@ private def flatAddress (font : AddressFont) (s : Shell) (t : Theme) (box : Box)
   let size := dot s
   let textX := box.x+22*u
   let textY := box.y+(box.h-7*size)/2
-  let room := box.w-28*u
-  let shown := fitEnd s s.address room
+  let room := box.w-28*u-addressStatusWidth s box
+  let shown := shownAddress s room
   let column := fun (i : Nat) => min shown.length (i+shown.length-s.address.length)
   let lo := column (min s.anchor s.cursor)
   let hi := column (max s.anchor s.cursor)
@@ -871,7 +922,7 @@ private def flatAddress (font : AddressFont) (s : Shell) (t : Theme) (box : Box)
     then rounded t.accent (box.x-2*u) (box.y-2*u) (box.w+4*u) (box.h+4*u) (r+2*u) ++ rounded t.base box.x box.y box.w box.h r
     else rounded t.well box.x box.y box.w box.h r
   let mark := lineIconAt t.muted "search" {name := "search",x := box.x+5*u,y := box.y,w := 14*u,h := box.h} (12*u) 1.8
-  field ++ mark ++ marked ++ cursor ++ body
+  field ++ mark ++ marked ++ cursor ++ body ++ addressStatus s t box
 
 /-- The find field of the flat look: a pill like the address field, with the count at its right. -/
 private def flatFind (s : Shell) (t : Theme) (box : Box) : List Rendering.Node :=
@@ -938,20 +989,21 @@ private def flatControlNodes (s : Shell) (t : Theme) (width : Nat) (font : Addre
       out := out ++ text t.coin s.script (x-14*u-(s.script.length+1)*charWidth s) y (dot s)
   return out
 
-/-- The bar under the chrome: a thin accent line, or a level bar while loading. -/
+/-- The toolbar edge. Equal dashes across the rail indicate activity without a completion estimate. -/
 private def edgeNodes (s : Shell) (t : Theme) (width : Nat) : List Rendering.Node := Id.run do
   let y := height s width-edge s
-  -- Flat: a hairline under the toolbar's face; while loading, an accent bar over it.
-  if t.flat then
-    let u := unit s
-    let bar := if s.loading then [paint t.accent 0 (y+edge s-2*u) (width*2/5) (2*u)] else []
-    return [paint t.base 0 y width (edge s-u),paint t.dark 0 (y+edge s-u) width u] ++ bar
-  if !s.loading then return [paint t.dark 0 y width (unit s),paint t.accent 0 (y+unit s) width (edge s-unit s)]
-  let block := 12*unit s
-  let mut out := [paint t.dark 0 y width (edge s)]
-  for i in [:width/block] do
-    if i % 2 == 0 then out := paint t.accent (i*block) y (block-2*unit s) (edge s) :: out
-  return out
+  let u := unit s
+  let base := if t.flat then
+    [paint t.base 0 y width (edge s-u), paint t.dark 0 (y+edge s-u) width u]
+  else [paint t.dark 0 y width u, paint t.accent 0 (y+u) width (edge s-u)]
+  if s.loadFailed then return [paint (hex 183 55 55) 0 y width u] ++ base.drop 1
+  if !s.loading then return base
+  let block := 12*u
+  let mut dashes := []
+  for i in [:(width+block-1)/block] do
+    if i % 2 == 0 then
+      dashes := paint t.accent (i*block) (y+u) (min (block-2*u) (width-i*block)) u :: dashes
+  return paint t.dark 0 y width (edge s) :: dashes
 
 /-- The hint of a back or forward swipe (WebGesture): a dark tile with the back or forward
 arrow, which comes in from its edge across the navigation row as the swipe goes on, and an
@@ -1505,6 +1557,95 @@ def routeJson : WebRoute.Route → JSON.Json
   | .command name argument => .object [("route",.string "command"),("name",.string name),("argument",.string argument)]
   | .refuse url reason => .object [("route",.string "refuse"),("url",.string url),("reason",.string reason)]
 
+/-- Built-in pages provided by the native desktop renderer. -/
+def desktopPageName (url : String) : Option String :=
+  ["settings", "bookmarks", "history", "about"].find? (fun page => url == WebRoute.pageURL {} page)
+
+#guard desktopPageName "foafnaut:about" == some "about"
+
+def desktopPageFields (url : String) : List (String × JSON.Json) :=
+  match desktopPageName url with
+  | some name => [("page", .string name)]
+  | none => []
+
+/-- The window's initial address is supplied by its trusted launcher. -/
+def desktopHomeRoute (home : String) : Option WebRoute.Route :=
+  if home.isEmpty then none else some (.navigate home)
+
+/-- Destinations chosen by a press on trusted window chrome. -/
+def desktopControlRoute (control : Option String) (home : String) : Option WebRoute.Route :=
+  match control with
+  | some "settings" => some (.page "settings" (WebRoute.pageURL {} "settings"))
+  | some "home" => desktopHomeRoute home
+  | _ => none
+
+theorem desktopSettingsRoute_local (home : String) :
+    desktopControlRoute (some "settings") home = some (.page "settings" "foafnaut:settings") ∧
+    desktopPageName "foafnaut:settings" = some "settings" := by
+  constructor
+  · rfl
+  · decide
+
+theorem desktopHomeRoute_only_initial (home target : String)
+    (h : desktopControlRoute (some "home") home = some (.navigate target)) :
+    home = target := by
+  simp only [desktopControlRoute, desktopHomeRoute] at h
+  split at h <;> simp_all
+
+private def tlsChoiceLabel : Net.TlsSetting.Provider → String
+  | .nativeRustls => "Lean HTTP/1.1 and native rustls"
+  | .wasmRustls => "Lean HTTP/1.1 and WebAssembly rustls"
+  | .platformTls => "Lean HTTP/1.1 and platform TLS"
+  | .leanTls => "TLS in Lean"
+  | .leanTlsLibrary => "LeanTLS"
+
+private def desktopTlsChoices (available : Net.TlsSetting.Availability) : String :=
+  let selected := (Net.TlsSetting.selectDefault available).toOption
+  let choices : List Net.TlsSetting.Provider :=
+    [.nativeRustls, .wasmRustls, .platformTls, .leanTls, .leanTlsLibrary]
+  String.join (choices.map fun provider =>
+    let checked := if selected == some provider then " checked" else ""
+    let disabled := if available.supports provider then "" else " disabled"
+    s!"<label><input type=\"radio\" name=\"tls\" value=\"{provider.id}\"{checked}{disabled}> {tlsChoiceLabel provider}</label>")
+
+/-- Settings for the native renderer. Lean supplies the selected TLS choice and
+the choices offered by the reported transport capabilities. -/
+def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Bool)
+    (theme : String) (choices : List (String × String)) (storageRootForm : Bool := false) : String :=
+  let appearance := if profile then
+    let links := choices.map fun (id,label) =>
+      if id == theme then s!"<strong aria-current=\"true\">{label}</strong>"
+      else s!"<a href=\"foafnaut:theme/{id}\">{label}</a>"
+    "<h2>Appearance</h2><p>" ++ " · ".intercalate links ++ "</p>"
+    else ""
+  let storage := if profile && storageRootForm then
+    "<h2>Storage</h2><p>Built-in Guest</p>" ++
+    "<form method=\"get\" action=\"foafnaut:settings\">" ++
+    "<label for=\"pod\">LWS storage root</label><input id=\"pod\" name=\"pod\" type=\"url\" maxlength=\"4096\"> " ++
+    "<button type=\"submit\">Apply storage root</button></form>"
+    else ""
+  let browsingData := if profile then
+    "<h2>Browsing data</h2><p><a href=\"foafnaut:bookmarks\">Bookmarks</a> · " ++
+    "<a href=\"foafnaut:history\">Saved history</a></p>"
+    else ""
+  "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Settings</title>" ++
+  "<style>body{font:16px/1.5 sans-serif;margin:24px;color:#1c2938;background:white}" ++
+  "main{max-width:760px}h1,h2{line-height:1.2}label{display:block;margin:8px 0}" ++
+  "fieldset{padding:16px;border:1px solid #8995a5}legend{font-weight:bold}</style><main>" ++
+  "<h1>Settings</h1>" ++ appearance ++ "<h2>Connections</h2><fieldset><legend>HTTPS transport</legend>" ++
+  desktopTlsChoices available ++
+  "<p>The Lean TLS choices require entering <code>" ++ Net.TlsSetting.confirmText ++ "</code>.</p>" ++
+  "<label>Lean TLS confirmation <input type=\"text\" disabled></label></fieldset>" ++
+  "<!--foafnaut:tor-note--><p>Tor is off in this build.</p>" ++ storage ++ browsingData ++ "</main></html>"
+
+#guard (desktopSettingsHTML {nativeRustls := true} true "next" []).contains "href=\"foafnaut:bookmarks\""
+#guard !(desktopSettingsHTML {nativeRustls := true} false "next" []).contains "href=\"foafnaut:history\""
+
+#guard (desktopSettingsHTML {} true "dark" [("dark","Dark"),("light","Light")]).contains
+  "<strong aria-current=\"true\">Dark</strong>"
+#guard (desktopSettingsHTML {} true "dark" [("dark","Dark"),("light","Light")]).contains
+  "href=\"foafnaut:theme/light\""
+
 /-- The answer of the older op `shellSubmit`: words are the browser's search page. -/
 def Go.json : Go → JSON.Json
   | .page url => .object [("go",.string "page"),("url",.string url)]
@@ -1746,6 +1887,181 @@ def findEdit (query : String) (typed : Option String) (code modifiers : Nat) : S
 #guard findEdit "ab" none 53 0 == ("ab",.close)
 #guard (findEdit (String.ofList (List.replicate 300 'x')) (some "y") 0 0).1.length == maxFind
 
+/-! ### Pending navigation
+
+The window keeps this value per tab. Only the engine-accepted address appears
+during loading. A response from a replaced or stopped transfer cannot settle a
+later one. This state contains no committed history. -/
+
+structure PendingNavigation where
+  serial : Nat := 0
+  url : String := ""
+  failed : Bool := false
+  deriving Repr, BEq
+
+def PendingNavigation.start (pending : PendingNavigation) (url : String) : PendingNavigation :=
+  {serial := pending.serial + 1, url}
+
+def PendingNavigation.active (pending : PendingNavigation) (serial : Nat) : Bool :=
+  pending.serial == serial && !pending.url.isEmpty
+
+def PendingNavigation.settle (pending : PendingNavigation) (serial : Nat)
+    (failed : Bool) : PendingNavigation :=
+  if pending.active serial then {pending with url := "", failed} else pending
+
+/-- Kind: boundary. Says: a stale or inactive generation cannot alter pending
+chrome. Does not say: that the host cancelled the underlying byte transfer. -/
+theorem PendingNavigation.settle_inactive (pending : PendingNavigation) (serial : Nat)
+    (failed : Bool) (h : pending.active serial = false) :
+    pending.settle serial failed = pending := by
+  simp [PendingNavigation.settle, h]
+
+/-- Kind: boundary. Says: starting another navigation advances the generation,
+so a completion for the previous generation has no effect on the new cue. -/
+theorem PendingNavigation.settle_replaced (pending : PendingNavigation) (url : String)
+    (failed : Bool) : (pending.start url).settle pending.serial failed = pending.start url := by
+  apply PendingNavigation.settle_inactive
+  have different : pending.serial + 1 ≠ pending.serial := by omega
+  simp [PendingNavigation.active, PendingNavigation.start, different]
+
+#print axioms PendingNavigation.settle_replaced
+
+#guard let first := PendingNavigation.start {} "https://example.org/"
+       let next := first.start "https://example.com/"
+       (next.settle first.serial true) == next &&
+         (next.settle next.serial true) == {serial := next.serial, failed := true}
+#guard let openPage := PendingNavigation.start {} "https://example.org/"
+       let stopped := openPage.settle openPage.serial false
+       !stopped.active openPage.serial && !stopped.failed
+
+/-! ### Find in a desktop window -/
+
+/-- The find bar is shared by the window. A new document keeps the query and resets
+its matches. The host keeps this value opaque between calls. -/
+structure FindState where
+  openBar : Bool := false
+  focused : Bool := false
+  query : String := ""
+  current : Nat := 0
+  count : Nat := 0
+  deriving Repr, BEq
+
+/-- Which document work this action asks for. Refresh leaves the scroll alone. -/
+inductive FindEffect where
+  | none
+  | refresh
+  | reveal
+  deriving Repr, BEq
+
+def FindEffect.name : FindEffect → String
+  | .none => "none" | .refresh => "refresh" | .reveal => "reveal"
+
+structure FindUpdate where
+  state : FindState
+  effect : FindEffect
+  handled : Bool := true
+  deriving Repr, BEq
+
+/-- The zero-based match index. No match gives zero. -/
+def findIndex (current count : Nat) : Nat :=
+  if count == 0 then 0 else current % count
+
+theorem findIndex_zero (current : Nat) : findIndex current 0 = 0 := by
+  simp [findIndex]
+
+theorem findIndex_lt (current count : Nat) (positive : 0 < count) :
+    findIndex current count < count := by
+  simpa [findIndex, Nat.ne_of_gt positive] using Nat.mod_lt current positive
+
+def FindState.searching (s : FindState) : Bool :=
+  s.openBar && !s.query.isEmpty
+
+/-- The render inputs. A closed bar supplies no find input and asks for no glyph walk. -/
+def FindState.render (s : FindState) : Option (String × Nat) :=
+  if s.searching then some (s.query,s.current) else none
+
+theorem FindState.render_closed (s : FindState) (closed : s.openBar = false) :
+    s.render = none := by
+  simp [FindState.render, FindState.searching, closed]
+
+/-- A refresh takes the count from the laid-out document and normalises the index. -/
+def FindState.found (s : FindState) (count : Nat) : FindState :=
+  {s with count, current := findIndex s.current count}
+
+def FindState.show (s : FindState) : FindUpdate :=
+  ⟨{s with openBar := true, focused := true},
+   if !s.openBar && !s.query.isEmpty then .reveal else .none, true⟩
+
+def FindState.close (s : FindState) : FindUpdate :=
+  ⟨{s with openBar := false, focused := false, current := 0, count := 0},.none,true⟩
+
+def FindState.blur (s : FindState) : FindUpdate :=
+  ⟨{s with focused := false},.none,false⟩
+
+def FindState.step (s : FindState) (backward : Bool) : FindUpdate :=
+  if s.query.isEmpty then s.show else
+  let wanted := if backward then s.current+s.count-1 else s.current+1
+  ⟨{s with openBar := true, current := findIndex wanted s.count},.reveal,true⟩
+
+def FindState.documentChanged (s : FindState) : FindUpdate :=
+  ⟨{s with current := 0, count := 0},if s.searching then .refresh else .none,false⟩
+
+/-- A closed or unfocused field does not consume page input. Escape closes an open
+bar even when it has lost focus, unless the command modifier is pressed. -/
+def FindState.input (s : FindState) (typed : Option String) (code modifiers : Nat) : FindUpdate :=
+  if typed.isNone && (has modifiers commandBit || has modifiers 8) then ⟨s,.none,false⟩
+  else if !s.focused then
+    if s.openBar && typed.isNone && code == 53 then s.close
+    else ⟨s,.none,false⟩
+  else
+    let (query,action) := findEdit s.query typed code modifiers
+    match action with
+    | .next => s.step false
+    | .previous => s.step true
+    | .close => s.close
+    | .none =>
+      if query == s.query then ⟨s,.none,true⟩
+      else
+        ⟨{s with query, current := 0, count := 0},
+         if query.isEmpty then .none else .reveal, true⟩
+
+/-- Keep a visible match in place. A new match outside the view is put one third
+of the way down it, subject to the page bounds. Rows are backing pixels. -/
+def findReveal (scroll content view : Nat) (rect : Option (Nat × Nat)) : Nat :=
+  let limit := content-view
+  let target := match rect with
+    | some (row,rows) =>
+      if row < scroll || scroll+view < row+rows then row-view/3 else scroll
+    | none => scroll
+  min target limit
+
+theorem findReveal_le_limit (scroll content view : Nat) (rect : Option (Nat × Nat)) :
+    findReveal scroll content view rect ≤ content-view := by
+  exact Nat.min_le_right _ _
+
+theorem FindState.close_retains_query (s : FindState) :
+    s.close.state.query = s.query ∧ s.close.state.render = none := by
+  simp [FindState.close, FindState.render, FindState.searching]
+
+#print axioms findIndex_zero
+#print axioms findIndex_lt
+#print axioms FindState.render_closed
+#print axioms findReveal_le_limit
+#print axioms FindState.close_retains_query
+
+private def findExample : FindState :=
+  {openBar := true, focused := true, query := "quick", current := 2, count := 3}
+
+#guard (findExample.step false).state.current == 0
+#guard ((findExample.step false).state.step true).state.current == 2
+#guard findExample.documentChanged.state.query == "quick" &&
+  findExample.documentChanged.state.current == 0 && findExample.documentChanged.effect == .refresh
+#guard (findExample.input none 53 0).state.render.isNone
+#guard ({findExample with focused := false}.input (some "x") 0 0).handled == false
+#guard findReveal 0 1200 240 (some (400,16)) == 320
+#guard findReveal 200 1200 240 (some (300,16)) == 200
+#guard findReveal 0 300 240 (some (270,20)) == 60
+
 /-! ### The value the host keeps -/
 
 private def str (j : JSON.Json) (key : String) (fallback := "") : String :=
@@ -1754,6 +2070,79 @@ private def nat (j : JSON.Json) (key : String) (fallback := 0) : Nat :=
   match j.field? key with | some (.number value) => value.toNat?.getD fallback | _ => fallback
 private def flag (j : JSON.Json) (key : String) : Bool :=
   match j.field? key with | some (.bool value) => value | _ => false
+
+/-- Transitions only for routes the engine already accepted. A failed address
+remains visible for correction. Stopping restores the committed address. -/
+def pendingNavigationAnswer (request : JSON.Json) : JSON.Json :=
+  let raw := (request.field? "state").getD .null
+  let pending : PendingNavigation := {serial := nat raw "serial", url := str raw "url", failed := flag raw "failed"}
+  let serial := nat request "serial"
+  let action := str request "action"
+  let starting := action == "start" && !(str request "url").isEmpty
+  let settling := (["done","failed","stop"].contains action) && pending.active serial
+  let next := if starting then pending.start (str request "url")
+    else if settling then pending.settle serial (action == "failed") else pending
+  let loading := !next.url.isEmpty
+  let display := if loading then next.url
+    else if settling && action == "done" then str request "url"
+    else if settling && action == "failed" then pending.url
+    else str request "committed"
+  .object [("serial",.number (toString next.serial)),("url",.string next.url),("failed",.bool next.failed),
+    ("loading",.bool loading),("applied",.bool (starting || settling)),("display",.string display),
+    ("resetField",.bool (starting || (settling && !flag request "typed")))]
+
+def FindState.ofJson (j : JSON.Json) : FindState :=
+  let openBar := flag j "open"
+  let count := if openBar then nat j "count" else 0
+  {openBar, focused := openBar && flag j "focused",
+   query := String.ofList ((str j "query").toList.take maxFind),
+   current := findIndex (nat j "current") count, count}
+
+def FindState.json (s : FindState) : JSON.Json :=
+  let number := fun (n : Nat) => JSON.Json.number (toString n)
+  .object [("open",.bool s.openBar),("focused",.bool s.focused),("query",.string s.query),
+    ("current",number s.current),("count",number s.count)]
+
+def FindUpdate.json (u : FindUpdate) : JSON.Json :=
+  let s := u.state
+  let number := fun (n : Nat) => JSON.Json.number (toString n)
+  let shell := if s.openBar then
+      JSON.Json.object [("findOpen",.bool true),("findFocused",.bool s.focused),
+        ("find",.string s.query),("findCount",number s.count),
+        ("findCurrent",number (if s.count == 0 then 0 else s.current+1))]
+    else .object []
+  let render := match s.render with
+    | some (query,current) => JSON.Json.object [("query",.string query),("current",number current)]
+    | none => .null
+  .object [("state",s.json),("shell",shell),("render",render),
+    ("effect",.string u.effect.name),("handled",.bool u.handled)]
+
+/-- The window keeps the answer and sends the state back with its next action. -/
+def findWindow (request : JSON.Json) : Except String JSON.Json := do
+  let state := FindState.ofJson ((request.field? "state").getD .null)
+  let answer ← match str request "action" with
+    | "open" => pure state.show
+    | "blur" => pure state.blur
+    | "next" => pure (state.step false)
+    | "previous" => pure (state.step true)
+    | "documentChanged" => pure state.documentChanged
+    | "found" => pure ⟨state.found (nat request "count"),.none,false⟩
+    | "input" =>
+      let text := match request.field? "text" with
+        | some (.string value) => some value
+        | _ => none
+      pure (state.input text (nat request "key") (nat request "modifiers"))
+    | _ => throw "unknown find action"
+  return answer.json
+
+#guard match findWindow (.object [("action",.string "open")]) with
+  | .ok reply => (reply.field? "state").any fun state => flag state "open" && flag state "focused"
+  | .error _ => false
+#guard match findWindow (.object [("action",.string "input"),("state",findExample.json),
+  ("key",.number "36"),("modifiers",.number "8")]) with
+  | .ok reply => !flag reply "handled"
+  | .error _ => false
+#guard (findWindow (.object [("action",.string "unknown")])).isOk == false
 
 /-- The icon of a tab in the JSON of the shell: `WebDocument.iconPrepare`'s answer. -/
 private def tabIcon (item : JSON.Json) : Option TabIcon :=
@@ -1778,7 +2167,7 @@ def Shell.ofJson (j : JSON.Json) : Shell :=
     -- No anchor is no selection.
     anchor := min (nat j "anchor" cursor) address.length,undo := step "undo",redo := step "redo",typing := flag j "typing",
     focused := flag j "focused",canBack := flag j "canBack",canForward := flag j "canForward",
-    loading := flag j "loading",scale := max 1 (nat j "scale" 1),theme := str j "theme" "next",pages := nat j "pages",script := str j "script" "",
+    loading := flag j "loading",loadFailed := flag j "loadFailed",scale := max 1 (nat j "scale" 1),theme := str j "theme" "next",pages := nat j "pages",script := str j "script" "",
     dark := flag j "dark",
     scroll := nat j "scroll", pressed := str j "pressed",
     collapse := min 100 (nat j "collapse"), collapsible := flag j "collapsible",

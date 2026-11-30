@@ -20,6 +20,8 @@ import subprocess
 import tarfile
 import tempfile
 
+from zones import lean_imports
+
 LAB = 'labs/demos/foafnaut'
 BUILD = LAB + '/.build/web-render'
 HOST = ['index.html', 'app.mjs', 'engine.mjs', 'engine-core.mjs', 'engine-worker.mjs', 'style.css', 'server.mjs',
@@ -109,12 +111,12 @@ def source_closure(root: Path) -> set[str]:
         if name in found:
             return
         found.add(name)
-        for imports in re.findall(r'^import\s+([^\r\n]+)', read_regular(root, name).decode(), re.M):
-            for child in imports.split('--', 1)[0].split():
-                visit(child)
+        for child, _, _ in lean_imports(read_regular(root, name).decode()):
+            visit(child)
     shim = read_regular(root, LAB + '/web_render_shim.c').decode()
     initializers = set(re.findall(r'initialize_([A-Za-z][A-Za-z0-9_]*)\s*\(\s*1\s*\)', shim))
-    if not initializers or not initializers.issubset({'WebRender', 'WebRenderRDF', 'WebRenderFont', 'WebDocument'}):
+    # The native shim also names RenderPlan, already a root for the separate Wasm plan.
+    if not initializers or not initializers.issubset({'WebRender', 'WebRenderRDF', 'WebRenderFont', 'WebDocument', 'RenderPlan'}):
         raise ValueError('Renderer initializer requires review')
     if not {'WebRenderRDF', 'WebRenderFont', 'WebDocument'}.issubset(initializers):
         raise ValueError('Browser profile requires RDF, font and document initializers')

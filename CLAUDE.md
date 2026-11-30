@@ -541,7 +541,9 @@ Owner, 2026-11-27, verbatim: "HACL* is both approved and PREFERED over our own
 (crazy yolo roll your own etc.) Lean hackery." Then, to the statement that a
 HACL\* secp256k1 signer for Ethereum needed approval: "Do it."
 
-- For every cryptographic operation, Ethereum included, HACL\* is the source.
+- The existing HACL\* requirement applies to cryptographic operations,
+  Ethereum included. The narrowly scoped BubbleWrap native TLS exception
+  is recorded in the AES policy below.
   Pure Lean crypto is a specification or a differential oracle, never the
   run-time path for secret data. The Ethereum independence rule above does not
   apply to HACL\*.
@@ -907,6 +909,14 @@ WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW.”"
   HACL\* Vale AES-GCM; other native CPUs refuse AES with a message that names
   https://github.com/danbri/factoidal/issues/677. Rule text:
   `skills/crypto-policy/SKILL.md` § AES through WebCrypto.
+
+- For BubbleWrap native HTTPS and TLS only, the owner approved AES-GCM
+  through the authorised native rustls provider, conditional on a robust
+  software backend when CPU AES instructions are unavailable. The approved
+  provider pin is ring 0.17.14. Review and release checks are in
+  [`aes-hardware-only`](skills/aes-hardware-only/SKILL.md#bubblewrap-native-rustls-exception).
+  Engine primitives, page WebCrypto, Lean TLS and other contexts retain
+  their existing crypto policy and refusal rules.
 
 ### Four answers of 2026-10-28 (owner)
 
@@ -1332,15 +1342,12 @@ macosx only."; "Hub: NOT A GOAL. Security and browser-in-a-browser are odd bedfe
 - No Tor in the Hub (the browser running inside another browser), and none inside pages: Tor runs
   only in the host's worker. Record:
   `docs/designissues/2026-11-25-foafnaut-tor-onion-routing.md`, section 17.
-- Settings switch before expert review (owner, 2026-11-26, verbatim, to the question whether
-  Settings may offer Tor before review): "Make them type lol-yolo-i-will-regret-this-folly
-  capitalized in a text field as confirmation". So Settings offers a Tor switch with the
-  experimental code notice. It turns on only when the text field holds exactly
-  `LOL-YOLO-I-WILL-REGRET-THIS-FOLLY` (capital letters, no other characters). Lean decides the
-  match, with a theorem that no other text turns Tor on. Coordinator's choice, not the owner's:
-  the confirmation is asked each time Tor is switched on; the setting then stays on across
-  restarts until it is switched off. The command-line flag
-  `--dangerously-use-unreviewed-tor-transport` stays for tests and scripts.
+- A Tor control in Settings requires a text field. The person must type exactly
+  `this is not an anonymity-preserving Tor browser` to enable it. Lean checks the complete
+  text, including case and whitespace. The Tor release conditions still apply. The
+  command-line flag `--dangerously-use-unreviewed-tor-transport` stays for tests and scripts.
+- Settings shows that the Tor worker shares the browser host process. Separate process
+  isolation from page JavaScript and page WebAssembly is planned.
 
 ### One host runtime: Deno; XMPP must not break (owner, 2026-11-26 and 2026-11-27)
 
@@ -2028,6 +2035,9 @@ session.
   browser with its own engine: code map, build, test, run and measure, the
   shared-machine rules, traps with their cost, how to land. Handoff:
   `docs/designissues/2026-11-09-foafnaut-handoff.md`.
+- [`foafnaut-native-desktop`](skills/foafnaut-native-desktop/SKILL.md) —
+  find the Deno-free desktop package built by cloud CI and run the Linux
+  x86-64 binary on an Apple Silicon Mac with Docker or Podman.
 - [`code-zones`](skills/code-zones/SKILL.md) — tag source files, inspect the dependency matrix and
   module crossings, and propose cross-zone theorems.
 - [`theorem-pipeline`](skills/theorem-pipeline/SKILL.md) — the standing theorem list: statement first,
@@ -2082,9 +2092,9 @@ session.
 - [`crypto-policy`](skills/crypto-policy/SKILL.md) — never roll our
   own crypto; HACL\* adoption order for the hash/signature
   `assume val`s (#63), and the wasm compatibility gate.
-- [`aes-hardware-only`](skills/aes-hardware-only/SKILL.md) — AES only as HACL\*'s verified assembly on the CPU's AES
-  instructions, refused elsewhere; never a table or hand-written AES; theorems in `Crypto/AesGcmNative.lean`, gate
-  `tools/aes-gate.py`.
+- [`aes-hardware-only`](skills/aes-hardware-only/SKILL.md) — HACL\* Vale and refusal rules for engine AES, with a narrow native rustls
+  exception for BubbleWrap HTTPS and TLS; no table-based or hand-written AES.
+  Theorems in `Crypto/AesGcmNative.lean`, gate `tools/aes-gate.py`.
 - [`lean-risk-flags`](skills/lean-risk-flags/SKILL.md) — code resting on
   something unproved or unverified (our own crypto, a pure hash on data of
   unknown sensitivity, a silent fallback) takes a risk token, runs only

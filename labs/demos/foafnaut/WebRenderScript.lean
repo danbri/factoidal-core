@@ -10,6 +10,18 @@ DOM semantics come from DOM.Arena, WHATWG DOM §4.4 and §4.9. -/
 namespace WebRenderScript
 open L4Factoidal
 
+/-- The text of the first HTML `title` element, with white space collapsed. -/
+def documentTitle (dom : DOM.Dom) : String := Id.run do
+  for id in dom.treeOrder 0 do
+    let n := dom.get id
+    if DOM.Dom.isHtmlElement n "title" then
+      let text := n.kids.foldl (fun acc kid =>
+        let child := dom.get kid
+        if child.type == .text then acc ++ child.data else acc) ""
+      let spaced := text.replace "\t" " " |>.replace "\n" " " |>.replace "\r" " "
+      return " ".intercalate ((spaced.splitOn " ").filter (· != ""))
+  return ""
+
 private def field (value : JSON.Json) (name : String) : Except String JSON.Json :=
   match value.field? name with
   | some result => .ok result
@@ -295,6 +307,9 @@ def plan (setting : String) (scripts : Nat) (host : String := "native") (unavail
   else if !unavailable.isEmpty then
     ⟨setting,false,"JS REFUSED",s!"Page scripts refused ({name}): {unavailable}"⟩
   else ⟨setting,true,engineMarker setting,""⟩
+
+/-- Use the existing input dispatcher for default actions on an inspected scriptless form. -/
+def formInputPlan : Plan := ⟨"bubblepop", true, "", ""⟩
 
 def Plan.json (p : Plan) : JSON.Json :=
   .object [("engine",.string p.engine),("name",.string (engineName p.engine)),("run",.bool p.run),

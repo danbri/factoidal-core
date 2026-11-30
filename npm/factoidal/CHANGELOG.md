@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.39.0 (2026-11-30)
+
+- Foafnaut adds BubbleWrap, an optional native desktop host for Apple Silicon and Linux x86-64. Lean handles navigation, page decisions and rendering. The Rust host presents Lean’s frames and handles windows, input and I/O.
+- The `9254b5ea9` development build passed 23 installed Apple Silicon probes, including live tab titles. The same source passed Linux X11 checks for live titles, address and history controls, Find, Settings, Console and downloads. [Apple Silicon receipt](https://github.com/danbri/factoidal-builds/actions/runs/46522152314/artifacts/15427253523) · [Linux titles](https://github.com/danbri/factoidal-builds/actions/runs/46515748776) · [Linux history](https://github.com/danbri/factoidal-builds/actions/runs/46515748946) · [Linux controls](https://github.com/danbri/factoidal-builds/actions/runs/46515748948)
+
+Source cut on 30 November 2026. Publication and evidence for the final 0.39.0 packages remain pending. [Foafnaut release note](../../docs/20261130-foafnaut-0390-release.md)
+
+Claims: 13 in foundation/claims.toml (0 reviewed by the owner). `python3 -I tools/claims-gate.py` exit 0.
+Defects found by proof since the last release: 0 (label found-by-proof in danbri/factoidal-core and danbri/factoidal).
+
 ## 0.38.1 (2026-11-27)
 
 - XMPP server startup checks the TLS certificate and key before listening, on Node and Deno.

@@ -580,14 +580,15 @@ private def linkTo (url title : String) : String :=
 /-- Shown on a page at most. -/
 def pageLimit : Nat := 200
 
-def bookmarksPage (marks : List Bookmark) (whereStored : String) : String :=
+def bookmarksPage (marks : List Bookmark) (whereStored : String) (syncAvailable : Bool := true) : String :=
   let live := (marks.filter (!·.deleted)).mergeSort (fun a b => a.added ≥ b.added)
   let rows := (live.take pageLimit).map fun b =>
     "<p>" ++ linkTo b.url b.title ++ (if b.tags.isEmpty then "" else " <span class=\"dim\">" ++ escape (", ".intercalate b.tags) ++ "</span>") ++
     " <span class=\"dim\">" ++ (dayOf b.added) ++ "</span></p>"
   shell "Bookmarks" (
     (if live.isEmpty then "<p>No bookmarks yet. Type :bookmark in the address bar to keep this page.</p>" else String.join rows) ++
-    s!"<p class=\"dim\">{live.length} bookmarks. Stored in {escape whereStored}. :bookmark keeps the page shown; :unbookmark removes it; :sync exchanges them with the pod of the settings.</p>")
+    s!"<p class=\"dim\">{live.length} bookmarks. Stored in {escape whereStored}. :bookmark keeps the page shown; :unbookmark removes it." ++
+    (if syncAvailable then " :sync exchanges them with the pod of the settings." else "") ++ "</p>")
 
 def historyPage (vs : List Visit) (whereStored : String) : String :=
   let newest := (vs.mergeSort (fun a b => a.time ≥ b.time)).take pageLimit
@@ -735,7 +736,8 @@ def op (name : String) (request : Json) : Except String (Option String) := do
       let whereStored := str request "where" "this browser"
       let which := str request "page"
       if which == "bookmarks" then
-        return some (Json.object [("source", .string (bookmarksPage marks whereStored)), ("title", .string "Bookmarks")]).toString
+        return some (Json.object [("source", .string (bookmarksPage marks whereStored
+          (request.field? "localProfile" != some (.bool true)))), ("title", .string "Bookmarks")]).toString
       if which == "history" then
         return some (Json.object [("source", .string (historyPage vs whereStored)), ("title", .string "History")]).toString
       throw s!"statePage: no page {which}"
@@ -762,5 +764,173 @@ def op (name : String) (request : Json) : Except String (Option String) := do
     let (allow, reason) := fetchAllowed (str request "url") (str request "pod")
     return some (Json.object [("allow", .bool allow), ("reason", .string reason)]).toString
   return none
+
+/-! Native profile snapshot. The host locks one profile across a transaction
+and replaces the bytes of one file. It never chooses a resource path, writes
+a JSON-LD document, or interprets an existing one. -/
+
+def profileMaxBytes : Nat := 16 * 1024 * 1024
+
+private def profileFormat : String := "foafnaut-profile-1"
+
+private def profileResources (resources : List (String × String)) : Json :=
+  .array (resources.map fun (path, body) =>
+    .object [("path", .string path), ("body", .string body)])
+
+private def profileSnapshot (resources : List (String × String)) : String :=
+  (Json.object [("format", .string profileFormat), ("resources", profileResources resources)]).toString
+
+private def readProfile (source : String) : Except String (List (String × String)) := do
+  if source.isEmpty then return []
+  if source.utf8ByteSize > profileMaxBytes then throw "browser profile exceeds its byte limit"
+  let some doc := parse source | throw "browser profile is not valid JSON"
+  if str doc "format" != profileFormat then throw "unknown browser profile format"
+  let some (.array items) := doc.field? "resources" | throw "browser profile has no resources"
+  let (_, resources) ← items.foldlM (fun (seen, resources) item => do
+    let path := str item "path"
+    let some (.string body) := item.field? "body" | throw "browser profile resource has no body"
+    if kindOf path == .other || seen.contains path then throw "invalid or duplicate browser profile path"
+    if (parse body).isNone then throw "browser profile resource is not valid JSON"
+    return (seen.insert path, (path, body) :: resources))
+    (({} : Std.HashSet String), ([] : List (String × String)))
+  return resources.reverse
+
+private def replaceProfileResource (resources : List (String × String)) (path body : String) :
+    List (String × String) :=
+  (path, body) :: resources.filter (fun entry => entry.1 != path)
+
+/-- Kind: preservation. The replacement retains every other resource as the
+same path and exact body. -/
+theorem untouched_profile_resource (resources : List (String × String))
+    (path body : String) (entry : String × String) (other : entry.1 ≠ path) (known : entry ∈ resources) :
+    entry ∈ replaceProfileResource resources path body := by
+  apply List.mem_cons_of_mem
+  exact List.mem_filter.mpr ⟨known, by simp [other]⟩
+
+/-- Profile edits only come from an address-bar command the person submitted.
+Links may open a read-only internal page. -/
+def profileEdit (typed : Bool) (name : String) : Option String :=
+  if typed then
+    if name == "bookmark" || name == "unbookmark" then some name else none
+  else none
+
+theorem profileEdit_requires_typing (name action : String) (typed : Bool)
+    (accepted : profileEdit typed name = some action) : typed = true := by
+  cases typed <;> simp_all [profileEdit]
+
+/-- The chrome choices shipped in Foafnaut 0.38.1. "next" follows the host's scheme hint. -/
+def themeChoices : List (String × String) :=
+  [("next","Follow the system"),("light","Light"),("dark","Dark"),
+    ("classic","Classic grey"),("arcade","Arcade night")]
+
+def themeChoice (name : String) : Option String :=
+  (themeChoices.find? (fun choice => choice.1 == name)).map Prod.fst
+
+def chooseTheme (current argument : String) : Option String :=
+  if argument.isEmpty then some (if current == "dark" then "light" else "dark")
+  else themeChoice argument
+
+/-- The native route uses committed document identity to supply `onSettings`. -/
+def themeCommand (typed onSettings : Bool) (name argument : String) : Option Json :=
+  if name == "theme" && (typed || onSettings) &&
+      (argument.isEmpty || (themeChoice argument).isSome) then
+    some (.object [("action", .string "theme"), ("argument", .string argument),
+      ("refreshSettings", .bool onSettings)])
+  else none
+
+theorem themeCommand_untrusted (name argument : String) :
+    themeCommand false false name argument = none := by
+  simp [themeCommand]
+
+#guard (themeCommand false true "theme" "classic").isSome
+#guard (themeCommand true false "theme" "arcade").isSome
+#guard (themeCommand true true "theme" "unknown").isNone
+
+private def storedTheme (resources : List (String × String)) : String :=
+  let settings := resources.lookup settingsPath >>= parse
+  (themeChoice ((settings.map Settings.ofDoc).getD {}).theme).getD "next"
+
+private def themeShell (theme : String) : String × Json :=
+  ("shell", .object [("theme", .string theme)])
+
+private def runProfileOp (name : String) (request : Json) : Except String Json := do
+  let some answer ← op name request | throw "browser profile operation is unavailable"
+  let some result := parse answer | throw "browser profile operation returned invalid JSON"
+  return result
+
+/-- A whole profile transaction, using the existing WebState operations and
+the original JSON-LD bodies. Reads and skipped visits give no new snapshot. -/
+def profileTransaction (request : Json) : Except String String := do
+  let resources ← readProfile (str request "snapshot")
+  let action := str request "action"
+  let page := str request "page"
+  let pageAnswer := fun rs => runProfileOp "statePage" (.object
+    [("page", .string page), ("resources", profileResources rs), ("localProfile", .bool true)])
+  if action == "themeRead" then return (Json.object [themeShell (storedTheme resources)]).toString
+  if action == "show" then return (← pageAnswer resources).toString
+  if action == "read" then
+    return (← runProfileOp "stateRead" (.object [("resources", profileResources resources)])).toString
+  let theme ← if action == "theme" then
+    match chooseTheme (storedTheme resources) (str request "argument") with
+    | some choice => pure (some choice)
+    | none => throw "unknown chrome theme"
+    else pure none
+  let stateAction ←
+    if theme.isSome then pure "stateSettings"
+    else if action == "visit" then pure "stateVisit"
+    else if action == "bookmark" then pure "stateBookmark"
+    else if action == "unbookmark" then pure "stateUnbookmark"
+    else throw "unknown browser profile operation"
+  let tags := ((str request "argument").splitOn ",").map (·.trimAscii.toString) |>.filter (!·.isEmpty)
+  let fields := [("url", .string (str request "url")), ("title", .string (str request "title")),
+    ("from", .string (str request "from")), ("now", num (natField request "now"))] ++
+    (if tags.isEmpty then [] else [("tags", .array (tags.map .string))]) ++
+    (theme.toList.map fun choice => ("theme", .string choice))
+  let plan ← runProfileOp stateAction (.object fields)
+  if plan.field? "skip" == some (.bool true) then return "{}"
+  let path := str plan "path"
+  let plan ← match resources.lookup path with
+    | some currentBody => runProfileOp stateAction (.object (fields ++ [("current", .string currentBody)]))
+    | none => pure plan
+  let some (.string body) := plan.field? "body" | throw "browser profile write has no body"
+  if kindOf path == .other || str plan "path" != path then throw "browser profile write changed its path"
+  let next := replaceProfileResource resources path body
+  let snapshot := profileSnapshot next
+  if snapshot.utf8ByteSize > profileMaxBytes then throw "browser profile exceeds its byte limit"
+  let response ← if page.isEmpty then pure [] else do
+    let .object response ← pageAnswer next | throw "browser profile page returned no document"
+    pure response
+  return (Json.object (("snapshot", .string snapshot) ::
+    (theme.toList.map themeShell ++ response))).toString
+
+#guard profileEdit false "bookmark" == none && profileEdit true "bookmark" == some "bookmark"
+#guard (profileTransaction (.object [("action", .string "visit"), ("url", .string "foafnaut:history")])).toOption == some "{}"
+#guard (profileTransaction (.object [("action", .string "read"), ("snapshot", .string "invalid")])).isOk == false
+
+#guard chooseTheme "next" "" == some "dark" && chooseTheme "dark" "" == some "light"
+#guard (profileTransaction (.object [("action",.string "theme"),("argument",.string "unknown")])).isOk == false
+#guard (profileTransaction (.object [("action",.string "themeRead")])).toOption ==
+  some "{\"shell\":{\"theme\":\"next\"}}"
+#guard let written := profileTransaction (.object [("action",.string "theme"),("argument",.string "arcade")])
+  let snapshot := written.toOption >>= parse >>= (·.field? "snapshot")
+  match snapshot with
+  | some (.string source) =>
+    (profileTransaction (.object [("action",.string "themeRead"),("snapshot",.string source)])).toOption ==
+      some "{\"shell\":{\"theme\":\"arcade\"}}"
+  | _ => false
+
+#guard let existing : Settings := {search := "duckduckgo", textZoom := 175, scripts := "quickjs"}
+  let seeded := profileSnapshot [(settingsPath, existing.doc.toString)]
+  let request := Json.object [("action",.string "theme"),("argument",.string "classic"),("snapshot",.string seeded)]
+  match (profileTransaction request).toOption >>= parse >>= (·.field? "snapshot") with
+  | some (.string snapshot) =>
+    let value := ((readProfile snapshot).toOption >>= (·.lookup settingsPath) >>= parse).map Settings.ofDoc
+    value.any fun s => s.theme == "classic" && s.search == "duckduckgo" &&
+      s.textZoom == 175 && s.scripts == "quickjs"
+  | _ => false
+
+#print axioms themeCommand_untrusted
+#print axioms untouched_profile_resource
+#print axioms profileEdit_requires_typing
 
 end WebState

@@ -48,7 +48,7 @@ export async function startTaskClient(font:{path:string;family:string}|undefined
   try{
     // Only an engine that answers its first font with `fonts` (the count held) adds fallback fonts.
     if(font&&typeof (await loadFontFile(helperEngine,font.path,font.family))?.fonts==="number")
-      fallbackFonts=fallbackFontHost(fonts=>loadFallbackFonts(helperEngine,fonts));
+      fallbackFonts=fallbackFontHost(fonts=>loadFallbackFonts(helperEngine,fonts),source=>helperEngine.bundledFonts(source,{fallbackOnly:true}));
   }catch(error){await engine.endSession().catch(()=>{});throw error;}
   return laneClient({
     kind:"task",

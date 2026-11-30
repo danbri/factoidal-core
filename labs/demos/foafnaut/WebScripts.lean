@@ -260,6 +260,9 @@ structure Held where
   leanBase : Option LeanJS.Session := none
   /-- The session on the Lean engine. -/
   leanSession : Option (Nat × LeanJS.Session × Marks) := none
+  /-- Optional desktop title receipts for the current BubblePopJS document. -/
+  reportTabTitle : Bool := false
+  lastTabTitle : Option String := none
   /-- The sessions of the current page's sandboxed frames (`HTML.FrameSessions`), by
   `iframe` element, on the interpreter and on the Lean engine; and the arena size up to
   which the page was searched for frames. -/
@@ -1326,6 +1329,28 @@ def performInput (sources : List WebDriver.Actions.Source) (release : Bool) (a :
   let a := r.engine
   { a with page := a.page.setTrusted { a.page.trusted with actions := r.input, error := r.error } }
 
+/-- Read the live DOM only on subscribed turns that changed it. The same title
+is sent once until the next different title, including an empty title. -/
+def tabTitleReceipt (subscribed changed : Bool) (last : Option String)
+    (dom : DOM.Dom) : Option String :=
+  if subscribed && changed then
+    let title := (WebRenderScript.documentTitle dom |>.take 256).toString
+    if last == some title then none else some title
+  else none
+
+theorem tabTitleReceipt_unsubscribed (changed : Bool) (last : Option String) (dom : DOM.Dom) :
+    tabTitleReceipt false changed last dom = none := by
+  rfl
+
+theorem tabTitleReceipt_unchanged (subscribed : Bool) (last : Option String) (dom : DOM.Dom) :
+    tabTitleReceipt subscribed false last dom = none := by
+  cases subscribed <;> rfl
+
+theorem tabTitleReceipt_first (dom : DOM.Dom) :
+    tabTitleReceipt true true none dom =
+      some (WebRenderScript.documentTitle dom |>.take 256).toString := by
+  rfl
+
 /-- The answer of a turn of the Lean engine; the session, its workers and its sandboxed
 frames' sessions are kept. A page with workers adds `workers` (how many run) and `fetches`
 (the scripts they wait for). `fEnt` is the entropy of frames that get a session in this turn
@@ -1347,10 +1372,22 @@ def leanTurn (held : Held) (id : Nat) (before : Before) (a : LeanJSWorkers.Agent
   let view := if a.waits then { view with quiet := false } else view
   -- a start that stopped at its step budget: the rest is due at once
   let view := if held.startTodo.isSome then { view with quiet := false, moveWake := some s.host.loop.clock } else view
+  let title := tabTitleReceipt held.reportTabTitle (s.changes != before.changes)
+    held.lastTabTitle s.host.dom.dom
+  let titleFields := match title with
+    | some value => [("tabTitle", JSON.Json.string value)]
+    | none => []
   let (answer, marks) := turnAnswerOf id before view marks full ns
     ([("engine",.string "bubblepop")] ++ (if held.startTodo.isSome then [("startMore", .bool true)] else []) ++
-      frameFields s.host loads ++ workers ++ netFields s.host ++ inputFields s ++ navFields s.host)
-  ({ held with leanSession := some (id, inputReported (drainedLean s), marks), leanWorkers := a.w, leanFrames := frames, frameScan := scan }, .ok answer)
+      frameFields s.host loads ++ workers ++ netFields s.host ++ inputFields s ++ navFields s.host ++ titleFields)
+  let lastTabTitle := title.orElse (fun _ => held.lastTabTitle)
+  let held := { held with
+    leanSession := some (id, inputReported (drainedLean s), marks)
+    leanWorkers := a.w
+    leanFrames := frames
+    frameScan := scan
+    lastTabTitle := lastTabTitle }
+  (held, .ok answer)
 
 /-- The end of a BubblePopJS start from the session after its classic scripts: the module
 scripts and the events (`LeanJS.startFinish`), the scripts that did not load, and the
@@ -1405,9 +1442,26 @@ def startEnd (held : Held) (html : String) (request : JSON.Json) (id : Nat) (bas
     match a.page.host.web.net.syncWanted with
     | some w => ({ waiting with startPoint := none }, netSyncAnswer id w)
     | none =>
-      let held := { held with startTodo := todo, leanBase := some base, session := none, leanSession := none, nextSession := id + 1, leanWorkers := {}, layoutRequest := layoutOf request, syncCache := #[], moduleMemo := #[], pendingSync := none, startEntropy := none, startPoint := none, startParsed := none }
-      leanTurn { held with frames := #[], leanFrames := #[], frameScan := 0 }
-        id {} a {} true ns (frameEntropyOf id ent b)
+      let held := { held with
+        startTodo := todo
+        leanBase := some base
+        session := none
+        leanSession := none
+        nextSession := id + 1
+        leanWorkers := {}
+        layoutRequest := layoutOf request
+        syncCache := #[]
+        moduleMemo := #[]
+        pendingSync := none
+        startEntropy := none
+        startPoint := none
+        startParsed := none
+        frames := #[]
+        leanFrames := #[]
+        frameScan := 0
+        reportTabTitle := request.field? "tabTitleHint" == some (.bool true)
+        lastTabTitle := none }
+      leanTurn held id {} a {} true ns (frameEntropyOf id ent b)
 
 /-- `start` on the Lean engine: its realm is made at the first page (the prelude runs
 once), and each page starts from it with its own arena. -/

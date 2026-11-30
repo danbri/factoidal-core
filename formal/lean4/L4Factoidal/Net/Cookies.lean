@@ -298,20 +298,24 @@ def expired (c : Cookie) (now : Nat) : Bool :=
 /-- The same cookie for replacement: name, host and path (§5.7 step 23). -/
 def sameKey (a b : Cookie) : Bool := a.name == b.name && a.host == b.host && a.path == b.path
 
+/-- Store an admitted script cookie, retaining creation order on replacement.
+An expired cookie removes its key. The host quota evicts only on that host. -/
+def storeFromScript (jar : Jar) (now : Nat) (c : Cookie) : Jar :=
+  -- A script does not replace an HttpOnly cookie (§5.7 step 23.2).
+  if jar.cookies.any (fun o => sameKey o c && o.httpOnly) then jar else
+  let old := jar.cookies.find? (sameKey · c)
+  let rest := jar.cookies.filter fun o => !sameKey o c && !expired o now
+  if expired c now then { jar with cookies := rest } else
+  let c := { c with created := (old.map (·.created)).getD jar.next }
+  let kept := if (rest.filter (·.host == c.host)).length ≥ maxPerHost then rest.eraseP (·.host == c.host) else rest
+  { cookies := kept ++ [c], next := jar.next + 1 }
+
 /-- `document.cookie = text` on a page of `site` at `now`: the jar after it. A refused string
 changes nothing; a cookie that has ended removes the one it names. -/
 def setFromScript (jar : Jar) (site : Site) (now : Nat) (text : String) : Jar :=
   match parseForScript site now text with
   | none => jar
-  | some c =>
-    -- a script does not replace an HttpOnly cookie (§5.7 step 23.2)
-    if jar.cookies.any (fun o => sameKey o c && o.httpOnly) then jar else
-    let old := jar.cookies.find? (sameKey · c)
-    let rest := jar.cookies.filter fun o => !sameKey o c && !expired o now
-    if expired c now then { jar with cookies := rest } else
-    let c := { c with created := (old.map (·.created)).getD jar.next }
-    let kept := if (rest.filter (·.host == c.host)).length ≥ maxPerHost then rest.drop 1 else rest
-    { cookies := kept ++ [c], next := jar.next + 1 }
+  | some c => storeFromScript jar now c
 
 /-! ## Setting a cookie from a response (§5.6, §5.7: the "HTTP API") -/
 
@@ -349,7 +353,7 @@ def setFromHeader (jar : Jar) (site : Site) (now : Nat) (text : String) : Jar :=
     let rest := jar.cookies.filter fun o => !sameKey o c && !expired o now
     if expired c now then { jar with cookies := rest } else
     let c := { c with created := (old.map (·.created)).getD jar.next }
-    let kept := if (rest.filter (·.host == c.host)).length ≥ maxPerHost then rest.drop 1 else rest
+    let kept := if (rest.filter (·.host == c.host)).length ≥ maxPerHost then rest.eraseP (·.host == c.host) else rest
     { cookies := kept ++ [c], next := jar.next + 1 }
 
 /-- A `Set-Cookie` field of a response to a request that is (`sameSite`) or is not same-site
@@ -506,6 +510,7 @@ theorem set_keeps_host (jar : Jar) (site : Site) (now : Nat) (text : String) (c 
     have hn := parse_keeps_host site now text n hp
     have old : ∀ x, x ∈ jar.cookies.filter (fun o => !sameKey o n && !expired o now) → x ∈ jar.cookies :=
       fun x hx => (List.mem_filter.mp hx).1
+    unfold storeFromScript at h
     split at h
     · exact .inl ⟨c, h, rfl, rfl, rfl, rfl⟩
     · split at h
@@ -514,7 +519,7 @@ theorem set_keeps_host (jar : Jar) (site : Site) (now : Nat) (text : String) (c 
         rcases List.mem_append.mp h with hk | hk
         · have hin : c ∈ jar.cookies.filter (fun o => !sameKey o n && !expired o now) := by
             split at hk
-            · exact List.mem_of_mem_drop hk
+            · exact List.mem_of_mem_eraseP hk
             · exact hk
           exact .inl ⟨c, old c hin, rfl, rfl, rfl, rfl⟩
         · simp only [List.mem_singleton] at hk
@@ -609,7 +614,7 @@ theorem setFromHeader_keeps_host (jar : Jar) (site : Site) (now : Nat) (text : S
         rcases List.mem_append.mp h with hk | hk
         · have hin : c ∈ jar.cookies.filter (fun o => !sameKey o n && !expired o now) := by
             split at hk
-            · exact List.mem_of_mem_drop hk
+            · exact List.mem_of_mem_eraseP hk
             · exact hk
           exact .inl ⟨c, old c hin, rfl, rfl, rfl, rfl⟩
         · simp only [List.mem_singleton] at hk
@@ -832,10 +837,18 @@ The two schemes admitted by siteOfUrl have different values of Site.secure. -/
 def navSameSite (site : Site) (initiator : String) : Bool :=
   initiator.isEmpty || (siteOfUrl initiator).any fun src => src.host == site.host && src.secure == site.secure
 
+/-- Select and sort cookies for a same-site judgement which may include
+earlier hops of the navigation. -/
+def navCookiesFor (jar : Jar) (site : Site) (sameSite : Bool) (now : Nat) (method : String) : List Cookie :=
+  (jar.cookies.filter (sentNav site now sameSite (method == "GET"))).mergeSort fun a b =>
+    a.path.length > b.path.length || (a.path.length == b.path.length && a.created ≤ b.created)
+
 /-- Select and sort the cookies actually used by the navigation header. -/
 def navCookies (jar : Jar) (site : Site) (initiator : String) (now : Nat) (method : String) : List Cookie :=
-  (jar.cookies.filter (sentNav site now (navSameSite site initiator) (method == "GET"))).mergeSort fun a b =>
-    a.path.length > b.path.length || (a.path.length == b.path.length && a.created ≤ b.created)
+  navCookiesFor jar site (navSameSite site initiator) now method
+
+def navHeader (cookies : List Cookie) : String :=
+  "; ".intercalate (cookies.map fun c => if c.name.isEmpty then c.value else c.name ++ "=" ++ c.value)
 
 /-- The `Cookie` field of a navigation's request to `url`, started from the page at
 `initiator` ("" when a person typed or chose the address), by `method`. -/
@@ -843,8 +856,7 @@ def navCookie (jar : Jar) (url initiator : String) (now : Nat) (method : String)
   match siteOfUrl url with
   | none => ""
   | some site =>
-    let cs := navCookies jar site initiator now method
-    "; ".intercalate (cs.map fun c => if c.name.isEmpty then c.value else c.name ++ "=" ++ c.value)
+    navHeader (navCookies jar site initiator now method)
 
 /-- The jar after the `Set-Cookie` fields of a navigation's response from `url`. -/
 def navSet (jar : Jar) (url : String) (now : Nat) (fields : List String) : Jar :=
