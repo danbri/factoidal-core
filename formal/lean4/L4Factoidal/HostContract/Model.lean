@@ -131,6 +131,7 @@ def ops : List OpSpec :=
     ⟨"shellContext", .query, [.pointer]⟩, ⟨"linkGesture", .query, [.pointer]⟩,
     ⟨"shellHit", .query, [.pointer]⟩, ⟨"shellActions", .query, []⟩, ⟨"shellSubmit", .query, []⟩,
     ⟨"shellLink", .query, []⟩, ⟨"shellRoute", .query, []⟩, ⟨"shellCommitFocus", .query, []⟩, ⟨"shellInfo", .query, []⟩,
+    ⟨"shellPendingNavigation", .query, []⟩,
     ⟨"keyTable", .query, [.keyboard]⟩, ⟨"findEdit", .query, [.keyboard]⟩,
     -- counters and host facts
     ⟨"frameWork", .counter, []⟩, ⟨"imageInfo", .counter, []⟩, ⟨"cpuInfo", .counter, []⟩,
@@ -148,7 +149,7 @@ def namesDistinct : List String → Bool
   | n :: ns => !ns.contains n && namesDistinct ns
 
 #guard namesDistinct opNames
-#guard opNames.length == 80
+#guard opNames.length == 81
 
 /-- The kind of an operation; an unknown one is treated as `state` (compared least). -/
 def kindOf (name : String) : Kind := ((opSpec? name).map (·.kind)).getD .state
@@ -163,6 +164,10 @@ theorem cookies_contract : kindOf "cookies" = .query ∧ needsOf "cookies" = [] 
 
 /-- Page-commit focus is a pure answer to the navigation state; it needs no shell capability. -/
 theorem shellCommitFocus_contract : kindOf "shellCommitFocus" = .query ∧ needsOf "shellCommitFocus" = [] := by decide
+
+/-- The pending chrome reducer is a pure query over a host-held value. -/
+theorem shellPendingNavigation_contract :
+    kindOf "shellPendingNavigation" = .query ∧ needsOf "shellPendingNavigation" = [] := by decide
 
 /-- Kind: contract classification. Says: navigation changes the table of in-flight
 requests and requires the network capability. Does not say: which requests the engine permits. -/

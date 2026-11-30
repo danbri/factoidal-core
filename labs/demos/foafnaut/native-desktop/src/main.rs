@@ -669,6 +669,25 @@ async fn load_page<'a>(
 
 type ScriptWake = Option<(Value, Wake)>;
 
+struct PendingPage<'a> {
+    serial: u64,
+    load: PageLoad<'a>,
+}
+
+fn begin_navigation<'a>(
+    engine: &'a Engine,
+    page: &mut Session<'_>,
+    browser: &mut navigation::Browser,
+    committed: &str,
+    destination: navigation::Destination,
+) -> Result<PendingPage<'a>, Box<dyn Error>> {
+    let serial = browser.begin_navigation(page, committed, &destination.url)?;
+    Ok(PendingPage {
+        serial,
+        load: Box::pin(load_page(engine, destination)),
+    })
+}
+
 struct Tab<'a> {
     page: Session<'a>,
     browser: Option<navigation::Browser>,
@@ -676,7 +695,7 @@ struct Tab<'a> {
     title: String,
     scripting: ScriptWake,
     commands: Value,
-    pending: Option<PageLoad<'a>>,
+    pending: Option<PendingPage<'a>>,
     viewport: Viewport,
 }
 
@@ -800,9 +819,17 @@ fn apply_tab_intent<'a>(
         TabChange::Open { active } => {
             let blank = Document::embedded("", document::BLANK_URL);
             let mut open = Tab::new(engine.session()?, blank, Some(0), true, viewport)?;
-            open.pending = tab
-                .destination
-                .map(|destination| Box::pin(load_page(engine, destination)) as PageLoad<'a>);
+            if let Some(destination) = tab.destination
+                && let Some(browser) = &mut open.browser
+            {
+                open.pending = Some(begin_navigation(
+                    engine,
+                    &mut open.page,
+                    browser,
+                    &open.document.url,
+                    destination,
+                )?);
+            }
             tabs.push(open);
             active
         }
@@ -952,7 +979,6 @@ fn show_document<'a>(
             wait
         };
         window.wait_and_pump(wait);
-        let mut destination = None;
         let mut tab_intent = None;
         while tab_intent.is_none()
             && let Some(mut event) = window.next()
@@ -999,8 +1025,27 @@ fn show_document<'a>(
                         tab_intent = Some(tab);
                         break;
                     }
-                    if outcome.destination.is_some() {
-                        destination = outcome.destination;
+                    if outcome.stop
+                        && let Some(load) = pending.as_ref()
+                        && browser.finish_navigation(
+                            page,
+                            load.serial,
+                            &document.url,
+                            navigation::NavigationEnd::Stopped,
+                        )?
+                    {
+                        *pending = None;
+                        dirty = true;
+                    }
+                    if let Some(destination) = outcome.destination {
+                        *pending = Some(begin_navigation(
+                            engine,
+                            page,
+                            browser,
+                            &document.url,
+                            destination,
+                        )?);
+                        dirty = true;
                     }
                     if outcome.consumed {
                         if event.kind != 4 || !down {
@@ -1010,9 +1055,18 @@ fn show_document<'a>(
                         event.kind = 14;
                     }
                 }
-                if pending.is_none() && destination.is_none() && !matches!(event.kind, 3 | 9) {
+                if !matches!(event.kind, 3 | 9) {
                     match browser.input(page, &document.url, &document.base_url, &event)? {
-                        Some(navigation::LinkAction::Navigate(link)) => destination = Some(link),
+                        Some(navigation::LinkAction::Navigate(link)) => {
+                            *pending = Some(begin_navigation(
+                                engine,
+                                page,
+                                browser,
+                                &document.url,
+                                link,
+                            )?);
+                            dirty = true;
+                        }
                         Some(navigation::LinkAction::Tab(tab)) => {
                             tab_intent = Some(tab);
                             if down && event.kind == 4 {
@@ -1114,21 +1168,16 @@ fn show_document<'a>(
                 }
             }
         }
-        if let Some(destination) = destination {
-            if let Some(chrome) = browser.as_mut().and_then(|browser| browser.chrome.as_mut()) {
-                chrome.navigation_started();
-            }
-            *pending = Some(Box::pin(load_page(engine, destination)));
-        }
         if viewport
             == (Viewport {
                 size,
                 backing_scale,
             })
             && let Some(load) = pending.as_mut()
-            && let Poll::Ready(result) = load.as_mut().poll(&mut context)
+            && let Poll::Ready(result) = load.load.as_mut().poll(&mut context)
             && let Some(browser) = browser.as_mut()
         {
+            let serial = load.serial;
             *pending = None;
             let result = result.and_then(|mut next| {
                 // The window may have been resized while the transfer was pending.
@@ -1140,22 +1189,39 @@ fn show_document<'a>(
                 };
                 let scripting =
                     start_document(&mut next.session, &next.document, details.scripts, viewport)?;
-                Ok((next, scripting, details.tab_title))
+                Ok((next, page_scripting(scripting)?, details.tab_title))
             });
             match result {
-                Ok((mut next, initial_turn, tab_title)) => {
+                Ok((mut next, initial_scripting, tab_title)) => {
+                    if !browser.finish_navigation(
+                        page,
+                        serial,
+                        &document.url,
+                        navigation::NavigationEnd::Loaded(&next.document.url),
+                    )? {
+                        continue;
+                    }
                     browser.committed(&mut next.session, &next.document.url, next.destination)?;
                     window.set_history(browser.history.can_back, browser.history.can_forward);
                     *document = next.document;
                     *page = next.session;
                     *title = tab_title;
-                    (*scripting, *commands) = page_scripting(initial_turn)?;
+                    (*scripting, *commands) = initial_scripting;
+                    wheel_motion = None;
                     dirty = true;
                     down = false;
                     last_pointer = None;
                     queued_releases.clear();
                 }
-                Err(error) => eprintln!("Foafnaut navigation failed: {error}"),
+                Err(error) => {
+                    dirty |= browser.finish_navigation(
+                        page,
+                        serial,
+                        &document.url,
+                        navigation::NavigationEnd::Failed,
+                    )?;
+                    eprintln!("Foafnaut navigation failed: {error}");
+                }
             }
         }
         if let Some((session, wake)) = scripting.as_mut()
@@ -1172,6 +1238,7 @@ fn show_document<'a>(
             };
             active = next;
             tabs[active].window_history(&window);
+            wheel_motion = None;
             dirty = true;
             down = false;
             last_pointer = None;
@@ -1388,6 +1455,121 @@ mod tests {
         )?;
         assert_eq!(top["scrollPosition"], 0);
         assert_eq!(top["data"], before["data"]);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_engine_keeps_pending_navigation_out_of_history() -> Result<(), Box<dyn Error>> {
+        use navigation::NavigationEnd;
+
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let first = "https://example.org/";
+        let next = "https://example.net/";
+        let document = Document::embedded(FIXTURE, first);
+        let mut browser = navigation::Browser::open(&mut page, first, Some(1))?;
+        let clipboard = Clipboard(RefCell::new(String::new()));
+        let input = |browser: &mut navigation::Browser, page: &mut Session<'_>, kind, a, b| {
+            browser.address_input(
+                page,
+                first,
+                first,
+                &Event {
+                    kind,
+                    a,
+                    b,
+                    ..Event::default()
+                },
+                &clipboard,
+            )
+        };
+        browser.shown(json!([]), SIZE);
+        let draw = |browser: &navigation::Browser, page: &mut Session<'_>| {
+            frame_with_shell(
+                page,
+                &document,
+                &json!([]),
+                Viewport::unscaled(SIZE),
+                browser.shell(),
+                None,
+            )
+        };
+        let original = draw(&browser, &mut page)?;
+        let reload = browser.begin_navigation(&mut page, first, first)?;
+        let reloading_same_address = draw(&browser, &mut page)?;
+        assert_ne!(reloading_same_address["data"], original["data"]);
+        assert_eq!(reloading_same_address["height"], original["height"]);
+        assert!(browser.finish_navigation(&mut page, reload, first, NavigationEnd::Stopped)?);
+
+        for kind in [2, 4] {
+            input(&mut browser, &mut page, kind, 190, 18)?;
+        }
+        for scalar in "example.net".chars() {
+            input(&mut browser, &mut page, 9, scalar as i32, 0)?;
+        }
+        let (kind, key) = if cfg!(target_os = "macos") {
+            (5, 36)
+        } else {
+            (16, 13)
+        };
+        let destination = input(&mut browser, &mut page, kind, key, 0)?
+            .and_then(|outcome| outcome.destination)
+            .expect("Return accepted the typed domain");
+        assert_eq!(destination.url, next);
+        let first_load = browser.begin_navigation(&mut page, first, &destination.url)?;
+        let pending = browser.shell().unwrap();
+        assert_eq!(pending["address"], next);
+        assert_eq!(pending["loading"], true);
+        assert_eq!(pending["canBack"], false);
+        let loading = draw(&browser, &mut page)?;
+        assert_ne!(loading["data"], original["data"]);
+        assert_eq!(loading["height"], original["height"]);
+
+        let replacement = browser.begin_navigation(&mut page, first, "https://example.com/")?;
+        assert!(!browser.finish_navigation(
+            &mut page,
+            first_load,
+            first,
+            NavigationEnd::Loaded(next)
+        )?);
+        assert_eq!(browser.shell().unwrap()["address"], "https://example.com/");
+        for kind in [2, 4] {
+            let outcome = input(&mut browser, &mut page, kind, 40, 18)?.expect("Stop control");
+            if kind == 4 {
+                assert!(outcome.stop);
+                assert!(outcome.destination.is_none());
+            }
+        }
+        assert!(browser.finish_navigation(
+            &mut page,
+            replacement,
+            first,
+            NavigationEnd::Stopped
+        )?);
+        assert_eq!(browser.shell().unwrap()["address"], first);
+        assert_eq!(browser.shell().unwrap()["loading"], false);
+
+        let failure = browser.begin_navigation(&mut page, first, next)?;
+        assert!(browser.finish_navigation(&mut page, failure, first, NavigationEnd::Failed)?);
+        let failed = browser.shell().unwrap();
+        assert_eq!(failed["address"], next);
+        assert_eq!(failed["loadFailed"], true);
+        assert_eq!(failed["canBack"], false);
+
+        let success = browser.begin_navigation(&mut page, first, next)?;
+        assert!(browser.finish_navigation(
+            &mut page,
+            success,
+            first,
+            NavigationEnd::Loaded(next)
+        )?);
+        browser.committed(&mut page, next, destination)?;
+        let committed = browser.shell().unwrap();
+        assert_eq!(committed["address"], next);
+        assert_eq!(committed["loading"], false);
+        assert_eq!(committed["canBack"], true);
         Ok(())
     }
 

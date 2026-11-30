@@ -1286,6 +1286,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let answer := WebHistory.keyCommand (str request "platform" "") (str request "modifier" "") (str request "key" "")
     return some (JSON.Json.object [("command",match answer with
       | some value => .number (toString value) | none => .null)]).toString
+  if op == "shellPendingNavigation" then return some (WebShell.pendingNavigationAnswer request).toString
   if op == "shellHit" then
     let shell := WebShell.Shell.ofJson ((request.field? "shell").getD .null)
     let some (.number x) := request.field? "x" | throw "x required"
@@ -1296,8 +1297,10 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
       tabChangeFields (control.bind fun name => WebHistory.controlTabChange name shell.active shell.tabs.size) else []
     -- `how` (tap, hold or context) and `touch`: whether this press opens the address menu.
     let menu := WebShell.opensMenu control (str request "how" "tap") (request.field? "touch" == some (.bool true))
+    let stop := WebShell.navigationControl shell control
+    let navigation := if stop.isEmpty then [] else [("navigationAction",.string stop)]
     return some (JSON.Json.object ([("control",match control with
-      | some name => .string name | none => .null), ("menu",.bool menu)] ++ tab)).toString
+      | some name => .string name | none => .null), ("menu",.bool menu)] ++ tab ++ navigation)).toString
   -- The address menu's action table (WebShell.menuActions): the buttons in CSS px and the
   -- text Copy writes. Empty with the menu closed; an engine without the op has no menu.
   if op == "shellActions" then
