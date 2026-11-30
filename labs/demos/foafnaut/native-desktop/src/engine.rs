@@ -1,7 +1,9 @@
+use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::ptr::NonNull;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -96,6 +98,8 @@ pub struct Engine {
     free_session: FreeSession,
     call: Call,
     free_answer: FreeAnswer,
+    // One browser-session jar across tabs. Only Lean reads its format.
+    http_cookies: RefCell<Option<String>>,
 }
 
 impl Engine {
@@ -128,6 +132,7 @@ impl Engine {
                 ),
                 library,
                 font_directory,
+                http_cookies: RefCell::new(None),
             })
         }
     }
@@ -240,6 +245,30 @@ impl<'engine> Session<'engine> {
 }
 
 impl Session<'_> {
+    pub(crate) fn call_network(&mut self, mut request: Value) -> Result<Value> {
+        let mut cookies = self.engine.http_cookies.borrow_mut();
+        // A new browser has no cookie state to send on start or DNS. Only
+        // the HTTP reply can introduce a new jar, as decided by Lean.
+        if cookies.is_some() || request["answer"]["headers"].is_array() {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+            request["cookieNow"] = now.into();
+        }
+        if let Some(jar) = cookies.as_ref() {
+            request["cookieJar"] = Value::String(jar.clone());
+        }
+        let mut answer = self.call("", &request, [1, 1])?;
+        if let Some(jar) = answer
+            .as_object_mut()
+            .and_then(|fields| fields.remove("cookieJar"))
+        {
+            let Value::String(jar) = jar else {
+                return Err("invalid native cookie jar reply".into());
+            };
+            *cookies = Some(jar);
+        }
+        Ok(answer)
+    }
+
     pub fn load_font(&mut self, font: FontRequest) -> Result<()> {
         let answer_field = match font.mode {
             0 | 1 => "family",
