@@ -132,8 +132,67 @@ fn start_document(
     viewport.apply_script_viewport(&mut start);
     viewport.apply_script_layout(document, &mut start);
     let turn = document.request(page, &start, viewport.size)?;
-    validate_turn(&turn)?;
-    Ok(Some(turn))
+    finish_script_start(turn, |answer| page.call("", &answer, viewport.size)).map(Some)
+}
+
+const MAX_DECLINED_START_REQUESTS: usize = 64;
+
+/// A suspended script start needs a reply before it can yield a script turn.
+/// Native startup supplies no script networking. Status zero is Lean's
+/// transport-failure answer, so the engine can continue startup after a failed fetch.
+fn finish_script_start(
+    mut turn: Value,
+    mut continue_start: impl FnMut(Value) -> Result<Value, Box<dyn Error>>,
+) -> Result<Value, Box<dyn Error>> {
+    let mut suspended_session = None;
+    for declines in 0..=MAX_DECLINED_START_REQUESTS {
+        let session = turn["session"].as_u64();
+        if suspended_session.is_some() && suspended_session != session {
+            return Err("script start changed session during a continuation".into());
+        }
+        let Some(request) = turn.get("netSync") else {
+            validate_turn(&turn)?;
+            return Ok(turn);
+        };
+        let Some(session) = session else {
+            return Err("malformed engine script continuation".into());
+        };
+        let Some(id) = request["id"].as_u64() else {
+            return Err("malformed engine script continuation".into());
+        };
+        let resolve = request["resolve"] == true;
+        if !turn.as_object().is_some_and(|fields| {
+            fields
+                .keys()
+                .all(|key| matches!(key.as_str(), "session" | "netSync" | "nextSession"))
+        }) || turn.get("nextSession").is_some_and(|value| !value.is_u64())
+            || request
+                .get("resolve")
+                .is_some_and(|value| !value.is_boolean())
+            || !request["method"]
+                .as_str()
+                .is_some_and(|method| method.is_empty() == resolve)
+            || !request["url"].as_str().is_some_and(|url| !url.is_empty())
+            || !request["headers"].as_array().is_some_and(|headers| {
+                headers.iter().all(|field| {
+                    field
+                        .as_array()
+                        .is_some_and(|pair| pair.len() == 2 && pair.iter().all(Value::is_string))
+                })
+            })
+        {
+            return Err("malformed engine script continuation".into());
+        }
+        if declines == MAX_DECLINED_START_REQUESTS {
+            break;
+        }
+        suspended_session = Some(session);
+        turn = continue_start(json!({
+            "op":"scriptSession","action":"syncAnswer","session":session,
+            "answer":{"id":id,"status":0}
+        }))?;
+    }
+    Err("engine script start exceeded the continuation limit".into())
 }
 
 fn validate_turn(turn: &Value) -> Result<(), Box<dyn Error>> {
@@ -144,6 +203,7 @@ fn validate_turn(turn: &Value) -> Result<(), Box<dyn Error>> {
     };
     let changed = turn["changed"].as_bool();
     if turn.get("error").is_some()
+        || turn.get("netSync").is_some()
         || turn["session"].as_u64().is_none()
         || turn["clock"].as_u64().is_none()
         || !turn
@@ -2151,6 +2211,103 @@ mod tests {
             assert_eq!(motion, first);
             assert_eq!(deferred.unwrap().a, delayed);
         }
+    }
+
+    fn suspended_start(session: u64, id: u64) -> Value {
+        json!({
+            "session":session,"nextSession":session,
+            "netSync":{"id":id,"url":"https://example.test/module.js",
+                "method":"","headers":[],"resolve":true}
+        })
+    }
+
+    fn completed_start(session: u64) -> Value {
+        json!({
+            "session":session,"clock":0,"nextWake":null,"changed":false,
+            "commands":[],"logs":[],"errors":[]
+        })
+    }
+
+    #[test]
+    fn startup_declines_script_resolution_and_transport_before_validating_the_turn() {
+        let mut transport = suspended_start(7, 2);
+        transport["netSync"]["method"] = json!("GET");
+        transport["netSync"]["resolve"] = json!(false);
+        let completed = completed_start(7);
+        let mut replies = [transport, completed.clone()].into_iter();
+        let mut requests = Vec::new();
+        let turn = finish_script_start(suspended_start(7, 1), |request| {
+            requests.push(request);
+            Ok(replies.next().unwrap())
+        })
+        .unwrap();
+        assert_eq!(turn, completed);
+        assert_eq!(
+            requests,
+            [1, 2].map(|id| json!({
+                "op":"scriptSession","action":"syncAnswer","session":7,
+                "answer":{"id":id,"status":0}
+            }))
+        );
+    }
+
+    #[test]
+    fn startup_rejects_malformed_mixed_and_unbounded_continuations() {
+        let mut malformed = suspended_start(7, 1);
+        malformed["netSync"]["headers"] = json!([["broken"]]);
+        assert!(finish_script_start(malformed, |_| unreachable!()).is_err());
+        let mut ambiguous = suspended_start(7, 1);
+        ambiguous["clock"] = json!(0);
+        assert!(finish_script_start(ambiguous, |_| unreachable!()).is_err());
+        assert!(validate_turn(&suspended_start(7, 1)).is_err());
+        assert!(finish_script_start(suspended_start(7, 1), |_| Ok(completed_start(8))).is_err());
+        let mut declines = 0;
+        let result = finish_script_start(suspended_start(7, 1), |_| {
+            declines += 1;
+            Ok(suspended_start(7, 1))
+        });
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("continuation limit")
+        );
+        assert_eq!(declines, MAX_DECLINED_START_REQUESTS);
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_engine_finishes_a_start_with_an_unavailable_module() -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let document = Document::embedded(
+            "<p>Readable page</p><script>console.log('classic fixture')</script><script type=module src='/unavailable.js'></script>",
+            "https://example.test/",
+        );
+        let paused = document.request(
+            &mut page,
+            &json!({"op":"scriptSession","action":"start","engine":"bubblepop","url":document.url}),
+            SIZE,
+        )?;
+        assert_eq!(paused["netSync"]["resolve"], true);
+        let mut declined = 0;
+        let turn = finish_script_start(paused, |answer| {
+            assert_eq!(answer["answer"]["status"], 0);
+            declined += 1;
+            page.call("", &answer, SIZE)
+        })?;
+        assert!(declined > 0);
+        assert!(turn.get("netSync").is_none());
+        assert!(
+            turn["logs"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("classic fixture"))
+        );
+        let scene = frame_at(&mut page, &document, &turn["commands"], SIZE)?;
+        assert!(!scene["data"].as_array().unwrap().is_empty());
+        Ok(())
     }
 
     #[test]
