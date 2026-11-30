@@ -93,8 +93,14 @@ impl Window {
 
         // SAFETY: called from main. Both bridges require their main thread and
         // return null if a native window could not be created.
-        let handle = NonNull::new(unsafe { create(size[0], size[1]) })
-            .ok_or("could not open the native window")?;
+        let handle = if cfg!(target_os = "macos") && chrome {
+            let create_browser =
+                function!(c"ng_create_browser", unsafe extern "C" fn() -> *mut c_void);
+            unsafe { create_browser() }
+        } else {
+            unsafe { create(size[0], size[1]) }
+        };
+        let handle = NonNull::new(handle).ok_or("could not open the native window")?;
         unsafe { set_title(c"Foafnaut".as_ptr()) };
 
         #[cfg(target_os = "macos")]
