@@ -1746,6 +1746,134 @@ def findEdit (query : String) (typed : Option String) (code modifiers : Nat) : S
 #guard findEdit "ab" none 53 0 == ("ab",.close)
 #guard (findEdit (String.ofList (List.replicate 300 'x')) (some "y") 0 0).1.length == maxFind
 
+/-! ### Find in a desktop window -/
+
+/-- The find bar is shared by the window. A new document keeps the query and resets
+its matches. The host keeps this value opaque between calls. -/
+structure FindState where
+  openBar : Bool := false
+  focused : Bool := false
+  query : String := ""
+  current : Nat := 0
+  count : Nat := 0
+  deriving Repr, BEq
+
+/-- Which document work this action asks for. Refresh leaves the scroll alone. -/
+inductive FindEffect where
+  | none
+  | refresh
+  | reveal
+  deriving Repr, BEq
+
+def FindEffect.name : FindEffect → String
+  | .none => "none" | .refresh => "refresh" | .reveal => "reveal"
+
+structure FindUpdate where
+  state : FindState
+  effect : FindEffect
+  handled : Bool := true
+  deriving Repr, BEq
+
+/-- The zero-based match index. No match gives zero. -/
+def findIndex (current count : Nat) : Nat :=
+  if count == 0 then 0 else current % count
+
+theorem findIndex_zero (current : Nat) : findIndex current 0 = 0 := by
+  simp [findIndex]
+
+theorem findIndex_lt (current count : Nat) (positive : 0 < count) :
+    findIndex current count < count := by
+  simpa [findIndex, Nat.ne_of_gt positive] using Nat.mod_lt current positive
+
+def FindState.searching (s : FindState) : Bool :=
+  s.openBar && !s.query.isEmpty
+
+/-- The render inputs. A closed bar supplies no find input and asks for no glyph walk. -/
+def FindState.render (s : FindState) : Option (String × Nat) :=
+  if s.searching then some (s.query,s.current) else none
+
+theorem FindState.render_closed (s : FindState) (closed : s.openBar = false) :
+    s.render = none := by
+  simp [FindState.render, FindState.searching, closed]
+
+/-- A refresh takes the count from the laid-out document and normalises the index. -/
+def FindState.found (s : FindState) (count : Nat) : FindState :=
+  {s with count, current := findIndex s.current count}
+
+def FindState.show (s : FindState) : FindUpdate :=
+  ⟨{s with openBar := true, focused := true},
+   if !s.openBar && !s.query.isEmpty then .reveal else .none, true⟩
+
+def FindState.close (s : FindState) : FindUpdate :=
+  ⟨{s with openBar := false, focused := false, current := 0, count := 0},.none,true⟩
+
+def FindState.blur (s : FindState) : FindUpdate :=
+  ⟨{s with focused := false},.none,false⟩
+
+def FindState.step (s : FindState) (backward : Bool) : FindUpdate :=
+  if s.query.isEmpty then s.show else
+  let wanted := if backward then s.current+s.count-1 else s.current+1
+  ⟨{s with openBar := true, current := findIndex wanted s.count},.reveal,true⟩
+
+def FindState.documentChanged (s : FindState) : FindUpdate :=
+  ⟨{s with current := 0, count := 0},if s.searching then .refresh else .none,false⟩
+
+/-- A closed or unfocused field does not consume page input. Escape closes an open
+bar even when it has lost focus, unless the command modifier is pressed. -/
+def FindState.input (s : FindState) (typed : Option String) (code modifiers : Nat) : FindUpdate :=
+  if typed.isNone && (has modifiers commandBit || has modifiers 8) then ⟨s,.none,false⟩
+  else if !s.focused then
+    if s.openBar && typed.isNone && code == 53 then s.close
+    else ⟨s,.none,false⟩
+  else
+    let (query,action) := findEdit s.query typed code modifiers
+    match action with
+    | .next => s.step false
+    | .previous => s.step true
+    | .close => s.close
+    | .none =>
+      if query == s.query then ⟨s,.none,true⟩
+      else
+        ⟨{s with query, current := 0, count := 0},
+         if query.isEmpty then .none else .reveal, true⟩
+
+/-- Keep a visible match in place. A new match outside the view is put one third
+of the way down it, subject to the page bounds. Rows are backing pixels. -/
+def findReveal (scroll content view : Nat) (rect : Option (Nat × Nat)) : Nat :=
+  let limit := content-view
+  let target := match rect with
+    | some (row,rows) =>
+      if row < scroll || scroll+view < row+rows then row-view/3 else scroll
+    | none => scroll
+  min target limit
+
+theorem findReveal_le_limit (scroll content view : Nat) (rect : Option (Nat × Nat)) :
+    findReveal scroll content view rect ≤ content-view := by
+  exact Nat.min_le_right _ _
+
+theorem FindState.close_retains_query (s : FindState) :
+    s.close.state.query = s.query ∧ s.close.state.render = none := by
+  simp [FindState.close, FindState.render, FindState.searching]
+
+#print axioms findIndex_zero
+#print axioms findIndex_lt
+#print axioms FindState.render_closed
+#print axioms findReveal_le_limit
+#print axioms FindState.close_retains_query
+
+private def findExample : FindState :=
+  {openBar := true, focused := true, query := "quick", current := 2, count := 3}
+
+#guard (findExample.step false).state.current == 0
+#guard ((findExample.step false).state.step true).state.current == 2
+#guard findExample.documentChanged.state.query == "quick" &&
+  findExample.documentChanged.state.current == 0 && findExample.documentChanged.effect == .refresh
+#guard (findExample.input none 53 0).state.render.isNone
+#guard ({findExample with focused := false}.input (some "x") 0 0).handled == false
+#guard findReveal 0 1200 240 (some (400,16)) == 320
+#guard findReveal 200 1200 240 (some (300,16)) == 200
+#guard findReveal 0 300 240 (some (270,20)) == 60
+
 /-! ### The value the host keeps -/
 
 private def str (j : JSON.Json) (key : String) (fallback := "") : String :=
@@ -1754,6 +1882,59 @@ private def nat (j : JSON.Json) (key : String) (fallback := 0) : Nat :=
   match j.field? key with | some (.number value) => value.toNat?.getD fallback | _ => fallback
 private def flag (j : JSON.Json) (key : String) : Bool :=
   match j.field? key with | some (.bool value) => value | _ => false
+
+def FindState.ofJson (j : JSON.Json) : FindState :=
+  let openBar := flag j "open"
+  let count := if openBar then nat j "count" else 0
+  {openBar, focused := openBar && flag j "focused",
+   query := String.ofList ((str j "query").toList.take maxFind),
+   current := findIndex (nat j "current") count, count}
+
+def FindState.json (s : FindState) : JSON.Json :=
+  let number := fun (n : Nat) => JSON.Json.number (toString n)
+  .object [("open",.bool s.openBar),("focused",.bool s.focused),("query",.string s.query),
+    ("current",number s.current),("count",number s.count)]
+
+def FindUpdate.json (u : FindUpdate) : JSON.Json :=
+  let s := u.state
+  let number := fun (n : Nat) => JSON.Json.number (toString n)
+  let shell := if s.openBar then
+      JSON.Json.object [("findOpen",.bool true),("findFocused",.bool s.focused),
+        ("find",.string s.query),("findCount",number s.count),
+        ("findCurrent",number (if s.count == 0 then 0 else s.current+1))]
+    else .object []
+  let render := match s.render with
+    | some (query,current) => JSON.Json.object [("query",.string query),("current",number current)]
+    | none => .null
+  .object [("state",s.json),("shell",shell),("render",render),
+    ("effect",.string u.effect.name),("handled",.bool u.handled)]
+
+/-- The window keeps the answer and sends the state back with its next action. -/
+def findWindow (request : JSON.Json) : Except String JSON.Json := do
+  let state := FindState.ofJson ((request.field? "state").getD .null)
+  let answer ← match str request "action" with
+    | "open" => pure state.show
+    | "blur" => pure state.blur
+    | "next" => pure (state.step false)
+    | "previous" => pure (state.step true)
+    | "documentChanged" => pure state.documentChanged
+    | "found" => pure ⟨state.found (nat request "count"),.none,false⟩
+    | "input" =>
+      let text := match request.field? "text" with
+        | some (.string value) => some value
+        | _ => none
+      pure (state.input text (nat request "key") (nat request "modifiers"))
+    | _ => throw "unknown find action"
+  return answer.json
+
+#guard match findWindow (.object [("action",.string "open")]) with
+  | .ok reply => (reply.field? "state").any fun state => flag state "open" && flag state "focused"
+  | .error _ => false
+#guard match findWindow (.object [("action",.string "input"),("state",findExample.json),
+  ("key",.number "36"),("modifiers",.number "8")]) with
+  | .ok reply => !flag reply "handled"
+  | .error _ => false
+#guard (findWindow (.object [("action",.string "unknown")])).isOk == false
 
 /-- The icon of a tab in the JSON of the shell: `WebDocument.iconPrepare`'s answer. -/
 private def tabIcon (item : JSON.Json) : Option TabIcon :=

@@ -1349,6 +1349,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let modifiers := match request.field? "modifiers" with | some (.number m) => m.toNat?.getD 0 | _ => 0
     let (query,step) := WebShell.findEdit (str request "query") typed code modifiers
     return some (JSON.Json.object [("query",.string query),("step",.string step.name)]).toString
+  if op == "findWindow" then return some (← WebShell.findWindow request).toString
   if op == "shellText" then
     return some (WebShell.Shell.ofJson ((request.field? "shell").getD .null) |>.typed (str request "text")).editJson.toString
   if op == "shellKey" then
@@ -4677,18 +4678,24 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     | some (q,_) => WebSelection.findMatches items q
     | none => #[]
   let current := match finding with
-    | some (_,c) => if found.isEmpty then 0 else c % found.size
+    | some (_,c) => WebShell.findIndex c found.size
     | none => 0
   -- The count, the current match (from 0, wrapped) and its rectangles in page rows, so the
   -- host can scroll it into view.
   if op == "findInPage" then
     let number := fun (f : Float) => JSON.Json.number (toString f.round)
-    let rects := match found[current]? with
-      | some (low,high) => (WebSelection.rangeRects items low high).toList.map fun (x,y,w,h) =>
-        JSON.Json.array [number x,number y,number w,number h]
-      | none => []
-    return ((JSON.Json.object [("count",.number (toString found.size)),("current",.number (toString current)),
-      ("rects",.array rects)]).toString,#[])
+    let matches := match found[current]? with
+      | some (low,high) => WebSelection.rangeRects items low high
+      | none => #[]
+    let rects := matches.toList.map fun (x,y,w,h) => JSON.Json.array [number x,number y,number w,number h]
+    let scroll := if request.field? "revealFind" == some (.bool true) then
+        let rect := matches[0]?.map fun (_,y,_,h) => (y.round.toUInt64.toNat,h.round.toUInt64.toNat)
+        let view := (shell.map fun value => (layersBand value width height).1).getD (max 1 height)
+        let before := (shell.map (·.scroll)).getD 0
+        [("scroll",JSON.Json.number (toString (WebShell.findReveal before laid.scrollRows.get view rect)))]
+      else []
+    return ((JSON.Json.object ([("count",.number (toString found.size)),("current",.number (toString current)),
+      ("rects",.array rects)] ++ scroll)).toString,#[])
   if op == "selectedText" then
     return ((JSON.Json.object [("text",.string (match chosen with
       | some value => WebSelection.text items value
