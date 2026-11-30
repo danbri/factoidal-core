@@ -1582,7 +1582,11 @@ private def desktopTlsChoices (available : Net.TlsSetting.Availability) : String
 
 /-- Settings for the native renderer. Lean supplies the selected TLS choice and
 the choices offered by the reported transport capabilities. -/
-def desktopSettingsHTML (available : Net.TlsSetting.Availability) : String :=
+def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Bool) : String :=
+  let browsingData := if profile then
+    "<h2>Browsing data</h2><p><a href=\"foafnaut:bookmarks\">Bookmarks</a> · " ++
+    "<a href=\"foafnaut:history\">Saved history</a></p>"
+    else ""
   "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Settings</title>" ++
   "<style>body{font:16px/1.5 sans-serif;margin:24px;color:#1c2938;background:white}" ++
   "main{max-width:760px}h1,h2{line-height:1.2}label{display:block;margin:8px 0}" ++
@@ -1591,7 +1595,10 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) : String :=
   desktopTlsChoices available ++
   "<p>The Lean TLS choices require entering <code>" ++ Net.TlsSetting.confirmText ++ "</code>.</p>" ++
   "<label>Lean TLS confirmation <input type=\"text\" disabled></label></fieldset>" ++
-  "<!--foafnaut:tor-note--><p>Tor is off in this build.</p></main></html>"
+  "<!--foafnaut:tor-note--><p>Tor is off in this build.</p>" ++ browsingData ++ "</main></html>"
+
+#guard (desktopSettingsHTML {nativeRustls := true} true).contains "href=\"foafnaut:bookmarks\""
+#guard !(desktopSettingsHTML {nativeRustls := true} false).contains "href=\"foafnaut:history\""
 
 /-- The answer of the older op `shellSubmit`: words are the browser's search page. -/
 def Go.json : Go → JSON.Json

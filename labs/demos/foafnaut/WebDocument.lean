@@ -1269,7 +1269,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   if op == "desktopSettingsPage" then
     let available : Net.TlsSetting.Availability :=
       {nativeRustls := request.field? "nativeRustls" == some (.bool true)}
-    let html := Net.TorSetting.withIsolationNote (WebShell.desktopSettingsHTML available)
+    let profile := request.field? "profile" == some (.bool true)
+    let html := Net.TorSetting.withIsolationNote (WebShell.desktopSettingsHTML available profile)
     return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"

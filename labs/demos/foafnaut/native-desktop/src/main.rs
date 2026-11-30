@@ -789,7 +789,7 @@ async fn load_page<'a>(
         Some("settings") => {
             let reply = session.call(
                 "",
-                &json!({"op":"desktopSettingsPage","nativeRustls":true}),
+                &json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":profile.is_some()}),
                 [1, 1],
             )?;
             Document::internal(
