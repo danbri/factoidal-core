@@ -75,7 +75,7 @@ def second_page_visible(window, top):
     return data is not None and second_page_matches(data, WIDTH, 3, top)
 
 
-def check(host, log, first_url, browser):
+def check(host, log, first_url, browser, long_links=False):
     second_url = urljoin(first_url, "second.html")
     first = wait_for(host, "first HTTPS frame", lambda: shown_x11_frame(log, first_url, 0))
     window = wait_for(host, "Foafnaut window", lambda: visible_window(host))
@@ -83,9 +83,13 @@ def check(host, log, first_url, browser):
         top = wait_for(host, "red linked stylesheet and blue image pixels", lambda: first_page_top(window))
     except RuntimeError as error:
         raise RuntimeError(f"{error}\nVisible palette: {window_palette(window)}") from error
+    command("xdotool", "windowfocus", "--sync", window)
+    if long_links:
+        # Click to the right of the 180-pixel link before any navigation can replace the frame.
+        command("xdotool", "mousemove", "--window", window, "260", str(top + 30), "click", "1")
+        wait_for(host, "the long link page after an empty content click", lambda: first_page_top(window))
     # Lean supplies a link region for the whole styled block, including its empty corner.
-    command("xdotool", "windowfocus", "--sync", window,
-            "mousemove", "--window", window, str(LINK_X), str(top + LINK_Y), "click", "1")
+    command("xdotool", "mousemove", "--window", window, str(LINK_X), str(top + LINK_Y), "click", "1")
     second = wait_for(host, "second HTTPS frame", lambda: shown_x11_frame(log, second_url, first))
     wait_for(host, "green second-page stylesheet pixel", lambda: second_page_visible(window, top) or None)
     if browser:
@@ -95,6 +99,8 @@ def check(host, log, first_url, browser):
     back = wait_for(host, "Back HTTPS frame", lambda: shown_x11_frame(log, first_url, second))
     wait_for(host, "restored red and blue pixels", lambda: first_page_top(window))
     print(f"PASS: native HTTPS stylesheet, image, click and Back at frames {first}, {second}, {back}")
+    if long_links:
+        print("PASS: the long link page survived a whitespace click, followed Next and returned via Back")
 
 
 def main():
@@ -102,6 +108,7 @@ def main():
     parser.add_argument("bundle", type=Path, help="directory of the unpacked Linux CI bundle")
     parser.add_argument("first_url", help="HTTPS URL of the controlled fixture's index.html")
     parser.add_argument("--browser", action="store_true", help="exercise the window with address chrome")
+    parser.add_argument("--long-links", action="store_true", help="click whitespace before following the visible link")
     args = parser.parse_args()
     if urlsplit(args.first_url).scheme != "https":
         parser.error("the first page must use HTTPS")
@@ -117,7 +124,7 @@ def main():
             stdout=output, stderr=subprocess.STDOUT,
         ) as host:
             try:
-                check(host, log, args.first_url, args.browser)
+                check(host, log, args.first_url, args.browser, args.long_links)
             except (RuntimeError, subprocess.SubprocessError) as error:
                 parser.exit(1, f"{error}\n{log.read_text(errors='replace')}")
             finally:

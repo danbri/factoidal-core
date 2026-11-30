@@ -7,7 +7,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import ssl
 
-from https_acceptance import CONTROL_ATTACHMENT
+from https_acceptance import CONTROL_ATTACHMENT, long_link_page
 
 
 class FixtureHandler(SimpleHTTPRequestHandler):
@@ -19,6 +19,13 @@ class FixtureHandler(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", str(len(CONTROL_ATTACHMENT)))
             self.end_headers()
             self.wfile.write(CONTROL_ATTACHMENT)
+        elif self.path == "/long-links.html":
+            page = long_link_page((Path(self.directory) / "long-links.html").read_text(encoding="utf-8"))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
         else:
             super().do_GET()
 

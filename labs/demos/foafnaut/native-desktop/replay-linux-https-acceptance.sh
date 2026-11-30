@@ -3,8 +3,8 @@
 set -euo pipefail
 
 if [[ $# != 1 && ( $# != 2 || $2 != --browser ) &&
-      ( $# != 3 || ($2 != --controls && $2 != --tabs) || ! $3 =~ ^[0-9a-f]{40}$ ) ]]; then
-  echo "Usage: $0 LINUX_X86_64_ARCHIVE [--browser | --controls SOURCE_SHA | --tabs SOURCE_SHA]" >&2
+      ( $# != 3 || ($2 != --controls && $2 != --tabs && $2 != --long-links) || ! $3 =~ ^[0-9a-f]{40}$ ) ]]; then
+  echo "Usage: $0 LINUX_X86_64_ARCHIVE [--browser | {--controls|--tabs|--long-links} SOURCE_SHA]" >&2
   exit 2
 fi
 

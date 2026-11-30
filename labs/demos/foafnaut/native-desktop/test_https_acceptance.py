@@ -1,8 +1,35 @@
 """Check the native HTTPS fixture in software at the Linux and Retina scales."""
 
+from html.parser import HTMLParser
+from pathlib import Path
 import unittest
 
-from https_acceptance import colour_matches, find_page_top, second_page_matches
+from https_acceptance import colour_matches, find_page_top, long_link_page, second_page_matches
+
+
+class FixtureLinks(unittest.TestCase):
+    def test_generated_links_exceed_legacy_wire_limit_within_region_bounds(self):
+        hrefs = []
+
+        class Links(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                if tag == "a":
+                    hrefs.append(dict(attrs).get("href"))
+
+        template = Path(__file__).parent / "fixtures" / "https-acceptance" / "long-links.html"
+        page = long_link_page(template.read_text(encoding="utf-8"))
+        Links().feed(page.decode("utf-8"))
+        first, *offscreen = hrefs
+        self.assertEqual(first, "second.html")
+        self.assertEqual(len(offscreen), 640)
+        self.assertEqual(len(set(offscreen)), 640)
+        self.assertTrue(all(href.startswith("https://foafnaut-acceptance.test:8443/offscreen/")
+                            for href in offscreen))
+        byte_lengths = [len(href.encode("ascii")) for href in offscreen]
+        self.assertEqual(set(byte_lengths), {1800})
+        # The legacy wire's ASCII href bytes alone exceed the decoder's total bound.
+        self.assertGreater(sum(byte_lengths), 1_048_576)
+        self.assertLessEqual(max(byte_lengths), 2048)
 
 
 class FixturePixels(unittest.TestCase):

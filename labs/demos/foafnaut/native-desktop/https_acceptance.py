@@ -8,6 +8,17 @@ CONTROL_ATTACHMENT = b"foafnaut native attachment\x00\xff\n"
 LINK_X, LINK_Y = 165, 45
 FIRST = ((LINK_X, LINK_Y, (176, 48, 48)), (75, 85, (32, 80, 160)))
 SECOND = ((140, 30, (40, 112, 64)),)
+LONG_LINK_COUNT = 640
+LONG_HREF_BYTES = 1800
+
+
+def long_link_page(template):
+    links = []
+    for index in range(LONG_LINK_COUNT):
+        prefix = f"https://foafnaut-acceptance.test:8443/offscreen/{index:03d}/"
+        href = prefix.ljust(LONG_HREF_BYTES, "x")
+        links.append(f'<a class="offscreen-link" href="{href}"></a>')
+    return template.replace("<!-- offscreen links -->", "\n".join(links), 1).encode("utf-8")
 
 
 def wait_for(host, label, probe):
