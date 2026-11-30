@@ -105,7 +105,14 @@ for module in "${LAB_MODULES[@]}"; do
   grep -qx "import $module" "$LAB/LabHygiene.lean" 2>/dev/null || { echo "LabHygiene.lean does not import $module: the hygiene ratchet would not see it; build refused" >&2; exit 1; }
 done
 printf 'LEAN LabHygiene %s\n' "$(date -u)"
-lean -R "$LAB" "$LAB/LabHygiene.lean" | tee "$BUILD/hygiene.log"
+NATIVE_HTTP_MODULES=(L4Factoidal.HTTP.ClientH1 L4Factoidal.HTTP.ClientH1Wire)
+if [ "$MODE" = --native ]; then
+  lake build "${NATIVE_HTTP_MODULES[@]}"
+  lean -R "$LAB" -o "$BUILD/olean/LabHygiene.olean" "$LAB/LabHygiene.lean" | tee "$BUILD/hygiene.log"
+  lean -R "$LAB" "$LAB/WebHttp1Hygiene.lean" | tee "$BUILD/hygiene-http1.log"
+else
+  lean -R "$LAB" "$LAB/LabHygiene.lean" | tee "$BUILD/hygiene.log"
+fi
 sed -n 's/^HYGIENE_JSON //p' "$BUILD/hygiene.log" > "$BUILD/hygiene.json"
 [ -s "$BUILD/hygiene.json" ] || { echo 'LabHygiene.lean printed no HYGIENE_JSON line; build refused' >&2; exit 1; }
 # The ratchet's counts into the engine's build facts, then WebBuild and the modules after it again.
@@ -268,16 +275,33 @@ if [ "$MODE" = --native ]; then
   # Native output is the same bytes as Wasm output (native_html_test.ts checks this).
   LIBRARY_OBJECTS=()
   for object in "${OBJECTS[@]}"; do [ "$(basename "$object")" = WebRenderCLI.o ] || LIBRARY_OBJECTS+=("$object"); done
+  # Only the native shared library links the HTTP codec. Its Std dependency is
+  # already in the linked toolchain archive; do not place it in shared CORE.
+  for module in "${NATIVE_HTTP_MODULES[@]}"; do
+    source="$PROJECT/.lake/build/ir/${module//./\/}.c"
+    object="$BUILD/obj-native/${module//./_}.o"
+    compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} leanc -O3 -DNDEBUG -fPIC -c "$source" -o "$object"
+    LIBRARY_OBJECTS+=("$object")
+  done
+  object="$BUILD/obj-native/web_http1_shim.o"
+  compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} "${CC:-cc}" -O3 -DNDEBUG -fPIC -I "$TOOLCHAIN/include" \
+    -c "$LAB/web_http1_shim.c" -o "$object"
+  LIBRARY_OBJECTS+=("$object")
+  compile_wait
   case "$(uname -s)" in
     Darwin)
       LIBRARY="$BUILD/engines/libweb-render.dylib"
       SHARED=(-dynamiclib -Wl,-dead_strip -lc++ ${AUDIO_FRAMEWORKS[@]+"${AUDIO_FRAMEWORKS[@]}"})
       # Exports are dead-strip roots. Keep the shim ABI and let ld discard unused engine internals.
-      for symbol in "${SHIM_EXPORTS[@]}" _web_render_plan; do SHARED+=("-Wl,-exported_symbol,$symbol"); done
+      for symbol in "${SHIM_EXPORTS[@]}" _web_render_plan _web_http1_start _web_http1_receive _web_http1_free; do SHARED+=("-Wl,-exported_symbol,$symbol"); done
       ;;
     Linux) LIBRARY="$BUILD/engines/libweb-render.so";;
     *) LIBRARY="";;
   esac
+  native_http1_test() {
+    "${CC:-cc}" -O2 "$LAB/web_http1_transcript_test.c" "$1" -o "$BUILD/web-http1-transcript"
+    "$BUILD/web-http1-transcript"
+  }
   # Linux makes the library for Textnaut and the WPT runner (tests/browser-wpt/testharness-run.ts
   # --native-engine). It is self-contained: Lean's runtime, Init, Std, libuv and libc++ are
   # linked in statically, so no Lean toolchain is needed at run time. The runtime is the
@@ -306,6 +330,7 @@ if [ "$MODE" = --native ]; then
     echo "$LIBRARY has a run path outside its own directory: $(readelf -dW "$LIBRARY" | grep -E 'R(UN)?PATH')" >&2; exit 1
   fi
   echo "SELF_CONTAINED $(basename "$LIBRARY"): NEEDED $NEEDED"
+  native_http1_test "$LIBRARY"
   echo "WEB_RENDER_LIBRARY=$LIBRARY"
   LIBRARY=""
   fi
@@ -317,6 +342,7 @@ if [ "$MODE" = --native ]; then
     "$LEANLIB/libInit.a" "$LEANLIB/libStd.a" "$LEANLIB/libleancpp.a" "$LEANRT" \
     -L"$TOOLCHAIN/lib" -luv "${SHARED[@]}" 2>&1 | { grep -v "was built for newer .macOS. version" >&2 || true; }
   assert_no_gmp "$LIBRARY"
+  native_http1_test "$LIBRARY"
   echo "WEB_RENDER_LIBRARY=$LIBRARY"
   fi
 else
@@ -405,5 +431,5 @@ if [ "$MODE" = --native ] && [ -n "${LIBRARY:-}" ]; then
 elif [ "$MODE" = --wasm ]; then
   python3 "$ROOT/tools/binary-budget.py" check "web-render.wasm=$BUILD/engines/web-render.wasm"
 fi
-python3 "$LAB/web-render/write-witness.py"
+python3 "$LAB/web-render/write-witness.py" "$MODE"
 printf 'WEB_RENDER_BUILD_RC=0 %s\n' "$(date -u)"

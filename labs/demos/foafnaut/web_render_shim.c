@@ -248,6 +248,9 @@ char *web_render_font_call(const char *html,const char *font_data,uint32_t width
 }
 void web_render_free(char *value) { free(value); }
 #ifndef __EMSCRIPTEN__
+/* The separate native HTTP shim shares the engine's runtime initialisation. */
+int web_http1_runtime_ready(void) { return ready(); }
+
 /* The native desktop uses the same proved plan as the browser's Wasm host.
    First use initialises only the plan module. The regular document path does
    not use it. The caller supplies device limits and frees the answer with

@@ -354,7 +354,7 @@ target leanrt_lto pkg : FilePath := do
 
 -- The byte transport evaluation stays outside the native and Wasm engine import closures.
 @[default_target] lean_lib HttpClientH1 where
-  roots := #[`L4Factoidal.HTTP.ClientH1]
+  roots := #[`L4Factoidal.HTTP.ClientH1, `L4Factoidal.HTTP.ClientH1Wire]
 
 -- Checked local ASK attestation, including the exhaustion/resource proofs.
 -- The native and zkVM edges call the same exported Lean computation (#745).
