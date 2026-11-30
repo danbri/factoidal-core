@@ -32,7 +32,7 @@ first=https://httpbin.org/links/2/0
 second=https://httpbin.org/links/2/1
 entry=--url
 if [[ $mode == --chrome ]]; then entry=--browser; fi
-FOAFNAUT_NATIVE_PERF=1 SDL_VIDEODRIVER=x11 \
+FOAFNAUT_NATIVE_PERF=1 FOAFNAUT_NO_STATE=1 SDL_VIDEODRIVER=x11 \
   "$1" "$2" --window "$3" "$entry" "$first" > "$scratch/host.log" 2>&1 &
 host=$!
 
@@ -49,7 +49,14 @@ wait_for_url() {
   done
 }
 wait_for_url "$first" 1
-window=$(xdotool search --onlyvisible --name '^Foafnaut$')
+deadline=$((SECONDS + 30))
+until window=$(xdotool search --onlyvisible --limit 1 --pid "$host"); do
+  if ! kill -0 "$host" 2>/dev/null || (( SECONDS >= deadline )); then
+    echo "Expected a visible X11 window for native host PID $host" >&2
+    exit 1
+  fi
+  sleep 0.1
+done
 xdotool windowfocus --sync "$window"
 if [[ $mode == --chrome ]]; then
   xdotool key ctrl+l
