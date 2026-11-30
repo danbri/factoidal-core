@@ -4994,8 +4994,9 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         scrollContent nativeFrame.isSome
       modify fun e => {e with plainKept := some (key,answer)}
       pure answer
-    | none,_ => plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree
-      scrollContent nativeFrame.isSome
+    | none,_ =>
+      plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree
+        scrollContent nativeFrame.isSome
   let answer ← match nativeFrame with
     | none => pure answer
     | some previous =>
