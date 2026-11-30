@@ -24,7 +24,8 @@ tar --format=ustar -cf - \
   docker run --rm -i --platform linux/amd64 --network none --cap-add NET_ADMIN \
     -e FOAFNAUT_NATIVE_GPU_TRACE=1 "$image" bash -ec '
       work=$(mktemp -d)
-      chmod o+x "$work"
+      # The unprivileged Python fixture discovers sibling modules in this directory.
+      chmod o+rx "$work"
       cd "$work"
       tar -xf -
       tar -xzf "./$1"
