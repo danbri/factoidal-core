@@ -3,7 +3,10 @@
 The desktop Settings page asks the built-in engine to place the Tor
 process isolation note after Sound. When enabled, the current Tor
 worker shares the browser's host process. Separate process isolation
-from page JavaScript and page WebAssembly is planned.
+from page JavaScript and page WebAssembly is planned. The note now
+also describes Foafnaut’s limited Tor privacy assurances. The renderer
+build explicitly refreshes the Lean Tor Settings module before compiling
+the document entry point.
 [Tor tracking issue](https://github.com/danbri/factoidal-core/issues/1060)
 
 The Settings text check requires exactly
