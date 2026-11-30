@@ -118,11 +118,11 @@ def check(host, log, first_url):
     first = wait_for(host, "first HTTPS frame", lambda: shown_frame(log, first_url, 0))
     window = wait_for(host, "Foafnaut window", lambda: visible_window(host))
     try:
-        top = wait_for(host, "red linked stylesheet and blue SVG pixels", lambda: first_page_top(window))
+        top = wait_for(host, "red linked stylesheet and blue image pixels", lambda: first_page_top(window))
     except RuntimeError as error:
         raise RuntimeError(f"{error}\nVisible palette: {window_palette(window)}") from error
     command("xdotool", "windowfocus", "--sync", window,
-            "mousemove", "--window", window, "35", str(top + 12), "click", "1")
+            "mousemove", "--window", window, "15", str(top + 9), "click", "1")
     second = wait_for(host, "second HTTPS frame", lambda: shown_frame(log, second_url, first))
     wait_for(host, "green second-page stylesheet pixel", lambda: second_page_matches(window, top) or None)
     command("xdotool", "key", "alt+Left")

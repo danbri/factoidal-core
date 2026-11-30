@@ -1,7 +1,7 @@
 # Combined native HTTPS navigation acceptance
 
 The fixture uses one HTTPS origin. An external stylesheet paints a red link on
-the first page and a green block on the second. A separate SVG paints a blue
+the first page and a green block on the second. A separate PNG paints a blue
 swatch on the first page. The X11 harness reads the displayed pixels, clicks the
 link and sends Alt–Left. It requires a new successful presentation for each URL
 transition and checks both first-page pixels again after Back.
@@ -46,7 +46,7 @@ hostname, with normal verification enabled for the successful navigation.
 On Apple Silicon, the sealed x86-64 Podman run verified every archive checksum.
 The packaged host refused the untrusted issuer and wrong hostname. With the
 fixture root trusted inside the container, the headless host assembled one
-stylesheet, one image and 2,668 scene floats. The emulated Vulkan window fetched
+stylesheet and one image. The emulated Vulkan window fetched
 all three resources and timed out before its first presented frame. The native
 Linux replay and a combined macOS pixel run are pending. These are acceptance
 checks of an existing build, with no new engine theorem or performance result.
