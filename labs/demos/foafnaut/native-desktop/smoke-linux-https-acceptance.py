@@ -2,6 +2,8 @@
 """Assert the stylesheet, image, link and Back in one native X11 session."""
 
 import argparse
+import json
+import time
 from collections import Counter
 import os
 from pathlib import Path
@@ -77,8 +79,17 @@ def second_page_visible(window, top):
 
 def check(host, log, first_url, browser, long_links=False):
     second_url = urljoin(first_url, "second.html")
-    first = wait_for(host, "first HTTPS frame", lambda: shown_x11_frame(log, first_url, 0))
+    start_url = urljoin(first_url, "index.html") if long_links else first_url
+    first = wait_for(host, "first HTTPS frame", lambda: shown_x11_frame(log, start_url, 0))
     window = wait_for(host, "Foafnaut window", lambda: visible_window(host))
+    if long_links:
+        command("xdotool", "windowfocus", "--sync", window)
+        command("xdotool", "key", "--clearmodifiers", "ctrl+l")
+        command("xdotool", "type", "--clearmodifiers", "--delay", "10", first_url)
+        command("xdotool", "key", "--clearmodifiers", "Return")
+        first = wait_for(host, "long page on the visible swapchain",
+                         lambda: shown_x11_frame(log, first_url, first))
+        print(f"PASS: long page presented after ordinary address navigation at frame {first}", flush=True)
     try:
         top = wait_for(host, "red linked stylesheet and blue image pixels", lambda: first_page_top(window))
     except RuntimeError as error:
@@ -115,12 +126,26 @@ def main():
     if not os.environ.get("DISPLAY"):
         parser.error("run inside a separate X11 display, for example with xvfb-run -a")
     bundle = args.bundle.resolve()
+    start_url = urljoin(args.first_url, "index.html") if args.long_links else args.first_url
+    if args.long_links:
+        started = time.monotonic()
+        rendered = subprocess.run(
+            [bundle / "foafnaut-native-desktop", bundle / "libweb-render.so", "--check-url", args.first_url],
+            check=True, capture_output=True, text=True, timeout=30,
+        )
+        document = json.loads(rendered.stdout)
+        if (document["url"] != args.first_url or document["sceneFloats"] <= 0
+                or document["stylesheets"] != 1 or document["images"] != 1):
+            parser.error("The long fixture did not produce the expected headless scene")
+        print(f"PASS: long page headless scene ({document['sceneFloats']} floats) in "
+              f"{time.monotonic() - started:.2f}s", flush=True)
     with tempfile.TemporaryDirectory(prefix="foafnaut-https-log-") as directory:
         log = Path(directory) / "host.log"
         with log.open("wb") as output, subprocess.Popen(
             [bundle / "foafnaut-native-desktop", bundle / "libweb-render.so", "--window",
-             bundle / "libnative-window.so", "--browser" if args.browser else "--url", args.first_url],
-            env={**os.environ, "FOAFNAUT_NATIVE_PERF": "1", "SDL_VIDEODRIVER": "x11"},
+             bundle / "libnative-window.so", "--browser" if args.browser else "--url", start_url],
+            env={**os.environ, "FOAFNAUT_NATIVE_PERF": "1", "SDL_VIDEODRIVER": "x11",
+                 "FOAFNAUT_NO_STATE": "1"},
             stdout=output, stderr=subprocess.STDOUT,
         ) as host:
             try:
