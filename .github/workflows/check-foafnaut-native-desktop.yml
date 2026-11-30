@@ -32,9 +32,11 @@ jobs:
           cargo clippy --locked -- -D warnings
       - name: Run tests independent of an engine package
         working-directory: labs/demos/foafnaut/native-desktop
-        # The system trust tests exercise the OS defaults. The production provider
-        # refuses CA override variables that can be present on hosted runners.
-        run: env -u SSL_CERT_FILE -u SSL_CERT_DIR cargo test --locked
+        # Clear CA overrides as the test executable starts. Cargo can introduce
+        # them when it launches tests, and the browser rejects them by design.
+        run: >-
+          cargo test --locked --config
+          'target."cfg(unix)".runner = ["env", "-u", "SSL_CERT_FILE", "-u", "SSL_CERT_DIR"]'
 
 # The factoidal-builds Foafnaut host tests exercise the window, click, audio
 # and session isolation using the engine and font files from the tested commit.
