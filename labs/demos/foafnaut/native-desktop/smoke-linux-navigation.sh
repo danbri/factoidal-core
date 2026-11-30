@@ -2,8 +2,9 @@
 # Check real pointer input and Back on the native HTTPS window.
 set -euo pipefail
 
-if [[ $# != 3 ]]; then
-  echo "Usage: $0 RUST_HOST LIBWEB_RENDER LIBNATIVE_WINDOW" >&2
+mode=${4:-}
+if [[ $# != 3 && ( $# != 4 || $mode != --chrome ) ]]; then
+  echo "Usage: $0 RUST_HOST LIBWEB_RENDER LIBNATIVE_WINDOW [--chrome]" >&2
   exit 2
 fi
 if [[ ${FOAFNAUT_NAVIGATION_SMOKE_DISPLAY:-} != private ]]; then
@@ -29,8 +30,10 @@ trap cleanup EXIT
 
 first=https://httpbin.org/links/2/0
 second=https://httpbin.org/links/2/1
+entry=--url
+if [[ $mode == --chrome ]]; then entry=--browser; fi
 FOAFNAUT_NATIVE_PERF=1 SDL_VIDEODRIVER=x11 \
-  "$1" "$2" --window "$3" --url "$first" > "$scratch/host.log" 2>&1 &
+  "$1" "$2" --window "$3" "$entry" "$first" > "$scratch/host.log" 2>&1 &
 host=$!
 
 wait_for_url() {
@@ -47,10 +50,21 @@ wait_for_url() {
 }
 wait_for_url "$first" 1
 window=$(xdotool search --onlyvisible --name '^Foafnaut$')
-# The first page has one link in this region at 480 × 240 backing pixels.
-xdotool windowfocus --sync "$window" mousemove --window "$window" 43 17 click 1
+xdotool windowfocus --sync "$window"
+if [[ $mode == --chrome ]]; then
+  xdotool key ctrl+l
+  xdotool type --clearmodifiers "$second"
+  xdotool key Return
+else
+  # The first content page has one link here at 480 × 240 backing pixels.
+  xdotool mousemove --window "$window" 43 17 click 1
+fi
 wait_for_url "$second" 2
 last=$(jq -ser --arg url "$second" '[.[] | select(.url == $url) | .frame] | max' "$scratch/host.log")
-xdotool key alt+Left
+if [[ $mode == --chrome ]]; then
+  xdotool mousemove --window "$window" 18 18 click 1
+else
+  xdotool key alt+Left
+fi
 wait_for_url "$first" "$((last + 1))"
-echo 'PASS: the native link click and Back returned to the first HTTPS page'
+echo 'PASS: the native navigation and Back returned to the first HTTPS page'

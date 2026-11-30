@@ -41,6 +41,7 @@ Deno app options: --perf-summary, --check-pixels, --wasm-engine,
 in the console, Option-Command-J); more after --, and in --dev-help.
 
 The native package accepts --url URL or --file FILE. With no page it opens its built-in page.
+Use --native --browser URL with a package that supports the address and Back controls.
 Use --native --which to verify the selected package. --latest and --update use macOS Deno releases.
 FOAFNAUT_NATIVE_PACKAGE (or config.json "nativePackage") selects the directory containing
 the extracted native package and SHA256SUMS. The default is ~/.foafnaut/native.
@@ -275,9 +276,9 @@ export function list({ env = process.env, out = (s) => console.log(s) } = {}) {
 const APP_FLAGS = ['--perf-summary', '--check-pixels', '--wasm-engine', '--bitmap-font', '--follow-links', '--idle-checks-only', '--trace-input', '--be-liberal-in-what-we-accept'];
 const APP_VALUES = ['--native-engine', '--font'];
 
-function pageArgs(page, fileFlag = '--html') {
+function pageArgs(page, fileFlag = '--html', urlFlag = '--url') {
   if (page === undefined) return [];
-  if (/^https?:\/\//i.test(page)) return ['--url', page];
+  if (/^https?:\/\//i.test(page)) return [urlFlag, page];
   // file:///abs/path is a URL; file:name.html has no // and is relative to here.
   if (/^file:\/\//i.test(page)) page = fileURLToPath(page);
   else if (/^file:/i.test(page)) page = decodeURIComponent(page.slice(5));
@@ -290,7 +291,7 @@ function pageArgs(page, fileFlag = '--html') {
 export function parseArgs(argv, channel = 'current') {
   const split = argv.indexOf('--');
   const options = split < 0 ? argv : argv.slice(0, split);
-  const r = { channel, host: 'default', action: 'run', page: undefined, verbose: false, detach: false, app_: [], extra: split < 0 ? [] : argv.slice(split + 1), notes: [] };
+  const r = { channel, host: 'default', action: 'run', browser: false, page: undefined, verbose: false, detach: false, app_: [], extra: split < 0 ? [] : argv.slice(split + 1), notes: [] };
   let nativeFile = false;
   const setPage = (value) => { if (r.page !== undefined) fail('give one page'); if (value === undefined) fail('a page option needs a value'); r.page = value; };
   // Each of these picks the build or the action; two of them together have no one meaning.
@@ -313,6 +314,10 @@ export function parseArgs(argv, channel = 'current') {
     else if (arg === '--version') r.action = 'version';
     else if (arg === '--verbose' || arg === '-v') r.verbose = true;
     else if (arg === '--detach') r.detach = true;
+    else if (arg === '--browser' || arg.startsWith('--browser=')) {
+      r.browser = true;
+      setPage(arg === '--browser' ? options[++i] : arg.slice('--browser='.length));
+    }
     else if (arg === '--url' || arg === '--html') setPage(options[++i]);
     else if (arg.startsWith('--url=') || arg.startsWith('--html=')) setPage(arg.slice(arg.indexOf('=') + 1));
     else if (arg === '--file' || arg.startsWith('--file=')) {
@@ -323,6 +328,9 @@ export function parseArgs(argv, channel = 'current') {
     else if (APP_VALUES.includes(arg)) { if (options[i + 1] === undefined) fail(`${arg} needs a value`); r.app_.push(arg, options[++i]); }
     else if (arg.startsWith('-')) fail(`unknown option ${arg}; see --help`);
     else setPage(arg);
+  }
+  if (r.browser && (r.host !== 'native' || !/^https?:\/\//i.test(r.page))) {
+    fail('--browser needs --native and an HTTP(S) URL');
   }
   if (nativeFile && r.host !== 'native') fail('--file is a native package option; use --native or give one page');
   return r;
@@ -392,7 +400,7 @@ async function runDesktopPackage(r, env) {
     return;
   }
   const args = r.action === 'version' ? ['--version'] :
-    [...pageArgs(r.page, native ? '--file' : '--html'), ...r.app_, ...r.extra];
+    [...pageArgs(r.page, native ? '--file' : '--html', r.browser ? '--browser' : '--url'), ...r.app_, ...r.extra];
   if (r.action === 'run') console.error(`foafnaut: starting ${r.host} package at ${dir}`);
   if (r.detach && r.action === 'run') {
     const child = spawn(program, args, { env, detached: true, stdio: 'ignore' });

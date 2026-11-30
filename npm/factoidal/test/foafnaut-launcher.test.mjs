@@ -286,6 +286,14 @@ test('the macOS native entry verifies the extracted package and forwards an HTTP
   assert.equal(readFileSync(log, 'utf8'), '--url\nhttps://example.org/path?q=one&b=two\n');
 });
 
+test('the native launcher can request the browser chrome explicitly', (t) => {
+  const { log, run } = desktopFixture(t, MAC_FILES);
+  const result = run('--native', '--browser', 'https://example.org/');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(log, 'utf8'), '--browser\nhttps://example.org/\n');
+  assert.throws(() => parseArgs(['--deno', '--browser', 'https://example.org/']), /needs --native/);
+});
+
 test('the Linux native entry reads config.json and uses the native file argument', (t) => {
   const { dir, env, log, root, run } = desktopFixture(t, LINUX_FILES, { platform: 'linux', arch: 'x64' });
   delete env.FOAFNAUT_NATIVE_PACKAGE;
