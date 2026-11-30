@@ -91,6 +91,15 @@ def highlight_point(data, text_width):
     return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
 
 
+def saved_ink_near(data, point):
+    x, y = point
+    for row in range(max(CONTENT_TOP, y - 10), min(HEIGHT, y + 11)):
+        for col in range(max(0, x - 16), min(WIDTH, x + 17)):
+            if colour_matches(data, WIDTH, 3, col, row, SAVED_LINK):
+                return col, row
+    return None
+
+
 def start_visible(data):
     return colour_matches(data, WIDTH, 3, 450, CONTENT_TOP + 14, START)
 
@@ -282,20 +291,23 @@ def check_saved_lists(host, log, url, profile):
         if query:
             x11.command("xdotool", "key", "--clearmodifiers", "--repeat", str(len(query)),
                         "--delay", "14", "BackSpace")
+            # A retained query can match the new page before its queued edits
+            # are drawn. Wait for the cleared field before entering another.
+            visible(f"previous Find match cleared on {address}", address,
+                    lambda data: True if not has_current_highlight(data) else None)
         type_text(text)
         query = text
         point = visible(f"Find revealed {text} on {address}", address,
                         lambda data: highlight_point(data, text_width))
         def find_closed(data):
-            if not has_current_highlight(data) and (
-                address == "foafnaut:settings" or has_colour(data, SAVED_LINK)
-            ):
-                return True
-            return None
+            if has_current_highlight(data):
+                return None
+            if address == "foafnaut:settings":
+                return point
+            return saved_ink_near(data, point)
 
         key("Escape")
-        visible(f"Find closed on {address}", address, find_closed)
-        return point
+        return visible(f"Find closed over clickable link ink on {address}", address, find_closed)
 
     visible("restarted blank browser", "about:blank", lambda _: True)
     assert profile_has_visit_and_bookmark(profile, url), "restart lost the named visit or bookmark"
