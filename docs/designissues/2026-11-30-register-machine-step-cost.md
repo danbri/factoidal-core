@@ -67,7 +67,39 @@ Libraries gain little: most of their functions make closures or use `try`, `for-
 expression literals, and run in the evaluator (Particle Rex: 51 of 223 functions, record
 `2026-11-27-bubblepopjs-page-time-and-call-path.md`).
 
-## 4. What is left in a step
+## 4. Defect found: the lazy compile of 2026-11-27 made each step atomic
+
+`a834b9d38` (engine start) made `FunInfo.code` a `Thunk.mk`: a function's code is compiled at its
+first call. The Lean runtime marks the value of a forced thunk as shared between threads
+(`lean_thunk_get_core` in `src/runtime/object.cpp` of Lean 4.33.1 calls `mark_mt` on the result).
+Every object of the compiled `Code`, each `Instr` included, then has a negative reference count,
+and `code.instrs[pc]!` in `vmLoop` increments and decrements it with locked (atomic)
+instructions at every step.
+
+Callgrind counts a locked instruction as one instruction, so the instruction counts of
+2026-11-27 did not show it (the loop above: 1,299 instructions per iteration before, 1,402 after).
+The profile of this record shows it as 4 calls of `lean_dec_ref_cold` per iteration (the path for
+an object shared between threads). CPU time (user, 20 million iterations, three interleaved runs,
+4-vCPU VM with a build running):
+
+| `leanjs` | instructions per iteration | user CPU, s |
+|---|---|---|
+| before `a834b9d38` (2026-11-27 04:11 build) | 1,299 | 1.85, 1.84, 2.16 |
+| `main` `92fc7ebec` (has `a834b9d38`) | 1,402 | 3.41, 3.64, 3.56 |
+| branch, compiler change of section 2 | 794 | 1.72, 1.75, 2.07 |
+
+So on `main` a register-machine step takes about 1.9 times as long as before `a834b9d38`.
+
+Repair: the code is compiled when the function is resolved or decoded again, with `Thunk.pure`,
+which the runtime does not mark. Code decoded with the realm is then part of the closed value
+`LeanJS.prepare`. Cost: the compile work at realm decode that `a834b9d38` had removed (875 to 794
+million instructions of the decode, measured then).
+
+Rule for later work: a value that the register machine reads at each step must not come from a
+forced `Thunk.mk` (or anything else the runtime marks as shared). Measure CPU time as well as
+instructions when a change touches how a hot object is made.
+
+## 5. What is left in a step
 
 The 41-instruction head and the operand handling are the cost of the present representation:
 `Instr` operands are `Nat` fields (an object pointer each, with reference count tests), `pc` and

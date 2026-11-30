@@ -222,10 +222,12 @@ structure FunInfo where
   /-- Nothing made during a call can hold its environment afterwards (no closure, class,
   generator, direct `eval`): the environment's slot is reused when the call returns. -/
   frameLocal : Bool := false
-  /-- The function's code for the register machine, when it can be compiled. A `Thunk`: the
-  code is made at the first call, not when the script is resolved or the realm decoded (most
-  functions of the prelude and of a page never run; compiling them all cost the start turn of
-  every page, issue 471). -/
+  /-- The function's code for the register machine, when it can be compiled. Made when the
+  script is resolved or the realm decoded, with `Thunk.pure`. A lazy `Thunk.mk` (2026-11-27)
+  saved that compile work at start, but the Lean runtime marks a forced thunk's value as shared
+  between threads (`lean_thunk_get_core` calls `mark_mt`), so each instruction fetch became an
+  atomic reference count update: a numeric loop took 1.9 times as long with almost the same
+  instruction count (issue 471, record `2026-11-30-register-machine-step-cost.md`). -/
   code : Thunk (Option Code) := Thunk.pure none
   /-- Name to slot for a layout with many names (`FunInfo.indexOf`): every environment of the
   function shares it, so a name that the layout does not have is found absent with one hash
