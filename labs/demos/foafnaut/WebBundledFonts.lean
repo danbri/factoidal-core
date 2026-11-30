@@ -13,7 +13,7 @@ def standardRequests (sans serif mono : Bool) (held : List String) : Array Resou
       !held.contains font.family
 
 private def aboveAscii (runs : Array String) : Bool :=
-  runs.any fun run => run.any fun ch => ch.toNat > 0x7f
+  runs.any fun run => run.any fun (ch : Char) => decide (ch.toNat > 0x7f)
 
 private structure Demand where
   chars : Std.HashSet Nat := {}
@@ -93,22 +93,22 @@ def requests (runs : Array String) (svgText : Bool) (held : List String) : Array
   else #[]
 
 theorem requests_ascii (runs : Array String) (svgText : Bool) (held : List String)
-    (h : (runs.any fun run => run.any fun ch => ch.toNat > 0x7f) = false) :
+    (h : (runs.any fun run => run.any fun (ch : Char) => decide (ch.toNat > 0x7f)) = false) :
     requests runs svgText held = #[] := by
   simp [requests, aboveAscii, h]
 
 theorem requests_empty (svgText : Bool) (held : List String) :
-    requests #[] svgText held = #[] := rfl
+    requests #[] svgText held = #[] := by
+  simp [requests, aboveAscii]
 
 /-- Requests retain catalogue precedence and introduce no entries of their own. -/
 theorem requests_sublist (runs : Array String) (svgText : Bool) (held : List String) :
     (requests runs svgText held).toList.Sublist (catalogue.toList.map (·.resource)) := by
   unfold requests
   split
-  · simp only [Array.toList_toArray]
-    unfold select
-    exact (List.filter_sublist _).map _
-  · exact List.nil_sublist
+  · unfold select
+    exact List.filter_sublist.map _
+  · exact List.nil_sublist _
 
 private def families (runs : Array String) (svgText : Bool := false) (held : List String := []) :
     Array String := (requests runs svgText held).map (·.family)

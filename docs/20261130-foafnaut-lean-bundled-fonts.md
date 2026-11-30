@@ -21,3 +21,10 @@ The Hub's JavaScript fallback preloader is tracked separately.
 The prior Apple Silicon package's first-scene median was 176.02 ms
 across 11 fresh processes. The new package needs a matched engine,
 font-plan smoke, and visual checks on Apple Silicon and Linux x86-64.
+
+Lean 4.33.1 requires the character predicate passed to `String.any` to
+have an explicit type. The corrected module restores the existing
+proofs for ASCII, empty input and catalogue order. Both font modules
+compiled to C on Apple Silicon and all ten font request guards passed.
+[Linux engine failure](https://github.com/danbri/factoidal-builds/actions/runs/46406627272) ·
+[Apple Silicon engine failure](https://github.com/danbri/factoidal-builds/actions/runs/46406666898)
