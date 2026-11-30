@@ -1381,8 +1381,13 @@ def leanTurn (held : Held) (id : Nat) (before : Before) (a : LeanJSWorkers.Agent
     ([("engine",.string "bubblepop")] ++ (if held.startTodo.isSome then [("startMore", .bool true)] else []) ++
       frameFields s.host loads ++ workers ++ netFields s.host ++ inputFields s ++ navFields s.host ++ titleFields)
   let lastTabTitle := title.orElse (fun _ => held.lastTabTitle)
-  ({ held with leanSession := some (id, inputReported (drainedLean s), marks),
-      leanWorkers := a.w, leanFrames := frames, frameScan := scan, lastTabTitle }, .ok answer)
+  let held := { held with
+    leanSession := some (id, inputReported (drainedLean s), marks)
+    leanWorkers := a.w
+    leanFrames := frames
+    frameScan := scan
+    lastTabTitle := lastTabTitle }
+  (held, .ok answer)
 
 /-- The end of a BubblePopJS start from the session after its classic scripts: the module
 scripts and the events (`LeanJS.startFinish`), the scripts that did not load, and the
@@ -1437,10 +1442,26 @@ def startEnd (held : Held) (html : String) (request : JSON.Json) (id : Nat) (bas
     match a.page.host.web.net.syncWanted with
     | some w => ({ waiting with startPoint := none }, netSyncAnswer id w)
     | none =>
-      let held := { held with startTodo := todo, leanBase := some base, session := none, leanSession := none, nextSession := id + 1, leanWorkers := {}, layoutRequest := layoutOf request, syncCache := #[], moduleMemo := #[], pendingSync := none, startEntropy := none, startPoint := none, startParsed := none }
-      leanTurn { held with frames := #[], leanFrames := #[], frameScan := 0,
-          reportTabTitle := request.field? "tabTitleHint" == some (.bool true), lastTabTitle := none }
-        id {} a {} true ns (frameEntropyOf id ent b)
+      let held := { held with
+        startTodo := todo
+        leanBase := some base
+        session := none
+        leanSession := none
+        nextSession := id + 1
+        leanWorkers := {}
+        layoutRequest := layoutOf request
+        syncCache := #[]
+        moduleMemo := #[]
+        pendingSync := none
+        startEntropy := none
+        startPoint := none
+        startParsed := none
+        frames := #[]
+        leanFrames := #[]
+        frameScan := 0
+        reportTabTitle := request.field? "tabTitleHint" == some (.bool true)
+        lastTabTitle := none }
+      leanTurn held id {} a {} true ns (frameEntropyOf id ent b)
 
 /-- `start` on the Lean engine: its realm is made at the first page (the prelude runs
 once), and each page starts from it with its own arena. -/
