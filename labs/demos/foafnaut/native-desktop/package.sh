@@ -115,6 +115,32 @@ fi
 
 "$stage/foafnaut-native-desktop" "$stage/libweb-render.$extension" --check-render-plan
 
+# Exercise file URL escaping and engine decoding with the packaged engine.
+python3 - "$stage" "$extension" <<'PYTHON'
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+stage = Path(sys.argv[1])
+fixture = stage / "local #.html"
+host = stage / "foafnaut-native-desktop"
+library = stage / f"libweb-render.{sys.argv[2]}"
+for source, script_runs, logs in (
+    (b'<!doctype html><meta charset=windows-1252><script>console.log("caf\xe9")</script>',
+     True, ["café"]),
+    (b"<!doctype html><meta charset=utf-8><p>Local</p>", False, None),
+):
+    fixture.write_bytes(source)
+    answer = json.loads(subprocess.check_output([host, library, "--check-file", fixture]))
+    if (not answer["url"].endswith("/local%20%23.html")
+            or answer["scriptRan"] != script_runs
+            or answer["logs"] != logs
+            or answer["sceneFloats"] <= 0):
+        raise SystemExit(f"Native local file check failed: {answer}")
+fixture.unlink()
+PYTHON
+
 (
   cd -- "$stage"
   shasum -a 256 LICENSE GMP-NOTICE.txt foafnaut foafnaut-native-desktop \
