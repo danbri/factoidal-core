@@ -1533,7 +1533,9 @@ def routeJson : WebRoute.Route → JSON.Json
 
 /-- Built-in pages provided by the native desktop renderer. -/
 def desktopPageName (url : String) : Option String :=
-  ["settings", "bookmarks", "history"].find? (fun page => url == WebRoute.pageURL {} page)
+  ["settings", "bookmarks", "history", "about"].find? (fun page => url == WebRoute.pageURL {} page)
+
+#guard desktopPageName "foafnaut:about" == some "about"
 
 def desktopPageFields (url : String) : List (String × JSON.Json) :=
   match desktopPageName url with
