@@ -1216,6 +1216,7 @@ fn show_document<'a>(
     let mut last_pointer = None;
     let mut frame = 0u64;
     let mut queued_releases = Vec::new();
+    let mut queued_wheel = None;
     let mut context = Context::from_waker(Waker::noop());
     let mut wheel_motion = None;
     let mut deferred_input = None;
@@ -1309,6 +1310,9 @@ fn show_document<'a>(
                 Value::Null
             };
             let scene: Scene = serde_json::from_value(frame_answer)?;
+            let prepared_at = frame_start
+                .filter(|_| queued_wheel.is_some())
+                .map(|_| Instant::now());
             let presented = gpu.present(engine, scene)?;
             if presented && let Some(browser) = browser.as_mut() {
                 browser.shown(links, size);
@@ -1324,6 +1328,18 @@ fn show_document<'a>(
                         "width":size[0],"height":size[1],"totalMs":total_ms,"presented":true,"url":document.url
                     })
                 );
+                if let (Some(queued_at), Some(prepared_at)) = (queued_wheel.take(), prepared_at) {
+                    let prepare_ms = prepared_at.duration_since(frame_start).as_secs_f64() * 1000.0;
+                    println!(
+                        "{}",
+                        json!({
+                            "type":"foafnaut-native-input-latency","kind":"wheel",
+                            "ms":presented_at.wrapping_sub(queued_at),"from":"queued","frame":frame,
+                            "prepareMs":prepare_ms,"presentMs":total_ms-prepare_ms,
+                            "scrollPosition":scroll
+                        })
+                    );
+                }
                 for queued_at in queued_releases.drain(..) {
                     println!(
                         "{}",
@@ -1380,6 +1396,9 @@ fn show_document<'a>(
             }
             if event.kind == 11 {
                 if event.a != 0 && chrome {
+                    if measure {
+                        queued_wheel.get_or_insert(event.time);
+                    }
                     let (motion, boundary) = wheel_run(event.a, || window.next());
                     wheel_motion = Some(motion);
                     deferred_input = boundary;
@@ -1801,6 +1820,7 @@ fn show_document<'a>(
                     down = false;
                     last_pointer = None;
                     queued_releases.clear();
+                    queued_wheel = None;
                 }
                 Err(error) => {
                     dirty |= browser.finish_navigation(
@@ -1863,6 +1883,7 @@ fn show_document<'a>(
             down = false;
             last_pointer = None;
             queued_releases.clear();
+            queued_wheel = None;
         }
     }
 }
