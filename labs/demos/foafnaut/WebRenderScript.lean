@@ -10,6 +10,18 @@ DOM semantics come from DOM.Arena, WHATWG DOM §4.4 and §4.9. -/
 namespace WebRenderScript
 open L4Factoidal
 
+/-- The text of the first HTML `title` element, with white space collapsed. -/
+def documentTitle (dom : DOM.Dom) : String := Id.run do
+  for id in dom.treeOrder 0 do
+    let n := dom.get id
+    if DOM.Dom.isHtmlElement n "title" then
+      let text := n.kids.foldl (fun acc kid =>
+        let child := dom.get kid
+        if child.type == .text then acc ++ child.data else acc) ""
+      let spaced := text.replace "\t" " " |>.replace "\n" " " |>.replace "\r" " "
+      return " ".intercalate ((spaced.splitOn " ").filter (· != ""))
+  return ""
+
 private def field (value : JSON.Json) (name : String) : Except String JSON.Json :=
   match value.field? name with
   | some result => .ok result

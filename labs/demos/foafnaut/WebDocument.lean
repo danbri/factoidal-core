@@ -444,17 +444,8 @@ def iconPrepare (bytes : ByteArray) (scale : Nat) : Except String JSON.Json := d
   return .object [("kind",.string "bitmap"),("width",.number (toString b.width)),("height",.number (toString b.height)),
     ("rgba",.string (NativeSVG.base64Bytes b.rgba))]
 
-/-- The text of the first HTML `title` element, with white space collapsed. -/
-def documentTitle (dom : DOM.Dom) : String := Id.run do
-  for id in dom.treeOrder 0 do
-    let n := dom.get id
-    if DOM.Dom.isHtmlElement n "title" then
-      let text := n.kids.foldl (fun acc kid =>
-        let child := dom.get kid
-        if child.type == .text then acc ++ child.data else acc) ""
-      let spaced := text.replace "\t" " " |>.replace "\n" " " |>.replace "\r" " "
-      return " ".intercalate ((spaced.splitOn " ").filter (· != ""))
-  return ""
+/-- The title used by inspection and reported by live script turns. -/
+abbrev documentTitle := WebRenderScript.documentTitle
 
 /-- The supplied source of a stylesheet `link`, none when the host supplied none. -/
 private def supplied (request : JSON.Json) (id : Nat) : Except String (Option String) := do
