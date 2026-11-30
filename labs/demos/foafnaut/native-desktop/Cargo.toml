@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 libc = "0.2"
+getrandom = { version = "0.2", features = ["std"] }
 serde_json = "1"
 
 pollster = "0.4"
