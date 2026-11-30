@@ -485,4 +485,17 @@ theorem safeName_safe (raw : String) :
       · rw [h] at hd
         simp at hd
 
+/-- A response classified as a download carries a safe leaf name from the engine. -/
+theorem navigated_save_safe (contentType disposition url name : String)
+    (saved : navigated contentType disposition url = .save name) :
+    name.toList ≠ [] ∧ (∀ c ∈ name.toList, badNameChar c = false) ∧
+      name.toList.head? ≠ some '.' := by
+  simp only [navigated] at saved
+  split at saved
+  · contradiction
+  · cases saved
+    exact safeName_safe _
+
+#print axioms navigated_save_safe
+
 end L4Factoidal.Net.Subresource

@@ -1,4 +1,5 @@
 mod document;
+mod download;
 mod engine;
 mod gpu;
 mod http1;
@@ -16,6 +17,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
 use document::Document;
+use download::Navigation;
 use engine::{DeviceLimits, Engine, FontRequest, Session};
 use gpu::{Gpu, Scene};
 use serde_json::{Value, json};
@@ -635,7 +637,8 @@ fn show_fixture(
     )
 }
 
-type PageLoad<'a> = Pin<Box<dyn Future<Output = Result<LoadedPage<'a>, Box<dyn Error>>> + 'a>>;
+type PageLoad<'a> =
+    Pin<Box<dyn Future<Output = Result<Navigation<LoadedPage<'a>>, Box<dyn Error>>> + 'a>>;
 
 struct LoadedPage<'a> {
     document: Document,
@@ -646,12 +649,12 @@ struct LoadedPage<'a> {
 async fn load_page<'a>(
     engine: &'a Engine,
     destination: navigation::Destination,
-) -> Result<LoadedPage<'a>, Box<dyn Error>> {
+) -> Result<Navigation<LoadedPage<'a>>, Box<dyn Error>> {
     let mut session = engine.session()?;
     let document = if destination.url == document::BLANK_URL {
         Document::embedded("", document::BLANK_URL)
     } else {
-        Document::navigate(
+        match Document::navigate(
             engine,
             &mut session,
             &destination.url,
@@ -659,12 +662,16 @@ async fn load_page<'a>(
             true,
         )
         .await?
+        {
+            Navigation::Page(document) => document,
+            Navigation::Download(download) => return Ok(Navigation::Download(download)),
+        }
     };
-    Ok(LoadedPage {
+    Ok(Navigation::Page(LoadedPage {
         document,
         session,
         destination,
-    })
+    }))
 }
 
 type ScriptWake = Option<(Value, Wake)>;
@@ -1179,6 +1186,21 @@ fn show_document<'a>(
         {
             let serial = load.serial;
             *pending = None;
+            let result = match result {
+                Ok(Navigation::Page(next)) => Ok(next),
+                Ok(Navigation::Download(download)) => {
+                    let end = match download.save() {
+                        Ok(()) => navigation::NavigationEnd::Stopped,
+                        Err(error) => {
+                            eprintln!("Foafnaut download failed: {error}");
+                            navigation::NavigationEnd::Failed
+                        }
+                    };
+                    dirty |= browser.finish_navigation(page, serial, &document.url, end)?;
+                    continue;
+                }
+                Err(error) => Err(error),
+            };
             let result = result.and_then(|mut next| {
                 // The window may have been resized while the transfer was pending.
                 let details = next.document.describe(&mut next.session, size)?;
@@ -1269,7 +1291,15 @@ fn open_url(
 ) -> Result<(), Box<dyn Error>> {
     let engine = Engine::open(library)?;
     let mut page = engine.session()?;
-    let document = pollster::block_on(Document::navigate(&engine, &mut page, url, "", false))?;
+    let document = match pollster::block_on(Document::navigate(&engine, &mut page, url, "", false))?
+    {
+        Navigation::Page(document) => document,
+        Navigation::Download(download) if chrome => {
+            download.save()?;
+            Document::embedded("", document::BLANK_URL)
+        }
+        Navigation::Download(_) => return Err("the response is a download".into()),
+    };
     show_or_check(&engine, page, document, window, chrome)
 }
 
