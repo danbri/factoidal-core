@@ -44,6 +44,12 @@ pub enum LinkAction {
     Tab(TabIntent),
 }
 
+pub enum NavigationEnd<'a> {
+    Loaded(&'a str),
+    Failed,
+    Stopped,
+}
+
 pub struct Browser {
     pub history: History,
     pub chrome: Option<Chrome>,
@@ -52,6 +58,7 @@ pub struct Browser {
     press: Option<(i32, i32, u32, Value)>,
     tabs: Value,
     active: usize,
+    navigation: Value,
 }
 
 impl Browser {
@@ -66,6 +73,7 @@ impl Browser {
             press: None,
             tabs: json!([{}]),
             active: 0,
+            navigation: Value::Null,
         };
         if let Some(shell) = browser.shell() {
             let answer = commit_focus(page, url, false, false)?;
@@ -103,7 +111,78 @@ impl Browser {
         data["scale"] = json!(chrome.scale);
         data["tabs"] = self.tabs.clone();
         data["active"] = json!(self.active);
+        data["loading"] = self.navigation["loading"].clone();
+        data["loadFailed"] = self.navigation["failed"].clone();
         Some(data)
+    }
+
+    pub fn begin_navigation(
+        &mut self,
+        page: &mut Session<'_>,
+        committed: &str,
+        target: &str,
+    ) -> Result<u64> {
+        let reply = self.navigation_reply(page, "start", 0, committed, target)?;
+        if reply["applied"] != true {
+            return Err("the engine could not start the navigation".into());
+        }
+        let serial = reply["serial"]
+            .as_u64()
+            .ok_or("missing navigation generation")?;
+        if let Some(chrome) = &mut self.chrome {
+            chrome.reset(reply["display"].as_str().ok_or("missing pending address")?);
+        }
+        self.navigation = reply;
+        Ok(serial)
+    }
+
+    pub fn finish_navigation(
+        &mut self,
+        page: &mut Session<'_>,
+        serial: u64,
+        committed: &str,
+        end: NavigationEnd<'_>,
+    ) -> Result<bool> {
+        let (action, target) = match end {
+            NavigationEnd::Loaded(url) => ("done", url),
+            NavigationEnd::Failed => ("failed", ""),
+            NavigationEnd::Stopped => ("stop", ""),
+        };
+        let reply = self.navigation_reply(page, action, serial, committed, target)?;
+        if reply["applied"] != true {
+            return Ok(false);
+        }
+        if action != "done"
+            && reply["resetField"] == true
+            && let Some(chrome) = &mut self.chrome
+        {
+            chrome.reset(
+                reply["display"]
+                    .as_str()
+                    .ok_or("missing committed address")?,
+            );
+        }
+        self.navigation = reply;
+        Ok(true)
+    }
+
+    fn navigation_reply(
+        &self,
+        page: &mut Session<'_>,
+        action: &str,
+        serial: u64,
+        committed: &str,
+        target: &str,
+    ) -> Result<Value> {
+        page.call(
+            "",
+            &json!({
+                "op":"shellPendingNavigation", "action":action, "serial":serial,
+                "url":target, "state":self.navigation, "committed":committed,
+                "typed":self.chrome.as_ref().is_some_and(|chrome| chrome.typed)
+            }),
+            [1, 1],
+        )
     }
 
     pub fn page_size(&self, page: &mut Session<'_>, size: [u32; 2]) -> Result<[u32; 2]> {
@@ -246,6 +325,7 @@ impl Browser {
         let Some(shell) = self.shell() else {
             return Ok(None);
         };
+        let display = self.navigation["display"].as_str().unwrap_or(url);
         let active = self.active;
         let tab_count = self.tab_count();
         let command = command_for(page, event)?
@@ -266,15 +346,18 @@ impl Browser {
             }
             match command["action"].as_str() {
                 Some("focusAddress") => {
-                    chrome.focus(page, &shell, url)?;
+                    chrome.focus(page, &shell, display)?;
                     outcome.redraw = true;
+                }
+                Some("stop") if self.navigation["loading"] == true => {
+                    outcome.stop = true;
                 }
                 Some("back" | "forward" | "reload") => {
                     outcome.destination = history_destination(command)?;
                 }
                 Some(action) if command["target"] == "address" => {
                     if !chrome.focused {
-                        chrome.focus(page, &shell, url)?;
+                        chrome.focus(page, &shell, display)?;
                     }
                     let text = if action == "paste" {
                         clipboard.read()
@@ -311,8 +394,11 @@ impl Browser {
                 let pressed = chrome.pressed.take();
                 if pressed.is_some() && pressed.as_deref() == control {
                     match control {
+                        Some("reload") if hit["navigationAction"] == "stop" => {
+                            outcome.stop = true;
+                        }
                         Some("address") => {
-                            chrome.focus(page, &shell, url)?;
+                            chrome.focus(page, &shell, display)?;
                             outcome.redraw = true;
                         }
                         Some(name @ ("back" | "forward" | "reload")) => {
@@ -350,7 +436,7 @@ impl Browser {
                 return Ok(Some(outcome));
             }
             if chrome.focused && event.kind == 2 {
-                chrome.reset(url);
+                chrome.reset(display);
                 outcome.consumed = false;
                 outcome.redraw = true;
                 return Ok(Some(outcome));
@@ -373,11 +459,8 @@ impl Browser {
             match key {
                 36 => {
                     outcome.destination = route(page, base, "address", &chrome.field["address"])?;
-                    if outcome.destination.is_some() {
-                        chrome.reset(url);
-                    }
                 }
-                53 => chrome.reset(url),
+                53 => chrome.reset(display),
                 _ => {
                     chrome.typed = true;
                     chrome.field = page.call(
@@ -400,6 +483,7 @@ pub struct ChromeOutcome {
     pub tab: Option<TabIntent>,
     pub destination: Option<Destination>,
     pub consumed: bool,
+    pub stop: bool,
     pub redraw: bool,
 }
 
@@ -432,10 +516,6 @@ impl Chrome {
         self.focused = false;
         self.typed = false;
         self.pressed = None;
-    }
-
-    pub fn navigation_started(&mut self) {
-        self.typed = false;
     }
 
     pub fn set_scale(&mut self, scale: u32) {
