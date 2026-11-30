@@ -79,10 +79,12 @@ def second_page_visible(window, top):
 
 def check(host, log, first_url, browser, long_links=False):
     second_url = urljoin(first_url, "second.html")
-    start_url = urljoin(first_url, "index.html") if long_links else first_url
+    start_url = "about:blank" if long_links else first_url
     first = wait_for(host, "first HTTPS frame", lambda: shown_x11_frame(log, start_url, 0))
     window = wait_for(host, "Foafnaut window", lambda: visible_window(host))
     if long_links:
+        wait_for(host, "visible blank frame", lambda: pixels_of(window))
+        print(f"PASS: plain browser launch presented a blank frame {first}", flush=True)
         command("xdotool", "windowfocus", "--sync", window)
         command("xdotool", "key", "--clearmodifiers", "ctrl+l")
         command("xdotool", "type", "--clearmodifiers", "--delay", "10", first_url)
@@ -126,7 +128,7 @@ def main():
     if not os.environ.get("DISPLAY"):
         parser.error("run inside a separate X11 display, for example with xvfb-run -a")
     bundle = args.bundle.resolve()
-    start_url = urljoin(args.first_url, "index.html") if args.long_links else args.first_url
+    start_addresses = [] if args.long_links else [args.first_url]
     if args.long_links:
         started = time.monotonic()
         rendered = subprocess.run(
@@ -143,7 +145,7 @@ def main():
         log = Path(directory) / "host.log"
         with log.open("wb") as output, subprocess.Popen(
             [bundle / "foafnaut-native-desktop", bundle / "libweb-render.so", "--window",
-             bundle / "libnative-window.so", "--browser" if args.browser else "--url", start_url],
+             bundle / "libnative-window.so", "--browser" if args.browser else "--url", *start_addresses],
             env={**os.environ, "FOAFNAUT_NATIVE_PERF": "1", "SDL_VIDEODRIVER": "x11",
                  "FOAFNAUT_NO_STATE": "1"},
             stdout=output, stderr=subprocess.STDOUT,
