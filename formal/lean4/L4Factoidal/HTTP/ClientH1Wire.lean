@@ -95,6 +95,18 @@ private theorem requestTarget_preserves_bytes (url : WHATWG.URL.Url) (target : R
       exact same
     · contradiction
 
+/-- The native browser identifies itself without publishing platform or device data. -/
+private def browserUserAgent : String := "Foafnaut (https://github.com/danbri/factoidal)"
+
+private def withBrowserIdentity (headers : Headers) : Except String Headers :=
+  if headers.contains .userAgent then .ok headers
+  else requireSome (headers.insert? "User-Agent" browserUserAgent) "invalid browser User-Agent"
+
+private theorem withBrowserIdentity_preserves_explicit (headers : Headers)
+    (present : headers.contains .userAgent = true) :
+    withBrowserIdentity headers = .ok headers := by
+  simp [withBrowserIdentity, present]
+
 private def requestHead (wire : Wire) (url : WHATWG.URL.Url) : Except String Request.Head := do
   let method ← requireSome (Method.ofString? wire.method) "invalid HTTP method"
   let uri ← requestTarget url
@@ -103,7 +115,7 @@ private def requestHead (wire : Wire) (url : WHATWG.URL.Url) : Except String Req
     let typedName ← requireSome (Header.Name.ofString? name) "invalid HTTP header name"
     if typedName == .host then throw "HTTP policy wire supplied a Host header"
     headers ← requireSome (headers.insert? name value) "invalid HTTP header value"
-  pure { method, uri, version := .v11, headers }
+  pure { method, uri, version := .v11, headers := ← withBrowserIdentity headers }
 
 private def endpointAddress (wire : Wire) (host : String) (port : Nat) : Except String String :=
   if wire.address.isEmpty then

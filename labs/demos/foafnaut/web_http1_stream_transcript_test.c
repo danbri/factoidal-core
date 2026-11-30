@@ -27,7 +27,7 @@ extern void web_render_free(char *value);
 
 static const char wire[] =
   "{\"id\":12,\"method\":\"POST\",\"url\":\"https://fixture.example:8443/fixture?ok=1#omit\","
-  "\"headers\":[[\"User-Agent\",\"fixture\"]],\"bodyBase64\":\"AP8=\",\"address\":\"93.184.216.34\",\"port\":8443}";
+  "\"headers\":[],\"bodyBase64\":\"AP8=\",\"address\":\"93.184.216.34\",\"port\":8443}";
 
 static web_http1 *stream_begin(uint32_t body_limit) {
   web_http1 *exchange = NULL;
@@ -36,6 +36,13 @@ static web_http1 *stream_begin(uint32_t body_limit) {
   char *meta = web_http1_stream_start(wire, body_limit, &exchange, &request, &length);
   assert(meta && strstr(meta, "\"state\":\"send\"") && exchange && request && length);
   web_render_free(meta);
+  assert(length >= 2);
+  char *head = malloc(length - 1);
+  assert(head);
+  memcpy(head, request, length - 2);
+  head[length - 2] = '\0';
+  assert(strstr(head, "\r\nUser-Agent: Foafnaut (https://github.com/danbri/factoidal)\r\n"));
+  free(head);
   web_render_free((char *)request);
   return exchange;
 }

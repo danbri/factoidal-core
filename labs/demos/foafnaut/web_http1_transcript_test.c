@@ -48,6 +48,7 @@ static web_http1 *begin(uint32_t body_limit) {
   head[length - 2] = '\0';
   assert(strstr(head, "\r\nHost: fixture.example:8443\r\n"));
   assert(strstr(head, "\r\nUser-Agent: fixture\r\n"));
+  assert(!strstr(head, "Foafnaut ("));
   assert(strstr(head, "\r\nContent-Length: 2\r\n"));
   assert(strstr(head, "\r\nConnection: close\r\n"));
   free(head);
