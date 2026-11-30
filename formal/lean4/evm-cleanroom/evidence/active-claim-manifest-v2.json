@@ -12,7 +12,7 @@
     "EVMCleanroom/Storage.lean": "abd954bf4e88476fa76a8f3bb1f3b0ac3b3554e3",
     "EVMCleanroom/Proofs.lean": "958b0902387dff4a4b65e581ed314dd7dba1be6c",
     "EVMCleanroom/Frame.lean": "3f2c57e8a7ecf23b251458a0ed3d275cd6187d77",
-    "EVMCleanroom/World.lean": "0be4eee087228c22afe7f401270aceb256349d05",
+    "EVMCleanroom/World.lean": "eba74c1ea6b76349ab739f4e20dd4d3d055333c2",
     "EVMCleanroom/Value.lean": "e33e27e36c7fed1293f11032438b534343d156b8",
     "EVMCleanroom/CallGas.lean": "0e389700b3060609ee337eda3676617bc69f6d4c",
     "EVMCleanroom/Call.lean": "c7f2f3f581d76d3ca74ea018791ec5b7e61f224d",
@@ -35,7 +35,7 @@
     "scripts/eels/run-lean-prague-all-types.mjs": "6ce55f663e30feac6c2cf69c1cc8c569a8a0e783",
     "scripts/eels/prague-all-selftest.mjs": "adc1aac3e3432c08aeb7ee91f0543221619d5f3f",
     "scripts/check-prague-six-ledger.py": "172c20294186c72e9430bc060e7ea239060f3265",
-    "EVMCleanroom/CallOpcode.lean": "0620e9efba510c51d53f371ccb2e0c1764ce6965",
+    "EVMCleanroom/CallOpcode.lean": "949ff53801255eed96628814e62bd9fac620a951",
     "scripts/differential/call-opcode.mjs": "6aaccd5b55f2199df0be769ba8c9ac78c7ee45fa",
     "EVMCleanroom/FrontierTransfer.lean": "a85feceae4af9c1370d661f43ec8f7fcd4837531",
     "scripts/eels/replay-first-mainnet.mjs": "27bb7f161b209c644875aec883f86170f9b17161",
@@ -93,7 +93,7 @@
     "scripts/rpc/evidence/ethereum-mainnet-26473707-swaprouter-factory.json": "f65142e9ea2680bcae1f37a08474b0220b8e671f",
     "scripts/rpc/evidence/ethereum-mainnet-26473707-swaprouter-code-proof.json": "63e3d0056f977342910b11b5977b0ba8081a6825",
     "scripts/rpc/evidence/ethereum-sepolia-12191766-swaprouter02-factory.json": "a3ea5a1a4a2c118a32e92c9aeee7c05c4f2a9de2",
-    "EVMCleanroom/CallTransaction.lean": "760b2cbc2323d91da731a7719993609906acad8e",
+    "EVMCleanroom/CallTransaction.lean": "df674a63839c2d2f39aa92a167f6e29610917fb5",
     "EVMCleanroom/CallTransactionProofs.lean": "52f1e16235dc83648d9858c0a18410026ebacf4d",
     "EVMCleanroom/HashLogProofs.lean": "71107d9dcdae0cd7fa5246607dee95ddff1ff37c",
     "EVMCleanroom/HashLogTests.lean": "bb5929112dfebaa2e70ca2c29fbd47eea360d97e",
@@ -136,9 +136,9 @@
     "scripts/differential/blobhash-transactions.mjs": "db671648c3f4de03358d476095d15bafd5d297cb",
     "EVMCleanroom/HeaderFeeCLI.lean": "b9b60510f076961fe5ab3ce91c2459a79f3a5df3",
     "EVMCleanroom/TransactionCodec.lean": "110f8a39824da63c7c2a34491fff8bffe4dcde5d",
-    "EVMCleanroom/TransactionList.lean": "0e08a940a7a51590a68c176a41fdf07a5b37df79",
+    "EVMCleanroom/TransactionList.lean": "245ea8819a2bbc414b45326a7bc5857bb6453090",
     "EVMCleanroom/TransactionListCLI.lean": "32dfc99e602cf4d5bd42ff0c65a873e49ea74861",
-    "EVMCleanroom/TransactionListProofs.lean": "c6fb15e7b6e381daeaa976d8884d915a219aa1f1",
+    "EVMCleanroom/TransactionListProofs.lean": "1375565a13158d63e1631a57a7c66279c9048c1e",
     "EVMCleanroom/TransactionListTests.lean": "362f22cf0f6d8f5211358281638a30b9ab832c32",
     "evidence/active-london-claims.json": "7cd70f62e53a9e3b02fa8088608bf152a06e852d",
     "lakefile-london.toml": "1499bba3f28b0cc01e37575113b4be6fe51197e1",
@@ -157,8 +157,8 @@
     "EVMCleanroom/CanonicalRLP.lean": "973a0360d2806707e828dfaa2af406dbc86b3b95",
     "EVMCleanroom/CanonicalRLPTests.lean": "0ff14367da267ea241579f0129327bb3193626ba",
     "EVMCleanroom/MPT.lean": "29c7a91e3269243865ac912b9bdb44784caeb915",
-    "EVMCleanroom/WitnessAdmission.lean": "8d803c4d3ef2c677a6df26f4f4d851a80f8dada4",
-    "EVMCleanroom/WitnessAdmissionProofs.lean": "17fc82f8ff15fff9a6547dff25748532b118b837",
+    "EVMCleanroom/WitnessAdmission.lean": "2903bcff4898556464584ea1daa61efae19d1df3",
+    "EVMCleanroom/WitnessAdmissionProofs.lean": "bdbf8ada46c11853b546e52a8de0f0cb0162fe6d",
     "EVMCleanroom/WitnessJSON.lean": "3349d175fc6359129dff2bc297643fdfec1139ed",
     "EVMCleanroom/WitnessPrimitiveCLI.lean": "2a03f61abb4081ff94ae99156fc490927442f034",
     "evidence/2026-11-24-transaction-list/list-execution.json": "73f0123db40a290545c9b5b4a7f8659405dd4388",
@@ -1528,7 +1528,7 @@
         "Quot.sound",
         "propext"
       ],
-      "scope": "The actual LOG0\u2013LOG4 dispatcher prices and commits the active address, stack topics in pop order and the expanded data window.",
+      "scope": "The actual LOG0–LOG4 dispatcher prices and commits the active address, stack topics in pop order and the expanded data window.",
       "provenance": "Actual Lean 4.33.1 #print axioms on the source tree of fb5812620c0feb2334fa016861baeab6f7f89879 (witness-limited call transaction integration)."
     },
     {
@@ -5073,5 +5073,197 @@
     "runtime_source_modules": 422,
     "source_pins": 170,
     "prior_runtime_evidence": "evidence/2026-11-25-mpt-witness/pre-import-pruning/"
+  },
+  "creation_inventory_revision": {
+    "status": "pending-fresh-native-and-kernel-evidence",
+    "historical_claim_records_preserved": true,
+    "advance_exact_current_scope": "Both retained-observation and expanded-witness resource budgets must pass; the exact settled witness inventory now includes journal-derived keys. The earlier unconditional witness-budget scope is superseded for this revision.",
+    "advance_checked_current_scope": "Successful advance returns the actual journal-extended and refreshed witness inventory and the same counters and receipt-order invariants.",
+    "fixed_inventory_refresh_scope": "The original refreshWitness and refreshWitnesses functions and their claims are retained; the actual advance first extends the inventory, then invokes these functions. Address inventory preservation is proved separately in extendWitnesses_addresses.",
+    "axiom_expectations": "Retained expected dependency sets are unchanged; actual reports on the new head are required. Historical reports are not evidence of the changed statements."
+  },
+  "residual_storage_revision": {
+    "status": "pending-fresh-exact-head-gates",
+    "historical_claim_records_preserved": true,
+    "observed_source_commit": "fb4ad074969d79753984361ed2ea3b3f289fae11",
+    "observed_checkout": "73eec04718a3febd548259b72a59ce32cbb0dfea",
+    "observed_tree": "c5e7e148226ba19b478ea3959ab3cb273770d262",
+    "observed_native_job": "https://github.com/danbri/factoidal-core/actions/runs/46277207767/job/141391031826",
+    "observed_seed_job": "https://github.com/danbri/factoidal-core/actions/runs/46277207688/job/141391111887",
+    "selected_axiom_comparison": {
+      "matched": 322,
+      "drifted": 2,
+      "missing": 0,
+      "drifted_names": [
+        "EVMCleanroom.TransactionList.refreshWitnesses_inventory",
+        "EVMCleanroom.TransactionList.refreshWitnesses_find"
+      ],
+      "historical_expected": [
+        "propext"
+      ],
+      "observed": [
+        "propext",
+        "Quot.sound"
+      ]
+    },
+    "repair": "Use definitional address projection in both inventory proofs; retain statements and expected axiom sets, require fresh compiler audit. No runtime change.",
+    "second_repair": {
+      "observed_commit": "b5b6470697f127fe862a6eb593961f8c007ad0e3",
+      "observed_seed_job": "https://github.com/danbri/factoidal-core/actions/runs/46281542457/job/141404640217",
+      "observed_ordered_list_job": "https://github.com/danbri/factoidal-core/actions/runs/46281542345/job/141404639488",
+      "observed_axioms_both_inventory_and_find": [
+        "propext",
+        "Quot.sound"
+      ],
+      "repair": "Use direct list rewrites and definitional equality, avoiding simp congruence under the composed address function. Historical assertions unchanged; actual fresh compiler audit required."
+    },
+    "third_repair": {
+      "observed_commit": "23dd7d9f5deb2eab899ba6dad7c6b7c1c9e61750",
+      "observed_seed_job": "https://github.com/danbri/factoidal-core/actions/runs/46286865460/job/141421375903",
+      "observed_failure": "List.length_map requires its explicit function argument; the two rw steps leave definitional composition equalities as goals. Build failed; its generated error-recovery terms are not proof evidence.",
+      "repair": "Supply the explicit map function and close the two observed goals with rfl; use only the two established propositions to simplify the conjunction. Historical statements and axiom assertions unchanged; fresh compilation required."
+    },
+    "new_projection_report": {
+      "name": "EVMCleanroom.TransactionList.refreshWitness_residual",
+      "source": "EVMCleanroom/TransactionList.lean",
+      "blob": "c4fb3fc24cacc38af56388cf2dfb5ca51c18455e",
+      "axioms_printed": [],
+      "scope": "Residual metadata is retained for a surviving account according to the current liveness predicate; this does not prove normative account lifecycle or complete storage."
+    },
+    "checked_account_fields_current_scope": "In addition to the previous fields, successful admission requires the actual residualStorage computation to return the residual bit used by accountFromLeaf. Prior report used propext and Quot.sound on observed checkout. Canonical fixed-width trie and hash assumptions remain.",
+    "native_regression": {
+      "fixture_source_blob": "a4c8cd67eee640bedf669618e4f729e327dc9171",
+      "collision_cases": 4,
+      "retained_roots": 30,
+      "retained_signed_occurrences": 344,
+      "execution_refusals": 6,
+      "structural_refusals": 0
+    },
+    "not_claimed": [
+      "complete account presence or EIP-161 lifecycle",
+      "general residual traversal completeness",
+      "full Ethereum refinement",
+      "merge clearance"
+    ]
+  },
+  "empty_list_presence_revision": {
+    "status": "verified-historical-checkpoint",
+    "base_commit": "957f41a505946fff9b64a8e98a8f6fb1e905e318",
+    "source_blobs": {
+      "EVMCleanroom/CallTransaction.lean": "df674a63839c2d2f39aa92a167f6e29610917fb5",
+      "EVMCleanroom/TransactionList.lean": "245ea8819a2bbc414b45326a7bc5857bb6453090",
+      "EVMCleanroom/SignedTransaction.lean": "7fa5c236a86d167838082719cf9bec5096595cc1",
+      "EVMCleanroom/SparseSettlement.lean": "0c8d95c9b99d305be0e2dc501b8128a84b0b8d75",
+      "scripts/witness/sparse-settlement.mjs": "49f6c10386428fcc1df706951aee11b31021fdda"
+    },
+    "scope": "Only zero-user-transaction signed lists may retain authenticated present-but-empty accounts; nonempty signed and decoded paths retain existing refusal. This is not block execution or complete EIP-161 lifecycle.",
+    "candidate_theorems": [
+      "EVMCleanroom.SignedTransaction.empty_loop_preserves",
+      "EVMCleanroom.SignedTransaction.empty_finish_preserves"
+    ],
+    "expected_native_cases": 4,
+    "expected_native_controls": 16,
+    "independent_python_roots": [
+      "eb037fabb73fbbe659338d434af64d375af8bd14f78efaa432e6d46f47f0d55c",
+      "97686813b3cb884bab8b00c7569ee949aa3e6d29b57a85133892c4c9c1b9f042"
+    ],
+    "verified_commit": "c4fab573b755af6ed690bda52a5811d5ce41dac5",
+    "verified_native_job": "https://github.com/danbri/factoidal-core/actions/runs/46298601498/job/141458127324",
+    "actual_axioms": {
+      "empty_loop_preserves": [
+        "propext",
+        "Quot.sound"
+      ],
+      "empty_finish_preserves": []
+    }
+  },
+  "nonempty_untouched_presence_revision": {
+    "status": "verified-historical-checkpoint",
+    "base_commit": "c4fab573b755af6ed690bda52a5811d5ce41dac5",
+    "scope": "Authenticated present-empty unrelated witnesses survive ordinary direct non-precompile calls to empty or singleton STOP code. No general touch/deletion or creation lifecycle; all other present-empty profiles refuse.",
+    "source_blobs": {
+      "EVMCleanroom/SignedTransaction.lean": "59006d49c5d8e106c49b58eb853a494e2406725e",
+      "scripts/witness/sparse-settlement.mjs": "d309edef70f59acbe9fc1b01b13143c1a75fecdc"
+    },
+    "candidate_theorems": [
+      "EVMCleanroom.SignedTransaction.protected_restore",
+      "EVMCleanroom.SignedTransaction.ordinary_restore"
+    ],
+    "expected_native_cases": 4,
+    "expected_native_signed_occurrences": 12,
+    "expected_native_controls": 16,
+    "verified_commit": "f2e8ca1c0531a4eee9553771c0cd26fe81a7824f",
+    "verified_native_job": "https://github.com/danbri/factoidal-core/actions/runs/46305082888/job/141478471327",
+    "actual_axioms": {
+      "protected_restore": [
+        "propext"
+      ],
+      "ordinary_restore": [
+        "propext"
+      ]
+    }
+  },
+  "direct_empty_recipient_revision": {
+    "status": "verified-historical-checkpoint",
+    "base_commit": "f2e8ca1c0531a4eee9553771c0cd26fe81a7824f",
+    "scope": "Direct empty-code recipient with authenticated empty storage: zero-value touch deletes, positive value funds. Unrelated present-empty accounts preserved. Storage-only recipient, sender and beneficiary remain restricted; no general rollback-aware lifecycle or full block claim.",
+    "source_blobs": {
+      "EVMCleanroom/SignedTransaction.lean": "9cfcbf52a9b713db42de55fa09d6c304a3d3ec0b",
+      "EVMCleanroom/SparseSettlement.lean": "9945023ef9740755c57b0eac77fe7bd0a6c52973",
+      "scripts/witness/sparse-settlement.mjs": "0e519fd41a7849a1b6856d488cb7a8e3a6656365"
+    },
+    "candidate_theorems": [
+      "EVMCleanroom.SignedTransaction.recipient_view_inventory",
+      "EVMCleanroom.SignedTransaction.touched_restore"
+    ],
+    "expected_native_cases": 4,
+    "expected_native_controls": 8,
+    "independent_python_proof_queries": 32,
+    "verified_commit": "eb823599b246b97af4ffb6e66d2599cc5715765e",
+    "verified_native_job": "https://github.com/danbri/factoidal-core/actions/runs/46310624293/job/141495954455",
+    "actual_axioms": {
+      "recipient_view_inventory": [],
+      "touched_restore": [
+        "propext"
+      ]
+    }
+  },
+  "funded_storage_recipient_revision": {
+    "status": "verified-historical-checkpoint",
+    "base_commit": "eb823599b246b97af4ffb6e66d2599cc5715765e",
+    "scope": "Direct ordinary positive funding of authenticated present-empty storage-only recipient with no executable code, preserving authenticated covered and residual storage. Zero-value storage-only touch/deletion, protected sender/beneficiary and general rollback/recreation remain restricted.",
+    "source_blobs": {
+      "EVMCleanroom/SignedTransaction.lean": "46361322521a07a60da4307e574810eefedb51d2",
+      "scripts/witness/sparse-settlement.mjs": "2bbae279615fd2b8baeee5a8e861776ff231d63a"
+    },
+    "candidate_theorems": [
+      "EVMCleanroom.SignedTransaction.storage_recipient_inventory",
+      "EVMCleanroom.SignedTransaction.funded_storage_restore"
+    ],
+    "expected_native_cases": 4,
+    "expected_native_controls": 11,
+    "independent_python_proof_queries": 40,
+    "verified_commit": "561c3919078c3e941d90f713c4223ef6b01131f5",
+    "verified_native_job": "https://github.com/danbri/factoidal-core/actions/runs/46326858838/job/141547546580",
+    "actual_axioms": {
+      "storage_recipient_inventory": [
+        "propext"
+      ],
+      "funded_storage_restore": []
+    }
+  },
+  "terminal_storage_deletion_revision": {
+    "status": "candidate-pending-hosted-compiler-and-native-evidence",
+    "base_commit": "561c3919078c3e941d90f713c4223ef6b01131f5",
+    "scope": "Final-entry successful zero-value ordinary direct touch of authenticated storage-only empty recipient deletes account and entire storage commitment; nonterminal storage deletion explicitly refused pending reset journal, no general rollback or recreation claim.",
+    "source_blobs": {
+      "EVMCleanroom/SignedTransaction.lean": "2a83934cad270dce7b9be926d275ec9139452221",
+      "scripts/witness/sparse-settlement.mjs": "96c1793d4b9ecf174463cd4c0d87dce71c77d3fa"
+    },
+    "candidate_theorems": [
+      "EVMCleanroom.SignedTransaction.deleted_storage_restore"
+    ],
+    "expected_native_cases": 4,
+    "expected_native_controls": 11
   }
 }
