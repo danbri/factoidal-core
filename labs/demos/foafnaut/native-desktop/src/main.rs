@@ -127,7 +127,7 @@ fn start_document(
     prepare_fonts(page, document, &json!([]), viewport, None)?;
     let mut start = json!({
         "op":"scriptSession","action":"start","url":document.url,"resources":document.scripts,
-        "engine":plan["engine"]
+        "engine":plan["engine"],"tabTitleHint":true
     });
     viewport.apply_script_viewport(&mut start);
     viewport.apply_script_layout(document, &mut start);
@@ -1005,6 +1005,17 @@ struct Tab<'a> {
     viewport: Viewport,
 }
 
+fn update_script_title(title: &mut String, turn: &Value) -> bool {
+    let Some(next) = turn["tabTitle"]
+        .as_str()
+        .filter(|next| *next != title.as_str())
+    else {
+        return false;
+    };
+    next.clone_into(title);
+    true
+}
+
 fn page_scripting(
     initial: Option<Value>,
     url: &str,
@@ -1041,7 +1052,7 @@ impl<'a> Tab<'a> {
                 )
             })
             .transpose()?;
-        let details = match known_scripts {
+        let mut details = match known_scripts {
             Some(scripts) => document::Description {
                 scripts,
                 has_form: false,
@@ -1062,6 +1073,9 @@ impl<'a> Tab<'a> {
                 ..viewport
             },
         )?;
+        if let Some(turn) = &initial {
+            update_script_title(&mut details.tab_title, turn);
+        }
         let mut console = console::Console::default();
         if chrome && let Some(turn) = &initial {
             console.record(
@@ -1096,10 +1110,11 @@ impl<'a> Tab<'a> {
         }
     }
 
-    fn resize(&mut self, engine: &'a Engine, viewport: Viewport) -> Result<(), Box<dyn Error>> {
+    fn resize(&mut self, engine: &'a Engine, viewport: Viewport) -> Result<bool, Box<dyn Error>> {
         if self.viewport == viewport {
-            return Ok(());
+            return Ok(false);
         }
+        let mut title_changed = false;
         if let Some(chrome) = self
             .browser
             .as_mut()
@@ -1123,6 +1138,7 @@ impl<'a> Tab<'a> {
             let resize = self.page.call("", &request, page_size)?;
             validate_turn(&resize)?;
             wake.observe(&resize)?;
+            title_changed = update_script_title(&mut self.title, &resize);
             report_page_errors(&self.document.url, &resize);
             if self
                 .browser
@@ -1144,7 +1160,7 @@ impl<'a> Tab<'a> {
             }
         }
         self.viewport = viewport;
-        Ok(())
+        Ok(title_changed)
     }
 
     fn switch_away(&mut self) {
@@ -1311,7 +1327,10 @@ fn show_document<'a>(
         if dirty && let Some(browser) = &mut tabs[active].browser {
             browser.theme.clone_from(&window_theme);
         }
-        tabs[active].resize(engine, viewport)?;
+        if tabs[active].resize(engine, viewport)? {
+            window.set_title(&tabs[active].title);
+            dirty = true;
+        }
         if chrome && dirty {
             sync_tab_strip(&mut tabs, active);
         }
@@ -1327,10 +1346,6 @@ fn show_document<'a>(
             console,
             ..
         } = &mut tabs[active];
-        let console_context = console::Context {
-            url: &document.url,
-            title,
-        };
         let mut retry_present = false;
         if dirty {
             let frame_start = measure.then(Instant::now);
@@ -1384,7 +1399,15 @@ fn show_document<'a>(
                 browser.rendered_scroll(scroll);
                 if chrome && !console.inspected {
                     console.inspected = true;
-                    console.record(engine, page, console_context, &frame_answer)?;
+                    console.record(
+                        engine,
+                        page,
+                        console::Context {
+                            url: &document.url,
+                            title,
+                        },
+                        &frame_answer,
+                    )?;
                 }
             }
             let link_frame = frame_answer["nativeLinkFrame"].as_u64().unwrap_or(0);
@@ -1522,7 +1545,15 @@ fn show_document<'a>(
                     }
                     if let Some(action) = outcome.find {
                         if console.view.is_some() {
-                            console.show(engine, page, console_context, "toggle")?;
+                            console.show(
+                                engine,
+                                page,
+                                console::Context {
+                                    url: &document.url,
+                                    title,
+                                },
+                                "toggle",
+                            )?;
                         }
                         find.apply(page, json!({"action":action}))?;
                         if find.focused() {
@@ -1536,7 +1567,15 @@ fn show_document<'a>(
                         dirty |= redraw;
                     }
                     if let Some(action) = outcome.console {
-                        console.show(engine, page, console_context, action)?;
+                        console.show(
+                            engine,
+                            page,
+                            console::Context {
+                                url: &document.url,
+                                title,
+                            },
+                            action,
+                        )?;
                         browser.switch_away();
                         dirty = true;
                         down = false;
@@ -1597,7 +1636,15 @@ fn show_document<'a>(
                         }
                         Some(navigation::LinkAction::Preference(_)) => {}
                         Some(navigation::LinkAction::Console) if chrome => {
-                            console.show(engine, page, console_context, "open")?;
+                            console.show(
+                                engine,
+                                page,
+                                console::Context {
+                                    url: &document.url,
+                                    title,
+                                },
+                                "open",
+                            )?;
                             browser.switch_away();
                             dirty = true;
                             down = false;
@@ -1660,8 +1707,20 @@ fn show_document<'a>(
                 validate_turn(&turn)?;
                 wake.observe(&turn)?;
                 report_page_errors(&document.url, &turn);
+                if update_script_title(title, &turn) {
+                    window.set_title(title);
+                    dirty = true;
+                }
                 if chrome {
-                    dirty |= console.record(engine, page, console_context, &turn)?;
+                    dirty |= console.record(
+                        engine,
+                        page,
+                        console::Context {
+                            url: &document.url,
+                            title,
+                        },
+                        &turn,
+                    )?;
                 }
                 if let Some(updated) = turn.get("commands") {
                     *commands = updated.clone();
@@ -1732,8 +1791,20 @@ fn show_document<'a>(
             validate_turn(&turn)?;
             wake.observe(&turn)?;
             report_page_errors(&document.url, &turn);
+            if update_script_title(title, &turn) {
+                window.set_title(title);
+                dirty = true;
+            }
             if chrome {
-                dirty |= console.record(engine, page, console_context, &turn)?;
+                dirty |= console.record(
+                    engine,
+                    page,
+                    console::Context {
+                        url: &document.url,
+                        title,
+                    },
+                    &turn,
+                )?;
             }
             if let Some(updated) = turn.get("commands") {
                 *commands = updated.clone();
@@ -1814,7 +1885,7 @@ fn show_document<'a>(
                     if browser.finish_navigation(page, serial, &document.url, end)? {
                         dirty = true;
                         if chrome {
-                            console.record(engine, page, console_context, &json!({
+                            console.record(engine, page, console::Context { url: &document.url, title }, &json!({
                                 "diagnostics":[{"severity":severity,"message":message,"feature":"download","where":url}]
                             }))?;
                         }
@@ -1825,7 +1896,7 @@ fn show_document<'a>(
             };
             let result = result.and_then(|mut next| {
                 // The window may have been resized while the transfer was pending.
-                let details = next.document.describe(&mut next.session, size)?;
+                let mut details = next.document.describe(&mut next.session, size)?;
                 let page_size = browser.page_size(&mut next.session, size)?;
                 let viewport = Viewport {
                     size: page_size,
@@ -1838,6 +1909,9 @@ fn show_document<'a>(
                     details.has_form,
                     viewport,
                 )?;
+                if let Some(turn) = &scripting {
+                    update_script_title(&mut details.tab_title, turn);
+                }
                 let mut next_console = console::Console::default();
                 if chrome && let Some(turn) = &scripting {
                     next_console.record(
@@ -1916,6 +1990,10 @@ fn show_document<'a>(
             && let Some(turn) = wake.advance(page, session, size)?
         {
             report_page_errors(&document.url, &turn);
+            if update_script_title(title, &turn) {
+                window.set_title(title);
+                dirty = true;
+            }
             if chrome {
                 dirty |= console.record(
                     engine,
@@ -3272,6 +3350,72 @@ throw new Error('startup fixture');
         browser.committed(&mut page, first, back)?;
         assert_eq!(browser.shell().unwrap()["canBack"], false);
         assert_eq!(browser.shell().unwrap()["canForward"], true);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching libweb-render"]
+    fn packaged_engine_reports_live_title_for_its_own_tab() -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let viewport = Viewport::unscaled([900, 360]);
+        let scripted = Document::embedded(
+            "<!doctype html><title>Original</title><p id=message>Page text</p><script>
+               document.title = '  Started   ✓  ';
+               setTimeout(() => document.title = 'After timer', 100);
+               setTimeout(() => document.querySelector('#message').textContent = 'Changed', 200);
+               setTimeout(() => document.title = '', 300);
+             </script>",
+            URL,
+        );
+        let mut tabs = vec![
+            Tab::new(
+                &engine,
+                engine.session()?,
+                Document::embedded("<title>Foreground</title>", URL),
+                None,
+                true,
+                viewport,
+            )?,
+            Tab::new(&engine, engine.session()?, scripted, None, true, viewport)?,
+        ];
+        assert_eq!(tabs[1].title, "Started ✓");
+        for expected in [Some("After timer"), None, Some("")] {
+            let tab = &mut tabs[1];
+            let (session, wake) = tab.scripting.as_mut().expect("scripted tab");
+            let due = wake.due.expect("next title fixture timer");
+            let turn = tab.page.call(
+                "",
+                &json!({"op":"scriptSession","action":"advance","session":session,
+                    "ms":due.saturating_sub(wake.clock)}),
+                viewport.size,
+            )?;
+            check_turn(&turn)?;
+            wake.observe(&turn)?;
+            assert_eq!(turn["changed"], true);
+            assert_eq!(turn["tabTitle"].as_str(), expected);
+            assert_eq!(
+                update_script_title(&mut tab.title, &turn),
+                expected.is_some()
+            );
+            assert_eq!(tabs[0].title, "Foreground");
+            sync_tab_strip(&mut tabs, 0);
+            let shell = tabs[0].browser.as_ref().unwrap().shell().unwrap();
+            assert_eq!(shell["active"], 0);
+            assert_eq!(shell["tabs"][0]["title"], "Foreground");
+            assert_eq!(shell["tabs"][1]["title"], tabs[1].title);
+        }
+        assert_eq!(tabs[1].title, "");
+
+        let mut session = engine.session()?;
+        let unobserved = session.call(
+            "<title>Static</title><script>document.title = 'Changed';</script>",
+            &json!({"op":"scriptSession","action":"start","url":URL,"engine":"bubblepop"}),
+            viewport.size,
+        )?;
+        check_turn(&unobserved)?;
+        assert_eq!(unobserved["changed"], true);
+        assert!(unobserved.get("tabTitle").is_none());
         Ok(())
     }
 
