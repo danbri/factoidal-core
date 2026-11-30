@@ -1,6 +1,8 @@
 mod document;
 mod engine;
 mod gpu;
+#[cfg(test)]
+mod http1;
 mod navigation;
 mod network;
 mod window;

@@ -229,6 +229,13 @@ pub struct FontRequest {
     mode: u32,
 }
 
+#[cfg(test)]
+impl<'engine> Session<'engine> {
+    pub(crate) fn http1(&self) -> Result<crate::http1::Http1<'engine>> {
+        crate::http1::Http1::load(&self.engine.library)
+    }
+}
+
 impl Session<'_> {
     pub fn load_font(&mut self, font: FontRequest) -> Result<()> {
         let answer_field = match font.mode {
