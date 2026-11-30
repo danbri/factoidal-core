@@ -1461,6 +1461,12 @@ Rust crate (`saturating-time` 0.6.0, section 8 of
   workaround), and record it in a design record. The owner decides whether it goes further.
 - This replaces "then it is reported to the Touchstone author" in the LWS entry above and the
   upstream bug-report route of the vendored `lean-mwe` skill: record the evidence locally.
+- Scope, owner, 2026-11-30, verbatim: "Never report upstream - clarify that this means: don't
+  file tickets against, Deno, Rust, iOS etc". The rule is about filing tickets with outside
+  projects: runtimes (Deno, Node), languages and toolchains (Rust, Lean, Emscripten), platforms
+  (iOS, macOS, Linux), crates, packages and every other third party. It is not a rule about
+  where code lives in this repository. Cost of the unclear wording: on 2026-11-30 a session cited
+  this entry as evidence about the Deno host making browser decisions, which it does not cover.
 
 ### One owner per release (owner, 2026-10-28)
 
