@@ -14,7 +14,8 @@ shift
 test -f "$directory/$archive"
 
 image=foafnaut-https-acceptance:ubuntu24
-docker build --platform linux/amd64 -t "$image" "$desktop/fixtures/https-acceptance"
+fixture="$desktop/fixtures/https-acceptance"
+docker build --platform linux/amd64 -f "$fixture/Containerfile" -t "$image" "$fixture"
 tar --format=ustar -cf - \
   -C "$directory" "$archive" \
   -C "$desktop" run-https-acceptance-isolated.sh smoke-linux-https-acceptance.py \
