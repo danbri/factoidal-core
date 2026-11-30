@@ -43,11 +43,13 @@ fn tab_change(answer: &Value) -> Result<Option<TabChange>> {
 
 enum Route {
     Console,
+    Preference(Value),
     Navigate(Destination),
 }
 
 pub enum LinkAction {
     Console,
+    Preference(Value),
     Navigate(Destination),
     Tab(TabIntent),
 }
@@ -66,6 +68,7 @@ pub struct Browser {
     scroll: u64,
     displayed_scroll: u64,
     find_shell: Value,
+    pub theme: Value,
     press: Option<(i32, i32, u32, Value)>,
     tabs: Value,
     active: usize,
@@ -85,6 +88,7 @@ impl Browser {
             scroll: 0,
             displayed_scroll: 0,
             find_shell: Value::Null,
+            theme: Value::Null,
             press: None,
             tabs: json!([{}]),
             active: 0,
@@ -125,6 +129,9 @@ impl Browser {
         data["canBack"] = json!(self.history.can_back);
         data["canForward"] = json!(self.history.can_forward);
         data["scale"] = json!(chrome.scale);
+        if !self.theme.is_null() {
+            data["theme"] = self.theme.clone();
+        }
         data["scroll"] = json!(self.scroll);
         data["tabs"] = self.tabs.clone();
         data["active"] = json!(self.active);
@@ -338,6 +345,9 @@ impl Browser {
         let mut destination =
             match route(page, url, base_url, "href", &pressed["href"], &self.home)? {
                 Some(Route::Navigate(destination)) => destination,
+                Some(Route::Preference(effect)) if gesture["gesture"] == "follow" => {
+                    return Ok(Some(LinkAction::Preference(effect)));
+                }
                 Some(Route::Console) if gesture["gesture"] == "follow" => {
                     return Ok(Some(LinkAction::Console));
                 }
@@ -530,6 +540,10 @@ impl Browser {
                     &self.home,
                 )? {
                     Some(Route::Navigate(destination)) => outcome.destination = Some(destination),
+                    Some(Route::Preference(effect)) => {
+                        chrome.reset(display);
+                        outcome.preference = Some(effect);
+                    }
                     Some(Route::Console) => {
                         chrome.reset(display);
                         outcome.console = Some("open");
@@ -556,6 +570,7 @@ impl Browser {
 
 #[derive(Default)]
 pub struct ChromeOutcome {
+    pub preference: Option<Value>,
     pub find: Option<&'static str>,
     pub address_focused: bool,
     pub console: Option<&'static str>,
@@ -667,7 +682,10 @@ fn route(
 ) -> Result<Option<Route>> {
     let mut request = json!({"op":"shellRoute","origin":"","document":document,"base":base,"files":false,"home":home,"nativeProfile":true});
     request[kind] = input.clone();
-    let answer = page.call("", &request, [1, 1])?;
+    let mut answer = page.call("", &request, [1, 1])?;
+    if answer["route"] == "command" && answer["preference"].is_object() {
+        return Ok(Some(Route::Preference(answer["preference"].take())));
+    }
     if answer["route"] == "page"
         && answer["name"] == "console"
         && answer["url"] == "foafnaut:console"
