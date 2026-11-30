@@ -14,6 +14,7 @@ shift
 test -f "$directory/$archive"
 
 image=foafnaut-https-acceptance:ubuntu24
+# Use the same immediate Mesa presentation mode as the native Xvfb window check.
 fixture="$desktop/fixtures/https-acceptance"
 docker build --platform linux/amd64 -f "$fixture/Containerfile" -t "$image" "$fixture"
 tar --format=ustar -cf - \

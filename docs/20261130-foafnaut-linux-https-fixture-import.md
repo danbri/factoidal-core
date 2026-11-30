@@ -14,3 +14,21 @@ certificate checks stay the same. A focused Python control reproduced the
 import error with search permission alone and imported the same module
 after adding read permission. The displayed HTTPS replay uses the exact
 existing package.
+
+## Presenting the HTTPS fixture on Xvfb
+
+After the import fix, the
+[sealed replay](https://github.com/danbri/factoidal-builds/actions/runs/46442574104/job/141931272914)
+loaded the HTTPS resources and submitted the first frame. It timed out
+inside Vulkan presentation. The native typography runner and the sealed
+fixture used the same Mesa 25.2.8, Vulkan loader 1.3.275 and Xvfb 21.1.12
+packages. The native window check already used immediate presentation.
+
+The [controlled follow-up](https://github.com/danbri/factoidal-builds/actions/runs/46443378861/job/141934144361)
+kept Ubuntu 24.04 and the same package archive. It set
+`MESA_VK_WSI_PRESENT_MODE=immediate` in the disposable replay container.
+The certificate rejection checks passed. The native window showed the
+stylesheet and image, followed the link and returned with toolbar Back at
+frames 2, 3 and 4. The archive SHA-256 stayed
+`5d24c6666b2f0931749194d1a4880ed89eb2e29b60a6fc379fb3d171b6111559`.
+The test still checks the actual X11 pixels and frame IDs.
