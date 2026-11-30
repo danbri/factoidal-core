@@ -1,3 +1,7 @@
+mod layer_packet;
+
+pub(crate) use layer_packet::LayerPacket;
+
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::os::unix::ffi::OsStrExt;
@@ -14,7 +18,37 @@ type NewSession = unsafe extern "C" fn() -> *mut c_void;
 type FreeSession = unsafe extern "C" fn(*mut c_void);
 type Call =
     unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, u32, u32) -> *mut c_char;
+type CallBin =
+    unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, u32, u32, *mut u32) -> *mut u8;
 type FreeAnswer = unsafe extern "C" fn(*mut c_char);
+// The shim allocates a packed answer with malloc; JSON and binary answers share its free.
+struct OwnedLayerAnswer(NonNull<u8>, FreeAnswer);
+
+impl OwnedLayerAnswer {
+    fn with_packet<R>(
+        self,
+        length: u32,
+        size: [u32; 2],
+        consume: impl FnOnce(LayerPacket<'_>) -> Result<R>,
+    ) -> Result<R> {
+        let length = usize::try_from(length)?;
+        if length > isize::MAX as usize {
+            return Err("native layer answer exceeds the slice size limit".into());
+        }
+        // SAFETY: the trusted shim returns an allocation of the reported length
+        // and this guard keeps it live until the callback and all section borrows end.
+        let bytes = unsafe { std::slice::from_raw_parts(self.0.as_ptr(), length) };
+        consume(LayerPacket::decode(bytes, size)?)
+    }
+}
+
+impl Drop for OwnedLayerAnswer {
+    fn drop(&mut self) {
+        // SAFETY: ownership came from web_session_call_bin and was not transferred.
+        unsafe { (self.1)(self.0.as_ptr().cast()) };
+    }
+}
+
 type Decode = unsafe extern "C" fn(
     *const u8,
     u32,
@@ -352,6 +386,37 @@ impl Session<'_> {
         };
         self.engine.read_answer(result)?;
         Ok(())
+    }
+
+    pub(crate) fn with_layer_packet<R>(
+        &mut self,
+        html: &str,
+        request: &Value,
+        size: [u32; 2],
+        consume: impl FnOnce(LayerPacket<'_>) -> Result<R>,
+    ) -> Result<R> {
+        let html = CString::new(html)?;
+        let request = CString::new(serde_json::to_vec(request)?)?;
+        let symbol = self.engine.library.symbol(c"web_session_call_bin")?;
+        let mut length = 0;
+        // SAFETY: this is the signature in web_render_shim.c. The session is
+        // exclusively borrowed and the request strings live until the call returns.
+        let result = unsafe {
+            let call = std::mem::transmute::<*mut c_void, CallBin>(symbol.as_ptr());
+            call(
+                self.handle.as_ptr(),
+                html.as_ptr(),
+                request.as_ptr(),
+                size[0],
+                size[1],
+                &mut length,
+            )
+        };
+        let answer = OwnedLayerAnswer(
+            NonNull::new(result).ok_or("the native engine returned no binary answer")?,
+            self.engine.free_answer,
+        );
+        answer.with_packet(length, size, consume)
     }
 
     pub fn call(&mut self, html: &str, request: &Value, size: [u32; 2]) -> Result<Value> {

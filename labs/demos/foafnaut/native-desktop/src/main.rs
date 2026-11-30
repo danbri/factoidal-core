@@ -808,6 +808,46 @@ fn check_render_plan(library: &Path) -> Result<(), Box<dyn Error>> {
         Err(error) if error.to_string() == "storage bytes exceed device limit" => {}
         result => return Err(format!("expected a storage limit refusal, got {result:?}").into()),
     }
+    session.with_layer_packet(
+        FIXTURE,
+        &json!({
+            "url":URL, "commands":start["commands"], "layers":true, "checks":false,
+            "shell":{"tabs":[{"title":"Render plan check"}],"scroll":0}
+        }),
+        SIZE,
+        |frame| {
+            let placement = &frame.head["layers"];
+            for (scene, height) in [
+                (
+                    frame.page,
+                    placement["bandHeight"]
+                        .as_u64()
+                        .ok_or("missing band height")?,
+                ),
+                (
+                    frame.chrome,
+                    placement["top"]
+                        .as_u64()
+                        .ok_or("missing chrome height")?
+                        .max(1),
+                ),
+            ] {
+                let plan = engine.render_plan(
+                    c"svg-offscreen",
+                    c"bgra8unorm",
+                    [SIZE[0], u32::try_from(height)?],
+                    u32::try_from(scene.data.len() / 4)?,
+                    &limits,
+                )?;
+                if plan["mode"] != "svg-offscreen"
+                    || scene.tiles.len() > limits.storage_bytes as usize
+                {
+                    return Err("native layer exceeds the fixture plan".into());
+                }
+            }
+            Ok(())
+        },
+    )?;
     println!(
         "{}",
         json!({"nativeRenderPlan": "svg-window", "storageLimitRefused": true})
@@ -2126,6 +2166,13 @@ mod tests {
         fn write(&self, text: &str) {
             self.0.replace(text.to_owned());
         }
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to a packaged renderer"]
+    fn packaged_layer_packet_matches_offscreen_plans() -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        check_render_plan(Path::new(&library))
     }
 
     #[test]
