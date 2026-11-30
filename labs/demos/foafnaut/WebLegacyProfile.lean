@@ -171,6 +171,96 @@ def finish (key : Option ByteArray) (plan : Plan) (files : Std.HashMap String By
     makeResource m.path body
   return { source := plan.source, resources }
 
+/-- Counts can be shown by a dry run. A missing snapshot means no write is
+necessary. The snapshot itself is a private destination effect. -/
+structure ClearImport where
+  snapshot : Option String
+  bookmarks : Nat
+  historyDays : Nat
+  changed : Nat
+
+private def importKind (kind : WebState.Kind) : Bool :=
+  kind == .bookmark || kind == .history
+
+/-- Validate the semantic binding between a selected document and its path.
+For bookmarks the URL also lets us refuse a collision between two bodies. -/
+private def importIdentity (path body : String) : Except String String := do
+  let some doc := WebState.parse body | throw "legacy import: invalid browsing data JSON"
+  match WebState.kindOf path with
+  | .bookmark =>
+    let some bookmark := WebState.Bookmark.ofDoc doc | throw "legacy import: invalid bookmark"
+    unless WebState.bookmarkPath bookmark.url == path do
+      throw "legacy import: bookmark URL and path differ"
+    return bookmark.url
+  | .history =>
+    let some day := doc.getString? "foafnaut:day" | throw "legacy import: no history day"
+    let some ms := WebState.millisOf (day ++ "T00:00:00.000Z") | throw "legacy import: invalid history day"
+    unless doc.getString? "@type" == some "foafnaut:HistoryDay" && WebState.historyPath ms == path do
+      throw "legacy import: history day and path differ"
+    let some (.array visits) := doc.field? "foafnaut:visit" | throw "legacy import: missing history visits"
+    for node in visits do
+      let some visit := WebState.Visit.ofNode node | throw "legacy import: invalid history visit"
+      unless WebState.historyPath visit.time == path do
+        throw "legacy import: visit is on another history day"
+    return day
+  | _ => throw "legacy import: unexpected browsing data path"
+
+private def mergeImportRow (incoming : Std.HashMap String String) (old : String × String) :
+    Except String (String × String) := do
+  if !importKind (WebState.kindOf old.1) then return old
+  let some body := incoming[old.1]? | return old
+  if old.2 == body then return old
+  let oldId ← importIdentity old.1 old.2
+  let incomingId ← importIdentity old.1 body
+  unless oldId == incomingId do throw "legacy import: conflicting browsing data identities"
+  return (old.1, WebState.merge old.1 old.2 body)
+
+theorem import_preserves_other_row (incoming : Std.HashMap String String) (path body : String)
+    (outside : importKind (WebState.kindOf path) = false) :
+    mergeImportRow incoming (path, body) = .ok (path, body) := by
+  simp [mergeImportRow, outside]
+  rfl
+
+/-- Plan a clear-to-clear import. Sealed custody is refused before looking at any
+export entries or destination. The caller must commit an offered replacement
+under the destination profile lease, with the same destination bytes. -/
+def planClearImport (exported : Export) (destination : String) : Except String ClearImport := do
+  match exported.source.protection with
+  | .sealed => throw "legacy import: sealed input requires a sealed destination"
+  | .clear => pure ()
+  let old ← WebState.readProfile destination
+  let (incoming, rows) ← exported.resources.foldlM (fun (incoming, rows) r => do
+    let kind := WebState.kindOf r.path
+    if !importKind kind then return (incoming, rows)
+    if incoming.contains r.path then throw "legacy import: duplicate browsing data path"
+    let some body := String.fromUTF8? r.body | throw "legacy import: invalid browsing data text"
+    discard (importIdentity r.path body)
+    return (incoming.insert r.path body, (r.path, body) :: rows))
+    (({} : Std.HashMap String String), ([] : List (String × String)))
+  let updated ← old.mapM (mergeImportRow incoming)
+  let oldPaths := old.foldl (fun (paths : Std.HashSet String) r => paths.insert r.1) {}
+  let added := rows.reverse.filter (fun r => !oldPaths.contains r.1)
+  let changed := added.length + (old.zip updated).countP (fun p => p.1.2 != p.2.2)
+  let bookmarks := rows.countP (fun r => WebState.kindOf r.1 == .bookmark)
+  if changed == 0 then
+    return { snapshot := none, bookmarks, historyDays := rows.length - bookmarks, changed }
+  let snapshot := WebState.profileSnapshot (updated ++ added)
+  if snapshot.utf8ByteSize > WebState.profileMaxBytes then throw "legacy import: merged profile exceeds byte limit"
+  return { snapshot := some snapshot, bookmarks, historyDays := rows.length - bookmarks, changed }
+
+theorem sealed_import_never_writes (layout : Layout) (resources : List Resource) (destination : String) :
+    planClearImport { source := ⟨layout, .sealed⟩, resources } destination =
+      .error "legacy import: sealed input requires a sealed destination" := rfl
+
+/-- Counts only, for analysing a synthetic export or a deliberately opened
+offline source. Its bodies remain with the caller in memory. -/
+def browsingDataCounts (exported : Export) : Nat × Nat :=
+  (exported.resources.countP (fun r => WebState.kindOf r.path == .bookmark),
+   exported.resources.countP (fun r => WebState.kindOf r.path == .history))
+
+#print axioms import_preserves_other_row
+#print axioms sealed_import_never_writes
+
 #print axioms exported_path
 #print axioms makeResource_keeps_bytes
 
