@@ -655,11 +655,172 @@ async fn load_page<'a>(
     })
 }
 
+type ScriptWake = Option<(Value, Wake)>;
+
+struct Tab<'a> {
+    page: Session<'a>,
+    browser: Option<navigation::Browser>,
+    document: Document,
+    title: String,
+    scripting: ScriptWake,
+    commands: Value,
+    pending: Option<PageLoad<'a>>,
+    viewport: Viewport,
+}
+
+fn page_scripting(initial: Option<Value>) -> Result<(ScriptWake, Value), Box<dyn Error>> {
+    let wake = initial
+        .as_ref()
+        .map(|turn| Wake::new(turn).map(|wake| (turn["session"].clone(), wake)))
+        .transpose()?;
+    let commands = initial.map_or_else(
+        || Value::Array(Vec::new()),
+        |mut turn| turn["commands"].take(),
+    );
+    Ok((wake, commands))
+}
+
+impl<'a> Tab<'a> {
+    fn new(
+        mut page: Session<'a>,
+        document: Document,
+        known_scripts: Option<u64>,
+        chrome: bool,
+        viewport: Viewport,
+    ) -> Result<Self, Box<dyn Error>> {
+        let browser = (chrome || document.remote)
+            .then(|| {
+                navigation::Browser::open(
+                    &mut page,
+                    &document.url,
+                    chrome.then_some(viewport.backing_scale),
+                )
+            })
+            .transpose()?;
+        let details = match known_scripts {
+            Some(scripts) => document::Description {
+                scripts,
+                tab_title: String::new(),
+            },
+            None => document.describe(&mut page, viewport.size)?,
+        };
+        let page_size = browser.as_ref().map_or(Ok(viewport.size), |browser| {
+            browser.page_size(&mut page, viewport.size)
+        })?;
+        let (scripting, commands) = page_scripting(start_document(
+            &mut page,
+            &document,
+            details.scripts,
+            Viewport {
+                size: page_size,
+                ..viewport
+            },
+        )?)?;
+        Ok(Self {
+            page,
+            browser,
+            document,
+            title: details.tab_title,
+            scripting,
+            commands,
+            pending: None,
+            viewport,
+        })
+    }
+
+    fn window_history(&self, window: &Window) {
+        if let Some(browser) = &self.browser {
+            window.set_history(browser.history.can_back, browser.history.can_forward);
+        }
+    }
+
+    fn resize(&mut self, viewport: Viewport) -> Result<(), Box<dyn Error>> {
+        if self.viewport == viewport {
+            return Ok(());
+        }
+        if let Some(chrome) = self
+            .browser
+            .as_mut()
+            .and_then(|browser| browser.chrome.as_mut())
+        {
+            chrome.set_scale(viewport.backing_scale);
+        }
+        if let Some((session, wake)) = &mut self.scripting {
+            let page_size = self.browser.as_ref().map_or(Ok(viewport.size), |browser| {
+                browser.page_size(&mut self.page, viewport.size)
+            })?;
+            let viewport = Viewport {
+                size: page_size,
+                ..viewport
+            };
+            let mut request = json!({"op":"scriptSession","action":"resize","session":session});
+            viewport.apply_script_viewport(&mut request);
+            if viewport.backing_scale != self.viewport.backing_scale {
+                viewport.apply_script_layout(&self.document, &mut request);
+            }
+            let resize = self.page.call("", &request, page_size)?;
+            check_turn(&resize)?;
+            wake.observe(&resize)?;
+            if let Some(updated) = resize.get("commands") {
+                self.commands = updated.clone();
+            }
+        }
+        self.viewport = viewport;
+        Ok(())
+    }
+
+    fn switch_away(&mut self) {
+        if let Some(browser) = &mut self.browser {
+            browser.switch_away();
+        }
+    }
+}
+
+fn apply_tab_intent<'a>(
+    engine: &'a Engine,
+    tabs: &mut Vec<Tab<'a>>,
+    tab: navigation::TabIntent,
+    viewport: Viewport,
+) -> Result<Option<usize>, Box<dyn Error>> {
+    use navigation::TabChange;
+    let next = match tab.change {
+        TabChange::CloseWindow => return Ok(None),
+        TabChange::Open { active } => {
+            let blank = Document::embedded("", document::BLANK_URL);
+            let mut open = Tab::new(engine.session()?, blank, Some(0), true, viewport)?;
+            open.pending = tab
+                .destination
+                .map(|destination| Box::pin(load_page(engine, destination)) as PageLoad<'a>);
+            tabs.push(open);
+            active
+        }
+        TabChange::Select { active } => active,
+        TabChange::Close { index, active } => {
+            if index >= tabs.len() {
+                return Err("invalid tab removal from the engine".into());
+            }
+            tabs.remove(index);
+            active
+        }
+    };
+    if next >= tabs.len() {
+        return Err("invalid active tab from the engine".into());
+    }
+    Ok(Some(next))
+}
+
+fn sync_tab_strip(tabs: &mut [Tab<'_>], active: usize) {
+    let strip = Value::Array(tabs.iter().map(|tab| json!({"title":tab.title})).collect());
+    if let Some(browser) = &mut tabs[active].browser {
+        browser.set_tabs(strip, active);
+    }
+}
+
 fn show_document<'a>(
     engine: &'a Engine,
-    mut page: Session<'a>,
+    page: Session<'a>,
     window_library: &Path,
-    mut document: Document,
+    document: Document,
     known_scripts: Option<u64>,
     chrome: bool,
 ) -> Result<(), Box<dyn Error>> {
@@ -674,46 +835,44 @@ fn show_document<'a>(
             size = [u32::try_from(event.a)?, u32::try_from(event.b)?];
         }
     }
-    let mut browser = (chrome || document.remote)
-        .then(|| {
-            navigation::Browser::open(&mut page, &document.url, chrome.then_some(backing_scale))
-        })
-        .transpose()?;
-    if let Some(browser) = &browser {
-        window.set_history(browser.history.can_back, browser.history.can_forward);
-    }
-    let page_size = browser
-        .as_ref()
-        .map_or(Ok(size), |browser| browser.page_size(&mut page, size))?;
-    let scripts = match known_scripts {
-        Some(count) => count,
-        None => document.script_count(&mut page, size)?,
-    };
-    let start = start_document(
-        &mut page,
-        &document,
-        scripts,
+    let mut active = 0;
+    let mut tabs = vec![Tab::new(
+        page,
+        document,
+        known_scripts,
+        chrome,
         Viewport {
-            size: page_size,
+            size,
             backing_scale,
         },
-    )?;
-    let mut scripting = start
-        .as_ref()
-        .map(|turn| Wake::new(turn).map(|wake| (turn["session"].clone(), wake)))
-        .transpose()?;
-    let mut commands = start
-        .as_ref()
-        .map_or_else(|| Value::Array(Vec::new()), |turn| turn["commands"].clone());
+    )?];
+    tabs[active].window_history(&window);
     let mut dirty = true;
     let mut down = false;
     let mut last_pointer = None;
     let mut frame = 0u64;
     let mut queued_releases = Vec::new();
-    let mut pending: Option<PageLoad<'a>> = None;
     let mut context = Context::from_waker(Waker::noop());
 
     loop {
+        let viewport = Viewport {
+            size,
+            backing_scale,
+        };
+        tabs[active].resize(viewport)?;
+        if chrome && dirty {
+            sync_tab_strip(&mut tabs, active);
+        }
+        let Tab {
+            page,
+            browser,
+            document,
+            title,
+            scripting,
+            commands,
+            pending,
+            ..
+        } = &mut tabs[active];
         let mut retry_present = false;
         if dirty {
             let frame_start = measure.then(Instant::now);
@@ -722,8 +881,7 @@ fn show_document<'a>(
                 size,
                 backing_scale,
             };
-            let mut frame_answer =
-                frame_with_shell(&mut page, &document, &commands, viewport, shell)?;
+            let mut frame_answer = frame_with_shell(page, document, commands, viewport, shell)?;
             let links = if browser.is_some() {
                 frame_answer["webRender"]["links"].take()
             } else {
@@ -731,7 +889,7 @@ fn show_document<'a>(
             };
             let scene: Scene = serde_json::from_value(frame_answer)?;
             let presented = gpu.present(engine, scene)?;
-            if presented && let Some(browser) = &mut browser {
+            if presented && let Some(browser) = browser.as_mut() {
                 browser.shown(links, size);
             }
             if presented && let Some(frame_start) = frame_start {
@@ -773,7 +931,10 @@ fn show_document<'a>(
         };
         window.wait_and_pump(wait);
         let mut destination = None;
-        while let Some(mut event) = window.next() {
+        let mut tab_intent = None;
+        while tab_intent.is_none()
+            && let Some(mut event) = window.next()
+        {
             if event.kind == 6 {
                 return Ok(());
             }
@@ -785,50 +946,28 @@ fn show_document<'a>(
             if event.kind == 1 && event.a > 0 && event.b > 0 {
                 let next = [u32::try_from(event.a)?, u32::try_from(event.b)?];
                 let next_scale = window.backing_scale();
-                let scale_changed = next_scale != backing_scale;
-                if next != size || scale_changed {
+                if next != size || next_scale != backing_scale {
                     size = next;
                     backing_scale = next_scale;
-                    if let Some(chrome) =
-                        browser.as_mut().and_then(|browser| browser.chrome.as_mut())
-                    {
-                        chrome.set_scale(backing_scale);
-                    }
-                    if let Some((session, wake)) = &mut scripting {
-                        let page_size = browser
-                            .as_ref()
-                            .map_or(Ok(size), |browser| browser.page_size(&mut page, size))?;
-                        let mut request = json!({
-                            "op":"scriptSession","action":"resize","session":session,
-                        });
-                        let viewport = Viewport {
-                            size: page_size,
-                            backing_scale,
-                        };
-                        viewport.apply_script_viewport(&mut request);
-                        if scale_changed {
-                            viewport.apply_script_layout(&document, &mut request);
-                        }
-                        let resize = page.call("", &request, page_size)?;
-                        check_turn(&resize)?;
-                        wake.observe(&resize)?;
-                        if let Some(updated) = resize.get("commands") {
-                            commands = updated.clone();
-                        }
-                    }
                     dirty = true;
+                    // Process the next queued event against the resized frame.
+                    break;
                 }
                 continue;
             }
-            if let Some(browser) = &mut browser {
+            if let Some(browser) = browser.as_mut() {
                 if let Some(outcome) = browser.address_input(
-                    &mut page,
+                    page,
                     &document.url,
                     &document.base_url,
                     &event,
                     &window,
                 )? {
                     dirty |= outcome.redraw;
+                    if let Some(tab) = outcome.tab {
+                        tab_intent = Some(tab);
+                        break;
+                    }
                     if outcome.destination.is_some() {
                         destination = outcome.destination;
                     }
@@ -841,11 +980,21 @@ fn show_document<'a>(
                     }
                 }
                 if pending.is_none() && destination.is_none() && !matches!(event.kind, 3 | 9) {
-                    destination =
-                        browser.input(&mut page, &document.url, &document.base_url, &event)?;
+                    match browser.input(page, &document.url, &document.base_url, &event)? {
+                        Some(navigation::LinkAction::Navigate(link)) => destination = Some(link),
+                        Some(navigation::LinkAction::Tab(tab)) => {
+                            tab_intent = Some(tab);
+                            if down && event.kind == 4 {
+                                event.kind = 14;
+                            } else {
+                                break;
+                            }
+                        }
+                        None => {}
+                    }
                 }
             }
-            let Some((session, wake)) = &mut scripting else {
+            let Some((session, wake)) = scripting.as_mut() else {
                 continue;
             };
             // Both platform bridges send committed Unicode scalars as event 9.
@@ -865,7 +1014,7 @@ fn show_document<'a>(
                     check_turn(&turn)?;
                     wake.observe(&turn)?;
                     if let Some(updated) = turn.get("commands") {
-                        commands = updated.clone();
+                        *commands = updated.clone();
                         dirty = true;
                     }
                 }
@@ -902,7 +1051,7 @@ fn show_document<'a>(
                 if let Some(shell) = browser.as_ref().and_then(navigation::Browser::shell) {
                     request["shell"] = shell;
                 }
-                document.request(&mut page, &request, size)?
+                document.request(page, &request, size)?
             };
             let Some(node) = hit["node"].as_u64() else {
                 continue;
@@ -924,7 +1073,7 @@ fn show_document<'a>(
             check_turn(&turn)?;
             wake.observe(&turn)?;
             if let Some(updated) = turn.get("commands") {
-                commands = updated.clone();
+                *commands = updated.clone();
                 dirty = true;
                 if measure && kind == "up" {
                     queued_releases.push(event.time);
@@ -935,37 +1084,38 @@ fn show_document<'a>(
             if let Some(chrome) = browser.as_mut().and_then(|browser| browser.chrome.as_mut()) {
                 chrome.navigation_started();
             }
-            pending = Some(Box::pin(load_page(engine, destination)));
+            *pending = Some(Box::pin(load_page(engine, destination)));
         }
-        if let Some(load) = &mut pending
+        if viewport
+            == (Viewport {
+                size,
+                backing_scale,
+            })
+            && let Some(load) = pending.as_mut()
             && let Poll::Ready(result) = load.as_mut().poll(&mut context)
-            && let Some(browser) = &mut browser
+            && let Some(browser) = browser.as_mut()
         {
-            pending = None;
+            *pending = None;
             let result = result.and_then(|mut next| {
                 // The window may have been resized while the transfer was pending.
-                let scripts = next.document.script_count(&mut next.session, size)?;
+                let details = next.document.describe(&mut next.session, size)?;
                 let page_size = browser.page_size(&mut next.session, size)?;
                 let viewport = Viewport {
                     size: page_size,
                     backing_scale,
                 };
                 let scripting =
-                    start_document(&mut next.session, &next.document, scripts, viewport)?;
-                Ok((next, scripting))
+                    start_document(&mut next.session, &next.document, details.scripts, viewport)?;
+                Ok((next, scripting, details.tab_title))
             });
             match result {
-                Ok((mut next, initial_turn)) => {
+                Ok((mut next, initial_turn, tab_title)) => {
                     browser.committed(&mut next.session, &next.document.url, next.destination)?;
                     window.set_history(browser.history.can_back, browser.history.can_forward);
-                    document = next.document;
-                    page = next.session;
-                    scripting = initial_turn
-                        .as_ref()
-                        .map(|turn| Wake::new(turn).map(|wake| (turn["session"].clone(), wake)))
-                        .transpose()?;
-                    commands = initial_turn
-                        .map_or_else(|| Value::Array(Vec::new()), |turn| turn["commands"].clone());
+                    *document = next.document;
+                    *page = next.session;
+                    *title = tab_title;
+                    (*scripting, *commands) = page_scripting(initial_turn)?;
                     dirty = true;
                     down = false;
                     last_pointer = None;
@@ -974,12 +1124,24 @@ fn show_document<'a>(
                 Err(error) => eprintln!("Foafnaut navigation failed: {error}"),
             }
         }
-        if let Some((session, wake)) = &mut scripting
-            && let Some(turn) = wake.advance(&mut page, session, size)?
+        if let Some((session, wake)) = scripting.as_mut()
+            && let Some(turn) = wake.advance(page, session, size)?
             && let Some(updated) = turn.get("commands")
         {
-            commands = updated.clone();
+            *commands = updated.clone();
             dirty = true;
+        }
+        if let Some(tab) = tab_intent {
+            tabs[active].switch_away();
+            let Some(next) = apply_tab_intent(engine, &mut tabs, tab, viewport)? else {
+                return Ok(());
+            };
+            active = next;
+            tabs[active].window_history(&window);
+            dirty = true;
+            down = false;
+            last_pointer = None;
+            queued_releases.clear();
         }
     }
 }
@@ -1020,7 +1182,7 @@ fn show_or_check<'a>(
     if let Some(window) = window {
         return show_document(engine, page, window, document, None, chrome);
     }
-    let scripts = document.script_count(&mut page, SIZE)?;
+    let scripts = document.describe(&mut page, SIZE)?.scripts;
     let first = start_document(&mut page, &document, scripts, Viewport::unscaled(SIZE))?;
     let empty_commands = Value::Array(Vec::new());
     let commands = first
@@ -1202,6 +1364,138 @@ mod tests {
         browser.committed(&mut page, first, back)?;
         assert_eq!(browser.shell().unwrap()["canBack"], false);
         assert_eq!(browser.shell().unwrap()["canForward"], true);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching libweb-render"]
+    fn packaged_engine_opens_selects_and_closes_real_tabs() -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let viewport = Viewport::unscaled([900, 360]);
+        let first = Tab::new(
+            engine.session()?,
+            Document::embedded(
+                "<title>  First tab  </title><body style=margin:0><a href='https://example.net/'>Open link</a>",
+                "https://example.org/",
+            ),
+            None,
+            true,
+            viewport,
+        )?;
+        let mut tabs = vec![first];
+        let clipboard = Clipboard(RefCell::new(String::new()));
+        let publish = |tabs: &mut [Tab<'_>], active| -> Result<(), Box<dyn Error>> {
+            sync_tab_strip(tabs, active);
+            let tab: &mut Tab<'_> = &mut tabs[active];
+            let browser = tab.browser.as_mut().expect("chrome-enabled tab");
+            let frame = frame_with_shell(
+                &mut tab.page,
+                &tab.document,
+                &tab.commands,
+                viewport,
+                browser.shell(),
+            )?;
+            browser.shown(frame["webRender"]["links"].clone(), viewport.size);
+            Ok(())
+        };
+        let send =
+            |tab: &mut Tab<'_>, event| -> Result<Option<navigation::TabIntent>, Box<dyn Error>> {
+                let browser = tab.browser.as_mut().expect("chrome-enabled tab");
+                let outcome = browser.address_input(
+                    &mut tab.page,
+                    &tab.document.url,
+                    &tab.document.url,
+                    &event,
+                    &clipboard,
+                )?;
+                Ok(outcome.and_then(|outcome| outcome.tab))
+            };
+        let pointer = |kind, a, b| Event {
+            kind,
+            a,
+            b,
+            flags: 1 << 8,
+            ..Event::default()
+        };
+        let command = |a| Event {
+            kind: 10,
+            a,
+            ..Event::default()
+        };
+        assert_eq!(tabs[0].title, "First tab");
+        publish(&mut tabs, 0)?;
+        // Click the existing plus control at the end of a single, wide tab.
+        assert!(send(&mut tabs[0], pointer(2, 192, 12))?.is_none());
+        let open = send(&mut tabs[0], pointer(4, 192, 12))?.expect("new-tab click");
+        let active =
+            apply_tab_intent(&engine, &mut tabs, open, viewport)?.expect("window still open");
+        assert_eq!(active, 1);
+        assert_eq!(tabs[1].document.url, document::BLANK_URL);
+        let shell = tabs[1].browser.as_ref().unwrap().shell().unwrap();
+        assert_eq!(shell["focused"], true);
+        assert_eq!(shell["canBack"], false);
+        publish(&mut tabs, 1)?;
+        let shell = tabs[1].browser.as_ref().unwrap().shell().unwrap();
+        assert_eq!(shell["tabs"], json!([{"title":"First tab"},{"title":""}]));
+        assert_eq!(shell["active"], 1);
+        // Select the already loaded tab. Its own document, title and history remain live.
+        assert!(send(&mut tabs[1], pointer(2, 24, 12))?.is_none());
+        let select = send(&mut tabs[1], pointer(4, 24, 12))?.expect("select by click");
+        let active =
+            apply_tab_intent(&engine, &mut tabs, select, viewport)?.expect("window still open");
+        assert_eq!(active, 0);
+        assert_eq!(tabs[0].document.url, "https://example.org/");
+        publish(&mut tabs, active)?;
+        // A middle-button link produces the Lean background insert with an independent load.
+        let link_event = |kind| Event {
+            flags: (1 << 8) | (2 << 16),
+            ..pointer(kind, 20, 78)
+        };
+        let Tab { browser, page, .. } = &mut tabs[0];
+        let browser = browser.as_mut().unwrap();
+        assert!(
+            browser
+                .input(
+                    page,
+                    "https://example.org/",
+                    "https://example.org/",
+                    &link_event(2)
+                )?
+                .is_none()
+        );
+        let Some(navigation::LinkAction::Tab(background)) = browser.input(
+            page,
+            "https://example.org/",
+            "https://example.org/",
+            &link_event(4),
+        )?
+        else {
+            return Err("missing Lean background-tab action".into());
+        };
+        assert_eq!(
+            background.destination.as_ref().unwrap().url,
+            "https://example.net/"
+        );
+        let active =
+            apply_tab_intent(&engine, &mut tabs, background, viewport)?.expect("window still open");
+        assert_eq!(active, 0);
+        assert!(tabs[2].pending.is_some());
+        assert!(tabs[0].pending.is_none());
+        publish(&mut tabs, active)?;
+        // First keyboard close keeps the window open. Closing the last tab closes it.
+        let close = send(&mut tabs[0], command(11))?.expect("close tab command");
+        let active =
+            apply_tab_intent(&engine, &mut tabs, close, viewport)?.expect("window still open");
+        assert_eq!(active, 0);
+        assert_eq!(tabs[0].document.url, document::BLANK_URL);
+        assert!(tabs[1].pending.is_some());
+        publish(&mut tabs, active)?;
+        let close = send(&mut tabs[0], command(11))?.expect("close second tab command");
+        apply_tab_intent(&engine, &mut tabs, close, viewport)?.expect("window still open");
+        publish(&mut tabs, 0)?;
+        let close = send(&mut tabs[0], command(11))?.expect("last-tab close command");
+        assert!(apply_tab_intent(&engine, &mut tabs, close, viewport)?.is_none());
         Ok(())
     }
 }

@@ -954,7 +954,8 @@ private def suppliedWebFontHint (request : JSON.Json) (field : String) : Bool :=
 has `diagnostics`, the skips (`WebAccept.Diagnostic.json`), when there are any. With sheets
 that import others, `imports`: the URLs of the imported sheets the request does not give.
 With background images in its sheets or styles, `backgroundImages` (`{key,url}`).
-With `webFontHint: true`, `mayHaveWebFonts` says whether a sheet could contain a font-face rule. -/
+With `webFontHint: true`, `mayHaveWebFonts` says whether a sheet could contain a font-face rule.
+`tabTitleHint` asks for the bounded title used by a tab strip. -/
 def inspect (dom : DOM.Dom) (url : String) (request : JSON.Json := .object []) : Except String JSON.Json := do
   let webFontHint := request.field? "webFontHint" == some (.bool true)
   let (answer,ds) ← WebAccept.accept (WebAccept.mode request) fun m =>
@@ -962,7 +963,11 @@ def inspect (dom : DOM.Dom) (url : String) (request : JSON.Json := .object []) :
   let needsHint := webFontHint && answer.field? "mayHaveWebFonts" != some (.bool true)
   let lacking := importsLacking dom url request
   let backgrounds := backgroundImageRequests dom url request
-  let more : List (String × JSON.Json) :=
+  let tabTitle : List (String × JSON.Json) :=
+    match request.field? "tabTitleHint", answer.field? "title" with
+    | some (.bool true), some (.string title) => [("tabTitle",.string (title.take 256).toString)]
+    | _, _ => []
+  let more : List (String × JSON.Json) := tabTitle ++
     (if lacking.isEmpty then [] else [("imports",.array (lacking.map fun u => .object [("url",.string u)]))]) ++
     (if backgrounds.isEmpty then [] else [("backgroundImages",.array (backgrounds.map fun u => .object [("key",.string u),("url",.string u)]))]) ++
     (if ds.isEmpty then [] else [("diagnostics",WebAccept.diagnosticsJSON ds)]) ++
@@ -1200,6 +1205,19 @@ def textZoomAnswer (request : JSON.Json) : Except String String := do
     ("min",n (WebSelection.unitPercent WebSelection.minPercent unit)),("max",n (WebSelection.unitPercent WebSelection.maxShown unit)),
     ("step",n WebSelection.textStep)] ++ refused)).toString
 
+private def tabChangeFields (change : Option WebHistory.TabChange) : List (String × JSON.Json) :=
+  let number := fun (n : Nat) => JSON.Json.number (toString n)
+  let fields : List (String × JSON.Json) := match change with
+    | none => []
+    | some (.openTab active) => [("action",.string "open"),("active",number active)]
+    | some (.select active) => [("action",.string "select"),("active",number active)]
+    | some (.close index active) => [("action",.string "close"),("index",number index),("active",number active)]
+    | some .closeWindow => [("action",.string "closeWindow")]
+  if fields.isEmpty then [] else [("tabChange",.object fields)]
+
+private def wantsTabChanges (request : JSON.Json) : Bool :=
+  request.field? "tabChanges" == some (.bool true)
+
 /-- Input decisions need no document, so they do not parse one. -/
 private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : String) (request : JSON.Json) : ExceptT String M (Option String) := do
   if op == "textZoom" then return some (← textZoomAnswer request)
@@ -1224,7 +1242,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
       | some n => [("scrollTo",JSON.Json.number (toString n))] | none => []
     let fields := [("action",JSON.Json.string action)] ++
       (if WebShell.addressCommands.contains action then [("target",JSON.Json.string target)] else []) ++
-      [("textScalePercent",.number (toString (WebSelection.commandPercent command percent (zoomUnit request))))] ++ tab ++ scrollTo
+      [("textScalePercent",.number (toString (WebSelection.commandPercent command percent (zoomUnit request))))] ++ tab ++ scrollTo ++
+      (if wantsTabChanges request then tabChangeFields (WebHistory.commandTabChange command (nat "active") (nat "tabs")) else [])
     if (request.field? "history").isNone then return some (JSON.Json.object fields).toString
     let (next,url) := WebHistory.apply command (← history request)
     return some (JSON.Json.object (fields ++ historyFields next url)).toString
@@ -1274,9 +1293,11 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let some (.number width) := request.field? "width" | throw "width required"
     let control := WebShell.hit shell (width.toNat?.getD 1) (x.toNat?.getD 0) (y.toNat?.getD 0)
     -- `how` (tap, hold or context) and `touch`: whether this press opens the address menu.
-    return some (JSON.Json.object [("control",match control with
+    return some (JSON.Json.object ([("control",match control with
       | some name => .string name | none => .null),
-      ("menu",.bool (WebShell.opensMenu control (str request "how" "tap") (request.field? "touch" == some (.bool true))))]).toString
+      ("menu",.bool (WebShell.opensMenu control (str request "how" "tap") (request.field? "touch" == some (.bool true))))] ++
+      (if wantsTabChanges request then
+        tabChangeFields (control.bind fun name => WebHistory.controlTabChange name shell.active shell.tabs.size) else [])).toString
   -- The address menu's action table (WebShell.menuActions): the buttons in CSS px and the
   -- text Copy writes. Empty with the menu closed; an engine without the op has no menu.
   if op == "shellActions" then
@@ -1357,7 +1378,10 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   -- What a press does by its button and modifiers (issue 1031): follow, a tab, or the menu.
   if op == "linkGesture" then
     let num (k : String) : Nat := match request.field? k with | some (.number n) => n.toNat?.getD 0 | _ => 0
-    return some (JSON.Json.object [("gesture",.string (WebShell.linkGesture (str request "platform" "other") (num "button") (num "modifiers")))]).toString
+    let gesture := WebShell.linkGesture (str request "platform" "other") (num "button") (num "modifiers")
+    let change := if wantsTabChanges request && (gesture == "backgroundTab" || gesture == "foregroundTab") then
+      WebHistory.openTab (num "active") (num "tabs") (gesture == "foregroundTab") else none
+    return some (JSON.Json.object ([("gesture",.string gesture)] ++ tabChangeFields change)).toString
   if op == "shellSubmit" then return some (WebShell.submit (str request "address")).json.toString
   -- Where the keyboard focus goes when a page commits (issue 1077): "page" or "address".
   if op == "shellCommitFocus" then

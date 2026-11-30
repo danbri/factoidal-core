@@ -54,6 +54,12 @@ struct WebFontPlan {
     faces: Vec<WebFontFace>,
 }
 
+#[derive(Clone)]
+pub struct Description {
+    pub scripts: u64,
+    pub tab_title: String,
+}
+
 pub struct Document {
     pub html: Cow<'static, str>,
     pub url: Cow<'static, str>,
@@ -64,7 +70,7 @@ pub struct Document {
     pub base_url: String,
     images: Vec<Value>,
     web_fonts: Vec<Value>,
-    inspected_script_count: Option<u64>,
+    description: Option<Description>,
 }
 
 impl Document {
@@ -79,7 +85,7 @@ impl Document {
             base_url: String::new(),
             images: Vec::new(),
             web_fonts: Vec::new(),
-            inspected_script_count: None,
+            description: None,
         }
     }
 
@@ -126,7 +132,7 @@ impl Document {
             base_url: String::new(),
             images: Vec::new(),
             web_fonts: Vec::new(),
-            inspected_script_count: None,
+            description: None,
         })
     }
 
@@ -152,16 +158,16 @@ impl Document {
             base_url: String::new(),
             images: Vec::new(),
             web_fonts: Vec::new(),
-            inspected_script_count: None,
+            description: None,
         };
         document.load_external(session, background).await?;
         Ok(document)
     }
 
     async fn load_external(&mut self, session: &mut Session<'_>, background: bool) -> Result<()> {
-        let inspect = json!({"op":"inspect","url":self.url,"webFontHint":true});
+        let inspect = json!({"op":"inspect","url":self.url,"webFontHint":true,"tabTitleHint":true});
         let inspection = self.request(session, &inspect, [1, 1])?;
-        self.inspected_script_count = Some(Self::count_scripts(&inspection)?);
+        self.description = Some(Self::describe_inspection(&inspection)?);
         self.base_url = inspection["baseURL"]
             .as_str()
             .unwrap_or(&self.url)
@@ -353,12 +359,26 @@ impl Document {
         }
     }
 
-    pub fn script_count(&self, page: &mut Session<'_>, size: [u32; 2]) -> Result<u64> {
-        if let Some(count) = self.inspected_script_count {
-            return Ok(count);
+    pub fn describe(&self, page: &mut Session<'_>, size: [u32; 2]) -> Result<Description> {
+        if let Some(description) = &self.description {
+            return Ok(description.clone());
         }
-        let reply = self.request(page, &json!({"op":"inspect","url":self.url}), size)?;
-        Self::count_scripts(&reply)
+        let reply = self.request(
+            page,
+            &json!({"op":"inspect","url":self.url,"tabTitleHint":true}),
+            size,
+        )?;
+        Self::describe_inspection(&reply)
+    }
+
+    fn describe_inspection(reply: &Value) -> Result<Description> {
+        let tab_title = reply["tabTitle"]
+            .as_str()
+            .ok_or("the engine returned no tab title")?;
+        Ok(Description {
+            scripts: Self::count_scripts(reply)?,
+            tab_title: tab_title.to_owned(),
+        })
     }
 
     fn count_scripts(reply: &Value) -> Result<u64> {

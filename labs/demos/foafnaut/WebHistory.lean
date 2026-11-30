@@ -128,6 +128,99 @@ def tabTarget (command active count : Nat) : Option Nat :=
   else if command == previousTabCommand then some ((active+count-1) % count)
   else none
 
+/-- The maximum number of tab slots in a window. -/
+def tabLimit : Nat := 32
+
+inductive TabChange where
+  | openTab (active : Nat)
+  | select (active : Nat)
+  | close (index active : Nat)
+  | closeWindow
+  deriving BEq, Repr
+
+/-- A full strip cannot request a new session. An inactive insert preserves the selection. -/
+def openTab (active count : Nat) (foreground : Bool) : Option TabChange :=
+  if active < count ∧ count < tabLimit then
+    some (.openTab (if foreground then count else active))
+  else none
+
+/-- Close the selected or inactive tab. If the tab to its right exists it takes the vacated
+index. Removing an earlier tab shifts the active index by one. The last tab closes the window. -/
+def closeTab (active count index : Nat) : Option TabChange :=
+  if active < count ∧ index < count then
+    if count = 1 then some .closeWindow
+    else some (.close index (min (if index < active then active-1 else active) (count-2)))
+  else none
+
+def selectTab (active count index : Nat) : Option TabChange :=
+  if index < count ∧ index ≠ active then some (.select index) else none
+
+def commandTabChange (command active count : Nat) : Option TabChange :=
+  if command == newTabCommand then openTab active count true
+  else if command == closeTabCommand then closeTab active count active
+  else (tabTarget command active count).bind (selectTab active count)
+
+def controlTabChange (control : String) (active count : Nat) : Option TabChange :=
+  match control.splitOn ":" with
+  | ["newTab"] => openTab active count true
+  | ["tabs"] => commandTabChange nextTabCommand active count
+  | ["tab",raw] => raw.toNat?.bind (selectTab active count)
+  | ["close",raw] => raw.toNat?.bind (closeTab active count)
+  | _ => none
+
+theorem openTab_atLimit (active count : Nat) (h : tabLimit ≤ count) (foreground : Bool) :
+    openTab active count foreground = none := by
+  simp [openTab, Nat.not_lt.mpr h]
+
+theorem openTab_active_bound (active count next : Nat) (foreground : Bool)
+    (h : openTab active count foreground = some (.openTab next)) : next < count+1 := by
+  unfold openTab at h
+  split at h
+  · rename_i valid
+    have ha : active < count := valid.1
+    cases foreground <;> simp_all <;> omega
+  · simp at h
+
+theorem closeTab_active_bound (active count index removed next : Nat)
+    (h : closeTab active count index = some (.close removed next)) : removed < count ∧ next < count-1 := by
+  unfold closeTab at h
+  split at h
+  · rename_i valid
+    have hi : index < count := valid.2
+    split at h
+    · simp at h
+    · rename_i multiple
+      have hm : count ≠ 1 := multiple
+      simp only [Option.some.injEq, TabChange.close.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      refine ⟨hi, Nat.lt_of_le_of_lt (Nat.min_le_right _ _) ?_⟩
+      omega
+  · simp at h
+
+theorem selectTab_in_range (active count index next : Nat)
+    (h : selectTab active count index = some (.select next)) : next < count := by
+  unfold selectTab at h
+  split at h
+  · rename_i valid
+    have hi : index < count := valid.1
+    simp only [Option.some.injEq, TabChange.select.injEq] at h
+    simpa [← h] using hi
+  · simp at h
+
+#print axioms openTab_atLimit
+#print axioms openTab_active_bound
+#print axioms closeTab_active_bound
+#print axioms selectTab_in_range
+
+#guard openTab 0 1 false == some (.openTab 0)
+#guard openTab 0 1 true == some (.openTab 1)
+#guard closeTab 0 1 0 == some .closeWindow
+#guard closeTab 1 3 0 == some (.close 0 0)
+#guard closeTab 1 3 1 == some (.close 1 1)
+#guard closeTab 2 3 2 == some (.close 2 1)
+#guard controlTabChange "tabs" 2 3 == some (.select 0)
+#guard controlTabChange "tab:9" 0 3 == none
+
 /-- The scroll after a scroll command, in backing pixels: a page is four fifths of the
 view, a line is `line`, and the result is between 0 and `limit`. -/
 def scrollTarget (command scroll view limit line : Nat) : Option Nat :=
