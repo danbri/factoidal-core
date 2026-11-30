@@ -1402,14 +1402,17 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   -- Where a link or an address goes (WebRoute; owner, 2026-11-08): the final action, which
   -- the hosts do with no URL test of their own. `origin` is the site the browser loads
   -- pages from ("" for every site), `pages` its folder of pages, `files` whether it reads
-  -- local files, `base` the address of the page the link is on.
+  -- local files, and `base` the URL used to resolve a relative link. When the host supplies
+  -- `document`, settings authority uses that committed document identity.
   -- `outside` is the address whose Outside page the tab shows ("" for any other page), so a
   -- link to it is that page's button; `search` is the search engine chosen in Settings.
   if op == "shellRoute" then
     let site : WebRoute.Site := {origin := str request "origin",pages := str request "pages",files := (request.field? "files" == some (.bool true)),outside := str request "outside"}
     let route := match request.field? "address" with
       | some (.string address) => WebShell.routeAddress {site with outside := ""} (str request "base") address (str request "search")
-      | _ => WebRoute.routeAddress site (str request "base") (str request "href")
+      | _ => match request.field? "document" with
+        | some (.string document) => WebRoute.routeAddressFromDocument site document (str request "base") (str request "href")
+        | _ => WebRoute.routeAddress site (str request "base") (str request "href")
     return some (WebShell.routeJson route).toString
   -- Words typed in the address bar (owner, 2026-11-16: no default search engine). The page
   -- `foafnaut:search/WORDS`, from the stored `resources` and the open `tabs` the host passes:
