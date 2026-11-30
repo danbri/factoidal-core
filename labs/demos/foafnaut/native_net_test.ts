@@ -3,7 +3,7 @@
 // not followed, a name under .invalid resolves to nothing. Local servers only; the https case
 // makes a throwaway certificate with openssl and is skipped without it.
 // deno test --allow-net --allow-run --allow-read --allow-write labs/demos/foafnaut/native_net_test.ts
-import {netAnswer,pinnedHTTPSBatch,socketAct,socketOpen,socketRead} from "./native_net.ts";
+import {netAnswer,netResponse,pinnedHTTPSBatch,socketAct,socketOpen,socketRead} from "./native_net.ts";
 
 function assert(c:unknown,m:string):asserts c{if(!c)throw new Error(m);}
 const text=(b?:string)=>b===undefined?"":new TextDecoder().decode(Uint8Array.from(atob(b),c=>c.charCodeAt(0)));
@@ -30,6 +30,35 @@ Deno.test("pinned http goes to the given address; the name is not resolved", asy
 Deno.test("a resolve-only wire sends nothing and answers addresses", async()=>{
   const a=await netAnswer({id:4,method:"",url:"http://no-such-name.invalid/",headers:[],resolve:true});
   assert(a.id===4&&Array.isArray(a.addresses)&&a.addresses.length===0&&a.status===undefined,`answer ${JSON.stringify(a)}`);
+});
+
+Deno.test("one HTTP response exposes redirect headers, cookies and a cancellable stream",async()=>{
+  const signal=new AbortController();
+  const server=Deno.serve({hostname:"127.0.0.1",port:0,onListen(){}},()=>{
+    const headers=new Headers({location:"/unused"});
+    headers.append("set-cookie","one=1; Expires=Wed, 09 Jun 2038 10:18:14 GMT");
+    headers.append("set-cookie","two=2; HttpOnly");
+    const body=new ReadableStream<Uint8Array>({start(c){c.enqueue(new Uint8Array([42]));}});
+    return new Response(body,{status:302,headers});
+  });
+  try{
+    const port=server.addr.port;
+    const wire={id:1,method:"GET",url:`http://pinned.invalid:${port}/r`,headers:[],address:"127.0.0.1",port};
+    await netResponse(wire,{timeoutMs:2000,signal:signal.signal},undefined,async response=>{
+      assert(response.status===302,"transport followed the redirect");
+      const [one,two,...more]=response.headers.getSetCookie();
+      assert(one?.includes("Wed, 09 Jun")&&two==="two=2; HttpOnly"&&!more.length,"Set-Cookie fields did not survive separately");
+      const reader=response.body!.getReader();
+      try{
+        const {value}=await reader.read();
+        assert(value?.[0]===42,"response body was not available inside the lease");
+        signal.abort();
+        let aborted=false;
+        try{await reader.read();}catch(error){aborted=error instanceof DOMException&&error.name==="AbortError";}
+        assert(aborted,"caller cancellation did not stop the response body");
+      }finally{reader.releaseLock();}
+    });
+  }finally{await server.shutdown();}
 });
 
 Deno.test("pinned https goes through the tunnel to the given address; TLS checks the name", async()=>{

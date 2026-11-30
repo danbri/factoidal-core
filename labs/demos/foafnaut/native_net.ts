@@ -51,7 +51,7 @@ const MAX_BODY=67108864;
 const DEFAULT_HTTP_TIMEOUT_MS=300000;
 
 /** Extra trust roots (tests only: a local TLS server's certificate). */
-export type NetOptions={caCerts?:string[];timeoutMs?:number;
+export type NetOptions={caCerts?:string[];timeoutMs?:number;signal?:AbortSignal;
   /** The Tor route: an HTTP client that sends through the Tor worker (socks5.ts `torRoute`). */
   tor?:TorRoute;
   /** Tor mode: refuse every wire that is not marked `tor`, and every WebSocket. */
@@ -308,28 +308,21 @@ function tcpProxyHost(address:string):string{
   return address.includes(":")&&!address.startsWith("[")?`[${address}]`:address;
 }
 
-/** The host's answer to one wire of a turn (`netRequests` or `netSync`). */
-export async function netAnswer(w:NetWire,opts:NetOptions={},batch?:NetPool):Promise<NetAnswer>{
-  const failed={id:w.id,status:0};
-  // a WebSocket connection's wires go to socketOpen / socketWrite / socketClose
-  if(w.method.startsWith("WEBSOCKET"))return failed;
+/** Move one HTTP wire and keep its response stream and client lease inside `consume`. */
+export async function netResponse<T>(w:NetWire,opts:NetOptions,batch:NetPool|undefined,
+    consume:(response:Response)=>Promise<T>):Promise<T>{
   const route=wireRoute(w,opts);
-  if(route==="refuse")return failed;
-  if(route==="tor")return await torAnswer(w,opts);
-  if(w.resolve){
-    try{
-      const host=new URL(w.url).hostname;
-      if(batch)return {id:w.id,addresses:await batch.dns.resolve(w.partition??batch.opts.partition??"",host)};
-      const found=await Promise.allSettled([Deno.resolveDns(host,"A"),Deno.resolveDns(host,"AAAA")]);
-      return {id:w.id,addresses:found.flatMap(r=>r.status==="fulfilled"?r.value:[])};
-    }catch{return {id:w.id,addresses:[]};}
-  }
+  if(route==="refuse"||w.resolve||w.method.startsWith("WEBSOCKET"))throw new Error("HTTP wire refused");
   let client:Deno.HttpClient|undefined,lease:Lease|undefined,done:(()=>void)|undefined;
-  const timeout=AbortSignal.timeout(opts.timeoutMs??DEFAULT_HTTP_TIMEOUT_MS);
+  let response:Response|undefined;
+  const deadline=AbortSignal.timeout(opts.timeoutMs??DEFAULT_HTTP_TIMEOUT_MS);
+  const signal=opts.signal?AbortSignal.any([deadline,opts.signal]):deadline;
   try{
-    if(w.address){
+    signal.throwIfAborted();
+    if(route==="tor")client=opts.tor!.client(w.partition!);
+    else if(w.address){
       const u=new URL(w.url);
-      lease=batch?await batch.acquire(w,u,timeout):undefined;
+      lease=batch?await batch.acquire(w,u,signal):undefined;
       if(lease)client=lease.client;
       else if(u.protocol==="https:"){
         const port=w.port??443;
@@ -341,32 +334,39 @@ export async function netAnswer(w:NetWire,opts:NetOptions={},batch?:NetPool):Pro
       client=Deno.createHttpClient({caCerts:opts.caCerts});
     }
     const body=w.bodyBase64!==undefined?Uint8Array.from(atob(w.bodyBase64),c=>c.charCodeAt(0)):undefined;
-    const r=await fetch(w.url,{method:w.method,headers:w.headers,body,redirect:"manual",
-      signal:lease?.signal??timeout,...(client?{client}:{})} as RequestInit);
-    const reader=r.body?.getReader();let total=0;const parts:Uint8Array[]=[];
-    for(;reader;){const {done:end,value}=await reader.read();if(end)break;total+=value.length;if(total>MAX_BODY){await reader.cancel();return failed;}parts.push(value);}
-    const bytes=new Uint8Array(total);let at=0;for(const p of parts){bytes.set(p,at);at+=p.length;}
-    return {id:w.id,status:r.status,statusText:r.statusText,headers:[...r.headers],bodyBase64:b64(bytes)};
-  }catch{return failed;}
-  finally{
+    response=await fetch(w.url,{method:w.method,headers:w.headers,body,redirect:"manual",
+      signal:lease?.signal??signal,...(client?{client}:{})} as RequestInit);
+    return await consume(response);
+  }finally{
+    if(response?.body&&!response.body.locked)await response.body.cancel().catch(()=>{});
     if(lease)lease.release();
     else if(done)done();
-    else try{client?.close();}catch{/* closed */}
+    else if(route!=="tor")try{client?.close();}catch{/* closed */}
   }
 }
 
-/** A tor wire through the Tor route: no resolve, no address, no pool. */
-async function torAnswer(w:NetWire,opts:NetOptions):Promise<NetAnswer>{
+/** The host's buffered answer to one wire of a turn (`netRequests` or `netSync`). */
+export async function netAnswer(w:NetWire,opts:NetOptions={},batch?:NetPool):Promise<NetAnswer>{
   const failed={id:w.id,status:0};
+  if(w.method.startsWith("WEBSOCKET")||wireRoute(w,opts)==="refuse")return failed;
+  if(w.resolve){
+    try{
+      opts.signal?.throwIfAborted();
+      const host=new URL(w.url).hostname;
+      if(batch)return {id:w.id,addresses:await batch.dns.resolve(w.partition??batch.opts.partition??"",host)};
+      const found=await Promise.allSettled([Deno.resolveDns(host,"A"),Deno.resolveDns(host,"AAAA")]);
+      return {id:w.id,addresses:found.flatMap(r=>r.status==="fulfilled"?r.value:[])};
+    }catch{return {id:w.id,addresses:[]};}
+  }
   try{
-    const client=opts.tor!.client(w.partition!);
-    const body=w.bodyBase64!==undefined?Uint8Array.from(atob(w.bodyBase64),c=>c.charCodeAt(0)):undefined;
-    const r=await fetch(w.url,{method:w.method,headers:w.headers,body,redirect:"manual",client,
-      signal:AbortSignal.timeout(opts.timeoutMs??DEFAULT_HTTP_TIMEOUT_MS)} as RequestInit);
-    const reader=r.body?.getReader();let total=0;const parts:Uint8Array[]=[];
-    for(;reader;){const {done:end,value}=await reader.read();if(end)break;total+=value.length;if(total>MAX_BODY){await reader.cancel();return failed;}parts.push(value);}
-    const bytes=new Uint8Array(total);let at=0;for(const p of parts){bytes.set(p,at);at+=p.length;}
-    return {id:w.id,status:r.status,statusText:r.statusText,headers:[...r.headers],bodyBase64:b64(bytes)};
+    return await netResponse(w,opts,batch,async r=>{
+      const reader=r.body?.getReader();let total=0;const parts:Uint8Array[]=[];
+      try{
+        for(;reader;){const {done:end,value}=await reader.read();if(end)break;total+=value.length;if(total>MAX_BODY)return failed;parts.push(value);}
+      }finally{reader?.releaseLock();}
+      const bytes=new Uint8Array(total);let at=0;for(const p of parts){bytes.set(p,at);at+=p.length;}
+      return {id:w.id,status:r.status,statusText:r.statusText,headers:[...r.headers],bodyBase64:b64(bytes)};
+    });
   }catch{return failed;}
 }
 
