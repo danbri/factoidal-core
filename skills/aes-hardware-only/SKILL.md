@@ -1,9 +1,9 @@
 ---
 name: aes-hardware-only
-description: AES in this repository is only ever HACL*'s verified assembly that uses the CPU's AES instructions, refused where the CPU has none. Never a table-based or other hand-written AES, in any language. The theorems and the build gate that hold this in place, and what they cannot show. Use before touching AES, AES-GCM, AES-CBC, AES-CTR, AES-KW, WebCrypto's AES algorithms, XML Encryption or JWE content encryption, or when a test asks for AES on a platform that refuses it.
+description: AES for engine primitives uses HACL*'s verified assembly, with refusal where the required CPU instructions are unavailable. BubbleWrap native rustls has a narrow HTTPS/TLS exception. Never a table-based or other hand-written AES, in any language. The theorems and the build gate that hold this in place, and what they cannot show. Use before touching AES, AES-GCM, AES-CBC, AES-CTR, AES-KW, WebCrypto's AES algorithms, XML Encryption or JWE content encryption, or when a test asks for AES on a platform that refuses it.
 ---
 
-# AES: the CPU's instructions only, never a table implementation
+# Engine AES and the BubbleWrap native rustls exception
 
 Part of the crypto policy ([`crypto-policy`](../crypto-policy/SKILL.md): HACL\*, never hand-rolled).
 This skill exists because AES is the primitive most often written "quickly, just to pass the test",
@@ -28,7 +28,7 @@ and the quick version is the dangerous one.
   slower). Taking one, even a verified one from a later HACL\*, is a change of policy for the owner to
   decide. Writing one here is hand-rolled crypto.
 
-So: where there is no verified hardware AES, AES is **refused** (`NotSupportedError` to a page, a
+For the engine, where there is no verified hardware AES, AES is **refused** (`NotSupportedError` to a page, a
 message that names issue 677 on the command line). Refusing is the safe default and is not a bug to
 fix by writing AES. A failing WPT AES subtest on such a platform is the correct outcome.
 
@@ -41,7 +41,38 @@ fix by writing AES. A failing WPT AES subtest on such a platform is the correct 
 | JavaScript hosts (Node, Deno, browsers), for XML Encryption and JWE | the host's own WebCrypto, called through the request-and-resume step | not our code; decided in `crypto-policy`, checked by differential tests |
 | Foafnaut's `crypto.subtle` for page scripts | none: every AES algorithm is refused | AES key objects without an AES operation are an open owner decision |
 
-AES-CBC, AES-CTR, AES-KW, AES-OCB and AES-192 have no implementation at all.
+The engine has no AES-CBC, AES-CTR, AES-KW, AES-OCB or AES-192 implementation.
+
+## BubbleWrap native rustls exception
+
+The owner approved AES-GCM for BubbleWrap native HTTPS and TLS through
+the authorised native rustls provider, conditional on a robust software
+backend when hardware AES is unavailable. This approval covers the
+provider using ring 0.17.14. Use AES only through the provider's TLS
+record layer. Engine primitives, page WebCrypto, Lean TLS, Wasm TLS and
+all other contexts retain their existing crypto policy and refusal
+rules. A change to the provider or AES backend needs review.
+
+The pinned ring dispatch selects hardware AES where supported, then a
+vector-permutation path where supported, then the generic software path.
+The generic path uses Boolean bitslicing in `aes_nohw.c`. VPAES uses
+register permutations such as `pshufb` on x86-64, with no
+secret-indexed memory lookup. Review the pinned backend for each candidate
+target, including any architecture-specific paths. Source references
+for ring 0.17.14 follow.
+
+- [Backend dispatch](https://docs.rs/crate/ring/0.17.14/source/src/aead/aes.rs)
+- [Boolean bitslicing](https://docs.rs/crate/ring/0.17.14/source/crypto/fipsmodule/aes/aes_nohw.c)
+- [x86-64 VPAES register permutations](https://docs.rs/crate/ring/0.17.14/source/crypto/fipsmodule/aes/asm/vpaes-x86_64.pl)
+
+For release acceptance, verify the exact built candidate's provider and
+backend, demonstrate interoperability with an independent TLS peer by
+recording the negotiated AES-GCM suite, and exercise the software AES
+path with hardware AES unavailable. Apply the existing binary table
+scan to candidate artefacts and run candidate-side side-channel checks
+on the software paths where supported. Record the backend and target
+tested as well as any missing coverage. Source inspection and the table
+scan do not prove constant-time behaviour of compiled code.
 
 ## 3. How it is held in place
 
@@ -75,7 +106,8 @@ Three layers. Each covers what the others cannot.
 
 - A determined author could hide an AES from the gate. The gate stops the naive and the copied; review
   and the crypto policy cover the rest.
-- Nothing here inspects the instructions the linked code runs. That rests on HACL\*.
+- The engine assurance for the linked instructions rests on HACL\*. The scoped rustls
+  exception relies on its pinned backend review and candidate checks above.
 - The CPUID check tells what the CPU reports, not how it runs the instruction. Under an emulator or
   binary translator (QEMU TCG, Intel SDE, Valgrind, possibly Rosetta 2) `AESENC` can run as
   software, which may use tables. Open, for expert review: https://github.com/danbri/factoidal/issues/1305.

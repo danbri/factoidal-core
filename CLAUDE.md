@@ -541,7 +541,8 @@ Owner, 2026-11-27, verbatim: "HACL* is both approved and PREFERED over our own
 (crazy yolo roll your own etc.) Lean hackery." Then, to the statement that a
 HACL\* secp256k1 signer for Ethereum needed approval: "Do it."
 
-- For every cryptographic operation, Ethereum included, HACL\* is the source.
+- HACL\* is the preferred source for engine cryptography, Ethereum included.
+  See the separate AES policy below for the narrow native TLS exception.
   Pure Lean crypto is a specification or a differential oracle, never the
   run-time path for secret data. The Ethereum independence rule above does not
   apply to HACL\*.
@@ -907,6 +908,14 @@ WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW.”"
   HACL\* Vale AES-GCM; other native CPUs refuse AES with a message that names
   https://github.com/danbri/factoidal/issues/677. Rule text:
   `skills/crypto-policy/SKILL.md` § AES through WebCrypto.
+
+- For BubbleWrap native HTTPS and TLS only, the owner approved AES-GCM
+  through the authorised native rustls provider, conditional on a robust
+  software backend when CPU AES instructions are unavailable. The approved
+  provider pin is ring 0.17.14. Review and release checks are in
+  [`aes-hardware-only`](skills/aes-hardware-only/SKILL.md#bubblewrap-native-rustls-exception).
+  Engine primitives, page WebCrypto, Lean TLS and other contexts retain
+  their existing crypto policy and refusal rules.
 
 ### Four answers of 2026-10-28 (owner)
 
@@ -2082,9 +2091,9 @@ session.
 - [`crypto-policy`](skills/crypto-policy/SKILL.md) — never roll our
   own crypto; HACL\* adoption order for the hash/signature
   `assume val`s (#63), and the wasm compatibility gate.
-- [`aes-hardware-only`](skills/aes-hardware-only/SKILL.md) — AES only as HACL\*'s verified assembly on the CPU's AES
-  instructions, refused elsewhere; never a table or hand-written AES; theorems in `Crypto/AesGcmNative.lean`, gate
-  `tools/aes-gate.py`.
+- [`aes-hardware-only`](skills/aes-hardware-only/SKILL.md) — HACL\* Vale and refusal rules for engine AES, with a narrow native rustls
+  exception for BubbleWrap HTTPS and TLS; no table-based or hand-written AES.
+  Theorems in `Crypto/AesGcmNative.lean`, gate `tools/aes-gate.py`.
 - [`lean-risk-flags`](skills/lean-risk-flags/SKILL.md) — code resting on
   something unproved or unverified (our own crypto, a pure hash on data of
   unknown sensitivity, a silent fallback) takes a risk token, runs only
