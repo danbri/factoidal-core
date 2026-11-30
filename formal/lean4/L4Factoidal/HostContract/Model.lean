@@ -109,6 +109,7 @@ def ops : List OpSpec :=
     ⟨"epubReader", .query, []⟩,
     ⟨"nodeAt", .query, [.pointer]⟩, ⟨"selectedText", .query, []⟩, ⟨"findInPage", .query, []⟩,
     ⟨"printLayout", .query, [.print]⟩, ⟨"fontFaces", .query, []⟩, ⟨"fontRequests", .query, []⟩,
+    ⟨"bundledFonts", .query, []⟩,
     ⟨"droppedCSS", .query, []⟩, ⟨"subresource", .query, [.network]⟩, ⟨"sourcePage", .query, []⟩,
     ⟨"xmlStylesheet", .query, []⟩, ⟨"xslt", .query, []⟩, ⟨"press", .query, [.pointer]⟩,
     ⟨"pointerUp", .query, [.pointer]⟩, ⟨"pointerCursor", .query, [.pointer]⟩,

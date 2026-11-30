@@ -43,6 +43,8 @@ import WebHit
 import WebRenderRDF
 import WebRenderFont
 import WebRenderFontRequests
+import WebBundledFontCatalogue
+import WebBundledFonts
 import WebRenderScript
 import WebSelection
 import WebHistory

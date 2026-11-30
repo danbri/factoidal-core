@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Assemble the optional Deno-free fixture from a verified native engine.
+# Assemble the Deno-free browser from a verified native engine.
 set -euo pipefail
 
 if [[ $# != 2 ]]; then
@@ -54,8 +54,11 @@ cargo build --locked --release --manifest-path "$source_dir/Cargo.toml" \
 install -m 755 "$source_dir/target/release/foafnaut-native-desktop" "$stage/"
 cp -- "$engine" "$stage/libweb-render.$extension"
 cp -- "$lab/../../../LICENSE" "$lab/../../../third_party/notices/GMP-NOTICE.txt" "$stage/"
-
-"$stage/foafnaut-native-desktop" "$stage/libweb-render.$extension" --check-render-plan
+font_source="$lab/../../../third_party/fonts"
+while IFS= read -r file; do
+  mkdir -p "$stage/fonts/$(dirname -- "$file")"
+  cp -- "$font_source/$file" "$stage/fonts/$file"
+done < "$lab/bundled-font-files.txt"
 
 cat > "$stage/foafnaut" <<LAUNCHER
 #!/bin/sh
@@ -77,6 +80,7 @@ if [[ $extension == dylib ]]; then
     ln -s "$app/Contents/Frameworks/$library" "$stage/$library"
   done
   cp "$stage/LICENSE" "$stage/GMP-NOTICE.txt" "$contents/Resources/"
+  mv "$stage/fonts" "$contents/Resources/"
   cat > "$contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -109,12 +113,16 @@ APP_LAUNCHER
   codesign --verify --strict "$stage/$app"
 fi
 
+"$stage/foafnaut-native-desktop" "$stage/libweb-render.$extension" --check-render-plan
+
 (
   cd -- "$stage"
   shasum -a 256 LICENSE GMP-NOTICE.txt foafnaut foafnaut-native-desktop \
     "libweb-render.$extension" "libnative-window.$extension" > SHA256SUMS
   if [[ $extension == dylib ]]; then
     find "$app" -type f -exec shasum -a 256 {} + | LC_ALL=C sort >> SHA256SUMS
+  else
+    find fonts -type f -exec shasum -a 256 {} + | LC_ALL=C sort >> SHA256SUMS
   fi
 )
 # Use mkdir as the claim so another packager cannot take the output path.

@@ -13,7 +13,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
 use document::Document;
-use engine::{DeviceLimits, Engine, Session};
+use engine::{DeviceLimits, Engine, FontRequest, Session};
 use gpu::{Gpu, Scene};
 use serde_json::{Value, json};
 use window::Window;
@@ -69,6 +69,7 @@ fn start_document(
     if plan["engine"] != "bubblepop" {
         return Err(format!("unexpected fresh page-script setting: {plan}").into());
     }
+    prepare_fonts(page, document, &json!([]), size, None)?;
     let mut start = json!({
         "op":"scriptSession","action":"start","url":document.url,"resources":document.scripts,
         "engine":plan["engine"],"width":size[0],"height":size[1]
@@ -280,6 +281,36 @@ fn frame_at(
     frame_with_shell(page, document, commands, size, None)
 }
 
+fn prepare_fonts(
+    page: &mut Session<'_>,
+    document: &Document,
+    commands: &Value,
+    size: [u32; 2],
+    shell: Option<&Value>,
+) -> Result<(), Box<dyn Error>> {
+    let with_shell = shell.is_some();
+    if page
+        .font_plan
+        .as_ref()
+        .is_some_and(|(had_shell, viewport, previous)| {
+            *had_shell == with_shell && *viewport == size && previous == commands
+        })
+    {
+        return Ok(());
+    }
+    let mut request = json!({"op":"bundledFonts","url":document.url,"commands":commands});
+    if let Some(shell) = shell {
+        request["shell"] = shell.clone();
+    }
+    let mut answer = document.request(page, &request, size)?;
+    let fonts: Vec<FontRequest> = serde_json::from_value(answer["fonts"].take())?;
+    for font in fonts {
+        page.load_font(font)?;
+    }
+    page.font_plan = Some((with_shell, size, commands.clone()));
+    Ok(())
+}
+
 fn frame_with_shell(
     page: &mut Session<'_>,
     document: &Document,
@@ -287,6 +318,7 @@ fn frame_with_shell(
     size: [u32; 2],
     shell: Option<Value>,
 ) -> Result<Value, Box<dyn Error>> {
+    prepare_fonts(page, document, commands, size, shell.as_ref())?;
     let mut request = json!({"url":document.url,"commands":commands,"checks":false});
     if let Some(shell) = shell {
         request["shell"] = shell;
@@ -300,6 +332,34 @@ fn frame_with_shell(
 
 fn frame(page: &mut Session<'_>, commands: &Value) -> Result<Value, Box<dyn Error>> {
     frame_at(page, &Document::embedded(FIXTURE, URL), commands, SIZE)
+}
+
+fn check_fonts(engine: &Engine) -> Result<(), Box<dyn Error>> {
+    let html = "<p>Times-like text</p><p style='font-family:sans-serif'>Noto Sans Բ</p><pre>Fixed width</pre>";
+    let document = Document::embedded(html, URL);
+    let mut page = engine.session()?;
+    let options = json!({"url":URL,"checks":false});
+    let bitmap = document.request(&mut page, &options, SIZE)?;
+    let font_options = json!({"op":"bundledFonts","url":URL});
+    let planned = document.request(&mut page, &font_options, SIZE)?;
+    let modes: Vec<_> = planned["fonts"]
+        .as_array()
+        .ok_or("missing font plan")?
+        .iter()
+        .map(|font| font["mode"].as_u64())
+        .collect();
+    let loaded = frame_at(&mut page, &document, &json!([]), SIZE)?;
+    if bitmap["data"] == loaded["data"]
+        || loaded["wantsSerif"] == true
+        || loaded["wantsMono"] == true
+        || modes != [Some(0), Some(3), Some(4), Some(1)]
+        || document.request(&mut page, &font_options, SIZE)?["fonts"] != json!([])
+    {
+        return Err(
+            "the native scene did not use the bundled sans, serif and monospace faces".into(),
+        );
+    }
+    Ok(())
 }
 
 fn click_once(page: &mut Session<'_>, turn: &Value) -> Result<Value, Box<dyn Error>> {
@@ -369,11 +429,12 @@ fn smoke(library: &Path) -> Result<(), Box<dyn Error>> {
     }
 
     check_timer(&engine)?;
+    check_fonts(&engine)?;
     println!(
         "{}",
         json!({
             "engine":"bubblepop","sessions":2,"clickChangedScene":true,"timerFired":true,
-            "secondSessionUnchanged":true,"firstSceneMs":first_frame_ms
+            "secondSessionUnchanged":true,"firstSceneMs":first_frame_ms,"bundledFonts":true
         })
     );
     Ok(())

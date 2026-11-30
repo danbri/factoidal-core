@@ -4,7 +4,7 @@ import {printImages,pdfPageCount,DEFAULT_PAPER} from "./native_print.ts";
 import {clampOffset,keeps} from "./layer_compositor.ts";
 import {prefetchTarget,trackMotion,stateKey,sameState,canSwap,keepReach,holdForPrefetch,PREFETCH_MARGIN_ROWS,FRAME_MS,type Motion,type StateKey} from "./scroll_prefetch.ts";
 import {Downloaded,inputURL,loadFontFile,prepareHTML as prepareDocument,readSource,refusalHTML,type DocumentCookies,type DocumentRequest,setFontHost,setImagesAfterFirstFrame,setLoadPhaseTrace,setPageDecoding,setScriptHost,type PageView} from "./native_html_document.ts";
-import {fallbackFontHost,loadFallbackFonts,mayNeedFallbackFonts,type FallbackFont,type PageFonts} from "./native_html_fonts.ts";
+import {fallbackFontHost,fontFilePath,loadFallbackFonts,type FallbackFont,type PageFonts} from "./native_html_fonts.ts";
 import type {ScriptPlan,ScriptTurn} from "./native_html_engine.ts";
 import {addEntries,consoleRequest,noteDiagnostics,reportPageEntries,reportSystemEntries} from "./native_console.ts";
 import {createGpuGuard} from "./gpu_pacing.ts";
@@ -293,10 +293,14 @@ async function main() {
   const downloads=downloadsArg??(()=>{try{const home=Deno.env.get("HOME");return home?`${home}/Downloads`:undefined;}catch{return undefined;}})();
   const browserState=stateOff||check||sweep||commands||printPDF?undefined:
     hostState({engineState:engine.state,dir:stateDir,log:record=>console.log(JSON.stringify({t:Math.round(performance.now()),...record}))});
-  // Noto Sans is the default face; the bitmap face is the safe mode, and the fallback.
-  const defaultFont=new URL("../../../third_party/fonts/noto-sans/NotoSans-Regular.ttf",import.meta.url);
   let workerFont:{path:string;family:string}|undefined;
-  if(!bitmapFont)workerFont={path:fontFile??decodeURIComponent(defaultFont.pathname),family:fontFile?"font":"Noto Sans"};
+  if(!bitmapFont){
+    if(fontFile)workerFont={path:fontFile,family:"font"};
+    else try{
+      const [font]=engine.bundledFonts("",{purpose:"session"}).fonts;
+      if(font)workerFont={path:fontFilePath("./fonts/"+font.path),family:font.family};
+    }catch(error){console.error("Native HTML: default font request:",String(error));}
+  }
   // Every engine call that can take more than about 2 ms runs off this thread: in an engine worker, one per
   // tab (native_html_tabs.ts), or one for all tabs with --one-engine-worker; with --engine-mode tasks and the
   // native engine, in an engine session of its tab on its own Lean task (native_engine_tasks.ts).
@@ -322,9 +326,8 @@ async function main() {
   // character above ASCII. The main-thread engine takes them only when its first font answered
   // with a count of fonts held (an older engine would take them as replacements).
   let mainFallbacks=false,workerFonts:FallbackFont[]|undefined=[];
-  const mainFonts=fallbackFontHost(fonts=>loadFallbackFonts(engine,fonts));
+  const mainFonts=fallbackFontHost(fonts=>loadFallbackFonts(engine,fonts),source=>engine.bundledFonts(source,{fallbackOnly:true}));
   const pageFonts=async(source:string)=>{
-    if(!mayNeedFallbackFonts(source))return;
     const start=performance.now(),where=worker?.alive?"worker":"main";
     let answer:PageFonts;
     if(worker?.alive&&workerFonts){
@@ -409,14 +412,17 @@ async function main() {
   }
   // With the bitmap face (safe mode) a page gets no fallback fonts.
   if(workerFont)setFontHost(pageFonts);
-  // The serif face goes in now, ahead of the first page. The worker takes calls in order, so
-  // the first layout of a serif page already has the face and is final (no second layout).
-  // Cost: one 394 KB file read and the engine's policy read of it (under 1 ms warm), once a
-  // session; a page whose text never resolves to serif draws as before. A render that still
-  // answers wantsSerif (a failed load) does not start another (serifFontHost).
-  if(workerFont){const loading=serif.want();if(!worker?.alive)await loading;}
-  // The monospace face too (320 KB, read once a session), so a page of code is laid out once.
-  if(workerFont){const loading=mono.want();if(!worker?.alive)await loading;}
+  // The shell may need a face before there is a page. Its request comes from Lean.
+  if(workerFont&&!check){
+    try{
+      const options={shell:{}};
+      const plan=worker?await worker.engine.bundledFonts("",options):await engine.bundledFonts("",options);
+      if((plan as {fonts:{mode:number}[]}).fonts.some(font=>font.mode===4)){
+        const loading=mono.want();
+        if(!worker?.alive)await loading;
+      }
+    }catch(error){console.error("Native HTML: shell font request:",String(error));}
+  }
   // Page scripts (WebScripts.lean): the QuickJS guest module goes into the engine that runs
   // the renders (the worker), once. The engine must answer scriptSession info first: an older
   // engine has no such op, and then a page with scripts is refused as before (issue 1274).

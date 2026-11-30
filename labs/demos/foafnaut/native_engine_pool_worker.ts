@@ -37,7 +37,7 @@ const open=async(tab:number):Promise<Tab>=>{
   try{
     // Only an engine that answers its first font with `fonts` (the count held) adds fallback fonts.
     const fallbackFonts=firstFont&&typeof (await loadFontFile(helper,firstFont.path,firstFont.family))?.fonts==="number"
-      ?fallbackFontHost(fonts=>loadFallbackFonts(helper,fonts)):undefined;
+      ?fallbackFontHost(fonts=>loadFallbackFonts(helper,fonts),source=>helper.bundledFonts(source,{fallbackOnly:true})):undefined;
     return {engine,fallbackFonts};
   }catch(error){await engine.endSession().catch(()=>{});tabs.delete(tab);throw error;}
 };

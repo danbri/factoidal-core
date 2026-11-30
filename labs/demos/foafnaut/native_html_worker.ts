@@ -53,7 +53,7 @@ const handle=async(request:WorkerRequest)=>{
       if(request.logAll)logGate.setAll(true);
       engine=loadHTML(request.nativeEngine,"bytes",{session:!!request.session});const e=await engine;
       if(request.font&&typeof (await loadFontFile(e,request.font.path,request.font.family))?.fonts==="number")
-        fallbackFonts=fallbackFontHost(fonts=>loadFallbackFonts(e,fonts));
+        fallbackFonts=fallbackFontHost(fonts=>loadFallbackFonts(e,fonts),source=>e.bundledFonts(source,{fallbackOnly:true}));
       // `value.session`: the engine has a session of its own (false with an engine from before sessions).
       scope.postMessage({id:request.id,ok:true,value:{session:e.sessionOwn},ms:performance.now()-start} satisfies WorkerReply);
       return;

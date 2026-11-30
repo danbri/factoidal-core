@@ -94,7 +94,8 @@ async function scriptsAtPhoneZoom(nativeEngine?:string,zoom=600){
     loading:false,scale:3,theme:"next",pages:1,scroll:0,collapsible:true,collapse:0};
   const options={url:"file:///"+page,textScalePercent:zoom,checks:false};
   const first=engine.compile(source,width,height,{...options,shell});
-  const bottom=Math.max(...first.webRender.boxes.map(b=>b[2]+b[4]));
+  const boxes=first.webRender.boxes as number[][];
+  const bottom=Math.max(...boxes.map(b=>b[2]+b[4]));
   assert(bottom>4*height,`the page at zoom ${zoom} is ${bottom} rows, expected a tall page`);
   // Every frame and band down the page draws; none holds more than a band's share.
   let most=first.data.length;
@@ -274,31 +275,25 @@ async function arabicJoins(nativeEngine?:string){
 Deno.test("Arabic on the writing page draws HarfBuzz's joined forms (Wasm worker)",()=>arabicJoins());
 Deno.test({name:"Arabic on the writing page draws HarfBuzz's joined forms (native library worker)",ignore:noLibrary,fn:()=>arabicJoins(library)});
 
-// What each page costs: a Latin page reads nothing, not even the table module; a page with
-// a character Noto Sans has reads the table only; a script outside CJK loads its font with
-// no coverage file; Han reads the coverage file once; held fonts are not asked for again.
-Deno.test("fallback fonts per page: a Latin page loads none and reads no file",async()=>{
-  const loads:string[][]=[],reads:string[]=[];
+// The matched engine chooses what to load. Its requests use decoded DOM text.
+Deno.test("the Lean fallback plan asks only for fonts used by page text",async()=>{
+  const engine=await loadHTML(undefined,"bytes");
+  const plan=(source:string)=>engine.bundledFonts(source,{fallbackOnly:true});
+  const loads:string[][]=[];
   const host=fallbackFontHost(async(fonts:FallbackFont[])=>{
     for(const font of fonts)Deno.statSync(font.path);
-    loads.push(fonts.map(font=>font.family));return fonts.map(font=>({family:font.family,fonts:2}));
-  },{readText:path=>{reads.push(path);return Deno.readTextFile(path);}});
-  assert.deepEqual(await host.page("<!doctype html><p>Plain text, &amp; an entity.</p>"),{loaded:[],failed:[],held:[]});
-  assert.equal(host.stats.tableLoaded,false);
-  assert.deepEqual(await host.page("<p>Café © 2026 — €5</p>"),{loaded:[],failed:[],held:[]});
-  assert.equal(host.stats.tableLoaded,true);
-  assert.deepEqual([loads,reads],[[],[]]);
+    loads.push(fonts.map(font=>font.family));
+    return fonts.map(font=>({family:font.family,fonts:2}));
+  },plan);
+  assert.deepEqual(await host.page("<p>Plain text &amp; an entity.</p>"),{loaded:[],failed:[],held:[]});
+  assert.deepEqual(await host.page("<p>Café © 2026 — €5</p><script>const ignored='ש';</script>"),
+    {loaded:[],failed:[],held:[]});
   assert.deepEqual((await host.page("<p>Hebrew by reference: &#x5d0;&#1489;</p>")).loaded,["Noto Sans Hebrew"]);
   assert.deepEqual((await host.page("<p>Բարեւ ש</p>")).loaded,["Noto Sans Armenian"]);
-  assert.deepEqual(reads,[]);
   assert.deepEqual((await host.page("<p>你好，世界</p>")).loaded,["Noto Sans JP Kana","Noto Sans JP Han"]);
-  // At most once in a process: another test may have had font-coverage.mjs read it already.
-  assert(reads.length<=1&&reads.every(path=>path===fontFilePath("./fonts/noto-sans-cjk/coverage.json")));
   assert.deepEqual((await host.page("<p>世界 ש</p>")).loaded,[]);
-  assert(reads.length<=1);
   assert.equal(loads.length,3);
-  // A font that fails is not held, so a later page asks for it again.
-  const failing=fallbackFontHost(async fonts=>fonts.map(font=>({family:font.family,error:"no"})));
+  const failing=fallbackFontHost(async fonts=>fonts.map(font=>({family:font.family,error:"no"})),plan);
   assert.deepEqual(await failing.page("<p>ส</p>"),{loaded:[],failed:["Noto Sans Thai"],held:[]});
   assert.deepEqual(failing.held(),[]);
 });

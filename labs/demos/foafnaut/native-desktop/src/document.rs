@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::Write as _;
 use std::fs::OpenOptions;
@@ -23,6 +24,8 @@ pub const BLANK_URL: &str = "about:blank";
 
 const MAX_RESOURCES: usize = 64;
 const MAX_RESOURCE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_FONT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_PAGE_FONT_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,6 +44,16 @@ struct Image {
     url: String,
 }
 
+#[derive(Deserialize)]
+struct WebFontFace {
+    sources: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct WebFontPlan {
+    faces: Vec<WebFontFace>,
+}
+
 pub struct Document {
     pub html: Cow<'static, str>,
     pub url: Cow<'static, str>,
@@ -50,6 +63,8 @@ pub struct Document {
     pub remote: bool,
     pub base_url: String,
     images: Vec<Value>,
+    web_fonts: Vec<Value>,
+    inspected_script_count: Option<u64>,
 }
 
 impl Document {
@@ -63,6 +78,8 @@ impl Document {
             remote: false,
             base_url: String::new(),
             images: Vec::new(),
+            web_fonts: Vec::new(),
+            inspected_script_count: None,
         }
     }
 
@@ -108,6 +125,8 @@ impl Document {
             remote: false,
             base_url: String::new(),
             images: Vec::new(),
+            web_fonts: Vec::new(),
+            inspected_script_count: None,
         })
     }
 
@@ -132,13 +151,17 @@ impl Document {
             remote: true,
             base_url: String::new(),
             images: Vec::new(),
+            web_fonts: Vec::new(),
+            inspected_script_count: None,
         };
         document.load_external(session, background).await?;
         Ok(document)
     }
 
     async fn load_external(&mut self, session: &mut Session<'_>, background: bool) -> Result<()> {
-        let inspection = self.request(session, &json!({"op":"inspect","url":self.url}), [1, 1])?;
+        let inspect = json!({"op":"inspect","url":self.url,"webFontHint":true});
+        let inspection = self.request(session, &inspect, [1, 1])?;
+        self.inspected_script_count = Some(Self::count_scripts(&inspection)?);
         self.base_url = inspection["baseURL"]
             .as_str()
             .unwrap_or(&self.url)
@@ -220,6 +243,67 @@ impl Document {
                 }
             }
         }
+        let mut may_have_fonts = inspection["mayHaveWebFonts"] == true;
+        if !may_have_fonts && !self.stylesheets.is_empty() {
+            // Reuse the inspection that used to run to count scripts after loading.
+            // It now sees the linked stylesheets as well as the original document.
+            let with_sheets = self.request(session, &inspect, [1, 1])?;
+            may_have_fonts = with_sheets["mayHaveWebFonts"] == true;
+        }
+        if may_have_fonts {
+            self.load_web_fonts(session, deadline, background).await?;
+        }
+        Ok(())
+    }
+
+    async fn load_web_fonts(
+        &mut self,
+        session: &mut Session<'_>,
+        deadline: Instant,
+        background: bool,
+    ) -> Result<()> {
+        let request = json!({"op":"fontFaces","url":self.url});
+        let Ok(reply) = self.request(session, &request, [1, 1]) else {
+            // The page can use its other font families if no plan is available.
+            return Ok(());
+        };
+        let plan: WebFontPlan = serde_json::from_value(reply)?;
+        let mut known = HashMap::new();
+        let mut remaining = MAX_PAGE_FONT_BYTES;
+        for face in &plan.faces {
+            for source in &face.sources {
+                if remaining == 0 || Instant::now() >= deadline {
+                    return Ok(());
+                }
+                match known.get(source) {
+                    Some(true) => break,
+                    Some(false) => continue,
+                    None => {}
+                }
+                let fetched = network::subresource(
+                    session,
+                    "font",
+                    source,
+                    &self.url,
+                    remaining.min(MAX_FONT_BYTES),
+                    deadline,
+                    background,
+                )
+                .await;
+                let Ok(fetched) = fetched else {
+                    known.insert(source, false);
+                    continue;
+                };
+                let sha256 = format!("{:x}", Sha256::digest(&fetched.bytes));
+                let loaded = session.load_web_font(&fetched.bytes, &sha256).is_ok();
+                known.insert(source, loaded);
+                if loaded {
+                    remaining -= fetched.bytes.len();
+                    self.web_fonts.push(json!({"url":source,"sha256":sha256}));
+                    break;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -235,10 +319,10 @@ impl Document {
         if !self.remote {
             return None;
         }
-        Some(
-            json!({"url":self.url,"resources":self.stylesheets,"heldImages":self.images,
-                   "resourceFailures":self.stylesheet_failures,"liberal":true}),
-        )
+        let mut options = json!({"url":self.url,"resources":self.stylesheets,"heldImages":self.images,
+                                 "resourceFailures":self.stylesheet_failures,"liberal":true});
+        self.add_web_fonts(&mut options);
+        Some(options)
     }
 
     pub fn request(
@@ -259,11 +343,25 @@ impl Document {
         if !self.images.is_empty() {
             request["heldImages"] = json!(self.images);
         }
+        self.add_web_fonts(&mut request);
         page.call(&self.html, &request, size)
     }
 
+    fn add_web_fonts(&self, request: &mut Value) {
+        if !self.web_fonts.is_empty() {
+            request["webFonts"] = json!(self.web_fonts);
+        }
+    }
+
     pub fn script_count(&self, page: &mut Session<'_>, size: [u32; 2]) -> Result<u64> {
+        if let Some(count) = self.inspected_script_count {
+            return Ok(count);
+        }
         let reply = self.request(page, &json!({"op":"inspect","url":self.url}), size)?;
+        Self::count_scripts(&reply)
+    }
+
+    fn count_scripts(reply: &Value) -> Result<u64> {
         let scripts = reply["scripts"]
             .as_array()
             .ok_or("the engine returned no script descriptors")?;

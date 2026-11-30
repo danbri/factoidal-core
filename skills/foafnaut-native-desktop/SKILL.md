@@ -133,13 +133,20 @@ Find the `foafnaut-native-darwin-arm64` artefact from the focused
 [Foafnaut host tests workflow](https://github.com/danbri/factoidal-builds/actions/workflows/foafnaut-host-tests.yml).
 It contains the Rust launcher, the AppKit bridge, the matching engine and a
 checksum manifest. Extract it on macOS, check `shasum -a 256 -c SHA256SUMS`
-inside the package and run `./foafnaut` to open the fixture. Click the red
-swatch and check that it turns blue. The cloud job checks the render-plan
-ABI, scripts, session isolation, timers and null-sink audio. Record any
-visible window and audible device checks separately.
+inside the package and run `./foafnaut` to open the browser with the address
+field focused. Use `./foafnaut --browser https://example.com/` to open a
+page directly. The cloud job checks the render-plan ABI, scripts, session
+isolation, timers and null-sink audio. Record any visible window and
+audible device checks separately.
 
 When only the matching
 [standalone macOS engine artefact](https://github.com/danbri/factoidal-builds/actions/workflows/foafnaut-macos.yml)
 exists, the package job takes `core_ref` (host SHA), `engines_run_id` (the
 standalone engine workflow run) and `native_macos_engine_sha` (engine SHA).
 Check for an existing engine artefact before starting an engine build.
+
+When checking a font fix, use a host and Lean engine built from the same
+source commit. The engine's `bundledFonts` operation returns the font
+files and their SHA-256 digests. Native hosts read the named files from the
+package and return the bytes. The package manifest includes the files and
+their licences. Lean resolves CSS families and decides the fallback order.

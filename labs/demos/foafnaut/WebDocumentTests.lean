@@ -1,6 +1,11 @@
 import WebDocument
 
 open L4Factoidal
+
+#guard WebDocument.bundledFontRuns (DOM.parseHtmlDocument
+  "<title>題</title><style>/* বাংলা */</style><script>const a = 'ש'</script><template>ไทย</template><p>&#x531;&amp;</p>") ==
+  #["Ա&"]
+
 private def json (fields : List (String × JSON.Json)) : JSON.Json := .object fields
 private def resource (id : Nat) (source : String) : JSON.Json :=
   json [("nodeId",.number (toString id)),("source",.string source)]
