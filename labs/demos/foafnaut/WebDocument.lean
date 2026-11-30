@@ -21,6 +21,7 @@ import WebScripts
 import WebAudioRun
 import L4Factoidal.Net.Subresource
 import L4Factoidal.Net.Navigation
+import L4Factoidal.Net.TorSetting
 import L4Factoidal.Prim.Bytes
 import L4Factoidal.Rendering.SfntProfile
 import L4Factoidal.FrameCost.Band
@@ -1244,6 +1245,9 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     return some (JSON.Json.object [("setting",.string (WebState.encodingSetting (str request "setting")))]).toString
   if op == "encodingChoices" then
     return some (JSON.Json.object [("html",.string (WebState.encodingChoicesHTML (str request "setting") (str request "locale")))]).toString
+  if op == "torSettingsNote" then
+    let some (.string source) := request.field? "source" | throw "settings source required"
+    return some (JSON.Json.object [("html",.string (Net.TorSetting.withIsolationNote source))]).toString
   if op == "scriptChoices" then
     return some (JSON.Json.object [("html",.string (WebRenderScript.choicesHTML (str request "setting") (str request "host" "native")))]).toString
   -- The tab icon from the bytes of an icon resource (`iconPrepare`).

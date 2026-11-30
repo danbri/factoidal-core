@@ -119,6 +119,7 @@ def ops : List OpSpec :=
     ⟨"graphPage", .query, []⟩, ⟨"sparqlPage", .query, []⟩, ⟨"sparqlInfo", .query, []⟩,
     ⟨"sparqlExplain", .query, []⟩, ⟨"wasmPage", .query, []⟩, ⟨"wasmInfo", .query, []⟩,
     ⟨"wasmSpecSample", .query, []⟩, ⟨"scriptPlan", .query, []⟩, ⟨"scriptChoices", .query, []⟩,
+    ⟨"torSettingsNote", .query, []⟩,
     ⟨"encodingChoices", .query, []⟩, ⟨"searchPage", .query, []⟩, ⟨"searchChoices", .query, []⟩,
     ⟨"searchSetting", .query, []⟩, ⟨"outsidePage", .query, []⟩,
     -- what a navigation response does (show or save as a download): decided from its headers
@@ -147,7 +148,7 @@ def namesDistinct : List String → Bool
   | n :: ns => !ns.contains n && namesDistinct ns
 
 #guard namesDistinct opNames
-#guard opNames.length == 79
+#guard opNames.length == 80
 
 /-- The kind of an operation; an unknown one is treated as `state` (compared least). -/
 def kindOf (name : String) : Kind := ((opSpec? name).map (·.kind)).getD .state
@@ -168,6 +169,11 @@ requests and requires the network capability. Does not say: which requests the e
 theorem navigation_contract : kindOf "navigation" = .state ∧ needsOf "navigation" = [.network] := by decide
 
 #print axioms navigation_contract
+/-- Kind: contract classification. Says: adding the Tor note needs no host capability.
+Does not say: how the host isolates the Tor worker. -/
+theorem torSettingsNote_contract : kindOf "torSettingsNote" = .query ∧ needsOf "torSettingsNote" = [] := by decide
+
+#print axioms torSettingsNote_contract
 #print axioms cookies_contract
 #print axioms shellCommitFocus_contract
 
