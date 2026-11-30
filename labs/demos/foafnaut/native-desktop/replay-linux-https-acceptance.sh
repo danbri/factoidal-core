@@ -13,7 +13,7 @@ desktop=$(cd -- "$(dirname -- "$0")" && pwd -P)
 shift
 test -f "$directory/$archive"
 
-image=foafnaut-https-acceptance:ubuntu24
+image=foafnaut-https-acceptance:ubuntu26
 fixture="$desktop/fixtures/https-acceptance"
 docker build --platform linux/amd64 -f "$fixture/Containerfile" -t "$image" "$fixture"
 tar --format=ustar -cf - \

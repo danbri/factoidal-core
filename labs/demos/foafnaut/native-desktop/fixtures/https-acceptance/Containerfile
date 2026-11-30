@@ -1,4 +1,4 @@
-FROM docker.io/library/ubuntu:24.04
+FROM docker.io/library/ubuntu:26.04
 RUN apt-get update -qq \
  && apt-get install -qy --no-install-recommends \
       ca-certificates imagemagick iproute2 libcurl4t64 libsdl2-2.0-0 libvulkan1 \
