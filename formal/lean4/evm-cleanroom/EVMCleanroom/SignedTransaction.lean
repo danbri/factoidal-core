@@ -320,10 +320,24 @@ theorem funded_storage_restore (old settled : CallTransaction.WitnessAccount) :
 def storageFundingTarget (dest : Nat) (w : CallTransaction.WitnessAccount) : Bool :=
   protectedWitness w && w.address == dest && w.account.hasStorage
 
+def restoreStorageRecipient (old settled : CallTransaction.WitnessAccount) :
+    CallTransaction.WitnessAccount :=
+  if settled.present then restoreFundedStorage old settled else settled
+
+/-- Kind: executable settlement selection.
+Says: a settled absent storage-only recipient is not restored from its old witness.
+Does not say: arbitrary rollback-aware deletion or later recreation is supported. -/
+theorem deleted_storage_restore (old settled : CallTransaction.WitnessAccount)
+    (h : settled.present = false) :
+    restoreStorageRecipient old settled = settled := by
+  simp [restoreStorageRecipient, h]
+
+#print axioms deleted_storage_restore
+
 def restoreAfterFunding (dest : Nat)
     (pair : CallTransaction.WitnessAccount × CallTransaction.WitnessAccount) :
     CallTransaction.WitnessAccount :=
-  if storageFundingTarget dest pair.1 then restoreFundedStorage pair.1 pair.2
+  if storageFundingTarget dest pair.1 then restoreStorageRecipient pair.1 pair.2
   else restoreAfterTouch dest pair
 
 #print axioms storage_recipient_inventory
@@ -334,14 +348,15 @@ which can be changed by the admitted direct transaction and any executable
 destination code or precompile. Only ordinary type 0/1/2 calls are admitted
 through this restricted path. -/
 def protectedProfile (input : TransactionList.Input)
-    (cursor : TransactionList.Cursor) (entry : TransactionList.Entry) : Bool :=
+    (cursor : TransactionList.Cursor) (entry : TransactionList.Entry)
+    (terminal : Bool) : Bool :=
   let tx := entry.tx
   let coinbase := HeaderRLP.readNat input.child 2
   !tx.create && decide (tx.kind ≤ 2) &&
     !World.PrecompileSet.cancun.active tx.to &&
     !(cursor.witnesses.any (fun w => protectedWitness w &&
       (w.address == tx.sender || w.address == coinbase ||
-        (w.address == tx.to && w.account.hasStorage && tx.value == 0)))) &&
+        (w.address == tx.to && w.account.hasStorage && tx.value == 0 && !terminal)))) &&
     (cursor.witnesses.find? (fun w => w.address == tx.to)).any
       (fun w => w.code.isEmpty || w.code == #[0])
 
@@ -349,9 +364,9 @@ def protectedProfile (input : TransactionList.Input)
 witnesses to the restricted world representation. Recombine the exact
 authenticated records in their original order only after address matching. -/
 def runProtectedEntry (a : Keccak.Acceptance) (input : TransactionList.Input)
-    (fees : Nat × Nat) (cursor : TransactionList.Cursor) (entry : TransactionList.Entry) :
-    Except TransactionList.Failure TransactionList.Cursor := do
-  if !protectedProfile input cursor entry then
+    (fees : Nat × Nat) (cursor : TransactionList.Cursor) (entry : TransactionList.Entry)
+    (terminal : Bool) : Except TransactionList.Failure TransactionList.Cursor := do
+  if !protectedProfile input cursor entry terminal then
     throw (.indeterminate (.unsupported "authenticated-empty-account-profile"))
   let visible := cursor.witnesses.filterMap fun w =>
     if !protectedWitness w then some w
@@ -365,10 +380,16 @@ def runProtectedEntry (a : Keccak.Acceptance) (input : TransactionList.Input)
   let next ← TransactionList.advance cursor entry step
   if cursor.witnesses.map (·.address) != next.witnesses.map (·.address) then
     throw (.indeterminate .invalidWitness)
-  if cursor.witnesses.any (storageFundingTarget entry.tx.to) &&
-      !(next.witnesses.find? (fun w => w.address == entry.tx.to)).any
+  if cursor.witnesses.any (storageFundingTarget entry.tx.to) then
+    if entry.tx.value == 0 then
+      -- Only the final entry may delete opaque storage. A later recreation
+      -- needs an explicit storage-reset journal for final sparse projection.
+      if !terminal || !(next.witnesses.find? (fun w => w.address == entry.tx.to)).any
+          (fun w => !w.present && w.valid) then
+        throw (.indeterminate (.unsupported "authenticated-storage-deletion-settlement"))
+    else if !(next.witnesses.find? (fun w => w.address == entry.tx.to)).any
         (fun w => w.present && w.balance != 0) then
-    throw (.indeterminate (.unsupported "authenticated-storage-funding-settlement"))
+      throw (.indeterminate (.unsupported "authenticated-storage-funding-settlement"))
   return { next with witnesses := (cursor.witnesses.zip next.witnesses).map (restoreAfterFunding entry.tx.to) }
 
 #print axioms protected_restore
@@ -376,12 +397,12 @@ def runProtectedEntry (a : Keccak.Acceptance) (input : TransactionList.Input)
 
 def runOne (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     (input : TransactionList.Input) (fees : Nat × Nat) (cursor : TransactionList.Cursor)
-    (raw : RawEntry) : Except TransactionList.Failure TransactionList.Cursor :=
+    (raw : RawEntry) (terminal : Bool := false) : Except TransactionList.Failure TransactionList.Cursor :=
   match admitEntry a c raw with
   | .error why => .error (failure why)
   | .ok entry =>
     if WitnessAdmission.hasUnusableEmptyAccount cursor.witnesses then
-      runProtectedEntry a input fees cursor entry
+      runProtectedEntry a input fees cursor entry terminal
     else
       match TransactionList.runEntry a input fees cursor.witnesses cursor.gasUsed cursor.blobGasUsed entry with
       | .error e => .error e
@@ -394,7 +415,7 @@ def loop (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     TransactionList.Cursor → List RawEntry → Except TransactionList.IndexedFailure TransactionList.Cursor
   | cursor, [] => .ok cursor
   | cursor, raw :: rest =>
-    match runOne a c input fees cursor raw with
+    match runOne a c input fees cursor raw rest.isEmpty with
     | .error e => .error { index := cursor.index, reason := e }
     | .ok next => loop a c input fees next rest
 

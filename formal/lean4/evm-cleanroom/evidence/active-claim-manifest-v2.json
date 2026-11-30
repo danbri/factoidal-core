@@ -5229,7 +5229,7 @@
     }
   },
   "funded_storage_recipient_revision": {
-    "status": "candidate-pending-hosted-compiler-and-native-evidence",
+    "status": "verified-historical-checkpoint",
     "base_commit": "eb823599b246b97af4ffb6e66d2599cc5715765e",
     "scope": "Direct ordinary positive funding of authenticated present-empty storage-only recipient with no executable code, preserving authenticated covered and residual storage. Zero-value storage-only touch/deletion, protected sender/beneficiary and general rollback/recreation remain restricted.",
     "source_blobs": {
@@ -5242,6 +5242,28 @@
     ],
     "expected_native_cases": 4,
     "expected_native_controls": 11,
-    "independent_python_proof_queries": 40
+    "independent_python_proof_queries": 40,
+    "verified_commit": "561c3919078c3e941d90f713c4223ef6b01131f5",
+    "verified_native_job": "https://github.com/danbri/factoidal-core/actions/runs/46326858838/job/141547546580",
+    "actual_axioms": {
+      "storage_recipient_inventory": [
+        "propext"
+      ],
+      "funded_storage_restore": []
+    }
+  },
+  "terminal_storage_deletion_revision": {
+    "status": "candidate-pending-hosted-compiler-and-native-evidence",
+    "base_commit": "561c3919078c3e941d90f713c4223ef6b01131f5",
+    "scope": "Final-entry successful zero-value ordinary direct touch of authenticated storage-only empty recipient deletes account and entire storage commitment; nonterminal storage deletion explicitly refused pending reset journal, no general rollback or recreation claim.",
+    "source_blobs": {
+      "EVMCleanroom/SignedTransaction.lean": "2a83934cad270dce7b9be926d275ec9139452221",
+      "scripts/witness/sparse-settlement.mjs": "96c1793d4b9ecf174463cd4c0d87dce71c77d3fa"
+    },
+    "candidate_theorems": [
+      "EVMCleanroom.SignedTransaction.deleted_storage_restore"
+    ],
+    "expected_native_cases": 4,
+    "expected_native_controls": 11
   }
 }
