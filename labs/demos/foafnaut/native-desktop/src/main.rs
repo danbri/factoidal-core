@@ -461,14 +461,18 @@ async fn load_page<'a>(
     destination: navigation::Destination,
 ) -> Result<LoadedPage<'a>, Box<dyn Error>> {
     let mut session = engine.session()?;
-    let document = Document::navigate(
-        engine,
-        &mut session,
-        &destination.url,
-        &destination.initiator,
-        true,
-    )
-    .await?;
+    let document = if destination.url == document::BLANK_URL {
+        Document::embedded("", document::BLANK_URL)
+    } else {
+        Document::navigate(
+            engine,
+            &mut session,
+            &destination.url,
+            &destination.initiator,
+            true,
+        )
+        .await?
+    };
     Ok(LoadedPage {
         document,
         session,
@@ -494,8 +498,7 @@ fn show_document<'a>(
             size = [u32::try_from(event.a)?, u32::try_from(event.b)?];
         }
     }
-    let mut browser = document
-        .remote
+    let mut browser = (chrome || document.remote)
         .then(|| {
             navigation::Browser::open(
                 &mut page,
@@ -787,6 +790,13 @@ fn open_file(library: &Path, path: &Path, window: Option<&Path>) -> Result<(), B
     show_or_check(&engine, page, document, window, false)
 }
 
+fn open_browser(library: &Path, window: &Path) -> Result<(), Box<dyn Error>> {
+    let engine = Engine::open(library)?;
+    let page = engine.session()?;
+    let document = Document::embedded("", document::BLANK_URL);
+    show_document(&engine, page, window, document, None, true)
+}
+
 fn open_url(
     library: &Path,
     url: &str,
@@ -832,7 +842,7 @@ fn show_or_check<'a>(
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    const USAGE: &str = "Usage: foafnaut-native-desktop LIBWEB_RENDER [--check-render-plan | --check-audio | --check-file HTML_FILE | --check-url URL | --window LIBNATIVE_WINDOW [--audio | --file HTML_FILE | --url URL | --browser URL]]";
+    const USAGE: &str = "Usage: foafnaut-native-desktop LIBWEB_RENDER [--check-render-plan | --check-audio | --check-file HTML_FILE | --check-url URL | --window LIBNATIVE_WINDOW [--audio | --file HTML_FILE | --url URL | --browser [URL]]]";
     let mut args = std::env::args_os().skip(1);
     let library = args.next().ok_or(USAGE)?;
     let library = Path::new(&library);
@@ -858,6 +868,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
         (Some(flag), Some(window), None, None) if flag == "--window" => {
             show_fixture(library, Path::new(&window), FIXTURE)
+        }
+        (Some(flag), Some(window), Some(mode), None)
+            if flag == "--window" && mode == "--browser" =>
+        {
+            open_browser(library, Path::new(&window))
         }
         (Some(flag), Some(window), Some(mode), None) if flag == "--window" && mode == "--audio" => {
             show_fixture(library, Path::new(&window), AUDIO_PAGE)

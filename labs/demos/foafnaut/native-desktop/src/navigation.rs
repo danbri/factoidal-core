@@ -33,13 +33,22 @@ impl Browser {
     pub fn open(page: &mut Session<'_>, url: &str, scale: Option<u32>) -> Result<Self> {
         let empty = json!({"entries":[],"index":0});
         let history = push(page, &empty, url)?;
-        Ok(Self {
+        let mut browser = Self {
             history,
             chrome: scale.map(|scale| Chrome::new(url, scale)),
             links: Value::Null,
             viewport: [0, 0],
             press: None,
-        })
+        };
+        if let Some(shell) = browser.shell() {
+            let answer = commit_focus(page, url, false, false)?;
+            if answer == "address"
+                && let Some(chrome) = &mut browser.chrome
+            {
+                chrome.focus(page, &shell, url)?;
+            }
+        }
+        Ok(browser)
     }
 
     pub fn shell(&self) -> Option<Value> {
@@ -81,15 +90,12 @@ impl Browser {
             None => push(page, &self.history.history, url)?,
         };
         if let Some(chrome) = &mut self.chrome {
-            let answer = page.call(
-                "",
-                &json!({
-                    "op":"shellCommitFocus","url":url,"focused":chrome.focused,"typed":chrome.typed
-                }),
-                [1, 1],
-            )?;
-            if answer["focus"] == "page" {
+            let focus = commit_focus(page, url, chrome.focused, chrome.typed)?;
+            if focus == "page" {
                 chrome.reset(url);
+            } else if url == crate::document::BLANK_URL {
+                chrome.reset(url);
+                chrome.focus(page, &chrome.field.clone(), url)?;
             }
         }
         self.links = Value::Null;
@@ -367,6 +373,15 @@ impl Chrome {
         self.focused = true;
         Ok(())
     }
+}
+
+fn commit_focus(page: &mut Session<'_>, url: &str, focused: bool, typed: bool) -> Result<Value> {
+    let mut answer = page.call(
+        "",
+        &json!({"op":"shellCommitFocus","url":url,"focused":focused,"typed":typed}),
+        [1, 1],
+    )?;
+    Ok(answer["focus"].take())
 }
 
 fn edit(page: &mut Session<'_>, shell: &Value, action: &str, text: &str) -> Result<Value> {

@@ -19,6 +19,8 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 // Same input bound as the native HTML engine's C-string transport.
 const SOURCE_LIMIT: u64 = 16 * 1024 * 1024;
 
+pub const BLANK_URL: &str = "about:blank";
+
 const MAX_RESOURCES: usize = 64;
 const MAX_RESOURCE_BYTES: usize = 32 * 1024 * 1024;
 

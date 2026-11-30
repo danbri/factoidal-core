@@ -61,6 +61,7 @@ cat > "$stage/foafnaut" <<LAUNCHER
 #!/bin/sh
 set -eu
 bundle=\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd -P)
+if [ "\$#" -eq 0 ]; then set -- --browser; fi
 exec "\$bundle/foafnaut-native-desktop" "\$bundle/libweb-render.$extension" --window "\$bundle/libnative-window.$extension" "\$@"
 LAUNCHER
 chmod 755 "$stage/foafnaut"
@@ -99,6 +100,7 @@ PLIST
 set -eu
 macos=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 frameworks="$(dirname -- "$macos")/Frameworks"
+if [ "$#" -eq 0 ]; then set -- --browser; fi
 exec "$macos/foafnaut-native-desktop" "$frameworks/libweb-render.dylib" \
   --window "$frameworks/libnative-window.dylib" "$@"
 APP_LAUNCHER

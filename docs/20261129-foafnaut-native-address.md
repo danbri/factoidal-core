@@ -51,3 +51,12 @@ local fixture bypasses. Times in milliseconds:
 
 Linux uses its existing SDL event and window handles. A Linux visible-input
 run is still needed for this change.
+
+## Finder startup
+
+The native package's launcher opens an empty browser window when it receives
+no arguments. Lean selects address focus for `about:blank`. Back can return
+to the empty page without a network request. The packaged Mac executable
+passed the no-argument launch, typed HTTPS navigation and clicked Back checks.
+The initial frame took 4.4 ms inside the host. The fixture command still
+opens the colour demo.
