@@ -296,6 +296,9 @@ def plan (setting : String) (scripts : Nat) (host : String := "native") (unavail
     ⟨setting,false,"JS REFUSED",s!"Page scripts refused ({name}): {unavailable}"⟩
   else ⟨setting,true,engineMarker setting,""⟩
 
+/-- Use the existing input dispatcher for default actions on an inspected scriptless form. -/
+def formInputPlan : Plan := ⟨"bubblepop", true, "", ""⟩
+
 def Plan.json (p : Plan) : JSON.Json :=
   .object [("engine",.string p.engine),("name",.string (engineName p.engine)),("run",.bool p.run),
     ("marker",.string p.marker),("notice",.string p.notice)]

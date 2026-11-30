@@ -2,6 +2,9 @@ use crate::{engine::Session, profile::ProfileStore};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 
+// The pod backend enables both the generated field and its trusted submit route.
+pub const STORAGE_ROOT_FORM: bool = false;
+
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 pub fn read_theme(page: &mut Session<'_>, profile: Option<&ProfileStore>) -> Value {
@@ -20,7 +23,8 @@ pub fn read_theme(page: &mut Session<'_>, profile: Option<&ProfileStore>) -> Val
 pub fn source(page: &mut Session<'_>, profile: bool, theme: &Value) -> Result<String> {
     let mut answer = page.call(
         "",
-        &json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":profile,"theme":theme}),
+        &json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":profile,"theme":theme,
+            "storageRootForm":STORAGE_ROOT_FORM}),
         [1, 1],
     )?;
     match answer["source"].take() {

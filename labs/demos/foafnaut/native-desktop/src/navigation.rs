@@ -363,6 +363,37 @@ impl Browser {
         }))
     }
 
+    pub fn form_input(
+        &self,
+        page: &mut Session<'_>,
+        url: &str,
+        base: &str,
+        nav: Value,
+        activated: bool,
+    ) -> Result<Option<LinkAction>> {
+        let mut answer = page.call(
+            "",
+            &json!({"op":"shellRoute","document":url,"base":base,"form":nav,
+                "activated":activated,"active":self.active,"storageRootForm":crate::settings::STORAGE_ROOT_FORM,
+                "tabs":if self.chrome.is_some() {self.tab_count()} else {0}}),
+            [1, 1],
+        )?;
+        if answer["route"] == "command" && answer["preference"].is_object() {
+            return Ok(Some(LinkAction::Preference(answer["preference"].take())));
+        }
+        let Some(mut destination) = route_destination(&answer) else {
+            return Ok(None);
+        };
+        destination.initiator = url.to_owned();
+        Ok(Some(match tab_change(&answer)? {
+            Some(change) => LinkAction::Tab(TabIntent {
+                change,
+                destination: Some(destination),
+            }),
+            None => LinkAction::Navigate(destination),
+        }))
+    }
+
     pub fn command(&self, page: &mut Session<'_>, code: u64) -> Result<Value> {
         command_answer(
             page,
@@ -726,6 +757,7 @@ pub fn field_key(event: &Event) -> Option<(i32, i32)> {
     // Translate SDL key symbols to the codes the existing shellKey wire takes.
     let key = match event.a {
         13 | 1_073_741_912 => 36, // Return, keypad Enter
+        9 => 48,                  // Tab
         27 => 53,                 // Escape
         8 => 51,                  // Backspace
         127 => 117,               // Delete

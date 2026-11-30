@@ -547,6 +547,60 @@ def routeAddressFromDocument (site : Site) (document base href : String) : Route
   if clean href.toList == "about:foafnaut".toList then foafnautRoute site "about".toList
   else routeFromDocument site document base href
 
+/-- The native runner can hand a top-level GET back to the ordinary link router.
+Only the UA-approved form target crosses this seam. A new tab needs a press/key
+and an available slot; a named/unsupported target is never treated as the current tab. -/
+def nativeFormRoute (site : Site) (document base url method target : String)
+    (activated : Bool) (active tabs : Nat) : Option (Route × Option WebHistory.TabChange) := do
+  if method != "get" then none else
+    let after ← if target.isEmpty then some none
+      else if target == "_blank" && activated then (WebHistory.openTab active tabs true).map some
+      else none
+    match routeAddressFromDocument site document base url with
+    | r@(.navigate _) | r@(.page _ _) => some (r, after)
+    | _ => none
+
+/-- The trusted Settings form transports one URL field as an opaque value.
+Only an activated, same-tab GET from the committed Settings document can provide it. -/
+def storageRootForm (site : Site) (document base url method target : String) (activated : Bool) :
+    Option String := do
+  if document != pageURL site "settings" || !activated || method != "get" || !target.isEmpty then
+    none
+  else
+    let .ok (.foafnaut rest) := analyze base url | none
+    let [path, field] := (String.ofList rest).splitOn "?" | none
+    if path == "settings" && field.startsWith "pod=" && !(field.contains '&') && !(field.contains '#') &&
+        field.utf8ByteSize ≤ 16384 then
+      some (decodeQuery (field.drop 4).toString)
+    else none
+
+theorem storageRootForm_untrusted (site : Site) (document base url method target : String)
+    (h : document ≠ pageURL site "settings") (activated : Bool) :
+    storageRootForm site document base url method target activated = none := by
+  simp [storageRootForm, h]
+
+theorem nativeFormRoute_noPOST (site : Site) (document base url target : String)
+    (activated : Bool) (active tabs : Nat) :
+    nativeFormRoute site document base url "post" target activated active tabs = none := by
+  simp [nativeFormRoute]
+
+#print axioms storageRootForm_untrusted
+#print axioms nativeFormRoute_noPOST
+
+#guard (nativeFormRoute {} "https://example.test/" "https://example.test/" "https://example.test/?q=a%26b"
+  "get" "" true 0 1).any (fun (r,c) => r == .navigate "https://example.test/?q=a%26b" && c.isNone)
+#guard (nativeFormRoute {} "" "" "https://example.test/" "get" "_blank" true 0 1).any
+  (fun (_,c) => c == some (.openTab 1))
+#guard (nativeFormRoute {} "" "" "https://example.test/" "get" "_blank" false 0 1).isNone
+#guard (nativeFormRoute {} "" "" "https://example.test/" "get" "_blank" true 0 WebHistory.tabLimit).isNone
+#guard (storageRootForm {} "foafnaut:settings" "https://example.test/"
+  "FOAFNAUT:settings?pod=https%3A%2F%2Fpod.example%2Fguest%2F" "get" "" true) ==
+  some "https://pod.example/guest/"
+#guard (storageRootForm {} "foafnaut:settings" "" "foafnaut:settings?pod=" "get" "" true) == some ""
+#guard (storageRootForm {} "https://example.test/" "foafnaut:settings"
+  "foafnaut:settings?pod=guest" "get" "" true).isNone
+#guard (storageRootForm {} "foafnaut:settings" "" "foafnaut:settings?pod=x&pod=y" "get" "" true).isNone
+
 /-- A browser command or page typed as `:NAME ARGUMENT` routes as `foafnaut:NAME/ARGUMENT`. -/
 def commandRoute (site : Site) (name argument : String) : Route :=
   foafnautRoute site (name.toList ++ (if argument.isEmpty then [] else '/' :: argument.toList))
