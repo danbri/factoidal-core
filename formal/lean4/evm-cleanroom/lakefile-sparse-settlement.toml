@@ -1,0 +1,16 @@
+name = "evm_cleanroom"
+version = "0.1.0"
+defaultTargets = ["evm-sparse-settlement-probe"]
+moreLeanArgs = ["-j1", "-M2048", "-s32768"]
+moreLeancArgs = ["-Dlean_initialize=lean_initialize_runtime_module"]
+
+[[lean_lib]]
+name = "EVMCleanroom"
+
+[[lean_exe]]
+name = "evm-sparse-settlement-probe"
+root = "EVMCleanroom.SparseSettlementProbe"
+
+[[lean_exe]]
+name = "evm-raw-signed"
+root = "EVMCleanroom.SignedTransactionCLI"
