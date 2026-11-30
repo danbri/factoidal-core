@@ -20,7 +20,7 @@ private def within (current limit : LabHygiene.Part) : Prop :=
 existing renderer ceilings for project and lab declarations.
 Does not say: that the upstream standard library codec is total. -/
 theorem native_ratchet :
-    within counts.lab LabHygiene.baseline.lab ∧ within counts.formal LabHygiene.baseline.formal := by
+    within counts.lab (_root_.baseline).lab ∧ within counts.formal (_root_.baseline).formal := by
   unfold within
   decide +kernel
 
