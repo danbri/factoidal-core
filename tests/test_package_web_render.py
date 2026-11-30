@@ -57,7 +57,9 @@ class PackageTests(unittest.TestCase):
         for module in ['WebRender', 'WebRenderRDF', 'WebRenderFont', 'WebDocument', 'RenderPlan']:
             put(lab + '/' + module + '.lean', b'import L4Factoidal.Nested\n')
         put('formal/lean4/L4Factoidal/Nested.lean', b'def nested := 1\n')
-        put(lab + '/web_render_shim.c', b'void init(){initialize_WebRenderRDF(1);initialize_WebRenderFont(1);initialize_WebDocument(1);}\n')
+        put(lab + '/web_render_shim.c',
+            b'void init(){initialize_WebRenderRDF(1);initialize_WebRenderFont(1);initialize_WebDocument(1);}\n'
+            b'#ifndef __EMSCRIPTEN__\nvoid plan(){initialize_RenderPlan(1);}\n#endif\n')
         put('formal/lean4/lean-toolchain', b'leanprover/lean4:v4.33.1\n')
         put('LICENSE', b'fixture license\n')
         wasm = b'\x00asm\x01\x00\x00\x00'

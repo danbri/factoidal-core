@@ -114,7 +114,8 @@ def source_closure(root: Path) -> set[str]:
                 visit(child)
     shim = read_regular(root, LAB + '/web_render_shim.c').decode()
     initializers = set(re.findall(r'initialize_([A-Za-z][A-Za-z0-9_]*)\s*\(\s*1\s*\)', shim))
-    if not initializers or not initializers.issubset({'WebRender', 'WebRenderRDF', 'WebRenderFont', 'WebDocument'}):
+    # The native shim also names RenderPlan, already a root for the separate Wasm plan.
+    if not initializers or not initializers.issubset({'WebRender', 'WebRenderRDF', 'WebRenderFont', 'WebDocument', 'RenderPlan'}):
         raise ValueError('Renderer initializer requires review')
     if not {'WebRenderRDF', 'WebRenderFont', 'WebDocument'}.issubset(initializers):
         raise ValueError('Browser profile requires RDF, font and document initializers')
