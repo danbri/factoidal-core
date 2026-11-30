@@ -136,13 +136,9 @@ async fn stream_navigation(
     directory: Option<&Path>,
 ) -> Result<Navigation<Fetched>> {
     let deadline = Instant::now() + NAVIGATION_TIMEOUT;
-    let mut answer = session.call(
-        "",
-        &json!({
-            "op":"navigation","action":"start","url":url,"method":"GET","initiator":initiator
-        }),
-        [1, 1],
-    )?;
+    let mut answer = session.call_network(json!({
+        "op":"navigation","action":"start","url":url,"method":"GET","initiator":initiator
+    }))?;
 
     for _ in 0..MAX_STEPS {
         if let Some(reason) = answer["fail"].as_str() {
@@ -213,11 +209,7 @@ async fn stream_navigation(
 }
 
 fn navigation_answer(session: &mut Session<'_>, id: u64, head: Value) -> Result<Value> {
-    session.call(
-        "",
-        &json!({"op":"navigation","action":"answer","id":id,"answer":head}),
-        [1, 1],
-    )
+    session.call_network(json!({"op":"navigation","action":"answer","id":id,"answer":head}))
 }
 
 async fn finish_stream(
@@ -304,7 +296,7 @@ async fn fetch(
 ) -> Result<Transfer> {
     start["op"] = json!(operation);
     start["action"] = json!("start");
-    let mut answer = session.call("", &start, [1, 1])?;
+    let mut answer = session.call_network(start)?;
     let mut bytes = Vec::new();
     let mut head = Value::Null;
     let mut binding = None;
@@ -365,11 +357,8 @@ async fn fetch(
             };
             (failure, Vec::new())
         });
-        answer = session.call(
-            "",
-            &json!({"op":operation,"action":"answer","id":id,"answer":head}),
-            [1, 1],
-        )?;
+        answer = session
+            .call_network(json!({"op":operation,"action":"answer","id":id,"answer":head}))?;
     }
     if let Some(id) = answer["id"].as_u64() {
         session.call(
@@ -385,6 +374,49 @@ async fn fetch(
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to a matching renderer with native cookie support"]
+    fn packaged_engine_merges_interleaved_cookie_updates_across_tabs() -> Result<()> {
+        let path = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = crate::engine::Engine::open(Path::new(&path))?;
+        let mut left = engine.session()?;
+        let mut right = engine.session()?;
+        let start = |session: &mut Session<'_>, op: &str, path: &str| -> Result<Value> {
+            let reply = session.call_network(json!({
+                "op":op,"action":"start","url":format!("https://a.example{path}"),
+                "documentURL":"https://a.example/page","kind":"image"
+            }))?;
+            assert_eq!(reply["wire"]["resolve"], true);
+            session.call_network(json!({
+                "op":op,"action":"answer","id":reply["id"],
+                "answer":{"addresses":["93.184.216.34"]}
+            }))
+        };
+        let first = start(&mut left, "navigation", "/first")?;
+        let second = start(&mut right, "navigation", "/second")?;
+        let set = |session: &mut Session<'_>, wire: &Value, cookie: &str| -> Result<()> {
+            let answer = session.call_network(json!({
+                "op":"navigation","action":"answer","id":wire["id"],
+                "answer":{"status":200,"headers":[["Set-Cookie",cookie]]}
+            }))?;
+            assert_eq!(answer["done"]["status"], 200);
+            assert!(answer.get("cookieJar").is_none());
+            Ok(())
+        };
+        set(&mut left, &first, "first=1; Path=/; Secure; HttpOnly")?;
+        set(&mut right, &second, "second=2; Path=/; Secure")?;
+        let reply = start(&mut right, "subresource", "/image")?;
+        let headers = reply["wire"]["headers"]
+            .as_array()
+            .ok_or("missing headers")?;
+        assert!(
+            headers
+                .iter()
+                .any(|h| h == &json!(["Cookie", "first=1; second=2"]))
+        );
+        Ok(())
+    }
 
     #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
@@ -439,7 +471,7 @@ mod tests {
         let worker = SocketWorker::launch_fixture(address)?;
         let peer = thread::spawn(move || -> io::Result<()> {
             const REPLIES: [(&str, &[u8]); 5] = [
-                ("/start", b"HTTP/1.1 302 Found\r\nLocation: /attachment\r\nContent-Disposition: attachment; filename=wrong.bin\r\nContent-Length: 4000\r\n\r\n"),
+                ("/start", b"HTTP/1.1 302 Found\r\nLocation: /attachment\r\nSet-Cookie: gate=one; Path=/attachment; HttpOnly\r\nContent-Disposition: attachment; filename=wrong.bin\r\nContent-Length: 4000\r\n\r\n"),
                 ("/attachment", b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Disposition: attachment; filename=out.bin\r\nContent-Length: 4\r\n\r\n\0\xff\0*"),
                 ("/truncated", b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=partial.bin\r\nContent-Length: 4\r\n\r\nx"),
                 ("/missing", b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nContent-Disposition: attachment; filename=refused.bin\r\nContent-Length: 7\r\n\r\nmissing"),
@@ -452,12 +484,22 @@ mod tests {
                 let mut line = String::new();
                 reader.read_line(&mut line)?;
                 assert_eq!(line, format!("GET {path} HTTP/1.1\r\n"));
+                let mut cookie = None;
                 while line != "\r\n" {
                     line.clear();
                     if reader.read_line(&mut line)? == 0 {
                         return Err(io::Error::other("incomplete fixture request"));
                     }
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.eq_ignore_ascii_case("cookie")
+                    {
+                        cookie = Some(value.trim().to_owned());
+                    }
                 }
+                assert_eq!(
+                    cookie.as_deref(),
+                    (path == "/attachment").then_some("gate=one")
+                );
                 socket.set_write_timeout(Some(Duration::from_secs(3)))?;
                 socket.write_all(reply)?;
                 if path == "/oversize" {

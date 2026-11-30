@@ -22,6 +22,7 @@ import WebScripts
 import WebAudioRun
 import L4Factoidal.Net.Subresource
 import L4Factoidal.Net.Navigation
+import L4Factoidal.Net.NativeHttpCookies
 import L4Factoidal.Net.TorSetting
 import L4Factoidal.Prim.Bytes
 import L4Factoidal.Rendering.SfntProfile
@@ -4352,6 +4353,18 @@ abbrev DocM (M : Type → Type) := ExceptT String (StateT Engine M)
   | .ok a => pure a
   | .error e => throw e
 
+private def nativeHttpCookies (request : JSON.Json) : Option Net.NativeHttpCookies.State := do
+  let .number time ← request.field? "cookieNow" | none
+  let now ← time.toNat?
+  let storage := str request "cookieJar"
+  let jar := if storage.isEmpty then {} else Net.Cookies.Jar.ofWire storage
+  return { now, jar }
+
+private def nativeCookieReply (out : JSON.Json) (jar : Option Net.Cookies.Jar) : String :=
+  match out, jar with
+  | .object fields, some j => (JSON.Json.object (fields ++ [("cookieJar", .string j.wire)])).toString
+  | _, _ => out.toString
+
 /-- An answer of op `subresource`: the request for the host to make, done, or failed. -/
 def subresourceJson : Net.Subresource.Out → JSON.Json
   | .wire id w => .object [("id", WebScripts.num id), ("wire", WebScripts.wireJson w)]
@@ -4381,12 +4394,17 @@ def subresourceOp (tab : Net.Subresource.Table) (request : JSON.Json) : Net.Subr
       | "use-credentials" => some true
       | _ => some false
     let (tab, o) := Net.Subresource.start tab page (str request "kind") (str request "url") doc policy cors
+    let o := (nativeHttpCookies request).elim o fun state => Net.NativeHttpCookies.resourceWire tab state o
     (tab, some o, (subresourceJson o).toString)
   | "answer" =>
     let id := match request.field? "id" with | some (.number n) => n.toNat?.getD 0 | _ => 0
     let (_, a) := WebScripts.netAnswer ((request.field? "answer").getD .null)
+    let cookies := nativeHttpCookies request
+    let updated := cookies.bind fun state => Net.NativeHttpCookies.resourceResponse tab state id a
     let (tab, o) := Net.Subresource.answer tab id a
-    (tab, some o, (subresourceJson o).toString)
+    let o := cookies.elim o fun state =>
+      Net.NativeHttpCookies.resourceWire tab { state with jar := updated.getD state.jar } o
+    (tab, some o, nativeCookieReply (subresourceJson o) updated)
   | "cancel" =>
     let id := match request.field? "id" with | some (.number n) => n.toNat?.getD 0 | _ => 0
     (Net.Subresource.cancel tab id, none, "{}")
@@ -4407,8 +4425,8 @@ chosen address), `referrerPolicy` (the initiator's; "" for the default), for a f
 `bodyBase64` and `bodyType`, and `tor` (`true`: Tor mode; every wire is marked `tor`, and every
 hop of one navigation has the partition of its first URL's origin, theorems
 `NavigationTheorems.Nav.start_tor`, `answer_tor`, `answer_partition`). `answer`: `id` and the
-host's `answer` to the wire. `cancel`: `id`. The host keeps the bytes and fields of the last
-answer; the wires carry no cookie (gap, issue 1060). -/
+host's `answer` to the wire. `cancel`: `id`. The native host supplies its
+session cookie state and clock on each step. -/
 def navigationOp (tab : Net.Navigation.Table) (request : JSON.Json) : Net.Navigation.Table × String :=
   match str request "action" with
   | "start" =>
@@ -4419,12 +4437,17 @@ def navigationOp (tab : Net.Navigation.Table) (request : JSON.Json) : Net.Naviga
       | _ => none
     let (tab, o) := Net.Navigation.start tab (str request "url") method (str request "initiator") policy body
       (str request "bodyType") (request.field? "tor" == some (.bool true))
+    let o := (nativeHttpCookies request).elim o fun state => Net.NativeHttpCookies.navigationWire tab state o
     (tab, (navigationJson o).toString)
   | "answer" =>
     let id := match request.field? "id" with | some (.number n) => n.toNat?.getD 0 | _ => 0
     let (_, a) := WebScripts.netAnswer ((request.field? "answer").getD .null)
+    let cookies := nativeHttpCookies request
+    let updated := cookies.bind fun state => Net.NativeHttpCookies.navigationResponse tab state id a
     let (tab, o) := Net.Navigation.answer tab id a
-    (tab, (navigationJson o).toString)
+    let o := cookies.elim o fun state =>
+      Net.NativeHttpCookies.navigationWire tab { state with jar := updated.getD state.jar } o
+    (tab, nativeCookieReply (navigationJson o) updated)
   | "cancel" =>
     let id := match request.field? "id" with | some (.number n) => n.toNat?.getD 0 | _ => 0
     (Net.Navigation.cancel tab id, "{}")
