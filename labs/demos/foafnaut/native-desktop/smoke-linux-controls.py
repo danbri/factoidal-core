@@ -5,7 +5,6 @@ import argparse
 from collections import Counter
 from contextlib import contextmanager
 import importlib.util
-from itertools import groupby
 import json
 import os
 from pathlib import Path
@@ -30,7 +29,6 @@ START = (18, 78, 148)
 LOWER = (40, 112, 64)
 CONSOLE = (20, 33, 61)
 SETTINGS_BORDER = (137, 149, 165)
-SETTINGS_LINKS = (bytes((0, 0, 238)), bytes((85, 26, 139)))
 SAVED_LINK = (26, 79, 160)
 SAVED_PAGE = (244, 244, 238)
 WARN = (211, 158, 0)
@@ -68,14 +66,29 @@ def has_colour(data, colour, minimum=16):
     return sum(pixels[i:i+3] == target for i in range(0, len(pixels), 3)) >= minimum
 
 
-def has_current_highlight(data):
+def current_highlight_pixels(data):
     # The Lean renderer draws orange at 45% opacity over white. The range
     # admits both encoded and linear blending on the software Vulkan surface.
     pixels = data[CONTENT_TOP * WIDTH * 3:]
-    return sum(
-        r >= 244 and 180 <= g <= 229 and 150 <= b <= 205 and r - g >= 15 and g - b >= 12
-        for r, g, b in zip(pixels[::3], pixels[1::3], pixels[2::3])
-    ) >= 12
+    return [
+        (i % WIDTH, CONTENT_TOP + i // WIDTH)
+        for i, (r, g, b) in enumerate(zip(pixels[::3], pixels[1::3], pixels[2::3]))
+        if r >= 244 and 180 <= g <= 229 and 150 <= b <= 205 and r - g >= 15 and g - b >= 12
+    ]
+
+
+def has_current_highlight(data):
+    return len(current_highlight_pixels(data)) >= 12
+
+
+def highlight_point(data, text_width):
+    pixels = current_highlight_pixels(data)
+    if len(pixels) < 12:
+        return None
+    xs, ys = zip(*pixels)
+    if max(xs) - min(xs) < text_width:
+        return None
+    return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
 
 
 def start_visible(data):
@@ -84,37 +97,6 @@ def start_visible(data):
 
 def console_visible(data):
     return colour_matches(data, WIDTH, 3, 450, CONTENT_TOP + 14, CONSOLE)
-
-
-def underlines(data, row, colours):
-    offset = row * WIDTH * 3
-    pixels = (data[i:i + 3] for i in range(offset, offset + WIDTH * 3, 3))
-    for linked, run in groupby(enumerate(pixels), lambda item: item[1] in colours):
-        if linked:
-            xs = [x for x, _ in run]
-            # An underline has a long solid run. Click inside the line of text.
-            if len(xs) >= 16:
-                yield xs[0], (xs[0] + xs[-1]) // 2, row - 2
-
-
-def settings_links(data):
-    # Browsing data is the final row of Settings. Its first link starts at
-    # the 24px body margin, and the second is to the right of the separator.
-    for row in range(HEIGHT - 1, CONTENT_TOP, -1):
-        links = list(underlines(data, row, SETTINGS_LINKS))
-        if len(links) >= 2 and 20 <= links[0][0] <= 32:
-            return links[0][1:], links[-1][1:]
-    return None
-
-
-def saved_row(data):
-    if not colour_matches(data, WIDTH, 3, WIDTH - 30, CONTENT_TOP + 20, SAVED_PAGE):
-        return None
-    colours = (bytes(SAVED_LINK),)
-    for row in range(CONTENT_TOP, HEIGHT):
-        for _, x, y in underlines(data, row, colours):
-            return x, y
-    return None
 
 
 def profile_has_visit_and_bookmark(profile, url, *, deleted=False):
@@ -290,21 +272,45 @@ def check_saved_lists(host, log, url, profile):
     def fixture_visible(label):
         visible(label, url, lambda data: True if start_visible(data) else None)
 
+    query = ""
+
+    def locate_link(address, text, text_width):
+        nonlocal query
+        # Find reveals the text in whatever portion of the page contains it.
+        # Closing Find leaves the page at that position and makes it clickable.
+        key("ctrl+f")
+        if query:
+            x11.command("xdotool", "key", "--clearmodifiers", "--repeat", str(len(query)),
+                        "--delay", "14", "BackSpace")
+        type_text(text)
+        query = text
+        point = visible(f"Find revealed {text} on {address}", address,
+                        lambda data: highlight_point(data, text_width))
+        def find_closed(data):
+            if not has_current_highlight(data) and (
+                address == "foafnaut:settings" or has_colour(data, SAVED_LINK)
+            ):
+                return True
+            return None
+
+        key("Escape")
+        visible(f"Find closed on {address}", address, find_closed)
+        return point
+
     visible("restarted blank browser", "about:blank", lambda _: True)
     assert profile_has_visit_and_bookmark(profile, url), "restart lost the named visit or bookmark"
     # Open history before revisiting the HTTPS fixture so its row has to come
     # from the previous browser process.
-    for index, destination in ((1, "foafnaut:history"), (0, "foafnaut:bookmarks")):
+    for name, text_width, destination in (
+        ("Saved history", 72, "foafnaut:history"), ("Bookmarks", 56, "foafnaut:bookmarks")
+    ):
         click((WIDTH - 18, 44))
         visible("Settings after restart", "foafnaut:settings",
                 lambda data: True if has_colour(data, SETTINGS_BORDER) else None)
-        x11.command("xdotool", "mousemove", "--window", window, "640", "400",
-                    "click", "--repeat", "24", "--delay", "14", "5")
-        links = wait_for(host, "both visible Settings browsing-data links",
-                         lambda: settings_links(x11.pixels_of(window, WIDTH, HEIGHT) or b""))
-        click(links[index])
-        row = visible(f"visible saved row in {destination}", destination, saved_row)
-        click(row)
+        click(locate_link("foafnaut:settings", name, text_width))
+        visible(f"opened {destination} from Settings", destination,
+                lambda data: True if has_colour(data, SAVED_LINK) else None)
+        click(locate_link(destination, "Native controls", 80))
         fixture_visible(f"revisited the fixture from {destination}")
     print("PASS: Settings links opened both saved lists and each saved row revisited the fixture after restart")
 
