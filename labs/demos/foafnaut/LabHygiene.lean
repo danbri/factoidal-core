@@ -49,6 +49,7 @@ import WebRenderScript
 import WebSelection
 import WebHistory
 import WebRoute
+import WebPodEndpoint
 import WebGesture
 import WebShell
 import WebPrint

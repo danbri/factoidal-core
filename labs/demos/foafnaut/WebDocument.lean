@@ -17,6 +17,7 @@ import WebEventLoop
 import WebHostContract
 import WebWasm
 import WebState
+import WebPodEndpoint
 import WebSparql
 import WebScripts
 import WebAudioRun
@@ -1276,6 +1277,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     return some (JSON.Json.object [("setting",.string (WebState.encodingSetting (str request "setting")))]).toString
   if op == "encodingChoices" then
     return some (JSON.Json.object [("html",.string (WebState.encodingChoicesHTML (str request "setting") (str request "locale")))]).toString
+  if op == "podSelection" then return some (← WebPodEndpoint.answer request)
   if op == "desktopSettingsPage" then
     let available : Net.TlsSetting.Availability :=
       {nativeRustls := request.field? "nativeRustls" == some (.bool true)}

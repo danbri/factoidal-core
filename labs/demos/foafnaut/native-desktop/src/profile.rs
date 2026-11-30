@@ -8,6 +8,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::engine::Session;
@@ -16,6 +17,16 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 // The same byte boundary as WebState.profileMaxBytes.
 const LIMIT: u64 = 16 * 1024 * 1024;
+// Device-only bootstrap, outside both the synced profile snapshot and the Guest pod.
+const POD_SELECTION: &str = "pod-selection.json";
+const POD_SELECTION_LIMIT: u64 = 16 * 1024;
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PodSelection {
+    Guest,
+    Configured { root: String, origin: String },
+}
 
 #[derive(Clone)]
 pub struct ProfileStore {
@@ -64,6 +75,32 @@ impl ProfileStore {
         Ok(answer)
     }
 
+    /// A trusted Settings effect writes the device-only selection. With no effect,
+    /// the same Lean decoder validates the saved record or selects Guest.
+    pub fn pod_selection(
+        &self,
+        page: &mut Session<'_>,
+        effect: Option<Value>,
+    ) -> Result<PodSelection> {
+        let _lease = self.take_lease()?;
+        let saved = self.read_file(POD_SELECTION, POD_SELECTION_LIMIT)?;
+        let write = effect.is_some();
+        let mut request = effect.unwrap_or_else(|| json!({"action":"read","record":saved}));
+        request["op"] = json!("podSelection");
+        let mut answer = page.call("", &request, [1, 1])?;
+        let selection = serde_json::from_value(answer["selection"].take())?;
+        if write {
+            self.replace_file(
+                POD_SELECTION,
+                answer["record"]
+                    .as_str()
+                    .ok_or("missing Lean pod selection record")?,
+                POD_SELECTION_LIMIT,
+            )?;
+        }
+        Ok(selection)
+    }
+
     pub fn visit(&self, page: &mut Session<'_>, url: &str, title: &str, from: &str) -> Result<()> {
         self.transact(
             page,
@@ -100,41 +137,49 @@ impl ProfileStore {
     }
 
     fn read(&self) -> io::Result<String> {
+        Ok(self.read_file("state.json", LIMIT)?.unwrap_or_default())
+    }
+
+    fn read_file(&self, name: &str, limit: u64) -> io::Result<Option<String>> {
         let file = match OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(self.directory.join("state.json"))
+            .open(self.directory.join(name))
         {
             Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
         check_file(&file)?;
-        let mut snapshot = String::new();
-        file.take(LIMIT + 1).read_to_string(&mut snapshot)?;
-        if snapshot.is_empty() || snapshot.len() as u64 > LIMIT {
-            return Err(io::Error::other("invalid browser profile snapshot size"));
+        let mut body = String::new();
+        file.take(limit + 1).read_to_string(&mut body)?;
+        if body.is_empty() || body.len() as u64 > limit {
+            return Err(io::Error::other("invalid private browser record size"));
         }
-        Ok(snapshot)
+        Ok(Some(body))
     }
 
     fn replace(&self, snapshot: &str) -> Result<()> {
-        if snapshot.is_empty() || snapshot.len() as u64 > LIMIT {
-            return Err("invalid browser profile snapshot effect size".into());
+        self.replace_file("state.json", snapshot, LIMIT)
+    }
+
+    fn replace_file(&self, name: &str, body: &str, limit: u64) -> Result<()> {
+        if body.is_empty() || body.len() as u64 > limit {
+            return Err("invalid private browser record effect size".into());
         }
         let time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
         let temporary = self
             .directory
-            .join(format!(".state-{}-{time}.tmp", std::process::id()));
+            .join(format!(".{name}-{}-{time}.tmp", std::process::id()));
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
             .open(&temporary)?;
         let result = (|| -> io::Result<()> {
-            file.write_all(snapshot.as_bytes())?;
+            file.write_all(body.as_bytes())?;
             file.sync_all()?;
-            fs::rename(&temporary, self.directory.join("state.json"))?;
+            fs::rename(&temporary, self.directory.join(name))?;
             File::open(&self.directory)?.sync_all()
         })();
         if result.is_err() {
@@ -275,6 +320,88 @@ mod tests {
             store.transact(&mut page, json!({"action":"read"}))?["bookmarks"],
             json!([])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn pod_selection_file_is_private_and_separate() -> Result<()> {
+        let profile = TemporaryProfile::create()?;
+        let store = &profile.0;
+        let _lease = store.take_lease()?;
+        assert_eq!(store.read_file(POD_SELECTION, POD_SELECTION_LIMIT)?, None);
+        store.replace("synced settings")?;
+        store.replace_file(POD_SELECTION, "first local record", POD_SELECTION_LIMIT)?;
+        let selected = store.directory.join(POD_SELECTION);
+        let mode = fs::metadata(&selected)?.mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(fs::read_to_string(&selected)?, "first local record");
+        let mut reader = File::open(&selected)?;
+        store.replace_file(POD_SELECTION, "replacement record", POD_SELECTION_LIMIT)?;
+        let mut previous = String::new();
+        reader.read_to_string(&mut previous)?;
+        assert_eq!(previous, "first local record");
+        assert!(
+            store
+                .replace_file(POD_SELECTION, "", POD_SELECTION_LIMIT)
+                .is_err()
+        );
+        assert!(store.replace_file(POD_SELECTION, "too large", 1).is_err());
+        assert_eq!(fs::read_to_string(&selected)?, "replacement record");
+        assert_eq!(store.read()?, "synced settings");
+        assert!(!store.directory.join("guest-pod").exists());
+        assert_eq!(fs::read_dir(&store.directory)?.count(), 3);
+
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&selected, fs::Permissions::from_mode(0o640))?;
+        assert!(store.read_file(POD_SELECTION, POD_SELECTION_LIMIT).is_err());
+        fs::set_permissions(&selected, fs::Permissions::from_mode(0o600))?;
+        let link = store.directory.join("linked-copy");
+        fs::hard_link(&selected, &link)?;
+        assert!(store.read_file(POD_SELECTION, POD_SELECTION_LIMIT).is_err());
+        fs::remove_file(&link)?;
+        fs::remove_file(&selected)?;
+        std::os::unix::fs::symlink(store.directory.join("state.json"), &selected)?;
+        assert!(store.read_file(POD_SELECTION, POD_SELECTION_LIMIT).is_err());
+        assert_eq!(store.read()?, "synced settings");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching libweb-render with podSelection"]
+    fn packaged_engine_persists_only_the_canonical_pod_choice() -> Result<()> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = crate::engine::Engine::open(std::path::Path::new(&library))?;
+        let profile = TemporaryProfile::create()?;
+        let store = &profile.0;
+        let mut page = engine.session()?;
+        assert_eq!(store.pod_selection(&mut page, None)?, PodSelection::Guest);
+        assert!(!store.directory.join(POD_SELECTION).exists());
+
+        let choose = |store: &ProfileStore, page: &mut Session<'_>, input: &str| {
+            store.pod_selection(page, Some(json!({"action":"storageRoot","argument":input})))
+        };
+        let chosen = choose(store, &mut page, "https://POD.example:443/profile/")?;
+        assert_eq!(
+            chosen,
+            PodSelection::Configured {
+                root: "https://pod.example/profile/".into(),
+                origin: "https://pod.example".into(),
+            }
+        );
+        let selected = store.directory.join(POD_SELECTION);
+        assert_eq!(
+            fs::read_to_string(&selected)?,
+            r#"{"format":"foafnaut-pod-selection-1","root":"https://pod.example/profile/"}"#
+        );
+        assert!(choose(store, &mut page, "http://pod.example/").is_err());
+        drop(page);
+
+        let mut page = engine.session()?;
+        assert_eq!(store.pod_selection(&mut page, None)?, chosen);
+        assert_eq!(choose(store, &mut page, "")?, PodSelection::Guest);
+        assert_eq!(store.pod_selection(&mut page, None)?, PodSelection::Guest);
+        assert!(!store.directory.join("state.json").exists());
+        assert!(!store.directory.join("guest-pod").exists());
         Ok(())
     }
 

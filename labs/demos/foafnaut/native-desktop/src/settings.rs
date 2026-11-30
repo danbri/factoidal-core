@@ -45,18 +45,22 @@ pub fn apply(
     };
     let refresh = effect["refreshSettings"] == true;
     let result = (|| -> Result<()> {
-        let mut answer = profile.transact(page, effect)?;
-        let theme = answer["shell"]["theme"].take();
-        if !theme.is_string() {
-            return Err("missing Lean chrome theme".into());
+        if effect["action"] == "storageRoot" {
+            profile.pod_selection(page, Some(effect))?;
+        } else {
+            let mut answer = profile.transact(page, effect)?;
+            let theme = answer["shell"]["theme"].take();
+            if !theme.is_string() {
+                return Err("missing Lean chrome theme".into());
+            }
+            *window_theme = theme;
         }
-        *window_theme = theme;
         if refresh {
             *html = source(page, true, window_theme)?.into();
         }
         Ok(())
     })();
     if let Err(error) = result {
-        eprintln!("Foafnaut could not change the chrome theme: {error}");
+        eprintln!("Foafnaut could not apply Settings: {error}");
     }
 }

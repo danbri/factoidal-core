@@ -1,4 +1,6 @@
 import WebRoute
+import L4Factoidal.JSON.Parser
+import L4Factoidal.JSON.Serialize
 
 /-! The browser's pod selection. An empty setting selects the private Guest
 pod. A configured pod uses the native HTTP client and its own credentials.
@@ -71,5 +73,88 @@ theorem rejects_different_origin (root request : WebRoute.Web) (url : String)
     !permits root "https://pod.example:8443/person/" &&
     !permits root "https://pod.example.evil.example/person/"
   | _ => false
+
+/-- The local selection record carries only the resolved address. No credential or
+pod resource appears in the record. Blank denotes the browser's built-in Guest. -/
+def canonicalRoot : Pod → String
+  | .guest => ""
+  | .configured root => root.url
+
+/-- A write must produce an address the same parser will accept on restart. -/
+def select (setting : String) : Except String Pod :=
+  match parse setting with
+  | .error error => .error error
+  | .ok proposed =>
+    let canonical := canonicalRoot proposed
+    match parse canonical with
+    | .error error => .error error
+    | .ok selected =>
+      if canonicalRoot selected = canonical then .ok selected
+      else .error "The pod address does not have a stable canonical form."
+
+theorem select_accepts_canonical {setting : String} {selected : Pod}
+    (h : select setting = .ok selected) :
+    ∃ canonical, parse canonical = .ok selected ∧ canonicalRoot selected = canonical := by
+  cases first : parse setting with
+  | error error => simp [select, first] at h
+  | ok proposed =>
+    cases second : parse (canonicalRoot proposed) with
+    | error error => simp [select, first, second] at h
+    | ok actual =>
+      by_cases canonical : canonicalRoot actual = canonicalRoot proposed
+      · have eq : actual = selected := by simpa [select, first, second, canonical] using h
+        subst selected
+        exact ⟨_, second, canonical⟩
+      · simp [select, first, second, canonical] at h
+
+private def format : String := "foafnaut-pod-selection-1"
+
+/-- Device-local bytes. This record is separate from the saved LWS Settings document. -/
+def record (pod : Pod) : String :=
+  (JSON.Json.object [("format",.string format),("root",.string (canonicalRoot pod))]).toString
+
+def readRecord (source : String) : Except String Pod := do
+  if source.utf8ByteSize > 16384 then throw "The local pod selection record is too large."
+  let some doc@(.object fields) := JSON.parseJson? source | throw "Invalid local pod selection record."
+  let some (.string address) := doc.field? "root" | throw "The local pod selection record has no root."
+  if fields.length != 2 || doc.field? "format" != some (.string format) then
+    throw "Unknown local pod selection record."
+  let pod ← select address
+  if canonicalRoot pod != address then throw "The saved pod address is not canonical."
+  return pod
+
+private def selection (pod : Pod) : JSON.Json :=
+  match pod with
+  | .guest => .object [("kind",.string "guest")]
+  | .configured root => .object [("kind",.string "configured"),("root",.string root.url),
+       ("origin",.string root.origin)]
+
+/-- The engine serves two pure commands. A select returns device-local record bytes
+for the owner process to store. A read accepts bytes or an absent record (Guest). -/
+def answer (request : JSON.Json) : Except String String := do
+  match request.field? "action" with
+  | some (.string "storageRoot") =>
+    let some (.string address) := request.field? "argument" | throw "Pod storage root required."
+    let pod ← select address
+    return (JSON.Json.object [("selection",selection pod),("record",.string (record pod))]).toString
+  | some (.string "read") =>
+    let pod ← match request.field? "record" with
+      | none | some .null => pure .guest
+      | some (.string bytes) => readRecord bytes
+      | _ => throw "Invalid local pod selection record."
+    return (JSON.Json.object [("selection",selection pod)]).toString
+  | _ => throw "Unknown pod selection action."
+
+#print axioms select_accepts_canonical
+
+#guard (readRecord (record .guest)).toOption == some .guest
+#guard match select "https://POD.example:443/profile/" with
+  | .ok pod => canonicalRoot pod == "https://pod.example/profile/" && (readRecord (record pod)).toOption == some pod
+  | .error _ => false
+#guard !(readRecord "{\"format\":\"foafnaut-pod-selection-1\",\"root\":\"https://POD.example/\"}").isOk
+#guard !(readRecord "{\"format\":\"other\",\"root\":\"\"}").isOk
+#guard (answer (.object [("action",.string "read")])).toOption ==
+  some "{\"selection\":{\"kind\":\"guest\"}}"
+#guard !(answer (.object [("action",.string "storageRoot"),("argument",.string "http://pod.example/")])).isOk
 
 end WebPodEndpoint

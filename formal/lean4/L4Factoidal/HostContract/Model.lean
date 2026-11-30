@@ -133,6 +133,7 @@ def ops : List OpSpec :=
     ⟨"shellLink", .query, []⟩, ⟨"shellRoute", .query, []⟩, ⟨"shellCommitFocus", .query, []⟩, ⟨"shellInfo", .query, []⟩,
     ⟨"shellPendingNavigation", .query, []⟩, ⟨"stateProfile", .query, []⟩,
     ⟨"findWindow", .query, [.keyboard]⟩, ⟨"desktopSettingsPage", .query, []⟩,
+    ⟨"podSelection", .query, []⟩,
     ⟨"keyTable", .query, [.keyboard]⟩, ⟨"findEdit", .query, [.keyboard]⟩,
     -- counters and host facts
     ⟨"frameWork", .counter, []⟩, ⟨"imageInfo", .counter, []⟩, ⟨"cpuInfo", .counter, []⟩,
@@ -150,7 +151,7 @@ def namesDistinct : List String → Bool
   | n :: ns => !ns.contains n && namesDistinct ns
 
 #guard namesDistinct opNames
-#guard opNames.length == 84
+#guard opNames.length == 85
 
 /-- The kind of an operation; an unknown one is treated as `state` (compared least). -/
 def kindOf (name : String) : Kind := ((opSpec? name).map (·.kind)).getD .state
@@ -179,6 +180,10 @@ theorem navigation_contract : kindOf "navigation" = .state ∧ needsOf "navigati
 Does not say: how the host isolates the Tor worker. -/
 theorem torSettingsNote_contract : kindOf "torSettingsNote" = .query ∧ needsOf "torSettingsNote" = [] := by decide
 
+/-- The pod selection question validates supplied bytes and asks for no host capability. -/
+theorem podSelection_contract : kindOf "podSelection" = .query ∧ needsOf "podSelection" = [] := by decide
+
+#print axioms podSelection_contract
 #print axioms torSettingsNote_contract
 #print axioms cookies_contract
 #print axioms shellCommitFocus_contract
