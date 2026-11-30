@@ -163,14 +163,19 @@ fn check_file(file: &File) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     struct TemporaryProfile(ProfileStore);
 
     impl TemporaryProfile {
         fn create() -> Result<Self> {
+            static NEXT_PROFILE: AtomicU64 = AtomicU64::new(0);
             let time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-            let directory = std::env::temp_dir()
-                .join(format!("foafnaut-profile-{}-{time}", std::process::id()));
+            let sequence = NEXT_PROFILE.fetch_add(1, Ordering::Relaxed);
+            let directory = std::env::temp_dir().join(format!(
+                "foafnaut-profile-{}-{time}-{sequence}",
+                std::process::id()
+            ));
             DirBuilder::new().mode(0o700).create(&directory)?;
             Ok(Self(ProfileStore { directory }))
         }
