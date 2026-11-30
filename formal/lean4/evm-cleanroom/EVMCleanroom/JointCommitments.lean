@@ -163,7 +163,7 @@ structure BlockHashChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
   digest : Nat
   computed : HeaderRLP.hash a child = .ok (wireBytes, digest)
   width : declared.size = 32
-  matches : digest = HeaderRLP.readNat #[declared] 0
+  digestMatches : digest = HeaderRLP.readNat #[declared] 0
 
 inductive BlockHashRefusal where
   | hashWidth
@@ -205,7 +205,7 @@ theorem blockHash_checked_source (a : Keccak.Acceptance) (c : SecpRecovery.Accep
     out.postMerge.joint.roots.transactions = HeaderRLP.field child 4 ∧
     out.postMerge.joint.roots.receipts = HeaderRLP.field child 5 ∧
     out.postMerge.joint.roots.logsBloom = HeaderRLP.field child 6 :=
-  ⟨out.computed, out.width, out.matches, out.postMerge.joint.ran,
+  ⟨out.computed, out.width, out.digestMatches, out.postMerge.joint.ran,
     out.postMerge.joint.stateMatches, out.postMerge.joint.txMatches,
     out.postMerge.joint.receiptMatches, out.postMerge.joint.bloomMatches⟩
 
