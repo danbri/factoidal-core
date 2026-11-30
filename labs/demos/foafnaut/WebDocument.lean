@@ -2,6 +2,7 @@ import WebRenderFontRequests
 import WebBundledFonts
 import L4Factoidal.Epub
 import L4Factoidal.DOM.OfXml
+import L4Factoidal.DOM.Forms
 import WebRenderScript
 import WebXslt
 import L4Factoidal.Syntax.IriResolve
@@ -867,8 +868,13 @@ def inspectIn (m : WebAccept.Mode) (dom : DOM.Dom) (url : String) (scripting : B
   let mut sheets : List JSON.Json := []
   let mut ds : List WebAccept.Diagnostic := []
   let mut mayHaveWebFonts := false
+  let mut hasForm := false
   for id in dom.treeOrder 0 do
     let n := dom.get id
+    if !hasForm && DOM.Forms.isHtml dom id ["input", "button", "textarea", "select"] &&
+        !(DOM.Dom.isHtmlElement n "input" && (attr n "type").toLower == "hidden") &&
+        (DOM.Forms.formOwner dom id).isSome && !DOM.Forms.disabledControl dom id then
+      hasForm := true
     if webFontHint && !mayHaveWebFonts && inlineStylesheet n then
       mayHaveWebFonts := sheetMayHaveWebFonts ((dom.textContent id).getD "")
     -- The host fetches the sheets of the screen and of print: it prints the page it shows.
@@ -890,6 +896,7 @@ def inspectIn (m : WebAccept.Mode) (dom : DOM.Dom) (url : String) (scripting : B
     | other => other
   let fontHint : List (String × JSON.Json) :=
     if mayHaveWebFonts then [("mayHaveWebFonts",.bool true)] else []
+  let formHint : List (String × JSON.Json) := if hasForm then [("hasForm",.bool true)] else []
   return (JSON.Json.object ([("nodes",(snapshot.field? "nodes").getD (.array [])),
     ("scripts",.array scripts),("modules",.number (toString modules)),
     -- An event handler content attribute (HTML §8.1.8.1) is page script too: `<body onload>`
@@ -897,7 +904,7 @@ def inspectIn (m : WebAccept.Mode) (dom : DOM.Dom) (url : String) (scripting : B
     ("handlers",.bool (scripting && hasHandlerAttributes dom)),
     ("stylesheets",.array sheets.reverse),("images",.array (← imageRequests dom base)),
     ("baseURL",.string base),("title",.string (documentTitle dom)),
-    ("icon",match iconURL dom base with | some url => .string url | none => .null)] ++ fontHint),ds ++ d)
+    ("icon",match iconURL dom base with | some url => .string url | none => .null)] ++ fontHint ++ formHint),ds ++ d)
 
 /-- The URLs of the sheets that the page's sheets import, at any depth through the sheets
 the request gives (`imported`), and that it does not give: what a host fetches next
@@ -955,7 +962,8 @@ has `diagnostics`, the skips (`WebAccept.Diagnostic.json`), when there are any. 
 that import others, `imports`: the URLs of the imported sheets the request does not give.
 With background images in its sheets or styles, `backgroundImages` (`{key,url}`).
 With `webFontHint: true`, `mayHaveWebFonts` says whether a sheet could contain a font-face rule.
-`tabTitleHint` asks for the bounded title used by a tab strip. -/
+`tabTitleHint` asks for the bounded title used by a tab strip. `hasForm` is included
+when the document has an enabled, visible-kind form control. -/
 def inspect (dom : DOM.Dom) (url : String) (request : JSON.Json := .object []) : Except String JSON.Json := do
   let webFontHint := request.field? "webFontHint" == some (.bool true)
   let (answer,ds) ← WebAccept.accept (WebAccept.mode request) fun m =>
@@ -1258,8 +1266,10 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     return some (JSON.Json.object [("setting",.string value),("name",.string (WebRenderScript.engineName value))]).toString
   if op == "scriptPlan" then
     let scripts := match request.field? "scripts" with | some (.number n) => n.toNat?.getD 0 | _ => 0
-    return some (WebRenderScript.plan (str request "setting") scripts (str request "host" "native")
-      (str request "unavailable") (str request "failure")).json.toString
+    let inputOnly := scripts == 0 && request.field? "formInput" == some (.bool true)
+    return some (if inputOnly then WebRenderScript.formInputPlan
+      else WebRenderScript.plan (str request "setting") scripts (str request "host" "native")
+        (str request "unavailable") (str request "failure")).json.toString
   -- The default encoding of pages that declare none (WebState.encodingSetting, the
   -- settings page section).
   if op == "encodingSetting" then
@@ -1271,7 +1281,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
       {nativeRustls := request.field? "nativeRustls" == some (.bool true)}
     let profile := request.field? "profile" == some (.bool true)
     let theme := (WebState.themeChoice (str request "theme")).getD "next"
-    let html := Net.TorSetting.withIsolationNote (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices)
+    let form := request.field? "storageRootForm" == some (.bool true)
+    let html := Net.TorSetting.withIsolationNote (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form)
     return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"
@@ -1419,6 +1430,25 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   -- link to it is that page's button; `search` is the search engine chosen in Settings.
   if op == "shellRoute" then
     let site : WebRoute.Site := {origin := str request "origin",pages := str request "pages",files := (request.field? "files" == some (.bool true)),outside := str request "outside"}
+    if let some form := request.field? "form" then
+      let document := str request "document"
+      let base := str request "base"
+      let method := str form "method"
+      let target := str form "target"
+      let url := str form "url"
+      let activated := request.field? "activated" == some (.bool true)
+      if request.field? "storageRootForm" == some (.bool true) then
+        if let some root := WebRoute.storageRootForm site document base url method target activated then
+          let preference : JSON.Json := .object [("action",.string "storageRoot"),
+            ("argument",.string root),("refreshSettings",.bool true)]
+          return some (JSON.Json.object [("route",.string "command"),("preference",preference)]).toString
+      let nat := fun (name : String) => match request.field? name with
+        | some (.number n) => n.toNat?.getD 0
+        | _ => 0
+      let some (route,change) := WebRoute.nativeFormRoute site document base url method target
+        activated (nat "active") (nat "tabs") | return some "{}"
+      let .object fields := WebShell.routeJson route | return some "{}"
+      return some (JSON.Json.object (fields ++ tabChangeFields change)).toString
     let route := match request.field? "address" with
       | some (.string address) => WebShell.routeAddress {site with outside := ""} (str request "base") address (str request "search")
       | _ => match request.field? "document" with

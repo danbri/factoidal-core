@@ -1585,12 +1585,18 @@ private def desktopTlsChoices (available : Net.TlsSetting.Availability) : String
 /-- Settings for the native renderer. Lean supplies the selected TLS choice and
 the choices offered by the reported transport capabilities. -/
 def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Bool)
-    (theme : String) (choices : List (String × String)) : String :=
+    (theme : String) (choices : List (String × String)) (storageRootForm : Bool := false) : String :=
   let appearance := if profile then
     let links := choices.map fun (id,label) =>
       if id == theme then s!"<strong aria-current=\"true\">{label}</strong>"
       else s!"<a href=\"foafnaut:theme/{id}\">{label}</a>"
     "<h2>Appearance</h2><p>" ++ " · ".intercalate links ++ "</p>"
+    else ""
+  let storage := if profile && storageRootForm then
+    "<h2>Storage</h2><p>Built-in Guest</p>" ++
+    "<form method=\"get\" action=\"foafnaut:settings\">" ++
+    "<label for=\"pod\">LWS storage root</label><input id=\"pod\" name=\"pod\" type=\"url\" maxlength=\"4096\"> " ++
+    "<button type=\"submit\">Apply storage root</button></form>"
     else ""
   let browsingData := if profile then
     "<h2>Browsing data</h2><p><a href=\"foafnaut:bookmarks\">Bookmarks</a> · " ++
@@ -1604,7 +1610,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   desktopTlsChoices available ++
   "<p>The Lean TLS choices require entering <code>" ++ Net.TlsSetting.confirmText ++ "</code>.</p>" ++
   "<label>Lean TLS confirmation <input type=\"text\" disabled></label></fieldset>" ++
-  "<!--foafnaut:tor-note--><p>Tor is off in this build.</p>" ++ browsingData ++ "</main></html>"
+  "<!--foafnaut:tor-note--><p>Tor is off in this build.</p>" ++ storage ++ browsingData ++ "</main></html>"
 
 #guard (desktopSettingsHTML {nativeRustls := true} true "next" []).contains "href=\"foafnaut:bookmarks\""
 #guard !(desktopSettingsHTML {nativeRustls := true} false "next" []).contains "href=\"foafnaut:history\""

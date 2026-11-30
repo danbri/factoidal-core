@@ -95,6 +95,7 @@ fn start_fixture(
         page,
         &Document::embedded(html, URL),
         1,
+        false,
         Viewport::unscaled(size),
     )?
     .ok_or("the engine declined to run the fixture scripts")?;
@@ -106,13 +107,14 @@ fn start_document(
     page: &mut Session<'_>,
     document: &Document,
     scripts: u64,
+    has_form: bool,
     viewport: Viewport,
 ) -> Result<Option<Value>, Box<dyn Error>> {
-    let plan = page.call(
-        "",
-        &json!({"op":"scriptPlan","setting":"","scripts":scripts,"host":"native"}),
-        viewport.size,
-    )?;
+    let mut request = json!({"op":"scriptPlan","setting":"","scripts":scripts,"host":"native"});
+    if has_form {
+        request["formInput"] = json!(true);
+    }
+    let plan = page.call("", &request, viewport.size)?;
     if !plan["run"]
         .as_bool()
         .ok_or("the engine returned no script decision")?
@@ -917,6 +919,7 @@ struct Tab<'a> {
     document: Document,
     title: String,
     scripting: ScriptWake,
+    has_form: bool,
     commands: Value,
     pending: Option<PendingPage<'a>>,
     console: console::Console<'a>,
@@ -962,6 +965,7 @@ impl<'a> Tab<'a> {
         let details = match known_scripts {
             Some(scripts) => document::Description {
                 scripts,
+                has_form: false,
                 tab_title: String::new(),
             },
             None => document.describe(&mut page, viewport.size)?,
@@ -973,6 +977,7 @@ impl<'a> Tab<'a> {
             &mut page,
             &document,
             details.scripts,
+            details.has_form,
             Viewport {
                 size: page_size,
                 ..viewport
@@ -997,6 +1002,7 @@ impl<'a> Tab<'a> {
             document,
             title: details.tab_title,
             scripting,
+            has_form: details.has_form,
             commands,
             pending: None,
             console,
@@ -1233,6 +1239,7 @@ fn show_document<'a>(
             document,
             title,
             scripting,
+            has_form,
             commands,
             pending,
             console,
@@ -1347,6 +1354,7 @@ fn show_document<'a>(
             window.wait_and_pump(wait);
         }
         let mut tab_intent = None;
+        let mut submission = None;
         while tab_intent.is_none()
             && let Some(mut event) = deferred_input.take().or_else(|| window.next())
         {
@@ -1532,28 +1540,41 @@ fn show_document<'a>(
             };
             // Both platform bridges send committed Unicode scalars as event 9.
             // The engine decides focus, default editing and event dispatch.
-            if event.kind == 9 {
-                if let Ok(scalar) = u32::try_from(event.a)
-                    && let Some(text) = char::from_u32(scalar)
+            let page_key = if event.kind == 9 {
+                u32::try_from(event.a)
+                    .ok()
+                    .and_then(char::from_u32)
+                    .map(|text| json!({"text":text.to_string()}))
+            } else if *has_form {
+                navigation::field_key(&event)
+                    .filter(|(key, _)| {
+                        matches!(key, 36 | 48 | 51 | 76 | 115 | 117 | 119 | 123..=126)
+                    })
+                    .map(|(key, modifiers)| json!({"mac":key,"modifiers":modifiers}))
+            } else {
+                None
+            };
+            if let Some(mut request) = page_key {
+                request["op"] = json!("scriptSession");
+                request["action"] = json!("key");
+                request["session"] = session.clone();
+                let mut turn = page.call("", &request, size)?;
+                validate_turn(&turn)?;
+                wake.observe(&turn)?;
+                report_page_errors(&document.url, &turn);
+                if chrome {
+                    dirty |= console.record(engine, page, console_context, &turn)?;
+                }
+                if let Some(updated) = turn.get("commands") {
+                    *commands = updated.clone();
+                    dirty = true;
+                }
+                if let Some(nav) = turn
+                    .as_object_mut()
+                    .and_then(|object| object.remove("navigate"))
                 {
-                    let turn = page.call(
-                        "",
-                        &json!({
-                            "op":"scriptSession","action":"key","session":session,
-                            "text":text.to_string()
-                        }),
-                        size,
-                    )?;
-                    validate_turn(&turn)?;
-                    wake.observe(&turn)?;
-                    report_page_errors(&document.url, &turn);
-                    if chrome {
-                        dirty |= console.record(engine, page, console_context, &turn)?;
-                    }
-                    if let Some(updated) = turn.get("commands") {
-                        *commands = updated.clone();
-                        dirty = true;
-                    }
+                    submission = Some((nav, true));
+                    break;
                 }
                 continue;
             }
@@ -1609,7 +1630,7 @@ fn show_document<'a>(
             if down {
                 last_pointer = Some(hit);
             }
-            let turn = page.call("", &request, size)?;
+            let mut turn = page.call("", &request, size)?;
             validate_turn(&turn)?;
             wake.observe(&turn)?;
             report_page_errors(&document.url, &turn);
@@ -1622,6 +1643,43 @@ fn show_document<'a>(
                 if measure && kind == "up" {
                     queued_releases.push(event.time);
                 }
+            }
+            if let Some(nav) = turn
+                .as_object_mut()
+                .and_then(|object| object.remove("navigate"))
+            {
+                submission = Some((nav, matches!(kind, "down" | "up")));
+                break;
+            }
+        }
+        if let Some((nav, activated)) = submission
+            && let Some(browser) = browser.as_mut()
+        {
+            match browser.form_input(page, &document.url, &document.base_url, nav, activated)? {
+                Some(navigation::LinkAction::Navigate(destination)) => {
+                    *pending = Some(begin_navigation(
+                        engine,
+                        page,
+                        browser,
+                        &document.url,
+                        title,
+                        profile.as_ref(),
+                        destination,
+                    )?);
+                    dirty = true;
+                }
+                Some(navigation::LinkAction::Tab(intent)) => tab_intent = Some(intent),
+                Some(navigation::LinkAction::Preference(effect)) if chrome => {
+                    settings::apply(
+                        page,
+                        profile.as_ref(),
+                        &mut window_theme,
+                        &mut document.html,
+                        effect,
+                    );
+                    dirty = true;
+                }
+                _ => {}
             }
         }
         if viewport
@@ -1675,8 +1733,13 @@ fn show_document<'a>(
                     size: page_size,
                     backing_scale,
                 };
-                let scripting =
-                    start_document(&mut next.session, &next.document, details.scripts, viewport)?;
+                let scripting = start_document(
+                    &mut next.session,
+                    &next.document,
+                    details.scripts,
+                    details.has_form,
+                    viewport,
+                )?;
                 let mut next_console = console::Console::default();
                 if chrome && let Some(turn) = &scripting {
                     next_console.record(
@@ -1690,10 +1753,16 @@ fn show_document<'a>(
                     )?;
                 }
                 let initial = page_scripting(scripting, &next.document.url)?;
-                Ok((next, initial, details.tab_title, next_console))
+                Ok((
+                    next,
+                    initial,
+                    details.tab_title,
+                    next_console,
+                    details.has_form,
+                ))
             });
             match result {
-                Ok((mut next, initial_scripting, tab_title, next_console)) => {
+                Ok((mut next, initial_scripting, tab_title, next_console, next_has_form)) => {
                     if !browser.finish_navigation(
                         page,
                         serial,
@@ -1725,6 +1794,7 @@ fn show_document<'a>(
                     *title = tab_title;
                     window.set_title(title);
                     *console = next_console;
+                    *has_form = next_has_form;
                     (*scripting, *commands) = initial_scripting;
                     wheel_motion = None;
                     dirty = true;
@@ -1842,8 +1912,14 @@ fn show_or_check<'a>(
     if let Some(window) = window {
         return show_document(engine, page, window, document, None, chrome);
     }
-    let scripts = document.describe(&mut page, SIZE)?.scripts;
-    let first = start_document(&mut page, &document, scripts, Viewport::unscaled(SIZE))?;
+    let description = document.describe(&mut page, SIZE)?;
+    let first = start_document(
+        &mut page,
+        &document,
+        description.scripts,
+        description.has_form,
+        Viewport::unscaled(SIZE),
+    )?;
     let empty_commands = Value::Array(Vec::new());
     let commands = first
         .as_ref()
@@ -1853,7 +1929,7 @@ fn show_or_check<'a>(
         "{}",
         json!({
             "url": document.url,
-            "scriptRan": first.is_some(),
+            "scriptRan": description.scripts != 0 && first.is_some(),
             "logs": first.as_ref().map(|turn| &turn["logs"]),
             "errors": first.as_ref().map(|turn| &turn["errors"]),
             "stylesheets": document.stylesheet_count(),
@@ -2199,7 +2275,7 @@ throw new Error('startup fixture');
         let engine = Engine::open(Path::new(&library))?;
         let mut page = engine.session()?;
         let document = Document::embedded(THROWING_PAGE, URL);
-        let initial = start_document(&mut page, &document, 1, Viewport::unscaled(SIZE))?
+        let initial = start_document(&mut page, &document, 1, false, Viewport::unscaled(SIZE))?
             .expect("fixture is scripted");
         let has_diagnostic = |turn: &Value, field: &str, message: &str| {
             turn[field]
@@ -2262,6 +2338,99 @@ throw new Error('startup fixture');
         check_turn(&up)?;
         let released = frame_at(&mut page, &document, &up["commands"], SIZE)?;
         assert_ne!(after_timer["data"], released["data"]);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching libweb-render"]
+    fn packaged_engine_dispatches_scriptless_get_forms() -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let viewport = Viewport::unscaled(SIZE);
+        let document = Document::embedded(
+            "<!doctype html><style>body{margin:0}input{width:160px;height:28px}button{width:160px;height:28px}</style><form method=get action='https://example.test/result'><input name=q><button>Go</button></form>",
+            URL,
+        );
+        let description = document.describe(&mut page, SIZE)?;
+        assert!(description.has_form);
+        assert_eq!(description.scripts, 0);
+        let empty = Document::embedded(
+            "<form></form><form><input disabled><input type=hidden></form>",
+            URL,
+        );
+        assert!(!empty.describe(&mut page, SIZE)?.has_form);
+        let first = start_document(&mut page, &document, 0, true, viewport)?
+            .ok_or("scriptless form has no input session")?;
+        assert!(first["nextWake"].is_null());
+        let session = &first["session"];
+        let browser = navigation::Browser::open(&mut page, URL, Some(1))?;
+        let mut hit = document.request(
+            &mut page,
+            &json!({"op":"nodeAt","url":URL,
+            "x":30,"y":13,"commands":first["commands"]}),
+            SIZE,
+        )?;
+        assert!(hit["node"].is_u64());
+        hit["op"] = json!("scriptSession");
+        hit["action"] = json!("pointer");
+        hit["session"] = session.clone();
+        hit["pointerType"] = json!("mouse");
+        hit["button"] = json!(0);
+        for (kind, buttons) in [("down", 1), ("up", 0)] {
+            hit["kind"] = json!(kind);
+            hit["buttons"] = json!(buttons);
+            check_turn(&page.call("", &hit, SIZE)?)?;
+        }
+        let typed = page.call(
+            "",
+            &json!({"op":"scriptSession","action":"key","session":session,
+            "text":"a & b"}),
+            SIZE,
+        )?;
+        check_turn(&typed)?;
+        let enter = page.call(
+            "",
+            &json!({"op":"scriptSession","action":"key","session":session,
+            "mac":36}),
+            SIZE,
+        )?;
+        let form = enter["navigate"].clone();
+        assert_eq!(form["url"], "https://example.test/result?q=a+%26+b");
+        let Some(navigation::LinkAction::Navigate(destination)) =
+            browser.form_input(&mut page, URL, URL, form, true)?
+        else {
+            return Err("form did not enter native navigation".into());
+        };
+        assert_eq!(destination.url, "https://example.test/result?q=a+%26+b");
+        assert_eq!(destination.initiator, URL);
+
+        let setting = page.call(
+            "",
+            &json!({"op":"desktopSettingsPage","profile":true,
+            "storageRootForm":true}),
+            SIZE,
+        )?;
+        let source = setting["source"]
+            .as_str()
+            .ok_or("missing Settings document")?;
+        assert!(source.contains("LWS storage root"));
+        assert!(source.contains("Built-in Guest"));
+        let ask = |page: &mut Session<'_>, document, active| {
+            page.call("", &json!({
+            "op":"shellRoute","document":document,"base":"foafnaut:settings","activated":active,
+            "storageRootForm":true,"active":0,"tabs":1,
+            "form":{"url":"foafnaut:settings?pod=https%3A%2F%2Fpod.example%2Fguest%2F","method":"get"}
+        }), SIZE)
+        };
+        assert!(ask(&mut page, URL, true)?["preference"].is_null());
+        assert!(ask(&mut page, "foafnaut:settings", false)?["preference"].is_null());
+        let effect = ask(&mut page, "foafnaut:settings", true)?;
+        assert_eq!(
+            effect["preference"],
+            json!({"action":"storageRoot","argument":"https://pod.example/guest/",
+            "refreshSettings":true})
+        );
         Ok(())
     }
 

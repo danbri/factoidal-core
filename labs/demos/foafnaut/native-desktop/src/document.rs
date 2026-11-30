@@ -58,6 +58,7 @@ struct WebFontPlan {
 #[derive(Clone)]
 pub struct Description {
     pub scripts: u64,
+    pub has_form: bool,
     pub tab_title: String,
 }
 
@@ -391,6 +392,7 @@ impl Document {
             .ok_or("the engine returned no tab title")?;
         Ok(Description {
             scripts: Self::count_scripts(reply)?,
+            has_form: reply["hasForm"] == true,
             tab_title: tab_title.to_owned(),
         })
     }
