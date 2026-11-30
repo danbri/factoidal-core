@@ -1,3 +1,4 @@
+mod console;
 mod document;
 mod download;
 mod engine;
@@ -377,7 +378,7 @@ fn frame_at(
         Viewport::unscaled(size),
         None,
         None,
-        None,
+        FrameDetails::default(),
     )
 }
 
@@ -483,6 +484,12 @@ impl WindowFind {
     }
 }
 
+#[derive(Default)]
+struct FrameDetails<'a> {
+    find: Option<&'a Value>,
+    diagnostics: bool,
+}
+
 fn frame_with_shell(
     page: &mut Session<'_>,
     document: &Document,
@@ -490,10 +497,13 @@ fn frame_with_shell(
     viewport: Viewport,
     shell: Option<Value>,
     wheel_motion: Option<i32>,
-    find: Option<&Value>,
+    details: FrameDetails<'_>,
 ) -> Result<Value, Box<dyn Error>> {
     prepare_fonts(page, document, commands, viewport, shell.as_ref())?;
     let mut request = json!({"url":document.url,"commands":commands,"checks":false});
+    if details.diagnostics {
+        request["diagnostics"] = json!(true);
+    }
     viewport.apply_scale(&mut request);
     if let Some(shell) = shell {
         request["shell"] = shell;
@@ -502,7 +512,7 @@ fn frame_with_shell(
             request["wheelMotion"] = json!(motion);
         }
     }
-    if let Some(find) = find {
+    if let Some(find) = details.find {
         request["find"] = find.clone();
     }
     let answer = document.request(page, &request, viewport.size)?;
@@ -872,6 +882,7 @@ struct Tab<'a> {
     scripting: ScriptWake,
     commands: Value,
     pending: Option<PendingPage<'a>>,
+    console: console::Console<'a>,
     viewport: Viewport,
 }
 
@@ -895,6 +906,7 @@ fn page_scripting(
 
 impl<'a> Tab<'a> {
     fn new(
+        engine: &'a Engine,
         mut page: Session<'a>,
         document: Document,
         known_scripts: Option<u64>,
@@ -929,6 +941,18 @@ impl<'a> Tab<'a> {
                 ..viewport
             },
         )?;
+        let mut console = console::Console::default();
+        if chrome && let Some(turn) = &initial {
+            console.record(
+                engine,
+                &mut page,
+                console::Context {
+                    url: &document.url,
+                    title: &details.tab_title,
+                },
+                turn,
+            )?;
+        }
         let (scripting, commands) = page_scripting(initial, &document.url)?;
         Ok(Self {
             page,
@@ -938,6 +962,7 @@ impl<'a> Tab<'a> {
             scripting,
             commands,
             pending: None,
+            console,
             viewport,
         })
     }
@@ -948,7 +973,7 @@ impl<'a> Tab<'a> {
         }
     }
 
-    fn resize(&mut self, viewport: Viewport) -> Result<(), Box<dyn Error>> {
+    fn resize(&mut self, engine: &'a Engine, viewport: Viewport) -> Result<(), Box<dyn Error>> {
         if self.viewport == viewport {
             return Ok(());
         }
@@ -976,6 +1001,21 @@ impl<'a> Tab<'a> {
             validate_turn(&resize)?;
             wake.observe(&resize)?;
             report_page_errors(&self.document.url, &resize);
+            if self
+                .browser
+                .as_ref()
+                .is_some_and(|browser| browser.chrome.is_some())
+            {
+                self.console.record(
+                    engine,
+                    &mut self.page,
+                    console::Context {
+                        url: &self.document.url,
+                        title: &self.title,
+                    },
+                    &resize,
+                )?;
+            }
             if let Some(updated) = resize.get("commands") {
                 self.commands = updated.clone();
             }
@@ -1003,7 +1043,7 @@ fn apply_tab_intent<'a>(
         TabChange::CloseWindow => return Ok(None),
         TabChange::Open { active } => {
             let blank = Document::embedded("", document::BLANK_URL);
-            let mut open = Tab::new(engine.session()?, blank, Some(0), true, viewport)?;
+            let mut open = Tab::new(engine, engine.session()?, blank, Some(0), true, viewport)?;
             if let Some(initial) = tabs.first().and_then(|tab| tab.browser.as_ref())
                 && let Some(browser) = &mut open.browser
             {
@@ -1102,6 +1142,7 @@ fn show_document<'a>(
     }
     let mut active = 0;
     let mut tabs = vec![Tab::new(
+        engine,
         page,
         document,
         known_scripts,
@@ -1140,7 +1181,7 @@ fn show_document<'a>(
             size,
             backing_scale,
         };
-        tabs[active].resize(viewport)?;
+        tabs[active].resize(engine, viewport)?;
         if chrome && dirty {
             sync_tab_strip(&mut tabs, active);
         }
@@ -1152,37 +1193,68 @@ fn show_document<'a>(
             scripting,
             commands,
             pending,
+            console,
             ..
         } = &mut tabs[active];
+        let console_context = console::Context {
+            url: &document.url,
+            title,
+        };
         let mut retry_present = false;
         if dirty {
             let frame_start = measure.then(Instant::now);
-            let viewport = Viewport {
-                size,
-                backing_scale,
-            };
             if chrome && let Some(browser) = browser.as_mut() {
-                find.refresh(page, document, commands, viewport, browser)?;
+                if console.view.is_some() {
+                    browser.set_find_shell(&Value::Null);
+                } else {
+                    find.refresh(page, document, commands, viewport, browser)?;
+                }
             }
             let shell = browser.as_ref().and_then(navigation::Browser::shell);
             let motion = wheel_motion.take();
-            let mut frame_answer = frame_with_shell(
-                page,
-                document,
-                commands,
-                viewport,
-                shell,
-                motion,
-                find.render(),
-            )?;
+            let mut frame_answer = if let Some(view) = &mut console.view {
+                let shell = shell.map(|mut shell| {
+                    shell["scroll"] = json!(view.scroll);
+                    shell
+                });
+                frame_with_shell(
+                    &mut view.page,
+                    &view.document,
+                    &json!([]),
+                    viewport,
+                    shell,
+                    motion,
+                    FrameDetails::default(),
+                )?
+            } else {
+                frame_with_shell(
+                    page,
+                    document,
+                    commands,
+                    viewport,
+                    shell,
+                    motion,
+                    FrameDetails {
+                        find: find.render(),
+                        diagnostics: chrome && !console.inspected,
+                    },
+                )?
+            };
             let scroll = frame_answer["scrollPosition"].as_u64();
             if motion.is_some() && scroll.is_none() {
                 return Err("the native wheel frame has no scroll position".into());
             }
-            if let Some(browser) = browser.as_mut() {
+            let links = if let Some(view) = &mut console.view {
+                if let Some(position) = scroll {
+                    view.scroll = position;
+                }
+                Value::Null
+            } else if let Some(browser) = browser.as_mut() {
                 browser.rendered_scroll(scroll);
-            }
-            let links = if browser.is_some() {
+                if chrome && !console.inspected {
+                    console.inspected = true;
+                    console.record(engine, page, console_context, &frame_answer)?;
+                }
                 frame_answer["webRender"]["links"].take()
             } else {
                 Value::Null
@@ -1267,7 +1339,8 @@ fn show_document<'a>(
                 }
                 continue;
             }
-            if find.open()
+            if console.view.is_none()
+                && find.open()
                 && let Some(request) = WindowFind::key(&event)
             {
                 let (handled, redraw) = find.apply(page, request)?;
@@ -1289,6 +1362,9 @@ fn show_document<'a>(
                 )? {
                     dirty |= outcome.redraw;
                     if let Some(action) = outcome.find {
+                        if console.view.is_some() {
+                            console.show(engine, page, console_context, "toggle")?;
+                        }
                         find.apply(page, json!({"action":action}))?;
                         if find.focused() {
                             browser.focus_find(&document.url);
@@ -1299,6 +1375,14 @@ fn show_document<'a>(
                     if outcome.address_focused && find.focused() {
                         let (_, redraw) = find.apply(page, json!({"action":"blur"}))?;
                         dirty |= redraw;
+                    }
+                    if let Some(action) = outcome.console {
+                        console.show(engine, page, console_context, action)?;
+                        browser.switch_away();
+                        dirty = true;
+                        down = false;
+                        last_pointer = None;
+                        break;
                     }
                     if let Some(tab) = outcome.tab {
                         tab_intent = Some(tab);
@@ -1336,8 +1420,20 @@ fn show_document<'a>(
                         event.kind = 14;
                     }
                 }
+                if console.view.is_some() {
+                    continue;
+                }
                 if !matches!(event.kind, 3 | 9) {
                     match browser.input(page, &document.url, &document.base_url, &event)? {
+                        Some(navigation::LinkAction::Console) if chrome => {
+                            console.show(engine, page, console_context, "open")?;
+                            browser.switch_away();
+                            dirty = true;
+                            down = false;
+                            last_pointer = None;
+                            break;
+                        }
+                        Some(navigation::LinkAction::Console) => {}
                         Some(navigation::LinkAction::Navigate(link)) => {
                             *pending = Some(begin_navigation(
                                 engine,
@@ -1386,6 +1482,9 @@ fn show_document<'a>(
                     validate_turn(&turn)?;
                     wake.observe(&turn)?;
                     report_page_errors(&document.url, &turn);
+                    if chrome {
+                        dirty |= console.record(engine, page, console_context, &turn)?;
+                    }
                     if let Some(updated) = turn.get("commands") {
                         *commands = updated.clone();
                         dirty = true;
@@ -1449,6 +1548,9 @@ fn show_document<'a>(
             validate_turn(&turn)?;
             wake.observe(&turn)?;
             report_page_errors(&document.url, &turn);
+            if chrome {
+                dirty |= console.record(engine, page, console_context, &turn)?;
+            }
             if let Some(updated) = turn.get("commands") {
                 *commands = updated.clone();
                 dirty = true;
@@ -1471,14 +1573,31 @@ fn show_document<'a>(
             let result = match result {
                 Ok(Navigation::Page(next)) => Ok(next),
                 Ok(Navigation::Download(download)) => {
-                    let end = match download.save() {
-                        Ok(()) => navigation::NavigationEnd::Stopped,
+                    let name = download.name.clone();
+                    let url = download.url.clone();
+                    let (end, severity, message) = match download.save() {
+                        Ok(()) => (
+                            navigation::NavigationEnd::Stopped,
+                            "info",
+                            format!("Saved {name}"),
+                        ),
                         Err(error) => {
                             eprintln!("Foafnaut download failed: {error}");
-                            navigation::NavigationEnd::Failed
+                            (
+                                navigation::NavigationEnd::Failed,
+                                "error",
+                                format!("Could not save {name}: {error}"),
+                            )
                         }
                     };
-                    dirty |= browser.finish_navigation(page, serial, &document.url, end)?;
+                    if browser.finish_navigation(page, serial, &document.url, end)? {
+                        dirty = true;
+                        if chrome {
+                            console.record(engine, page, console_context, &json!({
+                                "diagnostics":[{"severity":severity,"message":message,"feature":"download","where":url}]
+                            }))?;
+                        }
+                    }
                     continue;
                 }
                 Err(error) => Err(error),
@@ -1493,11 +1612,23 @@ fn show_document<'a>(
                 };
                 let scripting =
                     start_document(&mut next.session, &next.document, details.scripts, viewport)?;
+                let mut next_console = console::Console::default();
+                if chrome && let Some(turn) = &scripting {
+                    next_console.record(
+                        engine,
+                        &mut next.session,
+                        console::Context {
+                            url: &next.document.url,
+                            title: &details.tab_title,
+                        },
+                        turn,
+                    )?;
+                }
                 let initial = page_scripting(scripting, &next.document.url)?;
-                Ok((next, initial, details.tab_title))
+                Ok((next, initial, details.tab_title, next_console))
             });
             match result {
-                Ok((mut next, initial_scripting, tab_title)) => {
+                Ok((mut next, initial_scripting, tab_title, next_console)) => {
                     if !browser.finish_navigation(
                         page,
                         serial,
@@ -1527,6 +1658,7 @@ fn show_document<'a>(
                     *document = next.document;
                     *page = next.session;
                     *title = tab_title;
+                    *console = next_console;
                     (*scripting, *commands) = initial_scripting;
                     wheel_motion = None;
                     dirty = true;
@@ -1549,6 +1681,17 @@ fn show_document<'a>(
             && let Some(turn) = wake.advance(page, session, size)?
         {
             report_page_errors(&document.url, &turn);
+            if chrome {
+                dirty |= console.record(
+                    engine,
+                    page,
+                    console::Context {
+                        url: &document.url,
+                        title,
+                    },
+                    &turn,
+                )?;
+            }
             if let Some(updated) = turn.get("commands") {
                 *commands = updated.clone();
                 dirty = true;
@@ -1790,6 +1933,130 @@ mod tests {
 
     #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching libweb-render"]
+    fn packaged_engine_console_draws_diagnostics_and_restores_page() -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut tab = Tab::new(
+            &engine,
+            engine.session()?,
+            Document::embedded(
+                "<title>Console fixture</title><p>Page content</p><script>console.warn('<tag>'); throw new Error('fixture error')</script>",
+                URL,
+            ),
+            None,
+            true,
+            Viewport::unscaled(SIZE),
+        )?;
+        let context = console::Context {
+            url: &tab.document.url,
+            title: &tab.title,
+        };
+        let browser = tab.browser.as_mut().unwrap();
+        let clipboard = Clipboard(RefCell::new(String::new()));
+        let before = frame_at(&mut tab.page, &tab.document, &tab.commands, SIZE)?;
+        let menu = Event {
+            kind: 10,
+            a: 40,
+            ..Event::default()
+        };
+        let action = browser
+            .address_input(&mut tab.page, URL, URL, &menu, &clipboard)?
+            .and_then(|outcome| outcome.console)
+            .ok_or("console menu ignored")?;
+        tab.console.show(&engine, &mut tab.page, context, action)?;
+        let view = tab.console.view.as_mut().ok_or("console did not open")?;
+        assert!(view.document.html.contains("Console fixture"));
+        assert!(view.document.html.contains("&lt;tag&gt;"));
+        assert!(view.document.html.contains("fixture error"));
+        assert!(view.document.html.contains("page warn"));
+        let scene = frame_at(&mut view.page, &view.document, &json!([]), SIZE)?;
+        assert_ne!(scene["data"], before["data"]);
+
+        let mut other = console::Console::default();
+        other.show(&engine, &mut tab.page, context, "open")?;
+        assert!(
+            other
+                .view
+                .as_ref()
+                .unwrap()
+                .document
+                .html
+                .contains("Nothing was logged")
+        );
+        let partial = tab.page.call(
+            "<link rel=stylesheet href=missing.css><p>Visible fallback</p>",
+            &json!({
+                "url": URL, "liberal": true, "diagnostics": true, "checks": false,
+                "shell": browser.shell(), "nativeScroll": true,
+            }),
+            SIZE,
+        )?;
+        let links = partial["webRender"]["links"].clone();
+        let link = links
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|link| link[1] == "foafnaut:console")
+            .ok_or("partial page has no console link")?;
+        let (x, y) = (
+            link[2].as_f64().unwrap() as i32 + 2,
+            link[3].as_f64().unwrap() as i32 + 2,
+        );
+        browser.shown(links, SIZE);
+        assert!(
+            browser
+                .input(
+                    &mut tab.page,
+                    URL,
+                    URL,
+                    &Event {
+                        kind: 2,
+                        a: x,
+                        b: y,
+                        ..Event::default()
+                    }
+                )?
+                .is_none()
+        );
+        assert!(matches!(
+            browser.input(
+                &mut tab.page,
+                URL,
+                URL,
+                &Event {
+                    kind: 4,
+                    a: x,
+                    b: y,
+                    flags: 1 << 8,
+                    ..Event::default()
+                }
+            )?,
+            Some(navigation::LinkAction::Console)
+        ));
+        assert!(
+            tab.console
+                .record(&engine, &mut tab.page, context, &partial)?
+        );
+        assert!(
+            tab.console
+                .view
+                .as_ref()
+                .unwrap()
+                .document
+                .html
+                .contains("System error")
+        );
+        tab.console.show(&engine, &mut tab.page, context, action)?;
+        assert!(tab.console.view.is_none());
+        let restored = frame_at(&mut tab.page, &tab.document, &tab.commands, SIZE)?;
+        assert_eq!(before["data"], restored["data"]);
+        assert_eq!(browser.history.url.as_deref(), Some(URL));
+        assert!(tab.scripting.is_some());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching libweb-render"]
     fn packaged_engine_page_errors_preserve_render_timers_and_pointer() -> Result<(), Box<dyn Error>>
     {
         const THROWING_PAGE: &str = r#"<!doctype html>
@@ -2010,7 +2277,7 @@ throw new Error('startup fixture');
             viewport,
             browser.shell(),
             None,
-            None,
+            FrameDetails::default(),
         )?;
         assert!(before["scrollPosition"].is_null());
 
@@ -2021,7 +2288,7 @@ throw new Error('startup fixture');
             viewport,
             browser.shell(),
             Some(-4000),
-            None,
+            FrameDetails::default(),
         )?;
         let position = after["scrollPosition"]
             .as_u64()
@@ -2055,7 +2322,7 @@ throw new Error('startup fixture');
             viewport,
             browser.shell(),
             Some(4000),
-            None,
+            FrameDetails::default(),
         )?;
         assert_eq!(top["scrollPosition"], 0);
         assert_eq!(top["data"], before["data"]);
@@ -2098,7 +2365,7 @@ throw new Error('startup fixture');
                 Viewport::unscaled(SIZE),
                 browser.shell(),
                 None,
-                None,
+                FrameDetails::default(),
             )
         };
         let original = draw(&browser, &mut page)?;
@@ -2227,7 +2494,10 @@ throw new Error('startup fixture');
             viewport,
             browser.shell(),
             None,
-            find.render(),
+            FrameDetails {
+                find: find.render(),
+                ..FrameDetails::default()
+            },
         )?;
         find.apply(&mut page, json!({"action":"input","key":36,"modifiers":0}))?;
         find.refresh(&mut page, &document, &commands, viewport, &mut browser)?;
@@ -2245,7 +2515,10 @@ throw new Error('startup fixture');
             viewport,
             browser.shell(),
             None,
-            find.render(),
+            FrameDetails {
+                find: find.render(),
+                ..FrameDetails::default()
+            },
         )?;
         assert_ne!(result["data"], cleared["data"]);
         Ok(())
@@ -2270,7 +2543,7 @@ throw new Error('startup fixture');
             Viewport::unscaled(SIZE),
             browser.shell(),
             None,
-            None,
+            FrameDetails::default(),
         )?;
         assert_eq!(browser.page_size(&mut page, SIZE)?, [480, 201]);
         assert_ne!(flat["data"], framed["data"]);
@@ -2340,6 +2613,7 @@ throw new Error('startup fixture');
         let engine = Engine::open(Path::new(&library))?;
         let viewport = Viewport::unscaled([900, 360]);
         let first = Tab::new(
+            &engine,
             engine.session()?,
             Document::embedded(
                 "<title>  First tab  </title><body style=margin:0><a href='https://example.net/'>Open link</a>",
@@ -2362,7 +2636,7 @@ throw new Error('startup fixture');
                 viewport,
                 browser.shell(),
                 None,
-                None,
+                FrameDetails::default(),
             )?;
             browser.shown(frame["webRender"]["links"].clone(), viewport.size);
             Ok(())
