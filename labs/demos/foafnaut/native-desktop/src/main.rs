@@ -4,9 +4,7 @@ mod gpu;
 mod http1;
 mod navigation;
 mod network;
-#[cfg(test)]
 mod socket_http1;
-#[cfg(test)]
 mod tls;
 mod window;
 
