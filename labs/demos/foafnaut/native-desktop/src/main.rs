@@ -2937,7 +2937,34 @@ throw new Error('startup fixture');
             },
         )?;
         assert_eq!(top["scrollPosition"], 0);
-        assert_eq!(top["data"], before["data"]);
+        assert!(
+            top["data"] != before["data"],
+            "the wheel frame should show the indicator at the top"
+        );
+        browser.rendered_scroll(top["scrollPosition"].as_u64());
+        browser.shown(
+            top["nativeLinkFrame"]
+                .as_u64()
+                .ok_or("missing top link frame")?,
+            SIZE,
+        );
+        let resting = frame_with_shell(
+            &mut page,
+            &document,
+            &commands,
+            viewport,
+            browser.shell(),
+            None,
+            FrameDetails {
+                link_frame: Some(browser.link_frame()),
+                ..FrameDetails::default()
+            },
+        )?;
+        assert!(resting["scrollPosition"].is_null());
+        assert!(
+            resting["data"] == before["data"],
+            "the untouched top frame should match the original"
+        );
         Ok(())
     }
 
