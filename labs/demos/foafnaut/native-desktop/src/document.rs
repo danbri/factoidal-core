@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::download::Navigation;
 use crate::engine::{Engine, Session};
 use crate::network;
 
@@ -150,8 +151,11 @@ impl Document {
         url: &str,
         initiator: &str,
         background: bool,
-    ) -> Result<Document> {
-        let fetched = network::navigation(session, url, initiator, background).await?;
+    ) -> Result<Navigation<Self>> {
+        let fetched = match network::navigation(session, url, initiator, background).await? {
+            Navigation::Page(page) => page,
+            Navigation::Download(download) => return Ok(Navigation::Download(download)),
+        };
         let html = engine.decode_document(&fetched.bytes, &fetched.content_type)?;
         if u64::try_from(html.len())? > SOURCE_LIMIT {
             return Err("decoded HTML exceeds 16 MiB".into());
@@ -169,7 +173,7 @@ impl Document {
             description: None,
         };
         document.load_external(session, background).await?;
-        Ok(document)
+        Ok(Navigation::Page(document))
     }
 
     async fn load_external(&mut self, session: &mut Session<'_>, background: bool) -> Result<()> {

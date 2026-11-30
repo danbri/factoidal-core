@@ -1,4 +1,5 @@
 mod document;
+mod download;
 mod engine;
 mod gpu;
 mod http1;
@@ -16,6 +17,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
 use document::Document;
+use download::Navigation;
 use engine::{DeviceLimits, Engine, FontRequest, Session};
 use gpu::{Gpu, Scene};
 use serde_json::{Value, json};
@@ -755,7 +757,8 @@ fn show_fixture(
     )
 }
 
-type PageLoad<'a> = Pin<Box<dyn Future<Output = Result<LoadedPage<'a>, Box<dyn Error>>> + 'a>>;
+type PageLoad<'a> =
+    Pin<Box<dyn Future<Output = Result<Navigation<LoadedPage<'a>>, Box<dyn Error>>> + 'a>>;
 
 struct LoadedPage<'a> {
     document: Document,
@@ -766,7 +769,7 @@ struct LoadedPage<'a> {
 async fn load_page<'a>(
     engine: &'a Engine,
     destination: navigation::Destination,
-) -> Result<LoadedPage<'a>, Box<dyn Error>> {
+) -> Result<Navigation<LoadedPage<'a>>, Box<dyn Error>> {
     let mut session = engine.session()?;
     let document = match destination.page.as_deref() {
         Some("settings") => {
@@ -788,7 +791,7 @@ async fn load_page<'a>(
             Document::embedded("", document::BLANK_URL)
         }
         None => {
-            Document::navigate(
+            match Document::navigate(
                 engine,
                 &mut session,
                 &destination.url,
@@ -796,13 +799,17 @@ async fn load_page<'a>(
                 true,
             )
             .await?
+            {
+                Navigation::Page(document) => document,
+                Navigation::Download(download) => return Ok(Navigation::Download(download)),
+            }
         }
     };
-    Ok(LoadedPage {
+    Ok(Navigation::Page(LoadedPage {
         document,
         session,
         destination,
-    })
+    }))
 }
 
 type ScriptWake = Option<(Value, Wake)>;
@@ -1398,22 +1405,36 @@ fn show_document<'a>(
         {
             let serial = load.serial;
             *pending = None;
-            match result {
-                Ok(mut next) => {
-                    // The window may have been resized while the transfer was pending.
-                    let details = next.document.describe(&mut next.session, size)?;
-                    let page_size = browser.page_size(&mut next.session, size)?;
-                    let viewport = Viewport {
-                        size: page_size,
-                        backing_scale,
+            let result = match result {
+                Ok(Navigation::Page(next)) => Ok(next),
+                Ok(Navigation::Download(download)) => {
+                    let end = match download.save() {
+                        Ok(()) => navigation::NavigationEnd::Stopped,
+                        Err(error) => {
+                            eprintln!("Foafnaut download failed: {error}");
+                            navigation::NavigationEnd::Failed
+                        }
                     };
-                    let initial = start_document(
-                        &mut next.session,
-                        &next.document,
-                        details.scripts,
-                        viewport,
-                    )?;
-                    let initial_scripting = page_scripting(initial, &next.document.url)?;
+                    dirty |= browser.finish_navigation(page, serial, &document.url, end)?;
+                    continue;
+                }
+                Err(error) => Err(error),
+            };
+            let result = result.and_then(|mut next| {
+                // The window may have been resized while the transfer was pending.
+                let details = next.document.describe(&mut next.session, size)?;
+                let page_size = browser.page_size(&mut next.session, size)?;
+                let viewport = Viewport {
+                    size: page_size,
+                    backing_scale,
+                };
+                let scripting =
+                    start_document(&mut next.session, &next.document, details.scripts, viewport)?;
+                let initial = page_scripting(scripting, &next.document.url)?;
+                Ok((next, initial, details.tab_title))
+            });
+            match result {
+                Ok((mut next, initial_scripting, tab_title)) => {
                     if !browser.finish_navigation(
                         page,
                         serial,
@@ -1432,7 +1453,7 @@ fn show_document<'a>(
                     window.set_history(browser.history.can_back, browser.history.can_forward);
                     *document = next.document;
                     *page = next.session;
-                    *title = details.tab_title;
+                    *title = tab_title;
                     (*scripting, *commands) = initial_scripting;
                     wheel_motion = None;
                     dirty = true;
@@ -1515,7 +1536,15 @@ fn open_url(
 ) -> Result<(), Box<dyn Error>> {
     let engine = Engine::open(library)?;
     let mut page = engine.session()?;
-    let document = pollster::block_on(Document::navigate(&engine, &mut page, url, "", false))?;
+    let document = match pollster::block_on(Document::navigate(&engine, &mut page, url, "", false))?
+    {
+        Navigation::Page(document) => document,
+        Navigation::Download(download) if chrome => {
+            download.save()?;
+            Document::embedded("", document::BLANK_URL)
+        }
+        Navigation::Download(_) => return Err("the response is a download".into()),
+    };
     show_or_check(&engine, page, document, window, chrome)
 }
 
@@ -1823,7 +1852,10 @@ throw new Error('startup fixture');
         assert_eq!(typed["route"], "page");
         assert_eq!(typed["url"], destination.url);
 
-        let mut loaded = pollster::block_on(load_page(&engine, destination))?;
+        let Navigation::Page(mut loaded) = pollster::block_on(load_page(&engine, destination))?
+        else {
+            return Err("Settings returned a file download".into());
+        };
         assert!(loaded.document.html.contains("value=\"1a\" checked"));
         assert!(loaded.document.html.contains("value=\"3a\" disabled"));
         assert!(loaded.document.html.contains("value=\"3b\" disabled"));
