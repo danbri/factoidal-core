@@ -18,7 +18,7 @@ fixture="$desktop/fixtures/https-acceptance"
 docker build --platform linux/amd64 -f "$fixture/Containerfile" -t "$image" "$fixture"
 tar --format=ustar -cf - \
   -C "$directory" "$archive" \
-  -C "$desktop" run-https-acceptance-isolated.sh smoke-linux-https-acceptance.py \
+  -C "$desktop" run-https-acceptance-isolated.sh smoke-linux-https-acceptance.py https_acceptance.py \
   serve-https-acceptance.py fixtures/https-acceptance |
   docker run --rm -i --platform linux/amd64 --network none --cap-add NET_ADMIN \
     -e FOAFNAUT_NATIVE_GPU_TRACE=1 "$image" bash -ec '

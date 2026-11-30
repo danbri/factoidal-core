@@ -32,7 +32,7 @@ podman build --platform linux/amd64 \
 tar --format=ustar -cf - \
   -C "$archive_dir" foafnaut-native-linux-x86_64.tar.gz \
   -C "$PWD/$desktop" run-https-acceptance-isolated.sh \
-  smoke-linux-https-acceptance.py serve-https-acceptance.py fixtures/https-acceptance |
+  smoke-linux-https-acceptance.py https_acceptance.py serve-https-acceptance.py fixtures/https-acceptance |
 podman run --rm -i --platform linux/amd64 --network none --cap-add NET_ADMIN \
   localhost/foafnaut-https-acceptance:ubuntu24 bash -ec '
     mkdir -p /tmp/foafnaut-acceptance

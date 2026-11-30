@@ -1,0 +1,62 @@
+"""Shared frame and pixel checks for the native HTTPS fixture."""
+
+import json
+import time
+
+
+LINK_X, LINK_Y = 165, 45
+FIRST = ((LINK_X, LINK_Y, (176, 48, 48)), (75, 85, (32, 80, 160)))
+SECOND = ((140, 30, (40, 112, 64)),)
+
+
+def wait_for(host, label, probe):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if host.poll() is not None:
+            raise RuntimeError(f"Foafnaut exited while waiting for {label}")
+        answer = probe()
+        if answer is not None:
+            return answer
+        time.sleep(0.1)
+    raise RuntimeError(f"Timed out waiting for {label}")
+
+
+def shown_frame(log, url, after):
+    for line in reversed(log.read_text(errors="replace").splitlines()):
+        try:
+            value = json.loads(line)
+        except ValueError:
+            continue
+        if (
+            isinstance(value, dict)
+            and value.get("type") == "foafnaut-native-frame"
+            and value.get("presented") is True
+            and value.get("url") == url
+            and value["frame"] > after
+        ):
+            return value
+    return None
+
+
+def colour_matches(data, width, channels, x, y, expected):
+    start = (x + y * width) * channels
+    pixel = data[start : start + 3]
+    return len(pixel) == 3 and sum((a - b) ** 2 for a, b in zip(pixel, expected)) <= 12
+
+
+def find_page_top(data, width, height, channels):
+    # The blue image starts immediately after the 60-pixel red link.
+    for top in range(height - 120 + 1):
+        if (
+            colour_matches(data, width, channels, 100, top + 60, FIRST[1][2])
+            and colour_matches(data, width, channels, 100, top + 59, FIRST[0][2])
+            and all(colour_matches(data, width, channels, x, top + y, rgb)
+                    for x, y, rgb in FIRST)
+        ):
+            return top
+    return None
+
+
+def second_page_matches(data, width, channels, top):
+    return all(colour_matches(data, width, channels, x, top + y, rgb)
+               for x, y, rgb in SECOND)

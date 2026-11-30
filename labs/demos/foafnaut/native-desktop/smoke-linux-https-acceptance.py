@@ -3,35 +3,22 @@
 
 import argparse
 from collections import Counter
-import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
-import time
 from urllib.parse import urljoin, urlsplit
+
+from https_acceptance import (
+    LINK_X, LINK_Y, find_page_top, second_page_matches, shown_frame, wait_for,
+)
 
 
 WIDTH, HEIGHT = 480, 240
-LINK_X, LINK_Y = 165, 45
-FIRST = ((LINK_X, LINK_Y, (176, 48, 48)), (75, 85, (32, 80, 160)))
-SECOND = ((140, 30, (40, 112, 64)),)
 
 
 def command(*args):
     return subprocess.run(args, capture_output=True, timeout=3, check=True).stdout
-
-
-def wait_for(host, label, probe):
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        if host.poll() is not None:
-            raise RuntimeError(f"Foafnaut exited while waiting for {label}")
-        answer = probe()
-        if answer is not None:
-            return answer
-        time.sleep(0.1)
-    raise RuntimeError(f"Timed out waiting for {label}")
 
 
 def visible_window(host):
@@ -45,23 +32,13 @@ def visible_window(host):
     return ids[0] if ids else None
 
 
-def shown_frame(log, url, after):
-    for line in reversed(log.read_text(errors="replace").splitlines()):
-        try:
-            value = json.loads(line)
-        except ValueError:
-            continue
-        if (
-            isinstance(value, dict)
-            and value.get("type") == "foafnaut-native-frame"
-            and value.get("presented") is True
-            and value.get("url") == url
-            and value["frame"] > after
-        ):
-            if (value["width"], value["height"]) != (WIDTH, HEIGHT):
-                raise RuntimeError("The fixture expects a 480 × 240 X11 backing surface")
-            return value["frame"]
-    return None
+def shown_x11_frame(log, url, after):
+    frame = shown_frame(log, url, after)
+    if frame is None:
+        return None
+    if (frame["width"], frame["height"]) != (WIDTH, HEIGHT):
+        raise RuntimeError("The fixture expects a 480 × 240 X11 backing surface")
+    return frame["frame"]
 
 
 def pixels_of(window):
@@ -70,11 +47,6 @@ def pixels_of(window):
     except subprocess.CalledProcessError:
         return None
     return data if len(data) == WIDTH * HEIGHT * 3 else None
-
-
-def colour_matches(data, x, y, expected):
-    start = (x + y * WIDTH) * 3
-    return sum((a - b) ** 2 for a, b in zip(data[start : start + 3], expected)) <= 12
 
 
 def window_palette(window):
@@ -93,30 +65,19 @@ def window_palette(window):
 
 def first_page_top(window):
     data = pixels_of(window)
-    if data is None:
-        return None
-    # Find the blue image's upper edge. The stylesheet places it after the
-    # 60-pixel red link. This also locates the page under optional chrome.
-    for top in range(HEIGHT - 120 + 1):
-        if (
-            colour_matches(data, 100, top + 60, FIRST[1][2])
-            and colour_matches(data, 100, top + 59, FIRST[0][2])
-            and all(colour_matches(data, x, top + y, rgb) for x, y, rgb in FIRST)
-        ):
-            return top
+    if data is not None:
+        return find_page_top(data, WIDTH, HEIGHT, 3)
     return None
 
 
-def second_page_matches(window, top):
+def second_page_visible(window, top):
     data = pixels_of(window)
-    return data is not None and all(
-        colour_matches(data, x, top + y, rgb) for x, y, rgb in SECOND
-    )
+    return data is not None and second_page_matches(data, WIDTH, 3, top)
 
 
 def check(host, log, first_url, browser):
     second_url = urljoin(first_url, "second.html")
-    first = wait_for(host, "first HTTPS frame", lambda: shown_frame(log, first_url, 0))
+    first = wait_for(host, "first HTTPS frame", lambda: shown_x11_frame(log, first_url, 0))
     window = wait_for(host, "Foafnaut window", lambda: visible_window(host))
     try:
         top = wait_for(host, "red linked stylesheet and blue image pixels", lambda: first_page_top(window))
@@ -125,13 +86,13 @@ def check(host, log, first_url, browser):
     # Lean supplies a link region for the whole styled block, including its empty corner.
     command("xdotool", "windowfocus", "--sync", window,
             "mousemove", "--window", window, str(LINK_X), str(top + LINK_Y), "click", "1")
-    second = wait_for(host, "second HTTPS frame", lambda: shown_frame(log, second_url, first))
-    wait_for(host, "green second-page stylesheet pixel", lambda: second_page_matches(window, top) or None)
+    second = wait_for(host, "second HTTPS frame", lambda: shown_x11_frame(log, second_url, first))
+    wait_for(host, "green second-page stylesheet pixel", lambda: second_page_visible(window, top) or None)
     if browser:
         command("xdotool", "mousemove", "--window", window, "18", "18", "click", "1")
     else:
         command("xdotool", "key", "alt+Left")
-    back = wait_for(host, "Back HTTPS frame", lambda: shown_frame(log, first_url, second))
+    back = wait_for(host, "Back HTTPS frame", lambda: shown_x11_frame(log, first_url, second))
     wait_for(host, "restored red and blue pixels", lambda: first_page_top(window))
     print(f"PASS: native HTTPS stylesheet, image, click and Back at frames {first}, {second}, {back}")
 
