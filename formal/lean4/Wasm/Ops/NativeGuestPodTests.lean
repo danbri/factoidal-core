@@ -63,7 +63,8 @@ private def addAuth (token : String) (r : HTTP.Request) : HTTP.Request :=
   { r with headers := ("authorization", "Bearer " ++ token) :: r.headers }
 
 private def token (keys : Authz.KeyStore) (agent : String) : IO String :=
-  checked (Authz.issueToken Authz.hacl { issuer, alg := .eddsa } keys 100 (bytes 112 65) agent agent base)
+  let audience := Authorization.storageIri { baseIri := base } {}
+  checked (Authz.issueToken Authz.hacl { issuer, alg := .eddsa } keys 100 (bytes 112 65) agent agent audience)
 
 private def sealedDisk (disk : Std.HashMap String ByteArray) : Bool :=
   let meta? := disk[Files.metaPath]?.bind (fun b => (String.fromUTF8? b).bind parseJson?)
