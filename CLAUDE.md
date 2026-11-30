@@ -541,8 +541,9 @@ Owner, 2026-11-27, verbatim: "HACL* is both approved and PREFERED over our own
 (crazy yolo roll your own etc.) Lean hackery." Then, to the statement that a
 HACL\* secp256k1 signer for Ethereum needed approval: "Do it."
 
-- HACL\* is the preferred source for engine cryptography, Ethereum included.
-  See the separate AES policy below for the narrow native TLS exception.
+- The existing HACL\* requirement applies to cryptographic operations,
+  Ethereum included. The narrowly scoped BubbleWrap native TLS exception
+  is recorded in the AES policy below.
   Pure Lean crypto is a specification or a differential oracle, never the
   run-time path for secret data. The Ethereum independence rule above does not
   apply to HACL\*.
