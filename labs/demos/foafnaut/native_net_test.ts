@@ -4,6 +4,7 @@
 // makes a throwaway certificate with openssl and is skipped without it.
 // deno test --allow-net --allow-run --allow-read --allow-write labs/demos/foafnaut/native_net_test.ts
 import {netAnswer,netResponse,pinnedHTTPSBatch,socketAct,socketOpen,socketRead} from "./native_net.ts";
+import {Downloaded,readSource} from "./native_html_document.ts";
 
 function assert(c:unknown,m:string):asserts c{if(!c)throw new Error(m);}
 const text=(b?:string)=>b===undefined?"":new TextDecoder().decode(Uint8Array.from(atob(b),c=>c.charCodeAt(0)));
@@ -59,6 +60,52 @@ Deno.test("one HTTP response exposes redirect headers, cookies and a cancellable
       }finally{reader.releaseLock();}
     });
   }finally{await server.shutdown();}
+});
+
+Deno.test("the document driver streams a download past the page limit",async()=>{
+  const chunk=new Uint8Array(1024*1024);
+  const dir=await Deno.makeTempDir();
+  const server=Deno.serve({hostname:"127.0.0.1",port:0,onListen(){}},()=>{
+    let remaining=17;
+    const body=new ReadableStream<Uint8Array>({pull(c){if(remaining--)c.enqueue(chunk);else c.close();}});
+    return new Response(body,{headers:{"content-disposition":'attachment; filename="page.bin"'}});
+  });
+  try{
+    const url=`http://127.0.0.1:${server.addr.port}/`;
+    try{
+      await readSource(url,undefined,undefined,{downloads:dir,
+        navigate:request=>request.action==="start"
+          ?{id:1,wire:{id:1,method:"GET",url,headers:[]}}
+          :{id:1,done:{status:200,statusClass:"ok",type:"",url}},
+        decide:({disposition})=>{assert(disposition.includes("page.bin"),"lost attachment header");return {action:"save",name:"page.bin"};}});
+      throw new Error("attachment became a page");
+    }catch(error){
+      assert(error instanceof Downloaded,"expected a saved download");
+      assert(error.bytes===17*chunk.length&&(await Deno.stat(error.path)).size===error.bytes,"attachment was truncated");
+    }
+  }finally{await server.shutdown();await Deno.remove(dir,{recursive:true});}
+});
+
+Deno.test("a superseded document cancels its outstanding engine navigation",async()=>{
+  const contacted=Promise.withResolvers<void>();
+  const unblock=Promise.withResolvers<void>();
+  const controller=new AbortController();
+  const actions:string[]=[];
+  const server=Deno.serve({hostname:"127.0.0.1",port:0,onListen(){}},async()=>{
+    contacted.resolve();await unblock.promise;return new Response("late");
+  });
+  try{
+    const url=`http://127.0.0.1:${server.addr.port}/`;
+    const loading=readSource(url,controller.signal,undefined,{navigate:request=>{
+      actions.push(`${request.action}:${request.id??""}`);
+      return request.action==="start"?{id:7,wire:{id:7,method:"GET",url,headers:[]}}:{};
+    }}).catch(error=>error);
+    await Promise.race([contacted.promise,loading.then(error=>{throw error??new Error("load ended before reaching the server");})]);
+    controller.abort();
+    const error=await loading;
+    assert(error instanceof DOMException&&error.name==="AbortError","superseded navigation did not abort");
+    assert(actions.join(",")==="start:,cancel:7",`unexpected engine steps: ${actions}`);
+  }finally{unblock.resolve();await server.shutdown();}
 });
 
 Deno.test("pinned https goes through the tunnel to the given address; TLS checks the name", async()=>{

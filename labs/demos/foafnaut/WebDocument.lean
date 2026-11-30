@@ -4202,12 +4202,14 @@ def subresourceOp (tab : Net.Subresource.Table) (request : JSON.Json) : Net.Subr
   | _ => (tab, none, "{\"error\":\"subresource: unknown action\"}")
 
 /-- An answer of op `navigation`: the request for the host to make, done, or failed. -/
-def navigationJson : Net.Navigation.Out → JSON.Json
-  | .wire id w => .object [("id", WebScripts.num id), ("wire", WebScripts.wireJson w)]
-  | .done id st ty u n =>
-    .object [("id", WebScripts.num id), ("done", .object [("status", WebScripts.num st), ("type", .string ty),
-      ("url", .string u), ("redirects", WebScripts.num n), ("statusClass", .string (Net.Navigation.statusClass st))])]
-  | .fail id why => .object [("id", WebScripts.num id), ("fail", .string why)]
+def navigationJson (out : Net.Navigation.Out) (jar : Option Net.Cookies.Jar := none) : JSON.Json :=
+  let fields := match out with
+    | .wire id w => [("id", WebScripts.num id), ("wire", WebScripts.wireJson w)]
+    | .done id st ty u n =>
+      [("id", WebScripts.num id), ("done", .object [("status", WebScripts.num st), ("type", .string ty),
+        ("url", .string u), ("redirects", WebScripts.num n), ("statusClass", .string (Net.Navigation.statusClass st))])]
+    | .fail id why => [("id", WebScripts.num id), ("fail", .string why)]
+  .object (fields ++ (jar.toList.map fun j => ("jar", .string j.wire)))
 
 /-- Op `navigation` (Net.Navigation): a top-level navigation with its redirects, one step a call
 (https://github.com/danbri/factoidal-core/issues/1060). `start`: `url`, `method` ("GET" or
@@ -4217,8 +4219,14 @@ chosen address), `referrerPolicy` (the initiator's; "" for the default), for a f
 hop of one navigation has the partition of its first URL's origin, theorems
 `NavigationTheorems.Nav.start_tor`, `answer_tor`, `answer_partition`). `answer`: `id` and the
 host's `answer` to the wire. `cancel`: `id`. The host keeps the bytes and fields of the last
-answer; the wires carry no cookie (gap, issue 1060). -/
+  answer. A direct caller may give `jar` (current wire encoding) and `now` in seconds on each
+  step. Lean selects the cookie field and returns `jar` only when a response changes it.
+  Tor wires and responses omit credentials (issue 1060). -/
 def navigationOp (tab : Net.Navigation.Table) (request : JSON.Json) : Net.Navigation.Table × String :=
+  let jar := match request.field? "jar" with
+    | some (.string text) => some (Net.Cookies.Jar.ofWire text)
+    | _ => none
+  let now := (str request "now").toNat?.getD 0
   match str request "action" with
   | "start" =>
     let method := match str request "method" with | "" => "GET" | m => m
@@ -4226,14 +4234,21 @@ def navigationOp (tab : Net.Navigation.Table) (request : JSON.Json) : Net.Naviga
     let body := match request.field? "bodyBase64" with
       | some (.string b) => WHATWG.Base64.decode b
       | _ => none
-    let (tab, o) := Net.Navigation.start tab (str request "url") method (str request "initiator") policy body
-      (str request "bodyType") (request.field? "tor" == some (.bool true))
+    let url := str request "url"
+    let initiator := str request "initiator"
+    let bodyType := str request "bodyType"
+    let tor := request.field? "tor" == some (.bool true)
+    let (tab, o) := match jar with
+      | some j => Net.Navigation.startWithCookies tab url method initiator policy body bodyType tor j now
+      | none => Net.Navigation.start tab url method initiator policy body bodyType tor
     (tab, (navigationJson o).toString)
   | "answer" =>
     let id := match request.field? "id" with | some (.number n) => n.toNat?.getD 0 | _ => 0
     let (_, a) := WebScripts.netAnswer ((request.field? "answer").getD .null)
-    let (tab, o) := Net.Navigation.answer tab id a
-    (tab, (navigationJson o).toString)
+    let (tab, o, updated) := match jar with
+      | some j => Net.Navigation.answerWithCookies tab id a j now
+      | none => let (next, out) := Net.Navigation.answer tab id a; (next, out, none)
+    (tab, (navigationJson o updated).toString)
   | "cancel" =>
     let id := match request.field? "id" with | some (.number n) => n.toNat?.getD 0 | _ => 0
     (Net.Navigation.cancel tab id, "{}")

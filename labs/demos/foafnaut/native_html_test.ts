@@ -3,7 +3,7 @@
 import {strict as assert} from "node:assert";
 import {pathToFileURL} from "node:url";
 import {loadHTML} from "./native_html_engine.ts";
-import {inputURL,loadFontFile,navigationURL,prepareHTML,readSource} from "./native_html_document.ts";
+import {inputURL,loadFontFile,navigationURL,prepareHTML,readSource,type DocumentCookies} from "./native_html_document.ts";
 import {requestRenderPlan} from "./render_plan.ts";
 import {startCompileWorker} from "./native_html_compile.ts";
 import {READBACK_COMMANDS} from "./native_html_session.ts";
@@ -128,6 +128,45 @@ Deno.test("actual HTTP redirect, CSS and link retain final document base",async(
     assert(artifact.webRender.links.every(row=>navigationURL(row[1] as string,document.baseURL,document.url)===origin+"/pages/next.html"));
     assert.deepEqual(seen,["/redirect","/pages/index.html","/pages/theme.css"]);
     await assert.rejects(()=>readSource(origin+"/missing"),/HTTP 404/);
+  }finally{await server.shutdown();}
+});
+
+Deno.test("Lean decides direct form redirects and the browser cookie fields",async()=>{
+  const seen:{path:string;method:string;body:string;type:string|null;cookie:string|null}[]=[];
+  const server=Deno.serve({hostname:"127.0.0.1",port:0,onListen(){}},async request=>{
+    const path=new URL(request.url).pathname;
+    seen.push({path,method:request.method,body:await request.text(),type:request.headers.get("content-type"),
+      cookie:request.headers.get("cookie")});
+    if(path==="/login"){
+      const headers=new Headers({location:"/done"});
+      headers.append("set-cookie","persist=1; Expires=Wed, 09 Jun 2038 10:18:14 GMT; Path=/");
+      headers.append("set-cookie","session=2; HttpOnly; Path=/");
+      return new Response(null,{status:303,headers});
+    }
+    if(path==="/repeat")return new Response(null,{status:307,headers:{location:"/done"}});
+    return new Response("<p>done</p>");
+  });
+  try{
+    let jar="";
+    const cookies:DocumentCookies={async step(run){
+      const next=await run(jar,"1");
+      if(typeof next?.jar==="string")jar=next.jar;
+      return next;
+    }};
+    const origin=`http://127.0.0.1:${server.addr.port}`;
+    const body="q=snow%20day";
+    for(const path of ["/login","/repeat"]){
+      const page=await prepareHTML(engine,origin+path,undefined,undefined,{cookies,initiator:origin+"/form",
+        request:{method:"POST",body}});
+      assert.equal(page.url,origin+"/done");
+    }
+    const cookie="persist=1; session=2",type="application/x-www-form-urlencoded";
+    assert.deepEqual(seen,[{path:"/login",method:"POST",body,type,cookie:null},
+      {path:"/done",method:"GET",body:"",type:null,cookie},
+      {path:"/repeat",method:"POST",body,type,cookie},
+      {path:"/done",method:"POST",body,type,cookie}]);
+    const kept=engine.cookies({action:"keep",jar,now:"1"}) as {jar?:string}|undefined;
+    assert(kept?.jar?.includes("persist")&&!kept.jar.includes("session"));
   }finally{await server.shutdown();}
 });
 

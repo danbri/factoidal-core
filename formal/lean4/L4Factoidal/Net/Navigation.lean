@@ -35,11 +35,11 @@ header fields of the last answer.
   address). The `Origin` field of a `POST` is the initiator's origin on the first hop and `null`
   after a redirect (claims less than Fetch's "serializing a request origin").
 * In direct mode a `.onion` URL fails (`mayConnect`, RFC 7686 §2); in Tor mode it is reached.
-* Cookies: none. The wires carry no `Cookie` field and the engine stores no `Set-Cookie`
-  (`omitCredentials`). `PageFetch`'s jar decides `SameSite` against the page, and a navigation's
-  rule is against its initiator (`Cookies.navCookie`), so the jar is not used here. Gap, with an
-  expected failure in `labs/demos/foafnaut/tor-wasm/deno/tor.test.ts`:
-  https://github.com/danbri/factoidal-core/issues/1060.
+* Cookies: a direct caller can supply its current jar to `startWithCookies` and
+  `answerWithCookies`. Navigation uses `Cookies.navCookie` with the initiator and
+  current method, and applies `Cookies.navSet` before emitting a redirect's next
+  wire. The underlying transfer always omits credentials so that `PageFetch`'s
+  subresource rules do not apply. Tor continues to omit credentials (issue 1060).
 
 ## What is proved (`NavigationTheorems`)
 
@@ -196,6 +196,59 @@ def answer (tab : Table) (id : Nat) (a : Answer) : Table × Out :=
 /-- The host stops the navigation (the person went elsewhere, the tab closed). -/
 def cancel (tab : Table) (id : Nat) : Table := { tab with live := tab.live.filter (·.1 != id) }
 
+/-- Only direct HTTP request wires receive the field selected for that hop. -/
+def cookieWire (jar : Cookies.Jar) (initiator : String) (now : Nat) (w : Wire) : Wire :=
+  if w.tor || w.resolve then w else
+    let cookie := Cookies.navCookie jar w.url initiator now w.method
+    if cookie.isEmpty then w else { w with headers := w.headers ++ [("Cookie", cookie)] }
+
+/-- Kind: privacy invariant. Adding navigation cookies leaves every Tor wire and
+DNS wire as it was. This concerns the wire, before the host carries it. -/
+theorem cookieWire_private (jar : Cookies.Jar) (initiator : String) (now : Nat) (w : Wire)
+    (h : w.tor || w.resolve) : cookieWire jar initiator now w = w := by
+  simp [cookieWire, h]
+
+/-- Kind: security invariant. Adding cookies cannot change the address policy of a wire. -/
+theorem cookieWire_reach (p : Page) (jar : Cookies.Jar) (initiator : String) (now : Nat) (w : Wire) :
+    wireReach p (cookieWire jar initiator now w) = wireReach p w := by
+  unfold cookieWire
+  split
+  · rfl
+  · split <;> rfl
+
+private def withCookie (jar : Cookies.Jar) (initiator : String) (now : Nat) : Out → Out
+  | .wire id w => .wire id (cookieWire jar initiator now w)
+  | other => other
+
+/-- A navigation with the caller's current browser jar. Legacy callers may use `start`. -/
+def startWithCookies (tab : Table) (url method initiator : String) (policy : ReferrerPolicy.Policy)
+    (body : Option ByteArray) (bodyType : String) (tor : Bool) (jar : Cookies.Jar) (now : Nat) : Table × Out :=
+  let (next, out) := start tab url method initiator policy body bodyType tor
+  (next, withCookie jar initiator now out)
+
+/-- Cookie fields from an actual direct HTTP response. DNS and Tor answers leave
+the caller's jar alone, independently of the fields passed by the host. -/
+def acceptCookies (e : Entry) (a : Answer) (jar : Cookies.Jar) (now : Nat) : Option Cookies.Jar :=
+  if e.page.tor || e.t.phase != .main || a.status == 0 then none else
+    let fields := (a.headers.filter fun (name, _) => lower name == "set-cookie").map (·.2)
+    if fields.isEmpty then none else some (Cookies.navSet jar e.t.url now fields)
+
+/-- Kind: privacy invariant. A Tor response never updates the navigation jar. -/
+theorem acceptCookies_tor (e : Entry) (a : Answer) (jar : Cookies.Jar) (now : Nat)
+    (h : e.page.tor = true) : acceptCookies e a jar now = none := by
+  simp [acceptCookies, h]
+
+/-- Continue against the current browser jar and return its replacement when the
+response sets cookies. The next request uses that replacement immediately. -/
+def answerWithCookies (tab : Table) (id : Nat) (a : Answer) (jar : Cookies.Jar) (now : Nat) :
+    Table × Out × Option Cookies.Jar :=
+  let (next, out) := answer tab id a
+  match tab.live.find? (·.1 == id) with
+  | none => (next, out, none)
+  | some (_, e) =>
+    let updated := acceptCookies e a jar now
+    (next, withCookie (updated.getD jar) e.initiator now out, updated)
+
 /-! ## Examples -/
 
 private def wireOf : Table × Out → Option Wire
@@ -204,6 +257,18 @@ private def wireOf : Table × Out → Option Wire
 private def resolved : Table × Out → Table × Out
   | (tab, .wire id w) => if w.resolve then answer tab id { addresses := ["93.184.216.34"] } else (tab, .wire id w)
   | o => o
+
+-- A form sign-in sets two cookies on its redirect. The same hop decision that
+-- drops POST on 303 selects the cookie field for the redirected GET.
+#guard (match resolved (startWithCookies {} "https://a.example/post" "POST" "https://a.example/form"
+    .default (some "q=1".toUTF8) "application/x-www-form-urlencoded" false {} 1) with
+  | (tab, .wire id w) => w.method == "POST" && headerGet w.headers "cookie" == none &&
+    (match answerWithCookies tab id { status := 303, headers := [("Location", "/done"),
+      ("Set-Cookie", "one=1; Secure; Path=/"), ("Set-Cookie", "two=2; HttpOnly; Path=/")] } {} 1 with
+     | (_, .wire _ next, some _) => next.method == "GET" && next.body.isNone &&
+         headerGet next.headers "cookie" == some "one=1; two=2"
+     | _ => false)
+  | _ => false)
 
 -- Tor mode: the first wire is marked tor, in the partition of the target's origin
 #guard (match wireOf (start {} "https://a.example/x" "GET" "" .default none "" true) with

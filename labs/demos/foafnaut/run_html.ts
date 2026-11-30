@@ -668,7 +668,7 @@ async function main() {
   // The start page has a script. A host that can run no page script (the Wasm engine with no
   // QuickJS guest module) refuses it; then the window opens the demo index, which has none.
   // The browser's cookies for page loads (WebDocument op `cookies`, Net.Cookies): the engine
-  // decides each hop's Cookie field and what a response sets; the jar is text kept here. Only
+  // returns each navigation wire and any replacement jar, which is kept as text here. Only
   // the engine's `keep` answer (cookies with an expiry, not passed: persistent_no_session) is
   // written, to cookieFile, mode 0600; session cookies end with the program. An engine without
   // the op: no cookies, as before.
@@ -684,16 +684,20 @@ async function main() {
     const dir=cookieFile.slice(0,cookieFile.lastIndexOf("/"));if(dir)await Deno.mkdir(dir,{recursive:true,mode:0o700});
     await Deno.writeTextFile(cookieFile+".new",kept.jar,{mode:0o600});await Deno.rename(cookieFile+".new",cookieFile);
   },error=>console.error("Native HTML: cookies not saved:",String(error))):undefined;
-  const cookiesFor=(initiator:string):DocumentCookies|undefined=>cookieOp()?{
-    request:async(url,method)=>(await cookieOp()!({action:"request",jar:jarText,now:seconds(),url,initiator,method}))?.cookie??"",
-    response:async(url,setCookie)=>{
-      const answer=await cookieOp()!({action:"response",jar:jarText,now:seconds(),url,setCookie:setCookie.join("\n")});
+  let jarSteps=Promise.resolve();
+  const cookies:DocumentCookies={step(run){
+    const result=jarSteps.then(async()=>{
+      const answer=await run(jarText,seconds());
       if(typeof answer?.jar==="string"&&answer.jar!==jarText){jarText=answer.jar;jarSave?.schedule();}
-    }}:undefined;
+      return answer;
+    });
+    jarSteps=result.then(()=>{},()=>{});
+    return result;
+  }};
   // A start page that can not be read (no network, a name that does not resolve, a refused
   // connection) opens the window on the refusal page for it, as a later navigation would: the
   // browser does not stop. A check run (--check-engine) still fails.
-  let document=await prepareHTML(lean,url,undefined,undefined,{liberal,...(url?{cookies:cookiesFor("")}:{})}).catch(error=>{
+  let document=await prepareHTML(lean,url,undefined,undefined,{liberal,cookies}).catch(error=>{
     if(!startDefault&&check)throw error;
     if(!startDefault){
       console.error("Native HTML refused:",url,String(error));
@@ -1771,7 +1775,7 @@ async function main() {
     console.log(JSON.stringify({type:"native-html-loading",url:target}));
     // Every engine call of this navigation goes to the worker of this tab, also after another tab is shown.
     const tabId=tabs[active].id;
-    const load=()=>(target===aboutURL?aboutPage().then(source=>prepareHTML(lean,target,undefined,source)):STATE_PAGES.includes(target)?(browserState?browserState.page(target):Promise.reject(new Error("Browser state is off"))).then(source=>prepareHTML(lean,target,undefined,source)):target===settingsURL?settingsSource().then(source=>prepareHTML(lean,target,current.signal,source)):target.startsWith(searchURL+"/")?searchPage(target):isOtherProgram(target)?outsidePage(target):target===graphURL?graphPage():target===wasmURL||target.startsWith(wasmURL+"/")?wasmPage(target):isSparql(target)?sparqlPage(target):isConsole(target)?consolePage(target):target===accessibilityURL?accessibilityPage(target):prepareHTML(lean,target,current.signal,undefined,{liberal,downloads,cookies:cookiesFor(initiator),...(request?{request}:{})}));
+    const load=()=>(target===aboutURL?aboutPage().then(source=>prepareHTML(lean,target,undefined,source)):STATE_PAGES.includes(target)?(browserState?browserState.page(target):Promise.reject(new Error("Browser state is off"))).then(source=>prepareHTML(lean,target,undefined,source)):target===settingsURL?settingsSource().then(source=>prepareHTML(lean,target,current.signal,source)):target.startsWith(searchURL+"/")?searchPage(target):isOtherProgram(target)?outsidePage(target):target===graphURL?graphPage():target===wasmURL||target.startsWith(wasmURL+"/")?wasmPage(target):isSparql(target)?sparqlPage(target):isConsole(target)?consolePage(target):target===accessibilityURL?accessibilityPage(target):prepareHTML(lean,target,current.signal,undefined,{liberal,downloads,cookies,initiator,...(request?{request}:{})}));
     (worker?worker.withTab(tabId,load):load()).then(next=>{
       if(current===controller&&!current.signal.aborted&&running){
         candidate=next;dirty=true;loading=false;

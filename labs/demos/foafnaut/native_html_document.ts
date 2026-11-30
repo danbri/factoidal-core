@@ -2,7 +2,7 @@ import {pathToFileURL} from "node:url";
 import {resolve} from "node:path";
 import {sourceBound,MAX_SOURCE_BYTES,type HTMLEngine,type HTMLResource,type ScriptTurn} from "./native_html_engine.ts";
 import {addEntries,noteDiagnostics,noteTurn} from "./native_console.ts";
-import {netAnswer,pinnedHTTPSBatch,type NetWire,type NetOptions,type TorRoute} from "./native_net.ts";
+import {netAnswer,netResponse,pinnedHTTPSBatch,type NetWire,type NetOptions,type TorRoute} from "./native_net.ts";
 import {loadSubresource,newlyListed,takeAnimated,takeTurn,loadImports} from "../../../docs/web/hub/foafnaut/page-load.mjs";
 
 /** The view state of a page. Lean applies it; the host only keeps the values. */
@@ -44,26 +44,71 @@ export function setTorNet(route:TorRoute|undefined){torNet=route?{tor:route,torO
 export function torNetOptions():NetOptions|undefined{return torNet;}
 /** A step of an engine op that answers `{id, wire}`, `{id, done}` or `{id, fail}`. */
 type NetStep=(request:Record<string,unknown>)=>unknown;
-function base64Bytes(text:string):Uint8Array{const raw=atob(text),out=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);return out;}
 function bytesBase64(bytes:Uint8Array):string{let s="";for(let i=0;i<bytes.length;i+=0x8000)s+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(s);}
-/** A top-level navigation through the engine (op `navigation`, Net.Navigation): the engine
-decides each request and redirect; this host sends each wire with `opts` and gives the answer
-back. The answer is the last response: its status, type, final URL, header fields and bytes. */
-async function navigateThrough(step:NetStep,opts:NetOptions,start:Record<string,unknown>,signal?:AbortSignal)
-  :Promise<{url:string;status:number;statusClass:string;contentType:string;headers:[string,string][];bytes:Uint8Array}>{
-  let answer=await step({action:"start",...start}) as {id?:number;wire?:NetWire;done?:{status:number;statusClass:string;type:string;url:string};fail?:string}|undefined;
-  let headers:[string,string][]=[],body="";
-  // 20 redirects at most (Net.PageFetch.maxRedirects), each one request: under 64 steps.
-  for(let steps=0;steps<64;steps++){
-    if(answer?.done)return {url:answer.done.url,status:answer.done.status,statusClass:answer.done.statusClass,contentType:answer.done.type??"",headers,bytes:base64Bytes(body)};
-    if(!answer?.wire)throw new Error(String(answer?.fail??"navigation refused"));
-    if(signal?.aborted){await step({action:"cancel",id:answer.id});signal.throwIfAborted();}
-    const {bodyBase64,...head}=await netAnswer(answer.wire,opts);
-    body=bodyBase64??"";headers=head.headers??[];
-    answer=await step({action:"answer",id:answer.id,answer:head}) as typeof answer;
+type NavigationDone={status:number;statusClass:string;type:string;url:string};
+type NavigationAnswer={id?:number;wire?:NetWire;done?:NavigationDone;fail?:string;jar?:string};
+
+/** One browser navigation. Lean interprets each hop before the host handles the body. */
+async function navigateThrough<T>(step:NetStep,opts:NetOptions&{signal:AbortSignal},start:Record<string,unknown>,
+    consume:(response:Response,done:NavigationDone)=>Promise<T>,cookies?:DocumentCookies):Promise<T>{
+  const {signal}=opts;
+  const batch=opts.torOnly?undefined:pinnedHTTPSBatch(opts);
+  let id:number|undefined;
+  const act=async(request:Record<string,unknown>)=>{
+    const next=opts.torOnly||!cookies?await step(request) as NavigationAnswer|undefined:
+      await cookies.step(async(jar,now)=>{
+        signal.throwIfAborted();
+        return await step({...request,jar,now}) as NavigationAnswer|undefined;
+      });
+    id=next?.wire?next.id:undefined;
+    return next;
+  };
+  let stop:()=>void=()=>{};
+  const aborted=new Promise<never>((_,reject)=>{
+    const onAbort=()=>reject(signal.reason);
+    signal.addEventListener("abort",onAbort,{once:true});
+    stop=()=>signal.removeEventListener("abort",onAbort);
+  });
+  aborted.catch(()=>{});
+  try{
+    signal.throwIfAborted();
+    let next=await act({action:"start",...start});
+    // Allow one resolve and one request per hop, up to Lean's 20 redirects.
+    for(let count=0;count<64;count++){
+      signal.throwIfAborted();
+      const wire=next?.wire;
+      if(!wire)throw new Error(next?.fail??"navigation refused");
+      const answer=(head:Record<string,unknown>)=>act({action:"answer",id,answer:head});
+      if(wire.resolve){
+        const head=await Promise.race([netAnswer(wire,opts,batch),aborted]);
+        signal.throwIfAborted();
+        next=await answer(head);
+        continue;
+      }
+      let received=false;
+      try{
+        const result=await netResponse(wire,opts,batch,async response=>{
+          received=true;
+          signal.throwIfAborted();
+          const headers=[...response.headers].filter(([name])=>name!=="set-cookie");
+          for(const cookie of response.headers.getSetCookie())headers.push(["set-cookie",cookie]);
+          next=await answer({status:response.status,statusText:response.statusText,headers});
+          signal.throwIfAborted();
+          if(next?.done)return {value:await consume(response,next.done)};
+        });
+        if(result)return result.value;
+      }catch(error){
+        if(received)throw error;
+        signal.throwIfAborted();
+        next=await answer({status:0});
+      }
+    }
+    throw new Error("navigation: too many steps");
+  }finally{
+    stop();
+    try{if(id!==undefined)await step({action:"cancel",id});}
+    finally{batch?.close();}
   }
-  if(answer?.id!==undefined)await step({action:"cancel",id:answer.id});
-  throw new Error("navigation: too many steps");
 }
 /** How a document is asked for: a form's POST (method, body, its type), and whether the
 server's page for an HTTP error status (404, 500, ...) is the answer, as browsers show it. Only
@@ -73,16 +118,11 @@ export type DocumentRequest={method?:"GET"|"POST";body?:string;bodyType?:string;
   folder a saved file goes to. Only a navigation asks. */
   decide?:(response:{contentType:string;disposition:string;url:string})=>Promise<{action:string;name?:string}|undefined>|{action:string;name?:string}|undefined;
   downloads?:string;
-  /** The browser's cookies (the engine decides each hop's field and what a response sets);
-  with them, redirects are followed here hop by hop so each hop's cookies are seen. */
   cookies?:DocumentCookies;
-  /** The engine's op `navigation` (Net.Navigation). Tor mode needs it: without it the document
-  is not fetched. `initiator`: the URL of the document that started the navigation. */
+  /** The engine's top-level op and the document that initiated this load. */
   navigate?:NetStep;initiator?:string};
-/** What a navigation asks of the browser's cookie jar, at each hop. */
-export type DocumentCookies={request(url:string,method:string):Promise<string>;response(url:string,setCookie:string[]):Promise<void>};
-/** The most redirects a navigation follows (Fetch §4.4 step 13). */
-const MAX_REDIRECTS=20;
+/** Supply the latest jar and serialise each Lean step that can replace it. */
+export type DocumentCookies={step(run:(jar:string,now:string)=>Promise<NavigationAnswer|undefined>):Promise<NavigationAnswer|undefined>};
 /** A navigation whose response was saved as a file (a download): the page stays. */
 export class Downloaded extends Error{constructor(readonly url:string,readonly path:string,readonly bytes:number){super(`saved ${url} as ${path}`);}}
 /** A free name in `dir` for `name` (Lean made it safe: no separator, no leading dot): the name,
@@ -95,6 +135,20 @@ async function freePath(dir:string,name:string):Promise<string>{
   }
   throw new Error(`no free name for ${name} in ${dir}`);
 }
+async function sourceBytes(response:Response):Promise<Uint8Array<ArrayBuffer>>{
+  const reader=response.body?.getReader();
+  if(!reader)throw new Error("Native HTML resource has no response body");
+  const chunks:Uint8Array[]=[];let length=0;
+  try {
+    while(true){const next=await reader.read();if(next.done)break;
+      length+=next.value.length;if(length>MAX_SOURCE_BYTES)throw new Error("Native HTML resource exceeds 16 MiB");
+      chunks.push(next.value);
+    }
+  }finally{try{await reader.cancel().catch(()=>{});}finally{reader.releaseLock();}}
+  const bytes=new Uint8Array(length);let offset=0;
+  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+  return bytes;
+}
 export async function readSource(url:string,signal?:AbortSignal,decode?:PageDecoder,request:DocumentRequest={}):Promise<{url:string;source:string;bytes:number;encoding?:string;raw:Uint8Array;contentType:string;contentTypeOptions:string;status?:number}> {
   const parsed=new URL(inputURL(url));
   const abort=()=>signal?.throwIfAborted();abort();
@@ -103,90 +157,42 @@ export async function readSource(url:string,signal?:AbortSignal,decode?:PageDeco
   if(parsed.protocol==="file:") {
     if((await Deno.stat(parsed)).size>MAX_SOURCE_BYTES)throw new Error("Native HTML resource exceeds 16 MiB");
     bytes=await Deno.readFile(parsed);abort();
-  } else if(torNet) {
-    // Tor mode: the engine decides every hop (Net.Navigation, wires marked `tor`); the wires
-    // carry no cookie (Net.Navigation `omitCredentials`, gap of issue 1060). No engine route,
-    // no fetch.
-    if(!request.navigate)throw new Error(`Tor mode: no engine route for this request; refused: ${url}`);
+  } else if(request.navigate||request.errorPages||request.method==="POST"||torNet) {
+    if(!request.navigate)throw new Error(torNet?`Tor mode: no engine route for this request; refused: ${url}`:`Navigation unavailable for ${url}`);
+    const deadline=AbortSignal.timeout(10000);
+    const opts={...torNet,signal:signal?AbortSignal.any([deadline,signal]):deadline};
     const post=request.method==="POST";
-    const got=await navigateThrough(request.navigate,torNet,{url:parsed.href,method:post?"POST":"GET",initiator:request.initiator??"",tor:true,
-      ...(post?{bodyBase64:bytesBase64(new TextEncoder().encode(request.body??"")),bodyType:request.bodyType??"application/x-www-form-urlencoded"}:{})},signal);
-    abort();
-    const field=(name:string)=>got.headers.find(([k])=>k.toLowerCase()===name)?.[1]??"";
-    finalURL=inputURL(got.url);contentType=got.contentType||field("content-type");contentTypeOptions=field("x-content-type-options");
-    const ok=got.statusClass==="ok";
-    if(!ok&&!(request.errorPages&&got.statusClass==="error-page"&&got.bytes.length))throw new Error(`HTTP ${got.status}: ${url}`);
-    if(!ok)status=got.status;
-    const decided=request.decide&&ok?await request.decide({contentType,disposition:field("content-disposition"),url:finalURL}):undefined;
-    if(decided?.action==="save"&&decided.name&&request.downloads){
-      await Deno.mkdir(request.downloads,{recursive:true});
-      const path=await freePath(request.downloads,decided.name);
-      await Deno.writeFile(path,got.bytes,{createNew:true});
-      throw new Downloaded(finalURL,path,got.bytes.length);
-    }
-    bytes=got.bytes;
+    bytes=await navigateThrough(request.navigate,opts,{url:parsed.href,method:post?"POST":"GET",initiator:request.initiator??"",tor:!!torNet,
+      ...(post?{bodyBase64:bytesBase64(new TextEncoder().encode(request.body??"")),bodyType:request.bodyType??"application/x-www-form-urlencoded"}:{})},async(response,done)=>{
+      finalURL=inputURL(done.url);
+      contentType=done.type||response.headers.get("content-type")||"";
+      contentTypeOptions=response.headers.get("x-content-type-options")??"";
+      const ok=done.statusClass==="ok";
+      if(!ok&&!(request.errorPages&&done.statusClass==="error-page"&&response.body))throw new Error(`HTTP ${done.status}: ${url}`);
+      if(!ok)status=done.status;
+      const decided=request.decide&&ok?await request.decide({contentType,disposition:response.headers.get("content-disposition")??"",url:finalURL}):undefined;
+      if(decided?.action==="save"&&decided.name&&request.downloads){
+        await Deno.mkdir(request.downloads,{recursive:true});
+        const path=await freePath(request.downloads,decided.name);
+        const file=await Deno.open(path,{write:true,createNew:true});
+        let written=0;
+        try{
+          if(response.body)for await(const chunk of response.body){opts.signal.throwIfAborted();for(let at=0;at<chunk.length;)at+=await file.write(chunk.subarray(at));written+=chunk.length;}
+          opts.signal.throwIfAborted();
+        }catch(error){file.close();await Deno.remove(path).catch(()=>{});throw error;}
+        file.close();
+        throw new Downloaded(finalURL,path,written);
+      }
+      return sourceBytes(response);
+    },request.cookies);
   } else {
-    // A form's POST (HTML §4.10.21.3, the body Lean serialized); a 303 (or a 301/302 after a
-    // POST) is then followed with GET, as fetch's redirect steps say.
-    const post=request.method==="POST"?{method:"POST",body:request.body??"",headers:{"content-type":request.bodyType??"application/x-www-form-urlencoded"}}:{};
+    // Low-level asset and source reads. Browser document loads above use the engine's wires.
     const timeout=AbortSignal.any([AbortSignal.timeout(10000),...(signal?[signal]:[])]);
-    let response:Response,hopURL:string|undefined;
-    if(!request.cookies)response=await fetch(parsed,{...post,signal:timeout});
-    else {
-      // Hop by hop (redirect "manual"), so each hop carries its cookies and each response's
-      // Set-Cookie reaches the jar: a sign-in sets its cookie on the redirect after the POST.
-      // A 303, and a 301 or 302 after a POST, go on as GET with no body (Fetch §4.4 step 12).
-      let hop=parsed.href,method:"GET"|"POST"=request.method==="POST"?"POST":"GET";
-      for(let redirects=0;;redirects++){
-        const cookie=await request.cookies.request(hop,method);
-        const init:RequestInit={redirect:"manual",signal:timeout,...(method==="POST"?{method:"POST",body:request.body??""}:{}),
-          headers:{...(method==="POST"?{"content-type":request.bodyType??"application/x-www-form-urlencoded"}:{}),...(cookie?{cookie}:{})}};
-        response=await fetch(hop,init);
-        const set=response.headers.getSetCookie();
-        if(set.length)await request.cookies.response(hop,set);
-        const location=response.headers.get("location");
-        if(![301,302,303,307,308].includes(response.status)||!location)break;
-        await response.body?.cancel();
-        if(redirects>=MAX_REDIRECTS)throw new Error(`more than ${MAX_REDIRECTS} redirects: ${url}`);
-        const next=new URL(location,hop);
-        if(next.protocol!=="http:"&&next.protocol!=="https:")throw new Error(`a redirect to ${next.protocol} is not followed: ${url}`);
-        if(response.status===303||(method==="POST"&&(response.status===301||response.status===302)))method="GET";
-        hop=next.href;
-      }
-      hopURL=hop;
-    }
-    finalURL=inputURL(hopURL??response.url);contentType=response.headers.get("content-type")??"";
-    // For a script fetch, Lean decides with this header whether the answer is a script (nosniff).
+    const response=await fetch(parsed,{signal:timeout});
+    finalURL=inputURL(response.url);contentType=response.headers.get("content-type")??"";
     contentTypeOptions=response.headers.get("x-content-type-options")??"";
-    // A page's error status with a body is shown (the server's "not found" page); with none, or
-    // for anything but a top-level document, it is an error.
-    if(!response.ok&&!(request.errorPages&&response.body&&response.status>=400)){await response.body?.cancel();throw new Error(`HTTP ${response.status}: ${url}`);}
-    if(!response.ok)status=response.status;
-    // A download (Lean decides from the type and Content-Disposition): the body goes to a new
-    // file in the downloads folder, written as it arrives (no size limit: it is not a page), and
-    // the navigation ends with Downloaded.
-    const decided=request.decide&&response.ok?await request.decide({contentType,disposition:response.headers.get("content-disposition")??"",url:finalURL}):undefined;
-    if(decided?.action==="save"&&decided.name&&request.downloads){
-      await Deno.mkdir(request.downloads,{recursive:true});
-      const path=await freePath(request.downloads,decided.name);
-      const file=await Deno.open(path,{write:true,createNew:true});
-      let written=0;
-      try{for await(const chunk of response.body!){abort();for(let at=0;at<chunk.length;)at+=await file.write(chunk.subarray(at));written+=chunk.length;}}
-      catch(error){file.close();await Deno.remove(path).catch(()=>{});throw error;}
-      file.close();
-      throw new Downloaded(finalURL,path,written);
-    }
-    const reader=response.body?.getReader();
-    if(!reader)throw new Error("Native HTML resource has no response body");
-    const chunks:Uint8Array[]=[];let length=0;
-    try {
-      while(true){const next=await reader.read();if(next.done)break;
-        length+=next.value.length;if(length>MAX_SOURCE_BYTES)throw new Error("Native HTML resource exceeds 16 MiB");
-        chunks.push(next.value);
-      }
-    } finally {await reader.cancel();}
-    bytes=new Uint8Array(length);let offset=0;
-    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+    if(!response.ok){await response.body?.cancel();throw new Error(`HTTP ${response.status}: ${url}`);}
+    bytes=await sourceBytes(response);
   }
   abort();if(bytes.length>MAX_SOURCE_BYTES)throw new Error("Native HTML resource exceeds 16 MiB");
   // Lean turns the bytes into text (WebDocument.decodeBin): the BOM, the HTTP charset, the page's
@@ -450,11 +456,11 @@ export type PageEngine=((Pick<HTMLEngine,"xmlStylesheet"|"xslt"|"inspect"|"compi
   compile(...a:Parameters<HTMLEngine["compile"]>):Promise<ReturnType<HTMLEngine["compile"]>>;
   selectedText(...a:Parameters<HTMLEngine["selectedText"]>):Promise<ReturnType<HTMLEngine["selectedText"]>>;
   findInPage(...a:Parameters<HTMLEngine["findInPage"]>):Promise<ReturnType<HTMLEngine["findInPage"]>>;
-})&{decodeDocument?:PageDecoder;download?:(request:{contentType:string;disposition:string;url:string})=>unknown;cookies?:unknown};
+})&{decodeDocument?:PageDecoder;download?:(request:{contentType:string;disposition:string;url:string})=>unknown;navigation?:NetStep};
 /** How a page is accepted. `liberal`: liberal mode (WebAccept.lean, --be-liberal-in-what-we-accept
 and the Settings checkbox): Lean skips what it may skip and says so, and this host passes on
 the fetches that failed instead of refusing the page. */
-export type AcceptOptions={liberal?:boolean;request?:DocumentRequest;downloads?:string;cookies?:DocumentCookies;
+export type AcceptOptions={liberal?:boolean;request?:DocumentRequest;downloads?:string;cookies?:DocumentCookies;initiator?:string;
   epubReader?:(bytes:Uint8Array,chapter:number)=>{source:string}};
 /** The receiver of one record for each page load (`native-html-load-phases`): the time of each
 step before the first frame. Set by a host that traces (run_html.ts); others write nothing. */
@@ -482,8 +488,8 @@ export async function prepareHTML(engine:PageEngine,url:string,signal?:AbortSign
   }
   const document:{url:string;source:string;bytes:number;encoding?:string;raw?:Uint8Array;status?:number}=inline===undefined
     ?await readSource(url,signal,decode,{errorPages:true,...(engine.download&&accept.downloads?{decide:r=>engine.download!(r) as {action:string;name?:string}|undefined,downloads:accept.downloads}:{}),
-      ...(accept.cookies?{cookies:accept.cookies}:{}),
-      ...(typeof (engine as {navigation?:unknown}).navigation==="function"?{navigate:(r:Record<string,unknown>)=>(engine as unknown as {navigation:NetStep}).navigation(r)}:{}),
+      cookies:accept.cookies,initiator:accept.initiator,
+      navigate:engine.navigation?.bind(engine),
       ...accept.request})
     :{url,source:inline,bytes:inline.length},resources:HTMLResource[]=[];
   phase("document");
