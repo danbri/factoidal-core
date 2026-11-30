@@ -22,7 +22,7 @@ tar --format=ustar -cf - \
   -C "$desktop" run-https-acceptance-isolated.sh smoke-linux-https-acceptance.py smoke-linux-controls.py https_acceptance.py \
   serve-https-acceptance.py fixtures/https-acceptance |
   docker run --rm -i --platform linux/amd64 --network none --cap-add NET_ADMIN \
-    -e FOAFNAUT_NATIVE_GPU_TRACE=1 "$image" bash -ec '
+    -e FOAFNAUT_NATIVE_GPU_TRACE=1 -e MESA_VK_WSI_PRESENT_MODE=immediate "$image" bash -ec '
       work=$(mktemp -d)
       # The unprivileged Python fixture discovers sibling modules in this directory.
       chmod o+rx "$work"
