@@ -18,6 +18,7 @@ pub struct History {
 pub struct Destination {
     pub url: String,
     pub page: Option<String>,
+    pub profile_edit: Option<Value>,
     pub history: Option<History>,
     pub initiator: String,
 }
@@ -624,6 +625,7 @@ fn history_destination(answer: Value) -> Result<Option<Destination>> {
     Ok(history.url.clone().map(|url| Destination {
         url,
         page,
+        profile_edit: None,
         history: Some(history),
         initiator: String::new(),
     }))
@@ -636,8 +638,7 @@ fn route(
     kind: &str,
     input: &Value,
 ) -> Result<Option<Destination>> {
-    let mut request =
-        json!({"op":"shellRoute","origin":"","document":document,"base":base,"files":false});
+    let mut request = json!({"op":"shellRoute","origin":"","document":document,"base":base,"files":false,"nativeProfile":true});
     request[kind] = input.clone();
     let answer = page.call("", &request, [1, 1])?;
     Ok(route_destination(&answer))
@@ -646,12 +647,19 @@ fn route(
 fn route_destination(answer: &Value) -> Option<Destination> {
     let page = match answer["route"].as_str()? {
         "navigate" => None,
-        "page" if answer["name"] == "settings" => Some("settings".to_owned()),
+        "page" => {
+            let name = answer["name"].as_str()?;
+            if !matches!(name, "settings" | "bookmarks" | "history") {
+                return None;
+            }
+            Some(name.to_owned())
+        }
         _ => return None,
     };
     Some(Destination {
         url: answer["url"].as_str()?.to_owned(),
         page,
+        profile_edit: answer.get("profileEdit").cloned(),
         history: None,
         initiator: String::new(),
     })

@@ -4,6 +4,7 @@ mod gpu;
 mod http1;
 mod navigation;
 mod network;
+mod profile;
 mod socket_http1;
 mod tls;
 mod window;
@@ -18,6 +19,7 @@ use std::time::{Duration, Instant};
 use document::Document;
 use engine::{DeviceLimits, Engine, FontRequest, Session};
 use gpu::{Gpu, Scene};
+use profile::ProfileStore;
 use serde_json::{Value, json};
 use window::Window;
 
@@ -766,6 +768,8 @@ struct LoadedPage<'a> {
 async fn load_page<'a>(
     engine: &'a Engine,
     destination: navigation::Destination,
+    profile: Option<ProfileStore>,
+    edit_context: Option<(String, String)>,
 ) -> Result<LoadedPage<'a>, Box<dyn Error>> {
     let mut session = engine.session()?;
     let document = match destination.page.as_deref() {
@@ -779,6 +783,26 @@ async fn load_page<'a>(
                 reply["source"]
                     .as_str()
                     .ok_or("missing Settings source")?
+                    .to_owned(),
+                destination.url.clone(),
+            )
+        }
+        Some(page @ ("bookmarks" | "history")) => {
+            let store = profile.ok_or("browser profile is off")?;
+            let mut request = destination
+                .profile_edit
+                .clone()
+                .unwrap_or_else(|| json!({"action":"show"}));
+            request["page"] = json!(page);
+            if let Some((url, title)) = edit_context {
+                request["url"] = json!(url);
+                request["title"] = json!(title);
+            }
+            let reply = store.transact(&mut session, request)?;
+            Document::internal(
+                reply["source"]
+                    .as_str()
+                    .ok_or("missing profile page source")?
                     .to_owned(),
                 destination.url.clone(),
             )
@@ -817,12 +841,19 @@ fn begin_navigation<'a>(
     page: &mut Session<'_>,
     browser: &mut navigation::Browser,
     committed: &str,
+    title: &str,
+    profile: Option<&ProfileStore>,
     destination: navigation::Destination,
 ) -> Result<PendingPage<'a>, Box<dyn Error>> {
     let serial = browser.begin_navigation(page, committed, &destination.url)?;
+    let edit_context = destination
+        .profile_edit
+        .as_ref()
+        .map(|_| (committed.to_owned(), title.to_owned()));
+    let profile = destination.page.as_ref().and(profile).cloned();
     Ok(PendingPage {
         serial,
-        load: Box::pin(load_page(engine, destination)),
+        load: Box::pin(load_page(engine, destination, profile, edit_context)),
     })
 }
 
@@ -958,6 +989,7 @@ fn apply_tab_intent<'a>(
     tabs: &mut Vec<Tab<'a>>,
     tab: navigation::TabIntent,
     viewport: Viewport,
+    profile: Option<&ProfileStore>,
 ) -> Result<Option<usize>, Box<dyn Error>> {
     use navigation::TabChange;
     let next = match tab.change {
@@ -973,6 +1005,8 @@ fn apply_tab_intent<'a>(
                     &mut open.page,
                     browser,
                     &open.document.url,
+                    &open.title,
+                    profile,
                     destination,
                 )?);
             }
@@ -1023,6 +1057,18 @@ fn wheel_run(
     (motion, None)
 }
 
+fn record_profile_visit(
+    store: &ProfileStore,
+    page: &mut Session<'_>,
+    url: &str,
+    title: &str,
+    from: &str,
+) {
+    if let Err(error) = store.visit(page, url, title, from) {
+        eprintln!("Foafnaut could not save a visit: {error}");
+    }
+}
+
 fn show_document<'a>(
     engine: &'a Engine,
     page: Session<'a>,
@@ -1053,7 +1099,20 @@ fn show_document<'a>(
             backing_scale,
         },
     )?];
-    tabs[active].window_history(&window);
+    let profile = chrome.then(ProfileStore::discover).flatten();
+    let start = &mut tabs[active];
+    if start.document.remote
+        && let Some(store) = &profile
+    {
+        record_profile_visit(
+            store,
+            &mut start.page,
+            &start.document.url,
+            &start.title,
+            "",
+        );
+    }
+    start.window_history(&window);
     let mut dirty = true;
     let mut down = false;
     let mut last_pointer = None;
@@ -1251,6 +1310,8 @@ fn show_document<'a>(
                             page,
                             browser,
                             &document.url,
+                            title,
+                            profile.as_ref(),
                             destination,
                         )?);
                         dirty = true;
@@ -1271,6 +1332,8 @@ fn show_document<'a>(
                                 page,
                                 browser,
                                 &document.url,
+                                title,
+                                profile.as_ref(),
                                 link,
                             )?);
                             dirty = true;
@@ -1417,7 +1480,17 @@ fn show_document<'a>(
                     )? {
                         continue;
                     }
+                    let new_visit = next.destination.history.is_none() && next.document.remote;
                     browser.committed(&mut next.session, &next.document.url, next.destination)?;
+                    if new_visit && let Some(store) = &profile {
+                        record_profile_visit(
+                            store,
+                            &mut next.session,
+                            &next.document.url,
+                            &details.tab_title,
+                            &document.url,
+                        );
+                    }
                     if find.open() {
                         find.apply(&mut next.session, json!({"action":"documentChanged"}))?;
                         if find.focused() {
@@ -1465,7 +1538,8 @@ fn show_document<'a>(
                 TabChange::CloseWindow => false,
             };
             tabs[active].switch_away();
-            let Some(next) = apply_tab_intent(engine, &mut tabs, tab, viewport)? else {
+            let Some(next) = apply_tab_intent(engine, &mut tabs, tab, viewport, profile.as_ref())?
+            else {
                 return Ok(());
             };
             active = next;
@@ -1818,7 +1892,7 @@ throw new Error('startup fixture');
         assert_eq!(typed["route"], "page");
         assert_eq!(typed["url"], destination.url);
 
-        let mut loaded = pollster::block_on(load_page(&engine, destination))?;
+        let mut loaded = pollster::block_on(load_page(&engine, destination, None, None))?;
         assert!(loaded.document.html.contains("value=\"1a\" checked"));
         assert!(loaded.document.html.contains("value=\"3a\" disabled"));
         assert!(loaded.document.html.contains("value=\"3b\" disabled"));
@@ -2259,7 +2333,7 @@ throw new Error('startup fixture');
         assert!(send(&mut tabs[0], pointer(2, 192, 12))?.is_none());
         let open = send(&mut tabs[0], pointer(4, 192, 12))?.expect("new-tab click");
         let active =
-            apply_tab_intent(&engine, &mut tabs, open, viewport)?.expect("window still open");
+            apply_tab_intent(&engine, &mut tabs, open, viewport, None)?.expect("window still open");
         assert_eq!(active, 1);
         assert_eq!(tabs[1].document.url, document::BLANK_URL);
         let shell = tabs[1].browser.as_ref().unwrap().shell().unwrap();
@@ -2272,8 +2346,8 @@ throw new Error('startup fixture');
         // Select the already loaded tab. Its own document, title and history remain live.
         assert!(send(&mut tabs[1], pointer(2, 24, 12))?.is_none());
         let select = send(&mut tabs[1], pointer(4, 24, 12))?.expect("select by click");
-        let active =
-            apply_tab_intent(&engine, &mut tabs, select, viewport)?.expect("window still open");
+        let active = apply_tab_intent(&engine, &mut tabs, select, viewport, None)?
+            .expect("window still open");
         assert_eq!(active, 0);
         assert_eq!(tabs[0].document.url, "https://example.org/");
         publish(&mut tabs, active)?;
@@ -2307,8 +2381,8 @@ throw new Error('startup fixture');
             background.destination.as_ref().unwrap().url,
             "https://example.net/"
         );
-        let active =
-            apply_tab_intent(&engine, &mut tabs, background, viewport)?.expect("window still open");
+        let active = apply_tab_intent(&engine, &mut tabs, background, viewport, None)?
+            .expect("window still open");
         assert_eq!(active, 0);
         assert!(tabs[2].pending.is_some());
         assert!(tabs[0].pending.is_none());
@@ -2316,18 +2390,18 @@ throw new Error('startup fixture');
         // Clicking the active tab's close control selects its right-hand neighbour.
         assert!(send(&mut tabs[0], pointer(2, 170, 12))?.is_none());
         let close = send(&mut tabs[0], pointer(4, 170, 12))?.expect("close tab click");
-        let active =
-            apply_tab_intent(&engine, &mut tabs, close, viewport)?.expect("window still open");
+        let active = apply_tab_intent(&engine, &mut tabs, close, viewport, None)?
+            .expect("window still open");
         assert_eq!(active, 0);
         assert_eq!(tabs[0].document.url, document::BLANK_URL);
         assert!(tabs[1].pending.is_some());
         publish(&mut tabs, active)?;
         let close = send(&mut tabs[0], command(11))?.expect("close second tab command");
-        apply_tab_intent(&engine, &mut tabs, close, viewport)?.expect("window still open");
+        apply_tab_intent(&engine, &mut tabs, close, viewport, None)?.expect("window still open");
         publish(&mut tabs, 0)?;
         let open = send(&mut tabs[0], command(10))?.expect("new tab command");
         let active =
-            apply_tab_intent(&engine, &mut tabs, open, viewport)?.expect("window still open");
+            apply_tab_intent(&engine, &mut tabs, open, viewport, None)?.expect("window still open");
         assert_eq!(active, 1);
         publish(&mut tabs, active)?;
         let cycle = if cfg!(target_os = "macos") {
@@ -2346,15 +2420,15 @@ throw new Error('startup fixture');
             }
         };
         let select = send(&mut tabs[active], cycle)?.expect("Control-Tab command");
-        let active =
-            apply_tab_intent(&engine, &mut tabs, select, viewport)?.expect("window still open");
+        let active = apply_tab_intent(&engine, &mut tabs, select, viewport, None)?
+            .expect("window still open");
         assert_eq!(active, 0);
         publish(&mut tabs, active)?;
         let close = send(&mut tabs[0], command(11))?.expect("close tab command");
-        apply_tab_intent(&engine, &mut tabs, close, viewport)?.expect("window still open");
+        apply_tab_intent(&engine, &mut tabs, close, viewport, None)?.expect("window still open");
         publish(&mut tabs, 0)?;
         let close = send(&mut tabs[0], command(11))?.expect("last-tab close command");
-        assert!(apply_tab_intent(&engine, &mut tabs, close, viewport)?.is_none());
+        assert!(apply_tab_intent(&engine, &mut tabs, close, viewport, None)?.is_none());
         Ok(())
     }
 }

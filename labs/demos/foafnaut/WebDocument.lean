@@ -1422,6 +1422,13 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
       | _ => match request.field? "document" with
         | some (.string document) => WebRoute.routeAddressFromDocument site document (str request "base") (str request "href")
         | _ => WebRoute.routeAddress site (str request "base") (str request "href")
+    if request.field? "nativeProfile" == some (.bool true) then
+      if let .command name argument := route then
+        let typed := match request.field? "address" with | some (.string _) => true | _ => false
+        if let some action := WebState.profileEdit typed name then
+          return some (JSON.Json.object [("route", .string "page"), ("name", .string "bookmarks"),
+            ("url", .string (WebRoute.pageURL {} "bookmarks")),
+            ("profileEdit", .object [("action", .string action), ("argument", .string argument)])]).toString
     return some (WebShell.routeJson route).toString
   -- Words typed in the address bar (owner, 2026-11-16: no default search engine). The page
   -- `foafnaut:search/WORDS`, from the stored `resources` and the open `tabs` the host passes:
@@ -1449,6 +1456,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   if let some answer ← WebGesture.op op request then return some answer
   -- WebAssembly run by Lean's own engine, WasmVM (WebWasm; issue 1244).
   if let some answer ← WebWasm.op op request then return some answer
+  if op == "stateProfile" then return some (← WebState.profileTransaction request)
   -- Bookmarks, history, settings and tabs as LWS resources (WebState; browser_state_test.ts).
   if let some answer ← WebState.op op request then return some answer
   -- The SPARQL planner drawn as live debug (WebSparql; owner, 2026-11-08).

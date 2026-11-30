@@ -1533,7 +1533,7 @@ def routeJson : WebRoute.Route → JSON.Json
 
 /-- Built-in pages provided by the native desktop renderer. -/
 def desktopPageName (url : String) : Option String :=
-  if url == WebRoute.pageURL {} "settings" then some "settings" else none
+  ["settings", "bookmarks", "history"].find? (fun page => url == WebRoute.pageURL {} page)
 
 def desktopPageFields (url : String) : List (String × JSON.Json) :=
   match desktopPageName url with
