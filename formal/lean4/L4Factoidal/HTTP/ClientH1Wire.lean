@@ -132,17 +132,32 @@ structure Exchange where
 
 /-- Field order is part of the C marshalling contract. The optional next state
 is owned by the result. readLimit is a small Nat, at most 64 KiB. -/
-structure Reply where
-  next : Option Exchange
+structure TransferReply (State : Type) where
+  next : Option State
   metadata : String
   bytes : ByteArray
   readLimit : Nat
 
-private def reply (metadata : Json) (next : Option Exchange := none)
-    (data : ByteArray := ByteArray.empty) : Reply :=
-  ⟨next, metadata.toString, data, (next.map (·.client.readCapacity)).getD 0⟩
+abbrev Reply := TransferReply Exchange
 
-private def start (wire : Wire) (bodyLimit : Nat) : Except String Reply := do
+private inductive StreamCursor where
+  | input (value : ClientH1.StreamInput)
+  | drain (value : ClientH1.StreamDrain)
+
+structure StreamExchange where
+  id : Nat
+  private cursor : StreamCursor
+
+abbrev StreamReply := TransferReply StreamExchange
+
+private def reply (metadata : Json) (next : Option State := none)
+    (data : ByteArray := ByteArray.empty) (readLimit : Nat := 0) : TransferReply State :=
+  ⟨next, metadata.toString, data, readLimit⟩
+
+@[inline] private def startWith
+    (create : Request.Head → ByteArray → ClientH1.Limits → Except ClientH1.Failure (Client × ByteArray))
+    (capacity : Client → Nat) (wrap : Nat → Client → State)
+    (wire : Wire) (bodyLimit : Nat) : Except String (TransferReply State) := do
   if wire.tor then throw "native HTTP/1.1 direct codec received a Tor wire"
   let url ← requireSome (WHATWG.URL.parseUrl wire.url) "invalid HTTP policy wire URL"
   if (url.scheme != "http" && url.scheme != "https") || url.includesCredentials ||
@@ -157,16 +172,16 @@ private def start (wire : Wire) (bodyLimit : Nat) : Except String Reply := do
   let address ← endpointAddress wire host port
   let head ← requestHead wire url
   let limits : ClientH1.Limits := {maxWireBytes := 64 * 1024 * 1024, maxBodyBytes := bodyLimit}
-  let (client, bytes) ← (ClientH1.start head (wire.body.getD ByteArray.empty) limits)
+  let (client, bytes) ← (create head (wire.body.getD ByteArray.empty) limits)
     |>.mapError (fun e => s!"HTTP/1.1 request: {reprStr e}")
   pure <| reply (.object [("state", .string "send"), ("id", num wire.id),
     ("address", .string address), ("port", num port), ("scheme", .string url.scheme),
-    ("tlsName", .string host), ("readLimit", num client.readCapacity)])
-    (some ⟨wire.id, client⟩) bytes
+    ("tlsName", .string host), ("readLimit", num (capacity client))])
+    (some (wrap wire.id client)) bytes (capacity client)
 
-@[export web_http1_lean_start]
-def startJson (raw : String) (bodyLimit : UInt32) : Reply :=
-  let result : Except String Reply := do
+@[inline] private def startJsonWith (raw : String) (bodyLimit : UInt32)
+    (start : Wire → Nat → Except String (TransferReply State)) : TransferReply State :=
+  let result := do
     if raw.utf8ByteSize > 24 * 1024 * 1024 then throw "HTTP policy wire exceeds the limit"
     let request ← (JSON.parseJson raw).mapError toString
     let wire ← parseWire request
@@ -175,11 +190,22 @@ def startJson (raw : String) (bodyLimit : UInt32) : Reply :=
   | .ok answer => answer
   | .error error => reply (errorJson error)
 
-private def answer (response : ClientH1.Response) : Net.PageFetch.Answer :=
-  let head := response.head
-  { status := head.status.toCode.toNat, statusText := head.status.reasonPhrase,
-    headers := head.headers.toArray.toList.map (fun (name, value) => (name.value, toString value)),
-    body := response.body }
+@[export web_http1_lean_start]
+def startJson (raw : String) (bodyLimit : UInt32) : Reply :=
+  startJsonWith raw bodyLimit (startWith (fun request body limits => ClientH1.start request body limits)
+    ClientH1.Client.readCapacity Exchange.mk)
+
+@[export web_http1_lean_stream_start]
+def startStreamJson (raw : String) (bodyLimit : UInt32) : StreamReply :=
+  startJsonWith raw bodyLimit (startWith (fun request body limits => ClientH1.startStream request body limits)
+    ClientH1.StreamInput.readCapacity
+    (fun id input => ⟨id, .input input⟩))
+
+private def headJson (state : String) (id : Nat) (head : Std.Http.Response.Head) : Json :=
+  .object [("state", .string state), ("id", num id),
+    ("status", num head.status.toCode.toNat), ("statusText", .string head.status.reasonPhrase),
+    ("headers", .array (head.headers.toArray.toList.map fun (name, value) =>
+      .array [.string name.value, .string (toString value)]))]
 
 @[export web_http1_lean_receive]
 def receive (exchange : Exchange) (bytes : ByteArray) (eof : Bool) : Reply :=
@@ -188,15 +214,44 @@ def receive (exchange : Exchange) (bytes : ByteArray) (eof : Bool) : Reply :=
   match progress with
   | .needBytes client =>
     reply (.object [("state", .string "needBytes"), ("id", num id),
-      ("readLimit", num client.readCapacity)]) (some ⟨id, client⟩)
+      ("readLimit", num client.readCapacity)]) (some ⟨id, client⟩) ByteArray.empty client.readCapacity
   | .failed error => reply (errorJson s!"HTTP/1.1 response: {reprStr error}")
-  | .complete response =>
-    let response := answer response
-    reply (.object [("state", .string "complete"), ("id", num id),
-      ("status", num response.status), ("statusText", .string response.statusText),
-      ("headers", .array (response.headers.map fun (name, value) =>
-        .array [.string name, .string value]))]) none response.body
+  | .complete response => reply (headJson "complete" id response.head) none response.body
 
+private def streamReply (id : Nat) : ClientH1.StreamProgress → StreamReply
+  | .needBytes input =>
+    let limit := input.readCapacity
+    reply (.object [("state", .string "needBytes"), ("id", num id), ("readLimit", num limit)])
+      (some ⟨id, .input input⟩) ByteArray.empty limit
+  | .headers head next => reply (headJson "headers" id head) (some ⟨id, .drain next⟩)
+  | .body bytes next =>
+    reply (.object [("state", .string "body"), ("id", num id)]) (some ⟨id, .drain next⟩) bytes
+  | .complete => reply (.object [("state", .string "complete"), ("id", num id)])
+  | .failed error => reply (errorJson s!"HTTP/1.1 response: {reprStr error}")
+
+/-- Receive bytes (0), finish on EOF (1), or drain an outstanding effect (2).
+The continuation is consumed even if the requested operation is out of order. -/
+@[export web_http1_lean_stream_step]
+def streamStep (exchange : StreamExchange) (bytes : ByteArray) (action : UInt32) : StreamReply :=
+  let progress := match action.toNat, exchange.cursor with
+    | 0, .input input => some (ClientH1.receiveStream input bytes)
+    | 1, .input input => if bytes.isEmpty then some (ClientH1.eofStream input) else none
+    | 2, .drain next => if bytes.isEmpty then some (ClientH1.resumeStream next) else none
+    | _, _ => none
+  match progress with
+  | some progress => streamReply exchange.id progress
+  | none => reply (errorJson "HTTP streaming operation is out of order or has unexpected bytes")
+
+/-- A pending output must be drained before accepting another socket read. -/
+theorem streaming_read_requires_input (id : Nat) (next : ClientH1.StreamDrain) (bytes : ByteArray) :
+    (streamStep ⟨id, .drain next⟩ bytes 0).next = none := rfl
+
+/-- The host can resume only an outstanding output effect. -/
+theorem streaming_drain_requires_output (id : Nat) (input : ClientH1.StreamInput) (bytes : ByteArray) :
+    (streamStep ⟨id, .input input⟩ bytes 2).next = none := rfl
+
+#print axioms streaming_read_requires_input
+#print axioms streaming_drain_requires_output
 #print axioms requestTarget_preserves_bytes
 #print axioms endpointAddress_uses_pin
 

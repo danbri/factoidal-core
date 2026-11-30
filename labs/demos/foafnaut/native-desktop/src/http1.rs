@@ -2,6 +2,10 @@
 //! The engine session lane calls the ABI. Socket workers receive ordinary Rust values
 //! and bytes, never the ABI binding, handle or pointers. The borrowed library is not Send.
 
+// The additive ABI is exercised by its boundary fixtures before browser integration.
+#[allow(dead_code, reason = "the browser still uses buffered HTTP")]
+pub(crate) mod stream;
+
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::marker::PhantomData;
 use std::net::IpAddr;

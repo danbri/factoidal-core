@@ -13,10 +13,13 @@ extern int web_http1_runtime_ready(void);
 extern lean_object *initialize_l4factoidal_L4Factoidal_HTTP_ClientH1Wire(uint8_t builtin);
 extern lean_object *web_http1_lean_start(lean_object *wire, uint32_t body_limit);
 extern lean_object *web_http1_lean_receive(lean_object *state, lean_object *bytes, uint8_t eof);
+extern lean_object *web_http1_lean_stream_start(lean_object *wire, uint32_t body_limit);
+extern lean_object *web_http1_lean_stream_step(lean_object *state, lean_object *bytes, uint32_t action);
 
 struct web_http1 {
   lean_object *state;
   uint32_t read_limit;
+  uint8_t streaming;
 };
 
 static pthread_once_t http1_once = PTHREAD_ONCE_INIT;
@@ -60,8 +63,8 @@ static char *copy_reply(lean_object *reply, lean_object **state, uint32_t *read_
   return text;
 }
 
-char *web_http1_start(const char *wire_json, uint32_t body_limit,
-                     web_http1 **exchange, uint8_t **request, uint32_t *request_len) {
+static char *start_exchange(const char *wire_json, uint32_t body_limit, uint8_t streaming,
+                            web_http1 **exchange, uint8_t **request, uint32_t *request_len) {
   if (!exchange || !request || !request_len) return NULL;
   *exchange = NULL;
   *request = NULL;
@@ -71,8 +74,10 @@ char *web_http1_start(const char *wire_json, uint32_t body_limit,
 
   lean_object *state = NULL;
   uint32_t read_limit = 0;
-  char *meta = copy_reply(web_http1_lean_start(lean_mk_string(wire_json), body_limit),
-                          &state, &read_limit, request, request_len);
+  lean_object *wire = lean_mk_string(wire_json);
+  lean_object *reply = streaming ? web_http1_lean_stream_start(wire, body_limit)
+                                : web_http1_lean_start(wire, body_limit);
+  char *meta = copy_reply(reply, &state, &read_limit, request, request_len);
   if (!meta || !state) return meta;
 
   web_http1 *handle = malloc(sizeof *handle);
@@ -86,12 +91,23 @@ char *web_http1_start(const char *wire_json, uint32_t body_limit,
   }
   handle->state = state;
   handle->read_limit = read_limit;
+  handle->streaming = streaming;
   *exchange = handle;
   return meta;
 }
 
-char *web_http1_receive(web_http1 *exchange, const uint8_t *bytes,
-                       uint32_t len, uint32_t eof, uint8_t **body, uint32_t *body_len) {
+char *web_http1_start(const char *wire_json, uint32_t body_limit,
+                     web_http1 **exchange, uint8_t **request, uint32_t *request_len) {
+  return start_exchange(wire_json, body_limit, 0, exchange, request, request_len);
+}
+
+char *web_http1_stream_start(const char *wire_json, uint32_t body_limit,
+                            web_http1 **exchange, uint8_t **request, uint32_t *request_len) {
+  return start_exchange(wire_json, body_limit, 1, exchange, request, request_len);
+}
+
+static char *step_exchange(web_http1 *exchange, const uint8_t *bytes, uint32_t len,
+                           uint32_t action, uint8_t streaming, uint8_t **body, uint32_t *body_len) {
   if (!body || !body_len) return NULL;
   *body = NULL;
   *body_len = 0;
@@ -99,14 +115,26 @@ char *web_http1_receive(web_http1 *exchange, const uint8_t *bytes,
 
   lean_object *state = exchange->state;
   exchange->state = NULL;
-  if ((len && (!bytes || eof)) || eof > 1 || len > exchange->read_limit) {
+  if (exchange->streaming != streaming || action > (streaming ? 2u : 1u) ||
+      (len && (!bytes || action != 0)) || len > exchange->read_limit) {
     lean_dec(state);
     return strdup("{\"error\":\"HTTP input exceeds the advertised read limit or is invalid\"}");
   }
   lean_object *input = lean_alloc_sarray(1, len, len);
   if (len) memcpy(lean_sarray_cptr(input), bytes, len);
-  return copy_reply(web_http1_lean_receive(state, input, (uint8_t)eof),
-                    &exchange->state, &exchange->read_limit, body, body_len);
+  lean_object *reply = streaming ? web_http1_lean_stream_step(state, input, action)
+                                 : web_http1_lean_receive(state, input, (uint8_t)action);
+  return copy_reply(reply, &exchange->state, &exchange->read_limit, body, body_len);
+}
+
+char *web_http1_receive(web_http1 *exchange, const uint8_t *bytes,
+                       uint32_t len, uint32_t eof, uint8_t **body, uint32_t *body_len) {
+  return step_exchange(exchange, bytes, len, eof, 0, body, body_len);
+}
+
+char *web_http1_stream_step(web_http1 *exchange, const uint8_t *bytes,
+                           uint32_t len, uint32_t action, uint8_t **body, uint32_t *body_len) {
+  return step_exchange(exchange, bytes, len, action, 1, body, body_len);
 }
 
 void web_http1_free(web_http1 *exchange) {
