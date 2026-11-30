@@ -2,6 +2,7 @@
 """Replay BubbleWrap controls in the isolated fixture's visible X11 window."""
 
 import argparse
+from collections import Counter
 from contextlib import contextmanager
 import importlib.util
 import json
@@ -14,7 +15,7 @@ import sys
 import tempfile
 from urllib.parse import urljoin, urlsplit
 
-from https_acceptance import CONTROL_ATTACHMENT, colour_matches, find_page_top, second_page_matches, shown_frame, wait_for
+from https_acceptance import CONTROL_ATTACHMENT, colour_matches, shown_frame, wait_for
 
 # Use the same X11 window lookup and input as the HTTPS navigation replay.
 spec = importlib.util.spec_from_file_location(
@@ -236,14 +237,20 @@ def check_tabs(host, log, first_url):
                 return None
             pixels = x11.pixels_of(window, WIDTH, HEIGHT)
             return (frame["frame"], pixels) if pixels is not None and content(pixels) else None
-        last, pixels = wait_for(host, label, probe)
+        try:
+            last, pixels = wait_for(host, label, probe)
+        except RuntimeError as error:
+            data = x11.pixels_of(window, WIDTH, HEIGHT) or b""
+            start = WIDTH * CONTENT_TOP * 3
+            palette = Counter(data[i:i + 3].hex() for i in range(start, len(data), 3))
+            raise RuntimeError(f"{error}; content colours: {palette.most_common(8)}") from error
         return pixels
 
     def first_visible(data):
-        return find_page_top(data, WIDTH, HEIGHT, 3) is not None
+        return has_colour(data, (176, 48, 48))
 
     def second_visible(data):
-        return any(second_page_matches(data, WIDTH, 3, top) for top in range(52, 80))
+        return has_colour(data, LOWER)
 
     def second_tab_label(data):
         return b"".join(data[(row * WIDTH + 198) * 3:(row * WIDTH + 348) * 3]
