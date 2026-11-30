@@ -33,6 +33,15 @@ static inline int32_t ng_scroll_pixels(double delta, double *remainder) {
   return pixels;
 }
 
+// A reversal can move away from an end stop after the prior step clamps.
+static inline int ng_merge_wheel(int32_t *prior, int32_t next) {
+  if ((*prior < 0 && next > 0) || (*prior > 0 && next < 0)) return 0;
+  int64_t sum = (int64_t)*prior + next;
+  if (sum < INT32_MIN || sum > INT32_MAX) return 0;
+  *prior = (int32_t)sum;
+  return 1;
+}
+
 static inline uint32_t ng_browser_extent(double available, uint32_t preferred, uint32_t step) {
   if (!(available > 0 && available < preferred)) return preferred;
   uint32_t points = (uint32_t)available;

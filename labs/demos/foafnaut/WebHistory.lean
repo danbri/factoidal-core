@@ -247,6 +247,24 @@ theorem wheelScroll_short_page (scroll : Nat) (motion : Int) :
     wheelScroll scroll 0 motion = 0 := by
   simp [wheelScroll]
 
+/-- For a fixed layout, combining wheel motion in one direction preserves the
+final clamped offset. The two directions may not be combined across a turn. -/
+theorem wheelScroll_same_direction (scroll limit : Nat) (a b : Int)
+    (same : (0 ≤ a ∧ 0 ≤ b) ∨ (a ≤ 0 ∧ b ≤ 0)) :
+    wheelScroll (wheelScroll scroll limit a) limit b = wheelScroll scroll limit (a+b) := by
+  have cast_min (x y : Nat) : Int.ofNat (min x y) = min (Int.ofNat x) (Int.ofNat y) := by
+    simp only [Nat.min_def, Int.min_def, Int.ofNat_eq_natCast, Int.ofNat_le]
+    split <;> rfl
+  have cast_toNat (x : Int) : Int.ofNat x.toNat = max x 0 := Int.toNat_eq_max x
+  rw [wheelScroll, Nat.min_eq_left (wheelScroll_le_limit scroll limit a)]
+  apply Int.ofNat_inj.mp
+  change Int.ofNat (min limit (Int.ofNat (wheelScroll scroll limit a) - b).toNat) =
+    Int.ofNat (wheelScroll scroll limit (a+b))
+  simp only [wheelScroll, cast_min, cast_toNat]
+  simp only [Int.ofNat_eq_natCast]
+  rcases same with ⟨ha, hb⟩ | ⟨ha, hb⟩ <;> omega
+
+#print axioms wheelScroll_same_direction
 #print axioms wheelScroll_le_limit
 #print axioms wheelScroll_short_page
 

@@ -855,6 +855,28 @@ fn sync_tab_strip(tabs: &mut [Tab<'_>], active: usize) {
     }
 }
 
+fn wheel_run(
+    mut motion: i32,
+    mut next: impl FnMut() -> Option<window::Event>,
+) -> (i32, Option<window::Event>) {
+    while let Some(event) = next() {
+        // BubbleWrap has no horizontal gesture handler. AppKit interleaves phase
+        // events with the vertical samples, including during momentum.
+        if event.kind == 12 || (event.kind == 11 && event.a == 0) {
+            continue;
+        }
+        if event.kind == 11
+            && motion.signum() == event.a.signum()
+            && let Some(sum) = motion.checked_add(event.a)
+        {
+            motion = sum;
+        } else {
+            return (motion, Some(event));
+        }
+    }
+    (motion, None)
+}
+
 fn show_document<'a>(
     engine: &'a Engine,
     page: Session<'a>,
@@ -893,6 +915,7 @@ fn show_document<'a>(
     let mut queued_releases = Vec::new();
     let mut context = Context::from_waker(Waker::noop());
     let mut wheel_motion = None;
+    let mut deferred_input = None;
 
     loop {
         let viewport = Viewport {
@@ -978,10 +1001,12 @@ fn show_document<'a>(
         } else {
             wait
         };
-        window.wait_and_pump(wait);
+        if deferred_input.is_none() {
+            window.wait_and_pump(wait);
+        }
         let mut tab_intent = None;
         while tab_intent.is_none()
-            && let Some(mut event) = window.next()
+            && let Some(mut event) = deferred_input.take().or_else(|| window.next())
         {
             if event.kind == 6 {
                 return Ok(());
@@ -1005,9 +1030,11 @@ fn show_document<'a>(
             }
             if event.kind == 11 {
                 if event.a != 0 && chrome {
-                    wheel_motion = Some(event.a);
+                    let (motion, boundary) = wheel_run(event.a, || window.next());
+                    wheel_motion = Some(motion);
+                    deferred_input = boundary;
                     dirty = true;
-                    // Draw the new link positions before processing the next pointer event.
+                    // Draw the new link positions before processing the deferred event.
                     break;
                 }
                 continue;
@@ -1377,6 +1404,37 @@ mod tests {
 
         fn write(&self, text: &str) {
             self.0.replace(text.to_owned());
+        }
+    }
+
+    #[test]
+    fn wheel_run_combines_a_trackpad_burst_before_discrete_input() {
+        let sample = |kind, a| Event {
+            kind,
+            a,
+            ..Event::default()
+        };
+        let mut queued = (1..120)
+            .flat_map(|_| [sample(12, 1), sample(11, -5)])
+            .chain([sample(12, 0), sample(4, 34), sample(11, -7)]);
+        let (motion, deferred) = wheel_run(-5, || queued.next());
+        assert_eq!(motion, -600);
+        assert_eq!(deferred.unwrap().kind, 4);
+        assert_eq!(queued.next().unwrap().a, -7);
+    }
+
+    #[test]
+    fn wheel_run_defers_reversal_or_overflow_without_losing_input() {
+        let sample = |a| Event {
+            kind: 11,
+            a,
+            ..Event::default()
+        };
+        for (first, delayed) in [(20, -4), (i32::MAX, 1), (i32::MIN, -1)] {
+            let mut queued = [sample(delayed)].into_iter();
+            let (motion, deferred) = wheel_run(first, || queued.next());
+            assert_eq!(motion, first);
+            assert_eq!(deferred.unwrap().a, delayed);
         }
     }
 

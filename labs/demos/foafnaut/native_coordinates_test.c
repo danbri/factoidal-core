@@ -47,6 +47,14 @@ int main(void) {
   check_pixel_value("reverse the stroke",ng_scroll_pixels(0.75*2,&remainder),1);
   check_pixel_value("ordinary mouse wheel",ng_scroll_pixels(16,&remainder),16);
   check_pixel_value("invalid device delta",ng_scroll_pixels(NAN,&remainder),0);
+  int32_t wheel = -2;
+  check_pixel_value("merge a wheel run",ng_merge_wheel(&wheel,-3),1);
+  check_pixel_value("sum stays signed",wheel,-5);
+  check_pixel_value("keep a reversal separate",ng_merge_wheel(&wheel,6),0);
+  check_pixel_value("reversal keeps preceding motion",wheel,-5);
+  wheel = INT32_MAX;
+  check_pixel_value("keep an overflowing sum separate",ng_merge_wheel(&wheel,1),0);
+  check_pixel_value("overflow keeps preceding motion",wheel,INT32_MAX);
   check_pixel_value("wide screen",ng_browser_extent(1512,1400,200),1400);
   check_pixel_value("shallow screen",ng_browser_extent(783,900,100),700);
   check_pixel_value("small screen",ng_browser_extent(1280,1400,200),1200);

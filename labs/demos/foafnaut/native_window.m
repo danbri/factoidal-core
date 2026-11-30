@@ -94,7 +94,7 @@ static void enqueueFlags(uint32_t type, int32_t a, int32_t b, uint32_t flags) {
     // Adjacent moves and resizes keep only the newest position; adjacent scrolls add up.
     // The time stays that of the first event, so latency counts from it.
     if ((type == 1 || type == 3) && last->type == type) { last->a = a; last->b = b; last->flags = flags; return; }
-    if (type == 11 && last->type == 11) { last->a += a; return; }
+    if (type == 11 && last->type == 11 && ng_merge_wheel(&last->a, a)) return;
     if (type == 12 && last->type == 12 && last->b == b) { last->a += a; return; }
   }
   if (eventHead + eventCount == eventCapacity) {
