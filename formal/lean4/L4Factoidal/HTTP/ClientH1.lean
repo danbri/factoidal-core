@@ -45,6 +45,12 @@ structure Client where
   private head : Option Std.Http.Response.Head := none
   private body : ByteArray := ByteArray.empty
 
+/-- Maximum nonempty read the current adapter state will admit. Zero permits
+only EOF or a zero-byte read. A transport may observe one additional byte to
+distinguish EOF, but it must report an over-budget read as a failure. -/
+def Client.readCapacity (client : Client) : Nat :=
+  min client.wireBudget client.limits.maxReadBytes
+
 inductive Progress where
   | needBytes (client : Client)
   | complete (response : Response)

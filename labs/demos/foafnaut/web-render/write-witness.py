@@ -2,7 +2,7 @@
 import re
 """Record exact source/C/engine bytes for the local targeted build."""
 from pathlib import Path
-import hashlib,json,subprocess
+import hashlib,json,subprocess,sys
 lab=Path(__file__).resolve().parents[1]
 root=lab.parents[2]
 build=lab/'.build/web-render'
@@ -28,5 +28,28 @@ if not hygiene.exists():
     raise SystemExit('write-witness: no hygiene.json from this build (LabHygiene.lean did not run); record refused')
 record['hygiene']={'counts':json.loads(hygiene.read_text()),'commit':record['commit'],'theorem':'lab_ratchet','module':'labs/demos/foafnaut/LabHygiene.lean'}
 record['files']['labs/demos/foafnaut/LabHygiene.lean']=digest(lab/'LabHygiene.lean')
+if sys.argv[1:] == ['--native']:
+    native_modules = re.search(r'^NATIVE_HTTP_MODULES=\(([^)]*)\)',
+                               (lab/'build-web-render.sh').read_text(), re.M).group(1).split()
+    for module in native_modules:
+        path = Path(*module.split('.'))
+        source = root/'formal/lean4'/path.with_suffix('.lean')
+        generated = root/'formal/lean4/.lake/build/ir'/path.with_suffix('.c')
+        record['files'][str(source.relative_to(root))] = digest(source)
+        record['generatedC'][str(generated.relative_to(root))] = digest(generated)
+    for name in ('WebHttp1Hygiene.lean', 'web_http1.h', 'web_http1_shim.c', 'web_http1_transcript_test.c'):
+        source = lab/name
+        record['files'][str(source.relative_to(root))] = digest(source)
+    native_counts = [line.removeprefix('HYGIENE_JSON ') for line in
+                     (build/'hygiene-http1.log').read_text().splitlines()
+                     if line.startswith('HYGIENE_JSON ')]
+    if len(native_counts) != 1:
+        raise SystemExit('write-witness: expected one native HTTP/1.1 hygiene record')
+    record['nativeHttp1Hygiene'] = {
+        'counts': json.loads(native_counts[0]),
+        'commit': record['commit'],
+        'theorem': 'WebHttp1Hygiene.native_ratchet',
+        'module': 'labs/demos/foafnaut/WebHttp1Hygiene.lean',
+    }
 (build/'source-witness.json').write_text(json.dumps(record,indent=2)+'\n')
 print(build/'source-witness.json')
