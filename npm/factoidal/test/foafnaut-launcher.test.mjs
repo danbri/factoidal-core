@@ -4,9 +4,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { linkPages, mainReleases } from '../bin/foafnaut-releases.mjs';
@@ -263,7 +263,7 @@ function desktopFixture(t, files, { platform = 'darwin', arch = 'arm64', native 
   const run = (...args) => spawnSync(process.execPath, ['--import', setup, LAUNCHER, ...args], {
     cwd: root, env, encoding: 'utf8',
   });
-  return { dir, env, log, manifest, root, run };
+  return { dir, env, log, manifest, root, run, setup };
 }
 
 const NATIVE_FILES = ['foafnaut', 'foafnaut-native-desktop'];
@@ -360,4 +360,154 @@ test('the default and explicit macOS Deno entries still use open and Deno page a
     assert.equal(result.status, 0, result.stderr);
     assert.equal(readFileSync(log, 'utf8'), expected);
   }
+});
+
+/** A local archive and simulated public GitHub endpoints for the selected native platform. */
+function nativeReleaseFixture(t, platform) {
+  const macOS = platform === 'darwin';
+  const set = macOS ? 'foafnaut-native-darwin-arm64' : 'foafnaut-native-linux-x86_64';
+  const fixture = desktopFixture(t, macOS ? MAC_FILES : LINUX_FILES, { platform, arch: macOS ? 'arm64' : 'x64' });
+  const { dir, env, root, setup } = fixture;
+  const routes = join(root, 'routes.json');
+  const current = join(root, 'native-releases', set, 'current');
+  const requests = join(root, 'requests');
+  const legacy = join(root, 'current');
+  symlinkSync('versions/' + sha('a'), legacy);
+  delete env.FOAFNAUT_NATIVE_PACKAGE;
+  appendFileSync(setup, `
+import { appendFileSync, readFileSync } from 'node:fs';
+const routes = JSON.parse(readFileSync(${JSON.stringify(routes)}, 'utf8'));
+globalThis.fetch = async (url) => {
+  appendFileSync(${JSON.stringify(requests)}, url + '\\n');
+  const { status, json, bytes } = routes[url] || { status: 404 };
+  if (status === 'offline') throw new TypeError('offline');
+  return new Response(bytes ? Buffer.from(bytes, 'base64') : JSON.stringify(json ?? null), { status: status ?? 200 });
+};
+`);
+
+  const tag = (commit) => `build-${sha(commit)}-${set}`;
+  const full = (commit) => commit.repeat(40);
+  const date = '2026-11-29T12:00:00Z';
+  const archiveName = set + '.tar.gz';
+  function mock({ commits = ['d', 'f'], pointer, badDigest = false, hostCommit, sourceCommit, compareError = false, listError = false } = {}) {
+    const replies = {};
+    const releasePath = `https://raw.githubusercontent.com/danbri/factoidal-builds/HEAD/latest/${set}.json`;
+    if (pointer) replies[releasePath] = { json: { set, tag: tag(pointer), source_commit: full(pointer), source_ref: 'main', published_at: date } };
+    replies[API + 1] = listError ? { status: 'offline' } : { json: commits.map((commit) =>
+      ({ tag_name: tag(commit), published_at: commit === 'f' ? '2026-11-30T12:00:00Z' : date })) };
+    for (const c of ['b', 'd', 'f']) {
+      const compare = (sha_) => 'https://api.github.com/repos/danbri/factoidal-core/compare/' + sha_ + '...main';
+      const comparison = { status: c === 'f' ? 'diverged' : 'ahead', ahead_by: c === 'b' ? 3 : 1,
+        behind_by: c === 'f' ? 2 : 0, base_commit: { sha: full(c) } };
+      const result = compareError ? { status: 503 } : { json: comparison };
+      replies[compare(sha(c))] = result;
+      replies[compare(full(c))] = result;
+    }
+    for (const c of new Set([...commits, ...(pointer ? [pointer] : [])])) {
+      const staging = mkdtempSync(join(root, 'archive-'));
+      const packageDir = join(staging, set);
+      cpSync(dir, packageDir, { recursive: true });
+      const sourceFiles = {
+        'host-source-commit.txt': full(hostCommit ?? c) + '\n',
+        'engine-source-commit.txt': full(c) + '\n',
+      };
+      for (const [file, content] of Object.entries(sourceFiles)) {
+        writeFileSync(join(packageDir, file), content);
+        appendFileSync(join(packageDir, 'SHA256SUMS'), `${digest(content)}  ${file}\n`);
+      }
+      const tar = spawnSync('tar', ['-czf', archiveName, set], { cwd: staging, encoding: 'utf8' });
+      assert.equal(tar.status, 0, tar.stderr);
+      const archive = readFileSync(join(staging, archiveName));
+      replies[dl(tag(c), 'build-info.json')] = { json: { set, source_commit: full(sourceCommit ?? c), built_at: date,
+        artifacts: { [archiveName]: { sha256: badDigest ? '0'.repeat(64) : digest(archive), size: archive.length } } } };
+      replies[dl(tag(c), archiveName)] = { bytes: archive.toString('base64') };
+    }
+    writeFileSync(routes, JSON.stringify(replies));
+    writeFileSync(requests, '');
+  }
+  mock();
+  return { ...fixture, current, legacy, mock, requests, set, tag };
+}
+
+for (const platform of ['darwin', 'linux']) {
+  test(`the ${platform} CLI updates from verified releases and runs the installed native package offline`, (t) => {
+    const { current, legacy, log, mock, requests, run, set, tag } = nativeReleaseFixture(t, platform);
+    let result = run('--native', '--update');
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(readlinkSync(current), /^versions\/d{12}-/);
+    assert.equal(readlinkSync(legacy), 'versions/' + sha('a'));
+    assert(!readFileSync(requests, 'utf8').includes('/download/' + tag('f')));
+    mock({ commits: ['b'] });
+    result = run('--native', '--update');
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(readlinkSync(current), /^versions\/d{12}-/);
+    assert(!readFileSync(requests, 'utf8').includes('/download/'));
+
+    mock({ commits: [], listError: true });
+    result = run('--native', '--which');
+    assert.equal(result.status, 0, result.stderr);
+    assert(result.stdout.includes(join(dirname(current), readlinkSync(current), set)));
+    result = run('--native', '--browser', 'https://example.org/');
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(log, 'utf8'), '--browser\nhttps://example.org/\n');
+    assert.equal(readFileSync(requests, 'utf8'), '');
+    result = run('--native', '--latest', 'https://example.net/');
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /could not update/);
+    assert.equal(readFileSync(log, 'utf8'), '--url\nhttps://example.net/\n');
+  });
+}
+
+test('native latest can bootstrap from its release pointer, with independent ancestry checks', (t) => {
+  const { current, mock, run, log } = nativeReleaseFixture(t, 'darwin');
+  mock({ commits: [], pointer: 'd', listError: true, compareError: true });
+  let result = run('--native', '--latest');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /comparing .* with main: HTTP 503/);
+  assert(!existsSync(current));
+  mock({ commits: [], pointer: 'f', listError: true });
+  result = run('--native', '--latest');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /has been published yet/);
+  mock({ commits: [], pointer: 'd', listError: true });
+  result = run('--native', '--latest', 'https://example.org/');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(readlinkSync(current), /^versions\/d{12}-/);
+  assert.equal(readFileSync(log, 'utf8'), '--url\nhttps://example.org/\n');
+});
+
+test('a native update with bad release metadata, bytes or provenance preserves the installed build', (t) => {
+  const { current, mock, run } = nativeReleaseFixture(t, 'darwin');
+  mock({ commits: ['b'] });
+  let result = run('--native', '--update');
+  assert.equal(result.status, 0, result.stderr);
+  const before = readlinkSync(current);
+  for (const [options, message] of [
+    [{ sourceCommit: 'b' }, /does not match the release set and main commit/],
+    [{ badDigest: true }, /does not match its published digest or size/],
+    [{ hostCommit: 'b' }, /host-source-commit.txt does not match release source/],
+  ]) {
+    mock({ commits: ['d'], ...options });
+    result = run('--native', '--update');
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, message);
+    assert.equal(readlinkSync(current), before);
+  }
+  mock({ commits: ['d'] });
+  result = run('--native', '--update');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(readlinkSync(current), /^versions\/d{12}-/);
+});
+
+test('native latest honours an explicit extracted package and native update manages releases alongside it', (t) => {
+  const { current, dir, env, mock, requests, run } = nativeReleaseFixture(t, 'darwin');
+  env.FOAFNAUT_NATIVE_PACKAGE = dir;
+  let result = run('--native', '--update');
+  assert.equal(result.status, 0, result.stderr);
+  assert(existsSync(current));
+  mock({ commits: [], listError: true });
+  result = run('--native', '--latest');
+  assert.equal(result.status, 0, result.stderr);
+  assert(result.stderr.includes('using the extracted native package at ' + dir));
+  assert.equal(readFileSync(requests, 'utf8'), '');
 });

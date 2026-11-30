@@ -12,7 +12,7 @@
 //   foafnaut --which/--list  what runs, what is installed, what is newest
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -21,7 +21,7 @@ import { ReleaseError, assetUrl, mainReleases } from './foafnaut-releases.mjs';
 const HELP = `foafnaut: the Foafnaut web browser
 
   foafnaut [PAGE]                  open PAGE in the installed macOS build (no network check)
-  foafnaut --native [PAGE]         start an extracted native package (Apple silicon or Linux x86-64)
+  foafnaut --native [PAGE]         start the installed native package (Apple silicon or Linux x86-64)
   foafnaut --deno [PAGE]           use the Deno build (macOS, or an extracted Linux x86-64 release)
   foafnaut --update                install the newest build of main and make it the one
                                    that runs; prints what it replaced
@@ -42,9 +42,12 @@ in the console, Option-Command-J); more after --, and in --dev-help.
 
 The native package accepts --url URL or --file FILE. With no page it opens its built-in page.
 Use --native --browser URL with a package that supports the address and Back controls.
-Use --native --which to verify the selected package. --latest and --update use macOS Deno releases.
-FOAFNAUT_NATIVE_PACKAGE (or config.json "nativePackage") selects the directory containing
-the extracted native package and SHA256SUMS. The default is ~/.foafnaut/native.
+Use --native --update to install the newest native release from main, --native --latest to
+update and then run it, and --native --which to verify the selected package. Without --native,
+--latest and --update use macOS Deno releases.
+FOAFNAUT_NATIVE_PACKAGE, config.json "nativePackage", or an existing ~/.foafnaut/native directory
+selects an extracted native package in preference to the managed release. --native --latest
+runs that extracted package when selected. --native --update always manages published releases.
 On Linux, --deno reads FOAFNAUT_DENO_PACKAGE (or config.json "denoPackage"), default ~/.foafnaut/deno.
 
 Environment: FOAFNAUT_APP selects the macOS Deno app; FOAFNAUT_HOME defaults to ~/.foafnaut.
@@ -377,23 +380,168 @@ async function checkDesktopPackage(dir, required) {
   }
 }
 
+const NATIVE_SOURCE_FILES = ['host-source-commit.txt', 'engine-source-commit.txt'];
+const isFullCommit = (commit) => typeof commit === 'string' && /^[0-9a-f]{40}$/.test(commit);
+
+function nativeRelease(env) {
+  const { platform, arch } = process;
+  const target = platform === 'darwin' && arch === 'arm64' ? 'native-darwin-arm64'
+    : platform === 'linux' && arch === 'x64' ? 'native-linux-x86_64' : undefined;
+  if (!target) fail(`the native package is unavailable on ${platform}/${arch}`);
+  const set = `foafnaut-${target}`;
+  return { target, set, archive: `${set}.tar.gz`, root: join(home(env), 'native-releases', set),
+    files: platform === 'darwin' ? MAC_NATIVE_FILES : LINUX_NATIVE_FILES };
+}
+
+function nativeCurrent(lane) {
+  const link = join(lane.root, 'current');
+  let name;
+  try { name = readlinkSync(link); } catch (error) {
+    if (error.code === 'ENOENT') return undefined;
+    fail(`cannot read the native release link ${link}: ${error.message}`);
+  }
+  if (!/^versions\/[0-9a-f]{12}-[a-zA-Z0-9]{6}$/.test(name)) fail(`invalid native release link ${link}: ${name}`);
+  const dir = join(lane.root, name);
+  const commit = readJson(join(dir, 'build-info.json'))?.source_commit;
+  return { name, commit: isFullCommit(commit) && commit.startsWith(basename(name).slice(0, 12)) ? commit : undefined,
+    package: join(dir, lane.set) };
+}
+
+async function checkNativeRelease(lane, current) {
+  if (!current.commit) fail(`${current.package} has no valid release source commit; run foafnaut --native --update`);
+  await checkDesktopPackage(current.package, [...lane.files, ...NATIVE_SOURCE_FILES]);
+  for (const name of NATIVE_SOURCE_FILES) {
+    const sha = readFileSync(join(current.package, name), 'utf8').trim();
+    if (sha !== current.commit) fail(`${current.package}: ${name} does not match release source ${current.commit}`);
+  }
+}
+
+async function installNativeRelease(lane, release, before, fetchImpl, log) {
+  const infoBytes = await download(fetchImpl, assetUrl(release.tag, 'build-info.json'));
+  let info;
+  try { info = JSON.parse(infoBytes.toString('utf8')); } catch {
+    fail(`${release.tag}: invalid build-info.json; nothing was changed`);
+  }
+  if (info?.set !== lane.set || !isFullCommit(info.source_commit) ||
+    !info.source_commit.startsWith(release.sha12) || info.source_commit !== release.commit) {
+    fail(`${release.tag}: build-info.json does not match the release set and main commit; nothing was changed`);
+  }
+  const artifact = info.artifacts?.[lane.archive];
+  if (!/^[0-9a-f]{64}$/.test(artifact?.sha256)) {
+    fail(`${release.tag}: its build-info.json has no valid digest for ${lane.archive}; nothing was changed`);
+  }
+  log(`foafnaut: downloading ${release.tag}`);
+  const archive = await download(fetchImpl, assetUrl(release.tag, lane.archive));
+  const actual = createHash('sha256').update(archive).digest('hex');
+  if (actual !== artifact.sha256 || (artifact.size !== undefined && archive.length !== artifact.size)) {
+    fail(`${release.tag}: the archive does not match its published digest or size; nothing was changed`);
+  }
+
+  const versions = join(lane.root, 'versions');
+  mkdirSync(versions, { recursive: true });
+  const dir = mkdtempSync(join(versions, `${release.sha12}-`));
+  let active = false;
+  try {
+    const path = join(dir, lane.archive);
+    writeFileSync(path, archive);
+    const unpack = spawnSync('tar', ['-xzf', lane.archive], { cwd: dir, stdio: 'inherit' });
+    if (unpack.status !== 0) fail(`${release.tag}: tar could not unpack the archive; nothing was changed`);
+    rmSync(path);
+    const children = readdirSync(dir);
+    if (children.length !== 1 || children[0] !== lane.set || !lstatSync(join(dir, lane.set)).isDirectory()) {
+      fail(`${release.tag}: the archive must contain just the ${lane.set} directory; nothing was changed`);
+    }
+    const current = { package: join(dir, lane.set), commit: info.source_commit };
+    await checkNativeRelease(lane, current);
+    writeFileSync(join(dir, 'build-info.json'), infoBytes);
+    if (nativeCurrent(lane)?.name !== before?.name) fail('the installed native release changed during the update; rerun foafnaut --native --update');
+    const next = join(dir, 'next-current');
+    symlinkSync(join('versions', basename(dir)), next);
+    renameSync(next, join(lane.root, 'current'));
+    active = true;
+    return current.package;
+  } finally {
+    if (!active) rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function updateNative({ env = process.env, fetchImpl = globalThis.fetch, log = (s) => console.error(s), verbose = false } = {}) {
+  const lane = nativeRelease(env);
+  const before = nativeCurrent(lane);
+  log(`foafnaut: looking for the newest ${lane.set} build of main ...`);
+  let found;
+  try {
+    found = await mainReleases({ target: lane.target, currentSha: before?.commit, env, fetchImpl });
+  } catch (error) {
+    if (error instanceof ReleaseError) fail(`${error.message}. Nothing was changed.`);
+    throw error;
+  }
+  if (verbose) for (const note of found.notes) log(`foafnaut: ${note}`);
+  const newest = found.releases[0];
+  if (!newest) fail(`no ${lane.set} build of main has been published yet. Nothing was changed.`);
+  if (!isFullCommit(newest.commit) || !newest.commit.startsWith(newest.sha12)) {
+    fail(`${newest.tag}: could not verify its full main commit. Nothing was changed.`);
+  }
+  // A separately checked installed commit prevents a downgrade.
+  if (before?.commit && before.commit !== newest.commit && !found.current) {
+    fail('could not compare the installed native commit with main. Nothing was changed.');
+  }
+  if (before?.commit === newest.commit ||
+    (found.current?.onBranch && found.current.aheadBy <= newest.aheadBy)) {
+    try {
+      await checkNativeRelease(lane, before);
+      log(`foafnaut: keeping native release ${short(before.commit)}`);
+      return before.package;
+    } catch (error) {
+      if (before.commit !== newest.commit || !(error instanceof LaunchError)) throw error;
+      log(`foafnaut: repairing native release ${short(before.commit)} (${error.message})`);
+    }
+  }
+  const dir = await installNativeRelease(lane, newest, before, fetchImpl, log);
+  log(`foafnaut: native release ${short(newest.commit)} installed at ${dir}`);
+  return dir;
+}
+
+async function chooseNativePackage(r, env, cfg, lane) {
+  const legacy = join(home(env), 'native');
+  const override = env.FOAFNAUT_NATIVE_PACKAGE || cfg.nativePackage || (existsSync(legacy) ? legacy : undefined);
+  if (override) {
+    const dir = resolve(override);
+    if (r.channel === 'latest') console.error(`foafnaut: using the extracted native package at ${dir}`);
+    await checkDesktopPackage(dir, lane.files);
+    return dir;
+  }
+  if (r.channel === 'latest') {
+    try { return await updateNative({ env, verbose: r.verbose }); } catch (error) {
+      if (!(error instanceof LaunchError) || !nativeCurrent(lane)) throw error;
+      console.error(`foafnaut: could not update: ${error.message}\nfoafnaut: checking the installed native release`);
+    }
+  }
+  const current = nativeCurrent(lane);
+  if (!current) fail('no native release is installed. Run: foafnaut --native --update');
+  await checkNativeRelease(lane, current);
+  return current.package;
+}
+
 async function runDesktopPackage(r, env) {
   const { platform, arch } = process;
   const native = r.host === 'native';
-  if (!(platform === 'darwin' && arch === 'arm64' && native) && !(platform === 'linux' && arch === 'x64')) {
-    fail(`the ${r.host} package is unavailable on ${platform}/${arch}`);
+  const lane = native ? nativeRelease(env) : undefined;
+  if (!native && (platform !== 'linux' || arch !== 'x64')) {
+    fail(`the Deno package is unavailable on ${platform}/${arch}`);
   }
-  if (r.channel !== 'current' || !['run', 'which', 'version'].includes(r.action) || (native && r.action === 'version')) {
+  if (native && r.action === 'update') {
+    await updateNative({ env, verbose: r.verbose });
+    return;
+  }
+  if ((r.channel !== 'current' && !(native && r.channel === 'latest' && r.action === 'run')) ||
+    !(native ? ['run', 'which'] : ['run', 'which', 'version']).includes(r.action)) {
     fail(`this option is unavailable with --${r.host}; use --help for package launch options`);
   }
   const cfg = config(env);
-  const dir = resolve(native
-    ? env.FOAFNAUT_NATIVE_PACKAGE || cfg.nativePackage || join(home(env), 'native')
-    : env.FOAFNAUT_DENO_PACKAGE || cfg.denoPackage || join(home(env), 'deno'));
-  const required = native
-    ? platform === 'darwin' ? MAC_NATIVE_FILES : LINUX_NATIVE_FILES
-    : LINUX_DENO_FILES;
-  await checkDesktopPackage(dir, required);
+  const dir = native ? await chooseNativePackage(r, env, cfg, lane)
+    : resolve(env.FOAFNAUT_DENO_PACKAGE || cfg.denoPackage || join(home(env), 'deno'));
+  if (!native) await checkDesktopPackage(dir, LINUX_DENO_FILES);
   const program = join(dir, 'foafnaut');
   if (r.action === 'which') {
     console.log(`foafnaut: verified ${r.host} package at ${dir}`);
