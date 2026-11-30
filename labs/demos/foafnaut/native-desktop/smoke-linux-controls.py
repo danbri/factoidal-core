@@ -226,7 +226,7 @@ def check(host, log, url, scratch):
 
 
 def check_tabs(host, log, first_url):
-    second_url = urljoin(first_url, "second.html")
+    second_url = urljoin(first_url, "live-title.html")
     initial = wait_for(host, "initial presented fixture", lambda: shown_frame(log, first_url, 0))
     window = wait_for(host, "one Foafnaut X11 window", lambda: x11.visible_window(host))
     # Keep the resized client wholly inside Xvfb's 800 × 600 screen.
@@ -268,19 +268,39 @@ def check_tabs(host, log, first_url):
         return b"".join(data[(row * WIDTH + 198) * 3:(row * WIDTH + 348) * 3]
                         for row in range(6, 24))
 
+    def window_title():
+        return x11.command("xdotool", "getwindowname", window).decode().strip()
+
+    def click_page():
+        x11.command("xdotool", "mousemove", "--window", window, "70", str(CONTENT_TOP + 30),
+                    "click", "1")
+
     visible("first native tab with the fixture landmark", first_url, first_visible)
     key("ctrl+t")
     blank = visible("new tab displayed about:blank", "about:blank", lambda data: not first_visible(data))
     navigate(second_url)
-    titled = visible("second tab rendered its green HTTPS landmark", second_url, second_visible)
+    titled = visible("second tab rendered its green HTTPS landmark and initial native title",
+                     second_url, lambda data: second_visible(data) and window_title() == "Second HTTPS page")
     assert second_tab_label(titled) != second_tab_label(blank), "the second tab label did not change"
+    click_page()
+    renamed = visible("the script updated the visible tab label and native window title",
+                      second_url, lambda data: second_visible(data)
+                      and window_title() == "Updated native title"
+                      and second_tab_label(data) != second_tab_label(titled))
     key("ctrl+Tab")
-    visible("Control-Tab returned to the first document", first_url, first_visible)
+    visible("Control-Tab restored the first document and its own native title",
+            first_url, lambda data: first_visible(data) and window_title() == "Foafnaut HTTPS acceptance")
     x11.command("xdotool", "mousemove", "--window", window, "240", "16", "click", "1")
-    visible("a click selected the second document", second_url, second_visible)
+    visible("a click restored the second document and its updated native title",
+            second_url, lambda data: second_visible(data) and window_title() == "Updated native title")
+    click_page()
+    visible("an empty document title cleared the native title and changed the tab label",
+            second_url, lambda data: second_visible(data) and window_title() == "Foafnaut"
+            and second_tab_label(data) != second_tab_label(renamed))
     key("ctrl+w")
-    visible("closing the active tab restored the first page", first_url, first_visible)
-    print("PASS: new tab, updated label pixels, Control-Tab, tab click and active-tab close")
+    visible("closing the active tab restored the first page and title",
+            first_url, lambda data: first_visible(data) and window_title() == "Foafnaut HTTPS acceptance")
+    print("PASS: new tab, live title and label updates, Control-Tab, tab click and active-tab close")
 
 def check_history(host, log, first_url, marker):
     second_url = urljoin(first_url, "history-second.html")

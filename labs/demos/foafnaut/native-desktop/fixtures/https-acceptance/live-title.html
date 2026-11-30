@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Second HTTPS page</title>
+  <link rel="stylesheet" href="fixture.css">
+</head>
+<body>
+  <p class="second" id="rename">Change the browser title</p>
+  <script>
+    let renamed = false;
+    document.getElementById("rename").addEventListener("click", () => {
+      setTimeout(() => {
+        document.title = renamed ? "" : "Updated native title";
+        renamed = true;
+      }, 20);
+    });
+  </script>
+</body>
+</html>
