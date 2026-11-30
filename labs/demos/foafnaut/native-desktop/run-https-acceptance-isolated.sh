@@ -104,7 +104,7 @@ export XDG_RUNTIME_DIR="$scratch/runtime"
 export XDG_CACHE_HOME="$scratch/runtime"
 if [[ ${1:-} == --tabs ]]; then
   "${as_guest[@]}" xvfb-run -a -s '-screen 0 800x600x24' \
-    python3 "$lab/smoke-linux-controls.py" "$bundle" "https://$name:8443/controls.html" --tabs
+    python3 "$lab/smoke-linux-controls.py" "$bundle" "$first" --tabs
   exit
 fi
 if [[ ${1:-} == --controls ]]; then
