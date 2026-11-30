@@ -26,7 +26,7 @@
 // loaded once; a job that throws does not end the process.
 import {loadHTML,nativeBackends,unpackAnswer} from "../../labs/demos/foafnaut/native_html_engine.ts";
 import {inputURL,loadFontFile,prepareHTML,readSource,setFontHost,setScriptHost,setImagesAfterFirstFrame} from "../../labs/demos/foafnaut/native_html_document.ts";
-import {fallbackFontHost,loadFallbackFonts,mayNeedFallbackFonts} from "../../labs/demos/foafnaut/native_html_fonts.ts";
+import {fallbackFontHost,loadFallbackFonts} from "../../labs/demos/foafnaut/native_html_fonts.ts";
 import {MONO_FAMILY,SERIF_FAMILY,monoFontPath,serifFontPath} from "../../labs/demos/foafnaut/serif_font.ts";
 import {netAnswer} from "../../labs/demos/foafnaut/native_net.ts";
 import {pngOf} from "../../labs/demos/foafnaut/png_write.ts";
@@ -50,11 +50,10 @@ type Turn=import("../../labs/demos/foafnaut/native_html_engine.ts").ScriptTurn&{
 const engine=await loadHTML(library);
 const bytesBackend=nativeBackends(library).bytes;
 if(!bitmap){
-  const answer=await loadFontFile(engine,fontFile,"Noto Sans","bytes");
-  if(typeof (answer as {fonts?:unknown})?.fonts==="number"){
-    const fallbacks=fallbackFontHost(fonts=>loadFallbackFonts(engine,fonts));
-    setFontHost(async(source:string)=>{if(mayNeedFallbackFonts(source))await fallbacks.page(source);});
-  }
+  await loadFontFile(engine,fontFile,"Noto Sans","bytes");
+  const fallbacks=fallbackFontHost(fonts=>loadFallbackFonts(engine,fonts),
+    source=>engine.bundledFonts(source,{fallbackOnly:true}));
+  setFontHost(async(source:string)=>{await fallbacks.page(source);});
 }
 // Images go with the first frame: there is one frame.
 setImagesAfterFirstFrame(false);
