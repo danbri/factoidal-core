@@ -6,6 +6,9 @@ import { test } from 'node:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { cacheDir, checkTarball, chooseEngine, ensureEngine, pin, sha256, untar } from '../lib/engine.mjs';
 
+const ENGINE_COMMIT = '79361b6b828c8c90ee7235ab7949bf66a88810de';
+const ENGINE_SHORT = ENGINE_COMMIT.slice(0, 12);
+
 function tar(files) {
   const blocks = [];
   for (const [name, data] of Object.entries(files)) {
@@ -33,7 +36,8 @@ function fixture() {
 }
 
 test('the pin names a release, a commit and two runtime files with sha256', () => {
-  assert.match(pin.release, /^build-023a9ce1211b-foafnaut-web$/);
+  assert.equal(pin.commit, ENGINE_COMMIT);
+  assert.equal(pin.release, `build-${ENGINE_SHORT}-foafnaut-web`);
   assert.match(pin.tarball.sha256, /^[0-9a-f]{64}$/);
   assert.deepEqual(Object.values(pin.files).map((f) => f.name).sort(), ['web-render.mjs', 'web-render.wasm']);
   assert(pin.url.startsWith('https://github.com/danbri/factoidal-builds/releases/download/'));
@@ -41,7 +45,7 @@ test('the pin names a release, a commit and two runtime files with sha256', () =
 
 test('the native Linux pin is a self-contained release of the same engine commit as the Wasm pin', () => {
   const n = pin.native['linux-x86_64'];
-  assert.equal(n.release, 'build-023a9ce1211b-foafnaut-linux-x86_64');
+  assert.equal(n.release, `build-${ENGINE_SHORT}-foafnaut-linux-x86_64`);
   assert.equal(n.commit, pin.commit);
   assert.equal(n.url, `https://github.com/${pin.repository}/releases/download/${n.release}/foafnaut-linux-x86_64.tar.gz`);
   assert.match(n.tarball.sha256, /^[0-9a-f]{64}$/);
@@ -110,7 +114,8 @@ test('the installed foafnaut library comes before the fetch, and FOAFNAUT_HOME m
 });
 
 test('the cache directory is keyed by the engine commit', () => {
-  assert(cacheDir({ TEXTNAUT_CACHE: '/c' }, '/h').endsWith('engine-023a9ce1211b'));
-  assert.equal(cacheDir({ XDG_CACHE_HOME: '/x' }, '/h'), '/x/textnaut/engine-023a9ce1211b');
-  assert.equal(cacheDir({}, '/h'), '/h/.cache/textnaut/engine-023a9ce1211b');
+  const cacheName = `engine-${ENGINE_SHORT}`;
+  assert.equal(cacheDir({ TEXTNAUT_CACHE: '/c' }, '/h'), `/c/${cacheName}`);
+  assert.equal(cacheDir({ XDG_CACHE_HOME: '/x' }, '/h'), `/x/textnaut/${cacheName}`);
+  assert.equal(cacheDir({}, '/h'), `/h/.cache/textnaut/${cacheName}`);
 });

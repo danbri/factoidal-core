@@ -1,38 +1,38 @@
 {
-  "release": "build-023a9ce1211b-foafnaut-web",
+  "release": "build-79361b6b828c-foafnaut-web",
   "repository": "danbri/factoidal-builds",
   "asset": "foafnaut-web.tar.gz",
-  "url": "https://github.com/danbri/factoidal-builds/releases/download/build-023a9ce1211b-foafnaut-web/foafnaut-web.tar.gz",
-  "commit": "023a9ce1211bef36b85b6fe97bc3244c1e12f67c",
+  "url": "https://github.com/danbri/factoidal-builds/releases/download/build-79361b6b828c-foafnaut-web/foafnaut-web.tar.gz",
+  "commit": "79361b6b828c8c90ee7235ab7949bf66a88810de",
   "runtimeFormat": "factoidal-html-webgpu-runtime-v1",
   "tarball": {
-    "bytes": 13207757,
-    "sha256": "30519fa12ab45d091caee2c32350a210118ba50483c996dcbfb8bcfadfaee261"
+    "bytes": 13980465,
+    "sha256": "d2411bfed7e88d0fb1eee7410678a59961b663020f2b4580faaf2233ae521668"
   },
   "files": {
     "docs/web/hub/html-webgpu/runtime/web-render.mjs": {
       "name": "web-render.mjs",
-      "bytes": 98063,
-      "sha256": "4f968dd16bd41cea316e8783a5021ec2234ea5b4ed7926832e675a837cfdc50a"
+      "bytes": 102083,
+      "sha256": "83aff560ce473e46dbe715ee14a0dc08f4e91707e5a6d96a1952a1f464244a13"
     },
     "docs/web/hub/html-webgpu/runtime/web-render.wasm": {
       "name": "web-render.wasm",
-      "bytes": 54110212,
-      "sha256": "500992007bca94af17d869eba0caa5ef9b4a967abb70f7f403f38ff5ee1da9ad"
+      "bytes": 56396136,
+      "sha256": "423f55406027a19415bca16b634d802b289e1b095620cbf578722e1b831bfc65"
     }
   },
   "native": {
     "linux-x86_64": {
-      "release": "build-023a9ce1211b-foafnaut-linux-x86_64",
-      "url": "https://github.com/danbri/factoidal-builds/releases/download/build-023a9ce1211b-foafnaut-linux-x86_64/foafnaut-linux-x86_64.tar.gz",
-      "commit": "023a9ce1211bef36b85b6fe97bc3244c1e12f67c",
+      "release": "build-79361b6b828c-foafnaut-linux-x86_64",
+      "url": "https://github.com/danbri/factoidal-builds/releases/download/build-79361b6b828c-foafnaut-linux-x86_64/foafnaut-linux-x86_64.tar.gz",
+      "commit": "79361b6b828c8c90ee7235ab7949bf66a88810de",
       "tarball": {
-        "bytes": 24455891,
-        "sha256": "7fdf24e41b33b945e1f6c621ce0262fdb5d71794bafe5b3bf0a29a4cac844411"
+        "bytes": 25991795,
+        "sha256": "19710f8c20900f8476356c4a00d42bbf449625ad558203cf3c19f2c69bc9b899"
       },
       "file": {
-        "bytes": 77979040,
-        "sha256": "1dbb0d62bb147cabe685d818179873a61991778351714b78beb7dd57e9bea8f3"
+        "bytes": 82909136,
+        "sha256": "3eaee4e94b6e27c3f82ff6fc7614f59ecc939c8d782691784b9fb0af424e5932"
       }
     }
   }
