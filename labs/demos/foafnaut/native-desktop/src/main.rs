@@ -773,6 +773,38 @@ fn show_fixture(
 type PageLoad<'a> =
     Pin<Box<dyn Future<Output = Result<Navigation<LoadedPage<'a>>, Box<dyn Error>>> + 'a>>;
 
+fn build_request(op: &str) -> Value {
+    let version = option_env!("FOAFNAUT_HOST_VERSION").filter(|text| !text.is_empty());
+    let commit = option_env!("FOAFNAUT_HOST_COMMIT").filter(|text| !text.is_empty());
+    json!({
+        "op": op,
+        "host": {
+            "version": version,
+            "commit": commit,
+            "rows": [
+                ["Desktop host", "BubbleWrap"],
+                ["Desktop source commit", commit.unwrap_or("Unrecorded")],
+            ],
+        },
+    })
+}
+
+fn print_version(library: &Path) -> Result<(), Box<dyn Error>> {
+    let engine = Engine::open(library)?;
+    let mut page = engine.session()?;
+    let reply = page.call("", &build_request("engineBuild"), [1, 1])?;
+    println!(
+        "{}",
+        reply["line"]
+            .as_str()
+            .ok_or("missing engine version line")?
+    );
+    if let Some(mismatch) = reply["mismatch"].as_str() {
+        println!("{mismatch}");
+    }
+    Ok(())
+}
+
 struct LoadedPage<'a> {
     document: Document,
     session: Session<'a>,
@@ -787,6 +819,16 @@ async fn load_page<'a>(
 ) -> Result<Navigation<LoadedPage<'a>>, Box<dyn Error>> {
     let mut session = engine.session()?;
     let document = match destination.page.as_deref() {
+        Some("about") => {
+            let reply = session.call("", &build_request("aboutPage"), [1, 1])?;
+            Document::internal(
+                reply["source"]
+                    .as_str()
+                    .ok_or("missing About source")?
+                    .to_owned(),
+                destination.url.clone(),
+            )
+        }
         Some("settings") => {
             let theme = settings::read_theme(&mut session, profile.as_ref());
             Document::internal(
@@ -1822,7 +1864,7 @@ fn show_or_check<'a>(
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    const USAGE: &str = "Usage: foafnaut-native-desktop LIBWEB_RENDER [--check-render-plan | --check-audio | --check-file HTML_FILE | --check-url URL | --window LIBNATIVE_WINDOW [--audio | --file HTML_FILE | --url URL | --browser [URL]]]";
+    const USAGE: &str = "Usage: foafnaut-native-desktop LIBWEB_RENDER [--version | --check-render-plan | --check-audio | --check-file HTML_FILE | --check-url URL | --window LIBNATIVE_WINDOW [--audio | --file HTML_FILE | --url URL | --browser [URL]]]";
     let mut args = std::env::args_os().skip(1);
     let library = args.next().ok_or(USAGE)?;
     let library = Path::new(&library);
@@ -1833,6 +1875,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         args.next(),
     ) {
         (None, None, None, None) => smoke(library),
+        (Some(flag), None, None, None) if flag == "--version" => print_version(library),
         (Some(flag), None, None, None) if flag == "--check-render-plan" => {
             check_render_plan(library)
         }
@@ -1894,6 +1937,60 @@ mod tests {
         fn write(&self, text: &str) {
             self.0.replace(text.to_owned());
         }
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to a packaged renderer"]
+    fn packaged_about_renders_the_same_build_as_the_version_line() -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut session = engine.session()?;
+        let mut browser = navigation::Browser::open(&mut session, document::BLANK_URL, Some(1))?;
+        let clipboard = Clipboard(RefCell::new(String::new()));
+        let mut input = |kind, code| {
+            browser.address_input(
+                &mut session,
+                document::BLANK_URL,
+                document::BLANK_URL,
+                &Event {
+                    kind,
+                    a: code,
+                    ..Event::default()
+                },
+                &clipboard,
+            )
+        };
+        for character in "about:foafnaut".chars() {
+            assert!(input(9, character as i32)?.is_some());
+        }
+        let (event, key) = if cfg!(target_os = "macos") {
+            (5, 36)
+        } else {
+            (16, 13)
+        };
+        let destination = input(event, key)?
+            .and_then(|outcome| outcome.destination)
+            .ok_or("About address did not reach its normal route")?;
+        assert_eq!(destination.page.as_deref(), Some("about"));
+        let version = session.call("", &build_request("engineBuild"), [1, 1])?;
+        let Navigation::Page(mut loaded) =
+            pollster::block_on(load_page(&engine, destination, None, None))?
+        else {
+            return Err("About returned a download".into());
+        };
+        for field in ["version", "commit"] {
+            let value = version[field]
+                .as_str()
+                .ok_or("missing engine build field")?;
+            assert!(
+                !value.is_empty() && loaded.document.html.contains(value),
+                "{field}"
+            );
+        }
+        assert!(loaded.document.html.contains("BubbleWrap"));
+        let frame = frame_at(&mut loaded.session, &loaded.document, &json!([]), SIZE)?;
+        assert!(!frame["data"].as_array().unwrap().is_empty());
+        Ok(())
     }
 
     #[test]

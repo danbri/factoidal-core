@@ -49,7 +49,10 @@ case $extension in
     ;;
 esac
 
-cargo build --locked --release --manifest-path "$source_dir/Cargo.toml" \
+host_commit=$(git -C "$lab" rev-parse --verify HEAD 2>/dev/null || true)
+host_version=$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' "$lab/../../../npm/factoidal/package.json" | head -1)
+FOAFNAUT_HOST_COMMIT="$host_commit" FOAFNAUT_HOST_VERSION="$host_version" \
+  cargo build --locked --release --manifest-path "$source_dir/Cargo.toml" \
   --target-dir "$source_dir/target"
 install -m 755 "$source_dir/target/release/foafnaut-native-desktop" "$stage/"
 cp -- "$engine" "$stage/libweb-render.$extension"
@@ -65,6 +68,9 @@ cat > "$stage/foafnaut" <<LAUNCHER
 set -eu
 bundle=\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd -P)
 if [ "\$#" -eq 0 ]; then set -- --browser; fi
+if [ "\$#" -eq 1 ] && [ "\$1" = --version ]; then
+  exec "\$bundle/foafnaut-native-desktop" "\$bundle/libweb-render.$extension" --version
+fi
 exec "\$bundle/foafnaut-native-desktop" "\$bundle/libweb-render.$extension" --window "\$bundle/libnative-window.$extension" "\$@"
 LAUNCHER
 chmod 755 "$stage/foafnaut"
@@ -105,6 +111,9 @@ set -eu
 macos=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 frameworks="$(dirname -- "$macos")/Frameworks"
 if [ "$#" -eq 0 ]; then set -- --browser; fi
+if [ "$#" -eq 1 ] && [ "$1" = --version ]; then
+  exec "$macos/foafnaut-native-desktop" "$frameworks/libweb-render.dylib" --version
+fi
 exec "$macos/foafnaut-native-desktop" "$frameworks/libweb-render.dylib" \
   --window "$frameworks/libnative-window.dylib" "$@"
 APP_LAUNCHER
@@ -114,6 +123,12 @@ APP_LAUNCHER
 fi
 
 "$stage/foafnaut-native-desktop" "$stage/libweb-render.$extension" --check-render-plan
+version_answer=$("$stage/foafnaut" --version)
+[[ $version_answer == foafnaut\ * ]] || { echo 'Missing native engine version' >&2; exit 1; }
+if [[ $extension == dylib ]]; then
+  app_version=$("$contents/MacOS/launch-foafnaut" --version)
+  [[ $app_version == "$version_answer" ]] || { echo 'macOS launcher version differs' >&2; exit 1; }
+fi
 
 # Exercise file URL escaping and engine decoding with the packaged engine.
 python3 - "$stage" "$extension" <<'PYTHON'

@@ -700,7 +700,7 @@ fn route_destination(answer: &Value) -> Option<Destination> {
         "navigate" => None,
         "page" => {
             let name = answer["name"].as_str()?;
-            if !matches!(name, "settings" | "bookmarks" | "history") {
+            if !matches!(name, "settings" | "bookmarks" | "history" | "about") {
                 return None;
             }
             Some(name.to_owned())
