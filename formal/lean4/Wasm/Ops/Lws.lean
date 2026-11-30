@@ -1083,12 +1083,9 @@ def lwsRead (h docJson : String) (blob : ByteArray) : IO (String × ByteArray) :
                   pure (noBytes (okWith [("read", .number (toString done.length))]))
 
 def lwsClose (h : String) : IO String := do
-  let table ← lwsTable.get
-  if table.contains h then
-    lwsTable.set (table.erase h)
-    pure (okWith [])
-  else
-    pure (unknownLwsHandle h)
+  let open_ ← lwsTable.modifyGet fun table => (table.contains h, table.erase h)
+  let loading ← lwsLoading.modifyGet fun table => (table.contains h, table.erase h)
+  pure (if open_ || loading then okWith [] else unknownLwsHandle h)
 
 /-- The answer of `lwsSnapshot` and `solidSnapshot`: the snapshot document,
 sealed under the storage key when the handle has one
