@@ -332,6 +332,8 @@ def check_history(host, log, first_url, marker):
 
     original = (176, 48, 48)
     visible("initial HTTPS page at wide toolbar size", first_url, 140, original)
+    key("ctrl+l")
+    key("ctrl+c")
     rail_y = CONTENT_TOP - 2
     rail_pairs = [(x, x + 12) for x in range(4, WIDTH - 12, 24)]
 
@@ -369,6 +371,10 @@ def check_history(host, log, first_url, marker):
     marker.touch(exist_ok=False)
     click(78)
     visible("toolbar Reload displayed the fresh purple response", second_url, 450, HISTORY_REFRESHED)
+    key("ctrl+l")
+    key("ctrl+v")
+    key("Return")
+    visible("the native clipboard restored the copied first address", first_url, 140, original)
 
 
 def main():
