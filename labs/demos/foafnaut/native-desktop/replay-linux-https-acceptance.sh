@@ -2,9 +2,9 @@
 # Exercise the existing Linux x86-64 package in a sealed Docker container.
 set -euo pipefail
 
-if [[ $# != 1 && ( $# != 2 || $2 != --browser ) &&
+if [[ $# != 1 && ( $# != 2 || ($2 != --browser && $2 != --address) ) &&
       ( $# != 3 || ($2 != --controls && $2 != --tabs && $2 != --long-links) || ! $3 =~ ^[0-9a-f]{40}$ ) ]]; then
-  echo "Usage: $0 LINUX_X86_64_ARCHIVE [--browser | {--controls|--tabs|--long-links} SOURCE_SHA]" >&2
+  echo "Usage: $0 LINUX_X86_64_ARCHIVE [--browser | --address | {--controls|--tabs|--long-links} SOURCE_SHA]" >&2
   exit 2
 fi
 
