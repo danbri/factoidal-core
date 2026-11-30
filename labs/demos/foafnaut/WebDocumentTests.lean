@@ -312,6 +312,47 @@ private def keptAgree (items : List (String × JSON.Json × Nat × Nat)) : Bool 
 #guard keptAgree (frames.map fun (html,request,width) => (html,request,width,200))
 #guard (WebDocument.run keptPage (frame 0 [("checks",.bool false)]) 280 200).toOption.any (·.contains "\"checks\":[]")
 
+/-! A native scroll step uses the latest issued band, the same viewport and a
+displayed position that fits it. A host that makes the normal layered request
+gets exactly the old shape. -/
+private def wheelAt (token position : Nat) (motion : Int) : JSON.Json :=
+  json [("op",.string "nativeScrollBand"),("token",.number (toString token)),
+    ("scrollPosition",.number (toString position)),("wheelMotion",.number (toString motion))]
+
+private def scrollBandFixture : WebDocument.NativeScrollBand :=
+  ⟨7,(300,200,100),100,WebDocument.band 1500 100,3000⟩
+
+#guard scrollBandFixture.next 7 (300,200,100) 1500 (-40) == some (1540,some 552)
+#guard scrollBandFixture.next 7 (300,200,100) 1500 (-3000) == some (3000,none)
+#guard scrollBandFixture.next 7 (300,200,100) 1500 3000 == some (0,none)
+#guard (scrollBandFixture.next 7 (300,200,100) 100 (-40)).isNone
+#guard (scrollBandFixture.next 8 (300,200,100) 1500 (-40)).isNone
+#guard (scrollBandFixture.next 7 (300,200,200) 1500 (-40)).isNone
+#guard (scrollBandFixture.next 7 (301,200,100) 1500 (-40)).isNone
+
+private def renderBand (extra : List (String × JSON.Json)) : JSON.Json :=
+  frame 0 ([("layers",.bool true),("checks",.bool false)] ++ extra)
+
+private def scrollBandWire : Bool := Id.run do
+  let (e,old) := WebDocument.runIn {} keptPage (renderBand []) 300 200
+  let .ok (old,_) := JSON.parseJsonText (old.toOption.getD "") | return false
+  let (e,first) := WebDocument.runIn e keptPage (renderBand [("nativeScroll",.bool true)]) 300 200
+  let .ok (first,_) := JSON.parseJsonText (first.toOption.getD "") | return false
+  let (e,inBand) := WebDocument.runIn e "" (wheelAt 1 0 (-40)) 300 200
+  let (e,second) := WebDocument.runIn e keptPage (renderBand
+    [("nativeScroll",.bool true),("wheelMotion",.number "-40")]) 300 200
+  let .ok (second,_) := JSON.parseJsonText (second.toOption.getD "") | return false
+  let (_,stale) := WebDocument.runIn e "" (wheelAt 1 0 (-40)) 300 200
+  return (old.field? "nativeBand").isNone && (old.field? "scrollPosition").isNone &&
+    first.field? "scrollPosition" == some (.number "0") &&
+    (first.field? "nativeBand").bind (·.field? "token") == some (.number "1") &&
+    inBand.toOption == some "{\"action\":\"reuse\",\"scrollPosition\":40,\"offset\":40}" &&
+    second.field? "scrollPosition" == some (.number "40") &&
+    (second.field? "nativeBand").bind (·.field? "token") == some (.number "2") &&
+    stale.toOption == some "{\"action\":\"stale\"}"
+
+#guard scrollBandWire
+
 /-! Layers (issue 1268). The CPU sampler of the composite of the two layers must
 give the colour of one frame at the same scroll, at every point tried, for scrolls
 inside a band that was made at another scroll. -/

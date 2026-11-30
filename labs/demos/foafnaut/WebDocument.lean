@@ -2137,7 +2137,8 @@ def layersJSON (kp : KeptPages) (shell : WebShell.Shell) (page : Rendering.Scene
     (canvases : List Rendering.Layout.Box := []) (animating : Bool := false) (animations : Bool := false)
     (retainOn : Bool := true) (splashing : Bool := false) (addressFont : WebShell.AddressFont := {})
     (chrome : Option (String × Array ByteArray) := none)
-    (layout : Option (ByteArray × ByteArray) := none) (held : Option (Nat × ByteArray × ByteArray) := none) :
+    (layout : Option (ByteArray × ByteArray) := none) (held : Option (Nat × ByteArray × ByteArray) := none)
+    (scrollRows : Option (Thunk Nat) := none) :
     KeptPages × Except String ((String × Array ByteArray) × Option (Nat × ByteArray × ByteArray)) :=
   let top := WebShell.height shell width
   let (view,b) := layersBand shell width height
@@ -2151,11 +2152,14 @@ def layersJSON (kp : KeptPages) (shell : WebShell.Shell) (page : Rendering.Scene
       | some answer => pure answer
       | none => chromeArtifact shell page width addressFont face live form.next checks tree
     let number := fun (n : Nat) => JSON.Json.number (toString n)
+    let content := match scrollRows with
+      | some rows => rows.get
+      | none => WebPrint.contentHeight boxes
     let place := JSON.Json.object ([("top",number top),("view",number view),("bandTop",number b.top),
       ("bandHeight",number b.height),("keepFrom",number b.keepFrom),("keepTo",number (b.keepTo view)),
       ("composite",.string compositeShader),("hoverRules",.bool hoverRules),("animating",.bool animating),("animations",.bool animations),
       ("splash",.bool splashing),
-      ("scrollLimit",number (scrollLimit (WebPrint.contentHeight boxes) view))] ++
+      ("scrollLimit",number (scrollLimit content view))] ++
       (if canvases.isEmpty then [] else [("canvases",canvasRects canvases b width),("canvasBlit",.string canvasBlitShader)]))
     let first := match form with
       | .sections k | .sectionsCpu k => k
@@ -4099,6 +4103,71 @@ passes it to each call, which gives back the next one. -/
 /-- Page answers the engine keeps for `have` (the frame on screen and a prefetched band). -/
 def pagesSentSlots : Nat := 3
 
+/-- Geometry of the last native band issued by this document session. Its token says
+which band the host is referring to; the host reports which band was presented. -/
+structure NativeScrollBand where
+  token : Nat
+  viewport : Nat × Nat × Nat
+  view : Nat
+  band : Band
+  limit : Nat
+
+def NativeScrollBand.offset (held : NativeScrollBand) (position : Nat) : Option Nat :=
+  if held.band.keeps held.view position && held.band.fits held.view position then
+    some (position - held.band.top)
+  else none
+
+/-- Kind: safety. Says: a reusable band's offset addresses the visible rows of the
+requested view. Does not say: that the host drew or presented this band. -/
+theorem NativeScrollBand.offset_fits (held : NativeScrollBand) (position offset : Nat)
+    (h : held.offset position = some offset) :
+    held.band.fits held.view position = true ∧ offset = position - held.band.top := by
+  unfold NativeScrollBand.offset at h
+  split at h
+  · rename_i admissible
+    have fits : held.band.keeps held.view position = true ∧ held.band.fits held.view position = true := by
+      simpa only [Bool.and_eq_true] using admissible
+    exact ⟨fits.2, (Option.some.inj h).symm⟩
+  · contradiction
+
+/-- Use only geometry issued by this session at the current viewport and scale. A
+valid request gets the clamped target even when that position needs a new band. -/
+def NativeScrollBand.next (held : NativeScrollBand) (token : Nat) (viewport : Nat × Nat × Nat)
+    (position : Nat) (motion : Int) : Option (Nat × Option Nat) :=
+  if token != held.token || viewport != held.viewport || decide (position > held.limit) ||
+      !held.band.fits held.view position then none
+  else
+    let target := WebHistory.wheelScroll position held.limit motion
+    some (target,held.offset target)
+
+/-- Kind: safety. Says: an accepted wheel step cannot scroll past the issued limit.
+Does not say: that a band can be reused at every accepted position. -/
+theorem NativeScrollBand.next_bounded (held : NativeScrollBand) (token : Nat)
+    (viewport : Nat × Nat × Nat) (position : Nat) (motion : Int) (target : Nat) (offset : Option Nat)
+    (h : held.next token viewport position motion = some (target,offset)) :
+    target ≤ held.limit := by
+  unfold NativeScrollBand.next at h
+  split at h
+  · contradiction
+  · have same : WebHistory.wheelScroll position held.limit motion = target :=
+      congrArg Prod.fst (Option.some.inj h)
+    exact same ▸ WebHistory.wheelScroll_le_limit position held.limit motion
+
+/-- A wheel step needs no layout when the named band still covers the target. -/
+def nativeScrollBandAnswer (held : Option NativeScrollBand) (request : JSON.Json)
+    (width height : Nat) : JSON.Json := Id.run do
+  let stale := JSON.Json.object [("action",.string "stale")]
+  let some held := held | return stale
+  let some (.number token) := request.field? "token" | return stale
+  let some (.number position) := request.field? "scrollPosition" | return stale
+  let some (.number motion) := request.field? "wheelMotion" | return stale
+  let (some token,some position,some motion) := (token.toNat?,position.toNat?,motion.toInt?) | return stale
+  let some (target,offset) := held.next token (width,height,zoomUnit request) position motion | return stale
+  let targetField := ("scrollPosition",JSON.Json.number (toString target))
+  return match offset with
+  | some n => .object [("action",.string "reuse"),targetField,("offset",.number (toString n))]
+  | none => .object [("action",.string "render"),targetField]
+
 /-- The engine's state between calls. -/
 structure Engine where
   /-- Held fonts, web fonts and images (`fontLoad`, `imageLoad`). -/
@@ -4159,6 +4228,8 @@ structure Engine where
   /-- The page layer answers kept for the next frame, their counts and the last `damage.id`
   (`pageArtifact`, `layersJSON`). -/
   pages : KeptPages := {}
+  /-- Issued only by an opted-in layered native render. -/
+  nativeScrollBand : Option NativeScrollBand := none
   /-- Real-time Web Audio: the rendering tasks of the page's `AudioContext`s and the audio output
   (`WebAudioRun`; plan docs/designissues/2026-11-26-foafnaut-audio-plan.md, section 13). -/
   audio : WebAudioRun.Registry := {}
@@ -4492,6 +4563,8 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     (request : JSON.Json) (width height : Nat) : DocM M (String × Array ByteArray) := do
   let .object fields := request | throw "document request must be an object"
   if (fields.map Prod.fst).eraseDups.length != fields.length then throw "duplicate document request field"
+  if str request "op" == "nativeScrollBand" then
+    return ((nativeScrollBandAnswer (← get).nativeScrollBand request width height).toString,#[])
   if str request "op" == "epubReader" then
     -- The host transports bytes. The EPUB reader sets all limits and generates passive HTML.
     if html.utf8ByteSize > (Epub.maxArchiveBytes + 2) / 3 * 4 then throw "EPUB archive size limit exceeded"
@@ -4877,14 +4950,26 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         | _ => none
       let sentPages := (← get).pagesSent
       let held := haveId.bind fun h => sentPages.find? (·.1 == h)
+      let native := request.field? "nativeScroll" == some (.bool true)
       let (kp,result) := layersJSON (← get).pages value scene marks boxes face width height live form checks tree laid.hoverRules
         (canvasBoxes laid.dom boxes) animating (!laid.paint.animations.isEmpty)
         (request.field? "retained" != some (.bool false)) (!splash.isEmpty) holds.addressFont (some chrome) layout held
+        (if native then some laid.scrollRows else none)
       modify fun e => {e with pages := kp}
       let (answer,sent) ← result
       if let some page := sent then
         modify fun e => {e with pagesSent := (page :: e.pagesSent.filter (·.1 != page.1)).take pagesSentSlots}
-      return withWants laid <| withDiagnostics request laid answer
+      let answer := withWants laid <| withDiagnostics request laid answer
+      if !native then return answer
+      let (view,band) := layersBand value width height
+      let token := ((← get).nativeScrollBand.map (·.token)).getD 0 + 1
+      let receipt : NativeScrollBand := ⟨token,(width,height,zoomUnit request),view,band,
+        scrollLimit laid.scrollRows.get view⟩
+      modify fun e => {e with nativeScrollBand := some receipt}
+      let (text,sections) := withScrollPosition (some value.scroll) answer
+      let metadata := JSON.Json.object [("token",.number (toString token)),
+        ("offset",.number (toString (value.scroll - band.top)))]
+      return ((text.dropEnd 1).toString ++ ",\"nativeBand\":" ++ metadata.toString ++ "}",sections)
   -- The answer of the last frame when its inputs are these (`PlainKey`): the layout's own
   -- scene (no paint values; a number the engine gave), no marks.
   -- A wheel frame already needed the content height to clamp movement. An untouched
