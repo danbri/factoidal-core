@@ -2766,23 +2766,27 @@ throw new Error('startup fixture');
         assert_eq!(destination.url, "foafnaut:settings");
         assert_eq!(destination.page.as_deref(), Some("settings"));
 
-        let shortcut = browser
-            .address_input(
-                &mut session,
-                URL,
-                URL,
-                &Event {
-                    kind: 10,
-                    a: 12,
-                    ..Event::default()
-                },
-                &clipboard,
-            )?
-            .expect("Settings menu command");
-        assert!(shortcut.consumed);
-        let shortcut = shortcut.destination.expect("Settings menu destination");
-        assert_eq!(shortcut.url, destination.url);
-        assert_eq!(shortcut.page, destination.page);
+        let menu_command = |code| Event {
+            kind: 10,
+            a: code,
+            ..Event::default()
+        };
+        for focus in ["page", "address"] {
+            if focus == "address" {
+                let outcome = browser
+                    .address_input(&mut session, URL, URL, &menu_command(9), &clipboard)?
+                    .expect("Open Location menu command");
+                assert!(outcome.address_focused);
+            }
+            assert_eq!(browser.command(&mut session, 5)?["target"], focus);
+            let shortcut = browser
+                .address_input(&mut session, URL, URL, &menu_command(12), &clipboard)?
+                .expect("Settings menu command");
+            assert!(shortcut.consumed);
+            let shortcut = shortcut.destination.expect("Settings menu destination");
+            assert_eq!(shortcut.url, destination.url);
+            assert_eq!(shortcut.page, destination.page);
+        }
 
         let typed = session.call(
             "",
