@@ -1427,7 +1427,7 @@ async function main() {
   // The settings page with the text size now where it says <!--foafnaut:text-size-->.
   // The page script rows too, as Lean makes them for the current setting (scriptChoices).
   const settingsSource=async()=>{
-    let source=await Deno.readTextFile(new URL(settingsURL));
+    let source=engine.torSettingsNote(await Deno.readTextFile(new URL(settingsURL)));
     const open="<!--foafnaut:scripts-->",close="<!--/foafnaut:scripts-->",i=source.indexOf(open),j=source.indexOf(close);
     if(scriptsOn&&i>=0&&j>i)source=source.slice(0,i+open.length)+await scriptCall("scriptChoices",scriptSetting,scriptHostKind())+source.slice(j);
     // The default encoding section, as Lean makes it for the setting and the system's language.

@@ -769,6 +769,7 @@ export async function loadHTML(nativeEngine?:string,answers:"bytes"|"text"="byte
     Standard's decoders); undefined for an engine from before (the host then reads UTF-8). */
     /** The setting for pages that declare no encoding, as Lean stores it (WebState.encodingSetting),
     and the settings page section for it; undefined for an engine from before. */
+    torSettingsNote:(source:string)=>(documentCall("",{op:"torSettingsNote",source}) as {html:string}).html,
     /** The search engine chosen in Settings, as Lean keeps it (WebRoute.searchSetting: "" for
     none), the settings section for it, the browser's search page for typed words, and the
     Outside page; undefined for an engine from before (the feature is then off). */
