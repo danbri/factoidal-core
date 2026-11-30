@@ -3,8 +3,8 @@
 set -euo pipefail
 
 if [[ $# != 1 && ( $# != 2 || ($2 != --browser && $2 != --address) ) &&
-      ( $# != 3 || ($2 != --controls && $2 != --tabs && $2 != --long-links) || ! $3 =~ ^[0-9a-f]{40}$ ) ]]; then
-  echo "Usage: $0 UNPACKED_LINUX_CI_BUNDLE [--browser | --address | {--controls|--tabs|--long-links} SOURCE_SHA]" >&2
+      ( $# != 3 || ($2 != --controls && $2 != --tabs && $2 != --long-links && $2 != --vk-present-comparison) || ! $3 =~ ^[0-9a-f]{40}$ ) ]]; then
+  echo "Usage: $0 UNPACKED_LINUX_CI_BUNDLE [--browser | --address | {--controls|--tabs|--long-links|--vk-present-comparison} SOURCE_SHA]" >&2
   exit 2
 fi
 if [[ ! -f /run/.containerenv && ! -f /.dockerenv ]]; then
@@ -103,6 +103,19 @@ assert_refused "https://$wrong:8443/index.html" "incorrect TLS hostname refused"
 install -d -m 700 -o nobody -g nogroup "$scratch/runtime"
 export XDG_RUNTIME_DIR="$scratch/runtime"
 export XDG_CACHE_HOME="$scratch/runtime"
+if [[ ${1:-} == --vk-present-comparison ]]; then
+  [[ ${MESA_VK_WSI_PRESENT_MODE:-} == fifo || ${MESA_VK_WSI_PRESENT_MODE:-} == immediate ]]
+  failed=0
+  for navigation in pointer address; do
+    printf 'Vulkan WSI mode %s: %s navigation\n' "$MESA_VK_WSI_PRESENT_MODE" "$navigation"
+    args=("$lab/smoke-linux-https-acceptance.py" "$bundle" "$first")
+    if [[ $navigation == address ]]; then args+=(--address); fi
+    if ! "${as_guest[@]}" xvfb-run -a -s '-screen 0 800x600x24' python3 "${args[@]}"; then
+      failed=1
+    fi
+  done
+  exit "$failed"
+fi
 if [[ ${1:-} == --tabs ]]; then
   "${as_guest[@]}" xvfb-run -a -s '-screen 0 800x600x24' \
     python3 "$lab/smoke-linux-controls.py" "$bundle" "$first" --tabs
