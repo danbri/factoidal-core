@@ -111,14 +111,13 @@ def installed_tests(executable, env, scratch):
     missing = NEEDED_TESTS - names.keys()
     if missing:
         raise RuntimeError(f"missing Rust installed probes: {', '.join(sorted(missing))}")
-    selected = sorted(names[test] for test in NEEDED_TESTS)
-    extra = sorted(names[test] for test in names.keys() - NEEDED_TESTS)
+    selected = sorted(names.values())
     output = run([executable, "--ignored", "--exact", "--test-threads=1", *selected],
                  env=env, cwd=scratch)
     print(output, end="")
     if f"{len(selected)} passed; 0 failed; 0 ignored;" not in output:
         raise RuntimeError("the complete installed-engine probe roster did not pass")
-    return selected, extra
+    return selected
 
 
 def verify(bundle, source_sha, executable):
@@ -149,13 +148,13 @@ def verify(bundle, source_sha, executable):
                 raise RuntimeError("the signed launcher and runtime build identities disagree")
             run([bundle / "foafnaut-native-desktop", library, "--check-render-plan"], env=env, cwd=scratch)
             run([bundle / "foafnaut-native-desktop", library, "--check-audio"], env=env, cwd=scratch)
-            selected, extra = installed_tests(executable, env, scratch)
+            selected = installed_tests(executable, env, scratch)
     finally:
         if check_package(bundle, source_sha) != before:
             raise RuntimeError("candidate manifest changed during the acceptance run")
     print(json.dumps({
         "sourceCommit": source_sha, "manifestSha256": before[0], "manifestFiles": before[1],
-        "version": version[0], "installedProbes": selected, "otherIgnoredProbes": extra,
+        "version": version[0], "installedProbes": selected,
         "streamingEngine": ENGINE, "headlessRenderPlan": True, "nullAudio": True,
     }))
 
