@@ -49,3 +49,12 @@ Lean 4.33.1 checked `request_rejects_other_authority` and
 `propext`, `Classical.choice` and `Quot.sound`. The guards also cover
 scheme, user information, fragment, a lookalike authority and query
 forwarding. Process and credential isolation remain integration checks.
+
+`WebPodEndpoint` supplies the Settings reducer with a typed endpoint
+selection. Blank chooses Guest. A configured HTTP endpoint must name
+`127.0.0.1` or `localhost`, the local addresses accepted by the current
+native route parser. The transport must still bind such a name to
+loopback. Every discovery and token request must match the configured
+origin. The current guard refuses cross-origin issuer discovery.
+The two new policy theorems and the URL guards were checked with the
+pinned Lean route parser.
