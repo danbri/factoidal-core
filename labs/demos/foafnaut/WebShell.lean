@@ -1582,7 +1582,14 @@ private def desktopTlsChoices (available : Net.TlsSetting.Availability) : String
 
 /-- Settings for the native renderer. Lean supplies the selected TLS choice and
 the choices offered by the reported transport capabilities. -/
-def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Bool) : String :=
+def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Bool)
+    (theme : String) (choices : List (String × String)) : String :=
+  let appearance := if profile then
+    let links := choices.map fun (id,label) =>
+      if id == theme then s!"<strong aria-current=\"true\">{label}</strong>"
+      else s!"<a href=\"foafnaut:theme/{id}\">{label}</a>"
+    "<h2>Appearance</h2><p>" ++ " · ".intercalate links ++ "</p>"
+    else ""
   let browsingData := if profile then
     "<h2>Browsing data</h2><p><a href=\"foafnaut:bookmarks\">Bookmarks</a> · " ++
     "<a href=\"foafnaut:history\">Saved history</a></p>"
@@ -1591,14 +1598,19 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   "<style>body{font:16px/1.5 sans-serif;margin:24px;color:#1c2938;background:white}" ++
   "main{max-width:760px}h1,h2{line-height:1.2}label{display:block;margin:8px 0}" ++
   "fieldset{padding:16px;border:1px solid #8995a5}legend{font-weight:bold}</style><main>" ++
-  "<h1>Settings</h1><h2>Connections</h2><fieldset><legend>HTTPS transport</legend>" ++
+  "<h1>Settings</h1>" ++ appearance ++ "<h2>Connections</h2><fieldset><legend>HTTPS transport</legend>" ++
   desktopTlsChoices available ++
   "<p>The Lean TLS choices require entering <code>" ++ Net.TlsSetting.confirmText ++ "</code>.</p>" ++
   "<label>Lean TLS confirmation <input type=\"text\" disabled></label></fieldset>" ++
   "<!--foafnaut:tor-note--><p>Tor is off in this build.</p>" ++ browsingData ++ "</main></html>"
 
-#guard (desktopSettingsHTML {nativeRustls := true} true).contains "href=\"foafnaut:bookmarks\""
-#guard !(desktopSettingsHTML {nativeRustls := true} false).contains "href=\"foafnaut:history\""
+#guard (desktopSettingsHTML {nativeRustls := true} true "next" []).contains "href=\"foafnaut:bookmarks\""
+#guard !(desktopSettingsHTML {nativeRustls := true} false "next" []).contains "href=\"foafnaut:history\""
+
+#guard (desktopSettingsHTML {} true "dark" [("dark","Dark"),("light","Light")]).contains
+  "<strong aria-current=\"true\">Dark</strong>"
+#guard (desktopSettingsHTML {} true "dark" [("dark","Dark"),("light","Light")]).contains
+  "href=\"foafnaut:theme/light\""
 
 /-- The answer of the older op `shellSubmit`: words are the browser's search page. -/
 def Go.json : Go → JSON.Json

@@ -7,6 +7,7 @@ mod http1;
 mod navigation;
 mod network;
 mod profile;
+mod settings;
 mod socket_http1;
 mod tls;
 mod window;
@@ -787,16 +788,9 @@ async fn load_page<'a>(
     let mut session = engine.session()?;
     let document = match destination.page.as_deref() {
         Some("settings") => {
-            let reply = session.call(
-                "",
-                &json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":profile.is_some()}),
-                [1, 1],
-            )?;
+            let theme = settings::read_theme(&mut session, profile.as_ref());
             Document::internal(
-                reply["source"]
-                    .as_str()
-                    .ok_or("missing Settings source")?
-                    .to_owned(),
+                settings::source(&mut session, profile.is_some(), &theme)?,
                 destination.url.clone(),
             )
         }
@@ -1154,6 +1148,7 @@ fn show_document<'a>(
     )?];
     let profile = chrome.then(ProfileStore::discover).flatten();
     let start = &mut tabs[active];
+    let mut window_theme = settings::read_theme(&mut start.page, profile.as_ref());
     if start.document.remote
         && let Some(store) = &profile
     {
@@ -1181,6 +1176,9 @@ fn show_document<'a>(
             size,
             backing_scale,
         };
+        if dirty && let Some(browser) = &mut tabs[active].browser {
+            browser.theme.clone_from(&window_theme);
+        }
         tabs[active].resize(engine, viewport)?;
         if chrome && dirty {
             sync_tab_strip(&mut tabs, active);
@@ -1361,6 +1359,17 @@ fn show_document<'a>(
                     &window,
                 )? {
                     dirty |= outcome.redraw;
+                    if let Some(effect) = outcome.preference {
+                        settings::apply(
+                            page,
+                            profile.as_ref(),
+                            &mut window_theme,
+                            &mut document.html,
+                            effect,
+                        );
+                        dirty = true;
+                        break;
+                    }
                     if let Some(action) = outcome.find {
                         if console.view.is_some() {
                             console.show(engine, page, console_context, "toggle")?;
@@ -1425,6 +1434,18 @@ fn show_document<'a>(
                 }
                 if !matches!(event.kind, 3 | 9) {
                     match browser.input(page, &document.url, &document.base_url, &event)? {
+                        Some(navigation::LinkAction::Preference(effect)) if chrome => {
+                            settings::apply(
+                                page,
+                                profile.as_ref(),
+                                &mut window_theme,
+                                &mut document.html,
+                                effect,
+                            );
+                            dirty = true;
+                            break;
+                        }
+                        Some(navigation::LinkAction::Preference(_)) => {}
                         Some(navigation::LinkAction::Console) if chrome => {
                             console.show(engine, page, console_context, "open")?;
                             browser.switch_away();
@@ -2140,6 +2161,74 @@ throw new Error('startup fixture');
         check_turn(&up)?;
         let released = frame_at(&mut page, &document, &up["commands"], SIZE)?;
         assert_ne!(after_timer["data"], released["data"]);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching libweb-render"]
+    fn packaged_engine_persists_trusted_chrome_theme() -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let accepted = page.call(
+            "",
+            &json!({"op":"shellRoute","nativeProfile":true,
+                       "address":":theme dark","document":URL}),
+            [1, 1],
+        )?;
+        assert_eq!(accepted["preference"]["argument"], "dark");
+        assert_eq!(accepted["preference"]["refreshSettings"], false);
+        let settings_link = |page: &mut Session<'_>, document| {
+            page.call(
+                "",
+                &json!({"op":"shellRoute","nativeProfile":true,"href":"FoAfNaUt:theme/classic",
+                       "base":"foafnaut:settings","document":document}),
+                [1, 1],
+            )
+        };
+        assert!(settings_link(&mut page, URL)?["preference"].is_null());
+        let link = settings_link(&mut page, "foafnaut:settings")?;
+        assert_eq!(link["preference"]["argument"], "classic");
+        assert_eq!(link["preference"]["refreshSettings"], true);
+        let mut request = accepted["preference"].clone();
+        request["op"] = json!("stateProfile");
+        let persisted = page.call("", &request, [1, 1])?;
+        assert_eq!(persisted["shell"]["theme"], "dark");
+        let resumed = page.call(
+            "",
+            &json!({"op":"stateProfile","action":"themeRead",
+            "snapshot":persisted["snapshot"]}),
+            [1, 1],
+        )?;
+        assert_eq!(resumed["shell"]["theme"], "dark");
+        let html = settings::source(&mut page, true, &resumed["shell"]["theme"])?;
+        assert!(html.contains("<strong aria-current=\"true\">Dark</strong>"));
+        assert!(html.contains("href=\"foafnaut:theme/classic\""));
+        let mut browser = navigation::Browser::open(&mut page, URL, Some(1))?;
+        let document = Document::embedded(FIXTURE, URL);
+        let viewport = Viewport::unscaled(SIZE);
+        let before = frame_with_shell(
+            &mut page,
+            &document,
+            &json!([]),
+            viewport,
+            browser.shell(),
+            None,
+            FrameDetails::default(),
+        )?;
+        browser.theme = resumed["shell"]["theme"].clone();
+        let after = frame_with_shell(
+            &mut page,
+            &document,
+            &json!([]),
+            viewport,
+            browser.shell(),
+            None,
+            FrameDetails::default(),
+        )?;
+        assert_ne!(before["data"], after["data"]);
+        assert_eq!(before["height"], after["height"]);
+        assert_eq!(browser.history.url.as_deref(), Some(URL));
         Ok(())
     }
 

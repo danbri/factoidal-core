@@ -1270,7 +1270,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let available : Net.TlsSetting.Availability :=
       {nativeRustls := request.field? "nativeRustls" == some (.bool true)}
     let profile := request.field? "profile" == some (.bool true)
-    let html := Net.TorSetting.withIsolationNote (WebShell.desktopSettingsHTML available profile)
+    let theme := (WebState.themeChoice (str request "theme")).getD "next"
+    let html := Net.TorSetting.withIsolationNote (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices)
     return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"
@@ -1429,6 +1430,9 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     if request.field? "nativeProfile" == some (.bool true) then
       if let .command name argument := route then
         let typed := match request.field? "address" with | some (.string _) => true | _ => false
+        let onSettings := WebShell.desktopPageName (str request "document") == some "settings"
+        if let some effect := WebState.themeCommand typed onSettings name argument then
+          return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some action := WebState.profileEdit typed name then
           return some (JSON.Json.object [("route", .string "page"), ("name", .string "bookmarks"),
             ("url", .string (WebRoute.pageURL {} "bookmarks")),
