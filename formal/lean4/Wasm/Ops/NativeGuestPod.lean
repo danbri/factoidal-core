@@ -153,7 +153,7 @@ Existing metadata must authenticate under the supplied storage key. -/
 def openPod (host : FileHost) (owner baseIri : String) (issuer : Issuer) (storageKey : String)
     (now : Nat) : IO Pod := do
   discard <| fromResult (Seal.parseStorageKey storageKey)
-  let authorization := Json.object [("audience", .string baseIri), ("issuers", .array [
+  let authorization := Json.object [("issuers", .array [
     .object [("issuer", .string issuer.iri), ("jwks", issuer.jwks)]])]
   let config := Json.object [("baseIri", .string baseIri), ("owner", .string owner),
     ("auth", authorization), ("storage", .string "files"), ("storageKey", .string storageKey),
