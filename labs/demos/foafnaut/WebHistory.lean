@@ -234,6 +234,29 @@ def scrollTarget (command scroll view limit line : Nat) : Option Nat :=
   else if command == lineUpCommand then some (scroll-min scroll line)
   else none
 
+/-- Native wheel motion is signed content movement in backing pixels. Up is
+positive, so moving the content up subtracts from the page offset. -/
+def wheelScroll (scroll limit : Nat) (motion : Int) : Nat :=
+  min limit ((Int.ofNat (min scroll limit))-motion).toNat
+
+theorem wheelScroll_le_limit (scroll limit : Nat) (motion : Int) :
+    wheelScroll scroll limit motion ≤ limit := by
+  exact Nat.min_le_left _ _
+
+theorem wheelScroll_short_page (scroll : Nat) (motion : Int) :
+    wheelScroll scroll 0 motion = 0 := by
+  simp [wheelScroll]
+
+#print axioms wheelScroll_le_limit
+#print axioms wheelScroll_short_page
+
+#guard wheelScroll 64 400 (-16) == 80
+#guard wheelScroll 80 400 16 == 64
+#guard wheelScroll 4 400 16 == 0
+#guard wheelScroll 396 400 (-16) == 400
+#guard wheelScroll 450 400 0 == 400
+#guard wheelScroll 0 400 (-1) == 1
+
 /-- Command numbers of the edit and print commands (issue 1268). -/
 def copyCommand : Nat := 4
 def selectAllCommand : Nat := 5

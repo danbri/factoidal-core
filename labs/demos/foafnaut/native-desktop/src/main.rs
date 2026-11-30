@@ -322,7 +322,14 @@ fn frame_at(
     commands: &Value,
     size: [u32; 2],
 ) -> Result<Value, Box<dyn Error>> {
-    frame_with_shell(page, document, commands, Viewport::unscaled(size), None)
+    frame_with_shell(
+        page,
+        document,
+        commands,
+        Viewport::unscaled(size),
+        None,
+        None,
+    )
 }
 
 fn prepare_fonts(
@@ -362,12 +369,17 @@ fn frame_with_shell(
     commands: &Value,
     viewport: Viewport,
     shell: Option<Value>,
+    wheel_motion: Option<i32>,
 ) -> Result<Value, Box<dyn Error>> {
     prepare_fonts(page, document, commands, viewport, shell.as_ref())?;
     let mut request = json!({"url":document.url,"commands":commands,"checks":false});
     viewport.apply_scale(&mut request);
     if let Some(shell) = shell {
         request["shell"] = shell;
+        request["nativeScroll"] = json!(true);
+        if let Some(motion) = wheel_motion {
+            request["wheelMotion"] = json!(motion);
+        }
     }
     let answer = document.request(page, &request, viewport.size)?;
     if answer["data"].as_array().is_none_or(Vec::is_empty) {
@@ -853,6 +865,7 @@ fn show_document<'a>(
     let mut frame = 0u64;
     let mut queued_releases = Vec::new();
     let mut context = Context::from_waker(Waker::noop());
+    let mut wheel_motion = None;
 
     loop {
         let viewport = Viewport {
@@ -881,7 +894,16 @@ fn show_document<'a>(
                 size,
                 backing_scale,
             };
-            let mut frame_answer = frame_with_shell(page, document, commands, viewport, shell)?;
+            let motion = wheel_motion.take();
+            let mut frame_answer =
+                frame_with_shell(page, document, commands, viewport, shell, motion)?;
+            let scroll = frame_answer["scrollPosition"].as_u64();
+            if motion.is_some() && scroll.is_none() {
+                return Err("the native wheel frame has no scroll position".into());
+            }
+            if let Some(browser) = browser.as_mut() {
+                browser.rendered_scroll(scroll);
+            }
             let links = if browser.is_some() {
                 frame_answer["webRender"]["links"].take()
             } else {
@@ -951,6 +973,15 @@ fn show_document<'a>(
                     backing_scale = next_scale;
                     dirty = true;
                     // Process the next queued event against the resized frame.
+                    break;
+                }
+                continue;
+            }
+            if event.kind == 11 {
+                if event.a != 0 && chrome {
+                    wheel_motion = Some(event.a);
+                    dirty = true;
+                    // Draw the new link positions before processing the next pointer event.
                     break;
                 }
                 continue;
@@ -1048,7 +1079,10 @@ fn show_document<'a>(
                     backing_scale,
                 }
                 .apply_scale(&mut request);
-                if let Some(shell) = browser.as_ref().and_then(navigation::Browser::shell) {
+                if let Some(shell) = browser
+                    .as_ref()
+                    .and_then(navigation::Browser::displayed_shell)
+                {
                     request["shell"] = shell;
                 }
                 document.request(page, &request, size)?
@@ -1289,6 +1323,76 @@ mod tests {
 
     #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_engine_wheel_moves_the_scene_and_its_hit_regions() -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let document = Document::embedded(
+            "<style>body{margin:0}div{height:600px}a{display:block;height:60px}</style>\
+             <div></div><a href='https://example.net/'>bottom link</a>",
+            URL,
+        );
+        let mut browser = navigation::Browser::open(&mut page, URL, Some(1))?;
+        let viewport = Viewport::unscaled(SIZE);
+        let commands = json!([]);
+        let before = frame_with_shell(
+            &mut page,
+            &document,
+            &commands,
+            viewport,
+            browser.shell(),
+            None,
+        )?;
+        assert!(before["scrollPosition"].is_null());
+
+        let after = frame_with_shell(
+            &mut page,
+            &document,
+            &commands,
+            viewport,
+            browser.shell(),
+            Some(-4000),
+        )?;
+        let position = after["scrollPosition"]
+            .as_u64()
+            .ok_or("wheel position missing")?;
+        assert!(position > u64::from(SIZE[1]));
+        assert_ne!(before["data"], after["data"]);
+        let before_links = &before["webRender"]["links"];
+        let after_links = &after["webRender"]["links"];
+        let link = &after_links[0];
+        let x = link[2].as_f64().ok_or("link x missing")?;
+        let y = link[3].as_f64().ok_or("link y missing")?;
+        let old_y = before_links[0][3]
+            .as_f64()
+            .ok_or("original link y missing")?;
+        assert!((old_y - y - position as f64).abs() < 0.1);
+        let (x, y) = ((x + 1.0).ceil() as i32, (y + 1.0).ceil() as i32);
+        assert!(page.hit(before_links, SIZE, x, y)?["href"].is_null());
+        assert_eq!(
+            page.hit(after_links, SIZE, x, y)?["href"],
+            "https://example.net/"
+        );
+
+        browser.rendered_scroll(Some(position));
+        assert_eq!(browser.displayed_shell().unwrap()["scroll"], 0);
+        browser.shown(after_links.clone(), SIZE);
+        assert_eq!(browser.displayed_shell().unwrap()["scroll"], position);
+        let top = frame_with_shell(
+            &mut page,
+            &document,
+            &commands,
+            viewport,
+            browser.shell(),
+            Some(4000),
+        )?;
+        assert_eq!(top["scrollPosition"], 0);
+        assert_eq!(top["data"], before["data"]);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
     fn packaged_engine_draws_and_routes_address_chrome() -> Result<(), Box<dyn Error>> {
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let engine = Engine::open(Path::new(&library))?;
@@ -1305,6 +1409,7 @@ mod tests {
             &commands,
             Viewport::unscaled(SIZE),
             browser.shell(),
+            None,
         )?;
         assert_eq!(browser.page_size(&mut page, SIZE)?, [480, 201]);
         assert_ne!(flat["data"], framed["data"]);
@@ -1395,6 +1500,7 @@ mod tests {
                 &tab.commands,
                 viewport,
                 browser.shell(),
+                None,
             )?;
             browser.shown(frame["webRender"]["links"].clone(), viewport.size);
             Ok(())

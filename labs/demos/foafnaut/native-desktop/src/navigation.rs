@@ -49,6 +49,8 @@ pub struct Browser {
     pub chrome: Option<Chrome>,
     links: Value,
     viewport: [u32; 2],
+    scroll: u64,
+    displayed_scroll: u64,
     press: Option<(i32, i32, u32, Value)>,
     tabs: Value,
     active: usize,
@@ -63,6 +65,8 @@ impl Browser {
             chrome: scale.map(|scale| Chrome::new(url, scale)),
             links: Value::Null,
             viewport: [0, 0],
+            scroll: 0,
+            displayed_scroll: 0,
             press: None,
             tabs: json!([{}]),
             active: 0,
@@ -101,6 +105,7 @@ impl Browser {
         data["canBack"] = json!(self.history.can_back);
         data["canForward"] = json!(self.history.can_forward);
         data["scale"] = json!(chrome.scale);
+        data["scroll"] = json!(self.scroll);
         data["tabs"] = self.tabs.clone();
         data["active"] = json!(self.active);
         Some(data)
@@ -122,6 +127,19 @@ impl Browser {
     pub fn shown(&mut self, links: Value, size: [u32; 2]) {
         self.links = links;
         self.viewport = size;
+        self.displayed_scroll = self.scroll;
+    }
+
+    pub fn rendered_scroll(&mut self, position: Option<u64>) {
+        if let Some(position) = position {
+            self.scroll = position;
+        }
+    }
+
+    pub fn displayed_shell(&self) -> Option<Value> {
+        let mut shell = self.shell()?;
+        shell["scroll"] = json!(self.displayed_scroll);
+        Some(shell)
     }
 
     pub fn committed(
@@ -144,6 +162,8 @@ impl Browser {
             }
         }
         self.links = Value::Null;
+        self.scroll = 0;
+        self.displayed_scroll = 0;
         self.press = None;
         Ok(())
     }

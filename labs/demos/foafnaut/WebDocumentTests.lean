@@ -195,6 +195,21 @@ private def findOf (query : String) (current : Nat := 0)
 #guard findOf "LO   WORLD" == some (1,0,1)
 #guard findOf "zzz" == some (0,0,0)
 #guard findOf "" == some (0,0,0)
+-- A native wheel answer uses the current laid-out page and clamps at both ends.
+private def wheelPosition (offset : Nat) (motion : Int) : Option Nat := do
+  let output ← (WebDocument.run "<p style='height:600px'>Tall page</p>"
+    (json [("shell",json [("scroll",.number (toString offset))]),("nativeScroll",.bool true),
+      ("wheelMotion",.number (toString motion))]) 400 240).toOption
+  let (value,_) ← (JSON.parseJsonText output).toOption
+  match value.field? "scrollPosition" with | some (.number n) => n.toNat? | _ => none
+
+#guard wheelPosition 0 0 == none
+#guard wheelPosition 0 (-17) == some 17
+#guard wheelPosition 17 20 == some 0
+#guard match wheelPosition 0 (-4000) with
+  | some bottom => bottom > 250 && bottom < 600 && wheelPosition bottom (-5) == some bottom
+  | none => false
+
 -- A frame with find draws its marks: more primitives than the same frame without.
 private def findPrimitives (find : Bool) : Option Nat := do
   let output ← (WebDocument.run "<p>one two one</p>" (json ([("binary",.bool false)] ++
