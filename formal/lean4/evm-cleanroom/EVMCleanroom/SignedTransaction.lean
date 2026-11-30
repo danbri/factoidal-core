@@ -284,7 +284,9 @@ the absent view because no storage operation executes. Preserve the keys for
 the existing bounded runner; restore the original values after settlement. -/
 def storageRecipientView (w : CallTransaction.WitnessAccount) :
     CallTransaction.WitnessAccount :=
-  { w with present := false, residualStorage := false,
+  { w with
+    present := false
+    residualStorage := false
     storage := w.storage.map (fun slot => { slot with value := 0 }) }
 
 /-- Kind: executable inventory projection.

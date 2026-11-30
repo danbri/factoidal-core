@@ -5233,7 +5233,7 @@
     "base_commit": "eb823599b246b97af4ffb6e66d2599cc5715765e",
     "scope": "Direct ordinary positive funding of authenticated present-empty storage-only recipient with no executable code, preserving authenticated covered and residual storage. Zero-value storage-only touch/deletion, protected sender/beneficiary and general rollback/recreation remain restricted.",
     "source_blobs": {
-      "EVMCleanroom/SignedTransaction.lean": "dfadb458d0e5a3217cb11d974709993ca92af1fe",
+      "EVMCleanroom/SignedTransaction.lean": "46361322521a07a60da4307e574810eefedb51d2",
       "scripts/witness/sparse-settlement.mjs": "2bbae279615fd2b8baeee5a8e861776ff231d63a"
     },
     "candidate_theorems": [
