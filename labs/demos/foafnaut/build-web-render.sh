@@ -278,7 +278,7 @@ if [ "$MODE" = --native ]; then
   # Only the native shared library links the HTTP codec. Its Std dependency is
   # already in the linked toolchain archive; do not place it in shared CORE.
   for module in "${NATIVE_HTTP_MODULES[@]}"; do
-    source="$PROJECT/.lake/build/ir/${module//./\/}.c"
+    source="$PROJECT/.lake/build/ir/${module//.//}.c"
     object="$BUILD/obj-native/${module//./_}.o"
     compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} leanc -O3 -DNDEBUG -fPIC -c "$source" -o "$object"
     LIBRARY_OBJECTS+=("$object")
