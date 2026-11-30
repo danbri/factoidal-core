@@ -169,17 +169,39 @@ impl Write for DeadlineSocket {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
+    use std::path::Path;
     use std::sync::mpsc;
     use std::thread;
 
+    use rustls::crypto::ring::cipher_suite::TLS13_AES_128_GCM_SHA256;
     use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
     use rustls::{AlertDescription, CertificateError, ServerConfig, ServerConnection};
+    use serde_json::json;
+
+    use crate::socket_http1::{ByteStream, SocketWorker, complete_wire};
 
     const HOST: &str = "foafnaut.example";
     const TEST_TIMEOUT: Duration = Duration::from_secs(5);
     const PING: &[u8] = b"ping\x00\xff";
     const PONG: &[u8] = b"pong\xff\x00";
+
+    fn aes_only_server(alpn: Vec<Vec<u8>>) -> (Arc<ServerConfig>, CertificateDer<'static>) {
+        let certificate = rcgen::generate_simple_self_signed(vec![HOST.into()]).unwrap();
+        let der = certificate.cert.der().clone();
+        let key = PrivatePkcs8KeyDer::from(certificate.signing_key.serialize_der());
+        let mut provider = rustls::crypto::ring::default_provider();
+        provider.cipher_suites = vec![TLS13_AES_128_GCM_SHA256];
+        let mut config = ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![der.clone()], key.into())
+            .unwrap();
+        config.alpn_protocols = alpn;
+        (Arc::new(config), der)
+    }
 
     fn start_peer(
         alpn: Vec<Vec<u8>>,
@@ -188,21 +210,14 @@ mod tests {
         CertificateDer<'static>,
         thread::JoinHandle<io::Result<()>>,
     ) {
-        let certificate = rcgen::generate_simple_self_signed(vec![HOST.into()]).unwrap();
-        let der = certificate.cert.der().clone();
-        let key = PrivatePkcs8KeyDer::from(certificate.signing_key.serialize_der());
-        let mut config = ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(vec![der.clone()], key.into())
-            .unwrap();
-        config.alpn_protocols = alpn;
+        let (config, der) = aes_only_server(alpn);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let peer = thread::spawn(move || {
             let (socket, _) = listener.accept()?;
             socket.set_read_timeout(Some(TEST_TIMEOUT))?;
             socket.set_write_timeout(Some(TEST_TIMEOUT))?;
-            let connection = ServerConnection::new(Arc::new(config)).map_err(io::Error::other)?;
+            let connection = ServerConnection::new(config).map_err(io::Error::other)?;
             let mut stream = StreamOwned::new(connection, socket);
             let mut incoming = [0; PING.len()];
             stream.read_exact(&mut incoming)?;
@@ -234,6 +249,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(tls.0.conn.alpn_protocol(), agreed);
+        assert_eq!(
+            tls.0.conn.negotiated_cipher_suite(),
+            Some(TLS13_AES_128_GCM_SHA256)
+        );
         tls.write_all(PING).unwrap();
         tls.flush().unwrap();
         let mut reply = [0; PONG.len()];
@@ -312,6 +331,97 @@ mod tests {
             ))
         ));
         assert!(peer.join().unwrap().is_err());
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render with HTTP ABI"]
+    fn packaged_engine_drives_https_and_returns_the_redirect()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (config, certificate) = aes_only_server(vec![HTTP_1_1.to_vec()]);
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        let worker = SocketWorker::launch({
+            let trusted = trust_fixture(certificate);
+            move |socket, name, deadline| {
+                TlsStream::connect_with_config(socket, name, deadline, trusted.clone())
+                    .map(|stream| Box::new(stream) as Box<dyn ByteStream>)
+            }
+        })?;
+        let path = std::env::var("FOAFNAUT_TEST_ENGINE")?;
+        let engine = crate::engine::Engine::open(Path::new(&path))?;
+        let session = engine.session()?;
+        let binding = session.http1()?;
+        let wire = json!({
+            "id": 41, "address": "127.0.0.1", "port": port, "method": "GET",
+            "url": format!("https://{HOST}:{port}/start"), "headers": []
+        });
+        for rejected in [
+            json!({"tor": true}),
+            json!({"address": ""}),
+            json!({"port": 0}),
+        ] {
+            let mut rejected_wire = wire.clone();
+            rejected_wire
+                .as_object_mut()
+                .unwrap()
+                .extend(rejected.as_object().unwrap().clone());
+            assert!(binding.start(&rejected_wire, 16).is_err());
+        }
+        let server = thread::spawn(move || -> io::Result<()> {
+            let (socket, _) = listener.accept()?;
+            socket.set_read_timeout(Some(TEST_TIMEOUT))?;
+            socket.set_write_timeout(Some(TEST_TIMEOUT))?;
+            let connection = ServerConnection::new(config).map_err(io::Error::other)?;
+            let mut stream = StreamOwned::new(connection, socket);
+            let mut reader = BufReader::new(&mut stream);
+            let mut request = String::new();
+            loop {
+                let before = request.len();
+                if reader.read_line(&mut request)? == 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "request head was incomplete",
+                    ));
+                }
+                if &request[before..] == "\r\n" {
+                    break;
+                }
+            }
+            assert!(request.starts_with("GET /start HTTP/1.1\r\n"));
+            let request = request.to_ascii_lowercase();
+            assert!(request.contains(&format!("\r\nhost: {HOST}:{port}\r\n")));
+            assert!(!request.contains("\r\naccept:"));
+            assert!(!request.contains("\r\naccept-encoding:"));
+            assert_eq!(stream.conn.server_name(), Some(HOST));
+            assert_eq!(
+                stream.conn.negotiated_cipher_suite(),
+                Some(TLS13_AES_128_GCM_SHA256)
+            );
+            stream.write_all(
+                b"HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 2\r\n\r\n\0\xff",
+            )?;
+            stream.flush()?;
+            Ok(())
+        });
+        let (head, body) = pollster::block_on(complete_wire(
+            &binding,
+            &worker,
+            &wire,
+            16,
+            Instant::now() + TEST_TIMEOUT,
+            false,
+        ))?;
+        assert_eq!(head["id"], 41);
+        assert_eq!(head["status"], 302);
+        assert!(
+            head["headers"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(["location", "/next"]))
+        );
+        assert_eq!(body, [0, 255]);
+        server.join().unwrap()?;
+        Ok(())
     }
 
     #[test]
