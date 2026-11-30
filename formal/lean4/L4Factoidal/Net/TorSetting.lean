@@ -29,7 +29,9 @@ def withIsolationNote (source : String) : String :=
   source.replace "<!--foafnaut:tor-note-->"
     ("<h2>Tor</h2><p class=\"k\"><strong>Process isolation note</strong><br>" ++
       "When enabled, Tor runs in a worker inside the browser’s host process. " ++
-      "Separate process isolation from page JavaScript and page WebAssembly is planned.</p>")
+      "Separate process isolation from page JavaScript and page WebAssembly is planned. " ++
+      "Foafnaut’s Tor support provides limited privacy assurances and is suitable only " ++
+      "where strong anonymity or privacy is unnecessary.</p>")
 
 #guard accepts "this is not an anonymity-preserving Tor browser"
 #guard !accepts "This is not an anonymity-preserving Tor browser"
@@ -43,6 +45,8 @@ def withIsolationNote (source : String) : String :=
 #guard withIsolationNote "<h2>Sound</h2><!--foafnaut:tor-note--><h2>Look</h2>" ==
   ("<h2>Sound</h2><h2>Tor</h2><p class=\"k\"><strong>Process isolation note</strong><br>" ++
     "When enabled, Tor runs in a worker inside the browser’s host process. " ++
-    "Separate process isolation from page JavaScript and page WebAssembly is planned.</p><h2>Look</h2>")
+    "Separate process isolation from page JavaScript and page WebAssembly is planned. " ++
+    "Foafnaut’s Tor support provides limited privacy assurances and is suitable only " ++
+    "where strong anonymity or privacy is unnecessary.</p><h2>Look</h2>")
 
 end L4Factoidal.Net.TorSetting

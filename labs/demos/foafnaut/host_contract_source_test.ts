@@ -43,8 +43,8 @@ Deno.test("host contract: one scroll limit for the window and the Hub",async()=>
 });
 
 Deno.test("desktop Settings puts the engine's Tor note between Sound and Look",async()=>{
-  const [settings,window,engine]=await Promise.all(
-    ["pages/settings.html","run_html.ts","native_html_engine.ts"].map(file=>Deno.readTextFile(`${lab}${file}`)));
+  const [settings,window,engine,build]=await Promise.all(
+    ["pages/settings.html","run_html.ts","native_html_engine.ts","build-web-render.sh"].map(file=>Deno.readTextFile(`${lab}${file}`)));
   const marker="<!--foafnaut:tor-note-->";
   assert.equal(settings.split(marker).length,2);
   const sound=settings.indexOf("<h2>Sound</h2>"),note=settings.indexOf(marker),look=settings.indexOf("<h2>Look</h2>");
@@ -52,4 +52,6 @@ Deno.test("desktop Settings puts the engine's Tor note between Sound and Look",a
   assert.ok(window.includes("target===settingsURL?settingsSource()"));
   assert.ok(window.includes("engine.torSettingsNote(await Deno.readTextFile(new URL(settingsURL)))"));
   assert.ok(engine.includes('documentCall("",{op:"torSettingsNote",source})'));
+  const coreTargets=build.match(/^CORE=\(([^\n]+)\)$/m)?.[1].split(" ");
+  assert.ok(coreTargets?.includes("L4Factoidal.Net.TorSetting"));
 });
