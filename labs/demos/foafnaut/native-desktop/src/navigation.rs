@@ -449,6 +449,13 @@ impl Browser {
                     outcome.redraw = true;
                 }
                 Some("console") => outcome.console = Some("toggle"),
+                Some("settings") => {
+                    if let Some(Route::Navigate(destination)) =
+                        route(page, url, base, "address", &json!(":settings"), &self.home)?
+                    {
+                        outcome.destination = Some(destination);
+                    }
+                }
                 Some("stop") if self.navigation["loading"] == true => {
                     outcome.stop = true;
                 }
