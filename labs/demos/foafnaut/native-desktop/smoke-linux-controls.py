@@ -5,6 +5,7 @@ import argparse
 from collections import Counter
 from contextlib import contextmanager
 import importlib.util
+from itertools import groupby
 import json
 import os
 from pathlib import Path
@@ -29,6 +30,9 @@ START = (18, 78, 148)
 LOWER = (40, 112, 64)
 CONSOLE = (20, 33, 61)
 SETTINGS_BORDER = (137, 149, 165)
+SETTINGS_LINKS = (bytes((0, 0, 238)), bytes((85, 26, 139)))
+SAVED_LINK = (26, 79, 160)
+SAVED_PAGE = (244, 244, 238)
 WARN = (211, 158, 0)
 ERROR = (198, 40, 40)
 INFO = (47, 111, 208)
@@ -82,7 +86,38 @@ def console_visible(data):
     return colour_matches(data, WIDTH, 3, 450, CONTENT_TOP + 14, CONSOLE)
 
 
-def profile_has_visit_and_bookmark(profile, url):
+def underlines(data, row, colours):
+    offset = row * WIDTH * 3
+    pixels = (data[i:i + 3] for i in range(offset, offset + WIDTH * 3, 3))
+    for linked, run in groupby(enumerate(pixels), lambda item: item[1] in colours):
+        if linked:
+            xs = [x for x, _ in run]
+            # An underline has a long solid run. Click inside the line of text.
+            if len(xs) >= 16:
+                yield xs[0], (xs[0] + xs[-1]) // 2, row - 2
+
+
+def settings_links(data):
+    # Browsing data is the final row of Settings. Its first link starts at
+    # the 24px body margin, and the second is to the right of the separator.
+    for row in range(HEIGHT - 1, CONTENT_TOP, -1):
+        links = list(underlines(data, row, SETTINGS_LINKS))
+        if len(links) >= 2 and 20 <= links[0][0] <= 32:
+            return links[0][1:], links[-1][1:]
+    return None
+
+
+def saved_row(data):
+    if not colour_matches(data, WIDTH, 3, WIDTH - 30, CONTENT_TOP + 20, SAVED_PAGE):
+        return None
+    colours = (bytes(SAVED_LINK),)
+    for row in range(CONTENT_TOP, HEIGHT):
+        for _, x, y in underlines(data, row, colours):
+            return x, y
+    return None
+
+
+def profile_has_visit_and_bookmark(profile, url, *, deleted=False):
     try:
         with profile.open() as source:
             snapshot = json.load(source)
@@ -95,7 +130,9 @@ def profile_has_visit_and_bookmark(profile, url):
     def matches(item):
         return (item["object"]["url"] == url
                 and item["object"]["name"] == "Native controls fixture")
-    if any(map(matches, history)) and any(map(matches, bookmarks)):
+    if any(map(matches, history)) and any(
+        matches(entry) and entry.get("foafnaut:deleted", False) is deleted for entry in bookmarks
+    ):
         return True
     return None
 
@@ -111,10 +148,12 @@ def launch(bundle, url, scratch, phase):
         "FOAFNAUT_DOWNLOADS_DIR": str(scratch / "downloads"),
     }
     environment.pop("FOAFNAUT_NO_STATE", None)
+    command = [bundle / "foafnaut-native-desktop", bundle / "libweb-render.so", "--window",
+               bundle / "libnative-window.so", "--browser"]
+    if url is not None:
+        command.append(url)
     with log.open("wb") as output, subprocess.Popen(
-        [bundle / "foafnaut-native-desktop", bundle / "libweb-render.so", "--window",
-         bundle / "libnative-window.so", "--browser", url],
-        env=environment, stdout=output, stderr=subprocess.STDOUT,
+        command, env=environment, stdout=output, stderr=subprocess.STDOUT,
     ) as host:
         try:
             yield host, log
@@ -222,6 +261,66 @@ def check(host, log, url, scratch):
     print("PASS: unwritable download directory left the existing file and page intact")
 
 
+def check_saved_lists(host, log, url, profile):
+    window = wait_for(host, "restarted browser window", lambda: x11.visible_window(host))
+    x11.command("xdotool", "windowmove", window, "0", "0")
+    x11.command("xdotool", "windowsize", window, str(WIDTH), str(HEIGHT))
+    x11.command("xdotool", "windowfocus", "--sync", window)
+    frame = 0
+
+    def visible(label, address, inspect):
+        nonlocal frame
+
+        def probe():
+            shown = shown_frame(log, address, frame)
+            if shown is None or (shown["width"], shown["height"]) != (WIDTH, HEIGHT):
+                return None
+            data = x11.pixels_of(window, WIDTH, HEIGHT)
+            if data is None or (result := inspect(data)) is None:
+                return None
+            return shown["frame"], result
+
+        frame, result = wait_for(host, label, probe)
+        return result
+
+    def click(point):
+        x, y = point
+        x11.command("xdotool", "mousemove", "--window", window, str(x), str(y), "click", "1")
+
+    def fixture_visible(label):
+        visible(label, url, lambda data: True if start_visible(data) else None)
+
+    visible("restarted blank browser", "about:blank", lambda _: True)
+    assert profile_has_visit_and_bookmark(profile, url), "restart lost the named visit or bookmark"
+    # Open history before revisiting the HTTPS fixture so its row has to come
+    # from the previous browser process.
+    for index, destination in ((1, "foafnaut:history"), (0, "foafnaut:bookmarks")):
+        click((WIDTH - 18, 44))
+        visible("Settings after restart", "foafnaut:settings",
+                lambda data: True if has_colour(data, SETTINGS_BORDER) else None)
+        x11.command("xdotool", "mousemove", "--window", window, "640", "400",
+                    "click", "--repeat", "24", "--delay", "14", "5")
+        links = wait_for(host, "both visible Settings browsing-data links",
+                         lambda: settings_links(x11.pixels_of(window, WIDTH, HEIGHT) or b""))
+        click(links[index])
+        row = visible(f"visible saved row in {destination}", destination, saved_row)
+        click(row)
+        fixture_visible(f"revisited the fixture from {destination}")
+    print("PASS: Settings links opened both saved lists and each saved row revisited the fixture after restart")
+
+    navigate(":unbookmark")
+
+    def removed(data):
+        if (colour_matches(data, WIDTH, 3, WIDTH - 30, CONTENT_TOP + 20, SAVED_PAGE)
+                and not has_colour(data, SAVED_LINK)
+                and profile_has_visit_and_bookmark(profile, url, deleted=True)):
+            return True
+        return None
+
+    visible("bookmark removed and named visit retained", "foafnaut:bookmarks", removed)
+    print("PASS: :unbookmark removed the visible row, persisted its tombstone and kept the saved visit")
+
+
 
 def check_tabs(host, log, first_url):
     second_url = urljoin(first_url, "second.html")
@@ -300,16 +399,8 @@ def main():
                 check_tabs(host, log, args.url)
                 return
             check(host, log, args.url, scratch)
-        with launch(bundle, args.url, scratch, "restart") as (host, log):
-            wait_for(host, "restarted native page", lambda: shown_frame(log, args.url, 0))
-            window = wait_for(host, "restarted browser window", lambda: x11.visible_window(host))
-            x11.command("xdotool", "windowfocus", "--sync", window)
-            navigate(":bookmarks")
-            wait_for(host, "Bookmarks after restart", lambda: shown_frame(log, "foafnaut:bookmarks", 0))
-            assert profile_has_visit_and_bookmark(
-                scratch / "profile" / "bubblewrap" / "state.json", args.url
-            ), "the restarted browser lost persisted history or bookmark data"
-        print("PASS: named visit and bookmark persisted across a browser restart")
+        with launch(bundle, None, scratch, "restart") as (host, log):
+            check_saved_lists(host, log, args.url, scratch / "profile" / "bubblewrap" / "state.json")
 
 
 if __name__ == "__main__":
