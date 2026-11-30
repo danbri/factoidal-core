@@ -49,7 +49,10 @@ wait_for_url() {
   done
 }
 wait_for_url "$first" 1
-window=$(xdotool search --onlyvisible --name '^Foafnaut$')
+if ! window=$(xdotool search --onlyvisible --limit 1 --pid "$host"); then
+  echo "Expected a visible X11 window for native host PID $host" >&2
+  exit 1
+fi
 xdotool windowfocus --sync "$window"
 if [[ $mode == --chrome ]]; then
   xdotool key ctrl+l
