@@ -160,7 +160,7 @@ impl Browser {
             return Ok(None);
         }
         Ok(
-            route(page, base_url, "href", &pressed["href"])?.map(|mut destination| {
+            route(page, url, base_url, "href", &pressed["href"])?.map(|mut destination| {
                 destination.initiator = url.to_owned();
                 destination
             }),
@@ -299,7 +299,8 @@ impl Browser {
         } else if let Some((key, modifiers)) = field_key(event) {
             match key {
                 36 => {
-                    outcome.destination = route(page, base, "address", &chrome.field["address"])?;
+                    outcome.destination =
+                        route(page, url, base, "address", &chrome.field["address"])?;
                     if outcome.destination.is_some() {
                         chrome.reset(url);
                     }
@@ -420,11 +421,13 @@ fn history_destination(answer: Value) -> Result<Option<Destination>> {
 
 fn route(
     page: &mut Session<'_>,
+    document: &str,
     base: &str,
     kind: &str,
     input: &Value,
 ) -> Result<Option<Destination>> {
-    let mut request = json!({"op":"shellRoute","origin":"","base":base,"files":false});
+    let mut request =
+        json!({"op":"shellRoute","origin":"","document":document,"base":base,"files":false});
     request[kind] = input.clone();
     let answer = page.call("", &request, [1, 1])?;
     Ok(answer["url"]
