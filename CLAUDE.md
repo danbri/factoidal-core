@@ -1512,6 +1512,38 @@ repair the dataset embedding — on blast-radius grounds that only apply
 to a codebase with users. The owner overruled it: "The correct path is
 (3.)".
 
+### No compatibility code and no host copies of engine decisions (owner, 2026-11-30)
+
+Owner decision, 2026-11-30, recorded in neutral words at the owner's request (not a quotation).
+Until Factoidal is usable and can have users, no change may add technical debt to the repository.
+Code for requirements that do not exist makes the codebase less credible and does not serve the
+only user, the owner.
+
+- No compatibility code for an older engine, host, wire format or release. A host and its engine
+  come from the same core commit (`danbri/factoidal-builds` builds them together). A host that
+  finds an op missing stops with an error that names the op. It does not do the work some other
+  way.
+- No host code implements a decision that the formal source makes. This applies to OCaml,
+  JavaScript, TypeScript, Rust, Swift and every other host language, as a fallback or as a main
+  path. Examples: redirect rules, a URL router, a same-origin rule, choosing a text encoding,
+  pop-up rules, choosing a script engine. The host moves bytes, runs operating system effects and
+  enforces transport time and byte limits. Lean decides.
+- Where a probe for an op remains, it catches only the engine's "unknown document operation"
+  answer, and the host then stops. Any other error is reported. An error never selects another decision path.
+- The existing fallbacks are removed, not extended. The Deno host will be replaced by a Rust
+  wrapper, which is in preparation. The rule applies to the Rust wrapper from its first commit,
+  and the Deno host gets no new fallback before it goes.
+- Cost of not having this rule: on 2026-11-30 a review of the Deno host found about 100 sites
+  that keep an older-engine path. Among them: a JavaScript copy of `WebRoute.lean`
+  (`docs/web/hub/foafnaut/link-route.mjs`) that any engine error could select, including for
+  the settings-only audio switch; Fetch redirect rules in TypeScript; and UTF-8-only decoding of
+  style sheets and scripts. The comments cited https://github.com/danbri/factoidal/issues/1274
+  as if it permitted this. That issue is the fallback-font gap and permits nothing of the kind.
+  A session repeated "fallbacks for older engines are permitted" to the owner without a source. The same
+  leak happened earlier in OCaml (iron rules 7 and 11) and in npm JavaScript (anti-pattern 36).
+- Work list: https://github.com/danbri/factoidal-core/issues/1269 (remove older-engine fallbacks
+  and host copies of engine decisions).
+
 ### A stated shortfall is a failing test plus an open issue (owner, 2026-09-07)
 
 Owner, verbatim, on a hub sentence saying a module header "states plainly" that
