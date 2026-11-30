@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Native controls fixture</title>
+<style>
+body { margin: 0; font: 20px/1.5 sans-serif; background: white }
+div { height: 36px }
+p { margin: 0 0 0 28px }
+#start { background: #124e94 }
+#lower { background: #287040 }
+.gap { height: 800px }
+</style>
+<div id="start"></div>
+<p>bubblewrapneedle at the top</p>
+<div class="gap"></div>
+<div id="lower"></div>
+<p>bubblewrapneedle lower down</p>
+<div class="gap"></div>
+<script>
+console.warn("controlled warning");
+throw new Error("controlled page exception");
+</script>

@@ -7,6 +7,21 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import ssl
 
+from https_acceptance import CONTROL_ATTACHMENT
+
+
+class FixtureHandler(SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/controls-download":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", 'attachment; filename="controlled.bin"')
+            self.send_header("Content-Length", str(len(CONTROL_ATTACHMENT)))
+            self.end_headers()
+            self.wfile.write(CONTROL_ATTACHMENT)
+        else:
+            super().do_GET()
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -15,7 +30,7 @@ def main():
     parser.add_argument("key")
     args = parser.parse_args()
     directory = Path(__file__).resolve().parent / "fixtures" / "https-acceptance"
-    handler = partial(SimpleHTTPRequestHandler, directory=directory)
+    handler = partial(FixtureHandler, directory=directory)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(args.certificate, args.key)
     with ThreadingHTTPServer((args.address, 8443), handler) as server:

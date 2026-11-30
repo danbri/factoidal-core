@@ -41,12 +41,12 @@ def shown_x11_frame(log, url, after):
     return frame["frame"]
 
 
-def pixels_of(window):
+def pixels_of(window, width=WIDTH, height=HEIGHT):
     try:
         data = command("import", "-window", window, "-depth", "8", "rgb:-")
     except subprocess.CalledProcessError:
         return None
-    return data if len(data) == WIDTH * HEIGHT * 3 else None
+    return data if len(data) == width * height * 3 else None
 
 
 def window_palette(window):

@@ -4,6 +4,7 @@ import json
 import time
 
 
+CONTROL_ATTACHMENT = b"foafnaut native attachment\x00\xff\n"
 LINK_X, LINK_Y = 165, 45
 FIRST = ((LINK_X, LINK_Y, (176, 48, 48)), (75, 85, (32, 80, 160)))
 SECOND = ((140, 30, (40, 112, 64)),)

@@ -2,8 +2,9 @@
 # Exercise the existing Linux x86-64 package in a sealed Docker container.
 set -euo pipefail
 
-if [[ $# != 1 && ( $# != 2 || $2 != --browser ) ]]; then
-  echo "Usage: $0 LINUX_X86_64_ARCHIVE [--browser]" >&2
+if [[ $# != 1 && ( $# != 2 || $2 != --browser ) &&
+      ( $# != 3 || $2 != --controls || ! $3 =~ ^[0-9a-f]{40}$ ) ]]; then
+  echo "Usage: $0 LINUX_X86_64_ARCHIVE [--browser | --controls SOURCE_SHA]" >&2
   exit 2
 fi
 
@@ -18,7 +19,7 @@ fixture="$desktop/fixtures/https-acceptance"
 docker build --platform linux/amd64 -f "$fixture/Containerfile" -t "$image" "$fixture"
 tar --format=ustar -cf - \
   -C "$directory" "$archive" \
-  -C "$desktop" run-https-acceptance-isolated.sh smoke-linux-https-acceptance.py https_acceptance.py \
+  -C "$desktop" run-https-acceptance-isolated.sh smoke-linux-https-acceptance.py smoke-linux-controls.py https_acceptance.py \
   serve-https-acceptance.py fixtures/https-acceptance |
   docker run --rm -i --platform linux/amd64 --network none --cap-add NET_ADMIN \
     -e FOAFNAUT_NATIVE_GPU_TRACE=1 "$image" bash -ec '
