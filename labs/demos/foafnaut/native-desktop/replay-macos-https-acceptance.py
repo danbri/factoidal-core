@@ -88,17 +88,17 @@ def check(host, log, fixture, quartz):
             raise RuntimeError("the fixture requires the native default 480 × 240 point content area")
         return record, scale
 
-    def first_page(record):
+    def first_page(record, scale):
         shot = quartz.capture(host.pid, record)
         if shot:
-            page_top = find_page_top(quartz.rgba, *shot, 4)
+            page_top = find_page_top(quartz.rgba, *shot, 4, scale)
             if page_top is not None:
                 return shot, page_top
         return None
 
     first, scale = frame("first HTTPS frame", first_url, 0)
-    first_shot, top = wait_for(host, "red link and blue image pixels", lambda: first_page(first))
-    quartz.click(host.pid, first_shot, LINK_X, top + LINK_Y)
+    first_shot, top = wait_for(host, "red link and blue image pixels", lambda: first_page(first, scale))
+    quartz.click(host.pid, first_shot, LINK_X * scale, top + LINK_Y * scale)
 
     second, second_scale = frame("second HTTPS frame", second_url, first["frame"])
     if second_scale != scale:
@@ -106,7 +106,7 @@ def check(host, log, fixture, quartz):
 
     def green_page():
         shot = quartz.capture(host.pid, second)
-        if shot == first_shot and second_page_matches(quartz.rgba, shot[0], 4, top):
+        if shot == first_shot and second_page_matches(quartz.rgba, shot[0], 4, top, scale):
             return shot
         return None
 
@@ -115,8 +115,10 @@ def check(host, log, fixture, quartz):
     # the native title bar, which is above the engine's backing surface.
     title_bar = second_shot[1] - second["height"]
     quartz.click(host.pid, second_shot, 18 * scale, title_bar + 18 * scale)
-    back, _ = frame("Back HTTPS frame", first_url, second["frame"])
-    wait_for(host, "restored red and blue pixels", lambda: first_page(back))
+    back, back_scale = frame("Back HTTPS frame", first_url, second["frame"])
+    if back_scale != scale:
+        raise RuntimeError("window scale changed during the test")
+    wait_for(host, "restored red and blue pixels", lambda: first_page(back, back_scale))
 
     return [first["frame"], second["frame"], back["frame"]]
 

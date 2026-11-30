@@ -39,24 +39,27 @@ def shown_frame(log, url, after):
 
 
 def colour_matches(data, width, channels, x, y, expected):
+    if not 0 <= x < width or y < 0:
+        return False
     start = (x + y * width) * channels
     pixel = data[start : start + 3]
     return len(pixel) == 3 and sum((a - b) ** 2 for a, b in zip(pixel, expected)) <= 12
 
 
-def find_page_top(data, width, height, channels):
-    # The blue image starts immediately after the 60-pixel red link.
-    for top in range(height - 120 + 1):
+def find_page_top(data, width, height, channels, scale=1):
+    # The blue image starts immediately after the 60 CSS pixel red link.
+    blue_start = 60 * scale
+    for top in range(height - 120 * scale + 1):
         if (
-            colour_matches(data, width, channels, 100, top + 60, FIRST[1][2])
-            and colour_matches(data, width, channels, 100, top + 59, FIRST[0][2])
-            and all(colour_matches(data, width, channels, x, top + y, rgb)
+            colour_matches(data, width, channels, 100 * scale, top + blue_start, FIRST[1][2])
+            and colour_matches(data, width, channels, 100 * scale, top + blue_start - 1, FIRST[0][2])
+            and all(colour_matches(data, width, channels, x * scale, top + y * scale, rgb)
                     for x, y, rgb in FIRST)
         ):
             return top
     return None
 
 
-def second_page_matches(data, width, channels, top):
-    return all(colour_matches(data, width, channels, x, top + y, rgb)
+def second_page_matches(data, width, channels, top, scale=1):
+    return all(colour_matches(data, width, channels, x * scale, top + y * scale, rgb)
                for x, y, rgb in SECOND)

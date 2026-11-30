@@ -30,7 +30,9 @@ python3 labs/demos/foafnaut/native-desktop/replay-macos-https-acceptance.py \
 The test checks red linked CSS and blue image pixels, sends a native click
 to the red link, checks the new frame and green CSS pixel, then clicks
 toolbar Back and checks the restored red and blue pixels. It reports the
-three presented frame numbers and the unchanged archive digest.
+three presented frame numbers and the unchanged archive digest. It scales
+the fixture samples and clicks from CSS pixels using the presented window's
+measured backing scale. The Linux replay keeps its original 1× coordinates.
 
 The Quartz probe compiled and the frame and pixel helpers passed synthetic
 checks at 1× and 2× backing scales. The interactive replay awaits an exact
