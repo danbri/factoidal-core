@@ -1,9 +1,10 @@
 use std::env;
 use std::ffi::OsStr;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A transfer can yield a page or a file effect. Only the page reaches document processing.
 pub enum Navigation<T> {
@@ -15,54 +16,181 @@ pub enum Navigation<T> {
 pub struct Download {
     pub name: String,
     pub url: String,
-    pub bytes: Vec<u8>,
+    data: Data,
+}
+
+enum Data {
+    Buffered(Vec<u8>),
+    Staged(StagedFile),
 }
 
 impl Download {
+    pub fn buffered(name: String, url: String, bytes: Vec<u8>) -> Self {
+        Self {
+            name,
+            url,
+            data: Data::Buffered(bytes),
+        }
+    }
+
     pub fn save(self) -> io::Result<()> {
-        let directory = env::var_os("FOAFNAUT_DOWNLOADS_DIR")
-            .map(PathBuf::from)
-            .or_else(|| {
-                env::var_os("HOME")
-                    .filter(|home| !home.is_empty())
-                    .map(|home| PathBuf::from(home).join("Downloads"))
-            })
-            .filter(|path| !path.as_os_str().is_empty())
-            .ok_or_else(|| io::Error::other("missing downloads directory"))?;
-        let path = write_download(&directory, &self.name, &self.bytes)?;
+        let (path, count) = match self.data {
+            Data::Buffered(bytes) => (
+                write_download(&downloads_directory()?, &self.name, &bytes)?,
+                bytes.len(),
+            ),
+            Data::Staged(file) => (file.publish(&self.name)?, file.count),
+        };
         println!(
             "{}",
-            serde_json::json!({"type":"foafnaut-native-download","url":self.url,"path":path,
-                               "bytes":self.bytes.len()})
+            serde_json::json!({"type":"foafnaut-native-download","url":self.url,"path":path,"bytes":count})
         );
         Ok(())
     }
+
+    #[cfg(test)]
+    pub fn buffered_bytes(&self) -> Option<&[u8]> {
+        match &self.data {
+            Data::Buffered(bytes) => Some(bytes),
+            Data::Staged(_) => None,
+        }
+    }
+}
+
+fn downloads_directory() -> io::Result<PathBuf> {
+    env::var_os("FOAFNAUT_DOWNLOADS_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os("HOME")
+                .filter(|home| !home.is_empty())
+                .map(|home| PathBuf::from(home).join("Downloads"))
+        })
+        .filter(|path| !path.as_os_str().is_empty())
+        .ok_or_else(|| io::Error::other("missing downloads directory"))
+}
+
+pub struct DownloadWriter {
+    name: String,
+    url: String,
+    data: StagedFile,
+}
+
+impl DownloadWriter {
+    pub fn start(directory: Option<&Path>, name: String, url: String) -> io::Result<Self> {
+        checked_name(&name)?;
+        let directory = match directory {
+            Some(path) => path.to_owned(),
+            None => downloads_directory()?,
+        };
+        Ok(Self {
+            name,
+            url,
+            data: StagedFile::create(directory)?,
+        })
+    }
+
+    pub fn chunk(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.data.file.write_all(bytes)?;
+        self.data.count += bytes.len();
+        Ok(())
+    }
+
+    pub fn finish(self) -> Download {
+        Download {
+            name: self.name,
+            url: self.url,
+            data: Data::Staged(self.data),
+        }
+    }
+}
+
+struct StagedFile {
+    file: File,
+    path: PathBuf,
+    directory: PathBuf,
+    count: usize,
+}
+
+impl StagedFile {
+    fn create(directory: PathBuf) -> io::Result<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        fs::create_dir_all(&directory)?;
+        for _ in 0..1000 {
+            let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = directory.join(format!(".foafnaut-download-{}-{nonce}", std::process::id()));
+            match new_file(&path) {
+                Ok(file) => {
+                    return Ok(Self {
+                        file,
+                        path,
+                        directory,
+                        count: 0,
+                    });
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(no_free_name())
+    }
+
+    fn publish(&self, name: &str) -> io::Result<PathBuf> {
+        for collision in 0..1000 {
+            let path = named_path(&self.directory, name, collision);
+            match fs::hard_link(&self.path, &path) {
+                Ok(()) => return Ok(path),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(no_free_name())
+    }
+}
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn checked_name(name: &str) -> io::Result<()> {
+    if Path::new(name).file_name() != Some(OsStr::new(name)) {
+        return Err(io::Error::other("the download effect has no file name"));
+    }
+    Ok(())
+}
+
+fn named_path(directory: &Path, name: &str, collision: usize) -> PathBuf {
+    if collision == 0 {
+        return directory.join(name);
+    }
+    let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
+    let suffix = if extension.is_empty() {
+        String::new()
+    } else {
+        format!(".{extension}")
+    };
+    directory.join(format!("{stem} ({collision}){suffix}"))
+}
+
+fn new_file(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(path)
+}
+
+fn no_free_name() -> io::Error {
+    io::Error::new(io::ErrorKind::AlreadyExists, "no free download file name")
 }
 
 fn write_download(directory: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
-    let name_path = Path::new(name);
-    if name_path.file_name() != Some(OsStr::new(name)) {
-        return Err(io::Error::other("the download effect has no file name"));
-    }
+    checked_name(name)?;
     fs::create_dir_all(directory)?;
     for collision in 0..1000 {
-        let path = if collision == 0 {
-            directory.join(name)
-        } else {
-            let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
-            let suffix = if extension.is_empty() {
-                String::new()
-            } else {
-                format!(".{extension}")
-            };
-            directory.join(format!("{stem} ({collision}){suffix}"))
-        };
-        let mut file = match OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(&path)
-        {
+        let path = named_path(directory, name, collision);
+        let mut file = match new_file(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
@@ -74,10 +202,7 @@ fn write_download(directory: &Path, name: &str, bytes: &[u8]) -> io::Result<Path
         }
         return Ok(path);
     }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        "no free download file name",
-    ))
+    Err(no_free_name())
 }
 
 #[cfg(test)]
@@ -109,6 +234,12 @@ mod tests {
             assert!(fs::symlink_metadata(&link)?.is_symlink());
             assert!(!directory.join("missing").exists());
             assert!(write_download(&directory, "../outside.bin", b"bad").is_err());
+            let mut pending =
+                DownloadWriter::start(Some(&directory), "partial.bin".into(), String::new())?;
+            pending.chunk(b"incomplete")?;
+            assert_eq!(fs::read_dir(&directory)?.count(), 4);
+            drop(pending);
+            assert_eq!(fs::read_dir(&directory)?.count(), 3);
             Ok(())
         })();
         fs::remove_dir_all(&directory)?;

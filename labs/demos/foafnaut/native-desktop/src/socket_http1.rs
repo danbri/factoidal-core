@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::http1::stream;
 use crate::http1::{Endpoint, Http1, Receive, Resolve, Scheme, Start};
 
 const MAX_RESOLVER_ADDRESSES: usize = 256;
@@ -174,6 +175,21 @@ impl SocketWorker {
     pub(crate) fn launch(
         tls: impl Fn(TcpStream, &str, Instant) -> io::Result<Box<dyn ByteStream>> + Send + 'static,
     ) -> io::Result<Self> {
+        Self::launch_with_connect(tls, TcpStream::connect_timeout)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn launch_fixture(address: SocketAddr) -> io::Result<Self> {
+        Self::launch_with_connect(
+            |_, _, _| Err(io::Error::other("the HTTP fixture received a TLS request")),
+            move |_, timeout| TcpStream::connect_timeout(&address, timeout),
+        )
+    }
+
+    fn launch_with_connect(
+        tls: impl Fn(TcpStream, &str, Instant) -> io::Result<Box<dyn ByteStream>> + Send + 'static,
+        connect: impl Fn(&SocketAddr, Duration) -> io::Result<TcpStream> + Send + 'static,
+    ) -> io::Result<Self> {
         // A blocking OS resolver can occupy the worker. One worker and one
         // queue slot bound the outstanding work even when a caller times out.
         let (jobs, receive) = mpsc::sync_channel(1);
@@ -193,7 +209,7 @@ impl SocketWorker {
                                 let _ = reply.send(answer);
                             }
                         }
-                        Job::Open(open) => open.serve(&tls),
+                        Job::Open(open) => open.serve(&tls, &connect),
                     }
                 }
             })?;
@@ -269,10 +285,14 @@ fn resolve(request: Resolve) -> io::Result<Vec<IpAddr>> {
 }
 
 impl Open {
-    fn connect(&self, tls: &TlsConnect) -> io::Result<Box<dyn ByteStream>> {
+    fn connect(
+        &self,
+        tls: &TlsConnect,
+        connect: &impl Fn(&SocketAddr, Duration) -> io::Result<TcpStream>,
+    ) -> io::Result<Box<dyn ByteStream>> {
         self.cancel.check()?;
         let address = SocketAddr::new(self.endpoint.address, self.endpoint.port);
-        let socket = TcpStream::connect_timeout(&address, remaining(self.deadline)?)?;
+        let socket = connect(&address, remaining(self.deadline)?)?;
         self.cancel.attach(&socket)?;
         match self.endpoint.scheme {
             Scheme::Http => Ok(Box::new(DeadlineSocket {
@@ -283,8 +303,12 @@ impl Open {
         }
     }
 
-    fn serve(self, tls: &TlsConnect) {
-        let connection = self.connect(tls).and_then(|mut stream| {
+    fn serve(
+        self,
+        tls: &TlsConnect,
+        connect: &impl Fn(&SocketAddr, Duration) -> io::Result<TcpStream>,
+    ) {
+        let connection = self.connect(tls, connect).and_then(|mut stream| {
             stream.write_all(&self.request)?;
             stream.flush()?;
             Ok(stream)
@@ -415,6 +439,96 @@ pub(crate) async fn complete_wire(
                             }),
                             body,
                         ));
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub(crate) enum StreamStart<'engine> {
+    Resolve(Value),
+    Head {
+        response: crate::http1::Response,
+        body: StreamBody<'engine>,
+    },
+}
+
+pub(crate) struct StreamBody<'engine> {
+    socket: Connection,
+    next: Option<stream::Drain<'engine>>,
+}
+
+async fn stream_read<'engine>(
+    socket: &mut Connection,
+    input: stream::Input<'engine>,
+) -> Result<stream::Effect<'engine>, Box<dyn std::error::Error>> {
+    // At zero capacity, one observed byte distinguishes EOF from excess input.
+    match socket.read(input.read_limit().max(1)).await? {
+        Chunk::Bytes(bytes) => input.receive(&bytes),
+        Chunk::Eof => input.eof(),
+    }
+}
+
+impl StreamBody<'_> {
+    pub(crate) async fn chunk(&mut self) -> Result<Option<Vec<u8>>, Box<dyn std::error::Error>> {
+        let Some(next) = self.next.take() else {
+            return Ok(None);
+        };
+        let mut effect = next.resume()?;
+        loop {
+            match effect {
+                stream::Effect::NeedBytes(input) => {
+                    effect = stream_read(&mut self.socket, input).await?
+                }
+                stream::Effect::Body { bytes, next } => {
+                    self.next = Some(next);
+                    return Ok(Some(bytes));
+                }
+                stream::Effect::Complete => return Ok(None),
+                stream::Effect::Headers { .. } => return Err("duplicate HTTP response head".into()),
+            }
+        }
+    }
+}
+
+pub(crate) async fn begin_stream<'engine>(
+    binding: &stream::Http1Stream<'engine>,
+    worker: &SocketWorker,
+    wire: &Value,
+    body_limit: usize,
+    deadline: Instant,
+    background: bool,
+) -> Result<StreamStart<'engine>, Box<dyn std::error::Error>> {
+    remaining(deadline)?;
+    match binding.start(wire, body_limit)? {
+        stream::Start::Resolve(request) => {
+            let id = request.id;
+            let addresses = worker.resolve(request, deadline, background).await?;
+            Ok(StreamStart::Resolve(json!({"id":id,"addresses":addresses})))
+        }
+        stream::Start::Send {
+            endpoint,
+            request,
+            mut next,
+        } => {
+            let mut socket = worker.open(endpoint, request, deadline, background).await?;
+            loop {
+                match stream_read(&mut socket, next).await? {
+                    stream::Effect::NeedBytes(input) => next = input,
+                    stream::Effect::Headers { response, next } => {
+                        return Ok(StreamStart::Head {
+                            response,
+                            body: StreamBody {
+                                socket,
+                                next: Some(next),
+                            },
+                        });
+                    }
+                    _ => {
+                        return Err(
+                            "HTTP streaming transport did not return a response head".into()
+                        );
                     }
                 }
             }

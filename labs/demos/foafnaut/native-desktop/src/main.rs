@@ -831,6 +831,7 @@ async fn load_page<'a>(
                 &destination.url,
                 &destination.initiator,
                 true,
+                true,
             )
             .await?
             {
@@ -1753,8 +1754,9 @@ fn open_url(
 ) -> Result<(), Box<dyn Error>> {
     let engine = Engine::open(library)?;
     let mut page = engine.session()?;
-    let document = match pollster::block_on(Document::navigate(&engine, &mut page, url, "", false))?
-    {
+    let document = match pollster::block_on(Document::navigate(
+        &engine, &mut page, url, "", false, chrome,
+    ))? {
         Navigation::Page(document) => document,
         Navigation::Download(download) if chrome => {
             download.save()?;

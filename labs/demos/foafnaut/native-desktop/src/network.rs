@@ -5,10 +5,12 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::download::{Download, Navigation};
+use crate::download::{Download, DownloadWriter, Navigation};
 use crate::engine::Session;
+use crate::http1::stream::Http1Stream;
 use crate::socket_http1::{self, ByteStream, SocketWorker};
 use crate::tls::TlsStream;
+use std::path::Path;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -53,7 +55,20 @@ pub async fn navigation(
     url: &str,
     initiator: &str,
     background: bool,
+    allow_download: bool,
 ) -> Result<Navigation<Fetched>> {
+    if allow_download && let Ok(binding) = session.http1_stream() {
+        return stream_navigation(
+            session,
+            &binding,
+            transfer_worker()?,
+            url,
+            initiator,
+            background,
+            None,
+        )
+        .await;
+    }
     let transfer = fetch(
         session,
         "navigation",
@@ -75,35 +90,187 @@ fn classify_navigation(
         head,
         done,
     } = transfer;
+    let disposition = head["headers"]
+        .as_array()
+        .and_then(|headers| {
+            headers.iter().find_map(|field| {
+                (field[0] == "content-disposition")
+                    .then(|| field[1].as_str())
+                    .flatten()
+            })
+        })
+        .unwrap_or_default();
+    match download_decision(session, &done, disposition)? {
+        DownloadDecision::Show => Ok(Navigation::Page(fetched)),
+        DownloadDecision::Save { name } => Ok(Navigation::Download(Download::buffered(
+            name,
+            fetched.url,
+            fetched.bytes,
+        ))),
+    }
+}
+
+fn download_decision(
+    session: &mut Session<'_>,
+    done: &Value,
+    disposition: &str,
+) -> Result<DownloadDecision> {
     match done["statusClass"].as_str() {
-        Some("ok") => {
-            let disposition = head["headers"]
-                .as_array()
-                .and_then(|headers| {
-                    headers.iter().find_map(|field| {
-                        (field[0] == "content-disposition")
-                            .then(|| field[1].as_str())
-                            .flatten()
-                    })
-                })
-                .unwrap_or_default();
-            let decision = session.call(
-                "",
-                &json!({"op":"download","url":fetched.url,"contentType":fetched.content_type,"disposition":disposition}),
-                [1, 1],
-            )?;
-            match serde_json::from_value(decision)? {
-                DownloadDecision::Show => Ok(Navigation::Page(fetched)),
-                DownloadDecision::Save { name } => Ok(Navigation::Download(Download {
-                    name,
-                    url: fetched.url,
-                    bytes: fetched.bytes,
-                })),
-            }
-        }
-        Some("error-page") => Ok(Navigation::Page(fetched)),
+        Some("ok") => Ok(serde_json::from_value(session.call(
+            "",
+            &json!({"op":"download","url":done["url"],"contentType":done["type"],"disposition":disposition}),
+            [1, 1],
+        )?)?),
+        Some("error-page") => Ok(DownloadDecision::Show),
         _ => Err("the engine did not admit the navigation response".into()),
     }
+}
+
+async fn stream_navigation(
+    session: &mut Session<'_>,
+    binding: &Http1Stream<'_>,
+    worker: &SocketWorker,
+    url: &str,
+    initiator: &str,
+    background: bool,
+    directory: Option<&Path>,
+) -> Result<Navigation<Fetched>> {
+    let deadline = Instant::now() + NAVIGATION_TIMEOUT;
+    let mut answer = session.call(
+        "",
+        &json!({
+            "op":"navigation","action":"start","url":url,"method":"GET","initiator":initiator
+        }),
+        [1, 1],
+    )?;
+
+    for _ in 0..MAX_STEPS {
+        if let Some(reason) = answer["fail"].as_str() {
+            return Err(reason.to_owned().into());
+        }
+        if let Some(done) = answer.get("done") {
+            let inline = inline_document(done, MAX_DOCUMENT)?;
+            return classify_navigation(
+                session,
+                Transfer {
+                    fetched: inline,
+                    head: Value::Null,
+                    done: done.clone(),
+                },
+            );
+        }
+        let id = answer["id"].as_u64().ok_or("transfer result has no ID")?;
+        if Instant::now() >= deadline {
+            break;
+        }
+        let wire = &answer["wire"];
+        match socket_http1::begin_stream(binding, worker, wire, MAX_DOCUMENT, deadline, background)
+            .await
+        {
+            Ok(socket_http1::StreamStart::Resolve(head)) => {
+                answer = navigation_answer(session, id, head)?;
+            }
+            Ok(socket_http1::StreamStart::Head { response, body }) => {
+                let disposition = response
+                    .headers
+                    .iter()
+                    .find_map(|(name, value)| {
+                        (name == "content-disposition").then_some(value.as_str())
+                    })
+                    .unwrap_or_default();
+                answer = navigation_answer(
+                    session,
+                    id,
+                    json!({
+                        "id":response.id,"status":response.status,"statusText":response.status_text,"headers":response.headers,
+                    }),
+                )?;
+                if let Some(done) = answer.get("done") {
+                    let decision = download_decision(session, done, disposition)?;
+                    return finish_stream(body, done, decision, directory).await;
+                }
+                // A redirect/refusal discards the old codec continuation and closes its socket.
+                drop(body);
+            }
+            Err(_) => {
+                let failure = if wire["resolve"] == true {
+                    json!({"id":id,"addresses":[]})
+                } else {
+                    json!({"id":id,"status":0})
+                };
+                answer = navigation_answer(session, id, failure)?;
+            }
+        }
+    }
+    if let Some(id) = answer["id"].as_u64() {
+        session.call(
+            "",
+            &json!({"op":"navigation","action":"cancel","id":id}),
+            [1, 1],
+        )?;
+    }
+    Err("transfer exceeded the host time or step limit".into())
+}
+
+fn navigation_answer(session: &mut Session<'_>, id: u64, head: Value) -> Result<Value> {
+    session.call(
+        "",
+        &json!({"op":"navigation","action":"answer","id":id,"answer":head}),
+        [1, 1],
+    )
+}
+
+async fn finish_stream(
+    mut body: socket_http1::StreamBody<'_>,
+    done: &Value,
+    decision: DownloadDecision,
+    directory: Option<&Path>,
+) -> Result<Navigation<Fetched>> {
+    let url = done["url"]
+        .as_str()
+        .ok_or("transfer result has no URL")?
+        .to_owned();
+    match decision {
+        DownloadDecision::Show => {
+            let mut bytes = Vec::new();
+            while let Some(chunk) = body.chunk().await? {
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(Navigation::Page(Fetched {
+                url,
+                bytes,
+                content_type: done["type"].as_str().unwrap_or_default().to_owned(),
+            }))
+        }
+        DownloadDecision::Save { name } => {
+            let mut writer = DownloadWriter::start(directory, name, url)?;
+            while let Some(chunk) = body.chunk().await? {
+                writer.chunk(&chunk)?;
+            }
+            Ok(Navigation::Download(writer.finish()))
+        }
+    }
+}
+
+fn inline_document(done: &Value, limit: usize) -> Result<Fetched> {
+    let encoded = done["bodyBase64"]
+        .as_str()
+        .ok_or("inline navigation has no body")?;
+    if encoded.len() > limit.div_ceil(3) * 4 {
+        return Err("inline resource exceeds the byte limit".into());
+    }
+    let bytes = STANDARD.decode(encoded)?;
+    if bytes.len() > limit {
+        return Err("inline resource exceeds the byte limit".into());
+    }
+    Ok(Fetched {
+        url: done["url"]
+            .as_str()
+            .ok_or("transfer result has no URL")?
+            .to_owned(),
+        content_type: done["type"].as_str().unwrap_or_default().to_owned(),
+        bytes,
+    })
 }
 
 pub async fn subresource(
@@ -232,7 +399,7 @@ mod tests {
                 bytes: vec![0, 255, 42],
             },
             head: json!({"headers":[["content-disposition",disposition]]}),
-            done: json!({"statusClass":status}),
+            done: json!({"statusClass":status,"url":"https://example.net/report","type":"text/html"}),
         };
         assert!(matches!(
             classify_navigation(&mut session, response("ok", ""))?,
@@ -245,11 +412,149 @@ mod tests {
             return Err("the page-like attachment was admitted as a document".into());
         };
         assert_eq!(download.name, "_.._report.html");
-        assert_eq!(download.bytes, [0, 255, 42]);
+        assert_eq!(download.buffered_bytes(), Some([0, 255, 42].as_slice()));
         assert!(matches!(
             classify_navigation(&mut session, response("error-page", attachment))?,
             Navigation::Page(_)
         ));
+        Ok(())
+    }
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE and FOAFNAUT_TEST_STREAM_ENGINE to the native fixtures"]
+    fn streamed_download_checks_redirect_then_publishes_only_complete_body() -> Result<()> {
+        use std::io::{self, BufRead as _, BufReader, Write as _};
+        use std::net::TcpListener;
+        use std::thread;
+        use std::time::SystemTime;
+
+        let policy = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing policy engine")?;
+        let codec =
+            std::env::var_os("FOAFNAUT_TEST_STREAM_ENGINE").ok_or("missing codec engine")?;
+        let engine = crate::engine::Engine::open(Path::new(&policy))?;
+        let library = crate::engine::Library::open(Path::new(&codec))?;
+        let binding = Http1Stream::load(&library)?;
+        let mut session = engine.session()?;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let address = listener.local_addr()?;
+        let worker = SocketWorker::launch_fixture(address)?;
+        let peer = thread::spawn(move || -> io::Result<()> {
+            const REPLIES: [(&str, &[u8]); 5] = [
+                ("/start", b"HTTP/1.1 302 Found\r\nLocation: /attachment\r\nContent-Disposition: attachment; filename=wrong.bin\r\nContent-Length: 4000\r\n\r\n"),
+                ("/attachment", b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Disposition: attachment; filename=out.bin\r\nContent-Length: 4\r\n\r\n\0\xff\0*"),
+                ("/truncated", b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=partial.bin\r\nContent-Length: 4\r\n\r\nx"),
+                ("/missing", b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nContent-Disposition: attachment; filename=refused.bin\r\nContent-Length: 7\r\n\r\nmissing"),
+                ("/oversize", b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 16777217\r\n\r\n"),
+            ];
+            for (path, reply) in REPLIES {
+                let (mut socket, _) = listener.accept()?;
+                socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+                let mut reader = BufReader::new(&mut socket);
+                let mut line = String::new();
+                reader.read_line(&mut line)?;
+                assert_eq!(line, format!("GET {path} HTTP/1.1\r\n"));
+                while line != "\r\n" {
+                    line.clear();
+                    if reader.read_line(&mut line)? == 0 {
+                        return Err(io::Error::other("incomplete fixture request"));
+                    }
+                }
+                socket.set_write_timeout(Some(Duration::from_secs(3)))?;
+                socket.write_all(reply)?;
+                if path == "/oversize" {
+                    let block = [17_u8; 64 * 1024];
+                    for _ in 0..MAX_DOCUMENT.div_ceil(block.len()) {
+                        socket.write_all(&block)?;
+                    }
+                    socket.write_all(&[17])?;
+                }
+            }
+            Ok(())
+        });
+
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)?
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("foafnaut-stream-{}-{nonce}", std::process::id()));
+        let url = |path: &str| format!("http://93.184.216.34:{}{path}", address.port());
+        let checked = (|| -> Result<()> {
+            let Navigation::Download(download) = pollster::block_on(stream_navigation(
+                &mut session,
+                &binding,
+                &worker,
+                &url("/start"),
+                "",
+                false,
+                Some(&directory),
+            ))?
+            else {
+                return Err("the attachment was treated as a document".into());
+            };
+            assert_eq!(download.url, url("/attachment"));
+            assert_eq!(download.name, "out.bin");
+            assert_eq!(download.buffered_bytes(), None);
+            assert!(!directory.join("out.bin").exists());
+            assert!(!directory.join("wrong.bin").exists());
+            assert_eq!(std::fs::read_dir(&directory)?.count(), 1);
+            std::fs::write(directory.join("out.bin"), b"existing")?;
+            download.save()?;
+            assert_eq!(std::fs::read(directory.join("out.bin"))?, b"existing");
+            assert_eq!(
+                std::fs::read(directory.join("out (1).bin"))?,
+                [0, 255, 0, 42]
+            );
+            assert_eq!(std::fs::read_dir(&directory)?.count(), 2);
+            let failed = pollster::block_on(stream_navigation(
+                &mut session,
+                &binding,
+                &worker,
+                &url("/truncated"),
+                "",
+                false,
+                Some(&directory),
+            ));
+            assert!(
+                failed
+                    .err()
+                    .is_some_and(|e| e.to_string().contains("truncated"))
+            );
+            assert_eq!(std::fs::read_dir(&directory)?.count(), 2);
+            let Navigation::Page(missing) = pollster::block_on(stream_navigation(
+                &mut session,
+                &binding,
+                &worker,
+                &url("/missing"),
+                "",
+                false,
+                Some(&directory),
+            ))?
+            else {
+                return Err("the HTTP error page was treated as an attachment".into());
+            };
+            assert_eq!(missing.bytes, b"missing");
+            let too_big = pollster::block_on(stream_navigation(
+                &mut session,
+                &binding,
+                &worker,
+                &url("/oversize"),
+                "",
+                false,
+                Some(&directory),
+            ));
+            assert!(
+                too_big
+                    .err()
+                    .is_some_and(|e| e.to_string().contains("bodyLimit"))
+            );
+            assert_eq!(std::fs::read_dir(&directory)?.count(), 2);
+            Ok(())
+        })();
+        if directory.exists() {
+            std::fs::remove_dir_all(&directory)?;
+        }
+        checked?;
+        peer.join()
+            .map_err(|_| io::Error::other("fixture peer panicked"))??;
         Ok(())
     }
 }

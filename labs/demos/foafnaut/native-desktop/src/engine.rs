@@ -230,6 +230,10 @@ pub struct FontRequest {
 }
 
 impl<'engine> Session<'engine> {
+    pub(crate) fn http1_stream(&self) -> Result<crate::http1::stream::Http1Stream<'engine>> {
+        crate::http1::stream::Http1Stream::load(&self.engine.library)
+    }
+
     pub(crate) fn http1(&self) -> Result<crate::http1::Http1<'engine>> {
         crate::http1::Http1::load(&self.engine.library)
     }

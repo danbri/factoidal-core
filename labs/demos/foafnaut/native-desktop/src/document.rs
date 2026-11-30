@@ -151,11 +151,13 @@ impl Document {
         url: &str,
         initiator: &str,
         background: bool,
+        allow_download: bool,
     ) -> Result<Navigation<Self>> {
-        let fetched = match network::navigation(session, url, initiator, background).await? {
-            Navigation::Page(page) => page,
-            Navigation::Download(download) => return Ok(Navigation::Download(download)),
-        };
+        let fetched =
+            match network::navigation(session, url, initiator, background, allow_download).await? {
+                Navigation::Page(page) => page,
+                Navigation::Download(download) => return Ok(Navigation::Download(download)),
+            };
         let html = engine.decode_document(&fetched.bytes, &fetched.content_type)?;
         if u64::try_from(html.len())? > SOURCE_LIMIT {
             return Err("decoded HTML exceeds 16 MiB".into());
