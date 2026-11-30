@@ -21,12 +21,13 @@ bundle=$(cd -- "$1" && pwd -P)
 shift
 (cd "$bundle" && sha256sum -c SHA256SUMS)
 if [[ $# == 2 ]]; then
-  for marker in engine-source-commit.txt host-source-commit.txt; do
-    if [[ $(cat "$bundle/$marker") != "$2" ]]; then
-      echo "The bundle has the wrong $marker for $2" >&2
-      exit 1
-    fi
-  done
+  engine_sha=${FOAFNAUT_EXPECT_ENGINE_SHA:-$2}
+  if [[ ! $engine_sha =~ ^[0-9a-f]{40}$ ||
+        $(cat "$bundle/host-source-commit.txt") != "$2" ||
+        $(cat "$bundle/engine-source-commit.txt") != "$engine_sha" ]]; then
+    echo "The bundle does not match expected host $2 and engine $engine_sha" >&2
+    exit 1
+  fi
 fi
 # The CI archive ships its top-level directory with mode 0700.
 chmod o+rx "$bundle"

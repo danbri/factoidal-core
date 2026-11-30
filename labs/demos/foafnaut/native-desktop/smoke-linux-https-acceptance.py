@@ -3,6 +3,7 @@
 
 import argparse
 from collections import Counter
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -78,6 +79,15 @@ def second_page_visible(window, top):
 def check(host, log, first_url, browser, long_links=False):
     second_url = urljoin(first_url, "second.html")
     first = wait_for(host, "first HTTPS frame", lambda: shown_x11_frame(log, first_url, 0))
+    if os.environ.get("FOAFNAUT_NATIVE_BOOTSTRAP_URL") == "1":
+        rows = [json.loads(line) for line in log.read_text().splitlines() if line.startswith("{")]
+        receipts = [row for row in rows if row.get("type") == "foafnaut-native-bootstrap-frame"]
+        normal = [row for row in rows if row.get("type") == "foafnaut-native-frame"]
+        if (len(receipts) != 1 or not receipts[0].get("presented") or not normal
+                or rows.index(receipts[0]) >= rows.index(normal[0])
+                or normal[0]["frame"] != 1 or normal[0]["url"] != first_url):
+            raise RuntimeError("Expected one provisional frame before the first real launch receipt")
+        print("PASS: provisional presentation preceded the first counted URL frame", flush=True)
     window = wait_for(host, "Foafnaut window", lambda: visible_window(host))
     try:
         top = wait_for(host, "red linked stylesheet and blue image pixels", lambda: first_page_top(window))
@@ -120,7 +130,8 @@ def main():
         with log.open("wb") as output, subprocess.Popen(
             [bundle / "foafnaut-native-desktop", bundle / "libweb-render.so", "--window",
              bundle / "libnative-window.so", "--browser" if args.browser else "--url", args.first_url],
-            env={**os.environ, "FOAFNAUT_NATIVE_PERF": "1", "SDL_VIDEODRIVER": "x11"},
+            env={**os.environ, "FOAFNAUT_NATIVE_PERF": "1", "SDL_VIDEODRIVER": "x11",
+                 "FOAFNAUT_NO_STATE": "1"},
             stdout=output, stderr=subprocess.STDOUT,
         ) as host:
             try:
