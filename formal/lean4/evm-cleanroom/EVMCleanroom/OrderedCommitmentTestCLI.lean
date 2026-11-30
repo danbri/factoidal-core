@@ -69,39 +69,50 @@ private def projectionLabel : SparseReplace.Error → String
   | .resourceLimit => "resourceLimit"
 
 private def jointChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance) (value : Json)
-    (postMerge : Bool := false) : Except String Json := do
+    (postMerge : Bool := false) (blockHash : Bool := false) : Except String Json := do
   let (parent, child, accounts, entries) ← parseRequest value
-  let result : Except JointCommitments.PostMergeRefusal
+  let declared ← if blockHash then hexField value "blockHash" else pure #[]
+  let result : Except JointCommitments.BlockHashRefusal
       (JointCommitments.Checked a c parent child accounts entries) :=
-    if postMerge then
+    if blockHash then
+      match JointCommitments.runBlockHash a c parent child declared accounts entries with
+      | .ok out => .ok out.postMerge.joint
+      | .error e => .error e
+    else if postMerge then
       match JointCommitments.runPostMerge a c parent child accounts entries with
       | .ok out => .ok out.joint
-      | .error e => .error e
+      | .error e => .error (.postMerge e)
     else
       match JointCommitments.run a c parent child accounts entries with
       | .ok out => .ok out
-      | .error e => .error (.joint e)
+      | .error e => .error (.postMerge (.joint e))
   match result with
-  | .error .parentConstants =>
+  | .error .hashWidth =>
+    return Json.mkObj [("status", .str "block-hash-refused"), ("reason", .str "hashWidth")]
+  | .error .hashMismatch =>
+    return Json.mkObj [("status", .str "block-hash-refused"), ("reason", .str "hashMismatch")]
+  | .error (.header _) =>
+    return Json.mkObj [("status", .str "header-encoding-refused")]
+  | .error (.postMerge .parentConstants) =>
     return Json.mkObj [("status", .str "header-constant-refused"), ("reason", .str "parentConstants")]
-  | .error .childConstants =>
+  | .error (.postMerge .childConstants) =>
     return Json.mkObj [("status", .str "header-constant-refused"), ("reason", .str "childConstants")]
-  | .error (.joint (.prior (.rejected index why))) =>
+  | .error (.postMerge (.joint (.prior (.rejected index why)))) =>
     return Json.mkObj [("status", .str "rejected"), ("index", (index.map toJson).getD .null),
       ("reason", .str why)]
-  | .error (.joint (.prior (.indeterminate index why))) =>
+  | .error (.postMerge (.joint (.prior (.indeterminate index why)))) =>
     let fields := match why with
       | .frame error => transactionErrorFields error
       | .invalidWitness => [("reason", Json.str "invalidWitness")]
       | .unsupported message => [("reason", Json.str message)]
     return Json.mkObj ([("status", .str "indeterminate"), ("index", (index.map toJson).getD .null)] ++ fields)
-  | .error (.joint (.prior (.accepted _))) => throw "unexpected accepted prior refusal"
-  | .error (.joint (.projection e)) =>
+  | .error (.postMerge (.joint (.prior (.accepted _)))) => throw "unexpected accepted prior refusal"
+  | .error (.postMerge (.joint (.projection e))) =>
     return Json.mkObj [("status", .str "projectionRefused"), ("reason", .str (projectionLabel e))]
-  | .error (.joint (.ordered e)) => return failJSON e
-  | .error (.joint .stateRootMismatch) =>
+  | .error (.postMerge (.joint (.ordered e))) => return failJSON e
+  | .error (.postMerge (.joint .stateRootMismatch)) =>
     return Json.mkObj [("status", .str "commitment-refused"), ("reason", .str "stateRootMismatch")]
-  | .ok out => return Json.mkObj [("status", .str (if postMerge then "post-merge-constants-checked" else "joint-commitment-checked")),
+  | .ok out => return Json.mkObj [("status", .str (if blockHash then "block-hash-checked" else if postMerge then "post-merge-constants-checked" else "joint-commitment-checked")),
       ("stateRoot", .str (hexBytes out.stateRoot)),
       ("transactionRoot", .str (hexBytes out.roots.transactions)),
       ("receiptsRoot", .str (hexBytes out.roots.receipts)),
@@ -130,6 +141,7 @@ def cliMain (args : List String) : IO UInt32 := do
       if mode == "--checked" then checked a c value
       else if mode == "--joint" then jointChecked a c value
       else if mode == "--post-merge-joint" then jointChecked a c value true
+      else if mode == "--block-hash-joint" then jointChecked a c value true true
       else if mode == "--root" then rootOnly a value else .error "unknown test mode"
     match result with
     | .ok out => IO.println out.compress; return 0

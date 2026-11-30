@@ -88,6 +88,8 @@ try {
   assert.equal(emptyOmmers,'1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347');
   const relink=request=>{request.childHeader[0]=hex(keccak(RLP.encode(request.parentHeader.map(bytes))));};
   let postMergeAccepted=0, postMergeRefused=0;
+  let blockHashAccepted=0, blockHashRefused=0;
+  const hashChild=request=>hex(keccak(RLP.encode(request.childHeader.map(bytes))));
   for(const original of [emptySelected,jointSelected]){
     const old=run('--post-merge-joint',original);
     assert.deepEqual(old,{status:'header-constant-refused',reason:'parentConstants'});
@@ -102,6 +104,32 @@ try {
       assert.equal(normalized(result[field]),request.childHeader[index],field);
     assert.equal(result.receipts,request.transactions.length);
     postMergeAccepted++;
+    request.blockHash=hashChild(request);
+    const bound=run('--block-hash-joint',request);
+    assert.deepEqual(bound,{...result,status:'block-hash-checked'});
+    blockHashAccepted++;
+    for(const [digest,reason] of [
+      [(request.blockHash[0]==='0'?'1':'0')+request.blockHash.slice(1),'hashMismatch'],
+      [request.blockHash.slice(2),'hashWidth'],['00'+request.blockHash,'hashWidth']]){
+      const refusal=run('--block-hash-joint',{...request,blockHash:digest});
+      assert.deepEqual(refusal,{status:'block-hash-refused',reason});
+      noCommitments(refusal);blockHashRefused++;
+    }
+    const altered=structuredClone(request);
+    altered.childHeader[12]=altered.childHeader[12]==='ab'?'cd':'ab';
+    const refusal=run('--block-hash-joint',altered);
+    assert.deepEqual(refusal,{status:'block-hash-refused',reason:'hashMismatch'});
+    noCommitments(refusal);blockHashRefused++;
+    altered.blockHash=hashChild(altered);
+    assert.notEqual(altered.blockHash,request.blockHash);
+    assert.deepEqual(run('--block-hash-joint',altered),bound);
+    blockHashAccepted++;
+    const malformed=structuredClone(request);
+    malformed.childHeader[12]='ab'.repeat(33);
+    malformed.blockHash=hashChild(malformed);
+    const malformedResult=run('--block-hash-joint',malformed);
+    assert.deepEqual(malformedResult,{status:'header-encoding-refused'});
+    noCommitments(malformedResult);blockHashRefused++;
     for(const [header,reason] of [['parentHeader','parentConstants'],['childHeader','childConstants']]){
       for(const [index,value] of [[1,'00'.repeat(32)],[7,'01'],[14,'00'.repeat(7)+'01'],[7,'00'],[14,'00'.repeat(7)]]){
         const changed=structuredClone(request);
@@ -115,6 +143,8 @@ try {
   }
   assert.deepEqual({postMergeAccepted,postMergeRefused},{postMergeAccepted:2,postMergeRefused:22});
   console.log(JSON.stringify({postMergeAccepted,postMergeRefused}));
+  assert.deepEqual({blockHashAccepted,blockHashRefused},{blockHashAccepted:4,blockHashRefused:10});
+  console.log(JSON.stringify({blockHashAccepted,blockHashRefused}));
   for(const [index,reason] of [[3,'stateRootMismatch'],[4,'transactionRootMismatch'],[5,'receiptRootMismatch'],[6,'logsBloomMismatch']]){
     const request=structuredClone(jointSelected);
     const old=request.childHeader[index];
