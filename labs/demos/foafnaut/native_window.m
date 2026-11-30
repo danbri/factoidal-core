@@ -209,7 +209,9 @@ static NSString *axString(id value) { return [value isKindOfClass:NSString.class
 
 @interface NGView : NSView
 @end
-@implementation NGView
+@implementation NGView {
+  double scrollRemainderY;
+}
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
 // The page's accessibility tree hangs below this view. AppKit asks only when an assistive
@@ -260,7 +262,8 @@ static NSString *axString(id value) { return [value isKindOfClass:NSString.class
   // Backing pixels. Up is positive in Cocoa; the page moves the same way.
   CGFloat scale=self.window.backingScaleFactor;
   CGFloat step=event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY*16;
-  enqueue(11,(int32_t)(step*scale),0);
+  int32_t pixels=ng_scroll_pixels(step*scale,&scrollRemainderY);
+  if (pixels) enqueue(11,pixels,0);
   // Kind 12, a trackpad gesture across (back and forward swipes, WebGesture.lean): a is the
   // horizontal content movement in backing pixels (right is positive, as Cocoa has it); b is
   // the gesture phase (NSEventPhase: 1 began, 4 changed, 8 ended, 16 cancelled, 32 may
@@ -625,12 +628,15 @@ void ng_app_state(int32_t *out) {
   out[1]=NSApp.active;
   out[2]=window && window.keyWindow;
 }
+static const NSWindowStyleMask windowStyle = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+  NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+
 void *ng_create(uint32_t width, uint32_t height) {
   if (!pthread_main_np() || window) return NULL;
   ng_app_start();
   @autoreleasepool {
     window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,width,height)
-      styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable
+      styleMask:windowStyle
       backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed = NO;
     window.title = @"Lean WASM + raw WebGPU — drag circle / pink handle; Space animate; Esc close";
@@ -653,6 +659,18 @@ void *ng_create(uint32_t width, uint32_t height) {
     [NSApp updateWindows];
     [CATransaction flush];
     return (__bridge void *)content;
+  }
+}
+
+void *ng_create_browser(void) {
+  if (!pthread_main_np() || window) return NULL;
+  ng_app_start();
+  @autoreleasepool {
+    NSScreen *screen = NSScreen.mainScreen;
+    NSSize space = screen ? [NSWindow contentRectForFrameRect:screen.visibleFrame
+      styleMask:windowStyle].size : NSZeroSize;
+    return ng_create(ng_browser_extent(space.width,1400,200),
+      ng_browser_extent(space.height,900,100));
   }
 }
 // The same window and view as ng_create, never ordered on screen: no Dock icon, no
