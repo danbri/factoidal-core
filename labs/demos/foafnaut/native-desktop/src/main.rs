@@ -766,7 +766,7 @@ fn show_fixture(
         &engine,
         page,
         window_library,
-        Document::embedded(html, URL),
+        |_, _| Ok(Document::embedded(html, URL)),
         Some(1),
         false,
     )
@@ -818,6 +818,7 @@ async fn load_page<'a>(
     destination: navigation::Destination,
     profile: Option<ProfileStore>,
     edit_context: Option<(String, String)>,
+    viewport: Option<Viewport>,
 ) -> Result<Navigation<LoadedPage<'a>>, Box<dyn Error>> {
     let mut session = engine.session()?;
     let document = match destination.page.as_deref() {
@@ -870,6 +871,7 @@ async fn load_page<'a>(
                 &destination.initiator,
                 true,
                 true,
+                viewport,
             )
             .await?
             {
@@ -896,10 +898,10 @@ fn begin_navigation<'a>(
     engine: &'a Engine,
     page: &mut Session<'_>,
     browser: &mut navigation::Browser,
-    committed: &str,
-    title: &str,
+    (committed, title): (&str, &str),
     profile: Option<&ProfileStore>,
     destination: navigation::Destination,
+    viewport: Viewport,
 ) -> Result<PendingPage<'a>, Box<dyn Error>> {
     let serial = browser.begin_navigation(page, committed, &destination.url)?;
     let edit_context = destination
@@ -909,7 +911,13 @@ fn begin_navigation<'a>(
     let profile = destination.page.as_ref().and(profile).cloned();
     Ok(PendingPage {
         serial,
-        load: Box::pin(load_page(engine, destination, profile, edit_context)),
+        load: Box::pin(load_page(
+            engine,
+            destination,
+            profile,
+            edit_context,
+            Some(viewport),
+        )),
     })
 }
 
@@ -1100,10 +1108,10 @@ fn apply_tab_intent<'a>(
                     engine,
                     &mut open.page,
                     browser,
-                    &open.document.url,
-                    &open.title,
+                    (&open.document.url, &open.title),
                     profile,
                     destination,
+                    viewport,
                 )?);
             }
             tabs.push(open);
@@ -1167,9 +1175,9 @@ fn record_profile_visit(
 
 fn show_document<'a>(
     engine: &'a Engine,
-    page: Session<'a>,
+    mut page: Session<'a>,
     window_library: &Path,
-    document: Document,
+    initial: impl FnOnce(&mut Session<'a>, Viewport) -> Result<Document, Box<dyn Error>>,
     known_scripts: Option<u64>,
     chrome: bool,
 ) -> Result<(), Box<dyn Error>> {
@@ -1184,6 +1192,11 @@ fn show_document<'a>(
             size = [u32::try_from(event.a)?, u32::try_from(event.b)?];
         }
     }
+    let viewport = Viewport {
+        size,
+        backing_scale,
+    };
+    let document = initial(&mut page, viewport)?;
     let mut active = 0;
     let mut tabs = vec![Tab::new(
         engine,
@@ -1191,10 +1204,7 @@ fn show_document<'a>(
         document,
         known_scripts,
         chrome,
-        Viewport {
-            size,
-            backing_scale,
-        },
+        viewport,
     )?];
     let profile = chrome.then(ProfileStore::discover).flatten();
     let start = &mut tabs[active];
@@ -1485,10 +1495,10 @@ fn show_document<'a>(
                             engine,
                             page,
                             browser,
-                            &document.url,
-                            title,
+                            (&document.url, title),
                             profile.as_ref(),
                             destination,
+                            viewport,
                         )?);
                         dirty = true;
                     }
@@ -1531,10 +1541,10 @@ fn show_document<'a>(
                                 engine,
                                 page,
                                 browser,
-                                &document.url,
-                                title,
+                                (&document.url, title),
                                 profile.as_ref(),
                                 link,
+                                viewport,
                             )?);
                             dirty = true;
                         }
@@ -1680,10 +1690,10 @@ fn show_document<'a>(
                         engine,
                         page,
                         browser,
-                        &document.url,
-                        title,
+                        (&document.url, title),
                         profile.as_ref(),
                         destination,
+                        viewport,
                     )?);
                     dirty = true;
                 }
@@ -1899,7 +1909,7 @@ fn open_browser(library: &Path, window: &Path) -> Result<(), Box<dyn Error>> {
     let engine = Engine::open(library)?;
     let page = engine.session()?;
     let document = Document::embedded("", document::BLANK_URL);
-    show_document(&engine, page, window, document, None, true)
+    show_document(&engine, page, window, |_, _| Ok(document), None, true)
 }
 
 fn open_url(
@@ -1910,17 +1920,37 @@ fn open_url(
 ) -> Result<(), Box<dyn Error>> {
     let engine = Engine::open(library)?;
     let mut page = engine.session()?;
-    let document = match pollster::block_on(Document::navigate(
-        &engine, &mut page, url, "", false, chrome,
+    if let Some(window) = window {
+        return show_document(
+            &engine,
+            page,
+            window,
+            |page, viewport| load_initial_url(&engine, page, url, chrome, Some(viewport)),
+            None,
+            chrome,
+        );
+    }
+    let document = load_initial_url(&engine, &mut page, url, chrome, None)?;
+    show_or_check(&engine, page, document, None, chrome)
+}
+
+fn load_initial_url(
+    engine: &Engine,
+    page: &mut Session<'_>,
+    url: &str,
+    chrome: bool,
+    viewport: Option<Viewport>,
+) -> Result<Document, Box<dyn Error>> {
+    match pollster::block_on(Document::navigate(
+        engine, page, url, "", false, chrome, viewport,
     ))? {
-        Navigation::Page(document) => document,
+        Navigation::Page(document) => Ok(document),
         Navigation::Download(download) if chrome => {
             download.save()?;
-            Document::embedded("", document::BLANK_URL)
+            Ok(Document::embedded("", document::BLANK_URL))
         }
-        Navigation::Download(_) => return Err("the response is a download".into()),
-    };
-    show_or_check(&engine, page, document, window, chrome)
+        Navigation::Download(_) => Err("the response is a download".into()),
+    }
 }
 
 fn show_or_check<'a>(
@@ -1931,7 +1961,7 @@ fn show_or_check<'a>(
     chrome: bool,
 ) -> Result<(), Box<dyn Error>> {
     if let Some(window) = window {
-        return show_document(engine, page, window, document, None, chrome);
+        return show_document(engine, page, window, |_, _| Ok(document), None, chrome);
     }
     let description = document.describe(&mut page, SIZE)?;
     let first = start_document(
@@ -2073,7 +2103,7 @@ mod tests {
         assert_eq!(destination.page.as_deref(), Some("about"));
         let version = session.call("", &build_request("engineBuild"), [1, 1])?;
         let Navigation::Page(mut loaded) =
-            pollster::block_on(load_page(&engine, destination, None, None))?
+            pollster::block_on(load_page(&engine, destination, None, None, None))?
         else {
             return Err("About returned a download".into());
         };
@@ -2574,7 +2604,7 @@ throw new Error('startup fixture');
         assert_eq!(typed["url"], destination.url);
 
         let Navigation::Page(mut loaded) =
-            pollster::block_on(load_page(&engine, destination, None, None))?
+            pollster::block_on(load_page(&engine, destination, None, None, None))?
         else {
             return Err("Settings returned a file download".into());
         };

@@ -173,14 +173,30 @@ def suppliedImages (request : JSON.Json) : Except String (List (String × ByteAr
 /-- SVG `image` and HTML `img` references that the host must fetch, by key and URL,
 in document order. A page with more than `maxDocumentImages` gets the first ones;
 the others show their alt text. -/
-private def imageRequests (dom : DOM.Dom) (base : String) : Except String (List JSON.Json) := do
+private def imageRequests (dom : DOM.Dom) (base : String) (env : HTML.ImageSource.Env) : Except String (List JSON.Json) := do
   let svgKeys ← if dom.nodes.any (fun node => node.type == .element && node.ns == some DOM.svgNS) then do
       let (_,tree) ← WebRender.documentNamespaceTree dom
       pure (NativeSVG.imageKeys tree (some base))
     else pure []
-  let htmlKeys := (WebRender.htmlImageKeys dom (some base)).map (·.2)
+  let htmlKeys := (WebRender.htmlImageKeys dom (some base) env).map (·.2)
   let keys := ((svgKeys ++ htmlKeys).eraseDups.filter (!·.toLower.startsWith "data:")).take maxDocumentImages
   return keys.map fun key => .object [("key",.string key),("url",.string key)]
+
+/-- The physical viewport at resource discovery, and its device scale. Keep it with
+the document so laying the same bytes out after a resize still uses the fetched key. -/
+def imageSourceEnv (request : JSON.Json) : HTML.ImageSource.Env :=
+  match request.field? "imageViewport" with
+  | some (.array [.number w, .number h, .number scale]) =>
+    match w.toNat?, h.toNat?, scale.toNat? with
+    | some w, some h, some scale =>
+      if w == 0 || h == 0 || scale == 0 then WebRender.sourceEnv
+      else
+        let ratio : Rat := scale
+        { viewportW := (w : Rat) / ratio
+          viewportH := (h : Rat) / ratio
+          dpr := ratio }
+    | _, _, _ => WebRender.sourceEnv
+  | _ => WebRender.sourceEnv
 
 /-- The tree of `html` in the XML syntax (`xhtml`) or the HTML syntax. -/
 def parseFresh (html : String) (xhtml : Bool) : Except String DOM.Dom :=
@@ -861,7 +877,7 @@ theorem sheetMayHaveWebFonts_noAtRule (source : String) (h : source.contains '@'
 #guard !(sheetMayHaveWebFonts "@media screen { p { font-family: F } }")
 
 def inspectIn (m : WebAccept.Mode) (dom : DOM.Dom) (url : String) (scripting : Bool)
-    (webFontHint : Bool := false) :
+    (webFontHint : Bool := false) (env : HTML.ImageSource.Env := WebRender.sourceEnv) :
     Except String (JSON.Json × List WebAccept.Diagnostic) := do
   let base := baseURL dom url
   let snapshot := WebRenderScript.snapshot dom
@@ -902,7 +918,7 @@ def inspectIn (m : WebAccept.Mode) (dom : DOM.Dom) (url : String) (scripting : B
     -- An event handler content attribute (HTML §8.1.8.1) is page script too: `<body onload>`
     -- runs with no script element, so the host starts a script session for it.
     ("handlers",.bool (scripting && hasHandlerAttributes dom)),
-    ("stylesheets",.array sheets.reverse),("images",.array (← imageRequests dom base)),
+    ("stylesheets",.array sheets.reverse),("images",.array (← imageRequests dom base env)),
     ("baseURL",.string base),("title",.string (documentTitle dom)),
     ("icon",match iconURL dom base with | some url => .string url | none => .null)] ++ fontHint ++ formHint),ds ++ d)
 
@@ -967,7 +983,7 @@ when the document has an enabled, visible-kind form control. -/
 def inspect (dom : DOM.Dom) (url : String) (request : JSON.Json := .object []) : Except String JSON.Json := do
   let webFontHint := request.field? "webFontHint" == some (.bool true)
   let (answer,ds) ← WebAccept.accept (WebAccept.mode request) fun m =>
-    inspectIn m dom url (scripting request) webFontHint
+    inspectIn m dom url (scripting request) webFontHint (imageSourceEnv request)
   let needsHint := webFontHint && answer.field? "mayHaveWebFonts" != some (.bool true)
   let lacking := importsLacking dom url request
   let backgrounds := backgroundImageRequests dom url request
@@ -2702,7 +2718,7 @@ page with no animation sends no such field and its key is as before. `partialNot
 no "Partial page" note, `layOutDOMIn`) is the WPT reftest runner's; it was missing from this
 list on 2026-11-22 and the note stayed in its pictures. -/
 def layoutFields : List String := ["commands","resources","images","heldImages","url","syntax","fontData","textScalePercent","graphModel",
-  "visited","media","liberal","scripting","resourceFailures","zoomUnit","webFonts","animated","imported","partialNote"]
+  "visited","media","liberal","scripting","resourceFailures","zoomUnit","imageViewport","webFonts","animated","imported","partialNote"]
 
 /-- The request with only `layoutFields`, in that order. -/
 def layoutRequest (request : JSON.Json) : JSON.Json :=
@@ -2877,18 +2893,19 @@ the document with no SVG at all (`WebRender.makeReplacedNoSvg`). Its type has no
 liberal mode no SVG content refuses the page (`liberalSvg_ok`, `liberalSvg_noSvg`). -/
 def liberalSvg (kept : Kept) (dom : DOM.Dom) (documentURL : Option String)
     (images : List (String × ByteArray)) (svgFonts : Array Rendering.SfntProfile.Font)
-    (cascade : Option (Array Rendering.CSS.Computed) := none) :
+    (cascade : Option (Array Rendering.CSS.Computed) := none)
+    (env : HTML.ImageSource.Env := WebRender.sourceEnv) :
     Rendering.Layout.Embedding × Rendering.Layout.Pictures × DOM.Dom × List WebAccept.Diagnostic ×
       Option WebRender.StoreEntry × NativeSVGText.Words :=
-  match WebRender.makeReplacedIn kept.stores kept.words dom documentURL images svgFonts cascade with
+  match WebRender.makeReplacedIn kept.stores kept.words dom documentURL images svgFonts cascade env with
   | .ok (e,p,s,w) => (e,p,dom,[],s,w)
   | .error e =>
     let (bare,n) := stripSvg dom
     let skipped : List WebAccept.Diagnostic := [{skip := .svgContent, «where» := s!"{n} inline svg elements", refusal := e}]
-    match WebRender.makeReplacedIn kept.stores kept.words bare documentURL images svgFonts with
+    match WebRender.makeReplacedIn kept.stores kept.words bare documentURL images svgFonts none env with
     | .ok (e',p,s,w) => (e',p,bare,skipped,s,w)
     | .error _ =>
-      let (e',p,s,w) := WebRender.makeReplacedNoSvg kept.stores bare documentURL images e
+      let (e',p,s,w) := WebRender.makeReplacedNoSvg kept.stores bare documentURL images e env
       (e',p,bare,skipped,s,w)
 
 /-- Kind: equivalence. Says: liberal mode is strict mode on a document whose SVG is read: the
@@ -3124,6 +3141,7 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   -- SVG text is drawn with the fonts of the HTML text.
   let svgFonts := (h.font.map (·.fonts)).getD #[] ++ faceFonts.filterMap id
   let images := (← suppliedImages request) ++ heldBytes h held
+  let imageEnv := imageSourceEnv request
   -- The SVG of the page is read here. In liberal mode a refusal of it (the SVG reader reads all
   -- inline `svg` roots of the document together) lays the page out with no inline `svg`.
   let documentURL := if url.isEmpty then none else some url
@@ -3137,9 +3155,9 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
     | some g => pure (WebGraph.embedding g,Rendering.Layout.noPictures,dom,([] : List WebAccept.Diagnostic),none,({} : NativeSVGText.Words))
     | none => match m with
       | .strict => do
-        let (e,p,s,w) ← WebRender.makeReplacedIn kept.stores kept.words dom documentURL images svgFonts cascade
+        let (e,p,s,w) ← WebRender.makeReplacedIn kept.stores kept.words dom documentURL images svgFonts cascade imageEnv
         pure (e,p,dom,[],s,w)
-      | .liberal => pure (liberalSvg kept dom documentURL images svgFonts cascade)
+      | .liberal => pure (liberalSvg kept dom documentURL images svgFonts cascade imageEnv)
   modify (·.merge {store := madeStore,words := madeWords})
   -- The liberal fallback may have removed SVG roots and changed selector matches.
   let state ← if d0.isEmpty then pure state else
@@ -3181,7 +3199,7 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   -- (a map, made once here: as a function-valued `match`, it was made again for each
   -- picture the layout asked for; see `WebRender.picturesOf`)
   let redrawn : Std.TreeMap Nat Rendering.Layout.Picture × Nat := match made with
-    | .ok (_,styles) => redrawnPictures images (WebRender.htmlImageKeys dom documentURL) styles pictures
+    | .ok (_,styles) => redrawnPictures images (WebRender.htmlImageKeys dom documentURL imageEnv) styles pictures
     | .error _ => ({},0)
   let picturesWanted := redrawn.2
   let pictures := withPictures redrawn.1 pictures
@@ -3522,7 +3540,7 @@ def storeAheadOf (h : Holds) (kept : Kept) (html : String) (request : JSON.Json)
   | .ok dom, .ok supplied =>
     let url := baseURL dom (str layout "url")
     let images := supplied ++ heldBytes h (heldNamed h ((namedImages layout).toOption.getD []))
-    WebRender.storeAhead kept.stores dom (if url.isEmpty then none else some url) images
+    WebRender.storeAhead kept.stores dom (if url.isEmpty then none else some url) images (imageSourceEnv layout)
   | _, _ => none
 
 /-- The page's `@font-face` faces that the engine holds, each named by its rule's family
