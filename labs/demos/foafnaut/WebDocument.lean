@@ -2679,6 +2679,9 @@ structure Laid where
   textScale : Float := 1
   state : Rendering.CSS.ElementState := {}
   styles : Thunk (Except String (Array Rendering.CSS.Computed)) := Thunk.pure (.ok #[])
+  /-- Laid-out page height in backing rows. A host that needs scrolling forces it
+  once for this layout. -/
+  scrollRows : Thunk Nat := Thunk.pure 0
   /-- The node tree of a page with shadow trees, whose `dom` is its flat tree. -/
   treeScope : Option Rendering.CSS.TreeScope := none
   /-- What liberal mode skipped (`WebAccept`); empty in strict mode. -/
@@ -3268,6 +3271,10 @@ theorem toDevice_sources (l : Laid) (unit width rows : Nat) :
     (l.toDevice unit width rows).dom = l.dom ∧ (l.toDevice unit width rows).rules = l.rules := by
   simp [Laid.toDevice, sceneToDevice, boxToDevice, linkToDevice, Array.map_map, Function.comp_def]
 
+private def Laid.withScrollRows (l : Laid) : Laid :=
+  let boxes := l.boxes
+  {l with scrollRows := Thunk.mk fun _ => WebPrint.contentHeight boxes}
+
 /-- Parse, script check, cascade and layout of a render. It reads only the key: the
 request it reads is `key.request`, which has only `layoutFields`. With `graphModel`
 (the FOAF graph page) the document is `WebGraph.skeleton` of the model, not `key.html`,
@@ -3288,11 +3295,11 @@ def layOut (h : Holds) (key : LayoutKey) (kept : Kept := {}) : Except String Lai
   let unit := if graph.isSome then 100 else zoomUnit request
   if unit == 100 then
     let laid ← layOutDOM h (if graph.isSome then withoutField "zoomUnit" request else request) graph dom key.width rows key.held key.pointer kept
-    return {laid with made := laid.made.merge madeParse}
+    return {laid.withScrollRows with made := laid.made.merge madeParse}
   else
     let (cssWidth,cssRows,_) := layoutInputs key.width rows 0 unit
     let laid ← layOutDOM h request graph dom (max 1 cssWidth) (max 1 cssRows) key.held key.pointer kept
-    return {laid.toDevice unit key.width rows with made := laid.made.merge madeParse}
+    return {(laid.toDevice unit key.width rows).withScrollRows with made := laid.made.merge madeParse}
 
 /-! ### Layout reads of page scripts
 
@@ -4159,6 +4166,16 @@ def withWants (laid : Laid) (answer : String × Array ByteArray) : String × Arr
     let more := (if laid.wantsSerif then ",\"wantsSerif\":true" else "") ++ (if laid.wantsMono then ",\"wantsMono\":true" else "")
     ((text.dropEnd 1).toString ++ more ++ "}",sections)
 
+/-- The native frame reports the page offset it actually used. -/
+private def withScrollPosition (scroll : Option Nat) (answer : String × Array ByteArray) :
+    String × Array ByteArray :=
+  match scroll with
+  | none => answer
+  | some position =>
+    let (text,sections) := answer
+    if !text.endsWith "}" then answer else
+    ((text.dropEnd 1).toString ++ ",\"scrollPosition\":" ++ toString position ++ "}",sections)
+
 /-- What the accessibility tree reads of a layout (`HTML.AccessibleTree.Env`): an element
 with `display: none` makes no box, `visibility` hides one, and the border boxes. With no
 computed styles (a layout that kept none) the markup decides what makes no box. -/
@@ -4600,6 +4617,19 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     pure (← modifyGet (·.paint laid values),running)
   let boxes := laid.boxes
   let face := laid.face
+  let scroll := if request.field? "nativeScroll" == some (.bool true) then
+    shell.bind fun value =>
+      let motion := match request.field? "wheelMotion" with
+        | some (.number n) => n.toInt?.getD 0
+        | _ => 0
+      if motion == 0 && value.scroll == 0 then none else
+      let (view,_) := layersBand value width height
+      let limit := scrollLimit laid.scrollRows.get view
+      some (WebHistory.wheelScroll value.scroll limit motion)
+    else none
+  let shell := match scroll with
+    | some position => shell.map fun value => {value with scroll := position}
+    | none => shell
   -- Printing (issue 1268): the host lays the document out at the paper width, with
   -- `media:"print"`, and `height` the rows of one page. The answer is the pages.
   if op == "printLayout" then
@@ -4763,7 +4793,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       modify fun e => {e with plainKept := some (key,answer)}
       pure answer
     | none,_ => plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree
-  return withWants laid <| withDiagnostics request laid answer
+  return withScrollPosition scroll <| withWants laid <| withDiagnostics request laid answer
 
 /-- The layout source of the engine: `Engine.frame`, which keeps layouts in the state. -/
 def keptFrame {M : Type → Type} [Monad M] (key : LayoutKey) : DocM M Laid := stepState (·.frame key)
