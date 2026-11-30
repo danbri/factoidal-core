@@ -152,4 +152,87 @@ theorem postMerge_child_refused (a : Keccak.Acceptance) (c : SecpRecovery.Accept
 #print axioms postMerge_parent_refused
 #print axioms postMerge_child_refused
 
+/-- Restricted Engine API blockHash binding; the declared bytes are an input,
+    not an authenticated consensus payload. -/
+structure BlockHashChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput)
+    (entries : List SignedTransaction.RawEntry) where
+  postMerge : PostMergeChecked a c parent child accounts entries
+  wireBytes : Array UInt8
+  digest : Nat
+  computed : HeaderRLP.hash a child = .ok (wireBytes, digest)
+  width : declared.size = 32
+  digestMatches : digest = HeaderRLP.readNat #[declared] 0
+
+inductive BlockHashRefusal where
+  | hashWidth
+  | header (error : HeaderRLP.Error)
+  | hashMismatch
+  | postMerge (error : PostMergeRefusal)
+
+/-- Check the actual child RLP digest, then execute the same restricted
+    post-Merge joint runner. This does not reconstruct the header from SSZ. -/
+def runBlockHash (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput)
+    (entries : List SignedTransaction.RawEntry) :
+    Except BlockHashRefusal (BlockHashChecked a c parent child declared accounts entries) :=
+  if hw : declared.size = 32 then
+    match hh : HeaderRLP.hash a child with
+    | .error e => .error (.header e)
+    | .ok (wireBytes, digest) =>
+      if hm : digest = HeaderRLP.readNat #[declared] 0 then
+        match runPostMerge a c parent child accounts entries with
+        | .error e => .error (.postMerge e)
+        | .ok out => .ok ⟨out, wireBytes, digest, hh, hw, hm⟩
+      else .error .hashMismatch
+  else .error .hashWidth
+
+/-- Kind: executable linkage.
+Says: the output binds the exact encoded child digest and its declared
+32-byte value to the same actual signed execution and checked commitments.
+Does not say: cryptographic refinement, SSZ projection or full block validity. -/
+theorem blockHash_checked_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput)
+    (entries : List SignedTransaction.RawEntry)
+    (out : BlockHashChecked a c parent child declared accounts entries) :
+    HeaderRLP.hash a child = .ok (out.wireBytes, out.digest) ∧
+    declared.size = 32 ∧ out.digest = HeaderRLP.readNat #[declared] 0 ∧
+    SignedTransaction.run a c parent child accounts entries = .accepted out.postMerge.joint.execution ∧
+    out.postMerge.joint.stateRoot = HeaderRLP.field child 3 ∧
+    out.postMerge.joint.roots.transactions = HeaderRLP.field child 4 ∧
+    out.postMerge.joint.roots.receipts = HeaderRLP.field child 5 ∧
+    out.postMerge.joint.roots.logsBloom = HeaderRLP.field child 6 :=
+  ⟨out.computed, out.width, out.digestMatches, out.postMerge.joint.ran,
+    out.postMerge.joint.stateMatches, out.postMerge.joint.txMatches,
+    out.postMerge.joint.receiptMatches, out.postMerge.joint.bloomMatches⟩
+
+/-- Kind: executable refusal.
+Says: wrong declared width returns no checked execution.
+Does not say: other payload fields are valid. -/
+theorem blockHash_width_refused (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput)
+    (entries : List SignedTransaction.RawEntry) (hw : declared.size ≠ 32) :
+    runBlockHash a c parent child declared accounts entries = .error .hashWidth := by
+  simp [runBlockHash, hw]
+
+/-- Kind: executable refusal.
+Says: a canonical child digest unequal to the declared digest refuses.
+Does not say: matching digests authenticate a consensus payload. -/
+theorem blockHash_mismatch_refused (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (declared bytes : Array UInt8) (digest : Nat)
+    (accounts : List WitnessAdmission.AccountInput)
+    (entries : List SignedTransaction.RawEntry) (hw : declared.size = 32)
+    (hh : HeaderRLP.hash a child = .ok (bytes, digest))
+    (hm : digest ≠ HeaderRLP.readNat #[declared] 0) :
+    runBlockHash a c parent child declared accounts entries = .error .hashMismatch := by
+  simp [runBlockHash, hw, hh, hm]
+
+#print axioms blockHash_checked_source
+#print axioms blockHash_width_refused
+#print axioms blockHash_mismatch_refused
+
 end EVMCleanroom.JointCommitments
