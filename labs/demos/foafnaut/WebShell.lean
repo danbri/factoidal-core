@@ -4,6 +4,7 @@ import WebRoute
 import WebSelection
 import L4Factoidal.Rendering.Smil
 import L4Factoidal.HTML.AccessibleTree
+import L4Factoidal.Net.TlsSetting
 
 /-! The browser's own face: tabs, the address bar and its buttons, drawn into the
 same scene as the page, so one WebGPU pass draws the window. The default look is flat
@@ -1529,6 +1530,56 @@ def routeJson : WebRoute.Route → JSON.Json
   | .system url => .object [("route",.string "system"),("url",.string url)]
   | .command name argument => .object [("route",.string "command"),("name",.string name),("argument",.string argument)]
   | .refuse url reason => .object [("route",.string "refuse"),("url",.string url),("reason",.string reason)]
+
+/-- Built-in pages provided by the native desktop renderer. -/
+def desktopPageName (url : String) : Option String :=
+  if url == WebRoute.pageURL {} "settings" then some "settings" else none
+
+def desktopPageFields (url : String) : List (String × JSON.Json) :=
+  match desktopPageName url with
+  | some name => [("page", .string name)]
+  | none => []
+
+/-- Destinations chosen by a press on trusted window chrome. -/
+def desktopControlRoute (control : Option String) : Option WebRoute.Route :=
+  if control == some "settings" then some (.page "settings" (WebRoute.pageURL {} "settings")) else none
+
+theorem desktopSettingsRoute_local :
+    desktopControlRoute (some "settings") = some (.page "settings" "foafnaut:settings") ∧
+    desktopPageName "foafnaut:settings" = some "settings" := by decide
+
+theorem desktopSettingsRoute_only_control (control : Option String) (h : control ≠ some "settings") :
+    desktopControlRoute control = none := by
+  simp [desktopControlRoute, h]
+
+private def tlsChoiceLabel : Net.TlsSetting.Provider → String
+  | .nativeRustls => "Lean HTTP/1.1 and native rustls"
+  | .wasmRustls => "Lean HTTP/1.1 and WebAssembly rustls"
+  | .platformTls => "Lean HTTP/1.1 and platform TLS"
+  | .leanTls => "TLS in Lean"
+  | .leanTlsLibrary => "LeanTLS"
+
+private def desktopTlsChoices (available : Net.TlsSetting.Availability) : String :=
+  let selected := (Net.TlsSetting.selectDefault available).toOption
+  let choices : List Net.TlsSetting.Provider :=
+    [.nativeRustls, .wasmRustls, .platformTls, .leanTls, .leanTlsLibrary]
+  String.join (choices.map fun provider =>
+    let checked := if selected == some provider then " checked" else ""
+    let disabled := if available.supports provider then "" else " disabled"
+    s!"<label><input type=\"radio\" name=\"tls\" value=\"{provider.id}\"{checked}{disabled}> {tlsChoiceLabel provider}</label>")
+
+/-- Settings for the native renderer. Lean supplies the selected TLS choice and
+the choices offered by the reported transport capabilities. -/
+def desktopSettingsHTML (available : Net.TlsSetting.Availability) : String :=
+  "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Settings</title>" ++
+  "<style>body{font:16px/1.5 sans-serif;margin:24px;color:#1c2938;background:white}" ++
+  "main{max-width:760px}h1,h2{line-height:1.2}label{display:block;margin:8px 0}" ++
+  "fieldset{padding:16px;border:1px solid #8995a5}legend{font-weight:bold}</style><main>" ++
+  "<h1>Settings</h1><h2>Connections</h2><fieldset><legend>HTTPS transport</legend>" ++
+  desktopTlsChoices available ++
+  "<p>The Lean TLS choices require entering <code>" ++ Net.TlsSetting.confirmText ++ "</code>.</p>" ++
+  "<label>Lean TLS confirmation <input type=\"text\" disabled></label></fieldset>" ++
+  "<!--foafnaut:tor-note--><p>Tor is off in this build.</p></main></html>"
 
 /-- The answer of the older op `shellSubmit`: words are the browser's search page. -/
 def Go.json : Go → JSON.Json

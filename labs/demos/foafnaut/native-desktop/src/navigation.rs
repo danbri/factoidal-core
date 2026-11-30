@@ -17,6 +17,7 @@ pub struct History {
 
 pub struct Destination {
     pub url: String,
+    pub page: Option<String>,
     pub history: Option<History>,
     pub initiator: String,
 }
@@ -446,6 +447,9 @@ impl Browser {
                             outcome.redraw = true;
                         }
                         Some("find") => outcome.find = Some("open"),
+                        _ if hit.get("destination").is_some() => {
+                            outcome.destination = route_destination(&hit["destination"]);
+                        }
                         Some(name @ ("back" | "forward" | "reload")) => {
                             // Names are from shellHit. The existing native command ABI assigns
                             // these three history commands the corresponding menu event codes.
@@ -615,9 +619,11 @@ fn history_destination(answer: Value) -> Result<Option<Destination>> {
     ) {
         return Ok(None);
     }
+    let page = answer["page"].as_str().map(str::to_owned);
     let history: History = serde_json::from_value(answer)?;
     Ok(history.url.clone().map(|url| Destination {
         url,
+        page,
         history: Some(history),
         initiator: String::new(),
     }))
@@ -634,14 +640,21 @@ fn route(
         json!({"op":"shellRoute","origin":"","document":document,"base":base,"files":false});
     request[kind] = input.clone();
     let answer = page.call("", &request, [1, 1])?;
-    Ok(answer["url"]
-        .as_str()
-        .filter(|_| answer["route"] == "navigate")
-        .map(|url| Destination {
-            url: url.to_owned(),
-            history: None,
-            initiator: String::new(),
-        }))
+    Ok(route_destination(&answer))
+}
+
+fn route_destination(answer: &Value) -> Option<Destination> {
+    let page = match answer["route"].as_str()? {
+        "navigate" => None,
+        "page" if answer["name"] == "settings" => Some("settings".to_owned()),
+        _ => return None,
+    };
+    Some(Destination {
+        url: answer["url"].as_str()?.to_owned(),
+        page,
+        history: None,
+        initiator: String::new(),
+    })
 }
 
 pub fn field_key(event: &Event) -> Option<(i32, i32)> {

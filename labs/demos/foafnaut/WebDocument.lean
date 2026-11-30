@@ -1027,7 +1027,8 @@ private def history (request : JSON.Json) : Except String WebHistory.History := 
 private def historyFields (h : WebHistory.History) (url : Option String) : List (String × JSON.Json) :=
   [("history",.object [("entries",.array (h.entries.toList.map .string)),("index",.number (toString h.index))]),
    ("url",match url with | some value => .string value | none => .null),
-   ("canBack",.bool h.canBack),("canForward",.bool h.canForward)]
+   ("canBack",.bool h.canBack),("canForward",.bool h.canForward)] ++
+  (url.map WebShell.desktopPageFields).getD []
 
 /-! ### Press acknowledgement (issue 1268)
 
@@ -1265,6 +1266,11 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     return some (JSON.Json.object [("setting",.string (WebState.encodingSetting (str request "setting")))]).toString
   if op == "encodingChoices" then
     return some (JSON.Json.object [("html",.string (WebState.encodingChoicesHTML (str request "setting") (str request "locale")))]).toString
+  if op == "desktopSettingsPage" then
+    let available : Net.TlsSetting.Availability :=
+      {nativeRustls := request.field? "nativeRustls" == some (.bool true)}
+    let html := Net.TorSetting.withIsolationNote (WebShell.desktopSettingsHTML available)
+    return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"
     return some (JSON.Json.object [("html",.string (Net.TorSetting.withIsolationNote source))]).toString
@@ -1299,8 +1305,11 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let menu := WebShell.opensMenu control (str request "how" "tap") (request.field? "touch" == some (.bool true))
     let stop := WebShell.navigationControl shell control
     let navigation := if stop.isEmpty then [] else [("navigationAction",.string stop)]
+    let destination := match WebShell.desktopControlRoute control with
+      | some route => [("destination", WebShell.routeJson route)]
+      | none => []
     return some (JSON.Json.object ([("control",match control with
-      | some name => .string name | none => .null), ("menu",.bool menu)] ++ tab ++ navigation)).toString
+      | some name => .string name | none => .null), ("menu",.bool menu)] ++ tab ++ navigation ++ destination)).toString
   -- The address menu's action table (WebShell.menuActions): the buttons in CSS px and the
   -- text Copy writes. Empty with the menu closed; an engine without the op has no menu.
   if op == "shellActions" then

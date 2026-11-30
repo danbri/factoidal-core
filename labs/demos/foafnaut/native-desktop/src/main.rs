@@ -768,17 +768,35 @@ async fn load_page<'a>(
     destination: navigation::Destination,
 ) -> Result<LoadedPage<'a>, Box<dyn Error>> {
     let mut session = engine.session()?;
-    let document = if destination.url == document::BLANK_URL {
-        Document::embedded("", document::BLANK_URL)
-    } else {
-        Document::navigate(
-            engine,
-            &mut session,
-            &destination.url,
-            &destination.initiator,
-            true,
-        )
-        .await?
+    let document = match destination.page.as_deref() {
+        Some("settings") => {
+            let reply = session.call(
+                "",
+                &json!({"op":"desktopSettingsPage","nativeRustls":true}),
+                [1, 1],
+            )?;
+            Document::internal(
+                reply["source"]
+                    .as_str()
+                    .ok_or("missing Settings source")?
+                    .to_owned(),
+                destination.url.clone(),
+            )
+        }
+        Some(page) => return Err(format!("unsupported built-in page {page}").into()),
+        None if destination.url == document::BLANK_URL => {
+            Document::embedded("", document::BLANK_URL)
+        }
+        None => {
+            Document::navigate(
+                engine,
+                &mut session,
+                &destination.url,
+                &destination.initiator,
+                true,
+            )
+            .await?
+        }
     };
     Ok(LoadedPage {
         document,
@@ -1751,6 +1769,81 @@ throw new Error('startup fixture');
     }
 
     #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching libweb-render"]
+    fn packaged_engine_opens_settings_and_reloads_it_from_history() -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut session = engine.session()?;
+        let mut browser = navigation::Browser::open(&mut session, URL, Some(1))?;
+        browser.shown(Value::Null, [900, 360]);
+        let clipboard = Clipboard(RefCell::new(String::new()));
+        let pressed = browser
+            .address_input(
+                &mut session,
+                URL,
+                URL,
+                &Event {
+                    kind: 2,
+                    a: 880,
+                    b: 40,
+                    ..Event::default()
+                },
+                &clipboard,
+            )?
+            .expect("Settings press");
+        assert!(pressed.destination.is_none());
+        let destination = browser
+            .address_input(
+                &mut session,
+                URL,
+                URL,
+                &Event {
+                    kind: 4,
+                    a: 880,
+                    b: 40,
+                    ..Event::default()
+                },
+                &clipboard,
+            )?
+            .and_then(|outcome| outcome.destination)
+            .expect("Settings release");
+        assert_eq!(destination.url, "foafnaut:settings");
+        assert_eq!(destination.page.as_deref(), Some("settings"));
+
+        let typed = session.call(
+            "",
+            &json!({"op":"shellRoute","address":":settings","origin":"","base":URL}),
+            [1, 1],
+        )?;
+        assert_eq!(typed["route"], "page");
+        assert_eq!(typed["url"], destination.url);
+
+        let mut loaded = pollster::block_on(load_page(&engine, destination))?;
+        assert!(loaded.document.html.contains("value=\"1a\" checked"));
+        assert!(loaded.document.html.contains("value=\"3a\" disabled"));
+        assert!(loaded.document.html.contains("value=\"3b\" disabled"));
+        assert!(loaded.document.html.contains("follyfollyfolly"));
+        assert!(loaded.document.html.contains("Process isolation note"));
+        assert!(loaded.document.html.contains("Tor is off in this build."));
+        let frame = frame_at(
+            &mut loaded.session,
+            &loaded.document,
+            &json!([]),
+            [900, 360],
+        )?;
+        assert!(!frame["data"].as_array().unwrap().is_empty());
+
+        browser.committed(
+            &mut loaded.session,
+            &loaded.document.url,
+            loaded.destination,
+        )?;
+        assert_eq!(browser.command(&mut loaded.session, 8)?["page"], "settings");
+        assert_eq!(browser.command(&mut loaded.session, 6)?["url"], URL);
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
     fn packaged_engine_keeps_css_pixels_at_native_backing_scales() -> Result<(), Box<dyn Error>> {
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
@@ -1897,6 +1990,8 @@ throw new Error('startup fixture');
         assert_eq!(pending["address"], next);
         assert_eq!(pending["loading"], true);
         assert_eq!(pending["canBack"], false);
+        browser.focus_find(first);
+        assert_eq!(browser.shell().unwrap()["address"], next);
         let loading = draw(&browser, &mut page)?;
         assert_ne!(loading["data"], original["data"]);
         assert_eq!(loading["height"], original["height"]);

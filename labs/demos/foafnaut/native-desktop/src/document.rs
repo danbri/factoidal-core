@@ -89,6 +89,14 @@ impl Document {
         }
     }
 
+    pub fn internal(html: String, url: String) -> Document {
+        Document {
+            html: Cow::Owned(html),
+            url: Cow::Owned(url),
+            ..Self::embedded("", "")
+        }
+    }
+
     pub fn open(engine: &Engine, path: &Path) -> Result<Document> {
         let path = path.canonicalize()?;
         let mut file = OpenOptions::new()
