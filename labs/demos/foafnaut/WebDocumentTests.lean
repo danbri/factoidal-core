@@ -767,6 +767,65 @@ private def sameAsText (layers : Bool) : Bool :=
   | _, _ => false
 #guard sameAsText false
 #guard sameAsText true
+
+/-! Native hit-testing uses the presented frame's typed links. -/
+private def nativeOldLink : Rendering.LinkRegion := ⟨7,"old",10,10,20,20⟩
+private def nativeNewLink : Rendering.LinkRegion := ⟨9,"new",10,10,20,20⟩
+
+private def nativeLinksAboveOldLimit : Bool :=
+  let long := String.ofList (List.replicate 2000 'a')
+  let remote : Rendering.LinkRegion := ⟨8,long,60,60,20,20⟩
+  let regions := (Array.replicate 550 remote).push nativeOldLink
+  let rejected := match Rendering.Links.decode (Rendering.Links.encode regions) with
+    | .error message => message == "link regions: input exceeds 1MiB"
+    | .ok _ => false
+  let frames := ({} : WebDocument.NativeLinkFrames).issue 0 100 100 regions.toList
+  rejected && frames.hit 1 12 12 == "{\"sourceNode\":7,\"href\":\"old\"}" &&
+    frames.hit 1 1 1 == "null"
+
+#guard nativeLinksAboveOldLimit
+
+private def nativeRetainsPresented : Bool :=
+  let start := ({} : WebDocument.NativeLinkFrames).issue 0 100 100 [nativeOldLink]
+  let failed := start.issue 1 100 100 [nativeNewLink]
+  let retried := failed.issue 1 100 100 [nativeNewLink]
+  let advanced := retried.issue 3 100 100 []
+  let old := "{\"sourceNode\":7,\"href\":\"old\"}"
+  let new := "{\"sourceNode\":9,\"href\":\"new\"}"
+  let hit := WebDocument.nativeLinkHit retried
+  start.hit 1 12 12 == old && failed.hit 1 12 12 == old && retried.hit 1 12 12 == old &&
+    retried.hit 2 12 12 == "null" && advanced.hit 1 12 12 == "null" &&
+    advanced.hit 3 12 12 == new && retried.hit 0 12 12 == "null" &&
+    hit (json [("frame",.number "1"),("x",.number "-1"),("y",.number "12")]) == "null" &&
+    hit (json [("frame",.number "1"),("x",.number "12"),("y",.number "100")]) == "null" &&
+    hit (json [("frame",.number "1"),("x",.string "12"),("y",.number "12")]) == "null"
+
+#guard nativeRetainsPresented
+
+private def nativePlainRender : Option Bool := do
+  let source := "<a href='next' style='display:block;width:80px;height:30px'>Link</a>"
+  let fields : List (String × JSON.Json) := [("op",.string "render"),("url",.string "https://e.test/"),("checks",.bool false),
+    ("shell",.object [("scroll",.number "0")])]
+  let (engine,native) := Id.run (WebDocument.answerIn (M := Id) {} false source
+    (json (("nativeLinkFrame",.number "0")::fields)) 320 240)
+  let (engine,legacy) := Id.run (WebDocument.answerIn (M := Id) engine false source (json fields) 320 240)
+  let native ← JSON.parseJson? (← native.toOption).1
+  let legacy ← JSON.parseJson? (← legacy.toOption).1
+  let nativeLinks ← (native.field? "webRender").bind (·.field? "links")
+  let legacyLinks ← (legacy.field? "webRender").bind (·.field? "links")
+  let regions ← (Rendering.Links.decode legacyLinks.toString).toOption
+  let region ← regions.head?
+  let x := region.x + region.width / 2
+  let y := region.y + region.height / 2
+  let (_,picked) := Id.run (WebDocument.answerIn (M := Id) engine false ""
+    (json [("op",.string "nativeLinkHit"),("frame",.number "1"),("x",.number (toString x)),
+      ("y",.number (toString y))]) 1 1)
+  return native.field? "nativeLinkFrame" == some (.number "1") &&
+    (legacy.field? "nativeLinkFrame").isNone && nativeLinks == .array [] &&
+    (picked.toOption.map (·.1)) == some (Rendering.Links.targetJSON (some region))
+
+#guard nativePlainRender == some true
+
 -- Other answers have no section.
 #guard (WebDocument.answerUncached true "" (json [("op",.string "shellSubmit"),("address",.string "a")]) 1 1).toOption.map (·.2.size) == some 0
 -- The layout of `packAnswer`.

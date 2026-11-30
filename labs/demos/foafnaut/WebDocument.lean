@@ -1132,6 +1132,54 @@ theorem pickIn_eq (links : Option (String × List Rendering.LinkRegion)) (valid 
   · revert h; cases decodeKept links regions with
     | mk l r => cases r <;> intro h <;> simp only at h <;> rw [← h] <;> rfl
 
+/-- A native plain frame's typed links in window coordinates. -/
+structure NativeLinkFrame where
+  token : Nat
+  width : Nat
+  height : Nat
+  regions : List Rendering.LinkRegion
+
+structure NativeLinkFrames where
+  latest : Option NativeLinkFrame := none
+  presented : Option NativeLinkFrame := none
+  serial : Nat := 0
+
+def NativeLinkFrames.find (frames : NativeLinkFrames) (token : Nat) : Option NativeLinkFrame :=
+  (frames.latest.filter (·.token == token)).orElse fun _ =>
+    frames.presented.filter (·.token == token)
+
+/-- Issue a token after a plain render succeeds. A render tells us which
+previous frame the window actually presented, so the last visible frame
+survives even when this new frame cannot be presented. -/
+def NativeLinkFrames.issue (frames : NativeLinkFrames) (previous width height : Nat)
+    (regions : List Rendering.LinkRegion) : NativeLinkFrames :=
+  let serial := frames.serial + 1
+  { serial, latest := some ⟨serial,width,height,regions⟩
+    presented := if previous == 0 then none
+      else (frames.find previous).orElse fun _ => frames.presented }
+
+def NativeLinkFrame.hit (frame : NativeLinkFrame) (x y : Float) : String :=
+  if !x.isFinite || !y.isFinite || x < 0 || y < 0 ||
+      x >= Float.ofNat frame.width || y >= Float.ofNat frame.height then "null"
+  else Rendering.Links.targetJSON (Rendering.hitLink frame.regions x y)
+
+/-- The host supplies the token of the frame it actually presented. At
+the first click this can already be the latest issue, before a new render
+has acknowledged that presentation. -/
+def NativeLinkFrames.hit (frames : NativeLinkFrames) (token : Nat) (x y : Float) : String :=
+  if token == 0 then "null"
+  else ((frames.find token).map fun f => f.hit x y).getD "null"
+
+theorem NativeLinkFrames.hit_stale (frames : NativeLinkFrames) (token : Nat) (x y : Float)
+    (h : frames.find token = none) : frames.hit token x y = "null" := by
+  simp [NativeLinkFrames.hit, h]
+
+theorem NativeLinkFrames.issue_retains_presented (frames : NativeLinkFrames)
+    (previous width height : Nat) (regions : List Rendering.LinkRegion) (frame : NativeLinkFrame)
+    (h : frames.find previous = some frame) (nonzero : previous ≠ 0) :
+    (frames.issue previous width height regions).presented = some frame := by
+  simp [NativeLinkFrames.issue, h, nonzero]
+
 /-- The answer to `press`: `control` for a chrome control; `sourceNode` and `href` for a
 link of the page layer (`linksText` or `links`, in band rows, as the frame answered them, picked at
 `(x,row)`); `rects` for the composite. -/
@@ -1943,6 +1991,7 @@ structure PlainKey where
   form : Nat × Nat
   checks : Bool
   tree : Bool
+  nativeLinks : Bool
   deriving BEq
 
 /-- The chrome layer of a layers answer. -/
@@ -1951,17 +2000,32 @@ def chromeArtifact (shell : WebShell.Shell) (page : Rendering.Scene) (width : Na
     (form : NativeSVG.DataForm) (checks tree : Bool) : Except String (String × Array ByteArray) :=
   WebRender.artifactWith (chromeLayer shell page width addressFont) #[] face live form checks tree
 
+/-- The exact link motion used by the plain composite. Here only the
+links move, so a native frame need not render the chrome twice. -/
+def plainLinkRegions (scene : Rendering.Scene) (shell : Option WebShell.Shell)
+    (width : Nat) : Array Rendering.LinkRegion :=
+  match shell with
+  | none => scene.links
+  | some s =>
+    let offset := Float.ofNat (WebShell.height s width) - Float.ofNat s.scroll
+    Rendering.moveLinks (· + offset) scene.links
+
+theorem plainLinkRegions_compose (scene : Rendering.Scene) (shell : WebShell.Shell)
+    (width height : Nat) (font : WebShell.AddressFont) :
+    plainLinkRegions scene (some shell) width = (WebShell.compose shell scene width height font).links := rfl
+
 /-- The answer of a render with no layers: the page near the scroll with the marks, under the
 chrome when there is a shell. -/
 def plainArtifact (scene : Rendering.Scene) (marks : List Rendering.Node) (shell : Option WebShell.Shell)
     (width height : Nat) (addressFont : WebShell.AddressFont) (boxes : Array Rendering.Layout.Box)
     (face : Option Rendering.FontProvider.Face) (live : Bool) (form : NativeSVG.DataForm)
-    (checks tree : Bool) (scrollContent : Nat := 0) : Except String (String × Array ByteArray) :=
+    (checks tree : Bool) (scrollContent : Nat := 0) (nativeLinks : Bool := false) :
+    Except String (String × Array ByteArray) :=
   let scrolled := Float.ofNat ((shell.map (·.scroll)).getD 0)
   let near := nearNodes (scrolled-512) (scrolled+Float.ofNat height+512) scene.tree
   let indicator := if scrollContent == 0 then [] else
     (shell.map fun s => WebShell.scrollIndicator s width (height - WebShell.height s width) scrollContent).getD []
-  let page := {scene with tree := near ++ marks ++ indicator}
+  let page := {scene with tree := near ++ marks ++ indicator, links := if nativeLinks then #[] else scene.links}
   WebRender.artifactWith (WebPaint.cull (match shell with
     | some value => WebShell.compose value page width height addressFont
     | none => page)) boxes face live form checks tree
@@ -4114,6 +4178,8 @@ structure Engine where
   frameWork : Nat × Nat × Nat := (0,0,0)
   /-- The link regions of the frame on screen, decoded once, by their text (`decodeKept`). -/
   links : Option (String × List Rendering.LinkRegion) := none
+  /-- Native-only typed link frames, kept independently of the legacy text slot. -/
+  nativeLinks : NativeLinkFrames := {}
   /-- The last layout number given (`Laid.serial`). -/
   serial : Nat := 0
   /-- The last paint-only scene: the number of its layout, its values' key (`paintKey`),
@@ -4259,6 +4325,20 @@ private def withScrollPosition (scroll : Option Nat) (answer : String × Array B
     let (text,sections) := answer
     if !text.endsWith "}" then answer else
     ((text.dropEnd 1).toString ++ ",\"scrollPosition\":" ++ toString position ++ "}",sections)
+
+private def withNativeLinkFrame (token : Nat) (answer : String × Array ByteArray) :
+    String × Array ByteArray :=
+  let (text,sections) := answer
+  if !text.endsWith "}" then answer else
+  ((text.dropEnd 1).toString ++ ",\"nativeLinkFrame\":" ++ toString token ++ "}",sections)
+
+def nativeLinkHit (frames : NativeLinkFrames) (request : JSON.Json) : String :=
+  let point := fun key => match request.field? key with
+    | some (.number n) => (Rendering.CSS.number n).toOption
+    | _ => none
+  match point "x", point "y" with
+  | some x, some y => frames.hit (natField request "frame") x y
+  | _, _ => "null"
 
 /-- What the accessibility tree reads of a layout (`HTML.AccessibleTree.Env`): an element
 with `display: none` makes no box, `visibility` hides one, and the border boxes. With no
@@ -4492,6 +4572,8 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     (request : JSON.Json) (width height : Nat) : DocM M (String × Array ByteArray) := do
   let .object fields := request | throw "document request must be an object"
   if (fields.map Prod.fst).eraseDups.length != fields.length then throw "duplicate document request field"
+  if str request "op" == "nativeLinkHit" then
+    return (nativeLinkHit (← get).nativeLinks request,#[])
   if str request "op" == "epubReader" then
     -- The host transports bytes. The EPUB reader sets all limits and generates passive HTML.
     if html.utf8ByteSize > (Epub.maxArchiveBytes + 2) / 3 * 4 then throw "EPUB archive size limit exceeded"
@@ -4890,9 +4972,12 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- A wheel frame already needed the content height to clamp movement. An untouched
   -- view at the top still leaves that measurement lazy.
   let scrollContent := if scroll.isSome then laid.scrollRows.get else 0
+  let nativeFrame := match request.field? "nativeLinkFrame" with
+    | some (.number token) => token.toNat?
+    | _ => none
   let plainKey : Option PlainKey :=
     if laid.paint.empty && laid.serial != 0 && marks.isEmpty then
-      some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree⟩
+      some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree,nativeFrame.isSome⟩
     else none
   let answer ← match plainKey,(← get).plainKept with
     | some key,some (k,answer) =>
@@ -4900,14 +4985,25 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         modify fun e => {e with keptWhole := (e.keptWhole.1,e.keptWhole.2+1)}
         pure answer
       else
-        let answer ← plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree scrollContent
+        let answer ← plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree
+          scrollContent nativeFrame.isSome
         modify fun e => {e with plainKept := some (key,answer)}
         pure answer
     | some key,none =>
-      let answer ← plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree scrollContent
+      let answer ← plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree
+        scrollContent nativeFrame.isSome
       modify fun e => {e with plainKept := some (key,answer)}
       pure answer
-    | none,_ => plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree scrollContent
+    | none,_ => plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree
+      scrollContent nativeFrame.isSome
+  let answer ← match nativeFrame with
+    | none => pure answer
+    | some previous =>
+      let regions := (plainLinkRegions scene shell width).toList
+      let token ← modifyGet fun e =>
+        let nativeLinks := e.nativeLinks.issue previous width height regions
+        (nativeLinks.serial, {e with nativeLinks})
+      pure (withNativeLinkFrame token answer)
   return withScrollPosition scroll <| withWants laid <| withDiagnostics request laid answer
 
 /-- The layout source of the engine: `Engine.frame`, which keeps layouts in the state. -/
