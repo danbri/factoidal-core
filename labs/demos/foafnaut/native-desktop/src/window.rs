@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::Path;
 use std::ptr::NonNull;
@@ -34,6 +35,7 @@ pub struct Window {
     next: unsafe extern "C" fn(*mut Event) -> i32,
     wait: unsafe extern "C" fn(f64) -> i32,
     show: unsafe extern "C" fn(),
+    title: unsafe extern "C" fn(*const c_char),
     hide: unsafe extern "C" fn(),
     #[cfg(target_os = "macos")]
     history: unsafe extern "C" fn(i32, i32),
@@ -134,6 +136,7 @@ impl Window {
             next,
             wait,
             show,
+            title: set_title,
             hide,
             #[cfg(target_os = "macos")]
             history,
@@ -158,6 +161,12 @@ impl Window {
     pub fn show(&self) {
         // SAFETY: all window calls are made on main while the library is live.
         unsafe { (self.show)() };
+    }
+
+    pub fn set_title(&self, title: &str) {
+        let title = native_title(title);
+        // SAFETY: the bridge copies the live, NUL-terminated string on the main thread.
+        unsafe { (self.title)(title.as_ptr()) };
     }
 
     pub fn set_history(&self, back: bool, forward: bool) {
@@ -229,5 +238,25 @@ impl Drop for Window {
     fn drop(&mut self) {
         // SAFETY: the borrowed surface has been dropped and the library is live.
         unsafe { (self.hide)() };
+    }
+}
+
+fn native_title(title: &str) -> Cow<'static, CStr> {
+    if title.is_empty() {
+        return Cow::Borrowed(c"Foafnaut");
+    }
+    CString::new(title).map_or(Cow::Borrowed(c"Foafnaut"), Cow::Owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::native_title;
+
+    #[test]
+    fn native_title_carries_utf8_and_handles_empty_or_invalid_text() {
+        let title = "Foaf — Ελληνικά";
+        assert_eq!(native_title(title).to_bytes(), title.as_bytes());
+        assert_eq!(native_title("").as_ref(), c"Foafnaut");
+        assert_eq!(native_title("broken\0title").as_ref(), c"Foafnaut");
     }
 }

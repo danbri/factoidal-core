@@ -962,7 +962,8 @@ impl<'a> Tab<'a> {
         })
     }
 
-    fn window_history(&self, window: &Window) {
+    fn sync_window(&self, window: &Window) {
+        window.set_title(&self.title);
         if let Some(browser) = &self.browser {
             window.set_history(browser.history.can_back, browser.history.can_forward);
         }
@@ -1161,7 +1162,7 @@ fn show_document<'a>(
             "",
         );
     }
-    start.window_history(&window);
+    start.sync_window(&window);
     let mut dirty = true;
     let mut down = false;
     let mut last_pointer = None;
@@ -1680,6 +1681,7 @@ fn show_document<'a>(
                     *document = next.document;
                     *page = next.session;
                     *title = tab_title;
+                    window.set_title(title);
                     *console = next_console;
                     (*scripting, *commands) = initial_scripting;
                     wheel_motion = None;
@@ -1743,7 +1745,7 @@ fn show_document<'a>(
                     browser.focus_find(&tab.document.url);
                 }
             }
-            tabs[active].window_history(&window);
+            tabs[active].sync_window(&window);
             wheel_motion = None;
             dirty = true;
             down = false;
