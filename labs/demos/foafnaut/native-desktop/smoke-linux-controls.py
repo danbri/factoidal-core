@@ -133,8 +133,10 @@ def launch(bundle, url, scratch, phase):
 def check(host, log, url, scratch):
     initial = wait_for(host, "initial presented fixture", lambda: shown_frame(log, url, 0))
     window = wait_for(host, "one Foafnaut X11 window", lambda: x11.visible_window(host))
-    x11.command("xdotool", "windowfocus", "--sync", window)
+    # Keep the resized client wholly inside Xvfb's 800 × 600 screen.
+    x11.command("xdotool", "windowmove", window, "0", "0")
     x11.command("xdotool", "windowsize", window, str(WIDTH), str(HEIGHT))
+    x11.command("xdotool", "windowfocus", "--sync", window)
     frame = initial["frame"]
 
     def visible(label, address=url, matches=lambda data: True):
@@ -225,8 +227,10 @@ def check_tabs(host, log, first_url):
     second_url = urljoin(first_url, "second.html")
     initial = wait_for(host, "initial presented fixture", lambda: shown_frame(log, first_url, 0))
     window = wait_for(host, "one Foafnaut X11 window", lambda: x11.visible_window(host))
-    x11.command("xdotool", "windowfocus", "--sync", window)
+    # Keep the resized client wholly inside Xvfb's 800 × 600 screen.
+    x11.command("xdotool", "windowmove", window, "0", "0")
     x11.command("xdotool", "windowsize", window, str(WIDTH), str(HEIGHT))
+    x11.command("xdotool", "windowfocus", "--sync", window)
     last = initial["frame"]
 
     def visible(label, address, content):
@@ -240,10 +244,16 @@ def check_tabs(host, log, first_url):
         try:
             last, pixels = wait_for(host, label, probe)
         except RuntimeError as error:
-            data = x11.pixels_of(window, WIDTH, HEIGHT) or b""
-            start = WIDTH * CONTENT_TOP * 3
-            palette = Counter(data[i:i + 3].hex() for i in range(start, len(data), 3))
-            raise RuntimeError(f"{error}; content colours: {palette.most_common(8)}") from error
+            size = x11.command("xdotool", "getwindowgeometry", window).decode().strip()
+            try:
+                data = x11.command("import", "-window", window, "-depth", "8", "rgb:-")
+            except subprocess.CalledProcessError as capture:
+                detail = capture.stderr.decode(errors="replace").strip()
+            else:
+                start = WIDTH * CONTENT_TOP * 3
+                palette = Counter(data[i:i + 3].hex() for i in range(start, len(data), 3))
+                detail = f"{len(data)} captured bytes, content colours {palette.most_common(8)}"
+            raise RuntimeError(f"{error}; {detail}\n{size}") from error
         return pixels
 
     def first_visible(data):
