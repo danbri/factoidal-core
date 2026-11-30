@@ -5,6 +5,8 @@ mod gpu;
 mod http1;
 mod navigation;
 mod network;
+#[cfg(test)]
+mod socket_http1;
 mod window;
 
 use std::error::Error;
