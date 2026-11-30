@@ -301,6 +301,8 @@ if [ "$MODE" = --native ]; then
   native_http1_test() {
     "${CC:-cc}" -O2 "$LAB/web_http1_transcript_test.c" "$1" -o "$BUILD/web-http1-transcript"
     "$BUILD/web-http1-transcript"
+    "${CC:-cc}" -O2 "$LAB/web_http1_stream_transcript_test.c" "$1" -o "$BUILD/web-http1-stream-transcript"
+    "$BUILD/web-http1-stream-transcript"
   }
   # Linux makes the library for Textnaut and the WPT runner (tests/browser-wpt/testharness-run.ts
   # --native-engine). It is self-contained: Lean's runtime, Init, Std, libuv and libc++ are
