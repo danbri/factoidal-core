@@ -39,8 +39,7 @@ pub struct Window {
     history: unsafe extern "C" fn(i32, i32),
     event_clock: Option<unsafe extern "C" fn() -> u32>,
     clipboard: Option<ClipboardFunctions>,
-    #[cfg(target_os = "macos")]
-    surface_state: Option<unsafe extern "C" fn(*mut f64)>,
+    surface_state: unsafe extern "C" fn(*mut f64),
 }
 
 impl Window {
@@ -90,15 +89,7 @@ impl Window {
         } else {
             None
         };
-        #[cfg(target_os = "macos")]
-        let surface_state = if chrome {
-            Some(function!(
-                c"ng_surface_state",
-                unsafe extern "C" fn(*mut f64)
-            ))
-        } else {
-            None
-        };
+        let surface_state = function!(c"ng_surface_state", unsafe extern "C" fn(*mut f64));
 
         // SAFETY: called from main. Both bridges require their main thread and
         // return null if a native window could not be created.
@@ -142,7 +133,6 @@ impl Window {
             history,
             event_clock,
             clipboard,
-            #[cfg(target_os = "macos")]
             surface_state,
         })
     }
@@ -174,15 +164,11 @@ impl Window {
         let _ = (back, forward);
     }
 
-    pub fn shell_scale(&self) -> u32 {
-        #[cfg(target_os = "macos")]
-        if let Some(surface_state) = self.surface_state {
-            // SAFETY: the bridge writes 18 doubles on the main thread.
-            let mut state = [0.0; 18];
-            unsafe { surface_state(state.as_mut_ptr()) };
-            return (state[9].round() as u32).max(1);
-        }
-        1
+    pub fn backing_scale(&self) -> u32 {
+        // SAFETY: the bridge writes 18 doubles on the main thread.
+        let mut state = [0.0; 18];
+        unsafe { (self.surface_state)(state.as_mut_ptr()) };
+        (state[9].round() as u32).max(1)
     }
 
     pub fn wait_and_pump(&self, max_wait: Duration) {

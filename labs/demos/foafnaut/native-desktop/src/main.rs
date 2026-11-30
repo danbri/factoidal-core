@@ -36,6 +36,43 @@ document.getElementById('go').addEventListener('click', () => {
 const URL: &str = "file:///click.html";
 const SIZE: [u32; 2] = [480, 240];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Viewport {
+    size: [u32; 2],
+    backing_scale: u32,
+}
+
+impl Viewport {
+    fn unscaled(size: [u32; 2]) -> Self {
+        Self {
+            size,
+            backing_scale: 1,
+        }
+    }
+
+    fn apply_scale(self, request: &mut Value) {
+        if self.backing_scale != 1 {
+            // The engine's device ratio and default text zoom use percent units.
+            let percent = self.backing_scale * 100;
+            request["zoomUnit"] = json!(percent);
+            request["textScalePercent"] = json!(percent);
+        }
+    }
+
+    fn apply_script_viewport(self, request: &mut Value) {
+        request["width"] = json!(self.size[0]);
+        request["height"] = json!(self.size[1]);
+        self.apply_scale(request);
+    }
+
+    fn apply_script_layout(self, document: &Document, request: &mut Value) {
+        let mut layout = document.layout_options().unwrap_or_else(|| json!({}));
+        self.apply_scale(&mut layout);
+        // An empty object also clears a retained layout when moving from 2x to 1x.
+        request["layout"] = layout;
+    }
+}
+
 fn start(page: &mut Session<'_>, size: [u32; 2]) -> Result<Value, Box<dyn Error>> {
     start_fixture(page, FIXTURE, size)
 }
@@ -45,20 +82,25 @@ fn start_fixture(
     html: &'static str,
     size: [u32; 2],
 ) -> Result<Value, Box<dyn Error>> {
-    start_document(page, &Document::embedded(html, URL), 1, size)?
-        .ok_or_else(|| "the engine declined to run the fixture scripts".into())
+    start_document(
+        page,
+        &Document::embedded(html, URL),
+        1,
+        Viewport::unscaled(size),
+    )?
+    .ok_or_else(|| "the engine declined to run the fixture scripts".into())
 }
 
 fn start_document(
     page: &mut Session<'_>,
     document: &Document,
     scripts: u64,
-    size: [u32; 2],
+    viewport: Viewport,
 ) -> Result<Option<Value>, Box<dyn Error>> {
     let plan = page.call(
         "",
         &json!({"op":"scriptPlan","setting":"","scripts":scripts,"host":"native"}),
-        size,
+        viewport.size,
     )?;
     if !plan["run"]
         .as_bool()
@@ -69,15 +111,14 @@ fn start_document(
     if plan["engine"] != "bubblepop" {
         return Err(format!("unexpected fresh page-script setting: {plan}").into());
     }
-    prepare_fonts(page, document, &json!([]), size, None)?;
+    prepare_fonts(page, document, &json!([]), viewport, None)?;
     let mut start = json!({
         "op":"scriptSession","action":"start","url":document.url,"resources":document.scripts,
-        "engine":plan["engine"],"width":size[0],"height":size[1]
+        "engine":plan["engine"]
     });
-    if let Some(layout) = document.layout_options() {
-        start["layout"] = layout;
-    }
-    let turn = document.request(page, &start, size)?;
+    viewport.apply_script_viewport(&mut start);
+    viewport.apply_script_layout(document, &mut start);
+    let turn = document.request(page, &start, viewport.size)?;
     check_turn(&turn)?;
     Ok(Some(turn))
 }
@@ -278,36 +319,37 @@ fn frame_at(
     commands: &Value,
     size: [u32; 2],
 ) -> Result<Value, Box<dyn Error>> {
-    frame_with_shell(page, document, commands, size, None)
+    frame_with_shell(page, document, commands, Viewport::unscaled(size), None)
 }
 
 fn prepare_fonts(
     page: &mut Session<'_>,
     document: &Document,
     commands: &Value,
-    size: [u32; 2],
+    viewport: Viewport,
     shell: Option<&Value>,
 ) -> Result<(), Box<dyn Error>> {
     let with_shell = shell.is_some();
     if page
         .font_plan
         .as_ref()
-        .is_some_and(|(had_shell, viewport, previous)| {
-            *had_shell == with_shell && *viewport == size && previous == commands
+        .is_some_and(|(had_shell, previous_viewport, previous)| {
+            *had_shell == with_shell && *previous_viewport == viewport && previous == commands
         })
     {
         return Ok(());
     }
     let mut request = json!({"op":"bundledFonts","url":document.url,"commands":commands});
+    viewport.apply_scale(&mut request);
     if let Some(shell) = shell {
         request["shell"] = shell.clone();
     }
-    let mut answer = document.request(page, &request, size)?;
+    let mut answer = document.request(page, &request, viewport.size)?;
     let fonts: Vec<FontRequest> = serde_json::from_value(answer["fonts"].take())?;
     for font in fonts {
         page.load_font(font)?;
     }
-    page.font_plan = Some((with_shell, size, commands.clone()));
+    page.font_plan = Some((with_shell, viewport, commands.clone()));
     Ok(())
 }
 
@@ -315,15 +357,16 @@ fn frame_with_shell(
     page: &mut Session<'_>,
     document: &Document,
     commands: &Value,
-    size: [u32; 2],
+    viewport: Viewport,
     shell: Option<Value>,
 ) -> Result<Value, Box<dyn Error>> {
-    prepare_fonts(page, document, commands, size, shell.as_ref())?;
+    prepare_fonts(page, document, commands, viewport, shell.as_ref())?;
     let mut request = json!({"url":document.url,"commands":commands,"checks":false});
+    viewport.apply_scale(&mut request);
     if let Some(shell) = shell {
         request["shell"] = shell;
     }
-    let answer = document.request(page, &request, size)?;
+    let answer = document.request(page, &request, viewport.size)?;
     if answer["data"].as_array().is_none_or(Vec::is_empty) {
         return Err("native engine returned no scene data".into());
     }
@@ -358,6 +401,73 @@ fn check_fonts(engine: &Engine) -> Result<(), Box<dyn Error>> {
         return Err(
             "the native scene did not use the bundled sans, serif and monospace faces".into(),
         );
+    }
+    Ok(())
+}
+
+fn check_viewport(engine: &Engine) -> Result<(), Box<dyn Error>> {
+    let document = Document::embedded(
+        r#"<!doctype html><style>body{margin:0}a{display:block;width:60px;height:32px}</style>
+<a href="b">Page link</a><script>
+const dimensions = () => console.log(innerWidth + 'x' + innerHeight);
+dimensions();
+addEventListener('resize', dimensions);
+</script>"#,
+        URL,
+    );
+    let mut page = engine.session()?;
+    let one = Viewport::unscaled(SIZE);
+    let two = Viewport {
+        size: [960, 480],
+        backing_scale: 2,
+    };
+    let mut first_hit = None;
+    for viewport in [one, two] {
+        let mut render = json!({"url":URL,"checks":false});
+        viewport.apply_scale(&mut render);
+        let scene = document.request(&mut page, &render, viewport.size)?;
+        let mut hit = json!({
+            "op":"nodeAt","url":URL,"x":20 * viewport.backing_scale,"y":12 * viewport.backing_scale
+        });
+        viewport.apply_scale(&mut hit);
+        let hit = document.request(&mut page, &hit, viewport.size)?;
+        let scale = f64::from(viewport.backing_scale);
+        let boxes = scene["webRender"]["boxes"]
+            .as_array()
+            .ok_or("render returned no layout boxes")?;
+        if !boxes
+            .iter()
+            .any(|b| b[3].as_f64() == Some(60.0 * scale) && b[4].as_f64() == Some(32.0 * scale))
+            || hit["clientX"].as_f64() != Some(20.0)
+            || hit["clientY"].as_f64() != Some(12.0)
+            || hit["node"].as_u64().is_none()
+        {
+            return Err(format!("inconsistent device and CSS geometry at {scale}x: {hit}").into());
+        }
+        if let Some(node) = first_hit.replace(hit["node"].clone())
+            && node != hit["node"]
+        {
+            return Err("device ratio changed the hit node".into());
+        }
+    }
+
+    let mut start = json!({"op":"scriptSession","action":"start","engine":"bubblepop","url":URL});
+    two.apply_script_viewport(&mut start);
+    two.apply_script_layout(&document, &mut start);
+    let turn = document.request(&mut page, &start, two.size)?;
+    check_turn(&turn)?;
+    if turn["logs"] != json!(["480x240"]) {
+        return Err(format!("incorrect Retina script viewport: {}", turn["logs"]).into());
+    }
+
+    let next = Viewport::unscaled([640, 320]);
+    let mut resize = json!({"op":"scriptSession","action":"resize","session":turn["session"]});
+    next.apply_script_viewport(&mut resize);
+    next.apply_script_layout(&document, &mut resize);
+    let turn = page.call("", &resize, next.size)?;
+    check_turn(&turn)?;
+    if turn["logs"] != json!(["640x320"]) {
+        return Err(format!("incorrect 1x script viewport: {}", turn["logs"]).into());
     }
     Ok(())
 }
@@ -430,6 +540,7 @@ fn smoke(library: &Path) -> Result<(), Box<dyn Error>> {
 
     check_timer(&engine)?;
     check_fonts(&engine)?;
+    check_viewport(&engine)?;
     println!(
         "{}",
         json!({
@@ -553,6 +664,7 @@ fn show_document<'a>(
     let window = Window::open(window_library, SIZE, measure, chrome)?;
     let mut gpu = Gpu::open(&window)?;
     let mut size = SIZE;
+    let mut backing_scale = window.backing_scale();
     // Both bridges queue the initial physical backing size on window creation.
     while let Some(event) = window.next() {
         if event.kind == 1 && event.a > 0 && event.b > 0 {
@@ -561,11 +673,7 @@ fn show_document<'a>(
     }
     let mut browser = (chrome || document.remote)
         .then(|| {
-            navigation::Browser::open(
-                &mut page,
-                &document.url,
-                chrome.then(|| window.shell_scale()),
-            )
+            navigation::Browser::open(&mut page, &document.url, chrome.then_some(backing_scale))
         })
         .transpose()?;
     if let Some(browser) = &browser {
@@ -578,7 +686,15 @@ fn show_document<'a>(
         Some(count) => count,
         None => document.script_count(&mut page, size)?,
     };
-    let start = start_document(&mut page, &document, scripts, page_size)?;
+    let start = start_document(
+        &mut page,
+        &document,
+        scripts,
+        Viewport {
+            size: page_size,
+            backing_scale,
+        },
+    )?;
     let mut scripting = start
         .as_ref()
         .map(|turn| Wake::new(turn).map(|wake| (turn["session"].clone(), wake)))
@@ -599,7 +715,12 @@ fn show_document<'a>(
         if dirty {
             let frame_start = measure.then(Instant::now);
             let shell = browser.as_ref().and_then(navigation::Browser::shell);
-            let mut frame_answer = frame_with_shell(&mut page, &document, &commands, size, shell)?;
+            let viewport = Viewport {
+                size,
+                backing_scale,
+            };
+            let mut frame_answer =
+                frame_with_shell(&mut page, &document, &commands, viewport, shell)?;
             let links = if browser.is_some() {
                 frame_answer["webRender"]["links"].take()
             } else {
@@ -660,25 +781,32 @@ fn show_document<'a>(
             }
             if event.kind == 1 && event.a > 0 && event.b > 0 {
                 let next = [u32::try_from(event.a)?, u32::try_from(event.b)?];
-                if next != size {
+                let next_scale = window.backing_scale();
+                let scale_changed = next_scale != backing_scale;
+                if next != size || scale_changed {
                     size = next;
+                    backing_scale = next_scale;
                     if let Some(chrome) =
                         browser.as_mut().and_then(|browser| browser.chrome.as_mut())
                     {
-                        chrome.set_scale(window.shell_scale());
+                        chrome.set_scale(backing_scale);
                     }
                     if let Some((session, wake)) = &mut scripting {
                         let page_size = browser
                             .as_ref()
                             .map_or(Ok(size), |browser| browser.page_size(&mut page, size))?;
-                        let resize = page.call(
-                            "",
-                            &json!({
-                                "op":"scriptSession","action":"resize","session":session,
-                                "width":page_size[0],"height":page_size[1]
-                            }),
-                            page_size,
-                        )?;
+                        let mut request = json!({
+                            "op":"scriptSession","action":"resize","session":session,
+                        });
+                        let viewport = Viewport {
+                            size: page_size,
+                            backing_scale,
+                        };
+                        viewport.apply_script_viewport(&mut request);
+                        if scale_changed {
+                            viewport.apply_script_layout(&document, &mut request);
+                        }
+                        let resize = page.call("", &request, page_size)?;
                         check_turn(&resize)?;
                         wake.observe(&resize)?;
                         if let Some(updated) = resize.get("commands") {
@@ -763,6 +891,11 @@ fn show_document<'a>(
                     "op":"nodeAt","url":document.url,"commands":commands,
                     "x":event.a.max(0),"y":event.b.max(0)
                 });
+                Viewport {
+                    size,
+                    backing_scale,
+                }
+                .apply_scale(&mut request);
                 if let Some(shell) = browser.as_ref().and_then(navigation::Browser::shell) {
                     request["shell"] = shell;
                 }
@@ -810,8 +943,12 @@ fn show_document<'a>(
                 // The window may have been resized while the transfer was pending.
                 let scripts = next.document.script_count(&mut next.session, size)?;
                 let page_size = browser.page_size(&mut next.session, size)?;
+                let viewport = Viewport {
+                    size: page_size,
+                    backing_scale,
+                };
                 let scripting =
-                    start_document(&mut next.session, &next.document, scripts, page_size)?;
+                    start_document(&mut next.session, &next.document, scripts, viewport)?;
                 Ok((next, scripting))
             });
             match result {
@@ -881,7 +1018,7 @@ fn show_or_check<'a>(
         return show_document(engine, page, window, document, None, chrome);
     }
     let scripts = document.script_count(&mut page, SIZE)?;
-    let first = start_document(&mut page, &document, scripts, SIZE)?;
+    let first = start_document(&mut page, &document, scripts, Viewport::unscaled(SIZE))?;
     let empty_commands = Value::Array(Vec::new());
     let commands = first
         .as_ref()
@@ -979,6 +1116,14 @@ mod tests {
 
     #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_engine_keeps_css_pixels_at_native_backing_scales() -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        check_viewport(&engine)
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
     fn packaged_engine_draws_and_routes_address_chrome() -> Result<(), Box<dyn Error>> {
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let engine = Engine::open(Path::new(&library))?;
@@ -989,7 +1134,13 @@ mod tests {
         let mut browser = navigation::Browser::open(&mut page, first, Some(1))?;
         let commands = json!([]);
         let flat = frame_at(&mut page, &document, &commands, SIZE)?;
-        let framed = frame_with_shell(&mut page, &document, &commands, SIZE, browser.shell())?;
+        let framed = frame_with_shell(
+            &mut page,
+            &document,
+            &commands,
+            Viewport::unscaled(SIZE),
+            browser.shell(),
+        )?;
         assert_eq!(browser.page_size(&mut page, SIZE)?, [480, 201]);
         assert_ne!(flat["data"], framed["data"]);
         assert_eq!(framed["height"], SIZE[1]);

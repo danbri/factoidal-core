@@ -218,7 +218,7 @@ impl Engine {
 pub struct Session<'a> {
     engine: &'a Engine,
     handle: NonNull<c_void>,
-    pub font_plan: Option<(bool, [u32; 2], Value)>,
+    pub(crate) font_plan: Option<(bool, crate::Viewport, Value)>,
 }
 
 #[derive(Deserialize)]
