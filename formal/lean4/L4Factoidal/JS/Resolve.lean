@@ -290,7 +290,10 @@ def rFunAs : Nat → Frames → Bool → Bool → FunDef → R (FunDef × St)
         match res with
         | .ok _ => modify fun s => { s with compiled := s.compiled + 1 }
         | .error why => modify fun s => { s with whys := s.whys.push why }
-      let info := { info with code := Thunk.mk fun _ => if dynamic then none else Compile.compile fd }
+      -- `Thunk.pure`, not `Thunk.mk`: the runtime marks the value of a forced `Thunk.mk` as shared
+      -- between threads (`lean_thunk_get_core`, `mark_mt`), and then every instruction fetch of
+      -- the register machine is an atomic reference count update (issue 471)
+      let info := { info with code := Thunk.pure (if dynamic then none else Compile.compile fd) }
       pure (.mk name params' rest' body' vars usesArgs strict kind gen async info, inner)
 
 def rParams : Nat → Frames → List PatElem → R (List PatElem)

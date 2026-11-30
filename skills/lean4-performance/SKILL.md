@@ -769,6 +769,18 @@ section "Stage 1b", subsection "What failed on the way"):
   writes is made by that task (create the `IO.Ref` inside the task body); a
   structure tasks share and write is one whose update copies one path (a
   `Std.TreeMap`), behind a lock.
+- **A forced `Thunk.mk` value is MT, with no task anywhere.** `lean_thunk_get_core`
+  (`src/runtime/object.cpp`, Lean 4.33.1) calls `mark_mt` on the value it computes, so
+  everything that value reaches is MT, and each `inc`/`dec` of it is a locked instruction.
+  `Thunk.pure` makes no MT value. Paid for 2026-11-27 to 2026-11-30
+  (https://github.com/danbri/factoidal-core/issues/471): `FunInfo.code` of BubblePopJS became a
+  `Thunk.mk`, so every instruction that the register machine fetched was counted up and down
+  atomically. Callgrind counts a locked instruction as one, so the change was measured as +8%
+  instructions on a loop and shipped; its CPU time was 1.9 times as long. Rules: a value read on
+  a hot path does not come from a forced `Thunk.mk`; a change to how a hot object is made is
+  measured in CPU time as well as in instructions. Record:
+  [`docs/designissues/2026-11-30-register-machine-step-cost.md`](../../docs/designissues/2026-11-30-register-machine-step-cost.md)
+  section 4.
 - **A value reachable from a global is MT too, with no task anywhere.** An
   `initialize` handle table (`IO.Ref (Std.HashMap String Session)`) is a
   global, so the session put in it, its `IO.Ref`s, and every value later
