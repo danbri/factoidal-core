@@ -65,3 +65,9 @@ headless render. Both the content-only package and the integrated package with
 native chrome passed the pixel and input checks at frames 2, 3 and 4. The
 combined macOS pixel run is pending. [Content-only replay](https://github.com/danbri/factoidal-builds/actions/runs/46375404991),
 [chrome replay](https://github.com/danbri/factoidal-builds/actions/runs/46378887780).
+
+The reusable Docker replay of the integrated package used the font-independent
+click and the toolbar Back button. It passed at frames 1, 3 and 4, with the same
+archive SHA-256 before and after the run
+(`1dc06c5c588b9eabf45eda476228aa2b0f61089b7e318839084be98d8e4519a0`).
+[Verified archive replay](https://github.com/danbri/factoidal-builds/actions/runs/46381900670/attempts/3).
