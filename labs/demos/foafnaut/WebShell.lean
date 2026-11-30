@@ -1540,17 +1540,29 @@ def desktopPageFields (url : String) : List (String × JSON.Json) :=
   | some name => [("page", .string name)]
   | none => []
 
+/-- The window's initial address is supplied by its trusted launcher. -/
+def desktopHomeRoute (home : String) : Option WebRoute.Route :=
+  if home.isEmpty then none else some (.navigate home)
+
 /-- Destinations chosen by a press on trusted window chrome. -/
-def desktopControlRoute (control : Option String) : Option WebRoute.Route :=
-  if control == some "settings" then some (.page "settings" (WebRoute.pageURL {} "settings")) else none
+def desktopControlRoute (control : Option String) (home : String) : Option WebRoute.Route :=
+  match control with
+  | some "settings" => some (.page "settings" (WebRoute.pageURL {} "settings"))
+  | some "home" => desktopHomeRoute home
+  | _ => none
 
-theorem desktopSettingsRoute_local :
-    desktopControlRoute (some "settings") = some (.page "settings" "foafnaut:settings") ∧
-    desktopPageName "foafnaut:settings" = some "settings" := by decide
+theorem desktopSettingsRoute_local (home : String) :
+    desktopControlRoute (some "settings") home = some (.page "settings" "foafnaut:settings") ∧
+    desktopPageName "foafnaut:settings" = some "settings" := by
+  constructor
+  · rfl
+  · decide
 
-theorem desktopSettingsRoute_only_control (control : Option String) (h : control ≠ some "settings") :
-    desktopControlRoute control = none := by
-  simp [desktopControlRoute, h]
+theorem desktopHomeRoute_only_initial (home target : String)
+    (h : desktopControlRoute (some "home") home = some (.navigate target)) :
+    home = target := by
+  simp only [desktopControlRoute, desktopHomeRoute] at h
+  split at h <;> simp_all
 
 private def tlsChoiceLabel : Net.TlsSetting.Provider → String
   | .nativeRustls => "Lean HTTP/1.1 and native rustls"

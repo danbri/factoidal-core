@@ -965,6 +965,11 @@ fn apply_tab_intent<'a>(
         TabChange::Open { active } => {
             let blank = Document::embedded("", document::BLANK_URL);
             let mut open = Tab::new(engine.session()?, blank, Some(0), true, viewport)?;
+            if let Some(initial) = tabs.first().and_then(|tab| tab.browser.as_ref())
+                && let Some(browser) = &mut open.browser
+            {
+                browser.home.clone_from(&initial.home);
+            }
             if let Some(destination) = tab.destination
                 && let Some(browser) = &mut open.browser
             {
@@ -1840,6 +1845,32 @@ throw new Error('startup fixture');
         )?;
         assert_eq!(browser.command(&mut loaded.session, 8)?["page"], "settings");
         assert_eq!(browser.command(&mut loaded.session, 6)?["url"], URL);
+        for kind in [2, 4] {
+            let outcome = browser
+                .address_input(
+                    &mut loaded.session,
+                    "foafnaut:settings",
+                    "foafnaut:settings",
+                    &Event {
+                        kind,
+                        a: 104,
+                        b: 40,
+                        ..Event::default()
+                    },
+                    &clipboard,
+                )?
+                .expect("Home toolbar control");
+            if kind == 4 {
+                assert_eq!(outcome.destination.expect("Home destination").url, URL);
+            }
+        }
+        let home = loaded.session.call(
+            "",
+            &json!({"op":"shellRoute","address":":home","home":URL,"base":"foafnaut:settings"}),
+            [1, 1],
+        )?;
+        assert_eq!(home["url"], URL);
+        assert_eq!(home["route"], "navigate");
         Ok(())
     }
 

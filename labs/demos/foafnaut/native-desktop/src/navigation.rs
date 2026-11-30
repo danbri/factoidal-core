@@ -63,6 +63,7 @@ pub struct Browser {
     tabs: Value,
     active: usize,
     navigation: Value,
+    pub home: String,
 }
 
 impl Browser {
@@ -81,6 +82,7 @@ impl Browser {
             tabs: json!([{}]),
             active: 0,
             navigation: Value::Null,
+            home: url.to_owned(),
         };
         if let Some(shell) = browser.shell() {
             let answer = commit_focus(page, url, false, false)?;
@@ -326,7 +328,9 @@ impl Browser {
         if gesture["gesture"] != "follow" && tab.is_none() {
             return Ok(None);
         }
-        let Some(mut destination) = route(page, url, base_url, "href", &pressed["href"])? else {
+        let Some(mut destination) =
+            route(page, url, base_url, "href", &pressed["href"], &self.home)?
+        else {
             return Ok(None);
         };
         destination.initiator = url.to_owned();
@@ -426,7 +430,7 @@ impl Browser {
         if matches!(event.kind, 2 | 4) && event.a >= 0 && event.b >= 0 {
             let hit = page.call(
                 "",
-                &json!({"op":"shellHit","tabChanges":true,"shell":shell,"width":self.viewport[0],"x":event.a,"y":event.b}),
+                &json!({"op":"shellHit","tabChanges":true,"shell":shell,"width":self.viewport[0],"home":self.home,"x":event.a,"y":event.b}),
                 [1, 1],
             )?;
             let control = hit["control"].as_str();
@@ -507,8 +511,14 @@ impl Browser {
         } else if let Some((key, modifiers)) = field_key(event) {
             match key {
                 36 => {
-                    outcome.destination =
-                        route(page, url, base, "address", &chrome.field["address"])?;
+                    outcome.destination = route(
+                        page,
+                        url,
+                        base,
+                        "address",
+                        &chrome.field["address"],
+                        &self.home,
+                    )?;
                 }
                 53 => chrome.reset(display),
                 _ => {
@@ -635,9 +645,9 @@ fn route(
     base: &str,
     kind: &str,
     input: &Value,
+    home: &str,
 ) -> Result<Option<Destination>> {
-    let mut request =
-        json!({"op":"shellRoute","origin":"","document":document,"base":base,"files":false});
+    let mut request = json!({"op":"shellRoute","origin":"","document":document,"base":base,"files":false,"home":home});
     request[kind] = input.clone();
     let answer = page.call("", &request, [1, 1])?;
     Ok(route_destination(&answer))

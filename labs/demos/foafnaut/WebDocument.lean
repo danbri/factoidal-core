@@ -1305,7 +1305,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let menu := WebShell.opensMenu control (str request "how" "tap") (request.field? "touch" == some (.bool true))
     let stop := WebShell.navigationControl shell control
     let navigation := if stop.isEmpty then [] else [("navigationAction",.string stop)]
-    let destination := match WebShell.desktopControlRoute control with
+    let destination := match WebShell.desktopControlRoute control (str request "home") with
       | some route => [("destination", WebShell.routeJson route)]
       | none => []
     return some (JSON.Json.object ([("control",match control with
@@ -1422,6 +1422,9 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
       | _ => match request.field? "document" with
         | some (.string document) => WebRoute.routeAddressFromDocument site document (str request "base") (str request "href")
         | _ => WebRoute.routeAddress site (str request "base") (str request "href")
+    let route := match route with
+      | .command "home" "" => (WebShell.desktopHomeRoute (str request "home")).getD route
+      | _ => route
     return some (WebShell.routeJson route).toString
   -- Words typed in the address bar (owner, 2026-11-16: no default search engine). The page
   -- `foafnaut:search/WORDS`, from the stored `resources` and the open `tabs` the host passes:
