@@ -3,8 +3,8 @@
 set -euo pipefail
 
 if [[ $# != 1 && ( $# != 2 || $2 != --browser ) &&
-      ( $# != 3 || $2 != --controls || ! $3 =~ ^[0-9a-f]{40}$ ) ]]; then
-  echo "Usage: $0 UNPACKED_LINUX_CI_BUNDLE [--browser | --controls SOURCE_SHA]" >&2
+      ( $# != 3 || ($2 != --controls && $2 != --tabs) || ! $3 =~ ^[0-9a-f]{40}$ ) ]]; then
+  echo "Usage: $0 UNPACKED_LINUX_CI_BUNDLE [--browser | --controls SOURCE_SHA | --tabs SOURCE_SHA]" >&2
   exit 2
 fi
 if [[ ! -f /run/.containerenv && ! -f /.dockerenv ]]; then
@@ -20,7 +20,7 @@ lab=$(cd -- "$(dirname -- "$0")" && pwd -P)
 bundle=$(cd -- "$1" && pwd -P)
 shift
 (cd "$bundle" && sha256sum -c SHA256SUMS)
-if [[ ${1:-} == --controls ]]; then
+if [[ ${1:-} == --controls || ${1:-} == --tabs ]]; then
   for marker in engine-source-commit.txt host-source-commit.txt; do
     if [[ $(cat "$bundle/$marker") != "$2" ]]; then
       echo "The bundle has the wrong $marker for $2" >&2
@@ -102,6 +102,11 @@ assert_refused "https://$wrong:8443/index.html" "incorrect TLS hostname refused"
 install -d -m 700 -o nobody -g nogroup "$scratch/runtime"
 export XDG_RUNTIME_DIR="$scratch/runtime"
 export XDG_CACHE_HOME="$scratch/runtime"
+if [[ ${1:-} == --tabs ]]; then
+  "${as_guest[@]}" xvfb-run -a -s '-screen 0 800x600x24' \
+    python3 "$lab/smoke-linux-controls.py" "$bundle" "https://$name:8443/controls.html" --tabs
+  exit
+fi
 if [[ ${1:-} == --controls ]]; then
   "${as_guest[@]}" xvfb-run -a -s '-screen 0 800x600x24' \
     python3 "$lab/smoke-linux-controls.py" "$bundle" "https://$name:8443/controls.html"

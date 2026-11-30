@@ -37,3 +37,11 @@ software Vulkan. The bundled pixel and typography unit suites, shell
 argument and syntax checks, synthetic pixel and profile predicates, and a
 local server probe of the fixture HTML and attachment bytes pass. The
 visible replay requires the matching Linux package.
+
+The `--tabs SOURCE_SHA` mode runs independently on a package with tab
+support. It opens a blank tab with Control-T and loads a second fixture
+through the address bar. It compares the rendered tab label before and
+after navigation and verifies the content pixels after a Control-Tab
+switch, a tab-strip click and closing the active tab. The existing
+archive checksum, commit markers and isolated HTTPS trust checks also
+apply to this replay.

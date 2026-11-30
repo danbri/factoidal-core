@@ -14,7 +14,7 @@ import sys
 import tempfile
 from urllib.parse import urljoin, urlsplit
 
-from https_acceptance import CONTROL_ATTACHMENT, colour_matches, shown_frame, wait_for
+from https_acceptance import CONTROL_ATTACHMENT, colour_matches, second_page_matches, shown_frame, wait_for
 
 # Use the same X11 window lookup and input as the HTTPS navigation replay.
 spec = importlib.util.spec_from_file_location(
@@ -219,10 +219,52 @@ def check(host, log, url, scratch):
     print("PASS: unwritable download directory left the existing file and page intact")
 
 
+
+def check_tabs(host, log, first_url):
+    second_url = urljoin(first_url, "second.html")
+    initial = wait_for(host, "initial presented fixture", lambda: shown_frame(log, first_url, 0))
+    window = wait_for(host, "one Foafnaut X11 window", lambda: x11.visible_window(host))
+    x11.command("xdotool", "windowfocus", "--sync", window)
+    x11.command("xdotool", "windowsize", window, str(WIDTH), str(HEIGHT))
+    last = initial["frame"]
+
+    def visible(label, address, content):
+        nonlocal last
+        def probe():
+            frame = shown_frame(log, address, last)
+            if frame is None or (frame["width"], frame["height"]) != (WIDTH, HEIGHT):
+                return None
+            pixels = x11.pixels_of(window, WIDTH, HEIGHT)
+            return (frame["frame"], pixels) if pixels is not None and content(pixels) else None
+        last, pixels = wait_for(host, label, probe)
+        return pixels
+
+    def second_visible(data):
+        return any(second_page_matches(data, WIDTH, 3, top) for top in range(52, 80))
+
+    def second_tab_label(data):
+        return b"".join(data[(row * WIDTH + 198) * 3:(row * WIDTH + 348) * 3]
+                        for row in range(6, 24))
+
+    visible("first native tab with the fixture landmark", first_url, start_visible)
+    key("ctrl+t")
+    blank = visible("new tab displayed about:blank", "about:blank", lambda data: not start_visible(data))
+    navigate(second_url)
+    titled = visible("second tab rendered its green HTTPS landmark", second_url, second_visible)
+    assert second_tab_label(titled) != second_tab_label(blank), "the second tab label did not change"
+    key("ctrl+Tab")
+    visible("Control-Tab returned to the first document", first_url, start_visible)
+    x11.command("xdotool", "mousemove", "--window", window, "240", "16", "click", "1")
+    visible("a click selected the second document", second_url, second_visible)
+    key("ctrl+w")
+    visible("closing the active tab restored the first page", first_url, start_visible)
+    print("PASS: new tab, updated label pixels, Control-Tab, tab click and active-tab close")
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("url")
+    parser.add_argument("--tabs", action="store_true", help="replay only tab controls")
     args = parser.parse_args()
     if sys.platform != "linux" or not os.environ.get("DISPLAY") or urlsplit(args.url).scheme != "https":
         parser.error("run in the isolated Xvfb display with the HTTPS fixture URL")
@@ -234,6 +276,9 @@ def main():
         scratch = Path(work)
         bundle = args.bundle.resolve()
         with launch(bundle, args.url, scratch, "controls") as (host, log):
+            if args.tabs:
+                check_tabs(host, log, args.url)
+                return
             check(host, log, args.url, scratch)
         with launch(bundle, args.url, scratch, "restart") as (host, log):
             wait_for(host, "restarted native page", lambda: shown_frame(log, args.url, 0))
