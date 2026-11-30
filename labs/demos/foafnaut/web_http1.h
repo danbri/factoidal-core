@@ -20,6 +20,23 @@ char *web_http1_start(const char *wire_json, uint32_t body_limit,
 char *web_http1_receive(web_http1 *exchange, const uint8_t *bytes,
                        uint32_t len, uint32_t eof, uint8_t **body, uint32_t *body_len);
 
+enum web_http1_stream_action {
+  WEB_HTTP1_STREAM_RECEIVE = 0,
+  WEB_HTTP1_STREAM_EOF = 1,
+  WEB_HTTP1_STREAM_DRAIN = 2
+};
+
+/* Opt in to the streaming effects. The start contract is identical.
+   Use action 0 to supply bytes, 1 for EOF, or 2 to drain an effect.
+   Only "send"/"needBytes" admit input or EOF. "headers"/"body" admit
+   drain or cancellation by web_http1_free. "headers" is a final HTTP
+   head with no byte output. Only "body" returns nonempty bytes (64 KiB
+   maximum). "complete" has no byte output and closes the exchange. */
+char *web_http1_stream_start(const char *wire_json, uint32_t body_limit,
+                            web_http1 **exchange, uint8_t **request, uint32_t *request_len);
+char *web_http1_stream_step(web_http1 *exchange, const uint8_t *bytes,
+                           uint32_t len, uint32_t action, uint8_t **body, uint32_t *body_len);
+
 /* Free an aborted, failed or completed exchange on its calling thread. */
 void web_http1_free(web_http1 *exchange);
 
