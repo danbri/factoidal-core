@@ -85,13 +85,15 @@ fn start_fixture(
     html: &'static str,
     size: [u32; 2],
 ) -> Result<Value, Box<dyn Error>> {
-    start_document(
+    let turn = start_document(
         page,
         &Document::embedded(html, URL),
         1,
         Viewport::unscaled(size),
     )?
-    .ok_or_else(|| "the engine declined to run the fixture scripts".into())
+    .ok_or("the engine declined to run the fixture scripts")?;
+    check_turn(&turn)?;
+    Ok(turn)
 }
 
 fn start_document(
@@ -122,15 +124,55 @@ fn start_document(
     viewport.apply_script_viewport(&mut start);
     viewport.apply_script_layout(document, &mut start);
     let turn = document.request(page, &start, viewport.size)?;
-    check_turn(&turn)?;
+    validate_turn(&turn)?;
     Ok(Some(turn))
 }
 
-fn check_turn(turn: &Value) -> Result<(), Box<dyn Error>> {
-    if turn["session"].as_u64().is_none() || turn["errors"] != json!([]) {
-        return Err(format!("script turn failed: {turn}").into());
+fn validate_turn(turn: &Value) -> Result<(), Box<dyn Error>> {
+    let string_list = |key: &str| {
+        turn[key]
+            .as_array()
+            .is_some_and(|items| items.iter().all(Value::is_string))
+    };
+    let changed = turn["changed"].as_bool();
+    if turn.get("error").is_some()
+        || turn["session"].as_u64().is_none()
+        || turn["clock"].as_u64().is_none()
+        || !turn
+            .get("nextWake")
+            .is_some_and(|wake| wake.is_null() || wake.as_u64().is_some())
+        || changed.is_none()
+        || !string_list("logs")
+        || !string_list("errors")
+        || match turn.get("commands") {
+            Some(commands) => !commands.is_array(),
+            None => changed == Some(true),
+        }
+    {
+        return Err("malformed engine script turn".into());
     }
     Ok(())
+}
+
+// Explicit smoke fixtures require the page script to finish without an error.
+fn check_turn(turn: &Value) -> Result<(), Box<dyn Error>> {
+    validate_turn(turn)?;
+    if turn["errors"] != json!([]) {
+        return Err(format!("script fixture reported errors: {}", turn["errors"]).into());
+    }
+    Ok(())
+}
+
+fn report_page_errors(url: &str, turn: &Value) {
+    if turn["errors"]
+        .as_array()
+        .is_some_and(|errors| !errors.is_empty())
+    {
+        eprintln!(
+            "{}",
+            json!({"type":"foafnaut-native-page-errors","url":url,"errors":turn["errors"]})
+        );
+    }
 }
 
 // The engine gives both numbers in its own clock. The host only maps elapsed
@@ -195,7 +237,7 @@ impl Wake {
             }),
             size,
         )?;
-        check_turn(&turn)?;
+        validate_turn(&turn)?;
         self.observe(&turn)?;
         Ok(Some(turn))
     }
@@ -216,6 +258,7 @@ fn check_timer(engine: &Engine) -> Result<(), Box<dyn Error>> {
     loop {
         std::thread::sleep(wake.wait());
         if let Some(turn) = wake.advance(&mut page, &start["session"], SIZE)? {
+            check_turn(&turn)?;
             if turn["logs"] == json!(["timer fired"]) && wake.due.is_none() {
                 return Ok(());
             }
@@ -310,6 +353,7 @@ fn check_audio(library: &Path) -> Result<(), Box<dyn Error>> {
         }
         std::thread::sleep(wake.wait());
         if let Some(next) = wake.advance(&mut page, &start["session"], SIZE)? {
+            check_turn(&next)?;
             turn = next;
         }
     }
@@ -775,7 +819,13 @@ struct Tab<'a> {
     viewport: Viewport,
 }
 
-fn page_scripting(initial: Option<Value>) -> Result<(ScriptWake, Value), Box<dyn Error>> {
+fn page_scripting(
+    initial: Option<Value>,
+    url: &str,
+) -> Result<(ScriptWake, Value), Box<dyn Error>> {
+    if let Some(turn) = &initial {
+        report_page_errors(url, turn);
+    }
     let wake = initial
         .as_ref()
         .map(|turn| Wake::new(turn).map(|wake| (turn["session"].clone(), wake)))
@@ -814,7 +864,7 @@ impl<'a> Tab<'a> {
         let page_size = browser.as_ref().map_or(Ok(viewport.size), |browser| {
             browser.page_size(&mut page, viewport.size)
         })?;
-        let (scripting, commands) = page_scripting(start_document(
+        let initial = start_document(
             &mut page,
             &document,
             details.scripts,
@@ -822,7 +872,8 @@ impl<'a> Tab<'a> {
                 size: page_size,
                 ..viewport
             },
-        )?)?;
+        )?;
+        let (scripting, commands) = page_scripting(initial, &document.url)?;
         Ok(Self {
             page,
             browser,
@@ -866,8 +917,9 @@ impl<'a> Tab<'a> {
                 viewport.apply_script_layout(&self.document, &mut request);
             }
             let resize = self.page.call("", &request, page_size)?;
-            check_turn(&resize)?;
+            validate_turn(&resize)?;
             wake.observe(&resize)?;
+            report_page_errors(&self.document.url, &resize);
             if let Some(updated) = resize.get("commands") {
                 self.commands = updated.clone();
             }
@@ -1238,8 +1290,9 @@ fn show_document<'a>(
                         }),
                         size,
                     )?;
-                    check_turn(&turn)?;
+                    validate_turn(&turn)?;
                     wake.observe(&turn)?;
+                    report_page_errors(&document.url, &turn);
                     if let Some(updated) = turn.get("commands") {
                         *commands = updated.clone();
                         dirty = true;
@@ -1300,8 +1353,9 @@ fn show_document<'a>(
                 last_pointer = Some(hit);
             }
             let turn = page.call("", &request, size)?;
-            check_turn(&turn)?;
+            validate_turn(&turn)?;
             wake.observe(&turn)?;
+            report_page_errors(&document.url, &turn);
             if let Some(updated) = turn.get("commands") {
                 *commands = updated.clone();
                 dirty = true;
@@ -1321,20 +1375,22 @@ fn show_document<'a>(
         {
             let serial = load.serial;
             *pending = None;
-            let result = result.and_then(|mut next| {
-                // The window may have been resized while the transfer was pending.
-                let details = next.document.describe(&mut next.session, size)?;
-                let page_size = browser.page_size(&mut next.session, size)?;
-                let viewport = Viewport {
-                    size: page_size,
-                    backing_scale,
-                };
-                let scripting =
-                    start_document(&mut next.session, &next.document, details.scripts, viewport)?;
-                Ok((next, page_scripting(scripting)?, details.tab_title))
-            });
             match result {
-                Ok((mut next, initial_scripting, tab_title)) => {
+                Ok(mut next) => {
+                    // The window may have been resized while the transfer was pending.
+                    let details = next.document.describe(&mut next.session, size)?;
+                    let page_size = browser.page_size(&mut next.session, size)?;
+                    let viewport = Viewport {
+                        size: page_size,
+                        backing_scale,
+                    };
+                    let initial = start_document(
+                        &mut next.session,
+                        &next.document,
+                        details.scripts,
+                        viewport,
+                    )?;
+                    let initial_scripting = page_scripting(initial, &next.document.url)?;
                     if !browser.finish_navigation(
                         page,
                         serial,
@@ -1353,7 +1409,7 @@ fn show_document<'a>(
                     window.set_history(browser.history.can_back, browser.history.can_forward);
                     *document = next.document;
                     *page = next.session;
-                    *title = tab_title;
+                    *title = details.tab_title;
                     (*scripting, *commands) = initial_scripting;
                     wheel_motion = None;
                     dirty = true;
@@ -1374,10 +1430,12 @@ fn show_document<'a>(
         }
         if let Some((session, wake)) = scripting.as_mut()
             && let Some(turn) = wake.advance(page, session, size)?
-            && let Some(updated) = turn.get("commands")
         {
-            *commands = updated.clone();
-            dirty = true;
+            report_page_errors(&document.url, &turn);
+            if let Some(updated) = turn.get("commands") {
+                *commands = updated.clone();
+                dirty = true;
+            }
         }
         if let Some(tab) = tab_intent {
             use navigation::TabChange;
@@ -1461,6 +1519,7 @@ fn show_or_check<'a>(
             "url": document.url,
             "scriptRan": first.is_some(),
             "logs": first.as_ref().map(|turn| &turn["logs"]),
+            "errors": first.as_ref().map(|turn| &turn["errors"]),
             "stylesheets": document.stylesheet_count(),
             "externalScripts": document.scripts.len(),
             "images": document.image_count(),
@@ -1574,6 +1633,121 @@ mod tests {
             assert_eq!(motion, first);
             assert_eq!(deferred.unwrap().a, delayed);
         }
+    }
+
+    #[test]
+    fn page_errors_are_diagnostics_but_bad_turns_are_rejected() {
+        let turn = json!({
+            "session":1,"clock":0,"nextWake":20,"changed":false,
+            "logs":[],"errors":["Error: ordinary page exception"]
+        });
+        assert!(validate_turn(&turn).is_ok());
+        assert!(check_turn(&turn).is_err());
+        let mut healthy = turn.clone();
+        healthy["errors"] = json!([]);
+        assert!(check_turn(&healthy).is_ok());
+        for (field, wrong) in [
+            ("session", json!(null)),
+            ("error", json!("engine failed")),
+            ("clock", json!("soon")),
+            ("nextWake", json!(-1)),
+            ("errors", json!([7])),
+            ("logs", json!(null)),
+            ("changed", json!(true)),
+            ("commands", json!({})),
+        ] {
+            let mut malformed = turn.clone();
+            malformed[field] = wrong;
+            assert!(validate_turn(&malformed).is_err(), "{field}");
+        }
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching libweb-render"]
+    fn packaged_engine_page_errors_preserve_render_timers_and_pointer() -> Result<(), Box<dyn Error>>
+    {
+        const THROWING_PAGE: &str = r#"<!doctype html>
+<style>body{margin:0} button{width:160px;height:60px}</style>
+<button id=go>Press</button><p id=status>First frame</p>
+<script>
+const status = document.getElementById('status');
+const button = document.getElementById('go');
+setTimeout(() => {
+  status.textContent = 'Timer fired';
+  throw new Error('timer fixture');
+}, 20);
+button.addEventListener('pointerdown', () => { throw new Error('pointer fixture'); });
+button.addEventListener('pointerup', () => { status.textContent = 'Pointer released'; });
+throw new Error('startup fixture');
+</script>"#;
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let document = Document::embedded(THROWING_PAGE, URL);
+        let initial = start_document(&mut page, &document, 1, Viewport::unscaled(SIZE))?
+            .expect("fixture is scripted");
+        let has_diagnostic = |turn: &Value, field: &str, message: &str| {
+            turn[field]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry.as_str().unwrap().contains(message))
+        };
+        assert!(
+            has_diagnostic(&initial, "errors", "startup fixture"),
+            "{initial}"
+        );
+        assert!(check_turn(&initial).is_err());
+        let (waking, commands) = page_scripting(Some(initial), &document.url)?;
+        let (session, mut wake) = waking.expect("page session retained");
+        let first = frame_at(&mut page, &document, &commands, SIZE)?;
+        assert!(!first["data"].as_array().unwrap().is_empty());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let timer = loop {
+            if let Some(turn) = wake.advance(&mut page, &session, SIZE)? {
+                break turn;
+            }
+            assert!(Instant::now() < deadline, "timer never became due");
+            std::thread::sleep(wake.wait());
+        };
+        assert!(has_diagnostic(&timer, "logs", "timer fixture"), "{timer}");
+        report_page_errors(&document.url, &timer);
+        let after_timer = frame_at(&mut page, &document, &timer["commands"], SIZE)?;
+        assert_ne!(first["data"], after_timer["data"]);
+        let hit = page.call(
+            THROWING_PAGE,
+            &json!({
+                "op":"nodeAt","url":URL,"commands":timer["commands"],"x":20,"y":20
+            }),
+            SIZE,
+        )?;
+        let node = hit["node"].as_u64().ok_or("pointer fixture has no hit")?;
+        let mut pointer = |kind, buttons| -> Result<Value, Box<dyn Error>> {
+            let turn = page.call(
+                "",
+                &json!({
+                    "op":"scriptSession","action":"pointer","session":session,"kind":kind,
+                    "node":node,"button":0,"buttons":buttons,"pointerType":"mouse","x":20,"y":20
+                }),
+                SIZE,
+            )?;
+            validate_turn(&turn)?;
+            wake.observe(&turn)?;
+            report_page_errors(&document.url, &turn);
+            Ok(turn)
+        };
+        let down = pointer("down", 1)?;
+        assert!(
+            ["errors", "logs"]
+                .iter()
+                .any(|field| has_diagnostic(&down, field, "pointer fixture")),
+            "{down}"
+        );
+        let up = pointer("up", 0)?;
+        check_turn(&up)?;
+        let released = frame_at(&mut page, &document, &up["commands"], SIZE)?;
+        assert_ne!(after_timer["data"], released["data"]);
+        Ok(())
     }
 
     #[test]
