@@ -728,12 +728,32 @@ def cS : Nat → Stmt → C Unit
       -- `s += v` on a local variable: the sum goes to the variable's own register (`cE`)
       let own ← match e with
         | .assign (some .add) t v => if writes n v then pure none else localReg? t
+        -- `x = a op b` on a local variable: the operator's instruction writes the variable's
+        -- register, with no copy from a temporary (issue 471). The operands are read into
+        -- their own registers first (`operand` copies one that the other operand writes), and
+        -- the instruction writes its destination only after it has its result, so a throw
+        -- leaves the variable unchanged, as the evaluator does.
+        | .assign none t (.binary op _ _) =>
+          if op == .inOp then pure none else localReg? t
         | _ => pure none
       match own with
       | some r => cE n e r
       | none =>
-        let t ← fresh
-        cE n e t
+        -- `x++` or `x--` of a local variable as a statement: one `inc` that writes the
+        -- variable's register, with the old value in a temporary that nothing reads (issue
+        -- 471). `inc` reads its source before it writes either register.
+        match e with
+        | .update _ up t =>
+          match ← localReg? t with
+          | some r =>
+            let old ← fresh
+            discard <| emit (.inc r old r up)
+          | none =>
+            let t ← fresh
+            cE n e t
+        | _ =>
+          let t ← fresh
+          cE n e t
       release base
     | .decl k ds => cDecls n k ds
     | .ret none => discard <| emit (.ret noReg)
@@ -804,10 +824,7 @@ def cS : Nat → Stmt → C Unit
       let updateAt ← here
       patchConts updateAt
       match update with
-      | some u =>
-        let t ← fresh
-        cE n u t
-        release t
+      | some u => cS n (.expr u)
       | none => pure ()
       discard <| emit (.jmp top)
       for j in jf do patch j (← here)
