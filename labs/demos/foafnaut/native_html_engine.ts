@@ -50,6 +50,9 @@ export type Inspection = {
   title:string;
   scripts:{kind:string;type:string;src:string;nodeId:number;url:string}[];
   stylesheets:{nodeId:number;url:string}[];
+  /** The engine's preflight when inspect was asked with webFontHint. */
+  mayHaveWebFonts?:boolean;
+  backgroundImages?:{key:string;url:string}[];
   /** Images that Lean wants (SVG `image`, HTML `img`), by store key; an older engine lists none for `img`. */
   images?:{key:string;url:string}[];
   /** The icon Lean chose for the tab (HTML §4.6.7.8), or null. */

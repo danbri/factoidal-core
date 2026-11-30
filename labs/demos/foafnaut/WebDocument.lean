@@ -508,6 +508,9 @@ def importEdges (text : String) : List Rendering.ImportTree.Edge :=
   if (text.toLower.splitOn "@import").length < 2 then [] else
   (Rendering.SheetReader.imports text).map fun i => { url := i.url, wrap := wrapImport i }
 
+private def inlineStylesheet (n : DOM.Node) : Bool :=
+  DOM.Dom.isHtmlElement n "style" || (n.type == .element && n.ns == some DOM.svgNS && n.lname == "style")
+
 /-- The document's sheets in `env`, in tree order, each with the URL its own URLs resolve
 against (the document's base for a `style` element, the sheet's URL for a supplied one,
 CSS Values 4 §4.5.1), with the skip points of mode `m`: a `media` that can not be read, a
@@ -522,8 +525,7 @@ def sheetsIn (m : WebAccept.Mode) (dom : DOM.Dom) (request : JSON.Json) (env : R
   let mut ds : List WebAccept.Diagnostic := []
   for id in dom.treeOrder 0 do
     let n := dom.get id
-    let inline := DOM.Dom.isHtmlElement n "style" ||
-      (n.type == .element && n.ns == some DOM.svgNS && n.lname == "style")
+    let inline := inlineStylesheet n
     if !inline && !(stylesheet n && Rendering.CSS.hasAttribute n "href") then continue
     let (active,d) ← activeSheetIn m env n id
     ds := ds ++ d
@@ -841,14 +843,32 @@ def hasHandlerAttributes (dom : DOM.Dom) : Bool :=
     n.type == .element && n.attrs.any fun a =>
       a.ns.isNone && a.lname.length > 2 && a.lname.startsWith "on" && (a.lname.drop 2).all Char.isAlpha
 
-def inspectIn (m : WebAccept.Mode) (dom : DOM.Dom) (url : String) (scripting : Bool) :
+/-- Only a preflight for `fontFaces`. SheetReader removes comments before taking
+the literal at-rule name and lowercases it. Strings and other inactive occurrences
+may produce this hint without producing a face. -/
+private def sheetMayHaveWebFonts (source : String) : Bool :=
+  source.contains '@' &&
+    ((Rendering.SheetReader.stripComments source).toLower.splitOn "@font-face").length > 1
+
+theorem sheetMayHaveWebFonts_noAtRule (source : String) (h : source.contains '@' = false) :
+    sheetMayHaveWebFonts source = false := by
+  simp [sheetMayHaveWebFonts, h]
+
+#guard sheetMayHaveWebFonts "@FONT/**/-FACE { font-family: F; src: url(f.woff2) }"
+#guard !(sheetMayHaveWebFonts "@media screen { p { font-family: F } }")
+
+def inspectIn (m : WebAccept.Mode) (dom : DOM.Dom) (url : String) (scripting : Bool)
+    (webFontHint : Bool := false) :
     Except String (JSON.Json × List WebAccept.Diagnostic) := do
   let base := baseURL dom url
   let snapshot := WebRenderScript.snapshot dom
   let mut sheets : List JSON.Json := []
   let mut ds : List WebAccept.Diagnostic := []
+  let mut mayHaveWebFonts := false
   for id in dom.treeOrder 0 do
     let n := dom.get id
+    if webFontHint && !mayHaveWebFonts && inlineStylesheet n then
+      mayHaveWebFonts := sheetMayHaveWebFonts ((dom.textContent id).getD "")
     -- The host fetches the sheets of the screen and of print: it prints the page it shows.
     if stylesheet n && Rendering.CSS.hasAttribute n "href" then
       let (fetch,d) ← fetchSheetIn m n id
@@ -873,7 +893,8 @@ def inspectIn (m : WebAccept.Mode) (dom : DOM.Dom) (url : String) (scripting : B
     ("handlers",.bool (scripting && hasHandlerAttributes dom)),
     ("stylesheets",.array sheets.reverse),("images",.array (← imageRequests dom base)),
     ("baseURL",.string base),("title",.string (documentTitle dom)),
-    ("icon",match iconURL dom base with | some url => .string url | none => .null)],ds ++ d)
+    ("icon",match iconURL dom base with | some url => .string url | none => .null)] ++
+    (if mayHaveWebFonts then [("mayHaveWebFonts",.bool true)] else []),ds ++ d)
 
 /-- The URLs of the sheets that the page's sheets import, at any depth through the sheets
 the request gives (`imported`), and that it does not give: what a host fetches next
@@ -917,21 +938,45 @@ def backgroundImageRequests (dom : DOM.Dom) (url : String) (request : JSON.Json)
   ((texts ++ given).flatMap fun (b,t) => backgroundUrlsOf b t).eraseDups.filter
     (!·.toLower.startsWith "data:") |>.take maxBackgroundImages
 
+/-- A possible font face in the sheet text already supplied by the host. -/
+private def suppliedWebFontHint (request : JSON.Json) (field : String) : Bool :=
+  match request.field? field with
+  | some (.array items) => items.any fun item =>
+    match item.field? "source" with
+    | some (.string source) => sheetMayHaveWebFonts source
+    | _ => false
+  | _ => false
+
 /-- What the host fetches for a page, in the mode of `request`. In liberal mode the answer
 has `diagnostics`, the skips (`WebAccept.Diagnostic.json`), when there are any. With sheets
 that import others, `imports`: the URLs of the imported sheets the request does not give.
-With background images in its sheets or styles, `backgroundImages` (`{key,url}`). -/
+With background images in its sheets or styles, `backgroundImages` (`{key,url}`).
+With `webFontHint: true`, `mayHaveWebFonts` says whether a sheet could contain a font-face rule. -/
 def inspect (dom : DOM.Dom) (url : String) (request : JSON.Json := .object []) : Except String JSON.Json := do
-  let (answer,ds) ← WebAccept.accept (WebAccept.mode request) fun m => inspectIn m dom url (scripting request)
+  let webFontHint := request.field? "webFontHint" == some (.bool true)
+  let (answer,ds) ← WebAccept.accept (WebAccept.mode request) fun m =>
+    inspectIn m dom url (scripting request) webFontHint
+  let needsHint := webFontHint && answer.field? "mayHaveWebFonts" != some (.bool true)
   let lacking := importsLacking dom url request
   let backgrounds := backgroundImageRequests dom url request
   let more : List (String × JSON.Json) :=
     (if lacking.isEmpty then [] else [("imports",.array (lacking.map fun u => .object [("url",.string u)]))]) ++
     (if backgrounds.isEmpty then [] else [("backgroundImages",.array (backgrounds.map fun u => .object [("key",.string u),("url",.string u)]))]) ++
-    (if ds.isEmpty then [] else [("diagnostics",WebAccept.diagnosticsJSON ds)])
+    (if ds.isEmpty then [] else [("diagnostics",WebAccept.diagnosticsJSON ds)]) ++
+    (if needsHint then
+      [("mayHaveWebFonts",.bool (suppliedWebFontHint request "resources" || suppliedWebFontHint request "imported"))]
+    else [])
   match answer with
   | .object fields => return .object (fields ++ more)
   | _ => return answer
+
+#guard ((inspect (DOM.parseHtmlDocument "<style>@FONT/**/-FACE { font-family: F; src: url(f.woff2) }</style>")
+  "https://example.test/" (.object [("webFontHint",.bool true)])).toOption.bind
+  (·.field? "mayHaveWebFonts")) == some (.bool true)
+
+#guard ((inspect (DOM.parseHtmlDocument "<p>@font-face is a CSS rule</p>")
+  "https://example.test/" (.object [("webFontHint",.bool true)])).toOption.bind
+  (·.field? "mayHaveWebFonts")) == some (.bool false)
 
 private def float (j : JSON.Json) : Except String Float :=
   match j with

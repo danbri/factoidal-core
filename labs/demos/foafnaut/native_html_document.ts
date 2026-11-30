@@ -1,6 +1,6 @@
 import {pathToFileURL} from "node:url";
 import {resolve} from "node:path";
-import {sourceBound,MAX_SOURCE_BYTES,type HTMLEngine,type HTMLResource,type ScriptTurn} from "./native_html_engine.ts";
+import {sourceBound,MAX_SOURCE_BYTES,type HTMLEngine,type HTMLResource,type Inspection,type ScriptTurn} from "./native_html_engine.ts";
 import {addEntries,noteDiagnostics,noteTurn} from "./native_console.ts";
 import {netAnswer,pinnedHTTPSBatch,type NetWire,type NetOptions,type TorRoute} from "./native_net.ts";
 import {loadSubresource,newlyListed,takeAnimated,takeTurn,loadImports} from "../../../docs/web/hub/foafnaut/page-load.mjs";
@@ -296,17 +296,12 @@ type WebFontEngine={
 uses (WebDocument.fontFaces), each with its URLs in order. The host fetches the first URL of
 each face that it can, from the page's own origin and within the size caps, and gives the bytes
 to Lean (webFontLoad), which checks the font with the font policy and holds it. A face that
-fails or is refused is left out: its text falls back to the next family, as CSS says. A page
-whose sheets have no @font-face makes no call. The answer is the request field `webFonts`. */
+fails or is refused is left out: its text falls back to the next family, as CSS says. The caller uses Lean's inspection hint to avoid a font
+query on pages without font faces. The answer is the request field `webFonts`. */
 export async function loadWebFonts(engine:WebFontEngine,url:string,source:string,resources:HTMLResource[],signal?:AbortSignal,
     imported:{url:string;source:string}[]=[]) {
   const webFonts:{url:string;sha256:string}[]=[];
   if(typeof engine.fontFaces!=="function"||typeof engine.webFontLoad!=="function")return webFonts;
-  const hasRule=(text:string)=>/@font-face/i.test(text);
-  // The sheets that @import brought count as the page's: their @font-face rules name faces too
-  // (WPT css/WOFF2 declares its reference fonts in an imported sheet; until 2026-11-24 such a
-  // face was never loaded, and its text fell back).
-  if(!hasRule(source)&&!resources.some(r=>hasRule(r.source))&&!imported.some(r=>hasRule(r.source)))return webFonts;
   // An engine from before @font-face answers "unknown document operation": no web fonts.
   let answer;
   try{answer=await engine.fontFaces(source,{url,resources,...(imported.length?{imported}:{})});}catch{return webFonts;}
@@ -511,7 +506,7 @@ export async function prepareHTML(engine:PageEngine,url:string,signal?:AbortSign
     sources.push({kind:"XSLT source",url:sheet.url,source:sheet.source},{kind:"Generated page",url:document.url,source:document.source});
   }
   const fonts=fontHost?.(document.source).catch(error=>console.error("Native HTML: fallback fonts:",String(error)));
-  const inspection=await engine.inspect(document.source,{url:document.url,...mode});
+  const inspection=await engine.inspect(document.source,{url:document.url,...mode,webFontHint:true});
   phase("inspect");
   noteDiagnostics(page,inspection,false);
   // `modules`: the page's module scripts, which the script session fetches itself (issue 1161).
@@ -588,15 +583,15 @@ export async function prepareHTML(engine:PageEngine,url:string,signal?:AbortSign
   // whose sheets import nothing costs one inspect more only if it has a sheet at all.
   const imported:{url:string;source:string}[]=[];
   // The last inspect made with the sheets in hand: it lists the background images of the sheets.
-  let sheetsInspection:{backgroundImages?:{key:string;url:string}[]}|undefined;
+  let sheetsInspection:Inspection|undefined;
   const importsNow=async()=>{
     const hasSheet=resources.length>0||/<style/i.test(document.source);
     if(!hasSheet&&!options?.commands)return;
     const before=imported.length;
     await loadImports(async(list:{url:string;source:string}[])=>{
-        const answer=await engine.inspect(document.source,{url:document.url,...mode,resources,
+        const answer=await engine.inspect(document.source,{url:document.url,...mode,resources,webFontHint:true,
           ...(list.length?{imported:list}:{}),...(options?.commands?{commands:options.commands}:{})});
-        sheetsInspection=answer as {backgroundImages?:{key:string;url:string}[]};
+        sheetsInspection=answer;
         return answer;
       },
       async(sheetURL:string)=>{navigationURL(sheetURL,document.url,document.url);return readSheet(sheetURL);},imported,
@@ -624,14 +619,18 @@ export async function prepareHTML(engine:PageEngine,url:string,signal?:AbortSign
   // the sheets for the sheets; fetched with the rules of images and given with them. An engine
   // that does not list them gets none.
   const listedImages=new Set((inspection.images??[]).map(image=>image.key));
-  const backgroundWanted=[...((inspection as {backgroundImages?:{key:string;url:string}[]}).backgroundImages??[]),...(sheetsInspection?.backgroundImages??[])]
+  const backgroundWanted=[...(inspection.backgroundImages??[]),...(sheetsInspection?.backgroundImages??[])]
     .filter(image=>!listedImages.has(image.key)&&(listedImages.add(image.key),true));
   const pageImageBytes=backgroundWanted.length?Promise.all([imageBytes,fetchImageBytes(backgroundWanted,document.url,signal,
     (imageURL,reason)=>fetchFailed("background image",imageURL,`image not read: ${reason}`,"background colour shown"),engine as SubresourceEngine)])
     .then(([a,b])=>[...a,...b]):imageBytes;
   pageImageBytes.catch(()=>{});
   // Stylesheet discovery is complete. Start fonts while images and the tab icon arrive.
-  const webFontsReading=loadWebFonts(engine as WebFontEngine,document.url,document.source,resources,signal,imported);
+  // Older engines can still plan fonts after the existing stylesheet inspection.
+  const mayHaveWebFonts=(sheetsInspection??inspection).mayHaveWebFonts??(sheetsInspection!==undefined);
+  const webFontsReading=mayHaveWebFonts
+    ?loadWebFonts(engine as WebFontEngine,document.url,document.source,resources,signal,imported)
+    :Promise.resolve([]);
   webFontsReading.catch(()=>{});
   const later=imagesAfterFirstFrame&&!(scripted&&scriptHost)&&((inspection.images??[]).length>0||backgroundWanted.length>0);
   let revision=0,imagesPending=later,imagesStarted=!later;

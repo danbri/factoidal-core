@@ -256,6 +256,38 @@ impl Session<'_> {
     }
 }
 
+impl Session<'_> {
+    pub fn load_web_font(&mut self, bytes: &[u8], sha256: &str) -> Result<()> {
+        type LoadWebFont = unsafe extern "C" fn(
+            *mut c_void,
+            *const u8,
+            u32,
+            *const c_char,
+            *const c_char,
+            u32,
+        ) -> *mut c_char;
+
+        let address = self.engine.library.symbol(c"web_session_font_call_bin")?;
+        let length = u32::try_from(bytes.len())?;
+        let sha256 = CString::new(sha256)?;
+        // SAFETY: this session and the buffers stay live until the C shim copies
+        // the bytes. The family's URL binding comes from the document layout.
+        let result = unsafe {
+            let load = std::mem::transmute::<*mut c_void, LoadWebFont>(address.as_ptr());
+            load(
+                self.handle.as_ptr(),
+                bytes.as_ptr(),
+                length,
+                c"".as_ptr(),
+                sha256.as_ptr(),
+                2,
+            )
+        };
+        self.engine.read_answer(result)?;
+        Ok(())
+    }
+}
+
 impl Drop for Session<'_> {
     fn drop(&mut self) {
         // SAFETY: this is the only owner of the session and the engine is still loaded.
