@@ -87,19 +87,51 @@ an object shared between threads). CPU time (user, 20 million iterations, three 
 | before `a834b9d38` (2026-11-27 04:11 build) | 1,299 | 1.85, 1.84, 2.16 |
 | `main` `92fc7ebec` (has `a834b9d38`) | 1,402 | 3.41, 3.64, 3.56 |
 | branch, compiler change of section 2 | 794 | 1.72, 1.75, 2.07 |
+| branch, with the repair below (`89c925345`), idle machine, 5 runs | 743 | 1.05 to 1.22, median 1.10 |
+
+The same 5-run set on the idle machine gave `main` 3.34 to 3.75 s (median 3.50) and the branch
+before the repair 1.71 to 1.95 s (median 1.79).
 
 So on `main` a register-machine step takes about 1.9 times as long as before `a834b9d38`.
 
-Repair: the code is compiled when the function is resolved or decoded again, with `Thunk.pure`,
-which the runtime does not mark. Code decoded with the realm is then part of the closed value
-`LeanJS.prepare`. Cost: the compile work at realm decode that `a834b9d38` had removed (875 to 794
-million instructions of the decode, measured then).
+Repair (`89c925345`): the code is compiled when the function is resolved or decoded again, with
+`Thunk.pure` (`lean_thunk_pure` sets a single-thread header and marks nothing). Code decoded with
+the realm is then part of the closed value `LeanJS.prepare`.
+
+- Cost, engine start (`realm-decode-bench 1`, module start and realm decode): 988,432,825 to
+  1,074,330,247 instructions (+8.7%), once for each engine.
+- Corpus, user CPU of `leanjs run` (least of 5 interleaved), branch with the repair against `main`:
+  acorn 0.886, immutable 0.780, lodash 0.740, marked 0.818, pako 0.721.
+- Corpus instructions, branch with the repair against `main` without LTO (LTO, section 2 and the
+  repair together): acorn -7.4%, immutable -10.5%, lodash -8.0%, marked -6.9%, pako -7.6%. Same
+  answers.
+- Test262 `test/language`: identical lists with the machine on, off and tier 1 off.
 
 Rule for later work: a value that the register machine reads at each step must not come from a
 forced `Thunk.mk` (or anything else the runtime marks as shared). Measure CPU time as well as
 instructions when a change touches how a hot object is made.
 
-## 5. What is left in a step
+## 5. Pages on the Linux rig
+
+Engines built here with `build-web-render.sh --native`: `a834b9d38` (the JavaScript engine of
+`main`, which has not changed it since), branch `f5aae8216` (compiler change, lazy compile) and
+branch `89c925345` (compiler change and the repair). Host `run_html.ts` of `89c925345` for all
+three, `--watch-sweep 8 --perf-summary --engine-mode tasks`, 7 interleaved rounds, idle machine.
+
+| | `a834b9d38` | `f5aae8216` | `89c925345` |
+|---|---|---|---|
+| Particle Rex timer turn p50, median of 7, ms | 26.3 | 26.8 | 26.5 |
+| Particle Rex timer turn p95, median, ms | 41.6 | 41.3 | 42.0 |
+| Particle Rex start turn, median (min to max), ms | 491.6 (428.8 to 587.9) | 483.4 (445.9 to 587.3) | 534.7 (486.5 to 624.2) |
+| spinal-tap-sparql start turn, ms | 240.5 (214.1 to 297.6) | 242.6 (229.5 to 261.2) | 242.0 (222.3 to 320.1) |
+| foaf-explorer start turn, ms | 127.2 (121.9 to 181.7) | 146.3 (129.9 to 160.0) | 146.2 (139.2 to 190.3) |
+
+No change that this method can see. Particle Rex's timer turns are mostly canvas calls to the
+host and functions that run in the evaluator (record of 2026-11-27); the register machine is a
+small part of them. The page result of the repair is therefore its absence of cost: the start
+turns stay inside the spread.
+
+## 6. What is left in a step
 
 The 41-instruction head and the operand handling are the cost of the present representation:
 `Instr` operands are `Nat` fields (an object pointer each, with reference count tests), `pc` and
