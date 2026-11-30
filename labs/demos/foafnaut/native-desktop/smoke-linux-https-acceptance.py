@@ -13,7 +13,8 @@ from urllib.parse import urljoin, urlsplit
 
 
 WIDTH, HEIGHT = 480, 240
-FIRST = ((140, 30, (176, 48, 48)), (75, 85, (32, 80, 160)))
+LINK_X, LINK_Y = 165, 45
+FIRST = ((LINK_X, LINK_Y, (176, 48, 48)), (75, 85, (32, 80, 160)))
 SECOND = ((140, 30, (40, 112, 64)),)
 
 
@@ -113,7 +114,7 @@ def second_page_matches(window, top):
     )
 
 
-def check(host, log, first_url):
+def check(host, log, first_url, browser):
     second_url = urljoin(first_url, "second.html")
     first = wait_for(host, "first HTTPS frame", lambda: shown_frame(log, first_url, 0))
     window = wait_for(host, "Foafnaut window", lambda: visible_window(host))
@@ -121,11 +122,15 @@ def check(host, log, first_url):
         top = wait_for(host, "red linked stylesheet and blue image pixels", lambda: first_page_top(window))
     except RuntimeError as error:
         raise RuntimeError(f"{error}\nVisible palette: {window_palette(window)}") from error
+    # Lean supplies a link region for the whole styled block, including its empty corner.
     command("xdotool", "windowfocus", "--sync", window,
-            "mousemove", "--window", window, "15", str(top + 9), "click", "1")
+            "mousemove", "--window", window, str(LINK_X), str(top + LINK_Y), "click", "1")
     second = wait_for(host, "second HTTPS frame", lambda: shown_frame(log, second_url, first))
     wait_for(host, "green second-page stylesheet pixel", lambda: second_page_matches(window, top) or None)
-    command("xdotool", "key", "alt+Left")
+    if browser:
+        command("xdotool", "mousemove", "--window", window, "18", "18", "click", "1")
+    else:
+        command("xdotool", "key", "alt+Left")
     back = wait_for(host, "Back HTTPS frame", lambda: shown_frame(log, first_url, second))
     wait_for(host, "restored red and blue pixels", lambda: first_page_top(window))
     print(f"PASS: native HTTPS stylesheet, image, click and Back at frames {first}, {second}, {back}")
@@ -151,7 +156,7 @@ def main():
             stdout=output, stderr=subprocess.STDOUT,
         ) as host:
             try:
-                check(host, log, args.first_url)
+                check(host, log, args.first_url, args.browser)
             except (RuntimeError, subprocess.SubprocessError) as error:
                 parser.exit(1, f"{error}\n{log.read_text(errors='replace')}")
             finally:
