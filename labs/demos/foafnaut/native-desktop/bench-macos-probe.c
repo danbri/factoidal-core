@@ -114,6 +114,12 @@ int probe_permissions(void) {
   return CGPreflightScreenCaptureAccess() && CGPreflightPostEventAccess();
 }
 
+double probe_window_width_points(pid_t pid) {
+  CGWindowID id;
+  CGRect bounds;
+  return window_for_pid(pid, &id, &bounds) ? bounds.size.width : 0;
+}
+
 int probe_frame(pid_t pid, unsigned char *rgba, size_t capacity, size_t *width, size_t *height) {
   CGWindowID id;
   CGRect bounds;

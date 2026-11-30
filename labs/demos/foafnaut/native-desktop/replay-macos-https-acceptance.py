@@ -2,7 +2,7 @@
 """Verify and replay an Apple Silicon Foafnaut archive against the HTTPS fixture."""
 
 import argparse
-from ctypes import CDLL, POINTER, c_int, c_size_t, c_ubyte
+from ctypes import CDLL, POINTER, c_double, c_int, c_size_t, c_ubyte
 import hashlib
 import json
 import os
@@ -21,7 +21,14 @@ from https_acceptance import LINK_X, LINK_Y, find_page_top, second_page_matches,
 
 RELEASE_SET = "foafnaut-native-darwin-arm64"
 NATIVE_PATH = "/usr/bin:/bin"
-FRAME_WIDTH, FRAME_HEIGHT = 480, 240
+MAX_FRAME_PIXELS = 16 * 1024 * 1024
+
+
+def backing_scale(backing_width, point_width):
+    scale = round(backing_width / point_width) if point_width > 0 else 0
+    if scale < 1 or abs(backing_width - point_width * scale) > 1:
+        raise RuntimeError("Quartz window width does not match the native backing scale")
+    return scale
 
 
 def sha256(path):
@@ -55,17 +62,33 @@ class Quartz:
         self.library.probe_permissions.restype = c_int
         if not self.library.probe_permissions():
             raise RuntimeError("the desktop terminal needs Screen Recording and Accessibility access")
+        self.library.probe_window_width_points.argtypes = (c_int,)
+        self.library.probe_window_width_points.restype = c_double
         self.library.probe_frame.argtypes = (
             c_int, POINTER(c_ubyte), c_size_t, POINTER(c_size_t), POINTER(c_size_t),
         )
         self.library.probe_frame.restype = c_int
         self.library.probe_click_pixel.argtypes = (c_int, c_size_t, c_size_t, c_size_t, c_size_t)
         self.library.probe_click_pixel.restype = c_int
-        self.rgba = (c_ubyte * (2048 * 2048 * 4))()
+        self.rgba = (c_ubyte * 0)()
+
+    def scale(self, pid, frame):
+        points = self.library.probe_window_width_points(pid)
+        return backing_scale(frame["width"], points) if points else None
+
+    def reserve_pixels(self, pixels):
+        if pixels > MAX_FRAME_PIXELS:
+            raise RuntimeError("Quartz window exceeds the replay's capture limit")
+        if pixels * 4 > len(self.rgba):
+            self.rgba = (c_ubyte * (pixels * 4))()
 
     def capture(self, pid, frame):
+        # Leave room above the engine's viewport for the native title bar.
+        self.reserve_pixels(frame["width"] * (frame["height"] + 64))
         width, height = c_size_t(), c_size_t()
         if not self.library.probe_frame(pid, self.rgba, len(self.rgba), width, height):
+            if width.value == frame["width"]:
+                self.reserve_pixels(width.value * height.value)
             return None
         width, height = width.value, height.value
         if width != frame["width"] or height < frame["height"]:
@@ -83,9 +106,7 @@ def check(host, log, fixture, quartz):
 
     def frame(label, url, after):
         record = wait_for(host, label, lambda: shown_frame(log, url, after))
-        scale, remainder = divmod(record["width"], FRAME_WIDTH)
-        if remainder or not scale or record["height"] != FRAME_HEIGHT * scale:
-            raise RuntimeError("the fixture requires the native default 480 × 240 point content area")
+        scale = wait_for(host, f"{label} backing scale", lambda: quartz.scale(host.pid, record))
         return record, scale
 
     def first_page(record, scale):
