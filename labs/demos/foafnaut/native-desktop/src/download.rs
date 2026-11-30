@@ -22,6 +22,7 @@ pub struct Download {
 enum Data {
     Buffered(Vec<u8>),
     Staged(StagedFile),
+    Failed(io::Error),
 }
 
 impl Download {
@@ -33,6 +34,14 @@ impl Download {
         }
     }
 
+    pub fn failed(name: String, url: String, error: io::Error) -> Self {
+        Self {
+            name,
+            url,
+            data: Data::Failed(error),
+        }
+    }
+
     pub fn save(self) -> io::Result<()> {
         let (path, count) = match self.data {
             Data::Buffered(bytes) => (
@@ -40,6 +49,7 @@ impl Download {
                 bytes.len(),
             ),
             Data::Staged(file) => (file.publish(&self.name)?, file.count),
+            Data::Failed(error) => return Err(error),
         };
         println!(
             "{}",
@@ -52,7 +62,7 @@ impl Download {
     pub fn buffered_bytes(&self) -> Option<&[u8]> {
         match &self.data {
             Data::Buffered(bytes) => Some(bytes),
-            Data::Staged(_) => None,
+            Data::Staged(_) | Data::Failed(_) => None,
         }
     }
 }
@@ -101,6 +111,10 @@ impl DownloadWriter {
             url: self.url,
             data: Data::Staged(self.data),
         }
+    }
+
+    pub fn fail(self, error: io::Error) -> Download {
+        Download::failed(self.name, self.url, error)
     }
 }
 
@@ -239,6 +253,22 @@ mod tests {
             pending.chunk(b"incomplete")?;
             assert_eq!(fs::read_dir(&directory)?.count(), 4);
             drop(pending);
+            assert_eq!(fs::read_dir(&directory)?.count(), 3);
+
+            let url = "https://example.net/data.bin";
+            let mut pending =
+                DownloadWriter::start(Some(&directory), "data.bin".into(), url.into())?;
+            pending.chunk(b"incomplete")?;
+            pending.data.file = File::open(&pending.data.path)?;
+            let error = pending
+                .chunk(b"cannot write to a read-only descriptor")
+                .unwrap_err();
+            let os_error = error.raw_os_error();
+            let failed = pending.fail(error);
+            assert_eq!(failed.name, "data.bin");
+            assert_eq!(failed.url, url);
+            assert_eq!(failed.save().unwrap_err().raw_os_error(), os_error);
+            assert_eq!(fs::read(directory.join("data.bin"))?, b"existing");
             assert_eq!(fs::read_dir(&directory)?.count(), 3);
             Ok(())
         })();

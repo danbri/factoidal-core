@@ -235,9 +235,14 @@ async fn finish_stream(
             }))
         }
         DownloadDecision::Save { name } => {
-            let mut writer = DownloadWriter::start(directory, name, url)?;
+            let mut writer = match DownloadWriter::start(directory, name.clone(), url.clone()) {
+                Ok(writer) => writer,
+                Err(error) => return Ok(Navigation::Download(Download::failed(name, url, error))),
+            };
             while let Some(chunk) = body.chunk().await? {
-                writer.chunk(&chunk)?;
+                if let Err(error) = writer.chunk(&chunk) {
+                    return Ok(Navigation::Download(writer.fail(error)));
+                }
             }
             Ok(Navigation::Download(writer.finish()))
         }
@@ -594,6 +599,84 @@ mod tests {
         if directory.exists() {
             std::fs::remove_dir_all(&directory)?;
         }
+        checked?;
+        peer.join()
+            .map_err(|_| io::Error::other("fixture peer panicked"))??;
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE and FOAFNAUT_TEST_STREAM_ENGINE to the native fixtures"]
+    fn packaged_streamed_download_staging_failure_stays_a_download() -> Result<()> {
+        use std::io::{self, BufRead as _, BufReader, Write as _};
+        use std::net::TcpListener;
+        use std::thread;
+        use std::time::SystemTime;
+
+        let policy = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing policy engine")?;
+        let codec =
+            std::env::var_os("FOAFNAUT_TEST_STREAM_ENGINE").ok_or("missing codec engine")?;
+        let engine = crate::engine::Engine::open(Path::new(&policy))?;
+        let library = crate::engine::Library::open(Path::new(&codec))?;
+        let binding = Http1Stream::load(&library)?;
+        let mut session = engine.session()?;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let address = listener.local_addr()?;
+        let worker = SocketWorker::launch_fixture(address)?;
+        let peer = thread::spawn(move || -> io::Result<()> {
+            let (mut socket, _) = listener.accept()?;
+            socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+            let mut reader = BufReader::new(&mut socket);
+            let mut line = String::new();
+            reader.read_line(&mut line)?;
+            assert_eq!(line, "GET /attachment HTTP/1.1\r\n");
+            while line != "\r\n" {
+                line.clear();
+                if reader.read_line(&mut line)? == 0 {
+                    return Err(io::Error::other("incomplete fixture request"));
+                }
+            }
+            socket.set_write_timeout(Some(Duration::from_secs(3)))?;
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=data.bin\r\nContent-Length: 4\r\n\r\n\0\xff\0*")
+        });
+
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)?
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "foafnaut-staging-failure-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&directory)?;
+        let existing = directory.join("data.bin");
+        let blocked = existing.join("not-a-directory");
+        let url = format!("http://93.184.216.34:{}/attachment", address.port());
+        let checked = (|| -> Result<()> {
+            std::fs::write(&existing, b"existing")?;
+            let Navigation::Download(download) = pollster::block_on(stream_navigation(
+                &mut session,
+                &binding,
+                &worker,
+                &url,
+                "",
+                false,
+                Some(&blocked),
+            ))?
+            else {
+                return Err("the attachment was treated as a document".into());
+            };
+            assert_eq!(download.url, url);
+            assert_eq!(download.name, "data.bin");
+            assert_eq!(download.buffered_bytes(), None);
+            assert_eq!(
+                download.save().unwrap_err().kind(),
+                io::ErrorKind::NotADirectory
+            );
+            assert_eq!(std::fs::read(&existing)?, b"existing");
+            assert_eq!(std::fs::read_dir(&directory)?.count(), 1);
+            Ok(())
+        })();
+        std::fs::remove_dir_all(&directory)?;
         checked?;
         peer.join()
             .map_err(|_| io::Error::other("fixture peer panicked"))??;
