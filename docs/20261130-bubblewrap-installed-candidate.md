@@ -50,3 +50,14 @@ window or modifying the files. The exact d7 source lists all 21 probes.
 A two-test libtest fixture confirmed that exact multi-test selection runs
 each named test and skips an unrelated ignored test. Full acceptance awaits the signed package and its exact Rust test
 executable.
+
+## Live title candidate
+
+For a candidate with live titles, dispatch the hosted installed
+verification with both `native_macos_installed=true` and
+`native_macos_live_title=true`. The second input requires
+`packaged_engine_reports_live_title_for_its_own_tab` and records the
+requirement in the receipt. The Settings command with page and address
+focus is covered by the existing required Settings probe. The signed
+b995 replay retains its original verifier and pinned wheel-assertion
+overlay. An installed renderer probe does not open a window.

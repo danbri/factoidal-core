@@ -43,6 +43,7 @@ NEEDED_TESTS = set("""
     packaged_engine_wheel_moves_the_scene_and_its_hit_regions
     streamed_download_checks_redirect_then_publishes_only_complete_body
 """.split())
+LIVE_TITLE_TEST = "packaged_engine_reports_live_title_for_its_own_tab"
 
 
 def run(command, *, env=None, cwd=None):
@@ -98,7 +99,7 @@ def require_build_stamp(executable, source_sha):
             raise RuntimeError(f"{executable.name} lacks the exact compiled host source stamp")
 
 
-def installed_tests(executable, env, scratch):
+def installed_tests(executable, env, scratch, *, require_live_title=False):
     inventory = run([executable, "--ignored", "--list"], env=env, cwd=scratch)
     names = {}
     for line in inventory.splitlines():
@@ -108,7 +109,8 @@ def installed_tests(executable, env, scratch):
             if suffix in names:
                 raise RuntimeError(f"ambiguous Rust probe {suffix}")
             names[suffix] = name
-    missing = NEEDED_TESTS - names.keys()
+    required = NEEDED_TESTS | {LIVE_TITLE_TEST} if require_live_title else NEEDED_TESTS
+    missing = required - names.keys()
     if missing:
         raise RuntimeError(f"missing Rust installed probes: {', '.join(sorted(missing))}")
     selected = sorted(names.values())
@@ -120,7 +122,7 @@ def installed_tests(executable, env, scratch):
     return selected
 
 
-def verify(bundle, source_sha, executable):
+def verify(bundle, source_sha, executable, *, require_live_title=False):
     before = check_package(bundle, source_sha)
     require_build_stamp(bundle / "foafnaut-native-desktop", source_sha)
     require_build_stamp(executable, source_sha)
@@ -148,7 +150,7 @@ def verify(bundle, source_sha, executable):
                 raise RuntimeError("the signed launcher and runtime build identities disagree")
             run([bundle / "foafnaut-native-desktop", library, "--check-render-plan"], env=env, cwd=scratch)
             run([bundle / "foafnaut-native-desktop", library, "--check-audio"], env=env, cwd=scratch)
-            selected = installed_tests(executable, env, scratch)
+            selected = installed_tests(executable, env, scratch, require_live_title=require_live_title)
     finally:
         if check_package(bundle, source_sha) != before:
             raise RuntimeError("candidate manifest changed during the acceptance run")
@@ -156,6 +158,7 @@ def verify(bundle, source_sha, executable):
         "sourceCommit": source_sha, "manifestSha256": before[0], "manifestFiles": before[1],
         "version": version[0], "installedProbes": selected,
         "streamingEngine": ENGINE, "headlessRenderPlan": True, "nullAudio": True,
+        "requiredLiveTitle": require_live_title,
     }))
 
 
@@ -164,13 +167,16 @@ def main():
     parser.add_argument("bundle", type=Path, help="already unpacked signed Apple Silicon package")
     parser.add_argument("source_sha", help="full core SHA of both candidate source stamps")
     parser.add_argument("test_executable", type=Path, help="Rust test binary compiled from the exact source")
+    parser.add_argument("--require-live-title", action="store_true",
+                        help="require the live title probe in the installed test roster")
     args = parser.parse_args()
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         parser.error("run with a native Apple Silicon Python")
     if not re.fullmatch(r"[0-9a-f]{40}", args.source_sha):
         parser.error("use the full lowercase core SHA")
     try:
-        verify(args.bundle.resolve(strict=True), args.source_sha, args.test_executable.resolve(strict=True))
+        verify(args.bundle.resolve(strict=True), args.source_sha,
+               args.test_executable.resolve(strict=True), require_live_title=args.require_live_title)
     except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError) as error:
         parser.exit(1, f"{error}\n")
 
