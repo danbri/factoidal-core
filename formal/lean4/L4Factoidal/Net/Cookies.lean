@@ -298,20 +298,24 @@ def expired (c : Cookie) (now : Nat) : Bool :=
 /-- The same cookie for replacement: name, host and path (§5.7 step 23). -/
 def sameKey (a b : Cookie) : Bool := a.name == b.name && a.host == b.host && a.path == b.path
 
+/-- Store an admitted script cookie, retaining creation order on replacement.
+An expired cookie removes its key. The host quota evicts only on that host. -/
+def storeFromScript (jar : Jar) (now : Nat) (c : Cookie) : Jar :=
+  -- A script does not replace an HttpOnly cookie (§5.7 step 23.2).
+  if jar.cookies.any (fun o => sameKey o c && o.httpOnly) then jar else
+  let old := jar.cookies.find? (sameKey · c)
+  let rest := jar.cookies.filter fun o => !sameKey o c && !expired o now
+  if expired c now then { jar with cookies := rest } else
+  let c := { c with created := (old.map (·.created)).getD jar.next }
+  let kept := if (rest.filter (·.host == c.host)).length ≥ maxPerHost then rest.eraseP (·.host == c.host) else rest
+  { cookies := kept ++ [c], next := jar.next + 1 }
+
 /-- `document.cookie = text` on a page of `site` at `now`: the jar after it. A refused string
 changes nothing; a cookie that has ended removes the one it names. -/
 def setFromScript (jar : Jar) (site : Site) (now : Nat) (text : String) : Jar :=
   match parseForScript site now text with
   | none => jar
-  | some c =>
-    -- a script does not replace an HttpOnly cookie (§5.7 step 23.2)
-    if jar.cookies.any (fun o => sameKey o c && o.httpOnly) then jar else
-    let old := jar.cookies.find? (sameKey · c)
-    let rest := jar.cookies.filter fun o => !sameKey o c && !expired o now
-    if expired c now then { jar with cookies := rest } else
-    let c := { c with created := (old.map (·.created)).getD jar.next }
-    let kept := if (rest.filter (·.host == c.host)).length ≥ maxPerHost then rest.eraseP (·.host == c.host) else rest
-    { cookies := kept ++ [c], next := jar.next + 1 }
+  | some c => storeFromScript jar now c
 
 /-! ## Setting a cookie from a response (§5.6, §5.7: the "HTTP API") -/
 
@@ -506,6 +510,7 @@ theorem set_keeps_host (jar : Jar) (site : Site) (now : Nat) (text : String) (c 
     have hn := parse_keeps_host site now text n hp
     have old : ∀ x, x ∈ jar.cookies.filter (fun o => !sameKey o n && !expired o now) → x ∈ jar.cookies :=
       fun x hx => (List.mem_filter.mp hx).1
+    unfold storeFromScript at h
     split at h
     · exact .inl ⟨c, h, rfl, rfl, rfl, rfl⟩
     · split at h

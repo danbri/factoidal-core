@@ -49,14 +49,7 @@ open L4Factoidal.Net.Cookies
 /-- Store an admitted cookie in the jar at `now` (RFC 6265bis §5.7 steps 22 to 24): it
 replaces the cookie of its name, host and path (keeping its creation place), unless that one
 is `HttpOnly`; an expired cookie only removes; at most `maxPerHost` cookies of a host. -/
-def store (jar : Jar) (now : Nat) (c : Cookie) : Jar :=
-  if jar.cookies.any (fun o => sameKey o c && o.httpOnly) then jar else
-  let old := jar.cookies.find? (sameKey · c)
-  let rest := jar.cookies.filter fun o => !sameKey o c && !expired o now
-  if expired c now then { jar with cookies := rest } else
-  let c := { c with created := (old.map (·.created)).getD jar.next }
-  let kept := if (rest.filter (·.host == c.host)).length ≥ maxPerHost then rest.drop 1 else rest
-  { cookies := kept ++ [c], next := jar.next + 1 }
+abbrev store := storeFromScript
 
 /-- Kind: refinement. Says: `document.cookie = text` is "parse, then `store`": the cookie
 store's writes go through the same storage step as `document.cookie`'s. -/
@@ -223,7 +216,7 @@ jar was there before or is for the host of the page that set it and is not `Http
 cookie store never adds a cookie for another host. -/
 theorem store_keeps (jar : Jar) (now : Nat) (n : Cookie) (c : Cookie) (h : c ∈ (store jar now n).cookies) :
     c ∈ jar.cookies ∨ c.name = n.name ∧ c.host = n.host ∧ c.httpOnly = n.httpOnly := by
-  unfold store at h
+  unfold store storeFromScript at h
   have old : ∀ x, x ∈ jar.cookies.filter (fun o => !sameKey o n && !expired o now) → x ∈ jar.cookies :=
     fun x hx => (List.mem_filter.mp hx).1
   split at h
@@ -233,7 +226,7 @@ theorem store_keeps (jar : Jar) (now : Nat) (n : Cookie) (c : Cookie) (h : c ∈
     · exact .inl (old c h)
     · rcases List.mem_append.mp h with hk | hk
       · split at hk
-        · exact .inl (old c (List.mem_of_mem_drop hk))
+        · exact .inl (old c (List.mem_of_mem_eraseP hk))
         · exact .inl (old c hk)
       · simp only [List.mem_singleton] at hk
         rw [hk]; exact .inr ⟨rfl, rfl, rfl⟩
@@ -359,5 +352,16 @@ private def getC (n : String) (url : String := "") : List String := ["get", U, "
 #guard (let j := setFromScript {} { host := "web-platform.test", path := "/cookiestore/t.html", secure := true } 1700000000
           "dc=1; path=/";
         (op j "https://web-platform.test:8443" true (T (getC "dc"))).2.map fun t => (String.fromUTF8? t).getD "") == ["ok", "dc", "1"]
+
+#guard
+  let now := 1700000000
+  let site : Site := { host := "web-platform.test", path := "/", secure := true }
+  let other : Site := { site with host := "elsewhere.test" }
+  let untouched := setFromHeader {} other now "keep=1; Path=/; HttpOnly"
+  let full := (List.range maxPerHost).foldl
+    (fun j n => setFromScript j site now s!"c{n}=1; Path=/") untouched
+  let after := (set full site now "new" "1" none none none).getD {}
+  forRequest after other now true == "keep=1" &&
+    (after.cookies.filter (·.host == site.host)).length == maxPerHost
 
 end L4Factoidal.ClientStorage.CookieStore

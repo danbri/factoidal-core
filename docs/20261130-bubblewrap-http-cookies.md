@@ -38,3 +38,13 @@ redirect's cookie. A focused compile and transcript of the actual
 WebDocument bridge and WebScripts serializers passed. The two package
 replays await the matching renderer. No live site or user profile is
 required.
+
+The Linux build from `d7a7194ebb14551b1d39d831030921f533876e19`
+exposed a second copy of the script write step in
+`ClientStorage.CookieStore`. That copy still evicted the oldest
+cookie irrespective of host, which invalidated its refinement
+theorem. Both script interfaces now use `Net.Cookies.storeFromScript`.
+The Cookie Store API guard fills one host's quota and checks that the
+next write retains another host's HttpOnly cookie. A focused 26-job
+Lean build passed the Cookie Store API, cookie framing and native
+navigation checks.
