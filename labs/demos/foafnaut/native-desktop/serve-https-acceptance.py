@@ -7,10 +7,14 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import ssl
 
-from https_acceptance import CONTROL_ATTACHMENT, long_link_page
+from https_acceptance import CONTROL_ATTACHMENT, history_page, long_link_page
 
 
 class FixtureHandler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, history_marker=None, **kwargs):
+        self.history_marker = history_marker
+        super().__init__(*args, **kwargs)
+
     def do_GET(self):
         if self.path == "/controls-download":
             self.send_response(200)
@@ -26,6 +30,15 @@ class FixtureHandler(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", str(len(page)))
             self.end_headers()
             self.wfile.write(page)
+        elif self.path == "/history-second.html" and self.history_marker is not None:
+            refreshed = self.history_marker.is_file()
+            page = history_page(refreshed)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
         else:
             super().do_GET()
 
@@ -35,9 +48,10 @@ def main():
     parser.add_argument("address")
     parser.add_argument("certificate")
     parser.add_argument("key")
+    parser.add_argument("--history-marker", type=Path)
     args = parser.parse_args()
     directory = Path(__file__).resolve().parent / "fixtures" / "https-acceptance"
-    handler = partial(FixtureHandler, directory=directory)
+    handler = partial(FixtureHandler, directory=directory, history_marker=args.history_marker)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(args.certificate, args.key)
     with ThreadingHTTPServer((args.address, 8443), handler) as server:

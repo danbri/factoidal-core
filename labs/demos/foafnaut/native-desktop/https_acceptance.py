@@ -5,11 +5,24 @@ import time
 
 
 CONTROL_ATTACHMENT = b"foafnaut native attachment\x00\xff\n"
+HISTORY_INITIAL = (40, 112, 64)
+HISTORY_REFRESHED = (92, 35, 110)
 LINK_X, LINK_Y = 165, 45
 FIRST = ((LINK_X, LINK_Y, (176, 48, 48)), (75, 85, (32, 80, 160)))
 SECOND = ((140, 30, (40, 112, 64)),)
 LONG_LINK_COUNT = 640
 LONG_HREF_BYTES = 1800
+
+
+def history_page(refreshed):
+    red, green, blue = HISTORY_REFRESHED if refreshed else HISTORY_INITIAL
+    label = "Updated response" if refreshed else "Original response"
+    return (
+        '<!doctype html><title>History fixture</title><style>'
+        'body,p{margin:0}p{width:480px;height:60px;color:white;'
+        f'background-color:#{red:02x}{green:02x}{blue:02x}'
+        f'}}</style><p>{label}</p>'
+    ).encode("ascii")
 
 
 def long_link_page(template):

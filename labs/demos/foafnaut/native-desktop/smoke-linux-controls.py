@@ -15,7 +15,9 @@ import sys
 import tempfile
 from urllib.parse import urljoin, urlsplit
 
-from https_acceptance import CONTROL_ATTACHMENT, colour_matches, shown_frame, wait_for
+from https_acceptance import (
+    CONTROL_ATTACHMENT, HISTORY_INITIAL, HISTORY_REFRESHED, colour_matches, shown_frame, wait_for,
+)
 
 # Use the same X11 window lookup and input as the HTTPS navigation replay.
 spec = importlib.util.spec_from_file_location(
@@ -280,11 +282,55 @@ def check_tabs(host, log, first_url):
     visible("closing the active tab restored the first page", first_url, first_visible)
     print("PASS: new tab, updated label pixels, Control-Tab, tab click and active-tab close")
 
+def check_history(host, log, first_url, marker):
+    second_url = urljoin(first_url, "history-second.html")
+    initial = wait_for(host, "initial HTTPS page", lambda: shown_frame(log, first_url, 0))
+    window = wait_for(host, "one Foafnaut X11 window", lambda: x11.visible_window(host))
+    # Forward is visible when the toolbar is at least 560 logical pixels wide.
+    x11.command("xdotool", "windowmove", window, "0", "0")
+    x11.command("xdotool", "windowsize", window, str(WIDTH), str(HEIGHT))
+    x11.command("xdotool", "windowfocus", "--sync", window)
+    frame = initial["frame"]
+
+    def visible(label, url, x, rgb):
+        nonlocal frame
+
+        def probe():
+            item = shown_frame(log, url, frame)
+            if item is None or (item["width"], item["height"]) != (WIDTH, HEIGHT):
+                return None
+            pixels = x11.pixels_of(window, WIDTH, HEIGHT)
+            if pixels is not None and colour_matches(pixels, WIDTH, 3, x, CONTENT_TOP + 30, rgb):
+                return item["frame"]
+            return None
+
+        frame = wait_for(host, label, probe)
+        print(f"PASS: {label} at frame {frame}")
+
+    def click(x):
+        x11.command("xdotool", "mousemove", "--window", window, str(x), "44", "click", "1")
+
+    original = (176, 48, 48)
+    visible("initial HTTPS page at wide toolbar size", first_url, 140, original)
+    navigate(second_url)
+    visible("typed address displayed the original green response", second_url, 450, HISTORY_INITIAL)
+    click(18)
+    visible("toolbar Back restored the red first page", first_url, 140, original)
+    click(48)
+    visible("toolbar Forward restored the green second page", second_url, 450, HISTORY_INITIAL)
+    # Only an HTTPS response after this point can contain the purple marker.
+    marker.touch(exist_ok=False)
+    click(78)
+    visible("toolbar Reload displayed the fresh purple response", second_url, 450, HISTORY_REFRESHED)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("url")
-    parser.add_argument("--tabs", action="store_true", help="replay only tab controls")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--tabs", action="store_true", help="replay only tab controls")
+    mode.add_argument("--history-marker", type=Path, help="replay address entry and native history controls")
     args = parser.parse_args()
     if sys.platform != "linux" or not os.environ.get("DISPLAY") or urlsplit(args.url).scheme != "https":
         parser.error("run in the isolated Xvfb display with the HTTPS fixture URL")
@@ -298,6 +344,9 @@ def main():
         with launch(bundle, args.url, scratch, "controls") as (host, log):
             if args.tabs:
                 check_tabs(host, log, args.url)
+                return
+            if args.history_marker:
+                check_history(host, log, args.url, args.history_marker)
                 return
             check(host, log, args.url, scratch)
         with launch(bundle, args.url, scratch, "restart") as (host, log):
