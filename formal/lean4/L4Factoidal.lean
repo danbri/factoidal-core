@@ -1145,6 +1145,7 @@ import L4Factoidal.Net.ProxyProtocol
 import L4Factoidal.Net.Socks5
 import L4Factoidal.Net.Socks5Theorems
 import L4Factoidal.Net.TorSetting
+import L4Factoidal.Net.TlsSetting
 import L4Factoidal.WebDAV.Login
 import L4Factoidal.WebDAV.Local
 import L4Factoidal.WebDAV.Route
