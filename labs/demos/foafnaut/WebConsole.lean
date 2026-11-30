@@ -119,20 +119,103 @@ def page (request : JSON.Json) : String × String := Id.run do
     if toString (i+1) == tab then none
     else some ("<a href=\"foafnaut:console/" ++ toString (i+1) ++ "\">" ++ toString (i+1) ++ ": " ++
       escape (let t' := str t "title"; if t'.isEmpty then str t "url" else t') ++ "</a>")
-  let body := "<div class=\"top\"><h1>Console</h1><p>Tab " ++ escape tab ++ ": " ++
+  let nativeView := request.field? "nativeView" == some (.bool true)
+  let tabLabel := if nativeView then "" else "Tab " ++ escape tab ++ ": "
+  let body := "<div class=\"top\"><h1>Console</h1><p>" ++ tabLabel ++
     escape (if pageTitle.isEmpty then "(no title)" else pageTitle) ++
     "</p><p class=\"url\">" ++ escape (str request "url") ++ "</p></div>" ++ counts ++
     "<div class=\"list\">" ++ summary ++
     (if shown.isEmpty then "<p class=\"empty\">Nothing was logged for this page.</p>" else String.join (shown.map entryHTML)) ++ "</div>" ++
     (if others.isEmpty then "" else "<p class=\"tabs\">The console of another tab: " ++ " · ".intercalate others ++ "</p>") ++
     "<p class=\"dim foot\">System entries say what this browser skipped or refused on the page, and fetches that failed. " ++
-    "Page entries are what the page's scripts wrote. Reload this tab to see new entries.</p></main></body></html>"
+    "Page entries are what the page's scripts wrote." ++
+    (if nativeView then "" else " Reload this tab to see new entries.") ++ "</p></main></body></html>"
   return (head ++ body, title)
 
-/-- The op `consolePage`: `{source,title}`. -/
-def answer (request : JSON.Json) : String :=
+/-- State for the console of one displayed document. The native host retains this state
+as JSON, and only this reducer decides visibility and which entries to keep. -/
+structure State where
+  openView : Bool := false
+  entries : List JSON.Json := []
+  deriving Inhabited
+
+def State.toggle (s : State) : State := {s with openView := !s.openView}
+
+def lastEntries (entries : List α) : List α := entries.drop (entries.length - maxEntries)
+
+theorem lastEntries_bounded (entries : List α) : (lastEntries entries).length ≤ maxEntries := by
+  simp only [lastEntries, List.length_drop]
+  omega
+
+private def array (j : JSON.Json) (key : String) : List JSON.Json :=
+  match j.field? key with | some (.array es) => es | _ => []
+
+private def boundedText (s : String) : String := (s.take 2048).toString
+
+private def pageEntry (severity : String) (item : JSON.Json) : Option JSON.Json :=
+  match item with
+  | .string message => some (.object [("source",.string "page"),("severity",.string severity),
+      ("message",.string (boundedText message))])
+  | _ => none
+
+private def systemEntry (item : JSON.Json) : JSON.Json :=
+  .object ([("source",.string "System")] ++
+    ["severity", "message", "feature", "where", "action"].map fun k => (k,.string (boundedText (str item k))))
+
+private def entriesOf (request : JSON.Json) : List JSON.Json :=
+  let logs := (lastEntries (array request "logs")).filterMap (pageEntry "log")
+  let errors := (lastEntries (array request "errors")).filterMap (pageEntry "error")
+  let diagnostics := (lastEntries (array request "diagnostics")).map systemEntry
+  logs ++ errors ++ diagnostics
+
+def State.record (s : State) (entries : List JSON.Json) : State :=
+  {s with entries := lastEntries (s.entries ++ entries)}
+
+set_option maxRecDepth 2048 in
+set_option maxHeartbeats 800000 in
+theorem State.record_bounded (s : State) (entries : List JSON.Json) :
+    (s.record entries).entries.length ≤ maxEntries :=
+  lastEntries_bounded (s.entries ++ entries)
+
+theorem State.toggle_twice (s : State) : s.toggle.toggle = s := by
+  cases s
+  simp [State.toggle]
+
+theorem State.record_visibility (s : State) (entries : List JSON.Json) :
+    (s.record entries).openView = s.openView := by
+  unfold State.record
+  rfl
+
+private def stateOf (request : JSON.Json) : State :=
+  let j := (request.field? "state").getD .null
+  {openView := j.field? "open" == some (.bool true), entries := lastEntries (array j "entries")}
+
+private def pageFields (request : JSON.Json) : List (String × JSON.Json) :=
   let (source,title) := page request
-  (JSON.Json.object [("source",.string source),("title",.string title)]).toString
+  [("source",.string source),("title",.string title)]
+
+/-- The original `consolePage` request renders directly. The native actions read and
+return token state and emit a source only when the console is visible. -/
+def answer (request : JSON.Json) : String :=
+  let s := stateOf request
+  let action := str request "action"
+  let next := match action with
+    | "record" => some (s.record (entriesOf request))
+    | "toggle" => some s.toggle
+    | "open" => some {s with openView := true}
+    | _ => none
+  let fields := match next with
+    | none => pageFields request
+    | some s =>
+      let state : JSON.Json := .object [("open",.bool s.openView),("entries",.array s.entries)]
+      [("state",state)] ++ if s.openView then pageFields (.object [
+        ("entries",.array s.entries), ("nativeView",.bool true),
+        ("title",.string (str request "title")), ("url",.string (str request "url"))]) else []
+  (JSON.Json.object fields).toString
+
+#print axioms State.record_bounded
+#print axioms State.toggle_twice
+#print axioms State.record_visibility
 
 #guard (page (.object [])).1.startsWith "<!doctype html>"
 #guard ((page (.object [("entries",.array [.object [("source",.string "System"),("severity",.string "warning"),
@@ -153,5 +236,13 @@ def answer (request : JSON.Json) : String :=
 #guard ((page (.object [])).1.splitOn "no entries").length == 2
 #guard ((page (.object [("entries",.array [.object [("message",.string "a\nb<c")]])])).1.splitOn "a<br>b&lt;c").length == 2
 #guard severityClass "info" == "info" && severityClass "debug" == "debug" && severityClass "trace" == "log"
+
+#guard let source := answer (.object [("action",.string "record"),("state",.object [("open",.bool true)]),
+    ("logs",.array [.string "\u0001warn\u0001<tag>"]),("errors",.array [.string "thrown"]),
+    ("diagnostics",.array [.object [("message",.string "module skipped"),("severity",.string "warning")]])])
+  (source.splitOn "&lt;tag&gt;").length == 2 && (source.splitOn "thrown").length == 3 &&
+    (source.splitOn "module skipped").length == 3 && (source.splitOn "System warning").length == 2
+#guard ((answer (.object [("action",.string "record"),("errors",.array [.string "stored"])])).splitOn
+  "<!doctype html>").length == 1
 
 end WebConsole

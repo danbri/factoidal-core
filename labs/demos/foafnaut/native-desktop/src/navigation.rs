@@ -39,7 +39,13 @@ fn tab_change(answer: &Value) -> Result<Option<TabChange>> {
     Ok(serde_json::from_value(answer["tabChange"].clone())?)
 }
 
+enum Route {
+    Console,
+    Navigate(Destination),
+}
+
 pub enum LinkAction {
+    Console,
     Navigate(Destination),
     Tab(TabIntent),
 }
@@ -307,8 +313,12 @@ impl Browser {
         if gesture["gesture"] != "follow" && tab.is_none() {
             return Ok(None);
         }
-        let Some(mut destination) = route(page, base_url, "href", &pressed["href"])? else {
-            return Ok(None);
+        let mut destination = match route(page, base_url, "href", &pressed["href"])? {
+            Some(Route::Navigate(destination)) => destination,
+            Some(Route::Console) if gesture["gesture"] == "follow" => {
+                return Ok(Some(LinkAction::Console));
+            }
+            _ => return Ok(None),
         };
         destination.initiator = url.to_owned();
         Ok(Some(match tab {
@@ -369,6 +379,7 @@ impl Browser {
                     chrome.focus(page, &shell, display)?;
                     outcome.redraw = true;
                 }
+                Some("console") => outcome.console = Some("toggle"),
                 Some("stop") if self.navigation["loading"] == true => {
                     outcome.stop = true;
                 }
@@ -477,9 +488,14 @@ impl Browser {
             }
         } else if let Some((key, modifiers)) = field_key(event) {
             match key {
-                36 => {
-                    outcome.destination = route(page, base, "address", &chrome.field["address"])?;
-                }
+                36 => match route(page, base, "address", &chrome.field["address"])? {
+                    Some(Route::Navigate(destination)) => outcome.destination = Some(destination),
+                    Some(Route::Console) => {
+                        chrome.reset(display);
+                        outcome.console = Some("open");
+                    }
+                    None => {}
+                },
                 53 => chrome.reset(display),
                 _ => {
                     chrome.typed = true;
@@ -500,6 +516,7 @@ impl Browser {
 
 #[derive(Default)]
 pub struct ChromeOutcome {
+    pub console: Option<&'static str>,
     pub tab: Option<TabIntent>,
     pub destination: Option<Destination>,
     pub consumed: bool,
@@ -595,23 +612,21 @@ fn history_destination(answer: Value) -> Result<Option<Destination>> {
     }))
 }
 
-fn route(
-    page: &mut Session<'_>,
-    base: &str,
-    kind: &str,
-    input: &Value,
-) -> Result<Option<Destination>> {
+fn route(page: &mut Session<'_>, base: &str, kind: &str, input: &Value) -> Result<Option<Route>> {
     let mut request = json!({"op":"shellRoute","origin":"","base":base,"files":false});
     request[kind] = input.clone();
     let answer = page.call("", &request, [1, 1])?;
-    Ok(answer["url"]
-        .as_str()
-        .filter(|_| answer["route"] == "navigate")
-        .map(|url| Destination {
+    Ok(match (answer["route"].as_str(), answer["url"].as_str()) {
+        (Some("page"), Some("foafnaut:console")) if answer["name"] == "console" => {
+            Some(Route::Console)
+        }
+        (Some("navigate"), Some(url)) => Some(Route::Navigate(Destination {
             url: url.to_owned(),
             history: None,
             initiator: String::new(),
-        }))
+        })),
+        _ => None,
+    })
 }
 
 fn field_key(event: &Event) -> Option<(i32, i32)> {
@@ -675,6 +690,7 @@ fn command_for(page: &mut Session<'_>, event: &Event) -> Result<Option<u64>> {
         }
         97 if event.b & 8 != 0 => "a",
         99 if event.b & 8 != 0 => "c",
+        106 if event.b & 8 != 0 => "j",
         108 if event.b & 8 != 0 => "l",
         116 if event.b & 8 != 0 => "t",
         118 if event.b & 8 != 0 => "v",
