@@ -1,0 +1,7 @@
+# Native link hit testing by frame token
+
+Clicking whitespace on the W3C technical reports index caused the signed `e63b44d44` desktop build to exit. It sent the entire link-region list from the rendered frame back to Lean before the first hit test. The list exceeded the existing 1 MiB decoder limit. The same input-independent error can occur when clicking an actual link on a sufficiently large page.
+
+The native host requests an opaque token for each frame and publishes it only after presentation succeeds. It supplies the previously presented token when requesting a new frame. For a press or release it submits the token and two coordinates to the same Lean session. The link gesture, destination and tab decision still come from Lean. The host does not parse link regions or raise the decoder limit.
+
+Twenty-six ordinary native host checks passed. Installed-engine tests for pointer routing, scrolling, switching tabs and Console now exercise the frame tokens and require a matching renderer. The token path does not add a native ABI symbol. Other desktop paths can still use their existing interface.

@@ -22,7 +22,6 @@ type Decode = unsafe extern "C" fn(
     *const c_char,
     *const c_char,
 ) -> *mut c_char;
-type Hit = unsafe extern "C" fn(*mut c_void, *const c_char, u32, u32, f64, f64) -> *mut c_char;
 type LoadImage =
     unsafe extern "C" fn(*mut c_void, *const u8, u32, *const c_char, *const c_char) -> *mut c_char;
 type LoadFont = unsafe extern "C" fn(
@@ -315,22 +314,12 @@ impl Session<'_> {
         Ok(())
     }
 
-    pub fn hit(&mut self, links: &Value, size: [u32; 2], x: i32, y: i32) -> Result<Value> {
-        let symbol = self.engine.library.symbol(c"web_session_hit")?;
-        let links = CString::new(serde_json::to_vec(links)?)?;
-        // SAFETY: this session is live and the link-region string stays valid for the call.
-        let result = unsafe {
-            let hit = std::mem::transmute::<*mut c_void, Hit>(symbol.as_ptr());
-            hit(
-                self.handle.as_ptr(),
-                links.as_ptr(),
-                size[0],
-                size[1],
-                f64::from(x),
-                f64::from(y),
-            )
-        };
-        self.engine.read_answer(result)
+    pub fn native_link_hit(&mut self, frame: u64, x: i32, y: i32) -> Result<Value> {
+        self.call(
+            "",
+            &serde_json::json!({"op":"nativeLinkHit","frame":frame,"x":x,"y":y}),
+            [1, 1],
+        )
     }
 
     pub fn load_image(&mut self, bytes: &[u8], key: &str, sha256: &str) -> Result<()> {

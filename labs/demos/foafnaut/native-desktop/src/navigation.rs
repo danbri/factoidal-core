@@ -63,7 +63,7 @@ pub enum NavigationEnd<'a> {
 pub struct Browser {
     pub history: History,
     pub chrome: Option<Chrome>,
-    links: Value,
+    link_frame: u64,
     viewport: [u32; 2],
     scroll: u64,
     displayed_scroll: u64,
@@ -83,7 +83,7 @@ impl Browser {
         let mut browser = Self {
             history,
             chrome: scale.map(|scale| Chrome::new(url, scale)),
-            links: Value::Null,
+            link_frame: 0,
             viewport: [0, 0],
             scroll: 0,
             displayed_scroll: 0,
@@ -238,8 +238,12 @@ impl Browser {
         Ok([size[0], size[1].saturating_sub(u32::try_from(top)?).max(1)])
     }
 
-    pub fn shown(&mut self, links: Value, size: [u32; 2]) {
-        self.links = links;
+    pub fn link_frame(&self) -> u64 {
+        self.link_frame
+    }
+
+    pub fn shown(&mut self, link_frame: u64, size: [u32; 2]) {
+        self.link_frame = link_frame;
         self.viewport = size;
         self.displayed_scroll = self.scroll;
     }
@@ -275,7 +279,7 @@ impl Browser {
                 chrome.focus(page, &chrome.field.clone(), url)?;
             }
         }
-        self.links = Value::Null;
+        self.link_frame = 0;
         self.scroll = 0;
         self.displayed_scroll = 0;
         self.press = None;
@@ -295,12 +299,12 @@ impl Browser {
         if event.kind == 14 {
             self.press = None;
         }
-        if !self.links.is_array() {
+        if self.link_frame == 0 {
             return Ok(None);
         }
         let button = (event.flags >> 16) & 3;
         if event.kind == 2 {
-            let target = page.hit(&self.links, self.viewport, event.a, event.b)?;
+            let target = page.native_link_hit(self.link_frame, event.a, event.b)?;
             self.press = target["href"]
                 .is_string()
                 .then_some((event.a, event.b, button, target));
@@ -321,7 +325,7 @@ impl Browser {
         )?;
         if pressed_button != button
             || click["action"] != "click"
-            || pressed != page.hit(&self.links, self.viewport, event.a, event.b)?
+            || pressed != page.native_link_hit(self.link_frame, event.a, event.b)?
         {
             return Ok(None);
         }

@@ -551,6 +551,7 @@ impl WindowFind {
 struct FrameDetails<'a> {
     find: Option<&'a Value>,
     diagnostics: bool,
+    link_frame: Option<u64>,
 }
 
 fn frame_with_shell(
@@ -578,9 +579,19 @@ fn frame_with_shell(
     if let Some(find) = details.find {
         request["find"] = find.clone();
     }
+    if let Some(frame) = details.link_frame {
+        request["nativeLinkFrame"] = json!(frame);
+    }
     let answer = document.request(page, &request, viewport.size)?;
     if answer["data"].as_array().is_none_or(Vec::is_empty) {
         return Err("native engine returned no scene data".into());
+    }
+    if details.link_frame.is_some()
+        && answer["nativeLinkFrame"]
+            .as_u64()
+            .is_none_or(|frame| frame == 0)
+    {
+        return Err("native engine returned no link frame token".into());
     }
     Ok(answer)
 }
@@ -1332,7 +1343,7 @@ fn show_document<'a>(
             }
             let shell = browser.as_ref().and_then(navigation::Browser::shell);
             let motion = wheel_motion.take();
-            let mut frame_answer = if let Some(view) = &mut console.view {
+            let frame_answer = if let Some(view) = &mut console.view {
                 let shell = shell.map(|mut shell| {
                     shell["scroll"] = json!(view.scroll);
                     shell
@@ -1357,6 +1368,7 @@ fn show_document<'a>(
                     FrameDetails {
                         find: find.render(),
                         diagnostics: chrome && !console.inspected,
+                        link_frame: browser.as_ref().map(navigation::Browser::link_frame),
                     },
                 )?
             };
@@ -1364,28 +1376,25 @@ fn show_document<'a>(
             if motion.is_some() && scroll.is_none() {
                 return Err("the native wheel frame has no scroll position".into());
             }
-            let links = if let Some(view) = &mut console.view {
+            if let Some(view) = &mut console.view {
                 if let Some(position) = scroll {
                     view.scroll = position;
                 }
-                Value::Null
             } else if let Some(browser) = browser.as_mut() {
                 browser.rendered_scroll(scroll);
                 if chrome && !console.inspected {
                     console.inspected = true;
                     console.record(engine, page, console_context, &frame_answer)?;
                 }
-                frame_answer["webRender"]["links"].take()
-            } else {
-                Value::Null
-            };
+            }
+            let link_frame = frame_answer["nativeLinkFrame"].as_u64().unwrap_or(0);
             let scene: Scene = serde_json::from_value(frame_answer)?;
             let prepared_at = frame_start
                 .filter(|_| queued_wheel.is_some())
                 .map(|_| Instant::now());
             let presented = gpu.present(engine, scene)?;
             if presented && let Some(browser) = browser.as_mut() {
-                browser.shown(links, size);
+                browser.shown(link_frame, size);
             }
             if presented && let Some(frame_start) = frame_start {
                 let total_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
@@ -2389,15 +2398,13 @@ mod tests {
                 .html
                 .contains("Nothing was logged")
         );
-        let partial = tab.page.call(
-            "<link rel=stylesheet href=missing.css><p>Visible fallback</p>",
-            &json!({
-                "url": URL, "liberal": true, "diagnostics": true, "checks": false,
-                "shell": browser.shell(), "nativeScroll": true,
-            }),
-            SIZE,
-        )?;
-        let links = partial["webRender"]["links"].clone();
+        let html = "<link rel=stylesheet href=missing.css><p>Visible fallback</p>";
+        let mut options = json!({
+            "url": URL, "liberal": true, "diagnostics": true, "checks": false,
+            "shell": browser.shell(), "nativeScroll": true,
+        });
+        let reference = tab.page.call(html, &options, SIZE)?;
+        let links = &reference["webRender"]["links"];
         let link = links
             .as_array()
             .unwrap()
@@ -2408,7 +2415,14 @@ mod tests {
             link[2].as_f64().unwrap() as i32 + 2,
             link[3].as_f64().unwrap() as i32 + 2,
         );
-        browser.shown(links, SIZE);
+        options["nativeLinkFrame"] = json!(browser.link_frame());
+        let partial = tab.page.call(html, &options, SIZE)?;
+        browser.shown(
+            partial["nativeLinkFrame"]
+                .as_u64()
+                .ok_or("missing link frame")?,
+            SIZE,
+        );
         assert!(
             browser
                 .input(
@@ -2717,7 +2731,7 @@ throw new Error('startup fixture');
         let engine = Engine::open(Path::new(&library))?;
         let mut session = engine.session()?;
         let mut browser = navigation::Browser::open(&mut session, URL, Some(1))?;
-        browser.shown(Value::Null, [900, 360]);
+        browser.shown(0, [900, 360]);
         let clipboard = Clipboard(RefCell::new(String::new()));
         let pressed = browser
             .address_input(
@@ -2844,9 +2858,16 @@ throw new Error('startup fixture');
             viewport,
             browser.shell(),
             None,
-            FrameDetails::default(),
+            FrameDetails {
+                link_frame: Some(browser.link_frame()),
+                ..FrameDetails::default()
+            },
         )?;
         assert!(before["scrollPosition"].is_null());
+        let before_frame = before["nativeLinkFrame"]
+            .as_u64()
+            .ok_or("missing initial link frame")?;
+        browser.shown(before_frame, SIZE);
 
         let after = frame_with_shell(
             &mut page,
@@ -2855,15 +2876,33 @@ throw new Error('startup fixture');
             viewport,
             browser.shell(),
             Some(-4000),
-            FrameDetails::default(),
+            FrameDetails {
+                link_frame: Some(browser.link_frame()),
+                ..FrameDetails::default()
+            },
         )?;
         let position = after["scrollPosition"]
             .as_u64()
             .ok_or("wheel position missing")?;
         assert!(position > u64::from(SIZE[1]));
         assert_ne!(before["data"], after["data"]);
-        let before_links = &before["webRender"]["links"];
-        let after_links = &after["webRender"]["links"];
+        let reference = |page: &mut Session<'_>, motion| {
+            frame_with_shell(
+                page,
+                &document,
+                &commands,
+                viewport,
+                browser.shell(),
+                motion,
+                FrameDetails::default(),
+            )
+        };
+        let before_reference = reference(&mut page, None)?;
+        let after_reference = reference(&mut page, Some(-4000))?;
+        let before_links = &before_reference["webRender"]["links"];
+        let after_links = &after_reference["webRender"]["links"];
+        assert_eq!(before["webRender"]["links"], json!([]));
+        assert_eq!(after["webRender"]["links"], json!([]));
         let link = &after_links[0];
         let x = link[2].as_f64().ok_or("link x missing")?;
         let y = link[3].as_f64().ok_or("link y missing")?;
@@ -2872,15 +2911,18 @@ throw new Error('startup fixture');
             .ok_or("original link y missing")?;
         assert!((old_y - y - position as f64).abs() < 0.1);
         let (x, y) = ((x + 1.0).ceil() as i32, (y + 1.0).ceil() as i32);
-        assert!(page.hit(before_links, SIZE, x, y)?["href"].is_null());
+        let after_frame = after["nativeLinkFrame"]
+            .as_u64()
+            .ok_or("missing scrolled link frame")?;
+        assert!(page.native_link_hit(before_frame, x, y)?["href"].is_null());
         assert_eq!(
-            page.hit(after_links, SIZE, x, y)?["href"],
+            page.native_link_hit(after_frame, x, y)?["href"],
             "https://example.net/"
         );
 
         browser.rendered_scroll(Some(position));
         assert_eq!(browser.displayed_shell().unwrap()["scroll"], 0);
-        browser.shown(after_links.clone(), SIZE);
+        browser.shown(after_frame, SIZE);
         assert_eq!(browser.displayed_shell().unwrap()["scroll"], position);
         let top = frame_with_shell(
             &mut page,
@@ -2889,7 +2931,10 @@ throw new Error('startup fixture');
             viewport,
             browser.shell(),
             Some(4000),
-            FrameDetails::default(),
+            FrameDetails {
+                link_frame: Some(browser.link_frame()),
+                ..FrameDetails::default()
+            },
         )?;
         assert_eq!(top["scrollPosition"], 0);
         assert_eq!(top["data"], before["data"]);
@@ -2923,7 +2968,7 @@ throw new Error('startup fixture');
                 &clipboard,
             )
         };
-        browser.shown(json!([]), SIZE);
+        browser.shown(0, SIZE);
         let draw = |browser: &navigation::Browser, page: &mut Session<'_>| {
             frame_with_shell(
                 page,
@@ -3110,12 +3155,20 @@ throw new Error('startup fixture');
             Viewport::unscaled(SIZE),
             browser.shell(),
             None,
-            FrameDetails::default(),
+            FrameDetails {
+                link_frame: Some(browser.link_frame()),
+                ..FrameDetails::default()
+            },
         )?;
         assert_eq!(browser.page_size(&mut page, SIZE)?, [480, 201]);
         assert_ne!(flat["data"], framed["data"]);
         assert_eq!(framed["height"], SIZE[1]);
-        browser.shown(framed["webRender"]["links"].clone(), SIZE);
+        browser.shown(
+            framed["nativeLinkFrame"]
+                .as_u64()
+                .ok_or("missing link frame")?,
+            SIZE,
+        );
 
         let clipboard = Clipboard(RefCell::new(String::new()));
         let input = |browser: &mut navigation::Browser, page: &mut Session<'_>, kind, a, b| {
@@ -3203,9 +3256,17 @@ throw new Error('startup fixture');
                 viewport,
                 browser.shell(),
                 None,
-                FrameDetails::default(),
+                FrameDetails {
+                    link_frame: Some(browser.link_frame()),
+                    ..FrameDetails::default()
+                },
             )?;
-            browser.shown(frame["webRender"]["links"].clone(), viewport.size);
+            browser.shown(
+                frame["nativeLinkFrame"]
+                    .as_u64()
+                    .ok_or("missing link frame")?,
+                viewport.size,
+            );
             Ok(())
         };
         let send =
