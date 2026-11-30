@@ -4711,12 +4711,12 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- host can scroll it into view.
   if op == "findInPage" then
     let number := fun (f : Float) => JSON.Json.number (toString f.round)
-    let matches := match found[current]? with
+    let matchRects := match found[current]? with
       | some (low,high) => WebSelection.rangeRects items low high
       | none => #[]
-    let rects := matches.toList.map fun (x,y,w,h) => JSON.Json.array [number x,number y,number w,number h]
+    let rects := matchRects.toList.map fun (x,y,w,h) => JSON.Json.array [number x,number y,number w,number h]
     let scroll := if request.field? "revealFind" == some (.bool true) then
-        let rect := matches[0]?.map fun (_,y,_,h) => (y.round.toUInt64.toNat,h.round.toUInt64.toNat)
+        let rect := matchRects[0]?.map fun (_,y,_,h) => (y.round.toUInt64.toNat,h.round.toUInt64.toNat)
         let view := (shell.map fun value => (layersBand value width height).1).getD (max 1 height)
         let before := (shell.map (·.scroll)).getD 0
         [("scroll",JSON.Json.number (toString (WebShell.findReveal before laid.scrollRows.get view rect)))]
