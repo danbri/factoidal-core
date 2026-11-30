@@ -539,6 +539,24 @@ private def keysOf (html : String) : List String :=
 #guard !WebRender.undecodablePath "https://e.test/a.JPG.WEBP?x=1#f" && WebRender.undecodablePath "x.avif" && !WebRender.undecodablePath "x.webp.png"
 #guard WebRender.plainImage (DOM.parseHtmlDocument "<img id=i src='a.png'>") ((DOM.parseHtmlDocument "<img id=i src='a.png'>").getElementById 0 "i" |>.getD 0)
 
+-- Discovery and the layout store use the same initial CSS viewport and density.
+private def responsiveDom := DOM.parseHtmlDocument
+  "<img src='fallback.jpg' srcset='small.jpg 360w, medium.jpg 580w, large.jpg 920w, retina.jpg 1520w' sizes='(min-width: 48em) 50vw, 100vw'>"
+private def responsiveViewport := json [("imageViewport", .array [.number "2560", .number "1600", .number "2"])]
+private def responsiveURL := "https://e.test/"
+private def inspectedImageKeys (request : JSON.Json) : List String :=
+  match (WebDocument.inspect responsiveDom responsiveURL request).toOption.bind
+    (·.field? "images") with
+  | some (.array images) => images.filterMap fun image =>
+    match image.field? "key" with
+    | some (.string key) => some key
+    | _ => none
+  | _ => []
+#guard inspectedImageKeys (json []) == ["https://e.test/large.jpg"]
+#guard inspectedImageKeys responsiveViewport == ["https://e.test/retina.jpg"]
+#guard (WebRender.storeKeys responsiveDom (some responsiveURL)
+  (WebDocument.imageSourceEnv responsiveViewport)).toOption == some (inspectedImageKeys responsiveViewport)
+
 -- `@import` (2026-11-14; before, no import was followed): `inspect` names the sheets to fetch,
 -- the host gives them in `imported`, and each is read before the sheet that imports it, under
 -- the import's conditions. A nested import is asked for once its parent is given.

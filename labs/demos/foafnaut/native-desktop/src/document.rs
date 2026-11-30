@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::Viewport;
 use crate::download::Navigation;
 use crate::engine::{Engine, Session};
 use crate::network;
@@ -73,6 +74,7 @@ pub struct Document {
     images: Vec<Value>,
     web_fonts: Vec<Value>,
     description: Option<Description>,
+    image_viewport: Option<Viewport>,
 }
 
 impl Document {
@@ -88,6 +90,7 @@ impl Document {
             images: Vec::new(),
             web_fonts: Vec::new(),
             description: None,
+            image_viewport: None,
         }
     }
 
@@ -143,6 +146,7 @@ impl Document {
             images: Vec::new(),
             web_fonts: Vec::new(),
             description: None,
+            image_viewport: None,
         })
     }
 
@@ -153,6 +157,7 @@ impl Document {
         initiator: &str,
         background: bool,
         allow_download: bool,
+        image_viewport: Option<Viewport>,
     ) -> Result<Navigation<Self>> {
         let fetched =
             match network::navigation(session, url, initiator, background, allow_download).await? {
@@ -174,6 +179,7 @@ impl Document {
             images: Vec::new(),
             web_fonts: Vec::new(),
             description: None,
+            image_viewport,
         };
         document.load_external(session, background).await?;
         Ok(Navigation::Page(document))
@@ -343,6 +349,7 @@ impl Document {
         let mut options = json!({"url":self.url,"resources":self.stylesheets,"heldImages":self.images,
                                  "resourceFailures":self.stylesheet_failures,"liberal":true});
         self.add_web_fonts(&mut options);
+        self.add_image_viewport(&mut options);
         Some(options)
     }
 
@@ -365,7 +372,15 @@ impl Document {
             request["heldImages"] = json!(self.images);
         }
         self.add_web_fonts(&mut request);
+        self.add_image_viewport(&mut request);
         page.call(&self.html, &request, size)
+    }
+
+    fn add_image_viewport(&self, request: &mut Value) {
+        if let Some(viewport) = self.image_viewport {
+            request["imageViewport"] =
+                json!([viewport.size[0], viewport.size[1], viewport.backing_scale]);
+        }
     }
 
     fn add_web_fonts(&self, request: &mut Value) {
@@ -412,5 +427,34 @@ impl Document {
             .filter(|script| script["kind"] != "data")
             .count();
         Ok(u64::try_from(classic)? + modules + u64::from(handlers))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn script_layout_keeps_the_initial_image_viewport_on_resize() {
+        let mut document = Document {
+            remote: true,
+            ..Document::embedded("", "https://example.test/")
+        };
+        assert!(
+            document
+                .layout_options()
+                .unwrap()
+                .get("imageViewport")
+                .is_none()
+        );
+
+        document.image_viewport = Some(Viewport {
+            size: [2560, 1600],
+            backing_scale: 2,
+        });
+        let mut resized = json!({});
+        Viewport::unscaled([900, 600]).apply_script_layout(&document, &mut resized);
+        assert_eq!(resized["layout"]["imageViewport"], json!([2560, 1600, 2]));
+        assert!(resized["layout"].get("zoomUnit").is_none());
     }
 }
