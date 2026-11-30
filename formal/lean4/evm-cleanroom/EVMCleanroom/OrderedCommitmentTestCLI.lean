@@ -68,26 +68,40 @@ private def projectionLabel : SparseReplace.Error → String
   | .internal why => "internal:" ++ why
   | .resourceLimit => "resourceLimit"
 
-private def jointChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance) (value : Json) :
-    Except String Json := do
+private def jointChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance) (value : Json)
+    (postMerge : Bool := false) : Except String Json := do
   let (parent, child, accounts, entries) ← parseRequest value
-  match JointCommitments.run a c parent child accounts entries with
-  | .error (.prior (.rejected index why)) =>
+  let result : Except JointCommitments.PostMergeRefusal
+      (JointCommitments.Checked a c parent child accounts entries) :=
+    if postMerge then
+      match JointCommitments.runPostMerge a c parent child accounts entries with
+      | .ok out => .ok out.joint
+      | .error e => .error e
+    else
+      match JointCommitments.run a c parent child accounts entries with
+      | .ok out => .ok out
+      | .error e => .error (.joint e)
+  match result with
+  | .error .parentConstants =>
+    return Json.mkObj [("status", .str "header-constant-refused"), ("reason", .str "parentConstants")]
+  | .error .childConstants =>
+    return Json.mkObj [("status", .str "header-constant-refused"), ("reason", .str "childConstants")]
+  | .error (.joint (.prior (.rejected index why))) =>
     return Json.mkObj [("status", .str "rejected"), ("index", (index.map toJson).getD .null),
       ("reason", .str why)]
-  | .error (.prior (.indeterminate index why)) =>
+  | .error (.joint (.prior (.indeterminate index why))) =>
     let fields := match why with
       | .frame error => transactionErrorFields error
       | .invalidWitness => [("reason", Json.str "invalidWitness")]
       | .unsupported message => [("reason", Json.str message)]
     return Json.mkObj ([("status", .str "indeterminate"), ("index", (index.map toJson).getD .null)] ++ fields)
-  | .error (.prior (.accepted _)) => throw "unexpected accepted prior refusal"
-  | .error (.projection e) =>
+  | .error (.joint (.prior (.accepted _))) => throw "unexpected accepted prior refusal"
+  | .error (.joint (.projection e)) =>
     return Json.mkObj [("status", .str "projectionRefused"), ("reason", .str (projectionLabel e))]
-  | .error (.ordered e) => return failJSON e
-  | .error .stateRootMismatch =>
+  | .error (.joint (.ordered e)) => return failJSON e
+  | .error (.joint .stateRootMismatch) =>
     return Json.mkObj [("status", .str "commitment-refused"), ("reason", .str "stateRootMismatch")]
-  | .ok out => return Json.mkObj [("status", .str "joint-commitment-checked"),
+  | .ok out => return Json.mkObj [("status", .str (if postMerge then "post-merge-constants-checked" else "joint-commitment-checked")),
       ("stateRoot", .str (hexBytes out.stateRoot)),
       ("transactionRoot", .str (hexBytes out.roots.transactions)),
       ("receiptsRoot", .str (hexBytes out.roots.receipts)),
@@ -115,6 +129,7 @@ def cliMain (args : List String) : IO UInt32 := do
     let result := WitnessJSON.parse input >>= fun value =>
       if mode == "--checked" then checked a c value
       else if mode == "--joint" then jointChecked a c value
+      else if mode == "--post-merge-joint" then jointChecked a c value true
       else if mode == "--root" then rootOnly a value else .error "unknown test mode"
     match result with
     | .ok out => IO.println out.compress; return 0

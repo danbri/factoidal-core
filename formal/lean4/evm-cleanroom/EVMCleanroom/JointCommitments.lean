@@ -70,4 +70,86 @@ theorem checked_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     out.receiptMatches, out.bloomMatches⟩
 
 #print axioms checked_source
+/-- EIP-3675 constant, independently checked as Keccak256(RLP([])).
+    This is the ommers hash, not the empty trie root. -/
+def emptyOmmersHash : Array UInt8 :=
+  #[0x1d, 0xcc, 0x4d, 0xe8, 0xde, 0xc7, 0x5d, 0x7a,
+    0xab, 0x85, 0xb5, 0x67, 0xb6, 0xcc, 0xd4, 0x1a,
+    0xd3, 0x12, 0x45, 0x1b, 0x94, 0x8a, 0x74, 0x13,
+    0xf0, 0xa1, 0x42, 0xfd, 0x40, 0xd4, 0x93, 0x47]
+
+/-- Explicit post-Merge context only. EIP-4399 permits nonzero mixHash/PREVRANDAO.
+    The underlying wire checker retains its width and canonical encoding checks. -/
+abbrev PostMergeConstants (h : HeaderRLP.Fields) : Prop :=
+  HeaderRLP.field h 1 = emptyOmmersHash ∧
+  HeaderRLP.field h 7 = #[] ∧
+  HeaderRLP.field h 14 = Array.replicate 8 0
+
+structure PostMergeChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (accounts : List WitnessAdmission.AccountInput)
+    (entries : List SignedTransaction.RawEntry) where
+  joint : Checked a c parent child accounts entries
+  parentConstants : PostMergeConstants parent
+  childConstants : PostMergeConstants child
+
+inductive PostMergeRefusal where
+  | parentConstants
+  | childConstants
+  | joint (error : Refusal)
+
+/-- A separate restricted entry, not a complete post-Merge block or CL verdict.
+    Both headers must satisfy the EIP-3675 constants before signed execution.
+    The original joint entry remains available for synthetic transaction fixtures. -/
+def runPostMerge (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (accounts : List WitnessAdmission.AccountInput)
+    (entries : List SignedTransaction.RawEntry) :
+    Except PostMergeRefusal (PostMergeChecked a c parent child accounts entries) :=
+  if hp : PostMergeConstants parent then
+    if hc : PostMergeConstants child then
+      match run a c parent child accounts entries with
+      | .error e => .error (.joint e)
+      | .ok out => .ok ⟨out, hp, hc⟩
+    else .error .childConstants
+  else .error .parentConstants
+
+/-- Kind: checked executable linkage.
+Says: the restricted output binds both constant predicates to the same signed
+execution and four child commitments.
+Does not say: slot, RANDAO, canonical parent or complete block execution is authenticated. -/
+theorem postMerge_checked_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (accounts : List WitnessAdmission.AccountInput)
+    (entries : List SignedTransaction.RawEntry)
+    (out : PostMergeChecked a c parent child accounts entries) :
+    PostMergeConstants parent ∧ PostMergeConstants child ∧
+    SignedTransaction.run a c parent child accounts entries = .accepted out.joint.execution ∧
+    out.joint.stateRoot = HeaderRLP.field child 3 ∧
+    out.joint.roots.transactions = HeaderRLP.field child 4 ∧
+    out.joint.roots.receipts = HeaderRLP.field child 5 ∧
+    out.joint.roots.logsBloom = HeaderRLP.field child 6 :=
+  ⟨out.parentConstants, out.childConstants, out.joint.ran, out.joint.stateMatches,
+    out.joint.txMatches, out.joint.receiptMatches, out.joint.bloomMatches⟩
+
+/-- Kind: executable refusal.
+Says: a failed parent constant predicate returns the parent refusal.
+Does not say: a pre-Merge header is invalid under its own rules. -/
+theorem postMerge_parent_refused (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (accounts : List WitnessAdmission.AccountInput)
+    (entries : List SignedTransaction.RawEntry) (hp : ¬ PostMergeConstants parent) :
+    runPostMerge a c parent child accounts entries = .error .parentConstants := by
+  simp [runPostMerge, hp]
+
+/-- Kind: executable refusal.
+Says: after the parent constant check, a failed child predicate returns the child refusal.
+Does not say: the other block rules have been implemented. -/
+theorem postMerge_child_refused (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (accounts : List WitnessAdmission.AccountInput)
+    (entries : List SignedTransaction.RawEntry)
+    (hp : PostMergeConstants parent) (hc : ¬ PostMergeConstants child) :
+    runPostMerge a c parent child accounts entries = .error .childConstants := by
+  simp [runPostMerge, hp, hc]
+
+#print axioms postMerge_checked_source
+#print axioms postMerge_parent_refused
+#print axioms postMerge_child_refused
+
 end EVMCleanroom.JointCommitments

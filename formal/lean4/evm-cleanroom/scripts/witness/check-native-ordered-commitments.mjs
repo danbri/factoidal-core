@@ -38,7 +38,7 @@ try {
   checkSources();
   const cases=await buildTransactionLists();
   assert.equal(cases.length,36);
-  let selected, zeroSelected, nonzeroSelected, jointSelected;
+  let selected, zeroSelected, nonzeroSelected, jointSelected, emptySelected;
   for(const c of cases){
     const transactions=c.request.transactions.map((t,i)=>({rawHex:c.expected.txBytes[i],fuel:t.fuel}));
     const request={...c.request,schemaVersion:3,transactions,childHeader:[...c.request.childHeader]};
@@ -64,6 +64,7 @@ try {
       assert.equal(joint.receipts,transactions.length,c.id);
       jointChecked++; jointOccurrences+=transactions.length;
       if(c.id==='single-blobhash') jointSelected=structuredClone(request);
+      if(c.id==='empty-list') emptySelected=structuredClone(request);
       if(transactions.length && !selected) selected=request;
     } else {
       const result=run('--checked',request);
@@ -79,7 +80,41 @@ try {
       jointRefused++; jointOccurrences+=transactions.length;
     }
   }
-  assert(selected && jointSelected);
+  assert(selected && jointSelected && emptySelected);
+  // EIP-3675: amend only the constants in copies of retained fixtures.
+  // The source fixture bytes and the deliberately restricted old entry stay intact.
+  // These still are not complete valid blocks (slot and system effects are outside).
+  const emptyOmmers=hex(keccak(RLP.encode([])));
+  assert.equal(emptyOmmers,'1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347');
+  const relink=request=>{request.childHeader[0]=hex(keccak(RLP.encode(request.parentHeader.map(bytes))));};
+  let postMergeAccepted=0, postMergeRefused=0;
+  for(const original of [emptySelected,jointSelected]){
+    const old=run('--post-merge-joint',original);
+    assert.deepEqual(old,{status:'header-constant-refused',reason:'parentConstants'});
+    noCommitments(old);postMergeRefused++;
+    const request=structuredClone(original);
+    request.parentHeader[1]=request.childHeader[1]=emptyOmmers;
+    relink(request);
+    assert(!/^0+$/.test(request.childHeader[13]),'retain nonzero PREVRANDAO');
+    const result=run('--post-merge-joint',request);
+    assert.equal(result.status,'post-merge-constants-checked');
+    for(const [field,index] of [['stateRoot',3],['transactionRoot',4],['receiptsRoot',5],['logsBloom',6]])
+      assert.equal(normalized(result[field]),request.childHeader[index],field);
+    assert.equal(result.receipts,request.transactions.length);
+    postMergeAccepted++;
+    for(const [header,reason] of [['parentHeader','parentConstants'],['childHeader','childConstants']]){
+      for(const [index,value] of [[1,'00'.repeat(32)],[7,'01'],[14,'00'.repeat(7)+'01'],[7,'00'],[14,'00'.repeat(7)]]){
+        const changed=structuredClone(request);
+        changed[header][index]=value;
+        if(header==='parentHeader') relink(changed);
+        const refusal=run('--post-merge-joint',changed);
+        assert.deepEqual(refusal,{status:'header-constant-refused',reason});
+        noCommitments(refusal);postMergeRefused++;
+      }
+    }
+  }
+  assert.deepEqual({postMergeAccepted,postMergeRefused},{postMergeAccepted:2,postMergeRefused:22});
+  console.log(JSON.stringify({postMergeAccepted,postMergeRefused}));
   for(const [index,reason] of [[3,'stateRootMismatch'],[4,'transactionRootMismatch'],[5,'receiptRootMismatch'],[6,'logsBloomMismatch']]){
     const request=structuredClone(jointSelected);
     const old=request.childHeader[index];
