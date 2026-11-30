@@ -6,6 +6,7 @@ import {prefetchTarget,trackMotion,stateKey,sameState,canSwap,keepReach,holdForP
 import {Downloaded,inputURL,loadFontFile,prepareHTML as prepareDocument,readSource,refusalHTML,type DocumentCookies,type DocumentRequest,setFontHost,setImagesAfterFirstFrame,setLoadPhaseTrace,setPageDecoding,setScriptHost,type PageView} from "./native_html_document.ts";
 import {fallbackFontHost,fontFilePath,loadFallbackFonts,type FallbackFont,type PageFonts} from "./native_html_fonts.ts";
 import type {ScriptPlan,ScriptTurn} from "./native_html_engine.ts";
+import {requestScriptPlan} from "./native_script_plan.ts";
 import {addEntries,consoleRequest,noteDiagnostics,reportPageEntries,reportSystemEntries} from "./native_console.ts";
 import {createGpuGuard} from "./gpu_pacing.ts";
 import {netAnswer,pinnedHTTPSBatch,socketAct,socketOpen,socketRead,type NetSocket} from "./native_net.ts";
@@ -423,9 +424,8 @@ async function main() {
       }
     }catch(error){console.error("Native HTML: shell font request:",String(error));}
   }
-  // Page scripts (WebScripts.lean): the QuickJS guest module goes into the engine that runs
-  // the renders (the worker), once. The engine must answer scriptSession info first: an older
-  // engine has no such op, and then a page with scripts is refused as before (issue 1274).
+  // Page scripts (WebScripts.lean) run on the engine worker. It supplies the plans and
+  // supported operations. If the plan calls for the QuickJS guest, the worker loads it once.
   type ScriptCall=(name:"scriptInfo"|"scriptLoad"|"scriptSession"|"nodeAt"|"pointerAt"|"scriptPlan"|"scriptSetting"|"scriptChoices",...args:unknown[])=>Promise<unknown>;
   const scriptCallRaw:ScriptCall=async(name,...args)=>worker?await worker.engine[name](...args)
     :(engine as unknown as Record<string,(...a:unknown[])=>unknown>)[name](...args);
@@ -513,10 +513,8 @@ async function main() {
         .catch(error=>console.error("Native HTML: page GPU failed:",String(error)));}
   };
   let scriptsOn=false,scriptOps:string[]=[],keyPhases=false;
-  // The page script setting (WebRenderScript.plan): "" is Lean's default for this host (the
-  // Lean engine where the engine has it). Lean says what a setting means; an engine from
-  // before the op (probed once) runs QuickJS-NG, as before.
-  let scriptSetting="",scriptEngines:string[]=[],quickjsLoaded=false,planOp=true;
+  // An empty setting asks Lean (WebRenderScript.plan) for the default.
+  let scriptSetting="";
   // Pages that declare no encoding: the setting ("" detect) and the system's language. The
   // language is Deno's navigator.language (from LANG / LC_ALL); Lean maps it by HTML
   // §13.2.3.2's table of suggested defaults (WHATWG.Encoding.Sniff.localeEncoding).
@@ -534,10 +532,9 @@ async function main() {
   // Lean's plan, from the engine that runs the scripts (the worker's); the plans of the
   // settings are kept for the chrome marker, which is drawn without waiting.
   const plans=new Map<string,ScriptPlan>();
-  const askPlan=async(setting:string,unavailable=""):Promise<ScriptPlan>=>{
-    if(planOp)try{return await scriptCall("scriptPlan",{setting,scripts:1,host:scriptHostKind(),...(unavailable?{unavailable}:{})}) as ScriptPlan;}catch{planOp=false;}
-    return {engine:"quickjs",name:"QuickJS-NG",run:!unavailable,marker:"",notice:unavailable};
-  };
+  const askPlan=(setting:string,unavailable="")=>requestScriptPlan(
+    request=>scriptCall("scriptPlan",request) as Promise<ScriptPlan>,
+    {setting,scripts:1,host:scriptHostKind(),...(unavailable?{unavailable}:{})});
   // The host name Lean's default engine is asked for: "native", for the native library and for
   // the engine's WebAssembly build alike (BubblePopJS is the default on both).
   const scriptHostKind=()=>"native";
@@ -600,60 +597,61 @@ async function main() {
   const local=`${Deno.env.get("HOME")}/working/qjs-wasm/qjs-wasmvm.wasm`;
   const quickjsPath=quickjsWasm??[local,installed].find(p=>{try{return Deno.statSync(p).isFile;}catch{return false;}})??local;
   if(!scriptsOff&&!check) {
-    try{
-      const t0=performance.now();
-      const info=(await scriptCall("scriptInfo")) as {ops?:string[];engines?:string[];keyPhases?:boolean};
-      scriptOps=info.ops??[];scriptEngines=info.engines??["quickjs"];keyPhases=info.keyPhases===true;
-      // The QuickJS guest is read and given to the engine (which decodes and validates it:
-      // about a second) when a page is first to run on it, not at every start of the window:
-      // the built-in engine runs pages by default and needs no module. An engine with
-      // QuickJS only loads it now, as before.
-      let loaded:unknown,quickjsLoading:Promise<boolean>|undefined;
-      const ensureQuickjs=()=>quickjsLoading??=(async()=>{
-        try{loaded=await scriptCall("scriptLoad",await Deno.readFile(quickjsPath));quickjsLoaded=true;}
-        catch(error){if(!scriptEngines.includes("bubblepop"))throw error;
-          console.log(JSON.stringify({type:"native-html-scripts",engine:"quickjs",state:"off",module:quickjsPath,reason:String(error instanceof Error?error.message:error)}));}
-        return quickjsLoaded;
-      })();
-      if(!scriptEngines.includes("bubblepop"))await ensureQuickjs();
-      scriptsOn=true;
-      setScriptHost({start:async(source,pageURL,resources,encoding,mode={})=>{
-        // The setting: Lean's plan says which engine runs the page, or why none does.
-        let plan=await askPlan(scriptSetting);
-        if(plan.run&&!scriptEngines.includes(plan.engine))plan=await askPlan(scriptSetting,`this engine has no ${plan.name}`);
-        else if(plan.run&&plan.engine==="quickjs"&&!(await ensureQuickjs()))plan=await askPlan(scriptSetting,`no guest module (${quickjsPath})`);
-        if(!plan.run){if(plan.notice)throw new Error(plan.notice);return undefined;}
-        // The viewport (innerWidth, innerHeight) and the render request that lays the page out
-        // for its scripts' layout reads; an engine without them ignores the fields.
-        // Before the native window exists, use its requested size or the legacy startup viewport.
-        const at=(()=>{try{return {width,height,shell:shell(),textScalePercent:view.textScalePercent??100,zoomUnit:view.zoomUnit??100};}
-          catch{return {width:windowSize?.[0]??1280,height:windowSize?.[1]??800,textScalePercent:100,zoomUnit:100};}})();
-        // The first document is still being prepared while its startup requests run.
-        // Use this page's URL to partition them without reading the active document.
-        const first=await scriptCallRaw("scriptSession",source,{action:"start",url:pageURL,resources,width:at.width,height:at.height,zoomUnit:at.zoomUnit,
-          ...(at.shell?{shell:at.shell}:{}),layout:{url:pageURL,textScalePercent:at.textScalePercent,zoomUnit:at.zoomUnit,...mode},
-          ...(plan.engine==="bubblepop"?{engine:"bubblepop"}:{}),...(encoding?{encoding}:{}),
-          // The start in slices (page-load.mjs startSliceSteps): the page is shown after its classic
-          // scripts and the first slice of the rest; the timer turns go on with the start.
-          ...(startSlicesOn?{sliceSteps:startSliceSteps}:{}),
-          ...(scriptOps.includes("net")?{network:true}:{}),...(gpuReplay?{gpuReplay:true}:{}),
-          ...(permitAudio?{dangerouslyPermitAudio:true}:{})});
-        const turn=await syncAnswers(first,pageURL) as ScriptTurn;
-        netQueue.push(...(turn.netRequests??[]).map(wire=>({session:turn.session,wire})));
-        scriptEpochs.set(turn.session,performance.now()-turn.clock);sessionEngines.set(turn.session,plan.engine);
-        // The start turn makes the page's GPU objects (canvas, buffers, pipelines); the later turns use them.
-        if(turn.gpu?.length){gpuTurns.push({page:turn.gpuPage!,commands:turn.gpu});gpuFlush();}
-        for(const line of turn.logs)console.log(`page: ${line.replace(/^^A(\w+)^A/,"$1: ")}`);
-        for(const line of turn.errors)console.error(`page error: ${line}`);
-        console.log(JSON.stringify({type:"native-html-script",cause:"start",engine:plan.engine,t:Math.round(performance.now()),session:turn.session,
-          commands:turn.commandCount,instructions:turn.instructions,jobs:turn.jobs,tasks:turn.tasks,layouts:turn.layouts,reads:turn.reads,readOps:turn.readOps,
-          leanMs:Math.round(turn.ns/1e5)/10,nextWake:turn.nextWake,...(turn.startMore?{startMore:true}:{})}));
-        return turn;
-      }});
-      console.log(JSON.stringify({type:"native-html-scripts",state:"on",engines:scriptEngines,default:(await keepPlans(),planFor("")?.engine),module:quickjsLoaded?quickjsPath:null,loaded,ms:Math.round(performance.now()-t0)}));
-    }catch(error){
-      console.log(JSON.stringify({type:"native-html-scripts",state:"off",module:quickjsPath,reason:String(error instanceof Error?error.message:error)}));
-    }
+    const t0=performance.now();
+    // Fail before installing the script host if the built-in engine cannot plan scripts.
+    await keepPlans();
+    const info=(await scriptCall("scriptInfo")) as {ops:string[];engines:string[];keyPhases:boolean};
+    if(!Array.isArray(info.ops)||!Array.isArray(info.engines))throw new Error("scriptSession info: required operations or engines missing");
+    scriptOps=info.ops;keyPhases=info.keyPhases===true;
+    const scriptEngines=info.engines;
+    // The QuickJS guest is read and given to the engine (which decodes and validates it:
+    // about a second) when a page is first to run on it, not at every start of the window:
+    // the built-in engine runs pages by default and needs no module.
+    let quickjsLoading:Promise<boolean>|undefined;
+    const ensureQuickjs=()=>quickjsLoading??=(async()=>{
+      try{
+        await scriptCall("scriptLoad",await Deno.readFile(quickjsPath));
+        return true;
+      }catch(error){
+        console.log(JSON.stringify({type:"native-html-scripts",engine:"quickjs",state:"off",module:quickjsPath,reason:String(error instanceof Error?error.message:error)}));
+        return false;
+      }
+    })();
+    setScriptHost({start:async(source,pageURL,resources,encoding,mode={})=>{
+      // The setting: Lean's plan says which engine runs the page, or why none does.
+      let plan=await askPlan(scriptSetting);
+      if(plan.run&&!scriptEngines.includes(plan.engine))plan=await askPlan(scriptSetting,`this engine has no ${plan.name}`);
+      else if(plan.run&&plan.engine==="quickjs"&&!(await ensureQuickjs()))plan=await askPlan(scriptSetting,`no guest module (${quickjsPath})`);
+      if(!plan.run){if(plan.notice)throw new Error(plan.notice);return undefined;}
+      // The viewport (innerWidth, innerHeight) and the render request that lays the page out
+      // for its scripts' layout reads; an engine without them ignores the fields.
+      // Before the native window exists, use its requested size or the legacy startup viewport.
+      const at=(()=>{try{return {width,height,shell:shell(),textScalePercent:view.textScalePercent??100,zoomUnit:view.zoomUnit??100};}
+        catch{return {width:windowSize?.[0]??1280,height:windowSize?.[1]??800,textScalePercent:100,zoomUnit:100};}})();
+      // The first document is still being prepared while its startup requests run.
+      // Use this page's URL to partition them without reading the active document.
+      const first=await scriptCallRaw("scriptSession",source,{action:"start",url:pageURL,resources,width:at.width,height:at.height,zoomUnit:at.zoomUnit,
+        ...(at.shell?{shell:at.shell}:{}),layout:{url:pageURL,textScalePercent:at.textScalePercent,zoomUnit:at.zoomUnit,...mode},
+        ...(plan.engine==="bubblepop"?{engine:"bubblepop"}:{}),...(encoding?{encoding}:{}),
+        // The start in slices (page-load.mjs startSliceSteps): the page is shown after its classic
+        // scripts and the first slice of the rest; the timer turns go on with the start.
+        ...(startSlicesOn?{sliceSteps:startSliceSteps}:{}),
+        ...(scriptOps.includes("net")?{network:true}:{}),...(gpuReplay?{gpuReplay:true}:{}),
+        ...(permitAudio?{dangerouslyPermitAudio:true}:{})});
+      const turn=await syncAnswers(first,pageURL) as ScriptTurn;
+      netQueue.push(...(turn.netRequests??[]).map(wire=>({session:turn.session,wire})));
+      scriptEpochs.set(turn.session,performance.now()-turn.clock);sessionEngines.set(turn.session,plan.engine);
+      // The start turn makes the page's GPU objects (canvas, buffers, pipelines); the later turns use them.
+      if(turn.gpu?.length){gpuTurns.push({page:turn.gpuPage!,commands:turn.gpu});gpuFlush();}
+      for(const line of turn.logs)console.log(`page: ${line.replace(/^^A(\w+)^A/,"$1: ")}`);
+      for(const line of turn.errors)console.error(`page error: ${line}`);
+      console.log(JSON.stringify({type:"native-html-script",cause:"start",engine:plan.engine,t:Math.round(performance.now()),session:turn.session,
+        commands:turn.commandCount,instructions:turn.instructions,jobs:turn.jobs,tasks:turn.tasks,layouts:turn.layouts,reads:turn.reads,readOps:turn.readOps,
+        leanMs:Math.round(turn.ns/1e5)/10,nextWake:turn.nextWake,...(turn.startMore?{startMore:true}:{})}));
+      return turn;
+    }});
+    scriptsOn=true;
+    console.log(JSON.stringify({type:"native-html-scripts",state:"on",engines:scriptEngines,default:planFor("")?.engine,module:null,ms:Math.round(performance.now()-t0)}));
   }
   // Liberal mode: the command line, else the saved setting (read when the window opens).
   // Liberal is the default (owner, 2026-11-09): the browser shows what it can and lists the rest
@@ -1431,7 +1429,7 @@ async function main() {
   const settingsSource=async()=>{
     let source=await Deno.readTextFile(new URL(settingsURL));
     const open="<!--foafnaut:scripts-->",close="<!--/foafnaut:scripts-->",i=source.indexOf(open),j=source.indexOf(close);
-    if(planOp&&scriptsOn&&i>=0&&j>i)try{source=source.slice(0,i+open.length)+await scriptCall("scriptChoices",scriptSetting,scriptHostKind())+source.slice(j);}catch{/* the static links */}
+    if(scriptsOn&&i>=0&&j>i)source=source.slice(0,i+open.length)+await scriptCall("scriptChoices",scriptSetting,scriptHostKind())+source.slice(j);
     // The default encoding section, as Lean makes it for the setting and the system's language.
     const eOpen="<!--foafnaut:encoding-->",eClose="<!--/foafnaut:encoding-->",ei=source.indexOf(eOpen),ej=source.indexOf(eClose);
     const choices=ei>=0&&ej>ei?await lean.encodingChoices(encodingSetting,systemLocale):undefined;
@@ -1466,7 +1464,7 @@ async function main() {
     else if(name==="source")viewSource().catch(error=>refuse(document.url,error));
     else if(name==="theme"){theme=argument||(theme==="dark"?"light":"dark");dirty=true;browserState?.settings({theme});}
     else if(name==="zoom")zoomCommand(argument);
-    else if(name==="scripts"&&planOp){
+    else if(name==="scripts"){
       // The page script engine: Lean checks the name; pages opened after it use it.
       (scriptCall("scriptSetting",argument) as Promise<{setting:string}>).then(chosen=>{
         scriptSetting=chosen.setting;browserState?.settings({scripts:scriptSetting});
