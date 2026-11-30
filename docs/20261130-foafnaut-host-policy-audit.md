@@ -107,6 +107,26 @@ during this review.
   [Rust script turn check](../labs/demos/foafnaut/native-desktop/src/main.rs#L84)
   [Lean history and route operations](../labs/demos/foafnaut/WebDocument.lean#L1156)
 
+- **Tab and document identity.** Deno selects the active tab on close and
+  retains up to 25 closed tabs. New Tab reuses a prepared page object across
+  tabs. The source documents that typed form values can appear in another
+  tab until submission. Move open, close, activate and reopen transitions
+  into Lean, with separate document identities for equal URLs. The host
+  can cache immutable preparation and allocate workers for Lean's identities.
+  Exercise simultaneous New Tabs with distinct form state and closing a
+  non-active tab.
+  [New Tab and close policy](../labs/demos/foafnaut/run_html.ts#L1042)
+  [Engine worker allocation](../labs/demos/foafnaut/native_html_tabs.ts#L152)
+
+- **Fallback routing.** The Deno desktop uses the Hub's shared router,
+  which has a second route classifier for engines without `shellRoute`.
+  Make the matched engine's route operation the decision boundary on
+  desktop. Keep the route adapter responsible for executing system and
+  window effects from the enum. Removing the fallback also requires
+  checking the Hub's deployed Wasm versions.
+  [Deno route adapter](../labs/demos/foafnaut/run_html.ts#L1517)
+  [Compatibility router](../docs/web/hub/foafnaut/link-route.mjs#L169)
+
 ## Follow-up
 
 Both hosts already ask Lean for route classification, address-field
