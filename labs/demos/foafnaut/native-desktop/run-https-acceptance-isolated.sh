@@ -2,8 +2,8 @@
 # Run as root in a disposable Ubuntu container started with --network none.
 set -euo pipefail
 
-if [[ $# != 1 ]]; then
-  echo "Usage: $0 UNPACKED_LINUX_CI_BUNDLE" >&2
+if [[ $# != 1 && ( $# != 2 || $2 != --browser ) ]]; then
+  echo "Usage: $0 UNPACKED_LINUX_CI_BUNDLE [--browser]" >&2
   exit 2
 fi
 if [[ ! -f /run/.containerenv && ! -f /.dockerenv ]]; then
@@ -17,6 +17,7 @@ fi
 
 lab=$(cd -- "$(dirname -- "$0")" && pwd -P)
 bundle=$(cd -- "$1" && pwd -P)
+shift
 (cd "$bundle" && sha256sum -c SHA256SUMS)
 # The CI archive ships its top-level directory with mode 0700.
 chmod o+rx "$bundle"
@@ -91,5 +92,6 @@ assert_refused "https://$wrong:8443/index.html" "incorrect TLS hostname refused"
 
 install -d -m 700 -o nobody -g nogroup "$scratch/runtime"
 export XDG_RUNTIME_DIR="$scratch/runtime"
+export XDG_CACHE_HOME="$scratch/runtime"
 "${as_guest[@]}" xvfb-run -a -s '-screen 0 800x600x24' \
-  python3 "$lab/smoke-linux-https-acceptance.py" "$bundle" "$first"
+  python3 "$lab/smoke-linux-https-acceptance.py" "$bundle" "$first" "$@"

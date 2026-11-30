@@ -2,6 +2,7 @@
 """Assert the stylesheet, image, link and Back in one native X11 session."""
 
 import argparse
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import time
 from urllib.parse import urljoin, urlsplit
 
 
+WIDTH, HEIGHT = 480, 240
 FIRST = ((140, 30, (176, 48, 48)), (75, 85, (32, 80, 160)))
 SECOND = ((140, 30, (40, 112, 64)),)
 
@@ -55,40 +57,77 @@ def shown_frame(log, url, after):
             and value.get("url") == url
             and value["frame"] > after
         ):
-            if (value["width"], value["height"]) != (480, 240):
+            if (value["width"], value["height"]) != (WIDTH, HEIGHT):
                 raise RuntimeError("The fixture expects a 480 × 240 X11 backing surface")
             return value["frame"]
     return None
 
 
-def pixel_matches(window, point):
-    x, y, expected = point
+def pixels_of(window):
     try:
-        pixel = command(
-            "import", "-window", window, "-crop", f"1x1+{x}+{y}", "-depth", "8", "rgb:-"
-        )
+        data = command("import", "-window", window, "-depth", "8", "rgb:-")
     except subprocess.CalledProcessError:
-        return False
-    return len(pixel) == 3 and sum((a - b) ** 2 for a, b in zip(pixel, expected)) <= 12
+        return None
+    return data if len(data) == WIDTH * HEIGHT * 3 else None
+
+
+def colour_matches(data, x, y, expected):
+    start = (x + y * WIDTH) * 3
+    return sum((a - b) ** 2 for a, b in zip(data[start : start + 3], expected)) <= 12
+
+
+def window_palette(window):
+    data = pixels_of(window)
+    if data is None:
+        return "X11 capture unavailable"
+    colours = Counter(data[i:i + 3] for i in range(0, len(data), 3))
+    areas = []
+    for rgb, count in colours.most_common(6):
+        points = [((i // 3) % WIDTH, (i // 3) // WIDTH)
+                  for i in range(0, len(data), 3) if data[i:i + 3] == rgb]
+        xs, ys = zip(*points)
+        areas.append(f"{tuple(rgb)} × {count} at {min(xs)},{min(ys)}–{max(xs)},{max(ys)}")
+    return "; ".join(areas)
+
+
+def first_page_top(window):
+    data = pixels_of(window)
+    if data is None:
+        return None
+    # Find the blue image's upper edge. The stylesheet places it after the
+    # 60-pixel red link. This also locates the page under optional chrome.
+    for top in range(HEIGHT - 120 + 1):
+        if (
+            colour_matches(data, 100, top + 60, FIRST[1][2])
+            and colour_matches(data, 100, top + 59, FIRST[0][2])
+            and all(colour_matches(data, x, top + y, rgb) for x, y, rgb in FIRST)
+        ):
+            return top
+    return None
+
+
+def second_page_matches(window, top):
+    data = pixels_of(window)
+    return data is not None and all(
+        colour_matches(data, x, top + y, rgb) for x, y, rgb in SECOND
+    )
 
 
 def check(host, log, first_url):
     second_url = urljoin(first_url, "second.html")
     first = wait_for(host, "first HTTPS frame", lambda: shown_frame(log, first_url, 0))
     window = wait_for(host, "Foafnaut window", lambda: visible_window(host))
-
-    def check_pixels(label, targets):
-        for point in targets:
-            wait_for(host, f"{label} pixel {point}", lambda: pixel_matches(window, point) or None)
-
-    check_pixels("initial stylesheet and image", FIRST)
+    try:
+        top = wait_for(host, "red linked stylesheet and blue SVG pixels", lambda: first_page_top(window))
+    except RuntimeError as error:
+        raise RuntimeError(f"{error}\nVisible palette: {window_palette(window)}") from error
     command("xdotool", "windowfocus", "--sync", window,
-            "mousemove", "--window", window, "35", "12", "click", "1")
+            "mousemove", "--window", window, "35", str(top + 12), "click", "1")
     second = wait_for(host, "second HTTPS frame", lambda: shown_frame(log, second_url, first))
-    check_pixels("second stylesheet", SECOND)
+    wait_for(host, "green second-page stylesheet pixel", lambda: second_page_matches(window, top) or None)
     command("xdotool", "key", "alt+Left")
     back = wait_for(host, "Back HTTPS frame", lambda: shown_frame(log, first_url, second))
-    check_pixels("restored stylesheet and image", FIRST)
+    wait_for(host, "restored red and blue pixels", lambda: first_page_top(window))
     print(f"PASS: native HTTPS stylesheet, image, click and Back at frames {first}, {second}, {back}")
 
 
@@ -96,6 +135,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path, help="directory of the unpacked Linux CI bundle")
     parser.add_argument("first_url", help="HTTPS URL of the controlled fixture's index.html")
+    parser.add_argument("--browser", action="store_true", help="exercise the window with address chrome")
     args = parser.parse_args()
     if urlsplit(args.first_url).scheme != "https":
         parser.error("the first page must use HTTPS")
@@ -106,7 +146,7 @@ def main():
         log = Path(directory) / "host.log"
         with log.open("wb") as output, subprocess.Popen(
             [bundle / "foafnaut-native-desktop", bundle / "libweb-render.so", "--window",
-             bundle / "libnative-window.so", "--url", args.first_url],
+             bundle / "libnative-window.so", "--browser" if args.browser else "--url", args.first_url],
             env={**os.environ, "FOAFNAUT_NATIVE_PERF": "1", "SDL_VIDEODRIVER": "x11"},
             stdout=output, stderr=subprocess.STDOUT,
         ) as host:
