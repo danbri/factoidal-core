@@ -1292,12 +1292,12 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let some (.number y) := request.field? "y" | throw "y required"
     let some (.number width) := request.field? "width" | throw "width required"
     let control := WebShell.hit shell (width.toNat?.getD 1) (x.toNat?.getD 0) (y.toNat?.getD 0)
+    let tab := if wantsTabChanges request then
+      tabChangeFields (control.bind fun name => WebHistory.controlTabChange name shell.active shell.tabs.size) else []
     -- `how` (tap, hold or context) and `touch`: whether this press opens the address menu.
+    let menu := WebShell.opensMenu control (str request "how" "tap") (request.field? "touch" == some (.bool true))
     return some (JSON.Json.object ([("control",match control with
-      | some name => .string name | none => .null),
-      ("menu",.bool (WebShell.opensMenu control (str request "how" "tap") (request.field? "touch" == some (.bool true))))] ++
-      (if wantsTabChanges request then
-        tabChangeFields (control.bind fun name => WebHistory.controlTabChange name shell.active shell.tabs.size) else [])).toString
+      | some name => .string name | none => .null), ("menu",.bool menu)] ++ tab)).toString
   -- The address menu's action table (WebShell.menuActions): the buttons in CSS px and the
   -- text Copy writes. Empty with the menu closed; an engine without the op has no menu.
   if op == "shellActions" then

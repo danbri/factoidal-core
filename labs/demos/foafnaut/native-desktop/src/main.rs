@@ -1483,8 +1483,9 @@ mod tests {
         assert!(tabs[2].pending.is_some());
         assert!(tabs[0].pending.is_none());
         publish(&mut tabs, active)?;
-        // First keyboard close keeps the window open. Closing the last tab closes it.
-        let close = send(&mut tabs[0], command(11))?.expect("close tab command");
+        // Clicking the active tab's close control selects its right-hand neighbour.
+        assert!(send(&mut tabs[0], pointer(2, 170, 12))?.is_none());
+        let close = send(&mut tabs[0], pointer(4, 170, 12))?.expect("close tab click");
         let active =
             apply_tab_intent(&engine, &mut tabs, close, viewport)?.expect("window still open");
         assert_eq!(active, 0);
@@ -1492,6 +1493,34 @@ mod tests {
         assert!(tabs[1].pending.is_some());
         publish(&mut tabs, active)?;
         let close = send(&mut tabs[0], command(11))?.expect("close second tab command");
+        apply_tab_intent(&engine, &mut tabs, close, viewport)?.expect("window still open");
+        publish(&mut tabs, 0)?;
+        let open = send(&mut tabs[0], command(10))?.expect("new tab command");
+        let active =
+            apply_tab_intent(&engine, &mut tabs, open, viewport)?.expect("window still open");
+        assert_eq!(active, 1);
+        publish(&mut tabs, active)?;
+        let cycle = if cfg!(target_os = "macos") {
+            Event {
+                kind: 5,
+                a: 48,
+                b: 8,
+                ..Event::default()
+            }
+        } else {
+            Event {
+                kind: 16,
+                a: 9,
+                b: 8,
+                ..Event::default()
+            }
+        };
+        let select = send(&mut tabs[active], cycle)?.expect("Control-Tab command");
+        let active =
+            apply_tab_intent(&engine, &mut tabs, select, viewport)?.expect("window still open");
+        assert_eq!(active, 0);
+        publish(&mut tabs, active)?;
+        let close = send(&mut tabs[0], command(11))?.expect("close tab command");
         apply_tab_intent(&engine, &mut tabs, close, viewport)?.expect("window still open");
         publish(&mut tabs, 0)?;
         let close = send(&mut tabs[0], command(11))?.expect("last-tab close command");
