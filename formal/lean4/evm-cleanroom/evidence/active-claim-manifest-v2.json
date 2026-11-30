@@ -136,9 +136,9 @@
     "scripts/differential/blobhash-transactions.mjs": "db671648c3f4de03358d476095d15bafd5d297cb",
     "EVMCleanroom/HeaderFeeCLI.lean": "b9b60510f076961fe5ab3ce91c2459a79f3a5df3",
     "EVMCleanroom/TransactionCodec.lean": "110f8a39824da63c7c2a34491fff8bffe4dcde5d",
-    "EVMCleanroom/TransactionList.lean": "245ea8819a2bbc414b45326a7bc5857bb6453090",
+    "EVMCleanroom/TransactionList.lean": "d86170254efd8bf7edf95f7b491f462fdcae4237",
     "EVMCleanroom/TransactionListCLI.lean": "32dfc99e602cf4d5bd42ff0c65a873e49ea74861",
-    "EVMCleanroom/TransactionListProofs.lean": "1375565a13158d63e1631a57a7c66279c9048c1e",
+    "EVMCleanroom/TransactionListProofs.lean": "f4e128af5fe5250b82f21e887cd59aa3046fd679",
     "EVMCleanroom/TransactionListTests.lean": "362f22cf0f6d8f5211358281638a30b9ab832c32",
     "evidence/active-london-claims.json": "7cd70f62e53a9e3b02fa8088608bf152a06e852d",
     "lakefile-london.toml": "1499bba3f28b0cc01e37575113b4be6fe51197e1",
@@ -5253,7 +5253,7 @@
     }
   },
   "terminal_storage_deletion_revision": {
-    "status": "candidate-pending-hosted-compiler-and-native-evidence",
+    "status": "hosted-native-and-kernel-verified",
     "base_commit": "561c3919078c3e941d90f713c4223ef6b01131f5",
     "scope": "Final-entry successful zero-value ordinary direct touch of authenticated storage-only empty recipient deletes account and entire storage commitment; nonterminal storage deletion explicitly refused pending reset journal, no general rollback or recreation claim.",
     "source_blobs": {
@@ -5264,6 +5264,33 @@
       "EVMCleanroom.SignedTransaction.deleted_storage_restore"
     ],
     "expected_native_cases": 4,
-    "expected_native_controls": 11
+    "expected_native_controls": 11,
+    "verified_head": "6c682e19460d6853327f516690ec9a766a7bd002",
+    "native_evidence": "https://github.com/danbri/factoidal-core/actions/runs/46332216519/job/141564418768"
+  },
+  "storage_reset_journal_revision": {
+    "status": "candidate-pending-hosted-compiler-and-native-evidence",
+    "base_commit": "6c682e19460d6853327f516690ec9a766a7bd002",
+    "scope": "Record successful authenticated storage-only deletion in actual cursor; preserve journal across ordinary advance; recreate from empty storage root. No general rollback or full conformance claim.",
+    "source_blobs": {
+      "EVMCleanroom/TransactionList.lean": "d86170254efd8bf7edf95f7b491f462fdcae4237",
+      "EVMCleanroom/TransactionListProofs.lean": "f4e128af5fe5250b82f21e887cd59aa3046fd679",
+      "EVMCleanroom/SignedTransaction.lean": "4e00e93cca678356cdc557a216edb05aad24124d",
+      "EVMCleanroom/SparseSettlement.lean": "dbcf9cb3bccbbcdc3b67552692f47993d00ae834",
+      "scripts/witness/sparse-settlement.mjs": "9cc41b6edc9593b396d0591b9a321347a523a8f6"
+    },
+    "candidate_theorems": [
+      "EVMCleanroom.TransactionList.advance_preserves_storage_resets",
+      "EVMCleanroom.SignedTransaction.record_storage_reset",
+      "EVMCleanroom.SparseSettlement.reset_storage_starts_empty"
+    ],
+    "expected_native_cases": 4,
+    "expected_signed_occurrences": 8,
+    "expected_journal_injection_controls": 4,
+    "independent_test_only_roots": {
+      "recreated": "e5dfe262eedebc0a4706a85fbb5118c19382034c7fc051c5778cd489d7fc1d3b",
+      "stale": "9b3da4d6d5f24af7932dbc9668e785812239689b73e74b4c660e4474b800e3ca"
+    },
+    "prior_claims_retained": "advance_exact now includes preservation of the cursor journal; all historical selected theorem records retained"
   }
 }

@@ -206,6 +206,7 @@ structure Cursor where
   receiptsRev : List Receipt := []
   observationBytes : Nat := 0
   index : Nat := 0
+  storageResets : List Nat := []
 
 def initial (p : Input) : Cursor := { witnesses := p.initialWitnesses }
 
@@ -223,7 +224,23 @@ def advance (cursor : Cursor) (entry : Entry) (step : Transition) : Except Failu
       blobGasUsed := cursor.blobGasUsed + step.blobGasUsed
       receiptsRev := receiptOf entry step :: cursor.receiptsRev
       observationBytes := bytes
-      index := cursor.index + 1 }
+      index := cursor.index + 1
+      storageResets := cursor.storageResets }
+
+/-- A successful ordinary advance preserves the storage reset journal. -/
+theorem advance_preserves_storage_resets (cursor : Cursor) (entry : Entry) (transition : Transition)
+    (next : Cursor) (h : advance cursor entry transition = .ok next) :
+    next.storageResets = cursor.storageResets := by
+  unfold advance at h
+  dsimp only at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · cases h
+      rfl
+
+#print axioms advance_preserves_storage_resets
 
 structure IndexedFailure where
   index : Nat
@@ -248,6 +265,7 @@ structure Result where
   gasUsed : Nat
   blobGasUsed : Nat
   observationBytes : Nat
+  storageResets : List Nat := []
 
 inductive Outcome where
   | accepted (result : Result)
@@ -266,7 +284,8 @@ def finish (p : Input) (cursor : Cursor) : Outcome :=
   else .accepted {
     receipts := cursor.receiptsRev.reverse, finalWitnesses := cursor.witnesses
     gasUsed := cursor.gasUsed, blobGasUsed := cursor.blobGasUsed
-    observationBytes := cursor.observationBytes }
+    observationBytes := cursor.observationBytes
+    storageResets := cursor.storageResets }
 
 /-- One pure transition over the entire supplied list. Failure exposes no
     accepted partial state or receipt list. The fork guard also covers ordinary

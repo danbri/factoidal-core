@@ -315,7 +315,8 @@ theorem advance_exact (cursor : Cursor) (entry : Entry) (step : Transition)
       blobGasUsed := cursor.blobGasUsed + step.blobGasUsed
       receiptsRev := receiptOf entry step :: cursor.receiptsRev
       observationBytes := cursor.observationBytes + observationBytes step
-      index := cursor.index + 1 } := by
+      index := cursor.index + 1
+      storageResets := cursor.storageResets } := by
   simp [advance, Nat.not_lt.mpr h, hWitness]
 
 /-- Kind: executable prefix projection.

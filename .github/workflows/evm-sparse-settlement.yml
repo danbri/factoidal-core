@@ -49,11 +49,12 @@ jobs:
           flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/SparseDelete.lean" 2>&1 | tee -a "$RUNNER_TEMP/sparse-axioms.txt"
           flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/World.lean" 2>&1 | tee -a "$RUNNER_TEMP/sparse-axioms.txt"
           flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/SignedTransaction.lean" 2>&1 | tee -a "$RUNNER_TEMP/sparse-axioms.txt"
+          flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/TransactionList.lean" 2>&1 | tee -a "$RUNNER_TEMP/sparse-axioms.txt"
           python3 - <<'PY'
           import os,re
           from pathlib import Path
           log=Path(os.environ["RUNNER_TEMP"],"sparse-axioms.txt").read_text()
-          for module,name in (("SignedTransaction","deleted_storage_restore"),("SignedTransaction","storage_recipient_inventory"),("SignedTransaction","funded_storage_restore"),("SignedTransaction","recipient_view_inventory"),("SignedTransaction","touched_restore"),("SignedTransaction","protected_restore"),("SignedTransaction","ordinary_restore"),("SignedTransaction","empty_loop_preserves"),("SignedTransaction","empty_finish_preserves"),("World","rememberCreatedSlot_recorded"),("World","rememberCreatedSlot_full"),("SparseSettlement","inserted_storage_account_checked"),("SparseSettlement","inserted_account_checked"),("SparseSettlement","deleted_account_checked"),("SparseSettlement","projected_source"),("SparseSettlement","slot_unchanged"),("SparseInsert","insert_checked"),("SparseInsert","walk_zero"),("SparseDelete","delete_checked"),("SparseDelete","finish_nil")):
+          for module,name in (("TransactionList","advance_preserves_storage_resets"),("SignedTransaction","record_storage_reset"),("SparseSettlement","reset_storage_starts_empty"),("SignedTransaction","deleted_storage_restore"),("SignedTransaction","storage_recipient_inventory"),("SignedTransaction","funded_storage_restore"),("SignedTransaction","recipient_view_inventory"),("SignedTransaction","touched_restore"),("SignedTransaction","protected_restore"),("SignedTransaction","ordinary_restore"),("SignedTransaction","empty_loop_preserves"),("SignedTransaction","empty_finish_preserves"),("World","rememberCreatedSlot_recorded"),("World","rememberCreatedSlot_full"),("SparseSettlement","inserted_storage_account_checked"),("SparseSettlement","inserted_account_checked"),("SparseSettlement","deleted_account_checked"),("SparseSettlement","projected_source"),("SparseSettlement","slot_unchanged"),("SparseInsert","insert_checked"),("SparseInsert","walk_zero"),("SparseDelete","delete_checked"),("SparseDelete","finish_nil")):
               lines=[line for line in log.splitlines() if f"EVMCleanroom.{module}.{name}'" in line]
               assert len(lines)==1, (name,lines)
               line=lines[0]
@@ -118,6 +119,8 @@ jobs:
           assert len(native["storageLifecycle"]) == 2 and sum(c["occurrences"] for c in native["storageLifecycle"]) == 2 and native["storageLifecycleControls"] == 6,native
           assert len(native["emptyPresenceCases"]) == 4 and native["emptyPresenceControls"] == 16,native
           assert len(native["nonemptyPresenceCases"]) == 4 and sum(x["occurrences"] for x in native["nonemptyPresenceCases"]) == 12 and native["nonemptyPresenceControls"] == 16,native
+          assert len(native["recreatedStorageCases"]) == 4 and sum(x["occurrences"] for x in native["recreatedStorageCases"]) == 8 and native["recreatedStorageControls"] == 4,native
+          assert all(x["root"] != x["staleRoot"] for x in native["recreatedStorageCases"]),native
           assert len(native["deletedStorageCases"]) == 4 and sum(x["occurrences"] for x in native["deletedStorageCases"]) == 4 and native["deletedStorageControls"] == 11,native
           assert len(native["fundedStorageCases"]) == 4 and sum(x["occurrences"] for x in native["fundedStorageCases"]) == 4 and native["fundedStorageControls"] == 11,native
           assert len(native["touchedPresenceCases"]) == 4 and sum(x["occurrences"] for x in native["touchedPresenceCases"]) == 4 and native["touchedPresenceControls"] == 8,native

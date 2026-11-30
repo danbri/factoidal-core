@@ -159,19 +159,41 @@ theorem deleted_account_checked (a : Keccak.Acceptance) (state : SparseSequence.
       out.checked.newProof = .ok none :=
   ⟨out.encoding, out.checked.oldChecked, out.checked.newChecked⟩
 
+/-- Reset projection starts from the canonical empty storage root; an
+ordinary projection preserves unopened branches of the authenticated old root. -/
+def projectStorage (a : Keccak.Acceptance) (store : MPTPathStore.Store a)
+    (oldRoot : Array UInt8) (old new : WitnessAccount) (reset : Bool) :
+    Except SparseReplace.Error (SparseSequence.State a) := do
+  if reset then
+    if new.residualStorage then throw (.internal "reset-residual-storage")
+    projectNewSlots a { root := MPT.emptyRoot a, store } new.storage
+  else
+    let extra := new.storage.drop old.storage.length
+    if !extra.isEmpty && oldRoot != MPT.emptyRoot a then
+      throw (.unsupported "expanded-nonempty-storage")
+    let storage ← (old.storage.zip new.storage).foldlM (projectSlot a) { root := oldRoot, store }
+    projectNewSlots a storage extra
+
+theorem reset_storage_starts_empty (a : Keccak.Acceptance) (store : MPTPathStore.Store a)
+    (oldRoot : Array UInt8) (old new : WitnessAccount) (h : new.residualStorage = false) :
+    projectStorage a store oldRoot old new true =
+      projectNewSlots a { root := MPT.emptyRoot a, store } new.storage := by
+  simp [projectStorage, h]
+
+#print axioms reset_storage_starts_empty
+
 /-- The current outer root supplies the storage root, not the host or a stale
 proof. All other account fields are checked against the admitted old inventory.
 Storage updates extend the same bounded node store before rebuilding the outer
 leaf. Unopened branches remain opaque commitments. -/
 def projectAccount (a : Keccak.Acceptance) (state : SparseSequence.State a)
-    (pair : WitnessAccount × WitnessAccount) :
+    (pair : WitnessAccount × WitnessAccount) (reset : Bool := false) :
     Except SparseReplace.Error (SparseSequence.State a) := do
   let (old, new) := pair
   if old.address != new.address ||
       old.storage.map (·.key) != (new.storage.take old.storage.length).map (·.key) then
     throw (.internal "account-inventory")
   if !TransactionList.countFits maxKeysPerAccount new.storage then throw .resourceLimit
-  let extra := new.storage.drop old.storage.length
   if new.code.size > WitnessAdmission.maxCodeBytes then throw .resourceLimit
   -- Existing present empty leaves may survive a zero-entry signed list.
   -- Insertion and deletion still use the restricted transaction profile.
@@ -197,11 +219,7 @@ def projectAccount (a : Keccak.Acceptance) (state : SparseSequence.State a)
   if !new.present then
     let deleted ← deleteOldAccount a state old leaf.storageRoot raw
     return deleted.checked.next
-  if !extra.isEmpty && leaf.storageRoot != MPT.emptyRoot a then
-    throw (.unsupported "expanded-nonempty-storage")
-  let storage : SparseSequence.State a := { root := leaf.storageRoot, store := state.store }
-  let storage ← (old.storage.zip new.storage).foldlM (projectSlot a) storage
-  let storage ← projectNewSlots a storage extra
+  let storage ← projectStorage a state.store leaf.storageRoot old new reset
   let value ← accountBytes a new storage.root
   if value = raw then return { state with store := storage.store }
   let out ← SparseSequence.step a { state with store := storage.store } { key, old := raw, value }
@@ -210,15 +228,15 @@ def projectAccount (a : Keccak.Acceptance) (state : SparseSequence.State a)
 /-- Independent old witness admission is retained; the caller's new inventory
 is not exposed by the signed entry point. Failure exposes no partial root. -/
 def project (a : Keccak.Acceptance) (root : Array UInt8)
-    (accounts : List WitnessAdmission.AccountInput) (final : List WitnessAccount) :
+    (accounts : List WitnessAdmission.AccountInput) (final : List WitnessAccount) (resets : List Nat := []) :
     Except SparseReplace.Error (Array UInt8) := do
-  if !TransactionList.countFits maxAccounts final then throw .resourceLimit
+  if !TransactionList.countFits maxAccounts final || !TransactionList.countFits TransactionList.maxTransactions resets then throw .resourceLimit
   let initial ← fromWitness (WitnessAdmission.admit a root accounts)
   if initial.map (·.address) != final.map (·.address) then
     throw (.internal "settled-inventory")
   let bag ← accounts.foldlM addAccountProofs #[]
   let store ← SparseReplace.fromMPT (MPTPathStore.admit a bag)
-  let out ← (initial.zip final).foldlM (projectAccount a) { root, store }
+  let out ← (initial.zip final).foldlM (fun state pair => projectAccount a state pair (resets.contains pair.1.address)) { root, store }
   return out.root
 
 structure Checked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
@@ -227,7 +245,7 @@ structure Checked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
   executed : TransactionList.Result
   root : Array UInt8
   execution : SignedTransaction.run a c parent child accounts entries = .accepted executed
-  projection : project a (HeaderRLP.field parent 3) accounts executed.finalWitnesses = .ok root
+  projection : project a (HeaderRLP.field parent 3) accounts executed.finalWitnesses executed.storageResets = .ok root
 
 inductive Outcome (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     (parent child : HeaderRLP.Fields) (accounts : List WitnessAdmission.AccountInput)
@@ -246,7 +264,7 @@ def run (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
   | .rejected index reason => .rejected index reason
   | .indeterminate index reason => .indeterminate index reason
   | .accepted executed =>
-    match hp : project a (HeaderRLP.field parent 3) accounts executed.finalWitnesses with
+    match hp : project a (HeaderRLP.field parent 3) accounts executed.finalWitnesses executed.storageResets with
     | .error why => .projectionRefused why
     | .ok root => .projected { executed, root, execution := h, projection := hp }
 
@@ -259,7 +277,7 @@ theorem projected_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     (out : Checked a c parent child accounts entries)
     (_h : run a c parent child accounts entries = .projected out) :
     SignedTransaction.run a c parent child accounts entries = .accepted out.executed ∧
-    project a (HeaderRLP.field parent 3) accounts out.executed.finalWitnesses = .ok out.root :=
+    project a (HeaderRLP.field parent 3) accounts out.executed.finalWitnesses out.executed.storageResets = .ok out.root :=
   ⟨out.execution, out.projection⟩
 
 /-- Kind: unchanged slot. Says: identical old and new slots preserve root and

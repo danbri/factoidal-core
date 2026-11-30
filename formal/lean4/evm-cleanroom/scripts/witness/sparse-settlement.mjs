@@ -361,14 +361,16 @@ try {
       candidate.accounts=witness.accounts.filter(a=>a.address!==hidden.address)
       candidate.parentHeader[3]=witness.stateRoot
       candidate.childHeader[0]=hex(keccak(RLP.encode(candidate.parentHeader.map(bytes))))
-      // Nonterminal storage-only deletion stays outside the profile.
+      // Deletion is journaled; the duplicate nonce must fail at the second entry.
       if(code===''){
         const first=request(tests.find(t=>t.id==='beneficiary-tip-funds-next-sender')).transactions[0]
         candidate.transactions=[first,first]
+        candidate.childHeader[10]=hex(nat(42000n))
       }
       const refusal=call(probe,'--project-signed-list',candidate)
-      assert.equal(refusal.status,'indeterminate',id)
-      assert.equal(refusal.reason,'authenticated-empty-account-profile',id)
+      assert.equal(refusal.status,code===''?'rejected':'indeterminate',id)
+      assert.equal(refusal.reason,code===''?'invalid-sender-nonce':'authenticated-empty-account-profile',id)
+      if(code==='')assert.equal(refusal.index,1,id)
       assert(!('root' in refusal),id)
       nonemptyPresenceControls++
     }
@@ -419,18 +421,19 @@ try {
       const refusal=call(probe,'--project-signed-list',bad)
       assert.equal(refusal.status,'indeterminate',id);assert(!('root' in refusal))
       touchedPresenceControls++
-      // Nonterminal storage-only deletion remains outside this lifecycle.
+      // A duplicate nonce after deletion is rejected in execution order.
       const storageOnly=clone(initial)
       storageOnly[1].exists=true;storageOnly[1].storage=[{key:'5',value:'123'}]
       const committed=await buildStateWitness(storageOnly)
       const blocked=clone(variant);blocked.accounts=committed.accounts
       blocked.accounts.find(a=>a.address==='193').storage=[]
       blocked.transactions=[request(zeroSeed).transactions[0],request(zeroSeed).transactions[0]]
+      blocked.childHeader[10]=hex(nat(42000n))
       blocked.parentHeader[3]=committed.stateRoot
       blocked.childHeader[0]=hex(keccak(RLP.encode(blocked.parentHeader.map(bytes))))
       const no=call(probe,'--project-signed-list',blocked)
-      assert.equal(no.status,'indeterminate',id)
-      assert.equal(no.reason,'authenticated-empty-account-profile',id);assert(!('root' in no))
+      assert.equal(no.status,'rejected',id)
+      assert.equal(no.reason,'invalid-sender-nonce',id);assert.equal(no.index,1,id);assert(!('root' in no))
       touchedPresenceControls++
     }
   }
@@ -472,8 +475,9 @@ try {
     assert.equal(missingResult.status,'indeterminate');assert(!('root' in missingResult))
     fundedStorageControls++
     const zero=clone(variant);zero.transactions=[request(zeroSeed).transactions[0],request(zeroSeed).transactions[0]]
+    zero.childHeader[10]=hex(nat(42000n))
     const zeroResult=call(probe,'--project-signed-list',zero)
-    assert.equal(zeroResult.status,'indeterminate');assert.equal(zeroResult.reason,'authenticated-empty-account-profile');assert(!('root' in zeroResult))
+    assert.equal(zeroResult.status,'rejected');assert.equal(zeroResult.reason,'invalid-sender-nonce');assert.equal(zeroResult.index,1);assert(!('root' in zeroResult))
     fundedStorageControls++
     if(opened.length){
       const bad=clone(variant);bad.accounts.find(a=>a.address==='193').storage[0].proof=[]
@@ -484,8 +488,8 @@ try {
   }
   // A successful final zero-value touch deletes the entire authenticated
   // storage-only leaf, even when some or all storage remains opaque.
-  const deletedStorageCases=[]
-  let deletedStorageControls=0
+  const deletedStorageCases=[],recreatedStorageCases=[]
+  let deletedStorageControls=0,recreatedStorageControls=0
   for(const opened of [[],['6'],['5'],['5','6']]){
     const decoded=zeroSeed.request.transactions[0].transaction
     assert.equal(decoded.to,'193');assert.equal(decoded.value,'0');assert.equal(decoded.nonce,'7')
@@ -522,9 +526,34 @@ try {
     assert.equal(missingResult.status,'indeterminate');assert(!('root' in missingResult))
     deletedStorageControls++
     const nonterminal=clone(variant);nonterminal.transactions.push(request(ordinary).transactions[0])
+    nonterminal.childHeader[10]=hex(nat(42000n))
     const early=call(probe,'--project-signed-list',nonterminal)
-    assert.equal(early.status,'indeterminate');assert.equal(early.reason,'authenticated-empty-account-profile');assert.equal(early.index,0);assert(!('root' in early))
+    assert.equal(early.status,'rejected');assert.equal(early.reason,'invalid-sender-nonce');assert.equal(early.index,1);assert(!('root' in early))
     deletedStorageControls++
+    const second=ordinary.request.transactions[1].transaction
+    assert.equal(second.sender,decoded.sender);assert.equal(second.nonce,'8');assert.equal(second.to,'193');assert.equal(second.value,'4')
+    const recreate=clone(variant)
+    recreate.transactions.push(request(ordinary).transactions[1])
+    recreate.childHeader[10]=hex(nat(42000n))
+    const recreated=clone(initial)
+    recreated[0].nonce='9';recreated[0].balance=(1000000000000000n-252004n).toString()
+    recreated[1].balance='4';recreated[1].storage=[]
+    recreated[2].balance='168011'
+    const correct=await buildStateWitness(recreated)
+    const stale=clone(recreated);stale[1].storage=slots
+    const wrong=await buildStateWitness(stale)
+    assert.equal(correct.stateRoot,'e5dfe262eedebc0a4706a85fbb5118c19382034c7fc051c5778cd489d7fc1d3b')
+    assert.equal(wrong.stateRoot,'9b3da4d6d5f24af7932dbc9668e785812239689b73e74b4c660e4474b800e3ca')
+    assert.notEqual(correct.stateRoot,wrong.stateRoot)
+    recreated[1].storage=slots.filter(s=>opened.includes(s.key)).map(s=>({...s,value:'0'}))
+    const run=call(signed,'--raw-signed-list',recreate)
+    assert.equal(run.status,'executed');assert.deepEqual(run.accounts,recreated)
+    assert.deepEqual(run.receipts,[zeroSeed.expected.receipts[0],ordinary.expected.receipts[1]])
+    assert.deepEqual(call(probe,'--project-signed-list',recreate),{status:'projected',root:correct.stateRoot})
+    recreatedStorageCases.push({opened,occurrences:2,root:correct.stateRoot,staleRoot:wrong.stateRoot})
+    const injectedReset=clone(recreate);injectedReset.storageResets=['193']
+    assert.equal(call(probe,'--project-signed-list',injectedReset,flags,2).status,'inputError')
+    recreatedStorageControls++
     if(opened.length){
       const bad=clone(variant);bad.accounts.find(a=>a.address==='193').storage[0].proof=[]
       const badResult=call(probe,'--project-signed-list',bad)
@@ -532,6 +561,8 @@ try {
       deletedStorageControls++
     }
   }
+  assert.equal(recreatedStorageCases.length,4)
+  assert.equal(recreatedStorageControls,4)
   assert.equal(deletedStorageCases.length,4)
   assert.equal(deletedStorageControls,11)
   assert.equal(fundedStorageCases.length,4)
@@ -569,5 +600,5 @@ try {
   assert.equal(deletionLifecycle.length,1);assert.equal(deletionLifecycle[0].occurrences,1);assert.equal(deletionControls,2)
   assert.equal(storageLifecycle.length,2);assert.equal(storageLifecycleControls,6)
   assert.equal(storageLifecycle.reduce((n,c)=>n+c.occurrences,0),2)
-  console.log(JSON.stringify({deletedStorageCases,deletedStorageControls,fundedStorageCases,fundedStorageControls,touchedPresenceCases,touchedPresenceControls,nonemptyPresenceCases,nonemptyPresenceControls,emptyPresenceCases,emptyPresenceControls,collisionCases,accountLifecycle,lifecycleControls,deletionLifecycle,deletionControls,storageLifecycle,storageLifecycleControls,signedOccurrences,rootComparisons:roots.length,structuralRefusals:refusals,executionRefusals,controls,roots,executableSha256:digest(readFileSync(probe)),baselineSha256:digest(readFileSync(signed))}))
+  console.log(JSON.stringify({recreatedStorageCases,recreatedStorageControls,deletedStorageCases,deletedStorageControls,fundedStorageCases,fundedStorageControls,touchedPresenceCases,touchedPresenceControls,nonemptyPresenceCases,nonemptyPresenceControls,emptyPresenceCases,emptyPresenceControls,collisionCases,accountLifecycle,lifecycleControls,deletionLifecycle,deletionControls,storageLifecycle,storageLifecycleControls,signedOccurrences,rootComparisons:roots.length,structuralRefusals:refusals,executionRefusals,controls,roots,executableSha256:digest(readFileSync(probe)),baselineSha256:digest(readFileSync(signed))}))
 }finally{rmSync(dir,{recursive:true,force:true})}
