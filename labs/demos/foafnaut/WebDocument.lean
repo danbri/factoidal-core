@@ -885,17 +885,18 @@ def inspectIn (m : WebAccept.Mode) (dom : DOM.Dom) (url : String) (scripting : B
   let modules := if scripting then (records.filter (fun s => str s "kind" == "module")).length else 0
   let scripts := scripts.map fun script =>
     match script with
-    | .object fields => .object (fields ++ [("url",.string (Syntax.resolveIri base (str script "src")))])
+    | .object fields => JSON.Json.object (fields ++ [("url",.string (Syntax.resolveIri base (str script "src")))])
     | other => other
-  return (.object [("nodes",(snapshot.field? "nodes").getD (.array [])),
+  let fontHint : List (String × JSON.Json) :=
+    if mayHaveWebFonts then [("mayHaveWebFonts",.bool true)] else []
+  return (JSON.Json.object ([("nodes",(snapshot.field? "nodes").getD (.array [])),
     ("scripts",.array scripts),("modules",.number (toString modules)),
     -- An event handler content attribute (HTML §8.1.8.1) is page script too: `<body onload>`
     -- runs with no script element, so the host starts a script session for it.
     ("handlers",.bool (scripting && hasHandlerAttributes dom)),
     ("stylesheets",.array sheets.reverse),("images",.array (← imageRequests dom base)),
     ("baseURL",.string base),("title",.string (documentTitle dom)),
-    ("icon",match iconURL dom base with | some url => .string url | none => .null)] ++
-    (if mayHaveWebFonts then [("mayHaveWebFonts",.bool true)] else []),ds ++ d)
+    ("icon",match iconURL dom base with | some url => .string url | none => .null)] ++ fontHint),ds ++ d)
 
 /-- The URLs of the sheets that the page's sheets import, at any depth through the sheets
 the request gives (`imported`), and that it does not give: what a host fetches next

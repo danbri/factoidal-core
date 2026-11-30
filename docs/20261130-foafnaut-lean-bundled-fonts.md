@@ -28,3 +28,19 @@ proofs for ASCII, empty input and catalogue order. Both font modules
 compiled to C on Apple Silicon and all ten font request guards passed.
 [Linux engine failure](https://github.com/danbri/factoidal-builds/actions/runs/46406627272) ·
 [Apple Silicon engine failure](https://github.com/danbri/factoidal-builds/actions/runs/46406666898)
+
+## Downstream inspection build
+
+The native baseline failed to infer the JSON constructors in the inspection
+reply. Build the typed font hint list before constructing the JSON object,
+and name the JSON constructor in the script URL projection. The font hint
+theorem and both document guards stay in the build.
+
+With Lean 4.33.1, a focused extraction reproduced all three constructor
+errors and passed six guards after the fix. It used the unchanged compiled
+DOM, CSS and URL dependencies and the exact script discovery declarations.
+The extraction replaced image, icon, import discovery and background queries
+with empty replies. The complete renderer build supplies their own coverage.
+
+[Linux baseline build](https://github.com/danbri/factoidal-builds/actions/runs/46420745965) ·
+[Apple Silicon baseline build](https://github.com/danbri/factoidal-builds/actions/runs/46420744870)
