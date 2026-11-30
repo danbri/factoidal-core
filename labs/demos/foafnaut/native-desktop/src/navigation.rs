@@ -57,6 +57,7 @@ pub struct Browser {
     viewport: [u32; 2],
     scroll: u64,
     displayed_scroll: u64,
+    find_shell: Value,
     press: Option<(i32, i32, u32, Value)>,
     tabs: Value,
     active: usize,
@@ -74,6 +75,7 @@ impl Browser {
             viewport: [0, 0],
             scroll: 0,
             displayed_scroll: 0,
+            find_shell: Value::Null,
             press: None,
             tabs: json!([{}]),
             active: 0,
@@ -118,7 +120,23 @@ impl Browser {
         data["active"] = json!(self.active);
         data["loading"] = self.navigation["loading"].clone();
         data["loadFailed"] = self.navigation["failed"].clone();
+        if let Some(fields) = self.find_shell.as_object() {
+            data.as_object_mut()
+                .expect("shell fields")
+                .extend(fields.clone());
+        }
         Some(data)
+    }
+
+    pub fn set_find_shell(&mut self, fields: &Value) {
+        self.find_shell = fields.clone();
+    }
+
+    pub fn focus_find(&mut self, url: &str) {
+        let display = self.navigation["display"].as_str().unwrap_or(url);
+        if let Some(chrome) = &mut self.chrome {
+            chrome.reset(display);
+        }
     }
 
     pub fn begin_navigation(
@@ -367,11 +385,15 @@ impl Browser {
             match command["action"].as_str() {
                 Some("focusAddress") => {
                     chrome.focus(page, &shell, display)?;
+                    outcome.address_focused = true;
                     outcome.redraw = true;
                 }
                 Some("stop") if self.navigation["loading"] == true => {
                     outcome.stop = true;
                 }
+                Some("find") => outcome.find = Some("open"),
+                Some("findNext") => outcome.find = Some("next"),
+                Some("findPrevious") => outcome.find = Some("previous"),
                 Some("back" | "forward" | "reload") => {
                     outcome.destination = history_destination(command)?;
                 }
@@ -379,6 +401,7 @@ impl Browser {
                     if !chrome.focused {
                         chrome.focus(page, &shell, display)?;
                     }
+                    outcome.address_focused = true;
                     let text = if action == "paste" {
                         clipboard.read()
                     } else {
@@ -419,8 +442,10 @@ impl Browser {
                         }
                         Some("address") => {
                             chrome.focus(page, &shell, display)?;
+                            outcome.address_focused = true;
                             outcome.redraw = true;
                         }
+                        Some("find") => outcome.find = Some("open"),
                         Some(name @ ("back" | "forward" | "reload")) => {
                             // Names are from shellHit. The existing native command ABI assigns
                             // these three history commands the corresponding menu event codes.
@@ -500,6 +525,8 @@ impl Browser {
 
 #[derive(Default)]
 pub struct ChromeOutcome {
+    pub find: Option<&'static str>,
+    pub address_focused: bool,
     pub tab: Option<TabIntent>,
     pub destination: Option<Destination>,
     pub consumed: bool,
@@ -614,7 +641,7 @@ fn route(
         }))
 }
 
-fn field_key(event: &Event) -> Option<(i32, i32)> {
+pub fn field_key(event: &Event) -> Option<(i32, i32)> {
     if cfg!(target_os = "macos") && event.kind == 5 {
         return Some((event.a, event.b));
     }
@@ -675,6 +702,8 @@ fn command_for(page: &mut Session<'_>, event: &Event) -> Result<Option<u64>> {
         }
         97 if event.b & 8 != 0 => "a",
         99 if event.b & 8 != 0 => "c",
+        102 if event.b & 8 != 0 => "f",
+        103 if event.b & 8 != 0 => "g",
         108 if event.b & 8 != 0 => "l",
         116 if event.b & 8 != 0 => "t",
         118 if event.b & 8 != 0 => "v",

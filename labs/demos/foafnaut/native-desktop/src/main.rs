@@ -329,6 +329,7 @@ fn frame_at(
         Viewport::unscaled(size),
         None,
         None,
+        None,
     )
 }
 
@@ -363,6 +364,77 @@ fn prepare_fonts(
     Ok(())
 }
 
+#[derive(Default)]
+struct WindowFind {
+    wire: Value,
+}
+
+impl WindowFind {
+    fn apply(
+        &mut self,
+        page: &mut Session<'_>,
+        mut request: Value,
+    ) -> Result<(bool, bool), Box<dyn Error>> {
+        request["op"] = json!("findWindow");
+        request["state"] = self.wire["state"].take();
+        let answer = page.call("", &request, [1, 1])?;
+        let redraw = answer["shell"] != self.wire["shell"] || answer["effect"] != "none";
+        let handled = answer["handled"]
+            .as_bool()
+            .ok_or("missing Find handling answer")?;
+        self.wire = answer;
+        Ok((handled, redraw))
+    }
+
+    fn open(&self) -> bool {
+        self.wire["state"]["open"] == true
+    }
+
+    fn focused(&self) -> bool {
+        self.wire["state"]["focused"] == true
+    }
+
+    fn key(event: &window::Event) -> Option<Value> {
+        if event.kind == 9 {
+            let text = char::from_u32(u32::try_from(event.a).ok()?)?;
+            return Some(json!({"action":"input","text":text}));
+        }
+        let (key, modifiers) = navigation::field_key(event)?;
+        Some(json!({"action":"input","key":key,"modifiers":modifiers}))
+    }
+
+    fn render(&self) -> Option<&Value> {
+        self.wire.get("render").filter(|value| !value.is_null())
+    }
+
+    fn refresh(
+        &mut self,
+        page: &mut Session<'_>,
+        document: &Document,
+        commands: &Value,
+        viewport: Viewport,
+        browser: &mut navigation::Browser,
+    ) -> Result<(), Box<dyn Error>> {
+        browser.set_find_shell(&self.wire["shell"]);
+        let (Some(query), Some(effect @ ("refresh" | "reveal"))) =
+            (self.render(), self.wire["effect"].as_str())
+        else {
+            return Ok(());
+        };
+        let shell = browser.shell();
+        prepare_fonts(page, document, commands, viewport, shell.as_ref())?;
+        let mut request = json!({"op":"findInPage","url":document.url,"commands":commands,
+            "shell":shell,"find":query,"revealFind":effect=="reveal"});
+        viewport.apply_scale(&mut request);
+        let answer = document.request(page, &request, viewport.size)?;
+        let count = answer["count"].as_u64().ok_or("missing Find match count")?;
+        self.apply(page, json!({"action":"found","count":count}))?;
+        browser.set_find_shell(&self.wire["shell"]);
+        browser.rendered_scroll(answer["scroll"].as_u64());
+        Ok(())
+    }
+}
+
 fn frame_with_shell(
     page: &mut Session<'_>,
     document: &Document,
@@ -370,6 +442,7 @@ fn frame_with_shell(
     viewport: Viewport,
     shell: Option<Value>,
     wheel_motion: Option<i32>,
+    find: Option<&Value>,
 ) -> Result<Value, Box<dyn Error>> {
     prepare_fonts(page, document, commands, viewport, shell.as_ref())?;
     let mut request = json!({"url":document.url,"commands":commands,"checks":false});
@@ -380,6 +453,9 @@ fn frame_with_shell(
         if let Some(motion) = wheel_motion {
             request["wheelMotion"] = json!(motion);
         }
+    }
+    if let Some(find) = find {
+        request["find"] = find.clone();
     }
     let answer = document.request(page, &request, viewport.size)?;
     if answer["data"].as_array().is_none_or(Vec::is_empty) {
@@ -916,6 +992,7 @@ fn show_document<'a>(
     let mut context = Context::from_waker(Waker::noop());
     let mut wheel_motion = None;
     let mut deferred_input = None;
+    let mut find = WindowFind::default();
 
     loop {
         let viewport = Viewport {
@@ -939,14 +1016,24 @@ fn show_document<'a>(
         let mut retry_present = false;
         if dirty {
             let frame_start = measure.then(Instant::now);
-            let shell = browser.as_ref().and_then(navigation::Browser::shell);
             let viewport = Viewport {
                 size,
                 backing_scale,
             };
+            if chrome && let Some(browser) = browser.as_mut() {
+                find.refresh(page, document, commands, viewport, browser)?;
+            }
+            let shell = browser.as_ref().and_then(navigation::Browser::shell);
             let motion = wheel_motion.take();
-            let mut frame_answer =
-                frame_with_shell(page, document, commands, viewport, shell, motion)?;
+            let mut frame_answer = frame_with_shell(
+                page,
+                document,
+                commands,
+                viewport,
+                shell,
+                motion,
+                find.render(),
+            )?;
             let scroll = frame_answer["scrollPosition"].as_u64();
             if motion.is_some() && scroll.is_none() {
                 return Err("the native wheel frame has no scroll position".into());
@@ -1039,6 +1126,18 @@ fn show_document<'a>(
                 }
                 continue;
             }
+            if find.open()
+                && let Some(request) = WindowFind::key(&event)
+            {
+                let (handled, redraw) = find.apply(page, request)?;
+                dirty |= redraw;
+                if handled {
+                    if redraw {
+                        break;
+                    }
+                    continue;
+                }
+            }
             if let Some(browser) = browser.as_mut() {
                 if let Some(outcome) = browser.address_input(
                     page,
@@ -1048,6 +1147,18 @@ fn show_document<'a>(
                     &window,
                 )? {
                     dirty |= outcome.redraw;
+                    if let Some(action) = outcome.find {
+                        find.apply(page, json!({"action":action}))?;
+                        if find.focused() {
+                            browser.focus_find(&document.url);
+                        }
+                        dirty = true;
+                        break;
+                    }
+                    if outcome.address_focused && find.focused() {
+                        let (_, redraw) = find.apply(page, json!({"action":"blur"}))?;
+                        dirty |= redraw;
+                    }
                     if let Some(tab) = outcome.tab {
                         tab_intent = Some(tab);
                         break;
@@ -1105,6 +1216,10 @@ fn show_document<'a>(
                         None => {}
                     }
                 }
+            }
+            if event.kind == 2 && find.focused() {
+                let (_, redraw) = find.apply(page, json!({"action":"blur"}))?;
+                dirty |= redraw;
             }
             let Some((session, wake)) = scripting.as_mut() else {
                 continue;
@@ -1229,6 +1344,12 @@ fn show_document<'a>(
                         continue;
                     }
                     browser.committed(&mut next.session, &next.document.url, next.destination)?;
+                    if find.open() {
+                        find.apply(&mut next.session, json!({"action":"documentChanged"}))?;
+                        if find.focused() {
+                            browser.focus_find(&next.document.url);
+                        }
+                    }
                     window.set_history(browser.history.can_back, browser.history.can_forward);
                     *document = next.document;
                     *page = next.session;
@@ -1259,11 +1380,28 @@ fn show_document<'a>(
             dirty = true;
         }
         if let Some(tab) = tab_intent {
+            use navigation::TabChange;
+            let changed = match &tab.change {
+                TabChange::Open { active: selected } | TabChange::Select { active: selected } => {
+                    *selected != active
+                }
+                TabChange::Close { index, .. } => *index == active,
+                TabChange::CloseWindow => false,
+            };
             tabs[active].switch_away();
             let Some(next) = apply_tab_intent(engine, &mut tabs, tab, viewport)? else {
                 return Ok(());
             };
             active = next;
+            if changed && find.open() {
+                let tab = &mut tabs[active];
+                find.apply(&mut tab.page, json!({"action":"documentChanged"}))?;
+                if find.focused()
+                    && let Some(browser) = &mut tab.browser
+                {
+                    browser.focus_find(&tab.document.url);
+                }
+            }
             tabs[active].window_history(&window);
             wheel_motion = None;
             dirty = true;
@@ -1467,6 +1605,7 @@ mod tests {
             viewport,
             browser.shell(),
             None,
+            None,
         )?;
         assert!(before["scrollPosition"].is_null());
 
@@ -1477,6 +1616,7 @@ mod tests {
             viewport,
             browser.shell(),
             Some(-4000),
+            None,
         )?;
         let position = after["scrollPosition"]
             .as_u64()
@@ -1510,6 +1650,7 @@ mod tests {
             viewport,
             browser.shell(),
             Some(4000),
+            None,
         )?;
         assert_eq!(top["scrollPosition"], 0);
         assert_eq!(top["data"], before["data"]);
@@ -1551,6 +1692,7 @@ mod tests {
                 &json!([]),
                 Viewport::unscaled(SIZE),
                 browser.shell(),
+                None,
                 None,
             )
         };
@@ -1633,6 +1775,77 @@ mod tests {
 
     #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_engine_find_wraps_and_reveals_a_match_in_the_frame() -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let document = Document::embedded(
+            "<p>qu<b>ick</b> QUICK</p><div style='height:600px'></div><p>quick</p>",
+            URL,
+        );
+        let mut browser = navigation::Browser::open(&mut page, URL, Some(1))?;
+        let viewport = Viewport::unscaled(SIZE);
+        let commands = json!([]);
+        let mut find = WindowFind::default();
+        let outcome = browser
+            .address_input(
+                &mut page,
+                URL,
+                URL,
+                &Event {
+                    kind: 10,
+                    a: 32,
+                    ..Event::default()
+                },
+                &Clipboard(RefCell::new(String::new())),
+            )?
+            .expect("native Find command");
+        let action = outcome.find.expect("Lean Find action");
+        find.apply(&mut page, json!({"action":action}))?;
+        find.apply(&mut page, json!({"action":"input","text":"quick"}))?;
+        find.refresh(&mut page, &document, &commands, viewport, &mut browser)?;
+        assert_eq!(find.wire["state"]["current"], 0);
+        assert_eq!(find.wire["state"]["count"], 3);
+        assert_eq!(browser.shell().unwrap()["findCurrent"], 1);
+        let (handled, redraw) =
+            find.apply(&mut page, json!({"action":"input","key":36,"modifiers":1}))?;
+        assert!(handled && redraw);
+        find.refresh(&mut page, &document, &commands, viewport, &mut browser)?;
+        assert_eq!(find.wire["state"]["current"], 2);
+        assert!(browser.shell().unwrap()["scroll"].as_u64().unwrap() > u64::from(SIZE[1]));
+        let result = frame_with_shell(
+            &mut page,
+            &document,
+            &commands,
+            viewport,
+            browser.shell(),
+            None,
+            find.render(),
+        )?;
+        find.apply(&mut page, json!({"action":"input","key":36,"modifiers":0}))?;
+        find.refresh(&mut page, &document, &commands, viewport, &mut browser)?;
+        assert_eq!(find.wire["state"]["current"], 0);
+        assert_eq!(browser.shell().unwrap()["scroll"], 0);
+        find.apply(&mut page, json!({"action":"input","key":53}))?;
+        find.refresh(&mut page, &document, &commands, viewport, &mut browser)?;
+        assert!(!find.open());
+        assert!(find.render().is_none());
+        assert!(browser.shell().unwrap()["findOpen"].is_null());
+        let cleared = frame_with_shell(
+            &mut page,
+            &document,
+            &commands,
+            viewport,
+            browser.shell(),
+            None,
+            find.render(),
+        )?;
+        assert_ne!(result["data"], cleared["data"]);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
     fn packaged_engine_draws_and_routes_address_chrome() -> Result<(), Box<dyn Error>> {
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let engine = Engine::open(Path::new(&library))?;
@@ -1649,6 +1862,7 @@ mod tests {
             &commands,
             Viewport::unscaled(SIZE),
             browser.shell(),
+            None,
             None,
         )?;
         assert_eq!(browser.page_size(&mut page, SIZE)?, [480, 201]);
@@ -1740,6 +1954,7 @@ mod tests {
                 &tab.commands,
                 viewport,
                 browser.shell(),
+                None,
                 None,
             )?;
             browser.shown(frame["webRender"]["links"].clone(), viewport.size);
