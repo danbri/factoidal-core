@@ -1920,6 +1920,7 @@ structure PlainKey where
   shell : Option WebShell.Shell
   width : Nat
   height : Nat
+  scrollContent : Nat
   fonts : List (String × String)
   live : Bool
   form : Nat × Nat
@@ -1937,11 +1938,13 @@ def chromeArtifact (shell : WebShell.Shell) (page : Rendering.Scene) (width : Na
 chrome when there is a shell. -/
 def plainArtifact (scene : Rendering.Scene) (marks : List Rendering.Node) (shell : Option WebShell.Shell)
     (width height : Nat) (addressFont : WebShell.AddressFont) (boxes : Array Rendering.Layout.Box)
-    (face : Option Rendering.FontProvider.Face) (live : Bool) (form : NativeSVG.DataForm) (checks tree : Bool) :
-    Except String (String × Array ByteArray) :=
+    (face : Option Rendering.FontProvider.Face) (live : Bool) (form : NativeSVG.DataForm)
+    (checks tree : Bool) (scrollContent : Nat := 0) : Except String (String × Array ByteArray) :=
   let scrolled := Float.ofNat ((shell.map (·.scroll)).getD 0)
   let near := nearNodes (scrolled-512) (scrolled+Float.ofNat height+512) scene.tree
-  let page := {scene with tree := near ++ marks}
+  let indicator := if scrollContent == 0 then [] else
+    (shell.map fun s => WebShell.scrollIndicator s width (height - WebShell.height s width) scrollContent).getD []
+  let page := {scene with tree := near ++ marks ++ indicator}
   WebRender.artifactWith (WebPaint.cull (match shell with
     | some value => WebShell.compose value page width height addressFont
     | none => page)) boxes face live form checks tree
@@ -4843,9 +4846,12 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       return withWants laid <| withDiagnostics request laid answer
   -- The answer of the last frame when its inputs are these (`PlainKey`): the layout's own
   -- scene (no paint values; a number the engine gave), no marks.
+  -- A wheel frame already needed the content height to clamp movement. An untouched
+  -- view at the top still leaves that measurement lazy.
+  let scrollContent := if scroll.isSome then laid.scrollRows.get else 0
   let plainKey : Option PlainKey :=
     if laid.paint.empty && laid.serial != 0 && marks.isEmpty then
-      some ⟨laid.serial,shell,width,height,holds.fontNames,live,formCode form,checks,tree⟩
+      some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree⟩
     else none
   let answer ← match plainKey,(← get).plainKept with
     | some key,some (k,answer) =>
@@ -4853,14 +4859,14 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         modify fun e => {e with keptWhole := (e.keptWhole.1,e.keptWhole.2+1)}
         pure answer
       else
-        let answer ← plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree
+        let answer ← plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree scrollContent
         modify fun e => {e with plainKept := some (key,answer)}
         pure answer
     | some key,none =>
-      let answer ← plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree
+      let answer ← plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree scrollContent
       modify fun e => {e with plainKept := some (key,answer)}
       pure answer
-    | none,_ => plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree
+    | none,_ => plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree scrollContent
   return withScrollPosition scroll <| withWants laid <| withDiagnostics request laid answer
 
 /-- The layout source of the engine: `Engine.frame`, which keeps layouts in the state. -/

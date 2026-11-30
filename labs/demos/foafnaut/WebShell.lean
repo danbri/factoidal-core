@@ -536,6 +536,32 @@ def pointer (s : Shell) (control : Option String) (onPage : Bool) : Pointer :=
 private def paint (c : Rendering.Color) (x y w h : Nat) : Rendering.Node :=
   .paint {primitive := {geometry := .rect (Float.ofNat x) (Float.ofNat y) (Float.ofNat w) (Float.ofNat h),style := {fill := .solid c}}}
 
+private def scrollThumbLength (view content scale : Nat) : Nat :=
+  min view (max (18 * scale) (view * view / content))
+
+private def scrollThumbOffset (view length limit position : Nat) : Nat :=
+  let travel := view - length
+  min travel (position * travel / limit)
+
+/-- Kind: bounds. The entire indicator stays inside the page viewport. -/
+private theorem scrollThumb_fits (view content scale limit position : Nat) :
+    scrollThumbOffset view (scrollThumbLength view content scale) limit position +
+      scrollThumbLength view content scale ≤ view := by
+  have lengthBound : scrollThumbLength view content scale ≤ view := Nat.min_le_left _ _
+  have offsetBound : scrollThumbOffset view (scrollThumbLength view content scale) limit position ≤
+      view - scrollThumbLength view content scale := Nat.min_le_left _ _
+  omega
+
+/-- A read-only scroll-position indicator, in page coordinates, for native desktop frames.
+Its outline keeps the thumb visible against both light and dark page content. -/
+def scrollIndicator (s : Shell) (width view content : Nat) : List Rendering.Node :=
+  let u := unit s
+  if content ≤ view || view < 18 * u || width < 10 * u then [] else
+    let rows := scrollThumbLength view content u
+    let y := s.scroll + scrollThumbOffset view rows (content - view) s.scroll
+    [paint (hex 248 249 251) (width - 7 * u) y (5 * u) rows,
+     paint (hex 59 66 77) (width - 6 * u) (y + u) (3 * u) (rows - 2 * u)]
+
 /-- NeXT bevel: light on the top and left, dark on the bottom and right. -/
 private def bevel (s : Shell) (t : Theme) (face : Rendering.Color) (raised : Bool) (x y w h : Nat) : List Rendering.Node :=
   let u := unit s
