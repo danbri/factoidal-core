@@ -331,13 +331,14 @@ extern_lib libl4hostread pkg := do
   let name := nameToStaticLib "l4hostread"
   buildStaticLib (pkg.staticLibDir / name) #[hr]
 
-/-- True when `leanjs` is linked with link-time optimisation (see `lean_lib JS` below): on
-x86-64 Linux with `-R -K leanjsLto=on` (without `-R`, a workspace configured before keeps
-its old value of the option and builds without LTO, with no message). Opt-in until the factoidal-builds Linux image installs
-libc++, libc++abi and gmp headers and the leanjs size budget allows +2.2 % (issue 471). The
-macOS linker reads only its own compiler's bitcode, so other hosts build without it. -/
+/-- True when `leanjs` is linked with link-time optimisation (see `lean_lib JS` below): the
+default on x86-64 Linux (issue 471; the `leanjs` step of factoidal-builds `build.yml` installs
+libc++, libc++abi and gmp headers since its commit `ec44d5d6`). `-R -K leanjsLto=off` builds
+without it (without `-R`, a workspace configured before keeps its old value of the option, with
+no message). The macOS linker reads only its own compiler's bitcode, so other hosts build
+without it. -/
 def leanjsLto : Bool :=
-  get_config? leanjsLto == some "on" &&
+  get_config? leanjsLto != some "off" &&
     System.Platform.target.startsWith "x86_64-" && (System.Platform.target.splitOn "linux").length > 1
 
 /-- The runtime units of `ffi/leanrt-lto.sh` as ThinLTO bitcode, for the link of `leanjs`. Rebuilt
@@ -403,7 +404,7 @@ lean_lib LeanJSHost where
 -- elaborator (leanjs was 110.9 MB with it, 11 MB without; issue 551, tools/binary-budget.py).
 --
 -- Link-time optimisation of `leanjs` (issue 471; record
--- docs/designissues/2026-11-25-leanjs-lto-linux.md): on x86-64 Linux with `-K leanjsLto=on`, the C of the
+-- docs/designissues/2026-11-25-leanjs-lto-linux.md): on x86-64 Linux (the default; `-R -K leanjsLto=off` turns it off), the C of the
 -- `JS` library's modules is compiled as fat ThinLTO objects (machine code and bitcode in one
 -- object), and `leanjs` is linked with ThinLTO over that bitcode and over the bitcode of the
 -- runtime units an allocation and a free pass through (`leanrt_lto`, `ffi/leanrt-lto.sh`), so
@@ -411,7 +412,7 @@ lean_lib LeanJSHost where
 -- are inlined into the engine. Other executables that link the `JS` modules use the machine
 -- code of the same objects, as before (the linker reads the bitcode only with
 -- `--fat-lto-objects`). Measured on Linux: 0.926 of the instructions (geometric mean of five
--- libraries), the Test262 subset's verdict list unchanged. Without `-K leanjsLto=on`, and on
+-- libraries), the Test262 subset's verdict list unchanged. With `-K leanjsLto=off`, and on
 -- other hosts, `leanjs` builds without it.
 @[default_target] lean_lib JS where
   roots := #[`L4Factoidal.JS, `L4Factoidal.JS.FuelMono]
