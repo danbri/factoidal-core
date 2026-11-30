@@ -312,6 +312,33 @@ def check_history(host, log, first_url, marker):
 
     original = (176, 48, 48)
     visible("initial HTTPS page at wide toolbar size", first_url, 140, original)
+    rail_y = CONTENT_TOP - 2
+    rail_pairs = [(x, x + 12) for x in range(4, WIDTH - 12, 24)]
+
+    def rail_is_dashed(pixels):
+        def ink(x):
+            start = (rail_y * WIDTH + x) * 3
+            return pixels[start:start + 3]
+        return sum(ink(a) != ink(b) for a, b in rail_pairs) >= len(rail_pairs) - 2
+
+    def old_page_with_rail(dashed):
+        item = shown_frame(log, first_url, frame)
+        pixels = x11.pixels_of(window, WIDTH, HEIGHT)
+        if (item is not None and pixels is not None
+                and colour_matches(pixels, WIDTH, 3, 140, CONTENT_TOP + 30, original)
+                and rail_is_dashed(pixels) == dashed):
+            return item["frame"]
+        return None
+
+    navigate(second_url + "?hold")
+    frame = wait_for(host, "old page and dashed rail during the held load",
+                     lambda: old_page_with_rail(True))
+    click(78)
+    frame = wait_for(host, "old page with the loading rail cleared by Stop",
+                     lambda: old_page_with_rail(False))
+    marker.with_name("history-response-release").touch(exist_ok=False)
+    print("PASS: loading kept the old page visible and Stop cleared the rail")
+
     navigate(second_url)
     visible("typed address displayed the original green response", second_url, 450, HISTORY_INITIAL)
     click(18)

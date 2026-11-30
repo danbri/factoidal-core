@@ -6,6 +6,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import ssl
+import time
 
 from https_acceptance import CONTROL_ATTACHMENT, history_page, long_link_page
 
@@ -30,7 +31,12 @@ class FixtureHandler(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", str(len(page)))
             self.end_headers()
             self.wfile.write(page)
-        elif self.path == "/history-second.html" and self.history_marker is not None:
+        elif self.path in ("/history-second.html", "/history-second.html?hold") and self.history_marker is not None:
+            if self.path.endswith("?hold"):
+                release = self.history_marker.with_name("history-response-release")
+                deadline = time.monotonic() + 10
+                while not release.exists() and time.monotonic() < deadline:
+                    time.sleep(0.05)
             refreshed = self.history_marker.is_file()
             page = history_page(refreshed)
             self.send_response(200)
