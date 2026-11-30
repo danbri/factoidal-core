@@ -1319,6 +1319,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   if let some answer := WebHostContract.op op request then return some answer
   if op == "sourcePage" then
     return some (JSON.Json.object [("source",.string (WebShell.sourcePage (str request "kind") (str request "url") (str request "source")))]).toString
+  if op == "refusalPage" then
+    return some (JSON.Json.object [("source",.string (WebShell.refusalPage (str request "url") (str request "reason")))]).toString
   if op == "shellLink" then return some (WebShell.link (str request "href")).json.toString
   -- Where a link or an address goes (WebRoute; owner, 2026-11-08): the final action, which
   -- the hosts do with no URL test of their own. `origin` is the site the browser loads

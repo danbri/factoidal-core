@@ -598,6 +598,7 @@ export type RemoteEngine={
   graphEvent(model:string,kind:number,a:number,b:number,width:number,shell:unknown):GraphFrame;
   graphPage(model:string):string;
   sourcePage(kind:string,url:string,source:string):string;
+  refusalPage(url:string,reason:string):string;
   /** The page foafnaut:wasm, as HTML that Lean then lays out. */
   wasmPage(request?:Partial<WasmRequest>&{url?:string}):{source:string;title:string};
   sparqlPage(argument:string):{source:string;title:string;next:string};
@@ -669,6 +670,7 @@ function remoteMethods(k:Kernel):RemoteEngine {
     graphEvent:(model,kind,a,b,width,shell)=>doc("",{op:"graphEvent",model,kind,a,b,width,shell}),
     graphPage:model=>then(doc("",{op:"graphPage",model}),field("source")),
     sourcePage:(kind,url,source)=>then(doc("",{op:"sourcePage",kind,url,source}),field("source")),
+    refusalPage:(url,reason)=>then(doc("",{op:"refusalPage",url,reason}),field("source")),
     wasmPage:(request={})=>doc("",{...request,op:"wasmPage"}),
     sparqlPage:argument=>doc("",{op:"sparqlPage",argument}),
     scriptInfo:()=>doc("",{op:"scriptSession",action:"info"}),

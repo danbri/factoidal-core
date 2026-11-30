@@ -3,7 +3,7 @@ import {loadHTML,type HTMLArtifact,type HTMLLayers,type HistoryAnswer,type Shell
 import {printImages,pdfPageCount,DEFAULT_PAPER} from "./native_print.ts";
 import {clampOffset,keeps} from "./layer_compositor.ts";
 import {prefetchTarget,trackMotion,stateKey,sameState,canSwap,keepReach,holdForPrefetch,PREFETCH_MARGIN_ROWS,FRAME_MS,type Motion,type StateKey} from "./scroll_prefetch.ts";
-import {Downloaded,inputURL,loadFontFile,prepareHTML as prepareDocument,readSource,refusalHTML,type DocumentCookies,type DocumentRequest,setFontHost,setImagesAfterFirstFrame,setLoadPhaseTrace,setPageDecoding,setScriptHost,type PageView} from "./native_html_document.ts";
+import {Downloaded,inputURL,loadFontFile,prepareHTML as prepareDocument,readSource,type DocumentCookies,type DocumentRequest,setFontHost,setImagesAfterFirstFrame,setLoadPhaseTrace,setPageDecoding,setScriptHost,type PageView} from "./native_html_document.ts";
 import {fallbackFontHost,loadFallbackFonts,mayNeedFallbackFonts,type FallbackFont,type PageFonts} from "./native_html_fonts.ts";
 import type {ScriptPlan,ScriptTurn} from "./native_html_engine.ts";
 import {addEntries,consoleRequest,noteDiagnostics,reportPageEntries,reportSystemEntries} from "./native_console.ts";
@@ -18,7 +18,6 @@ import {createHTMLWindowSession,type PresentTarget} from "./native_html_session.
 import {defaultStateDir,hostState,STATE_PAGES,STATE_COMMANDS} from "./native_state.ts";
 import {cookieSaveQueue} from "./native_cookie_save.ts";
 import {cleanupUI} from "./ui_cleanup.ts";
-import {createRouter} from "../../../docs/web/hub/foafnaut/link-route.mjs";
 import {fetchedAnswer,scriptFailure,scrollLimitOf,inputFirst,scrollFirst,scriptsFirst,turnSliceSteps,startSliceSteps} from "../../../docs/web/hub/foafnaut/page-load.mjs";
 import {gateConsole} from "../../../docs/web/hub/foafnaut/log-gate.mjs";
 import type {LinkRoute} from "./native_html_engine.ts";
@@ -690,6 +689,8 @@ async function main() {
       const answer=await cookieOp()!({action:"response",jar:jarText,now:seconds(),url,setCookie:setCookie.join("\n")});
       if(typeof answer?.jar==="string"&&answer.jar!==jarText){jarText=answer.jar;jarSave?.schedule();}
     }}:undefined;
+  const refusalDocument=async(target:string,error:unknown)=>
+    prepareHTML(lean,target,undefined,engine.refusalPage(target,String(error)));
   // A start page that can not be read (no network, a name that does not resolve, a refused
   // connection) opens the window on the refusal page for it, as a later navigation would: the
   // browser does not stop. A check run (--check-engine) still fails.
@@ -697,7 +698,7 @@ async function main() {
     if(!startDefault&&check)throw error;
     if(!startDefault){
       console.error("Native HTML refused:",url,String(error));
-      return prepareHTML(lean,url!,undefined,refusalHTML(url!,String(error)));
+      return refusalDocument(url!,error);
     }
     console.log(JSON.stringify({type:"native-html-start-fallback",url,to:indexURL,reason:String(error instanceof Error?error.message:error)}));
     return prepareHTML(lean,indexURL,undefined,undefined,{liberal});
@@ -744,7 +745,7 @@ async function main() {
   const refuse=(target:string,error:unknown)=>{
     console.error("Native HTML refused:",target,String(error));
     trace("native-html-refused",{url:target,reason:String(error)});
-    refusing++;prepareHTML(lean,target,undefined,refusalHTML(target,String(error))).then(next=>{
+    refusing++;refusalDocument(target,error).then(next=>{
       addEntries(next,[{source:"System",severity:"error",feature:"page",where:target,message:String(error),action:"page refused"}]);
       if(running){candidate=next;dirty=true;}}).finally(()=>refusing--)
       .catch(failure=>console.error("Native HTML refusal page failed:",String(failure)));
@@ -1512,11 +1513,9 @@ async function main() {
     else if(name==="sparql-step")navigate(sparqlNext);
     else navigate(settingsURL);
   };
-  // Where a link or an address goes: Lean's route (WebRoute.lean), done as it says. This
-  // browser loads every web site itself and reads local files from a local page. With an
-  // engine from before the op, link-route.mjs gives the same answers (issue 1274).
+  // Lean decides where a link or address goes. This desktop browser can load any web site
+  // directly and read local files from a local page.
   const site={origin:"",pages:new URL("./pages/",import.meta.url).href,files:true};
-  const router=createRouter((request:Record<string,unknown>)=>engine.shellRoute(request));
   // Back and forward swipes on the trackpad (WebGesture.lean). The window sends kind 12 for each
   // scroll of a trackpad gesture: its horizontal movement and phase (native_window.m). The
   // deltas of one gesture are added up, in CSS px and the DOM sign (content moving right is a
@@ -1560,24 +1559,17 @@ async function main() {
     // A page link loads only with --follow-links; the browser's own pages always do.
     else if(route.route!=="navigate"||follow)navigate(route.url,true,undefined,route.route==="navigate"?document.url:"");
   };
-  formRoute=(url,page)=>followRoute(router.route({...site,href:url,base:page.baseURL||page.url,outside:""}) as LinkRoute);
+  formRoute=(url,page)=>followRoute(engine.shellRoute({...site,href:url,base:page.baseURL||page.url,outside:""}));
   // A link opened in a new tab (issue 1031: Command-click, middle click). Routes that are not
   // a page load (commands, system, refusals) do what a plain click does. The tab opens in front:
   // loading a tab that is not shown is not written yet (issue 1031), so "backgroundTab" opens it
   // in front too, and the trace says so.
   const openInTab=(href:string)=>{
-    const route=router.route({...site,href,base:document.baseURL||document.url,outside:outsideDocs.get(document)??""}) as LinkRoute;
+    const route=engine.shellRoute({...site,href,base:document.baseURL||document.url,outside:outsideDocs.get(document)??""});
     if(route.route!=="navigate"||!follow){followRoute(route);return false;}
     const from=document.url;
     newTab();leaveAddress();navigate(route.url,true,undefined,from);
     return true;
-  };
-  const go=(answer:ReturnType<typeof engine.shellSubmit>)=>{
-    trace("native-html-go",answer);
-    // An engine from before the route op: nothing leaves the browser on its word alone.
-    if(answer.go==="system")refuse(answer.url,"an older engine asked to open this address outside the browser; it was not opened");
-    else if(answer.go==="page")navigate(answer.url);
-    else shellCommand(answer.name,answer.argument);
   };
   const chrome=(control:string)=>{
     const [name,index]=control.split(":");
@@ -1651,8 +1643,7 @@ async function main() {
   // An address from the bar (Return, or Paste and go): Lean routes it as typed.
   const goTo=(target:string)=>{
     leaveAddress();
-    const route=router.address({...site,address:target,base:document.baseURL||document.url,search:searchSetting}) as LinkRoute|undefined;
-    if(route)followRoute(route);else go(engine.shellSubmit(target));
+    followRoute(engine.shellRoute({...site,address:target,base:document.baseURL||document.url,search:searchSetting}));
   };
   // A long press of the mouse (WebGesture hold): asked once when Lean's time has passed with
   // the button still down at the press.
@@ -2313,7 +2304,7 @@ async function main() {
             gestureDone(pressGesture,event,{opened:openInTab(target.href),background:false});return;
           }
           if(target){console.log(JSON.stringify({type:"native-html-link",...target,url:document.url}));
-            followRoute(router.route({...site,href:target.href,base:document.baseURL||document.url,outside:outsideDocs.get(document)??""}) as LinkRoute);}
+            followRoute(engine.shellRoute({...site,href:target.href,base:document.baseURL||document.url,outside:outsideDocs.get(document)??""}));}
         }
     };
     // Idle (issue 450): with nothing to draw, nothing in flight and no deadline near, the loop

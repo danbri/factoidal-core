@@ -110,6 +110,7 @@ def ops : List OpSpec :=
     ⟨"nodeAt", .query, [.pointer]⟩, ⟨"selectedText", .query, []⟩, ⟨"findInPage", .query, []⟩,
     ⟨"printLayout", .query, [.print]⟩, ⟨"fontFaces", .query, []⟩, ⟨"fontRequests", .query, []⟩,
     ⟨"droppedCSS", .query, []⟩, ⟨"subresource", .query, [.network]⟩, ⟨"sourcePage", .query, []⟩,
+    ⟨"refusalPage", .query, []⟩,
     ⟨"xmlStylesheet", .query, []⟩, ⟨"xslt", .query, []⟩, ⟨"press", .query, [.pointer]⟩,
     ⟨"pointerUp", .query, [.pointer]⟩, ⟨"pointerCursor", .query, [.pointer]⟩,
     ⟨"pageKey", .query, [.keyboard]⟩, ⟨"keyCommand", .query, [.keyboard]⟩,

@@ -41,3 +41,11 @@ Deno.test("host contract: one scroll limit for the window and the Hub",async()=>
     assert.ok(!/60\*scale/.test(source),`${host} has its own copy of the scroll limit`);
   }
 });
+
+Deno.test("the desktop asks Lean for routes and refusal pages",async()=>{
+  const desktop=await Deno.readTextFile(`${lab}run_html.ts`);
+  assert.match(desktop,/engine\.shellRoute\(\{[^}]*address:target/);
+  assert.match(desktop,/engine\.shellRoute\(\{[^}]*href:/);
+  assert.match(desktop,/engine\.refusalPage\(/);
+  assert.doesNotMatch(desktop,/createRouter|fallbackRoute|shellSubmit|refusalHTML/);
+});

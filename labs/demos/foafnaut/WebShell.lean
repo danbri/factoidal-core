@@ -1616,11 +1616,47 @@ def sourcePage (kind url source : String) : String :=
 
 Written here, by the browser (AGENT-BRIEF: the browser's own words are Lean). -/
 
+private def htmlTextChar (c : Char) : String :=
+  if c == '&' then "&amp;" else if c == '<' then "&lt;" else if c == '>' then "&gt;" else if c == '"' then "&quot;"
+  else if c.toNat < 32 || c.toNat == 127 then "" else c.toString
+
 /-- Text for HTML: `&`, `<`, `>` and `"` escaped; controls dropped; other characters kept. -/
 def htmlText (value : String) : String :=
-  String.join (value.toList.map fun c =>
-    if c == '&' then "&amp;" else if c == '<' then "&lt;" else if c == '>' then "&gt;" else if c == '"' then "&quot;"
-    else if c.toNat < 32 || c.toNat == 127 then "" else c.toString)
+  String.join (value.toList.map htmlTextChar)
+
+private theorem htmlTextChar_noTagStart (c : Char) : '<' ∉ (htmlTextChar c).toList := by
+  by_cases hAmp : c = '&'
+  · subst c
+    decide
+  by_cases hLt : c = '<'
+  · subst c
+    decide
+  by_cases hGt : c = '>'
+  · subst c
+    decide
+  by_cases hQuote : c = '"'
+  · subst c
+    decide
+  simp only [htmlTextChar, hAmp, hLt, hGt, hQuote, beq_iff_eq, if_false]
+  split
+  · decide
+  · have notOpen : '<' ≠ c := fun eq => hLt (Eq.symm eq)
+    simpa [Char.toString] using notOpen
+
+/-- Escaped text has no raw tag opener, regardless of the URL or error supplied by a host. -/
+theorem htmlText_noTagStart (text : String) : '<' ∉ (htmlText text).toList := by
+  rw [htmlText, String.toList_join]
+  intro tag
+  obtain ⟨escaped, mapped, opened⟩ := List.mem_flatMap.mp tag
+  obtain ⟨c, _, rfl⟩ := List.mem_map.mp mapped
+  exact htmlTextChar_noTagStart c opened
+
+/-- The browser's own page for a refused load. The host supplies the URL and reason as text. -/
+def refusalPage (url reason : String) : String :=
+  let reason := ((reason.dropPrefix? "Error: Lean HTML: ").orElse
+    (fun _ => reason.dropPrefix? "Lean HTML: ")).map String.Slice.toString |>.getD reason
+  "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Page refused</title></head><body>" ++
+    "<h1>This page can not be shown</h1><p>" ++ htmlText url ++ "</p><p>" ++ htmlText reason ++ "</p></body></html>"
 
 def ownPageStyle : String :=
   "<style>body{margin:24px;font-family:system-ui,sans-serif;font-size:16px;line-height:24px;color:#1f2328;background:#f7f8fb}" ++

@@ -731,6 +731,16 @@ private def sameAsText (layers : Bool) : Bool :=
 #guard sameAsText true
 -- Other answers have no section.
 #guard (WebDocument.answerUncached true "" (json [("op",.string "shellSubmit"),("address",.string "a")]) 1 1).toOption.map (·.2.size) == some 0
+-- The refusal operation returns a document with the URL and reason as text.
+#guard (do
+  let output ← (WebDocument.run "" (json [("op",.string "refusalPage"),
+    ("url",.string "https://e.test/?q=<img>"),("reason",.string "Error: Lean HTML: </p><script>x</script> & more")]) 1 1).toOption
+  let (answer,_) ← (JSON.parseJsonText output).toOption
+  let .string source ← answer.field? "source" | none
+  pure (contains source "<title>Page refused</title>" &&
+    contains source "<p>https://e.test/?q=&lt;img&gt;</p>" &&
+    contains source "<p>&lt;/p&gt;&lt;script&gt;x&lt;/script&gt; &amp; more</p>" &&
+    !contains source "<script>" && !contains source "<img>" && !contains source "Lean HTML:")) == some true
 -- The layout of `packAnswer`.
 #guard (WebDocument.packAnswer "{}" #[⟨#[1,2,3,4,5]⟩]).data.toList ==
   [28,0,0,0, 4,0,0,0, 1,0,0,0, 5,0,0,0, 123,125,32,32, 1,2,3,4,5,0,0,0]
