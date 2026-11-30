@@ -24,7 +24,8 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('package_web_render', REPO / 'tools/package-web-render.py')
 PKG = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(PKG)
+with patch.object(sys, 'path', [str(REPO / 'tools'), *sys.path]):
+    SPEC.loader.exec_module(PKG)
 NODE = shutil.which('node')
 
 
@@ -56,7 +57,8 @@ class PackageTests(unittest.TestCase):
             put(lab + '/tools/' + name)
         for module in ['WebRender', 'WebRenderRDF', 'WebRenderFont', 'WebDocument', 'RenderPlan']:
             put(lab + '/' + module + '.lean', b'import L4Factoidal.Nested\n')
-        put('formal/lean4/L4Factoidal/Nested.lean', b'def nested := 1\n')
+        put('formal/lean4/L4Factoidal/Nested.lean',
+            b'/-! This module has no\nimport from the engine. -/\ndef nested := 1\n')
         put(lab + '/web_render_shim.c',
             b'void init(){initialize_WebRenderRDF(1);initialize_WebRenderFont(1);initialize_WebDocument(1);}\n'
             b'#ifndef __EMSCRIPTEN__\nvoid plan(){initialize_RenderPlan(1);}\n#endif\n')
