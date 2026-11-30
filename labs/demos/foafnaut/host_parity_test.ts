@@ -379,10 +379,29 @@ Deno.test("page-load: a subresource transfer follows the engine's steps",async()
   // A refusal is thrown with the engine's reason, and nothing is sent.
   await assert.rejects(()=>loadSubresource(()=>({id:2,fail:"refused by policy"}),wire,{url:"https://a.test/page"},"image","https://127.0.0.1/x"),/refused by policy/);
   assert.equal(wires.length,before);
-  // The window reads images, the tab icon, web fonts and linked sheets through the engine's steps.
+  // The window uses the engine's steps for images, fonts, linked sheets and scripts.
   const doc=await Deno.readTextFile(`${lab}native_html_document.ts`);
   assert(doc.includes("loadSubresource(step,"),"the window does not follow the engine's subresource steps");
-  for(const kind of ['"image"','"style"','"font"'])assert(doc.includes(`readSubresource(engine as SubresourceEngine,${kind},`)||doc.includes(`readSubresource(engine,${kind},`),`no ${kind} is read through readSubresource`);
+  for(const kind of ['"image"','"style"','"font"','"script"'])assert(doc.includes(`readSubresource(engine as SubresourceEngine,${kind},`)||doc.includes(`readSubresource(engine,${kind},`),`no ${kind} is read through readSubresource`);
+});
+
+Deno.test("classic-script subresource transport requires Lean admission before a network read",async()=>{
+  const {readSubresource}=await import("./native_html_document.ts");
+  const url="https://example.test/app.js",page="https://example.test/index.html";
+  const requests:Record<string,unknown>[]=[];
+  const reject={subresource:(request:Record<string,unknown>)=>{
+    requests.push(request);
+    return request.action==="cancel"?{}:{id:1,fail:"blocked script response type"};
+  }};
+  await assert.rejects(()=>readSubresource(reject,"script",url,page,1024),/blocked script response type/);
+  assert.deepEqual(requests.map(r=>[r.action,r.kind]),[["cancel",undefined],["start","script"]]);
+  const old={subresource:()=>{throw new Error("unknown document operation");}};
+  let fallback=false;
+  await assert.rejects(()=>readSubresource(old,"script",url,page,1024,undefined,()=>{
+    fallback=true;
+    return Promise.reject(new Error("unapproved transfer"));
+  }),/No engine subresource route/);
+  assert.equal(fallback,false);
 });
 
 // What scripts added: only what was not listed before is fetched; a link whose URL changed is new.

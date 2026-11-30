@@ -278,6 +278,8 @@ export async function readSubresource(engine:SubresourceEngine|undefined,kind:"i
       return {url:got.url,bytes,contentType:got.contentType};
     }
   }
+  // Classic scripts require the engine's MIME, nosniff and per-hop checks.
+  if(kind==="script"&&!local)throw new Error(`No engine subresource route for this script; refused: ${url}`);
   // Tor mode: an engine with no op `subresource` gets no fetch (fail closed).
   if(torNet&&!local)throw new Error(`Tor mode: no engine route for this ${kind}; refused: ${url}`);
   // A local file, or an engine from before the op: `before` (a style sheet: as it was read
@@ -530,12 +532,9 @@ export async function prepareHTML(engine:PageEngine,url:string,signal?:AbortSign
   const scriptsReading=scripted&&scriptHost?inOrder(inspection.scripts.filter(descriptor=>descriptor.kind==="classic"&&descriptor.src),6,async descriptor=>{
     signal?.throwIfAborted();
     try{
-      navigationURL(descriptor.url,inspection.baseURL,document.url);
-      // Tor mode: a classic script is a subresource (destination "script") that the engine decides.
-      const resource=torNet
-        ?await readSubresource(engine as SubresourceEngine,"script",descriptor.url,document.url,MAX_SOURCE_BYTES,signal).then(r=>({url:r.url,source:new TextDecoder("utf-8").decode(r.bytes)}))
-        :await readSource(descriptor.url,signal);
-      return {nodeId:descriptor.nodeId,url:resource.url,source:resource.source};
+      const resource=await readSubresource(engine as SubresourceEngine,"script",descriptor.url,document.url,
+        MAX_SOURCE_BYTES,signal);
+      return {nodeId:descriptor.nodeId,url:resource.url,source:new TextDecoder("utf-8").decode(resource.bytes)};
     }catch(error){
       // Liberal mode: a script that is not fetched does not run, as in a browser after a failed fetch.
       if(!accept.liberal||signal?.aborted)throw error;
