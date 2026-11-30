@@ -10,6 +10,7 @@ on:
       - 'formal/lean4/evm-cleanroom/EVMCleanroom/SparseDelete.lean'
       - 'formal/lean4/evm-cleanroom/lakefile-sparse-settlement.toml'
       - 'formal/lean4/evm-cleanroom/scripts/witness/sparse-settlement.mjs'
+      - 'formal/lean4/evm-cleanroom/scripts/witness/reset-create.mjs'
       - '.github/workflows/evm-sparse-settlement.yml'
 permissions:
   contents: read
@@ -126,6 +127,19 @@ jobs:
           assert len(native["touchedPresenceCases"]) == 4 and sum(x["occurrences"] for x in native["touchedPresenceCases"]) == 4 and native["touchedPresenceControls"] == 8,native
           assert native["baselineSha256"] == hashlib.sha256(Path(".lake/build/bin/evm-raw-signed").read_bytes()).hexdigest()
           PY
+      - name: Authenticated deletion followed by nested CREATE
+        working-directory: formal/lean4/evm-cleanroom
+        run: |
+          set -euo pipefail
+          node scripts/witness/reset-create.mjs | tee "$RUNNER_TEMP/reset-create-native.json"
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          native=json.loads(Path(os.environ["RUNNER_TEMP"],"reset-create-native.json").read_text())
+          assert len(native["cases"])==4 and sum(x["occurrences"] for x in native["cases"])==8 and sum(x["prefixOccurrences"] for x in native["cases"])==4,native
+          assert native["missingProofControls"]==4 and native["rootMutationControls"]==2,native
+          assert len(set(native["roots"].values()))==5,native
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -136,3 +150,4 @@ jobs:
             ${{ runner.temp }}/sparse-native.json
             ${{ runner.temp }}/sparse-runtime.json
             ${{ runner.temp }}/sparse-entry-symbols.json
+            ${{ runner.temp }}/reset-create-native.json
