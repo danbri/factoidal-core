@@ -3,6 +3,8 @@ mod engine;
 mod gpu;
 mod navigation;
 mod network;
+#[cfg(test)]
+mod tls;
 mod window;
 
 use std::error::Error;

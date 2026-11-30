@@ -1,0 +1,334 @@
+//! Native TLS transport over a socket opened to the endpoint approved by the engine.
+//! Rustls and WebPKI are trusted for TLS and offline certificate verification.
+
+use std::io::{self, Read, Write};
+use std::net::TcpStream;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+use rustls::client::Resumption;
+use rustls::pki_types::ServerName;
+use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+
+const HTTP_1_1: &[u8] = b"http/1.1";
+
+fn client_config() -> io::Result<Arc<ClientConfig>> {
+    static CONFIG: OnceLock<Result<Arc<ClientConfig>, rustls::Error>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let config = ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()?
+                .with_root_certificates(system_roots()?)
+                .with_no_client_auth();
+            Ok(stream_config(config))
+        })
+        .clone()
+        .map_err(io::Error::other)
+}
+
+fn system_roots() -> Result<RootCertStore, rustls::Error> {
+    // rustls-native-certs would otherwise replace the operating system's trust store.
+    for variable in ["SSL_CERT_FILE", "SSL_CERT_DIR"] {
+        if std::env::var_os(variable).is_some() {
+            return Err(rustls::Error::General(format!(
+                "{variable} cannot override system TLS trust"
+            )));
+        }
+    }
+    let certificates = rustls_native_certs::load_native_certs();
+    if !certificates.errors.is_empty() {
+        return Err(rustls::Error::General(format!(
+            "could not load system TLS trust roots: {:?}",
+            certificates.errors
+        )));
+    }
+    let mut roots = RootCertStore::empty();
+    roots.add_parsable_certificates(certificates.certs);
+    if roots.is_empty() {
+        return Err(rustls::Error::General(
+            "system TLS trust store is empty".to_owned(),
+        ));
+    }
+    Ok(roots)
+}
+
+fn stream_config(mut config: ClientConfig) -> Arc<ClientConfig> {
+    config.alpn_protocols = vec![HTTP_1_1.to_vec()];
+    // Until the engine supplies a partition for resumption, keep sessions separate.
+    config.resumption = Resumption::disabled();
+    Arc::new(config)
+}
+
+/// An authenticated TLS byte stream for the engine's HTTP/1.1 client.
+pub(crate) struct TlsStream(StreamOwned<ClientConnection, DeadlineSocket>);
+
+impl TlsStream {
+    /// Authenticate the origin identity separately from the socket's pinned endpoint.
+    /// The deadline covers the handshake and every subsequent byte operation.
+    pub(crate) fn connect(
+        socket: TcpStream,
+        server_name: &str,
+        deadline: Instant,
+    ) -> io::Result<Self> {
+        Self::connect_with_config(socket, server_name, deadline, client_config()?)
+    }
+
+    fn connect_with_config(
+        socket: TcpStream,
+        server_name: &str,
+        deadline: Instant,
+        config: Arc<ClientConfig>,
+    ) -> io::Result<Self> {
+        let mut socket = DeadlineSocket { socket, deadline };
+        socket.remaining()?;
+        let identity = ServerName::try_from(server_name.to_owned())
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        let mut connection = ClientConnection::new(config, identity).map_err(io::Error::other)?;
+        connection.complete_io(&mut socket)?;
+        socket.remaining()?;
+        if connection.is_handshaking() {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "TLS handshake did not complete",
+            ));
+        }
+        if let Some(protocol) = connection.alpn_protocol()
+            && protocol != HTTP_1_1
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "TLS peer did not negotiate HTTP/1.1",
+            ));
+        }
+        Ok(Self(StreamOwned::new(connection, socket)))
+    }
+}
+
+impl Read for TlsStream {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.0.sock.remaining()?;
+        self.0.read(bytes)
+    }
+}
+
+impl Write for TlsStream {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.sock.remaining()?;
+        self.0.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.sock.remaining()?;
+        self.0.flush()
+    }
+}
+
+struct DeadlineSocket {
+    socket: TcpStream,
+    deadline: Instant,
+}
+
+impl DeadlineSocket {
+    fn remaining(&self) -> io::Result<Duration> {
+        self.deadline
+            .checked_duration_since(Instant::now())
+            .filter(|duration| !duration.is_zero())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "TLS stream deadline elapsed"))
+    }
+
+    fn timeout(error: io::Error) -> io::Error {
+        // On Unix a timed-out blocking socket may report EAGAIN.
+        if error.kind() == io::ErrorKind::WouldBlock {
+            io::Error::new(io::ErrorKind::TimedOut, error)
+        } else {
+            error
+        }
+    }
+}
+
+impl Read for DeadlineSocket {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.socket.set_read_timeout(Some(self.remaining()?))?;
+        self.socket.read(bytes).map_err(Self::timeout)
+    }
+}
+
+impl Write for DeadlineSocket {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.socket.set_write_timeout(Some(self.remaining()?))?;
+        self.socket.write(bytes).map_err(Self::timeout)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.remaining()?;
+        self.socket.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::thread;
+
+    use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+    use rustls::{AlertDescription, CertificateError, ServerConfig, ServerConnection};
+
+    const HOST: &str = "foafnaut.example";
+    const TEST_TIMEOUT: Duration = Duration::from_secs(5);
+    const PING: &[u8] = b"ping\x00\xff";
+    const PONG: &[u8] = b"pong\xff\x00";
+
+    fn start_peer(
+        alpn: Vec<Vec<u8>>,
+    ) -> (
+        TcpStream,
+        CertificateDer<'static>,
+        thread::JoinHandle<io::Result<()>>,
+    ) {
+        let certificate = rcgen::generate_simple_self_signed(vec![HOST.into()]).unwrap();
+        let der = certificate.cert.der().clone();
+        let key = PrivatePkcs8KeyDer::from(certificate.signing_key.serialize_der());
+        let mut config = ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(vec![der.clone()], key.into())
+            .unwrap();
+        config.alpn_protocols = alpn;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let peer = thread::spawn(move || {
+            let (socket, _) = listener.accept()?;
+            socket.set_read_timeout(Some(TEST_TIMEOUT))?;
+            socket.set_write_timeout(Some(TEST_TIMEOUT))?;
+            let connection = ServerConnection::new(Arc::new(config)).map_err(io::Error::other)?;
+            let mut stream = StreamOwned::new(connection, socket);
+            let mut incoming = [0; PING.len()];
+            stream.read_exact(&mut incoming)?;
+            assert_eq!(incoming, PING);
+            stream.write_all(PONG)?;
+            stream.flush()?;
+            Ok(())
+        });
+        (socket, der, peer)
+    }
+
+    fn trust_fixture(der: CertificateDer<'static>) -> Arc<ClientConfig> {
+        let mut roots = RootCertStore::empty();
+        roots.add(der).unwrap();
+        stream_config(
+            ClientConfig::builder()
+                .with_root_certificates(roots)
+                .with_no_client_auth(),
+        )
+    }
+
+    fn check_roundtrip(alpn: Vec<Vec<u8>>, agreed: Option<&[u8]>) {
+        let (socket, der, peer) = start_peer(alpn);
+        let mut tls = TlsStream::connect_with_config(
+            socket,
+            HOST,
+            Instant::now() + TEST_TIMEOUT,
+            trust_fixture(der),
+        )
+        .unwrap();
+        assert_eq!(tls.0.conn.alpn_protocol(), agreed);
+        tls.write_all(PING).unwrap();
+        tls.flush().unwrap();
+        let mut reply = [0; PONG.len()];
+        tls.read_exact(&mut reply).unwrap();
+        assert_eq!(reply, PONG);
+        peer.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn carries_bytes_with_the_origin_name_and_http11_alpn() {
+        check_roundtrip(vec![b"h2".to_vec(), HTTP_1_1.to_vec()], Some(HTTP_1_1));
+    }
+
+    #[test]
+    fn supports_an_http11_server_without_alpn() {
+        check_roundtrip(Vec::new(), None);
+    }
+
+    #[test]
+    fn refuses_a_peer_that_only_offers_http2() {
+        let (socket, der, peer) = start_peer(vec![b"h2".to_vec()]);
+        let error = TlsStream::connect_with_config(
+            socket,
+            HOST,
+            Instant::now() + TEST_TIMEOUT,
+            trust_fixture(der),
+        )
+        .err()
+        .expect("HTTP/2 was accepted");
+        assert!(matches!(
+            error
+                .get_ref()
+                .and_then(|cause| cause.downcast_ref::<rustls::Error>()),
+            Some(rustls::Error::AlertReceived(
+                AlertDescription::NoApplicationProtocol
+            ))
+        ));
+        assert!(peer.join().unwrap().is_err());
+    }
+
+    #[test]
+    fn refuses_the_wrong_origin_for_a_trusted_certificate() {
+        let (socket, der, peer) = start_peer(vec![HTTP_1_1.to_vec()]);
+        let error = TlsStream::connect_with_config(
+            socket,
+            "wrong.example",
+            Instant::now() + TEST_TIMEOUT,
+            trust_fixture(der),
+        )
+        .err()
+        .expect("wrong name was accepted");
+        assert!(matches!(
+            error
+                .get_ref()
+                .and_then(|cause| cause.downcast_ref::<rustls::Error>()),
+            Some(rustls::Error::InvalidCertificate(
+                CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. }
+            ))
+        ));
+        assert!(peer.join().unwrap().is_err());
+    }
+
+    #[test]
+    fn system_trust_refuses_an_unknown_issuer() {
+        let (socket, _, peer) = start_peer(vec![HTTP_1_1.to_vec()]);
+        let error = TlsStream::connect(socket, HOST, Instant::now() + TEST_TIMEOUT)
+            .err()
+            .expect("the ephemeral certificate was accepted by system trust");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(matches!(
+            error
+                .get_ref()
+                .and_then(|cause| cause.downcast_ref::<rustls::Error>()),
+            Some(rustls::Error::InvalidCertificate(
+                CertificateError::UnknownIssuer
+            ))
+        ));
+        assert!(peer.join().unwrap().is_err());
+    }
+
+    #[test]
+    fn handshake_has_a_deadline() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (hold, held) = mpsc::channel::<()>();
+        let peer = thread::spawn(move || {
+            let (_socket, _) = listener.accept().unwrap();
+            let _ = held.recv_timeout(TEST_TIMEOUT);
+        });
+        let deadline = Instant::now() + Duration::from_millis(100);
+        let error = TlsStream::connect(socket, HOST, deadline)
+            .err()
+            .expect("stalled handshake completed");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        drop(hold);
+        peer.join().unwrap();
+    }
+}
