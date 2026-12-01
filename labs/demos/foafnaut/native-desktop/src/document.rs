@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fmt::Write as _;
 use std::fs::OpenOptions;
@@ -26,6 +26,8 @@ pub const BLANK_URL: &str = "about:blank";
 
 const MAX_RESOURCES: usize = 64;
 const MAX_RESOURCE_BYTES: usize = 32 * 1024 * 1024;
+// WebDocument.importedSheets admits at most 4 MiB of decoded imported text.
+const MAX_IMPORTED_BYTES: usize = 4 * 1024 * 1024;
 const MAX_FONT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PAGE_FONT_BYTES: usize = 16 * 1024 * 1024;
 
@@ -68,6 +70,7 @@ pub struct Document {
     pub url: Cow<'static, str>,
     stylesheets: Vec<Value>,
     stylesheet_failures: Vec<Value>,
+    imported_stylesheets: Vec<Value>,
     pub scripts: Vec<Value>,
     pub remote: bool,
     pub base_url: String,
@@ -77,6 +80,14 @@ pub struct Document {
     image_viewport: Option<Viewport>,
 }
 
+fn resource_text(bytes: &[u8], limit: usize) -> Result<Cow<'_, str>> {
+    let source = String::from_utf8_lossy(bytes);
+    if source.len() > limit {
+        return Err("decoded document resource limit exceeded".into());
+    }
+    Ok(source)
+}
+
 impl Document {
     pub fn embedded(html: &'static str, url: &'static str) -> Document {
         Document {
@@ -84,6 +95,7 @@ impl Document {
             url: Cow::Borrowed(url),
             stylesheets: Vec::new(),
             stylesheet_failures: Vec::new(),
+            imported_stylesheets: Vec::new(),
             scripts: Vec::new(),
             remote: false,
             base_url: String::new(),
@@ -140,6 +152,7 @@ impl Document {
             url: Cow::Owned(url),
             stylesheets: Vec::new(),
             stylesheet_failures: Vec::new(),
+            imported_stylesheets: Vec::new(),
             scripts: Vec::new(),
             remote: false,
             base_url: String::new(),
@@ -173,6 +186,7 @@ impl Document {
             url: Cow::Owned(fetched.url),
             stylesheets: Vec::new(),
             stylesheet_failures: Vec::new(),
+            imported_stylesheets: Vec::new(),
             scripts: Vec::new(),
             remote: true,
             base_url: String::new(),
@@ -219,10 +233,7 @@ impl Document {
                     background,
                 )
                 .await?;
-                let source = String::from_utf8_lossy(&fetched.bytes);
-                if source.len() > SOURCE_LIMIT as usize || source.len() > remaining {
-                    return Err("decoded document resource limit exceeded".into());
-                }
+                let source = resource_text(&fetched.bytes, remaining.min(SOURCE_LIMIT as usize))?;
                 remaining -= source.len();
                 Ok(json!({"nodeId":item.node_id,"url":fetched.url,"source":source}))
             }
@@ -236,7 +247,34 @@ impl Document {
                 Err(error) => return Err(error),
             }
         }
-        let images: Vec<Image> = serde_json::from_value(inspection["images"].clone())?;
+        // Linked sheets can introduce imports, backgrounds and font faces.
+        let inspection = if self.stylesheets.is_empty() {
+            inspection
+        } else {
+            self.request(session, &inspect, [1, 1])?
+        };
+        let inspection = self
+            .load_imported_stylesheets(
+                session,
+                &inspect,
+                inspection,
+                &mut remaining,
+                deadline,
+                background,
+            )
+            .await?;
+        let mut images: Vec<Image> = serde_json::from_value(inspection["images"].clone())?;
+        if !inspection["backgroundImages"].is_null() {
+            let backgrounds: Vec<Image> =
+                serde_json::from_value(inspection["backgroundImages"].clone())?;
+            let mut requested_images: HashSet<_> =
+                images.iter().map(|image| image.key.clone()).collect();
+            images.extend(
+                backgrounds
+                    .into_iter()
+                    .filter(|image| requested_images.insert(image.key.clone())),
+            );
+        }
         if !images.is_empty() {
             let info = session.call("", &json!({"op":"imageInfo"}), [1, 1])?;
             if info["held"].as_u64().is_none() {
@@ -270,17 +308,58 @@ impl Document {
                 }
             }
         }
-        let mut may_have_fonts = inspection["mayHaveWebFonts"] == true;
-        if !may_have_fonts && !self.stylesheets.is_empty() {
-            // Reuse the inspection that used to run to count scripts after loading.
-            // It now sees the linked stylesheets as well as the original document.
-            let with_sheets = self.request(session, &inspect, [1, 1])?;
-            may_have_fonts = with_sheets["mayHaveWebFonts"] == true;
-        }
-        if may_have_fonts {
+        if inspection["mayHaveWebFonts"] == true {
             self.load_web_fonts(session, deadline, background).await?;
         }
         Ok(())
+    }
+
+    async fn load_imported_stylesheets(
+        &mut self,
+        session: &mut Session<'_>,
+        request: &Value,
+        mut inspection: Value,
+        remaining: &mut usize,
+        deadline: Instant,
+        background: bool,
+    ) -> Result<Value> {
+        let mut tried = HashSet::new();
+        let mut text_budget = MAX_IMPORTED_BYTES;
+        while let Some(imports) = inspection["imports"].as_array() {
+            let before = self.imported_stylesheets.len();
+            for wanted in imports {
+                let budget = text_budget.min(*remaining);
+                if budget == 0 || tried.len() == MAX_RESOURCES || Instant::now() >= deadline {
+                    break;
+                }
+                let url = wanted["url"]
+                    .as_str()
+                    .ok_or("stylesheet import has no URL")?;
+                if !tried.insert(url.to_owned()) {
+                    continue;
+                }
+                let fetched = network::subresource(
+                    session, "style", url, &self.url, budget, deadline, background,
+                )
+                .await;
+                let Ok(fetched) = fetched else {
+                    // Lean still lays out the sheets it received.
+                    continue;
+                };
+                let Ok(source) = resource_text(&fetched.bytes, budget) else {
+                    continue;
+                };
+                *remaining -= source.len();
+                text_budget -= source.len();
+                self.imported_stylesheets
+                    .push(json!({"url":url,"source":source}));
+            }
+            if self.imported_stylesheets.len() == before {
+                break;
+            }
+            inspection = self.request(session, request, [1, 1])?;
+        }
+        Ok(inspection)
     }
 
     async fn load_web_fonts(
@@ -348,6 +427,7 @@ impl Document {
         }
         let mut options = json!({"url":self.url,"resources":self.stylesheets,"heldImages":self.images,
                                  "resourceFailures":self.stylesheet_failures,"liberal":true});
+        self.add_imported_stylesheets(&mut options);
         self.add_web_fonts(&mut options);
         self.add_image_viewport(&mut options);
         Some(options)
@@ -371,6 +451,7 @@ impl Document {
         if !self.images.is_empty() {
             request["heldImages"] = json!(self.images);
         }
+        self.add_imported_stylesheets(&mut request);
         self.add_web_fonts(&mut request);
         self.add_image_viewport(&mut request);
         page.call(&self.html, &request, size)
@@ -380,6 +461,12 @@ impl Document {
         if let Some(viewport) = self.image_viewport {
             request["imageViewport"] =
                 json!([viewport.size[0], viewport.size[1], viewport.backing_scale]);
+        }
+    }
+
+    fn add_imported_stylesheets(&self, request: &mut Value) {
+        if !self.imported_stylesheets.is_empty() {
+            request["imported"] = json!(self.imported_stylesheets);
         }
     }
 
@@ -433,6 +520,39 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching libweb-render"]
+    fn packaged_engine_applies_nested_stylesheet_imports() -> Result<()> {
+        const OUTER: &str = "data:text/css;base64,QGltcG9ydCB1cmwoImRhdGE6dGV4dC9jc3M7YmFzZTY0LGNIdG1iMjUwTFhOcGVtVTZNelp3ZUR0aVlXTnJaM0p2ZFc1a0xXTnZiRzl5T2lNMk5qTXpPVGw5Iik7";
+        const NESTED: &str =
+            "data:text/css;base64,cHtmb250LXNpemU6MzZweDtiYWNrZ3JvdW5kLWNvbG9yOiM2NjMzOTl9";
+        const HTML: &str = concat!(
+            r#"<style>@import url("data:text/css;base64,*"); @import url("data:text/css;base64,QGltcG9ydCB1cmwoImRhdGE6dGV4dC9jc3M7YmFzZTY0LGNIdG1iMjUwTFhOcGVtVTZNelp3ZUR0aVlXTnJaM0p2ZFc1a0xXTnZiRzl5T2lNMk5qTXpPVGw5Iik7");</style>"#,
+            "<p>Nested style</p>",
+        );
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut session = engine.session()?;
+        let mut document = Document {
+            remote: true,
+            ..Document::embedded(HTML, "https://example.test/")
+        };
+        let render = json!({"op":"render","url":document.url,"checks":false});
+        let size = [480, 240];
+        let before = document.request(&mut session, &render, size)?;
+        pollster::block_on(document.load_external(&mut session, false))?;
+        assert_eq!(document.imported_stylesheets.len(), 2);
+        assert_eq!(document.imported_stylesheets[0]["url"], OUTER);
+        assert_eq!(document.imported_stylesheets[1]["url"], NESTED);
+        assert_eq!(
+            document.layout_options().unwrap()["imported"],
+            json!(document.imported_stylesheets)
+        );
+        let after = document.request(&mut session, &render, size)?;
+        assert_ne!(before["data"], after["data"]);
+        Ok(())
+    }
 
     #[test]
     fn script_layout_keeps_the_initial_image_viewport_on_resize() {
