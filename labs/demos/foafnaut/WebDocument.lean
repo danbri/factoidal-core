@@ -473,23 +473,29 @@ private def suppliedURL (request : JSON.Json) (id : Nat) : Option String := do
 /-! ### `@import` (CSS Cascade 5 §6.1)
 
 The engine names the sheets a page's sheets import (`inspect`, `imports`), a host fetches
-them and gives them back in every layout request (`imported`: `{url, source}` records), and
+them and gives them back in every layout request (`imported`: `{url, source, responseUrl?}` records), and
 `sheetsIn` reads each in place: before the sheet that imports it, under the import's layer,
 `supports()` condition and media (`wrapImport`), by the walk of `Rendering.ImportTree`
-(each URL once, 64 sheets, 8 deep). A page with no `imported` field does none of this. -/
+(active URL aliases end cycles, 64 sheets, 8 deep). The requested URL is the lookup key
+and `responseUrl`, when present, is the base for relative URLs. A page with no `imported`
+field does not expand imported styles for the cascade. -/
 
 /-- The imported sheets a host supplies: at most 256, 4 MiB of text in all. -/
-def importedSheets (request : JSON.Json) : Except String (List (String × String)) := do
+def importedSheets (request : JSON.Json) : Except String (List (String × Rendering.ImportTree.Sheet)) := do
   let .array items := (request.field? "imported").getD (.array []) | throw "imported must be an array"
   if items.length > 256 then throw "imported style sheets exceed 256"
-  let mut out : List (String × String) := []
+  let mut out : List (String × Rendering.ImportTree.Sheet) := []
   let mut bytes := 0
   for item in items do
     let some (.string url) := item.field? "url" | throw "imported style sheet url must be a string"
     let some (.string source) := item.field? "source" | throw "imported style sheet source must be a string"
     bytes := bytes+source.utf8ByteSize
     if bytes > 4194304 then throw "imported style sheets exceed 4 MiB"
-    out := (url,source)::out
+    let responseUrl : Option String ← match item.field? "responseUrl" with
+      | none | some .null => pure none
+      | some (.string responseUrl) => pure (if responseUrl.isEmpty then none else some responseUrl)
+      | _ => throw "imported style sheet responseUrl must be a string"
+    out := (url,{ source, responseUrl })::out
   return out.reverse
 
 /-- The text of an imported sheet under the conditions of its `@import` rule: in an `@layer`
@@ -565,7 +571,8 @@ def sheetsIn (m : WebAccept.Mode) (dom : DOM.Dom) (request : JSON.Json) (env : R
     let from_ := if inline then base else (suppliedURL request id).getD base
     -- the sheets it imports that the host gave, before it, within the same bound of bytes
     if !given.isEmpty then
-      for (u,t) in Rendering.ImportTree.sheetsOf importEdges Syntax.resolveIri (fun url => given.lookup url) from_ source do
+      let requested (_ : Unit) := if inline then none else some (Syntax.resolveIri base (attr n "href"))
+      for (u,t) in Rendering.ImportTree.sheetsOf importEdges Syntax.resolveIri (fun u => given.lookup u) from_ source requested do
         if bytes+t.utf8ByteSize ≤ Rendering.CSS.maxSheetBytes then
           bytes := bytes+t.utf8ByteSize
           sheets := (u,t)::sheets
@@ -924,16 +931,17 @@ def importsLacking (dom : DOM.Dom) (url : String) (request : JSON.Json) : List S
   | .error _ => []
   | .ok given =>
     let base := baseURL dom url
-    let texts : List (String × String) := (dom.treeOrder 0).toList.filterMap fun id =>
+    let texts : List (String × String × (Unit → Option String)) := (dom.treeOrder 0).toList.filterMap fun id =>
       let n := dom.get id
-      if DOM.Dom.isHtmlElement n "style" then some (base,(dom.textContent id).getD "")
+      if DOM.Dom.isHtmlElement n "style" then some (base,(dom.textContent id).getD "",fun _ => none)
       else if stylesheet n && Rendering.CSS.hasAttribute n "href" then
         match supplied request id with
-        | .ok (some text) => some ((suppliedURL request id).getD base,text)
+        | .ok (some text) =>
+          some ((suppliedURL request id).getD base,text,fun _ => some (Syntax.resolveIri base (attr n "href")))
         | _ => none
       else none
-    (texts.flatMap fun (from_,text) =>
-      Rendering.ImportTree.lackingOf importEdges Syntax.resolveIri (fun u => given.lookup u) from_ text).eraseDups.take
+    (texts.flatMap fun (from_,text,requested) =>
+      Rendering.ImportTree.lackingOf importEdges Syntax.resolveIri (fun u => given.lookup u) from_ text requested).eraseDups.take
         Rendering.ImportTree.maxSheets
 
 /-- The background images of a page that a host fetches (`backgroundImages` of `inspect`):
@@ -954,7 +962,8 @@ def backgroundImageRequests (dom : DOM.Dom) (url : String) (request : JSON.Json)
       | .ok (some text) => ((suppliedURL request id).getD base,text) :: own
       | _ => own
     else own
-  ((texts ++ given).flatMap fun (b,t) => backgroundUrlsOf b t).eraseDups.filter
+  let imports := given.map fun (requested,sheet) => (sheet.base requested,sheet.source)
+  ((texts ++ imports).flatMap fun (b,t) => backgroundUrlsOf b t).eraseDups.filter
     (!·.toLower.startsWith "data:") |>.take maxBackgroundImages
 
 /-- A possible font face in the sheet text already supplied by the host. -/
