@@ -20,3 +20,8 @@ If a file already occupies the requested name, the filesystem returns the
 actual saved path. The host sends its leaf name to Lean for the success
 message. Failures keep the requested name. The ordinary Rust file test checks
 that the next available name is returned while earlier files stay intact.
+
+After Lean admits an attachment, a transport failure drops the partial
+staging file and returns the named download failure to the Console. The
+installed fixture checks that an incomplete body produces that result and
+leaves the earlier downloads as the only files on disk.
