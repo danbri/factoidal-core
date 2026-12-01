@@ -11,17 +11,27 @@ and `fetched`.
 Lean checks the owner origin and its `worker-src` policy before emitting an
 effect. It admits a successful response with a JavaScript MIME type, decodes
 the bytes as UTF-8 and installs the worker response's CSP and referrer policy.
-Local-scheme workers inherit the document's CSP. The first increment declines
-redirects until workers can retain the response URL as their script base.
-Imported worker scripts need separate fetch policies for classic
-`importScripts` and the module graph. Frame resource delivery is still pending.
+Local-scheme workers inherit the document's CSP. Same-origin redirects use
+Fetch's existing hop limit and DNS pins. Lean applies the owner's `worker-src`
+again with redirect matching and gives the worker the final approved URL for
+`location`, module specifiers and relative requests. The constructor URL stays
+as the key for pending and cached entry scripts.
+[HTML worker script fetching](https://html.spec.whatwg.org/multipage/workers.html#fetch-a-classic-worker-script),
+[CSP redirect matching](https://w3c.github.io/webappsec-csp/#match-url-to-source-expression).
+
+The native worker realm starts with an empty import table. Neither classic
+`importScripts` nor the module graph can read a sibling's cached entry. Native
+worker dependencies are refused until the scheduler can bind a distinct
+request and cache to each worker's response policy. Frame resource delivery is
+still pending.
 
 Lean proves rejection at the network planner for a cross-origin entry and
 removal of a transfer when its script is no longer requested. Guards cover
 DNS-to-HTTP sequencing, CSP, termination and late answers, redirects, MIME and
-the entry response policy. The worker suite also runs a real JS round trip
-through the entry and runtime network effects, including an immediately
-terminated worker and worker/document realm separation.
+the entry response policy. The worker suite runs a JS round trip through a
+redirected entry and runtime Fetch, exercising the final path for both
+`location` and a relative URL. It also verifies termination before host effects
+and a two-worker refusal where one worker's entry is already cached.
 
 Run `labs/demos/foafnaut/native-desktop/check-script-network.py HOST ENGINE
 --worker-scripts` against a matched new package. Its loopback receipt expects the

@@ -63,6 +63,15 @@ fetch('/worker-csp-tick').then(r => r.text()).then(() => console.log('worker:csp
 </script>"""
 
 
+WORKER_IMPORT_ISOLATION_PAGE = b"""<!doctype html><p>Worker import isolation</p><script>
+const first = new Worker('/worker-cache.js');
+first.onmessage = () => {
+    const second = new Worker('/worker-confined.js');
+    second.onmessage = ev => console.log(ev.data);
+};
+</script>"""
+
+
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self, *_):
         return
@@ -95,17 +104,29 @@ class Fixture(BaseHTTPRequestHandler):
                         ("Content-Security-Policy", "connect-src 'none'")))
         elif self.path == "/worker-page":
             self.reply(200, WORKER_PAGE, "text/html")
+        elif self.path == "/worker-import-isolation":
+            self.reply(200, WORKER_IMPORT_ISOLATION_PAGE, "text/html")
+        elif self.path == "/worker-cache.js":
+            self.reply(200, b"postMessage('cached');", "text/javascript")
+        elif self.path == "/worker-confined.js":
+            self.reply(200, b"""try {
+              importScripts('/worker-cache.js');
+              postMessage('worker:cache-bypass');
+            } catch (error) { postMessage('worker:isolated:' + error.name); }
+            """, "text/javascript", (("Content-Security-Policy", "script-src 'none'"),))
         elif self.path == "/worker-csp-page":
             self.reply(200, WORKER_CSP_PAGE, "text/html",
                        (("Content-Security-Policy", "worker-src 'none'"),))
         elif self.path == "/worker-csp-tick":
             self.reply(200, b"tick")
         elif self.path == "/worker.js":
+            self.reply(302, fields=(("Location", "/worker-final/entry.js"),))
+        elif self.path == "/worker-final/entry.js":
             self.reply(200, b"""onmessage = ev => {
-              fetch('/worker-runtime').then(r => r.text()).then(text =>
-                postMessage('worker:' + typeof document + ':' + ev.data + ':' + text));
+              fetch('runtime').then(r => r.text()).then(text =>
+                postMessage('worker:' + typeof document + ':' + location.pathname + ':' + ev.data + ':' + text));
             };""", "text/javascript")
-        elif self.path == "/worker-runtime":
+        elif self.path == "/worker-final/runtime":
             self.reply(200, b"runtime")
         elif self.path == "/worker-protected.js":
             self.reply(200, b"""fetch('/worker-blocked-runtime').then(
@@ -191,13 +212,16 @@ def main():
         ]
         if args.worker_scripts:
             check(args.host, args.engine, origin + "/worker-page",
-                  ["worker:undefined:hello:runtime", "worker:response-csp",
+                  ["worker:undefined:/worker-final/entry.js:hello:runtime", "worker:response-csp",
                    "worker:redirect-denied", "worker:mime-denied"])
             check(args.host, args.engine, origin + "/worker-csp-page", ["worker:page-csp", "worker:csp-tick"])
+            check(args.host, args.engine, origin + "/worker-import-isolation",
+                  ["worker:isolated:NetworkError"])
             expected.extend(("GET", path) for path in (
-                "/worker-page", "/worker.js", "/worker-runtime", "/worker-protected.js",
+                "/worker-page", "/worker.js", "/worker-final/entry.js", "/worker-final/runtime", "/worker-protected.js",
                 "/worker-redirect.js", "/worker-wrong-type.js", "/worker-csp-page",
-                "/worker-csp-tick"))
+                "/worker-csp-tick", "/worker-import-isolation", "/worker-cache.js",
+                "/worker-confined.js"))
         if Counter(local.calls) != Counter(expected) or other.calls != [
             ("GET", "/cors"), ("OPTIONS", "/preflight"), ("POST", "/preflight"),
         ]:
