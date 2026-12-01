@@ -1691,7 +1691,7 @@ impl<'a> Tab<'a> {
         Ok(title_changed)
     }
 
-    fn release_keys(&mut self, engine: &Engine) -> Result<(), Box<dyn Error>> {
+    fn release_keys(&mut self, engine: &'a Engine) -> Result<(), Box<dyn Error>> {
         if self.keys_held
             && let Some((session, wake)) = &mut self.scripting
         {
