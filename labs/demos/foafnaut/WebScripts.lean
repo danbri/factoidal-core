@@ -43,6 +43,8 @@ argument for `start`:
   `Page.Session.pointer`, with a click on release; at most one move in a frame. A host
   that finds no `pointer` in `info` sends `click`. In BubblePopJS the reply includes
   `clickDefault` when a click was dispatched. It is false when the page canceled the click.
+  A release with `presentedLink` also reports `clickHref` if that link was the
+  activation target and still has an href after dispatch.
 - `actions` (BubblePopJS sessions): input of the user as WebDriver's Perform Actions
   (`L4Factoidal.WebDriver.Actions`; W3C WebDriver §15). `actions` is the request's list of
   input sources (key, pointer, wheel, none) with their actions, or `text` is a text to type
@@ -695,7 +697,11 @@ def pointerInit (request : JSON.Json) : String :=
   let kind := if ["mouse","pen","touch"].contains kind then kind else "mouse"
   let screen := (if fields.any (·.1 == "screenX") then [] else (fields.find? (·.1 == "clientX")).map (fun f => ("screenX",f.2)) |>.toList) ++
     (if fields.any (·.1 == "screenY") then [] else (fields.find? (·.1 == "clientY")).map (fun f => ("screenY",f.2)) |>.toList)
-  (JSON.Json.object (fields ++ screen ++ [("pointerType",.string kind),("isPrimary",.bool true)] ++
+  let modifiers := match natField request "modifiers" with
+    | none => []
+    | some flags => [("shiftKey", .bool (flags.testBit 0)), ("metaKey", .bool (flags.testBit 1)),
+      ("altKey", .bool (flags.testBit 2)), ("ctrlKey", .bool (flags.testBit 3))]
+  (JSON.Json.object (fields ++ screen ++ modifiers ++ [("pointerType",.string kind),("isPrimary",.bool true)] ++
     (if fields.any (·.1 == "pointerId") then [] else [("pointerId",num 1)]))).toString
 
 def boolField (request : JSON.Json) (k : String) : Bool := request.field? k == some (.bool true)
@@ -1249,7 +1255,8 @@ def inputFields (s : LeanJS.Session) : List (String × JSON.Json) :=
   | some b => [("keyDefault", .bool b)]
   | none => []) ++
   (match s.host.pointer.clickDefault with
-  | some b => [("clickDefault", .bool b)]
+  | some click => [("clickDefault", .bool click.allowed)] ++
+    (match click.href with | some href => [("clickHref", .string href)] | none => [])
   | none => [])
 
 /-- The input error and default-action results are reported once. -/
@@ -1612,7 +1619,7 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
     match pointerKind (str request "kind"), natField request "node" with
     | some kind, some node =>
       let press := fun a => if hostPointerActivates kind request then activateLean a (e.loop a).clock else a
-      run fun a => e.pointer (press a) kind node (pointerInit request)
+      run fun a => e.pointer (press a) kind node (pointerInit request) (natField request "presentedLink")
     | _, _ => keep "scriptSession: pointer needs kind (down, move, up, cancel) and node"
   | "key" =>
     -- a key a person pressed in a host (the window, the Hub): its WebDriver key actions

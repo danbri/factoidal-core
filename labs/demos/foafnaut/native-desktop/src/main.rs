@@ -369,16 +369,29 @@ impl<'engine> Wake<'engine> {
 }
 
 fn check_click_default(engine: &Engine) -> Result<(), Box<dyn Error>> {
+    const URL: &str = "https://example.org/click.html";
     const HTML: &str = r#"<!doctype html>
 <style>body{margin:0}a{display:block;width:80px;height:60px}</style>
 <a href="/next">Next</a><script>
 let clicks = 0;
-document.querySelector("a").addEventListener("click", event => {
-    if (++clicks === 1) event.preventDefault();
+const link = document.querySelector("a");
+link.addEventListener("click", event => {
+    clicks++;
+    if (event.metaKey && event.shiftKey && !event.ctrlKey) event.preventDefault();
+    if (clicks === 2) link.setAttribute("href", "/updated");
+    if (clicks === 3) link.removeAttribute("href");
 });
 </script>"#;
     let mut page = engine.session()?;
-    let start = start_fixture(&mut page, HTML, SIZE)?;
+    let start = start_document(
+        &mut page,
+        &Document::embedded(HTML, URL),
+        1,
+        false,
+        Viewport::unscaled(SIZE),
+    )?
+    .ok_or("click fixture did not start")?;
+    check_turn(&start)?;
     let target = page.call(
         HTML,
         &json!({"op":"nodeAt","url":URL,"commands":start["commands"],"x":20,"y":20}),
@@ -387,13 +400,30 @@ document.querySelector("a").addEventListener("click", event => {
     let node = target["node"]
         .as_u64()
         .ok_or("engine found no link target")?;
-    for (kind, expected) in [
-        ("up", Value::Null),
-        ("down", Value::Null),
-        ("up", json!(false)),
-        ("down", Value::Null),
-        ("up", json!(true)),
-        ("move", Value::Null),
+    let frame = page.call(
+        HTML,
+        &json!({"url":URL,"checks":false,"nativeLinkFrame":0,"commands":start["commands"]}),
+        SIZE,
+    )?;
+    let frame = frame["nativeLinkFrame"]
+        .as_u64()
+        .ok_or("missing link frame")?;
+    let source = page.native_link_hit(frame, 20, 20)?;
+    let source_node = source["sourceNode"]
+        .as_u64()
+        .ok_or("missing presented link")?;
+    let mut browser = navigation::Browser::open(&mut page, URL, None)?;
+    browser.shown(frame, SIZE);
+
+    for (kind, flags, expected, href) in [
+        ("up", 0, Value::Null, None),
+        ("down", 3, Value::Null, None),
+        ("up", 3, json!(false), None),
+        ("down", 0, Value::Null, None),
+        ("up", 0, json!(true), Some("/updated")),
+        ("down", 0, Value::Null, None),
+        ("up", 0, json!(true), None),
+        ("move", 0, Value::Null, None),
     ] {
         let mut request = target.clone();
         request["op"] = json!("scriptSession");
@@ -403,12 +433,42 @@ document.querySelector("a").addEventListener("click", event => {
         request["node"] = json!(node);
         request["button"] = json!(0);
         request["buttons"] = json!(u32::from(kind == "down"));
+        request["presentedLink"] = json!(source_node);
+        request["modifiers"] = json!(flags);
         let turn = page.call("", &request, SIZE)?;
         check_turn(&turn)?;
-        if turn["clickDefault"] != expected {
-            return Err(
-                format!("pointer {kind}: expected click default {expected}, got {turn}").into(),
-            );
+        if turn["clickDefault"] != expected || turn["clickHref"].as_str() != href {
+            return Err(format!("unexpected click default for pointer {kind}: {turn}").into());
+        }
+        if let Some(href) = href {
+            for kind in [2, 4] {
+                let click = browser.input(
+                    &mut page,
+                    URL,
+                    URL,
+                    &window::Event {
+                        kind,
+                        a: 20,
+                        b: 20,
+                        flags: 1 << 8,
+                        ..window::Event::default()
+                    },
+                    true,
+                )?;
+                if kind == 4 {
+                    let Some(navigation::LinkAction::PageClick(click)) = click else {
+                        return Err("normal pointer release did not wait for Lean".into());
+                    };
+                    let Some(navigation::LinkAction::Navigate(destination)) =
+                        browser.follow_page_click(&mut page, URL, URL, click, href)?
+                    else {
+                        return Err("changed href did not route".into());
+                    };
+                    if destination.url != "https://example.org/updated" {
+                        return Err(format!("unexpected changed href: {}", destination.url).into());
+                    }
+                }
+            }
         }
     }
     Ok(())
@@ -1853,14 +1913,15 @@ fn show_document<'a>(
                     continue;
                 }
                 if !matches!(event.kind, 3 | 9) {
-                    match browser.input(page, &document.url, &document.base_url, &event)? {
-                        action @ Some(
-                            navigation::LinkAction::Navigate(_) | navigation::LinkAction::Tab(_),
-                        ) if scripting.is_some()
-                            && event.kind == 4
-                            && (event.flags >> 16) & 3 == 0 =>
-                        {
-                            click_action = action;
+                    match browser.input(
+                        page,
+                        &document.url,
+                        &document.base_url,
+                        &event,
+                        scripting.is_some(),
+                    )? {
+                        Some(navigation::LinkAction::PageClick(click)) => {
+                            click_action = Some(click)
                         }
                         Some(navigation::LinkAction::Preference(effect)) if chrome => {
                             settings::apply(
@@ -2033,6 +2094,10 @@ fn show_document<'a>(
             request["buttons"] = json!(u32::from(down));
             request["pressure"] = json!(if down { 0.5 } else { 0.0 });
             request["pointerType"] = json!("mouse");
+            request["modifiers"] = json!(event.flags & 15);
+            if let Some(click) = click_action.as_ref() {
+                request["presentedLink"] = json!(click.source_node);
+            }
             if down {
                 last_pointer = Some(hit);
             }
@@ -2062,9 +2127,17 @@ fn show_document<'a>(
                     queued_releases.push(event.time);
                 }
             }
-            // The page's click dispatch in Lean authorises the default link action.
-            if turn["clickDefault"] == true {
-                allowed_link = click_action;
+            if let Some(click) = click_action
+                && let Some(href) = turn["clickHref"].as_str()
+                && let Some(browser) = browser.as_ref()
+            {
+                allowed_link = browser.follow_page_click(
+                    page,
+                    &document.url,
+                    &document.base_url,
+                    click,
+                    href,
+                )?;
             }
             if let Some(nav) = turn
                 .as_object_mut()
@@ -2109,6 +2182,21 @@ fn show_document<'a>(
                         effect,
                     );
                     dirty = true;
+                }
+                Some(navigation::LinkAction::Console) if chrome => {
+                    console.show(
+                        engine,
+                        page,
+                        console::Context {
+                            url: &document.url,
+                            title,
+                        },
+                        "open",
+                    )?;
+                    browser.switch_away();
+                    dirty = true;
+                    down = false;
+                    last_pointer = None;
                 }
                 _ => {}
             }
@@ -2810,7 +2898,8 @@ mod tests {
                         a: x,
                         b: y,
                         ..Event::default()
-                    }
+                    },
+                    false,
                 )?
                 .is_none()
         );
@@ -2825,7 +2914,8 @@ mod tests {
                     b: y,
                     flags: 1 << 8,
                     ..Event::default()
-                }
+                },
+                false,
             )?,
             Some(navigation::LinkAction::Console)
         ));
@@ -4161,7 +4251,8 @@ throw new Error('startup fixture');
                     page,
                     "https://example.org/",
                     "https://example.org/",
-                    &link_event(2)
+                    &link_event(2),
+                    false,
                 )?
                 .is_none()
         );
@@ -4170,6 +4261,7 @@ throw new Error('startup fixture');
             "https://example.org/",
             "https://example.org/",
             &link_event(4),
+            false,
         )?
         else {
             return Err("missing Lean background-tab action".into());

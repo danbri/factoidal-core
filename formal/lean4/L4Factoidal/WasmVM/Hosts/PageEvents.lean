@@ -213,31 +213,57 @@ def moveWake (s : σ) : Option Nat :=
   | some _, some f => some ((f + 1) * 16)
   | _, _ => none
 
-/-- Dispatch a click for a released press and return whether its default is available. -/
-def releaseClick (s : σ) (pressed : Option Nat) (target : Nat) (init : String) : σ × Option Bool :=
+/-- The live href of an HTML or SVG link. A detached element has no link effect. -/
+def activeLinkHref (d : L4Factoidal.DOM.Dom) (n : Nat) : Option String :=
+  if !d.connected n then none
+  else if L4Factoidal.DOM.Forms.isHtml d n ["a", "area"] then
+    L4Factoidal.DOM.Forms.attr? d n "href"
+  else if L4Factoidal.DOM.Forms.isSvgLink d n then
+    (L4Factoidal.DOM.Forms.attr? d n "href").orElse
+      (fun _ => d.getAttributeNS? n (some "http://www.w3.org/1999/xlink") "href")
+  else none
+
+/-- Dispatch a click for a released press. When the presented link is the
+activation target, read its href from the DOM after the dispatch. -/
+def releaseClick (s : σ) (pressed : Option Nat) (target : Nat) (init : String)
+    (presentedLink : Option Nat) : σ × Option ClickDefault :=
   match pressed with
   | none => (s, none)
   | some node =>
-    let (s, prevented) := e.dispatchWith s (commonAncestor (e.host s).dom.dom node target) "click" init
-    (s, some (!prevented))
+    let dom := (e.host s).dom.dom
+    let click := commonAncestor dom node target
+    let link := presentedLink.filter (fun n => L4Factoidal.DOM.Forms.activationTarget dom click true == some n)
+    let (s, prevented) := e.dispatchWith s click "click" init
+    let href := if prevented then none else link.bind (activeLinkHref (e.host s).dom.dom)
+    (s, some { allowed := !prevented, href })
 
 /-- Kind: cancellation.
 Says: a release with a press reports the inverse of the dispatched click's cancellation result.
 Does not say: the host applied the reply. -/
-theorem releaseClick_default (s : σ) (node target : Nat) (init : String) :
-    (e.releaseClick s (some node) target init).2 =
+theorem releaseClick_default (s : σ) (node target : Nat) (init : String) (presentedLink : Option Nat) :
+    (e.releaseClick s (some node) target init presentedLink).2.map (·.allowed) =
       some (!(e.dispatchWith s (commonAncestor (e.host s).dom.dom node target) "click" init).2) :=
   rfl
 
 /-- Kind: cancellation.
 Says: a release without a press reports no click default.
 Does not say: how the host routes a release. -/
-theorem releaseClick_unpressed (s : σ) (target : Nat) (init : String) :
-    e.releaseClick s none target init = (s, none) :=
+theorem releaseClick_unpressed (s : σ) (target : Nat) (init : String) (presentedLink : Option Nat) :
+    e.releaseClick s none target init presentedLink = (s, none) :=
   rfl
 
+/-- Kind: cancellation.
+Says: a cancelled click produces no link href even for a matching presented link.
+Does not say: which script listener cancelled the click. -/
+theorem releaseClick_cancelledLink (s : σ) (node target : Nat) (init : String)
+    (presentedLink : Option Nat)
+    (h : (e.dispatchWith s (commonAncestor (e.host s).dom.dom node target) "click" init).2 = true) :
+    ((e.releaseClick s (some node) target init presentedLink).2.bind (·.href)).isNone = true := by
+  simp [releaseClick, h]
+
 /-- Pointer input of the user at `node` (as `Page.Session.pointerP`). -/
-def pointer (s : σ) (kind : PointerKind) (node : Nat) (init : String) : σ :=
+def pointer (s : σ) (kind : PointerKind) (node : Nat) (init : String)
+    (presentedLink : Option Nat := none) : σ :=
   let target := elementOf (e.host s).dom.dom node
   let s := (e.advance s (e.loop s).clock).1
   let s := if kind == .move then s else e.flushMove s
@@ -255,7 +281,7 @@ def pointer (s : σ) (kind : PointerKind) (node : Nat) (init : String) : σ :=
     | .up =>
       let s := (e.dispatchWith s target "pointerup" init).1
       let s := if p.pressed.isSome && p.canceled then s else (e.dispatchWith s target "mouseup" init).1
-      let (s, clickDefault) := e.releaseClick s p.pressed target init
+      let (s, clickDefault) := e.releaseClick s p.pressed target init presentedLink
       e.setPointer s { (e.host s).pointer with pressed := none, canceled := false, clickDefault }
     | .cancel =>
       let s := (e.dispatchWith s target "pointercancel" init).1

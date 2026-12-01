@@ -48,7 +48,13 @@ enum Route {
     Navigate(Destination),
 }
 
+pub struct PageClick {
+    pub source_node: u64,
+    change: Option<TabChange>,
+}
+
 pub enum LinkAction {
+    PageClick(PageClick),
     Console,
     Preference(Value),
     Navigate(Destination),
@@ -299,6 +305,7 @@ impl Browser {
         url: &str,
         base_url: &str,
         event: &Event,
+        scripted: bool,
     ) -> Result<Option<LinkAction>> {
         if let Some(code) = command_for(page, event)? {
             return Ok(history_destination(self.command(page, code)?)?.map(LinkAction::Navigate));
@@ -330,9 +337,13 @@ impl Browser {
             }),
             [1, 1],
         )?;
-        if pressed_button != button
-            || click["action"] != "click"
-            || pressed != page.native_link_hit(self.link_frame, event.a, event.b)?
+        if pressed_button != button || click["action"] != "click" {
+            return Ok(None);
+        }
+        // A scripted primary release instead uses Lean's live activation target.
+        let scripted_primary = scripted && button == 0;
+        if !scripted_primary
+            && pressed != page.native_link_hit(self.link_frame, event.a, event.b)?
         {
             return Ok(None);
         }
@@ -353,17 +364,44 @@ impl Browser {
         if gesture["gesture"] != "follow" && tab.is_none() {
             return Ok(None);
         }
-        let mut destination =
-            match route(page, url, base_url, "href", &pressed["href"], &self.home)? {
-                Some(Route::Navigate(destination)) => destination,
-                Some(Route::Preference(effect)) if gesture["gesture"] == "follow" => {
-                    return Ok(Some(LinkAction::Preference(effect)));
-                }
-                Some(Route::Console) if gesture["gesture"] == "follow" => {
-                    return Ok(Some(LinkAction::Console));
-                }
-                _ => return Ok(None),
-            };
+        if scripted_primary {
+            return Ok(pressed["sourceNode"].as_u64().map(|source_node| {
+                LinkAction::PageClick(PageClick {
+                    source_node,
+                    change: tab,
+                })
+            }));
+        }
+        self.follow_link(page, url, base_url, &pressed["href"], tab)
+    }
+
+    pub fn follow_page_click(
+        &self,
+        page: &mut Session<'_>,
+        url: &str,
+        base_url: &str,
+        click: PageClick,
+        href: &str,
+    ) -> Result<Option<LinkAction>> {
+        self.follow_link(page, url, base_url, &json!(href), click.change)
+    }
+
+    fn follow_link(
+        &self,
+        page: &mut Session<'_>,
+        url: &str,
+        base_url: &str,
+        href: &Value,
+        tab: Option<TabChange>,
+    ) -> Result<Option<LinkAction>> {
+        let mut destination = match route(page, url, base_url, "href", href, &self.home)? {
+            Some(Route::Navigate(destination)) => destination,
+            Some(Route::Preference(effect)) if tab.is_none() => {
+                return Ok(Some(LinkAction::Preference(effect)));
+            }
+            Some(Route::Console) if tab.is_none() => return Ok(Some(LinkAction::Console)),
+            _ => return Ok(None),
+        };
         destination.initiator = url.to_owned();
         Ok(Some(match tab {
             Some(change) => LinkAction::Tab(TabIntent {
