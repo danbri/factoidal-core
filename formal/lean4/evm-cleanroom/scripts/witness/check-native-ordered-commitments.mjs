@@ -288,10 +288,12 @@ try {
     {index:'128',validatorIndex:'18446744073709551615',addressHex:'34'.repeat(20),amount:'18446744073709551615'}
   ];
   const wroot=await withdrawalsRoot(wrows);
-  assert.notEqual(wroot,await withdrawalsRoot(wrows,true));
+  // Independent Python/OpenSSL fixed two-leaf branch known answers.
+  assert.equal(wroot,'bd6deb7afdce9b4e7ba2c950a575907c114756cf44b740ca6b6be524734b8eb0');
+  assert.equal(await withdrawalsRoot(wrows,true),'54971d7e97db06bcde3cfcdb69dac64fc445425da33858629bb4bafb4c320c2d');
   const wmut=structuredClone(wrows); wmut[0].amount='2';
-  assert.notEqual(wroot,await withdrawalsRoot(wmut));
-  assert.notEqual(wroot,await withdrawalsRoot([...wrows].reverse()));
+  assert.equal(await withdrawalsRoot(wmut),'79bb2ecee498b6c04a01fa4cb963654bce2fa5c1653bbc30044450a1ba8fec5f');
+  assert.equal(await withdrawalsRoot([...wrows].reverse()),'fa225ff78d8d96c9b523c271fa88c47ae5b9c87a67f1953b2150996603e38817');
   const checkWithdrawals=(rows,root,status,reason)=>{
     const req=structuredClone(wreq);
     req.withdrawals=rows; req.childHeader[16]=root; req.blockHash=hashChild(req);

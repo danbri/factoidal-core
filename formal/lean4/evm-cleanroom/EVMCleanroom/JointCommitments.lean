@@ -349,7 +349,7 @@ structure WithdrawalsBoundChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acce
   parentChecked : ParentBoundChecked a c parent child anchor declared accounts entries
   root : Array UInt8
   computed : withdrawalRoot a ws = .ok root
-  matches : root = HeaderRLP.field child 16
+  rootMatches : root = HeaderRLP.field child 16
   empty : ws.isEmpty = true
 
 /-- Only empty withdrawals can currently reach the transaction-only state
@@ -383,7 +383,7 @@ theorem withdrawalsBound_checked_source (a : Keccak.Acceptance) (c : SecpRecover
     withdrawalRoot a ws = .ok out.root ∧ out.root = HeaderRLP.field child 16 ∧
     ws.isEmpty = true ∧ SignedTransaction.run a c parent child accounts entries =
       .accepted out.parentChecked.childChecked.postMerge.joint.execution :=
-  ⟨out.computed, out.matches, out.empty, out.parentChecked.childChecked.postMerge.joint.ran⟩
+  ⟨out.computed, out.rootMatches, out.empty, out.parentChecked.childChecked.postMerge.joint.ran⟩
 
 /-- Kind: executable refusal.
 Says: a correctly committed nonempty list returns unavailable before the signed runner.
@@ -395,7 +395,8 @@ theorem withdrawalsBound_nonempty_refused (a : Keccak.Acceptance) (c : SecpRecov
     (hm : root = HeaderRLP.field child 16) (he : ws.isEmpty ≠ true) :
     runWithdrawalsBound a c parent child anchor declared accounts entries ws =
       .error .withdrawalStateUnavailable := by
-  simp only [runWithdrawalsBound, hr, dif_pos hm, dif_neg he]
+  unfold runWithdrawalsBound
+  split <;> simp_all
 
 /-- Kind: executable refusal.
 Says: mismatch between the computed root and header field 16 refuses.
@@ -407,7 +408,8 @@ theorem withdrawalsBound_mismatch_refused (a : Keccak.Acceptance) (c : SecpRecov
     (hm : root ≠ HeaderRLP.field child 16) :
     runWithdrawalsBound a c parent child anchor declared accounts entries ws =
       .error .withdrawalRootMismatch := by
-  simp only [runWithdrawalsBound, hr, dif_neg hm]
+  unfold runWithdrawalsBound
+  split <;> simp_all
 
 #print axioms withdrawalsBound_checked_source
 #print axioms withdrawalsBound_nonempty_refused
