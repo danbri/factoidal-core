@@ -109,6 +109,7 @@ pub struct Engine {
     http_cookies: RefCell<Option<String>>,
     cookie_profile: RefCell<Option<CookieProfile>>,
     document_encoding: RefCell<String>,
+    script_mode: RefCell<String>,
     system_locale: RefCell<String>,
 }
 
@@ -145,6 +146,7 @@ impl Engine {
                 http_cookies: RefCell::new(None),
                 cookie_profile: RefCell::new(None),
                 document_encoding: RefCell::new(String::new()),
+                script_mode: RefCell::new(String::new()),
                 system_locale: RefCell::new(
                     ["LC_ALL", "LC_MESSAGES", "LANG"]
                         .into_iter()
@@ -154,6 +156,10 @@ impl Engine {
                 ),
             })
         }
+    }
+
+    pub(crate) fn script_mode(&self) -> std::cell::Ref<'_, String> {
+        self.script_mode.borrow()
     }
 
     pub fn decode_document(&self, bytes: &[u8], content_type: &str) -> Result<TextResource> {
@@ -290,6 +296,14 @@ impl<'engine> Session<'engine> {
 impl Session<'_> {
     pub fn identity(&self) -> NonNull<c_void> {
         self.handle
+    }
+
+    pub(crate) fn script_mode(&self) -> std::cell::Ref<'_, String> {
+        self.engine.script_mode()
+    }
+
+    pub(crate) fn set_script_mode(&self, mode: String) {
+        self.engine.script_mode.replace(mode);
     }
 
     pub(crate) fn document_encoding(&self) -> std::cell::Ref<'_, String> {

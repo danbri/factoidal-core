@@ -130,7 +130,9 @@ private def fetchSheetIn (m : WebAccept.Mode) (n : DOM.Node) (id : Nat) : Except
 
 /-- The request's scripting: `scripting:false` when the host runs no page scripts. Only a
 liberal request carries it. -/
-def scripting (request : JSON.Json) : Bool := request.field? "scripting" != some (.bool false)
+def scripting (request : JSON.Json) : Bool :=
+  request.field? "scripting" != some (.bool false) &&
+    request.field? "nativeScriptMode" != some (.string "none")
 
 /-- The reason the host gives for a stylesheet it could not fetch (`resourceFailures`). -/
 private def failure (request : JSON.Json) (id : Nat) : Option String :=
@@ -1017,7 +1019,10 @@ def inspect (dom : DOM.Dom) (url : String) (request : JSON.Json := .object []) :
     match request.field? "tabTitleHint", answer.field? "title" with
     | some (.bool true), some (.string title) => [("tabTitle",.string (title.take 256).toString)]
     | _, _ => []
-  let more : List (String × JSON.Json) := tabTitle ++
+  let scriptFetch := match request.field? "nativeScriptMode" with
+    | some (.string mode) => [("nativeScriptFetch", .bool (WebState.desktopScriptMode mode != "none"))]
+    | _ => []
+  let more : List (String × JSON.Json) := tabTitle ++ scriptFetch ++
     (if lacking.isEmpty then [] else [("imports",.array (lacking.map fun u => .object [("url",.string u)]))]) ++
     (if backgrounds.isEmpty then [] else [("backgroundImages",.array (backgrounds.map fun u => .object [("key",.string u),("url",.string u)]))]) ++
     (if ds.isEmpty then [] else [("diagnostics",WebAccept.diagnosticsJSON ds)]) ++
@@ -1391,7 +1396,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     return some (JSON.Json.object [("setting",.string value),("name",.string (WebRenderScript.engineName value))]).toString
   if op == "scriptPlan" then
     let scripts := match request.field? "scripts" with | some (.number n) => n.toNat?.getD 0 | _ => 0
-    let inputOnly := scripts == 0 && request.field? "formInput" == some (.bool true)
+    let inputOnly := scripts == 0 && str request "setting" != "none" &&
+      request.field? "formInput" == some (.bool true)
     let startup := (if inputOnly then WebRenderScript.formInputPlan
       else WebRenderScript.plan (str request "setting") scripts (str request "host" "native")
         (str request "unavailable") (str request "failure")).json
@@ -1414,8 +1420,9 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let form := request.field? "storageRootForm" == some (.bool true)
     let choices := WebShell.searchChoicesHTML (str request "search")
     let encoding := WebState.encodingChoicesHTML (str request "encoding") (str request "locale")
+    let scripts := WebState.desktopScriptChoicesHTML (str request "scriptMode")
     let html := Net.TorSetting.withIsolationNote
-      (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices encoding)
+      (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices encoding scripts)
     return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"
@@ -1639,6 +1646,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         if let some effect := WebState.themeCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some effect := WebState.encodingCommand typed onSettings name argument then
+          return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
+        if let some effect := WebState.desktopScriptCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some choice := WebRoute.nativeSearchChoice typed onSettings name argument then
           let effect : JSON.Json := .object [("action", .string "search"), ("argument", .string choice),
@@ -2951,7 +2960,7 @@ page with no animation sends no such field and its key is as before. `partialNot
 no "Partial page" note, `layOutDOMIn`) is the WPT reftest runner's; it was missing from this
 list on 2026-11-22 and the note stayed in its pictures. -/
 def layoutFields : List String := ["commands","resources","images","heldImages","url","syntax","fontData","textScalePercent","graphModel",
-  "visited","media","liberal","scripting","resourceFailures","zoomUnit","imageViewport","webFonts","animated","imported","partialNote"]
+  "visited","media","liberal","scripting","nativeScriptMode","resourceFailures","zoomUnit","imageViewport","webFonts","animated","imported","partialNote"]
 
 /-- The request with only `layoutFields`, in that order. -/
 def layoutRequest (request : JSON.Json) : JSON.Json :=

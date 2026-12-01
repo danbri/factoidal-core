@@ -114,8 +114,9 @@ fn start_fixture(
     Ok(turn)
 }
 
-fn script_plan_request(scripts: u64, has_form: bool) -> Value {
-    let mut request = json!({"op":"scriptPlan","setting":"","scripts":scripts,"host":"native"});
+fn script_plan_request(scripts: u64, has_form: bool, setting: &str) -> Value {
+    let mut request =
+        json!({"op":"scriptPlan","setting":setting,"scripts":scripts,"host":"native"});
     if has_form {
         request["formInput"] = json!(true);
     }
@@ -133,7 +134,11 @@ fn start_document(
     let plan = if let Some(plan) = document.startup_plan() {
         plan
     } else {
-        requested = page.call("", &script_plan_request(scripts, has_form), viewport.size)?;
+        requested = page.call(
+            "",
+            &script_plan_request(scripts, has_form, document.script_mode()),
+            viewport.size,
+        )?;
         &requested
     };
     if !plan["run"]
@@ -5557,6 +5562,49 @@ throw new Error('startup fixture');
         )?;
         assert_eq!(home["url"], URL);
         assert_eq!(home["route"], "navigate");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_page_script_setting_persists_and_refuses_untrusted_changes()
+    -> Result<(), Box<dyn Error>> {
+        let engine = Engine::open(Path::new(&std::env::var("FOAFNAUT_TEST_ENGINE")?))?;
+        let mut page = engine.session()?;
+        let route = |page: &mut Session<'_>, document| {
+            page.call(
+                "",
+                &json!({"op":"shellRoute","nativeProfile":true,"document":document,
+                    "base":"foafnaut:settings","href":"foafnaut:scripts/none"}),
+                [1, 1],
+            )
+        };
+        assert!(route(&mut page, URL)?["preference"].is_null());
+        let mut effect = route(&mut page, "foafnaut:settings")?["preference"].take();
+        assert_eq!(effect["argument"], "none");
+        effect["op"] = json!("stateProfile");
+        let persisted = page.call("", &effect, [1, 1])?;
+        let restored = page.call(
+            "",
+            &json!({"op":"stateProfile","action":"desktopSettingsRead","snapshot":persisted["snapshot"]}),
+            [1, 1],
+        )?;
+        assert_eq!(restored["scripts"], "none");
+        let mode = restored["scripts"]
+            .as_str()
+            .ok_or("missing saved script mode")?;
+        let disabled = page.call("", &script_plan_request(1, false, mode), [1, 1])?;
+        assert_eq!(disabled["run"], false);
+        let form = page.call("", &script_plan_request(0, true, mode), [1, 1])?;
+        assert_eq!(form["run"], false);
+        let enabled = page.call("", &script_plan_request(1, false, "bubblepop"), [1, 1])?;
+        assert_eq!(enabled["run"], true);
+        let inspect = page.call(
+            "<script src='/asset.js'></script>",
+            &json!({"op":"inspect","url":URL,"nativeScriptMode":mode}),
+            [1, 1],
+        )?;
+        assert_eq!(inspect["nativeScriptFetch"], false);
         Ok(())
     }
 

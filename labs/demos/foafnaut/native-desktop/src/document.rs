@@ -219,6 +219,7 @@ impl LocalFile {
             encoding: decoded.encoding,
             original_source: distinct_source(can_save, bytes, &source),
             syntax,
+            script_mode: engine.script_mode().to_string(),
             ..Document::internal(source, self.url.clone())
         })
     }
@@ -265,6 +266,7 @@ pub struct Document {
     encoding: String,
     original_source: Option<Vec<u8>>,
     syntax: Option<String>,
+    script_mode: String,
     stylesheets: Vec<Value>,
     stylesheet_failures: Vec<Value>,
     imported_stylesheets: Vec<Value>,
@@ -310,6 +312,7 @@ impl Document {
             encoding: String::from("UTF-8"),
             original_source: None,
             syntax: None,
+            script_mode: String::new(),
             stylesheets: Vec::new(),
             stylesheet_failures: Vec::new(),
             imported_stylesheets: Vec::new(),
@@ -388,6 +391,7 @@ impl Document {
             encoding: decoded.encoding,
             original_source,
             syntax: None,
+            script_mode: engine.script_mode().to_string(),
             stylesheets: Vec::new(),
             stylesheet_failures: Vec::new(),
             imported_stylesheets: Vec::new(),
@@ -428,9 +432,10 @@ impl Document {
             .to_owned();
         let styles: Vec<Resource> = serde_json::from_value(inspection["stylesheets"].clone())?;
         let scripts: Vec<Resource> = serde_json::from_value(inspection["scripts"].clone())?;
+        let fetch_scripts = inspection["nativeScriptFetch"] != false;
         let external_scripts = scripts
             .into_iter()
-            .filter(|item| item.kind == "classic" && !item.src.is_empty());
+            .filter(|item| fetch_scripts && item.kind == "classic" && !item.src.is_empty());
         let resources = styles
             .into_iter()
             .map(|item| ("style", item))
@@ -512,7 +517,11 @@ impl Document {
                 && Instant::now() < deadline
             {
                 let details = self.description.as_ref().ok_or("missing page inspection")?;
-                let mut request = crate::script_plan_request(details.scripts, details.has_form);
+                let mut request = crate::script_plan_request(
+                    details.scripts,
+                    details.has_form,
+                    self.script_mode(),
+                );
                 request["windowImageGeneration"] = json!(generation);
                 request["windowImages"] = json!(images);
                 let mut startup = session.call("", &request, [1, 1])?;
@@ -571,6 +580,10 @@ impl Document {
         }
         self.images.push(json!({"key":key,"sha256":sha256}));
         true
+    }
+
+    pub(crate) fn script_mode(&self) -> &str {
+        &self.script_mode
     }
 
     pub fn startup_plan(&self) -> Option<&Value> {
@@ -743,15 +756,20 @@ impl Document {
         request: &Value,
         size: [u32; 2],
     ) -> Result<Value> {
-        if !self.remote || request["op"] == "scriptSession" {
-            if let Some(syntax) = &self.syntax {
-                let mut request = request.clone();
-                request["syntax"] = json!(syntax);
-                return page.call(&self.html, &request, size);
-            }
+        let browser_resources = self.remote && request["op"] != "scriptSession";
+        if !browser_resources && self.syntax.is_none() && self.script_mode.is_empty() {
             return page.call(&self.html, request, size);
         }
         let mut request = request.clone();
+        if let Some(syntax) = &self.syntax {
+            request["syntax"] = json!(syntax);
+        }
+        if !self.script_mode.is_empty() {
+            request["nativeScriptMode"] = json!(self.script_mode);
+        }
+        if !browser_resources {
+            return page.call(&self.html, &request, size);
+        }
         request["liberal"] = json!(true);
         request["resources"] = json!(self.stylesheets);
         if !self.stylesheet_failures.is_empty() {

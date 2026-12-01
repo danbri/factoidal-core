@@ -64,6 +64,9 @@ pub fn read_window(
             if let Value::String(encoding) = answer["encoding"].take() {
                 page.set_document_encoding(encoding);
             }
+            if let Value::String(mode) = answer["scripts"].take() {
+                page.set_script_mode(mode);
+            }
             let preferences = Preferences {
                 theme: answer["shell"]["theme"].take(),
                 search: answer["search"].as_str().unwrap_or_default().to_owned(),
@@ -81,6 +84,7 @@ pub fn source(page: &mut Session<'_>, profile: bool, preferences: &Preferences) 
     let request = json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":profile,
         "theme":preferences.theme,"search":preferences.search,
         "encoding":page.document_encoding().as_str(),"locale":page.system_locale().as_str(),
+        "scriptMode":page.script_mode().as_str(),
         "storageRootForm":STORAGE_ROOT_FORM});
     let mut answer = page.call("", &request, [1, 1])?;
     match answer["source"].take() {
@@ -110,6 +114,9 @@ pub fn apply(
             if let Value::String(encoding) = answer["encoding"].take() {
                 page.set_document_encoding(encoding);
             }
+            if let Value::String(mode) = answer["scripts"].take() {
+                page.set_script_mode(mode);
+            }
         } else {
             let Some(argument) = effect["argument"].as_str() else {
                 return Ok(());
@@ -117,6 +124,7 @@ pub fn apply(
             match effect["action"].as_str() {
                 Some("search") => preferences.search = argument.to_owned(),
                 Some("encoding") => page.set_document_encoding(argument.to_owned()),
+                Some("scriptMode") => page.set_script_mode(argument.to_owned()),
                 _ => return Ok(()),
             }
         }

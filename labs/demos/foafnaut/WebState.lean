@@ -877,6 +877,30 @@ theorem encodingCommand_untrusted (name argument : String) :
 
 #print axioms encodingCommand_untrusted
 
+/-- The native browser can run the built-in script engine or disable scripts.
+Other saved engine names follow the current native default. -/
+def desktopScriptMode (value : String) : String := if value == "none" then "none" else "bubblepop"
+
+def desktopScriptCommand (typed onSettings : Bool) (name argument : String) : Option Json :=
+  if name == "scripts" && (typed || onSettings) && ["none", "bubblepop"].contains argument then
+    some (.object [("action", .string "scriptMode"), ("argument", .string argument),
+      ("refreshSettings", .bool onSettings)])
+  else none
+
+theorem desktopScriptCommand_untrusted (name argument : String) :
+    desktopScriptCommand false false name argument = none := by
+  simp [desktopScriptCommand]
+
+#print axioms desktopScriptCommand_untrusted
+#guard (desktopScriptCommand true false "scripts" "none").isSome
+#guard (desktopScriptCommand true false "scripts" "quickjs").isNone
+
+def desktopScriptChoicesHTML (setting : String) : String :=
+  let links := [("bubblepop", "Enabled"), ("none", "Disabled")].map fun (mode, label) =>
+    if mode == desktopScriptMode setting then s!"<strong aria-current=\"true\">{label}</strong>"
+    else s!"<a href=\"foafnaut:scripts/{mode}\">{label}</a>"
+  "<h2>Page scripts</h2><p>" ++ " · ".intercalate links ++ "</p><p>Applies to newly opened pages.</p>"
+
 private def storedTheme (resources : List (String × String)) : String :=
   (themeChoice (storedSettings resources).theme).getD "next"
 
@@ -903,7 +927,10 @@ def profileTransaction (request : Json) : Except String String := do
       [("textZoom", num settings.textZoom), ("textZoomUnit", num unit)]
     let search := if settings.search.isEmpty then [] else [("search", .string settings.search)]
     let encoding := if settings.encoding.isEmpty then [] else [("encoding", .string (encodingSetting settings.encoding))]
-    return (Json.object (themeShell ((themeChoice settings.theme).getD "next") :: (zoom ++ search ++ encoding))).toString
+    let scriptMode := if settings.scripts.isEmpty then [] else
+      [("scripts", .string (desktopScriptMode settings.scripts))]
+    return (Json.object (themeShell ((themeChoice settings.theme).getD "next") ::
+      (zoom ++ search ++ encoding ++ scriptMode))).toString
   if action == "show" then return (← pageAnswer resources).toString
   if action == "read" then
     return (← runProfileOp "stateRead" (.object [("resources", profileResources resources)])).toString
@@ -916,8 +943,11 @@ def profileTransaction (request : Json) : Except String String := do
     [("search", .string (searchStored (str request "argument")))] else []
   let encoding := if action == "encoding" then
     [("encoding", .string (encodingSetting (str request "argument")))] else []
+  let scriptMode := if action == "scriptMode" then
+    [("scripts", .string (desktopScriptMode (str request "argument")))] else []
   let stateAction ←
-    if theme.isSome || action == "textZoom" || action == "search" || action == "encoding" then pure "stateSettings"
+    if theme.isSome || action == "textZoom" || action == "search" || action == "encoding" ||
+      action == "scriptMode" then pure "stateSettings"
     else if action == "visit" then pure "stateVisit"
     else if action == "bookmark" then pure "stateBookmark"
     else if action == "unbookmark" then pure "stateUnbookmark"
@@ -927,7 +957,7 @@ def profileTransaction (request : Json) : Except String String := do
     ("from", .string (str request "from")), ("now", num (natField request "now"))] ++
     (if tags.isEmpty then [] else [("tags", .array (tags.map .string))]) ++
     (theme.toList.map fun choice => ("theme", .string choice)) ++
-    search ++ encoding ++
+    search ++ encoding ++ scriptMode ++
     (if action == "textZoom" then
       [("textZoom", num (natField request "textZoom")), ("textZoomUnit", num (natField request "textZoomUnit"))] else [])
   let plan ← runProfileOp stateAction (.object fields)
@@ -945,7 +975,7 @@ def profileTransaction (request : Json) : Except String String := do
     let .object response ← pageAnswer next | throw "browser profile page returned no document"
     pure response
   return (Json.object (("snapshot", .string snapshot) ::
-    (theme.toList.map themeShell ++ search ++ encoding ++ response))).toString
+    (theme.toList.map themeShell ++ search ++ encoding ++ scriptMode ++ response))).toString
 
 #guard let saved := profileTransaction (.object [("action",.string "visit"),
     ("url",.string "https://example.test/steel"),("title",.string "Steel Archive"),("now",num 4000)])
