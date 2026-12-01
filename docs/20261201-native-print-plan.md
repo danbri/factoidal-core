@@ -10,6 +10,13 @@ over 256 MiB before any page pixels are collected.
 
 `rasterDimension_bounds` proves a raster side is between 1 and 4096 pixels.
 `nativeRasterFits_bound` proves an admitted job's RGBA bytes fit the
-budget. The isolated Lean 4.33.1 checks passed with the usual kernel
-axioms. The complete renderer, print panel and multipage PDF replay
-remain to be verified.
+budget. Both passed when checking the full `WebPrint` module with Lean
+4.33.1. The raster bound uses `propext`, `Classical.choice` and
+`Quot.sound`. The byte budget proof uses `propext`.
+
+The Rust host reads the existing AppKit paper information and carries the
+Lean page slices and pixels back through the system print bridge. A focused
+probe against the signed Mac renderer at `0fd9e1fd8` used the existing
+paper layout API and obtained two different page images through the
+binary render ABI. The new paper-plan request, the complete print panel
+path and a multipage PDF replay still need a matched build.
