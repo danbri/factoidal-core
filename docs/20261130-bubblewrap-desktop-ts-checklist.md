@@ -226,6 +226,15 @@ truncation, oversized attachments and Console text. [Review](https://github.com/
 [Visible history](https://github.com/danbri/factoidal-builds/actions/runs/46587504659) ·
 [Follow-up outcomes](https://github.com/danbri/factoidal-builds/actions/runs/46587124359)
 
+The download-authority change landed as `a171be547` after the full Linux
+gate passed. The merged source tree matches the tested `e497972cf` tree.
+The separate outcome follow-up targets main with the same tested head
+`f6609c967`. Its full Linux gate and exact package replay remain pending.
+[Merged review](https://github.com/danbri/factoidal-core/pull/1283) ·
+[Full parent gate](https://github.com/danbri/factoidal-builds/actions/runs/46583105935) ·
+[Follow-up review](https://github.com/danbri/factoidal-core/pull/1284) ·
+[Full follow-up gate](https://github.com/danbri/factoidal-builds/actions/runs/46587998043)
+
 The signed Apple Silicon preview `0eb20528f4f6` passed 60 tests with its matching renderer, including exact stylesheet imports, byte decoding, keyboard scroll, zoom, history and page Fetch/XHR loopback. Linux built the same source and passed 30 exact installed probes and both paint limits. Direct X11 stalled before first presentation. One Weston run displayed the page and both block colours before the fixture stopped at pixel location. The next Weston run stalled before the first frame and retained a black capture. Visible cancellation and Back are still open on this exact package. [Mac package](https://github.com/danbri/factoidal-builds/actions/runs/46548012938) · [Linux package](https://github.com/danbri/factoidal-builds/actions/runs/46548082664) · [Visible Weston frames](https://github.com/danbri/factoidal-builds/actions/runs/46553926877) · [Stalled Weston capture](https://github.com/danbri/factoidal-builds/actions/runs/46554961870/artifacts/15442687377)
 
 One headless Mac pass compared signed 0.39.0 and the signed first preview over the public network. These are elapsed times through completed scene preparation on changing public pages. They leave visible first paint, scroll and input latency unmeasured.
