@@ -1,7 +1,9 @@
 # Foafnaut on iPhone and BubblePopView
 
-The native mobile library is tracked in
-[Factoidal #1198](https://github.com/danbri/factoidal/issues/1198). The browser
+The Foafnaut iOS host and BubblePopView are tracked in
+[core issue 1337](https://github.com/danbri/factoidal-core/issues/1337). The
+related native mobile library work is tracked in
+[Factoidal issue 1198](https://github.com/danbri/factoidal/issues/1198). The browser
 host work uses the existing BubblePopKit session ABI. The native probe builds
 both Apple Silicon Simulator and device app bundles with Xcode's clang.
 The probe checks UIKit linking, the scene entry point, the bundle plist and
@@ -51,6 +53,9 @@ on an iPhone Duo running iOS 27.2. The engine runtime and generated Lean C
 have yet to be linked for either iOS target.
 
 ## Engine and embeddable view
+
+The practical Xcode and cross-compilation notes are in
+[`skills/foafnaut-ios/SKILL.md`](../skills/foafnaut-ios/SKILL.md).
 
 Next, compile the generated Lean C and its matching runtime, Init, Std and
 native dependencies for the Simulator. Produce a static library with the

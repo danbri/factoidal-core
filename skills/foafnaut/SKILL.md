@@ -25,6 +25,8 @@ Agents: read [AGENT-BRIEF.md](AGENT-BRIEF.md) first; it is the standard brief.
 
 For the Deno-free host, including a prebuilt Linux x86-64 package on Apple
 Silicon, use [the native desktop skill](../foafnaut-native-desktop/SKILL.md).
+For Xcode setup, iOS Simulator builds, and the UIKit BubblePopView host, use
+[the iOS skill](../foafnaut-ios/SKILL.md).
 
 Every command here was read from the scripts at commit `6f08a9824` (2026-11-09). When a
 command and a script disagree, the script is correct. Fix this file.
@@ -798,3 +800,6 @@ https://github.com/danbri/factoidal-core/issues/1038).
 - Records dated before 2026-11-08 describe earlier stages. Most carry a dated note that says what changed.
 - Status for readers: `docs/web/hub/foafnaut2525-status.md`, dated. Notes:
   `docs/web/hub/web-platform/foafnaut/notes/posts/` (do not rewrite old notes).
+- iOS and iPadOS host work: [core issue 1337](https://github.com/danbri/factoidal-core/issues/1337),
+  [build and architecture record](../../docs/20261201-ios-bubblepopview.md), and
+  [the iOS build skill](../foafnaut-ios/SKILL.md).

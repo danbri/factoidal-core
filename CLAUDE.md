@@ -2038,6 +2038,9 @@ session.
 - [`foafnaut-native-desktop`](skills/foafnaut-native-desktop/SKILL.md) —
   find the Deno-free desktop package built by cloud CI and run the Linux
   x86-64 binary on an Apple Silicon Mac with Docker or Podman.
+- [`foafnaut-ios`](skills/foafnaut-ios/SKILL.md) — set up Xcode Simulator,
+  build the iOS UIKit probe, inspect generated engine C for Apple targets,
+  and continue BubblePopView work without moving browser decisions into UIKit.
 - [`code-zones`](skills/code-zones/SKILL.md) — tag source files, inspect the dependency matrix and
   module crossings, and propose cross-zone theorems.
 - [`theorem-pipeline`](skills/theorem-pipeline/SKILL.md) — the standing theorem list: statement first,
