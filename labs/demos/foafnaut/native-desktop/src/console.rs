@@ -59,6 +59,23 @@ impl<'a> Console<'a> {
         self.update(engine, page, context, json!({"action":action}))
     }
 
+    pub fn record_download(
+        &mut self,
+        engine: &'a Engine,
+        page: &mut Session<'_>,
+        context: Context<'_>,
+        name: &str,
+        url: &str,
+        failure: Option<&str>,
+    ) -> Result<()> {
+        self.update(
+            engine,
+            page,
+            context,
+            json!({"action":"download","name":name,"downloadURL":url,"failure":failure}),
+        )
+    }
+
     fn update(
         &mut self,
         engine: &'a Engine,

@@ -1867,27 +1867,27 @@ fn show_document<'a>(
                 Ok(Navigation::Download(download)) => {
                     let name = download.name.clone();
                     let url = download.url.clone();
-                    let (end, severity, message) = match download.save() {
-                        Ok(()) => (
-                            navigation::NavigationEnd::Stopped,
-                            "info",
-                            format!("Saved {name}"),
-                        ),
+                    let (end, failure) = match download.save() {
+                        Ok(()) => (navigation::NavigationEnd::Stopped, None),
                         Err(error) => {
                             eprintln!("Foafnaut download failed: {error}");
-                            (
-                                navigation::NavigationEnd::Failed,
-                                "error",
-                                format!("Could not save {name}: {error}"),
-                            )
+                            (navigation::NavigationEnd::Failed, Some(error.to_string()))
                         }
                     };
                     if browser.finish_navigation(page, serial, &document.url, end)? {
                         dirty = true;
                         if chrome {
-                            console.record(engine, page, console::Context { url: &document.url, title }, &json!({
-                                "diagnostics":[{"severity":severity,"message":message,"feature":"download","where":url}]
-                            }))?;
+                            console.record_download(
+                                engine,
+                                page,
+                                console::Context {
+                                    url: &document.url,
+                                    title,
+                                },
+                                &name,
+                                &url,
+                                failure.as_deref(),
+                            )?;
                         }
                     }
                     continue;
@@ -2422,6 +2422,42 @@ mod tests {
             malformed[field] = wrong;
             assert!(validate_turn(&malformed).is_err(), "{field}");
         }
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching libweb-render"]
+    fn packaged_engine_console_words_download_results() -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let mut console = console::Console::default();
+        let context = console::Context {
+            url: URL,
+            title: "Download fixture",
+        };
+        let download = "https://example.org/file";
+        console.record_download(&engine, &mut page, context, "file.bin", download, None)?;
+        assert!(console.view.is_none());
+        console.show(&engine, &mut page, context, "open")?;
+        console.record_download(
+            &engine,
+            &mut page,
+            context,
+            "b<ad.bin",
+            download,
+            Some("directory & device"),
+        )?;
+        let source = &console
+            .view
+            .as_ref()
+            .ok_or("console did not open")?
+            .document
+            .html;
+        assert!(source.contains("System info"));
+        assert!(source.contains("Saved file.bin"));
+        assert!(source.contains("System error"));
+        assert!(source.contains("Could not save b&lt;ad.bin: directory &amp; device"));
+        Ok(())
     }
 
     #[test]
