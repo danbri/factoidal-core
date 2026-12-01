@@ -433,7 +433,11 @@ globalThis.fetch = async (url) => {
 for (const platform of ['darwin', 'linux']) {
   test(`the ${platform} CLI updates from verified releases and runs the installed native package offline`, (t) => {
     const { current, legacy, log, mock, requests, run, set, tag } = nativeReleaseFixture(t, platform);
-    let result = run('--native', '--update');
+    const updateCommand = platform === 'darwin' ? 'foafnaut --update' : 'foafnaut --native --update';
+    let result = run('--native');
+    assert.equal(result.status, 1, result.stderr);
+    assert(result.stderr.includes(`Run ${updateCommand}.`));
+    result = run('--native', '--update');
     assert.equal(result.status, 0, result.stderr);
     assert.match(readlinkSync(current), /^versions\/d{12}-/);
     assert.equal(readlinkSync(legacy), 'versions/' + sha('a'));
@@ -473,7 +477,7 @@ test('macOS defaults to the verified native browser even with an installed Deno 
 
   let result = run();
   assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stderr, /no native release is installed/);
+  assert.match(result.stderr, /no native release is installed\. Run foafnaut --update\./);
   assert(!existsSync(log));
   assert.equal(readFileSync(requests, 'utf8'), '');
 
@@ -482,6 +486,9 @@ test('macOS defaults to the verified native browser even with an installed Deno 
   assert.match(readlinkSync(current), /^versions\/d{12}-/);
   const installed = join(dirname(current), readlinkSync(current), set);
   mock({ commits: [], listError: true });
+  result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(log, 'utf8'), '\n');
   result = run('https://example.org/');
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(log, 'utf8'), '--browser\nhttps://example.org/\n');
@@ -504,6 +511,14 @@ test('macOS defaults to the verified native browser even with an installed Deno 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /could not update/);
   assert.equal(readFileSync(log, 'utf8'), '--browser\nhttps://example.net/\n');
+
+  const buildInfo = join(dirname(installed), 'build-info.json');
+  const originalInfo = readFileSync(buildInfo, 'utf8');
+  writeFileSync(buildInfo, JSON.stringify({ source_commit: 'invalid' }));
+  result = run('--which');
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /no valid release source commit\. Run foafnaut --update\./);
+  writeFileSync(buildInfo, originalInfo);
 
   writeFileSync(join(installed, 'libweb-render.dylib'), 'wrong digest');
   result = run('--which');

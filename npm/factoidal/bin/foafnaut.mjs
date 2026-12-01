@@ -40,7 +40,7 @@ Deno app options (use --deno): --perf-summary, --check-pixels, --wasm-engine,
 --be-liberal-in-what-we-accept (draw pages that use features the browser skips, listing them
 in the console, Option-Command-J); more after --, and in --dev-help.
 
-On macOS, --update, --latest, --which, --list and --version use native releases by default.
+On Apple Silicon, --update, --latest, --which, --list and --version use native releases by default.
 On Linux x86-64, select the native package with --native. --native URL opens a preview; use
 --native --browser URL for the address and Back controls. The native file option is --file FILE.
 FOAFNAUT_NATIVE_PACKAGE or config.json "nativePackage" selects an extracted native package.
@@ -392,7 +392,8 @@ function nativeRelease(env) {
     : platform === 'linux' && arch === 'x64' ? 'native-linux-x86_64' : undefined;
   if (!target) fail(`the native package is unavailable on ${platform}/${arch}`);
   const set = `foafnaut-${target}`;
-  return { target, set, archive: `${set}.tar.gz`, root: join(home(env), 'native-releases', set),
+  const updateCommand = platform === 'darwin' ? 'foafnaut --update' : 'foafnaut --native --update';
+  return { target, set, archive: `${set}.tar.gz`, root: join(home(env), 'native-releases', set), updateCommand,
     files: platform === 'darwin' ? MAC_NATIVE_FILES : LINUX_NATIVE_FILES };
 }
 
@@ -424,7 +425,7 @@ function nativeCurrent(lane) {
 }
 
 async function checkNativeRelease(lane, current) {
-  if (!current.commit) fail(`${current.package} has no valid release source commit; run foafnaut --native --update`);
+  if (!current.commit) fail(`${current.package} has no valid release source commit. Run ${lane.updateCommand}.`);
   await checkDesktopPackage(current.package, [...lane.files, ...NATIVE_SOURCE_FILES]);
   for (const name of NATIVE_SOURCE_FILES) {
     const sha = readFileSync(join(current.package, name), 'utf8').trim();
@@ -470,7 +471,7 @@ async function installNativeRelease(lane, release, before, fetchImpl, log) {
     const current = { package: join(dir, lane.set), commit: info.source_commit };
     await checkNativeRelease(lane, current);
     writeFileSync(join(dir, 'build-info.json'), infoBytes);
-    if (nativeCurrent(lane)?.name !== before?.name) fail('the installed native release changed during the update; rerun foafnaut --native --update');
+    if (nativeCurrent(lane)?.name !== before?.name) fail(`the installed native release changed during the update. Run ${lane.updateCommand} again.`);
     const next = join(dir, 'next-current');
     symlinkSync(join('versions', basename(dir)), next);
     renameSync(next, join(lane.root, 'current'));
@@ -532,7 +533,7 @@ function listNativeReleases(lane, override) {
     .filter((release) => release.commit)
     .sort((a, b) => (b.builtAt ?? '').localeCompare(a.builtAt ?? '')) : [];
   if (override) console.log(`* ${resolve(override)} (extracted native package)`);
-  if (!installed.length) console.log('no managed native releases installed (foafnaut --update installs one)');
+  if (!installed.length) console.log(`no managed native releases installed (${lane.updateCommand} installs one)`);
   for (const release of installed) {
     console.log(`${!override && current?.name === release.name ? '*' : ' '} ${describe(release)}`);
   }
@@ -553,7 +554,7 @@ async function chooseNativePackage(r, env, override, lane) {
     }
   }
   const current = nativeCurrent(lane);
-  if (!current) fail('no native release is installed. Run: foafnaut --native --update');
+  if (!current) fail(`no native release is installed. Run ${lane.updateCommand}.`);
   await checkNativeRelease(lane, current);
   return current.package;
 }
