@@ -41,6 +41,8 @@ pub struct Destination {
 pub enum TabChange {
     Open {
         active: usize,
+        #[serde(default)]
+        bundled: bool,
     },
     Reopen {
         index: usize,
@@ -435,7 +437,7 @@ impl Browser {
             let focus = commit_focus(page, url, chrome.focused, chrome.typed)?;
             if focus == "page" {
                 chrome.reset(url);
-            } else if url == crate::document::BLANK_URL {
+            } else if !chrome.focused || !chrome.typed {
                 chrome.reset(url);
                 chrome.focus(page, &chrome.field.clone(), url)?;
             }
@@ -1062,7 +1064,15 @@ fn route_destination(answer: &Value) -> Option<Destination> {
             let name = answer["name"].as_str()?;
             if !matches!(
                 name,
-                "settings" | "bookmarks" | "history" | "about" | "search" | "start"
+                "settings"
+                    | "bookmarks"
+                    | "history"
+                    | "about"
+                    | "search"
+                    | "start"
+                    | "newtab"
+                    | "sparql"
+                    | "wasm"
             ) {
                 return None;
             }

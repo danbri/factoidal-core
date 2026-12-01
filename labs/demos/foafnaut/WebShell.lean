@@ -1606,10 +1606,10 @@ def routeJson : WebRoute.Route → JSON.Json
 
 /-- Built-in pages provided by the native desktop renderer. -/
 def desktopPageName (url : String) : Option String :=
-  match ["settings", "bookmarks", "history", "about", "source", "start"].find? (fun page => url == WebRoute.pageURL {} page) with
-  | some page => some page
-  | none =>
-    if url.startsWith "foafnaut:search" && (WebRoute.searchArgument url).isSome then some "search" else none
+  let names := ["settings", "bookmarks", "history", "about", "source", "start", "newtab"]
+  names.find? (fun page => url == WebRoute.pageURL {} page) <|>
+    ["search", "sparql", "wasm"].find? (fun page => url.startsWith (WebRoute.pageURL {} page) &&
+      (WebRoute.pageArgument page url).isSome)
 
 #guard desktopPageName "foafnaut:about" == some "about"
 #guard desktopPageName "foafnaut:search/lean+browser" == some "search"
@@ -1623,14 +1623,41 @@ def desktopPageFields (url : String) : List (String × JSON.Json) :=
 
 def desktopStartURL : String := WebRoute.pageURL {} "start"
 
+def desktopNewTabURL : String := WebRoute.pageURL {} "newtab"
+
+private def demoPages : String := "https://danbri.github.io/factoidal/web/hub/foafnaut/pages/"
+
+private def publishedDemoLink (source file : String) : String :=
+  source.replace ("href=\"" ++ file ++ "\"") ("href=\"" ++ demoPages ++ file ++ "\"")
+
+/-- The original desktop new-tab page, with explicit routes from its built-in address.
+Relative file addresses grant no access from a built-in page. -/
+def desktopNewTabSource : String :=
+  let source := include_str "pages/newtab.html"
+  let source := (source.replace "href=\"start.html\"" "href=\"foafnaut:start\"").replace
+    "href=\"newtab.html\"" "href=\"foafnaut:newtab\""
+  ["index.html", "particle-rex.html", "tone.html"].foldl publishedDemoLink source
+
+/-- A new tab or the existing blank staging document takes initial address focus.
+Other commits preserve focus only when the user has already typed into the field. -/
+def desktopCommitFocus (url : String) (newTab addressFocused typedSince : Bool) : String :=
+  focusOnCommit url (newTab || url == desktopNewTabURL) addressFocused typedSince
+
+theorem desktopNewTab_replay :
+    desktopPageName desktopNewTabURL = some "newtab" ∧
+    desktopCommitFocus desktopNewTabURL false false false = "address" := by decide
+
+#print axioms desktopNewTab_replay
+
+#guard desktopPageName "foafnaut:sparql/q=ASK+%7B%7D" == some "sparql"
+#guard desktopPageName "https://example.test/foafnaut:sparql" == none
+
 /-- Reuse the bundled desktop and Hub start page. The browser Settings link
 uses the native route. The two demo indexes use their published addresses. -/
 def desktopStartSource : String :=
   let source := include_str "pages/start.html"
-  let demos := "https://danbri.github.io/factoidal/web/hub/foafnaut/pages/"
-  ((source.replace "href=\"settings.html\"" "href=\"foafnaut:settings\"").replace
-    "href=\"index.html\"" ("href=\"" ++ demos ++ "index.html\"")).replace
-    "href=\"stress.html\"" ("href=\"" ++ demos ++ "stress.html\"")
+  ["index.html", "stress.html"].foldl publishedDemoLink
+    (source.replace "href=\"settings.html\"" "href=\"foafnaut:settings\"")
 
 /-- The default window stays on the bundled route. An explicit launch address
 continues to be the Home destination for its window. -/
