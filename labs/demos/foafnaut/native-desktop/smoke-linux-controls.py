@@ -125,7 +125,7 @@ def profile_has_visit_and_bookmark(profile, url):
 
 
 @contextmanager
-def launch(bundle, url, scratch, phase):
+def launch(bundle, url, scratch, phase, *, profile=True):
     log = scratch / f"{phase}.log"
     environment = {
         **os.environ,
@@ -134,11 +134,16 @@ def launch(bundle, url, scratch, phase):
         "FOAFNAUT_STATE_DIR": str(scratch / "profile"),
         "FOAFNAUT_DOWNLOADS_DIR": str(scratch / "downloads"),
     }
-    environment.pop("FOAFNAUT_NO_STATE", None)
+    if profile:
+        environment.pop("FOAFNAUT_NO_STATE", None)
+    else:
+        environment["FOAFNAUT_NO_STATE"] = "1"
+    command = [bundle / "foafnaut-native-desktop", bundle / "libweb-render.so", "--window",
+               bundle / "libnative-window.so", "--browser"]
+    if url is not None:
+        command.append(url)
     with log.open("wb") as output, subprocess.Popen(
-        [bundle / "foafnaut-native-desktop", bundle / "libweb-render.so", "--window",
-         bundle / "libnative-window.so", "--browser", url],
-        env=environment, stdout=output, stderr=subprocess.STDOUT,
+        command, env=environment, stdout=output, stderr=subprocess.STDOUT,
     ) as host:
         try:
             yield host, log
@@ -249,7 +254,8 @@ def check(host, log, url, scratch):
 
 def check_tabs(host, log, first_url):
     second_url = urljoin(first_url, "live-title.html")
-    initial = wait_for(host, "initial presented fixture", lambda: shown_frame(log, first_url, 0))
+    initial = wait_for(host, "first blank browser frame",
+                       lambda: shown_frame(log, "about:blank", 0))
     window = wait_for(host, "one Foafnaut X11 window", lambda: x11.visible_window(host))
     # Keep the resized client wholly inside Xvfb's 800 × 600 screen.
     x11.command("xdotool", "windowmove", window, "0", "0")
@@ -297,6 +303,10 @@ def check_tabs(host, log, first_url):
         x11.command("xdotool", "mousemove", "--window", window, "70", str(CONTENT_TOP + 30),
                     "click", "1")
 
+    # Start on the same blank window as an ordinary launch and navigate after
+    # its software Vulkan surface has presented at the replay size.
+    visible("blank browser at the replay size", "about:blank", lambda data: not first_visible(data))
+    navigate(first_url)
     visible("first native tab with the fixture landmark", first_url, first_visible)
     key("ctrl+t")
     blank = visible("new tab displayed about:blank", "about:blank", lambda data: not first_visible(data))
@@ -502,7 +512,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="foafnaut-controls-") as work:
         scratch = Path(work)
         bundle = args.bundle.resolve()
-        with launch(bundle, args.url, scratch, "controls") as (host, log):
+        initial_url = None if args.tabs else args.url
+        with launch(bundle, initial_url, scratch, "controls", profile=not args.tabs) as (host, log):
             if args.tabs:
                 check_tabs(host, log, args.url)
                 return
