@@ -110,8 +110,8 @@ on a Linux x86-64 runtime. The
 the download and emulation procedure.
 CI passed its render-plan, headless click, session, timer and null-sink audio
 checks. The packaged window still showed black at the expected red swatch
-under Xvfb after the redraw change. The local Podman guest did not complete
-its SSH handshake, so the archive has not run under emulation on this Mac.
+under Xvfb after the redraw change. The first local Podman guest did
+not complete its SSH handshake. The recovery and subsequent result are below.
 
 The Linux window check captures presentation stages from the Rust host and
 prints them if the pixel check fails. The test bounds shutdown of its own
@@ -126,6 +126,51 @@ builds the same engine commit for macOS. The focused host workflow can
 consume its engine archive and produce the Apple Silicon desktop package.
 The verifier accepted a real Apple Silicon engine archive and refused an
 incorrect source commit in a local check.
+
+
+## Mac run of a prebuilt Linux package
+
+The first Podman VM printed `Currently starting` and refused the SSH
+connection. The guest log showed Ignition entering emergency mode after the
+host reset the vsock connection on port 1024. The stuck startup processes
+exited, and a debug stop cleared the stale state. A fresh disposable VM
+started from the user's Terminal. The Ubuntu 24.04 container reported
+`x86_64`. The prebuilt Deno-free CI ZIP passed all nine checksums and
+returned `{"nativeRenderPlan":"svg-window","storageLimitRefused":true}`.
+No browser or engine was compiled in the VM.
+
+The separate published Linux browser from source commit `92fc7ebec4e5`
+was tried with Mesa software Vulkan, Xvfb and VNC. Package installation
+finished. The original launcher had `xvfb-run` as PID 1, and only the
+Xvfb child started. Xvfb skips sending its readiness signal to PID 1.
+Starting VNC and the browser separately reused the running X display.
+Mac Screen Sharing required a VNC password. Authentication then worked.
+
+Screen Sharing showed black while the Foafnaut process was still running
+under `qemu-x86_64-static`. The process snapshot showed about 95% CPU and
+3 minutes 39 seconds of CPU time after 3 minutes 50 seconds elapsed.
+There was no first-frame evidence. The native macOS Foafnaut window was
+also running Particle Rex at the same time. Its CPU use was not measured,
+so this run cannot isolate the effect of host load on the black display.
+The last line in the container log was
+the `libc-bin` trigger because the browser started in a separate exec session.
+The display transport worked. The released browser's first frame remains
+unverified on this emulated setup. This run used the packaged Deno host.
+The separate Deno-free window fixture has a passing Linux CI pixel test
+recorded above.
+
+The [Mac-side launcher](../tools/foafnaut-linux-rig/run-prebuilt-on-mac.sh)
+now checks Xvfb's socket directly, prints a temporary VNC password and
+provides `--diagnose` for process and log output. The revised launcher
+started Xvfb, VNC and the browser on the Mac, but the screen was black
+again. This run also used QEMU. The native document engine worker started,
+BubblePopJS ran, and the page loaded at 5.497 s in the host trace. The
+browser selected Mesa llvmpipe and received its 800 × 500 resize. The
+last trace, at 9.421 s, reported `frames: 0` and `rendering: true`.
+About 103 seconds after browser launch, the process had used about
+102 seconds of CPU time. These observations place the unresolved failure
+after page load and before a reported first frame. They do not identify
+which graphics operation is holding up presentation.
 
 ## Audio device check and Linux emulation
 
