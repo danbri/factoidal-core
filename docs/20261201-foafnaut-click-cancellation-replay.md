@@ -50,3 +50,10 @@ regular HTTPS replay keeps its original locator. The hosted cancellation
 replay retains the full 480 × 240 compositor capture as a PNG file when the
 capture is available. The capture is also kept if the later server-log
 assertions fail.
+
+The replay with the revised locator used the same archive on Weston. The
+server returned the cancellation page, CSS and image, and both TLS refusal
+checks passed. Vulkan stalled at first presentation before the locator ran.
+The retained 480 × 240 capture contains 115,200 black pixels. This run gives
+no visible cancellation result.
+[Wayland log and capture](https://github.com/danbri/factoidal-builds/actions/runs/46554961870/artifacts/15442687377)
