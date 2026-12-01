@@ -18,10 +18,10 @@ stylesheet input remain on their existing paths.
 
 Rust carries the canonical choice and locale strings into the existing
 decoder ABI. It reads `LC_ALL`, `LC_MESSAGES` and `LANG` in that order.
-A graphical launch with none of these variables reports an unknown locale
-and uses the decoder's existing language fallback. A direct AppKit
-preferred-language probe remains due for that case. Rust does not implement
-encoding detection or reinterpret declaration precedence.
+When those variables are absent on a graphical Mac launch, AppKit supplies
+the first preferred language from System Settings. If the platform yields
+no language, the renderer retains its unknown-locale behaviour. Rust only
+passes the language to the existing Lean selection and decoder.
 
 `WebState.encodingCommand_untrusted` states that no selection effect is
 returned when an input is neither typed nor from Settings. The route
@@ -32,6 +32,6 @@ transport across the window boundary remain assumptions.
 The installed-engine fixture tests choice, refresh, persistence, a new
 browser engine, an external-page refusal, and HTTP/meta charset
 precedence on Windows-1251 versus Windows-1252 bytes. Rust formatting
-and Git whitespace checks pass. The combined build still needs the
-fixture, theorem axiom output, and a visible Settings replay with the
+and Git whitespace checks pass. AppKit source passed Clang syntax
+checking. The combined build still needs the fixture, theorem axiom output, and a visible Settings replay with the
 existing non-UTF-8 resource fixtures. No timing result was taken.

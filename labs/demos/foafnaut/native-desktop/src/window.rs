@@ -375,6 +375,22 @@ impl Window {
         false
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn preferred_language(&self) -> Option<String> {
+        let address = self.library.symbol(c"ng_copy_preferred_language").ok()?;
+        // SAFETY: AppKit copies at most the given capacity on the calling main thread.
+        // The loaded library and the byte buffer remain live throughout the call.
+        let copy = unsafe {
+            std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut u8, usize) -> usize>(
+                address.as_ptr(),
+            )
+        };
+        let mut bytes = [0; 128];
+        let size = unsafe { copy(bytes.as_mut_ptr(), bytes.len()) };
+        let tag = std::str::from_utf8(bytes.get(..size)?).ok()?;
+        (!tag.is_empty()).then(|| tag.to_owned())
+    }
+
     fn surface_status(&self) -> [f64; 18] {
         // SAFETY: the bridge writes 18 doubles on the main thread.
         let mut state = [0.0; 18];

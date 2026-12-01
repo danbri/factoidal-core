@@ -504,6 +504,18 @@ char *ng_save_file_panel(const char *name) {
     return copyPath(panel.URL);
   }
 }
+// A Finder launch may have no POSIX locale. Copy the preferred BCP 47 language.
+size_t ng_copy_preferred_language(char *bytes, size_t capacity) {
+  if (!pthread_main_np()) return 0;
+  @autoreleasepool {
+    const char *tag=NSLocale.preferredLanguages.firstObject.UTF8String;
+    if (!tag) return 0;
+    size_t length=strlen(tag);
+    if (length > capacity) return 0;
+    memcpy(bytes,tag,length);
+    return length;
+  }
+}
 // The person's Reduce motion setting (Accessibility > Display): the splash only fades.
 int ng_reduce_motion(void) {
   if (!pthread_main_np()) return 0;

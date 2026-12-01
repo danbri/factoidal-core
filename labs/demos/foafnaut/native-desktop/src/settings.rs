@@ -80,7 +80,7 @@ pub fn read_window(
 pub fn source(page: &mut Session<'_>, profile: bool, preferences: &Preferences) -> Result<String> {
     let request = json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":profile,
         "theme":preferences.theme,"search":preferences.search,
-        "encoding":page.document_encoding().as_str(),"locale":page.system_locale(),
+        "encoding":page.document_encoding().as_str(),"locale":page.system_locale().as_str(),
         "storageRootForm":STORAGE_ROOT_FORM});
     let mut answer = page.call("", &request, [1, 1])?;
     match answer["source"].take() {
