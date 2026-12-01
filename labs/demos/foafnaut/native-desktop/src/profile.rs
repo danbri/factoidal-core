@@ -64,6 +64,13 @@ impl ProfileStore {
         Ok(answer)
     }
 
+    pub fn search(&self, page: &mut Session<'_>, mut request: Value) -> Result<Value> {
+        let _lease = self.take_lease()?;
+        request["snapshot"] = json!(self.read()?);
+        request["state"] = json!(true);
+        page.call("", &request, [1, 1])
+    }
+
     pub fn visit(&self, page: &mut Session<'_>, url: &str, title: &str, from: &str) -> Result<()> {
         self.transact(
             page,
@@ -185,6 +192,32 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0.directory);
         }
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the renderer with desktop profile search"]
+    fn packaged_engine_searches_the_private_profile_without_writing() -> Result<()> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = crate::engine::Engine::open(std::path::Path::new(&library))?;
+        let mut page = engine.session()?;
+        let profile = TemporaryProfile::create()?;
+        profile
+            .0
+            .visit(&mut page, "https://example.test/steel", "Steel Archive", "")?;
+        profile
+            .0
+            .visit(&mut page, "https://example.test/other", "Unrelated", "")?;
+        let original = profile.0.read()?;
+        let result = profile.0.search(
+            &mut page,
+            json!({"op":"searchPage","url":"foafnaut:search/steel+archive"}),
+        )?;
+        let source = result["source"].as_str().ok_or("missing search document")?;
+        assert!(source.contains("You typed: steel archive"));
+        assert!(source.contains("Steel Archive"));
+        assert!(!source.contains("Unrelated"));
+        assert_eq!(profile.0.read()?, original);
+        Ok(())
     }
 
     #[test]

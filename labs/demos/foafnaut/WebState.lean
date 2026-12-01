@@ -802,6 +802,10 @@ private def readProfile (source : String) : Except String (List (String × Strin
     (({} : Std.HashSet String), ([] : List (String × String)))
   return resources.reverse
 
+/-- Search the private desktop profile with the normal resource search. -/
+def profileSearchFound (words snapshot : String) : Except String (List (String × String × String)) := do
+  return searchFound words (← readProfile snapshot)
+
 private def replaceProfileResource (resources : List (String × String)) (path body : String) :
     List (String × String) :=
   (path, body) :: resources.filter (fun entry => entry.1 != path)
@@ -918,6 +922,15 @@ def profileTransaction (request : Json) : Except String String := do
     pure response
   return (Json.object (("snapshot", .string snapshot) ::
     (theme.toList.map themeShell ++ response))).toString
+
+#guard let saved := profileTransaction (.object [("action",.string "visit"),
+    ("url",.string "https://example.test/steel"),("title",.string "Steel Archive"),("now",num 4000)])
+  match saved.toOption >>= parse >>= (·.field? "snapshot") with
+  | some (.string snapshot) =>
+    (profileSearchFound "steel archive" snapshot).toOption ==
+      some [("History", "https://example.test/steel", "Steel Archive")] &&
+    (profileSearchFound "other" snapshot).toOption == some []
+  | _ => false
 
 #guard profileEdit false "bookmark" == none && profileEdit true "bookmark" == some "bookmark"
 #guard (profileTransaction (.object [("action", .string "visit"), ("url", .string "foafnaut:history")])).toOption == some "{}"

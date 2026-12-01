@@ -1538,13 +1538,17 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   -- `foafnaut:search/WORDS`, from the stored `resources` and the open `tabs` the host passes:
   -- no request is made to show it.
   if op == "searchPage" then
-    let words := WebRoute.decodeQuery (str request "argument")
+    let argument := str request "argument" ((WebRoute.searchArgument (str request "url")).getD "")
+    let words := WebRoute.decodeQuery argument
     let tabs := match request.field? "tabs" with
       | some (.array items) => items.filterMap fun t =>
           let url := str t "url"; let title := str t "title"
           if !url.isEmpty && WebState.matchesWords words url title then some ("Open tab", url, title) else none
       | _ => []
-    let found := tabs.take WebState.maxFound ++ WebState.searchFoundOf words request
+    let localFound ← match request.field? "snapshot" with
+      | some (.string snapshot) => WebState.profileSearchFound words snapshot
+      | _ => pure (WebState.searchFoundOf words request)
+    let found := tabs.take WebState.maxFound ++ localFound
     let stateOn := request.field? "state" == some (.bool true)
     return some (JSON.Json.object [("title",.string (words ++ " (search)")),
       ("source",.string (WebShell.searchPage words found stateOn (str request "search")))]).toString

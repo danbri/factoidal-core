@@ -1559,9 +1559,11 @@ def routeJson : WebRoute.Route → JSON.Json
 
 /-- Built-in pages provided by the native desktop renderer. -/
 def desktopPageName (url : String) : Option String :=
-  ["settings", "bookmarks", "history", "about"].find? (fun page => url == WebRoute.pageURL {} page)
+  if url.startsWith "foafnaut:search" && (WebRoute.searchArgument url).isSome then some "search"
+  else ["settings", "bookmarks", "history", "about"].find? (fun page => url == WebRoute.pageURL {} page)
 
 #guard desktopPageName "foafnaut:about" == some "about"
+#guard desktopPageName "foafnaut:search/lean+browser" == some "search"
 
 def desktopPageFields (url : String) : List (String × JSON.Json) :=
   match desktopPageName url with

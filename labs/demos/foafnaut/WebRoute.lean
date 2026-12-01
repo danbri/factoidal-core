@@ -468,6 +468,19 @@ def builtin (rest : List Char) : Builtin :=
     | some command => .command command (String.ofList argument)
     | none => if name == "help".toList then .page "settings" none else .refuse "this browser has no such page"
 
+/-- The encoded search words in a browser-generated page URL. -/
+def searchArgument (url : String) : Option String :=
+  match analyze "" url with
+  | .ok (.foafnaut rest) =>
+    match builtin rest with
+    | .page "search" argument => some (argument.getD "")
+    | _ => none
+  | _ => none
+
+#guard searchArgument "foafnaut:search/lean+browser" == some "lean+browser"
+#guard searchArgument "foafnaut:search?q=lean+browser" == some "lean+browser"
+#guard searchArgument "https://example.test/foafnaut:search/lean" == none
+
 def Builtin.route (site : Site) (url : String) : Builtin → Route
   | .page name none => .page name (pageURL site name)
   | .page name (some argument) => .page name ("foafnaut:" ++ name ++ "/" ++ argument)

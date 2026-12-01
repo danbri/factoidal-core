@@ -1080,6 +1080,23 @@ async fn load_page<'a>(
                 destination.url.clone(),
             )
         }
+        Some("search") => {
+            let mut request = json!({"op":"searchPage","url":destination.url});
+            if let Some(tabs) = destination.search_tabs.as_deref() {
+                request["tabs"] = tabs.clone();
+            }
+            let reply = match profile {
+                Some(store) => store.search(&mut session, request)?,
+                None => session.call("", &request, [1, 1])?,
+            };
+            Document::internal(
+                reply["source"]
+                    .as_str()
+                    .ok_or("missing browser search source")?
+                    .to_owned(),
+                destination.url.clone(),
+            )
+        }
         Some(page @ ("bookmarks" | "history")) => {
             let store = profile.ok_or("browser profile is off")?;
             let mut request = destination
@@ -1405,6 +1422,19 @@ fn apply_tab_intent<'a>(
     Ok(Some(next))
 }
 
+fn search_context<'a>(
+    mut destination: navigation::Destination,
+    tabs: impl Iterator<Item = (&'a str, &'a str)>,
+) -> navigation::Destination {
+    if destination.page.as_deref() == Some("search") {
+        destination.search_tabs = Some(Box::new(Value::Array(
+            tabs.map(|(url, title)| json!({"url":url,"title":title}))
+                .collect(),
+        )));
+    }
+    destination
+}
+
 fn sync_tab_strip(tabs: &mut [Tab<'_>], active: usize) {
     let strip = Value::Array(tabs.iter().map(|tab| json!({"title":tab.title})).collect());
     if let Some(browser) = &mut tabs[active].browser {
@@ -1543,6 +1573,21 @@ fn show_document<'a>(
                 background_network |= wake.network.in_flight();
             }
         }
+        let (earlier, rest) = tabs.split_at_mut(active);
+        let (current, later) = rest.split_first_mut().ok_or("missing active tab")?;
+        let prepare_search = |destination, url: &str, title: &str| {
+            fn row<'a>(tab: &'a Tab<'_>) -> (&'a str, &'a str) {
+                (tab.document.url.as_ref(), tab.title.as_str())
+            }
+            search_context(
+                destination,
+                earlier
+                    .iter()
+                    .map(row)
+                    .chain(std::iter::once((url, title)))
+                    .chain(later.iter().map(row)),
+            )
+        };
         let Tab {
             page,
             browser,
@@ -1554,7 +1599,7 @@ fn show_document<'a>(
             pending,
             console,
             ..
-        } = &mut tabs[active];
+        } = current;
         let mut retry_present = false;
         if dirty {
             let frame_start = measure.then(Instant::now);
@@ -1767,7 +1812,7 @@ fn show_document<'a>(
                             browser,
                             (&document.url, title),
                             profile.as_ref(),
-                            destination,
+                            prepare_search(destination, &document.url, title),
                             viewport,
                         )?);
                         dirty = true;
@@ -1845,7 +1890,7 @@ fn show_document<'a>(
                                         browser,
                                         (&document.url, title),
                                         profile.as_ref(),
-                                        destination,
+                                        prepare_search(destination, &document.url, title),
                                         viewport,
                                     )?);
                                     dirty = true;
@@ -1931,7 +1976,7 @@ fn show_document<'a>(
                             browser,
                             (&document.url, title),
                             profile.as_ref(),
-                            destination,
+                            prepare_search(destination, &document.url, title),
                             viewport,
                         )?);
                         dirty = true;
@@ -1994,7 +2039,7 @@ fn show_document<'a>(
                                 browser,
                                 (&document.url, title),
                                 profile.as_ref(),
-                                link,
+                                prepare_search(link, &document.url, title),
                                 viewport,
                             )?);
                             dirty = true;
@@ -2202,7 +2247,7 @@ fn show_document<'a>(
                         browser,
                         (&document.url, title),
                         profile.as_ref(),
-                        destination,
+                        prepare_search(destination, &document.url, title),
                         viewport,
                     )?);
                     dirty = true;
@@ -2399,7 +2444,10 @@ fn show_document<'a>(
                 dirty = true;
             }
         }
-        if let Some(tab) = tab_intent {
+        if let Some(mut tab) = tab_intent {
+            if let Some(destination) = tab.destination.take() {
+                tab.destination = Some(prepare_search(destination, &document.url, title));
+            }
             use navigation::TabChange;
             let changed = match &tab.change {
                 TabChange::Open { active: selected } | TabChange::Select { active: selected } => {
@@ -2759,6 +2807,7 @@ mod tests {
                 initiator: String::new(),
                 post: None,
                 local_file: None,
+                search_tabs: None,
             },
         )?;
         fs::write(
@@ -3433,6 +3482,74 @@ throw new Error('startup fixture');
         assert_ne!(before["data"], after["data"]);
         assert_eq!(before["height"], after["height"]);
         assert_eq!(browser.history.url.as_deref(), Some(URL));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the renderer with desktop search"]
+    fn packaged_engine_opens_typed_search_and_keeps_it_in_history() -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let url = document::BLANK_URL;
+        let mut browser = navigation::Browser::open(&mut page, url, Some(1))?;
+        let clipboard = Clipboard(RefCell::new(String::new()));
+        let focus = Event {
+            kind: 10,
+            a: 9,
+            ..Event::default()
+        };
+        browser.address_input(&mut page, url, url, &focus, &clipboard)?;
+        for c in "steel archive".chars() {
+            let typed = Event {
+                kind: 9,
+                a: c as i32,
+                ..Event::default()
+            };
+            browser.address_input(&mut page, url, url, &typed, &clipboard)?;
+        }
+        let submit = if cfg!(target_os = "macos") {
+            Event {
+                kind: 5,
+                a: 36,
+                ..Event::default()
+            }
+        } else {
+            Event {
+                kind: 16,
+                a: 13,
+                ..Event::default()
+            }
+        };
+        let destination = browser
+            .address_input(&mut page, url, url, &submit, &clipboard)?
+            .and_then(|action| action.destination)
+            .ok_or("search words did not route")?;
+        assert_eq!(destination.url, "foafnaut:search/steel+archive");
+        assert_eq!(destination.page.as_deref(), Some("search"));
+        let destination = search_context(
+            destination,
+            [
+                ("https://example.test/steel", "Steel archive tab"),
+                ("https://example.test/other", "Unrelated tab"),
+            ]
+            .into_iter(),
+        );
+
+        let Navigation::Page(mut loaded) =
+            pollster::block_on(load_page(&engine, destination, None, None, None))?
+        else {
+            return Err("search returned a download".into());
+        };
+        assert!(loaded.document.html.contains("You typed: steel archive"));
+        assert!(loaded.document.html.contains("Steel archive tab"));
+        assert!(!loaded.document.html.contains("Unrelated tab"));
+        browser.committed(
+            &mut loaded.session,
+            &loaded.document.url,
+            loaded.destination,
+        )?;
+        assert_eq!(browser.command(&mut loaded.session, 8)?["page"], "search");
         Ok(())
     }
 
@@ -4233,6 +4350,7 @@ throw new Error('startup fixture');
                         initiator: start.to_owned(),
                         post: None,
                         local_file: None,
+                        search_tabs: None,
                     },
                 )?;
                 tab.document = Document::embedded(html, next);

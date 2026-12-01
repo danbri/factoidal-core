@@ -26,6 +26,7 @@ pub struct Destination {
     pub initiator: String,
     pub post: Option<Box<crate::network::FormPost>>,
     pub local_file: Option<LocalFile>,
+    pub search_tabs: Option<Box<Value>>,
 }
 
 #[derive(Deserialize)]
@@ -795,6 +796,7 @@ pub(super) fn history_destination(answer: Value) -> Result<Option<Destination>> 
         initiator: String::new(),
         post: None,
         local_file: None,
+        search_tabs: None,
     }))
 }
 
@@ -826,7 +828,10 @@ fn route_destination(answer: &Value) -> Option<Destination> {
         "navigate" => None,
         "page" => {
             let name = answer["name"].as_str()?;
-            if !matches!(name, "settings" | "bookmarks" | "history" | "about") {
+            if !matches!(
+                name,
+                "settings" | "bookmarks" | "history" | "about" | "search"
+            ) {
                 return None;
             }
             Some(name.to_owned())
@@ -841,6 +846,7 @@ fn route_destination(answer: &Value) -> Option<Destination> {
         initiator: String::new(),
         post: None,
         local_file: None,
+        search_tabs: None,
     })
 }
 
