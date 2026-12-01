@@ -182,11 +182,10 @@ fn finish_document_turn(
     )
 }
 
-#[cfg(test)]
 fn script_window_key(
     page: &mut Session<'_>,
     session: &Value,
-    event: &Event,
+    event: &window::Event,
     size: [u32; 2],
     allow_network: bool,
 ) -> Result<Value, Box<dyn Error>> {
@@ -196,6 +195,7 @@ fn script_window_key(
     finish_document_turn(page, turn, size, allow_network)
 }
 
+#[cfg(test)]
 fn finish_script_start(
     turn: Value,
     reply: impl FnMut(Value) -> Result<Value, Box<dyn Error>>,
@@ -1695,9 +1695,9 @@ impl<'a> Tab<'a> {
         if self.keys_held
             && let Some((session, wake)) = &mut self.scripting
         {
-            let event = Event {
+            let event = window::Event {
                 kind: 14,
-                ..Event::default()
+                ..window::Event::default()
             };
             let turn = script_window_key(
                 &mut self.page,
