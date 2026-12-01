@@ -79,3 +79,32 @@ Use an offline fixture to verify resize, scroll and link input, view
 destruction during a load, and isolation between two concurrent views.
 Only then add network navigation. The Simulator and device library slices
 can serve the trial app and the embeddable view.
+
+## 1 December 2026: Simulator engine compile checkpoint
+
+- Installed Rust standard-library targets `aarch64-apple-ios-sim` and
+  `aarch64-apple-ios` for the active Rust 1.100 toolchain. Xcode supplies
+  the iOS 27.2 SDKs and Simulator runtime.
+- The existing `native-desktop` crate uses `wgpu` 29.0.4 with `metal` and
+  `wgsl`. Cargo compiled its iOS Metal dependencies. The crate itself does
+  not compile for iOS: its `Window::open` only constructs AppKit or Linux
+  handles, its file chooser and popup methods have no UIKit implementation,
+  and it has no iOS app lifecycle or view entry point.
+- `build-web-render.sh --source-only` completed successfully. Its 820-job
+  and 649-job Lean builds, generated Foafnaut C modules, and focused
+  renderer checks passed.
+- Cross-compiled 703 generated renderer, engine shim and HACL* C sources for
+  `arm64-apple-ios18.0-simulator`. The archive is
+  `/private/tmp/factoidal-1198-ios-sdk-check/simulator/libweb-render-c-objects.a`.
+  `lipo` reports arm64 and `vtool` reports `IOSSIMULATOR`, minimum iOS 18.0,
+  SDK 27.2. The build used `L4_AUDIO_NO_DEVICE`; iOS audio output is not
+  provided by this archive.
+- This is an archive of engine C objects only. It is **not** a linkable
+  BubblePopKit library or Foafnaut app. The matching Lean `Init`, `Std` and
+  runtime libraries still need iOS target builds. A UIKit lifecycle and
+  input bridge also need implementation. No page render, touch, navigation,
+  networking or iPhone app has been verified by this checkpoint.
+- The first UIKit-only app remains the visible probe built by the previous
+  two commits. The Mac and Simulator can use the same Lean render plan and
+  WGSL through `wgpu`'s Metal backend; this does not require a new Metal
+  renderer plugin.
