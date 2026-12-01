@@ -1281,6 +1281,7 @@ import L4Factoidal.SPARQL.AggStreamTests
 
 import L4Factoidal.WHATWG.Encoding.Data
 import L4Factoidal.WHATWG.Encoding.Core
+import L4Factoidal.WHATWG.Encoding.Resource
 import L4Factoidal.WHATWG.Encoding.Tests
 import L4Factoidal.WHATWG.Encoding.Theorems
 import L4Factoidal.WHATWG.URL.PercentEncode

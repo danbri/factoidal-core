@@ -33,6 +33,7 @@ import L4Factoidal.Rendering.ComputedGeneric
 import L4Factoidal.Rendering.GridResolved
 import WebRepaint
 import L4Factoidal.WHATWG.Encoding.Sniff
+import L4Factoidal.WHATWG.Encoding.Resource
 import WebHit
 import WebAccept
 import WebConsole
@@ -2715,6 +2716,18 @@ def decodeBinWith (bytes : ByteArray) (contentType fallback locale : String) : S
 /-- `decodeBinWith` with the default setting and no locale (an older host). -/
 @[export web_document_decode_bin]
 def decodeBin (bytes : ByteArray) (contentType : String) : String := decodeBinWith bytes contentType "" ""
+
+/-- A stylesheet or classic script's response bytes. JSON escapes embedded
+NULs so the C transport preserves the decoded string. -/
+@[export web_resource_decode_bin]
+def resourceDecodeBin (bytes : ByteArray) (contentType environment kind : String) : String :=
+  let resource : Option L4Factoidal.WHATWG.Encoding.Resource.Kind := if kind == "style" then some .style
+    else if kind == "script" then some .classicScript else none
+  match resource with
+  | none => (JSON.Json.object [("error", .string "unknown text resource kind")]).toString
+  | some resource =>
+    let (encoding, source) := L4Factoidal.WHATWG.Encoding.Resource.decode resource bytes contentType environment
+    (JSON.Json.object [("encoding", .string encoding.name), ("source", .string source)]).toString
 
 /-- The images a render names (`heldImages`), as key and SHA-256: the first
 `maxHeldImages`. A name past them is not held, so its image is drawn as missing (alt
