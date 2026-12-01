@@ -7,8 +7,8 @@ let post=(message,transfer)=>self.postMessage(message,transfer);
 // Bookmarks, history and settings in this browser's IndexedDB, in the resource format Lean
 // decides for the native browser's local pod (browser-state.mjs, WebState.lean).
 import {createBrowserState,indexedDbStore,memoryStore,stateAvailable} from './browser-state.mjs';
-// Where a link or an address goes: Lean's route (WebRoute.lean), done as it says; with an
-// engine from before the op, the same rules in JavaScript (link-route.mjs, issue 1274).
+// Where a link or an address goes: the built-in engine's shellRoute operation. If the engine
+// does not provide it, routing is unavailable; the host has no JavaScript fallback.
 import {createRouter} from './link-route.mjs';
 // The steps every host takes for a page (the sheets to fetch, the layout fields of each request,
 // the answer to a script fetch): one module for the Hub, the window, Textnaut and the WPT runner.
@@ -1503,7 +1503,7 @@ async function openState(){
 // Lean's route for a link or an address (link-route.mjs), done as it says. This host tests
 // no URL: a refused link shows Lean's reason and stays out of the history.
 function follow(route){
-  if(route.route==='command')shellCommand(route.name,route.argument);
+  if(!route)return;\n  if(route.route==='command')shellCommand(route.name,route.argument);
   else if(route.route==='system'||route.route==='outside')offSiteGo(route.url);
   else if(route.route==='refuse')show(refusal(route.url,route.reason),false);
   else navigate(route.url);
@@ -1647,7 +1647,7 @@ async function draw(){
           pixelHash,primitives:frame.primitiveCount,url:shown.url,address:field.address,scroll,tabs:tabs.length,theme,percent,
           leanRenders:leanRenders-calls,leanCalls,chromeRenders,collapse:foldNow(),...(statsMode&&layerSurface?.lastDraw?{draws:layerSurface.lastDraw,surface:layerSurface.stats}:{}),rows:Math.round(frame.data.length/4),scripts:{...scriptStats},...(current?{bandTop:current.answer.layers.bandTop,offset:shownOffset}:{}),
           // For hub_links_check.mjs: the links of a one-frame view, and who routes them.
-          ...(statsMode&&layered===false?{links:frame.webRender.links,routes:router.lean?'lean':'fallback'}:{})}},rgba?[rgba.buffer]:[]);
+          ...(statsMode&&layered===false?{links:frame.webRender.links,routes:router.lean?'lean':'unavailable'}:{})}},rgba?[rgba.buffer]:[]);
       if(!phasesPosted){phasesPosted=true;post({type:'phases',phases});firstFrameSeen();}
       if(shown.afterFrame){const start=shown.afterFrame;shown.afterFrame=undefined;setTimeout(start,16);}
     }catch(error){
@@ -2017,7 +2017,7 @@ function apply(data){
     // A click begins the SVG animations whose `begin` is a click on what it hits.
     if(doc.animation?.has&&current){const a=doc.animation;a.clicks=[...a.clicks,[Math.round(performance.now()-a.epoch),data.x,data.y-current.answer.layers.top+scroll]].slice(-16);a.running=true;request();}
     const target=hit(data.x,data.y);
-    if(target?.href)follow(router.route({...site,href:target.href,base:doc.baseURL||doc.url,outside:doc?.outside??''}));
+    if(target?.href){const route=router.route({...site,href:target.href,base:doc.baseURL||doc.url,outside:doc?.outside??''});if(route)follow(route);}
   }
   if(data.type==='pageKey')pageKey(data);
   if(data.type==='text'&&focused){const {clipboard:_,...next}=call('',{op:'shellText',shell:shell(),text:data.text});field=next;request();}
