@@ -1343,7 +1343,9 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let profile := request.field? "profile" == some (.bool true)
     let theme := (WebState.themeChoice (str request "theme")).getD "next"
     let form := request.field? "storageRootForm" == some (.bool true)
-    let html := Net.TorSetting.withIsolationNote (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form)
+    let choices := WebShell.searchChoicesHTML (str request "search")
+    let html := Net.TorSetting.withIsolationNote
+      (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices)
     return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"
@@ -1529,6 +1531,10 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         let onSettings := WebShell.desktopPageName (str request "document") == some "settings"
         if let some effect := WebState.themeCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
+        if let some choice := WebRoute.nativeSearchChoice typed onSettings name argument then
+          let effect : JSON.Json := .object [("action", .string "search"), ("argument", .string choice),
+            ("refreshSettings", .bool onSettings)]
+          return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some action := WebState.profileEdit typed name then
           return some (JSON.Json.object [("route", .string "page"), ("name", .string "bookmarks"),
             ("url", .string (WebRoute.pageURL {} "bookmarks")),
@@ -1545,13 +1551,13 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
           let url := str t "url"; let title := str t "title"
           if !url.isEmpty && WebState.matchesWords words url title then some ("Open tab", url, title) else none
       | _ => []
-    let localFound ← match request.field? "snapshot" with
-      | some (.string snapshot) => WebState.profileSearchFound words snapshot
-      | _ => pure (WebState.searchFoundOf words request)
+    let (localFound, search) ← match request.field? "snapshot" with
+      | some (.string snapshot) => WebState.profileSearch words snapshot
+      | _ => pure (WebState.searchFoundOf words request, str request "search")
     let found := tabs.take WebState.maxFound ++ localFound
     let stateOn := request.field? "state" == some (.bool true)
     return some (JSON.Json.object [("title",.string (words ++ " (search)")),
-      ("source",.string (WebShell.searchPage words found stateOn (str request "search")))]).toString
+      ("source",.string (WebShell.searchPage words found stateOn search))]).toString
   if op == "searchChoices" then
     return some (JSON.Json.object [("html",.string (WebShell.searchChoicesHTML (str request "setting")))]).toString
   if op == "searchSetting" then

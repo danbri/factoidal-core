@@ -802,9 +802,13 @@ private def readProfile (source : String) : Except String (List (String × Strin
     (({} : Std.HashSet String), ([] : List (String × String)))
   return resources.reverse
 
-/-- Search the private desktop profile with the normal resource search. -/
-def profileSearchFound (words snapshot : String) : Except String (List (String × String × String)) := do
-  return searchFound words (← readProfile snapshot)
+private def storedSettings (resources : List (String × String)) : Settings :=
+  ((resources.lookup settingsPath >>= parse).map Settings.ofDoc).getD {}
+
+/-- Search the private desktop profile and return its saved provider for the search page. -/
+def profileSearch (words snapshot : String) : Except String (List (String × String × String) × String) := do
+  let resources ← readProfile snapshot
+  return (searchFound words resources, (storedSettings resources).search)
 
 private def replaceProfileResource (resources : List (String × String)) (path body : String) :
     List (String × String) :=
@@ -858,8 +862,7 @@ theorem themeCommand_untrusted (name argument : String) :
 #guard (themeCommand true true "theme" "unknown").isNone
 
 private def storedTheme (resources : List (String × String)) : String :=
-  let settings := resources.lookup settingsPath >>= parse
-  (themeChoice ((settings.map Settings.ofDoc).getD {}).theme).getD "next"
+  (themeChoice (storedSettings resources).theme).getD "next"
 
 private def themeShell (theme : String) : String × Json :=
   ("shell", .object [("theme", .string theme)])
@@ -879,12 +882,11 @@ def profileTransaction (request : Json) : Except String String := do
     [("page", .string page), ("resources", profileResources rs), ("localProfile", .bool true)])
   if action == "themeRead" then return (Json.object [themeShell (storedTheme resources)]).toString
   if action == "desktopSettingsRead" then
-    let settings := (resources.lookup settingsPath >>= parse).map Settings.ofDoc
-    let fields := match settings with
-      | some value => value.textZoomUnit.toList.flatMap fun unit =>
-          [("textZoom", num value.textZoom), ("textZoomUnit", num unit)]
-      | none => []
-    return (Json.object (themeShell (storedTheme resources) :: fields)).toString
+    let settings := storedSettings resources
+    let zoom := settings.textZoomUnit.toList.flatMap fun unit =>
+      [("textZoom", num settings.textZoom), ("textZoomUnit", num unit)]
+    let search := if settings.search.isEmpty then [] else [("search", .string settings.search)]
+    return (Json.object (themeShell ((themeChoice settings.theme).getD "next") :: (zoom ++ search))).toString
   if action == "show" then return (← pageAnswer resources).toString
   if action == "read" then
     return (← runProfileOp "stateRead" (.object [("resources", profileResources resources)])).toString
@@ -893,8 +895,10 @@ def profileTransaction (request : Json) : Except String String := do
     | some choice => pure (some choice)
     | none => throw "unknown chrome theme"
     else pure none
+  let search := if action == "search" then
+    [("search", .string (searchStored (str request "argument")))] else []
   let stateAction ←
-    if theme.isSome || action == "textZoom" then pure "stateSettings"
+    if theme.isSome || action == "textZoom" || action == "search" then pure "stateSettings"
     else if action == "visit" then pure "stateVisit"
     else if action == "bookmark" then pure "stateBookmark"
     else if action == "unbookmark" then pure "stateUnbookmark"
@@ -904,6 +908,7 @@ def profileTransaction (request : Json) : Except String String := do
     ("from", .string (str request "from")), ("now", num (natField request "now"))] ++
     (if tags.isEmpty then [] else [("tags", .array (tags.map .string))]) ++
     (theme.toList.map fun choice => ("theme", .string choice)) ++
+    search ++
     (if action == "textZoom" then
       [("textZoom", num (natField request "textZoom")), ("textZoomUnit", num (natField request "textZoomUnit"))] else [])
   let plan ← runProfileOp stateAction (.object fields)
@@ -921,15 +926,15 @@ def profileTransaction (request : Json) : Except String String := do
     let .object response ← pageAnswer next | throw "browser profile page returned no document"
     pure response
   return (Json.object (("snapshot", .string snapshot) ::
-    (theme.toList.map themeShell ++ response))).toString
+    (theme.toList.map themeShell ++ search ++ response))).toString
 
 #guard let saved := profileTransaction (.object [("action",.string "visit"),
     ("url",.string "https://example.test/steel"),("title",.string "Steel Archive"),("now",num 4000)])
   match saved.toOption >>= parse >>= (·.field? "snapshot") with
   | some (.string snapshot) =>
-    (profileSearchFound "steel archive" snapshot).toOption ==
+    ((profileSearch "steel archive" snapshot).toOption.map Prod.fst) ==
       some [("History", "https://example.test/steel", "Steel Archive")] &&
-    (profileSearchFound "other" snapshot).toOption == some []
+    (profileSearch "other" snapshot).toOption.map Prod.fst == some []
   | _ => false
 
 #guard profileEdit false "bookmark" == none && profileEdit true "bookmark" == some "bookmark"
@@ -969,6 +974,19 @@ def profileTransaction (request : Json) : Except String String := do
       some (Json.object [themeShell "arcade", ("textZoom", num 265), ("textZoomUnit", num 200)]).toString &&
     ((readProfile saved).toOption.bind (·.lookup settingsPath) >>= parse).map
       (fun json => let next := Settings.ofDoc json; (next.theme, next.scripts)) == some ("arcade", "quickjs")
+  | _ => false
+
+#guard
+  let template := "https://example.test/?q=%s"
+  let write := profileTransaction (.object [("action", .string "search"), ("argument", .string template)])
+  match write.toOption >>= parse >>= (·.field? "snapshot") with
+  | some (.string saved) =>
+    let cleared := profileTransaction (.object [("action", .string "search"), ("argument", .string ""),
+      ("snapshot", .string saved)])
+    (profileSearch "test" saved).toOption.map Prod.snd == some template &&
+      match cleared.toOption >>= parse >>= (·.field? "snapshot") with
+      | some (.string reset) => (profileSearch "test" reset).toOption.map Prod.snd == some ""
+      | _ => false
   | _ => false
 
 #print axioms untouched_profile_resource

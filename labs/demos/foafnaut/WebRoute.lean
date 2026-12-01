@@ -164,6 +164,18 @@ def searchSetting (v : String) : String :=
   else if validTemplate v then v
   else ""
 
+/-- Only a typed command or a click on Settings can choose a provider. -/
+def nativeSearchChoice (typed onSettings : Bool) (name argument : String) : Option String :=
+  if name == "search-engine" && (typed || onSettings) then some (searchSetting argument)
+  else none
+
+theorem nativeSearchChoice_untrusted (name argument : String) :
+    nativeSearchChoice false false name argument = none := by
+  simp [nativeSearchChoice]
+
+#guard nativeSearchChoice false true "search-engine" "mojeek" == some "mojeek"
+#guard nativeSearchChoice true false "search-engine" "none" == some ""
+
 /-- The template of a setting, if a search engine is chosen. -/
 def searchTemplate (setting : String) : Option String :=
   if setting.isEmpty then none else

@@ -83,6 +83,7 @@ pub struct Browser {
     pub text_scale: Option<u64>,
     find_shell: Value,
     pub theme: Value,
+    pub search_provider: String,
     press: Option<(i32, i32, u32, u32, Value)>,
     pub selection: selection::State,
     tabs: Value,
@@ -106,6 +107,7 @@ impl Browser {
             text_scale: None,
             find_shell: Value::Null,
             theme: Value::Null,
+            search_provider: String::new(),
             press: None,
             selection: selection::State::default(),
             tabs: json!([{}]),
@@ -462,7 +464,7 @@ impl Browser {
         href: &Value,
         tab: Option<TabChange>,
     ) -> Result<Option<LinkAction>> {
-        let mut destination = match route(page, url, base_url, "href", href, &self.home)? {
+        let mut destination = match route(page, url, base_url, "href", href, &self.home, "")? {
             Some(Route::Navigate(destination)) => destination,
             Some(Route::Preference(effect)) if tab.is_none() => {
                 return Ok(Some(LinkAction::Preference(effect)));
@@ -571,9 +573,15 @@ impl Browser {
                 Some("console") => outcome.console = Some("toggle"),
                 Some("openFile") => outcome.open_file = true,
                 Some("settings") => {
-                    if let Some(Route::Navigate(destination)) =
-                        route(page, url, base, "address", &json!(":settings"), &self.home)?
-                    {
+                    if let Some(Route::Navigate(destination)) = route(
+                        page,
+                        url,
+                        base,
+                        "address",
+                        &json!(":settings"),
+                        &self.home,
+                        "",
+                    )? {
                         outcome.destination = Some(destination);
                     }
                 }
@@ -705,6 +713,7 @@ impl Browser {
                     "address",
                     &chrome.field["address"],
                     &self.home,
+                    &self.search_provider,
                 )? {
                     Some(Route::Navigate(destination)) => outcome.destination = Some(destination),
                     Some(Route::Preference(effect)) => {
@@ -839,9 +848,13 @@ fn route(
     kind: &str,
     input: &Value,
     home: &str,
+    search: &str,
 ) -> Result<Option<Route>> {
     let mut request = json!({"op":"shellRoute","origin":"","document":document,"base":base,"files":false,"home":home,"nativeProfile":true});
     request[kind] = input.clone();
+    if !search.is_empty() {
+        request["search"] = json!(search);
+    }
     let mut answer = page.call("", &request, [1, 1])?;
     if answer["route"] == "command" && answer["preference"].is_object() {
         return Ok(Some(Route::Preference(answer["preference"].take())));

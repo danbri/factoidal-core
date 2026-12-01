@@ -15,11 +15,26 @@ classic dedicated worker entry loads, approved worker redirects and Mac
 Open File from an explicit chooser grant. Its combined Rust host passed
 Clippy, 30 ordinary tests and 23 applicable headless tests against the
 signed 0.39.0 renderer. These include streaming form redirects,
-selected-file history, closed-tab operations, and distinct tab scroll
+selected-file history, tab open, switch and close, and distinct tab scroll
 and history state. New engine interfaces require the source-matched
 renderer and their own packaged tests.
 
-Frame admission, native worker imports and module graphs, Linux file
-choosing, relative local subresources and physical hardware acceptance
-remain open. This checkpoint continues the full recorded migration queue.
+The first Linux preview passed 30 additional probes against its exact
+packaged renderer and both paint budgets. The visible replay stopped before
+browser launch because the guest could not import a Python test fixture.
+The fixture permission repair reuses the exact package.
+[Visible Linux replay](https://github.com/danbri/factoidal-builds/actions/runs/46553313316)
+
+The expanded source adds local address-bar search, native text selection,
+and the classic worker import and sandbox checks. Lean builds the Settings
+search section, authorises provider changes from Settings or a typed
+command, and constructs search routes. The existing private profile
+preserves the provider between launches. A new profile keeps typed queries
+local. Searching the profile reuses its current snapshot without a write.
+The installed probe checks persistence, local results, an explicit choice,
+and refusal of the same choice presented by a remote document.
+
+Frame activation, module graphs, Linux file choosing, relative local
+subresources and physical hardware replay remain open. This checkpoint
+continues the full recorded migration queue.
 [Migration checklist](https://github.com/danbri/factoidal-core/blob/63f3e6df1/docs/20261130-bubblewrap-desktop-ts-checklist.md)

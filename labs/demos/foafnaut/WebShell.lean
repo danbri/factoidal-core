@@ -1613,7 +1613,8 @@ private def desktopTlsChoices (available : Net.TlsSetting.Availability) : String
 /-- Settings for the native renderer. Lean supplies the selected TLS choice and
 the choices offered by the reported transport capabilities. -/
 def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Bool)
-    (theme : String) (choices : List (String × String)) (storageRootForm : Bool := false) : String :=
+    (theme : String) (choices : List (String × String)) (storageRootForm : Bool := false)
+    (searchChoices : String := "") : String :=
   let appearance := if profile then
     let links := choices.map fun (id,label) =>
       if id == theme then s!"<strong aria-current=\"true\">{label}</strong>"
@@ -1638,7 +1639,8 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   desktopTlsChoices available ++
   "<p>The Lean TLS choices require entering <code>" ++ Net.TlsSetting.confirmText ++ "</code>.</p>" ++
   "<label>Lean TLS confirmation <input type=\"text\" disabled></label></fieldset>" ++
-  "<!--foafnaut:tor-note--><p>Tor is off in this build.</p>" ++ storage ++ browsingData ++ "</main></html>"
+  "<!--foafnaut:tor-note--><p>Tor is off in this build.</p>" ++ storage ++ browsingData ++
+  (if profile then searchChoices else "") ++ "</main></html>"
 
 #guard (desktopSettingsHTML {nativeRustls := true} true "next" []).contains "href=\"foafnaut:bookmarks\""
 #guard !(desktopSettingsHTML {nativeRustls := true} false "next" []).contains "href=\"foafnaut:history\""

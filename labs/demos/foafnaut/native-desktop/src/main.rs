@@ -1103,9 +1103,9 @@ async fn load_page<'a>(
             )
         }
         Some("settings") => {
-            let theme = settings::read_theme(&mut session, profile.as_ref());
+            let (preferences, _) = settings::read_window(&mut session, profile.as_ref());
             Document::internal(
-                settings::source(&mut session, profile.is_some(), &theme)?,
+                settings::source(&mut session, profile.is_some(), &preferences)?,
                 destination.url.clone(),
             )
         }
@@ -1529,7 +1529,7 @@ fn show_document<'a>(
         }
     }
     let profile = chrome.then(ProfileStore::discover).flatten();
-    let (mut window_theme, mut saved_zoom) = settings::read_window(&mut page, profile.as_ref());
+    let (mut preferences, mut saved_zoom) = settings::read_window(&mut page, profile.as_ref());
     let mut text_scale = saved_zoom
         .map(|zoom| zoom.on_screen(&mut page, backing_scale))
         .transpose()?;
@@ -1582,7 +1582,8 @@ fn show_document<'a>(
             text_scale,
         };
         if dirty && let Some(browser) = &mut tabs[active].browser {
-            browser.theme.clone_from(&window_theme);
+            browser.theme.clone_from(&preferences.theme);
+            browser.search_provider.clone_from(&preferences.search);
             browser.text_scale = text_scale;
         }
         if tabs[active].resize(engine, viewport)? {
@@ -1960,7 +1961,7 @@ fn show_document<'a>(
                         settings::apply(
                             page,
                             profile.as_ref(),
-                            &mut window_theme,
+                            &mut preferences,
                             &mut document.html,
                             effect,
                         );
@@ -2063,7 +2064,7 @@ fn show_document<'a>(
                             settings::apply(
                                 page,
                                 profile.as_ref(),
-                                &mut window_theme,
+                                &mut preferences,
                                 &mut document.html,
                                 effect,
                             );
@@ -2313,7 +2314,7 @@ fn show_document<'a>(
                     settings::apply(
                         page,
                         profile.as_ref(),
-                        &mut window_theme,
+                        &mut preferences,
                         &mut document.html,
                         effect,
                     );
@@ -3662,7 +3663,14 @@ throw new Error('startup fixture');
             [1, 1],
         )?;
         assert_eq!(resumed["shell"]["theme"], "dark");
-        let html = settings::source(&mut page, true, &resumed["shell"]["theme"])?;
+        let html = settings::source(
+            &mut page,
+            true,
+            &settings::Preferences {
+                theme: resumed["shell"]["theme"].clone(),
+                ..settings::Preferences::default()
+            },
+        )?;
         assert!(html.contains("<strong aria-current=\"true\">Dark</strong>"));
         assert!(html.contains("href=\"foafnaut:theme/classic\""));
         let mut browser = navigation::Browser::open(&mut page, URL, Some(1))?;

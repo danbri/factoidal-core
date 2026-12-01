@@ -207,6 +207,30 @@ mod tests {
         profile
             .0
             .visit(&mut page, "https://example.test/other", "Unrelated", "")?;
+        let settings = "foafnaut:settings";
+        let provider = "mojeek";
+        let href = "foafnaut:search-engine/mojeek";
+        let denied = page.call(
+            "",
+            &json!({"op":"shellRoute","nativeProfile":true,
+            "document":"https://example.test/steel","base":settings,"href":href}),
+            [1, 1],
+        )?;
+        assert!(denied["preference"].is_null());
+        let trusted = page.call(
+            "",
+            &json!({"op":"shellRoute","nativeProfile":true,
+            "document":settings,"base":settings,"href":href}),
+            [1, 1],
+        )?;
+        assert_eq!(trusted["preference"]["argument"], provider);
+        profile
+            .0
+            .transact(&mut page, trusted["preference"].clone())?;
+        drop(page);
+        let mut page = engine.session()?;
+        let (preferences, _) = crate::settings::read_window(&mut page, Some(&profile.0));
+        assert_eq!(preferences.search, provider);
         let original = profile.0.read()?;
         let result = profile.0.search(
             &mut page,
@@ -216,6 +240,19 @@ mod tests {
         assert!(source.contains("You typed: steel archive"));
         assert!(source.contains("Steel Archive"));
         assert!(!source.contains("Unrelated"));
+        assert!(source.contains("https://www.mojeek.com/search?q=steel+archive"));
+        let chosen = page.call(
+            "",
+            &json!({"op":"shellRoute","document":settings,"base":settings,
+            "address":"steel archive","search":preferences.search}),
+            [1, 1],
+        )?;
+        assert_eq!(
+            chosen["url"],
+            "https://www.mojeek.com/search?q=steel+archive"
+        );
+        let rendered = crate::settings::source(&mut page, true, &preferences)?;
+        assert!(rendered.contains("class=\"chosen\" href=\"foafnaut:search-engine/mojeek\""));
         assert_eq!(profile.0.read()?, original);
         Ok(())
     }
@@ -256,9 +293,9 @@ mod tests {
         drop(page);
 
         let mut reopened = engine.session()?;
-        let (theme, zoom) = read_window(&mut reopened, Some(store));
+        let (preferences, zoom) = read_window(&mut reopened, Some(store));
         let zoom = zoom.ok_or("missing saved text zoom")?;
-        assert_eq!(theme, "arcade");
+        assert_eq!(preferences.theme, "arcade");
         assert_eq!(zoom.on_screen(&mut reopened, 2)?, 265);
         assert_eq!(zoom.on_screen(&mut reopened, 1)?, 132);
         Ok(())
