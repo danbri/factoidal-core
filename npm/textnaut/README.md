@@ -30,6 +30,7 @@ Textnaut uses the native engine when it is installed. Otherwise it downloads the
 
 ## Changes
 
+- **0.1.7** pins the WebAssembly and self-contained Linux x86_64 engines from Foafnaut 0.40.0 (`937aabdccf2c`). On Apple Silicon, Textnaut prefers the managed BubbleWrap package.
 - **0.1.6** pins the WebAssembly and self-contained Linux x86_64 engines built from the same Core commit as Foafnaut 0.39.0 (`79361b6b828c`).
 - 0.1.5: pins the Wasm and the native Linux x86_64 engine of core 023a9ce12 (the release of `@factoidal/core` 0.38.0), with the speed work of 2026-11-26: canvas raster and calls, number to text in BubblePopJS, display list stages A and B.
 - 0.1.4: pins the native Linux x86_64 engine, so `textnaut --install-native` installs a release checked against this package, and moves the Wasm pin to the same engine commit. 0.1.3 could no longer fetch its Wasm engine: the release it pinned was rebuilt, and its download no longer matched the pinned SHA-256 (Textnaut refused it, as it should). Releases are no longer replaced.

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { cacheDir, checkTarball, chooseEngine, ensureEngine, pin, sha256, untar } from '../lib/engine.mjs';
 
-const ENGINE_COMMIT = '79361b6b828c8c90ee7235ab7949bf66a88810de';
+const ENGINE_COMMIT = '937aabdccf2c011e95a3227d5d5ca3bd84b52e71';
 const ENGINE_SHORT = ENGINE_COMMIT.slice(0, 12);
 
 function tar(files) {
