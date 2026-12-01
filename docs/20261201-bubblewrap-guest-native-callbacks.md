@@ -28,6 +28,32 @@ write/append/read, absent file and entropy on a synthetic directory.
 Clippy passed for the exact Guest source with the native package's
 dependency versions.
 
+## Standalone linked fixture
+
+The Apple Silicon fixture drives the existing Lean client through the
+C callback bridge and the actual Rust file host. It creates and reads
+one bookmark with a typed LWS operation, closes the Lean profile before
+releasing its Rust lease, checks that the retired capability rejects
+another effect, and reopens the same exact UTF-8 body and ETag. A synthetic
+legacy snapshot is compared byte for byte. The process runs with networking
+denied.
+
+Run from the repository checkout using the retained Lean and Cargo caches.
+
+```sh
+FOAFNAUT_GUEST_LEAN_BUILD=/path/to/formal/lean4/.lake/build \
+CARGO_TARGET_DIR=/path/to/existing/native-cargo-target \
+FOAFNAUT_LEAN_LOCK=/path/to/leanlock.sh \
+bash labs/demos/foafnaut/native-desktop/fixtures/guest/verify-macos.sh
+```
+
+The fixture requires a compatible Lean module cache, the cached HACL
+archive and the generated Ed25519 and ChaCha20-Poly1305 wrappers. The
+script compiles only four Guest-specific Lean modules from source and the
+fixture's own boxed calls. It links a standalone test plugin, exports only
+the six generated test symbols, and puts its synthetic profile and build
+outputs in a fresh temporary directory.
+
 ## Next integration
 
 1. Add a native-only Lean/C shim next to `web_render_shim.c` and link it in
@@ -53,9 +79,9 @@ dependency versions.
    key refusal, partial-effect recovery and a failed callback. Confirm
    that a page cannot reach the reserved logical origin or invoke the
    native capability, and inspect the process for new TCP, UDP or Unix
-   listening endpoints. The existing Lean client fixture covers the
-   in-memory exchange, and the Rust callback fixture covers disk effects.
-   A linked Lean-through-Rust transcript is still due.
+   listening endpoints. The standalone fixture now covers linked disk
+   effects and ordered close on Apple Silicon. Repeat the acceptance on
+   the packaged native capability when it exists.
 4. Review the integration at the current native `profile.rs` transaction,
    search and visit entry points, their `main.rs` browser routes, and the
    `settings.rs` preferences calls. Keep normal startup on the existing
