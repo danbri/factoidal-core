@@ -392,6 +392,68 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged renderer with native Settings"]
+    fn packaged_default_encoding_restores_and_yields_to_declared_charset() -> Result<()> {
+        use crate::{engine::Engine, settings};
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let profile = TemporaryProfile::create()?;
+        let source = b"<p>\xC0</p>";
+        {
+            let engine = Engine::open(Path::new(&library))?;
+            let mut page = engine.session()?;
+            let route = |page: &mut Session<'_>, document| {
+                page.call(
+                    "",
+                    &json!({"op":"shellRoute","nativeProfile":true,
+                    "href":"foafnaut:encoding/windows-1251","base":"foafnaut:settings",
+                    "document":document}),
+                    [1, 1],
+                )
+            };
+            assert!(route(&mut page, "https://a.example")?["preference"].is_null());
+            let mut reply = route(&mut page, "foafnaut:settings")?;
+            let effect = reply["preference"].take();
+            assert_eq!(effect["argument"], "windows-1251");
+            let (mut preferences, _) = settings::read_window(&mut page, Some(&profile.0));
+            let mut html = std::borrow::Cow::Borrowed("");
+            settings::apply(
+                &mut page,
+                Some(&profile.0),
+                &mut preferences,
+                &mut html,
+                effect,
+            );
+            assert!(html.contains("Default encoding: windows-1251"));
+            assert_eq!(
+                engine.decode_document(source, "text/html")?.source,
+                "<p>А</p>"
+            );
+        }
+        {
+            let engine = Engine::open(Path::new(&library))?;
+            let mut page = engine.session()?;
+            settings::read_window(&mut page, Some(&profile.0));
+            assert_eq!(
+                engine.decode_document(source, "text/html")?.source,
+                "<p>А</p>"
+            );
+            assert_eq!(
+                engine
+                    .decode_document(source, "text/html; charset=windows-1252")?
+                    .source,
+                "<p>À</p>"
+            );
+            assert_eq!(
+                engine
+                    .decode_document(b"<meta charset=windows-1252><p>\xC0</p>", "text/html")?
+                    .source,
+                "<meta charset=windows-1252><p>À</p>"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the renderer with desktop profile search"]
     fn packaged_engine_searches_the_private_profile_without_writing() -> Result<()> {
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
