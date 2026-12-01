@@ -179,3 +179,21 @@ compositor pixel captures of both frames are still due. macOS also needs
 that physical check with the candidate app and bundled renderer. In either
 window, hold an image during tab close or replacement navigation and verify
 that no late repaint reaches the replacement tab.
+
+## Combined preview staging
+
+The follow-on combines the progressive image branch with the external
+program confirmation above the corrected `c61bec1d` preview. The native
+address branch qualifies the JSON boolean explicitly so it elaborates in
+the full document input handler. The document guards exercise routing an
+external address and opening its exact target only with activation from
+the matching committed confirmation.
+
+The pinned Lean kernel checked the combined `WebDocument` and document
+guards against the matching dependency objects. The document entry points
+report only `propext`, `Classical.choice` and `Quot.sound`. Clippy and all
+33 ordinary Rust tests passed. The signed 0.39.0 renderer verified the
+held transfer's session and generation and the subsequent image scene
+transition. Synthetic frame reports passed the four timing probe cases,
+and the probe rejected the eager-image control. Candidate window timing,
+pixels and the matching engine's packaged confirmation replay remain due.

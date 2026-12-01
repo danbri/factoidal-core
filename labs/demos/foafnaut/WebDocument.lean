@@ -1591,7 +1591,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         let typedSite := {site with outside := ""}
         let base := str request "base"
         let search := str request "search"
-        if request.field? "nativeOutside" == some (.bool true) then
+        if request.field? "nativeOutside" == some (JSON.Json.bool true) then
           WebShell.nativeRouteAddress typedSite base address search
         else WebShell.routeAddress typedSite base address search
       | _ => match request.field? "document" with
