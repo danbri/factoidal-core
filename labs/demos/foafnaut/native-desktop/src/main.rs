@@ -6455,6 +6455,72 @@ throw new Error('startup fixture');
 
     #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_find_discards_a_queued_reveal_before_switching_tabs() -> Result<(), Box<dyn Error>>
+    {
+        let engine = Engine::open(Path::new(&std::env::var("FOAFNAUT_TEST_ENGINE")?))?;
+        let mut first = engine.session()?;
+        let mut second = engine.session()?;
+        let first_document = Document::embedded(
+            "<p>quick</p><div style='height:600px'></div><p>quick</p>",
+            URL,
+        );
+        let second_document = Document::embedded("<p>Different tab</p>", "https://example.net/");
+        let mut first_browser = navigation::Browser::open(&mut first, URL, Some(1))?;
+        let mut second_browser =
+            navigation::Browser::open(&mut second, &second_document.url, Some(1))?;
+        let viewport = Viewport::unscaled(SIZE);
+        let commands = json!([]);
+        let mut find = WindowFind::default();
+        find.apply(&mut first, json!({"action":"open"}))?;
+        find.apply(&mut first, json!({"action":"input","text":"quick"}))?;
+        find.refresh(
+            &mut first,
+            &first_document,
+            &commands,
+            viewport,
+            &mut first_browser,
+        )?;
+        assert_eq!(find.wire["state"]["count"], 2);
+        find.apply(&mut first, json!({"action":"previous"}))?;
+        assert_eq!(find.wire["effect"], "reveal");
+        find.apply(&mut second, json!({"action":"documentChanged"}))?;
+        assert_eq!(find.wire["effect"], "refresh");
+        find.refresh(
+            &mut second,
+            &second_document,
+            &commands,
+            viewport,
+            &mut second_browser,
+        )?;
+        assert_eq!(find.wire["state"]["count"], 0);
+        assert_eq!(second_browser.shell().unwrap()["scroll"], 0);
+        let with_find = frame_with_shell(
+            &mut second,
+            &second_document,
+            &commands,
+            viewport,
+            second_browser.shell(),
+            None,
+            FrameDetails {
+                find: find.render(),
+                ..FrameDetails::default()
+            },
+        )?;
+        let plain = frame_with_shell(
+            &mut second,
+            &second_document,
+            &commands,
+            viewport,
+            second_browser.shell(),
+            None,
+            FrameDetails::default(),
+        )?;
+        assert_eq!(with_find["data"], plain["data"]);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
     fn packaged_engine_draws_and_routes_address_chrome() -> Result<(), Box<dyn Error>> {
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let engine = Engine::open(Path::new(&library))?;

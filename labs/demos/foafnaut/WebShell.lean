@@ -2209,6 +2209,14 @@ def FindState.step (s : FindState) (backward : Bool) : FindUpdate :=
 def FindState.documentChanged (s : FindState) : FindUpdate :=
   ⟨{s with current := 0, count := 0},if s.searching then .refresh else .none,false⟩
 
+/-- Switching documents drops the previous match index and any queued reveal. -/
+theorem FindState.documentChanged_clears_reveal (s : FindState) :
+    s.documentChanged.state.current = 0 ∧ s.documentChanged.state.count = 0 ∧
+    s.documentChanged.effect ≠ .reveal := by
+  by_cases searching : s.searching = true <;> simp [FindState.documentChanged, searching]
+
+#print axioms FindState.documentChanged_clears_reveal
+
 /-- A closed or unfocused field does not consume page input. Escape closes an open
 bar even when it has lost focus, unless the command modifier is pressed. -/
 def FindState.input (s : FindState) (typed : Option String) (code modifiers : Nat) : FindUpdate :=
