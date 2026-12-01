@@ -200,3 +200,15 @@ identity's rules when it measures the document. The original remains
 untouched. A fix should reuse `Page.Host.measureNow` or its existing
 animation discovery and sampling for presentation, leaving the script
 event and layout-read semantics intact.
+
+A browser reference captured at 18 seconds shows four faces and the
+Foafnaut word mark. The Simulator screenshot from the unsampled renderer
+shows only the vertical colour bands. In a disposable Simulator
+diagnostic, sampling the original CSS produced 140 overrides and a wake
+receipt, then the Lean document render returned
+`unsupported attribute on g: opacity` with zero pixel sections. The
+retained group nodes encode transforms and clipping. Fractional group
+opacity also needs group compositing so overlapping children receive
+opacity once for their combined output. An existing per-leaf SMIL fade
+does not preserve that property for overlapping children. The diagnostic
+did not change the source artwork.
