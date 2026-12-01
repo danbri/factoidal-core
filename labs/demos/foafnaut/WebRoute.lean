@@ -547,18 +547,21 @@ def routeAddressFromDocument (site : Site) (document base href : String) : Route
   if clean href.toList == "about:foafnaut".toList then foafnautRoute site "about".toList
   else routeFromDocument site document base href
 
-/-- The native runner can hand a top-level GET back to the ordinary link router.
-Only the UA-approved form target crosses this seam. A new tab needs a press/key
-and an available slot; a named/unsupported target is never treated as the current tab. -/
+/-- Forms may navigate to an ordinary document. Built-in pages admit only GET. -/
+def nativeFormDestination (method : String) (route : Route) : Option Route :=
+  match method, route with
+  | "get", r@(.navigate _) | "get", r@(.page _ _) | "post", r@(.navigate _) => some r
+  | _, _ => none
+
+/-- The native runner hands the approved form target to the ordinary link router.
+A new tab needs activation and an available slot. A named target has no native action. -/
 def nativeFormRoute (site : Site) (document base url method target : String)
     (activated : Bool) (active tabs : Nat) : Option (Route × Option WebHistory.TabChange) := do
-  if method != "get" then none else
-    let after ← if target.isEmpty then some none
-      else if target == "_blank" && activated then (WebHistory.openTab active tabs true).map some
-      else none
-    match routeAddressFromDocument site document base url with
-    | r@(.navigate _) | r@(.page _ _) => some (r, after)
-    | _ => none
+  let after ← if target.isEmpty then some none
+    else if target == "_blank" && activated then (WebHistory.openTab active tabs true).map some
+    else none
+  let route ← nativeFormDestination method (routeAddressFromDocument site document base url)
+  return (route, after)
 
 /-- The trusted Settings form transports one URL field as an opaque value.
 Only an activated, same-tab GET from the committed Settings document can provide it. -/
@@ -579,16 +582,21 @@ theorem storageRootForm_untrusted (site : Site) (document base url method target
     storageRootForm site document base url method target activated = none := by
   simp [storageRootForm, h]
 
-theorem nativeFormRoute_noPOST (site : Site) (document base url target : String)
-    (activated : Bool) (active tabs : Nat) :
-    nativeFormRoute site document base url "post" target activated active tabs = none := by
-  simp [nativeFormRoute]
+/-- Kind: authority.
+Says: form POST cannot address a built-in page.
+Does not say: which network requests and redirects the transport will admit. -/
+theorem nativeFormDestination_post_page (name url : String) :
+    nativeFormDestination "post" (.page name url) = none := rfl
 
 #print axioms storageRootForm_untrusted
-#print axioms nativeFormRoute_noPOST
+#print axioms nativeFormDestination_post_page
 
 #guard (nativeFormRoute {} "https://example.test/" "https://example.test/" "https://example.test/?q=a%26b"
   "get" "" true 0 1).any (fun (r,c) => r == .navigate "https://example.test/?q=a%26b" && c.isNone)
+#guard (nativeFormRoute {} "https://example.test/" "https://example.test/" "/submit"
+  "post" "" true 0 1).any (fun (r,c) => r == .navigate "https://example.test/submit" && c.isNone)
+#guard (nativeFormRoute {} "" "" "https://example.test/" "post" "_blank" false 0 1).isNone
+#guard (nativeFormRoute {} "" "" "https://example.test/" "post" "named" true 0 1).isNone
 #guard (nativeFormRoute {} "" "" "https://example.test/" "get" "_blank" true 0 1).any
   (fun (_,c) => c == some (.openTab 1))
 #guard (nativeFormRoute {} "" "" "https://example.test/" "get" "_blank" false 0 1).isNone

@@ -21,6 +21,7 @@ pub struct Destination {
     pub profile_edit: Option<Value>,
     pub history: Option<History>,
     pub initiator: String,
+    pub post: Option<crate::network::FormPost>,
 }
 
 #[derive(Deserialize)]
@@ -395,6 +396,10 @@ impl Browser {
             return Ok(None);
         };
         destination.initiator = url.to_owned();
+        destination.post = answer
+            .get_mut("post")
+            .map(|post| serde_json::from_value(post.take()))
+            .transpose()?;
         Ok(Some(match tab_change(&answer)? {
             Some(change) => LinkAction::Tab(TabIntent {
                 change,
@@ -706,6 +711,7 @@ pub(super) fn history_destination(answer: Value) -> Result<Option<Destination>> 
         profile_edit: None,
         history: Some(history),
         initiator: String::new(),
+        post: None,
     }))
 }
 
@@ -750,6 +756,7 @@ fn route_destination(answer: &Value) -> Option<Destination> {
         profile_edit: answer.get("profileEdit").cloned(),
         history: None,
         initiator: String::new(),
+        post: None,
     })
 }
 

@@ -1047,8 +1047,11 @@ async fn load_page<'a>(
             match Document::navigate(
                 engine,
                 &mut session,
-                &destination.url,
-                &destination.initiator,
+                network::NavigationRequest {
+                    url: &destination.url,
+                    initiator: &destination.initiator,
+                    post: destination.post.as_ref(),
+                },
                 true,
                 true,
                 viewport,
@@ -2354,7 +2357,12 @@ fn load_initial_url(
     viewport: Option<Viewport>,
 ) -> Result<Document, Box<dyn Error>> {
     match pollster::block_on(Document::navigate(
-        engine, page, url, "", false, chrome, viewport,
+        engine,
+        page,
+        network::NavigationRequest::get(url, ""),
+        false,
+        chrome,
+        viewport,
     ))? {
         Navigation::Page(document) => Ok(document),
         Navigation::Download(download) if chrome => {
@@ -2928,6 +2936,46 @@ throw new Error('startup fixture');
         check_turn(&up)?;
         let released = frame_at(&mut page, &document, &up["commands"], SIZE)?;
         assert_ne!(after_timer["data"], released["data"]);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the renderer with native form POST routing"]
+    fn packaged_engine_admits_only_network_form_posts() -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let browser = navigation::Browser::open(&mut page, URL, Some(1))?;
+        let form = |url| {
+            json!({"url":url,"method":"post","body":"q=a+%26+b",
+            "contentType":"application/x-www-form-urlencoded"})
+        };
+        let Some(navigation::LinkAction::Navigate(destination)) = browser.form_input(
+            &mut page,
+            URL,
+            URL,
+            form("https://example.test/result"),
+            true,
+        )?
+        else {
+            return Err("Lean refused an ordinary form POST".into());
+        };
+        assert_eq!(destination.url, "https://example.test/result");
+        assert!(destination.post.is_some());
+        for target in ["foafnaut:settings", "file:///tmp/not-selected.html"] {
+            assert!(
+                browser
+                    .form_input(&mut page, URL, URL, form(target), true)?
+                    .is_none()
+            );
+        }
+        let mut unactivated = form("https://example.test/result");
+        unactivated["target"] = json!("_blank");
+        assert!(
+            browser
+                .form_input(&mut page, URL, URL, unactivated, false)?
+                .is_none()
+        );
         Ok(())
     }
 
@@ -3887,6 +3935,7 @@ throw new Error('startup fixture');
                         profile_edit: None,
                         history: None,
                         initiator: start.to_owned(),
+                        post: None,
                     },
                 )?;
                 tab.document = Document::embedded(html, next);

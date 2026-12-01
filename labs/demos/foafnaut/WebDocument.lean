@@ -1509,7 +1509,12 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
       let some (route,change) := WebRoute.nativeFormRoute site document base url method target
         activated (nat "active") (nat "tabs") | return some "{}"
       let .object fields := WebShell.routeJson route | return some "{}"
-      return some (JSON.Json.object (fields ++ tabChangeFields change)).toString
+      let postFields := if method == "post" then
+        [("post", JSON.Json.object [
+          ("bodyBase64", .string (WHATWG.Base64.encode (str form "body").toUTF8)),
+          ("bodyType", .string (str form "contentType"))])]
+        else []
+      return some (JSON.Json.object (fields ++ tabChangeFields change ++ postFields)).toString
     let route := match request.field? "address" with
       | some (.string address) => WebShell.routeAddress {site with outside := ""} (str request "base") address (str request "search")
       | _ => match request.field? "document" with

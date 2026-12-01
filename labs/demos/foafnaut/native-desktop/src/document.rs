@@ -184,14 +184,13 @@ impl Document {
     pub async fn navigate(
         engine: &Engine,
         session: &mut Session<'_>,
-        url: &str,
-        initiator: &str,
+        request: network::NavigationRequest<'_>,
         background: bool,
         allow_download: bool,
         image_viewport: Option<Viewport>,
     ) -> Result<Navigation<Self>> {
         let fetched =
-            match network::navigation(session, url, initiator, background, allow_download).await? {
+            match network::navigation(session, request, background, allow_download).await? {
                 Navigation::Page(page) => page,
                 Navigation::Download(download) => return Ok(Navigation::Download(download)),
             };

@@ -76,10 +76,43 @@ struct Transfer {
     done: Value,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormPost {
+    body_base64: String,
+    body_type: String,
+}
+
+pub struct NavigationRequest<'a> {
+    pub url: &'a str,
+    pub initiator: &'a str,
+    pub post: Option<&'a FormPost>,
+}
+
+impl<'a> NavigationRequest<'a> {
+    pub fn get(url: &'a str, initiator: &'a str) -> Self {
+        Self {
+            url,
+            initiator,
+            post: None,
+        }
+    }
+
+    fn start(self) -> Value {
+        let mut start = json!({"op":"navigation","action":"start",
+            "url":self.url,"method":"GET","initiator":self.initiator});
+        if let Some(post) = self.post {
+            start["method"] = json!("POST");
+            start["bodyBase64"] = json!(post.body_base64);
+            start["bodyType"] = json!(post.body_type);
+        }
+        start
+    }
+}
+
 pub async fn navigation(
     session: &mut Session<'_>,
-    url: &str,
-    initiator: &str,
+    request: NavigationRequest<'_>,
     background: bool,
     allow_download: bool,
 ) -> Result<Navigation<Fetched>> {
@@ -88,8 +121,7 @@ pub async fn navigation(
             session,
             &binding,
             transfer_worker()?,
-            url,
-            initiator,
+            request,
             background,
             None,
         )
@@ -98,7 +130,7 @@ pub async fn navigation(
     let transfer = fetch(
         session,
         "navigation",
-        json!({"url":url,"method":"GET","initiator":initiator}),
+        request.start(),
         MAX_DOCUMENT,
         Instant::now() + NAVIGATION_TIMEOUT,
         background,
@@ -156,15 +188,12 @@ async fn stream_navigation(
     session: &mut Session<'_>,
     binding: &Http1Stream<'_>,
     worker: &SocketWorker,
-    url: &str,
-    initiator: &str,
+    request: NavigationRequest<'_>,
     background: bool,
     directory: Option<&Path>,
 ) -> Result<Navigation<Fetched>> {
     let deadline = Instant::now() + NAVIGATION_TIMEOUT;
-    let mut answer = session.call_network(json!({
-        "op":"navigation","action":"start","url":url,"method":"GET","initiator":initiator
-    }))?;
+    let mut answer = session.call_network(request.start())?;
 
     for _ in 0..MAX_STEPS {
         if let Some(reason) = answer["fail"].as_str() {
@@ -417,6 +446,86 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE and FOAFNAUT_TEST_STREAM_ENGINE to the native fixtures"]
+    fn packaged_engine_transports_form_post_and_redirects_without_a_body() -> Result<()> {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let address = listener.local_addr()?;
+        let server = std::thread::spawn(move || -> std::io::Result<()> {
+            for (start, body, reply) in [
+                (
+                    "POST /submit HTTP/1.1\r\n", "q=a+%26+b",
+                    &b"HTTP/1.1 303 See Other\r\nLocation: /done\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"[..],
+                ),
+                (
+                    "GET /done HTTP/1.1\r\n", "",
+                    &b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndone"[..],
+                ),
+            ] {
+                let (socket, _) = listener.accept()?;
+                socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+                socket.set_write_timeout(Some(Duration::from_secs(3)))?;
+                let mut wire = BufReader::new(socket);
+                let mut line = String::new();
+                wire.read_line(&mut line)?;
+                assert_eq!(line, start);
+                let mut length = 0;
+                let mut content_type = None;
+                loop {
+                    line.clear();
+                    if wire.read_line(&mut line)? == 0 || line == "\r\n" {
+                        break;
+                    }
+                    let (key, value) = line.split_once(':').expect("header");
+                    if key.eq_ignore_ascii_case("content-length") {
+                        length = value.trim().parse().expect("Content-Length");
+                    } else if key.eq_ignore_ascii_case("content-type") {
+                        content_type = Some(value.trim().to_owned());
+                    }
+                }
+                assert_eq!(length, body.len());
+                assert_eq!(
+                    content_type.as_deref(),
+                    (!body.is_empty()).then_some("application/x-www-form-urlencoded")
+                );
+                let mut received = vec![0; length];
+                wire.read_exact(&mut received)?;
+                assert_eq!(received, body.as_bytes());
+                wire.get_mut().write_all(reply)?;
+            }
+            Ok(())
+        });
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = crate::engine::Engine::open(Path::new(&library))?;
+        let mut session = engine.session()?;
+        let post = FormPost {
+            body_base64: STANDARD.encode(b"q=a+%26+b"),
+            body_type: "application/x-www-form-urlencoded".to_owned(),
+        };
+        let url = format!("http://{address}/submit");
+        assert!(session.http1_stream().is_ok());
+        let Navigation::Page(result) = pollster::block_on(navigation(
+            &mut session,
+            NavigationRequest {
+                url: &url,
+                initiator: &url,
+                post: Some(&post),
+            },
+            false,
+            true,
+        ))?
+        else {
+            return Err("form response became a file download".into());
+        };
+        assert_eq!(result.url, format!("http://{address}/done"));
+        assert_eq!(result.bytes, b"done");
+        server.join().expect("HTTP fixture panicked")?;
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to a matching renderer with native cookie support"]
     fn packaged_engine_merges_interleaved_cookie_updates_across_tabs() -> Result<()> {
         let path = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
@@ -566,8 +675,7 @@ mod tests {
                 &mut session,
                 &binding,
                 &worker,
-                &url("/start"),
-                "",
+                NavigationRequest::get(&url("/start"), ""),
                 false,
                 Some(&directory),
             ))?
@@ -592,8 +700,7 @@ mod tests {
                 &mut session,
                 &binding,
                 &worker,
-                &url("/truncated"),
-                "",
+                NavigationRequest::get(&url("/truncated"), ""),
                 false,
                 Some(&directory),
             ));
@@ -607,8 +714,7 @@ mod tests {
                 &mut session,
                 &binding,
                 &worker,
-                &url("/missing"),
-                "",
+                NavigationRequest::get(&url("/missing"), ""),
                 false,
                 Some(&directory),
             ))?
@@ -620,8 +726,7 @@ mod tests {
                 &mut session,
                 &binding,
                 &worker,
-                &url("/oversize"),
-                "",
+                NavigationRequest::get(&url("/oversize"), ""),
                 false,
                 Some(&directory),
             ));
@@ -694,8 +799,7 @@ mod tests {
                 &mut session,
                 &binding,
                 &worker,
-                &url,
-                "",
+                NavigationRequest::get(&url, ""),
                 false,
                 Some(&blocked),
             ))?
