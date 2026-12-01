@@ -14,6 +14,8 @@ document on screen. The normal link must load a second page, show its
 stylesheet colour and return with the toolbar Back button. The server log
 must contain the normal link request and no request for the cancelled target.
 The replay uses the packaged executable and renderer without profile storage.
+The disposable staging directory grants the guest read and traverse access so
+Python can find the sibling replay helper.
 
 The existing HTTPS fixture invocations exercise their original pages. This
 replay covers the primary button. Modifier activation needs separate evidence
