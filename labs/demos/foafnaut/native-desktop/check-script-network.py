@@ -81,6 +81,45 @@ blocked.onerror = ev => { console.log('classic:sandbox-denied'); ev.preventDefau
 </script>"""
 
 
+def frame_page(cross_origin):
+    return f"""<!doctype html><head><meta name="referrer" content="origin"></head>
+<body><p>Frame admission fixture</p><script>
+const cross = document.createElement('iframe');
+window.addEventListener('message', event => {{
+    if (event.data === 'allowed') {{
+        console.log('frame:cross:' + (event.origin === '{cross_origin}') + ':' +
+                    (cross.contentDocument === null));
+    }} else {{
+        console.log('frame:unexpected:' + event.data);
+    }}
+}});
+const same = document.createElement('iframe');
+same.onload = () => {{
+    const marker = same.contentDocument?.getElementById('admitted');
+    if (marker) console.log('frame:same:' + marker.textContent);
+}};
+same.src = '/frames/same';
+document.body.appendChild(same);
+cross.setAttribute('referrerpolicy', 'no-referrer');
+cross.src = '/frames/redirect';
+document.body.appendChild(cross);
+for (const path of ['/frames/xfo-denied', '/frames/ancestors-denied']) {{
+    const rejected = document.createElement('iframe');
+    rejected.src = '{cross_origin}' + path;
+    document.body.appendChild(rejected);
+}}
+</script>""".encode()
+
+
+def frame_container_policy_page(cross_origin):
+    return f"""<!doctype html><head>
+<meta http-equiv="Content-Security-Policy" content="frame-src 'self'">
+</head><body><p>Container policy fixture</p>
+<iframe src="{cross_origin}/frames/must-not-request"></iframe>
+<iframe src="/frames/blocked-redirect"></iframe>
+<script>console.log('frame:container');</script>""".encode()
+
+
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self, *_):
         return
@@ -173,6 +212,32 @@ class Fixture(BaseHTTPRequestHandler):
                 self.reply(200, b"var runtime = 'run';", "text/javascript")
         elif self.path == "/classic/redirect.js":
             self.reply(302, fields=(("Location", self.server.cross_origin + "/classic-external.js"),))
+        elif self.path == "/frames/page":
+            self.reply(200, frame_page(self.server.cross_origin), "text/html")
+        elif self.path == "/frames/container":
+            self.reply(200, frame_container_policy_page(self.server.cross_origin), "text/html")
+        elif self.path == "/frames/same":
+            self.reply(200, b"""<!doctype html><head>
+              <meta http-equiv="Content-Security-Policy" content="script-src 'none'">
+              </head><body><p id="admitted">marker</p>
+              <script>parent.postMessage('meta policy bypass', '*');</script></body>""", "text/html",
+                       (("X-Frame-Options", "SAMEORIGIN"),))
+        elif self.path in ("/frames/redirect", "/frames/blocked-redirect"):
+            suffix = "/frames/allow" if self.path == "/frames/redirect" else "/frames/must-not-request"
+            self.reply(302, fields=(("Location", self.server.cross_origin + suffix),))
+        elif self.path == "/frames/allow":
+            if self.headers.get("Referer") is not None:
+                self.reply(400)
+            else:
+                self.reply(200, b"<script>parent.postMessage('allowed', '*');</script>", "text/html",
+                           (("Content-Security-Policy", "frame-ancestors " + self.server.allowed_ancestor),
+                            ("X-Frame-Options", "DENY")))
+        elif self.path == "/frames/xfo-denied":
+            self.reply(200, b"<script>parent.postMessage('XFO bypass', '*');</script>", "text/html",
+                       (("X-Frame-Options", "DENY"),))
+        elif self.path == "/frames/ancestors-denied":
+            self.reply(200, b"<script>parent.postMessage('frame-ancestors bypass', '*');</script>", "text/html",
+                       (("Content-Security-Policy", "frame-ancestors 'none'"),))
         elif self.path == "/redirect":
             self.reply(302, fields=(("Location", "/binary"),))
         elif self.path == "/binary":
@@ -234,9 +299,12 @@ def main():
                         help="also qualify the Lean dedicated worker entry feature")
     parser.add_argument("--worker-imports", action="store_true",
                         help="also qualify same-origin classic worker dependency loading")
+    parser.add_argument("--frames", action="store_true",
+                        help="qualify external iframe admission on an engine that can attach frames")
     args = parser.parse_args()
     with peer() as (other, cross_origin), peer() as (local, origin):
         local.cross_origin = cross_origin
+        other.allowed_ancestor = origin
         check(args.host, args.engine, origin + "/page",
               ["sync:reply", "xhr:sent via xhr", "bytes:0,255,42", "cors:denied",
                "preflight:preflight body"])
@@ -265,9 +333,17 @@ def main():
             expected.extend(("GET", path) for path in (
                 "/classic-import-page", "/classic/worker.js", "/classic/sandboxed.js", "/classic/startup.js",
                 "/classic/runtime.js", "/classic/redirect.js"))
-        if Counter(local.calls) != Counter(expected) or other.calls != [
-            ("GET", "/cors"), ("OPTIONS", "/preflight"), ("POST", "/preflight"),
-        ]:
+        other_expected = [("GET", "/cors"), ("OPTIONS", "/preflight"), ("POST", "/preflight")]
+        if args.frames:
+            check(args.host, args.engine, origin + "/frames/page", ["frame:same:marker", "frame:cross:true:true"])
+            check(args.host, args.engine, origin + "/frames/container", ["frame:container"])
+            expected.extend(("GET", path) for path in (
+                "/frames/page", "/frames/same", "/frames/redirect", "/frames/container", "/frames/blocked-redirect"))
+            other_expected.extend(("GET", path) for path in (
+                "/frames/allow", "/frames/xfo-denied", "/frames/ancestors-denied"))
+        if (Counter(local.calls) != Counter(expected)
+                or other.calls[:3] != other_expected[:3]
+                or Counter(other.calls[3:]) != Counter(other_expected[3:])):
             raise RuntimeError(f"unexpected fixture requests: {local.calls}, {other.calls}")
         print(json.dumps({"pageRequests": local.calls, "crossOriginRequests": other.calls}))
 
