@@ -1,5 +1,35 @@
 # BubbleWrap desktop migration checklist
 
+## 0.40.0 release candidate
+
+The candidate integrates the native browsing work from the signed Apple
+Silicon preview, the corrected external-confirmation test, and the later
+Lean download, Console toolbar, resource and launcher changes. The
+historical 0.39.0 audit below remains the baseline. These rows give the
+status of all 48 acceptance items for the new cut. A candidate implementation
+counts as verified only after its matching installed tests pass.
+
+| Baseline items | Included in the candidate | Remaining acceptance |
+| --- | --- | --- |
+| 1–4 | Lean scroll bounds, shifted hits, pending address, loading and Stop. AppKit sizes the initial window. | Physical trackpad and first-window replay, plus visible delayed redirects and tab changes during loading. |
+| 5–6 | Live title, separate tab state, open, switch, close, reopen, and Lean link gestures. | Visible Mac gesture and reopen replay, including modifier and middle clicks. |
+| 7–10 | Find, Home, Settings and per-tab Console with Lean toolbar routing. | Visible Mac input, Settings authority and provider controls, and a two-tab Console replay. |
+| 11–14 | Private bookmarks and history, address clipboard, page selection and Save Page, native downloads, About, search and View Source. | Guest LWS and legacy import, PDF, the remaining built-in pages, and visible slow, failed and colliding downloads. |
+| 15–19 | Ordinary link and Back, address and history controls, Lean HTTP/1.1, redirects, cookies, CSS and images. | Repeat visible Mac controls and refusal paths. Cookie persistence across compatible profiles, public-suffix behaviour and broader resources remain. |
+| 20–24 | Bundled-font query, backing-scale tests, independent generations and sessions. Earlier paired frames and full WPT have separate receipts. | Exact native typography and live-page survey, input latency, and paired WPT on this release. |
+| 25–28 | Canvas readback and the existing audio path. | End-to-end page WebGL, WebGPU, Canvas isolation and physical CoreAudio or media playback. |
+| 29–32 | Native form GET and POST, Lean click cancellation and live href, page Fetch/XHR, worker script imports and policy, progressive script-free images, and redirected CSS imports. | Trusted key-up, repeat and committed text, WebSockets, script-initiated tab windows and further resources requested by live DOM changes. |
+| 33–35 | Native exception diagnostics and the on-demand Lean accessibility tree through AppKit. | Visible multi-tab errors, CSS and SVG animation and VoiceOver navigation and actions. |
+| 36–40 | Keyboard scroll, horizontal history, Open File with a local grant, stored text zoom, live titles and Lean favicons. | Physical trackpad, Cocoa file-panel interactions and relative file coverage, EPUB and XML/XSLT, and visible favicon and zoom checks. |
+| 41–44 | Build identity, page selection, the native context menu, and one-shot external hand-off after explicit confirmation. | Exact startup and reduced-motion observation plus visible context-menu and confirmation replays. |
+| 45–48 | Native rustls, Lean resource decoding and final download admission, default Apple Silicon BubbleWrap launcher with a separate dev lane, and a Deno package guard. | Connection reuse and transport parity, comprehensive host traces, the remaining legacy build entries and packaged resource and failure tests. |
+
+Pre-merge evidence includes the signed preview's installed suite and its
+exact progressive-image replay. The new source also passes 36 ordinary Rust
+tests. The combined package still needs its own checks. [Signed preview](https://github.com/danbri/factoidal-builds/actions/runs/46580312380) ·
+[Image replay](https://github.com/danbri/factoidal-builds/actions/runs/46580940502) ·
+[Release note](20261201-foafnaut-0400-release.md)
+
 Compare the shipped Foafnaut 0.38.1 desktop host at [`bd0d78dd12ff`](https://github.com/danbri/factoidal-core/tree/bd0d78dd12ff727140262b5f88934c69d1f2d005) with the first BubbleWrap preview source at [`097edc2cd`](https://github.com/danbri/factoidal-core/tree/097edc2cdf7893543f945eb17fd34f64ad21d883) and the usability candidate at [`6ca980373`](https://github.com/danbri/factoidal-core/tree/6ca9803739738a1ad96ee65bc22319cb8d620160). The shipped desktop entry point reaches 39 TypeScript files and eight shared JavaScript files through tracked relative references. The source index below traces that path. The whole-tree inventory also covers tests, tools, declarations and files outside that path.
 
 ## Complete TypeScript source inventory
