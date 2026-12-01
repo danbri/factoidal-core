@@ -1,18 +1,20 @@
-//! The engine owns the snapshot. This module holds a profile lease while it
-//! reads the old bytes, calls the engine, and durably replaces the file.
+//! The privileged browser state uses a sealed in-process Guest lease.
+//! The previous native snapshot is read only for migration.
 
+use std::cell::OnceCell;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-use crate::engine::Session;
+use crate::{engine::Session, guest_profile::GuestProfile};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -22,6 +24,9 @@ const LIMIT: u64 = 16 * 1024 * 1024;
 #[derive(Clone)]
 pub struct ProfileStore {
     directory: PathBuf,
+    guest: Rc<OnceCell<std::result::Result<GuestProfile, String>>>,
+    #[cfg(test)]
+    snapshot_fixture: bool,
 }
 
 impl ProfileStore {
@@ -42,12 +47,50 @@ impl ProfileStore {
                 })?
                 .join("foafnaut")
         };
-        Some(Self {
-            directory: root.join("bubblewrap"),
-        })
+        let root = if root.is_absolute() {
+            root
+        } else {
+            std::env::current_dir().ok()?.join(root)
+        };
+        Some(Self::at(root.join("bubblewrap")))
+    }
+
+    fn at(directory: PathBuf) -> Self {
+        Self {
+            directory,
+            guest: Rc::new(OnceCell::new()),
+            #[cfg(test)]
+            snapshot_fixture: false,
+        }
+    }
+
+    fn guest(&self, page: &Session<'_>) -> Result<&GuestProfile> {
+        let opened = self.guest.get_or_init(|| {
+            (|| -> Result<GuestProfile> {
+                let lease = self.take_lease()?;
+                let previous = self.read()?;
+                GuestProfile::open(page.native_library(), &self.directory, lease, &previous)
+            })()
+            .map_err(|error| format!("Guest profile unavailable. Previous data kept: {error}"))
+        });
+        opened.as_ref().map_err(|error| error.clone().into())
     }
 
     pub fn transact(&self, page: &mut Session<'_>, mut request: Value) -> Result<Value> {
+        #[cfg(test)]
+        if self.snapshot_fixture {
+            return self.transact_snapshot_fixture(page, request);
+        }
+        request["op"] = json!("stateProfile");
+        self.guest(page)?.request(request)
+    }
+
+    #[cfg(test)]
+    fn transact_snapshot_fixture(
+        &self,
+        page: &mut Session<'_>,
+        mut request: Value,
+    ) -> Result<Value> {
         let lease = self.take_lease()?;
         let source = self.read()?;
         request["op"] = json!("stateProfile");
@@ -67,8 +110,18 @@ impl ProfileStore {
     }
 
     pub fn search(&self, page: &mut Session<'_>, mut request: Value) -> Result<Value> {
-        let _lease = self.take_lease()?;
-        request["snapshot"] = json!(self.read()?);
+        #[cfg(test)]
+        if self.snapshot_fixture {
+            let _lease = self.take_lease()?;
+            request["snapshot"] = json!(self.read()?);
+            request["state"] = json!(true);
+            return page.call("", &request, [1, 1]);
+        }
+        let mut response = self.guest(page)?.request(json!({"op":"stateSnapshot"}))?;
+        let Value::String(snapshot) = response["snapshot"].take() else {
+            return Err("Guest did not return a browser profile snapshot".into());
+        };
+        request["snapshot"] = json!(snapshot);
         request["state"] = json!(true);
         page.call("", &request, [1, 1])
     }
@@ -144,6 +197,7 @@ impl ProfileStore {
         read_snapshot(&self.directory.join("state.json"))
     }
 
+    #[cfg(test)]
     fn replace(&self, snapshot: &str) -> Result<()> {
         replace_snapshot(&self.directory, "state.json", snapshot)
     }
@@ -310,7 +364,10 @@ mod tests {
                 std::process::id()
             ));
             DirBuilder::new().mode(0o700).create(&directory)?;
-            Ok(Self(ProfileStore { directory }))
+            Ok(Self(ProfileStore {
+                snapshot_fixture: true,
+                ..ProfileStore::at(directory)
+            }))
         }
     }
 
@@ -327,9 +384,7 @@ mod tests {
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let parent = TemporaryProfile::create()?;
         let root = &parent.0.directory;
-        let store = ProfileStore {
-            directory: root.join("bubblewrap"),
-        };
+        let store = ProfileStore::at(root.join("bubblewrap"));
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         let wire = format!(
             "3\nold;legacy;a.example;/;1;1;{};0;2\nsession;transient;a.example;/;1;0;;1;2\nexpired;stale;a.example;/;1;0;{};2;2\n",
@@ -450,6 +505,44 @@ mod tests {
                 "<meta charset=windows-1252><p>À</p>"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the renderer with the production Guest ABI"]
+    fn packaged_guest_attaches_and_keeps_the_pre_migration_profile() -> Result<()> {
+        use crate::engine::Engine;
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(std::path::Path::new(&library))?;
+        let mut session = engine.session()?;
+        let previous = TemporaryProfile::create()?;
+        let directory = &previous.0.directory;
+        let old_url = "https://example.org/legacy";
+        previous.0.transact(
+            &mut session,
+            json!({"action":"bookmark","url":old_url,"title":"Legacy bookmark"}),
+        )?;
+        let snapshot_before = fs::read(directory.join("state.json"))?;
+        {
+            let guest = ProfileStore::at(directory.clone());
+            let read = guest.transact(&mut session, json!({"action":"read"}))?;
+            assert_eq!(read["bookmarks"][0]["url"], old_url);
+            let contended = ProfileStore::at(directory.clone());
+            let error = contended
+                .transact(
+                    &mut session,
+                    json!({"action":"bookmark","url":"https://example.org/refused"}),
+                )
+                .unwrap_err();
+            assert!(error.to_string().contains("Previous data kept"));
+            assert_eq!(fs::read(directory.join("state.json"))?, snapshot_before);
+            guest.visit(&mut session, old_url, "Guest visit", "")?;
+        }
+        let reopened = ProfileStore::at(directory.clone());
+        let read = reopened.transact(&mut session, json!({"action":"read"}))?;
+        assert_eq!(read["bookmarks"][0]["title"], "Legacy bookmark");
+        assert_eq!(read["visits"], 1);
+        assert_eq!(fs::read(directory.join("state.json"))?, snapshot_before);
         Ok(())
     }
 

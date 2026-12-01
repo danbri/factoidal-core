@@ -298,6 +298,10 @@ impl Session<'_> {
         self.handle
     }
 
+    pub(crate) fn native_library(&self) -> &Library {
+        &self.engine.library
+    }
+
     pub(crate) fn script_mode(&self) -> std::cell::Ref<'_, String> {
         self.engine.script_mode()
     }

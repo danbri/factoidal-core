@@ -5,6 +5,7 @@ mod download;
 mod engine;
 mod favicon;
 mod gpu;
+mod guest_profile;
 mod http1;
 mod navigation;
 mod network;
