@@ -17,6 +17,11 @@ private def maxCookies : Nat := 1024
 private def bound (jar : Cookies.Jar) : Cookies.Jar :=
   { jar with cookies := jar.cookies.drop (jar.cookies.length - maxCookies) }
 
+private theorem mem_bound {jar : Cookies.Jar} {cookie : Cookies.Cookie}
+    (h : cookie ∈ (bound jar).cookies) : cookie ∈ jar.cookies := by
+  change cookie ∈ jar.cookies.drop (jar.cookies.length - maxCookies) at h
+  exact List.mem_of_mem_drop h
+
 /-- Read or write the desktop profile in the existing cookie-jar format.
 Session and expired entries are dropped before applying the native jar bound. -/
 def persistentWireJar (wire : String) (now : Nat) : Cookies.Jar :=
@@ -28,7 +33,9 @@ Does not say: Where or when the host writes the resulting jar. -/
 theorem persistentWireJar_no_session (wire : String) (now : Nat) (c : Cookies.Cookie)
     (h : c ∈ (persistentWireJar wire now).cookies) :
     c.expires.isSome = true ∧ Cookies.expired c now = false := by
-  exact Cookies.persistent_no_session _ now c (List.mem_of_mem_drop h)
+  let restored := Cookies.Jar.ofWire wire
+  change c ∈ (bound (restored.persistent now)).cookies at h
+  exact Cookies.persistent_no_session restored now c (mem_bound (jar := restored.persistent now) h)
 
 #print axioms persistentWireJar_no_session
 
