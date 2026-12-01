@@ -1013,14 +1013,19 @@ def profileTransaction (request : Json) : Except String String := do
   | _ => false
 
 #print axioms themeCommand_untrusted
-#guard let original : Settings := {theme := "arcade", scripts := "quickjs", textZoom := 175}
+#guard let original : Settings := {theme := "arcade", scripts := "quickjs", textZoom := 175, encoding := "Shift_JIS"}
   let snapshot := profileSnapshot [(settingsPath, original.doc.toString)]
   let write := profileTransaction (.object [("action", .string "textZoom"), ("textZoom", num 265),
     ("textZoomUnit", num 200), ("snapshot", .string snapshot)])
   match write.toOption >>= parse >>= (·.field? "snapshot") with
   | some (.string saved) =>
-    (profileTransaction (.object [("action", .string "desktopSettingsRead"), ("snapshot", .string saved)])).toOption ==
-      some (Json.object [themeShell "arcade", ("textZoom", num 265), ("textZoomUnit", num 200)]).toString &&
+    let response := (profileTransaction (.object [("action", .string "desktopSettingsRead"),
+      ("snapshot", .string saved)])).toOption >>= parse
+    (response >>= (·.field? "shell") >>= (·.getString? "theme")) == some "arcade" &&
+    (response >>= (·.field? "textZoom")) == some (num 265) &&
+    (response >>= (·.field? "textZoomUnit")) == some (num 200) &&
+    (response >>= (·.getString? "scripts")) == some "bubblepop" &&
+    (response >>= (·.getString? "encoding")) == some "Shift_JIS" &&
     ((readProfile saved).toOption.bind (·.lookup settingsPath) >>= parse).map
       (fun json => let next := Settings.ofDoc json; (next.theme, next.scripts)) == some ("arcade", "quickjs")
   | _ => false
