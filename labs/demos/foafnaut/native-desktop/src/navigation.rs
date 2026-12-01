@@ -313,6 +313,18 @@ impl Browser {
         Some(shell)
     }
 
+    pub fn pointer_at(&self, page: &mut Session<'_>, point: [i32; 2]) -> Result<i32> {
+        let mut request = json!({"op":"nativeCursor","frame":self.link_frame,"width":self.viewport[0],
+                "x":point[0],"y":point[1]});
+        if let Some(shell) = self.displayed_shell() {
+            request["shell"] = shell;
+        }
+        let reply = page.call("", &request, [1, 1])?;
+        Ok(i32::try_from(
+            reply["cursor"].as_i64().ok_or("missing native cursor")?,
+        )?)
+    }
+
     pub fn prepare_archive(&mut self, url: &str) -> u64 {
         let scroll = self.displayed_scroll;
         self.navigation = Value::Null;

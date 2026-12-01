@@ -1877,6 +1877,7 @@ fn show_document<'a>(
     let mut down = false;
     let mut popup_release = false;
     let mut last_pointer = None;
+    let mut cursor_position = None;
     let mut frame = 0u64;
     let mut queued_releases = Vec::new();
     let mut queued_wheel = None;
@@ -2073,6 +2074,9 @@ fn show_document<'a>(
             let presented = gpu.present(engine, scene)?;
             if presented && let Some(browser) = browser.as_mut() {
                 browser.shown(link_frame, size);
+                if let Some(point) = cursor_position {
+                    window.set_cursor(browser.pointer_at(page, point)?);
+                }
                 if console.view.is_none()
                     && let Some(icon) = icon
                 {
@@ -2184,6 +2188,19 @@ fn show_document<'a>(
                 continue;
             }
             let window_lost_focus = event.kind == 14 && *keys_held;
+            if event.kind == 14 {
+                cursor_position = None;
+                window.set_cursor(0);
+            }
+            if event.kind == 3
+                && let Some(browser) = browser.as_ref()
+            {
+                let point = [event.a, event.b];
+                if cursor_position != Some(point) {
+                    window.set_cursor(browser.pointer_at(page, point)?);
+                    cursor_position = Some(point);
+                }
+            }
             if event.kind == 6 {
                 return Ok(());
             }
@@ -4156,6 +4173,9 @@ mod tests {
             b,
             ..Event::default()
         };
+        assert_eq!(browser.pointer_at(&mut page, [140, 22])?, 2);
+        assert_eq!(browser.pointer_at(&mut page, [5, y + 10])?, 1);
+        assert_eq!(browser.pointer_at(&mut page, [400, y + 120])?, 0);
         let original = browser.shell();
         let address = browser.popup_menu(&mut page, url, url, &right(140, 22))?;
         assert_eq!(address.labels(), ["Copy address"]);
@@ -5672,6 +5692,7 @@ throw new Error('startup fixture');
             .as_u64()
             .ok_or("missing scrolled link frame")?;
         assert!(page.native_link_hit(before_frame, x, y)?["href"].is_null());
+        assert_eq!(browser.pointer_at(&mut page, [x, y])?, 0);
         assert_eq!(
             page.native_link_hit(after_frame, x, y)?["href"],
             "https://example.net/"
@@ -5681,6 +5702,7 @@ throw new Error('startup fixture');
         assert_eq!(browser.displayed_shell().unwrap()["scroll"], 0);
         browser.shown(after_frame, SIZE);
         assert_eq!(browser.displayed_shell().unwrap()["scroll"], position);
+        assert_eq!(browser.pointer_at(&mut page, [x, y])?, 1);
         let top = frame_with_shell(
             &mut page,
             &document,

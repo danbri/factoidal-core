@@ -48,6 +48,8 @@ pub struct Window {
     wait: unsafe extern "C" fn(f64) -> i32,
     show: unsafe extern "C" fn(),
     title: unsafe extern "C" fn(*const c_char),
+    cursor: unsafe extern "C" fn(i32),
+    shown_cursor: std::cell::Cell<i32>,
     hide: unsafe extern "C" fn(),
     #[cfg(target_os = "macos")]
     history: unsafe extern "C" fn(i32, i32),
@@ -79,6 +81,7 @@ impl Window {
 
         let create = function!(c"ng_create", unsafe extern "C" fn(u32, u32) -> *mut c_void);
         let set_title = function!(c"ng_set_title", unsafe extern "C" fn(*const c_char));
+        let set_cursor = function!(c"ng_set_cursor", unsafe extern "C" fn(i32));
         let pump = function!(c"ng_pump", unsafe extern "C" fn());
         let next = function!(c"ng_next_event", unsafe extern "C" fn(*mut Event) -> i32);
         let wait = function!(c"ng_wait_event", unsafe extern "C" fn(f64) -> i32);
@@ -184,6 +187,8 @@ impl Window {
             wait,
             show,
             title: set_title,
+            cursor: set_cursor,
+            shown_cursor: std::cell::Cell::new(0),
             hide,
             #[cfg(target_os = "macos")]
             history,
@@ -335,6 +340,13 @@ impl Window {
         let title = native_title(title);
         // SAFETY: the bridge copies the live, NUL-terminated string on the main thread.
         unsafe { (self.title)(title.as_ptr()) };
+    }
+
+    pub fn set_cursor(&self, code: i32) {
+        if self.shown_cursor.replace(code) != code {
+            // SAFETY: the platform cursor bridge is called on the window thread.
+            unsafe { (self.cursor)(code) };
+        }
     }
 
     pub fn set_history(&self, back: bool, forward: bool) {
