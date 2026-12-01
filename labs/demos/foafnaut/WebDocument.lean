@@ -1050,6 +1050,21 @@ private def points (j : JSON.Json) : Except String (Float × Float × Float × F
   let .array [ax,ay,fx,fy] := j | throw "selection must be all or four numbers"
   return (← float ax,← float ay,← float fx,← float fy)
 
+private def nativePrintPaper (request : JSON.Json) : Except String String := do
+  let some (.array [width,height,left,right,top,bottom]) := request.field? "paper" |
+    throw "print paper requires a size and four margins"
+  let sizes ← [width,height,left,right,top,bottom].mapM float
+  if sizes.any (fun n => !n.isFinite || n < 0) then throw "invalid print paper geometry"
+  let [w,h,l,r,t,b] := sizes | throw "print paper requires a size and four margins"
+  let pointWidth := w - l - r
+  let pointHeight := h - t - b
+  if pointWidth ≤ 0 || pointHeight ≤ 0 then throw "print margins leave no printable area"
+  let num := fun (n : Nat) => JSON.Json.number (toString n)
+  return (JSON.Json.object [("width", num (WebPrint.rasterDimension pointWidth)),
+    ("height", num (WebPrint.rasterDimension pointHeight)),
+    ("pointWidth", .number (toString pointWidth)), ("pointHeight", .number (toString pointHeight)),
+    ("textScalePercent", num 150)]).toString
+
 private def selection (request : JSON.Json) : Except String (Option WebSelection.Selection) :=
   match request.field? "selection" with
   | none => pure none
@@ -1370,6 +1385,7 @@ private def windowImageFixture : JSON.Json :=
 /-- Input decisions need no document, so they do not parse one. -/
 private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : String) (request : JSON.Json) : ExceptT String M (Option String) := do
   if op == "textZoom" then return some (← textZoomAnswer request)
+  if op == "nativePrintPaper" then return some (← nativePrintPaper request)
   if op == "restoreTextZoom" then
     let percent ← scalePercent request
     let restored := WebSelection.scaleAtUnit percent (natField request "textZoomUnit") (zoomUnit request)
@@ -5209,6 +5225,9 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     let styles ← Rendering.CSS.computeFor laid.treeScope dom sheet
     let content := WebPrint.contentHeight boxes
     let pages := WebPrint.paginate (WebPrint.pieces dom sheet styles boxes) content height
+    if request.field? "nativePrint" == some (.bool true) &&
+        !WebPrint.nativeRasterFits width height pages.length then
+      throw "the printed document exceeds the native raster budget"
     let number := fun (n : Nat) => JSON.Json.number (toString n)
     return ((JSON.Json.object [("contentHeight",number content),
       ("pages",.array (pages.map fun (top,rows) => .array [number top,number rows]))]).toString,#[])

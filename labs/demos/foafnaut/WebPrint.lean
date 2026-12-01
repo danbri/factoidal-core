@@ -30,6 +30,35 @@ structure Piece where
 /-- A document prints at most this many pages. -/
 def maxPages : Nat := 200
 
+/-- The desktop print raster uses the 0.38 resolution of two device pixels per point. -/
+def rasterDimension (points : Float) : Nat :=
+  max 1 (min 4096 ((points * 2).round.toUInt32.toNat))
+
+theorem rasterDimension_bounds (points : Float) :
+    1 ≤ rasterDimension points ∧ rasterDimension points ≤ 4096 := by
+  unfold rasterDimension
+  constructor
+  · exact Nat.le_max_left _ _
+  · omega
+
+/-- At most 256 MiB of RGBA is passed to one native print operation. -/
+def nativeRasterBudget : Nat := 256 * 1024 * 1024
+
+def nativeRasterFits (width height pages : Nat) : Bool :=
+  decide (width * height * 4 * pages ≤ nativeRasterBudget)
+
+theorem nativeRasterFits_bound (width height pages : Nat)
+    (h : nativeRasterFits width height pages = true) :
+    width * height * 4 * pages ≤ nativeRasterBudget := by
+  simpa [nativeRasterFits] using h
+
+#guard rasterDimension 523 == 1046 && rasterDimension 770 == 1540
+#guard rasterDimension 9000 == 4096
+#guard nativeRasterFits 1046 1540 12 && !nativeRasterFits 4096 4096 5
+
+#print axioms rasterDimension_bounds
+#print axioms nativeRasterFits_bound
+
 /-- The page edge for a page from row `top` that can go down to row `limit`: the
 lowest of `limit` and the tops of boxes on the page, that no kept box crosses.
 `top` when there is none. -/
