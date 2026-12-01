@@ -42,7 +42,7 @@ impl Download {
         }
     }
 
-    pub fn save(self) -> io::Result<()> {
+    pub fn save(self) -> io::Result<PathBuf> {
         let (path, count) = match self.data {
             Data::Buffered(bytes) => (
                 write_download(&downloads_directory()?, &self.name, &bytes)?,
@@ -55,7 +55,7 @@ impl Download {
             "{}",
             serde_json::json!({"type":"foafnaut-native-download","url":self.url,"path":path,"bytes":count})
         );
-        Ok(())
+        Ok(path)
     }
 
     #[cfg(test)]
@@ -270,6 +270,14 @@ mod tests {
             assert_eq!(failed.save().unwrap_err().raw_os_error(), os_error);
             assert_eq!(fs::read(directory.join("data.bin"))?, b"existing");
             assert_eq!(fs::read_dir(&directory)?.count(), 3);
+
+            let mut pending =
+                DownloadWriter::start(Some(&directory), "data.bin".into(), url.into())?;
+            pending.chunk(b"complete")?;
+            let saved = pending.finish().save()?;
+            assert_eq!(saved, directory.join("data (3).bin"));
+            assert_eq!(fs::read(saved)?, b"complete");
+            assert_eq!(fs::read_dir(&directory)?.count(), 4);
             Ok(())
         })();
         fs::remove_dir_all(&directory)?;

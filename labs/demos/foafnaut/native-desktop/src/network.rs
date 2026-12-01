@@ -209,12 +209,22 @@ async fn finish_stream(
                 Ok(writer) => writer,
                 Err(error) => return Ok(Navigation::Download(Download::failed(name, url, error))),
             };
-            while let Some(chunk) = body.chunk().await? {
+            loop {
+                let chunk = match body.chunk().await {
+                    Ok(Some(chunk)) => chunk,
+                    Ok(None) => return Ok(Navigation::Download(writer.finish())),
+                    Err(error) => {
+                        let error = error.downcast::<std::io::Error>().map_or_else(
+                            |error| std::io::Error::other(error.to_string()),
+                            |error| *error,
+                        );
+                        return Ok(Navigation::Download(writer.fail(error)));
+                    }
+                };
                 if let Err(error) = writer.chunk(&chunk) {
                     return Ok(Navigation::Download(writer.fail(error)));
                 }
             }
-            Ok(Navigation::Download(writer.finish()))
         }
         DownloadDecision::Refuse { reason } => Err(reason.into()),
     }
@@ -572,14 +582,14 @@ mod tests {
             assert!(!directory.join("wrong.bin").exists());
             assert_eq!(std::fs::read_dir(&directory)?.count(), 1);
             std::fs::write(directory.join("out.bin"), b"existing")?;
-            download.save()?;
+            assert_eq!(download.save()?, directory.join("out (1).bin"));
             assert_eq!(std::fs::read(directory.join("out.bin"))?, b"existing");
             assert_eq!(
                 std::fs::read(directory.join("out (1).bin"))?,
                 [0, 255, 0, 42]
             );
             assert_eq!(std::fs::read_dir(&directory)?.count(), 2);
-            let failed = pollster::block_on(stream_navigation(
+            let Navigation::Download(failed) = pollster::block_on(stream_navigation(
                 &mut session,
                 &binding,
                 &worker,
@@ -587,12 +597,14 @@ mod tests {
                 "",
                 false,
                 Some(&directory),
-            ));
-            assert!(
-                failed
-                    .err()
-                    .is_some_and(|e| e.to_string().contains("truncated"))
-            );
+            ))?
+            else {
+                return Err("the incomplete attachment lost its download outcome".into());
+            };
+            assert_eq!(failed.name, "partial.bin");
+            assert_eq!(failed.url, url("/truncated"));
+            assert_eq!(std::fs::read_dir(&directory)?.count(), 2);
+            assert!(failed.save().unwrap_err().to_string().contains("truncated"));
             assert_eq!(std::fs::read_dir(&directory)?.count(), 2);
             let Navigation::Page(missing) = pollster::block_on(stream_navigation(
                 &mut session,
@@ -621,7 +633,7 @@ mod tests {
             };
             assert_eq!(ambiguous.bytes, b"body");
             assert_eq!(std::fs::read_dir(&directory)?.count(), 2);
-            let too_big = pollster::block_on(stream_navigation(
+            let Navigation::Download(too_big) = pollster::block_on(stream_navigation(
                 &mut session,
                 &binding,
                 &worker,
@@ -629,11 +641,18 @@ mod tests {
                 "",
                 false,
                 Some(&directory),
-            ));
+            ))?
+            else {
+                return Err("the oversized attachment lost its download outcome".into());
+            };
+            assert_eq!(too_big.name, "oversize");
+            assert_eq!(too_big.url, url("/oversize"));
             assert!(
                 too_big
-                    .err()
-                    .is_some_and(|e| e.to_string().contains("bodyLimit"))
+                    .save()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("bodyLimit")
             );
             assert_eq!(std::fs::read_dir(&directory)?.count(), 2);
             Ok(())
