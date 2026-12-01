@@ -581,6 +581,19 @@ private def linkTo (url title : String) : String :=
   let shown := if title.isEmpty then url else title
   if safeHref url then s!"<a href=\"{escape url}\">{escape shown}</a>" else escape shown
 
+/-- The direct resource container each profile page needs. -/
+def pageResources (page : String) : Option (String × Kind) :=
+  match page with
+  | "bookmarks" => some (bookmarksDir, .bookmark)
+  | "history" => some (historyDir, .history)
+  | _ => none
+
+theorem bookmarksPage_only_bookmarks : pageResources "bookmarks" = some (bookmarksDir, .bookmark) := rfl
+theorem historyPage_only_history : pageResources "history" = some (historyDir, .history) := rfl
+
+#print axioms bookmarksPage_only_bookmarks
+#print axioms historyPage_only_history
+
 /-- Shown on a page at most. -/
 def pageLimit : Nat := 200
 
@@ -732,22 +745,24 @@ def op (name : String) (request : Json) : Except String (Option String) := do
           let url := str t "url"; if url.isEmpty then none else some ({ url, title := str t "title", scroll := natField t "scroll" } : Tab)
       | _ => []
     return some (write base sessionPath (sessionDoc tabs (natField request "active") now).toString)
-  if name == "stateRead" || name == "statePage" then
+  if name == "statePage" then
+    let which := str request "page"
+    let some (_, kind) := pageResources which | throw s!"statePage: no page {which}"
+    let docs := (pairs request "resources").filterMap fun (path, body) =>
+      if kindOf path == kind then parse body else none
+    let whereStored := str request "where" "this browser"
+    if kind == .bookmark then
+      return some (Json.object [("source", .string (bookmarksPage (docs.filterMap Bookmark.ofDoc) whereStored
+        (request.field? "localProfile" != some (.bool true)))), ("title", .string "Bookmarks")]).toString
+    return some (Json.object [("source", .string (historyPage (docs.flatMap visits) whereStored)),
+      ("title", .string "History")]).toString
+  if name == "stateRead" then
     let rs := pairs request "resources"
     let docs := rs.filterMap fun (p, b) => (parse b).map (p, ·)
     let marks := docs.filterMap fun (p, j) => if kindOf p == .bookmark then Bookmark.ofDoc j else none
     let vs := (docs.filter (kindOf ·.1 == .history)).flatMap (visits ·.2)
     let settings := (docs.lookup settingsPath).map Settings.ofDoc
     let session := docs.lookup sessionPath
-    if name == "statePage" then
-      let whereStored := str request "where" "this browser"
-      let which := str request "page"
-      if which == "bookmarks" then
-        return some (Json.object [("source", .string (bookmarksPage marks whereStored
-          (request.field? "localProfile" != some (.bool true)))), ("title", .string "Bookmarks")]).toString
-      if which == "history" then
-        return some (Json.object [("source", .string (historyPage vs whereStored)), ("title", .string "History")]).toString
-      throw s!"statePage: no page {which}"
     let live := marks.filter (!·.deleted)
     return some (Json.object [
       ("bookmarks", .array (live.map fun b => .object [("url", .string b.url), ("title", .string b.title),
