@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.41.0 (2026-12-01)
+
+- Foafnaut opens the bundled start page on ordinary launch and restores the SPARQL planner and Wasm demos.
+- The desktop launcher uses BubbleWrap. Lean routes navigation and supplies the default encoding control in Settings.
+- The native browser carries trusted keyboard phases to Lean and uses the presented frame for pointer hit testing.
+
 ## 0.40.0 (2026-12-01)
 
 - Foafnaut selects BubbleWrap by default on Apple Silicon. The local native development package has its own `--bleeding-edge` command.
