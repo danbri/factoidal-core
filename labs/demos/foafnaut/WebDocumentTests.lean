@@ -227,35 +227,9 @@ private def historyField' (request : List (String × JSON.Json)) (key : String) 
   let output ← (WebDocument.run "" (json request) 1 1).toOption
   let (value,_) ← (JSON.parseJsonText output).toOption
   value.field? key
-private def downloadRequest (fields : List (String × JSON.Json)) : List (String × JSON.Json) :=
-  [("op",.string "download"),("url",.string "https://a.test/report"),("contentType",.string "text/html")] ++ fields
-
-private def dispositionField (name value : String) : JSON.Json := .array [.string name,.string value]
-
-private def downloadHeaders (status : String) (fields : List JSON.Json) : List (String × JSON.Json) :=
-  downloadRequest [("status",.number status),("headers",.array fields)]
-
-#guard historyField' (downloadRequest [("disposition", .string "attachment; filename=old.html")])
+#guard historyField' [("op",.string "download"),("url",.string "https://a.test/report"),
+    ("contentType",.string "text/html"),("disposition",.string "attachment; filename=old.html")]
   "name" == some (.string "old.html")
-#guard historyField' (downloadHeaders "200" []) "action" == some (.string "show")
-#guard historyField' (downloadHeaders "200" [dispositionField "Content-Disposition" "attachment; filename=a.html"])
-  "name" == some (.string "a.html")
-#guard historyField' (downloadHeaders "404" [
-    dispositionField "Content-Disposition" "inline", dispositionField "content-disposition" "attachment"])
-  "action" == some (.string "show")
-#guard historyField' (downloadHeaders "200" [
-    dispositionField "Content-Disposition" "inline", dispositionField "content-disposition" "attachment"])
-  "action" == some (.string "show")
-#guard historyField' (downloadHeaders "200" [
-    dispositionField "Content-Disposition" "attachment", dispositionField "content-disposition" "inline"])
-  "action" == some (.string "show")
-
-private def downloadRefusal (fields : List JSON.Json) : Option String :=
-  match WebDocument.run "" (json (downloadHeaders "200" fields)) 1 1 with
-  | .error message => some message
-  | .ok _ => none
-
-#guard downloadRefusal [.string "not a header pair"] == some "download: invalid response header field"
 
 private def menu (number : Nat) (percent : Nat := 100) : Option String :=
   (WebDocument.run "" (json [("op",.string "command"),("command",.number (toString number)),("textScalePercent",.number (toString percent))]) 1 1).toOption
@@ -1173,8 +1147,44 @@ private def navAnswer (tab : Net.Navigation.Table) (answer : JSON.Json) :=
     ("headers",.array [.array [.string "Content-Type",.string "text/html"]])])
   match (JSON.parseJson? out).bind (·.field? "done") with
   | some d => d.field? "status" == some (.number "200") && d.field? "type" == some (.string "text/html") &&
-      d.field? "url" == some (.string "https://a.example/")
+      d.field? "url" == some (.string "https://a.example/") && (d.field? "download").isNone
   | none => false
+private def nativeNavAnswer (tab : Net.Navigation.Table) (answer : JSON.Json) :=
+  WebDocument.navigationOp tab (json [("action",.string "answer"),("id",.number "1"),
+    ("nativeDownload",.bool true),("answer",answer)])
+
+private def downloadFields (headers : List (String × String)) : JSON.Json :=
+  .array (headers.map fun (name, value) => .array [.string name,.string value])
+
+private def finalDownload (status contentType : String) (headers : List (String × String)) :
+    Option JSON.Json := do
+  let (tab, _) := navStart [("url",.string "https://a.example/report"),("tor",.bool true)]
+  let (_, reply) := nativeNavAnswer tab (json [("status",.number status),
+    ("headers",downloadFields (("Content-Type",contentType) :: headers))])
+  let done ← (JSON.parseJson? reply).bind (·.field? "done")
+  done.field? "download"
+
+private def attachment := ("Content-Disposition","attachment; filename=other.html")
+private def inlineDisposition := ("content-disposition","inline")
+#guard finalDownload "200" "text/html" [] == some (json [("action",.string "show")])
+#guard finalDownload "200" "text/html" [attachment] ==
+  some (json [("action",.string "save"),("name",.string "other.html")])
+#guard finalDownload "200" "text/html" [attachment,inlineDisposition] ==
+  some (json [("action",.string "show")])
+#guard finalDownload "200" "application/octet-stream" [inlineDisposition,attachment] ==
+  some (json [("action",.string "save"),("name",.string "report")])
+#guard finalDownload "404" "text/html" [attachment] == some (json [("action",.string "show")])
+#guard (finalDownload "300" "text/html" [attachment]).bind (·.field? "action") == some (.string "refuse")
+#guard
+  let (tab, _) := navStart [("url",.string "https://a.example/start"),("tor",.bool true)]
+  let (tab, redirected) := nativeNavAnswer tab (json [("status",.number "302"),
+    ("headers",downloadFields [("Location","/report"),attachment])])
+  let (_, final) := nativeNavAnswer tab (json [("status",.number "200"),
+    ("headers",downloadFields [("Content-Type","text/html")])])
+  (JSON.parseJson? redirected).any (fun reply => (reply.field? "wire").isSome && (reply.field? "done").isNone) &&
+    (((JSON.parseJson? final).bind (·.field? "done")).bind (·.field? "download")) ==
+      some (json [("action",.string "show")])
+
 -- subresource start with "tor": true gives a tor wire, in the document's partition
 #guard
   let (_, _, out) := WebDocument.subresourceOp {} (json [("action",.string "start"),("kind",.string "image"),
