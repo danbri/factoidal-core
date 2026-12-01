@@ -42,11 +42,11 @@ pub struct Fetched {
 enum DownloadDecision {
     Show,
     Save { name: String },
+    Refuse { reason: String },
 }
 
 struct Transfer {
     fetched: Fetched,
-    head: Value,
     done: Value,
 }
 
@@ -78,47 +78,27 @@ pub async fn navigation(
         background,
     )
     .await?;
-    classify_navigation(session, transfer)
+    classify_navigation(transfer)
 }
 
-fn classify_navigation(
-    session: &mut Session<'_>,
-    transfer: Transfer,
-) -> Result<Navigation<Fetched>> {
-    let Transfer {
-        fetched,
-        head,
-        done,
-    } = transfer;
-    let no_headers = Value::Array(Vec::new());
-    let headers = if head.is_null() {
-        &no_headers
-    } else {
-        &head["headers"]
-    };
-    match download_decision(session, &done, headers)? {
+fn classify_navigation(transfer: Transfer) -> Result<Navigation<Fetched>> {
+    let Transfer { fetched, done } = transfer;
+    match download_decision(&done)? {
         DownloadDecision::Show => Ok(Navigation::Page(fetched)),
         DownloadDecision::Save { name } => Ok(Navigation::Download(Download::buffered(
             name,
             fetched.url,
             fetched.bytes,
         ))),
+        DownloadDecision::Refuse { reason } => Err(reason.into()),
     }
 }
 
-fn download_decision(
-    session: &mut Session<'_>,
-    done: &Value,
-    headers: &Value,
-) -> Result<DownloadDecision> {
-    Ok(serde_json::from_value(session.call(
-        "",
-        &json!({
-            "op":"download","url":done["url"],"contentType":done["type"],
-            "status":done["status"],"headers":headers
-        }),
-        [1, 1],
-    )?)?)
+fn download_decision(done: &Value) -> Result<DownloadDecision> {
+    let effect = done
+        .get("download")
+        .ok_or("navigation reply has no download effect")?;
+    Ok(DownloadDecision::deserialize(effect)?)
 }
 
 async fn stream_navigation(
@@ -141,14 +121,10 @@ async fn stream_navigation(
         }
         if let Some(done) = answer.get("done") {
             let inline = inline_document(done, MAX_DOCUMENT)?;
-            return classify_navigation(
-                session,
-                Transfer {
-                    fetched: inline,
-                    head: Value::Null,
-                    done: done.clone(),
-                },
-            );
+            return classify_navigation(Transfer {
+                fetched: inline,
+                done: done.clone(),
+            });
         }
         let id = answer["id"].as_u64().ok_or("transfer result has no ID")?;
         if Instant::now() >= deadline {
@@ -159,15 +135,15 @@ async fn stream_navigation(
             .await
         {
             Ok(socket_http1::StreamStart::Resolve(head)) => {
-                answer = navigation_answer(session, id, &head)?;
+                answer = transfer_answer(session, "navigation", id, head)?;
             }
             Ok(socket_http1::StreamStart::Head { response, body }) => {
                 let head = json!({
                     "id":response.id,"status":response.status,"statusText":response.status_text,"headers":response.headers,
                 });
-                answer = navigation_answer(session, id, &head)?;
+                answer = transfer_answer(session, "navigation", id, head)?;
                 if let Some(done) = answer.get("done") {
-                    let decision = download_decision(session, done, &head["headers"])?;
+                    let decision = download_decision(done)?;
                     return finish_stream(body, done, decision, directory).await;
                 }
                 // A redirect/refusal discards the old codec continuation and closes its socket.
@@ -179,7 +155,7 @@ async fn stream_navigation(
                 } else {
                     json!({"id":id,"status":0})
                 };
-                answer = navigation_answer(session, id, &failure)?;
+                answer = transfer_answer(session, "navigation", id, failure)?;
             }
         }
     }
@@ -193,8 +169,17 @@ async fn stream_navigation(
     Err("transfer exceeded the host time or step limit".into())
 }
 
-fn navigation_answer(session: &mut Session<'_>, id: u64, head: &Value) -> Result<Value> {
-    session.call_network(json!({"op":"navigation","action":"answer","id":id,"answer":head}))
+fn transfer_answer(
+    session: &mut Session<'_>,
+    operation: &str,
+    id: u64,
+    head: Value,
+) -> Result<Value> {
+    let mut request = json!({"op":operation,"action":"answer","id":id,"answer":head});
+    if operation == "navigation" {
+        request["nativeDownload"] = json!(true);
+    }
+    session.call_network(request)
 }
 
 async fn finish_stream(
@@ -231,6 +216,7 @@ async fn finish_stream(
             }
             Ok(Navigation::Download(writer.finish()))
         }
+        DownloadDecision::Refuse { reason } => Err(reason.into()),
     }
 }
 
@@ -288,7 +274,6 @@ async fn fetch(
     start["action"] = json!("start");
     let mut answer = session.call_network(start)?;
     let mut bytes = Vec::new();
-    let mut head = Value::Null;
     let mut binding = None;
     for _ in 0..MAX_STEPS {
         if let Some(done) = answer.get_mut("done").map(Value::take) {
@@ -309,7 +294,6 @@ async fn fetch(
                     content_type: content_type.to_owned(),
                     bytes,
                 },
-                head,
                 done,
             });
         }
@@ -338,7 +322,7 @@ async fn fetch(
             .await
         }
         .await;
-        (head, bytes) = result.unwrap_or_else(|_| {
+        let (head, received) = result.unwrap_or_else(|_| {
             // Send the failure back to the engine that issued this effect.
             let failure = if wire["resolve"] == true {
                 json!({"id":id,"addresses":[]})
@@ -347,8 +331,8 @@ async fn fetch(
             };
             (failure, Vec::new())
         });
-        answer = session
-            .call_network(json!({"op":operation,"action":"answer","id":id,"answer":head}))?;
+        bytes = received;
+        answer = transfer_answer(session, operation, id, head)?;
     }
     if let Some(id) = answer["id"].as_u64() {
         session.call(
@@ -414,51 +398,84 @@ mod tests {
         let path = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let engine = crate::engine::Engine::open(Path::new(&path))?;
         let mut session = engine.session()?;
-        let response = |status: u16, headers: Value| Transfer {
-            fetched: Fetched {
-                url: "https://example.net/report".into(),
-                content_type: "text/html".into(),
-                bytes: vec![0, 255, 42],
-            },
-            head: json!({"headers":headers}),
-            done: json!({"status":status,"url":"https://example.net/report","type":"text/html"}),
-        };
+        let mut response =
+            |status: u16, content_type: &str, disposition: Value| -> Result<Transfer> {
+                const URL: &str = "https://example.net/report";
+                let start = session.call_network(json!({
+                    "op":"navigation","action":"start","url":URL
+                }))?;
+                let id = start["id"].as_u64().ok_or("missing navigation ID")?;
+                let resolve = transfer_answer(
+                    &mut session,
+                    "navigation",
+                    id,
+                    json!({"addresses":["93.184.216.34"]}),
+                )?;
+                assert_eq!(resolve["wire"]["url"], URL);
+                let mut headers = vec![json!(["Content-Type", content_type])];
+                headers.extend(
+                    disposition
+                        .as_array()
+                        .ok_or("missing fixture header pairs")?
+                        .iter()
+                        .cloned(),
+                );
+                let mut answer = transfer_answer(
+                    &mut session,
+                    "navigation",
+                    id,
+                    json!({"status":status,"headers":headers}),
+                )?;
+                let done = answer
+                    .get_mut("done")
+                    .map(Value::take)
+                    .ok_or("missing final navigation reply")?;
+                Ok(Transfer {
+                    fetched: Fetched {
+                        url: URL.into(),
+                        content_type: content_type.into(),
+                        bytes: vec![0, 255, 42],
+                    },
+                    done,
+                })
+            };
         assert!(matches!(
-            classify_navigation(&mut session, response(200, json!([])))?,
+            classify_navigation(response(200, "text/html", json!([]))?)?,
             Navigation::Page(_)
         ));
-        let attachment = "attachment; filename=\"../../report.html\"";
-        let Navigation::Download(download) = classify_navigation(
-            &mut session,
-            response(200, json!([["Content-Disposition", attachment]])),
-        )?
+        let attachment = r#"attachment; filename="../../report.html""#;
+        let headers = json!([["Content-Disposition", attachment]]);
+        let Navigation::Download(download) =
+            classify_navigation(response(200, "text/html", headers.clone())?)?
         else {
             return Err("the page-like attachment was admitted as a document".into());
         };
         assert_eq!(download.name, "_.._report.html");
         assert_eq!(download.buffered_bytes(), Some([0, 255, 42].as_slice()));
         assert!(matches!(
-            classify_navigation(
-                &mut session,
-                response(404, json!([["Content-Disposition", attachment]]))
-            )?,
+            classify_navigation(response(404, "text/html", headers.clone())?)?,
             Navigation::Page(_)
         ));
+        let unsupported = classify_navigation(response(300, "text/html", headers)?);
+        assert_eq!(
+            unsupported.err().map(|error| error.to_string()).as_deref(),
+            Some("the engine did not admit the navigation response"),
+        );
         for (first, second) in [("inline", attachment), (attachment, "inline")] {
             let headers = json!([
                 ["content-disposition", first],
                 ["Content-Disposition", second]
             ]);
             let Navigation::Page(page) =
-                classify_navigation(&mut session, response(200, headers.clone()))?
+                classify_navigation(response(200, "text/html", headers.clone())?)?
             else {
                 return Err("ambiguous disposition was used to download HTML".into());
             };
             assert_eq!(page.bytes, [0, 255, 42]);
 
-            let mut binary = response(200, headers);
-            binary.done["type"] = json!("application/octet-stream");
-            let Navigation::Download(download) = classify_navigation(&mut session, binary)? else {
+            let Navigation::Download(download) =
+                classify_navigation(response(200, "application/octet-stream", headers)?)?
+            else {
                 return Err("binary MIME lost its normal download behaviour".into());
             };
             assert_eq!(download.name, "report");
