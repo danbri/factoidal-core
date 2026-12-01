@@ -400,8 +400,11 @@ impl Document {
                 };
                 *remaining -= source.len();
                 text_budget -= source.len();
-                self.imported_stylesheets
-                    .push(json!({"url":url,"source":source}));
+                let mut sheet = json!({"url":url,"source":source});
+                if fetched.url != url {
+                    sheet["responseUrl"] = json!(fetched.url);
+                }
+                self.imported_stylesheets.push(sheet);
             }
             if self.imported_stylesheets.len() == before {
                 break;
