@@ -5295,11 +5295,13 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       | none => ""))]).toString,#[])
   -- The splash at the start of the app (WebShell.splashNodes): `splash` is `{ms, reduce}`;
   -- its words are the engine's own release (WebBuild), over the view below the chrome.
-  let splashRequest := match request.field? "splash" with
+  let splashRequest : Option (List Rendering.Node) := match request.field? "splash" with
     | some sp@(.object _) =>
       let ms := match sp.field? "ms" with | some (.number m) => m.toNat?.getD 0 | _ => 0
+      let scroll := (shell.map WebShell.Shell.scroll).getD 0
+      let reduced := sp.field? "reduce" == some (JSON.Json.bool true)
       some (WebShell.splashNodes ("Foafnaut " ++ WebBuild.version) ms width
-        ((shell.map (·.scroll)).getD 0) (height-min height top) (sp.field? "reduce" == some (.bool true)))
+        scroll (height - min height top) reduced)
     | _ => none
   let splash := splashRequest.getD []
   let marks := WebSelection.findHighlight items found current ++ (match chosen with
