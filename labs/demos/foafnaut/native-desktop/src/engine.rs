@@ -109,7 +109,7 @@ pub struct Engine {
     http_cookies: RefCell<Option<String>>,
     cookie_profile: RefCell<Option<CookieProfile>>,
     document_encoding: RefCell<String>,
-    system_locale: String,
+    system_locale: RefCell<String>,
 }
 
 impl Engine {
@@ -145,11 +145,13 @@ impl Engine {
                 http_cookies: RefCell::new(None),
                 cookie_profile: RefCell::new(None),
                 document_encoding: RefCell::new(String::new()),
-                system_locale: ["LC_ALL", "LC_MESSAGES", "LANG"]
-                    .into_iter()
-                    .filter_map(|name| std::env::var(name).ok())
-                    .find(|locale| !locale.is_empty())
-                    .unwrap_or_default(),
+                system_locale: RefCell::new(
+                    ["LC_ALL", "LC_MESSAGES", "LANG"]
+                        .into_iter()
+                        .filter_map(|name| std::env::var(name).ok())
+                        .find(|locale| !locale.is_empty())
+                        .unwrap_or_default(),
+                ),
             })
         }
     }
@@ -159,7 +161,7 @@ impl Engine {
             bytes,
             content_type,
             &self.document_encoding.borrow(),
-            &self.system_locale,
+            &self.system_locale.borrow(),
         )
     }
 
@@ -294,8 +296,18 @@ impl Session<'_> {
         self.engine.document_encoding.borrow()
     }
 
-    pub(crate) fn system_locale(&self) -> &str {
-        &self.engine.system_locale
+    pub(crate) fn system_locale(&self) -> std::cell::Ref<'_, String> {
+        self.engine.system_locale.borrow()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn supply_system_locale(&self, preferred: impl FnOnce() -> Option<String>) {
+        let mut locale = self.engine.system_locale.borrow_mut();
+        if locale.is_empty()
+            && let Some(preferred) = preferred()
+        {
+            *locale = preferred;
+        }
     }
 
     pub(crate) fn set_document_encoding(&self, encoding: String) {

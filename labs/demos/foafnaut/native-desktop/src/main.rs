@@ -1844,6 +1844,8 @@ fn show_document<'a>(
             size = [u32::try_from(event.a)?, u32::try_from(event.b)?];
         }
     }
+    #[cfg(target_os = "macos")]
+    page.supply_system_locale(|| window.preferred_language());
     let profile = chrome.then(ProfileStore::discover).flatten();
     if let Some(store) = &profile
         && let Err(error) = page.attach_cookie_profile(store)
