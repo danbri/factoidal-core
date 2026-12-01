@@ -163,6 +163,11 @@ with no host capability needed to calculate the answer. Does not say: that the h
 storage or network use is pure, or that its persistence obeys the cookie policy. -/
 theorem cookies_contract : kindOf "cookies" = .query ∧ needsOf "cookies" = [] := by decide
 
+/-- Contract classification for the bundled-font plan query. The registered query needs no
+host capability. Loading the selected font files happens through the host. -/
+theorem bundledFonts_contract :
+    kindOf "bundledFonts" = .query ∧ needsOf "bundledFonts" = [] := by decide
+
 /-- Page-commit focus is a pure answer to the navigation state; it needs no shell capability. -/
 theorem shellCommitFocus_contract : kindOf "shellCommitFocus" = .query ∧ needsOf "shellCommitFocus" = [] := by decide
 
@@ -181,6 +186,7 @@ theorem torSettingsNote_contract : kindOf "torSettingsNote" = .query ∧ needsOf
 
 #print axioms torSettingsNote_contract
 #print axioms cookies_contract
+#print axioms bundledFonts_contract
 #print axioms shellCommitFocus_contract
 
 /-- Request fields with which a host relaxes an engine policy (record
