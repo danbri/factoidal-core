@@ -31,6 +31,8 @@ search section, authorises provider changes from Settings or a typed
 command, and constructs search routes. The existing private profile
 preserves the provider between launches. A new profile keeps typed queries
 local. Searching the profile reuses its current snapshot without a write.
+With browser state disabled, a choice lasts for the window and lives only
+in memory. Settings and typed navigation use the same current choice.
 The installed probe checks persistence, local results, an explicit choice,
 and refusal of the same choice presented by a remote document.
 

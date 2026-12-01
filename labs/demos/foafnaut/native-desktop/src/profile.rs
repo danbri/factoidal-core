@@ -254,6 +254,19 @@ mod tests {
         let rendered = crate::settings::source(&mut page, true, &preferences)?;
         assert!(rendered.contains("class=\"chosen\" href=\"foafnaut:search-engine/mojeek\""));
         assert_eq!(profile.0.read()?, original);
+        let mut session_only = crate::settings::Preferences::default();
+        let mut settings_html = std::borrow::Cow::Borrowed("");
+        crate::settings::apply(
+            &mut page,
+            None,
+            &mut session_only,
+            &mut settings_html,
+            trusted["preference"].clone(),
+        );
+        assert_eq!(session_only.search, provider);
+        assert!(settings_html.contains("class=\"chosen\" href=\"foafnaut:search-engine/mojeek\""));
+        assert!(!settings_html.contains("href=\"foafnaut:history\""));
+        assert_eq!(profile.0.read()?, original);
         Ok(())
     }
 
