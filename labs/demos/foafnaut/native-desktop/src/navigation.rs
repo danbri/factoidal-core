@@ -20,6 +20,11 @@ pub struct History {
     pub can_forward: bool,
 }
 
+pub enum PreparedPage {
+    Search(Value),
+    Source(String),
+}
+
 pub struct Destination {
     pub url: String,
     pub page: Option<String>,
@@ -28,7 +33,7 @@ pub struct Destination {
     pub initiator: String,
     pub post: Option<Box<crate::network::FormPost>>,
     pub local_file: Option<LocalFile>,
-    pub search_tabs: Option<Box<Value>>,
+    pub prepared_page: Option<Box<PreparedPage>>,
 }
 
 #[derive(Deserialize)]
@@ -92,6 +97,7 @@ pub struct Browser {
     navigation: Value,
     pub home: String,
     local_files: HashMap<String, LocalFile>,
+    source_preview: Option<String>,
 }
 
 impl Browser {
@@ -116,6 +122,7 @@ impl Browser {
             navigation: Value::Null,
             home: url.to_owned(),
             local_files: HashMap::new(),
+            source_preview: None,
         };
         if let Some(shell) = browser.shell() {
             let answer = commit_focus(page, url, false, false)?;
@@ -314,6 +321,55 @@ impl Browser {
         self.local_files.get(&destination.url).cloned()
     }
 
+    pub fn view_source(
+        &self,
+        page: &mut Session<'_>,
+        url: &str,
+        html: &str,
+    ) -> Result<Option<TabIntent>> {
+        let mut answer = page.call(
+            html,
+            &json!({"op":"nativeSourceView","url":url,"active":self.active,"tabs":self.tab_count()}),
+            [1, 1],
+        )?;
+        let Some(change) = tab_change(&answer)? else {
+            return Ok(None);
+        };
+        let Value::String(source) = answer["source"].take() else {
+            return Err("missing Lean source document".into());
+        };
+        let destination = Destination {
+            url: answer["url"]
+                .as_str()
+                .ok_or("missing Lean source view URL")?
+                .to_owned(),
+            page: Some(
+                answer["page"]
+                    .as_str()
+                    .ok_or("missing Lean source page kind")?
+                    .to_owned(),
+            ),
+            profile_edit: None,
+            history: None,
+            initiator: String::new(),
+            post: None,
+            local_file: None,
+            prepared_page: Some(Box::new(PreparedPage::Source(source))),
+        };
+        Ok(Some(TabIntent {
+            change,
+            destination: Some(destination),
+        }))
+    }
+
+    pub fn source_history(&self, destination: &Destination) -> Option<String> {
+        if destination.history.is_some() && destination.page.as_deref() == Some("source") {
+            self.source_preview.clone()
+        } else {
+            None
+        }
+    }
+
     pub fn committed(
         &mut self,
         page: &mut Session<'_>,
@@ -332,6 +388,11 @@ impl Browser {
             self.local_files.retain(|url, _| {
                 entries.is_some_and(|list| list.iter().any(|entry| entry.as_str() == Some(url)))
             });
+        }
+        if let Some(prepared) = destination.prepared_page
+            && let PreparedPage::Source(source) = *prepared
+        {
+            self.source_preview = Some(source);
         }
         if let Some(chrome) = &mut self.chrome {
             let focus = commit_focus(page, url, chrome.focused, chrome.typed)?;
@@ -618,6 +679,7 @@ impl Browser {
                 }
                 Some("console") => outcome.console = Some("toggle"),
                 Some("openFile") => outcome.open_file = true,
+                Some("viewSource") => outcome.view_source = true,
                 Some("settings") => {
                     if let Some(Route::Navigate(destination)) = route(
                         page,
@@ -699,6 +761,7 @@ impl Browser {
                             outcome.redraw = true;
                         }
                         Some("find") => outcome.find = Some("open"),
+                        Some("source") => outcome.view_source = true,
                         _ if hit.get("destination").is_some() => {
                             outcome.destination = route_destination(&hit["destination"]);
                         }
@@ -796,6 +859,7 @@ pub struct ChromeOutcome {
     pub scroll_command: Option<u64>,
     pub text_scale: Option<u64>,
     pub open_file: bool,
+    pub view_source: bool,
     pub page_edit: Option<selection::Edit>,
     pub find: Option<&'static str>,
     pub address_focused: bool,
@@ -883,7 +947,7 @@ pub(super) fn history_destination(answer: Value) -> Result<Option<Destination>> 
         initiator: String::new(),
         post: None,
         local_file: None,
-        search_tabs: None,
+        prepared_page: None,
     }))
 }
 
@@ -937,7 +1001,7 @@ fn route_destination(answer: &Value) -> Option<Destination> {
         initiator: String::new(),
         post: None,
         local_file: None,
-        search_tabs: None,
+        prepared_page: None,
     })
 }
 
@@ -1049,6 +1113,7 @@ fn command_for(page: &mut Session<'_>, event: &Event) -> Result<Option<u64>> {
         106 if event.b & 8 != 0 => "j",
         108 if event.b & 8 != 0 => "l",
         116 if event.b & 8 != 0 => "t",
+        117 if event.b & 8 != 0 => "u",
         118 if event.b & 8 != 0 => "v",
         119 if event.b & 8 != 0 => "w",
         120 if event.b & 8 != 0 => "x",

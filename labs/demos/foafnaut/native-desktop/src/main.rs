@@ -1112,7 +1112,9 @@ async fn load_page<'a>(
         }
         Some("search") => {
             let mut request = json!({"op":"searchPage","url":destination.url});
-            if let Some(tabs) = destination.search_tabs.as_deref() {
+            if let Some(navigation::PreparedPage::Search(tabs)) =
+                destination.prepared_page.as_deref()
+            {
                 request["tabs"] = tabs.clone();
             }
             let reply = match profile {
@@ -1126,6 +1128,14 @@ async fn load_page<'a>(
                     .to_owned(),
                 destination.url.clone(),
             )
+        }
+        Some("source") => {
+            let Some(navigation::PreparedPage::Source(source)) =
+                destination.prepared_page.as_deref()
+            else {
+                return Err("no saved source for this tab".into());
+            };
+            Document::internal(source.clone(), destination.url.clone())
         }
         Some(page @ ("bookmarks" | "history")) => {
             let store = profile.ok_or("browser profile is off")?;
@@ -1202,6 +1212,11 @@ fn begin_navigation<'a>(
 ) -> Result<PendingPage<'a>, Box<dyn Error>> {
     if destination.local_file.is_none() {
         destination.local_file = browser.history_file(&destination);
+    }
+    if destination.prepared_page.is_none() {
+        destination.prepared_page = browser
+            .source_history(&destination)
+            .map(|source| Box::new(navigation::PreparedPage::Source(source)));
     }
     let serial = browser.begin_navigation(page, committed, &destination.url)?;
     let edit_context = destination
@@ -1456,10 +1471,10 @@ fn search_context<'a>(
     tabs: impl Iterator<Item = (&'a str, &'a str)>,
 ) -> navigation::Destination {
     if destination.page.as_deref() == Some("search") {
-        destination.search_tabs = Some(Box::new(Value::Array(
+        destination.prepared_page = Some(Box::new(navigation::PreparedPage::Search(Value::Array(
             tabs.map(|(url, title)| json!({"url":url,"title":title}))
                 .collect(),
-        )));
+        ))));
     }
     destination
 }
@@ -1507,6 +1522,20 @@ fn record_profile_visit(
 ) {
     if let Err(error) = store.visit(page, url, title, from) {
         eprintln!("Foafnaut could not save a visit: {error}");
+    }
+}
+
+fn source_intent(
+    page: &mut Session<'_>,
+    browser: &navigation::Browser,
+    document: &Document,
+) -> Option<navigation::TabIntent> {
+    match browser.view_source(page, &document.url, &document.html) {
+        Ok(intent) => intent,
+        Err(error) => {
+            eprintln!("Foafnaut could not show the page source: {error}");
+            None
+        }
     }
 }
 
@@ -1892,6 +1921,9 @@ fn show_document<'a>(
                                     );
                                 }
                             }
+                            Some(context_menu::Action::ViewSource) => {
+                                tab_intent = source_intent(page, browser, document);
+                            }
                             Some(context_menu::Action::OpenTab {
                                 change,
                                 destination,
@@ -1985,6 +2017,10 @@ fn show_document<'a>(
                                 }
                             }
                         }
+                        continue;
+                    }
+                    if outcome.view_source {
+                        tab_intent = source_intent(page, browser, document);
                         continue;
                     }
                     if let Some(action) = outcome.page_edit {
@@ -2789,6 +2825,203 @@ mod tests {
         }
     }
 
+    const SOURCE_FIXTURE: &str = "<p>Original markup</p><script>globalThis.bad = 1</script><img src='https://asset.invalid/leak'>";
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged renderer"]
+    fn packaged_engine_source_page_displays_held_markup_without_loading_it()
+    -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        // The published renderer supplies the same Lean sourcePage generator.
+        let original = "file:///can-not-exist/source-fixture.html";
+        let mut preview = page.call(
+            "",
+            &json!({"op":"sourcePage","kind":"Source",
+            "url":original,"source":SOURCE_FIXTURE}),
+            [1, 1],
+        )?;
+        let Value::String(source) = preview["source"].take() else {
+            return Err("missing packaged source page".into());
+        };
+        let destination = navigation::Destination {
+            url: "foafnaut:source".to_owned(),
+            page: Some("source".to_owned()),
+            profile_edit: None,
+            history: None,
+            initiator: String::new(),
+            post: None,
+            local_file: None,
+            prepared_page: Some(Box::new(navigation::PreparedPage::Source(source))),
+        };
+        let Navigation::Page(mut loaded) =
+            pollster::block_on(load_page(&engine, destination, None, None, None))?
+        else {
+            return Err("source viewer did not load an internal document".into());
+        };
+        assert!(!loaded.document.remote);
+        assert!(loaded.document.html.contains(original));
+        let doc = &loaded.document;
+        let inspect = doc.request(&mut loaded.session, &json!({"op":"inspect"}), SIZE)?;
+        for field in ["scripts", "images", "stylesheets"] {
+            assert!(
+                inspect[field].as_array().is_some_and(Vec::is_empty),
+                "{field}"
+            );
+        }
+        let copied = doc.request(
+            &mut loaded.session,
+            &json!({"op":"selectedText","selection":"all"}),
+            SIZE,
+        )?;
+        assert!(
+            copied["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("<script>globalThis.bad = 1</script>"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the exact renderer with nativeSourceView"]
+    fn packaged_engine_view_source_opens_a_local_tab_and_reloads_its_snapshot()
+    -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let origin = "https://source-fixture.invalid/original.html";
+        let doc = Document::embedded(SOURCE_FIXTURE, origin);
+        let viewport = Viewport::unscaled([800, 400]);
+        let mut tabs = vec![Tab::new(
+            &engine,
+            engine.session()?,
+            doc,
+            Some(0),
+            true,
+            viewport,
+        )?];
+        let tab = &mut tabs[0];
+        let browser = tab.browser.as_mut().ok_or("missing source browser")?;
+        let clipboard = Clipboard(RefCell::default());
+        let open_key = if cfg!(target_os = "linux") {
+            Event {
+                kind: 16,
+                a: 117,
+                b: 8,
+                ..Event::default()
+            }
+        } else {
+            Event {
+                kind: 10,
+                a: 13,
+                ..Event::default()
+            }
+        };
+        let chrome = browser
+            .address_input(&mut tab.page, origin, origin, &open_key, &clipboard)?
+            .ok_or("View Source command missing")?;
+        assert!(chrome.view_source);
+        let frame = frame_with_shell(
+            &mut tab.page,
+            &tab.document,
+            &json!([]),
+            viewport,
+            browser.shell(),
+            None,
+            FrameDetails {
+                link_frame: Some(browser.link_frame()),
+                ..FrameDetails::default()
+            },
+        )?;
+        browser.shown(
+            frame["nativeLinkFrame"]
+                .as_u64()
+                .ok_or("missing source toolbar frame")?,
+            viewport.size,
+        );
+        let toolbar = (i32::try_from(viewport.size[0])? - 52, 43);
+        let mut found_source = false;
+        for kind in [2, 4] {
+            let click = Event {
+                kind,
+                a: toolbar.0,
+                b: toolbar.1,
+                ..Event::default()
+            };
+            found_source |= browser
+                .address_input(&mut tab.page, origin, origin, &click, &clipboard)?
+                .is_some_and(|outcome| outcome.view_source);
+        }
+        assert!(found_source);
+        let intent = source_intent(&mut tab.page, browser, &tab.document)
+            .ok_or("View Source did not authorise a tab")?;
+        let active = apply_tab_intent(&engine, &mut tabs, intent, viewport, None)?
+            .ok_or("View Source requested closing the window")?;
+        assert_eq!(active, 1);
+        assert_eq!(tabs[0].document.url, origin);
+        let viewer = &mut tabs[active];
+        let pending = viewer
+            .pending
+            .take()
+            .ok_or("source tab has no prepared load")?;
+        let Navigation::Page(mut loaded) = pollster::block_on(pending.load)? else {
+            return Err("source tab unexpectedly attempted a download".into());
+        };
+        assert_eq!(loaded.document.url, "foafnaut:source");
+        let viewer_browser = viewer
+            .browser
+            .as_mut()
+            .ok_or("source viewer has no browser")?;
+        let source_url = loaded.document.url.to_string();
+        viewer_browser.committed(&mut loaded.session, &source_url, loaded.destination)?;
+        let reload = viewer_browser
+            .address_input(
+                &mut loaded.session,
+                &source_url,
+                &source_url,
+                &Event {
+                    kind: 10,
+                    a: 8,
+                    ..Event::default()
+                },
+                &clipboard,
+            )?
+            .and_then(|outcome| outcome.destination)
+            .ok_or("source reload missing")?;
+        let request = begin_navigation(
+            &engine,
+            &mut loaded.session,
+            viewer_browser,
+            (&source_url, "Source"),
+            None,
+            reload,
+            viewport,
+        )?;
+        let Navigation::Page(replayed) = pollster::block_on(request.load)? else {
+            return Err("source reload unexpectedly downloaded".into());
+        };
+        assert_eq!(replayed.document.html, loaded.document.html);
+        assert_eq!(replayed.document.url, source_url);
+        browser_tab_limit_is_respected(&engine, &replayed.document)?;
+        Ok(())
+    }
+
+    fn browser_tab_limit_is_respected(
+        engine: &Engine,
+        doc: &Document,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut session = engine.session()?;
+        let cap = session.call(
+            &doc.html,
+            &json!({"op":"nativeSourceView", "url":doc.url,
+            "active":0,"tabs":32}),
+            [1, 1],
+        )?;
+        assert!(cap["tabChange"].is_null());
+        assert!(cap["source"].is_null());
+        Ok(())
+    }
+
     #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
     fn packaged_engine_opens_only_the_selected_local_file_and_replays_history()
@@ -2916,7 +3149,7 @@ mod tests {
                 initiator: String::new(),
                 post: None,
                 local_file: None,
-                search_tabs: None,
+                prepared_page: None,
             },
         )?;
         fs::write(
@@ -3031,9 +3264,9 @@ mod tests {
         assert_eq!(refused.labels(), ["Copy link address"]);
         browser.selection.select_all();
         let selected = browser.popup_menu(&mut page, url, url, &right(400, y + 120))?;
-        assert_eq!(selected.labels(), ["Copy"]);
+        assert_eq!(selected.labels(), ["View source", "Copy"]);
         assert!(matches!(
-            selected.choose(Some(0)),
+            selected.choose(Some(1)),
             Some(context_menu::Action::CopySelection)
         ));
         assert!(browser.selection.selected.is_some());
@@ -4707,7 +4940,7 @@ throw new Error('startup fixture');
                         initiator: start.to_owned(),
                         post: None,
                         local_file: None,
-                        search_tabs: None,
+                        prepared_page: None,
                     },
                 )?;
                 tab.document = Document::embedded(html, next);
