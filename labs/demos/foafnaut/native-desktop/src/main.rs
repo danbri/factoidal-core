@@ -769,6 +769,71 @@ fn frame_with_shell(
     Ok(answer)
 }
 
+#[derive(Default)]
+struct AccessibilityView {
+    session: Option<std::ptr::NonNull<std::ffi::c_void>>,
+    chrome: Option<Value>,
+    serial: u64,
+}
+
+impl AccessibilityView {
+    fn request(
+        &mut self,
+        page: &mut Session<'_>,
+        document: &Document,
+        commands: &Value,
+        viewport: Viewport,
+        shell: Option<Value>,
+    ) -> Result<Value, Box<dyn Error>> {
+        let identity = page.identity();
+        let mut chrome = shell.clone();
+        if let Some(chrome) = chrome.as_mut().and_then(Value::as_object_mut) {
+            chrome.remove("scroll");
+        }
+        let same_session = self.session == Some(identity);
+        let since = if same_session && chrome == self.chrome {
+            self.serial
+        } else {
+            0
+        };
+        let mut request = json!({"op":"accessibilityTree","url":document.url,
+            "commands":commands,"shell":shell,"mac":true,"since":since});
+        viewport.apply_scale(&mut request);
+        let mut answer = document.request(page, &request, viewport.size)?;
+        self.serial = answer["serial"]
+            .as_u64()
+            .ok_or("missing accessibility layout serial")?;
+        if !same_session {
+            answer["retire"] = json!(true);
+        }
+        self.session = Some(identity);
+        self.chrome = chrome;
+        Ok(answer)
+    }
+
+    fn show(window: &Window, answer: &Value) -> Result<(), Box<dyn Error>> {
+        if answer["unchanged"] == true {
+            let top = answer["top"]
+                .as_f64()
+                .ok_or("missing accessibility chrome height")?;
+            let scroll = answer["scroll"]
+                .as_f64()
+                .ok_or("missing accessibility scroll offset")?;
+            window.accessibility_view(top, scroll);
+        } else {
+            window.accessibility_tree(answer)?;
+            if let Some(announcements) = answer["announce"].as_array() {
+                for message in announcements {
+                    if let Some(text) = message["text"].as_str() {
+                        window.accessibility_announce(text, message["live"] == "assertive");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 fn copy_page_selection(
     page: &mut Session<'_>,
     browser: &navigation::Browser,
@@ -1588,6 +1653,9 @@ fn show_document<'a>(
     let mut trackpad = trackpad::Trackpad::default();
     let mut deferred_input = None;
     let mut find = WindowFind::default();
+    let mut accessibility = window
+        .accessibility_wanted()
+        .then(AccessibilityView::default);
 
     loop {
         let viewport = Viewport {
@@ -1732,6 +1800,33 @@ fn show_document<'a>(
             if presented && let Some(browser) = browser.as_mut() {
                 browser.shown(link_frame, size);
             }
+            if presented && let Some(accessibility_view) = &mut accessibility {
+                let shell = browser
+                    .as_ref()
+                    .and_then(navigation::Browser::displayed_shell);
+                let answer = if let Some(view) = &mut console.view {
+                    let shell = shell.map(|mut shell| {
+                        shell["scroll"] = json!(view.scroll);
+                        shell
+                    });
+                    accessibility_view.request(
+                        &mut view.page,
+                        &view.document,
+                        &json!([]),
+                        viewport,
+                        shell,
+                    )
+                } else {
+                    accessibility_view.request(page, document, commands, viewport, shell)
+                };
+                if let Err(error) =
+                    answer.and_then(|answer| AccessibilityView::show(&window, &answer))
+                {
+                    eprintln!("Foafnaut accessibility: {error}");
+                    let _ = window.accessibility_tree(&json!({"nodes":[],"retire":true}));
+                    accessibility = None;
+                }
+            }
             if presented && let Some(frame_start) = frame_start {
                 let total_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
                 let presented_at = window.event_time().ok_or("missing window event clock")?;
@@ -1795,6 +1890,14 @@ fn show_document<'a>(
         while tab_intent.is_none()
             && let Some(mut event) = deferred_input.take().or_else(|| window.next())
         {
+            if event.kind == 15 {
+                if accessibility.is_none() && window.accessibility_available() {
+                    accessibility = Some(AccessibilityView::default());
+                    dirty = true;
+                    break;
+                }
+                continue;
+            }
             if event.kind == 9
                 && event.flags & 2 != 0
                 && space_key.take() == Some(event.b)
@@ -2747,6 +2850,68 @@ mod tests {
     use window::Event;
 
     struct Clipboard(RefCell<String>);
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_engine_publishes_accessibility_for_the_presented_document()
+    -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut first = engine.session()?;
+        let mut second = engine.session()?;
+        let viewport = Viewport::unscaled([900, 360]);
+        let commands = json!([]);
+        let document = Document::embedded(
+            "<title>First accessibility page</title><button>First action</button><p style='height:1500px'>Content</p>",
+            URL,
+        );
+        let mut browser = navigation::Browser::open(&mut first, URL, Some(1))?;
+        let shell = browser.shell();
+        frame_with_shell(
+            &mut first,
+            &document,
+            &commands,
+            viewport,
+            shell.clone(),
+            None,
+            FrameDetails::default(),
+        )?;
+        let mut accessibility = AccessibilityView::default();
+        let answer = accessibility.request(&mut first, &document, &commands, viewport, shell)?;
+        let nodes = answer["nodes"]
+            .as_array()
+            .ok_or("missing accessibility nodes")?;
+        assert!(
+            nodes
+                .iter()
+                .any(|node| node["ax"]["label"] == "First action" && node["ax"]["press"] == true)
+        );
+        assert!(nodes.iter().any(|node| node["fixed"] == true));
+        assert_eq!(answer["retire"], true);
+
+        browser.rendered_scroll(Some(120));
+        browser.shown(1, viewport.size);
+        let scrolled = accessibility.request(
+            &mut first,
+            &document,
+            &commands,
+            viewport,
+            browser.displayed_shell(),
+        )?;
+        assert_eq!(scrolled["unchanged"], true);
+        assert_eq!(scrolled["scroll"], 120);
+
+        let document = Document::embedded(
+            "<button>Second action</button>",
+            "https://example.test/next",
+        );
+        let answer = accessibility.request(&mut second, &document, &commands, viewport, None)?;
+        assert_eq!(answer["retire"], true);
+        let answer = answer.to_string();
+        assert!(answer.contains("Second action"));
+        assert!(!answer.contains("First action"));
+        Ok(())
+    }
 
     impl navigation::Clipboard for Clipboard {
         fn read(&self) -> String {

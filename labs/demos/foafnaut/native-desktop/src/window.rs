@@ -29,6 +29,13 @@ struct ClipboardFunctions {
     free: unsafe extern "C" fn(*mut c_void),
 }
 
+struct AccessibilityFunctions {
+    wanted: unsafe extern "C" fn() -> i32,
+    tree: unsafe extern "C" fn(*const c_char) -> i32,
+    view: unsafe extern "C" fn(f64, f64),
+    announce: unsafe extern "C" fn(*const c_char, i32),
+}
+
 pub struct Window {
     _library: Library,
     display: RawDisplayHandle,
@@ -43,6 +50,7 @@ pub struct Window {
     history: unsafe extern "C" fn(i32, i32),
     event_clock: Option<unsafe extern "C" fn() -> u32>,
     clipboard: Option<ClipboardFunctions>,
+    accessibility: Option<AccessibilityFunctions>,
     #[cfg(target_os = "macos")]
     file_panel: Option<unsafe extern "C" fn() -> *mut c_char>,
     surface_state: unsafe extern "C" fn(*mut f64),
@@ -105,6 +113,18 @@ impl Window {
             None
         };
         let surface_state = function!(c"ng_surface_state", unsafe extern "C" fn(*mut f64));
+        let accessibility = (|| -> Result<_> {
+            Ok(AccessibilityFunctions {
+                wanted: function!(c"ng_ax_wanted", unsafe extern "C" fn() -> i32),
+                tree: function!(
+                    c"ng_ax_set_tree",
+                    unsafe extern "C" fn(*const c_char) -> i32
+                ),
+                view: function!(c"ng_ax_set_view", unsafe extern "C" fn(f64, f64)),
+                announce: function!(c"ng_ax_announce", unsafe extern "C" fn(*const c_char, i32)),
+            })
+        })()
+        .ok();
 
         // SAFETY: called from main. Both bridges require their main thread and
         // return null if a native window could not be created.
@@ -155,10 +175,51 @@ impl Window {
             history,
             event_clock,
             clipboard,
+            accessibility,
             #[cfg(target_os = "macos")]
             file_panel,
             surface_state,
         })
+    }
+
+    pub fn accessibility_available(&self) -> bool {
+        self.accessibility.is_some()
+    }
+
+    pub fn accessibility_wanted(&self) -> bool {
+        // SAFETY: the bridge lives alongside this main-thread window.
+        self.accessibility
+            .as_ref()
+            .is_some_and(|ax| unsafe { (ax.wanted)() != 0 })
+    }
+
+    pub fn accessibility_tree(&self, tree: &serde_json::Value) -> Result<()> {
+        let ax = self
+            .accessibility
+            .as_ref()
+            .ok_or("accessibility bridge unavailable")?;
+        let text = CString::new(serde_json::to_vec(tree)?)?;
+        // SAFETY: the bridge reads the terminated JSON during the main-thread call.
+        if unsafe { (ax.tree)(text.as_ptr()) } < 0 {
+            return Err("the window refused the engine accessibility tree".into());
+        }
+        Ok(())
+    }
+
+    pub fn accessibility_view(&self, top: f64, scroll: f64) {
+        if let Some(ax) = &self.accessibility {
+            // SAFETY: the bridge lives alongside this main-thread window.
+            unsafe { (ax.view)(top, scroll) };
+        }
+    }
+
+    pub fn accessibility_announce(&self, text: &str, assertive: bool) {
+        if let Some(ax) = &self.accessibility
+            && let Ok(text) = CString::new(text)
+        {
+            // SAFETY: the bridge reads the terminated text during the main-thread call.
+            unsafe { (ax.announce)(text.as_ptr(), assertive.into()) };
+        }
     }
 
     #[cfg(target_os = "macos")]

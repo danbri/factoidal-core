@@ -253,6 +253,10 @@ impl<'engine> Session<'engine> {
 }
 
 impl Session<'_> {
+    pub fn identity(&self) -> NonNull<c_void> {
+        self.handle
+    }
+
     pub(crate) fn call_network(&mut self, mut request: Value) -> Result<Value> {
         let mut cookies = self.engine.http_cookies.borrow_mut();
         // A new browser has no cookie state to send on start or DNS. Only
