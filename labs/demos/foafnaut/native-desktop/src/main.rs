@@ -3,6 +3,7 @@ mod context_menu;
 mod document;
 mod download;
 mod engine;
+mod favicon;
 mod gpu;
 mod http1;
 mod navigation;
@@ -1321,6 +1322,7 @@ struct Tab<'a> {
     browser: Option<navigation::Browser>,
     document: Document,
     title: String,
+    icon: Option<favicon::Favicon<'a>>,
     scripting: ScriptWake<'a>,
     has_form: bool,
     commands: Value,
@@ -1382,6 +1384,7 @@ impl<'a> Tab<'a> {
                 scripts,
                 has_form: false,
                 tab_title: String::new(),
+                icon_url: None,
             },
             None => document.describe(&mut page, viewport.size)?,
         };
@@ -1414,11 +1417,13 @@ impl<'a> Tab<'a> {
             )?;
         }
         let (scripting, commands) = page_scripting(initial, &document.url, document.remote)?;
+        let icon = favicon::Favicon::selected(details.icon_url, chrome && document.remote);
         Ok(Self {
             page,
             browser,
             document,
             title: details.tab_title,
+            icon,
             scripting,
             has_form: details.has_form,
             commands,
@@ -1561,7 +1566,17 @@ fn search_context<'a>(
 }
 
 fn sync_tab_strip(tabs: &mut [Tab<'_>], active: usize) {
-    let strip = Value::Array(tabs.iter().map(|tab| json!({"title":tab.title})).collect());
+    let strip = Value::Array(
+        tabs.iter()
+            .map(|tab| {
+                let mut item = json!({"title":tab.title});
+                if let Some(icon) = tab.icon.as_ref().and_then(favicon::Favicon::prepared) {
+                    item["icon"] = icon.clone();
+                }
+                item
+            })
+            .collect(),
+    );
     if let Some(browser) = &mut tabs[active].browser {
         browser.set_tabs(strip, active);
     }
@@ -1705,17 +1720,21 @@ fn show_document<'a>(
             window.set_title(&tabs[active].title);
             dirty = true;
         }
-        if chrome && dirty {
-            sync_tab_strip(&mut tabs, active);
-        }
         let mut background_network = false;
         for (index, tab) in tabs.iter_mut().enumerate() {
+            if let Some(icon) = &mut tab.icon {
+                dirty |= icon.advance(&mut tab.page, backing_scale, &mut context);
+                background_network |= icon.loading();
+            }
             if index != active
                 && let Some((_, wake)) = &mut tab.scripting
             {
                 wake.network.progress();
                 background_network |= wake.network.in_flight();
             }
+        }
+        if chrome && dirty {
+            sync_tab_strip(&mut tabs, active);
         }
         let (earlier, rest) = tabs.split_at_mut(active);
         let (current, later) = rest.split_first_mut().ok_or("missing active tab")?;
@@ -1737,6 +1756,7 @@ fn show_document<'a>(
             browser,
             document,
             title,
+            icon,
             scripting,
             has_form,
             commands,
@@ -1832,6 +1852,12 @@ fn show_document<'a>(
             let presented = gpu.present(engine, scene)?;
             if presented && let Some(browser) = browser.as_mut() {
                 browser.shown(link_frame, size);
+                if console.view.is_none()
+                    && let Some(icon) = icon
+                {
+                    icon.shown(engine, &document.url);
+                    background_network |= icon.loading();
+                }
             }
             if presented && let Some(accessibility_view) = &mut accessibility {
                 let shell = browser
@@ -2627,10 +2653,18 @@ fn show_document<'a>(
                     details.tab_title,
                     next_console,
                     details.has_form,
+                    details.icon_url,
                 ))
             });
             match result {
-                Ok((mut next, initial_scripting, tab_title, next_console, next_has_form)) => {
+                Ok((
+                    mut next,
+                    initial_scripting,
+                    tab_title,
+                    next_console,
+                    next_has_form,
+                    next_icon,
+                )) => {
                     if !browser.finish_navigation(
                         page,
                         serial,
@@ -2657,6 +2691,7 @@ fn show_document<'a>(
                         }
                     }
                     window.set_history(browser.history.can_back, browser.history.can_forward);
+                    *icon = favicon::Favicon::selected(next_icon, chrome && next.document.remote);
                     *document = next.document;
                     *page = next.session;
                     *title = tab_title;
@@ -2940,6 +2975,134 @@ mod tests {
     use window::Event;
 
     struct Clipboard(RefCell<String>);
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged renderer"]
+    fn packaged_favicons_are_lean_selected_prepared_and_tab_owned() -> Result<(), Box<dyn Error>> {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::STANDARD;
+
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let viewport = Viewport::unscaled([960, 480]);
+        let mut context = Context::from_waker(Waker::noop());
+
+        let mut make_tab = |name: &str, colour: &str, chrome: bool| {
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="{colour}"/></svg>"#
+            );
+            let url = format!("data:image/svg+xml;base64,{}", STANDARD.encode(svg));
+            let source = format!(
+                "<title>{name}</title><link rel='icon' type='image/x-icon' href='/refused.ico'>\
+                 <link rel='icon' type='image/svg+xml' sizes='any' href='{url}'><p>Document</p>"
+            );
+            let mut document = Document::internal(source, format!("https://example.org/{name}"));
+            document.remote = true;
+            let mut tab = Tab::new(&engine, engine.session()?, document, None, chrome, viewport)?;
+            if chrome {
+                let Some(favicon::Favicon::Selected(selected)) = &tab.icon else {
+                    return Err("expected the icon chosen by Lean".into());
+                };
+                assert_eq!(selected, &url);
+                let icon = tab.icon.as_mut().unwrap();
+                assert!(!icon.advance(&mut tab.page, 1, &mut context));
+                assert!(!icon.loading());
+                icon.shown(&engine, &tab.document.url);
+                assert!(icon.advance(&mut tab.page, 1, &mut context));
+                let prepared = icon.prepared().expect("prepared favicon");
+                assert_eq!(prepared["kind"], "svg");
+                assert!(prepared["source"].as_str().unwrap().contains(colour));
+            } else {
+                assert!(tab.icon.is_none());
+            }
+            Ok::<_, Box<dyn Error>>(tab)
+        };
+        let mut tabs = vec![
+            make_tab("First", "#c02040", true)?,
+            make_tab("Second", "#2060c0", true)?,
+        ];
+        make_tab("Preview", "#abcdef", false)?;
+
+        let mut plain = Document::internal(
+            "<title>No icon</title>".into(),
+            "https://example.org/plain".into(),
+        );
+        plain.remote = true;
+        assert!(
+            Tab::new(&engine, engine.session()?, plain, None, true, viewport)?
+                .icon
+                .is_none()
+        );
+
+        let oversized = format!(
+            "data:image/svg+xml;base64,{}",
+            STANDARD.encode(vec![b'x'; 65_537])
+        );
+        assert!(
+            pollster::block_on(network::icon(
+                &mut engine.session()?,
+                &oversized,
+                "https://example.org/",
+                Instant::now() + Duration::from_secs(1),
+            ))
+            .is_err()
+        );
+
+        for active in [0, 1] {
+            sync_tab_strip(&mut tabs, active);
+            let shell = tabs[active].browser.as_ref().unwrap().shell().unwrap();
+            assert_eq!(shell["active"], active);
+            assert_eq!(shell["tabs"][0]["title"], "First");
+            assert_eq!(shell["tabs"][1]["title"], "Second");
+            assert!(
+                shell["tabs"][0]["icon"]["source"]
+                    .as_str()
+                    .unwrap()
+                    .contains("#c02040")
+            );
+            assert!(
+                shell["tabs"][1]["icon"]["source"]
+                    .as_str()
+                    .unwrap()
+                    .contains("#2060c0")
+            );
+
+            let tab = &mut tabs[active];
+            let frame = |tab: &mut Tab<'_>, shell| {
+                frame_with_shell(
+                    &mut tab.page,
+                    &tab.document,
+                    &tab.commands,
+                    viewport,
+                    Some(shell),
+                    None,
+                    FrameDetails::default(),
+                )
+            };
+            let painted = frame(tab, shell.clone())?;
+            for index in [0, 1] {
+                let mut without = shell.clone();
+                without["tabs"][index]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("icon");
+                assert_ne!(painted["data"], frame(tab, without)?["data"]);
+            }
+        }
+        tabs[0] = Tab::new(
+            &engine,
+            engine.session()?,
+            Document::embedded("", document::BLANK_URL),
+            None,
+            true,
+            viewport,
+        )?;
+        sync_tab_strip(&mut tabs, 0);
+        let shell = tabs[0].browser.as_ref().unwrap().shell().unwrap();
+        assert!(shell["tabs"][0]["icon"].is_null());
+        assert_eq!(shell["tabs"][1]["icon"]["kind"], "svg");
+        Ok(())
+    }
 
     #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]

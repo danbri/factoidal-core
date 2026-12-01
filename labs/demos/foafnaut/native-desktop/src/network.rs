@@ -134,6 +134,7 @@ pub async fn navigation(
         MAX_DOCUMENT,
         Instant::now() + NAVIGATION_TIMEOUT,
         background,
+        transfer_worker,
     )
     .await?;
     classify_navigation(session, transfer)
@@ -344,9 +345,35 @@ pub async fn subresource(
         limit,
         deadline,
         background,
+        transfer_worker,
     )
     .await
     .map(|transfer| transfer.fetched)
+}
+
+/// Fetch the image that Lean selected for a tab. Its lazy worker cannot hold
+/// up the document lane where navigation, styles and page images are read.
+pub async fn icon(
+    session: &mut Session<'_>,
+    url: &str,
+    document_url: &str,
+    deadline: Instant,
+) -> Result<Vec<u8>> {
+    fn icon_worker() -> Result<&'static SocketWorker> {
+        static ICON: OnceLock<std::io::Result<SocketWorker>> = OnceLock::new();
+        socket_worker(&ICON)
+    }
+    fetch(
+        session,
+        "subresource",
+        json!({"kind":"image","url":url,"documentURL":document_url}),
+        65_536,
+        deadline,
+        true,
+        icon_worker,
+    )
+    .await
+    .map(|transfer| transfer.fetched.bytes)
 }
 
 async fn fetch(
@@ -356,6 +383,7 @@ async fn fetch(
     body_limit: usize,
     deadline: Instant,
     background: bool,
+    worker: fn() -> Result<&'static SocketWorker>,
 ) -> Result<Transfer> {
     start["op"] = json!(operation);
     start["action"] = json!("start");
@@ -407,15 +435,8 @@ async fn fetch(
                 Some(binding) => binding,
                 None => *binding.insert(session.http1()?),
             };
-            socket_http1::complete_wire(
-                &binding,
-                transfer_worker()?,
-                wire,
-                body_limit,
-                deadline,
-                background,
-            )
-            .await
+            socket_http1::complete_wire(&binding, worker()?, wire, body_limit, deadline, background)
+                .await
         }
         .await;
         (head, bytes) = result.unwrap_or_else(|_| {

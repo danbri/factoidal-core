@@ -63,6 +63,7 @@ pub struct Description {
     pub scripts: u64,
     pub has_form: bool,
     pub tab_title: String,
+    pub icon_url: Option<String>,
 }
 
 /// A native selection. The saved URL identifies this exact path in history.
@@ -544,6 +545,7 @@ impl Document {
             scripts: Self::count_scripts(reply)?,
             has_form: reply["hasForm"] == true,
             tab_title: tab_title.to_owned(),
+            icon_url: reply["icon"].as_str().map(str::to_owned),
         })
     }
 
