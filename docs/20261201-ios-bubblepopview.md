@@ -9,10 +9,9 @@ the Mach-O platform. It has no dependency on the engine.
 
 ## Toolchain
 
-On the shared Mac, Xcode 27.2 resolves both iOS SDKs. CoreSimulator and an
-iOS runtime still need installing. Complete Xcode's first-launch setup and
-download the iOS Simulator runtime from Xcode Settings. The terminal
-equivalent for the selected Xcode is:
+On the shared Mac, Xcode 27.2 resolves both iOS SDKs. Complete the selected Xcode’s first-launch setup and download the iOS
+Simulator runtime from Xcode Settings if `xcrun simctl list runtimes` does
+not show an installed iOS runtime. The terminal equivalent is:
 
 ```sh
 sudo xcodebuild -runFirstLaunch
@@ -29,13 +28,17 @@ The Rust targets for BubbleWrap are `aarch64-apple-ios-sim` for Simulator and
 tools/ios/build-probe.sh --check
 tools/ios/build-probe.sh iphonesimulator /tmp/foafnaut-ios-simulator
 tools/ios/build-probe.sh iphoneos /tmp/foafnaut-ios-device
-open -a Simulator
-xcrun simctl install booted "/tmp/foafnaut-ios-simulator/Foafnaut iOS Probe.app"
-xcrun simctl launch booted org.factoidal.foafnaut.ios-probe
+xcrun simctl list devices available
+UDID='replace-with-the-identifier-of-an-available-iPhone'
+xcrun simctl bootstatus "$UDID" -b
+xcrun simctl install "$UDID" "/tmp/foafnaut-ios-simulator/Foafnaut iOS Probe.app"
+xcrun simctl launch "$UDID" org.factoidal.foafnaut.ios-probe
 ```
 
-Boot an iPhone Simulator before running the install and launch commands.
-Use a fresh output directory for each build. The device artefact is an SDK
+On Xcode 27, choose Xcode → Open Developer Tool → Device Hub to view an
+iPhone simulator. Select or add the device there if it has not appeared in
+the sidebar. The terminal commands above can boot and launch without the
+Xcode canvas. Use a fresh output directory for each build. The device artefact is an SDK
 compile/link check and has no device provisioning. iOS 18.0 is the probe's
 initial deployment target.
 
@@ -43,8 +46,9 @@ On 1 December 2026, both arm64 bundles linked on Xcode 27.2 and passed
 plist and Mach-O inspection. The repository's rendering and HTTP/1.1 C
 shims also compiled separately to object files on both SDKs with the
 Lean 4.33.1 headers. This checks their source-level SDK compatibility.
-The engine runtime and generated Lean C have not been linked for either
-iOS target, and neither bundle has been launched.
+The Simulator bundle also installed and displayed its UIKit probe screen
+on an iPhone Duo running iOS 27.2. The engine runtime and generated Lean C
+have yet to be linked for either iOS target.
 
 ## Engine and embeddable view
 
