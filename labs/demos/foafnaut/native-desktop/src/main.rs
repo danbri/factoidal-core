@@ -1164,6 +1164,15 @@ struct LoadedPage<'a> {
     destination: navigation::Destination,
 }
 
+fn start_page(session: &mut Session<'_>) -> Result<Document, Box<dyn Error>> {
+    let reply = session.call("", &json!({"op":"nativeStartPage"}), [1, 1])?;
+    let url = reply["url"].as_str().ok_or("missing start page URL")?;
+    let source = reply["source"]
+        .as_str()
+        .ok_or("missing start page source")?;
+    Ok(Document::internal(source.to_owned(), url.to_owned()))
+}
+
 async fn load_page<'a>(
     engine: &'a Engine,
     destination: navigation::Destination,
@@ -1175,6 +1184,7 @@ async fn load_page<'a>(
 ) -> Result<Navigation<LoadedPage<'a>>, Box<dyn Error>> {
     let mut session = engine.session()?;
     let document = match destination.page.as_deref() {
+        Some("start") => start_page(&mut session)?,
         Some("outside") => {
             let reply = session.call(
                 "",
@@ -2954,8 +2964,14 @@ fn open_file(library: &Path, path: &Path, window: Option<&Path>) -> Result<(), B
 fn open_browser(library: &Path, window: &Path) -> Result<(), Box<dyn Error>> {
     let engine = Engine::open(library)?;
     let page = engine.session()?;
-    let document = Document::embedded("", document::BLANK_URL);
-    show_document(&engine, page, window, |_, _| Ok(document), None, true)
+    show_document(
+        &engine,
+        page,
+        window,
+        |page, _| start_page(page),
+        None,
+        true,
+    )
 }
 
 fn open_url(
@@ -5187,6 +5203,54 @@ throw new Error('startup fixture');
         )?;
         assert_eq!(home["url"], URL);
         assert_eq!(home["route"], "navigate");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_start_page_and_home_use_the_bundled_document() -> Result<(), Box<dyn Error>> {
+        let engine = Engine::open(Path::new(&std::env::var("FOAFNAUT_TEST_ENGINE")?))?;
+        let mut page = engine.session()?;
+        let start = start_page(&mut page)?;
+        assert_eq!(start.url, "foafnaut:start");
+        assert!(!start.remote);
+        assert!(start.html.contains("<h1>Foafnaut</h1>"));
+        assert!(start.html.contains("href=\"foafnaut:settings\""));
+        assert!(start.html.contains("/pages/index.html\""));
+        assert!(start.html.contains("/pages/stress.html\""));
+        assert!(
+            !frame_at(&mut page, &start, &json!([]), [900, 360])?["data"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+
+        let browser = navigation::Browser::open(&mut page, &start.url, Some(1))?;
+        let destination = navigation::history_destination(browser.command(&mut page, 8)?)?
+            .ok_or("Reload lost the bundled start page")?;
+        assert_eq!(destination.page.as_deref(), Some("start"));
+        let Navigation::Page(reloaded) = pollster::block_on(load_page(
+            &engine,
+            destination,
+            None,
+            None,
+            None,
+            None,
+            false,
+        ))?
+        else {
+            return Err("Reload returned a download".into());
+        };
+        assert_eq!(reloaded.document.html, start.html);
+
+        let home = page.call(
+            "",
+            &json!({"op":"shellRoute","address":":home","home":start.url,"base":"foafnaut:settings"}),
+            [1, 1],
+        )?;
+        assert_eq!(home["route"], "page");
+        assert_eq!(home["name"], "start");
+        assert_eq!(home["url"], "foafnaut:start");
         Ok(())
     }
 

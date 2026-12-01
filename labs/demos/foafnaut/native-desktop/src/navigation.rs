@@ -1043,7 +1043,7 @@ fn route_destination(answer: &Value) -> Option<Destination> {
             let name = answer["name"].as_str()?;
             if !matches!(
                 name,
-                "settings" | "bookmarks" | "history" | "about" | "search"
+                "settings" | "bookmarks" | "history" | "about" | "search" | "start"
             ) {
                 return None;
             }

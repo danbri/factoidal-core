@@ -1606,7 +1606,7 @@ def routeJson : WebRoute.Route → JSON.Json
 
 /-- Built-in pages provided by the native desktop renderer. -/
 def desktopPageName (url : String) : Option String :=
-  match ["settings", "bookmarks", "history", "about", "source"].find? (fun page => url == WebRoute.pageURL {} page) with
+  match ["settings", "bookmarks", "history", "about", "source", "start"].find? (fun page => url == WebRoute.pageURL {} page) with
   | some page => some page
   | none =>
     if url.startsWith "foafnaut:search" && (WebRoute.searchArgument url).isSome then some "search" else none
@@ -1621,9 +1621,22 @@ def desktopPageFields (url : String) : List (String × JSON.Json) :=
   | some name => [("page", .string name)]
   | none => if WebRoute.nativeOutside url == some url then [("page", .string "outside")] else []
 
-/-- The window's initial address is supplied by its trusted launcher. -/
+def desktopStartURL : String := WebRoute.pageURL {} "start"
+
+/-- Reuse the bundled desktop and Hub start page. The browser Settings link
+uses the native route. The two demo indexes use their published addresses. -/
+def desktopStartSource : String :=
+  let source := include_str "pages/start.html"
+  let demos := "https://danbri.github.io/factoidal/web/hub/foafnaut/pages/"
+  ((source.replace "href=\"settings.html\"" "href=\"foafnaut:settings\"").replace
+    "href=\"index.html\"" ("href=\"" ++ demos ++ "index.html\"")).replace
+    "href=\"stress.html\"" ("href=\"" ++ demos ++ "stress.html\"")
+
+/-- The default window stays on the bundled route. An explicit launch address
+continues to be the Home destination for its window. -/
 def desktopHomeRoute (home : String) : Option WebRoute.Route :=
-  if home.isEmpty then none else some (.navigate home)
+  if home == desktopStartURL then some (.page "start" desktopStartURL)
+  else if home.isEmpty then none else some (.navigate home)
 
 /-- Destinations chosen by a press on trusted window chrome. -/
 def desktopControlRoute (control : Option String) (home : String) : Option WebRoute.Route :=
@@ -1650,7 +1663,17 @@ theorem desktopHomeRoute_only_initial (home target : String)
     (h : desktopControlRoute (some "home") home = some (.navigate target)) :
     home = target := by
   simp only [desktopControlRoute, desktopHomeRoute] at h
-  split at h <;> simp_all
+  split at h
+  · cases h
+  · split at h <;> simp_all
+
+theorem desktopHomeRoute_start :
+    desktopControlRoute (some "home") desktopStartURL = some (.page "start" desktopStartURL) := rfl
+
+theorem desktopStart_history : desktopPageName desktopStartURL = some "start" := by decide
+
+#print axioms desktopHomeRoute_start
+#print axioms desktopStart_history
 
 private def tlsChoiceLabel : Net.TlsSetting.Provider → String
   | .nativeRustls => "Lean HTTP/1.1 and native rustls"

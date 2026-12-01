@@ -4727,6 +4727,10 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   if (fields.map Prod.fst).eraseDups.length != fields.length then throw "duplicate document request field"
   if str request "op" == "nativeLinkHit" then
     return (nativeLinkHit (← get).nativeLinks request,#[])
+  if str request "op" == "nativeStartPage" then
+    let fields := [("url", JSON.Json.string WebShell.desktopStartURL),
+      ("source", .string WebShell.desktopStartSource)]
+    return ((JSON.Json.object fields).toString, #[])
   if str request "op" == "nativeSourceView" then
     let some (change, source) := WebShell.nativeSourceView (natField request "active")
       (natField request "tabs") (str request "url") html | return ("{}", #[])
