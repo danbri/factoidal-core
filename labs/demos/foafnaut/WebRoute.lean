@@ -52,7 +52,7 @@ argument after a slash (`foafnaut:sparql/q=...`, `foafnaut:wasm/NAME.wasm#export
 The graph page is `graphURL`: the graph app draws it. -/
 def builtinPages : List (String × Bool) :=
   [("bookmarks",false),("history",false),("settings",false),("wasm",true),("sparql",true),("console",true),("about",false),
-   ("search",true),("accessibility",false)]
+   ("search",true),("accessibility",false),("start",false)]
 
 /-- The FOAF graph is a page of the browser, drawn by the graph app (issue 1268). -/
 def graphURL : String := "foafnaut:graph"
@@ -1003,7 +1003,7 @@ theorem builtin_resolves (site : Site) (base : String) :
     ∀ p ∈ builtinPages, route site base ("foafnaut:" ++ p.1) = .page p.1 (pageURL site p.1) := by
   intro p hp
   simp only [builtinPages, List.mem_cons, List.not_mem_nil, or_false] at hp
-  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
     simp only [route, analyze_foafnaut, decide, foafnautRoute]
   · rw [show builtin ((trimEnd "bookmarks".toList).filter (!isTabOrNewline ·)) = .page "bookmarks" none by decide]; rfl
   · rw [show builtin ((trimEnd "history".toList).filter (!isTabOrNewline ·)) = .page "history" none by decide]; rfl
@@ -1014,6 +1014,7 @@ theorem builtin_resolves (site : Site) (base : String) :
   · rw [show builtin ((trimEnd "about".toList).filter (!isTabOrNewline ·)) = .page "about" none by decide]; rfl
   · rw [show builtin ((trimEnd "search".toList).filter (!isTabOrNewline ·)) = .page "search" none by decide]; rfl
   · rw [show builtin ((trimEnd "accessibility".toList).filter (!isTabOrNewline ·)) = .page "accessibility" none by decide]; rfl
+  · rw [show builtin ((trimEnd "start".toList).filter (!isTabOrNewline ·)) = .page "start" none by decide]; rfl
 
 /-- `foafnaut:graph` runs the graph app. -/
 theorem graph_resolves (site : Site) (base : String) : route site base graphURL = .graph := by
