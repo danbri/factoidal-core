@@ -86,6 +86,8 @@ structure WorkerHost where
   nextId : Nat := 1
   /-- A worker: the script sources the embedder fetched, by URL (`none`: the fetch failed). -/
   scripts : Array (String × Option String) := #[]
+  /-- Whether this realm can request or read imported scripts from its embedder. -/
+  acceptImports : Bool := true
   /-- A worker: the URL an `importScripts` of this run needs and has not got. The run is
   undone and waits for it (`LeanJSWorkers`). -/
   missing : Option String := none
@@ -187,6 +189,7 @@ def serveWorker (wh : WorkerHost) (args : Array JS.HostArg) : WorkerHost × JS.H
   | 10 => ({ wh with ops := wh.ops.push .close }, .val .undef)
   | 11 => ({ wh with ops := wh.ops.push (.error (text 1) (text 2) (nat 3) (nat 4)) }, .val .undef)
   | 12 =>
+    if !wh.acceptImports then (wh, .val (.num (-2))) else
     let url := text 1
     match wh.scripts.find? (·.1 == url) with
     -- the source stays in the engine: `runFetched(url)` runs it (`serveScript`)
@@ -435,9 +438,17 @@ def serveScriptSrc (h : Host) (wk : WorkerHost) (key : JS.HostArg) : Host × Opt
     let (net, got) := L4Factoidal.Net.Xhr.takeScript h.web.net x.toUInt64.toNat
     ({ h with web := { h.web with net } }, got)
   | .val (.str u) =>
+    if !wk.acceptImports then (h, none) else
     let url := JS.Str.toHost u
     (h, (wk.scripts.find? (·.1 == url)).bind fun e => e.2.map fun src => (src, importMuted h.web.net.page url))
   | _ => (h, none)
+
+/-- A realm with worker imports disabled cannot read an imported script, even if its
+script table accidentally contains the URL. -/
+theorem serveScriptSrc_worker_import_disabled (h : Host) (wk : WorkerHost) (url : String)
+    (off : wk.acceptImports = false) :
+    serveScriptSrc h wk (.val (.str (JS.Str.ofHost url))) = (h, none) := by
+  simp [serveScriptSrc, off]
 
 /-- A script's source as the host's answer: `HostAns.script`, else a refusal. -/
 def scriptAns : Option (String × Bool) → JS.HostAns
