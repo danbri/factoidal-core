@@ -18,6 +18,8 @@
  *   coreaudio  macOS: the default output unit (section "The coreaudio consumer" below). Built only
  *              on macOS without L4_AUDIO_NO_DEVICE (the engine's own build); elsewhere it answers
  *              "no CoreAudio consumer in this build".
+ *   alsa       Linux, explicitly selected: interleaved binary32 PCM to the ALSA default device.
+ *              libasound is opened only when this sink is requested.
  * A paused consumer takes nothing and counts no under-run. Neither does a consumer before the
  * first write: it waits (sleeping) until frames written > 0 and starts its period clock then, so
  * the time between open and the first render quantum is not an under-run. (The CoreAudio consumer
@@ -29,6 +31,8 @@
  *
  * Named assumption of the macOS consumer, for every path that uses it: "CoreAudio plays the
  * frames it is given, in order, at the device rate".
+ * With ALSA, subsequent playback and any device conversion are likewise properties of the
+ * selected default PCM.
  */
 #if !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
@@ -55,9 +59,32 @@
 #define L4_HAVE_COREAUDIO 1
 #endif
 
+#if defined(__linux__) && !defined(L4_AUDIO_NO_DEVICE) && !defined(__EMSCRIPTEN__)
+#include <dlfcn.h>
+#include <errno.h>
+#define L4_HAVE_ALSA 1
+#endif
+
 #define L4_PERIOD_FRAMES 256u
 
-enum { SINK_NULL = 0, SINK_WAV = 1, SINK_COREAUDIO = 2 };
+enum { SINK_NULL = 0, SINK_WAV = 1, SINK_COREAUDIO = 2, SINK_ALSA = 3 };
+
+#ifdef L4_HAVE_ALSA
+typedef struct _snd_pcm alsa_pcm;
+struct alsa_output {
+  void *library;
+  alsa_pcm *pcm;
+  int (*open)(alsa_pcm **, const char *, int, int);
+  int (*close)(alsa_pcm *);
+  int (*set_params)(alsa_pcm *, int, int, unsigned int, unsigned int, int, unsigned int);
+  int (*format_value)(const char *);
+  long (*writei)(alsa_pcm *, const void *, unsigned long);
+  int (*prepare)(alsa_pcm *);
+  int (*drop)(alsa_pcm *);
+  int prepared;
+  _Atomic int failed;
+};
+#endif
 
 struct l4_sink {
   l4_ring ring;
@@ -67,6 +94,9 @@ struct l4_sink {
   _Atomic int stop;
   _Atomic int closed;
   int thread_started;
+#ifdef L4_HAVE_ALSA
+  struct alsa_output alsa;
+#endif
   FILE *wav;
   uint64_t wav_frames;
   float *scratch;                 /* L4_PERIOD_FRAMES * channels */
@@ -326,7 +356,108 @@ static int wav_write_frames(FILE *f, const float *v, size_t n_values) {
   return 0;
 }
 
-/* ---- The consumer thread (kinds `null` and `wav`). ---- */
+#ifdef L4_HAVE_ALSA
+/* The Linux device API, loaded lazily. These enum values are from ALSA's
+ * public PCM ABI. snd_pcm_format_value selects the host's binary32 byte order. */
+enum { ALSA_PLAYBACK = 0, ALSA_NONBLOCK = 1, ALSA_RW_INTERLEAVED = 3 };
+
+static void alsa_close(struct alsa_output *out) {
+  if (out->pcm != NULL) {
+    out->drop(out->pcm);
+    out->close(out->pcm);
+    out->pcm = NULL;
+  }
+  if (out->library != NULL) {
+    dlclose(out->library);
+    out->library = NULL;
+  }
+}
+
+static int alsa_open(l4_sink *s, char *err, size_t errlen) {
+  struct alsa_output *out = &s->alsa;
+  atomic_init(&out->failed, 0);
+  out->library = dlopen("libasound.so.2", RTLD_NOW | RTLD_LOCAL);
+  if (out->library == NULL) {
+    set_err(err, errlen, "ALSA library is unavailable");
+    return -1;
+  }
+#define ALSA_SYMBOL(field) do { \
+  void *symbol = dlsym(out->library, "snd_pcm_" #field); \
+  if (symbol == NULL) goto missing; \
+  _Static_assert(sizeof out->field == sizeof symbol, "POSIX function pointer size"); \
+  memcpy(&out->field, &symbol, sizeof symbol); \
+} while (0)
+  ALSA_SYMBOL(open);
+  ALSA_SYMBOL(close);
+  ALSA_SYMBOL(set_params);
+  ALSA_SYMBOL(format_value);
+  ALSA_SYMBOL(writei);
+  ALSA_SYMBOL(prepare);
+  ALSA_SYMBOL(drop);
+#undef ALSA_SYMBOL
+  if (out->open(&out->pcm, "default", ALSA_PLAYBACK, ALSA_NONBLOCK) < 0) {
+    set_err(err, errlen, "ALSA default output could not be opened");
+    goto fail;
+  }
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+  const int format = out->format_value("FLOAT_BE");
+#else
+  const int format = out->format_value("FLOAT_LE");
+#endif
+  if (format < 0 || out->set_params(out->pcm, format, ALSA_RW_INTERLEAVED, s->ring.channels,
+                                     (unsigned int)(s->rate + 0.5), 1, 40000) < 0) {
+    set_err(err, errlen, "ALSA default output refused the PCM parameters");
+    goto fail;
+  }
+  out->prepared = 1;
+  return 0;
+missing:
+  set_err(err, errlen, "ALSA library is missing PCM entry points");
+fail:
+  alsa_close(out);
+  return -1;
+}
+
+static void alsa_pause(struct alsa_output *out) {
+  if (out->pcm != NULL && out->prepared) {
+    out->drop(out->pcm);
+    out->prepared = 0;
+  }
+}
+
+/* Hold the remainder of a short write until ALSA accepts it. No replacement
+ * samples or channel decisions are made here. Stop and pause interrupt the
+ * retry loop. A failing device stops consuming rather than changing sinks. */
+static int alsa_write(l4_sink *s) {
+  struct alsa_output *out = &s->alsa;
+  unsigned long left = L4_PERIOD_FRAMES;
+  const float *at = s->scratch;
+  if (!out->prepared) {
+    if (out->prepare(out->pcm) < 0) return -1;
+    out->prepared = 1;
+  }
+  const uint64_t initial = now_ns();
+  while (left > 0 && !atomic_load_explicit(&s->stop, memory_order_acquire) &&
+         !atomic_load_explicit(&s->paused, memory_order_acquire)) {
+    if (now_ns() - initial >= 250000000ull) return -1;
+    long sent = out->writei(out->pcm, at, left);
+    if (sent > 0 && (unsigned long)sent <= left) {
+      left -= (unsigned long)sent;
+      at += (size_t)sent * s->ring.channels;
+    } else if (sent == -EPIPE || sent == -ESTRPIPE) {
+      if (out->prepare(out->pcm) < 0) return -1;
+      sleep_ns(1000000ull);
+    } else if (sent == 0 || sent == -EAGAIN || sent == -EINTR) {
+      sleep_ns(1000000ull);
+    } else {
+      return -1;
+    }
+  }
+  return 0;
+}
+#endif
+
+/* ---- The paced consumer thread, shared by null, WAV and ALSA. ---- */
 
 static void *consumer_main(void *arg) {
   l4_sink *s = (l4_sink *)arg;
@@ -341,6 +472,9 @@ static void *consumer_main(void *arg) {
   uint64_t base = now_ns();
   while (!atomic_load_explicit(&s->stop, memory_order_acquire)) {
     if (atomic_load_explicit(&s->paused, memory_order_acquire)) {
+#ifdef L4_HAVE_ALSA
+      alsa_pause(&s->alsa);
+#endif
       sleep_ns(1000000ull);
       base = now_ns();                         /* no catch-up burst after a pause */
       periods = 0;
@@ -351,6 +485,12 @@ static void *consumer_main(void *arg) {
     if (t < due) { sleep_ns(due - t); continue; }
     if (t - due > 1000000000ull) { base = t; periods = 0; }   /* a stall over 1 s: restart the clock */
     l4_ring_read(&s->ring, s->scratch, L4_PERIOD_FRAMES);
+#ifdef L4_HAVE_ALSA
+    if (s->alsa.pcm != NULL && alsa_write(s) != 0) {
+      atomic_store_explicit(&s->alsa.failed, 1, memory_order_release);
+      break;
+    }
+#endif
     if (s->wav != NULL && wav_ok) {
       if (wav_write_frames(s->wav, s->scratch, (size_t)L4_PERIOD_FRAMES * s->ring.channels) != 0) wav_ok = 0;
       else s->wav_frames += L4_PERIOD_FRAMES;
@@ -370,9 +510,10 @@ l4_sink *l4_sink_open(const char *spec, double rate, uint32_t channels, uint32_t
   if (strcmp(spec, "null") == 0) kind = SINK_NULL;
   else if (strncmp(spec, "wav:", 4) == 0 && spec[4] != '\0') { kind = SINK_WAV; path = spec + 4; }
   else if (strcmp(spec, "coreaudio") == 0) kind = SINK_COREAUDIO;
+  else if (strcmp(spec, "alsa") == 0) kind = SINK_ALSA;
   else {
     char msg[300];
-    snprintf(msg, sizeof msg, "bad audio sink spec '%.200s' (expected null, wav:PATH or coreaudio)", spec);
+    snprintf(msg, sizeof msg, "bad audio sink spec '%.200s' (expected null, wav:PATH, coreaudio or alsa)", spec);
     set_err(err, errlen, msg);
     return NULL;
   }
@@ -383,6 +524,9 @@ l4_sink *l4_sink_open(const char *spec, double rate, uint32_t channels, uint32_t
   if (kind == SINK_COREAUDIO) { set_err(err, errlen, "no CoreAudio consumer in this build"); return NULL; }
 #endif
 
+#ifndef L4_HAVE_ALSA
+  if (kind == SINK_ALSA) { set_err(err, errlen, "no ALSA consumer in this build"); return NULL; }
+#endif
   l4_sink *s = (l4_sink *)calloc(1, sizeof *s);
   if (s == NULL) { set_err(err, errlen, "out of memory"); return NULL; }
   s->rate = rate;
@@ -415,8 +559,16 @@ l4_sink *l4_sink_open(const char *spec, double rate, uint32_t channels, uint32_t
     return s;
   }
 #endif
+#ifdef L4_HAVE_ALSA
+  if (kind == SINK_ALSA && alsa_open(s, err, errlen) != 0) {
+    l4_ring_destroy(&s->ring); free(s->scratch); free(s); return NULL;
+  }
+#endif
   if (pthread_create(&s->thread, NULL, consumer_main, s) != 0) {
     set_err(err, errlen, "audio consumer thread not started");
+#ifdef L4_HAVE_ALSA
+    alsa_close(&s->alsa);
+#endif
     if (s->wav != NULL) fclose(s->wav);
     l4_ring_destroy(&s->ring); free(s->scratch); free(s);
     return NULL;
@@ -427,6 +579,9 @@ l4_sink *l4_sink_open(const char *spec, double rate, uint32_t channels, uint32_t
 
 uint32_t l4_sink_write_f64(l4_sink *s, const double *interleaved, size_t n_values) {
   if (atomic_load_explicit(&s->closed, memory_order_acquire)) return 0;
+#ifdef L4_HAVE_ALSA
+  if (s->kind == SINK_ALSA && atomic_load_explicit(&s->alsa.failed, memory_order_acquire)) return 0;
+#endif
   uint32_t ch = s->ring.channels;
   if (n_values == 0 || n_values % ch != 0) return 0;
   size_t k = n_values / ch;
@@ -443,7 +598,7 @@ void l4_sink_counters(l4_sink *s, double out[8]) {
   out[1] = (double)atomic_load_explicit(&s->ring.read, memory_order_acquire);
   out[2] = (double)atomic_load_explicit(&s->ring.underruns, memory_order_relaxed);
   out[3] = (double)atomic_load_explicit(&s->ring.silent, memory_order_relaxed);
-  out[4] = 0.0;                                /* device latency: none for `null` and `wav` */
+  out[4] = 0.0;                                /* only CoreAudio measures device latency */
 #ifdef L4_HAVE_COREAUDIO
   if (s->kind == SINK_COREAUDIO) out[4] = s->latency_frames;
 #endif
@@ -466,6 +621,9 @@ void l4_sink_close(l4_sink *s) {
 #endif
   atomic_store_explicit(&s->stop, 1, memory_order_release);
   if (s->thread_started) { pthread_join(s->thread, NULL); s->thread_started = 0; }
+#ifdef L4_HAVE_ALSA
+  alsa_close(&s->alsa);
+#endif
   if (s->wav != NULL) {
     unsigned char h[58];
     wav_header(h, (uint32_t)s->rate, s->ring.channels, s->wav_frames);

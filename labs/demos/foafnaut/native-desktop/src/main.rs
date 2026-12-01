@@ -508,7 +508,8 @@ fn check_audio(library: &Path) -> Result<(), Box<dyn Error>> {
     let sink = match std::env::var("FOAFNAUT_AUDIO_SINK").as_deref() {
         Ok("null") => "null",
         Ok("coreaudio") if cfg!(target_os = "macos") => "coreaudio",
-        _ => return Err("set FOAFNAUT_AUDIO_SINK=null, or coreaudio on macOS".into()),
+        Ok("alsa") if cfg!(target_os = "linux") => "alsa",
+        _ => return Err("set FOAFNAUT_AUDIO_SINK=null, coreaudio on macOS, or alsa on Linux".into()),
     };
     let engine = Engine::open(library)?;
     let mut page = engine.session()?;
