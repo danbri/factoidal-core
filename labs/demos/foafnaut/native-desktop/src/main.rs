@@ -4349,6 +4349,8 @@ mod tests {
     #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE and FOAFNAUT_TEST_EPUB to the packaged renderer and two-chapter EPUB fixture"]
     fn packaged_engine_follows_a_chapter_in_the_selected_epub() -> Result<(), Box<dyn Error>> {
+        const VIEWPORT: [u32; 2] = [800, 640];
+        const REMOTE: &str = "https://example.test/";
         const LINK: &str = "?epubChapter=2#epub-chapter-2-order";
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let path = std::env::var_os("FOAFNAUT_TEST_EPUB").ok_or("missing EPUB fixture")?;
@@ -4356,8 +4358,8 @@ mod tests {
         let mut page = engine.session()?;
         let file = LocalFile::select(Path::new(&path))?;
         let url = file.url().to_owned();
-        let mut browser = navigation::Browser::open(&mut page, URL, Some(1))?;
-        let selected = browser.selected_file(&mut page, URL, file.clone())?;
+        let mut browser = navigation::Browser::open(&mut page, REMOTE, Some(1))?;
+        let selected = browser.selected_file(&mut page, REMOTE, file.clone())?;
         let first = file.read(&engine, false)?;
         assert!(first.html.contains("id=\"epub-chapter-1\""));
         assert!(!first.html.contains("id=\"epub-chapter-2\""));
@@ -4374,7 +4376,7 @@ mod tests {
 
         let mut options =
             json!({"url":url,"shell":browser.shell(),"checks":false,"nativeScroll":true});
-        let reference = page.call(&first.html, &options, SIZE)?;
+        let reference = page.call(&first.html, &options, VIEWPORT)?;
         let link = reference["webRender"]["links"]
             .as_array()
             .and_then(|links| links.iter().find(|link| link[1] == LINK))
@@ -4392,21 +4394,21 @@ mod tests {
             })
         };
         options["nativeLinkFrame"] = json!(browser.link_frame());
-        let frame = page.call(&first.html, &options, SIZE)?;
+        let frame = page.call(&first.html, &options, VIEWPORT)?;
         browser.shown(
             frame["nativeLinkFrame"]
                 .as_u64()
                 .ok_or("missing chapter frame")?,
-            SIZE,
+            VIEWPORT,
         );
-        for current in [URL, &url] {
+        for current in [REMOTE, &url] {
             assert!(
                 browser
                     .input(&mut page, current, &url, &event(2)?, false, None)?
                     .is_none()
             );
             let action = browser.input(&mut page, current, &url, &event(4)?, false, None)?;
-            if current == URL {
+            if current == REMOTE {
                 assert!(action.is_none());
                 continue;
             }
