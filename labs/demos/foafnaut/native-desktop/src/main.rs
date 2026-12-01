@@ -4360,7 +4360,10 @@ mod tests {
         let url = file.url().to_owned();
         let mut browser = navigation::Browser::open(&mut page, REMOTE, Some(1))?;
         let selected = browser.selected_file(&mut page, REMOTE, file.clone())?;
-        let first = file.read(&engine, false)?;
+        let preview = Document::open(&engine, Path::new(&path))?;
+        assert!(preview.html.contains("id=\"epub-chapter-1\""));
+        assert!(preview.html.contains("id=\"epub-chapter-2\""));
+        let first = file.read_at(&engine, false, &url)?;
         assert!(first.html.contains("id=\"epub-chapter-1\""));
         assert!(!first.html.contains("id=\"epub-chapter-2\""));
         assert!(first.html.contains(LINK));
