@@ -113,6 +113,14 @@ fn start_fixture(
     Ok(turn)
 }
 
+fn script_plan_request(scripts: u64, has_form: bool) -> Value {
+    let mut request = json!({"op":"scriptPlan","setting":"","scripts":scripts,"host":"native"});
+    if has_form {
+        request["formInput"] = json!(true);
+    }
+    request
+}
+
 fn start_document(
     page: &mut Session<'_>,
     document: &Document,
@@ -120,11 +128,13 @@ fn start_document(
     has_form: bool,
     viewport: Viewport,
 ) -> Result<Option<Value>, Box<dyn Error>> {
-    let mut request = json!({"op":"scriptPlan","setting":"","scripts":scripts,"host":"native"});
-    if has_form {
-        request["formInput"] = json!(true);
-    }
-    let plan = page.call("", &request, viewport.size)?;
+    let requested;
+    let plan = if let Some(plan) = document.startup_plan() {
+        plan
+    } else {
+        requested = page.call("", &script_plan_request(scripts, has_form), viewport.size)?;
+        &requested
+    };
     if !plan["run"]
         .as_bool()
         .ok_or("the engine returned no script decision")?
@@ -1158,7 +1168,7 @@ async fn load_page<'a>(
     profile: Option<ProfileStore>,
     edit_context: Option<(String, String)>,
     preferences: Option<settings::Preferences>,
-    viewport: Option<Viewport>,
+    window: Option<(Viewport, u64)>,
 ) -> Result<Navigation<LoadedPage<'a>>, Box<dyn Error>> {
     let mut session = engine.session()?;
     let document = match destination.page.as_deref() {
@@ -1251,7 +1261,7 @@ async fn load_page<'a>(
                 },
                 true,
                 true,
-                viewport,
+                window,
             )
             .await?
             {
@@ -1314,12 +1324,14 @@ fn begin_navigation<'a>(
             profile,
             edit_context,
             preferences,
-            Some(viewport),
+            Some((viewport, serial)),
         )),
     })
 }
 
 struct Tab<'a> {
+    late_images: Option<document::LateImages<'a>>,
+    generation: u64,
     page: Session<'a>,
     browser: Option<navigation::Browser>,
     document: Document,
@@ -1421,6 +1433,8 @@ impl<'a> Tab<'a> {
         let (scripting, commands) = page_scripting(initial, &document.url, document.remote)?;
         let icon = favicon::Favicon::selected(details.icon_url, chrome && document.remote);
         Ok(Self {
+            late_images: None,
+            generation: 0,
             page,
             browser,
             document,
@@ -1771,7 +1785,20 @@ fn show_document<'a>(
             dirty = true;
         }
         let mut background_network = false;
+        // Keep at most one queued transfer on the independent image lane.
+        // A selected tab gets priority after the current wire finishes.
+        let mut image_in_flight = None;
+        let mut image_waiting = None;
+        let mut image_batches = 0;
         for (index, tab) in tabs.iter_mut().enumerate() {
+            if let Some(images) = &tab.late_images {
+                image_batches += 1;
+                if images.in_flight() {
+                    image_in_flight = Some(index);
+                } else {
+                    image_waiting.get_or_insert(index);
+                }
+            }
             if let Some(icon) = &mut tab.icon {
                 dirty |= icon.advance(&mut tab.page, backing_scale, &mut context);
                 background_network |= icon.loading();
@@ -1781,6 +1808,25 @@ fn show_document<'a>(
             {
                 wake.network.progress();
                 background_network |= wake.network.in_flight();
+            }
+        }
+        let image_tab = image_in_flight
+            .or_else(|| tabs[active].late_images.as_ref().map(|_| active))
+            .or(image_waiting);
+        if let Some(image_tab) = image_tab {
+            let tab = &mut tabs[image_tab];
+            if let Some(images) = &mut tab.late_images {
+                let (more, changed) = images.advance(
+                    &mut tab.page,
+                    tab.generation,
+                    &mut tab.document,
+                    &mut context,
+                );
+                if !more {
+                    tab.late_images = None;
+                }
+                dirty |= image_tab == active && changed;
+                background_network |= more || image_batches > 1;
             }
         }
         if chrome && dirty {
@@ -1802,6 +1848,8 @@ fn show_document<'a>(
             )
         };
         let Tab {
+            late_images,
+            generation,
             page,
             browser,
             document,
@@ -1909,6 +1957,10 @@ fn show_document<'a>(
                     background_network |= icon.loading();
                 }
             }
+            if presented && console.view.is_none() && late_images.is_none() {
+                *late_images = document.presented_images(page, *generation);
+                background_network |= late_images.is_some();
+            }
             if presented && let Some(accessibility_view) = &mut accessibility {
                 let shell = browser
                     .as_ref()
@@ -1944,7 +1996,8 @@ fn show_document<'a>(
                     "{}",
                     json!({
                         "type":"foafnaut-native-frame","frame":frame,
-                        "width":size[0],"height":size[1],"totalMs":total_ms,"presented":true,"url":document.url
+                        "width":size[0],"height":size[1],"totalMs":total_ms,"presented":true,
+                        "url":document.url,"images":document.image_count()
                     })
                 );
                 if let (Some(queued_at), Some(prepared_at)) = (queued_wheel.take(), prepared_at) {
@@ -2744,8 +2797,10 @@ fn show_document<'a>(
                     }
                     window.set_history(browser.history.can_back, browser.history.can_forward);
                     *icon = favicon::Favicon::selected(next_icon, chrome && next.document.remote);
+                    *late_images = None;
                     *document = next.document;
                     *page = next.session;
+                    *generation = serial;
                     *title = tab_title;
                     window.set_title(title);
                     *console = next_console;
@@ -2894,7 +2949,7 @@ fn load_initial_url(
         network::NavigationRequest::get(url, ""),
         false,
         chrome,
-        viewport,
+        viewport.map(|viewport| (viewport, 0)),
     ))? {
         Navigation::Page(document) => Ok(document),
         Navigation::Download(download) if chrome => {
