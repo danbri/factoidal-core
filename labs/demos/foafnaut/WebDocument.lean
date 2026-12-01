@@ -1304,11 +1304,12 @@ def textZoomAnswer (request : JSON.Json) : Except String String := do
     ("min",n (WebSelection.unitPercent WebSelection.minPercent unit)),("max",n (WebSelection.unitPercent WebSelection.maxShown unit)),
     ("step",n WebSelection.textStep)] ++ refused)).toString
 
-private def tabChangeFields (change : Option WebHistory.TabChange) : List (String × JSON.Json) :=
+private def tabChangeFields (change : Option WebHistory.TabChange) (bundled := false) : List (String × JSON.Json) :=
   let number := fun (n : Nat) => JSON.Json.number (toString n)
   let fields : List (String × JSON.Json) := match change with
     | none => []
-    | some (.openTab active) => [("action",.string "open"),("active",number active)]
+    | some (.openTab active) => [("action",.string "open"),("active",number active)] ++
+        (if bundled then [("bundled", .bool true)] else [])
     | some (.reopen index active) => [("action",.string "reopen"),("index",number index),("active",number active)]
     | some (.select active) => [("action",.string "select"),("active",number active)]
     | some (.close index active) => [("action",.string "close"),("index",number index),("active",number active),
@@ -1373,7 +1374,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let fields := [("action",JSON.Json.string action)] ++
       (if WebShell.addressCommands.contains action then [("target",JSON.Json.string target)] else []) ++
       [("textScalePercent",.number (toString (WebSelection.commandPercent command percent (zoomUnit request))))] ++ tab ++ scrollTo ++
-      (if wantsTabChanges request then tabChangeFields (WebHistory.commandTabChange command (nat "active") (nat "tabs") (nat "closedTabs")) else [])
+      (if wantsTabChanges request then tabChangeFields (WebHistory.commandTabChange command (nat "active") (nat "tabs") (nat "closedTabs")) true else [])
     if (request.field? "history").isNone then return some (JSON.Json.object fields).toString
     let (next,url) := WebHistory.apply command (← history request)
     return some (JSON.Json.object (fields ++ historyFields next url)).toString
@@ -1441,7 +1442,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let some (.number width) := request.field? "width" | throw "width required"
     let control := WebShell.hit shell (width.toNat?.getD 1) (x.toNat?.getD 0) (y.toNat?.getD 0)
     let tab := if wantsTabChanges request then
-      tabChangeFields (control.bind fun name => WebHistory.controlTabChange name shell.active shell.tabs.size) else []
+      tabChangeFields (control.bind fun name => WebHistory.controlTabChange name shell.active shell.tabs.size) true else []
     -- `how` (tap, hold or context) and `touch`: whether this press opens the address menu.
     let menu := WebShell.opensMenu control (str request "how" "tap") (request.field? "touch" == some (.bool true))
     let stop := WebShell.navigationControl shell control
@@ -1567,7 +1568,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   -- Where the keyboard focus goes when a page commits (issue 1077): "page" or "address".
   if op == "shellCommitFocus" then
     let flag (k : String) : Bool := match request.field? k with | some (.bool b) => b | _ => false
-    return some (JSON.Json.object [("focus",.string (WebShell.focusOnCommit (str request "url") (flag "newTab")
+    return some (JSON.Json.object [("focus",.string (WebShell.desktopCommitFocus (str request "url") (flag "newTab")
       (flag "focused") (flag "typed")))]).toString
   if let some answer ← WebGraph.op op request then return some answer
   if let some answer ← WebEventLoop.op op request then return some answer
@@ -1679,11 +1680,27 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
       ("source",.string (WebShell.outsidePage (str request "url") (request.field? "hub" == some (.bool true)) (request.field? "textnaut" == some (.bool true))))]).toString
   -- Back and forward swipes (WebGesture): `action` info, touch or wheel.
   if let some answer ← WebGesture.op op request then return some answer
+  -- Recover a known demonstration asset and export from a routed desktop URL.
+  if op == "nativeWasmPlan" then
+    let some argument := WebRoute.pageArgument "wasm" (str request "url") |
+      throw "invalid WebAssembly demo address"
+    if argument.isEmpty then return some "{}"
+    let some (name, entry) := WebWasm.nativeDemoModule argument |
+      throw "only the bundled WebAssembly demos are available here"
+    let fields := [("module", JSON.Json.string name)] ++
+      (if entry.isEmpty then [] else [("export", .string entry)])
+    return some (JSON.Json.object fields).toString
   -- WebAssembly run by Lean's own engine, WasmVM (WebWasm; issue 1244).
   if let some answer ← WebWasm.op op request then return some answer
   if op == "stateProfile" then return some (← WebState.profileTransaction request)
   -- Bookmarks, history, settings and tabs as LWS resources (WebState; browser_state_test.ts).
   if let some answer ← WebState.op op request then return some answer
+  -- The desktop receives the argument from the same route grammar as links, forms
+  -- and history. It does not slice or re-interpret a built-in URL.
+  if op == "nativeSparqlPage" then
+    let some argument := WebRoute.pageArgument "sparql" (str request "url") |
+      throw "invalid SPARQL planner address"
+    return ← WebSparql.op "sparqlPage" (.object [("argument", .string argument)])
   -- The SPARQL planner drawn as live debug (WebSparql; owner, 2026-11-08).
   if let some answer ← WebSparql.op op request then return some answer
   if op == "pointerUp" then
@@ -4730,6 +4747,10 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   if str request "op" == "nativeStartPage" then
     let fields := [("url", JSON.Json.string WebShell.desktopStartURL),
       ("source", .string WebShell.desktopStartSource)]
+    return ((JSON.Json.object fields).toString, #[])
+  if str request "op" == "nativeNewTabPage" then
+    let fields := [("url", JSON.Json.string WebShell.desktopNewTabURL),
+      ("source", .string WebShell.desktopNewTabSource)]
     return ((JSON.Json.object fields).toString, #[])
   if str request "op" == "nativeSourceView" then
     let some (change, source) := WebShell.nativeSourceView (natField request "active")

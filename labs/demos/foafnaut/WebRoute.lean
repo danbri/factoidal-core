@@ -52,7 +52,7 @@ argument after a slash (`foafnaut:sparql/q=...`, `foafnaut:wasm/NAME.wasm#export
 The graph page is `graphURL`: the graph app draws it. -/
 def builtinPages : List (String × Bool) :=
   [("bookmarks",false),("history",false),("settings",false),("wasm",true),("sparql",true),("console",true),("about",false),
-   ("search",true),("accessibility",false),("start",false)]
+   ("search",true),("accessibility",false),("start",false),("newtab",false)]
 
 /-- The FOAF graph is a page of the browser, drawn by the graph app (issue 1268). -/
 def graphURL : String := "foafnaut:graph"
@@ -480,14 +480,17 @@ def builtin (rest : List Char) : Builtin :=
     | some command => .command command (String.ofList argument)
     | none => if name == "help".toList then .page "settings" none else .refuse "this browser has no such page"
 
-/-- The encoded search words in a browser-generated page URL. -/
-def searchArgument (url : String) : Option String :=
+/-- Extract the argument only when the address belongs to the named built-in page. -/
+def pageArgument (name url : String) : Option String :=
   match analyze "" url with
   | .ok (.foafnaut rest) =>
     match builtin rest with
-    | .page "search" argument => some (argument.getD "")
+    | .page page argument => if page == name then some (argument.getD "") else none
     | _ => none
   | _ => none
+
+/-- The encoded search words in a browser-generated page URL. -/
+def searchArgument (url : String) : Option String := pageArgument "search" url
 
 #guard searchArgument "foafnaut:search/lean+browser" == some "lean+browser"
 #guard searchArgument "foafnaut:search?q=lean+browser" == some "lean+browser"
@@ -1003,7 +1006,7 @@ theorem builtin_resolves (site : Site) (base : String) :
     ∀ p ∈ builtinPages, route site base ("foafnaut:" ++ p.1) = .page p.1 (pageURL site p.1) := by
   intro p hp
   simp only [builtinPages, List.mem_cons, List.not_mem_nil, or_false] at hp
-  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
     simp only [route, analyze_foafnaut, decide, foafnautRoute]
   · rw [show builtin ((trimEnd "bookmarks".toList).filter (!isTabOrNewline ·)) = .page "bookmarks" none by decide]; rfl
   · rw [show builtin ((trimEnd "history".toList).filter (!isTabOrNewline ·)) = .page "history" none by decide]; rfl
@@ -1015,6 +1018,7 @@ theorem builtin_resolves (site : Site) (base : String) :
   · rw [show builtin ((trimEnd "search".toList).filter (!isTabOrNewline ·)) = .page "search" none by decide]; rfl
   · rw [show builtin ((trimEnd "accessibility".toList).filter (!isTabOrNewline ·)) = .page "accessibility" none by decide]; rfl
   · rw [show builtin ((trimEnd "start".toList).filter (!isTabOrNewline ·)) = .page "start" none by decide]; rfl
+  · rw [show builtin ((trimEnd "newtab".toList).filter (!isTabOrNewline ·)) = .page "newtab" none by decide]; rfl
 
 /-- `foafnaut:graph` runs the graph app. -/
 theorem graph_resolves (site : Site) (base : String) : route site base graphURL = .graph := by

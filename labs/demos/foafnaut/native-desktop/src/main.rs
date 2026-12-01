@@ -1164,12 +1164,40 @@ struct LoadedPage<'a> {
     destination: navigation::Destination,
 }
 
-fn start_page(session: &mut Session<'_>) -> Result<Document, Box<dyn Error>> {
-    let reply = session.call("", &json!({"op":"nativeStartPage"}), [1, 1])?;
-    let url = reply["url"].as_str().ok_or("missing start page URL")?;
+fn bundled_page(session: &mut Session<'_>, op: &str) -> Result<Document, Box<dyn Error>> {
+    let reply = session.call("", &json!({"op":op}), [1, 1])?;
+    let url = reply["url"].as_str().ok_or("missing built-in page URL")?;
     let source = reply["source"]
         .as_str()
-        .ok_or("missing start page source")?;
+        .ok_or("missing built-in page source")?;
+    Ok(Document::internal(source.to_owned(), url.to_owned()))
+}
+
+fn start_page(session: &mut Session<'_>) -> Result<Document, Box<dyn Error>> {
+    bundled_page(session, "nativeStartPage")
+}
+
+fn wasm_page(session: &mut Session<'_>, url: &str) -> Result<Document, Box<dyn Error>> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let plan = session.call("", &json!({"op":"nativeWasmPlan","url":url}), [1, 1])?;
+    let mut request = json!({"op":"wasmPage","native":true});
+    if let Some(module) = plan["module"].as_str() {
+        // The engine selects a fixed asset. No part of the URL becomes a file path.
+        let bytes: &[u8] = match module {
+            "hello-wasm.wasm" => include_bytes!("../../pages/hello-wasm.wasm"),
+            "hello-wasi.wasm" => include_bytes!("../../pages/hello-wasi.wasm"),
+            _ => return Err("engine selected an unknown bundled WebAssembly asset".into()),
+        };
+        request["wasmBase64"] = json!(STANDARD.encode(bytes));
+        request["url"] = json!(module);
+        if let Some(entry) = plan.get("export") {
+            request["export"] = entry.clone();
+        }
+    }
+    let reply = session.call("", &request, [1, 1])?;
+    let source = reply["source"]
+        .as_str()
+        .ok_or("missing WebAssembly demo source")?;
     Ok(Document::internal(source.to_owned(), url.to_owned()))
 }
 
@@ -1185,6 +1213,19 @@ async fn load_page<'a>(
     let mut session = engine.session()?;
     let document = match destination.page.as_deref() {
         Some("start") => start_page(&mut session)?,
+        Some("newtab") => bundled_page(&mut session, "nativeNewTabPage")?,
+        Some("wasm") => wasm_page(&mut session, &destination.url)?,
+        Some("sparql") => {
+            let reply = session.call(
+                "",
+                &json!({"op":"nativeSparqlPage", "url":destination.url}),
+                [1, 1],
+            )?;
+            let source = reply["source"]
+                .as_str()
+                .ok_or("missing SPARQL planner source")?;
+            Document::internal(source.to_owned(), destination.url.clone())
+        }
         Some("outside") => {
             let reply = session.call(
                 "",
@@ -1565,9 +1606,15 @@ fn apply_tab_intent<'a>(
     use navigation::TabChange;
     let next = match tab.change {
         TabChange::CloseWindow => return Ok(None),
-        TabChange::Open { active } | TabChange::Reopen { active, .. } => {
-            let blank = Document::embedded("", document::BLANK_URL);
-            let mut open = Tab::new(engine, engine.session()?, blank, Some(0), true, viewport)?;
+        TabChange::Open { active, .. } | TabChange::Reopen { active, .. } => {
+            let mut session = engine.session()?;
+            let (document, known_scripts) =
+                if matches!(tab.change, TabChange::Open { bundled: true, .. }) {
+                    (bundled_page(&mut session, "nativeNewTabPage")?, None)
+                } else {
+                    (Document::embedded("", document::BLANK_URL), Some(0))
+                };
+            let mut open = Tab::new(engine, session, document, known_scripts, true, viewport)?;
             let (browser, destination, scroll) = if let TabChange::Reopen { index, .. } = tab.change
             {
                 let archived = closed
@@ -2910,7 +2957,9 @@ fn show_document<'a>(
             }
             use navigation::TabChange;
             let changed = match &tab.change {
-                TabChange::Open { active: selected }
+                TabChange::Open {
+                    active: selected, ..
+                }
                 | TabChange::Reopen {
                     active: selected, ..
                 }
@@ -4110,7 +4159,10 @@ mod tests {
         let intent = navigation::Browser::popup_tab(change, &destination, url)?;
         assert!(matches!(
             intent.change,
-            navigation::TabChange::Open { active: 1 }
+            navigation::TabChange::Open {
+                active: 1,
+                bundled: false
+            }
         ));
         assert_eq!(
             intent.destination.ok_or("missing context link target")?.url,
@@ -5256,6 +5308,68 @@ throw new Error('startup fixture');
 
     #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_engine_routes_built_in_demo_pages() -> Result<(), Box<dyn Error>> {
+        let engine = Engine::open(Path::new(&std::env::var("FOAFNAUT_TEST_ENGINE")?))?;
+        let mut page = engine.session()?;
+        let new_tab = bundled_page(&mut page, "nativeNewTabPage")?;
+        let mut browser = navigation::Browser::open(&mut page, &new_tab.url, Some(1))?;
+        let form = json!({"url":"foafnaut:sparql?q=ASK+%7B%7D","method":"get"});
+        let Some(navigation::LinkAction::Navigate(destination)) =
+            browser.form_input(&mut page, &new_tab.url, &new_tab.url, form, true)?
+        else {
+            return Err("new tab's SPARQL form did not produce a built-in destination".into());
+        };
+        assert_eq!(destination.page.as_deref(), Some("sparql"));
+        let url = destination.url.clone();
+        let Navigation::Page(mut loaded) = pollster::block_on(load_page(
+            &engine,
+            destination,
+            None,
+            None,
+            None,
+            None,
+            false,
+        ))?
+        else {
+            return Err("the built-in planner produced a download".into());
+        };
+        assert_eq!(loaded.document.url, url);
+        assert!(!loaded.document.remote);
+        assert!(
+            loaded
+                .document
+                .html
+                .contains("<title>SPARQL planner</title>")
+        );
+        assert!(loaded.document.html.contains("ASK {}"));
+        browser.committed(&mut loaded.session, &url, loaded.destination)?;
+        let reload = navigation::history_destination(browser.command(&mut loaded.session, 8)?)?
+            .ok_or("the planner URL was lost on reload")?;
+        assert_eq!(reload.page.as_deref(), Some("sparql"));
+        assert_eq!(reload.url, url);
+        let back = navigation::history_destination(browser.command(&mut loaded.session, 6)?)?
+            .ok_or("new tab was lost from history")?;
+        assert_eq!(back.page.as_deref(), Some("newtab"));
+
+        let plan = |page: &mut Session<'_>, url| {
+            page.call("", &json!({"op":"nativeWasmPlan","url":url}), [1, 1])
+        };
+        let addr = "foafnaut:wasm/hello-wasm.wasm#main";
+        assert_eq!(
+            plan(&mut page, addr)?,
+            json!({"module":"hello-wasm.wasm","export":"main"}),
+        );
+        assert!(plan(&mut page, "foafnaut:wasm/../hello-wasm.wasm").is_err());
+        assert!(plan(&mut page, "https://example.test/foafnaut:wasm").is_err());
+        let demo = wasm_page(&mut page, addr)?;
+        assert_eq!(demo.url, addr);
+        assert!(!demo.remote);
+        assert!(demo.html.contains("<h2>Module hello-wasm.wasm</h2>"));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
     fn packaged_engine_keeps_css_pixels_at_native_backing_scales() -> Result<(), Box<dyn Error>> {
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let engine = Engine::open(Path::new(&library))?;
@@ -6131,13 +6245,18 @@ throw new Error('startup fixture');
         )?
         .expect("window still open");
         assert_eq!(active, 1);
-        assert_eq!(tabs[1].document.url, document::BLANK_URL);
+        assert_eq!(tabs[1].document.url, "foafnaut:newtab");
+        assert!(tabs[1].document.html.contains("href=\"foafnaut:settings\""));
+        assert!(tabs[1].document.html.contains("action=\"foafnaut:sparql\""));
         let shell = tabs[1].browser.as_ref().unwrap().shell().unwrap();
         assert_eq!(shell["focused"], true);
         assert_eq!(shell["canBack"], false);
         publish(&mut tabs, 1)?;
         let shell = tabs[1].browser.as_ref().unwrap().shell().unwrap();
-        assert_eq!(shell["tabs"], json!([{"title":"First tab"},{"title":""}]));
+        assert_eq!(
+            shell["tabs"],
+            json!([{"title":"First tab"},{"title":"New tab"}])
+        );
         assert_eq!(shell["active"], 1);
         // Select the already loaded tab. Its own document, title and history remain live.
         assert!(send(&mut tabs[1], pointer(2, 24, 12))?.is_none());
