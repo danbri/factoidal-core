@@ -193,6 +193,23 @@ The host-contract theorems cover the declared capabilities in the current target
 
 **Profile acceptance.** The release stores bookmarks and history in a private owner-only plaintext snapshot. Pending work includes the default Guest/Guest identity and OS-relative sealed store, capability-scoped in-process LWS, a check for zero HTTP(S) or Unix listening sockets and zero page RPC, an explicit outbound-only local or remote pod, clear and sealed legacy import, and later OIDC. The Guest store and import checkpoints remain outside the release. [Released profile](https://github.com/danbri/factoidal-core/blob/79361b6b828c/docs/20261130-bubblewrap-native-profile.md) · [Guest LWS checkpoint](https://github.com/danbri/factoidal-core/commit/1c5f4410c) · [Clear profile import planner](https://github.com/danbri/factoidal-core/commit/ce686ab26)
 
+## 1 December parity previews
+
+The signed Apple Silicon preview `0eb20528f4f6` passed 60 tests with its matching renderer, including exact stylesheet imports, byte decoding, keyboard scroll, zoom, history and page Fetch/XHR loopback. Linux built the same source and passed 30 exact installed probes and both paint limits. Direct X11 stalled before first presentation. One Weston run displayed the page and both block colours before the fixture stopped at pixel location. The next Weston run stalled before the first frame and retained a black capture. Visible cancellation and Back are still open on this exact package. [Mac package](https://github.com/danbri/factoidal-builds/actions/runs/46548012938) · [Linux package](https://github.com/danbri/factoidal-builds/actions/runs/46548082664) · [Visible Weston frames](https://github.com/danbri/factoidal-builds/actions/runs/46553926877) · [Stalled Weston capture](https://github.com/danbri/factoidal-builds/actions/runs/46554961870/artifacts/15442687377)
+
+One headless Mac pass compared signed 0.39.0 and the signed first preview over the public network. These are elapsed times through completed scene preparation on changing public pages. They leave visible first paint, scroll and input latency unmeasured.
+
+| Site | 0.39.0 | Preview | Result |
+| --- | ---: | ---: | --- |
+| W3C /TR/ | 19.52 s | 21.65 s | Both rendered and reported no script errors. |
+| English Wikipedia | 5.27 s | 33.56 s | Both followed to the main page. The preview logged one jQuery warning. |
+| Slashdot | 13.76 s | 32.42 s | Both rendered. The preview removed two missing-Fetch errors. Three other script errors remain. |
+| GOV.UK | 2.59 s | 2.94 s | Both rendered and reported no script errors. |
+
+Both signed Mac libraries handled a deterministic long-link fixture whose 7,200 legacy region records encoded to 2,308,717 bytes. The native frame retained the regions in Lean. Looking up the frame token at whitespace returned no link, and looking up the first link returned that link. This covers the engine boundary of the reported 1 MiB crash. The physical W3C click remains a visible replay.
+
+The subsequent combined checkpoint includes URL-encoded form POST and 303 handling, current link targets and modifiers, classic worker entry and isolated imports, local search with a Settings provider choice, native selection and clipboard, Mac Open File, Mac context menus, View Source, AppKit accessibility and an opt-in Linux ALSA sink. The integrated host passed 32 ordinary Rust tests, Clippy, the AppKit bridge compile and the Linux audio C syntax check on Mac. The matching Mac build is queued. Frame ownership and admission proofs are in a separate branch with remote attachment disabled. The full paired WPT comparison remains due for the combined source. [Combined source](https://github.com/danbri/factoidal-core/commit/8b910da7d80ea568e78832c5b91073e04b3a8c42) · [Mac engine](https://github.com/danbri/factoidal-builds/actions/runs/46555722123) · [Mac package](https://github.com/danbri/factoidal-builds/actions/runs/46555751309) · [Frame ownership](https://github.com/danbri/factoidal-core/commit/a19a63eb5ba76d88f3603334c2d8166ce9a9c248)
+
 ## Shipped desktop source index
 
 Paths in the middle column are under `labs/demos/foafnaut/` at the 0.38.1 source pin. Shared files are under `docs/web/hub/foafnaut/`. Window/device, ABI, byte and tracing adapters in this index provide the host effects for the checklist above.
