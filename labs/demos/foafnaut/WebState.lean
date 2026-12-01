@@ -784,10 +784,10 @@ private def profileResources (resources : List (String × String)) : Json :=
   .array (resources.map fun (path, body) =>
     .object [("path", .string path), ("body", .string body)])
 
-private def profileSnapshot (resources : List (String × String)) : String :=
+def profileSnapshot (resources : List (String × String)) : String :=
   (Json.object [("format", .string profileFormat), ("resources", profileResources resources)]).toString
 
-private def readProfile (source : String) : Except String (List (String × String)) := do
+def readProfile (source : String) : Except String (List (String × String)) := do
   if source.isEmpty then return []
   if source.utf8ByteSize > profileMaxBytes then throw "browser profile exceeds its byte limit"
   let some doc := parse source | throw "browser profile is not valid JSON"

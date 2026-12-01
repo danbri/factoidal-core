@@ -13,10 +13,13 @@ extern lean_obj_res web_guest_state_open_lean(lean_obj_arg read, lean_obj_arg ap
     lean_obj_arg entropy, lean_obj_arg seeds, uint64_t seconds);
 extern lean_obj_res web_guest_state_call_lean(lean_obj_arg profile, lean_obj_arg request,
     uint64_t seconds, uint64_t milliseconds);
+extern lean_obj_res web_guest_state_import_lean(lean_obj_arg profile, lean_obj_arg snapshot,
+    uint64_t seconds);
 extern lean_obj_res web_guest_state_close_lean(lean_obj_arg profile);
 
 struct web_guest_state {
     lean_object *profile;
+    struct foafnaut_guest_host host;
 };
 
 static pthread_once_t guest_once = PTHREAD_ONCE_INIT;
@@ -82,8 +85,9 @@ struct web_guest_state *web_guest_state_open(const struct foafnaut_guest_host *h
 
     lean_object *key_bytes = lean_alloc_sarray(1, seed_length, seed_length);
     memcpy(lean_sarray_cptr(key_bytes), seeds, seed_length);
-    lean_object *result = web_guest_state_open_lean(callback((void *)read_file, 4, host),
-        callback((void *)apply_plan, 4, host), callback((void *)entropy, 3, host),
+    state->host = *host;
+    lean_object *result = web_guest_state_open_lean(callback((void *)read_file, 4, &state->host),
+        callback((void *)apply_plan, 4, &state->host), callback((void *)entropy, 3, &state->host),
         key_bytes, seconds);
     if (!lean_io_result_is_ok(result)) {
         lean_dec(result);
@@ -98,18 +102,31 @@ struct web_guest_state *web_guest_state_open(const struct foafnaut_guest_host *h
 
 char *web_guest_state_call(struct web_guest_state *state, const char *request,
                           uint64_t seconds, uint64_t milliseconds) {
-    const size_t maximum = 16 * 1024 * 1024;
-    if (!state || !request || strnlen(request, maximum + 1) > maximum) return NULL;
+    const size_t maximum_input = 16 * 1024 * 1024;
+    // A bounded profile snapshot can require another layer of JSON quoting.
+    const size_t maximum_output = 33 * 1024 * 1024;
+    if (!state || !request || strnlen(request, maximum_input + 1) > maximum_input) return NULL;
     lean_inc(state->profile);
     lean_object *result = web_guest_state_call_lean(state->profile, lean_mk_string(request),
                                                     seconds, milliseconds);
     char *copy = NULL;
     if (lean_io_result_is_ok(result)) {
         lean_object *answer = lean_io_result_get_value(result);
-        if (lean_string_size(answer) - 1 <= maximum) copy = strdup(lean_string_cstr(answer));
+        if (lean_string_size(answer) - 1 <= maximum_output) copy = strdup(lean_string_cstr(answer));
     }
     lean_dec(result);
     return copy;
+}
+
+int32_t web_guest_state_import(struct web_guest_state *state, const char *snapshot,
+                               uint64_t seconds) {
+    const size_t maximum = 16 * 1024 * 1024;
+    if (!state || !snapshot || strnlen(snapshot, maximum + 1) > maximum) return 0;
+    lean_inc(state->profile);
+    lean_object *result = web_guest_state_import_lean(state->profile, lean_mk_string(snapshot), seconds);
+    int32_t ok = lean_io_result_is_ok(result);
+    lean_dec(result);
+    return ok;
 }
 
 void web_guest_state_close(struct web_guest_state *state) {

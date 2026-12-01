@@ -23,6 +23,10 @@ pub struct GuestSeeds {
 }
 
 impl GuestSeeds {
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
     pub fn identity(&self) -> &[u8] {
         &self.bytes[..64]
     }

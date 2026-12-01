@@ -257,6 +257,10 @@ impl Session<'_> {
         self.handle
     }
 
+    pub(crate) fn native_library(&self) -> &Library {
+        &self.engine.library
+    }
+
     pub(crate) fn call_network(&mut self, mut request: Value) -> Result<Value> {
         let mut cookies = self.engine.http_cookies.borrow_mut();
         // A new browser has no cookie state to send on start or DNS. Only
