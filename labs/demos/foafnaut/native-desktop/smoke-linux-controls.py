@@ -37,6 +37,8 @@ INFO = (47, 111, 208)
 TAB_TOP = (96, 75, 169)
 TAB_LINK = (36, 118, 90)
 TAB_LINK_X = 135
+TAB_LINK_PAGE_TOP = 540
+TAB_LINK_INSET = 12
 
 
 def key(chord):
@@ -91,11 +93,16 @@ def tab_scroll_top(data):
     return colour_matches(data, WIDTH, 3, TAB_LINK_X, CONTENT_TOP + 20, TAB_TOP)
 
 
+def tab_page_top_y(data):
+    return next((y for y in range(CONTENT_TOP - 8, CONTENT_TOP + 20)
+                 if colour_matches(data, WIDTH, 3, TAB_LINK_X, y, TAB_TOP)), None)
+
+
 def tab_scroll_link_y(data):
     for y in range(CONTENT_TOP, HEIGHT - 24):
         if (colour_matches(data, WIDTH, 3, TAB_LINK_X, y, TAB_LINK)
                 and colour_matches(data, WIDTH, 3, TAB_LINK_X, y + 24, TAB_LINK)):
-            return y + 12
+            return y + TAB_LINK_INSET
     return None
 
 
@@ -320,36 +327,45 @@ def check_tabs(host, log, first_url):
     def click(x, y):
         x11.command("xdotool", "mousemove", "--window", window, str(x), str(y), "click", "1")
 
-    def scroll_to_link(address, steps):
+    def scroll_to_link(address, steps, unscrolled):
+        top = tab_page_top_y(unscrolled)
+        assert top is not None, "the unscrolled tab marker is outside the expected viewport"
+        offset = steps * 16
+        expected_y = top + TAB_LINK_PAGE_TOP - offset + TAB_LINK_INSET
         before = last
         x11.command("xdotool", "mousemove", "--window", window, "640", "400",
                     "click", "--repeat", str(steps), "--delay", "20", "5")
 
         def target_scroll(data):
+            # A host present receipt can arrive before X11 capture sees it.
+            # Require the link ink at the corresponding translated position.
             return (
-                not tab_scroll_top(data) and tab_scroll_link_y(data) is not None
+                not tab_scroll_top(data) and tab_scroll_link_y(data) == expected_y
                 and any(entry.get("type") == "foafnaut-native-input-latency"
                         and entry.get("kind") == "wheel" and entry.get("frame", 0) > before
-                        and entry.get("scrollPosition") == steps * 16 for entry in records(log))
+                        and entry.get("scrollPosition") == offset for entry in records(log))
             )
 
-        pixels = visible(f"{address} scrolled {steps * 16} pixels to its link", address, target_scroll)
+        pixels = visible(f"{address} showed the link at y={expected_y} after scrolling {offset} pixels",
+                         address, target_scroll)
         return tab_scroll_link_y(pixels)
 
     first_scroll = urljoin(first_url, "tab-scroll.html?tab=first")
     second_scroll = urljoin(first_url, "tab-scroll.html?tab=second")
     first_child = urljoin(first_url, "second.html")
+
+    def at_top(data):
+        return tab_scroll_top(data) and tab_scroll_link_y(data) is None
+
     navigate(first_scroll)
-    visible("first tab at the top with the link off screen", first_scroll,
-            lambda data: tab_scroll_top(data) and tab_scroll_link_y(data) is None)
-    first_y = scroll_to_link(first_scroll, 24)
+    first_top = visible("first tab at the top with the link off screen", first_scroll, at_top)
+    first_y = scroll_to_link(first_scroll, 24, first_top)
 
     key("ctrl+t")
     visible("new tab starts without the first tab's document", "about:blank", lambda _: True)
     navigate(second_scroll)
-    visible("second tab at its own top with the link off screen", second_scroll,
-            lambda data: tab_scroll_top(data) and tab_scroll_link_y(data) is None)
-    second_y = scroll_to_link(second_scroll, 16)
+    second_top = visible("second tab at its own top with the link off screen", second_scroll, at_top)
+    second_y = scroll_to_link(second_scroll, 16, second_top)
     assert second_y - first_y == 128, (first_y, second_y)
 
     key("ctrl+Tab")
