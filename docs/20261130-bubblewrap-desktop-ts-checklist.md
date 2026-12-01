@@ -1,5 +1,8 @@
 # BubbleWrap desktop migration checklist
 
+The [0.38.0 parity acceptance criteria](20261201-foafnaut-parity-acceptance.md)
+set the pass conditions for the 44 items still open.
+
 ## 0.40.0 release
 
 The release integrates the native browsing work from the signed Apple
