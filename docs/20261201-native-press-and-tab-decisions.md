@@ -7,7 +7,7 @@
 | `pointerRequest` | Lean `WebDocument.NativeLinkFrames.issue`, `.find`, and `.hit` use the presented frame token and retain its geometry. Native `Browser::shown` records scroll for that frame and `Browser::reset_page_view` clears the token on a document commit. Before a token, the current link handler drops the pointer input. |
 | `beginPress`, `movePress` | The native host still carries the initial and latest coordinates. Lean `WebDocument.inputOp` uses `WebSelection.isClick`, `granularity`, and `Selection.ofClicks` for the action. The release carries its own endpoint. |
 | `pointerNode` | Lean script pointer events still accept a selected node. The 0.38 rule to remember the down node and use it as a fallback only for up or cancel has no full equivalent in native input. Native link presses retain their down hit, ordinary releases require the same presented hit and scripted primary releases pass the down node to Lean's live activation. |
-| `pressPointers` | Native calls synchronously serialize input and the Lean `WebSession.serve` API orders jobs within a task. The 0.38 asynchronous busy-move skip and the rule that a failed hit must not suppress a queued release have no native pointer reducer. |
+| `pressPointers` | Ported to `WebGesture.PointerQueue.submit` and `.settle`, exposed through `gesture` with action `pointerQueue`. Native calls still do not invoke this reducer. Lean `WebSession.serve` already orders jobs within a task. |
 | `beforeFirstFrame` | Ported to `WebGesture.beforeFirstFrame` and exposed through `gesture` with action `beforeFirstFrame`. The host supplies its untouched `batch` and previous `waiting`, with each entry's nested `event.kind`, and gets `ready` and new `waiting`. |
 
 The first-frame reducer drains oldest input before the new batch. The proof
@@ -16,6 +16,20 @@ Guards replay the old stamped press, move, release, command and cancel order.
 They check lifecycle bypass, an empty drain batch and preservation of the
 original stamp at the renderer operation. Desktop startup and tab handling
 still need to call this operation for it to affect input latency.
+
+The pointer queue carries opaque numeric tickets. Submit a `down`, `move`,
+`up` or `cancel` phase with its ticket. Lean answers `start`, `wait` or `skip`
+and the resulting queue. The host reports `settled` once when the active hit
+finishes or fails, as the old promise chain did in its finally handler. Lean
+then returns the oldest waiting ticket to start. A host will need to keep
+the OS event and the owning document or tab with each ticket and return them
+unchanged when it runs that hit.
+
+The proofs cover preservation of the queue when a busy move is dropped,
+appending discrete input in arrival order, and starting the oldest event
+after settlement. The tests put a release and a cancel behind a down hit,
+suppress a busy move and check that both queued events still start in order
+when the down hit settles. They also check the response format.
 
 ## `native_html_tabs.ts`
 

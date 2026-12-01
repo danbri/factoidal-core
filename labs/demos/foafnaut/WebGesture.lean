@@ -286,6 +286,73 @@ theorem beforeFirstFrame_waiting_allows_only_lifecycle {Event : Type} (kind : Ev
 #guard beforeFirstFrame Prod.fst true [(2, 1), (4, 2)] [(10, 3)] == ([(2, 1), (4, 2), (10, 3)], [])
 #guard beforeFirstFrame Prod.fst true [(2, 1), (4, 2)] [] == ([(2, 1), (4, 2)], [])
 
+/-! ### Pointer hits in progress -/
+
+inductive PointerPhase where
+  | down
+  | move
+  | up
+  | cancel
+  deriving DecidableEq
+
+inductive PointerAdmission where
+  | start
+  | wait
+  | skip
+  deriving BEq
+
+/-- The host retains each original pointer event under a ticket. The queue
+tracks the active hit and preserves the order of subsequent tickets. -/
+inductive PointerQueue where
+  | idle
+  | running (active : Nat) (waiting : List Nat)
+  deriving BEq
+
+/-- A move is useful only when no hit is already running. Keep all other
+phases, including a release or cancel that arrives while its down is pending. -/
+def PointerQueue.submit (queue : PointerQueue) (phase : PointerPhase) (ticket : Nat) :
+    PointerQueue × PointerAdmission :=
+  match queue with
+  | .idle => (.running ticket [], .start)
+  | .running active waiting =>
+    if phase = .move then (queue, .skip)
+    else (.running active (waiting ++ [ticket]), .wait)
+
+/-- Settle a hit after either completion or failure. A failure clears the
+active hit just like success, letting the oldest waiting event start. -/
+def PointerQueue.settle : PointerQueue → PointerQueue × Option Nat
+  | .idle | .running _ [] => (.idle, none)
+  | .running _ (next :: later) => (.running next later, some next)
+
+theorem PointerQueue.busy_move_preserves_queue (active : Nat) (waiting : List Nat) (ticket : Nat) :
+    (PointerQueue.running active waiting).submit .move ticket = (.running active waiting, .skip) :=
+  rfl
+
+theorem PointerQueue.busy_discrete_joins_tail (active : Nat) (waiting : List Nat)
+    (phase : PointerPhase) (ticket : Nat) (discrete : phase ≠ .move) :
+    (PointerQueue.running active waiting).submit phase ticket =
+      (.running active (waiting ++ [ticket]), .wait) := by
+  simp [submit, discrete]
+
+theorem PointerQueue.settle_starts_oldest (active next : Nat) (later : List Nat) :
+    (PointerQueue.running active (next :: later)).settle = (.running next later, some next) :=
+  rfl
+
+#print axioms PointerQueue.busy_move_preserves_queue
+#print axioms PointerQueue.busy_discrete_joins_tail
+#print axioms PointerQueue.settle_starts_oldest
+
+#guard (PointerQueue.idle.submit .move 9) == (.running 9 [], .start)
+#guard (do
+  let (down, admission) := PointerQueue.idle.submit .down 1
+  let (busy, skipped) := down.submit .move 2
+  let (released, release) := busy.submit .up 3
+  let (cancelled, cancel) := released.submit .cancel 4
+  let (next, first) := cancelled.settle
+  let (last, second) := next.settle
+  return admission == .start && skipped == .skip && release == .wait && cancel == .wait &&
+    first == some 3 && second == some 4 && last.settle == (.idle, none) : Id Bool)
+
 /-! ### The shell's hint and the op -/
 
 /-- The value of `WebShell.Shell.swipe`: −100 .. 100 in steps of 10, negative for back. -/
@@ -323,9 +390,49 @@ private def firstFrameEvents (request : JSON.Json) (field : String) :
     let some kind := encoded.toNat? | throw "gesture: invalid event kind"
     return (kind, item)
 
+private def pointerTicket (value : JSON.Json) : Except String Nat := do
+  let .number encoded := value | throw "gesture: pointer queue ticket must be a number"
+  let some ticket := encoded.toNat? | throw "gesture: invalid pointer queue ticket"
+  return ticket
+
+private def PointerQueue.fromJson (value : JSON.Json) : Except String PointerQueue := do
+  if value == .null then return .idle
+  let some active := value.field? "active" | throw "gesture: pointer queue needs an active ticket"
+  let some (.array waiting) := value.field? "waiting" | throw "gesture: pointer queue needs waiting tickets"
+  return .running (← pointerTicket active) (← waiting.mapM pointerTicket)
+
+private def PointerQueue.json : PointerQueue → JSON.Json
+  | .idle => .null
+  | .running active waiting => .object [("active", number active),
+      ("waiting", .array (waiting.map fun ticket => .number (toString ticket)))]
+
+private def PointerPhase.ofName : String → Option PointerPhase
+  | "down" => some .down
+  | "move" => some .move
+  | "up" => some .up
+  | "cancel" => some .cancel
+  | _ => none
+
+private def PointerAdmission.name : PointerAdmission → String
+  | .start => "start"
+  | .wait => "wait"
+  | .skip => "skip"
+
+private def pointerQueueAnswer (request : JSON.Json) : Except String String := do
+  let queue ← PointerQueue.fromJson ((request.field? "queue").getD .null)
+  let some (.string phase) := request.field? "phase" | throw "gesture: pointer queue needs a phase"
+  if phase == "settled" then
+    let (queue, next) := queue.settle
+    return (JSON.Json.object [("queue", queue.json),
+      ("start", (next.map fun ticket => JSON.Json.number (toString ticket)).getD .null)]).toString
+  let some phase := PointerPhase.ofName phase | throw "gesture: invalid pointer queue phase"
+  let some ticket := request.field? "ticket" | throw "gesture: pointer queue needs a ticket"
+  let (queue, admission) := queue.submit phase (← pointerTicket ticket)
+  return (JSON.Json.object [("queue", queue.json), ("admission", .string admission.name)]).toString
+
 /-- The thresholds, for a host that asks first whether this engine has the op. -/
 def info : JSON.Json :=
-  .object [("actions",.array [.string "touch",.string "wheel",.string "hold",.string "beforeFirstFrame"]),
+  .object [("actions",.array [.string "touch",.string "wheel",.string "hold",.string "beforeFirstFrame",.string "pointerQueue"]),
     ("edgeZone",number edgeZone),("holdMs",number holdMs),
     ("tapSlop",number tapSlop),("commitPercent",number commitPercent),("flingSpeed",number flingSpeed),
     ("wheelCommit",number wheelCommit),("dominance",number dominance)]
@@ -333,7 +440,8 @@ def info : JSON.Json :=
 /-- The op `gesture`. `action` "info" gives the thresholds; "touch" takes `width`,
 `startX`, `startY`, `x`, `y`, `vx`, `fingers`, `ended`; "wheel" takes `dx`, `dy`, `ended`;
 "hold" takes `startX`, `startY`, `x`, `y`, `elapsed`, `lifted` and answers `phase`.
-"beforeFirstFrame" takes `presented`, `waiting` and `batch` and returns `ready` and `waiting`. -/
+"beforeFirstFrame" takes `presented`, `waiting` and `batch` and returns `ready` and `waiting`.
+"pointerQueue" takes a `queue`, a `phase` and (for new input) an opaque `ticket`. -/
 def op (name : String) (request : JSON.Json) : Except String (Option String) := do
   if name != "gesture" then return none
   match request.field? "action" with
@@ -369,13 +477,23 @@ def op (name : String) (request : JSON.Json) : Except String (Option String) := 
     let (ready, waiting) := beforeFirstFrame Prod.fst (flag request "presented") waiting batch
     return some (JSON.Json.object [("ready", .array (ready.map Prod.snd)),
       ("waiting", .array (waiting.map Prod.snd))]).toString
-  | _ => throw "gesture: action must be info, touch, wheel, hold or beforeFirstFrame"
+  | some (.string "pointerQueue") => return some (← pointerQueueAnswer request)
+  | _ => throw "gesture: unknown action"
 
 #guard (op "gesture" (.object [
   ("action", .string "beforeFirstFrame"), ("presented", .bool true),
   ("waiting", .array [.object [("event", .object [("kind", .number "2")]), ("at", .number "17")]]),
   ("batch", .array [])])).toOption ==
   some (some "{\"ready\":[{\"event\":{\"kind\":2},\"at\":17}],\"waiting\":[]}")
+
+#guard (op "gesture" (.object [
+  ("action", .string "pointerQueue"), ("phase", .string "settled"),
+  ("queue", (PointerQueue.running 1 [3, 4]).json)])).toOption ==
+  some (some "{\"queue\":{\"active\":3,\"waiting\":[4]},\"start\":3}")
+#guard (op "gesture" (.object [
+  ("action", .string "pointerQueue"), ("phase", .string "move"), ("ticket", .number "2"),
+  ("queue", (PointerQueue.running 1 [3]).json)])).toOption ==
+  some (some "{\"queue\":{\"active\":1,\"waiting\":[3]},\"admission\":\"skip\"}")
 
 /-! ### Theorems -/
 
