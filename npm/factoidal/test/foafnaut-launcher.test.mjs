@@ -535,17 +535,28 @@ test('macOS defaults to the verified native browser even with an installed Deno 
   assert(result.stdout.includes(local));
 });
 
-test('a local Mac native package must be selected explicitly for bleeding edge', (t) => {
-  const { env, log, run } = desktopFixture(t, MAC_FILES);
-  const selected = env.FOAFNAUT_NATIVE_PACKAGE;
+test('Mac bleeding edge selects its own verified local native package', (t) => {
+  const { dir, env, log, root, run } = desktopFixture(t, MAC_FILES);
   delete env.FOAFNAUT_NATIVE_PACKAGE;
   let result = run('--bleeding-edge');
   assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stderr, /set FOAFNAUT_NATIVE_PACKAGE/);
-  env.FOAFNAUT_NATIVE_PACKAGE = selected;
-  result = run('--bleeding-edge');
+  assert.match(result.stderr, /no native dev package at .*native-dev\/current/);
+  const dev = join(root, 'native-dev');
+  mkdirSync(dev);
+  symlinkSync(dir, join(dev, 'current'));
+  result = run('--bleeding-edge', '--which');
   assert.equal(result.status, 0, result.stderr);
-  assert(existsSync(log));
+  assert.match(result.stdout, /verified native package at .*native-dev\/current/);
+  assert(!existsSync(log));
+  result = run('--bleeding-edge', 'https://example.org/');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(log, 'utf8'), '--browser\nhttps://example.org/\n');
+  result = run('--bleeding-edge', '--version');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(log, 'utf8'), '--version\n');
+  result = run('--which');
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /no native release is installed/);
   result = run('--wasm-engine');
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /--wasm-engine requires --deno/);
