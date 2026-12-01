@@ -68,14 +68,27 @@ private def projectionLabel : SparseReplace.Error → String
   | .internal why => "internal:" ++ why
   | .resourceLimit => "resourceLimit"
 
+private def withdrawal (value : Json) : Except String JointCommitments.Withdrawal := do
+  return { index := ← decimalField value "index",
+    validatorIndex := ← decimalField value "validatorIndex",
+    address := ← hexField value "addressHex",
+    amount := ← decimalField value "amount" }
+
 private def jointChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance) (value : Json)
-    (postMerge : Bool := false) (blockHash : Bool := false) (parentBound : Bool := false) : Except String Json := do
+    (postMerge : Bool := false) (blockHash : Bool := false) (parentBound : Bool := false) (withdrawalsBound : Bool := false) : Except String Json := do
   let (parent, child, accounts, entries) ← parseRequest value
   let declared ← if blockHash then hexField value "blockHash" else pure #[]
   let anchor ← if parentBound then hexField value "expectedParentHash" else pure #[]
+  let ws ← if withdrawalsBound then
+    (← arrayField value "withdrawals" TransactionList.maxTransactions).mapM withdrawal
+    else pure []
   let result : Except JointCommitments.BlockHashRefusal
       (JointCommitments.Checked a c parent child accounts entries) :=
-    if parentBound then
+    if withdrawalsBound then
+      match JointCommitments.runWithdrawalsBound a c parent child anchor declared accounts entries ws with
+      | .ok out => .ok out.parentChecked.childChecked.postMerge.joint
+      | .error e => .error e
+    else if parentBound then
       match JointCommitments.runParentBound a c parent child anchor declared accounts entries with
       | .ok out => .ok out.childChecked.postMerge.joint
       | .error e => .error e
@@ -92,6 +105,14 @@ private def jointChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance) (
       | .ok out => .ok out
       | .error e => .error (.postMerge (.joint e))
   match result with
+  | .error .withdrawalShape =>
+    return Json.mkObj [("status", .str "withdrawal-refused"), ("reason", .str "withdrawalShape")]
+  | .error (.withdrawalRoot _) =>
+    return Json.mkObj [("status", .str "indeterminate"), ("reason", .str "withdrawalRootUnavailable")]
+  | .error .withdrawalRootMismatch =>
+    return Json.mkObj [("status", .str "withdrawal-refused"), ("reason", .str "withdrawalRootMismatch")]
+  | .error .withdrawalStateUnavailable =>
+    return Json.mkObj [("status", .str "indeterminate"), ("reason", .str "withdrawalStateUnavailable")]
   | .error .parentHashWidth =>
     return Json.mkObj [("status", .str "parent-anchor-refused"), ("reason", .str "parentHashWidth")]
   | .error .parentHashMismatch =>
@@ -123,7 +144,7 @@ private def jointChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance) (
   | .error (.postMerge (.joint (.ordered e))) => return failJSON e
   | .error (.postMerge (.joint .stateRootMismatch)) =>
     return Json.mkObj [("status", .str "commitment-refused"), ("reason", .str "stateRootMismatch")]
-  | .ok out => return Json.mkObj [("status", .str (if parentBound then "parent-bound-block-hash-checked" else if blockHash then "block-hash-checked" else if postMerge then "post-merge-constants-checked" else "joint-commitment-checked")),
+  | .ok out => return Json.mkObj [("status", .str (if withdrawalsBound then "empty-withdrawals-bound-checked" else if parentBound then "parent-bound-block-hash-checked" else if blockHash then "block-hash-checked" else if postMerge then "post-merge-constants-checked" else "joint-commitment-checked")),
       ("stateRoot", .str (hexBytes out.stateRoot)),
       ("transactionRoot", .str (hexBytes out.roots.transactions)),
       ("receiptsRoot", .str (hexBytes out.roots.receipts)),
@@ -154,6 +175,7 @@ def cliMain (args : List String) : IO UInt32 := do
       else if mode == "--post-merge-joint" then jointChecked a c value true
       else if mode == "--block-hash-joint" then jointChecked a c value true true
       else if mode == "--parent-bound-joint" then jointChecked a c value true true true
+      else if mode == "--withdrawals-bound-joint" then jointChecked a c value true true true true
       else if mode == "--root" then rootOnly a value else .error "unknown test mode"
     match result with
     | .ok out => IO.println out.compress; return 0

@@ -261,6 +261,58 @@ try {
   assert.deepEqual({anchorPositive,anchorRefused,anchorDownstream,unanchoredControls},
     {anchorPositive:4,anchorRefused:10,anchorDownstream:3,unanchoredControls:2});
   console.log(JSON.stringify({anchorPositive,anchorRefused,anchorDownstream,unanchoredControls}));
+  // EIP-4895: ordered MPT over RLP records, keyed by LIST POSITION.
+  // Nonempty withdrawals cannot be treated as settled by the transaction-only runner.
+  const withdrawalsRoot=async (rows,globalKeys=false)=>{
+    const trie=new MerklePatriciaTrie({useKeyHashing:false});
+    for(const [i,w] of rows.entries()){
+      const encoded=RLP.encode([nat(BigInt(w.index)),nat(BigInt(w.validatorIndex)),bytes(w.addressHex),nat(BigInt(w.amount))]);
+      await trie.put(RLP.encode(nat(globalKeys?BigInt(w.index):i)),encoded);
+    }
+    return hex(trie.root());
+  };
+  let withdrawalsPositive=0,withdrawalsMismatch=0,withdrawalsUnavailable=0,withdrawalsShape=0;
+  const emptyRoot=await withdrawalsRoot([]);
+  assert.equal(emptyRoot,hex(keccak(Uint8Array.of(0x80))));
+  const wreq=structuredClone(composition);
+  wreq.expectedParentHash=wreq.childHeader[0];
+  wreq.withdrawals=[];
+  wreq.childHeader[16]=emptyRoot;
+  wreq.blockHash=hashChild(wreq);
+  const prior=run('--parent-bound-joint',wreq);
+  assert.equal(prior.status,'parent-bound-block-hash-checked');
+  assert.deepEqual(run('--withdrawals-bound-joint',wreq),{...prior,status:'empty-withdrawals-bound-checked'});
+  withdrawalsPositive++;
+  const wrows=[
+    {index:'127',validatorIndex:'128',addressHex:'00'+'12'.repeat(19),amount:'1'},
+    {index:'128',validatorIndex:'18446744073709551615',addressHex:'34'.repeat(20),amount:'18446744073709551615'}
+  ];
+  const wroot=await withdrawalsRoot(wrows);
+  assert.notEqual(wroot,await withdrawalsRoot(wrows,true));
+  const wmut=structuredClone(wrows); wmut[0].amount='2';
+  assert.notEqual(wroot,await withdrawalsRoot(wmut));
+  assert.notEqual(wroot,await withdrawalsRoot([...wrows].reverse()));
+  const checkWithdrawals=(rows,root,status,reason)=>{
+    const req=structuredClone(wreq);
+    req.withdrawals=rows; req.childHeader[16]=root; req.blockHash=hashChild(req);
+    const result=run('--withdrawals-bound-joint',req);
+    assert.deepEqual(result,{status,reason}); noCommitments(result);
+  };
+  checkWithdrawals([],wroot,'withdrawal-refused','withdrawalRootMismatch');withdrawalsMismatch++;
+  for(const rows of [wrows,wmut,[...wrows].reverse()]){
+    checkWithdrawals(rows,await withdrawalsRoot(rows),'indeterminate','withdrawalStateUnavailable');withdrawalsUnavailable++;
+  }
+  for(const [rows,root] of [[wrows,emptyRoot],[wrows,await withdrawalsRoot(wrows,true)],[wmut,wroot],[[...wrows].reverse(),wroot]]){
+    checkWithdrawals(rows,root,'withdrawal-refused','withdrawalRootMismatch');withdrawalsMismatch++;
+  }
+  for(const [field,value] of [['index','18446744073709551616'],['validatorIndex','18446744073709551616'],['amount','0'],['amount','18446744073709551616'],['addressHex','12'.repeat(19)],['addressHex','12'.repeat(21)]]){
+    const rows=structuredClone(wrows);rows[0][field]=value;
+    checkWithdrawals(rows,wroot,'withdrawal-refused','withdrawalShape');withdrawalsShape++;
+  }
+  checkWithdrawals(Array(17).fill(wrows[0]),wroot,'withdrawal-refused','withdrawalShape');withdrawalsShape++;
+  assert.deepEqual({withdrawalsPositive,withdrawalsMismatch,withdrawalsUnavailable,withdrawalsShape},
+    {withdrawalsPositive:1,withdrawalsMismatch:5,withdrawalsUnavailable:3,withdrawalsShape:7});
+  console.log(JSON.stringify({withdrawalsPositive,withdrawalsMismatch,withdrawalsUnavailable,withdrawalsShape,wroot,emptyRoot}));
   for(const [index,reason] of [[3,'stateRootMismatch'],[4,'transactionRootMismatch'],[5,'receiptRootMismatch'],[6,'logsBloomMismatch']]){
     const request=structuredClone(jointSelected);
     const old=request.childHeader[index];
