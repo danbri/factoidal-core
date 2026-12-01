@@ -181,3 +181,13 @@ unmodified cut-paper Foafnaut HTML on the primary display. The branch
 does not bundle the external artwork. Presentation uses the existing CPU
 raster response at UIKit point resolution. Timed capture and device
 presentation remain to be checked.
+
+The cut-paper document from the supplied Foafnaut identity ZIP uses CSS
+keyframes on inline SVG. On iPhone Duo Simulator, the pre-receipt renderer
+returned identical binary answers for the unchanged document at 0, 2000,
+6000 and 12000 ms. A separate page script session started at 22 ms and
+advanced to 2022 ms with `nextWake:null`, no animated values and no document
+commands. Thus the saved image is evidence of the initial frame only. The
+engine needs to discover and sample automatic CSS animation for visible
+frames independently of page script layout reads. The SVG SMIL clock uses
+a separate engine path.
