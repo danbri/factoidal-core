@@ -4165,20 +4165,32 @@ mod tests {
         Ok(())
     }
 
+    struct SelectedFileFixture(std::path::PathBuf);
+
+    impl Drop for SelectedFileFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn selected_file_fixture() -> std::io::Result<SelectedFileFixture> {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(std::io::Error::other)?
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("foafnaut-file-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&directory)?;
+        Ok(SelectedFileFixture(directory))
+    }
+
     #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
     fn packaged_engine_opens_only_the_selected_local_file_and_replays_history()
     -> Result<(), Box<dyn Error>> {
         use std::fs;
-        use std::path::PathBuf;
-        use std::time::{SystemTime, UNIX_EPOCH};
-
-        struct Fixture(PathBuf);
-        impl Drop for Fixture {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
-            }
-        }
 
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let engine = Engine::open(Path::new(&library))?;
@@ -4217,11 +4229,7 @@ mod tests {
         assert_eq!(browser.history.url.as_deref(), Some(remote));
         assert!(!browser.history.can_back);
 
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let directory =
-            std::env::temp_dir().join(format!("foafnaut-file-{}-{nonce}", std::process::id()));
-        fs::create_dir(&directory)?;
-        let fixture = Fixture(directory);
+        let fixture = selected_file_fixture()?;
         let path = fixture.0.join("Chosen #100%.html");
         fs::write(
             &path,
@@ -4352,17 +4360,26 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "set FOAFNAUT_TEST_ENGINE and FOAFNAUT_TEST_EPUB to the packaged renderer and two-chapter EPUB fixture"]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged renderer"]
     fn packaged_engine_follows_a_chapter_in_the_selected_epub() -> Result<(), Box<dyn Error>> {
         const VIEWPORT: [u32; 2] = [800, 640];
         const REMOTE: &str = "https://example.test/";
         const LINK: &str = "?epubChapter=2#epub-chapter-2-order";
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
-        let path = std::env::var_os("FOAFNAUT_TEST_EPUB").ok_or("missing EPUB fixture")?;
+        let fixture = selected_file_fixture()?;
+        let path = fixture.0.join("Chosen #100%.epub");
+        std::fs::write(
+            &path,
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../../docs/web/hub/epub/sample.epub"
+            )),
+        )?;
         let engine = Engine::open(Path::new(&library))?;
         let mut page = engine.session()?;
-        let file = LocalFile::select(Path::new(&path))?;
+        let file = LocalFile::select(&path)?;
         let url = file.url().to_owned();
+        assert!(url.ends_with("/Chosen%20%23100%25.epub"));
         let mut browser = navigation::Browser::open(&mut page, REMOTE, Some(1))?;
         let selected = browser.selected_file(&mut page, REMOTE, file.clone())?;
         let first = file.read(&engine, false)?;
