@@ -1,32 +1,37 @@
 /-! The host contract: every Foafnaut target described in Lean.
 
-A host shell (the macOS window, the Hub in a web browser, Textnaut in a terminal, the WPT
-runner, the render command line, and the shells not written yet) is code that is not Lean. This
-module does not prove anything about that code. It describes what the code may cross into the
-engine, and so circumscribes it: the engine's C ABI (`Export`), the document operations a
+Host shells include BubbleWrap on macOS and Linux, the legacy macOS window, the Hub,
+Textnaut, the WPT runner and the render command line. This module models what a shell may
+send to the engine: its C ABI (`Export`), the document operations a
 request may name (`ops`, by the name of its `"op"` field), what each operation needs from the
 outside world (`Cap`), the request fields with which a host relaxes an engine policy (`relaxFields`),
 and a record per target of what its shell provides (`targets`).
 
 Each feature has an ordered list of ways to provide it and a target gets the first way its
 capabilities allow, or `off` (`Feature.mode`). The fallback is computed, so it is defined for every
-target, including the declared targets with no shell yet (Windows, Android, iOS, iPadOS, a Linux
-window).
+target, including the older declared targets with no shell. These are policy choices over
+declared capabilities. The capabilities and features of a running host need separate evidence.
 
 `Trace.lean` states the conformance of a recorded boundary trace to a target, the checker that
 decides it, and the theorem that two hosts giving the engine the same contract-visible input see
 the same answers. Design, inventory and next steps: https://github.com/danbri/factoidal-core/issues/458. -/
 namespace L4Factoidal.HostContract
 
-/-- The engine's C ABI symbols (`labs/demos/foafnaut/web_render_shim.c`), the same in the native
-library (`libweb-render.dylib`, `.so`) and in the Wasm build (`web-render.wasm`, by `ccall`).
-`web_render_free` is not listed: it takes back an answer and decides nothing. -/
+/-- The document ABI calls modelled by the trace checker (`web_render_shim.c`). The
+legacy document exports are shared with Wasm. Native session calls keep each tab
+separate. Session creation, freeing, and the separate HTTP and presentation ABIs
+are outside this document-call trace vocabulary. -/
 inductive Export where
   | documentCall | documentCallBin | fontCallBin | imageCallBin | decodeCallBin | decode2CallBin
+  | sessionCall | sessionFontCallBin | sessionImageCallBin
   deriving DecidableEq, Repr
 
-def Export.all : List Export :=
+def Export.document : List Export :=
   [.documentCall, .documentCallBin, .fontCallBin, .imageCallBin, .decodeCallBin, .decode2CallBin]
+
+def Export.session : List Export := [.sessionCall, .sessionFontCallBin, .sessionImageCallBin]
+
+def Export.all : List Export := Export.document ++ Export.session
 
 def Export.symbol : Export → String
   | .documentCall => "web_document_call"
@@ -35,6 +40,9 @@ def Export.symbol : Export → String
   | .imageCallBin => "web_document_image_call_bin"
   | .decodeCallBin => "web_document_decode_call_bin"
   | .decode2CallBin => "web_document_decode2_call_bin"
+  | .sessionCall => "web_session_call"
+  | .sessionFontCallBin => "web_session_font_call_bin"
+  | .sessionImageCallBin => "web_session_image_call_bin"
 
 def Export.ofSymbol? (s : String) : Option Export := Export.all.find? (·.symbol == s)
 
@@ -42,12 +50,14 @@ theorem Export.ofSymbol_symbol : ∀ e : Export, Export.ofSymbol? e.symbol = som
   intro e; cases e <;> rfl
 
 theorem Export.mem_all : ∀ e : Export, e ∈ Export.all := by
-  intro e; cases e <;> simp [Export.all]
+  intro e; cases e <;> simp [Export.all, Export.document, Export.session]
 
 /-- What a host shell can do in the outside world for the engine. -/
 inductive Cap where
-  /-- Runs the GPU commands the engine emitted (WebGPU in Deno or a web browser). -/
+  /-- Runs GPU commands the engine emitted to present the browser window. -/
   | gpu
+  /-- A declared page graphics path, independent of presenting the browser window. -/
+  | pageGraphics
   /-- Shows RGBA pixels the engine drew on the CPU. -/
   | cpuPresent
   /-- Shows a character grid the engine laid out (a terminal). -/
@@ -206,7 +216,7 @@ inductive Build where
 /-- A Foafnaut target: a host shell (or none yet), what it provides, and what it may set. -/
 structure Target where
   name : String
-  /-- The host program, or `none` for a declared target with no shell yet. -/
+  /-- The host program, or `none` for a declaration without a shell. -/
   shell : Option String
   /-- The shell's languages (it is not Lean). -/
   language : String
@@ -218,21 +228,33 @@ structure Target where
   deriving Repr
 
 def allCaps : List Cap :=
-  [.gpu, .cpuPresent, .textGrid, .pointer, .keyboard, .wheel, .network, .fontFiles, .storage, .clipboard, .print]
+  [.gpu, .cpuPresent, .textGrid, .pointer, .keyboard, .wheel, .network, .fontFiles, .storage, .clipboard, .print,
+    .pageGraphics]
 
-/-- The targets. Shells as on `main` on 2026-11-15; sizes in the record. -/
+/-- The shipped macOS arm64 and Linux x86-64 wrappers share the Rust session and byte adapter.
+The document trace models the address field used by shell actions and the liberal
+mode requested for remote pages. Page-script networking, delegated CORS, OS
+printing and a page graphics bridge are outside this declaration. -/
+private def bubbleWrapTarget (name : String) (build : Build) (bridge : String) : Target :=
+  { name, shell := some ("labs/demos/foafnaut/native-desktop + " ++ bridge),
+    language := if build == .nativeMac then "Rust, Objective-C" else "Rust, C",
+    builds := [build], caps := [.gpu, .pointer, .keyboard, .wheel, .network, .fontFiles, .storage, .clipboard],
+    exports := Export.session ++ [.decode2CallBin], relax := ["address", "liberal"] }
+
+/-- The targets. Keep the legacy ids for existing trace producers. The
+`linux-window` entry is the older declaration, separate from BubbleWrap. -/
 def targets : List Target :=
   [ { name := "macos", shell := some "labs/demos/foafnaut/run_html.ts + native_window.m",
       language := "TypeScript (Deno), Objective-C", builds := [.nativeMac, .wasm],
-      caps := allCaps.filter (· != .textGrid), exports := Export.all,
+      caps := allCaps.filter (· != .textGrid), exports := Export.document,
       relax := ["address", "network", "navigations", "liberal", "scripting"] },
     { name := "hub", shell := some "docs/web/hub/foafnaut/browser.mjs + browser-worker.mjs",
       language := "JavaScript (web browser)", builds := [.wasm],
-      caps := allCaps.filter (· != .textGrid), exports := Export.all,
+      caps := allCaps.filter (· != .textGrid), exports := Export.document,
       relax := ["hostCors", "address", "network", "liberal"] },
     { name := "textnaut", shell := some "labs/demos/foafnaut/textnaut/textnaut.ts (npm @foafos/textnaut)",
       language := "TypeScript (Deno); Node launcher", builds := [.nativeMac, .nativeLinux, .wasm],
-      caps := [.textGrid, .pointer, .keyboard, .wheel, .network, .fontFiles], exports := Export.all,
+      caps := [.textGrid, .pointer, .keyboard, .wheel, .network, .fontFiles], exports := Export.document,
       relax := ["address", "network", "liberal", "scripting"] },
     { name := "hub-textnaut", shell := some "docs/web/hub/textnaut/engine-core.mjs + grid-view.mjs",
       language := "JavaScript (web browser)", builds := [.wasm],
@@ -241,33 +263,53 @@ def targets : List Target :=
       relax := ["liberal"] },
     { name := "wpt-runner", shell := some "tests/browser-wpt/testharness-run.ts",
       language := "TypeScript (Deno)", builds := [.nativeMac, .nativeLinux, .wasm],
-      caps := [.network, .fontFiles, .cpuPresent], exports := Export.all,
+      caps := [.network, .fontFiles, .cpuPresent, .pageGraphics], exports := Export.document,
       relax := ["address", "network", "liberal", "scripting"] },
     { name := "render-cli", shell := some "labs/demos/foafnaut/WebRenderCLI.lean (web-render-native)",
       language := "Lean (main), C shim", builds := [.nativeMac, .nativeLinux],
-      caps := [.fontFiles, .cpuPresent], exports := [.documentCall, .documentCallBin, .fontCallBin],
+      caps := [.fontFiles, .cpuPresent, .pageGraphics], exports := [.documentCall, .documentCallBin, .fontCallBin],
       relax := ["liberal"] },
     { name := "linux-window", shell := none, language := "not written", builds := [.nativeLinux],
-      caps := allCaps.filter (· != .textGrid), exports := Export.all, relax := ["address", "network", "liberal"] },
+      caps := allCaps.filter (· != .textGrid), exports := Export.document, relax := ["address", "network", "liberal"] },
     { name := "windows", shell := none, language := "not written", builds := [.nativeWindows, .wasm],
-      caps := allCaps.filter (· != .textGrid), exports := Export.all, relax := ["address", "network", "liberal"] },
+      caps := allCaps.filter (· != .textGrid), exports := Export.document, relax := ["address", "network", "liberal"] },
     { name := "android", shell := none, language := "not written", builds := [.wasm],
-      caps := [.gpu, .cpuPresent, .pointer, .keyboard, .network, .fontFiles, .storage, .clipboard],
-      exports := Export.all, relax := ["address", "network", "liberal"] },
+      caps := [.gpu, .cpuPresent, .pointer, .keyboard, .network, .fontFiles, .storage, .clipboard, .pageGraphics],
+      exports := Export.document, relax := ["address", "network", "liberal"] },
     { name := "ios", shell := none, language := "not written", builds := [.wasm],
-      caps := [.gpu, .cpuPresent, .pointer, .keyboard, .network, .fontFiles, .storage, .clipboard],
-      exports := Export.all, relax := ["address", "network", "liberal"] },
+      caps := [.gpu, .cpuPresent, .pointer, .keyboard, .network, .fontFiles, .storage, .clipboard, .pageGraphics],
+      exports := Export.document, relax := ["address", "network", "liberal"] },
     { name := "ipados", shell := none, language := "not written", builds := [.wasm],
-      caps := [.gpu, .cpuPresent, .pointer, .keyboard, .wheel, .network, .fontFiles, .storage, .clipboard, .print],
-      exports := Export.all, relax := ["address", "network", "liberal"] } ]
+      caps := [.gpu, .cpuPresent, .pointer, .keyboard, .wheel, .network, .fontFiles, .storage, .clipboard, .print,
+        .pageGraphics],
+      exports := Export.document, relax := ["address", "network", "liberal"] },
+    bubbleWrapTarget "bubblewrap-macos" .nativeMac "native_window.m",
+    bubbleWrapTarget "bubblewrap-linux" .nativeLinux "native_window_linux.c" ]
 
 def target? (name : String) : Option Target := targets.find? (·.name == name)
 
 #guard namesDistinct (targets.map (·.name))
 -- Only the Hub hands CORS to its host: every other target leaves it to the engine.
 #guard (targets.filter (·.relax.contains "hostCors")).map (·.name) == ["hub"]
--- The declared targets have no shell.
+-- The older unimplemented declarations remain available by their existing ids.
 #guard (targets.filter (·.shell.isNone)).map (·.name) == ["linux-window", "windows", "android", "ios", "ipados"]
+
+/-- Kind: contract theorem. Says: either named BubbleWrap declaration admits
+exactly the two recorded relaxation fields. Does not say: what any actual
+wrapper sends or that a trace producer has recorded all calls. -/
+theorem bubbleWrap_relax {name : String} {t : Target}
+    (desktop : name = "bubblewrap-macos" ∨ name = "bubblewrap-linux")
+    (found : target? name = some t) :
+    t.relax = ["address", "liberal"] := by
+  rcases desktop with rfl | rfl
+  · change some (bubbleWrapTarget "bubblewrap-macos" .nativeMac "native_window.m") = some t at found
+    cases found
+    rfl
+  · change some (bubbleWrapTarget "bubblewrap-linux" .nativeLinux "native_window_linux.c") = some t at found
+    cases found
+    rfl
+
+#print axioms bubbleWrap_relax
 
 /-- May target `t` send operation `op`? Known, and every capability it needs is provided. -/
 def allowedOp (t : Target) (op : String) : Bool :=
@@ -344,7 +386,7 @@ theorem Feature.mode_off_iff {f : Feature} {t : Target} : f.mode t = .off ↔ �
 
 def features : List Feature :=
   [ ⟨"draw page", [⟨"gpu", [.gpu]⟩, ⟨"cpu raster", [.cpuPresent]⟩, ⟨"text grid", [.textGrid]⟩]⟩,
-    ⟨"page canvas and WebGPU", [⟨"gpu", [.gpu]⟩, ⟨"cpu raster", [.cpuPresent]⟩]⟩,
+    ⟨"page canvas and WebGPU", [⟨"gpu", [.gpu, .pageGraphics]⟩, ⟨"cpu raster", [.cpuPresent, .pageGraphics]⟩]⟩,
     ⟨"pointer input", [⟨"pointer", [.pointer]⟩]⟩,
     ⟨"scroll", [⟨"wheel", [.wheel]⟩, ⟨"keys", [.keyboard]⟩]⟩,
     ⟨"network pages", [⟨"host fetch", [.network]⟩]⟩,
@@ -356,7 +398,13 @@ def features : List Feature :=
 #guard ((features.find? (·.name == "draw page")).map fun f => targets.map fun t => (t.name, f.mode t)) ==
   some [("macos", .on "gpu"), ("hub", .on "gpu"), ("textnaut", .on "text grid"), ("hub-textnaut", .on "text grid"),
         ("wpt-runner", .on "cpu raster"), ("render-cli", .on "cpu raster"), ("linux-window", .on "gpu"),
-        ("windows", .on "gpu"), ("android", .on "gpu"), ("ios", .on "gpu"), ("ipados", .on "gpu")]
+        ("windows", .on "gpu"), ("android", .on "gpu"), ("ios", .on "gpu"), ("ipados", .on "gpu"),
+        ("bubblewrap-macos", .on "gpu"), ("bubblewrap-linux", .on "gpu")]
 #guard ((features.find? (·.name == "print")).map fun f => (target? "ios").map f.mode) == some (some .off)
+#guard (target? "bubblewrap-macos").map (·.builds) == some [.nativeMac]
+#guard (target? "bubblewrap-linux").map (·.builds) == some [.nativeLinux]
+#guard ((features.find? (·.name == "page canvas and WebGPU")).map fun f =>
+  ["bubblewrap-macos", "bubblewrap-linux"].map fun name => (target? name).map f.mode) ==
+    some [some .off, some .off]
 
 end L4Factoidal.HostContract

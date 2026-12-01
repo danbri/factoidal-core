@@ -37,7 +37,7 @@ private def callOf (j : JSON.Json) : Option Call := do
   return ⟨⟨sym, strOf j "op", strOf j "h", strOf j "q", natOf j "w", natOf j "ht"⟩, strOf j "a", fields⟩
 
 def capName : Cap → String
-  | .gpu => "gpu" | .cpuPresent => "cpuPresent" | .textGrid => "textGrid" | .pointer => "pointer"
+  | .gpu => "gpu" | .pageGraphics => "pageGraphics" | .cpuPresent => "cpuPresent" | .textGrid => "textGrid" | .pointer => "pointer"
   | .keyboard => "keyboard" | .wheel => "wheel" | .network => "network" | .fontFiles => "fontFiles"
   | .storage => "storage" | .clipboard => "clipboard" | .print => "print"
 
@@ -120,4 +120,8 @@ private def run (s : String) : String := match L4Factoidal.JSON.parseJson s with
   | .ok j => answer j | .error _ => "parse error"
 #guard run sampleRequest ==
   "{\"ok\":true,\"traces\":[{\"target\":\"textnaut\",\"calls\":1,\"ok\":true,\"violations\":[]},{\"target\":\"hub\",\"calls\":2,\"ok\":true,\"violations\":[]}],\"pairs\":[{\"a\":0,\"b\":1,\"matched\":1,\"stateA\":0,\"stateB\":0,\"commonState\":0,\"disagreements\":[]}],\"measureFields\":[\"ns\"]}"
+-- An example request for the session ABI, through the same JSON trace entry point.
+#guard run ("{\"traces\":[{\"target\":\"bubblewrap-linux\",\"calls\":[" ++
+  "{\"x\":\"web_session_call\",\"op\":\"render\",\"w\":800,\"ht\":600,\"f\":[\"liberal\"]}]}]}") ==
+  "{\"ok\":true,\"traces\":[{\"target\":\"bubblewrap-linux\",\"calls\":1,\"ok\":true,\"violations\":[]}],\"pairs\":[],\"measureFields\":[\"ns\"]}"
 end WebHostContract

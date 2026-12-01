@@ -286,6 +286,20 @@ theorem recorded_disagreements_nil {σ ω : Type} {e : Engine σ ω} (h : e.Assu
   apply h.answer_congr _ _ _ (hin ▸ hcmp)
   rw [ht, hu, hpq]
 
+/-- Kind: boundary theorem. Says: in a conforming trace for either BubbleWrap
+target, each recorded call leaves CORS with the engine. Does not say: that a
+runtime trace exists, is complete, or that CORS was enforced. -/
+theorem bubbleWrap_trace_no_hostCors {name : String} {t : Target} {tr : List Call}
+    (desktop : name = "bubblewrap-macos" ∨ name = "bubblewrap-linux")
+    (found : target? name = some t) (conforms : Conforms t tr) {c : Call}
+    (recorded : c ∈ tr) : "hostCors" ∉ c.fields := by
+  intro cors
+  have permitted := (conforms.2 c recorded).2.2.1 "hostCors" cors
+  rw [bubbleWrap_relax desktop found] at permitted
+  simp at permitted
+
+#print axioms bubbleWrap_trace_no_hostCors
+
 /-! ## Samples -/
 
 private def call (op : String) (req answer : String) (fields : List String := []) : Call :=
@@ -301,6 +315,17 @@ private def hubTarget : Target := tgt "hub"
 #guard violations (tgt "textnaut") [call "inspect" "r" "a" ["hostCors"]] == [.relaxation 0 "hostCors"]
 #guard violations (tgt "textnaut") [call "chromeLayer" "r" "a"] == [.capability 0 "chromeLayer" .gpu]
 #guard violations hubTarget [call "launchMissiles" "r" "a"] == [.unknownOp 0 "launchMissiles"]
+
+private def bubbleWrapCall (op : String) (fields : List String := []) : Call :=
+  ⟨⟨.sessionCall, op, "h1", "q1", 800, 600⟩, "a1", fields⟩
+
+#guard ["bubblewrap-macos", "bubblewrap-linux"].all fun name =>
+  let target := tgt name
+  violations target [bubbleWrapCall "render" ["liberal"], bubbleWrapCall "shellRoute" ["address"]] == [] &&
+  violations target [bubbleWrapCall "subresource" ["hostCors"]] == [.relaxation 0 "hostCors"] &&
+  violations target [bubbleWrapCall "printLayout"] == [.capability 0 "printLayout" .print]
+#guard violations (tgt "macos") [bubbleWrapCall "render"] == [.export_ 0 .sessionCall]
+
 -- A counter between two renders does not stop them being compared; a font load does.
 #guard disagreements [call "render" "r" "A"] [call "frameWork" "f" "7", call "render" "r" "A"] == []
 #guard (disagreements [call "render" "r" "A"] [call "frameWork" "f" "7", call "render" "r" "B"]).length == 1
