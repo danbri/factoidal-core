@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use crate::document::LocalFile;
 use crate::engine::Session;
+use crate::selection;
 use crate::window::Event;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -82,7 +83,8 @@ pub struct Browser {
     pub text_scale: Option<u64>,
     find_shell: Value,
     pub theme: Value,
-    press: Option<(i32, i32, u32, Value)>,
+    press: Option<(i32, i32, u32, u32, Value)>,
+    pub selection: selection::State,
     tabs: Value,
     active: usize,
     navigation: Value,
@@ -105,6 +107,7 @@ impl Browser {
             find_shell: Value::Null,
             theme: Value::Null,
             press: None,
+            selection: selection::State::default(),
             tabs: json!([{}]),
             active: 0,
             navigation: Value::Null,
@@ -133,6 +136,7 @@ impl Browser {
 
     pub fn switch_away(&mut self) {
         self.press = None;
+        self.selection.cancel();
         if let Some(chrome) = &mut self.chrome {
             chrome.pressed = None;
         }
@@ -339,7 +343,24 @@ impl Browser {
         self.scroll = 0;
         self.displayed_scroll = 0;
         self.press = None;
+        self.selection = selection::State::default();
         Ok(())
+    }
+
+    pub fn selection_input(&mut self, page: &mut Session<'_>, event: &Event) -> Result<bool> {
+        if self.link_frame == 0 || (event.kind != 2 && !self.selection.dragging()) {
+            return Ok(false);
+        }
+        let Some(chrome) = &self.chrome else {
+            return Ok(false);
+        };
+        self.selection.pointer(
+            page,
+            event,
+            self.displayed_scroll,
+            self.viewport[0],
+            chrome.scale,
+        )
     }
 
     pub fn input(
@@ -362,21 +383,25 @@ impl Browser {
         let button = (event.flags >> 16) & 3;
         if event.kind == 2 {
             let target = page.native_link_hit(self.link_frame, event.a, event.b)?;
-            self.press = target["href"]
-                .is_string()
-                .then_some((event.a, event.b, button, target));
+            self.press = target["href"].is_string().then_some((
+                event.a,
+                event.b,
+                button,
+                (event.flags >> 8) & 255,
+                target,
+            ));
             return Ok(None);
         }
         if event.kind != 4 {
             return Ok(None);
         }
-        let Some((x, y, pressed_button, pressed)) = self.press.take() else {
+        let Some((x, y, pressed_button, clicks, pressed)) = self.press.take() else {
             return Ok(None);
         };
         let click = page.call(
             "",
             &json!({
-                "op":"pointerUp","selection":[x,y,event.a,event.b],"clicks":(event.flags >> 8) & 255
+                "op":"pointerUp","selection":[x,y,event.a,event.b],"clicks":clicks.max((event.flags >> 8) & 255)
             }),
             [1, 1],
         )?;
@@ -565,6 +590,12 @@ impl Browser {
                 Some("back" | "forward" | "reload") => {
                     outcome.destination = history_destination(command)?;
                 }
+                Some("selectAll") if command["target"] == "page" => {
+                    outcome.page_edit = Some(selection::Edit::SelectAll);
+                }
+                Some("copy") if command["target"] == "page" => {
+                    outcome.page_edit = Some(selection::Edit::Copy);
+                }
                 Some(action) if command["target"] == "address" => {
                     if !chrome.focused {
                         chrome.focus(page, &shell, display)?;
@@ -710,6 +741,7 @@ pub struct ChromeOutcome {
     pub scroll_command: Option<u64>,
     pub text_scale: Option<u64>,
     pub open_file: bool,
+    pub page_edit: Option<selection::Edit>,
     pub find: Option<&'static str>,
     pub address_focused: bool,
     pub console: Option<&'static str>,
