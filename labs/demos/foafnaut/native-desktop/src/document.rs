@@ -75,6 +75,7 @@ pub struct Document {
     pub scripts: Vec<Value>,
     pub remote: bool,
     pub base_url: String,
+    response_headers: Vec<(String, String)>,
     images: Vec<Value>,
     web_fonts: Vec<Value>,
     description: Option<Description>,
@@ -82,6 +83,26 @@ pub struct Document {
 }
 
 impl Document {
+    pub fn script_response_headers(&self, request: &mut Value) {
+        // These are raw field values from the final response. Lean parses
+        // the combined fields and decides the policies they express.
+        for (name, field) in [
+            ("content-security-policy", "csp"),
+            ("content-security-policy-report-only", "cspReportOnly"),
+            ("referrer-policy", "referrerPolicy"),
+        ] {
+            let values = self
+                .response_headers
+                .iter()
+                .filter(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+                .collect::<Vec<_>>();
+            if !values.is_empty() {
+                request[field] = json!(values.join(", "));
+            }
+        }
+    }
+
     pub fn embedded(html: &'static str, url: &'static str) -> Document {
         Document {
             html: Cow::Borrowed(html),
@@ -93,6 +114,7 @@ impl Document {
             scripts: Vec::new(),
             remote: false,
             base_url: String::new(),
+            response_headers: Vec::new(),
             images: Vec::new(),
             web_fonts: Vec::new(),
             description: None,
@@ -151,6 +173,7 @@ impl Document {
             scripts: Vec::new(),
             remote: false,
             base_url: String::new(),
+            response_headers: Vec::new(),
             images: Vec::new(),
             web_fonts: Vec::new(),
             description: None,
@@ -186,6 +209,7 @@ impl Document {
             scripts: Vec::new(),
             remote: true,
             base_url: String::new(),
+            response_headers: fetched.headers,
             images: Vec::new(),
             web_fonts: Vec::new(),
             description: None,
