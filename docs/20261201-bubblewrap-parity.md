@@ -36,6 +36,15 @@ in memory. Settings and typed navigation use the same current choice.
 The installed probe checks persistence, local results, an explicit choice,
 and refusal of the same choice presented by a remote document.
 
+The child preview source also restores the Mac context popup and View Source.
+The popup displays only Lean-provided actions, and source previews stay in
+their own tab’s memory. The same candidate retains native Open File, local
+search, text selection, trackpad history and settings. Scoped Lean checks,
+Rust and Clippy checks, and the AppKit bridge build passed. Replays against
+the earlier signed renderer checked passive source text, page selection,
+Open File and trackpad history. The matching renderer and installed popup
+and source-tab fixtures still need the exact preview build.
+
 Frame activation, module graphs, Linux file choosing, relative local
 subresources and physical hardware replay remain open. This checkpoint
 continues the full recorded migration queue.

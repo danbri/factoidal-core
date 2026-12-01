@@ -2877,7 +2877,7 @@ mod tests {
             prepared_page: Some(Box::new(navigation::PreparedPage::Source(source))),
         };
         let Navigation::Page(mut loaded) =
-            pollster::block_on(load_page(&engine, destination, None, None, None))?
+            pollster::block_on(load_page(&engine, destination, None, None, None, None))?
         else {
             return Err("source viewer did not load an internal document".into());
         };
@@ -2976,8 +2976,15 @@ mod tests {
         assert!(found_source);
         let intent = source_intent(&mut tab.page, browser, &tab.document)
             .ok_or("View Source did not authorise a tab")?;
-        let active = apply_tab_intent(&engine, &mut tabs, intent, viewport, None)?
-            .ok_or("View Source requested closing the window")?;
+        let active = apply_tab_intent(
+            &engine,
+            &mut tabs,
+            intent,
+            viewport,
+            None,
+            &settings::Preferences::default(),
+        )?
+        .ok_or("View Source requested closing the window")?;
         assert_eq!(active, 1);
         assert_eq!(tabs[0].document.url, origin);
         let viewer = &mut tabs[active];
