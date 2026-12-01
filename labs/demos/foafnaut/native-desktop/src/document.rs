@@ -165,7 +165,7 @@ impl LocalFile {
         &self.url
     }
 
-    pub fn read(&self, engine: &Engine) -> Result<Document> {
+    pub fn read(&self, engine: &Engine, can_save: bool) -> Result<Document> {
         let mut file = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
@@ -189,15 +189,22 @@ impl LocalFile {
         Ok(Document {
             base_url: self.url.clone(),
             encoding: decoded.encoding,
+            original_source: distinct_source(can_save, bytes, &decoded.source),
             ..Document::internal(decoded.source, self.url.clone())
         })
     }
+}
+
+// The existing String already owns identical UTF-8 bytes in the common case.
+fn distinct_source(can_save: bool, received: Vec<u8>, decoded: &str) -> Option<Vec<u8>> {
+    (can_save && received != decoded.as_bytes()).then_some(received)
 }
 
 pub struct Document {
     pub html: Cow<'static, str>,
     pub url: Cow<'static, str>,
     encoding: String,
+    original_source: Option<Vec<u8>>,
     stylesheets: Vec<Value>,
     stylesheet_failures: Vec<Value>,
     imported_stylesheets: Vec<Value>,
@@ -241,6 +248,7 @@ impl Document {
             html: Cow::Borrowed(html),
             url: Cow::Borrowed(url),
             encoding: String::from("UTF-8"),
+            original_source: None,
             stylesheets: Vec::new(),
             stylesheet_failures: Vec::new(),
             imported_stylesheets: Vec::new(),
@@ -287,7 +295,11 @@ impl Document {
     }
 
     pub fn open(engine: &Engine, path: &Path) -> Result<Document> {
-        LocalFile::select(path)?.read(engine)
+        LocalFile::select(path)?.read(engine, false)
+    }
+
+    pub fn original_source(&self) -> Option<&[u8]> {
+        self.original_source.as_deref()
     }
 
     pub async fn navigate(
@@ -297,6 +309,7 @@ impl Document {
         background: bool,
         allow_download: bool,
         window: Option<(Viewport, u64)>,
+        can_save: bool,
     ) -> Result<Navigation<Self>> {
         let fetched =
             match network::navigation(session, request, background, allow_download).await? {
@@ -307,10 +320,12 @@ impl Document {
         if u64::try_from(decoded.source.len())? > SOURCE_LIMIT {
             return Err("decoded HTML exceeds 16 MiB".into());
         }
+        let original_source = distinct_source(can_save, fetched.bytes, &decoded.source);
         let mut document = Document {
             html: Cow::Owned(decoded.source),
             url: Cow::Owned(fetched.url),
             encoding: decoded.encoding,
+            original_source,
             stylesheets: Vec::new(),
             stylesheet_failures: Vec::new(),
             imported_stylesheets: Vec::new(),
@@ -765,6 +780,22 @@ mod tests {
         assert_eq!(bytes, MAIL.as_bytes());
         assert_eq!(confirmed.outside_confirmation(), Some((MAIL, false)));
         assert!(!confirmed.dispatch_outside(MAIL, |_| panic!("confirmation was replayed")));
+    }
+
+    #[test]
+    fn only_different_sources_are_retained_in_save_capable_documents() {
+        let utf8 = "a".repeat(1024 * 1024);
+        let identical = distinct_source(true, utf8.as_bytes().to_vec(), &utf8);
+        let held = identical.as_ref().map_or(0, Vec::capacity);
+        assert_eq!(held, 0);
+        println!(
+            "1 MiB UTF-8 source held {held} duplicate heap bytes, {} inline bytes",
+            std::mem::size_of_val(&identical)
+        );
+        let legacy = b"<p>Caf\xe9</p>";
+        assert_eq!(distinct_source(false, legacy.to_vec(), "<p>Café</p>"), None);
+        let exact = distinct_source(true, legacy.to_vec(), "<p>Café</p>");
+        assert_eq!(exact.as_deref(), Some(legacy.as_slice()));
     }
 
     #[test]

@@ -9,6 +9,7 @@ mod http1;
 mod navigation;
 mod network;
 mod profile;
+mod save_page;
 mod script_network;
 mod selection;
 mod settings;
@@ -1170,6 +1171,7 @@ async fn load_page<'a>(
     edit_context: Option<(String, String)>,
     preferences: Option<settings::Preferences>,
     window: Option<(Viewport, u64)>,
+    can_save: bool,
 ) -> Result<Navigation<LoadedPage<'a>>, Box<dyn Error>> {
     let mut session = engine.session()?;
     let document = match destination.page.as_deref() {
@@ -1260,7 +1262,7 @@ async fn load_page<'a>(
             if local_file.url() != destination.url {
                 return Err("selected path does not match its history URL".into());
             }
-            local_file.read(engine)?
+            local_file.read(engine, can_save)?
         }
         None if destination.url == document::BLANK_URL => {
             Document::embedded("", document::BLANK_URL)
@@ -1277,6 +1279,7 @@ async fn load_page<'a>(
                 true,
                 true,
                 window,
+                can_save,
             )
             .await?
             {
@@ -1340,6 +1343,7 @@ fn begin_navigation<'a>(
             edit_context,
             preferences,
             Some((viewport, serial)),
+            cfg!(target_os = "macos") && browser.chrome.is_some(),
         )),
     })
 }
@@ -2257,6 +2261,16 @@ fn show_document<'a>(
                         }
                         key_scroll = Some(command);
                     }
+                    if outcome.save_page {
+                        if !measure
+                            && let Err(error) = save_page::save(page, document, |name| {
+                                window.choose_save_file(name)
+                            })
+                        {
+                            eprintln!("Foafnaut could not save the page: {error}");
+                        }
+                        continue;
+                    }
                     if outcome.open_file {
                         if let Some(path) = window.choose_file() {
                             match LocalFile::select(&path)
@@ -2975,6 +2989,7 @@ fn load_initial_url(
         false,
         chrome,
         viewport.map(|viewport| (viewport, 0)),
+        cfg!(target_os = "macos") && chrome && viewport.is_some(),
     ))? {
         Navigation::Page(document) => Ok(document),
         Navigation::Download(download) if chrome => {
@@ -3173,8 +3188,15 @@ mod tests {
         };
         assert_eq!(destination.page.as_deref(), Some("outside"));
         assert_eq!(destination.url, MAIL);
-        let Navigation::Page(loaded) =
-            pollster::block_on(load_page(&engine, destination, None, None, None, None))?
+        let Navigation::Page(loaded) = pollster::block_on(load_page(
+            &engine,
+            destination,
+            None,
+            None,
+            None,
+            None,
+            false,
+        ))?
         else {
             return Err("confirmation did not load as a page".into());
         };
@@ -3205,7 +3227,7 @@ mod tests {
             .ok_or("Reload lost the confirmation")?;
         assert_eq!(reload.page.as_deref(), Some("outside"));
         let Navigation::Page(reloaded) =
-            pollster::block_on(load_page(&engine, reload, None, None, None, None))?
+            pollster::block_on(load_page(&engine, reload, None, None, None, None, false))?
         else {
             return Err("Reload did not reconstruct the confirmation".into());
         };
@@ -3632,8 +3654,15 @@ mod tests {
             local_file: None,
             prepared_page: Some(Box::new(navigation::PreparedPage::Source(source))),
         };
-        let Navigation::Page(mut loaded) =
-            pollster::block_on(load_page(&engine, destination, None, None, None, None))?
+        let Navigation::Page(mut loaded) = pollster::block_on(load_page(
+            &engine,
+            destination,
+            None,
+            None,
+            None,
+            None,
+            false,
+        ))?
         else {
             return Err("source viewer did not load an internal document".into());
         };
@@ -3842,6 +3871,20 @@ mod tests {
             )?
             .ok_or("Open File command missing")?;
         assert!(outcome.open_file && !outcome.redraw && outcome.destination.is_none());
+        let save = browser
+            .address_input(
+                &mut page,
+                remote,
+                remote,
+                &Event {
+                    kind: 10,
+                    a: 45,
+                    ..Event::default()
+                },
+                &clipboard,
+            )?
+            .ok_or("Save Page As command missing")?;
+        assert!(save.save_page && !save.redraw && save.destination.is_none());
         assert_eq!(browser.history.url.as_deref(), Some(remote));
         assert!(!browser.history.can_back);
 
@@ -4254,8 +4297,15 @@ mod tests {
             .ok_or("About address did not reach its normal route")?;
         assert_eq!(destination.page.as_deref(), Some("about"));
         let version = session.call("", &build_request("engineBuild"), [1, 1])?;
-        let Navigation::Page(mut loaded) =
-            pollster::block_on(load_page(&engine, destination, None, None, None, None))?
+        let Navigation::Page(mut loaded) = pollster::block_on(load_page(
+            &engine,
+            destination,
+            None,
+            None,
+            None,
+            None,
+            false,
+        ))?
         else {
             return Err("About returned a download".into());
         };
@@ -4913,8 +4963,15 @@ throw new Error('startup fixture');
             .into_iter(),
         );
 
-        let Navigation::Page(mut loaded) =
-            pollster::block_on(load_page(&engine, destination, None, None, None, None))?
+        let Navigation::Page(mut loaded) = pollster::block_on(load_page(
+            &engine,
+            destination,
+            None,
+            None,
+            None,
+            None,
+            false,
+        ))?
         else {
             return Err("search returned a download".into());
         };
@@ -5002,8 +5059,15 @@ throw new Error('startup fixture');
         assert_eq!(typed["route"], "page");
         assert_eq!(typed["url"], destination.url);
 
-        let Navigation::Page(mut loaded) =
-            pollster::block_on(load_page(&engine, destination, None, None, None, None))?
+        let Navigation::Page(mut loaded) = pollster::block_on(load_page(
+            &engine,
+            destination,
+            None,
+            None,
+            None,
+            None,
+            false,
+        ))?
         else {
             return Err("Settings returned a file download".into());
         };
