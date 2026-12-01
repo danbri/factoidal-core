@@ -1698,8 +1698,14 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
     let a' := r.1
     match a'.page.host.web.net.syncWanted, snap with
     | some w, some old => return ({ held with leanSession := some (id, undoBack old a'.page, marks), pendingSync := some (action, "", request) }, netSyncAnswer id w)
-    | _, _ => return leanTurn { held with syncCache := #[], moduleMemo := #[], pendingSync := none,
-      startTodo := r.2, nativePressedKeys := keys } id before a' marks full ns fEnt
+    | _, _ =>
+      let next := { held with
+        syncCache := #[]
+        moduleMemo := #[]
+        pendingSync := none
+        startTodo := r.2
+        nativePressedKeys := keys }
+      return leanTurn next id before a' marks full ns fEnt
   let runRest := runRestWithKeys held.nativePressedKeys
   let run := fun (f : LeanJSWorkers.Agents → LeanJSWorkers.Agents) => runRest fun a => (f a, held.startTodo)
   -- the whole rest of a start that stopped, for an action that runs what is due without a budget
