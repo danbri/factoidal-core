@@ -4829,8 +4829,13 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     modify fun e => {e with axLive := live}
     return (answer,#[])
   -- Pointer positions are in window coordinates; the page starts below the chrome.
-  let moved := Float.ofNat top-Float.ofNat ((shell.map (·.scroll)).getD 0)
-  let chosen := (← selection request).map (fun value => WebSelection.shift value moved)
+  let chosen := (← selection request).map fun value =>
+    let moved (scroll : Nat) := Float.ofNat top-Float.ofNat scroll
+    let actualScroll := (shell.map (·.scroll)).getD 0
+    let (anchorScroll,focusScroll) := match request.field? "selectionScroll" with
+      | some (.array [.number a,.number f]) => (a.toNat?.getD actualScroll, f.toNat?.getD actualScroll)
+      | _ => (actualScroll,actualScroll)
+    WebSelection.shiftBetween value (moved anchorScroll) (moved focusScroll)
   -- The node under a window point (`x`, `y`), for the pointer events that page scripts
   -- receive: the smallest layout box that holds the point, in page rows (`y` below the
   -- chrome, plus the scroll), and inside an embedded `svg` the shape under the point

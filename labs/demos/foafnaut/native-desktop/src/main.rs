@@ -7,6 +7,7 @@ mod http1;
 mod navigation;
 mod network;
 mod profile;
+mod selection;
 mod settings;
 mod socket_http1;
 mod tls;
@@ -550,6 +551,7 @@ impl WindowFind {
 #[derive(Default)]
 struct FrameDetails<'a> {
     find: Option<&'a Value>,
+    selection: Option<selection::Selection>,
     diagnostics: bool,
     link_frame: Option<u64>,
 }
@@ -579,6 +581,9 @@ fn frame_with_shell(
     if let Some(find) = details.find {
         request["find"] = find.clone();
     }
+    if let Some(selection) = details.selection {
+        selection.fields(&mut request);
+    }
     if let Some(frame) = details.link_frame {
         request["nativeLinkFrame"] = json!(frame);
     }
@@ -594,6 +599,30 @@ fn frame_with_shell(
         return Err("native engine returned no link frame token".into());
     }
     Ok(answer)
+}
+
+fn copy_page_selection(
+    page: &mut Session<'_>,
+    browser: &navigation::Browser,
+    document: &Document,
+    commands: &Value,
+    viewport: Viewport,
+    clipboard: &impl navigation::Clipboard,
+) -> Result<(), Box<dyn Error>> {
+    let Some(selection) = browser.selection.selected else {
+        return Ok(());
+    };
+    let shell = browser.displayed_shell();
+    prepare_fonts(page, document, commands, viewport, shell.as_ref())?;
+    let mut request =
+        json!({"op":"selectedText","url":document.url,"commands":commands,"shell":shell});
+    viewport.apply_scale(&mut request);
+    selection.fields(&mut request);
+    let reply = document.request(page, &request, viewport.size)?;
+    if let Some(text) = reply["text"].as_str().filter(|text| !text.is_empty()) {
+        clipboard.write(text);
+    }
+    Ok(())
 }
 
 fn frame(page: &mut Session<'_>, commands: &Value) -> Result<Value, Box<dyn Error>> {
@@ -1115,12 +1144,11 @@ impl<'a> Tab<'a> {
             return Ok(false);
         }
         let mut title_changed = false;
-        if let Some(chrome) = self
-            .browser
-            .as_mut()
-            .and_then(|browser| browser.chrome.as_mut())
-        {
-            chrome.set_scale(viewport.backing_scale);
+        if let Some(browser) = &mut self.browser {
+            browser.selection = selection::State::default();
+            if let Some(chrome) = &mut browser.chrome {
+                chrome.set_scale(viewport.backing_scale);
+            }
         }
         if let Some((session, wake)) = &mut self.scripting {
             let page_size = self.browser.as_ref().map_or(Ok(viewport.size), |browser| {
@@ -1382,6 +1410,9 @@ fn show_document<'a>(
                     motion,
                     FrameDetails {
                         find: find.render(),
+                        selection: browser
+                            .as_ref()
+                            .and_then(|browser| browser.selection.selected),
                         diagnostics: chrome && !console.inspected,
                         link_frame: browser.as_ref().map(navigation::Browser::link_frame),
                     },
@@ -1532,6 +1563,28 @@ fn show_document<'a>(
                     &window,
                 )? {
                     dirty |= outcome.redraw;
+                    if let Some(action) = outcome.page_edit {
+                        if console.view.is_none() && !find.focused() {
+                            match action {
+                                selection::Edit::SelectAll => {
+                                    browser.switch_away();
+                                    browser.selection.select_all();
+                                    dirty = true;
+                                    break;
+                                }
+                                selection::Edit::Copy => {
+                                    if let Err(error) = copy_page_selection(
+                                        page, browser, document, commands, viewport, &window,
+                                    ) {
+                                        eprintln!(
+                                            "Foafnaut could not copy the page selection: {error}"
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     if let Some(effect) = outcome.preference {
                         settings::apply(
                             page,
@@ -1611,7 +1664,7 @@ fn show_document<'a>(
                         dirty = true;
                     }
                     if outcome.consumed {
-                        if event.kind != 4 || !down {
+                        if event.kind != 4 || (!down && !browser.selection.dragging()) {
                             continue;
                         }
                         // A page drag released over chrome ends without a page click.
@@ -1620,6 +1673,9 @@ fn show_document<'a>(
                 }
                 if console.view.is_some() {
                     continue;
+                }
+                if matches!(event.kind, 2 | 3 | 4 | 14) {
+                    dirty |= browser.selection_input(page, &event)?;
                 }
                 if !matches!(event.kind, 3 | 9) {
                     match browser.input(page, &document.url, &document.base_url, &event)? {
@@ -2213,6 +2269,144 @@ mod tests {
         fn write(&self, text: &str) {
             self.0.replace(text.to_owned());
         }
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged renderer"]
+    fn packaged_engine_paints_and_copies_page_selection_without_activating_a_link()
+    -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let viewport = Viewport::unscaled(SIZE);
+        let document = Document::embedded(
+            "<style>body{margin:0}p,pre{margin:0;font-size:20px;line-height:30px}</style>             <p><a href='https://example.net/'>Alpha beta</a></p>             <pre>&lt;p&gt;source&lt;/p&gt;</pre>",
+            URL,
+        );
+        let commands = json!([]);
+        let clipboard = Clipboard(RefCell::default());
+        let mut browser = navigation::Browser::open(&mut page, URL, Some(1))?;
+        let render = |page: &mut Session<'_>, browser: &navigation::Browser| {
+            frame_with_shell(
+                page,
+                &document,
+                &commands,
+                viewport,
+                browser.shell(),
+                None,
+                FrameDetails {
+                    selection: browser.selection.selected,
+                    link_frame: Some(browser.link_frame()),
+                    ..FrameDetails::default()
+                },
+            )
+        };
+        let original = render(&mut page, &browser)?;
+        browser.shown(
+            original["nativeLinkFrame"]
+                .as_u64()
+                .ok_or("missing initial frame")?,
+            viewport.size,
+        );
+        let page_size = browser.page_size(&mut page, viewport.size)?;
+        let y = i32::try_from(SIZE[1] - page_size[1] + 10)?;
+        let event = |kind, x, clicks: u32| Event {
+            kind,
+            a: x,
+            b: y,
+            flags: clicks << 8,
+            ..Event::default()
+        };
+        for pointer in [event(2, 5, 1), event(3, 200, 0), event(4, 200, 1)] {
+            browser.selection_input(&mut page, &pointer)?;
+            assert!(browser.input(&mut page, URL, URL, &pointer)?.is_none());
+        }
+        assert!(browser.selection.selected.is_some());
+        let painted = render(&mut page, &browser)?;
+        assert_eq!(original["width"], painted["width"]);
+        assert_ne!(original["data"], painted["data"]);
+
+        let menu = |a| Event {
+            kind: 10,
+            a,
+            ..Event::default()
+        };
+        let copy = browser
+            .address_input(&mut page, URL, URL, &menu(4), &clipboard)?
+            .ok_or("Copy command was not routed")?;
+        assert!(matches!(copy.page_edit, Some(selection::Edit::Copy)));
+        copy_page_selection(
+            &mut page, &browser, &document, &commands, viewport, &clipboard,
+        )?;
+        assert_eq!(*clipboard.0.borrow(), "Alpha beta");
+        browser.switch_away();
+        assert!(browser.selection.selected.is_some());
+        let mut other_page = engine.session()?;
+        let other_tab =
+            navigation::Browser::open(&mut other_page, "https://example.test/", Some(1))?;
+        assert!(other_tab.selection.selected.is_none());
+
+        // Each endpoint carries the scroll of its own presented frame.
+        browser.selection_input(&mut page, &event(2, 5, 1))?;
+        browser.rendered_scroll(Some(40));
+        browser.shown(browser.link_frame(), viewport.size);
+        browser.selection_input(&mut page, &event(3, 200, 0))?;
+        let mut fields = json!({});
+        browser
+            .selection
+            .selected
+            .ok_or("missing selection after a wheel turn")?
+            .fields(&mut fields);
+        assert_eq!(fields["selectionScroll"], json!([0, 40]));
+
+        // Changing tabs cancels a drag. A fresh tap uses the new frame.
+        browser.switch_away();
+        assert!(browser.selection.selected.is_none());
+        browser.rendered_scroll(Some(0));
+        browser.shown(browser.link_frame(), viewport.size);
+
+        // Double-click tracks the press click count, even if release omits it.
+        for pointer in [event(2, 9, 2), event(4, 9, 0)] {
+            browser.selection_input(&mut page, &pointer)?;
+            assert!(browser.input(&mut page, URL, URL, &pointer)?.is_none());
+        }
+        copy_page_selection(
+            &mut page, &browser, &document, &commands, viewport, &clipboard,
+        )?;
+        assert_eq!(*clipboard.0.borrow(), "Alpha");
+
+        // An ordinary click still activates the link and clears the range.
+        let pointer = event(2, 9, 1);
+        browser.selection_input(&mut page, &pointer)?;
+        assert!(browser.input(&mut page, URL, URL, &pointer)?.is_none());
+        let pointer = event(4, 9, 1);
+        browser.selection_input(&mut page, &pointer)?;
+        assert!(matches!(browser.input(&mut page, URL, URL, &pointer)?,
+            Some(navigation::LinkAction::Navigate(destination)) if destination.url == "https://example.net/"));
+        assert!(browser.selection.selected.is_none());
+
+        let select_all = browser
+            .address_input(&mut page, URL, URL, &menu(5), &clipboard)?
+            .ok_or("Select All command was not routed")?;
+        assert!(matches!(
+            select_all.page_edit,
+            Some(selection::Edit::SelectAll)
+        ));
+        browser.selection.select_all();
+        copy_page_selection(
+            &mut page, &browser, &document, &commands, viewport, &clipboard,
+        )?;
+        assert_eq!(
+            *clipboard.0.borrow(),
+            "Alpha beta
+<p>source</p>"
+        );
+        browser.address_input(&mut page, URL, URL, &menu(9), &clipboard)?;
+        let address_copy = browser
+            .address_input(&mut page, URL, URL, &menu(4), &clipboard)?
+            .ok_or("address Copy command was not routed")?;
+        assert!(address_copy.page_edit.is_none());
+        Ok(())
     }
 
     #[test]
