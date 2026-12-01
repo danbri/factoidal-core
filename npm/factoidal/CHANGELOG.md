@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.40.0 (2026-12-01)
+
+- Foafnaut selects BubbleWrap by default on Apple Silicon. The local native development package has its own `--bleeding-edge` command.
+- Lean resolves Console toolbar clicks and decides whether a page click can navigate after its event handlers have run.
+- Lean decodes stylesheet and classic-script response bytes and resolves CSS imports and relative URLs against the final stylesheet response.
+- Download outcomes report the saved name or failure in the originating tab's Console.
+
 ## 0.39.0 (2026-11-30)
 
 - Foafnaut adds BubbleWrap, an optional native desktop host for Apple Silicon and Linux x86-64. Lean handles navigation, page decisions and rendering. The Rust host presents Lean’s frames and handles windows, input and I/O.
