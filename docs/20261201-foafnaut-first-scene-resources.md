@@ -102,3 +102,23 @@ release. A linked sheet and an admitted import should continue to arrive
 before that styled scene. Separate checks should cover a scripted page,
 retiring a tab and a real compositor receipt with pixels. This timing
 probe does not itself test visible fallback or the late repaint.
+
+## Lean phase decision
+
+`L4Factoidal.Rendering.InitialImagePhase.plan` returns a nonempty ordered
+image effect only for a normal window with zero declared scripts and
+without a startup session. It keeps the supplied resource order and
+records the owning engine session and navigation generation. Headless
+and single-shot output, pages with scripts, form-only sessions and
+empty lists produce no deferred effect. The six theorems were checked
+individually and each reports only `propext`.
+
+The native host still uses its existing resource path. In particular,
+`network::fetch` holds a mutable session across socket awaits and the
+tab needs the same session for rendering. Wiring the effect requires a
+resumable transfer job that returns control to the tab between waits,
+routes answers to that session and checks generation ownership before
+attaching image bytes. A separate loading session would change which
+state owns the images and network effects. Runtime integration and a
+visible fallback-to-image receipt remain due. No additional activity is
+introduced on the ordinary page path by this source change.
