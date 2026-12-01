@@ -74,6 +74,8 @@ structure Worker where
   name : String
   /-- The final request URL selected by Lean, used by the worker realm. -/
   responseUrl : Option String := none
+  /-- Native classic imports admitted for this worker. Entry sources never appear here. -/
+  dependencies : Array (String × Option String) := #[]
   phase : Phase := .starting
   s : Session
   /-- Messages from the page before the worker's script ran (its port's queue, HTML
@@ -122,6 +124,9 @@ structure Workers where
   entries : Array (String × Net.PageFetch.Transfer) := #[]
   /-- The URL and response policies of an entry, keyed by the original URL. -/
   entryResponses : Array (String × EntryResponse) := #[]
+  /-- Current classic import demand and transfers, owned by each requesting worker. -/
+  importLoads : Array (Nat × String) := #[]
+  importTransfers : Array (Nat × String × Net.PageFetch.Transfer) := #[]
   deriving Inhabited
 
 /-- A page on BubblePopJS with its workers, and the realm a worker starts from (the page
@@ -687,6 +692,22 @@ def dropRoutes (page : Session) (w : Workers) : Session × Workers :=
   let pn := netOf page
   (setNet page { pn with cancels := pn.cancels ++ gone.map (·.1) }, { w with routes := keep })
 
+/-- Per-worker import limits. Entry sources use a separate cache. -/
+def maxDependencies : Nat := 32
+def maxDependencyBytes : Nat := 4 * 1024 * 1024
+
+def Worker.imports (x : Worker) (w : Workers) : Array (String × Option String) :=
+  if x.responseUrl.isSome then x.dependencies else w.scripts
+
+def Workers.requestImport (w : Workers) (x : Worker) (url : String) : Workers :=
+  if x.responseUrl.isNone then w.request url
+  else if w.importLoads.contains (x.id, url) then w
+  else { w with importLoads := w.importLoads.push (x.id, url) }
+
+/-- A native worker can only read its own imported sources. -/
+theorem Worker.imports_isolated (x : Worker) (w : Workers) (h : x.responseUrl.isSome = true) :
+    x.imports w = x.dependencies := by simp [Worker.imports, h]
+
 /-- Start the workers whose scripts have come, and run each worker's due tasks at the
 page's clock (`pumpSteps` for all of them), then hand their asks and requests to the page. -/
 def runWorkers (a : Agents) : Agents := Id.run do
@@ -694,7 +715,7 @@ def runWorkers (a : Agents) : Agents := Id.run do
   let clock := (LeanJS.engine.loop a.page).clock
   let mut page := a.page
   -- Rebuild the current demand from the workers that still need scripts.
-  let mut w := { a.w with loads := #[] }
+  let mut w := { a.w with loads := #[], importLoads := #[] }
   let mut budget := pumpSteps
   for i in [0:w.list.size] do
     let mut x := w.list[i]!
@@ -708,7 +729,7 @@ def runWorkers (a : Agents) : Agents := Id.run do
         let x0 := { x with responseUrl := response.map (·.url) }
         let policy := response.elim ((w.policies.find? (·.1 == x.url)).map (·.2)) (·.policy)
         let csp := (response.map (·.csp)).getD []
-        let imports := if response.isSome then #[] else w.scripts
+        let imports := x0.imports w
         let hints := if response.isSome then #[] else
           (importHints src x0.scriptUrl).filter fun u => (w.script? u).isNone
         if isModuleWorker x.name then
@@ -730,27 +751,28 @@ def runWorkers (a : Agents) : Agents := Id.run do
         else if !hints.isEmpty then
           w := hints.foldl Workers.request w
         else
-          let (x', need, wire) := start base page x0 src imports (a.entropy x.id) policy csp response.isNone
+          let (x', need, wire) := start base page x0 src imports (a.entropy x.id) policy csp
           x := x'
           sync := wire
-          if let some u := need then w := w.request u
+          if let some u := need then w := w.requestImport x u
       | some none =>
         page := deliver page { worker := x.id, kind := "loaderror" }
         x := x.stop
       | none => w := w.request x.url
     | .blocked u =>
-      match w.script? u with
-      | some _ => x := { x with phase := .running }
-      | none => w := w.request u
+      if (x.imports w).any (·.1 == u) then x := { x with phase := .running }
+      else w := w.requestImport x u
     | _ => pure ()
     if x.phase == .running && budget > 0 then
       -- the scripts fetched so far, for importScripts
-      if x.s.wk.acceptImports && x.s.wk.scripts.size != w.scripts.size then x := { x with s := x.s.setWk { x.s.wk with scripts := w.scripts, missing := none } }
+      let imports := x.imports w
+      if x.s.wk.acceptImports && x.s.wk.scripts.size != imports.size then
+        x := { x with s := x.s.setWk { x.s.wk with scripts := imports, missing := none } }
       let (x', used, wire) := runTo x clock budget
       x := x'
       sync := wire
       budget := budget - min budget used
-      if let .blocked u := x.phase then w := w.request u
+      if let .blocked u := x.phase then w := w.requestImport x u
     let (page', x') := workerAsks page x
     page := page'
     x := x'
@@ -786,8 +808,9 @@ def give (a : Agents) (got : Array (String × Option String)) : Agents :=
 
 /-! ## Dedicated worker entry loading over the page's byte transport
 
-Only entry scripts use this lane. A dependency needs its own request mode and
-policy container. Hosts that use the older `fetched` action keep that contract. -/
+Entry scripts and same-origin classic imports use this lane. Classic imports are
+keyed by worker id and use the requesting worker's policy container. Hosts that use the older
+`fetched` action keep that contract. -/
 
 open Net.PageFetch in
 /-- The entry script is fetched under the creating document's origin and referrer
@@ -832,6 +855,20 @@ theorem keepEntries_not_needed (w : Workers) (url : String) (t : Net.PageFetch.T
   have hn : url ∉ w.loads := by simpa using h
   simp [Workers.keepEntries, hn]
 
+/-- CSP Level 3 §6.3.2.1. An enforced sandbox that restricts script execution or
+requires an opaque origin prevents the worker from starting. -/
+def workerSandboxBlocked (policies : List Net.CspPolicy.Policy) : Bool :=
+  policies.any fun p => !p.reportOnly && (p.directiveFor "sandbox").any fun d =>
+    let flags := HTML.Frames.parseSandbox (" ".intercalate d.values)
+    flags.scripts || flags.origin
+
+theorem workerSandboxBlocked_of_policy (ps : List Net.CspPolicy.Policy) (p : Net.CspPolicy.Policy)
+    (d : Net.CspPolicy.Directive) (hp : p ∈ ps) (he : p.reportOnly = false)
+    (hd : p.directiveFor "sandbox" = some d)
+    (hb : let f := HTML.Frames.parseSandbox (" ".intercalate d.values); (f.scripts || f.origin) = true) :
+    workerSandboxBlocked ps = true := by
+  exact List.any_eq_true.mpr ⟨p, hp, by simpa [he, hd] using hb⟩
+
 open Net.PageFetch in
 private def entryOutcome (a : Agents) (url : String) : Step → Agents
   | .send t wire =>
@@ -848,19 +885,106 @@ private def entryOutcome (a : Agents) (url : String) : Step → Agents
         !scriptAccepted r.status ct (field "x-content-type-options") then
       give a #[(url, none)]
     else
-      let policy := if url.startsWith "data:" || url.startsWith "blob:" then none
-        else some (fields "referrer-policy")
-      let csp := Net.Xhr.cspOf (fields "content-security-policy") (fields "content-security-policy-report-only") ""
+      let localScheme := url.startsWith "data:" || url.startsWith "blob:"
+      let policy := if localScheme then none else some (fields "referrer-policy")
+      let csp := if localScheme then (netOf a.page).csp else
+        Net.Xhr.cspOf (fields "content-security-policy") (fields "content-security-policy-report-only") ""
+      if workerSandboxBlocked csp then give a #[(url, none)] else
       let response : EntryResponse := { url := t.url, policy, csp }
       let w := { a.w with entryResponses := a.w.entryResponses.push (url, response) }
       let src := WHATWG.Encoding.utf8Decode r.body
       give { a with w } #[(url, some src)]
 
+private def completeImport (a : Agents) (wid : Nat) (url : String) (src : Option String) : Agents :=
+  match a.w.list.findIdx? (·.id == wid) with
+  | none => a
+  | some i =>
+    let x := a.w.list[i]!
+    let (page, x) :=
+      if x.dependencies.size ≥ maxDependencies then
+        let header := errorHeader "The worker was stopped: too many imported scripts." x.scriptUrl 0 0
+        (deliver a.page { worker := wid, kind := "error", header }, x.stop)
+      else
+        let kept := x.dependencies.foldl (fun n e => n + e.2.elim 0 String.utf8ByteSize) 0
+        let src := src.filter fun text => kept + text.utf8ByteSize ≤ maxDependencyBytes
+        (a.page, { x with dependencies := x.dependencies.push (url, src) })
+    pump { a with page, w := { a.w with list := a.w.list.set! i x } }
+
+open Net.PageFetch in
+private def importOutcome (a : Agents) (wid : Nat) (url : String) : Step → Agents
+  | .send t wire =>
+    let n := netOf a.page
+    { a with
+      page := setNet a.page { n with outbox := n.outbox.push wire }
+      w := { a.w with importTransfers := a.w.importTransfers.push (wid, url, t) } }
+  | .fail _ => completeImport a wid url none
+  | .deliver t r =>
+    let ct := (headerGet r.headers "content-type").getD ""
+    let options := (headerGet r.headers "x-content-type-options").getD ""
+    completeImport a wid url (if r.url == t.url && r.body.size ≤ maxDependencyBytes &&
+      !ct.isEmpty && scriptAccepted r.status ct options then some (WHATWG.Encoding.utf8Decode r.body) else none)
+
+open Net.PageFetch in
+/-- Plan a same-origin imported script. CSP is checked before any DNS or HTTP.
+Redirects and opaque bodies remain unavailable for these imports. -/
+def planImport (client : Net.Xhr.State) (id : Nat) (url : String) : Step :=
+  if (Net.Xhr.cspRequest client "script-src-elem" url).2 then .fail "worker import refused by CSP"
+  else
+    let t := { (entryTransfer client url) with
+      id
+      destination := "script"
+      noCors := true
+      sameOriginOnly := false
+      redirectError := true
+      blob := none }
+    if t.same then plan t else .fail "cross-origin worker import is unavailable"
+
+open Net.PageFetch in
+theorem planImport_blocked (client : Net.Xhr.State) (id : Nat) (url : String)
+    (h : (Net.Xhr.cspRequest client "script-src-elem" url).2 = true) :
+    planImport client id url = .fail "worker import refused by CSP" := by
+  simp [planImport, h]
+
+/-- Use the response policy and base of the worker which requested the import. -/
+private def startImport (a : Agents) (wid : Nat) (url : String) : Agents :=
+  let owner := netOf a.page
+  let client := do
+    let x ← a.w.list.find? (·.id == wid)
+    let (_, response) ← a.w.entryResponses.find? (·.1 == x.url)
+    if x.dependencies.size ≥ maxDependencies then none else
+      some (workerNet owner response.url #[] response.policy response.csp)
+  match client with
+  | none => completeImport a wid url none
+  | some n =>
+    let id := owner.nextTransfer
+    importOutcome { a with page := setNet a.page { owner with nextTransfer := id + 1 } }
+      wid url (planImport n id url)
+
+private def pendingImport (w : Workers) (wid : Nat) (url : String) : Bool :=
+  w.importTransfers.any fun (worker, requested, _) => worker == wid && requested == url
+
+private def emitImports (a : Agents) : Agents := Id.run do
+  if a.w.importLoads.isEmpty && a.w.importTransfers.isEmpty then return a
+  let mut a := a
+  -- A failing local admission can make the worker immediately ask for its next script.
+  for _ in [0:maxDependencies + 1] do
+    let waiting := a.w.importLoads.filter fun (wid, url) => !pendingImport a.w wid url
+    if waiting.isEmpty then break
+    for (wid, url) in waiting do
+      if a.w.importLoads.contains (wid, url) && !pendingImport a.w wid url then
+        a := startImport a wid url
+  let (keep, gone) := a.w.importTransfers.partition fun (wid, url, _) => a.w.importLoads.contains (wid, url)
+  if gone.isEmpty then return a
+  let n := netOf a.page
+  return { a with
+    w := { a.w with importTransfers := keep }
+    page := setNet a.page { n with cancels := n.cancels ++ gone.map (·.2.2.id) } }
+
 open Net.PageFetch in
 /-- Start each newly demanded entry once and cancel it as soon as its last reader goes
 away, including between DNS and HTTP. The page id allocator is also used by fetch/XHR. -/
 def emitEntries (a : Agents) : Agents := Id.run do
-  if a.w.loads.isEmpty && a.w.entries.isEmpty then return a
+  if a.w.loads.isEmpty && a.w.entries.isEmpty then return emitImports a
   let mut a := a
   for (url, t) in a.w.entries do
     if !a.w.loads.contains url then
@@ -877,7 +1001,7 @@ def emitEntries (a : Agents) : Agents := Id.run do
     a := { a with page := setNet a.page { n with nextTransfer := t.id + 1 } }
     a := entryOutcome a url (if blocked || !workerUrlAllowed n.page.origin url then
       .fail "worker entry refused" else plan t)
-  return a
+  return emitImports a
 
 open Net.PageFetch in
 /-- On a new hop, check the redirect target under the owner's worker-src. The same-origin
@@ -896,12 +1020,18 @@ open Net.PageFetch in
 /-- Handle only answers for entries still demanded by this document. Any other id can
 belong to the worker's runtime network API or to the page. -/
 def giveEntries (a : Agents) (answers : Array (Nat × Answer)) : Agents × Array (Nat × Answer) := Id.run do
-  if a.w.entries.isEmpty then return (a, answers)
+  if a.w.entries.isEmpty && a.w.importTransfers.isEmpty then return (a, answers)
   let mut a := a
   let mut rest : Array (Nat × Answer) := #[]
   for (id, answer) in answers do
     match a.w.entries.find? (·.2.id == id) with
-    | none => rest := rest.push (id, answer)
+    | none =>
+      match a.w.importTransfers.find? (·.2.2.id == id) with
+      | none => rest := rest.push (id, answer)
+      | some (wid, url, t) =>
+        a := { a with w := { a.w with importTransfers := a.w.importTransfers.filter (·.2.2.id != id) } }
+        if a.w.importLoads.contains (wid, url) then
+          a := importOutcome a wid url (onAnswer t answer)
     | some (url, t) =>
       a := { a with w := { a.w with entries := a.w.entries.filter (·.2.id != id) } }
       if a.w.loads.contains url then
@@ -958,6 +1088,35 @@ private def entryResponse (contentType : String) := (giveEntries entryMain #[(1,
 #guard (entryResponse "text/javascript").w.script? entryTestUrl == some (some "postMessage('ready');")
 #guard !(((entryResponse "text/javascript").w.entryResponses[0]?.map (·.2.csp)).getD []).isEmpty
 
+private def sandboxResponse (enforced reportOnly : String) := (giveEntries entryMain #[(1, {
+  status := 200
+  headers := [("Content-Type", "text/javascript"), ("Content-Security-Policy", enforced),
+    ("Content-Security-Policy-Report-Only", reportOnly)]
+  body := "0".toUTF8 })]).1
+#guard (sandboxResponse "sandbox allow-scripts" "").w.script? entryTestUrl == some none
+#guard (sandboxResponse "sandbox allow-same-origin" "").w.script? entryTestUrl == some none
+#guard (sandboxResponse "sandbox allow-scripts ALLOW-SAME-ORIGIN" "").w.script? entryTestUrl == some (some "0")
+#guard (sandboxResponse "" "sandbox").w.script? entryTestUrl == some (some "0")
+
+private def importTestClient := netOf (entryTest "").page
+#guard match planImport importTestClient 9 "https://elsewhere.example/script.js" with
+  | .fail _ => true
+  | _ => false
+
+private def importMain : Option Net.PageFetch.Wire :=
+  match planImport importTestClient 9 entryTestUrl with
+  | .send t _ =>
+    match Net.PageFetch.onAnswer t { addresses := ["93.184.215.14"] } with
+    | .send _ w => some w
+    | _ => none
+  | _ => none
+#guard importMain.any fun w => Net.PageFetch.headerGet w.headers "sec-fetch-mode" == some "no-cors"
+
+private def importCancelled : Agents := emitEntries { entryCancelled with
+  w := { entryCancelled.w with importTransfers := #[(20, entryTestUrl, { (entryTransfer importTestClient entryTestUrl) with id := 9 })] } }
+#guard (netOf importCancelled.page).cancels == #[1, 9]
+#guard (giveEntries importCancelled #[(9, { addresses := ["93.184.215.14"] })]).1.w.importTransfers.isEmpty
+
 /-- The page with its workers as an engine of `Hosts.PageEvents`: the page's steps, and
 the pump after each checkpoint. -/
 def engine : PageEvents.Engine Agents :=
@@ -973,7 +1132,7 @@ def engine : PageEvents.Engine Agents :=
 
 /-- Whether a worker waits for the embedder: `settle` stops then. -/
 def Agents.waits (a : Agents) : Bool :=
-  !a.w.loads.isEmpty || a.w.list.any (·.syncWait.isSome) ||
+  !a.w.loads.isEmpty || !a.w.importLoads.isEmpty || a.w.list.any (·.syncWait.isSome) ||
     -- a request of a worker in flight (an open WebSocket keeps its route but does not wait)
     a.w.routes.any fun (_, wid, l) =>
       match a.w.list.find? (·.id == wid) with

@@ -72,6 +72,15 @@ first.onmessage = () => {
 </script>"""
 
 
+CLASSIC_IMPORT_PAGE = b"""<!doctype html><p>Classic worker imports</p><script>
+const worker = new Worker('/classic/worker.js');
+worker.onmessage = ev => console.log(ev.data);
+worker.postMessage('hello');
+const blocked = new Worker('/classic/sandboxed.js');
+blocked.onerror = ev => { console.log('classic:sandbox-denied'); ev.preventDefault(); };
+</script>"""
+
+
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self, *_):
         return
@@ -138,6 +147,32 @@ class Fixture(BaseHTTPRequestHandler):
         elif self.path == "/worker-wrong-type.js":
             self.reply(200, b"postMessage('worker:mime-unexpected');", "text/plain",
                        (("X-Content-Type-Options", "nosniff"),))
+        elif self.path == "/classic-import-page":
+            self.reply(200, CLASSIC_IMPORT_PAGE, "text/html")
+        elif self.path == "/classic/sandboxed.js":
+            self.reply(200, b"postMessage('classic:sandbox-unexpected');", "text/javascript",
+                       (("Content-Security-Policy", "sandbox allow-scripts"),))
+        elif self.path == "/classic/worker.js":
+            self.reply(200, b"""importScripts('startup.js');
+              onmessage = ev => {
+                importScripts('runtime.js');
+                try {
+                  importScripts('redirect.js');
+                  postMessage('classic:redirect-unexpected');
+                } catch (error) { postMessage('classic:redirect:' + error.name); }
+                postMessage('classic:' + ev.data + ':' + startup + ':' + runtime);
+              };
+            """, "text/javascript", (("Content-Security-Policy", "script-src 'self'"),
+                                   ("Referrer-Policy", "no-referrer")))
+        elif self.path in ("/classic/startup.js", "/classic/runtime.js"):
+            if self.headers.get("Referer") is not None:
+                self.reply(400)
+            elif self.path == "/classic/startup.js":
+                self.reply(200, b"var startup = 'start';", "text/javascript")
+            else:
+                self.reply(200, b"var runtime = 'run';", "text/javascript")
+        elif self.path == "/classic/redirect.js":
+            self.reply(302, fields=(("Location", self.server.cross_origin + "/classic-external.js"),))
         elif self.path == "/redirect":
             self.reply(302, fields=(("Location", "/binary"),))
         elif self.path == "/binary":
@@ -197,6 +232,8 @@ def main():
     parser.add_argument("engine", type=Path)
     parser.add_argument("--worker-scripts", action="store_true",
                         help="also qualify the Lean dedicated worker entry feature")
+    parser.add_argument("--worker-imports", action="store_true",
+                        help="also qualify same-origin classic worker dependency loading")
     args = parser.parse_args()
     with peer() as (other, cross_origin), peer() as (local, origin):
         local.cross_origin = cross_origin
@@ -210,7 +247,7 @@ def main():
             ("GET", "/redirect"), ("GET", "/binary"), ("GET", "/policy"),
             ("GET", "/module-page"), ("GET", "/module.js"),
         ]
-        if args.worker_scripts:
+        if args.worker_scripts or args.worker_imports:
             check(args.host, args.engine, origin + "/worker-page",
                   ["worker:undefined:/worker-final/entry.js:hello:runtime", "worker:response-csp",
                    "worker:redirect-denied", "worker:mime-denied"])
@@ -222,6 +259,12 @@ def main():
                 "/worker-redirect.js", "/worker-wrong-type.js", "/worker-csp-page",
                 "/worker-csp-tick", "/worker-import-isolation", "/worker-cache.js",
                 "/worker-confined.js"))
+        if args.worker_imports:
+            check(args.host, args.engine, origin + "/classic-import-page",
+                  ["classic:redirect:NetworkError", "classic:hello:start:run", "classic:sandbox-denied"])
+            expected.extend(("GET", path) for path in (
+                "/classic-import-page", "/classic/worker.js", "/classic/sandboxed.js", "/classic/startup.js",
+                "/classic/runtime.js", "/classic/redirect.js"))
         if Counter(local.calls) != Counter(expected) or other.calls != [
             ("GET", "/cors"), ("OPTIONS", "/preflight"), ("POST", "/preflight"),
         ]:

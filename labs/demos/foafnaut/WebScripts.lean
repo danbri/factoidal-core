@@ -99,8 +99,8 @@ argument for `start`:
   there); the embedder fetches them and answers with this action (status 0, a status not
   2xx, or a type that is not JavaScript: a network error), which then runs what is due.
   With `nativeWorkerScripts:true` and `network:true` in `start`, Lean drives dedicated
-  worker entries through `netRequests`, `net` and `netCancels`. That path declines worker
-  script dependencies until their separate fetch policies are available.
+  worker entries and same-origin classic imports through `netRequests`, `net` and
+  `netCancels`. Each worker's imports use its own response policy and source table.
 
 - `net` (`results`: `[{id, status, statusText, url, headers, bodyBase64}]`, optional
   `elapsedMs`): the host's answers to a turn's `netRequests` (a host that sets
@@ -1732,6 +1732,7 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
     | _, .error e => keep s!"scriptSession: frame: {e}"
     | none, _ => keep "scriptSession: frame needs node"
   | "fetched" =>
+    if held.nativeWorkerScripts then keep "scriptSession: workers use the net transport" else
     let got := match request.field? "results" with
       | some (.array xs) => xs.toArray.filterMap fun x =>
         held.leanWorkers.result ((natField x "id").getD 0) ((natField x "status").getD 0) (str x "url")
@@ -1755,6 +1756,7 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
       let (a, rest) := LeanJSWorkers.giveNet a workerAnswers
       let a := if rest.size == workerAnswers.size then a else LeanJSWorkers.pump a
       let a := { a with page := a.page.setHost (netGiveAll a.page.host rest) }
+      let a := if held.nativeWorkerScripts then LeanJSWorkers.emitEntries a else a
       (e.advance a (e.loop a).clock).1
   | "gpuRead" =>
     run fun a =>
