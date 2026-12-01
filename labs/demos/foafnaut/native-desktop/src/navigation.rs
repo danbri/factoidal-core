@@ -39,9 +39,22 @@ pub struct Destination {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum TabChange {
-    Open { active: usize },
-    Select { active: usize },
-    Close { index: usize, active: usize },
+    Open {
+        active: usize,
+    },
+    Reopen {
+        index: usize,
+        active: usize,
+    },
+    Select {
+        active: usize,
+    },
+    Close {
+        index: usize,
+        active: usize,
+        #[serde(default)]
+        retain: usize,
+    },
     CloseWindow,
 }
 
@@ -94,6 +107,7 @@ pub struct Browser {
     pub selection: selection::State,
     tabs: Value,
     active: usize,
+    pub closed_tabs: usize,
     navigation: Value,
     pub home: String,
     local_files: HashMap<String, LocalFile>,
@@ -119,6 +133,7 @@ impl Browser {
             selection: selection::State::default(),
             tabs: json!([{}]),
             active: 0,
+            closed_tabs: 0,
             navigation: Value::Null,
             home: url.to_owned(),
             local_files: HashMap::new(),
@@ -294,6 +309,26 @@ impl Browser {
         Some(shell)
     }
 
+    pub fn prepare_archive(&mut self, url: &str) -> u64 {
+        let scroll = self.displayed_scroll;
+        self.navigation = Value::Null;
+        self.tabs = Value::Null;
+        self.find_shell = Value::Null;
+        self.reset_page_view();
+        if let Some(chrome) = &mut self.chrome {
+            chrome.reset(url);
+        }
+        scroll
+    }
+
+    fn reset_page_view(&mut self) {
+        self.link_frame = 0;
+        self.scroll = 0;
+        self.displayed_scroll = 0;
+        self.press = None;
+        self.selection = selection::State::default();
+    }
+
     pub fn selected_file(
         &self,
         page: &mut Session<'_>,
@@ -403,11 +438,7 @@ impl Browser {
                 chrome.focus(page, &chrome.field.clone(), url)?;
             }
         }
-        self.link_frame = 0;
-        self.scroll = 0;
-        self.displayed_scroll = 0;
-        self.press = None;
-        self.selection = selection::State::default();
+        self.reset_page_view();
         Ok(())
     }
 
@@ -632,7 +663,8 @@ impl Browser {
             &json!({
                 "op":"command","tabChanges":true,"command":code,"history":self.history.history,
                 "textScalePercent":self.text_scale.unwrap_or(zoom_unit),"zoomUnit":zoom_unit,
-                "focused":self.address_focused(),"active":self.active,"tabs":self.tab_count()
+                "focused":self.address_focused(),"active":self.active,"tabs":self.tab_count(),
+                "closedTabs":self.closed_tabs
             }),
             [1, 1],
         )

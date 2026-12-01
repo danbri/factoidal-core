@@ -133,9 +133,11 @@ def tabTarget (command active count : Nat) : Option Nat :=
 
 /-- The maximum number of tab slots in a window. -/
 def tabLimit : Nat := 32
+def closedTabLimit : Nat := 25
 
 inductive TabChange where
   | openTab (active : Nat)
+  | reopen (closed active : Nat)
   | select (active : Nat)
   | close (index active : Nat)
   | closeWindow
@@ -158,8 +160,16 @@ def closeTab (active count index : Nat) : Option TabChange :=
 def selectTab (active count index : Nat) : Option TabChange :=
   if index < count ∧ index ≠ active then some (.select index) else none
 
-def commandTabChange (command active count : Nat) : Option TabChange :=
+/-- A closed tab takes the same foreground position as a new tab, within the same limit. -/
+def reopenClosedTab (active count closed : Nat) : Option TabChange :=
+  if closed == 0 then none else
+  (openTab active count true).bind fun
+    | .openTab next => some (.reopen (closed-1) next)
+    | _ => none
+
+def commandTabChange (command active count : Nat) (closed : Nat := 0) : Option TabChange :=
   if command == newTabCommand then openTab active count true
+  else if command == reopenTabCommand then reopenClosedTab active count closed
   else if command == closeTabCommand then closeTab active count active
   else (tabTarget command active count).bind (selectTab active count)
 
@@ -183,6 +193,20 @@ theorem openTab_active_bound (active count next : Nat) (foreground : Bool)
     have ha : active < count := valid.1
     cases foreground <;> simp_all <;> omega
   · simp at h
+
+theorem reopenClosedTab_bounds (active count closed index next : Nat)
+    (h : reopenClosedTab active count closed = some (.reopen index next)) :
+    index < closed ∧ next < count+1 := by
+  unfold reopenClosedTab at h
+  split at h
+  · simp at h
+  · rename_i available
+    cases opened : openTab active count true with
+    | none => simp [opened] at h
+    | some change =>
+      cases change <;> simp [opened] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨by simp at available; omega, openTab_active_bound _ _ _ _ opened⟩
 
 theorem closeTab_active_bound (active count index removed next : Nat)
     (h : closeTab active count index = some (.close removed next)) : removed < count ∧ next < count-1 := by
@@ -212,11 +236,15 @@ theorem selectTab_in_range (active count index next : Nat)
 
 #print axioms openTab_atLimit
 #print axioms openTab_active_bound
+#print axioms reopenClosedTab_bounds
 #print axioms closeTab_active_bound
 #print axioms selectTab_in_range
 
 #guard openTab 0 1 false == some (.openTab 0)
 #guard openTab 0 1 true == some (.openTab 1)
+#guard commandTabChange reopenTabCommand 0 2 3 == some (.reopen 2 2)
+#guard commandTabChange reopenTabCommand 0 2 == none
+#guard commandTabChange reopenTabCommand 0 tabLimit 3 == none
 #guard closeTab 0 1 0 == some .closeWindow
 #guard closeTab 1 3 0 == some (.close 0 0)
 #guard closeTab 1 3 1 == some (.close 1 1)
