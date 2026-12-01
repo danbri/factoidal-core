@@ -36,15 +36,62 @@ component directories. A walk of 478 project modules in the Dataflow
 report input closure found no HostContract dependency. The runtime is
 unchanged.
 
-The existing trace test uses legacy hosts. A follow-up should record one
-bounded BubbleWrap fixture through the Rust session and byte entry points,
-including the native link hit and navigation steps. Review how that trace
-accounts for per-session history and for operations such as
-`nativeLinkHit`, which the current common operation list does not cover.
-The package checks establish running examples of the documented platform
-features. The synthetic traces exercise the checker.
+The existing multi-host trace test still uses legacy hosts. Package
+checks exercise the released platform features separately.
 
 [Host-contract work](https://github.com/danbri/factoidal-core/issues/458) ·
 [Native desktop migration](https://github.com/danbri/factoidal-core/issues/1233) ·
 [0.39.0 Apple Silicon installed checks](https://github.com/danbri/factoidal-builds/actions/runs/46540236702) ·
 [0.39.0 Linux visible controls](https://github.com/danbri/factoidal-builds/actions/runs/46540236794)
+
+## Recorded Apple Silicon package fixture
+
+The fixture in `labs/demos/foafnaut/native-desktop/fixtures/host-contract`
+runs the signed 0.39.0 host's existing `--check-file` entry point. A small
+test relay forwards calls and return pointers to the sealed renderer
+dylib. It passes fixture data over a private pipe with a 16 MiB
+transcript limit. The receipt keeps operation names, viewport, relaxation
+field names and SHA-256 digests. It drops the raw data. The run uses a
+temporary home and no window or server.
+
+Tested archive SHA-256
+`7c9b6f165fb5a3f53fc1aaf1f995ea0216743920f520b6f9a56953121ed4c2b2`,
+host and engine commit `79361b6b828c8c90ee7235ab7949bf66a88810de`.
+The fixture checked the sealed archive and its manifest against the
+extracted files, the code signatures, and the release build identity.
+The direct and relayed host runs returned identical output, with one
+script log, zero script errors and 7,528 scene floats. The relay recorded
+one document session and nine calls in order: decode, inspect,
+scriptPlan, bundledFonts, fontBytes twice, scriptSession, bundledFonts
+and render. The current Lean checker accepted all nine. A synthetic
+control that added `hostCors` to the recorded render was rejected.
+
+Run the recorder from the repository root, supplying an already
+extracted Apple Silicon package and its independently verified archive:
+
+```sh
+python3 -I labs/demos/foafnaut/native-desktop/fixtures/host-contract/record.py \
+  --package "$PACKAGE_DIR" --archive "$ARCHIVE" --sha256 "$ARCHIVE_SHA" \
+  --core "$CORE_SHA" --work "$NEW_WORK_DIR"
+```
+
+Run the checker using Lean 4.33.1 with the current `WebHostContract`
+olean and its imports in `LEAN_PATH`. From `formal/lean4`, the local
+shared-build command is:
+
+```sh
+probe=../../labs/demos/foafnaut/native-desktop/fixtures/host-contract
+~/working/foafnaut-tools/leanlock.sh "$PWD" "$(command -v lean)" \
+  -M 1536 -R "$probe" --run "$probe/check.lean" "$NEW_WORK_DIR/trace.json"
+```
+
+This is a single-host trace of the local document pipeline through the
+released host and engine, checked against the new model by a separate
+Lean process. It does not exercise image transfers, sockets or TLS,
+window input, multiple sessions or rendering to a visible surface.
+Its SHA-256 digests serve this trace, independently of the legacy
+harness's digest algorithm. The next fixture should record a visible
+navigation and classify the native link hit operation before checking
+that trace.
+
+[Published Apple Silicon archive](https://github.com/danbri/factoidal-builds/releases/tag/build-79361b6b828c-foafnaut-native-darwin-arm64)
