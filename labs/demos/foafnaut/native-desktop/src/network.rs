@@ -90,17 +90,13 @@ fn classify_navigation(
         head,
         done,
     } = transfer;
-    let disposition = head["headers"]
-        .as_array()
-        .and_then(|headers| {
-            headers.iter().find_map(|field| {
-                (field[0] == "content-disposition")
-                    .then(|| field[1].as_str())
-                    .flatten()
-            })
-        })
-        .unwrap_or_default();
-    match download_decision(session, &done, disposition)? {
+    let no_headers = Value::Array(Vec::new());
+    let headers = if head.is_null() {
+        &no_headers
+    } else {
+        &head["headers"]
+    };
+    match download_decision(session, &done, headers)? {
         DownloadDecision::Show => Ok(Navigation::Page(fetched)),
         DownloadDecision::Save { name } => Ok(Navigation::Download(Download::buffered(
             name,
@@ -113,17 +109,16 @@ fn classify_navigation(
 fn download_decision(
     session: &mut Session<'_>,
     done: &Value,
-    disposition: &str,
+    headers: &Value,
 ) -> Result<DownloadDecision> {
-    match done["statusClass"].as_str() {
-        Some("ok") => Ok(serde_json::from_value(session.call(
-            "",
-            &json!({"op":"download","url":done["url"],"contentType":done["type"],"disposition":disposition}),
-            [1, 1],
-        )?)?),
-        Some("error-page") => Ok(DownloadDecision::Show),
-        _ => Err("the engine did not admit the navigation response".into()),
-    }
+    Ok(serde_json::from_value(session.call(
+        "",
+        &json!({
+            "op":"download","url":done["url"],"contentType":done["type"],
+            "status":done["status"],"headers":headers
+        }),
+        [1, 1],
+    )?)?)
 }
 
 async fn stream_navigation(
@@ -164,25 +159,15 @@ async fn stream_navigation(
             .await
         {
             Ok(socket_http1::StreamStart::Resolve(head)) => {
-                answer = navigation_answer(session, id, head)?;
+                answer = navigation_answer(session, id, &head)?;
             }
             Ok(socket_http1::StreamStart::Head { response, body }) => {
-                let disposition = response
-                    .headers
-                    .iter()
-                    .find_map(|(name, value)| {
-                        (name == "content-disposition").then_some(value.as_str())
-                    })
-                    .unwrap_or_default();
-                answer = navigation_answer(
-                    session,
-                    id,
-                    json!({
-                        "id":response.id,"status":response.status,"statusText":response.status_text,"headers":response.headers,
-                    }),
-                )?;
+                let head = json!({
+                    "id":response.id,"status":response.status,"statusText":response.status_text,"headers":response.headers,
+                });
+                answer = navigation_answer(session, id, &head)?;
                 if let Some(done) = answer.get("done") {
-                    let decision = download_decision(session, done, disposition)?;
+                    let decision = download_decision(session, done, &head["headers"])?;
                     return finish_stream(body, done, decision, directory).await;
                 }
                 // A redirect/refusal discards the old codec continuation and closes its socket.
@@ -194,7 +179,7 @@ async fn stream_navigation(
                 } else {
                     json!({"id":id,"status":0})
                 };
-                answer = navigation_answer(session, id, failure)?;
+                answer = navigation_answer(session, id, &failure)?;
             }
         }
     }
@@ -208,7 +193,7 @@ async fn stream_navigation(
     Err("transfer exceeded the host time or step limit".into())
 }
 
-fn navigation_answer(session: &mut Session<'_>, id: u64, head: Value) -> Result<Value> {
+fn navigation_answer(session: &mut Session<'_>, id: u64, head: &Value) -> Result<Value> {
     session.call_network(json!({"op":"navigation","action":"answer","id":id,"answer":head}))
 }
 
@@ -429,31 +414,56 @@ mod tests {
         let path = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let engine = crate::engine::Engine::open(Path::new(&path))?;
         let mut session = engine.session()?;
-        let response = |status: &str, disposition: &str| Transfer {
+        let response = |status: u16, headers: Value| Transfer {
             fetched: Fetched {
                 url: "https://example.net/report".into(),
                 content_type: "text/html".into(),
                 bytes: vec![0, 255, 42],
             },
-            head: json!({"headers":[["content-disposition",disposition]]}),
-            done: json!({"statusClass":status,"url":"https://example.net/report","type":"text/html"}),
+            head: json!({"headers":headers}),
+            done: json!({"status":status,"url":"https://example.net/report","type":"text/html"}),
         };
         assert!(matches!(
-            classify_navigation(&mut session, response("ok", ""))?,
+            classify_navigation(&mut session, response(200, json!([])))?,
             Navigation::Page(_)
         ));
         let attachment = "attachment; filename=\"../../report.html\"";
-        let Navigation::Download(download) =
-            classify_navigation(&mut session, response("ok", attachment))?
+        let Navigation::Download(download) = classify_navigation(
+            &mut session,
+            response(200, json!([["Content-Disposition", attachment]])),
+        )?
         else {
             return Err("the page-like attachment was admitted as a document".into());
         };
         assert_eq!(download.name, "_.._report.html");
         assert_eq!(download.buffered_bytes(), Some([0, 255, 42].as_slice()));
         assert!(matches!(
-            classify_navigation(&mut session, response("error-page", attachment))?,
+            classify_navigation(
+                &mut session,
+                response(404, json!([["Content-Disposition", attachment]]))
+            )?,
             Navigation::Page(_)
         ));
+        for (first, second) in [("inline", attachment), (attachment, "inline")] {
+            let headers = json!([
+                ["content-disposition", first],
+                ["Content-Disposition", second]
+            ]);
+            let Navigation::Page(page) =
+                classify_navigation(&mut session, response(200, headers.clone()))?
+            else {
+                return Err("ambiguous disposition was used to download HTML".into());
+            };
+            assert_eq!(page.bytes, [0, 255, 42]);
+
+            let mut binary = response(200, headers);
+            binary.done["type"] = json!("application/octet-stream");
+            let Navigation::Download(download) = classify_navigation(&mut session, binary)? else {
+                return Err("binary MIME lost its normal download behaviour".into());
+            };
+            assert_eq!(download.name, "report");
+            assert_eq!(download.buffered_bytes(), Some([0, 255, 42].as_slice()));
+        }
         Ok(())
     }
     #[test]
@@ -475,11 +485,12 @@ mod tests {
         let address = listener.local_addr()?;
         let worker = SocketWorker::launch_fixture(address)?;
         let peer = thread::spawn(move || -> io::Result<()> {
-            const REPLIES: [(&str, &[u8]); 5] = [
+            const REPLIES: [(&str, &[u8]); 6] = [
                 ("/start", b"HTTP/1.1 302 Found\r\nLocation: /attachment\r\nSet-Cookie: gate=one; Path=/attachment; HttpOnly\r\nContent-Disposition: attachment; filename=wrong.bin\r\nContent-Length: 4000\r\n\r\n"),
                 ("/attachment", b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Disposition: attachment; filename=out.bin\r\nContent-Length: 4\r\n\r\n\0\xff\0*"),
                 ("/truncated", b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=partial.bin\r\nContent-Length: 4\r\n\r\nx"),
                 ("/missing", b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nContent-Disposition: attachment; filename=refused.bin\r\nContent-Length: 7\r\n\r\nmissing"),
+                ("/ambiguous", b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Disposition: inline\r\ncontent-disposition: attachment; filename=ambiguous.bin\r\nContent-Length: 4\r\n\r\nbody"),
                 ("/oversize", b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 16777217\r\n\r\n"),
             ];
             for (path, reply) in REPLIES {
@@ -579,6 +590,20 @@ mod tests {
                 return Err("the HTTP error page was treated as an attachment".into());
             };
             assert_eq!(missing.bytes, b"missing");
+            let Navigation::Page(ambiguous) = pollster::block_on(stream_navigation(
+                &mut session,
+                &binding,
+                &worker,
+                &url("/ambiguous"),
+                "",
+                false,
+                Some(&directory),
+            ))?
+            else {
+                return Err("ambiguous disposition was used to download streamed HTML".into());
+            };
+            assert_eq!(ambiguous.bytes, b"body");
+            assert_eq!(std::fs::read_dir(&directory)?.count(), 2);
             let too_big = pollster::block_on(stream_navigation(
                 &mut session,
                 &binding,

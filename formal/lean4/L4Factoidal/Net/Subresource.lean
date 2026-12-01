@@ -443,6 +443,35 @@ def navigated (contentType disposition url : String) : Navigated :=
   if !attachment && showsType contentType then .show
   else .save (safeName ((dispositionName disposition).getD (lastSegment url)))
 
+/-- Content-Disposition is a single response field. Keep each occurrence so
+duplicates cannot silently select an attachment mode or a file name. -/
+def contentDispositionFields (headers : List (String × String)) : List String :=
+  headers.filterMap fun (name, value) =>
+    if lowerAscii name == "content-disposition" then some value else none
+
+def navigatedFromHeaders (contentType : String) (headers : List (String × String))
+    (url : String) : Navigated :=
+  let disposition := match contentDispositionFields headers with
+    | [value] => value
+    | _ => ""
+  navigated contentType disposition url
+
+theorem navigatedFromHeaders_single (contentType url disposition : String)
+    (headers : List (String × String))
+    (h : contentDispositionFields headers = [disposition]) :
+    navigatedFromHeaders contentType headers url = navigated contentType disposition url := by
+  simp [navigatedFromHeaders, h]
+
+theorem navigatedFromHeaders_ignores_duplicates (contentType url first second : String)
+    (headers : List (String × String)) (rest : List String)
+    (h : contentDispositionFields headers = first :: second :: rest) :
+    navigatedFromHeaders contentType headers url =
+      navigated contentType "" url := by
+  simp [navigatedFromHeaders, h]
+
+#print axioms navigatedFromHeaders_single
+#print axioms navigatedFromHeaders_ignores_duplicates
+
 #guard navigated "text/html; charset=utf-8" "" "https://a.test/" == .show
 #guard navigated "" "" "https://a.test/x" == .show
 #guard navigated "application/json" "" "https://a.test/x.json" == .show

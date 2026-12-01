@@ -4527,6 +4527,25 @@ def navigationOp (tab : Net.Navigation.Table) (request : JSON.Json) : Net.Naviga
 /-- Most image URLs `Engine.opaqueImages` holds. -/
 def maxOpaqueImages : Nat := 4096
 
+/-- The native download decision takes the final response status and all its
+ordered header fields. The scalar form remains available to other callers. -/
+private def downloadNavigation (request : JSON.Json) : Except String Net.Subresource.Navigated := do
+  let url := str request "url"
+  let contentType := str request "contentType"
+  let some fields := request.field? "headers" |
+    return Net.Subresource.navigated contentType (str request "disposition") url
+  let .array fields := fields | throw "download: expected ordered response headers"
+  let headers ← fields.mapM fun
+    | .array [.string name, .string value] => pure (name, value)
+    | _ => throw "download: invalid response header field"
+  let status := match request.field? "status" with
+    | some (.number status) => status.toNat?.getD 0
+    | _ => 0
+  match Net.Navigation.statusClass status with
+  | "ok" => pure (Net.Subresource.navigatedFromHeaders contentType headers url)
+  | "error-page" => pure .show
+  | _ => throw "the engine did not admit the navigation response"
+
 /-- Op `subresource`, and what a canvas needs of it: an image of its document's origin whose
 answer is opaque (Fetch: a no-cors request redirected to another origin is) is recorded, so a
 canvas that draws it is not origin-clean although its URL is of the page's origin (HTML
@@ -4597,7 +4616,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       | _ => JSON.Json.object [("error", .string "cookies: the action is request, response or keep")]
     return (answer.toString, #[])
   if str request "op" == "download" then
-    let answer := match Net.Subresource.navigated (str request "contentType") (str request "disposition") (str request "url") with
+    let answer := match ← downloadNavigation request with
       | .show => JSON.Json.object [("action", .string "show")]
       | .save name => JSON.Json.object [("action", .string "save"), ("name", .string name)]
     return (answer.toString, #[])
