@@ -254,8 +254,8 @@ def check(host, log, url, scratch):
 
 def check_tabs(host, log, first_url):
     second_url = urljoin(first_url, "live-title.html")
-    initial = wait_for(host, "first blank browser frame",
-                       lambda: shown_frame(log, "about:blank", 0))
+    initial = wait_for(host, "initial presented HTTPS fixture",
+                       lambda: shown_frame(log, first_url, 0))
     window = wait_for(host, "one Foafnaut X11 window", lambda: x11.visible_window(host))
     # Keep the resized client wholly inside Xvfb's 800 × 600 screen.
     x11.command("xdotool", "windowmove", window, "0", "0")
@@ -303,11 +303,14 @@ def check_tabs(host, log, first_url):
         x11.command("xdotool", "mousemove", "--window", window, "70", str(CONTENT_TOP + 30),
                     "click", "1")
 
-    # Start on the same blank window as an ordinary launch and navigate after
-    # its software Vulkan surface has presented at the replay size.
-    visible("blank browser at the replay size", "about:blank", lambda data: not first_visible(data))
-    navigate(first_url)
-    visible("first native tab with the fixture landmark", first_url, first_visible)
+    # This same process and Vulkan surface already presented the accepted HTTPS
+    # fixture. Require a second presentation and its actual X11 pixels at the
+    # replay size before sending input to the warmed window.
+    visible("warm first tab at the replay size", first_url, first_visible)
+    warm = next(row for row in records(log)
+                if row.get("type") == "foafnaut-native-frame" and row.get("frame") == last)
+    print(f"PASS: HTTPS launch first frame {initial['frame']} ({initial['totalMs']:.1f} ms); "
+          f"same-window warm resized frame {last} ({warm['totalMs']:.1f} ms)", flush=True)
     key("ctrl+t")
     blank = visible("new tab displayed about:blank", "about:blank", lambda data: not first_visible(data))
     navigate(second_url)
@@ -512,8 +515,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="foafnaut-controls-") as work:
         scratch = Path(work)
         bundle = args.bundle.resolve()
-        initial_url = None if args.tabs else args.url
-        with launch(bundle, initial_url, scratch, "controls", profile=not args.tabs) as (host, log):
+        with launch(bundle, args.url, scratch, "controls", profile=not args.tabs) as (host, log):
             if args.tabs:
                 check_tabs(host, log, args.url)
                 return
