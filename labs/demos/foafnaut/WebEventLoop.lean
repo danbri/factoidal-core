@@ -1,5 +1,6 @@
 import L4Factoidal.EventLoop.Model
 import L4Factoidal.EventLoop.Dispatch
+import L4Factoidal.FrameCost.Pacing
 import L4Factoidal.JSON.Parser
 import L4Factoidal.JSON.Serialize
 
@@ -147,8 +148,24 @@ private def listenerOf (j : JSON.Json) : Except String Dispatch.Listener := do
 private def answer (st : State) (extra : List (String × JSON.Json)) : String :=
   (JSON.Json.object (("state",stateJson st) :: extra)).toString
 
-/-- The `eventLoop` operation. -/
+/-- One GPU completion feeds the animation guard. The returned delay applies only to
+animation work, and the host can return the state unchanged with its next sample. -/
+def animationPacing (request : JSON.Json) : Except String String := do
+  let state : FrameCost.AnimationPacing ← match request.field? "state" with
+    | none | some .null => pure {}
+    | some state => do
+      let heavy ← natField state "heavyFrames"
+      let light ← natField state "lightFrames"
+      pure ⟨boolField state "slowed", heavy, light, 0⟩
+  let next := state.record (← natField request "elapsedUs")
+  return (JSON.Json.object [("state", .object [
+      ("slowed", .bool next.slowed), ("heavyFrames", num next.heavyFrames),
+      ("lightFrames", num next.lightFrames)]),
+    ("animationDelayUs", num (next.delay false))]).toString
+
+/-- The renderer operations for event dispatch and animation pacing. -/
 def op (name : String) (request : JSON.Json) : Except String (Option String) := do
+  if name == "animationPacing" then return some (← animationPacing request)
   if name != "eventLoop" then return none
   let some (.string action) := request.field? "action" | throw "eventLoop: action required"
   if action == "dispatch" then
@@ -202,6 +219,10 @@ def roundTrips (st : State) : Bool :=
   | .error _ => false
 
 #guard roundTrips (((({} : State).setTimer 3 10 true).1.queueTask .userInteraction 0 (some ⟨"click",4⟩)).queueMicrotask 9)
+
+#guard (op "animationPacing" (.object [("elapsedUs", num 400000),
+  ("state", .object [("slowed", .bool false), ("heavyFrames", num 2), ("lightFrames", num 0)])])) ==
+  .ok (some "{\"state\":{\"slowed\":true,\"heavyFrames\":3,\"lightFrames\":0},\"animationDelayUs\":1200000}")
 
 #guard (op "eventLoop" (.object [("action",.string "dispatch"),("path",.array [num 1,num 2]),
   ("bubbles",.bool true),("listeners",.array [
