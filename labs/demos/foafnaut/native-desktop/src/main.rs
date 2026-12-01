@@ -9,6 +9,8 @@ mod guest_profile;
 mod http1;
 mod navigation;
 mod network;
+#[cfg(target_os = "macos")]
+mod print_page;
 mod profile;
 mod save_page;
 mod script_network;
@@ -2557,6 +2559,22 @@ fn show_document<'a>(
                         }
                         continue;
                     }
+                    #[cfg(target_os = "macos")]
+                    if outcome.print_page {
+                        if !measure
+                            && let Err(error) = print_page::print(
+                                window.print_library(),
+                                page,
+                                document,
+                                commands,
+                                title,
+                                None,
+                            )
+                        {
+                            eprintln!("Foafnaut could not print the page: {error}");
+                        }
+                        continue;
+                    }
                     if outcome.open_file {
                         if let Some(path) = window.choose_file() {
                             match LocalFile::select(&path)
@@ -3395,8 +3413,16 @@ fn show_or_check<'a>(
 
 fn main() -> Result<(), Box<dyn Error>> {
     const USAGE: &str = "Usage: foafnaut-native-desktop LIBWEB_RENDER [--version | --check-render-plan | --check-audio | --check-file HTML_FILE | --check-url URL | --window LIBNATIVE_WINDOW [--audio | --file HTML_FILE | --url URL | --browser [URL]]]";
+    #[cfg(target_os = "macos")]
+    let usage = format!(
+        "{USAGE}\n       foafnaut-native-desktop LIBWEB_RENDER --print-pdf LIBNATIVE_WINDOW HTML_FILE PDF_FILE"
+    );
+    #[cfg(target_os = "macos")]
+    let usage = usage.as_str();
+    #[cfg(not(target_os = "macos"))]
+    let usage = USAGE;
     let mut args = std::env::args_os().skip(1);
-    let library = args.next().ok_or(USAGE)?;
+    let library = args.next().ok_or(usage)?;
     let library = Path::new(&library);
     match (
         args.next().as_deref(),
@@ -3412,6 +3438,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         (Some(flag), None, None, None) if flag == "--check-audio" => check_audio(library),
         (Some(flag), Some(file), None, None) if flag == "--check-file" => {
             open_file(library, Path::new(&file), None)
+        }
+        #[cfg(target_os = "macos")]
+        (Some(flag), Some(window), Some(file), Some(pdf))
+            if flag == "--print-pdf" && args.next().is_none() =>
+        {
+            print_page::check_pdf(
+                library,
+                Path::new(&window),
+                Path::new(&file),
+                Path::new(&pdf),
+            )
         }
         (Some(flag), Some(url), None, None) if flag == "--check-url" => open_url(
             library,
@@ -3447,7 +3484,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 mode == "--browser",
             )
         }
-        _ => Err(USAGE.into()),
+        _ => Err(usage.to_owned().into()),
     }
 }
 

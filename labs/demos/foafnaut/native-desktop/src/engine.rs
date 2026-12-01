@@ -513,6 +513,98 @@ impl Session<'_> {
         };
         self.engine.read_answer(result)
     }
+
+    #[cfg(target_os = "macos")]
+    pub fn append_render_pixels(
+        &mut self,
+        html: &str,
+        request: &Value,
+        size: [u32; 2],
+        output: &mut Vec<u8>,
+    ) -> Result<()> {
+        type CallBinary = unsafe extern "C" fn(
+            *mut c_void,
+            *const c_char,
+            *const c_char,
+            u32,
+            u32,
+            *mut u32,
+        ) -> *mut u8;
+        let symbol = self.engine.library.symbol(c"web_session_call_bin")?;
+        let html = CString::new(html)?;
+        let request = CString::new(serde_json::to_vec(request)?)?;
+        let mut length = 0;
+        // SAFETY: the trusted engine's session and both strings remain live.
+        let answer = unsafe {
+            let call = std::mem::transmute::<*mut c_void, CallBinary>(symbol.as_ptr());
+            call(
+                self.handle.as_ptr(),
+                html.as_ptr(),
+                request.as_ptr(),
+                size[0],
+                size[1],
+                &mut length,
+            )
+        };
+        let answer = NonNull::new(answer).ok_or("the renderer returned no print data")?;
+        let result = (|| {
+            // SAFETY: the owned answer remains live while the section is borrowed.
+            let bytes = unsafe { std::slice::from_raw_parts(answer.as_ptr(), length as usize) };
+            let pixels = render_pixel_section(bytes)?;
+            let expected = (size[0] as usize)
+                .checked_mul(size[1] as usize)
+                .and_then(|area| area.checked_mul(4))
+                .ok_or("invalid print raster size")?;
+            if pixels.len() != expected {
+                return Err("wrong byte length for the Lean print raster".into());
+            }
+            output.extend_from_slice(pixels);
+            Ok(())
+        })();
+        // SAFETY: web_render_free releases the C shim's owned buffer.
+        unsafe { (self.engine.free_answer)(answer.as_ptr().cast()) };
+        result
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn render_pixel_section(bytes: &[u8]) -> Result<&[u8]> {
+    let word = |location: usize| -> Option<usize> {
+        let field = bytes.get(location..location.checked_add(4)?)?;
+        Some(u32::from_le_bytes(field.try_into().ok()?) as usize)
+    };
+    let malformed = "invalid Lean binary render answer";
+    if word(0) != Some(bytes.len()) {
+        return Err(malformed.into());
+    }
+    let section_count = word(8).ok_or(malformed)?;
+    let head_start = section_count
+        .checked_mul(4)
+        .and_then(|n| n.checked_add(12))
+        .ok_or(malformed)?;
+    let head_end = head_start
+        .checked_add(word(4).ok_or(malformed)?)
+        .ok_or(malformed)?;
+    let head: Value = serde_json::from_slice(bytes.get(head_start..head_end).ok_or(malformed)?)?;
+    if let Some(error) = head["error"].as_str() {
+        return Err(error.to_owned().into());
+    }
+    let wanted = head["pixelsSection"]
+        .as_u64()
+        .and_then(|index| usize::try_from(index).ok())
+        .ok_or("missing Lean print pixel section")?;
+    if wanted >= section_count {
+        return Err(malformed.into());
+    }
+    let mut start = head_end;
+    for index in 0..wanted {
+        let length = word(12 + index * 4).ok_or(malformed)?;
+        let aligned = length.checked_add(3).ok_or(malformed)? & !3;
+        start = start.checked_add(aligned).ok_or(malformed)?;
+    }
+    let length = word(12 + wanted * 4).ok_or(malformed)?;
+    let end = start.checked_add(length).ok_or(malformed)?;
+    bytes.get(start..end).ok_or_else(|| malformed.into())
 }
 
 impl Session<'_> {

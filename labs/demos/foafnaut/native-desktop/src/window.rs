@@ -64,6 +64,11 @@ pub struct Window {
 }
 
 impl Window {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn print_library(&self) -> &Library {
+        &self.library
+    }
+
     pub fn open(path: &Path, size: [u32; 2], measure: bool, chrome: bool) -> Result<Self> {
         let library = Library::open(path)?;
         // SAFETY: these signatures are the window bridge's ABI. The library
