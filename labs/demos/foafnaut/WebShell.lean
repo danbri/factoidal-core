@@ -1588,11 +1588,14 @@ def nativeRouteAddress (site : WebRoute.Site) (base input search : String) : Web
   | some url => .outside url
   | none => match routeAddress site base input search with
     | .system url => WebRoute.route {} "" url
+    | .command "zoom" "" => WebRoute.route site base "foafnaut:settings"
     | r => r
 
 #guard nativeRouteAddress {} "" "mailto:a@example.org" "" == .outside "mailto:a@example.org"
 #guard nativeRouteAddress {} "" ":open mailto:a@example.org" "" == .outside "mailto:a@example.org"
 #guard nativeRouteAddress {} "" ":open https://example.org" "" == .navigate "https://example.org/"
+#guard nativeRouteAddress {} "" ":zoom" "" == .page "settings" "foafnaut:settings"
+#guard nativeRouteAddress {} "" ":zoom 150" "" == .command "zoom" "150"
 
 /-- The answer of the op `shellRoute` (docs/web/hub/foafnaut/link-route.mjs). -/
 def routeJson : WebRoute.Route → JSON.Json
