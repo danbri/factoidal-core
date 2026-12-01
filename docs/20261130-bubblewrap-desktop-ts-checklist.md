@@ -231,12 +231,20 @@ gate passed. The merged source tree matches the tested `e497972cf` tree.
 The separate outcome follow-up targets main at `f6609c967`. Its own
 matching Linux host and renderer passed all 24 installed probes and the
 visible Find, Settings, Home, Console, saved-list and download replay.
-The full follow-up Linux merge gate remains pending.
+Checksum-pinned replays on that same package also passed tab open,
+switch, close and last-window exit, live titles, ordinary links, address
+entry, Back, Forward, Reload and the clipboard. The warm tab-launch
+observations were 19.5 and 89.3 ms. The full Linux merge gate is running.
+The matching Mac engine is building. The preview package waits for it.
 [Merged review](https://github.com/danbri/factoidal-core/pull/1283) ·
 [Full parent gate](https://github.com/danbri/factoidal-builds/actions/runs/46583105935) ·
 [Follow-up review](https://github.com/danbri/factoidal-core/pull/1284) ·
 [Exact follow-up package](https://github.com/danbri/factoidal-builds/actions/runs/46591708177) ·
 [Visible follow-up](https://github.com/danbri/factoidal-builds/actions/runs/46591989784) ·
+[Follow-up tabs](https://github.com/danbri/factoidal-builds/actions/runs/46593083896) ·
+[Follow-up history](https://github.com/danbri/factoidal-builds/actions/runs/46593083572) ·
+[Matching Mac engine](https://github.com/danbri/factoidal-builds/actions/runs/46593367250) ·
+[Matching Mac package](https://github.com/danbri/factoidal-builds/actions/runs/46593414751) ·
 [Full follow-up gate](https://github.com/danbri/factoidal-builds/actions/runs/46587998043)
 
 The signed Apple Silicon preview `0eb20528f4f6` passed 60 tests with its matching renderer, including exact stylesheet imports, byte decoding, keyboard scroll, zoom, history and page Fetch/XHR loopback. Linux built the same source and passed 30 exact installed probes and both paint limits. Direct X11 stalled before first presentation. One Weston run displayed the page and both block colours before the fixture stopped at pixel location. The next Weston run stalled before the first frame and retained a black capture. Visible cancellation and Back are still open on this exact package. [Mac package](https://github.com/danbri/factoidal-builds/actions/runs/46548012938) · [Linux package](https://github.com/danbri/factoidal-builds/actions/runs/46548082664) · [Visible Weston frames](https://github.com/danbri/factoidal-builds/actions/runs/46553926877) · [Stalled Weston capture](https://github.com/danbri/factoidal-builds/actions/runs/46554961870/artifacts/15442687377)
