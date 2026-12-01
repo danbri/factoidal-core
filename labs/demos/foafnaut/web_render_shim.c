@@ -393,6 +393,16 @@ char *web_document_decode2_call_bin(const uint8_t *bytes,uint32_t length,const c
   lean_object *value=web_document_decode2_bin(array,lean_mk_string(contentType),lean_mk_string(fallback),lean_mk_string(locale));
   char *copy=strdup(lean_string_cstr(value)); lean_dec(value); return copy;
 }
+/* Byte transport for a stylesheet or classic script. The Lean result is JSON
+   so it can include arbitrary decoded characters through the C string ABI. */
+extern lean_object *web_resource_decode_bin(lean_object *,lean_object *,lean_object *,lean_object *);
+char *web_resource_decode_call_bin(const uint8_t *bytes,uint32_t length,const char *contentType,const char *environment,const char *kind) {
+  if (!ready()) return NULL;
+  lean_object *array=lean_alloc_sarray(1,length,length);
+  if (length) memcpy(lean_sarray_cptr(array),bytes,length);
+  lean_object *value=web_resource_decode_bin(array,lean_mk_string(contentType),lean_mk_string(environment),lean_mk_string(kind));
+  char *copy=strdup(lean_string_cstr(value)); lean_dec(value); return copy;
+}
 extern lean_object *web_render_font_requests(lean_object *);
 char *web_render_font_requests_call(const char *html) {
   if (!ready()) return NULL;
