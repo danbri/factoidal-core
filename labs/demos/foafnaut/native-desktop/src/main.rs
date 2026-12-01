@@ -5661,6 +5661,24 @@ throw new Error('startup fixture');
             assert!(!catalog.remote);
             assert!(catalog.base_url.ends_with(file));
             assert!(!catalog.html.is_empty());
+
+            let follow = |page: &mut Session<'_>, href| {
+                page.call(
+                    "",
+                    &json!({"op":"shellRoute","document":catalog.url,"base":catalog.base_url,"href":href}),
+                    [1, 1],
+                )
+            };
+            let demo = follow(&mut page, "raymarch.html")?;
+            assert_eq!(demo["route"], "navigate");
+            assert!(
+                demo["url"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("/pages/raymarch.html")
+            );
+            let denied = follow(&mut page, "file:///outside-demo.html")?;
+            assert_eq!(denied["route"], "refuse");
         }
 
         assert!(
