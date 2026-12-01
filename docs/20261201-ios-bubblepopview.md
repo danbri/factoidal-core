@@ -150,3 +150,34 @@ as HTML or SVG document content. Route the desktop `PageAnimation` clock
 and the renderer's animation receipt through the UIKit frame scheduler.
 Keep CSS and SMIL evaluation in the engine and exercise the same fixture
 through the public view entry.
+
+## Simulator UIKit document view
+
+The probe can also instantiate `BubblePopView` for a bundled HTML file.
+UIKit owns the view and display link. The Rust host owns the Lean session
+and elapsed time since the first frame, and forwards it as
+`animationTime`. Lean supplies rasterised RGBA and the
+`nativeAnimation` receipt, which determines whether the view schedules
+another frame. The view uses CoreGraphics to present those bytes.
+
+Set the following inputs to build an app for the Simulator:
+
+```sh
+export BUBBLEPOP_FIRST_PAGE=/path/to/first-page.html
+export BUBBLEPOP_RENDERER="$renderer_archive" BUBBLEPOP_STD_TIME="$std_time_archive"
+export BUBBLEPOP_LEAN_CORE="$lean_core_archive" BUBBLEPOP_LEAN_RT="$lean_runtime_archive"
+export BUBBLEPOP_LIBUV="$libuv_archive"
+tools/ios/build-probe.sh iphonesimulator "$output"
+app="$output/BubblePopView Probe.app"
+codesign --force --sign - "$app"
+xcrun simctl install "$simulator_udid" "$app"
+xcrun simctl launch "$simulator_udid" org.factoidal.foafnaut.ios-view-probe
+```
+
+The renderer must include the Lean `nativeAnimation` receipt from
+`4cec4660f` to schedule timed frames. With the earlier Simulator renderer,
+the view displayed a static HTML control and the first frame of the
+unmodified cut-paper Foafnaut HTML on the primary display. The branch
+does not bundle the external artwork. Presentation uses the existing CPU
+raster response at UIKit point resolution. Timed capture and device
+presentation remain to be checked.

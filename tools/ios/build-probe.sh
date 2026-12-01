@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Set the explicit matching static archives to build the Simulator document view.
+# This leaves the SDK-only probe available for both Apple targets.
 usage() {
   printf 'Usage: %s --check | <iphonesimulator|iphoneos> <output-directory>\n' "$0" >&2
   exit 2
@@ -38,7 +40,13 @@ source_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 sdk_path=$(xcrun --sdk "$1" --show-sdk-path)
 mkdir -p "$2"
 output_dir=$(cd "$2" && pwd)
-app="$output_dir/Foafnaut iOS Probe.app"
+app_name='Foafnaut iOS Probe'
+bundle_identifier=org.factoidal.foafnaut.ios-probe
+if [[ -n ${BUBBLEPOP_FIRST_PAGE:-} ]]; then
+  app_name='BubblePopView Probe'
+  bundle_identifier=org.factoidal.foafnaut.ios-view-probe
+fi
+app="$output_dir/$app_name.app"
 if [[ -e "$app" || -L "$app" ]]; then
   printf 'Refusing to replace %s\n' "$app" >&2
   exit 1
@@ -46,20 +54,31 @@ fi
 
 stage=$(mktemp -d "$output_dir/.foafnaut-ios-probe.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
-bundle="$stage/Foafnaut iOS Probe.app"
+bundle="$stage/$app_name.app"
 mkdir "$bundle"
 binary="$bundle/FoafnautIOSProbe"
+sources=("$source_dir/Probe.m")
+link=()
+if [[ -n ${BUBBLEPOP_FIRST_PAGE:-} ]]; then
+  [[ "$1" == iphonesimulator ]] || usage
+  cp -- "$BUBBLEPOP_FIRST_PAGE" "$bundle/FirstPage.html"
+  rustc --edition 2024 --crate-type staticlib --target aarch64-apple-ios-sim \
+    -O "$source_dir/view_host.rs" -o "$stage/libview_host.a"
+  sources+=(-DBUBBLEPOP_VIEW_PROBE "$source_dir/BubblePopView.m")
+  link+=("$stage/libview_host.a" "${BUBBLEPOP_RENDERER:?}" "${BUBBLEPOP_STD_TIME:?}"
+    "${BUBBLEPOP_LEAN_CORE:?}" "${BUBBLEPOP_LEAN_RT:?}" "${BUBBLEPOP_LIBUV:?}" -lc++)
+fi
 
 xcrun --sdk "$1" clang -target "$triple" -isysroot "$sdk_path" -fobjc-arc \
-  -Wall -Wextra -Werror "$source_dir/Probe.m" -framework UIKit -framework Foundation -o "$binary"
+  -Wall -Wextra -Werror "${sources[@]}" "${link[@]}" -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -o "$binary"
 
 cat > "$bundle/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key><string>org.factoidal.foafnaut.ios-probe</string>
-    <key>CFBundleName</key><string>Foafnaut iOS Probe</string>
+    <key>CFBundleIdentifier</key><string>$bundle_identifier</string>
+    <key>CFBundleName</key><string>$app_name</string>
     <key>CFBundleExecutable</key><string>FoafnautIOSProbe</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>
