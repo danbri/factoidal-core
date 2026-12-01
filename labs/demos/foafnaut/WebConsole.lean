@@ -1,5 +1,6 @@
 import L4Factoidal.JSON.Parser
 import L4Factoidal.JSON.Serialize
+import Std.Data.HashSet
 
 /-! The console tab, `foafnaut:console` (owner, 2026-11-08: "the browser console as another
 tab", with "page problems logged by System").
@@ -159,8 +160,41 @@ private def pageEntry (severity : String) (item : JSON.Json) : Option JSON.Json 
   | _ => none
 
 private def systemEntry (item : JSON.Json) : JSON.Json :=
-  .object ([("source",.string "System")] ++
-    ["severity", "message", "feature", "where", "action"].map fun k => (k,.string (boundedText (str item k))))
+  let optional := ["feature", "where", "action"].filterMap fun key =>
+    match item.field? key with
+    | some (.string value) => some (key, JSON.Json.string (boundedText value))
+    | _ => none
+  .object ([("source", .string "System"),
+    ("severity", .string (boundedText (str item "severity" "warning"))),
+    ("message", .string (boundedText (str item "message")))] ++ optional)
+
+private abbrev DiagnosticKey := Option String × Option String × String
+
+private def diagnosticKey (entry : JSON.Json) : DiagnosticKey :=
+  let field := fun key => match entry.field? key with
+    | some (.string value) => some value
+    | _ => none
+  (field "feature", field "where", str entry "message")
+
+/-- Repeated System reports identify the same diagnostic by feature, location and message.
+Page logs are kept independently. Only a turn with diagnostics builds the lookup set. -/
+def freshDiagnostics (previous diagnostics : List JSON.Json) : List JSON.Json :=
+  match diagnostics with
+  | [] => []
+  | _ =>
+    let prior := previous.foldl (fun (keys : Std.HashSet DiagnosticKey) entry =>
+      if str entry "source" == "System" then keys.insert (diagnosticKey entry) else keys) {}
+    let (_, fresh) := diagnostics.foldl
+      (fun acc diagnostic =>
+        let (keys, result) := acc
+        let entry := systemEntry diagnostic
+        let key := diagnosticKey entry
+        if keys.contains key then (keys, result) else (keys.insert key, entry :: result))
+      (prior, ([] : List JSON.Json))
+    fresh.reverse
+
+theorem freshDiagnostics_no_incoming (previous : List JSON.Json) :
+    freshDiagnostics previous [] = [] := rfl
 
 /-- Convert the filesystem result into a System diagnostic. Only this reducer chooses
 the message and severity. The host supplies the destination name and the raw error. -/
@@ -177,10 +211,10 @@ theorem downloadEntry_severity (name url : String) (failure : Option String) :
       some (.string (if failure.isSome then "error" else "info")) := by
   cases failure <;> rfl
 
-private def entriesOf (request : JSON.Json) : List JSON.Json :=
+private def entriesOf (previous : List JSON.Json) (request : JSON.Json) : List JSON.Json :=
   let logs := (lastEntries (array request "logs")).filterMap (pageEntry "log")
   let errors := (lastEntries (array request "errors")).filterMap (pageEntry "error")
-  let diagnostics := (lastEntries (array request "diagnostics")).map systemEntry
+  let diagnostics := freshDiagnostics previous (lastEntries (array request "diagnostics"))
   logs ++ errors ++ diagnostics
 
 def State.record (s : State) (entries : List JSON.Json) : State :=
@@ -215,7 +249,7 @@ def answer (request : JSON.Json) : String :=
   let s := stateOf request
   let action := str request "action"
   let next := match action with
-    | "record" => some (s.record (entriesOf request))
+    | "record" => some (s.record (entriesOf s.entries request))
     | "download" =>
       let failure := request.field? "failure"
       match failure with
@@ -239,6 +273,16 @@ def answer (request : JSON.Json) : String :=
 #print axioms State.toggle_twice
 #print axioms State.record_visibility
 #print axioms downloadEntry_severity
+#print axioms freshDiagnostics_no_incoming
+
+#guard let warning : JSON.Json := .object [("feature", .string "module"),
+    ("where", .string "a.js"), ("message", .string "skipped")]
+  let other : JSON.Json := .object [("feature", .string "module"),
+    ("where", .string "b.js"), ("message", .string "skipped")]
+  let repeated := freshDiagnostics [systemEntry warning] [warning, other, other]
+  repeated.length == 1 && (repeated.head?.map (·.field? "where")) == some (some (.string "b.js"))
+
+#guard (entriesOf [] (.object [("logs", .array [.string "repeat", .string "repeat"])])).length == 2
 
 #guard let source := answer (.object [("action", .string "download"), ("name", .string "a<b.bin"),
     ("downloadURL", .string "https://example.org/file"), ("failure", .null),
