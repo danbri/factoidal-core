@@ -505,11 +505,12 @@ fn check_timer(engine: &Engine) -> Result<(), Box<dyn Error>> {
 }
 
 fn check_audio(library: &Path) -> Result<(), Box<dyn Error>> {
+    const SINK_USAGE: &str = "set FOAFNAUT_AUDIO_SINK=null, coreaudio on macOS, or alsa on Linux";
     let sink = match std::env::var("FOAFNAUT_AUDIO_SINK").as_deref() {
         Ok("null") => "null",
         Ok("coreaudio") if cfg!(target_os = "macos") => "coreaudio",
         Ok("alsa") if cfg!(target_os = "linux") => "alsa",
-        _ => return Err("set FOAFNAUT_AUDIO_SINK=null, coreaudio on macOS, or alsa on Linux".into()),
+        _ => return Err(SINK_USAGE.into()),
     };
     let engine = Engine::open(library)?;
     let mut page = engine.session()?;
