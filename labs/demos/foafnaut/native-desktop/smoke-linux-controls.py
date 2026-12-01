@@ -34,6 +34,9 @@ SETTINGS_BORDER = (137, 149, 165)
 WARN = (211, 158, 0)
 ERROR = (198, 40, 40)
 INFO = (47, 111, 208)
+TAB_TOP = (96, 75, 169)
+TAB_LINK = (36, 118, 90)
+TAB_LINK_X = 135
 
 
 def key(chord):
@@ -82,6 +85,18 @@ def start_visible(data):
 
 def console_visible(data):
     return colour_matches(data, WIDTH, 3, 450, CONTENT_TOP + 14, CONSOLE)
+
+
+def tab_scroll_top(data):
+    return colour_matches(data, WIDTH, 3, TAB_LINK_X, CONTENT_TOP + 20, TAB_TOP)
+
+
+def tab_scroll_link_y(data):
+    for y in range(CONTENT_TOP, HEIGHT - 24):
+        if (colour_matches(data, WIDTH, 3, TAB_LINK_X, y, TAB_LINK)
+                and colour_matches(data, WIDTH, 3, TAB_LINK_X, y + 24, TAB_LINK)):
+            return y + 12
+    return None
 
 
 def profile_has_visit_and_bookmark(profile, url):
@@ -301,6 +316,83 @@ def check_tabs(host, log, first_url):
     visible("closing the active tab restored the first page and title",
             first_url, lambda data: first_visible(data) and window_title() == "Foafnaut HTTPS acceptance")
     print("PASS: new tab, live title and label updates, Control-Tab, tab click and active-tab close")
+
+    def click(x, y):
+        x11.command("xdotool", "mousemove", "--window", window, str(x), str(y), "click", "1")
+
+    def scroll_to_link(address, steps):
+        before = last
+        x11.command("xdotool", "mousemove", "--window", window, "640", "400",
+                    "click", "--repeat", str(steps), "--delay", "20", "5")
+
+        def target_scroll(data):
+            return (
+                not tab_scroll_top(data) and tab_scroll_link_y(data) is not None
+                and any(entry.get("type") == "foafnaut-native-input-latency"
+                        and entry.get("kind") == "wheel" and entry.get("frame", 0) > before
+                        and entry.get("scrollPosition") == steps * 16 for entry in records(log))
+            )
+
+        pixels = visible(f"{address} scrolled {steps * 16} pixels to its link", address, target_scroll)
+        return tab_scroll_link_y(pixels)
+
+    first_scroll = urljoin(first_url, "tab-scroll.html?tab=first")
+    second_scroll = urljoin(first_url, "tab-scroll.html?tab=second")
+    first_child = urljoin(first_url, "second.html")
+    navigate(first_scroll)
+    visible("first tab at the top with the link off screen", first_scroll,
+            lambda data: tab_scroll_top(data) and tab_scroll_link_y(data) is None)
+    first_y = scroll_to_link(first_scroll, 24)
+
+    key("ctrl+t")
+    visible("new tab starts without the first tab's document", "about:blank", lambda _: True)
+    navigate(second_scroll)
+    visible("second tab at its own top with the link off screen", second_scroll,
+            lambda data: tab_scroll_top(data) and tab_scroll_link_y(data) is None)
+    second_y = scroll_to_link(second_scroll, 16)
+    assert second_y - first_y == 128, (first_y, second_y)
+
+    key("ctrl+Tab")
+    visible("first tab restored its scrolled link", first_scroll,
+            lambda data: tab_scroll_link_y(data) == first_y)
+    first_restored = last
+    click(TAB_LINK_X, first_y)
+    visible("scrolled link followed the first tab's visible hit region", first_child, second_visible)
+    shifted_hit = last
+    click(240, 16)
+    visible("second tab restored its different scroll position", second_scroll,
+            lambda data: tab_scroll_link_y(data) == second_y)
+    print(f"PASS: independent tab scroll positions and shifted link hit at frames "
+          f"{first_restored}, {shifted_hit}, {last}")
+
+    navigate(second_url)
+    visible("second tab committed a different child URL", second_url, second_visible)
+    key("ctrl+Tab")
+    visible("first tab kept its own child URL", first_child, second_visible)
+    click(18, 44)
+    visible("first tab's Back returned to its own document", first_scroll,
+            lambda data: tab_scroll_top(data) or tab_scroll_link_y(data) is not None)
+    click(48, 44)
+    visible("first tab's Forward restored its own child", first_child, second_visible)
+    first_forward = last
+    click(240, 16)
+    visible("second tab kept its child while first tab used history", second_url, second_visible)
+    click(18, 44)
+    visible("second tab's Back returned to its own document", second_scroll,
+            lambda data: tab_scroll_top(data) or tab_scroll_link_y(data) is not None)
+    click(48, 44)
+    visible("second tab's Forward restored its own child", second_url, second_visible)
+    print(f"PASS: independent tab Back and Forward at frames {first_forward} and {last}")
+
+    key("ctrl+w")
+    visible("closing the second tab left its neighbour open", first_child, second_visible)
+    key("ctrl+w")
+    try:
+        assert host.wait(timeout=15) == 0, "last-tab close did not exit successfully"
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError("last-tab close left the browser process running") from error
+    assert x11.visible_window(host) is None, "last-tab close left an X11 window"
+    print("PASS: closing the last tab closed the native window and exited successfully")
 
 def check_history(host, log, first_url, marker):
     second_url = urljoin(first_url, "history-second.html")
