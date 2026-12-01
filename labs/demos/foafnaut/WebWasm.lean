@@ -420,6 +420,29 @@ def run {M : Type → Type} [Monad M] [Machine M] (request : JSON.Json) : Except
 
 /-! ## Built-in demos -/
 
+/-- A desktop URL can select one of the compiled demonstration assets and an export.
+The selection is a fixed identifier, never a host path or a network address. -/
+def nativeDemoModule (argument : String) : Option (String × String) :=
+  let admit := fun name entry =>
+    if name == "hello-wasm.wasm" || name == "hello-wasi.wasm" then some (name, entry) else none
+  match argument.splitOn "#" with
+  | [name] => admit name ""
+  | [name, entry] => admit name entry
+  | _ => none
+
+theorem nativeDemoModule_known (argument name entry : String)
+    (h : nativeDemoModule argument = some (name, entry)) :
+    name = "hello-wasm.wasm" ∨ name = "hello-wasi.wasm" := by
+  unfold nativeDemoModule at h
+  split at h <;> dsimp only at h <;> (try contradiction)
+  all_goals split at h <;> simp_all
+
+#print axioms nativeDemoModule_known
+
+#guard nativeDemoModule "hello-wasm.wasm#main" == some ("hello-wasm.wasm", "main")
+#guard nativeDemoModule "../hello-wasm.wasm#main" == none
+#guard nativeDemoModule "https://example.test/hello-wasm.wasm" == none
+
 def hexDigit (c : Char) : Option Nat :=
   if '0' ≤ c && c ≤ '9' then some (c.toNat - '0'.toNat)
   else if 'a' ≤ c && c ≤ 'f' then some (c.toNat - 'a'.toNat + 10) else none
@@ -736,7 +759,9 @@ def page {M : Type → Type} [Monad M] [Machine M] (request : JSON.Json) : M Str
   sample ++
   s!"<h2>Limits</h2><p>Module {maxModuleBytes / 1048576} MiB; fuel {defaultFuel} instructions by default, at most {maxFuel}; " ++
   s!"memory {pageLimit} pages ({pageLimit / 16} MiB); call depth {runLimits.maxDepth}; {maxHostCalls} host calls.</p>" ++
-  "<p class=\"dim\">Address bar: :wasm opens this page; :wasm NAME.wasm runs a module from the Foafnaut pages folder (same origin only).</p>" ++
+  (if request.field? "native" == some (.bool true) then
+    "<p class=\"dim\">Address bar: :wasm opens this page. <a href=\"foafnaut:wasm/hello-wasm.wasm#main\">Try the bundled Wasm sample</a> or <a href=\"foafnaut:wasm/hello-wasi.wasm#_start\">the bundled WASI sample</a>.</p>"
+  else "<p class=\"dim\">Address bar: :wasm opens this page; :wasm NAME.wasm runs a module from the Foafnaut pages folder (same origin only).</p>") ++
   "</body></html>"
 
 def info : String :=

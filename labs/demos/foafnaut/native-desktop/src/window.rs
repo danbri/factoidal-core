@@ -48,6 +48,8 @@ pub struct Window {
     wait: unsafe extern "C" fn(f64) -> i32,
     show: unsafe extern "C" fn(),
     title: unsafe extern "C" fn(*const c_char),
+    cursor: unsafe extern "C" fn(i32),
+    shown_cursor: std::cell::Cell<i32>,
     hide: unsafe extern "C" fn(),
     #[cfg(target_os = "macos")]
     history: unsafe extern "C" fn(i32, i32),
@@ -79,6 +81,7 @@ impl Window {
 
         let create = function!(c"ng_create", unsafe extern "C" fn(u32, u32) -> *mut c_void);
         let set_title = function!(c"ng_set_title", unsafe extern "C" fn(*const c_char));
+        let set_cursor = function!(c"ng_set_cursor", unsafe extern "C" fn(i32));
         let pump = function!(c"ng_pump", unsafe extern "C" fn());
         let next = function!(c"ng_next_event", unsafe extern "C" fn(*mut Event) -> i32);
         let wait = function!(c"ng_wait_event", unsafe extern "C" fn(f64) -> i32);
@@ -184,6 +187,8 @@ impl Window {
             wait,
             show,
             title: set_title,
+            cursor: set_cursor,
+            shown_cursor: std::cell::Cell::new(0),
             hide,
             #[cfg(target_os = "macos")]
             history,
@@ -337,6 +342,13 @@ impl Window {
         unsafe { (self.title)(title.as_ptr()) };
     }
 
+    pub fn set_cursor(&self, code: i32) {
+        if self.shown_cursor.replace(code) != code {
+            // SAFETY: the platform cursor bridge is called on the window thread.
+            unsafe { (self.cursor)(code) };
+        }
+    }
+
     pub fn set_history(&self, back: bool, forward: bool) {
         #[cfg(target_os = "macos")]
         // SAFETY: this is a main-thread call while the AppKit bridge is loaded.
@@ -347,11 +359,51 @@ impl Window {
         let _ = (back, forward);
     }
 
-    pub fn backing_scale(&self) -> u32 {
+    pub fn reduced_motion(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let Ok(address) = self.library.symbol(c"ng_reduce_motion") else {
+                return false;
+            };
+            // SAFETY: the live AppKit bridge supplies this ABI on the main thread.
+            let preference = unsafe {
+                std::mem::transmute::<*mut c_void, unsafe extern "C" fn() -> i32>(address.as_ptr())
+            };
+            unsafe { preference() != 0 }
+        }
+        #[cfg(target_os = "linux")]
+        false
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn preferred_language(&self) -> Option<String> {
+        let address = self.library.symbol(c"ng_copy_preferred_language").ok()?;
+        // SAFETY: AppKit copies at most the given capacity on the calling main thread.
+        // The loaded library and the byte buffer remain live throughout the call.
+        let copy = unsafe {
+            std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut u8, usize) -> usize>(
+                address.as_ptr(),
+            )
+        };
+        let mut bytes = [0; 128];
+        let size = unsafe { copy(bytes.as_mut_ptr(), bytes.len()) };
+        let tag = std::str::from_utf8(bytes.get(..size)?).ok()?;
+        (!tag.is_empty()).then(|| tag.to_owned())
+    }
+
+    fn surface_status(&self) -> [f64; 18] {
         // SAFETY: the bridge writes 18 doubles on the main thread.
         let mut state = [0.0; 18];
         unsafe { (self.surface_state)(state.as_mut_ptr()) };
-        (state[9].round() as u32).max(1)
+        state
+    }
+
+    pub fn backing_scale(&self) -> u32 {
+        (self.surface_status()[9].round() as u32).max(1)
+    }
+
+    pub fn can_present(&self) -> bool {
+        self.surface_status()[15] != 0.0
     }
 
     pub fn wait_and_pump(&self, max_wait: Duration) {

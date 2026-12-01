@@ -94,7 +94,13 @@ mod tests {
         };
         let intent =
             crate::navigation::Browser::popup_tab(change, &destination, "https://example.test/")?;
-        assert!(matches!(intent.change, TabChange::Open { active: 1 }));
+        assert!(matches!(
+            intent.change,
+            TabChange::Open {
+                active: 1,
+                bundled: false
+            }
+        ));
         let destination = intent.destination.ok_or("tab has no destination")?;
         assert_eq!(destination.url, "https://example.test/next");
         assert_eq!(destination.initiator, "https://example.test/");

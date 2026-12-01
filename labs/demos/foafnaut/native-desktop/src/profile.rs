@@ -5,8 +5,10 @@ use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -80,6 +82,38 @@ impl ProfileStore {
     }
 
     fn take_lease(&self) -> io::Result<File> {
+        self.take_named_lease("lock")
+    }
+
+    pub(crate) fn cookies(&self) -> Result<(CookieProfile, String)> {
+        let lease = self.take_named_lease("cookies.lock")?;
+        let root = self
+            .directory
+            .parent()
+            .ok_or("missing browser profile root")?;
+        let metadata = fs::symlink_metadata(root)?;
+        // A legacy root may be readable by other accounts. Require ownership and
+        // sole write access on it, and owner-only permissions on the cookie file.
+        if !metadata.is_dir()
+            || metadata.uid() != lease.metadata()?.uid()
+            || metadata.mode() & 0o022 != 0
+        {
+            return Err(
+                "browser cookie directory is not owned and writable only by this user".into(),
+            );
+        }
+        let jar = read_snapshot(&root.join("cookies.txt"))?;
+        Ok((
+            CookieProfile {
+                root: root.to_owned(),
+                writer: None,
+                _lease: lease,
+            },
+            jar,
+        ))
+    }
+
+    fn take_named_lease(&self, name: &str) -> io::Result<File> {
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -94,7 +128,7 @@ impl ProfileStore {
             .create(true)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(self.directory.join("lock"))?;
+            .open(self.directory.join(name))?;
         check_file(&lease)?;
         // SAFETY: the live descriptor refers to the dedicated lock file. Its drop
         // releases the advisory lock. The file remains in place across processes.
@@ -107,47 +141,139 @@ impl ProfileStore {
     }
 
     fn read(&self) -> io::Result<String> {
-        let file = match OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(self.directory.join("state.json"))
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
-            Err(error) => return Err(error),
-        };
-        check_file(&file)?;
-        let mut snapshot = String::new();
-        file.take(LIMIT + 1).read_to_string(&mut snapshot)?;
-        if snapshot.is_empty() || snapshot.len() as u64 > LIMIT {
-            return Err(io::Error::other("invalid browser profile snapshot size"));
-        }
-        Ok(snapshot)
+        read_snapshot(&self.directory.join("state.json"))
     }
 
     fn replace(&self, snapshot: &str) -> Result<()> {
-        if snapshot.is_empty() || snapshot.len() as u64 > LIMIT {
-            return Err("invalid browser profile snapshot effect size".into());
+        replace_snapshot(&self.directory, "state.json", snapshot)
+    }
+}
+
+fn read_snapshot(path: &Path) -> io::Result<String> {
+    let file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(error) => return Err(error),
+    };
+    check_file(&file)?;
+    let mut snapshot = String::new();
+    file.take(LIMIT + 1).read_to_string(&mut snapshot)?;
+    if snapshot.is_empty() || snapshot.len() as u64 > LIMIT {
+        return Err(io::Error::other("invalid browser profile snapshot size"));
+    }
+    Ok(snapshot)
+}
+
+fn replace_snapshot(directory: &Path, name: &str, snapshot: &str) -> Result<()> {
+    if snapshot.is_empty() || snapshot.len() as u64 > LIMIT {
+        return Err("invalid browser profile snapshot effect size".into());
+    }
+    let time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let temporary = directory.join(format!(".{name}-{}-{time}.tmp", std::process::id()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temporary)?;
+    let result = (|| -> io::Result<()> {
+        file.write_all(snapshot.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&temporary, directory.join(name))?;
+        File::open(directory)?.sync_all()
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    Ok(result?)
+}
+
+pub(crate) struct CookieProfile {
+    root: PathBuf,
+    // Finish and join the writer before the profile lease is dropped.
+    writer: Option<CookieWriter>,
+    _lease: File,
+}
+
+impl CookieProfile {
+    pub(crate) fn schedule(&mut self, snapshot: String) -> io::Result<()> {
+        if self.writer.is_none() {
+            self.writer = Some(CookieWriter::start(self.root.clone())?);
         }
-        let time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let temporary = self
-            .directory
-            .join(format!(".state-{}-{time}.tmp", std::process::id()));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)?;
-        let result = (|| -> io::Result<()> {
-            file.write_all(snapshot.as_bytes())?;
-            file.sync_all()?;
-            fs::rename(&temporary, self.directory.join("state.json"))?;
-            File::open(&self.directory)?.sync_all()
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&temporary);
+        let writer = self.writer.as_ref().expect("cookie writer started");
+        let (state, wake) = &*writer.pending;
+        state.lock().expect("cookie writer state").snapshot = Some(snapshot);
+        wake.notify_one();
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct CookiePending {
+    snapshot: Option<String>,
+    close: bool,
+}
+
+struct CookieWriter {
+    pending: Arc<(Mutex<CookiePending>, Condvar)>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl CookieWriter {
+    fn start(root: PathBuf) -> io::Result<Self> {
+        let pending = Arc::new((Mutex::new(CookiePending::default()), Condvar::new()));
+        let shared = Arc::clone(&pending);
+        let thread = thread::Builder::new()
+            .name("foafnaut-cookies".into())
+            .spawn(move || {
+                let (state, wake) = &*shared;
+                let mut warned = false;
+                loop {
+                    let waiting = state.lock().expect("cookie writer state");
+                    let mut ready = wake
+                        .wait_while(waiting, |s| s.snapshot.is_none() && !s.close)
+                        .expect("cookie writer state");
+                    if !ready.close {
+                        (ready, _) = wake
+                            .wait_timeout_while(ready, Duration::from_secs(1), |s| !s.close)
+                            .expect("cookie writer state");
+                    }
+                    let snapshot = ready.snapshot.take();
+                    let close = ready.close;
+                    drop(ready);
+                    if let Some(snapshot) = snapshot {
+                        if let Err(error) = replace_snapshot(&root, "cookies.txt", &snapshot) {
+                            if !warned {
+                                eprintln!("Foafnaut could not save cookies: {error}");
+                            }
+                            warned = true;
+                        } else {
+                            warned = false;
+                        }
+                    }
+                    if close {
+                        break;
+                    }
+                }
+            })?;
+        Ok(Self {
+            pending,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for CookieWriter {
+    fn drop(&mut self) {
+        let (state, wake) = &*self.pending;
+        state.lock().expect("cookie writer state").close = true;
+        wake.notify_one();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
         }
-        Ok(result?)
     }
 }
 
@@ -192,6 +318,139 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0.directory);
         }
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged renderer with native cookies"]
+    fn packaged_cookie_profile_restarts_with_deno_cookie_wire() -> Result<()> {
+        use crate::engine::Engine;
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let parent = TemporaryProfile::create()?;
+        let root = &parent.0.directory;
+        let store = ProfileStore {
+            directory: root.join("bubblewrap"),
+        };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        let wire = format!(
+            "3\nold;legacy;a.example;/;1;1;{};0;2\nsession;transient;a.example;/;1;0;;1;2\nexpired;stale;a.example;/;1;0;{};2;2\n",
+            now + 600,
+            now - 1
+        );
+        replace_snapshot(root, "cookies.txt", &wire)?;
+
+        let request = |page: &mut Session<'_>| -> Result<Value> {
+            let start = page.call_network(json!({
+                "op":"navigation","action":"start","url":"https://a.example/"
+            }))?;
+            page.call_network(json!({
+                "op":"navigation","action":"answer","id":start["id"],
+                "answer":{"addresses":["93.184.216.34"]}
+            }))
+        };
+        {
+            let engine = Engine::open(Path::new(&library))?;
+            let mut page = engine.session()?;
+            page.attach_cookie_profile(&store)?;
+            assert!(
+                store.cookies().is_err(),
+                "a second writer acquired the same lease"
+            );
+            let wire = request(&mut page)?;
+            assert!(
+                wire["wire"]["headers"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(["Cookie", "old=legacy"]))
+            );
+            let answer = page.call_network(json!({
+                "op":"navigation","action":"answer","id":wire["id"],"answer":{
+                    "status":200, "headers":[["Set-Cookie", "next=kept; Max-Age=600; Secure; Path=/"],
+                        ["Set-Cookie", "once=temporary; Secure; Path=/"]]
+                }
+            }))?;
+            assert_eq!(answer["done"]["status"], 200);
+        }
+        let saved = read_snapshot(&root.join("cookies.txt"))?;
+        assert!(saved.starts_with("CJ2\n"));
+        assert_eq!(
+            fs::metadata(root.join("cookies.txt"))?.mode() & 0o777,
+            0o600
+        );
+        {
+            let engine = Engine::open(Path::new(&library))?;
+            let mut page = engine.session()?;
+            page.attach_cookie_profile(&store)?;
+            let wire = request(&mut page)?;
+            assert!(
+                wire["wire"]["headers"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(["Cookie", "old=legacy; next=kept"]))
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged renderer with native Settings"]
+    fn packaged_default_encoding_restores_and_yields_to_declared_charset() -> Result<()> {
+        use crate::{engine::Engine, settings};
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let profile = TemporaryProfile::create()?;
+        let source = b"<p>\xC0</p>";
+        {
+            let engine = Engine::open(Path::new(&library))?;
+            let mut page = engine.session()?;
+            let route = |page: &mut Session<'_>, document| {
+                page.call(
+                    "",
+                    &json!({"op":"shellRoute","nativeProfile":true,
+                    "href":"foafnaut:encoding/windows-1251","base":"foafnaut:settings",
+                    "document":document}),
+                    [1, 1],
+                )
+            };
+            assert!(route(&mut page, "https://a.example")?["preference"].is_null());
+            let mut reply = route(&mut page, "foafnaut:settings")?;
+            let effect = reply["preference"].take();
+            assert_eq!(effect["argument"], "windows-1251");
+            let (mut preferences, _) = settings::read_window(&mut page, Some(&profile.0));
+            let mut html = std::borrow::Cow::Borrowed("");
+            settings::apply(
+                &mut page,
+                Some(&profile.0),
+                &mut preferences,
+                &mut html,
+                effect,
+            );
+            assert!(html.contains("Default encoding: windows-1251"));
+            assert_eq!(
+                engine.decode_document(source, "text/html")?.source,
+                "<p>А</p>"
+            );
+        }
+        {
+            let engine = Engine::open(Path::new(&library))?;
+            let mut page = engine.session()?;
+            settings::read_window(&mut page, Some(&profile.0));
+            assert_eq!(
+                engine.decode_document(source, "text/html")?.source,
+                "<p>А</p>"
+            );
+            assert_eq!(
+                engine
+                    .decode_document(source, "text/html; charset=windows-1252")?
+                    .source,
+                "<p>À</p>"
+            );
+            assert_eq!(
+                engine
+                    .decode_document(b"<meta charset=windows-1252><p>\xC0</p>", "text/html")?
+                    .source,
+                "<meta charset=windows-1252><p>À</p>"
+            );
+        }
+        Ok(())
     }
 
     #[test]

@@ -61,6 +61,9 @@ pub fn read_window(
                 .as_u64()
                 .zip(answer["textZoomUnit"].as_u64())
                 .map(|(percent, unit)| TextZoom { percent, unit });
+            if let Value::String(encoding) = answer["encoding"].take() {
+                page.set_document_encoding(encoding);
+            }
             let preferences = Preferences {
                 theme: answer["shell"]["theme"].take(),
                 search: answer["search"].as_str().unwrap_or_default().to_owned(),
@@ -75,12 +78,11 @@ pub fn read_window(
 }
 
 pub fn source(page: &mut Session<'_>, profile: bool, preferences: &Preferences) -> Result<String> {
-    let mut answer = page.call(
-        "",
-        &json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":profile,"theme":preferences.theme,"search":preferences.search,
-            "storageRootForm":STORAGE_ROOT_FORM}),
-        [1, 1],
-    )?;
+    let request = json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":profile,
+        "theme":preferences.theme,"search":preferences.search,
+        "encoding":page.document_encoding().as_str(),"locale":page.system_locale().as_str(),
+        "storageRootForm":STORAGE_ROOT_FORM});
+    let mut answer = page.call("", &request, [1, 1])?;
     match answer["source"].take() {
         Value::String(source) => Ok(source),
         _ => Err("missing Settings source".into()),
@@ -105,12 +107,18 @@ pub fn apply(
             if let Value::String(search) = answer["search"].take() {
                 preferences.search = search;
             }
-        } else if effect["action"] == "search"
-            && let Some(search) = effect["argument"].as_str()
-        {
-            preferences.search = search.to_owned();
+            if let Value::String(encoding) = answer["encoding"].take() {
+                page.set_document_encoding(encoding);
+            }
         } else {
-            return Ok(());
+            let Some(argument) = effect["argument"].as_str() else {
+                return Ok(());
+            };
+            match effect["action"].as_str() {
+                Some("search") => preferences.search = argument.to_owned(),
+                Some("encoding") => page.set_document_encoding(argument.to_owned()),
+                _ => return Ok(()),
+            }
         }
         if refresh {
             *html = source(page, profile.is_some(), preferences)?.into();

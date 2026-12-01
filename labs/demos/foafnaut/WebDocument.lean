@@ -1183,10 +1183,13 @@ def NativeLinkFrames.issue (frames : NativeLinkFrames) (previous width height : 
     presented := if previous == 0 then none
       else (frames.find previous).orElse fun _ => frames.presented }
 
-def NativeLinkFrame.hit (frame : NativeLinkFrame) (x y : Float) : String :=
+def NativeLinkFrame.target (frame : NativeLinkFrame) (x y : Float) : Option Rendering.LinkRegion :=
   if !x.isFinite || !y.isFinite || x < 0 || y < 0 ||
-      x >= Float.ofNat frame.width || y >= Float.ofNat frame.height then "null"
-  else Rendering.Links.targetJSON (Rendering.hitLink frame.regions x y)
+      x >= Float.ofNat frame.width || y >= Float.ofNat frame.height then none
+  else Rendering.hitLink frame.regions x y
+
+def NativeLinkFrame.hit (frame : NativeLinkFrame) (x y : Float) : String :=
+  Rendering.Links.targetJSON (frame.target x y)
 
 /-- The host supplies the token of the frame it actually presented. At
 the first click this can already be the latest issue, before a new render
@@ -1304,11 +1307,12 @@ def textZoomAnswer (request : JSON.Json) : Except String String := do
     ("min",n (WebSelection.unitPercent WebSelection.minPercent unit)),("max",n (WebSelection.unitPercent WebSelection.maxShown unit)),
     ("step",n WebSelection.textStep)] ++ refused)).toString
 
-private def tabChangeFields (change : Option WebHistory.TabChange) : List (String × JSON.Json) :=
+private def tabChangeFields (change : Option WebHistory.TabChange) (bundled := false) : List (String × JSON.Json) :=
   let number := fun (n : Nat) => JSON.Json.number (toString n)
   let fields : List (String × JSON.Json) := match change with
     | none => []
-    | some (.openTab active) => [("action",.string "open"),("active",number active)]
+    | some (.openTab active) => [("action",.string "open"),("active",number active)] ++
+        (if bundled then [("bundled", .bool true)] else [])
     | some (.reopen index active) => [("action",.string "reopen"),("index",number index),("active",number active)]
     | some (.select active) => [("action",.string "select"),("active",number active)]
     | some (.close index active) => [("action",.string "close"),("index",number index),("active",number active),
@@ -1373,7 +1377,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let fields := [("action",JSON.Json.string action)] ++
       (if WebShell.addressCommands.contains action then [("target",JSON.Json.string target)] else []) ++
       [("textScalePercent",.number (toString (WebSelection.commandPercent command percent (zoomUnit request))))] ++ tab ++ scrollTo ++
-      (if wantsTabChanges request then tabChangeFields (WebHistory.commandTabChange command (nat "active") (nat "tabs") (nat "closedTabs")) else [])
+      (if wantsTabChanges request then tabChangeFields (WebHistory.commandTabChange command (nat "active") (nat "tabs") (nat "closedTabs")) true else [])
     if (request.field? "history").isNone then return some (JSON.Json.object fields).toString
     let (next,url) := WebHistory.apply command (← history request)
     return some (JSON.Json.object (fields ++ historyFields next url)).toString
@@ -1409,8 +1413,9 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let theme := (WebState.themeChoice (str request "theme")).getD "next"
     let form := request.field? "storageRootForm" == some (.bool true)
     let choices := WebShell.searchChoicesHTML (str request "search")
+    let encoding := WebState.encodingChoicesHTML (str request "encoding") (str request "locale")
     let html := Net.TorSetting.withIsolationNote
-      (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices)
+      (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices encoding)
     return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"
@@ -1441,7 +1446,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let some (.number width) := request.field? "width" | throw "width required"
     let control := WebShell.hit shell (width.toNat?.getD 1) (x.toNat?.getD 0) (y.toNat?.getD 0)
     let tab := if wantsTabChanges request then
-      tabChangeFields (control.bind fun name => WebHistory.controlTabChange name shell.active shell.tabs.size) else []
+      tabChangeFields (control.bind fun name => WebHistory.controlTabChange name shell.active shell.tabs.size) true else []
     -- `how` (tap, hold or context) and `touch`: whether this press opens the address menu.
     let menu := WebShell.opensMenu control (str request "how" "tap") (request.field? "touch" == some (.bool true))
     let stop := WebShell.navigationControl shell control
@@ -1567,7 +1572,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   -- Where the keyboard focus goes when a page commits (issue 1077): "page" or "address".
   if op == "shellCommitFocus" then
     let flag (k : String) : Bool := match request.field? k with | some (.bool b) => b | _ => false
-    return some (JSON.Json.object [("focus",.string (WebShell.focusOnCommit (str request "url") (flag "newTab")
+    return some (JSON.Json.object [("focus",.string (WebShell.desktopCommitFocus (str request "url") (flag "newTab")
       (flag "focused") (flag "typed")))]).toString
   if let some answer ← WebGraph.op op request then return some answer
   if let some answer ← WebEventLoop.op op request then return some answer
@@ -1633,6 +1638,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         let onSettings := WebShell.desktopPageName (str request "document") == some "settings"
         if let some effect := WebState.themeCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
+        if let some effect := WebState.encodingCommand typed onSettings name argument then
+          return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some choice := WebRoute.nativeSearchChoice typed onSettings name argument then
           let effect : JSON.Json := .object [("action", .string "search"), ("argument", .string choice),
             ("refreshSettings", .bool onSettings)]
@@ -1679,11 +1686,27 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
       ("source",.string (WebShell.outsidePage (str request "url") (request.field? "hub" == some (.bool true)) (request.field? "textnaut" == some (.bool true))))]).toString
   -- Back and forward swipes (WebGesture): `action` info, touch or wheel.
   if let some answer ← WebGesture.op op request then return some answer
+  -- Recover a known demonstration asset and export from a routed desktop URL.
+  if op == "nativeWasmPlan" then
+    let some argument := WebRoute.pageArgument "wasm" (str request "url") |
+      throw "invalid WebAssembly demo address"
+    if argument.isEmpty then return some "{}"
+    let some (name, entry) := WebWasm.nativeDemoModule argument |
+      throw "only the bundled WebAssembly demos are available here"
+    let fields := [("module", JSON.Json.string name)] ++
+      (if entry.isEmpty then [] else [("export", .string entry)])
+    return some (JSON.Json.object fields).toString
   -- WebAssembly run by Lean's own engine, WasmVM (WebWasm; issue 1244).
   if let some answer ← WebWasm.op op request then return some answer
   if op == "stateProfile" then return some (← WebState.profileTransaction request)
   -- Bookmarks, history, settings and tabs as LWS resources (WebState; browser_state_test.ts).
   if let some answer ← WebState.op op request then return some answer
+  -- The desktop receives the argument from the same route grammar as links, forms
+  -- and history. It does not slice or re-interpret a built-in URL.
+  if op == "nativeSparqlPage" then
+    let some argument := WebRoute.pageArgument "sparql" (str request "url") |
+      throw "invalid SPARQL planner address"
+    return ← WebSparql.op "sparqlPage" (.object [("argument", .string argument)])
   -- The SPARQL planner drawn as live debug (WebSparql; owner, 2026-11-08).
   if let some answer ← WebSparql.op op request then return some answer
   if op == "pointerUp" then
@@ -1691,7 +1714,18 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     -- A double or triple click (`clicks`, issue 1031) selects: it is not a click on a link.
     let clicks := match request.field? "clicks" with | some (.number n) => n.toNat?.getD 0 | _ => 0
     let click := WebSelection.isClick ax ay fx fy && WebSelection.granularity clicks == .character
-    return some (JSON.Json.object [("action",.string (if click then "click" else "select"))]).toString
+    let animation := match request.field? "animationTime" with
+      | some (.number time) =>
+        let width := match request.field? "width" with | some (.number n) => n.toNat?.getD 0 | _ => 0
+        let shell := (request.field? "shell").map WebShell.Shell.ofJson
+        let top := (shell.map (fun value => WebShell.height value width)).getD 0
+        let scroll := (shell.map (·.scroll)).getD 0
+        if click && ax ≥ 0 && fx ≥ 0 && ay ≥ Float.ofNat top && fy ≥ Float.ofNat top then
+          [("animationClick", .array [.number time, .number (toString fx),
+            .number (toString (fy-Float.ofNat top+Float.ofNat scroll))])]
+        else []
+      | _ => []
+    return some (JSON.Json.object ([("action",.string (if click then "click" else "select"))] ++ animation)).toString
   return none
 
 /-- A long page must not fill the GPU buffer with text nobody can see. Glyphs carry
@@ -4466,6 +4500,37 @@ private def withNativeLinkFrame (token : Nat) (answer : String × Array ByteArra
   if !text.endsWith "}" then answer else
   ((text.dropEnd 1).toString ++ ",\"nativeLinkFrame\":" ++ toString token ++ "}",sections)
 
+/-- The single-scene native host schedules another frame only while Lean draws the splash. -/
+private def withNativeSplash (active : Option Bool) (answer : String × Array ByteArray) :
+    String × Array ByteArray :=
+  match active with
+  | none => answer
+  | some visible =>
+    let (text,sections) := answer
+    if !text.endsWith "}" then answer else
+    ((text.dropEnd 1).toString ++ ",\"nativeSplash\":" ++ toString visible ++ "}",sections)
+
+/-- The animation never contributes a node at or after the chosen duration. -/
+theorem startupSplash_finished (label : String) (ms width top rows : Nat) (reduced : Bool)
+    (finished : ms ≥ WebShell.splashDuration reduced) :
+    WebShell.splashNodes label ms width top rows reduced = [] := by
+  simp [WebShell.splashNodes, WebShell.splashState, finished]
+
+#print axioms startupSplash_finished
+
+/-- Only a surface following a page animation needs a native frame receipt. -/
+private def withNativeAnimation (requested hasAnimations running : Bool)
+    (answer : String × Array ByteArray) : String × Array ByteArray :=
+  let (text, sections) := answer
+  if !requested || !hasAnimations || !text.endsWith "}" then answer
+  else ((text.dropEnd 1).toString ++ ",\"nativeAnimation\":" ++ toString running ++ "}", sections)
+
+theorem withNativeAnimation_static (requested running : Bool) (answer : String × Array ByteArray) :
+    withNativeAnimation requested false running answer = answer := by
+  simp [withNativeAnimation]
+
+#print axioms withNativeAnimation_static
+
 def nativeLinkHit (frames : NativeLinkFrames) (request : JSON.Json) : String :=
   let point := fun key => match request.field? key with
     | some (.number n) => (Rendering.CSS.number n).toOption
@@ -4473,6 +4538,30 @@ def nativeLinkHit (frames : NativeLinkFrames) (request : JSON.Json) : String :=
   match point "x", point "y" with
   | some x, some y => frames.hit (natField request "frame") x y
   | _, _ => "null"
+
+/-- Only controls and links in the frame the window has presented choose a cursor. -/
+def nativePointer (frames : NativeLinkFrames) (token : Nat) (shell : Option WebShell.Shell)
+    (width x y : Nat) : WebShell.Pointer :=
+  let control := shell.bind (fun value => WebShell.hit value width x y)
+  let onLink := control.isNone && token != 0 &&
+    (frames.find token).any (fun frame => (frame.target (Float.ofNat x) (Float.ofNat y)).isSome)
+  WebShell.pointer (shell.getD {}) control onLink
+
+theorem nativePointer_without_frame (frames : NativeLinkFrames) (width x y : Nat) :
+    nativePointer frames 0 none width x y = .arrow := rfl
+
+#print axioms nativePointer_without_frame
+
+private def nativeCursor (frames : NativeLinkFrames) (request : JSON.Json) : String :=
+  let shell := (request.field? "shell").map WebShell.Shell.ofJson
+  let readPoint := fun name => match request.field? name with
+    | some (.number n) => n.toNat?
+    | _ => none
+  let pointer := match readPoint "x", readPoint "y" with
+    | some x, some y => nativePointer frames (natField request "frame") shell (natField request "width") x y
+    | _, _ => .arrow
+  let code := match pointer with | .arrow => 0 | .hand => 1 | .text => 2
+  (JSON.Json.object [("cursor", .number (toString (code : Nat)))]).toString
 
 /-- What the accessibility tree reads of a layout (`HTML.AccessibleTree.Env`): an element
 with `display: none` makes no box, `visibility` hides one, and the border boxes. With no
@@ -4717,6 +4806,22 @@ def Engine.subresource (e : Engine) (request : JSON.Json) : Engine × String :=
     | none => e
   (e, answer)
 
+/-- Read limits for EPUB apply only to an explicitly selected local archive. -/
+def nativeEpubLimit (url : String) : Option Nat :=
+  let part := Syntax.parseIri url
+  if part.scheme == some "file" && part.path.toLower.endsWith ".epub" then some Epub.maxArchiveBytes
+  else none
+
+/-- Safety theorem.
+Says: A non-file address does not receive an EPUB archive read plan.
+Does not say: The host obtained the file path through an operating-system picker. -/
+theorem nativeEpubLimit_requires_file (url : String)
+    (h : (Syntax.parseIri url).scheme ≠ some "file") : nativeEpubLimit url = none := by
+  simp [nativeEpubLimit, h]
+
+#guard nativeEpubLimit "file:///tmp/My%20Book.EPUB" == some Epub.maxArchiveBytes
+#print axioms nativeEpubLimit_requires_file
+
 /-- A document request, with `laidOut` as the layout of a render. `run` passes the
 kept layout (`Engine.frame`); `runUncached` passes `layOut`, so that tests compare the two. With
 `bytes`, a render answer names its storage floats and tile words as sections
@@ -4727,9 +4832,15 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   if (fields.map Prod.fst).eraseDups.length != fields.length then throw "duplicate document request field"
   if str request "op" == "nativeLinkHit" then
     return (nativeLinkHit (← get).nativeLinks request,#[])
+  if str request "op" == "nativeCursor" then
+    return (nativeCursor (← get).nativeLinks request,#[])
   if str request "op" == "nativeStartPage" then
     let fields := [("url", JSON.Json.string WebShell.desktopStartURL),
       ("source", .string WebShell.desktopStartSource)]
+    return ((JSON.Json.object fields).toString, #[])
+  if str request "op" == "nativeNewTabPage" then
+    let fields := [("url", JSON.Json.string WebShell.desktopNewTabURL),
+      ("source", .string WebShell.desktopNewTabSource)]
     return ((JSON.Json.object fields).toString, #[])
   if str request "op" == "nativeSourceView" then
     let some (change, source) := WebShell.nativeSourceView (natField request "active")
@@ -4737,12 +4848,17 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     let fields := [("url", JSON.Json.string (WebRoute.pageURL {} "source")),
       ("page", .string "source"), ("source", .string source)]
     return ((JSON.Json.object (fields ++ tabChangeFields (some change))).toString, #[])
+  if str request "op" == "nativeEpubLimit" then
+    let limit := nativeEpubLimit (str request "url")
+    return ((JSON.Json.object [("limit", (limit.map fun n => JSON.Json.number (toString n)).getD .null)]).toString, #[])
   if str request "op" == "epubReader" then
     -- The host transports bytes. The EPUB reader sets all limits and generates passive HTML.
     if html.utf8ByteSize > (Epub.maxArchiveBytes + 2) / 3 * 4 then throw "EPUB archive size limit exceeded"
     let some archive := WHATWG.Base64.decode html | throw "Invalid EPUB byte transport"
     let book ← Epub.openBook archive
-    let page ← book.readerHtml (some (natField request "epubChapter"))
+    let chapter := if request.field? "allChapters" == some (.bool true) then none
+      else some (natField request "epubChapter")
+    let page ← book.readerHtml chapter
     return ((JSON.Json.object [("source", .string page)]).toString, #[])
   if str request "op" == "fontLoad" then
     return (← stepState fun e => let (h,r) := loadFont e.holds request; ({e with holds := h},r),#[])
@@ -4762,6 +4878,8 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     let jar := Net.Cookies.Jar.ofWire (str request "jar")
     let now := (str request "now").toNat?.getD 0
     let answer := match str request "action" with
+      | "nativeKeep" => JSON.Json.object [("jar", .string ((Net.NativeHttpCookies.persistentWireJar
+          (str request "jar") now).wire))]
       | "request" => JSON.Json.object [("cookie", .string (Net.Cookies.navCookie jar (str request "url") (str request "initiator") now (str request "method")))]
       | "response" => JSON.Json.object [("jar", .string (Net.Cookies.navSet jar (str request "url") now
           (((str request "setCookie").splitOn "\n").filter fun f => !f.isEmpty)).wire)]
@@ -4823,6 +4941,11 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       ("paintOnly",number paints),("recompiled",number recompiled),("reused",number reused),("moved",number moved),
       ("layoutSlots",number layoutSlots),("pagesMade",number pagesMade),("pagesKept",number pagesKept),
       ("chromesKept",number chromesKept),("framesKept",number framesKept)]).toString,#[])
+  if str request "op" == "nativeLocalStylesheet" then
+    let name ← WebXslt.localStylesheetName html
+    let url := name.map fun n => Syntax.resolveIri (str request "url") n.1
+    return ((JSON.Json.object [("name", (name.map (fun n => JSON.Json.string n.2)).getD .null),
+      ("url", (url.map JSON.Json.string).getD .null)]).toString, #[])
   if str request "op" == "xmlStylesheet" then
     let url := match ← WebXslt.stylesheetHref html with
       | some href => JSON.Json.string (Syntax.resolveIri (str request "url") href)
@@ -5057,12 +5180,15 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       | none => ""))]).toString,#[])
   -- The splash at the start of the app (WebShell.splashNodes): `splash` is `{ms, reduce}`;
   -- its words are the engine's own release (WebBuild), over the view below the chrome.
-  let splash := match request.field? "splash" with
+  let splashRequest : Option (List Rendering.Node) := match request.field? "splash" with
     | some sp@(.object _) =>
       let ms := match sp.field? "ms" with | some (.number m) => m.toNat?.getD 0 | _ => 0
-      WebShell.splashNodes ("Foafnaut " ++ WebBuild.version) ms width ((shell.map (·.scroll)).getD 0) (height-min height top)
-        (sp.field? "reduce" == some (.bool true))
-    | _ => []
+      let scroll := (shell.map WebShell.Shell.scroll).getD 0
+      let reduced := sp.field? "reduce" == some (JSON.Json.bool true)
+      some (WebShell.splashNodes ("Foafnaut " ++ WebBuild.version) ms width
+        scroll (height - min height top) reduced)
+    | _ => none
+  let splash := splashRequest.getD []
   let marks := WebSelection.findHighlight items found current ++ (match chosen with
     | some value => WebSelection.highlight items value
     | none => []) ++ splash
@@ -5173,7 +5299,10 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         let nativeLinks := e.nativeLinks.issue previous width height regions
         (nativeLinks.serial, {e with nativeLinks})
       pure (withNativeLinkFrame token answer)
-  return withScrollPosition scroll <| withWants laid <| withDiagnostics request laid answer
+  return withNativeAnimation (request.field? "nativeAnimation" == some (.bool true))
+      (!laid.paint.animations.isEmpty) animating <|
+    withNativeSplash (splashRequest.map (fun nodes => !nodes.isEmpty)) <|
+    withScrollPosition scroll <| withWants laid <| withDiagnostics request laid answer
 
 /-- The layout source of the engine: `Engine.frame`, which keeps layouts in the state. -/
 def keptFrame {M : Type → Type} [Monad M] (key : LayoutKey) : DocM M Laid := stepState (·.frame key)

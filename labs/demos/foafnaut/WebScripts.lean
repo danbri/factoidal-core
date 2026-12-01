@@ -250,6 +250,14 @@ structure AudioEnv where
   device : Option (Float × Nat) := none
   deriving Inhabited
 
+/-- The physical key that the window will release, and the DOM key it produced.
+Printable keys may first be reported without a value, followed by committed text. -/
+structure NativePressedKey where
+  id : Nat
+  modifiers : Nat
+  value : Option WebDriver.HostKeys.HostKey := none
+  deriving DecidableEq
+
 /-- What the engine holds between calls: the prepared module and one session. -/
 structure Held where
   module : Option Page.Module' := none
@@ -266,6 +274,8 @@ structure Held where
   leanBase : Option LeanJS.Session := none
   /-- The session on the Lean engine. -/
   leanSession : Option (Nat × LeanJS.Session × Marks) := none
+  /-- Keys of this document, kept by physical identity until release or focus loss. -/
+  nativePressedKeys : List NativePressedKey := []
   /-- Optional desktop title receipts for the current BubblePopJS document. -/
   reportTabTitle : Bool := false
   lastTabTitle : Option String := none
@@ -373,7 +383,7 @@ def frameEntropyOf (id : Nat) (parent b : ByteArray) : Nat → ByteArray :=
   fun el => if parent.isEmpty || b.isEmpty then ByteArray.empty
     else b ++ ("frame:" ++ toString id ++ ":" ++ toString el).toUTF8
 
-def actions : List String := ["info", "load", "start", "click", "pointer", "key", "actions", "message", "webdriverStart", "webdriver", "computed", "resize", "advance", "settle", "turn", "close",
+def actions : List String := ["info", "load", "start", "click", "pointer", "key", "nativeKey", "actions", "message", "webdriverStart", "webdriver", "computed", "resize", "advance", "settle", "turn", "close",
   "aotModule", "resume", "host", "frame", "fetched", "net", "syncAnswer", "cookies", "gpuRead"]
 
 /-- The actions that name a session the engine holds (`session` in the request). -/
@@ -1295,6 +1305,83 @@ def hostKeyOf (request : JSON.Json) : Option WebDriver.HostKeys.HostKey :=
   | _, _, some (.string k) => some (.dom k bits)
   | _, _, _ => none
 
+abbrev NativeKeyAction := WebDriver.HostKeys.Phase × WebDriver.HostKeys.HostKey × Nat
+
+/-- SDL gives layout-aware ASCII key symbols for chords, and fixed symbols for
+non-printing keys. The ordinary printable key comes as committed text instead. -/
+private def sdlPageKey (code modifiers : Nat) : Option WebDriver.HostKeys.HostKey :=
+  let named := [(8, "Backspace"), (9, "Tab"), (13, "Enter"), (27, "Escape"), (32, " "),
+    (127, "Delete"), (1073741898, "Home"), (1073741899, "PageUp"),
+    (1073741901, "End"), (1073741902, "PageDown"), (1073741903, "ArrowRight"),
+    (1073741904, "ArrowLeft"), (1073741905, "ArrowDown"), (1073741906, "ArrowUp"),
+    (1073741912, "Enter")]
+  let key := (named.find? (·.1 == code)).map Prod.snd <|>
+    (if modifiers &&& 10 != 0 && 32 ≤ code && code < 127 then
+      let c := Char.ofNat code
+      some (String.singleton (if modifiers &&& 1 != 0 then WebDriver.HostKeys.shifted c else c))
+    else none)
+  key.map (.dom · modifiers)
+
+private def nativeDownKey (kind code modifiers : Nat) : Option WebDriver.HostKeys.HostKey :=
+  if kind == 16 then sdlPageKey code modifiers
+  else (WebDriver.HostKeys.ofMac code modifiers).map (fun _ => .mac code modifiers)
+
+def nativeKeyLimit : Nat := 64
+
+private def rememberNativeKey (pressed : List NativePressedKey) (key : NativePressedKey) :
+    List NativePressedKey :=
+  key :: pressed.filter (·.id != key.id)
+
+/-- Convert a raw window event to the existing trusted-key actions. A missing
+physical release (chords or a full table) is a complete press. At most one
+action is returned for an ordinary event. Focus loss releases only keys recorded
+by this document. -/
+def nativeKeyPlan (pressed : List NativePressedKey) (kind a b flags : Nat) :
+    List NativePressedKey × List NativeKeyAction :=
+  if kind == 14 then
+    ([], pressed.filterMap (fun p => p.value.map fun key => (.up, key, p.modifiers)))
+  else if kind == 17 || kind == 18 then
+    match pressed.find? (·.id == a) with
+    | some p => (pressed.filter (·.id != a), p.value.toList.map (fun key => (.up, key, b)))
+    | none => (pressed, [])
+  else if kind == 9 then
+    let scalar := Char.ofNat a
+    let key := WebDriver.HostKeys.HostKey.text (String.singleton scalar)
+    let prior := if flags &&& 2 != 0 then pressed.find? (·.id == b) else none
+    match prior with
+    | none => (pressed, [(.press, key, 0)])
+    | some p =>
+      -- The named space from key-down and its text are the same physical action.
+      if a == 32 && p.value.any (fun k => match k with | .text _ => false | _ => true) then
+        (pressed, [])
+      else if p.value.any (fun k => k != key) then
+        -- Later scalars of a composed string are complete text presses.
+        (pressed, [(.press, key, p.modifiers)])
+      else
+        (rememberNativeKey pressed {p with value := some key}, [(.down, key, p.modifiers)])
+  else if kind == 5 || kind == 16 then
+    let value := nativeDownKey kind a b
+    let prior := pressed.find? (·.id == a)
+    if flags &&& 2 == 0 || b &&& 10 != 0 ||
+        (pressed.length >= nativeKeyLimit && prior.isNone) then
+      (pressed, value.toList.map (fun key => (.press, key, b)))
+    else
+      let remembered : NativePressedKey := ⟨a, b, value <|> (prior.bind (·.value))⟩
+      (rememberNativeKey pressed remembered, value.toList.map (fun key => (.down, key, b)))
+  else (pressed, [])
+
+theorem nativeKeyPlan_focusLoss (pressed : List NativePressedKey) (a b flags : Nat) :
+    (nativeKeyPlan pressed 14 a b flags).1 = [] := rfl
+
+#print axioms nativeKeyPlan_focusLoss
+
+#guard (nativeKeyPlan [] 17 0 0 2).2.isEmpty
+#guard (nativeKeyPlan [] 18 0 0 2).2.isEmpty
+#guard
+  let down := nativeKeyPlan [] 5 0 1 2
+  let text := nativeKeyPlan down.1 9 'A'.toNat 0 2
+  (nativeKeyPlan text.1 17 0 0 2).2 == [(.up, .text "A", 0)]
+
 /-- The first user activation releases Web Audio's autoplay rule (`WebAudio.Api.activate`: a
 context may start, and the `resume()` calls that waited go on). A later one changes nothing there:
 once `activated` holds, a `resume()` does not wait. -/
@@ -1465,6 +1552,7 @@ def startEnd (held : Held) (html : String) (request : JSON.Json) (id : Nat) (bas
         leanBase := some base
         session := none
         leanSession := none
+        nativePressedKeys := []
         nextSession := id + 1
         leanWorkers := {}
         nativeWorkerScripts := request.field? "nativeWorkerScripts" == some (.bool true) &&
@@ -1604,12 +1692,21 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
   let fEnt := frameEntropyOf id s.limits.entropy b
   -- an action that goes on with a start that stopped at its budget answers what is then left of
   -- it (`startTodo`); undone for a sync request, the rest stays as it was
-  let runRest := fun (f : LeanJSWorkers.Agents → LeanJSWorkers.Agents × Option (LeanJS.StartRest × Array String)) => do
+  let runRestWithKeys := fun (keys : List NativePressedKey)
+      (f : LeanJSWorkers.Agents → LeanJSWorkers.Agents × Option (LeanJS.StartRest × Array String)) => do
     let (r, ns) ← WebWasm.timed fun _ => f a
     let a' := r.1
     match a'.page.host.web.net.syncWanted, snap with
     | some w, some old => return ({ held with leanSession := some (id, undoBack old a'.page, marks), pendingSync := some (action, "", request) }, netSyncAnswer id w)
-    | _, _ => return leanTurn { held with syncCache := #[], moduleMemo := #[], pendingSync := none, startTodo := r.2 } id before a' marks full ns fEnt
+    | _, _ =>
+      let next := { held with
+        syncCache := #[]
+        moduleMemo := #[]
+        pendingSync := none
+        startTodo := r.2
+        nativePressedKeys := keys }
+      return leanTurn next id before a' marks full ns fEnt
+  let runRest := runRestWithKeys held.nativePressedKeys
   let run := fun (f : LeanJSWorkers.Agents → LeanJSWorkers.Agents) => runRest fun a => (f a, held.startTodo)
   -- the whole rest of a start that stopped, for an action that runs what is due without a budget
   let started := fun (a : LeanJSWorkers.Agents) => match held.startTodo with
@@ -1630,6 +1727,16 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
       let press := fun a => if hostPointerActivates kind request then activateLean a (e.loop a).clock else a
       run fun a => e.pointer (press a) kind node (pointerInit request) (natField request "presentedLink")
     | _, _ => keep "scriptSession: pointer needs kind (down, move, up, cancel) and node"
+  | "nativeKey" =>
+    let get := fun field => (natField request field).getD 0
+    let (keys, events) := nativeKeyPlan held.nativePressedKeys (get "kind") (get "a") (get "b") (get "flags")
+    let (held, answer) ← runRestWithKeys keys fun a =>
+      let next := events.foldl (fun a (phase, key, modifiers) =>
+        performInput [WebDriver.HostKeys.sourceAt phase a.page.trusted.actions.keys key modifiers] false a) a
+      (next, held.startTodo)
+    let receipt := if held.nativePressedKeys.isEmpty then "false" else "true"
+    return (held, answer.map fun json =>
+      if json.endsWith "}" then (json.dropEnd 1).toString ++ ",\"nativeKeysHeld\":" ++ receipt ++ "}" else json)
   | "key" =>
     -- a key a person pressed in a host (the window, the Hub): its WebDriver key actions
     -- (`WebDriver.HostKeys`) on the same trusted path as `actions`

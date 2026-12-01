@@ -41,6 +41,8 @@ pub struct Destination {
 pub enum TabChange {
     Open {
         active: usize,
+        #[serde(default)]
+        bundled: bool,
     },
     Reopen {
         index: usize,
@@ -311,6 +313,18 @@ impl Browser {
         Some(shell)
     }
 
+    pub fn pointer_at(&self, page: &mut Session<'_>, point: [i32; 2]) -> Result<i32> {
+        let mut request = json!({"op":"nativeCursor","frame":self.link_frame,"width":self.viewport[0],
+                "x":point[0],"y":point[1]});
+        if let Some(shell) = self.displayed_shell() {
+            request["shell"] = shell;
+        }
+        let reply = page.call("", &request, [1, 1])?;
+        Ok(i32::try_from(
+            reply["cursor"].as_i64().ok_or("missing native cursor")?,
+        )?)
+    }
+
     pub fn prepare_archive(&mut self, url: &str) -> u64 {
         let scroll = self.displayed_scroll;
         self.navigation = Value::Null;
@@ -435,7 +449,7 @@ impl Browser {
             let focus = commit_focus(page, url, chrome.focused, chrome.typed)?;
             if focus == "page" {
                 chrome.reset(url);
-            } else if url == crate::document::BLANK_URL {
+            } else if !chrome.focused || !chrome.typed {
                 chrome.reset(url);
                 chrome.focus(page, &chrome.field.clone(), url)?;
             }
@@ -1007,6 +1021,25 @@ pub(super) fn history_destination(answer: Value) -> Result<Option<Destination>> 
     }))
 }
 
+pub(super) fn startup_web_address(page: &mut Session<'_>, input: &str) -> Result<String> {
+    let Some(Route::Navigate(destination)) = route(
+        page,
+        "about:blank",
+        "about:blank",
+        "address",
+        &json!(input),
+        "",
+        "",
+    )?
+    else {
+        return Err("the browser launch needs a web address".into());
+    };
+    if destination.page.is_some() {
+        return Err("the browser launch needs a web address".into());
+    }
+    Ok(destination.url)
+}
+
 fn route(
     page: &mut Session<'_>,
     document: &str,
@@ -1043,7 +1076,15 @@ fn route_destination(answer: &Value) -> Option<Destination> {
             let name = answer["name"].as_str()?;
             if !matches!(
                 name,
-                "settings" | "bookmarks" | "history" | "about" | "search" | "start"
+                "settings"
+                    | "bookmarks"
+                    | "history"
+                    | "about"
+                    | "search"
+                    | "start"
+                    | "newtab"
+                    | "sparql"
+                    | "wasm"
             ) {
                 return None;
             }
@@ -1096,27 +1137,6 @@ fn linux_viewport_key(code: i32) -> Option<&'static str> {
         1_073_741_905 => Some("ArrowDown"),
         1_073_741_906 => Some("ArrowUp"),
         _ => None,
-    }
-}
-
-/// Adapt a physical viewport key for the existing trusted script key turn.
-pub fn viewport_key(event: &Event) -> Option<Value> {
-    if cfg!(target_os = "macos") && event.kind == 5 {
-        return Some(json!({"mac":event.a,"modifiers":event.b}));
-    }
-    if !cfg!(target_os = "linux") || event.kind != 16 {
-        return None;
-    }
-    let name = linux_viewport_key(event.a)?;
-    let key = if name == "Space" { " " } else { name };
-    Some(json!({"key":key,"modifiers":event.b}))
-}
-
-pub fn is_space_key(event: &Event) -> bool {
-    if cfg!(target_os = "macos") {
-        event.kind == 5 && event.a == 49
-    } else {
-        event.kind == 16 && event.a == 32
     }
 }
 

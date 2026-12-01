@@ -433,6 +433,11 @@ def Settings.ofDoc (j : Json) : Settings :=
 
 /-! ## The default encoding of pages that declare none (`WHATWG.Encoding.Sniff`) -/
 
+private def escape (s : String) : String :=
+  String.join (s.toList.map fun c =>
+    if c == '&' then "&amp;" else if c == '<' then "&lt;" else if c == '>' then "&gt;"
+    else if c == '"' then "&quot;" else if c.toNat < 32 then " " else c.toString)
+
 open L4Factoidal.WHATWG.Encoding in
 /-- A setting as stored: "" for none, else `Fallback.setting` ("detect", "locale" or an
 encoding's name). A value that names nothing is "". -/
@@ -446,7 +451,7 @@ language as the host reads it. -/
 def encodingChoicesHTML (setting locale : String) : String :=
   let current := Sniff.Fallback.ofSetting setting
   let localeEnc := (Sniff.localeEncoding locale).name
-  let lang := if locale.isEmpty then "unknown" else locale
+  let lang := if locale.isEmpty then "unknown" else escape locale
   let label := fun (f : Sniff.Fallback) => match f with
     | .detect => s!"Detect (UTF-8 when valid, else {localeEnc})"
     | .locale => s!"From system language ({lang}: {localeEnc})"
@@ -563,11 +568,6 @@ def fetchAllowed (url pod : String) : Bool × String :=
 #guard !(fetchAllowed "file:///etc/passwd" "https://pod.example/").1
 
 /-! ## Pages -/
-
-private def escape (s : String) : String :=
-  String.join (s.toList.map fun c =>
-    if c == '&' then "&amp;" else if c == '<' then "&lt;" else if c == '>' then "&gt;"
-    else if c == '"' then "&quot;" else if c.toNat < 32 then " " else c.toString)
 
 private def shell (title body : String) : String :=
   "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>" ++ escape title ++
@@ -861,6 +861,22 @@ theorem themeCommand_untrusted (name argument : String) :
 #guard (themeCommand true false "theme" "arcade").isSome
 #guard (themeCommand true true "theme" "unknown").isNone
 
+/-- The default encoding can be changed from Settings or the address bar. -/
+def encodingCommand (typed onSettings : Bool) (name argument : String) : Option Json :=
+  if name == "encoding" && (typed || onSettings) then
+    some (.object [("action", .string "encoding"), ("argument", .string (encodingSetting argument)),
+      ("refreshSettings", .bool onSettings)])
+  else none
+
+/-- Authority invariant.
+Says: A page outside Settings cannot choose the default encoding by link.
+Does not say: That the host correctly reports committed page identity or typed input. -/
+theorem encodingCommand_untrusted (name argument : String) :
+    encodingCommand false false name argument = none := by
+  simp [encodingCommand]
+
+#print axioms encodingCommand_untrusted
+
 private def storedTheme (resources : List (String × String)) : String :=
   (themeChoice (storedSettings resources).theme).getD "next"
 
@@ -886,7 +902,8 @@ def profileTransaction (request : Json) : Except String String := do
     let zoom := settings.textZoomUnit.toList.flatMap fun unit =>
       [("textZoom", num settings.textZoom), ("textZoomUnit", num unit)]
     let search := if settings.search.isEmpty then [] else [("search", .string settings.search)]
-    return (Json.object (themeShell ((themeChoice settings.theme).getD "next") :: (zoom ++ search))).toString
+    let encoding := if settings.encoding.isEmpty then [] else [("encoding", .string (encodingSetting settings.encoding))]
+    return (Json.object (themeShell ((themeChoice settings.theme).getD "next") :: (zoom ++ search ++ encoding))).toString
   if action == "show" then return (← pageAnswer resources).toString
   if action == "read" then
     return (← runProfileOp "stateRead" (.object [("resources", profileResources resources)])).toString
@@ -897,8 +914,10 @@ def profileTransaction (request : Json) : Except String String := do
     else pure none
   let search := if action == "search" then
     [("search", .string (searchStored (str request "argument")))] else []
+  let encoding := if action == "encoding" then
+    [("encoding", .string (encodingSetting (str request "argument")))] else []
   let stateAction ←
-    if theme.isSome || action == "textZoom" || action == "search" then pure "stateSettings"
+    if theme.isSome || action == "textZoom" || action == "search" || action == "encoding" then pure "stateSettings"
     else if action == "visit" then pure "stateVisit"
     else if action == "bookmark" then pure "stateBookmark"
     else if action == "unbookmark" then pure "stateUnbookmark"
@@ -908,7 +927,7 @@ def profileTransaction (request : Json) : Except String String := do
     ("from", .string (str request "from")), ("now", num (natField request "now"))] ++
     (if tags.isEmpty then [] else [("tags", .array (tags.map .string))]) ++
     (theme.toList.map fun choice => ("theme", .string choice)) ++
-    search ++
+    search ++ encoding ++
     (if action == "textZoom" then
       [("textZoom", num (natField request "textZoom")), ("textZoomUnit", num (natField request "textZoomUnit"))] else [])
   let plan ← runProfileOp stateAction (.object fields)
@@ -926,7 +945,7 @@ def profileTransaction (request : Json) : Except String String := do
     let .object response ← pageAnswer next | throw "browser profile page returned no document"
     pure response
   return (Json.object (("snapshot", .string snapshot) ::
-    (theme.toList.map themeShell ++ search ++ response))).toString
+    (theme.toList.map themeShell ++ search ++ encoding ++ response))).toString
 
 #guard let saved := profileTransaction (.object [("action",.string "visit"),
     ("url",.string "https://example.test/steel"),("title",.string "Steel Archive"),("now",num 4000)])
