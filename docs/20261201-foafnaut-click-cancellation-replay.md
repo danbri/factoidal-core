@@ -25,3 +25,21 @@ Use `--wayland-cancel-click` to run the same assertions through the proven
 Weston kiosk route. Foafnaut connects directly to the Wayland socket. The
 test sends input to and captures Weston's Pixman output through the outer
 X server. The Wayland result is recorded separately from direct X11.
+
+## Results for the combined Linux preview
+
+Both replays used package artefact 15441792506, SHA-256
+`d803bbab0dacad74ba3bd67cfcacee58ca722e8964f6226896577fe78103bd6f`, from Core
+`0eb20528f4f6e335718e950aa1e6c88a14ed09b5`. The renderer passed the unchanged
+paint budget, and all 30 installed Rust probes passed using the packaged
+library. [Package and installed probes](https://github.com/danbri/factoidal-builds/actions/runs/46548082664)
+
+- Direct X11 fetched the controlled HTML, CSS and image and passed both TLS
+  refusal checks. Vulkan stalled at first presentation and the replay
+  timed out before the first click. [Direct X11 log](https://github.com/danbri/factoidal-builds/actions/runs/46553313316/artifacts/15442900505)
+- Native Wayland presented two 480 × 240 frames on Weston. Capture showed the
+  expected red link, blue image and distinct ordinary link colours. The
+  initial exact pixel locator timed out before the first click.
+  [Wayland log](https://github.com/danbri/factoidal-builds/actions/runs/46553926877/artifacts/15443225099)
+
+The visible cancellation and Back assertions remain unverified on Linux.
