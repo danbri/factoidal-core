@@ -19,8 +19,8 @@ private def bound (jar : Cookies.Jar) : Cookies.Jar :=
 
 private theorem mem_bound {jar : Cookies.Jar} {cookie : Cookies.Cookie}
     (h : cookie ∈ (bound jar).cookies) : cookie ∈ jar.cookies := by
-  change cookie ∈ jar.cookies.drop (jar.cookies.length - maxCookies) at h
-  exact List.mem_of_mem_drop h
+  dsimp only [bound] at h
+  exact List.mem_of_mem_drop (i := jar.cookies.length - maxCookies) (l := jar.cookies) h
 
 /-- Read or write the desktop profile in the existing cookie-jar format.
 Session and expired entries are dropped before applying the native jar bound. -/
