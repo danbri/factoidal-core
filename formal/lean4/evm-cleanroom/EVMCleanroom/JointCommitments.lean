@@ -229,7 +229,8 @@ theorem blockHash_mismatch_refused (a : Keccak.Acceptance) (c : SecpRecovery.Acc
     (hh : HeaderRLP.hash a child = .ok (bytes, digest))
     (hm : digest ≠ HeaderRLP.readNat #[declared] 0) :
     runBlockHash a c parent child declared accounts entries = .error .hashMismatch := by
-  simp [runBlockHash, hw, hh, hm]
+  simp only [runBlockHash, dif_pos hw]
+  split <;> simp_all
 
 #print axioms blockHash_checked_source
 #print axioms blockHash_width_refused
