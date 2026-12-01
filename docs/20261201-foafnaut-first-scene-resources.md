@@ -113,12 +113,37 @@ and single-shot output, pages with scripts, form-only sessions and
 empty lists produce no deferred effect. The six theorems were checked
 individually and each reports only `propext`.
 
-The native host still uses its existing resource path. In particular,
-`network::fetch` holds a mutable session across socket awaits and the
-tab needs the same session for rendering. Wiring the effect requires a
-resumable transfer job that returns control to the tab between waits,
-routes answers to that session and checks generation ownership before
-attaching image bytes. A separate loading session would change which
-state owns the images and network effects. Runtime integration and a
-visible fallback-to-image receipt remain due. No additional activity is
-introduced on the ordinary page path by this source change.
+## Resumable native transport
+
+The native buffered transfer driver now issues each Lean wire effect
+separately. Waiting for bytes borrows only the HTTP codec library. Starting,
+resuming or cancelling a transfer borrows its owning session for one Lean
+call. The caller supplies the same navigation generation at each step.
+Replies also carry the originating session, generation, transfer ID and
+wire step. The driver checks those fields before submitting a reply to Lean
+or returning its bytes. The owning session retains Lean's resource provenance,
+and each network answer uses the current per-engine cookie jar.
+
+The existing eager callers drive the same operation and socket worker in
+the same order. The driver makes the same start, answer and cancel calls.
+No resource work is scheduled for another phase by this change. The existing
+cold-window and headless timing receipts still document the eager baseline.
+No timings for the new window scheduling are available yet.
+
+The focused Rust probe uses the signed 0.39.0 macOS renderer and a local
+socket with a held image body. It confirms that the owning session can still
+inspect a document while the body is held, that only the owning session and
+generation can receive the reply, and that a queued effect can be cancelled
+before its socket starts. The owner and generation checks are exercised in
+Rust. The six Lean theorems above cover the phase decision and its document
+identity independently.
+
+The next change must expose the Lean phase effect after stylesheet discovery
+and the script/session plan, then give each tab its own admitted image work.
+It should drive socket effects only after the target frame is shown and drop
+outstanding effects on tab close or document replacement. If the scheduler
+retires work while keeping its owning session alive, it must drop the socket
+future and cancel the Lean transfer in that session. The displayed document
+must still match the effect's session and generation when decoded pixels
+are installed. A visible regression must capture both the fallback and the
+image, while confirming that held CSS still precedes the first styled frame.
