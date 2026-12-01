@@ -7,8 +7,8 @@ resources (design record: docs/designissues/2026-11-08-browser-state-lws.md).
 
 Lean decides every resource: its path in the storage, its JSON-LD text, how two copies
 merge, what a sync sends each way, which origins a sync may reach, and the pages
-`foafnaut:bookmarks` and `foafnaut:history`. The host only carries bytes: to a local LWS
-server on 127.0.0.1 (the native browser), to IndexedDB (the Hub), and to a remote pod.
+`foafnaut:bookmarks` and `foafnaut:history`. The host carries bytes for the native
+Guest profile, the Hub's IndexedDB store, and the remote LWS client.
 
 Vocabulary: schema.org where it fits (`BookmarkAction`, `ViewAction`, `WebPage`, `url`,
 `name`, `keywords`, `startTime`, `dateModified`), and a small `foafnaut:` namespace for
@@ -487,6 +487,22 @@ def tabsOf (j : Json) : List Tab :=
       let url := str t "url"; if url.isEmpty then none else some { url, title := str t "name", scroll := natField t "foafnaut:scroll" }
   | _ => []
 
+/-- The Deno desktop reopened these URLs in stored order only when the
+person supplied `--restore-session`. Titles and scroll were stored in the
+profile, but that desktop did not apply them when reopening the tabs. -/
+def sessionRestore (requested : Bool) (resources : List (String × String)) : List String :=
+  if requested then
+    ((resources.lookup sessionPath >>= parse).map (fun doc => (tabsOf doc).map Tab.url)).getD []
+  else []
+
+def sessionRestoreRequested (request : Json) : Bool :=
+  request.field? "requested" == some (.bool true)
+
+theorem sessionRestore_requires_request (resources : List (String × String)) :
+    sessionRestore false resources = [] := rfl
+
+#print axioms sessionRestore_requires_request
+
 /-! ## Merge of two copies of one resource -/
 
 /-- The stamp a copy is judged by. -/
@@ -558,6 +574,11 @@ def fetchAllowed (url pod : String) : Bool × String :=
         else if origin == podOrigin then (true, "the pod's origin")
         else (false, "not the pod's origin")
       | none => (false, "no pod is set")
+
+/-- Clearing the setting leaves storage local. An outbound sync always
+requires a configured LWS root that passes the original pod rule. -/
+def podRootAllowed (root : String) : Bool :=
+  (fetchAllowed root root).1 && root.endsWith "/"
 
 #guard (fetchAllowed "http://127.0.0.1:4000/foafnaut/" "").1
 #guard (fetchAllowed "https://pod.example/x" "https://pod.example/").1
@@ -703,7 +724,7 @@ def op (name : String) (request : Json) : Except String (Option String) := do
   if name == "stateSettings" then
     let old := ((current request).map Settings.ofDoc).getD {}
     let pod := str request "remotePod"
-    if !pod.isEmpty && (!(fetchAllowed pod pod).1 || !pod.endsWith "/") then
+    if !pod.isEmpty && !podRootAllowed pod then
       throw "the pod must be an https URL (or a loopback http URL) that ends in /"
     let fonts := match request.field? "fonts" with | some _ => strings request "fonts" | none => old.fonts
     let fallback := match request.field? "fallback" with | some _ => strings request "fallback" | none => old.fallback
@@ -833,6 +854,19 @@ theorem profileEdit_requires_typing (name action : String) (typed : Bool)
     (accepted : profileEdit typed name = some action) : typed = true := by
   cases typed <;> simp_all [profileEdit]
 
+/-- The old typed `:pod URL` command changed Settings without navigating.
+The Settings form uses the same action after its own committed-page check. -/
+def storageRootCommand (typed : Bool) (name argument : String) : Option Json :=
+  if typed && name == "pod" then
+    some (.object [("action", .string "storageRoot"), ("argument", .string argument),
+      ("refreshSettings", .bool false)])
+  else none
+
+theorem storageRootCommand_requires_typing (name argument : String) :
+    storageRootCommand false name argument = none := rfl
+
+#print axioms storageRootCommand_requires_typing
+
 /-- The chrome choices shipped in Foafnaut 0.38.1. "next" follows the host's scheme hint. -/
 def themeChoices : List (String × String) :=
   [("next","Follow the system"),("light","Light"),("dark","Dark"),
@@ -912,14 +946,29 @@ private def runProfileOp (name : String) (request : Json) : Except String Json :
   let some result := parse answer | throw "browser profile operation returned invalid JSON"
   return result
 
+/-- The old `:sync` chose its outbound pod from saved Settings. A request
+does not supply a replacement origin. -/
+def syncRoot (resources : List (String × String)) : Except String String := do
+  let root := (storedSettings resources).remotePod
+  if root.isEmpty then throw "No pod is set. Type :pod https://your.pod.example/ first."
+  if !podRootAllowed root then throw "The saved LWS pod URL is invalid."
+  return root
+
 /-- A whole profile transaction, using the existing WebState operations and
 the original JSON-LD bodies. Reads and skipped visits give no new snapshot. -/
 def profileTransaction (request : Json) : Except String String := do
-  let resources ← readProfile (str request "snapshot")
   let action := str request "action"
+  if action == "sessionRestore" && !sessionRestoreRequested request then
+    return (Json.object [("urls", .array [])]).toString
+  let resources ← readProfile (str request "snapshot")
   let page := str request "page"
   let pageAnswer := fun rs => runProfileOp "statePage" (.object
     [("page", .string page), ("resources", profileResources rs), ("localProfile", .bool true)])
+  if action == "sessionRestore" then
+    let urls := sessionRestore (sessionRestoreRequested request) resources
+    return (Json.object [("urls", .array (urls.map .string))]).toString
+  if action == "syncRoot" then
+    return (Json.object [("root", .string (← syncRoot resources))]).toString
   if action == "themeRead" then return (Json.object [themeShell (storedTheme resources)]).toString
   if action == "desktopSettingsRead" then
     let settings := storedSettings resources
@@ -945,9 +994,14 @@ def profileTransaction (request : Json) : Except String String := do
     [("encoding", .string (encodingSetting (str request "argument")))] else []
   let scriptMode := if action == "scriptMode" then
     [("scripts", .string (desktopScriptMode (str request "argument")))] else []
+  let pod := if action == "storageRoot" then
+    [("remotePod", .string (str request "argument"))] else []
+  let session := if action == "session" then
+    [("tabs", (request.field? "tabs").getD (.array [])), ("active", num (natField request "active"))] else []
   let stateAction ←
     if theme.isSome || action == "textZoom" || action == "search" || action == "encoding" ||
-      action == "scriptMode" then pure "stateSettings"
+      action == "scriptMode" || action == "storageRoot" then pure "stateSettings"
+    else if action == "session" then pure "stateSession"
     else if action == "visit" then pure "stateVisit"
     else if action == "bookmark" then pure "stateBookmark"
     else if action == "unbookmark" then pure "stateUnbookmark"
@@ -957,7 +1011,7 @@ def profileTransaction (request : Json) : Except String String := do
     ("from", .string (str request "from")), ("now", num (natField request "now"))] ++
     (if tags.isEmpty then [] else [("tags", .array (tags.map .string))]) ++
     (theme.toList.map fun choice => ("theme", .string choice)) ++
-    search ++ encoding ++ scriptMode ++
+    search ++ encoding ++ scriptMode ++ pod ++ session ++
     (if action == "textZoom" then
       [("textZoom", num (natField request "textZoom")), ("textZoomUnit", num (natField request "textZoomUnit"))] else [])
   let plan ← runProfileOp stateAction (.object fields)
@@ -1042,6 +1096,43 @@ def profileTransaction (request : Json) : Except String String := do
       | some (.string reset) => (profileSearch "test" reset).toOption.map Prod.snd == some ""
       | _ => false
   | _ => false
+
+#guard let urls := ["https://one.example/", "foafnaut:history"]
+  let tabs := urls.map fun url => Json.object [("url", .string url), ("title", .string "Known"),
+    ("scroll", num 32)]
+  let saved := profileTransaction (.object [("action", .string "session"),
+    ("tabs", .array tabs), ("active", num 1), ("now", num 1700000000000)])
+  match saved.toOption >>= parse >>= (·.getString? "snapshot") with
+  | some source =>
+    let request := fun flag => Json.object [("action", .string "sessionRestore"),
+      ("snapshot", .string source), ("requested", .bool flag)]
+    let restore := fun flag => (profileTransaction (request flag)).toOption >>= parse >>= (·.getArray? "urls")
+    restore true == some (urls.map .string) && restore false == some [] &&
+    ((readProfile source).toOption >>= (·.lookup sessionPath) >>= parse).any
+      (fun doc => (tabsOf doc).map Tab.scroll == [32, 32] && natField doc "foafnaut:activeTab" == 1)
+  | none => false
+
+#guard (profileTransaction (.object [("action", .string "sessionRestore"),
+  ("snapshot", .string "invalid")])).toOption == some "{\"urls\":[]}"
+
+#guard (storageRootCommand true "pod" "https://pod.example/").isSome
+#guard let current := profileSnapshot [(settingsPath, ({theme := "arcade"} : Settings).doc.toString)]
+  let stored := profileTransaction (.object [("action", .string "storageRoot"),
+    ("snapshot", .string current), ("argument", .string "https://pod.example/guest/")])
+  match stored.toOption >>= parse >>= (·.getString? "snapshot") with
+  | some source =>
+    let read := profileTransaction (.object [("action", .string "syncRoot"),
+      ("snapshot", .string source), ("argument", .string "https://example.org/")])
+    (read.toOption >>= parse >>= (·.getString? "root")) == some "https://pod.example/guest/" &&
+    ((readProfile source).toOption >>= (·.lookup settingsPath) >>= parse).any
+      (fun doc => (Settings.ofDoc doc).theme == "arcade")
+  | none => false
+#guard !(profileTransaction (.object [("action", .string "storageRoot"),
+  ("argument", .string "http://pod.example/")])).isOk
+#guard (profileTransaction (.object [("action", .string "storageRoot"),
+  ("argument", .string "http://127.0.0.1:4300/")])).isOk
+#guard (syncPlan [(sessionPath, "{}")] [] == ([], [])) &&
+  (syncPlan [] [(sessionPath, "{}")] == ([], []))
 
 #print axioms untouched_profile_resource
 #print axioms profileEdit_requires_typing

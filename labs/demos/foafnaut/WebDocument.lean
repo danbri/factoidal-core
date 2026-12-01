@@ -1653,6 +1653,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
           let effect : JSON.Json := .object [("action", .string "search"), ("argument", .string choice),
             ("refreshSettings", .bool onSettings)]
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
+        if let some effect := WebState.storageRootCommand typed name argument then
+          return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some action := WebState.profileEdit typed name then
           return some (JSON.Json.object [("route", .string "page"), ("name", .string "bookmarks"),
             ("url", .string (WebRoute.pageURL {} "bookmarks")),

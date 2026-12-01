@@ -219,11 +219,15 @@ def transact (profile : Profile) (seconds : Nat) (request : Json) : IO String :=
   if action == "show" then return ← render profile seconds page
   if action == "read" then
     return (← profileObject request (← resources profile seconds)).toString
-  if action == "desktopSettingsRead" || action == "themeRead" then
-    let setting ← read profile seconds WebState.settingsPath
-    let rows ← match setting with
+  if action == "sessionRestore" && !WebState.sessionRestoreRequested request then
+    return (← profileObject request []).toString
+  if action == "desktopSettingsRead" || action == "themeRead" || action == "syncRoot" ||
+      action == "sessionRestore" then
+    let path := if action == "sessionRestore" then WebState.sessionPath else WebState.settingsPath
+    let resource ← read profile seconds path
+    let rows ← match resource with
       | none => pure []
-      | some response => do return [(WebState.settingsPath, ← utf8Body response)]
+      | some response => do return [(path, ← utf8Body response)]
     return (← profileObject request rows).toString
   let first ← profileObject request []
   let some (path, _) ← plannedWrite first | return first.toString
