@@ -1,3 +1,5 @@
+use std::ffi::c_void;
+use std::ptr::NonNull;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -7,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::download::{Download, DownloadWriter, Navigation};
 use crate::engine::Session;
-use crate::http1::stream::Http1Stream;
+use crate::http1::{Http1, stream::Http1Stream};
 use crate::socket_http1::{self, ByteStream, SocketWorker};
 use crate::tls::TlsStream;
 use std::path::Path;
@@ -376,95 +378,437 @@ pub async fn icon(
     .map(|transfer| transfer.fetched.bytes)
 }
 
+#[derive(Clone, Copy)]
+struct TransferOptions {
+    body_limit: usize,
+    deadline: Instant,
+    background: bool,
+    worker: fn() -> Result<&'static SocketWorker>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DocumentOwner {
+    session: NonNull<c_void>,
+    generation: u64,
+}
+
+impl DocumentOwner {
+    fn new(session: &Session<'_>, generation: u64) -> Self {
+        Self {
+            session: session.identity(),
+            generation,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct WireKey {
+    owner: DocumentOwner,
+    id: u64,
+    step: usize,
+}
+
+struct TransferJob<'engine> {
+    owner: DocumentOwner,
+    operation: &'static str,
+    options: TransferOptions,
+    answer: Value,
+    head: Value,
+    bytes: Vec<u8>,
+    binding: Option<Http1<'engine>>,
+    pending: Option<WireKey>,
+    steps: usize,
+}
+
+enum TransferStep<'engine> {
+    Wire(WireEffect<'engine>),
+    Done(Transfer),
+}
+
+/// A Lean-issued wire effect can wait without borrowing the document session.
+struct WireEffect<'engine> {
+    key: WireKey,
+    wire: Value,
+    binding: Option<Http1<'engine>>,
+    options: TransferOptions,
+}
+
+struct WireReply {
+    key: WireKey,
+    head: Value,
+    bytes: Vec<u8>,
+}
+
+impl WireEffect<'_> {
+    async fn run(self) -> WireReply {
+        let options = self.options;
+        let result = async {
+            let binding = self.binding.ok_or("missing engine HTTP codec")?;
+            socket_http1::complete_wire(
+                &binding,
+                (options.worker)()?,
+                &self.wire,
+                options.body_limit,
+                options.deadline,
+                options.background,
+            )
+            .await
+        }
+        .await;
+        let (head, bytes) = result.unwrap_or_else(|_| {
+            let failure = if self.wire["resolve"] == true {
+                json!({"id":self.key.id,"addresses":[]})
+            } else {
+                json!({"id":self.key.id,"status":0})
+            };
+            (failure, Vec::new())
+        });
+        WireReply {
+            key: self.key,
+            head,
+            bytes,
+        }
+    }
+}
+
+impl<'engine> TransferJob<'engine> {
+    fn start(
+        session: &mut Session<'engine>,
+        generation: u64,
+        operation: &'static str,
+        mut start: Value,
+        options: TransferOptions,
+    ) -> Result<Self> {
+        start["op"] = json!(operation);
+        start["action"] = json!("start");
+        Ok(Self {
+            owner: DocumentOwner::new(session, generation),
+            operation,
+            options,
+            answer: session.call_network(start)?,
+            head: Value::Null,
+            bytes: Vec::new(),
+            binding: None,
+            pending: None,
+            steps: 0,
+        })
+    }
+
+    fn check_owner(&self, session: &Session<'_>, generation: u64) -> Result<()> {
+        if self.owner != DocumentOwner::new(session, generation) {
+            return Err("transfer belongs to a different document generation".into());
+        }
+        Ok(())
+    }
+
+    fn next(
+        &mut self,
+        session: &mut Session<'engine>,
+        generation: u64,
+    ) -> Result<TransferStep<'engine>> {
+        self.check_owner(session, generation)?;
+        if self.pending.is_some() {
+            return Err("transfer is waiting for a wire reply".into());
+        }
+        if self.steps < MAX_STEPS {
+            if let Some(done) = self.answer.get_mut("done") {
+                let done = done.take();
+                self.answer = Value::Null;
+                return self.finish(done).map(TransferStep::Done);
+            }
+            if let Some(reason) = self.answer["fail"].as_str() {
+                return Err(reason.to_owned().into());
+            }
+            let id = self.answer["id"]
+                .as_u64()
+                .ok_or("transfer result has no ID")?;
+            if Instant::now() < self.options.deadline {
+                self.steps += 1;
+                let key = WireKey {
+                    owner: self.owner,
+                    id,
+                    step: self.steps,
+                };
+                self.pending = Some(key);
+                let wire = self.answer["wire"].take();
+                if self.binding.is_none() {
+                    self.binding = session.http1().ok();
+                }
+                return Ok(TransferStep::Wire(WireEffect {
+                    key,
+                    wire,
+                    binding: self.binding,
+                    options: self.options,
+                }));
+            }
+        }
+        self.cancel(session, generation)?;
+        Err("transfer exceeded the host time or step limit".into())
+    }
+
+    fn answer(
+        &mut self,
+        session: &mut Session<'engine>,
+        generation: u64,
+        reply: WireReply,
+    ) -> Result<()> {
+        self.check_owner(session, generation)?;
+        if self.pending != Some(reply.key) {
+            return Err("wire reply does not match the outstanding transfer".into());
+        }
+        self.pending = None;
+        self.answer = session.call_network(json!({
+            "op": self.operation, "action": "answer", "id": reply.key.id, "answer": reply.head
+        }))?;
+        self.head = reply.head;
+        self.bytes = reply.bytes;
+        Ok(())
+    }
+
+    /// A caller keeping this document alive must cancel after dropping its
+    /// outstanding effect. Replacing or closing the document drops its session.
+    fn cancel(&mut self, session: &mut Session<'engine>, generation: u64) -> Result<()> {
+        self.check_owner(session, generation)?;
+        if let Some(id) = self.answer["id"].as_u64() {
+            session.call(
+                "",
+                &json!({"op":self.operation,"action":"cancel","id":id}),
+                [1, 1],
+            )?;
+        }
+        self.pending = None;
+        self.answer = Value::Null;
+        Ok(())
+    }
+
+    fn finish(&mut self, done: Value) -> Result<Transfer> {
+        let url = done["url"].as_str().ok_or("transfer result has no URL")?;
+        let content_type = done["type"].as_str().unwrap_or_default();
+        let mut bytes = std::mem::take(&mut self.bytes);
+        if let Some(encoded) = done["bodyBase64"].as_str() {
+            let limit = self.options.body_limit;
+            if encoded.len() > limit.div_ceil(3) * 4 {
+                return Err("inline resource exceeds the byte limit".into());
+            }
+            bytes = STANDARD.decode(encoded)?;
+            if bytes.len() > limit {
+                return Err("inline resource exceeds the byte limit".into());
+            }
+        }
+        let head = self.head.take();
+        let headers = head
+            .get("headers")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?
+            .unwrap_or_default();
+        Ok(Transfer {
+            fetched: Fetched {
+                url: url.to_owned(),
+                content_type: content_type.to_owned(),
+                headers,
+                bytes,
+            },
+            head,
+            done,
+        })
+    }
+}
+
 async fn fetch(
     session: &mut Session<'_>,
-    operation: &str,
-    mut start: Value,
+    operation: &'static str,
+    start: Value,
     body_limit: usize,
     deadline: Instant,
     background: bool,
     worker: fn() -> Result<&'static SocketWorker>,
 ) -> Result<Transfer> {
-    start["op"] = json!(operation);
-    start["action"] = json!("start");
-    let mut answer = session.call_network(start)?;
-    let mut bytes = Vec::new();
-    let mut head = Value::Null;
-    let mut binding = None;
-    for _ in 0..MAX_STEPS {
-        if let Some(done) = answer.get_mut("done").map(Value::take) {
-            let url = done["url"].as_str().ok_or("transfer result has no URL")?;
-            let content_type = done["type"].as_str().unwrap_or_default();
-            if let Some(encoded) = done["bodyBase64"].as_str() {
-                if encoded.len() > body_limit.div_ceil(3) * 4 {
-                    return Err("inline resource exceeds the byte limit".into());
-                }
-                bytes = STANDARD.decode(encoded)?;
-                if bytes.len() > body_limit {
-                    return Err("inline resource exceeds the byte limit".into());
-                }
+    // The eager callers keep the document throughout this transfer. A late
+    // caller instead supplies the active navigation generation on every step.
+    const EAGER_GENERATION: u64 = 0;
+    let options = TransferOptions {
+        body_limit,
+        deadline,
+        background,
+        worker,
+    };
+    let mut job = TransferJob::start(session, EAGER_GENERATION, operation, start, options)?;
+    loop {
+        match job.next(session, EAGER_GENERATION)? {
+            TransferStep::Wire(effect) => {
+                let reply = effect.run().await;
+                job.answer(session, EAGER_GENERATION, reply)?;
             }
-            let headers = head
-                .get("headers")
-                .cloned()
-                .map(serde_json::from_value)
-                .transpose()?
-                .unwrap_or_default();
-            return Ok(Transfer {
-                fetched: Fetched {
-                    url: url.to_owned(),
-                    content_type: content_type.to_owned(),
-                    headers,
-                    bytes,
-                },
-                head,
-                done,
-            });
+            TransferStep::Done(transfer) => return Ok(transfer),
         }
-        if let Some(reason) = answer["fail"].as_str() {
-            return Err(reason.to_owned().into());
-        }
-        let id = answer["id"].as_u64().ok_or("transfer result has no ID")?;
-        if Instant::now() >= deadline {
-            break;
-        }
-        let wire = &answer["wire"];
-        // The transport binding is needed only when Lean emits a network effect.
-        let result = async {
-            let binding = match binding {
-                Some(binding) => binding,
-                None => *binding.insert(session.http1()?),
-            };
-            socket_http1::complete_wire(&binding, worker()?, wire, body_limit, deadline, background)
-                .await
-        }
-        .await;
-        (head, bytes) = result.unwrap_or_else(|_| {
-            // Send the failure back to the engine that issued this effect.
-            let failure = if wire["resolve"] == true {
-                json!({"id":id,"addresses":[]})
-            } else {
-                json!({"id":id,"status":0})
-            };
-            (failure, Vec::new())
-        });
-        answer = session
-            .call_network(json!({"op":operation,"action":"answer","id":id,"answer":head}))?;
     }
-    if let Some(id) = answer["id"].as_u64() {
-        session.call(
-            "",
-            &json!({"op":operation,"action":"cancel","id":id}),
-            [1, 1],
-        )?;
-    }
-    Err("transfer exceeded the host time or step limit".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render with HTTP ABI"]
+    fn packaged_image_transfer_resumes_only_on_its_document_generation() -> Result<()> {
+        use std::future::Future as _;
+        use std::io::{self, BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::pin::pin;
+        use std::sync::mpsc;
+        use std::task::{Context, Poll, Waker};
+
+        const TIMEOUT: Duration = Duration::from_secs(5);
+        static FIXTURE_WORKER: OnceLock<SocketWorker> = OnceLock::new();
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let address = listener.local_addr()?;
+        assert!(
+            FIXTURE_WORKER
+                .set(SocketWorker::launch_fixture(address)?)
+                .is_ok()
+        );
+        let (seen, requested) = mpsc::channel();
+        let (release, held) = mpsc::channel();
+        let server = std::thread::spawn(move || -> io::Result<()> {
+            let (mut socket, _) = listener.accept()?;
+            socket.set_read_timeout(Some(TIMEOUT))?;
+            socket.set_write_timeout(Some(TIMEOUT))?;
+            let mut reader = BufReader::new(&mut socket);
+            let mut line = String::new();
+            reader.read_line(&mut line)?;
+            assert_eq!(line, "GET /image.gif HTTP/1.1\r\n");
+            while line != "\r\n" {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line)?, 0);
+            }
+            seen.send(()).map_err(io::Error::other)?;
+            held.recv_timeout(TIMEOUT).map_err(io::Error::other)?;
+            socket.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: 6\r\n\r\nGIF89a",
+            )
+        });
+
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = crate::engine::Engine::open(Path::new(&library))?;
+        let mut owner = engine.session()?;
+        let mut other = engine.session()?;
+        let root_url = format!("http://93.184.216.34:{}", address.port());
+        let url = format!("{root_url}/image.gif");
+        let request = json!({"kind":"image","url":url,"documentURL":format!("{root_url}/page")});
+        let options = TransferOptions {
+            body_limit: 64,
+            deadline: Instant::now() + TIMEOUT,
+            background: true,
+            worker: || {
+                FIXTURE_WORKER
+                    .get()
+                    .ok_or_else(|| "missing loopback worker".into())
+            },
+        };
+        let generation = 7;
+        let mut job = TransferJob::start(
+            &mut owner,
+            generation,
+            "subresource",
+            request.clone(),
+            options,
+        )?;
+        assert!(job.next(&mut other, generation).is_err());
+        assert!(job.next(&mut owner, generation + 1).is_err());
+        assert!(requested.try_recv().is_err());
+
+        let TransferStep::Wire(effect) = job.next(&mut owner, generation)? else {
+            return Err("image transfer has no network effect".into());
+        };
+        let key = effect.key;
+        let mut pending = pin!(effect.run());
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut request_observed = false;
+        while Instant::now() < options.deadline {
+            assert!(pending.as_mut().poll(&mut cx).is_pending());
+            if requested.try_recv().is_ok() {
+                request_observed = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            request_observed,
+            "loopback server never received the image request"
+        );
+        let scene = owner.call("<p>ready</p>", &json!({"op":"inspect"}), [320, 200])?;
+        assert!(
+            scene.is_object(),
+            "the owner can inspect while its image body is held"
+        );
+        assert!(pending.as_mut().poll(&mut cx).is_pending());
+        release.send(())?;
+
+        let reply = loop {
+            if let Poll::Ready(reply) = pending.as_mut().poll(&mut cx) {
+                break reply;
+            }
+            assert!(Instant::now() < options.deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        let head = reply.head.clone();
+        let bytes = reply.bytes.clone();
+        let misplaced = |key| WireReply {
+            key,
+            head: head.clone(),
+            bytes: bytes.clone(),
+        };
+        assert!(
+            job.answer(&mut owner, generation + 1, misplaced(key))
+                .is_err()
+        );
+        assert!(job.answer(&mut other, generation, misplaced(key)).is_err());
+        let stale_step = WireKey {
+            step: key.step - 1,
+            ..key
+        };
+        assert!(
+            job.answer(&mut owner, generation, misplaced(stale_step))
+                .is_err()
+        );
+        let wrong_tab = WireKey {
+            owner: DocumentOwner::new(&other, generation),
+            ..key
+        };
+        assert!(
+            job.answer(&mut owner, generation, misplaced(wrong_tab))
+                .is_err()
+        );
+        job.answer(&mut owner, generation, reply)?;
+        assert!(job.next(&mut owner, generation + 1).is_err());
+        let TransferStep::Done(transfer) = job.next(&mut owner, generation)? else {
+            return Err("the image effect did not finish".into());
+        };
+        assert_eq!(transfer.fetched.url, url);
+        assert_eq!(transfer.fetched.content_type, "image/gif");
+        assert_eq!(transfer.fetched.bytes, b"GIF89a");
+        server.join().expect("held image fixture panicked")?;
+
+        let mut abandoned =
+            TransferJob::start(&mut owner, generation, "subresource", request, options)?;
+        let TransferStep::Wire(effect) = abandoned.next(&mut owner, generation)? else {
+            return Err("the second image has no network effect".into());
+        };
+        let key = effect.key;
+        drop(effect);
+        assert!(abandoned.cancel(&mut other, generation).is_err());
+        assert!(abandoned.cancel(&mut owner, generation + 1).is_err());
+        abandoned.cancel(&mut owner, generation)?;
+        assert!(
+            abandoned
+                .answer(&mut owner, generation, misplaced(key))
+                .is_err()
+        );
+        assert!(abandoned.next(&mut owner, generation).is_err());
+        Ok(())
+    }
 
     #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE and FOAFNAUT_TEST_STREAM_ENGINE to the native fixtures"]
