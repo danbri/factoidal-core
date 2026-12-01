@@ -76,6 +76,13 @@ LAUNCHER
 chmod 755 "$stage/foafnaut"
 
 if [[ $extension == dylib ]]; then
+  # Deno's standalone Mach-O app stores its embedded program in this section.
+  load_commands=$(xcrun otool -l "$stage/foafnaut-native-desktop" \
+    "$stage/libweb-render.dylib" "$stage/libnative-window.dylib")
+  if awk '$1 == "sectname" && $2 == "d3n0l4nd" { found = 1 } END { exit !found }' <<<"$load_commands"; then
+    echo 'A Deno standalone binary cannot be packaged as native Foafnaut' >&2
+    exit 1
+  fi
   app='Foafnaut Native.app'
   contents="$stage/$app/Contents"
   mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Resources"
