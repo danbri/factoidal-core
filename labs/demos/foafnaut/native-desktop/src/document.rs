@@ -167,18 +167,30 @@ impl LocalFile {
     }
 
     pub fn read(&self, engine: &Engine, can_save: bool) -> Result<Document> {
+        self.read_at(engine, can_save, &self.url)
+    }
+
+    pub fn read_at(&self, engine: &Engine, can_save: bool, url: &str) -> Result<Document> {
         let mut session = engine.session()?;
-        let plan = session.call("", &json!({"op":"nativeEpubLimit","url":self.url}), [1, 1])?;
-        let epub_limit = plan["limit"].as_u64();
-        let bytes = read_selected_file(&self.path, epub_limit.unwrap_or(SOURCE_LIMIT))?;
-        if epub_limit.is_some() {
+        let plan = session.call(
+            "",
+            &json!({"op":"nativeEpubPlan","archive":self.url,"url":url}),
+            [1, 1],
+        )?;
+        if let Some(limit) = plan["limit"].as_u64() {
+            let chapter = plan["chapter"].as_u64().ok_or("missing EPUB chapter")?;
+            let bytes = read_selected_file(&self.path, limit)?;
             let reply = session.call(
                 &STANDARD.encode(&bytes),
-                &json!({"op":"epubReader","allChapters":true}),
+                &json!({"op":"epubReader","epubChapter":chapter}),
                 [1, 1],
             )?;
-            return Ok(Document::internal(local_source(&reply)?, self.url.clone()));
+            return Ok(Document::internal(local_source(&reply)?, url.to_owned()));
         }
+        if self.url != url {
+            return Err("selected path does not match its history URL".into());
+        }
+        let bytes = read_selected_file(&self.path, SOURCE_LIMIT)?;
 
         let decoded = engine.decode_document(&bytes, "")?;
         if u64::try_from(decoded.source.len())? > SOURCE_LIMIT {
