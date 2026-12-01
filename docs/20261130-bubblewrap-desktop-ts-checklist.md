@@ -195,6 +195,22 @@ The host-contract theorems cover the declared capabilities in the current target
 
 ## 1 December parity previews
 
+The everyday controls audit used the exact public 0.39.0 Linux archive
+`79361b6b828c` with its published SHA-256. The visible X11 replays passed
+typed address, ordinary link, Back, Forward, same-URL Reload, address
+clipboard, Home, Settings, Find, Console, saved lists after restart and
+private downloads. The corrected same-package tab replay passed open,
+pointer and keyboard selection, live label and title, active close,
+independent scroll and shifted links, per-tab Back and Forward, and
+last-tab window exit. On Apple Silicon, the exact signed package passed
+23 installed probes. The Mac probes exercised native actions through
+the engine and host. Physical Mac input was outside those runs.
+[Window navigation](https://github.com/danbri/factoidal-builds/actions/runs/46539279269/job/142274474887) ·
+[Address and history](https://github.com/danbri/factoidal-builds/actions/runs/46541262001/job/142280250789) ·
+[Saved lists and downloads](https://github.com/danbri/factoidal-builds/actions/runs/46540236794/job/142276701851) ·
+[Tabs](https://github.com/danbri/factoidal-builds/actions/runs/46582469939/job/142420175398) ·
+[Mac installed probes](https://github.com/danbri/factoidal-builds/actions/runs/46540236702/job/142276701918)
+
 The signed Apple Silicon preview `0eb20528f4f6` passed 60 tests with its matching renderer, including exact stylesheet imports, byte decoding, keyboard scroll, zoom, history and page Fetch/XHR loopback. Linux built the same source and passed 30 exact installed probes and both paint limits. Direct X11 stalled before first presentation. One Weston run displayed the page and both block colours before the fixture stopped at pixel location. The next Weston run stalled before the first frame and retained a black capture. Visible cancellation and Back are still open on this exact package. [Mac package](https://github.com/danbri/factoidal-builds/actions/runs/46548012938) · [Linux package](https://github.com/danbri/factoidal-builds/actions/runs/46548082664) · [Visible Weston frames](https://github.com/danbri/factoidal-builds/actions/runs/46553926877) · [Stalled Weston capture](https://github.com/danbri/factoidal-builds/actions/runs/46554961870/artifacts/15442687377)
 
 One headless Mac pass compared signed 0.39.0 and the signed first preview over the public network. These are elapsed times through completed scene preparation on changing public pages. They leave visible first paint, scroll and input latency unmeasured.
