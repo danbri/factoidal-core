@@ -72,7 +72,7 @@ export async function installNative({ channel = 'pinned', env = process.env, hom
   const target = nativePlatform(os, cpu);
   if (!target) {
     throw new Error(os === 'darwin'
-      ? 'the native engine for macOS comes with the foafnaut app (npx -p @factoidal/core foafnaut --update); Textnaut finds it there.'
+      ? 'the native engine for macOS comes with the foafnaut app (npx -p @factoidal/core foafnaut --deno --update); Textnaut finds it there.'
       : `there is no native engine for ${os} ${cpu}; Textnaut uses the Wasm engine.`);
   }
   const choice = await nativeChoice(target, { channel, fetchImpl, thePin, env });

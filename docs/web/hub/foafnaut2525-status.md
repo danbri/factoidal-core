@@ -6,9 +6,9 @@ layout: hub.njk
 
 # foafnaut2525 project status
 
-## 0.39.0 source cut
+## Foafnaut 0.39.0
 
-30 November 2026. Foafnaut adds BubbleWrap, an optional native desktop host for Apple Silicon and Linux x86-64. The 9254 preview passed 23 installed Apple Silicon probes and visible Linux checks for live tab titles and browser controls. Publication and the release-build comparison are pending. [Apple Silicon evidence](https://github.com/danbri/factoidal-builds/actions/runs/46522152314/artifacts/15427253523) and [Linux evidence](https://github.com/danbri/factoidal-builds/actions/runs/46515748948).
+BubbleWrap ships for [Apple Silicon](https://github.com/danbri/factoidal-builds/releases/tag/build-79361b6b828c-foafnaut-native-darwin-arm64) and [Linux x86-64](https://github.com/danbri/factoidal-builds/releases/tag/build-79361b6b828c-foafnaut-native-linux-x86_64).
 
 ## 8 November snapshot
 
