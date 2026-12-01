@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Assert visible native X11 navigation over the isolated HTTPS fixture."""
+"""Assert visible native navigation over the isolated HTTPS fixture."""
 
 import argparse
 from collections import Counter
+from contextlib import ExitStack
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 from urllib.parse import urljoin, urlsplit
@@ -37,7 +39,7 @@ def shown_x11_frame(log, url, after):
     if frame is None:
         return None
     if (frame["width"], frame["height"]) != (WIDTH, HEIGHT):
-        raise RuntimeError("The fixture expects a 480 × 240 X11 backing surface")
+        raise RuntimeError("The fixture expects a 480 × 240 backing surface")
     return frame["frame"]
 
 
@@ -75,9 +77,9 @@ def second_page_visible(window, top):
     return data is not None and second_page_matches(data, WIDTH, 3, top)
 
 
-def first_page(host, log, first_url):
+def first_page(host, log, first_url, output_window=None):
     first = wait_for(host, "first HTTPS frame", lambda: shown_x11_frame(log, first_url, 0))
-    window = wait_for(host, "Foafnaut window", lambda: visible_window(host))
+    window = output_window or wait_for(host, "Foafnaut window", lambda: visible_window(host))
     try:
         top = wait_for(host, "red linked stylesheet and blue image pixels", lambda: first_page_top(window))
     except RuntimeError as error:
@@ -102,8 +104,8 @@ def check(host, log, first_url, browser):
     print(f"PASS: native HTTPS stylesheet, image, click and Back at frames {first}, {second}, {back}")
 
 
-def check_cancel_click(host, log, first_url):
-    first, window, top = first_page(host, log, first_url)
+def check_cancel_click(host, log, first_url, output_window):
+    first, window, top = first_page(host, log, first_url, output_window)
     allowed_url = urljoin(first_url, "second.html")
     cancelled_url = urljoin(first_url, "second.html?cancelled-click")
 
@@ -134,8 +136,44 @@ def check_cancel_click(host, log, first_url):
                     lambda: shown_x11_frame(log, first_url, second))
     if shown_x11_frame(log, cancelled_url, first) is not None:
         raise RuntimeError("A frame presented the cancelled link destination")
-    print(f"PASS: primary click cancellation, ordinary link and Back at frames "
+    backend = "native Wayland" if output_window else "native X11"
+    print(f"PASS: {backend} primary click cancellation, ordinary link and Back at frames "
           f"{first}, {acknowledged}, {second}, {back}")
+
+
+def stop(program):
+    if program.poll() is None:
+        program.terminate()
+        try:
+            program.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            program.kill()
+
+
+def weston_output(resources, directory):
+    # The outer X server supplies pointer input and captures Pixman's output.
+    # Foafnaut receives only the Wayland socket and presents to Weston.
+    socket = "foafnaut-click-test"
+    socket_path = Path(os.environ["XDG_RUNTIME_DIR"]) / socket
+    log = directory / "weston.log"
+    output = resources.enter_context(log.open("wb"))
+    weston = resources.enter_context(subprocess.Popen(
+        ["weston", "--backend=x11", "--shell=kiosk", "--renderer=pixman", "--no-config",
+         f"--socket={socket}", f"--width={WIDTH}", f"--height={HEIGHT}", "--idle-time=0"],
+        stdout=output, stderr=subprocess.STDOUT,
+    ))
+    resources.callback(stop, weston)
+
+    def ready():
+        if not socket_path.is_socket():
+            return None
+        outputs = re.findall(r"x11 output [0-9]+x[0-9]+, window id ([0-9]+)",
+                             log.read_text(errors="replace"))
+        if len(outputs) > 1:
+            raise RuntimeError(f"Expected one Weston output, found {outputs}")
+        return outputs[0] if outputs else None
+
+    return socket, wait_for(weston, "Weston socket and composited output", ready)
 
 
 def main():
@@ -144,34 +182,41 @@ def main():
     parser.add_argument("first_url", help="HTTPS URL of the controlled fixture page")
     parser.add_argument("--browser", action="store_true", help="exercise the window with address chrome")
     parser.add_argument("--cancel-click", action="store_true", help="exercise primary click cancellation in browser chrome")
+    parser.add_argument("--wayland-cancel-click", action="store_true", help="use the sealed Weston output for click cancellation")
     args = parser.parse_args()
     if urlsplit(args.first_url).scheme != "https":
         parser.error("the first page must use HTTPS")
     if not os.environ.get("DISPLAY"):
         parser.error("run inside a separate X11 display, for example with xvfb-run -a")
     bundle = args.bundle.resolve()
-    browser = args.browser or args.cancel_click
-    with tempfile.TemporaryDirectory(prefix="foafnaut-https-log-") as directory:
-        log = Path(directory) / "host.log"
-        with log.open("wb") as output, subprocess.Popen(
-            [bundle / "foafnaut-native-desktop", bundle / "libweb-render.so", "--window",
-             bundle / "libnative-window.so", "--browser" if browser else "--url", args.first_url],
-            env={**os.environ, "FOAFNAUT_NATIVE_PERF": "1", "SDL_VIDEODRIVER": "x11"},
-            stdout=output, stderr=subprocess.STDOUT,
-        ) as host:
-            try:
-                if args.cancel_click:
-                    check_cancel_click(host, log, args.first_url)
-                else:
-                    check(host, log, args.first_url, browser)
-            except (RuntimeError, subprocess.SubprocessError) as error:
-                parser.exit(1, f"{error}\n{log.read_text(errors='replace')}")
-            finally:
-                host.terminate()
-                try:
-                    host.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    host.kill()
+    cancel_click = args.cancel_click or args.wayland_cancel_click
+    browser = args.browser or cancel_click
+    with ExitStack() as resources:
+        directory = Path(resources.enter_context(tempfile.TemporaryDirectory(prefix="foafnaut-https-log-")))
+        log = directory / "host.log"
+        try:
+            env = {**os.environ, "FOAFNAUT_NATIVE_PERF": "1", "SDL_VIDEODRIVER": "x11"}
+            output_window = None
+            if args.wayland_cancel_click:
+                socket, output_window = weston_output(resources, directory)
+                env.pop("DISPLAY", None)
+                env.pop("WAYLAND_SOCKET", None)
+                env.update(SDL_VIDEODRIVER="wayland", WAYLAND_DISPLAY=socket)
+            output = resources.enter_context(log.open("wb"))
+            host = resources.enter_context(subprocess.Popen(
+                [bundle / "foafnaut-native-desktop", bundle / "libweb-render.so", "--window",
+                 bundle / "libnative-window.so", "--browser" if browser else "--url", args.first_url],
+                env=env, stdout=output, stderr=subprocess.STDOUT,
+            ))
+            resources.callback(stop, host)
+            if cancel_click:
+                check_cancel_click(host, log, args.first_url, output_window)
+            else:
+                check(host, log, args.first_url, browser)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            logs = "\n".join(path.read_text(errors="replace")
+                             for path in (directory / "weston.log", log) if path.exists())
+            parser.exit(1, f"{error}\n{logs}")
 
 
 if __name__ == "__main__":

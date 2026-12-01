@@ -1,6 +1,8 @@
 FROM docker.io/library/ubuntu:24.04
+ARG WITH_WESTON=false
 RUN apt-get update -qq \
  && apt-get install -qy --no-install-recommends \
       ca-certificates imagemagick iproute2 libcurl4t64 libsdl2-2.0-0 libvulkan1 \
       mesa-vulkan-drivers openssl python3 xauth xdotool xvfb \
+ && if [ "$WITH_WESTON" = true ]; then apt-get install -qy --no-install-recommends weston; fi \
  && rm -rf /var/lib/apt/lists/*

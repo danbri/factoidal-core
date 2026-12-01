@@ -20,3 +20,8 @@ Python can find the sibling replay helper.
 The existing HTTPS fixture invocations exercise their original pages. This
 replay covers the primary button. Modifier activation needs separate evidence
 from the browser and script event paths.
+
+Use `--wayland-cancel-click` to run the same assertions through the proven
+Weston kiosk route. Foafnaut connects directly to the Wayland socket. The
+test sends input to and captures Weston's Pixman output through the outer
+X server. The Wayland result is recorded separately from direct X11.

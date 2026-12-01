@@ -2,8 +2,8 @@
 # Exercise the existing Linux x86-64 package in a sealed Docker container.
 set -euo pipefail
 
-if [[ $# != 1 && ( $# != 2 || ( $2 != --browser && $2 != --cancel-click ) ) ]]; then
-  echo "Usage: $0 LINUX_X86_64_ARCHIVE [--browser | --cancel-click]" >&2
+if [[ $# != 1 && ( $# != 2 || ( $2 != --browser && $2 != --cancel-click && $2 != --wayland-cancel-click ) ) ]]; then
+  echo "Usage: $0 LINUX_X86_64_ARCHIVE [--browser | --cancel-click | --wayland-cancel-click]" >&2
   exit 2
 fi
 
@@ -15,7 +15,12 @@ test -f "$directory/$archive"
 
 image=foafnaut-https-acceptance:ubuntu24
 fixture="$desktop/fixtures/https-acceptance"
-docker build --platform linux/amd64 -f "$fixture/Containerfile" -t "$image" "$fixture"
+build_options=()
+if [[ ${1:-} == --wayland-cancel-click ]]; then
+  image=foafnaut-https-acceptance:ubuntu24-wayland
+  build_options+=(--build-arg WITH_WESTON=true)
+fi
+docker build --platform linux/amd64 -f "$fixture/Containerfile" -t "$image" "${build_options[@]}" "$fixture"
 tar --format=ustar -cf - \
   -C "$directory" "$archive" \
   -C "$desktop" run-https-acceptance-isolated.sh smoke-linux-https-acceptance.py https_acceptance.py \
