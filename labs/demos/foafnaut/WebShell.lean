@@ -1640,7 +1640,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   "<p>The Lean TLS choices require entering <code>" ++ Net.TlsSetting.confirmText ++ "</code>.</p>" ++
   "<label>Lean TLS confirmation <input type=\"text\" disabled></label></fieldset>" ++
   "<!--foafnaut:tor-note--><p>Tor is off in this build.</p>" ++ storage ++ browsingData ++
-  (if profile then searchChoices else "") ++ "</main></html>"
+  searchChoices ++ "</main></html>"
 
 #guard (desktopSettingsHTML {nativeRustls := true} true "next" []).contains "href=\"foafnaut:bookmarks\""
 #guard !(desktopSettingsHTML {nativeRustls := true} false "next" []).contains "href=\"foafnaut:history\""

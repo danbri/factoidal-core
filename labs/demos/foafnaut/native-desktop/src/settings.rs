@@ -94,21 +94,26 @@ pub fn apply(
     html: &mut Cow<'static, str>,
     effect: Value,
 ) {
-    let Some(profile) = profile else {
-        return;
-    };
     let refresh = effect["refreshSettings"] == true;
     let result = (|| -> Result<()> {
-        let mut answer = profile.transact(page, effect)?;
-        let theme = answer["shell"]["theme"].take();
-        if theme.is_string() {
-            preferences.theme = theme;
-        }
-        if let Value::String(search) = answer["search"].take() {
-            preferences.search = search;
+        if let Some(profile) = profile {
+            let mut answer = profile.transact(page, effect)?;
+            let theme = answer["shell"]["theme"].take();
+            if theme.is_string() {
+                preferences.theme = theme;
+            }
+            if let Value::String(search) = answer["search"].take() {
+                preferences.search = search;
+            }
+        } else if effect["action"] == "search"
+            && let Some(search) = effect["argument"].as_str()
+        {
+            preferences.search = search.to_owned();
+        } else {
+            return Ok(());
         }
         if refresh {
-            *html = source(page, true, preferences)?.into();
+            *html = source(page, profile.is_some(), preferences)?.into();
         }
         Ok(())
     })();

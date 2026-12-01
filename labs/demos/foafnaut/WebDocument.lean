@@ -1551,13 +1551,13 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
           let url := str t "url"; let title := str t "title"
           if !url.isEmpty && WebState.matchesWords words url title then some ("Open tab", url, title) else none
       | _ => []
-    let (localFound, search) ← match request.field? "snapshot" with
+    let (localFound, savedSearch) ← match request.field? "snapshot" with
       | some (.string snapshot) => WebState.profileSearch words snapshot
-      | _ => pure (WebState.searchFoundOf words request, str request "search")
+      | _ => pure (WebState.searchFoundOf words request, "")
     let found := tabs.take WebState.maxFound ++ localFound
     let stateOn := request.field? "state" == some (.bool true)
     return some (JSON.Json.object [("title",.string (words ++ " (search)")),
-      ("source",.string (WebShell.searchPage words found stateOn search))]).toString
+      ("source",.string (WebShell.searchPage words found stateOn (str request "search" savedSearch)))]).toString
   if op == "searchChoices" then
     return some (JSON.Json.object [("html",.string (WebShell.searchChoicesHTML (str request "setting")))]).toString
   if op == "searchSetting" then

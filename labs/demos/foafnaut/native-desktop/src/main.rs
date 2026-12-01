@@ -1088,6 +1088,7 @@ async fn load_page<'a>(
     destination: navigation::Destination,
     profile: Option<ProfileStore>,
     edit_context: Option<(String, String)>,
+    preferences: Option<settings::Preferences>,
     viewport: Option<Viewport>,
 ) -> Result<Navigation<LoadedPage<'a>>, Box<dyn Error>> {
     let mut session = engine.session()?;
@@ -1103,7 +1104,8 @@ async fn load_page<'a>(
             )
         }
         Some("settings") => {
-            let (preferences, _) = settings::read_window(&mut session, profile.as_ref());
+            let preferences = preferences
+                .unwrap_or_else(|| settings::read_window(&mut session, profile.as_ref()).0);
             Document::internal(
                 settings::source(&mut session, profile.is_some(), &preferences)?,
                 destination.url.clone(),
@@ -1113,6 +1115,9 @@ async fn load_page<'a>(
             let mut request = json!({"op":"searchPage","url":destination.url});
             if let Some(tabs) = destination.search_tabs.as_deref() {
                 request["tabs"] = tabs.clone();
+            }
+            if let Some(preferences) = preferences {
+                request["search"] = json!(preferences.search);
             }
             let reply = match profile {
                 Some(store) => store.search(&mut session, request)?,
@@ -1208,6 +1213,13 @@ fn begin_navigation<'a>(
         .as_ref()
         .map(|_| (committed.to_owned(), title.to_owned()));
     let profile = destination.page.as_ref().and(profile).cloned();
+    let preferences = match destination.page.as_deref() {
+        Some("settings" | "search") => Some(settings::Preferences {
+            theme: browser.theme.clone(),
+            search: browser.search_provider.clone(),
+        }),
+        _ => None,
+    };
     Ok(PendingPage {
         serial,
         load: Box::pin(load_page(
@@ -1215,6 +1227,7 @@ fn begin_navigation<'a>(
             destination,
             profile,
             edit_context,
+            preferences,
             Some(viewport),
         )),
     })
@@ -1407,6 +1420,7 @@ fn apply_tab_intent<'a>(
     tab: navigation::TabIntent,
     viewport: Viewport,
     profile: Option<&ProfileStore>,
+    preferences: &settings::Preferences,
 ) -> Result<Option<usize>, Box<dyn Error>> {
     use navigation::TabChange;
     let next = match tab.change {
@@ -1414,23 +1428,23 @@ fn apply_tab_intent<'a>(
         TabChange::Open { active } => {
             let blank = Document::embedded("", document::BLANK_URL);
             let mut open = Tab::new(engine, engine.session()?, blank, Some(0), true, viewport)?;
-            if let Some(initial) = tabs.first().and_then(|tab| tab.browser.as_ref())
-                && let Some(browser) = &mut open.browser
-            {
-                browser.home.clone_from(&initial.home);
-            }
-            if let Some(destination) = tab.destination
-                && let Some(browser) = &mut open.browser
-            {
-                open.pending = Some(begin_navigation(
-                    engine,
-                    &mut open.page,
-                    browser,
-                    (&open.document.url, &open.title),
-                    profile,
-                    destination,
-                    viewport,
-                )?);
+            if let Some(browser) = &mut open.browser {
+                if let Some(initial) = tabs.first().and_then(|tab| tab.browser.as_ref()) {
+                    browser.home.clone_from(&initial.home);
+                }
+                browser.theme.clone_from(&preferences.theme);
+                browser.search_provider.clone_from(&preferences.search);
+                if let Some(destination) = tab.destination {
+                    open.pending = Some(begin_navigation(
+                        engine,
+                        &mut open.page,
+                        browser,
+                        (&open.document.url, &open.title),
+                        profile,
+                        destination,
+                        viewport,
+                    )?);
+                }
             }
             tabs.push(open);
             active
@@ -2514,7 +2528,14 @@ fn show_document<'a>(
                 TabChange::CloseWindow => false,
             };
             tabs[active].switch_away();
-            let Some(next) = apply_tab_intent(engine, &mut tabs, tab, viewport, profile.as_ref())?
+            let Some(next) = apply_tab_intent(
+                engine,
+                &mut tabs,
+                tab,
+                viewport,
+                profile.as_ref(),
+                &preferences,
+            )?
             else {
                 return Ok(());
             };
@@ -3096,7 +3117,7 @@ mod tests {
         assert_eq!(destination.page.as_deref(), Some("about"));
         let version = session.call("", &build_request("engineBuild"), [1, 1])?;
         let Navigation::Page(mut loaded) =
-            pollster::block_on(load_page(&engine, destination, None, None, None))?
+            pollster::block_on(load_page(&engine, destination, None, None, None, None))?
         else {
             return Err("About returned a download".into());
         };
@@ -3753,7 +3774,7 @@ throw new Error('startup fixture');
         );
 
         let Navigation::Page(mut loaded) =
-            pollster::block_on(load_page(&engine, destination, None, None, None))?
+            pollster::block_on(load_page(&engine, destination, None, None, None, None))?
         else {
             return Err("search returned a download".into());
         };
@@ -3842,7 +3863,7 @@ throw new Error('startup fixture');
         assert_eq!(typed["url"], destination.url);
 
         let Navigation::Page(mut loaded) =
-            pollster::block_on(load_page(&engine, destination, None, None, None))?
+            pollster::block_on(load_page(&engine, destination, None, None, None, None))?
         else {
             return Err("Settings returned a file download".into());
         };
@@ -4676,6 +4697,7 @@ throw new Error('startup fixture');
                 intent.expect("tab click"),
                 viewport,
                 None,
+                &settings::Preferences::default(),
             )?;
             assert_eq!(actual, Some(index));
             sync_tab_strip(&mut tabs, index);
@@ -4760,8 +4782,15 @@ throw new Error('startup fixture');
         // Click the existing plus control at the end of a single, wide tab.
         assert!(send(&mut tabs[0], pointer(2, 192, 12))?.is_none());
         let open = send(&mut tabs[0], pointer(4, 192, 12))?.expect("new-tab click");
-        let active =
-            apply_tab_intent(&engine, &mut tabs, open, viewport, None)?.expect("window still open");
+        let active = apply_tab_intent(
+            &engine,
+            &mut tabs,
+            open,
+            viewport,
+            None,
+            &settings::Preferences::default(),
+        )?
+        .expect("window still open");
         assert_eq!(active, 1);
         assert_eq!(tabs[1].document.url, document::BLANK_URL);
         let shell = tabs[1].browser.as_ref().unwrap().shell().unwrap();
@@ -4774,8 +4803,15 @@ throw new Error('startup fixture');
         // Select the already loaded tab. Its own document, title and history remain live.
         assert!(send(&mut tabs[1], pointer(2, 24, 12))?.is_none());
         let select = send(&mut tabs[1], pointer(4, 24, 12))?.expect("select by click");
-        let active = apply_tab_intent(&engine, &mut tabs, select, viewport, None)?
-            .expect("window still open");
+        let active = apply_tab_intent(
+            &engine,
+            &mut tabs,
+            select,
+            viewport,
+            None,
+            &settings::Preferences::default(),
+        )?
+        .expect("window still open");
         assert_eq!(active, 0);
         assert_eq!(tabs[0].document.url, "https://example.org/");
         publish(&mut tabs, active)?;
@@ -4811,8 +4847,15 @@ throw new Error('startup fixture');
             background.destination.as_ref().unwrap().url,
             "https://example.net/"
         );
-        let active = apply_tab_intent(&engine, &mut tabs, background, viewport, None)?
-            .expect("window still open");
+        let active = apply_tab_intent(
+            &engine,
+            &mut tabs,
+            background,
+            viewport,
+            None,
+            &settings::Preferences::default(),
+        )?
+        .expect("window still open");
         assert_eq!(active, 0);
         assert!(tabs[2].pending.is_some());
         assert!(tabs[0].pending.is_none());
@@ -4820,18 +4863,40 @@ throw new Error('startup fixture');
         // Clicking the active tab's close control selects its right-hand neighbour.
         assert!(send(&mut tabs[0], pointer(2, 170, 12))?.is_none());
         let close = send(&mut tabs[0], pointer(4, 170, 12))?.expect("close tab click");
-        let active = apply_tab_intent(&engine, &mut tabs, close, viewport, None)?
-            .expect("window still open");
+        let active = apply_tab_intent(
+            &engine,
+            &mut tabs,
+            close,
+            viewport,
+            None,
+            &settings::Preferences::default(),
+        )?
+        .expect("window still open");
         assert_eq!(active, 0);
         assert_eq!(tabs[0].document.url, document::BLANK_URL);
         assert!(tabs[1].pending.is_some());
         publish(&mut tabs, active)?;
         let close = send(&mut tabs[0], command(11))?.expect("close second tab command");
-        apply_tab_intent(&engine, &mut tabs, close, viewport, None)?.expect("window still open");
+        apply_tab_intent(
+            &engine,
+            &mut tabs,
+            close,
+            viewport,
+            None,
+            &settings::Preferences::default(),
+        )?
+        .expect("window still open");
         publish(&mut tabs, 0)?;
         let open = send(&mut tabs[0], command(10))?.expect("new tab command");
-        let active =
-            apply_tab_intent(&engine, &mut tabs, open, viewport, None)?.expect("window still open");
+        let active = apply_tab_intent(
+            &engine,
+            &mut tabs,
+            open,
+            viewport,
+            None,
+            &settings::Preferences::default(),
+        )?
+        .expect("window still open");
         assert_eq!(active, 1);
         publish(&mut tabs, active)?;
         let cycle = if cfg!(target_os = "macos") {
@@ -4850,15 +4915,40 @@ throw new Error('startup fixture');
             }
         };
         let select = send(&mut tabs[active], cycle)?.expect("Control-Tab command");
-        let active = apply_tab_intent(&engine, &mut tabs, select, viewport, None)?
-            .expect("window still open");
+        let active = apply_tab_intent(
+            &engine,
+            &mut tabs,
+            select,
+            viewport,
+            None,
+            &settings::Preferences::default(),
+        )?
+        .expect("window still open");
         assert_eq!(active, 0);
         publish(&mut tabs, active)?;
         let close = send(&mut tabs[0], command(11))?.expect("close tab command");
-        apply_tab_intent(&engine, &mut tabs, close, viewport, None)?.expect("window still open");
+        apply_tab_intent(
+            &engine,
+            &mut tabs,
+            close,
+            viewport,
+            None,
+            &settings::Preferences::default(),
+        )?
+        .expect("window still open");
         publish(&mut tabs, 0)?;
         let close = send(&mut tabs[0], command(11))?.expect("last-tab close command");
-        assert!(apply_tab_intent(&engine, &mut tabs, close, viewport, None)?.is_none());
+        assert!(
+            apply_tab_intent(
+                &engine,
+                &mut tabs,
+                close,
+                viewport,
+                None,
+                &settings::Preferences::default()
+            )?
+            .is_none()
+        );
         Ok(())
     }
 }
