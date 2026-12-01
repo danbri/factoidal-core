@@ -1520,6 +1520,7 @@ fn show_document<'a>(
         }
         let mut tab_intent = None;
         let mut submission = None;
+        let mut allowed_link = None;
         while tab_intent.is_none()
             && let Some(mut event) = deferred_input.take().or_else(|| window.next())
         {
@@ -1869,6 +1870,10 @@ fn show_document<'a>(
                     queued_releases.push(event.time);
                 }
             }
+            // The page's click dispatch in Lean authorises the default link action.
+            if turn["clickDefault"] == true {
+                allowed_link = click_action;
+            }
             if let Some(nav) = turn
                 .as_object_mut()
                 .and_then(|object| object.remove("navigate"))
@@ -1876,32 +1881,20 @@ fn show_document<'a>(
                 submission = Some((nav, matches!(kind, "down" | "up")));
                 break;
             }
-            // The page's click dispatch in Lean authorises the default link action.
-            if turn["clickDefault"] == true
-                && let Some(browser) = browser.as_mut()
-            {
-                match click_action {
-                    Some(navigation::LinkAction::Navigate(destination)) => {
-                        *pending = Some(begin_navigation(
-                            engine,
-                            page,
-                            browser,
-                            (&document.url, title),
-                            profile.as_ref(),
-                            destination,
-                            viewport,
-                        )?);
-                        dirty = true;
-                    }
-                    Some(navigation::LinkAction::Tab(tab)) => tab_intent = Some(tab),
-                    _ => {}
-                }
+            if allowed_link.is_some() {
+                break;
             }
         }
-        if let Some((nav, activated)) = submission
+        if (submission.is_some() || allowed_link.is_some())
             && let Some(browser) = browser.as_mut()
         {
-            match browser.form_input(page, &document.url, &document.base_url, nav, activated)? {
+            let action = match submission {
+                Some((nav, activated)) => browser
+                    .form_input(page, &document.url, &document.base_url, nav, activated)?
+                    .or(allowed_link),
+                None => allowed_link,
+            };
+            match action {
                 Some(navigation::LinkAction::Navigate(destination)) => {
                     *pending = Some(begin_navigation(
                         engine,
