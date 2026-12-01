@@ -735,6 +735,7 @@ struct FrameDetails<'a> {
     diagnostics: bool,
     link_frame: Option<u64>,
     scroll_command: Option<u64>,
+    splash: Option<(u64, bool)>,
 }
 
 fn frame_with_shell(
@@ -748,6 +749,9 @@ fn frame_with_shell(
 ) -> Result<Value, Box<dyn Error>> {
     prepare_fonts(page, document, commands, viewport, shell.as_ref())?;
     let mut request = json!({"url":document.url,"commands":commands,"checks":false});
+    if let Some((ms, reduced)) = details.splash {
+        request["splash"] = json!({"ms": ms, "reduce": reduced});
+    }
     if details.diagnostics {
         request["diagnostics"] = json!(true);
     }
@@ -1792,6 +1796,7 @@ fn show_document<'a>(
     let mut trackpad = trackpad::Trackpad::default();
     let mut deferred_input = None;
     let mut find = WindowFind::default();
+    let mut startup_splash = chrome.then(|| (window.reduced_motion(), None::<Instant>));
     let mut closed_tabs = Vec::new();
     let mut accessibility = window
         .accessibility_wanted()
@@ -1912,6 +1917,10 @@ fn show_document<'a>(
                 });
             let motion = wheel_motion.take();
             let scroll_command = scroll_command.take();
+            let splash = startup_splash.map(|(reduced, started)| {
+                let elapsed = started.map_or(0, |at| at.elapsed().as_millis());
+                (u64::try_from(elapsed).unwrap_or(u64::MAX), reduced)
+            });
             let frame_answer = if let Some(view) = &mut console.view {
                 let shell = shell.map(|mut shell| {
                     shell["scroll"] = json!(view.scroll);
@@ -1926,6 +1935,7 @@ fn show_document<'a>(
                     motion,
                     FrameDetails {
                         scroll_command,
+                        splash,
                         ..FrameDetails::default()
                     },
                 )?
@@ -1945,6 +1955,7 @@ fn show_document<'a>(
                         diagnostics: chrome && !console.inspected,
                         link_frame: browser.as_ref().map(navigation::Browser::link_frame),
                         scroll_command,
+                        splash,
                     },
                 )?
             };
@@ -1972,11 +1983,19 @@ fn show_document<'a>(
                 }
             }
             let link_frame = frame_answer["nativeLinkFrame"].as_u64().unwrap_or(0);
+            let splash_drawn = splash.is_some() && frame_answer["nativeSplash"] == true;
             let scene: Scene = serde_json::from_value(frame_answer)?;
             let prepared_at = frame_start
                 .filter(|_| queued_wheel.is_some())
                 .map(|_| Instant::now());
             let presented = gpu.present(engine, scene)?;
+            if presented && let Some((_, started)) = startup_splash.as_mut() {
+                if splash_drawn {
+                    started.get_or_insert_with(Instant::now);
+                } else {
+                    startup_splash = None;
+                }
+            }
             if presented && let Some(browser) = browser.as_mut() {
                 browser.shown(link_frame, size);
                 if console.view.is_none()
@@ -2062,7 +2081,7 @@ fn show_document<'a>(
         } else {
             wait
         };
-        let wait = if pending.is_some() {
+        let wait = if pending.is_some() || startup_splash.is_some() {
             wait.min(Duration::from_millis(16))
         } else {
             wait
@@ -2075,6 +2094,7 @@ fn show_document<'a>(
         if deferred_input.is_none() {
             window.wait_and_pump(wait);
         }
+        dirty |= startup_splash.is_some();
         let mut tab_intent = None;
         let mut submission = None;
         let mut allowed_link = None;
@@ -5203,6 +5223,43 @@ throw new Error('startup fixture');
         )?;
         assert_eq!(home["url"], URL);
         assert_eq!(home["route"], "navigate");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_engine_ends_the_startup_splash_at_the_lean_deadline() -> Result<(), Box<dyn Error>>
+    {
+        let engine = Engine::open(Path::new(&std::env::var("FOAFNAUT_TEST_ENGINE")?))?;
+        let mut page = engine.session()?;
+        let document = Document::internal("<h1>Foafnaut</h1>".into(), "foafnaut:start".into());
+        let browser = navigation::Browser::open(&mut page, &document.url, Some(1))?;
+        let mut render = |splash| {
+            frame_with_shell(
+                &mut page,
+                &document,
+                &json!([]),
+                Viewport::unscaled([900, 360]),
+                browser.shell(),
+                None,
+                FrameDetails {
+                    splash,
+                    ..FrameDetails::default()
+                },
+            )
+        };
+        let ordinary = render(None)?;
+        assert!(ordinary.get("nativeSplash").is_none());
+        for (ms, reduced, shown) in [
+            (0, false, true),
+            (200, false, true),
+            (200, true, false),
+            (600, false, false),
+        ] {
+            let frame = render(Some((ms, reduced)))?;
+            assert_eq!(frame["nativeSplash"].as_bool(), Some(shown));
+            assert_eq!(frame["data"] != ordinary["data"], shown);
+        }
         Ok(())
     }
 

@@ -347,6 +347,22 @@ impl Window {
         let _ = (back, forward);
     }
 
+    pub fn reduced_motion(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let Ok(address) = self.library.symbol(c"ng_reduce_motion") else {
+                return false;
+            };
+            // SAFETY: the live AppKit bridge supplies this ABI on the main thread.
+            let preference = unsafe {
+                std::mem::transmute::<*mut c_void, unsafe extern "C" fn() -> i32>(address.as_ptr())
+            };
+            unsafe { preference() != 0 }
+        }
+        #[cfg(target_os = "linux")]
+        false
+    }
+
     pub fn backing_scale(&self) -> u32 {
         // SAFETY: the bridge writes 18 doubles on the main thread.
         let mut state = [0.0; 18];

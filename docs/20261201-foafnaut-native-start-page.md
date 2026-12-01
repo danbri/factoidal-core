@@ -22,3 +22,23 @@ and `native-desktop/src/navigation.rs`, which admits the `start` page
 discriminator on the existing native effect interface. The host uses the
 same loader for startup and Reload. The start address, HTML, link targets,
 Home and history classification come from Lean. Protocol code is untouched.
+
+## Installed offline replay and launch presentation
+
+The Linux archive for `0fd9e1fd8` launched without arguments in an
+isolated network namespace with only a down loopback device. Screenshots
+show the bundled page after launch and after clicking Home, with local
+Settings opened by typing between those actions. The first successful
+cold software-GPU frame took 9.6 seconds from frame preparation. An
+earlier run timed out before recording a first frame. [Offline replay and premerge](https://github.com/danbri/factoidal-builds/actions/runs/46659273629) ·
+[First attempt](https://github.com/danbri/factoidal-builds/actions/runs/46658712842)
+
+The launch presentation patch reuses `WebShell.splashNodes`; the native
+frame reports whether those nodes are present. `startupSplash_finished`
+states that Lean contributes no splash nodes once the selected duration
+has elapsed. Rust queries AppKit's reduced-motion preference in
+`window.rs`. In `main.rs` it sends the preference and elapsed time to Lean
+and schedules new presentations while Lean reports splash nodes. The timer
+starts with the first presentation. Headless checks skip the splash, and
+the frame protocol stops asking about it after the final tick. Compiled
+renderer checks and visible macOS verification remain due for this patch.

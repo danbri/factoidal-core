@@ -4466,6 +4466,24 @@ private def withNativeLinkFrame (token : Nat) (answer : String × Array ByteArra
   if !text.endsWith "}" then answer else
   ((text.dropEnd 1).toString ++ ",\"nativeLinkFrame\":" ++ toString token ++ "}",sections)
 
+/-- The single-scene native host schedules another frame only while Lean draws the splash. -/
+private def withNativeSplash (active : Option Bool) (answer : String × Array ByteArray) :
+    String × Array ByteArray :=
+  match active with
+  | none => answer
+  | some visible =>
+    let (text,sections) := answer
+    if !text.endsWith "}" then answer else
+    ((text.dropEnd 1).toString ++ ",\"nativeSplash\":" ++ toString visible ++ "}",sections)
+
+/-- The animation never contributes a node at or after the chosen duration. -/
+theorem startupSplash_finished (label : String) (ms width top rows : Nat) (reduced : Bool)
+    (finished : ms ≥ WebShell.splashDuration reduced) :
+    WebShell.splashNodes label ms width top rows reduced = [] := by
+  simp [WebShell.splashNodes, WebShell.splashState, finished]
+
+#print axioms startupSplash_finished
+
 def nativeLinkHit (frames : NativeLinkFrames) (request : JSON.Json) : String :=
   let point := fun key => match request.field? key with
     | some (.number n) => (Rendering.CSS.number n).toOption
@@ -5057,12 +5075,13 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       | none => ""))]).toString,#[])
   -- The splash at the start of the app (WebShell.splashNodes): `splash` is `{ms, reduce}`;
   -- its words are the engine's own release (WebBuild), over the view below the chrome.
-  let splash := match request.field? "splash" with
+  let splashRequest := match request.field? "splash" with
     | some sp@(.object _) =>
       let ms := match sp.field? "ms" with | some (.number m) => m.toNat?.getD 0 | _ => 0
-      WebShell.splashNodes ("Foafnaut " ++ WebBuild.version) ms width ((shell.map (·.scroll)).getD 0) (height-min height top)
-        (sp.field? "reduce" == some (.bool true))
-    | _ => []
+      some (WebShell.splashNodes ("Foafnaut " ++ WebBuild.version) ms width
+        ((shell.map (·.scroll)).getD 0) (height-min height top) (sp.field? "reduce" == some (.bool true)))
+    | _ => none
+  let splash := splashRequest.getD []
   let marks := WebSelection.findHighlight items found current ++ (match chosen with
     | some value => WebSelection.highlight items value
     | none => []) ++ splash
@@ -5173,7 +5192,8 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         let nativeLinks := e.nativeLinks.issue previous width height regions
         (nativeLinks.serial, {e with nativeLinks})
       pure (withNativeLinkFrame token answer)
-  return withScrollPosition scroll <| withWants laid <| withDiagnostics request laid answer
+  return withNativeSplash (splashRequest.map (fun nodes => !nodes.isEmpty)) <|
+    withScrollPosition scroll <| withWants laid <| withDiagnostics request laid answer
 
 /-- The layout source of the engine: `Engine.frame`, which keeps layouts in the state. -/
 def keptFrame {M : Type → Type} [Monad M] (key : LayoutKey) : DocM M Laid := stepState (·.frame key)
