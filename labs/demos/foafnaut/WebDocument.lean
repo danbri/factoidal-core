@@ -4616,7 +4616,14 @@ def accessibilityAnswer (laid : Laid) (html : String) (request : JSON.Json) (top
   else
     let entries := HTML.AccessibleTree.tree laid.dom (accessibilityEnv laid)
     if request.field? "view" == some (.bool true) then
-      ((JSON.Json.object [("source",.string (HTML.AccessibleTree.viewPage (str request "url") entries))]).toString,live)
+      let fields := if request.field? "nativeInspection" == some (.bool true) then
+          match history request with
+          | .ok h =>
+            [("url", .string (WebShell.desktopInspectionURL h.entries.toList)),
+              ("source", .string (WebShell.desktopInspectionPage (str request "url") entries))]
+          | .error _ => []
+        else [("source",.string (HTML.AccessibleTree.viewPage (str request "url") entries))]
+      ((JSON.Json.object fields).toString,live)
     else
       let regions := HTML.AccessibleTree.regions laid.dom entries
       let speak := match live with

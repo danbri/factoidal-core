@@ -1316,13 +1316,13 @@ async fn load_page<'a>(
                 destination.url.clone(),
             )
         }
-        Some("source") => {
-            let Some(navigation::PreparedPage::Source(source)) =
+        Some("source" | "accessibility") => {
+            let Some(navigation::PreparedPage::Snapshot(source)) =
                 destination.prepared_page.as_deref()
             else {
-                return Err("no saved source for this tab".into());
+                return Err("no saved inspection for this tab".into());
             };
-            Document::internal(source.clone(), destination.url.clone())
+            Document::internal(source.to_string(), destination.url.clone())
         }
         Some(page @ ("bookmarks" | "history")) => {
             let store = profile.ok_or("browser profile is off")?;
@@ -1404,8 +1404,8 @@ fn begin_navigation<'a>(
     }
     if destination.prepared_page.is_none() {
         destination.prepared_page = browser
-            .source_history(&destination)
-            .map(|source| Box::new(navigation::PreparedPage::Source(source)));
+            .snapshot_history(&destination)
+            .map(|source| Box::new(navigation::PreparedPage::Snapshot(source)));
     }
     let serial = browser.begin_navigation(page, committed, &destination.url)?;
     let edit_context = destination
@@ -1915,6 +1915,36 @@ fn record_profile_visit(
     if let Err(error) = store.visit(page, url, title, from) {
         eprintln!("Foafnaut could not save a visit: {error}");
     }
+}
+
+fn prepare_inspection(
+    page: &mut Session<'_>,
+    browser: &navigation::Browser,
+    document: &Document,
+    commands: &Value,
+    viewport: Viewport,
+    mut destination: navigation::Destination,
+) -> navigation::Destination {
+    if destination.page.as_deref() != Some("accessibility") || destination.history.is_some() {
+        return destination;
+    }
+    let mut request = json!({"op":"accessibilityTree", "view":true, "nativeInspection":true,
+        "history":browser.history_wire(), "url":document.url, "commands":commands,
+        "shell":browser.displayed_shell()});
+    viewport.apply_scale(&mut request);
+    match document.request(page, &request, viewport.size) {
+        Ok(mut reply) => {
+            if let (Value::String(source), Some(url)) =
+                (reply["source"].take(), reply["url"].as_str())
+            {
+                destination.url = url.to_owned();
+                destination.prepared_page =
+                    Some(Box::new(navigation::PreparedPage::Snapshot(source.into())));
+            }
+        }
+        Err(error) => eprintln!("Foafnaut could not inspect this document: {error}"),
+    }
+    destination
 }
 
 fn source_intent(
@@ -2642,6 +2672,14 @@ fn show_document<'a>(
                         dirty = true;
                     }
                     if let Some(destination) = outcome.destination {
+                        let destination = prepare_inspection(
+                            page,
+                            browser,
+                            document,
+                            commands,
+                            viewport,
+                            destination,
+                        );
                         *pending = Some(begin_navigation(
                             engine,
                             page,
@@ -2718,6 +2756,9 @@ fn show_document<'a>(
                         }
                         Some(navigation::LinkAction::Console) => {}
                         Some(navigation::LinkAction::Navigate(link)) => {
+                            let link = prepare_inspection(
+                                page, browser, document, commands, viewport, link,
+                            );
                             *pending = Some(begin_navigation(
                                 engine,
                                 page,
@@ -2914,6 +2955,14 @@ fn show_document<'a>(
             };
             match action {
                 Some(navigation::LinkAction::Navigate(destination)) => {
+                    let destination = prepare_inspection(
+                        page,
+                        browser,
+                        document,
+                        commands,
+                        viewport,
+                        destination,
+                    );
                     *pending = Some(begin_navigation(
                         engine,
                         page,
@@ -3129,7 +3178,17 @@ fn show_document<'a>(
             }
         }
         if let Some(mut tab) = tab_intent {
-            if let Some(destination) = tab.destination.take() {
+            if let Some(mut destination) = tab.destination.take() {
+                if let Some(browser) = browser.as_ref() {
+                    destination = prepare_inspection(
+                        page,
+                        browser,
+                        document,
+                        commands,
+                        viewport,
+                        destination,
+                    );
+                }
                 tab.destination = Some(prepare_search(destination, &document.url, title));
             }
             use navigation::TabChange;
@@ -3920,7 +3979,7 @@ mod tests {
             initiator: String::new(),
             post: None,
             local_file: None,
-            prepared_page: Some(Box::new(navigation::PreparedPage::Source(source))),
+            prepared_page: Some(Box::new(navigation::PreparedPage::Snapshot(source.into()))),
         };
         let Navigation::Page(mut loaded) = pollster::block_on(load_page(
             &engine,
@@ -5714,6 +5773,85 @@ throw new Error('startup fixture');
         assert_eq!(home["route"], "page");
         assert_eq!(home["name"], "start");
         assert_eq!(home["url"], "foafnaut:start");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_engine_inspects_the_held_accessibility_tree() -> Result<(), Box<dyn Error>> {
+        const LABEL: &str = r#"<!doctype html><button id="label">Initial label</button>
+<script>document.getElementById('label').setAttribute('aria-label', 'Current & speaking')</script>"#;
+        let engine = Engine::open(Path::new(&std::env::var("FOAFNAUT_TEST_ENGINE")?))?;
+        let mut page = engine.session()?;
+        let origin = Document::embedded(LABEL, URL);
+        let viewport = Viewport::unscaled(SIZE);
+        let turn = start_document(&mut page, &origin, 1, false, viewport)?
+            .ok_or("missing live accessibility fixture")?;
+        let mut browser = navigation::Browser::open(&mut page, URL, Some(1))?;
+        let request = json!({"url":"foafnaut:accessibility","method":"get"});
+        let Some(navigation::LinkAction::Navigate(destination)) =
+            browser.form_input(&mut page, URL, URL, request, true)?
+        else {
+            return Err("the inspector route did not produce a local destination".into());
+        };
+        let destination = prepare_inspection(
+            &mut page,
+            &browser,
+            &origin,
+            &turn["commands"],
+            viewport,
+            destination,
+        );
+        assert_eq!(destination.url, "foafnaut:accessibility/1");
+        let pending = begin_navigation(
+            &engine,
+            &mut page,
+            &mut browser,
+            (URL, ""),
+            None,
+            destination,
+            viewport,
+        )?;
+        let Navigation::Page(mut opened) = pollster::block_on(pending.load)? else {
+            return Err("the inspector produced a download".into());
+        };
+        assert!(opened.document.html.contains("<h1>Accessibility tree</h1>"));
+        assert!(opened.document.html.contains("Current &amp; speaking"));
+        assert!(opened.document.html.contains(URL));
+        assert!(!opened.document.remote);
+        let url = opened.document.url.to_owned();
+        browser.committed(&mut opened.session, &url, opened.destination)?;
+        assert_eq!(browser.command(&mut opened.session, 6)?["url"], URL);
+
+        let reload = navigation::history_destination(browser.command(&mut opened.session, 8)?)?
+            .ok_or("the inspector snapshot was lost on Reload")?;
+        assert_eq!(reload.page.as_deref(), Some("accessibility"));
+        assert_eq!(reload.url, url);
+        assert_eq!(
+            browser.snapshot_history(&reload).as_deref(),
+            Some(opened.document.html.as_ref())
+        );
+        let mut other = engine.session()?;
+        let other_browser = navigation::Browser::open(&mut other, URL, Some(1))?;
+        assert!(other_browser.snapshot_history(&reload).is_none());
+
+        // Naming a previously generated address outside history captures the current page.
+        let request = json!({"url":url,"method":"get"});
+        let Some(navigation::LinkAction::Navigate(direct)) =
+            browser.form_input(&mut page, URL, URL, request, true)?
+        else {
+            return Err("the explicit inspector address did not route".into());
+        };
+        assert!(browser.snapshot_history(&direct).is_none());
+        let next = prepare_inspection(
+            &mut page,
+            &browser,
+            &origin,
+            &turn["commands"],
+            viewport,
+            direct,
+        );
+        assert_eq!(next.url, "foafnaut:accessibility/2");
         Ok(())
     }
 
