@@ -204,6 +204,8 @@ pub struct Document {
     pub scripts: Vec<Value>,
     pub remote: bool,
     pub base_url: String,
+    // Present only on the Lean-generated confirmation, even after its open is consumed.
+    outside_confirmation: Option<bool>,
     response_headers: Vec<(String, String)>,
     images: Vec<Value>,
     web_fonts: Vec<Value>,
@@ -245,6 +247,7 @@ impl Document {
             scripts: Vec::new(),
             remote: false,
             base_url: String::new(),
+            outside_confirmation: None,
             response_headers: Vec::new(),
             images: Vec::new(),
             web_fonts: Vec::new(),
@@ -261,6 +264,26 @@ impl Document {
             url: Cow::Owned(url),
             ..Self::embedded("", "")
         }
+    }
+
+    pub fn outside_page(html: String, url: String) -> Self {
+        Self {
+            outside_confirmation: Some(true),
+            ..Self::internal(html, url)
+        }
+    }
+
+    pub fn outside_confirmation(&self) -> Option<(&str, bool)> {
+        self.outside_confirmation
+            .map(|ready| (self.url.as_ref(), ready))
+    }
+
+    pub fn dispatch_outside(&mut self, url: &str, open: impl FnOnce(&str) -> bool) -> bool {
+        if self.outside_confirmation() != Some((url, true)) {
+            return false;
+        }
+        self.outside_confirmation = Some(false);
+        open(url)
     }
 
     pub fn open(engine: &Engine, path: &Path) -> Result<Document> {
@@ -294,6 +317,7 @@ impl Document {
             scripts: Vec::new(),
             remote: true,
             base_url: String::new(),
+            outside_confirmation: None,
             response_headers: fetched.headers,
             images: Vec::new(),
             web_fonts: Vec::new(),
@@ -724,6 +748,24 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_confirmation_moves_exact_bytes_once_to_the_os_effect() {
+        const MAIL: &str = "mailto:author@example.org?subject=one%20two";
+        let mut untrusted = Document::internal("<p>Look alike</p>".to_owned(), MAIL.to_owned());
+        assert!(!untrusted.dispatch_outside(MAIL, |_| panic!("untrusted document opened a URL")));
+        let mut confirmed =
+            Document::outside_page("<p>Confirmation</p>".to_owned(), MAIL.to_owned());
+        assert!(!confirmed.dispatch_outside("tel:+441234", |_| panic!("wrong URL was opened")));
+        let mut bytes = Vec::new();
+        assert!(confirmed.dispatch_outside(MAIL, |url| {
+            bytes.extend_from_slice(url.as_bytes());
+            true
+        }));
+        assert_eq!(bytes, MAIL.as_bytes());
+        assert_eq!(confirmed.outside_confirmation(), Some((MAIL, false)));
+        assert!(!confirmed.dispatch_outside(MAIL, |_| panic!("confirmation was replayed")));
+    }
 
     #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching libweb-render"]

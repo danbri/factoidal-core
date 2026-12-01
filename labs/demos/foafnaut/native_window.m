@@ -428,6 +428,17 @@ int ng_open_url(const char *text) {
     return [[NSWorkspace sharedWorkspace] openURL:url] ? 1 : 0;
   }
 }
+// Pass a confirmed external-program URL to its OS handler.
+int ng_open_external(const char *text) {
+  @autoreleasepool {
+    if (!text || !window || offscreenScale > 0 || !pthread_main_np()) return 0;
+    NSString *value=[NSString stringWithUTF8String:text];
+    NSURL *url=value ? [NSURL URLWithString:value] : nil;
+    NSString *scheme=url.scheme.lowercaseString;
+    if (!scheme || ![@[@"mailto", @"tel", @"sms"] containsObject:scheme]) return 0;
+    return [[NSWorkspace sharedWorkspace] openURL:url] ? 1 : 0;
+  }
+}
 // The popup has no action other than returning the chosen label's position.
 @interface NGPopupChoice : NSObject
 @property(nonatomic) int32_t chosen;

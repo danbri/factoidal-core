@@ -40,7 +40,7 @@ struct AccessibilityFunctions {
 }
 
 pub struct Window {
-    _library: Library,
+    library: Library,
     display: RawDisplayHandle,
     window: RawWindowHandle,
     pump: unsafe extern "C" fn(),
@@ -176,7 +176,7 @@ impl Window {
         };
 
         Ok(Self {
-            _library: library,
+            library,
             display,
             window,
             pump,
@@ -345,6 +345,21 @@ impl Window {
         let mut event = Event::default();
         // SAFETY: the bridge's event size was checked at construction.
         (unsafe { (self.next)(&mut event) } == 1).then_some(event)
+    }
+
+    pub fn open_external(&self, url: &str) -> bool {
+        let (Ok(symbol), Ok(url)) = (self.library.symbol(c"ng_open_external"), CString::new(url))
+        else {
+            return false;
+        };
+        // SAFETY: the window library's ABI takes a null-terminated UTF-8 URL and
+        // completes before the CString and library are dropped.
+        unsafe {
+            let open = std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_char) -> i32>(
+                symbol.as_ptr(),
+            );
+            open(url.as_ptr()) != 0
+        }
     }
 }
 

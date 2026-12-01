@@ -547,6 +547,46 @@ def route (site : Site) (base href : String) : Route :=
   | .ok target => decide site base target
   | .error reason => .refuse (String.ofList (clean href.toList)) reason
 
+/-- Desktop outside pages are only for the external schemes accepted by `route`.
+An ordinary web address is handled by the desktop's internal browser. -/
+def nativeOutside (url : String) : Option String :=
+  match route {} "" url with
+  | .outside target => some target
+  | _ => none
+
+/-- Authorise an OS open from the exact button on a committed native Outside page.
+The host provides the committed confirmation and the real primary activation. -/
+def nativeOutsideOpen (committed : Option String) (href : String) (activated : Bool) : Option String := do
+  let url ← committed
+  if activated && (url == href) && (nativeOutside url == some url) then some url else none
+
+theorem nativeOutsideOpen_exact (committed : Option String) (href url : String) (activated : Bool)
+    (h : nativeOutsideOpen committed href activated = some url) :
+    committed = some url ∧ href = url ∧ activated = true ∧ nativeOutside url = some url := by
+  cases committed with
+  | none => simp [nativeOutsideOpen] at h
+  | some target =>
+    change (if activated && (target == href) && (nativeOutside target == some target) then
+      some target else none) = some url at h
+    split at h <;> rename_i gate
+    · simp only [Option.some.injEq] at h
+      subst target
+      simp at gate
+      exact ⟨rfl, gate.1.2.symm, gate.1.1, gate.2⟩
+    · contradiction
+
+#print axioms nativeOutsideOpen_exact
+
+#guard nativeOutsideOpen none "mailto:a@example.org" true == none
+#guard nativeOutsideOpen (some "mailto:a@example.org") "mailto:a@example.org" false == none
+#guard nativeOutsideOpen (some "mailto:a@example.org") "mailto:b@example.org" true == none
+#guard nativeOutsideOpen (some "https://example.org/") "https://example.org/" true == none
+#guard nativeOutsideOpen (some "javascript:void(0)") "javascript:void(0)" true == none
+#guard nativeOutsideOpen (some "mailto:a@example.org") "mailto:a@example.org" true == some "mailto:a@example.org"
+#guard nativeOutside "TEL:+441234" == some "tel:+441234"
+#guard nativeOutside "SMS:+441234" == some "sms:+441234"
+#guard nativeOutside "file:///private/tmp/example" == none
+
 /-- Route a link with the committed document identity supplied separately from the
 base used to resolve relative addresses. The host supplies the committed identity. -/
 def routeFromDocument (site : Site) (document base href : String) : Route :=

@@ -1587,7 +1587,13 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         else []
       return some (JSON.Json.object (fields ++ tabChangeFields change ++ postFields)).toString
     let route := match request.field? "address" with
-      | some (.string address) => WebShell.routeAddress {site with outside := ""} (str request "base") address (str request "search")
+      | some (.string address) =>
+        let typedSite := {site with outside := ""}
+        let base := str request "base"
+        let search := str request "search"
+        if request.field? "nativeOutside" == some (.bool true) then
+          WebShell.nativeRouteAddress typedSite base address search
+        else WebShell.routeAddress typedSite base address search
       | _ => match request.field? "document" with
         | some (.string document) => WebRoute.routeAddressFromDocument site document (str request "base") (str request "href")
         | _ => WebRoute.routeAddress site (str request "base") (str request "href")
@@ -1632,6 +1638,15 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   if op == "searchSetting" then
     let setting := WebRoute.searchSetting (str request "setting")
     return some (JSON.Json.object [("setting",.string setting),("name",.string (WebRoute.searchName setting))]).toString
+  if op == "desktopOutsideOpen" then
+    let committed := match request.field? "committed" with | some (.string url) => some url | _ => none
+    let allowed := WebRoute.nativeOutsideOpen committed (str request "href")
+      (request.field? "activated" == some (.bool true))
+    return some (JSON.Json.object [("open", match allowed with | some url => .string url | none => .null)]).toString
+  if op == "desktopOutsidePage" then
+    let url := str request "url"
+    if WebRoute.nativeOutside url != some url then return some "{}"
+    return some (JSON.Json.object [("source",.string (WebShell.outsidePage url false false))]).toString
   if op == "outsidePage" then
     return some (JSON.Json.object [("title",.string "Another site"),
       ("source",.string (WebShell.outsidePage (str request "url") (request.field? "hub" == some (.bool true)) (request.field? "textnaut" == some (.bool true))))]).toString
