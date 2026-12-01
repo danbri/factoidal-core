@@ -19,5 +19,5 @@ cross-chapter fragments, same-chapter fragments and malformed or unrelated
 addresses. The packaged desktop probe uses the existing two-chapter
 `docs/web/hub/epub/sample.epub` fixture. Run the ignored
 `packaged_engine_follows_a_chapter_in_the_selected_epub` test with
-`FOAFNAUT_TEST_ENGINE` set to the matching renderer and
-`FOAFNAUT_TEST_EPUB` set to the fixture's absolute path.
+`FOAFNAUT_TEST_ENGINE` set to the matching renderer. The test writes the
+fixture under an encoded filename in a temporary directory.
