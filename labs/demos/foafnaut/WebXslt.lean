@@ -1,5 +1,7 @@
 import L4Factoidal.XSLT.Transform
 import L4Factoidal.XSLT4.Transform
+import L4Factoidal.Syntax.IriResolve
+import L4Factoidal.WHATWG.URL.PercentDecode
 
 /-! XML pages that name an XSLT stylesheet.
 
@@ -61,6 +63,37 @@ def stylesheetHref (source : String) : Except String (Option String) := do
   let some href := field attrs "href" | throw "xml-stylesheet has no href"
   if href.isEmpty || href.startsWith "#" then throw "embedded xml-stylesheet unsupported"
   return some href
+
+/-- One direct stylesheet filename under the selected XML document's directory.
+Keep both the URL component and the decoded operating-system filename. -/
+def directLocalStylesheetName (href : String) : Option String := do
+  let part := Syntax.parseIri href
+  if part.scheme.isSome || part.authority.isSome || part.query.isSome || part.fragment.isSome then none
+  else
+    let name ← String.fromUTF8? (WHATWG.URL.percentDecode part.path.toUTF8)
+    if name.isEmpty || name == "." || name == ".." ||
+        name.contains '/' || name.contains '\\' || name.contains '\x00' then none
+    else some name
+
+/-- Safety theorem.
+Says: Absolute references cannot yield a local stylesheet file name.
+Does not say: The host has checked symbolic links in the selected directory. -/
+theorem directLocalStylesheetName_no_absolute (href : String)
+    (h : (Syntax.parseIri href).scheme.isSome = true) : directLocalStylesheetName href = none := by
+  simp [directLocalStylesheetName, h]
+
+#print axioms directLocalStylesheetName_no_absolute
+#guard directLocalStylesheetName "sheet%20one.xsl" == some "sheet one.xsl"
+#guard directLocalStylesheetName "../secret.xsl" == none
+#guard directLocalStylesheetName "%2e%2e%2fsecret.xsl" == none
+
+def localStylesheetName (source : String) : Except String (Option (String × String)) := do
+  match ← stylesheetHref source with
+  | none => return none
+  | some href =>
+    let some name := directLocalStylesheetName href |
+      throw "Select an XML document with a stylesheet in its own directory"
+    return some (href, name)
 
 /-- The HTML parser reads `<div/>` as an open tag, and `<title/>` would take the
     rest of the page as its text. Write each empty non-void element in full. -/
