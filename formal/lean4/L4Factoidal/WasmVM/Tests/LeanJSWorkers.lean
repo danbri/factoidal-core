@@ -134,7 +134,7 @@ def runNativeEntry : Except String (List String × List (String × Bool) × Nat)
   let e := LeanJSWorkers.engine
   let mut a : LeanJSWorkers.Agents := LeanJSWorkers.pump { page := s, base := some base }
   let mut seen : List (String × Bool) := []
-  for _ in [0:8] do
+  for _ in [0:12] do
     a := LeanJSWorkers.emitEntries a
     let net := a.page.host.web.net
     if net.outbox.isEmpty then break
@@ -150,20 +150,25 @@ def runNativeEntry : Except String (List String × List (String × Bool) × Nat)
             status := 200
             url := w.url
             headers := [("content-type", "text/javascript")]
-            body := ("onmessage = ev => fetch('data').then(r => r.text()).then(t => " ++
-              "postMessage([typeof document, location.pathname, ev.data, t].join(':')));").toUTF8 }
+            body := ("importScripts('lib.js'); onmessage = ev => { importScripts('runtime.js');" ++
+              "fetch('data').then(r => r.text()).then(t => " ++
+              "postMessage([typeof document, location.pathname, ev.data, t, libValue, runtimeValue].join(':'))); };").toUTF8 }
+        else if w.url.endsWith "/new/lib.js" then
+          { status := 200, headers := [("content-type", "text/javascript")], body := "var libValue = 'lib';".toUTF8 }
+        else if w.url.endsWith "/new/runtime.js" then
+          { status := 200, headers := [("content-type", "text/javascript")], body := "var runtimeValue = 'runtime';".toUTF8 }
         else { status := 200, url := w.url, headers := [("content-type", "text/plain")], body := "reply".toUTF8 }
       (w.id, r)
     let (a', rest) := LeanJSWorkers.giveEntries a answers
     let (a', _) := LeanJSWorkers.giveNet a' rest
     a := (e.settle (LeanJSWorkers.pump a') 1000 100000 LeanJSWorkers.Agents.waits).1
-  return (a.page.logs.toList, seen, a.w.entries.size + a.w.routes.size)
+  return (a.page.logs.toList, seen, a.w.entries.size + a.w.importTransfers.size + a.w.routes.size)
 
 #guard match runNativeEntry with
   | .ok (logs, seen, left) =>
-    logs == ["undefined:/new/entry.js:hello:reply"] &&
-    seen.filter (!·.2) == [("https://a.test/worker.js", false),
-      ("https://a.test/new/entry.js", false), ("https://a.test/new/data", false)] &&
+    logs == ["undefined:/new/entry.js:hello:reply:lib:runtime"] &&
+    seen.filter (!·.2) == [("https://a.test/worker.js", false), ("https://a.test/new/entry.js", false),
+      ("https://a.test/new/lib.js", false), ("https://a.test/new/runtime.js", false), ("https://a.test/new/data", false)] &&
     seen.all (!·.1.endsWith "/abandoned.js") && left == 0
   | .error _ => false
 
@@ -199,7 +204,7 @@ def runNativeImportSeparation : Except String (List String × List String) := do
               "catch (error) { postMessage('isolated:' + error.name); }").toUTF8 }
       (w.id, r)
     let (a', _) := LeanJSWorkers.giveEntries a answers
-    a := (e.settle a' 1000 100000 LeanJSWorkers.Agents.waits).1
+    a := (e.settle (LeanJSWorkers.emitEntries a') 1000 100000 LeanJSWorkers.Agents.waits).1
   return (a.page.logs.toList, seen)
 
 #guard match runNativeImportSeparation with
