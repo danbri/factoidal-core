@@ -206,6 +206,61 @@ try {
     {boundCommitmentRefusals:4,boundWitnessRefusals:1,leadingWidthRefusals:2});
   console.log(JSON.stringify({boundPositive:1,boundCommitmentRefusals,boundWitnessRefusals,
     leadingPositive:1,leadingWidthRefusals,leadingExtraData:leading.childHeader[12],leadingHash:leading.blockHash}));
+  // External anchor must bind the parent itself, not just a self-consistent
+  // pair of newly supplied headers. This is not yet an authenticated CL anchor.
+  let anchorPositive=0, anchorRefused=0, anchorDownstream=0, unanchoredControls=0;
+  for(const original of [emptySelected,jointSelected]){
+    const request=structuredClone(original);
+    request.parentHeader[1]=request.childHeader[1]=emptyOmmers;
+    relink(request);
+    request.expectedParentHash=request.childHeader[0];
+    request.blockHash=hashChild(request);
+    const baseline=run('--block-hash-joint',request);
+    assert.equal(baseline.status,'block-hash-checked');
+    assert.deepEqual(run('--parent-bound-joint',request),{...baseline,status:'parent-bound-block-hash-checked'});
+    anchorPositive++;
+    for(const [anchor,reason] of [
+      [request.expectedParentHash.slice(2),'parentHashWidth'],
+      ['00'+request.expectedParentHash,'parentHashWidth'],
+      [(request.expectedParentHash[0]==='0'?'1':'0')+request.expectedParentHash.slice(1),'parentHashMismatch']]){
+      const refusal=run('--parent-bound-joint',{...request,expectedParentHash:anchor});
+      assert.deepEqual(refusal,{status:'parent-anchor-refused',reason});
+      noCommitments(refusal);anchorRefused++;
+    }
+    const substituted=structuredClone(request);
+    substituted.parentHeader[12]=substituted.parentHeader[12]==='ab'?'cd':'ab';
+    relink(substituted);
+    substituted.blockHash=hashChild(substituted);
+    assert.notEqual(substituted.childHeader[0],request.expectedParentHash);
+    assert.deepEqual(run('--block-hash-joint',substituted),baseline);
+    unanchoredControls++;
+    const wrongParent=run('--parent-bound-joint',substituted);
+    assert.deepEqual(wrongParent,{status:'parent-anchor-refused',reason:'parentHashMismatch'});
+    noCommitments(wrongParent);anchorRefused++;
+    substituted.expectedParentHash=substituted.childHeader[0];
+    assert.deepEqual(run('--parent-bound-joint',substituted),{...baseline,status:'parent-bound-block-hash-checked'});
+    anchorPositive++;
+    const malformed=structuredClone(request);
+    malformed.parentHeader[12]='ab'.repeat(33);
+    const invalid=run('--parent-bound-joint',malformed);
+    assert.deepEqual(invalid,{status:'parent-anchor-refused',reason:'parentHeader'});
+    noCommitments(invalid);anchorRefused++;
+    const badChild=structuredClone(request);
+    badChild.blockHash=(badChild.blockHash[0]==='0'?'1':'0')+badChild.blockHash.slice(1);
+    const downstream=run('--parent-bound-joint',badChild);
+    assert.deepEqual(downstream,{status:'block-hash-refused',reason:'hashMismatch'});
+    noCommitments(downstream);anchorDownstream++;
+  }
+  const absentAnchorWitness=structuredClone(composition);
+  absentAnchorWitness.expectedParentHash=absentAnchorWitness.childHeader[0];
+  absentAnchorWitness.accounts[0].accountProof=[];
+  const noWitness=run('--parent-bound-joint',absentAnchorWitness);
+  assert.equal(noWitness.status,'indeterminate');
+  assert.deepEqual(noWitness,run('--block-hash-joint',absentAnchorWitness));
+  noCommitments(noWitness);anchorDownstream++;
+  assert.deepEqual({anchorPositive,anchorRefused,anchorDownstream,unanchoredControls},
+    {anchorPositive:4,anchorRefused:10,anchorDownstream:3,unanchoredControls:2});
+  console.log(JSON.stringify({anchorPositive,anchorRefused,anchorDownstream,unanchoredControls}));
   for(const [index,reason] of [[3,'stateRootMismatch'],[4,'transactionRootMismatch'],[5,'receiptRootMismatch'],[6,'logsBloomMismatch']]){
     const request=structuredClone(jointSelected);
     const old=request.childHeader[index];

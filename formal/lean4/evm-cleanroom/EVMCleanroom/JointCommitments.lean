@@ -170,6 +170,9 @@ inductive BlockHashRefusal where
   | header (error : HeaderRLP.Error)
   | hashMismatch
   | postMerge (error : PostMergeRefusal)
+  | parentHashWidth
+  | parentHeader (error : HeaderRLP.Error)
+  | parentHashMismatch
 
 /-- Check the actual child RLP digest, then execute the same restricted
     post-Merge joint runner. This does not reconstruct the header from SSZ. -/
@@ -235,5 +238,81 @@ theorem blockHash_mismatch_refused (a : Keccak.Acceptance) (c : SecpRecovery.Acc
 #print axioms blockHash_checked_source
 #print axioms blockHash_width_refused
 #print axioms blockHash_mismatch_refused
+
+/-- The expected parent hash is an explicit external anchor. This type
+    does not establish where that anchor came from. -/
+structure ParentBoundChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (anchor declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput)
+    (entries : List SignedTransaction.RawEntry) where
+  childChecked : BlockHashChecked a c parent child declared accounts entries
+  parentWire : Array UInt8
+  parentDigest : Nat
+  computedParent : HeaderRLP.hash a parent = .ok (parentWire, parentDigest)
+  anchorWidth : anchor.size = 32
+  anchorMatches : parentDigest = HeaderRLP.readNat #[anchor] 0
+
+/-- Check the exact parent against the supplied anchor before executing.
+    The existing child checker still performs its own parent-link and
+    witness checks. This is not a consensus-authenticated anchor or a
+    full block transition. -/
+def runParentBound (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (anchor declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput)
+    (entries : List SignedTransaction.RawEntry) :
+    Except BlockHashRefusal (ParentBoundChecked a c parent child anchor declared accounts entries) :=
+  if hw : anchor.size = 32 then
+    match hh : HeaderRLP.hash a parent with
+    | .error e => .error (.parentHeader e)
+    | .ok (parentWire, parentDigest) =>
+      if hm : parentDigest = HeaderRLP.readNat #[anchor] 0 then
+        match runBlockHash a c parent child declared accounts entries with
+        | .error e => .error e
+        | .ok out => .ok ⟨out, parentWire, parentDigest, hh, hw, hm⟩
+      else .error .parentHashMismatch
+  else .error .parentHashWidth
+
+/-- Kind: executable linkage. The same parent header checked against the
+    supplied anchor is used by the actual signed execution and state-root
+    projection. Does not authenticate the external anchor or prove full
+    block execution or cryptographic refinement. -/
+theorem parentBound_checked_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (anchor declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput)
+    (entries : List SignedTransaction.RawEntry)
+    (out : ParentBoundChecked a c parent child anchor declared accounts entries) :
+    HeaderRLP.hash a parent = .ok (out.parentWire, out.parentDigest) ∧
+    anchor.size = 32 ∧ out.parentDigest = HeaderRLP.readNat #[anchor] 0 ∧
+    SignedTransaction.run a c parent child accounts entries =
+      .accepted out.childChecked.postMerge.joint.execution ∧
+    SparseSettlement.project a (HeaderRLP.field parent 3) accounts
+      out.childChecked.postMerge.joint.execution.finalWitnesses
+      out.childChecked.postMerge.joint.execution.storageResets =
+        .ok out.childChecked.postMerge.joint.stateRoot ∧
+    out.childChecked.postMerge.joint.stateRoot = HeaderRLP.field child 3 :=
+  ⟨out.computedParent, out.anchorWidth, out.anchorMatches,
+    out.childChecked.postMerge.joint.ran, out.childChecked.postMerge.joint.projected,
+    out.childChecked.postMerge.joint.stateMatches⟩
+
+theorem parentBound_width_refused (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (anchor declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput)
+    (entries : List SignedTransaction.RawEntry) (hw : anchor.size ≠ 32) :
+    runParentBound a c parent child anchor declared accounts entries = .error .parentHashWidth := by
+  simp [runParentBound, hw]
+
+theorem parentBound_mismatch_refused (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (anchor declared bytes : Array UInt8) (digest : Nat)
+    (accounts : List WitnessAdmission.AccountInput)
+    (entries : List SignedTransaction.RawEntry) (hw : anchor.size = 32)
+    (hh : HeaderRLP.hash a parent = .ok (bytes, digest))
+    (hm : digest ≠ HeaderRLP.readNat #[anchor] 0) :
+    runParentBound a c parent child anchor declared accounts entries = .error .parentHashMismatch := by
+  simp only [runParentBound, dif_pos hw]
+  split <;> simp_all
+
+#print axioms parentBound_checked_source
+#print axioms parentBound_width_refused
+#print axioms parentBound_mismatch_refused
 
 end EVMCleanroom.JointCommitments

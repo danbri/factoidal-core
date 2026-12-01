@@ -69,12 +69,17 @@ private def projectionLabel : SparseReplace.Error → String
   | .resourceLimit => "resourceLimit"
 
 private def jointChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance) (value : Json)
-    (postMerge : Bool := false) (blockHash : Bool := false) : Except String Json := do
+    (postMerge : Bool := false) (blockHash : Bool := false) (parentBound : Bool := false) : Except String Json := do
   let (parent, child, accounts, entries) ← parseRequest value
   let declared ← if blockHash then hexField value "blockHash" else pure #[]
+  let anchor ← if parentBound then hexField value "expectedParentHash" else pure #[]
   let result : Except JointCommitments.BlockHashRefusal
       (JointCommitments.Checked a c parent child accounts entries) :=
-    if blockHash then
+    if parentBound then
+      match JointCommitments.runParentBound a c parent child anchor declared accounts entries with
+      | .ok out => .ok out.childChecked.postMerge.joint
+      | .error e => .error e
+    else if blockHash then
       match JointCommitments.runBlockHash a c parent child declared accounts entries with
       | .ok out => .ok out.postMerge.joint
       | .error e => .error e
@@ -87,6 +92,12 @@ private def jointChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance) (
       | .ok out => .ok out
       | .error e => .error (.postMerge (.joint e))
   match result with
+  | .error .parentHashWidth =>
+    return Json.mkObj [("status", .str "parent-anchor-refused"), ("reason", .str "parentHashWidth")]
+  | .error .parentHashMismatch =>
+    return Json.mkObj [("status", .str "parent-anchor-refused"), ("reason", .str "parentHashMismatch")]
+  | .error (.parentHeader _) =>
+    return Json.mkObj [("status", .str "parent-anchor-refused"), ("reason", .str "parentHeader")]
   | .error .hashWidth =>
     return Json.mkObj [("status", .str "block-hash-refused"), ("reason", .str "hashWidth")]
   | .error .hashMismatch =>
@@ -112,7 +123,7 @@ private def jointChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance) (
   | .error (.postMerge (.joint (.ordered e))) => return failJSON e
   | .error (.postMerge (.joint .stateRootMismatch)) =>
     return Json.mkObj [("status", .str "commitment-refused"), ("reason", .str "stateRootMismatch")]
-  | .ok out => return Json.mkObj [("status", .str (if blockHash then "block-hash-checked" else if postMerge then "post-merge-constants-checked" else "joint-commitment-checked")),
+  | .ok out => return Json.mkObj [("status", .str (if parentBound then "parent-bound-block-hash-checked" else if blockHash then "block-hash-checked" else if postMerge then "post-merge-constants-checked" else "joint-commitment-checked")),
       ("stateRoot", .str (hexBytes out.stateRoot)),
       ("transactionRoot", .str (hexBytes out.roots.transactions)),
       ("receiptsRoot", .str (hexBytes out.roots.receipts)),
@@ -142,6 +153,7 @@ def cliMain (args : List String) : IO UInt32 := do
       else if mode == "--joint" then jointChecked a c value
       else if mode == "--post-merge-joint" then jointChecked a c value true
       else if mode == "--block-hash-joint" then jointChecked a c value true true
+      else if mode == "--parent-bound-joint" then jointChecked a c value true true true
       else if mode == "--root" then rootOnly a value else .error "unknown test mode"
     match result with
     | .ok out => IO.println out.compress; return 0
