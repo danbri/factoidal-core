@@ -2585,7 +2585,26 @@ mod tests {
                 .html
                 .contains("System error")
         );
-        tab.console.show(&engine, &mut tab.page, context, action)?;
+        let click = |kind| Event {
+            kind,
+            a: 398,
+            b: 12,
+            ..Event::default()
+        };
+        let press = browser
+            .address_input(&mut tab.page, URL, URL, &click(2), &clipboard)?
+            .ok_or("Console toolbar press ignored")?;
+        assert!(press.console.is_none());
+        let release = browser
+            .address_input(&mut tab.page, URL, URL, &click(4), &clipboard)?
+            .ok_or("Console toolbar click ignored")?;
+        assert!(release.destination.is_none());
+        tab.console.show(
+            &engine,
+            &mut tab.page,
+            context,
+            release.console.ok_or("Console toolbar route missing")?,
+        )?;
         assert!(tab.console.view.is_none());
         let restored = frame_at(&mut tab.page, &tab.document, &tab.commands, SIZE)?;
         assert_eq!(before["data"], restored["data"]);

@@ -56,6 +56,7 @@ structure Shell where
   canForward : Bool := false
   loading : Bool := false
   loadFailed : Bool := false
+  nativeConsole : Bool := false
   /-- Backing pixels for one logical pixel. -/
   scale : Nat := 1
   theme : String := "next"
@@ -401,12 +402,14 @@ private def boxes (s : Shell) (width : Nat) : List Box := Id.run do
     let left := if narrow s width then pad else x
     let kept := if narrow s width then out.filter (fun b => b.name != "back" && b.name != "reload") else out
     return kept ++ [⟨"address",left,by_,firstX-min firstX (left+4*u),button⟩] ++ items
-  let tail := if narrow s width then 2*button+8*u+pad else 2*button+8*u+pad
+  let showConsole := s.nativeConsole && width/u >= 320
+  let tail := 2*button+8*u+pad+(if showConsole then button+2*u else 0)
   -- The find field takes up to 240 logical pixels of the bar's right, at most half of it.
   let room := width-min width (x+tail)
   let findW := if s.findOpen then min (240*u) (room/2) else 0
   out := out ++ [⟨"address",x,by_,room-findW,button⟩]
   if s.findOpen then out := out ++ [⟨"find",x+room-findW+2*u,by_,findW-min findW (2*u),button⟩]
+  if showConsole then out := out ++ [⟨"console",width-pad-3*button-4*u,by_,button,button⟩]
   out := out ++ [⟨if narrow s width then "tabs" else "source",width-pad-2*button-2*u,by_,button,button⟩]
   out := out ++ [⟨"settings",width-pad-button,by_,button,button⟩]
   return out
@@ -419,7 +422,7 @@ def pressable (s : Shell) (name : String) : Bool :=
   match name.splitOn ":" with
   | ["back"] => s.canBack
   | ["forward"] => s.canForward
-  | ["reload"] | ["home"] | ["source"] | ["settings"] | ["newTab"] | ["tabs"] | ["close",_] => true
+  | ["reload"] | ["home"] | ["source"] | ["console"] | ["settings"] | ["newTab"] | ["tabs"] | ["close",_] => true
   | ["copyAddress"] | ["pasteGo"] => s.menu && s.context == ""
   | ["menuBack"] => (contextItems s).contains "menuBack" && s.canBack
   | ["menuForward"] => (contextItems s).contains "menuForward" && s.canForward
@@ -469,6 +472,7 @@ def controlLabel (s : Shell) (name : String) : String :=
   | ["address"] => "Address"
   | ["find"] => "Find in page"
   | ["source"] => "View source"
+  | ["console"] => "Console"
   | ["tabs"] => "Tabs"
   | ["settings"] => "Settings"
   | ["newTab"] => "New tab"
@@ -637,6 +641,7 @@ private def icon : String → List Nat
   | "stop" => [0b1000001,0b0100010,0b0010100,0b0001000,0b0010100,0b0100010,0b1000001]
   | "home" => [0b0001000,0b0011100,0b0111110,0b1111111,0b0100010,0b0101010,0b0101010]
   | "source" => [0b0000100,0b0100100,0b0101000,0b1001001,0b0101010,0b0110010,0b0010000]
+  | "console" => [0,0b0100000,0b0010000,0b0001000,0b0010000,0b0100111,0]
   | "settings" => [0b0010100,0b1011101,0b0100010,0b1101011,0b0100010,0b1011101,0b0010100]
   | "newTab" => [0b0001000,0b0001000,0b0001000,0b1111111,0b0001000,0b0001000,0b0001000]
   | "close" => [0,0b0100010,0b0010100,0b0001000,0b0010100,0b0100010,0]
@@ -827,6 +832,7 @@ private def lineIcon : String → List Stroke
   | "home" => [.line [(2.5,8),(8,3),(13.5,8)],.line [(4.5,6.5),(4.5,13),(11.5,13),(11.5,6.5)],.line [(7,13),(7,9.5),(9,9.5),(9,13)]]
   | "settings" => gear
   | "source" => [.line [(5.5,4.5),(2,8),(5.5,11.5)],.line [(10.5,4.5),(14,8),(10.5,11.5)],.line [(9,3.5),(7,12.5)]]
+  | "console" => [.line [(3,4),(7,8),(3,12)],.line [(9,12),(13,12)]]
   | "newTab" => [.line [(8,3.5),(8,12.5)],.line [(3.5,8),(12.5,8)]]
   | "close" => [.line [(5,5),(11,11)],.line [(11,5),(5,11)]]
   | "search" => [.ring 7 7 4,.line [(10,10),(13.5,13.5)]]
@@ -1576,6 +1582,7 @@ def desktopHomeRoute (home : String) : Option WebRoute.Route :=
 def desktopControlRoute (control : Option String) (home : String) : Option WebRoute.Route :=
   match control with
   | some "settings" => some (.page "settings" (WebRoute.pageURL {} "settings"))
+  | some "console" => some (.page "console" (WebRoute.pageURL {} "console"))
   | some "home" => desktopHomeRoute home
   | _ => none
 
@@ -1585,6 +1592,12 @@ theorem desktopSettingsRoute_local (home : String) :
   constructor
   · rfl
   · decide
+
+/-- The toolbar Console always resolves to the local Console page. -/
+theorem desktopConsoleRoute_local (home : String) :
+    desktopControlRoute (some "console") home = some (.page "console" "foafnaut:console") := rfl
+
+#print axioms desktopConsoleRoute_local
 
 theorem desktopHomeRoute_only_initial (home target : String)
     (h : desktopControlRoute (some "home") home = some (.navigate target)) :
@@ -2167,7 +2180,8 @@ def Shell.ofJson (j : JSON.Json) : Shell :=
     -- No anchor is no selection.
     anchor := min (nat j "anchor" cursor) address.length,undo := step "undo",redo := step "redo",typing := flag j "typing",
     focused := flag j "focused",canBack := flag j "canBack",canForward := flag j "canForward",
-    loading := flag j "loading",loadFailed := flag j "loadFailed",scale := max 1 (nat j "scale" 1),theme := str j "theme" "next",pages := nat j "pages",script := str j "script" "",
+    loading := flag j "loading",loadFailed := flag j "loadFailed",nativeConsole := flag j "nativeConsole",
+    scale := max 1 (nat j "scale" 1),theme := str j "theme" "next",pages := nat j "pages",script := str j "script" "",
     dark := flag j "dark",
     scroll := nat j "scroll", pressed := str j "pressed",
     collapse := min 100 (nat j "collapse"), collapsible := flag j "collapsible",
@@ -2235,6 +2249,7 @@ private def hubSite : WebRoute.Site := {origin := "https://x.org",pages := "http
 #guard pointer {} (hit {} 1000 10 40) false == .arrow && pointer {canBack := true} (hit {} 1000 10 40) false == .hand
 #guard pointer {} (some "address") true == .text && pointer {} (some "chrome") true == .arrow
 #guard pointer {} (some "settings") false == .hand && pointer {tabs := #[{},{}]} (hit {tabs := #[{},{}]} 1000 40 12) false == .hand
+#guard hit {nativeConsole := true} 480 398 12 == some "console" && hit {} 480 398 12 != some "console"
 -- Address editing (issue 1268): a new window or tab selects the whole address, and typing replaces it.
 private def opened : Shell := (({} : Shell).edit "focus" "https://example.org/a").1
 #guard opened.selected == "https://example.org/a" && opened.focused

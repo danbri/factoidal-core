@@ -137,6 +137,7 @@ impl Browser {
         data["active"] = json!(self.active);
         data["loading"] = self.navigation["loading"].clone();
         data["loadFailed"] = self.navigation["failed"].clone();
+        data["nativeConsole"] = json!(true);
         if let Some(fields) = self.find_shell.as_object() {
             data.as_object_mut()
                 .expect("shell fields")
@@ -514,6 +515,9 @@ impl Browser {
                             outcome.redraw = true;
                         }
                         Some("find") => outcome.find = Some("open"),
+                        _ if console_route(&hit["destination"]) => {
+                            outcome.console = Some("toggle");
+                        }
                         _ if hit.get("destination").is_some() => {
                             outcome.destination = route_destination(&hit["destination"]);
                         }
@@ -728,13 +732,14 @@ fn route(
     if answer["route"] == "command" && answer["preference"].is_object() {
         return Ok(Some(Route::Preference(answer["preference"].take())));
     }
-    if answer["route"] == "page"
-        && answer["name"] == "console"
-        && answer["url"] == "foafnaut:console"
-    {
+    if console_route(&answer) {
         return Ok(Some(Route::Console));
     }
     Ok(route_destination(&answer).map(Route::Navigate))
+}
+
+fn console_route(answer: &Value) -> bool {
+    answer["route"] == "page" && answer["name"] == "console" && answer["url"] == "foafnaut:console"
 }
 
 fn route_destination(answer: &Value) -> Option<Destination> {
