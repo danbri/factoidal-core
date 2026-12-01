@@ -1503,7 +1503,8 @@ async function openState(){
 // Lean's route for a link or an address (link-route.mjs), done as it says. This host tests
 // no URL: a refused link shows Lean's reason and stays out of the history.
 function follow(route){
-  if(!route)return;\n  if(route.route==='command')shellCommand(route.name,route.argument);
+  if(!route)return;
+  if(route.route==='command')shellCommand(route.name,route.argument);
   else if(route.route==='system'||route.route==='outside')offSiteGo(route.url);
   else if(route.route==='refuse')show(refusal(route.url,route.reason),false);
   else navigate(route.url);
