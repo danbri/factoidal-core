@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Foafnaut click cancellation</title>
+  <link rel="stylesheet" href="fixture.css">
+  <style>#ordinary-link { background-color: #355d91; }</style>
+</head>
+<body>
+  <a class="next" id="cancelled-link" href="second.html?cancelled-click">Cancel this click</a>
+  <img class="image" src="swatch.png" width="120" height="60" alt="Blue swatch">
+  <a class="next" id="ordinary-link" href="second.html">Follow this link</a>
+  <script>
+    const cancelledLink = document.getElementById("cancelled-link");
+    cancelledLink.addEventListener("click", function (event) {
+      event.preventDefault();
+      cancelledLink.setAttribute("style", "background-color: #69287c");
+      cancelledLink.textContent = "Click cancelled";
+    });
+  </script>
+</body>
+</html>

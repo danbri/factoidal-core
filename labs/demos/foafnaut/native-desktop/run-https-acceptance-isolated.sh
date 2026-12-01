@@ -2,8 +2,8 @@
 # Run as root in a disposable Ubuntu container started with --network none.
 set -euo pipefail
 
-if [[ $# != 1 && ( $# != 2 || $2 != --browser ) ]]; then
-  echo "Usage: $0 UNPACKED_LINUX_CI_BUNDLE [--browser]" >&2
+if [[ $# != 1 && ( $# != 2 || ( $2 != --browser && $2 != --cancel-click ) ) ]]; then
+  echo "Usage: $0 UNPACKED_LINUX_CI_BUNDLE [--browser | --cancel-click]" >&2
   exit 2
 fi
 if [[ ! -f /run/.containerenv && ! -f /.dockerenv ]]; then
@@ -93,5 +93,20 @@ assert_refused "https://$wrong:8443/index.html" "incorrect TLS hostname refused"
 install -d -m 700 -o nobody -g nogroup "$scratch/runtime"
 export XDG_RUNTIME_DIR="$scratch/runtime"
 export XDG_CACHE_HOME="$scratch/runtime"
+if [[ ${1:-} == --cancel-click ]]; then
+  FOAFNAUT_NO_STATE=1 "${as_guest[@]}" xvfb-run -a -s '-screen 0 800x600x24' \
+    python3 "$lab/smoke-linux-https-acceptance.py" "$bundle" \
+    "https://$name:8443/cancel-click.html" --cancel-click
+  if grep -Fq ' /second.html?cancelled-click HTTP/' "$scratch/server.log"; then
+    echo "The cancelled link issued a request" >&2
+    exit 1
+  fi
+  if ! grep -Fq '"GET /second.html HTTP/' "$scratch/server.log"; then
+    echo "The ordinary link did not issue its expected request" >&2
+    exit 1
+  fi
+  echo 'PASS: only the ordinary link reached the isolated HTTPS server'
+  exit
+fi
 "${as_guest[@]}" xvfb-run -a -s '-screen 0 800x600x24' \
   python3 "$lab/smoke-linux-https-acceptance.py" "$bundle" "$first" "$@"
