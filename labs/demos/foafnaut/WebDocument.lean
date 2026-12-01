@@ -4783,6 +4783,8 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     let jar := Net.Cookies.Jar.ofWire (str request "jar")
     let now := (str request "now").toNat?.getD 0
     let answer := match str request "action" with
+      | "nativeKeep" => JSON.Json.object [("jar", .string ((Net.NativeHttpCookies.persistentWireJar
+          (str request "jar") now).wire))]
       | "request" => JSON.Json.object [("cookie", .string (Net.Cookies.navCookie jar (str request "url") (str request "initiator") now (str request "method")))]
       | "response" => JSON.Json.object [("jar", .string (Net.Cookies.navSet jar (str request "url") now
           (((str request "setCookie").splitOn "\n").filter fun f => !f.isEmpty)).wire)]

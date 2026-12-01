@@ -6,8 +6,10 @@ use std::ptr::NonNull;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+
+use crate::profile::{CookieProfile, ProfileStore};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type NewSession = unsafe extern "C" fn() -> *mut c_void;
@@ -105,6 +107,7 @@ pub struct Engine {
     free_answer: FreeAnswer,
     // One browser-session jar across tabs. Only Lean reads its format.
     http_cookies: RefCell<Option<String>>,
+    cookie_profile: RefCell<Option<CookieProfile>>,
 }
 
 impl Engine {
@@ -138,6 +141,7 @@ impl Engine {
                 library,
                 font_directory,
                 http_cookies: RefCell::new(None),
+                cookie_profile: RefCell::new(None),
             })
         }
     }
@@ -257,6 +261,32 @@ impl Session<'_> {
         self.handle
     }
 
+    pub(crate) fn attach_cookie_profile(&mut self, store: &ProfileStore) -> Result<()> {
+        let (profile, saved) = store.cookies()?;
+        if !saved.is_empty() {
+            let jar = self.persistent_cookies(&saved)?;
+            self.engine.http_cookies.replace(Some(jar));
+        }
+        self.engine.cookie_profile.replace(Some(profile));
+        Ok(())
+    }
+
+    fn persistent_cookies(&mut self, wire: &str) -> Result<String> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)?
+            .as_secs()
+            .to_string();
+        let mut reply = self.call(
+            "",
+            &json!({"op":"cookies","action":"nativeKeep","jar":wire,"now":now}),
+            [1, 1],
+        )?;
+        let Value::String(snapshot) = reply["jar"].take() else {
+            return Err("invalid persistent cookie jar reply".into());
+        };
+        Ok(snapshot)
+    }
+
     pub(crate) fn call_network(&mut self, mut request: Value) -> Result<Value> {
         let mut cookies = self.engine.http_cookies.borrow_mut();
         // A new browser has no cookie state to send on start or DNS. Only
@@ -276,7 +306,18 @@ impl Session<'_> {
             let Value::String(jar) = jar else {
                 return Err("invalid native cookie jar reply".into());
             };
-            *cookies = Some(jar);
+            if cookies.as_ref() != Some(&jar) {
+                let mut profile = self.engine.cookie_profile.borrow_mut();
+                if let Some(storage) = profile.as_mut()
+                    && let Err(error) = self
+                        .persistent_cookies(&jar)
+                        .and_then(|snapshot| storage.schedule(snapshot).map_err(Into::into))
+                {
+                    eprintln!("Foafnaut stopped saving cookies: {error}");
+                    *profile = None;
+                }
+                *cookies = Some(jar);
+            }
         }
         Ok(answer)
     }

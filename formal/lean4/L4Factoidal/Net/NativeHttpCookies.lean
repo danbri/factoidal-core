@@ -17,6 +17,21 @@ private def maxCookies : Nat := 1024
 private def bound (jar : Cookies.Jar) : Cookies.Jar :=
   { jar with cookies := jar.cookies.drop (jar.cookies.length - maxCookies) }
 
+/-- Read or write the desktop profile in the existing cookie-jar format.
+Session and expired entries are dropped before applying the native jar bound. -/
+def persistentWireJar (wire : String) (now : Nat) : Cookies.Jar :=
+  bound ((Cookies.Jar.ofWire wire).persistent now)
+
+/-- Privacy theorem.
+Says: A native cookie profile retains only cookies with an unexpired expiry.
+Does not say: Where or when the host writes the resulting jar. -/
+theorem persistentWireJar_no_session (wire : String) (now : Nat) (c : Cookies.Cookie)
+    (h : c ∈ (persistentWireJar wire now).cookies) :
+    c.expires.isSome = true ∧ Cookies.expired c now = false := by
+  exact Cookies.persistent_no_session _ now c (List.mem_of_mem_drop h)
+
+#print axioms persistentWireJar_no_session
+
 private def cookieWire (wire : Wire) (value : String) : Wire :=
   if value.isEmpty then wire
   else { wire with headers := wire.headers ++ [("Cookie", value)] }

@@ -1746,6 +1746,11 @@ fn show_document<'a>(
         }
     }
     let profile = chrome.then(ProfileStore::discover).flatten();
+    if let Some(store) = &profile
+        && let Err(error) = page.attach_cookie_profile(store)
+    {
+        eprintln!("Foafnaut is keeping cookies in memory: {error}");
+    }
     let (mut preferences, mut saved_zoom) = settings::read_window(&mut page, profile.as_ref());
     let mut text_scale = saved_zoom
         .map(|zoom| zoom.on_screen(&mut page, backing_scale))
