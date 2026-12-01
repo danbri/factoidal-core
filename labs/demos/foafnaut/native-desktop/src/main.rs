@@ -3130,6 +3130,7 @@ mod tests {
     #[ignore = "set FOAFNAUT_TEST_ENGINE to a renderer with native external confirmation"]
     fn packaged_engine_external_program_requires_a_committed_confirmation()
     -> Result<(), Box<dyn Error>> {
+        const CONFIRMATION_VIEWPORT: [u32; 2] = [480, 480];
         const PAGE: &str = "https://example.test/";
         const MAIL: &str = "mailto:author@example.test?subject=one%20two";
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
@@ -3143,22 +3144,30 @@ mod tests {
                      flags: u32|
          -> Result<_, Box<dyn Error>> {
             let mut options = json!({"url":document.url,"shell":browser.shell(),"checks":false,"nativeScroll":true});
-            let reference = page.call(&document.html, &options, SIZE)?;
+            let reference = page.call(&document.html, &options, CONFIRMATION_VIEWPORT)?;
             let link = reference["webRender"]["links"]
                 .as_array()
                 .and_then(|links| links.iter().find(|link| link[1] == MAIL))
                 .ok_or("no mail link in frame")?;
-            let (a, b) = (
-                link[2].as_f64().ok_or("missing x")? as i32 + 2,
-                link[3].as_f64().ok_or("missing y")? as i32 + 2,
-            );
+            let centre = |offset: usize| {
+                let start = link[offset].as_f64()?;
+                let extent = link[offset + 2].as_f64()?;
+                Some((start + extent / 2.0) as i32)
+            };
+            let a = centre(2).ok_or("missing link x or width")?;
+            let b = centre(3).ok_or("missing link y or height")?;
             options["nativeLinkFrame"] = json!(browser.link_frame());
-            let frame = page.call(&document.html, &options, SIZE)?;
+            let frame = page.call(&document.html, &options, CONFIRMATION_VIEWPORT)?;
             browser.shown(
                 frame["nativeLinkFrame"]
                     .as_u64()
                     .ok_or("missing frame token")?,
-                SIZE,
+                CONFIRMATION_VIEWPORT,
+            );
+            let target = page.native_link_hit(browser.link_frame(), a, b)?;
+            assert_eq!(
+                target["href"], MAIL,
+                "fixture must click the presented link"
             );
             let event = |kind| Event {
                 kind,

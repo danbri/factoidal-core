@@ -38,3 +38,10 @@ test reached the new engine operation on the earlier signed `ce808489` Mac previ
 correctly failed there because that library predates the operation.
 
 A full packaged replay and idle timings are pending. No real OS handler was invoked.
+
+The first exact Linux packaged replay used a 480 × 240 fixture viewport.
+The confirmation link began at y=311. The typed hit operation correctly
+returned null at the off-screen click point. The fixture now uses a
+480 × 480 viewport and verifies that its input coordinates hit the
+expected link on the presented frame before testing which clicks open
+the external application.
