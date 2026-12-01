@@ -434,8 +434,8 @@ theorem nativeDemoModule_known (argument name entry : String)
     (h : nativeDemoModule argument = some (name, entry)) :
     name = "hello-wasm.wasm" ∨ name = "hello-wasi.wasm" := by
   unfold nativeDemoModule at h
-  split at h <;> (try contradiction) <;>
-    split at h <;> (try contradiction) <;> simp_all
+  split at h <;> dsimp only at h <;> (try contradiction)
+  all_goals split at h <;> simp_all
 
 #print axioms nativeDemoModule_known
 
