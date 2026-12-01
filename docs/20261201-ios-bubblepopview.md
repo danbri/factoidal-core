@@ -191,3 +191,12 @@ commands. Thus the saved image is evidence of the initial frame only. The
 engine needs to discover and sample automatic CSS animation for visible
 frames independently of page script layout reads. The SVG SMIL clock uses
 a separate engine path.
+
+A separate diagnostic copy added a layout read on each
+`requestAnimationFrame`. The same Simulator renderer then returned 140
+animated overrides and a non-null `nextWake` at both sampled times.
+This confirms that the existing CSS animation session can discover the
+identity's rules when it measures the document. The original remains
+untouched. A fix should reuse `Page.Host.measureNow` or its existing
+animation discovery and sampling for presentation, leaving the script
+event and layout-read semantics intact.
