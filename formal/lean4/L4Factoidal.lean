@@ -305,6 +305,7 @@ import L4Factoidal.JSONLD.OrderedMap
 import L4Factoidal.JSONLD.Flatten
 import L4Factoidal.JSONLD.NodeMapTheorems
 import L4Factoidal.JSONLD.Html
+import L4Factoidal.HTML.WebMetadataTests
 import L4Factoidal.JSONLD.ApiTests
 import L4Factoidal.JSONLD.Tests
 import L4Factoidal.JSONLD.Theorems
