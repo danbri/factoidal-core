@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -166,33 +167,91 @@ impl LocalFile {
     }
 
     pub fn read(&self, engine: &Engine, can_save: bool) -> Result<Document> {
-        let mut file = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-            .open(&self.path)?;
-        let metadata = file.metadata()?;
-        if !metadata.is_file() {
-            return Err("open a regular HTML file".into());
+        let mut session = engine.session()?;
+        let plan = session.call("", &json!({"op":"nativeEpubLimit","url":self.url}), [1, 1])?;
+        let epub_limit = plan["limit"].as_u64();
+        let bytes = read_selected_file(&self.path, epub_limit.unwrap_or(SOURCE_LIMIT))?;
+        if epub_limit.is_some() {
+            let reply = session.call(
+                &STANDARD.encode(&bytes),
+                &json!({"op":"epubReader","allChapters":true}),
+                [1, 1],
+            )?;
+            return Ok(Document::internal(local_source(&reply)?, self.url.clone()));
         }
-        if metadata.len() > SOURCE_LIMIT {
-            return Err("HTML file exceeds 16 MiB".into());
-        }
-        let mut bytes = Vec::new();
-        (&mut file).take(SOURCE_LIMIT + 1).read_to_end(&mut bytes)?;
-        if u64::try_from(bytes.len())? > SOURCE_LIMIT {
-            return Err("HTML file exceeds 16 MiB".into());
-        }
+
         let decoded = engine.decode_document(&bytes, "")?;
         if u64::try_from(decoded.source.len())? > SOURCE_LIMIT {
             return Err("decoded HTML exceeds 16 MiB".into());
         }
+
+        let style = session.call(
+            &decoded.source,
+            &json!({"op":"nativeLocalStylesheet","url":self.url}),
+            [1, 1],
+        )?;
+        let (source, syntax) = match style["name"].as_str() {
+            Some(name) => {
+                let stylesheet_url = style["url"].as_str().ok_or("missing stylesheet URL")?;
+                // A Lean-admitted direct filename is transferred under the selected file's
+                // directory. A symbolic link in that directory is refused by the file open.
+                let parent = self.path.parent().ok_or("selected file has no directory")?;
+                let stylesheet = read_selected_file(&parent.join(name), SOURCE_LIMIT)?;
+                let stylesheet = engine.decode_document(&stylesheet, "")?;
+                let reply = session.call(
+                    &decoded.source,
+                    &json!({"op":"xslt","url":self.url,"stylesheet":stylesheet.source,
+                        "stylesheetURL":stylesheet_url}),
+                    [1, 1],
+                )?;
+                let syntax = reply["syntax"]
+                    .as_str()
+                    .ok_or("missing XSLT output syntax")?;
+                (
+                    local_source(&reply)?,
+                    (!syntax.is_empty()).then(|| syntax.to_owned()),
+                )
+            }
+            None => (decoded.source, None),
+        };
         Ok(Document {
             base_url: self.url.clone(),
             encoding: decoded.encoding,
-            original_source: distinct_source(can_save, bytes, &decoded.source),
-            ..Document::internal(decoded.source, self.url.clone())
+            original_source: distinct_source(can_save, bytes, &source),
+            syntax,
+            ..Document::internal(source, self.url.clone())
         })
     }
+}
+
+fn read_selected_file(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err("open a regular file".into());
+    }
+    if metadata.len() > limit {
+        return Err(format!("selected file exceeds {limit} bytes").into());
+    }
+    let mut bytes = Vec::new();
+    (&mut file).take(limit + 1).read_to_end(&mut bytes)?;
+    if u64::try_from(bytes.len())? > limit {
+        return Err(format!("selected file exceeds {limit} bytes").into());
+    }
+    Ok(bytes)
+}
+
+fn local_source(reply: &Value) -> Result<String> {
+    let source = reply["source"]
+        .as_str()
+        .ok_or("missing local document source")?;
+    if u64::try_from(source.len())? > SOURCE_LIMIT {
+        return Err("local document exceeds 16 MiB".into());
+    }
+    Ok(source.to_owned())
 }
 
 // The existing String already owns identical UTF-8 bytes in the common case.
@@ -205,6 +264,7 @@ pub struct Document {
     pub url: Cow<'static, str>,
     encoding: String,
     original_source: Option<Vec<u8>>,
+    syntax: Option<String>,
     stylesheets: Vec<Value>,
     stylesheet_failures: Vec<Value>,
     imported_stylesheets: Vec<Value>,
@@ -249,6 +309,7 @@ impl Document {
             url: Cow::Borrowed(url),
             encoding: String::from("UTF-8"),
             original_source: None,
+            syntax: None,
             stylesheets: Vec::new(),
             stylesheet_failures: Vec::new(),
             imported_stylesheets: Vec::new(),
@@ -326,6 +387,7 @@ impl Document {
             url: Cow::Owned(fetched.url),
             encoding: decoded.encoding,
             original_source,
+            syntax: None,
             stylesheets: Vec::new(),
             stylesheet_failures: Vec::new(),
             imported_stylesheets: Vec::new(),
@@ -682,6 +744,11 @@ impl Document {
         size: [u32; 2],
     ) -> Result<Value> {
         if !self.remote || request["op"] == "scriptSession" {
+            if let Some(syntax) = &self.syntax {
+                let mut request = request.clone();
+                request["syntax"] = json!(syntax);
+                return page.call(&self.html, &request, size);
+            }
             return page.call(&self.html, request, size);
         }
         let mut request = request.clone();

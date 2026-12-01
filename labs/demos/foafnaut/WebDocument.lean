@@ -4735,6 +4735,22 @@ def Engine.subresource (e : Engine) (request : JSON.Json) : Engine × String :=
     | none => e
   (e, answer)
 
+/-- Read limits for EPUB apply only to an explicitly selected local archive. -/
+def nativeEpubLimit (url : String) : Option Nat :=
+  let part := Syntax.parseIri url
+  if part.scheme == some "file" && part.path.toLower.endsWith ".epub" then some Epub.maxArchiveBytes
+  else none
+
+/-- Safety theorem.
+Says: A non-file address does not receive an EPUB archive read plan.
+Does not say: The host obtained the file path through an operating-system picker. -/
+theorem nativeEpubLimit_requires_file (url : String)
+    (h : (Syntax.parseIri url).scheme ≠ some "file") : nativeEpubLimit url = none := by
+  simp [nativeEpubLimit, h]
+
+#guard nativeEpubLimit "file:///tmp/My%20Book.EPUB" == some Epub.maxArchiveBytes
+#print axioms nativeEpubLimit_requires_file
+
 /-- A document request, with `laidOut` as the layout of a render. `run` passes the
 kept layout (`Engine.frame`); `runUncached` passes `layOut`, so that tests compare the two. With
 `bytes`, a render answer names its storage floats and tile words as sections
@@ -4755,12 +4771,17 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     let fields := [("url", JSON.Json.string (WebRoute.pageURL {} "source")),
       ("page", .string "source"), ("source", .string source)]
     return ((JSON.Json.object (fields ++ tabChangeFields (some change))).toString, #[])
+  if str request "op" == "nativeEpubLimit" then
+    let limit := nativeEpubLimit (str request "url")
+    return ((JSON.Json.object [("limit", (limit.map fun n => JSON.Json.number (toString n)).getD .null)]).toString, #[])
   if str request "op" == "epubReader" then
     -- The host transports bytes. The EPUB reader sets all limits and generates passive HTML.
     if html.utf8ByteSize > (Epub.maxArchiveBytes + 2) / 3 * 4 then throw "EPUB archive size limit exceeded"
     let some archive := WHATWG.Base64.decode html | throw "Invalid EPUB byte transport"
     let book ← Epub.openBook archive
-    let page ← book.readerHtml (some (natField request "epubChapter"))
+    let chapter := if request.field? "allChapters" == some (.bool true) then none
+      else some (natField request "epubChapter")
+    let page ← book.readerHtml chapter
     return ((JSON.Json.object [("source", .string page)]).toString, #[])
   if str request "op" == "fontLoad" then
     return (← stepState fun e => let (h,r) := loadFont e.holds request; ({e with holds := h},r),#[])
@@ -4841,6 +4862,11 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       ("paintOnly",number paints),("recompiled",number recompiled),("reused",number reused),("moved",number moved),
       ("layoutSlots",number layoutSlots),("pagesMade",number pagesMade),("pagesKept",number pagesKept),
       ("chromesKept",number chromesKept),("framesKept",number framesKept)]).toString,#[])
+  if str request "op" == "nativeLocalStylesheet" then
+    let name ← WebXslt.localStylesheetName html
+    let url := name.map fun n => Syntax.resolveIri (str request "url") n.1
+    return ((JSON.Json.object [("name", (name.map (fun n => JSON.Json.string n.2)).getD .null),
+      ("url", (url.map JSON.Json.string).getD .null)]).toString, #[])
   if str request "op" == "xmlStylesheet" then
     let url := match ← WebXslt.stylesheetHref html with
       | some href => JSON.Json.string (Syntax.resolveIri (str request "url") href)
