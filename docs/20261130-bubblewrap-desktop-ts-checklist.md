@@ -1,15 +1,14 @@
 # BubbleWrap desktop migration checklist
 
-## 0.40.0 release candidate
+## 0.40.0 release
 
-The candidate integrates the native browsing work from the signed Apple
+The release integrates the native browsing work from the signed Apple
 Silicon preview, the corrected external-confirmation test, and the later
 Lean download, Console toolbar, resource and launcher changes. The
 historical 0.39.0 audit below remains the baseline. These rows give the
-status of all 48 acceptance items for the new cut. A candidate implementation
-counts as verified only after its matching installed tests pass.
+status of all 48 acceptance items for the marked source `937aabdccf2c`.
 
-| Baseline items | Included in the candidate | Remaining acceptance |
+| Baseline items | Included in the release | Remaining acceptance |
 | --- | --- | --- |
 | 1–4 | Lean scroll bounds, shifted hits, pending address, loading and Stop. AppKit sizes the initial window. | Physical trackpad and first-window replay, plus visible delayed redirects and tab changes during loading. |
 | 5–6 | Live title, separate tab state, open, switch, close, reopen, and Lean link gestures. | Visible Mac gesture and reopen replay, including modifier and middle clicks. |
@@ -24,10 +23,15 @@ counts as verified only after its matching installed tests pass.
 | 41–44 | Build identity, page selection, the native context menu, and one-shot external hand-off after explicit confirmation. | Exact startup and reduced-motion observation plus visible context-menu and confirmation replays. |
 | 45–48 | Native rustls, Lean resource decoding and final download admission, default Apple Silicon BubbleWrap launcher with a separate dev lane, and a Deno package guard. | Connection reuse and transport parity, comprehensive host traces, the remaining legacy build entries and packaged resource and failure tests. |
 
-Pre-merge evidence includes the signed preview's installed suite and its
-exact progressive-image replay. The new source also passes 36 ordinary Rust
-tests. The combined package still needs its own checks. [Signed preview](https://github.com/danbri/factoidal-builds/actions/runs/46580312380) ·
-[Image replay](https://github.com/danbri/factoidal-builds/actions/runs/46580940502) ·
+The marked source passed 36 ordinary Rust tests. The exact signed Apple
+Silicon release passed 49 installed native probes, strict signature
+verification, and the Deno section check. The standard updater installed
+the arm64 release and reported the marked commit. The progressive-image
+presentation replay ran on the earlier Linux preview. Physical Mac desktop
+interactions and a paired full WPT run on the marked release remain due.
+[Installed Mac tests](https://github.com/danbri/factoidal-builds/actions/runs/46626646359) ·
+[Signed release](https://github.com/danbri/factoidal-builds/releases/tag/build-937aabdccf2c-foafnaut-native-darwin-arm64) ·
+[Linux preview image replay](https://github.com/danbri/factoidal-builds/actions/runs/46580940502) ·
 [Release note](20261201-foafnaut-0400-release.md)
 
 Compare the shipped Foafnaut 0.38.1 desktop host at [`bd0d78dd12ff`](https://github.com/danbri/factoidal-core/tree/bd0d78dd12ff727140262b5f88934c69d1f2d005) with the first BubbleWrap preview source at [`097edc2cd`](https://github.com/danbri/factoidal-core/tree/097edc2cdf7893543f945eb17fd34f64ad21d883) and the usability candidate at [`6ca980373`](https://github.com/danbri/factoidal-core/tree/6ca9803739738a1ad96ee65bc22319cb8d620160). The shipped desktop entry point reaches 39 TypeScript files and eight shared JavaScript files through tracked relative references. The source index below traces that path. The whole-tree inventory also covers tests, tools, declarations and files outside that path.
