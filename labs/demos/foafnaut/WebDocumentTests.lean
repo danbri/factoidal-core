@@ -227,6 +227,36 @@ private def historyField' (request : List (String × JSON.Json)) (key : String) 
   let output ← (WebDocument.run "" (json request) 1 1).toOption
   let (value,_) ← (JSON.parseJsonText output).toOption
   value.field? key
+private def downloadRequest (fields : List (String × JSON.Json)) : List (String × JSON.Json) :=
+  [("op",.string "download"),("url",.string "https://a.test/report"),("contentType",.string "text/html")] ++ fields
+
+private def dispositionField (name value : String) : JSON.Json := .array [.string name,.string value]
+
+private def downloadHeaders (status : String) (fields : List JSON.Json) : List (String × JSON.Json) :=
+  downloadRequest [("status",.number status),("headers",.array fields)]
+
+#guard historyField' (downloadRequest [("disposition", .string "attachment; filename=old.html")])
+  "name" == some (.string "old.html")
+#guard historyField' (downloadHeaders "200" []) "action" == some (.string "show")
+#guard historyField' (downloadHeaders "200" [dispositionField "Content-Disposition" "attachment; filename=a.html"])
+  "name" == some (.string "a.html")
+#guard historyField' (downloadHeaders "404" [
+    dispositionField "Content-Disposition" "inline", dispositionField "content-disposition" "attachment"])
+  "action" == some (.string "show")
+#guard historyField' (downloadHeaders "200" [
+    dispositionField "Content-Disposition" "inline", dispositionField "content-disposition" "attachment"])
+  "action" == some (.string "show")
+#guard historyField' (downloadHeaders "200" [
+    dispositionField "Content-Disposition" "attachment", dispositionField "content-disposition" "inline"])
+  "action" == some (.string "show")
+
+private def downloadRefusal (fields : List JSON.Json) : Option String :=
+  match WebDocument.run "" (json (downloadHeaders "200" fields)) 1 1 with
+  | .error message => some message
+  | .ok _ => none
+
+#guard downloadRefusal [.string "not a header pair"] == some "download: invalid response header field"
+
 private def menu (number : Nat) (percent : Nat := 100) : Option String :=
   (WebDocument.run "" (json [("op",.string "command"),("command",.number (toString number)),("textScalePercent",.number (toString percent))]) 1 1).toOption
 #guard menu 1 == some "{\"action\":\"zoomIn\",\"textScalePercent\":110}"
