@@ -21,12 +21,19 @@ if [[ ${1:-} == --wayland-cancel-click ]]; then
   build_options+=(--build-arg WITH_WESTON=true)
 fi
 docker build --platform linux/amd64 -f "$fixture/Containerfile" -t "$image" "${build_options[@]}" "$fixture"
+capture_options=()
+if [[ -n ${FOAFNAUT_CAPTURE_DIR:-} ]]; then
+  # This optional directory is a disposable CI path writable by the test guest.
+  capture=$(cd -- "$FOAFNAUT_CAPTURE_DIR" && pwd -P)
+  capture_options+=(--mount "type=bind,src=$capture,dst=/capture"
+                    -e FOAFNAUT_CAPTURE_DIR=/capture)
+fi
 tar --format=ustar -cf - \
   -C "$directory" "$archive" \
   -C "$desktop" run-https-acceptance-isolated.sh smoke-linux-https-acceptance.py https_acceptance.py \
   serve-https-acceptance.py fixtures/https-acceptance |
   docker run --rm -i --platform linux/amd64 --network none --cap-add NET_ADMIN \
-    -e FOAFNAUT_NATIVE_GPU_TRACE=1 "$image" bash -ec '
+    "${capture_options[@]}" -e FOAFNAUT_NATIVE_GPU_TRACE=1 "$image" bash -ec '
       work=$(mktemp -d)
       # Python imports the sibling fixture helper as the unprivileged guest.
       chmod o+rx "$work"

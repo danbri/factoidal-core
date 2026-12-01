@@ -77,9 +77,9 @@ def second_page_visible(window, top):
     return data is not None and second_page_matches(data, WIDTH, 3, top)
 
 
-def first_page(host, log, first_url, output_window=None):
+def first_page(host, log, first_url):
     first = wait_for(host, "first HTTPS frame", lambda: shown_x11_frame(log, first_url, 0))
-    window = output_window or wait_for(host, "Foafnaut window", lambda: visible_window(host))
+    window = wait_for(host, "Foafnaut window", lambda: visible_window(host))
     try:
         top = wait_for(host, "red linked stylesheet and blue image pixels", lambda: first_page_top(window))
     except RuntimeError as error:
@@ -104,27 +104,55 @@ def check(host, log, first_url, browser):
     print(f"PASS: native HTTPS stylesheet, image, click and Back at frames {first}, {second}, {back}")
 
 
+def patch_matches(data, x, y, expected):
+    return sum(colour_matches(data, WIDTH, 3, x + dx, y + dy, expected)
+               for dx in (-1, 0, 1) for dy in (-1, 0, 1)) >= 5
+
+
+def cancellation_page_top(data):
+    red = (176, 48, 48)
+    blue = (32, 80, 160)
+    ordinary = (53, 93, 145)
+    # Establish the page origin at the text-free side of the first link.
+    # Resource colours are checked inside the bands, away from texture edges.
+    top = next((y for y in range(1, HEIGHT - 166)
+                if patch_matches(data, LINK_X, y, red)), None)
+    if top is not None and all(patch_matches(data, x, top + offset, colour)
+                               for x, offset, colour in (
+                                   (150, 35, red), (75, 85, blue), (150, 155, ordinary))):
+        return top
+    return None
+
+
 def check_cancel_click(host, log, first_url, output_window):
-    first, window, top = first_page(host, log, first_url, output_window)
+    first = wait_for(host, "first HTTPS frame", lambda: shown_x11_frame(log, first_url, 0))
+    window = output_window or wait_for(host, "Foafnaut window", lambda: visible_window(host))
+
+    def visible_top():
+        data = pixels_of(window)
+        return cancellation_page_top(data) if data is not None else None
+
+    try:
+        top = wait_for(host, "red link, blue image and ordinary link colour bands", visible_top)
+    except RuntimeError as error:
+        raise RuntimeError(f"{error}\nVisible palette: {window_palette(window)}") from error
     allowed_url = urljoin(first_url, "second.html")
     cancelled_url = urljoin(first_url, "second.html?cancelled-click")
 
     def visible_sample(y, expected):
         data = pixels_of(window)
-        return data is not None and colour_matches(data, WIDTH, 3, LINK_X, y, expected)
+        return data is not None and patch_matches(data, 150, y, expected)
 
     def primary_click(y):
         command("xdotool", "windowfocus", "--sync", window,
                 "mousemove", "--window", window, str(LINK_X), str(y), "click", "1")
 
     ordinary_y = top + 120 + LINK_Y
-    wait_for(host, "ordinary link's blue pixel",
-             lambda: visible_sample(ordinary_y, (53, 93, 145)) or None)
     primary_click(top + LINK_Y)
     acknowledged = wait_for(host, "updated cancellation page frame",
                             lambda: shown_x11_frame(log, first_url, first))
     wait_for(host, "visible click cancellation acknowledgement",
-             lambda: visible_sample(top + LINK_Y, (105, 40, 124)) or None)
+             lambda: visible_sample(top + 35, (105, 40, 124)) or None)
 
     primary_click(ordinary_y)
     second = wait_for(host, "ordinary link destination frame",
@@ -176,6 +204,18 @@ def weston_output(resources, directory):
     return socket, wait_for(weston, "Weston socket and composited output", ready)
 
 
+def retain_capture(window, target, filename):
+    if not window or not target:
+        return
+    try:
+        data = command("import", "-window", window, "png:-")
+        file = Path(target) / filename
+        file.write_bytes(data)
+        print(f"Retained full compositor capture {file}", flush=True)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"Could not retain compositor capture: {error}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path, help="directory of the unpacked Linux CI bundle")
@@ -191,12 +231,13 @@ def main():
     bundle = args.bundle.resolve()
     cancel_click = args.cancel_click or args.wayland_cancel_click
     browser = args.browser or cancel_click
+    capture = os.environ.get("FOAFNAUT_CAPTURE_DIR")
     with ExitStack() as resources:
         directory = Path(resources.enter_context(tempfile.TemporaryDirectory(prefix="foafnaut-https-log-")))
         log = directory / "host.log"
+        output_window = None
         try:
             env = {**os.environ, "FOAFNAUT_NATIVE_PERF": "1", "SDL_VIDEODRIVER": "x11"}
-            output_window = None
             if args.wayland_cancel_click:
                 socket, output_window = weston_output(resources, directory)
                 env.pop("DISPLAY", None)
@@ -211,9 +252,11 @@ def main():
             resources.callback(stop, host)
             if cancel_click:
                 check_cancel_click(host, log, args.first_url, output_window)
+                retain_capture(output_window, capture, "terminal.png")
             else:
                 check(host, log, args.first_url, browser)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            retain_capture(output_window, capture, "failure.png")
             logs = "\n".join(path.read_text(errors="replace")
                              for path in (directory / "weston.log", log) if path.exists())
             parser.exit(1, f"{error}\n{logs}")

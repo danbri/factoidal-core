@@ -43,3 +43,10 @@ library. [Package and installed probes](https://github.com/danbri/factoidal-buil
   [Wayland log](https://github.com/danbri/factoidal-builds/actions/runs/46553926877/artifacts/15443225099)
 
 The visible cancellation and Back assertions remain unverified on Linux.
+
+The cancellation page locates its visible origin along the unobstructed side
+of the first red link, then checks samples inside all three colour bands. The
+regular HTTPS replay keeps its original locator. The hosted cancellation
+replay retains the full 480 × 240 compositor capture as a PNG file when the
+capture is available. The capture is also kept if the later server-log
+assertions fail.
