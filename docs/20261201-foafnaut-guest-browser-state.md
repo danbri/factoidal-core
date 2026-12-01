@@ -23,13 +23,9 @@ cover the Settings path, a bookmark inside a different directory and a
 traversal path. The private fixture at `e0bc2a870` independently exercised
 the native callbacks, encrypted restart, and denial of network access.
 
-The browser still uses the existing profile backend. Remaining work is to
-link a production native-only C shim, close each Lean profile before
-releasing its Rust file lease, select the privileged backend from the
-ordinary browser profile entry points, and verify import of legacy
-resources. A configured client for a remote pod is a separate part of
-the same acceptance item. No runtime, timing or package claims are made
-for this adapter alone.
+The first adapter checkpoint did not change browser startup. The native
+linkage and profile attachment follow below. A configured client for a
+remote pod remains part of the same acceptance item.
 
 ## Native renderer boundary
 
@@ -54,5 +50,42 @@ not link the production Lean Guest closure. The native package test
 covers the real Rust lease, an attempted raw LWS operation, a bookmark
 and visit, restart, and rejection of a Guest operation by the ordinary
 document dispatcher. That test still requires a matching package.
-The ordinary browser profile attachment, legacy import and listener
-inspection remain due. No production timings have been measured.
+The browser profile attachment and old snapshot import follow below.
+Listener inspection and production timings remain due.
+
+## Native profile attachment and migration
+
+The native browser `ProfileStore` now lazily opens and shares one Guest
+handle across its tabs and pending navigation. Its normal Settings,
+bookmark, visit, saved-view and local search paths still consume the
+ordinary `WebState` model. The new privileged adapter uses that model
+to choose a write path, reads only that resource, applies the same merge
+to the exact current body, and conditionally writes it with its ETag.
+The browser never supplies an endpoint or raw HTTP operation.
+
+The host holds both the previous native snapshot lock and the Guest file
+lease for the handle's lifetime. This prevents a concurrent writer from
+changing the old native profile during migration. The bridge copies its
+callback table. Rust keeps the context on a stable allocation and closes
+the Lean handle before releasing either file lease. Failure to acquire a
+lock or import the snapshot disables the profile for that process with
+a Guest unavailable error. There is no writable fallback to the old
+profile or another implicit destination. An explicitly no-state browser
+opens neither lease.
+
+The previous private `bubblewrap/state.json` is read and never renamed,
+removed or modified. Lean validates the complete bounded snapshot before
+writing. Each destination resource update is durable. If an import
+stops partway, a new browser launch reruns the checked merge with the
+same source. A destination can hold a subset of imported records until
+a later launch completes the merge.
+No prior Deno LWS directory or remote pod is imported by this path.
+Each launch still validates the existing old snapshot when present.
+
+A dedicated packaged fixture creates a previous profile through the
+existing snapshot transaction, opens the real Guest-backed profile,
+verifies the bookmark and a persistence round trip, refuses a second
+writer, and compares the old file byte for byte. No package replay or
+timings are recorded here. Clang and Rust formatting checks are source
+checks. The synthetic Lean/C ABI exercise checks table ownership across
+open, import, read and close without testing any LWS behaviour.

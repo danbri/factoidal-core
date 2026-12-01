@@ -127,6 +127,21 @@ private def plan (operation : String) (request : Json) (current : Option String)
   | .ok none => throw (IO.userError "unknown browser state operation")
   | .error error => throw (IO.userError error)
 
+private def store (profile : Profile) (seconds : Nat) (path body : String)
+    (old : Option HTTP.Response) : IO Unit := do
+  let bytes := body.toUTF8
+  unless bytes.size ≤ WebState.profileMaxBytes do
+    throw (IO.userError "Guest profile resource exceeds its byte limit")
+  match old with
+  | none => create profile seconds (WebState.writePlan base path) bytes
+  | some previous =>
+    if previous.content == bytes then return
+    let some (_, tag) := previous.headers.find? (fun pair => pair.1 == "etag") |
+      throw (IO.userError "Guest resource has no ETag")
+    discard <| operation profile seconds {
+      kind := "update", url := urlOf path, body := bytes, mediaType := WebState.mediaType,
+      precondition := "ifMatch", tag, retry412 := 0 }
+
 /-- Apply a normal browser-state write. The profile owns the file lease;
 an unexpected 412 returns a failure to the caller for explicit reread. -/
 def record (profile : Profile) (seconds : Nat) (op : String) (request : Json) : IO Unit := do
@@ -140,17 +155,8 @@ def record (profile : Profile) (seconds : Nat) (op : String) (request : Json) : 
   let write ← plan op request current
   unless write.getString? "path" == some path && write.getString? "url" == some (urlOf path) do
     throw (IO.userError "Guest browser state plan changed its resource")
-  let bytes := (← get write "body").toUTF8
-  unless bytes.size ≤ WebState.profileMaxBytes do
-    throw (IO.userError "Guest profile resource exceeds its byte limit")
-  match old with
-  | none => create profile seconds write bytes
-  | some previous =>
-    let some (_, tag) := previous.headers.find? (fun pair => pair.1 == "etag") |
-      throw (IO.userError "Guest resource has no ETag")
-    discard <| operation profile seconds {
-      kind := "update", url := urlOf path, body := bytes, mediaType := WebState.mediaType,
-      precondition := "ifMatch", tag, retry412 := 0 }
+  let body ← get write "body"
+  store profile seconds path body old
 
 /-- Page generation and profile reads use the same existing WebState op.
 Neither the logical storage address nor its credentials reach the page. -/
@@ -190,6 +196,68 @@ private def readNative (profile : Profile) (seconds : Nat) : IO String := do
     throw (IO.userError "Guest state read is unavailable")
   return response
 
+private def profileObject (request : Json) (rows : List (String × String)) : IO Json := do
+  let .object fields := request | throw (IO.userError "Guest transaction must be an object")
+  let fields := fields.filter (fun (key, _) => key != "snapshot")
+  let input := Json.object (("snapshot", .string (WebState.profileSnapshot rows)) :: fields)
+  let response ← checked (WebState.profileTransaction input)
+  let some answer := parseJson? response | throw (IO.userError "invalid Guest profile response")
+  return answer
+
+private def plannedWrite (answer : Json) : IO (Option (String × String)) := do
+  let some snapshot := answer.getString? "snapshot" | return none
+  let rows ← checked (WebState.readProfile snapshot)
+  match rows with
+  | [row] => return some row
+  | _ => throw (IO.userError "Guest transaction did not choose one resource")
+
+/-- Use the original profile transaction to select a write path and decide the
+new body. The Guest lease is exclusive; the write still uses the read ETag. -/
+def transact (profile : Profile) (seconds : Nat) (request : Json) : IO String := do
+  let action := (request.getString? "action").getD ""
+  let page := (request.getString? "page").getD ""
+  if action == "show" then return ← render profile seconds page
+  if action == "read" then
+    return (← profileObject request (← resources profile seconds)).toString
+  if action == "desktopSettingsRead" || action == "themeRead" then
+    let setting ← read profile seconds WebState.settingsPath
+    let rows ← match setting with
+      | none => pure []
+      | some response => do return [(WebState.settingsPath, ← utf8Body response)]
+    return (← profileObject request rows).toString
+  let first ← profileObject request []
+  let some (path, _) ← plannedWrite first | return first.toString
+  let old ← read profile seconds path
+  let current ← match old with
+    | none => pure []
+    | some response => do return [(path, ← utf8Body response)]
+  let answer ← profileObject request current
+  let some snapshot := answer.getString? "snapshot" |
+    throw (IO.userError "Guest transaction lost its planned write")
+  let rows ← checked (WebState.readProfile snapshot)
+  let some body := rows.lookup path | throw (IO.userError "Guest transaction changed its resource")
+  unless rows.length == 1 do throw (IO.userError "Guest transaction added an unexpected resource")
+  store profile seconds path body old
+  let .object fields := answer | throw (IO.userError "invalid Guest profile transaction response")
+  let fields := fields.filter (fun (key, _) => !["snapshot", "source", "title"].contains key)
+  if page.isEmpty then return (Json.object fields).toString
+  let shown ← render profile seconds page
+  let some (.object pageFields) := parseJson? shown | throw (IO.userError "invalid Guest page response")
+  return (Json.object (fields ++ pageFields)).toString
+
+/-- The existing snapshot grammar validates every path and body before the
+first mutation. Writes are individually durable. Repeating an interrupted
+import merges again; this never deletes or rewrites the source snapshot. -/
+@[export web_guest_state_import_lean]
+def importNative (profile : Profile) (source : String) (seconds : UInt64) : IO Unit := do
+  let rows ← checked (WebState.readProfile source)
+  for (path, incoming) in rows do
+    let old ← read profile seconds.toNat path
+    let body ← match old with
+      | none => pure incoming
+      | some response => do return WebState.merge path incoming (← utf8Body response)
+    store profile seconds.toNat path body old
+
 /-- The private C call exposes only browser-state operations. It cannot
 accept a raw LWS method, authority, token or host callback from JSON. -/
 @[export web_guest_state_call_lean]
@@ -201,8 +269,15 @@ def callNative (profile : Profile) (input : String) (seconds milliseconds : UInt
   let op := (request.getString? "op").getD ""
   if op == "stateRead" then return ← readNative profile seconds.toNat
   if op == "statePage" then return ← render profile seconds.toNat ((request.getString? "page").getD "")
+  if op == "stateSnapshot" then
+    let rows ← resources profile seconds.toNat
+    let snapshot := WebState.profileSnapshot rows
+    unless snapshot.utf8ByteSize ≤ WebState.profileMaxBytes do
+      throw (IO.userError "Guest profile snapshot exceeds its byte limit")
+    return (Json.object [("snapshot", .string snapshot)]).toString
   let fields := fields.filter (fun (key, _) => key != "now")
   let stamped := Json.object (("now", .number (toString milliseconds.toNat)) :: fields)
+  if op == "stateProfile" then return ← transact profile seconds.toNat stamped
   record profile seconds.toNat op stamped
   return "{}"
 
