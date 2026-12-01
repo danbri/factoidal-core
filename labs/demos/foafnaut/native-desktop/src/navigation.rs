@@ -1007,6 +1007,25 @@ pub(super) fn history_destination(answer: Value) -> Result<Option<Destination>> 
     }))
 }
 
+pub(super) fn startup_web_address(page: &mut Session<'_>, input: &str) -> Result<String> {
+    let Some(Route::Navigate(destination)) = route(
+        page,
+        "about:blank",
+        "about:blank",
+        "address",
+        &json!(input),
+        "",
+        "",
+    )?
+    else {
+        return Err("the browser launch needs a web address".into());
+    };
+    if destination.page.is_some() {
+        return Err("the browser launch needs a web address".into());
+    }
+    Ok(destination.url)
+}
+
 fn route(
     page: &mut Session<'_>,
     document: &str,

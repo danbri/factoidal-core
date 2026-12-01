@@ -3007,7 +3007,16 @@ fn open_url(
             &engine,
             page,
             window,
-            |page, viewport| load_initial_url(&engine, page, url, chrome, Some(viewport)),
+            |page, viewport| {
+                let resolved;
+                let url = if chrome {
+                    resolved = navigation::startup_web_address(page, url)?;
+                    resolved.as_str()
+                } else {
+                    url
+                };
+                load_initial_url(&engine, page, url, chrome, Some(viewport))
+            },
             None,
             chrome,
         );
@@ -5223,6 +5232,23 @@ throw new Error('startup fixture');
         )?;
         assert_eq!(home["url"], URL);
         assert_eq!(home["route"], "navigate");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_browser_launch_uses_the_address_bar_router() -> Result<(), Box<dyn Error>> {
+        let engine = Engine::open(Path::new(&std::env::var("FOAFNAUT_TEST_ENGINE")?))?;
+        let mut page = engine.session()?;
+        assert_eq!(
+            navigation::startup_web_address(&mut page, "example.org")?,
+            "https://example.org/"
+        );
+        assert_eq!(
+            navigation::startup_web_address(&mut page, "https://example.org/page?q=one")?,
+            "https://example.org/page?q=one"
+        );
+        assert!(navigation::startup_web_address(&mut page, "file:///etc/passwd").is_err());
         Ok(())
     }
 

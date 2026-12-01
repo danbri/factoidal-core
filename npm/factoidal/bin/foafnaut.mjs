@@ -65,15 +65,14 @@ async function download(fetchImpl, url) {
   return Buffer.from(await reply.arrayBuffer());
 }
 
-function pageArgs(page) {
+function pageArgs(page, kind) {
   if (page === undefined) return [];
-  if (/^https?:\/\//i.test(page)) return ['--browser', page];
-  // file:///abs/path is a URL; file:name.html has no // and is relative to here.
+  if (kind === 'web') return ['--browser', page];
+  // Convert a user-supplied file argument to the platform's path for the OS grant.
   if (/^file:\/\//i.test(page)) page = fileURLToPath(page);
   else if (/^file:/i.test(page)) page = decodeURIComponent(page.slice(5));
-  const path = resolve(page);
-  if (!existsSync(path)) fail(`no such file: ${page}`);
-  return ['--file', path];
+  else if (kind === 'auto' && !existsSync(page)) return ['--browser', page];
+  return ['--file', resolve(page)];
 }
 
 /** Parse launcher options before resolving any installed package. */
@@ -81,8 +80,12 @@ export function parseArgs(argv, channel = 'current') {
   const split = argv.indexOf('--');
   const options = split < 0 ? argv : argv.slice(0, split);
   const r = { channel, action: 'run', page: undefined, verbose: false, detach: false, extra: split < 0 ? [] : argv.slice(split + 1), notes: [] };
-  let browser = false;
-  const setPage = (value) => { if (r.page !== undefined) fail('give one page'); if (value === undefined) fail('a page option needs a value'); r.page = value; };
+  const setPage = (value, kind = 'auto') => {
+    if (r.page !== undefined) fail('give one page');
+    if (value === undefined) fail('a page option needs a value');
+    r.page = value;
+    r.pageKind = kind;
+  };
   // Each of these picks the build or the action; two of them together have no one meaning.
   const picks = options.filter((a) => ['--latest', '--bleeding-edge', '--update', '--install-latest', '--list'].includes(a));
   if (new Set(picks).size > 1) fail(`${picks.join(' and ')} can not be used together; see --help`);
@@ -99,18 +102,13 @@ export function parseArgs(argv, channel = 'current') {
     else if (arg === '--version') r.action = 'version';
     else if (arg === '--verbose' || arg === '-v') r.verbose = true;
     else if (arg === '--detach') r.detach = true;
-    else if (arg === '--browser' || arg.startsWith('--browser=')) {
-      browser = true;
-      setPage(arg === '--browser' ? options[++i] : arg.slice('--browser='.length));
-    }
-    else if (arg === '--url' || arg === '--html') setPage(options[++i]);
-    else if (arg.startsWith('--url=') || arg.startsWith('--html=')) setPage(arg.slice(arg.indexOf('=') + 1));
-    else if (arg === '--file') setPage(options[++i]);
-    else if (arg.startsWith('--file=')) setPage(arg.slice('--file='.length));
+    else if (arg === '--browser' || arg === '--url') setPage(options[++i], 'web');
+    else if (arg.startsWith('--browser=') || arg.startsWith('--url=')) setPage(arg.slice(arg.indexOf('=') + 1), 'web');
+    else if (arg === '--file' || arg === '--html') setPage(options[++i], 'file');
+    else if (arg.startsWith('--file=') || arg.startsWith('--html=')) setPage(arg.slice(arg.indexOf('=') + 1), 'file');
     else if (arg.startsWith('-')) fail(`unknown option ${arg}; see --help`);
     else setPage(arg);
   }
-  if (browser && !/^https?:\/\//i.test(r.page)) fail('--browser needs an HTTP(S) URL');
   return r;
 }
 
@@ -353,7 +351,7 @@ async function runDesktopPackage(r, env) {
     return;
   }
   const args = r.action === 'version' ? ['--version'] :
-    [...pageArgs(r.page), ...r.extra];
+    [...pageArgs(r.page, r.pageKind), ...r.extra];
   if (r.action === 'run') console.error(`foafnaut: starting native package at ${dir}`);
   if (r.detach && r.action === 'run') {
     const child = spawn(program, args, { env, detached: true, stdio: 'ignore' });

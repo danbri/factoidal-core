@@ -201,7 +201,9 @@ test('the native launcher can request the browser chrome explicitly', (t) => {
   const result = run('--native', '--browser', 'https://example.org/');
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(log, 'utf8'), '--browser\nhttps://example.org/\n');
-  assert.throws(() => parseArgs(['--browser', 'local.html']), /needs an HTTP/);
+  const bare = run('--browser', 'example.org');
+  assert.equal(bare.status, 0, bare.stderr);
+  assert.equal(readFileSync(log, 'utf8'), '--browser\nexample.org\n');
 });
 
 test('the Linux native entry reads config.json and uses the native file argument', (t) => {

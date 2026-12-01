@@ -18,3 +18,18 @@ The launcher tests exercise Mac and Linux package selection, download
 integrity, provenance, no-network launch and rejection of the Deno option
 even with an old application installed. This change touches JavaScript
 packaging and tests. It adds no Rust or Lean behaviour. [Migration item 47](20261201-foafnaut-parity-acceptance.md)
+
+## Command-line address routing
+
+The launcher forwards web arguments without classifying a URL by
+regular expression. The native browser passes the argument to the
+same Lean `shellRoute` request used by the address bar. That supplies the
+resolved URL for an initial network load. The existing `--file` path
+supplies the local-file grant. The launcher retains OS path conversion
+and recognition of an explicitly named existing local file.
+
+Rust changes are in `native-desktop/src/navigation.rs`, which submits the
+same route request as the address field and carries the URL reply, and
+`native-desktop/src/main.rs`, which sends that URL to the existing
+startup loader. The installed check exercises a bare host, a qualified
+address and refusal of a file URL submitted as a web address.
