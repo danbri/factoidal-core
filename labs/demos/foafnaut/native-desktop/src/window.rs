@@ -375,11 +375,19 @@ impl Window {
         false
     }
 
-    pub fn backing_scale(&self) -> u32 {
+    fn surface_status(&self) -> [f64; 18] {
         // SAFETY: the bridge writes 18 doubles on the main thread.
         let mut state = [0.0; 18];
         unsafe { (self.surface_state)(state.as_mut_ptr()) };
-        (state[9].round() as u32).max(1)
+        state
+    }
+
+    pub fn backing_scale(&self) -> u32 {
+        (self.surface_status()[9].round() as u32).max(1)
+    }
+
+    pub fn can_present(&self) -> bool {
+        self.surface_status()[15] != 0.0
     }
 
     pub fn wait_and_pump(&self, max_wait: Duration) {

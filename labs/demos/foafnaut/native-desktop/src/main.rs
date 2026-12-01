@@ -749,6 +749,8 @@ struct FrameDetails<'a> {
     link_frame: Option<u64>,
     scroll_command: Option<u64>,
     splash: Option<(u64, bool)>,
+    follow_animation: bool,
+    animation_time: Option<u64>,
 }
 
 fn frame_with_shell(
@@ -762,6 +764,12 @@ fn frame_with_shell(
 ) -> Result<Value, Box<dyn Error>> {
     prepare_fonts(page, document, commands, viewport, shell.as_ref())?;
     let mut request = json!({"url":document.url,"commands":commands,"checks":false});
+    if details.follow_animation {
+        request["nativeAnimation"] = json!(true);
+        if let Some(ms) = details.animation_time {
+            request["animationTime"] = json!(ms);
+        }
+    }
     if let Some((ms, reduced)) = details.splash {
         request["splash"] = json!({"ms": ms, "reduce": reduced});
     }
@@ -1416,7 +1424,39 @@ fn begin_navigation<'a>(
     })
 }
 
+// The engine evaluates timelines. The host retains the presentation clock and
+// the most recently sampled timestamp for this document.
+struct PageAnimation {
+    first_presentation: Instant,
+    sample: u64,
+    running: bool,
+}
+
+impl PageAnimation {
+    fn sample(&mut self) -> u64 {
+        if self.running {
+            self.sample =
+                u64::try_from(self.first_presentation.elapsed().as_millis()).unwrap_or(u64::MAX);
+        }
+        self.sample
+    }
+
+    fn presented(animation: &mut Option<Self>, receipt: Option<bool>) {
+        if let Some(running) = receipt {
+            let clock = animation.get_or_insert_with(|| Self {
+                first_presentation: Instant::now(),
+                sample: 0,
+                running,
+            });
+            clock.running = running;
+        } else {
+            *animation = None;
+        }
+    }
+}
+
 struct Tab<'a> {
+    animation: Option<PageAnimation>,
     late_images: Option<document::LateImages<'a>>,
     generation: u64,
     page: Session<'a>,
@@ -1520,6 +1560,7 @@ impl<'a> Tab<'a> {
         let (scripting, commands) = page_scripting(initial, &document.url, document.remote)?;
         let icon = favicon::Favicon::selected(details.icon_url, chrome && document.remote);
         Ok(Self {
+            animation: None,
             late_images: None,
             generation: 0,
             page,
@@ -1982,6 +2023,7 @@ fn show_document<'a>(
             )
         };
         let Tab {
+            animation,
             late_images,
             generation,
             page,
@@ -2056,6 +2098,8 @@ fn show_document<'a>(
                         link_frame: browser.as_ref().map(navigation::Browser::link_frame),
                         scroll_command,
                         splash,
+                        follow_animation: true,
+                        animation_time: animation.as_mut().map(PageAnimation::sample),
                     },
                 )?
             };
@@ -2083,12 +2127,16 @@ fn show_document<'a>(
                 }
             }
             let link_frame = frame_answer["nativeLinkFrame"].as_u64().unwrap_or(0);
+            let animation_receipt = frame_answer["nativeAnimation"].as_bool();
             let splash_drawn = splash.is_some() && frame_answer["nativeSplash"] == true;
             let scene: Scene = serde_json::from_value(frame_answer)?;
             let prepared_at = frame_start
                 .filter(|_| queued_wheel.is_some())
                 .map(|_| Instant::now());
             let presented = gpu.present(engine, scene)?;
+            if presented && console.view.is_none() {
+                PageAnimation::presented(animation, animation_receipt);
+            }
             if presented && let Some((_, started)) = startup_splash.as_mut() {
                 if splash_drawn {
                     started.get_or_insert_with(Instant::now);
@@ -2184,7 +2232,10 @@ fn show_document<'a>(
         } else {
             wait
         };
-        let wait = if pending.is_some() || startup_splash.is_some() {
+        let animation_due = console.view.is_none()
+            && animation.as_ref().is_some_and(|clock| clock.running)
+            && window.can_present();
+        let wait = if pending.is_some() || startup_splash.is_some() || animation_due {
             wait.min(Duration::from_millis(16))
         } else {
             wait
@@ -2197,7 +2248,7 @@ fn show_document<'a>(
         if deferred_input.is_none() {
             window.wait_and_pump(wait);
         }
-        dirty |= startup_splash.is_some();
+        dirty |= startup_splash.is_some() || animation_due;
         let mut tab_intent = None;
         let mut submission = None;
         let mut allowed_link = None;
@@ -2954,6 +3005,7 @@ fn show_document<'a>(
                     *icon = favicon::Favicon::selected(next_icon, chrome && next.document.remote);
                     *late_images = None;
                     *document = next.document;
+                    *animation = None;
                     *page = next.session;
                     *generation = serial;
                     *title = tab_title;
@@ -5392,6 +5444,44 @@ throw new Error('startup fixture');
             "https://example.org/page?q=one"
         );
         assert!(navigation::startup_web_address(&mut page, "file:///etc/passwd").is_err());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_engine_schedules_only_live_native_animations() -> Result<(), Box<dyn Error>> {
+        let engine = Engine::open(Path::new(&std::env::var("FOAFNAUT_TEST_ENGINE")?))?;
+        let mut page = engine.session()?;
+        let static_page = Document::embedded("<p>Still</p>", URL);
+        let animated = Document::embedded(
+            r##"<!doctype html><svg width="90" height="90"><g id="zoom"><rect width="12" height="12"/>
+              </g><animateTransform href="#zoom" attributeName="transform" type="scale"
+                values="1;3" dur="2s" fill="freeze"/></svg>"##,
+            URL,
+        );
+        let mut draw = |document, animation_time| {
+            frame_with_shell(
+                &mut page,
+                document,
+                &json!([]),
+                Viewport::unscaled(SIZE),
+                None,
+                None,
+                FrameDetails {
+                    follow_animation: true,
+                    animation_time: Some(animation_time),
+                    ..FrameDetails::default()
+                },
+            )
+        };
+        assert!(draw(&static_page, 0)?.get("nativeAnimation").is_none());
+        let first = draw(&animated, 0)?;
+        let middle = draw(&animated, 1000)?;
+        let done = draw(&animated, 2000)?;
+        assert_eq!(first["nativeAnimation"], true);
+        assert_eq!(middle["nativeAnimation"], true);
+        assert_eq!(done["nativeAnimation"], false);
+        assert_ne!(first["data"], middle["data"]);
         Ok(())
     }
 

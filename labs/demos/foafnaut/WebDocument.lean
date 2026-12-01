@@ -4504,6 +4504,19 @@ theorem startupSplash_finished (label : String) (ms width top rows : Nat) (reduc
 
 #print axioms startupSplash_finished
 
+/-- Only a surface following a page animation needs a native frame receipt. -/
+private def withNativeAnimation (requested hasAnimations running : Bool)
+    (answer : String × Array ByteArray) : String × Array ByteArray :=
+  let (text, sections) := answer
+  if !requested || !hasAnimations || !text.endsWith "}" then answer
+  else ((text.dropEnd 1).toString ++ ",\"nativeAnimation\":" ++ toString running ++ "}", sections)
+
+theorem withNativeAnimation_static (requested running : Bool) (answer : String × Array ByteArray) :
+    withNativeAnimation requested false running answer = answer := by
+  simp [withNativeAnimation]
+
+#print axioms withNativeAnimation_static
+
 def nativeLinkHit (frames : NativeLinkFrames) (request : JSON.Json) : String :=
   let point := fun key => match request.field? key with
     | some (.number n) => (Rendering.CSS.number n).toOption
@@ -5270,7 +5283,9 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         let nativeLinks := e.nativeLinks.issue previous width height regions
         (nativeLinks.serial, {e with nativeLinks})
       pure (withNativeLinkFrame token answer)
-  return withNativeSplash (splashRequest.map (fun nodes => !nodes.isEmpty)) <|
+  return withNativeAnimation (request.field? "nativeAnimation" == some (.bool true))
+      (!laid.paint.animations.isEmpty) animating <|
+    withNativeSplash (splashRequest.map (fun nodes => !nodes.isEmpty)) <|
     withScrollPosition scroll <| withWants laid <| withDiagnostics request laid answer
 
 /-- The layout source of the engine: `Engine.frame`, which keeps layouts in the state. -/
