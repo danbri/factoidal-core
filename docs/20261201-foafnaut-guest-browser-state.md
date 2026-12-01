@@ -89,3 +89,19 @@ writer, and compares the old file byte for byte. No package replay or
 timings are recorded here. Clang and Rust formatting checks are source
 checks. The synthetic Lean/C ABI exercise checks table ownership across
 open, import, read and close without testing any LWS behaviour.
+
+## Second parity block integration
+
+This storage branch starts from `8fa6bf0c5745`. Guest transactions use
+the same `WebState.profileTransaction` response fields as that block.
+The installed fixture now checks that migrated script mode and encoding
+are both read, that a subsequent change to each is retained through
+reopen, and that the independent cookie lease can coexist with Guest
+profile custody. The prior source snapshot is still compared byte
+for byte. The native Cookie profile keeps its separate legacy
+`cookies.txt` path and lock.
+
+Source checking used the existing Mac Rust target cache in a separate
+checkout. The installed renderer replay still needs the exact combined
+package. The private Lean closure and runtime linkage must be checked
+together before the Guest backend ships.

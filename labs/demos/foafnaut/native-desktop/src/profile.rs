@@ -515,18 +515,44 @@ mod tests {
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let engine = Engine::open(std::path::Path::new(&library))?;
         let mut session = engine.session()?;
-        let previous = TemporaryProfile::create()?;
-        let directory = &previous.0.directory;
+        let parent = TemporaryProfile::create()?;
+        let directory = parent.0.directory.join("bubblewrap");
+        let previous = ProfileStore {
+            snapshot_fixture: true,
+            ..ProfileStore::at(directory.clone())
+        };
         let old_url = "https://example.org/legacy";
-        previous.0.transact(
+        previous.transact(
             &mut session,
             json!({"action":"bookmark","url":old_url,"title":"Legacy bookmark"}),
+        )?;
+        previous.transact(
+            &mut session,
+            json!({"action":"scriptMode","argument":"none"}),
+        )?;
+        previous.transact(
+            &mut session,
+            json!({"action":"encoding","argument":"windows-1251"}),
         )?;
         let snapshot_before = fs::read(directory.join("state.json"))?;
         {
             let guest = ProfileStore::at(directory.clone());
             let read = guest.transact(&mut session, json!({"action":"read"}))?;
             assert_eq!(read["bookmarks"][0]["url"], old_url);
+            let _cookies = guest.cookies()?.0;
+            let settings = guest.transact(&mut session, json!({"action":"desktopSettingsRead"}))?;
+            assert_eq!(settings["scripts"], "none");
+            assert_eq!(settings["encoding"], "windows-1251");
+            let write = guest.transact(
+                &mut session,
+                json!({"action":"scriptMode","argument":"bubblepop"}),
+            )?;
+            assert_eq!(write["scripts"], "bubblepop");
+            let write = guest.transact(
+                &mut session,
+                json!({"action":"encoding","argument":"locale"}),
+            )?;
+            assert_eq!(write["encoding"], "locale");
             let contended = ProfileStore::at(directory.clone());
             let error = contended
                 .transact(
@@ -542,6 +568,9 @@ mod tests {
         let read = reopened.transact(&mut session, json!({"action":"read"}))?;
         assert_eq!(read["bookmarks"][0]["title"], "Legacy bookmark");
         assert_eq!(read["visits"], 1);
+        crate::settings::read_window(&mut session, Some(&reopened));
+        assert_eq!(session.script_mode().as_str(), "bubblepop");
+        assert_eq!(session.document_encoding().as_str(), "locale");
         assert_eq!(fs::read(directory.join("state.json"))?, snapshot_before);
         Ok(())
     }
