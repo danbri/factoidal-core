@@ -1109,27 +1109,6 @@ fn linux_viewport_key(code: i32) -> Option<&'static str> {
     }
 }
 
-/// Adapt a physical viewport key for the existing trusted script key turn.
-pub fn viewport_key(event: &Event) -> Option<Value> {
-    if cfg!(target_os = "macos") && event.kind == 5 {
-        return Some(json!({"mac":event.a,"modifiers":event.b}));
-    }
-    if !cfg!(target_os = "linux") || event.kind != 16 {
-        return None;
-    }
-    let name = linux_viewport_key(event.a)?;
-    let key = if name == "Space" { " " } else { name };
-    Some(json!({"key":key,"modifiers":event.b}))
-}
-
-pub fn is_space_key(event: &Event) -> bool {
-    if cfg!(target_os = "macos") {
-        event.kind == 5 && event.a == 49
-    } else {
-        event.kind == 16 && event.a == 32
-    }
-}
-
 fn push(page: &mut Session<'_>, history: &Value, url: &str) -> Result<History> {
     let result = page.call(
         "",
