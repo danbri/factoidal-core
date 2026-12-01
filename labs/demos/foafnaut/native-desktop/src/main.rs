@@ -3270,6 +3270,85 @@ mod tests {
 
     #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_engine_clicks_through_a_large_native_link_frame() -> Result<(), Box<dyn Error>> {
+        use std::fmt::Write as _;
+
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let mut source = String::from(
+            "<!doctype html><style>body{margin:0}a{display:block;width:100px;height:16px;line-height:16px}</style>",
+        );
+        let tail = "x".repeat(260);
+        for index in 0..3600 {
+            write!(
+                source,
+                "<a href=\"https://example.test/{index:04}/{tail}\">Item</a>"
+            )?;
+        }
+        let document = Document::internal(source, URL.to_owned());
+        let viewport = Viewport::unscaled([400, 250]);
+        let commands = json!([]);
+        let mut browser = navigation::Browser::open(&mut page, URL, Some(1))?;
+        let shell = browser.shell();
+        let legacy = frame_with_shell(
+            &mut page,
+            &document,
+            &commands,
+            viewport,
+            shell.clone(),
+            None,
+            FrameDetails::default(),
+        )?;
+        assert!(serde_json::to_vec(&legacy["webRender"]["links"])?.len() > 1 << 20);
+        let retained = frame_with_shell(
+            &mut page,
+            &document,
+            &commands,
+            viewport,
+            shell,
+            None,
+            FrameDetails {
+                link_frame: Some(0),
+                ..FrameDetails::default()
+            },
+        )?;
+        assert_eq!(retained["webRender"]["links"], json!([]));
+        browser.shown(
+            retained["nativeLinkFrame"]
+                .as_u64()
+                .ok_or("missing link frame token")?,
+            viewport.size,
+        );
+        let size = browser.page_size(&mut page, viewport.size)?;
+        let y = i32::try_from(viewport.size[1] - size[1] + 5)?;
+        let press = |kind, x| Event {
+            kind,
+            a: x,
+            b: y,
+            flags: 1 << 8,
+            ..Event::default()
+        };
+        for x in [350, 5] {
+            assert!(
+                browser
+                    .input(&mut page, URL, URL, &press(2, x), false)?
+                    .is_none()
+            );
+            let action = browser.input(&mut page, URL, URL, &press(4, x), false)?;
+            match action {
+                None if x == 350 => {}
+                Some(navigation::LinkAction::Navigate(destination)) if x == 5 => {
+                    assert_eq!(destination.url, format!("https://example.test/0000/{tail}"));
+                }
+                _ => return Err("unexpected click result from the retained link frame".into()),
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
     fn packaged_engine_publishes_accessibility_for_the_presented_document()
     -> Result<(), Box<dyn Error>> {
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
