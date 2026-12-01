@@ -378,6 +378,58 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged renderer with native Settings"]
+    fn packaged_settings_text_size_is_trusted_bounded_and_restored() -> Result<()> {
+        use crate::{Viewport, engine::Engine, settings};
+
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let profile = TemporaryProfile::create()?;
+        let mut page = engine.session()?;
+        let (mut preferences, zoom) = settings::read_window(&mut page, Some(&profile.0));
+        assert!(zoom.is_none());
+        let html = settings::source(&mut page, true, &preferences)?;
+        assert!(html.contains("href=\"foafnaut:zoom/150\""));
+        let mut html = std::borrow::Cow::Owned(html);
+        let route = |page: &mut Session<'_>, document, argument: &str| {
+            page.call(
+                "",
+                &json!({"op":"shellRoute","nativeProfile":true,"href":format!("foafnaut:zoom/{argument}"),
+                    "base":"foafnaut:settings","document":document}),
+                [1, 1],
+            )
+        };
+        let refused = route(&mut page, "https://example.test/", "150")?;
+        assert!(refused["preference"].is_null());
+        let mut viewport = Viewport {
+            size: [800, 600],
+            backing_scale: 2,
+            text_scale: None,
+        };
+        for (argument, expected) in [("0", 100), ("999999", 2000), ("100", 200), ("150", 300)] {
+            let mut reply = route(&mut page, "foafnaut:settings", argument)?;
+            let zoom = settings::apply_window(
+                &mut page,
+                Some(&profile.0),
+                &mut preferences,
+                &mut html,
+                reply["preference"].take(),
+                viewport,
+            )?
+            .ok_or("Settings did not change text size")?;
+            assert_eq!(zoom.percent, expected);
+            viewport.text_scale = Some(zoom.percent);
+        }
+        drop(page);
+        let mut reopened = engine.session()?;
+        let (_, persisted) = settings::read_window(&mut reopened, Some(&profile.0));
+        let persisted = persisted.ok_or("Settings did not persist text size")?;
+        assert_eq!(persisted.on_screen(&mut reopened, 1)?, 150);
+        assert_eq!(persisted.on_screen(&mut reopened, 2)?, 300);
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged renderer with native cookies"]
     fn packaged_cookie_profile_restarts_with_deno_cookie_wire() -> Result<()> {
         use crate::engine::Engine;

@@ -1,4 +1,4 @@
-use crate::{engine::Session, profile::ProfileStore};
+use crate::{Viewport, engine::Session, profile::ProfileStore};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 
@@ -136,4 +136,31 @@ pub fn apply(
     if let Err(error) = result {
         eprintln!("Foafnaut could not change browser settings: {error}");
     }
+}
+
+pub fn apply_window(
+    page: &mut Session<'_>,
+    profile: Option<&ProfileStore>,
+    preferences: &mut Preferences,
+    html: &mut Cow<'static, str>,
+    effect: Value,
+    viewport: Viewport,
+) -> Result<Option<TextZoom>> {
+    if effect["action"] != "textZoom" {
+        apply(page, profile, preferences, html, effect);
+        return Ok(None);
+    }
+    let mut request = json!({"op":"textZoom","zoom":effect["argument"]});
+    viewport.apply_scale(&mut request);
+    let answer = page.call("", &request, [1, 1])?;
+    let Some(percent) = answer["textScalePercent"].as_u64() else {
+        return Err("missing Lean Settings text size".into());
+    };
+    let unit = u64::from(viewport.backing_scale) * 100;
+    if percent == viewport.text_scale.unwrap_or(unit) {
+        return Ok(None);
+    }
+    let zoom = TextZoom { percent, unit };
+    zoom.save(page, profile);
+    Ok(Some(zoom))
 }

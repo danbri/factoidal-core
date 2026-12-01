@@ -1312,6 +1312,20 @@ def textZoomAnswer (request : JSON.Json) : Except String String := do
     ("min",n (WebSelection.unitPercent WebSelection.minPercent unit)),("max",n (WebSelection.unitPercent WebSelection.maxShown unit)),
     ("step",n WebSelection.textStep)] ++ refused)).toString
 
+/-- Native text size controls share the old Settings operation and require a trusted surface. -/
+def desktopZoomCommand (typed onSettings : Bool) (name argument : String) : Option JSON.Json :=
+  if (typed || onSettings) && name == "zoom" && (WebSelection.ZoomAsk.parse argument).isSome then
+    some (.object [("action", .string "textZoom"), ("argument", .string argument)])
+  else none
+
+theorem desktopZoomCommand_untrusted (name argument : String) :
+    desktopZoomCommand false false name argument = none := by
+  simp [desktopZoomCommand]
+
+#print axioms desktopZoomCommand_untrusted
+#guard (desktopZoomCommand false true "zoom" "150").isSome
+#guard (desktopZoomCommand false true "zoom" "invalid").isNone
+
 private def tabChangeFields (change : Option WebHistory.TabChange) (bundled := false) : List (String × JSON.Json) :=
   let number := fun (n : Nat) => JSON.Json.number (toString n)
   let fields : List (String × JSON.Json) := match change with
@@ -1648,6 +1662,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         if let some effect := WebState.encodingCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some effect := WebState.desktopScriptCommand typed onSettings name argument then
+          return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
+        if let some effect := desktopZoomCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some choice := WebRoute.nativeSearchChoice typed onSettings name argument then
           let effect : JSON.Json := .object [("action", .string "search"), ("argument", .string choice),

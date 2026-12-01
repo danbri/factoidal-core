@@ -2609,13 +2609,17 @@ fn show_document<'a>(
                         continue;
                     }
                     if let Some(effect) = outcome.preference {
-                        settings::apply(
+                        if let Some(zoom) = settings::apply_window(
                             page,
                             profile.as_ref(),
                             &mut preferences,
                             &mut document.html,
                             effect,
-                        );
+                            viewport,
+                        )? {
+                            text_scale = Some(zoom.percent);
+                            saved_zoom = Some(zoom);
+                        }
                         dirty = true;
                         break;
                     }
@@ -2730,13 +2734,17 @@ fn show_document<'a>(
                             }
                         }
                         Some(navigation::LinkAction::Preference(effect)) if chrome => {
-                            settings::apply(
+                            if let Some(zoom) = settings::apply_window(
                                 page,
                                 profile.as_ref(),
                                 &mut preferences,
                                 &mut document.html,
                                 effect,
-                            );
+                                viewport,
+                            )? {
+                                text_scale = Some(zoom.percent);
+                                saved_zoom = Some(zoom);
+                            }
                             dirty = true;
                             break;
                         }
@@ -2979,13 +2987,17 @@ fn show_document<'a>(
                 }
                 Some(navigation::LinkAction::Tab(intent)) => tab_intent = Some(intent),
                 Some(navigation::LinkAction::Preference(effect)) if chrome => {
-                    settings::apply(
+                    if let Some(zoom) = settings::apply_window(
                         page,
                         profile.as_ref(),
                         &mut preferences,
                         &mut document.html,
                         effect,
-                    );
+                        viewport,
+                    )? {
+                        text_scale = Some(zoom.percent);
+                        saved_zoom = Some(zoom);
+                    }
                     dirty = true;
                 }
                 Some(navigation::LinkAction::Console) if chrome => {
