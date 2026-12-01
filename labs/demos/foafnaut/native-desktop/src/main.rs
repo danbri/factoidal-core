@@ -458,6 +458,7 @@ link.addEventListener("click", event => {
                         ..window::Event::default()
                     },
                     true,
+                    None,
                 )?;
                 if kind == 4 {
                     let Some(navigation::LinkAction::PageClick(click)) = click else {
@@ -1162,6 +1163,20 @@ async fn load_page<'a>(
 ) -> Result<Navigation<LoadedPage<'a>>, Box<dyn Error>> {
     let mut session = engine.session()?;
     let document = match destination.page.as_deref() {
+        Some("outside") => {
+            let reply = session.call(
+                "",
+                &json!({"op":"desktopOutsidePage", "url":destination.url}),
+                [1, 1],
+            )?;
+            Document::outside_page(
+                reply["source"]
+                    .as_str()
+                    .ok_or("missing external confirmation source")?
+                    .to_owned(),
+                destination.url.clone(),
+            )
+        }
         Some("about") => {
             let reply = session.call("", &build_request("aboutPage"), [1, 1])?;
             Document::internal(
@@ -2339,9 +2354,19 @@ fn show_document<'a>(
                         &document.base_url,
                         &event,
                         scripting.is_some(),
+                        document.outside_confirmation().map(|(url, ready)| {
+                            (url, ready && chrome && !measure && pending.is_none())
+                        }),
                     )? {
                         Some(navigation::LinkAction::PageClick(click)) => {
                             click_action = Some(click)
+                        }
+                        Some(navigation::LinkAction::OpenExternal(url)) => {
+                            if !document
+                                .dispatch_outside(&url, |target| window.open_external(target))
+                            {
+                                eprintln!("Foafnaut could not open the requested external program");
+                            }
                         }
                         Some(navigation::LinkAction::Preference(effect)) if chrome => {
                             settings::apply(
@@ -3032,6 +3057,109 @@ mod tests {
     struct Clipboard(RefCell<String>);
 
     #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to a renderer with native external confirmation"]
+    fn packaged_engine_external_program_requires_a_committed_confirmation()
+    -> Result<(), Box<dyn Error>> {
+        const PAGE: &str = "https://example.test/";
+        const MAIL: &str = "mailto:author@example.test?subject=one%20two";
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let mut browser = navigation::Browser::open(&mut page, PAGE, Some(1))?;
+        let source = format!("<p><a href='{MAIL}'>Mail this author</a></p>");
+        let click = |page: &mut Session<'_>,
+                     browser: &mut navigation::Browser,
+                     document: &Document,
+                     flags: u32|
+         -> Result<_, Box<dyn Error>> {
+            let mut options = json!({"url":document.url,"shell":browser.shell(),"checks":false,"nativeScroll":true});
+            let reference = page.call(&document.html, &options, SIZE)?;
+            let link = reference["webRender"]["links"]
+                .as_array()
+                .and_then(|links| links.iter().find(|link| link[1] == MAIL))
+                .ok_or("no mail link in frame")?;
+            let (a, b) = (
+                link[2].as_f64().ok_or("missing x")? as i32 + 2,
+                link[3].as_f64().ok_or("missing y")? as i32 + 2,
+            );
+            options["nativeLinkFrame"] = json!(browser.link_frame());
+            let frame = page.call(&document.html, &options, SIZE)?;
+            browser.shown(
+                frame["nativeLinkFrame"]
+                    .as_u64()
+                    .ok_or("missing frame token")?,
+                SIZE,
+            );
+            let event = |kind| Event {
+                kind,
+                a,
+                b,
+                flags: (1 << 8) | flags,
+                ..Event::default()
+            };
+            let mut input = |kind| {
+                browser.input(
+                    page,
+                    &document.url,
+                    &document.base_url,
+                    &event(kind),
+                    false,
+                    document.outside_confirmation(),
+                )
+            };
+            assert!(input(2)?.is_none());
+            input(4)
+        };
+        let lookalike = Document::internal(source, PAGE.to_owned());
+        let Some(navigation::LinkAction::Navigate(destination)) =
+            click(&mut page, &mut browser, &lookalike, 0)?
+        else {
+            return Err("first click did not route to a confirmation".into());
+        };
+        assert_eq!(destination.page.as_deref(), Some("outside"));
+        assert_eq!(destination.url, MAIL);
+        let Navigation::Page(loaded) =
+            pollster::block_on(load_page(&engine, destination, None, None, None, None))?
+        else {
+            return Err("confirmation did not load as a page".into());
+        };
+        let (mut confirmation, mut page) = (loaded.document, loaded.session);
+        browser.committed(&mut page, &confirmation.url, loaded.destination)?;
+        assert!(confirmation.html.contains("Open in your mail app"));
+        assert!(!matches!(
+            click(&mut page, &mut browser, &confirmation, 2 << 16)?,
+            Some(navigation::LinkAction::OpenExternal(_))
+        ));
+        let Some(navigation::LinkAction::OpenExternal(url)) =
+            click(&mut page, &mut browser, &confirmation, 0)?
+        else {
+            return Err("confirmation click did not yield an OS effect".into());
+        };
+        let mut opened = Vec::new();
+        assert!(confirmation.dispatch_outside(&url, |target| {
+            opened.push(target.to_owned());
+            true
+        }));
+        assert_eq!(opened, [MAIL]);
+        assert!(click(&mut page, &mut browser, &confirmation, 0)?.is_none());
+        let back = navigation::history_destination(browser.command(&mut page, 6)?)?
+            .ok_or("Back lost the initiating page")?;
+        assert_eq!(back.url, PAGE);
+        assert!(back.page.is_none());
+        let reload = navigation::history_destination(browser.command(&mut page, 8)?)?
+            .ok_or("Reload lost the confirmation")?;
+        assert_eq!(reload.page.as_deref(), Some("outside"));
+        let Navigation::Page(reloaded) =
+            pollster::block_on(load_page(&engine, reload, None, None, None, None))?
+        else {
+            return Err("Reload did not reconstruct the confirmation".into());
+        };
+        assert_eq!(reloaded.document.outside_confirmation(), Some((MAIL, true)));
+        assert_eq!(opened, [MAIL]);
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged renderer"]
     fn packaged_favicons_are_lean_selected_prepared_and_tab_owned() -> Result<(), Box<dyn Error>> {
         use base64::Engine as _;
@@ -3332,10 +3460,10 @@ mod tests {
         for x in [350, 5] {
             assert!(
                 browser
-                    .input(&mut page, URL, URL, &press(2, x), false)?
+                    .input(&mut page, URL, URL, &press(2, x), false, None)?
                     .is_none()
             );
-            let action = browser.input(&mut page, URL, URL, &press(4, x), false)?;
+            let action = browser.input(&mut page, URL, URL, &press(4, x), false, None)?;
             match action {
                 None if x == 350 => {}
                 Some(navigation::LinkAction::Navigate(destination)) if x == 5 => {
@@ -3935,7 +4063,7 @@ mod tests {
             browser.selection_input(&mut page, &pointer)?;
             assert!(
                 browser
-                    .input(&mut page, URL, URL, &pointer, false)?
+                    .input(&mut page, URL, URL, &pointer, false, None)?
                     .is_none()
             );
         }
@@ -3988,7 +4116,7 @@ mod tests {
             browser.selection_input(&mut page, &pointer)?;
             assert!(
                 browser
-                    .input(&mut page, URL, URL, &pointer, false)?
+                    .input(&mut page, URL, URL, &pointer, false, None)?
                     .is_none()
             );
         }
@@ -4002,13 +4130,13 @@ mod tests {
         browser.selection_input(&mut page, &pointer)?;
         assert!(
             browser
-                .input(&mut page, URL, URL, &pointer, false)?
+                .input(&mut page, URL, URL, &pointer, false, None)?
                 .is_none()
         );
         let pointer = event(4, 9, 1);
         browser.selection_input(&mut page, &pointer)?;
         assert!(
-            matches!(browser.input(&mut page, URL, URL, &pointer, false)?,
+            matches!(browser.input(&mut page, URL, URL, &pointer, false, None)?,
             Some(navigation::LinkAction::Navigate(destination)) if destination.url == "https://example.net/")
         );
         assert!(browser.selection.selected.is_none());
@@ -4340,6 +4468,7 @@ mod tests {
                         ..Event::default()
                     },
                     false,
+                    None,
                 )?
                 .is_none()
         );
@@ -4356,6 +4485,7 @@ mod tests {
                     ..Event::default()
                 },
                 false,
+                None,
             )?,
             Some(navigation::LinkAction::Console)
         ));
@@ -5788,6 +5918,7 @@ throw new Error('startup fixture');
                     "https://example.org/",
                     &link_event(2),
                     false,
+                    None,
                 )?
                 .is_none()
         );
@@ -5797,6 +5928,7 @@ throw new Error('startup fixture');
             "https://example.org/",
             &link_event(4),
             false,
+            None,
         )?
         else {
             return Err("missing Lean background-tab action".into());

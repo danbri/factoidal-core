@@ -1576,6 +1576,18 @@ def routeAddress (site : WebRoute.Site) (base input : String) (search : String :
     | .outside address => .system address
     | other => other
 
+/-- A typed desktop address can display a confirmation. Web addresses remain internal. -/
+def nativeRouteAddress (site : WebRoute.Site) (base input search : String) : WebRoute.Route :=
+  match WebRoute.nativeOutside input with
+  | some url => .outside url
+  | none => match routeAddress site base input search with
+    | .system url => WebRoute.route {} "" url
+    | r => r
+
+#guard nativeRouteAddress {} "" "mailto:a@example.org" "" == .outside "mailto:a@example.org"
+#guard nativeRouteAddress {} "" ":open mailto:a@example.org" "" == .outside "mailto:a@example.org"
+#guard nativeRouteAddress {} "" ":open https://example.org" "" == .navigate "https://example.org/"
+
 /-- The answer of the op `shellRoute` (docs/web/hub/foafnaut/link-route.mjs). -/
 def routeJson : WebRoute.Route → JSON.Json
   | .page name url => .object [("route",.string "page"),("name",.string name),("url",.string url)]
@@ -1601,7 +1613,7 @@ def desktopPageName (url : String) : Option String :=
 def desktopPageFields (url : String) : List (String × JSON.Json) :=
   match desktopPageName url with
   | some name => [("page", .string name)]
-  | none => []
+  | none => if WebRoute.nativeOutside url == some url then [("page", .string "outside")] else []
 
 /-- The window's initial address is supplied by its trusted launcher. -/
 def desktopHomeRoute (home : String) : Option WebRoute.Route :=

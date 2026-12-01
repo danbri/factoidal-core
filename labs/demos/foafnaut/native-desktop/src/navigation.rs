@@ -80,6 +80,7 @@ pub struct PageClick {
 
 pub enum LinkAction {
     PageClick(PageClick),
+    OpenExternal(String),
     Console,
     Preference(Value),
     Navigate(Destination),
@@ -510,6 +511,7 @@ impl Browser {
         base_url: &str,
         event: &Event,
         scripted: bool,
+        outside_confirmation: Option<(&str, bool)>,
     ) -> Result<Option<LinkAction>> {
         if let Some(code) = command_for(page, event)? {
             return Ok(history_destination(self.command(page, code)?)?.map(LinkAction::Navigate));
@@ -579,6 +581,22 @@ impl Browser {
                     change: tab,
                 })
             }));
+        }
+        if let Some((committed, ready)) = outside_confirmation
+            && !scripted
+            && button == 0
+            && tab.is_none()
+            && gesture["gesture"] == "follow"
+        {
+            let answer = page.call(
+                "",
+                &json!({"op":"desktopOutsideOpen", "committed":committed,
+                    "href":pressed["href"], "activated":ready}),
+                [1, 1],
+            )?;
+            return Ok(answer["open"]
+                .as_str()
+                .map(|url| LinkAction::OpenExternal(url.to_owned())));
         }
         self.follow_link(page, url, base_url, &pressed["href"], tab)
     }
@@ -992,7 +1010,7 @@ fn route(
     home: &str,
     search: &str,
 ) -> Result<Option<Route>> {
-    let mut request = json!({"op":"shellRoute","origin":"","document":document,"base":base,"files":false,"home":home,"nativeProfile":true});
+    let mut request = json!({"op":"shellRoute","origin":"","document":document,"base":base,"files":false,"home":home,"nativeProfile":true,"nativeOutside":true});
     request[kind] = input.clone();
     if !search.is_empty() {
         request["search"] = json!(search);
@@ -1013,6 +1031,7 @@ fn route(
 fn route_destination(answer: &Value) -> Option<Destination> {
     let page = match answer["route"].as_str()? {
         "navigate" => None,
+        "outside" => Some("outside".to_owned()),
         "page" => {
             let name = answer["name"].as_str()?;
             if !matches!(
