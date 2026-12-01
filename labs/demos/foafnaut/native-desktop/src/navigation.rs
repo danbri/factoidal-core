@@ -23,6 +23,7 @@ pub struct Destination {
     pub profile_edit: Option<Value>,
     pub history: Option<History>,
     pub initiator: String,
+    pub source: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -77,6 +78,7 @@ pub struct Browser {
     active: usize,
     navigation: Value,
     pub home: String,
+    source_preview: Option<String>,
 }
 
 impl Browser {
@@ -98,6 +100,7 @@ impl Browser {
             active: 0,
             navigation: Value::Null,
             home: url.to_owned(),
+            source_preview: None,
         };
         if let Some(shell) = browser.shell() {
             let answer = commit_focus(page, url, false, false)?;
@@ -265,6 +268,53 @@ impl Browser {
         Some(shell)
     }
 
+    pub fn view_source(
+        &self,
+        page: &mut Session<'_>,
+        url: &str,
+        html: &str,
+    ) -> Result<Option<TabIntent>> {
+        let mut answer = page.call(
+            html,
+            &json!({"op":"nativeSourceView","url":url,"active":self.active,"tabs":self.tab_count()}),
+            [1, 1],
+        )?;
+        let Some(change) = tab_change(&answer)? else {
+            return Ok(None);
+        };
+        let Value::String(source) = answer["source"].take() else {
+            return Err("missing Lean source document".into());
+        };
+        let destination = Destination {
+            url: answer["url"]
+                .as_str()
+                .ok_or("missing Lean source view URL")?
+                .to_owned(),
+            page: Some(
+                answer["page"]
+                    .as_str()
+                    .ok_or("missing Lean source page kind")?
+                    .to_owned(),
+            ),
+            profile_edit: None,
+            history: None,
+            initiator: String::new(),
+            source: Some(source),
+        };
+        Ok(Some(TabIntent {
+            change,
+            destination: Some(destination),
+        }))
+    }
+
+    pub fn source_history(&self, destination: &Destination) -> Option<String> {
+        if destination.history.is_some() && destination.page.as_deref() == Some("source") {
+            self.source_preview.clone()
+        } else {
+            None
+        }
+    }
+
     pub fn committed(
         &mut self,
         page: &mut Session<'_>,
@@ -275,6 +325,9 @@ impl Browser {
             Some(history) => history,
             None => push(page, &self.history.history, url)?,
         };
+        if destination.source.is_some() {
+            self.source_preview = destination.source;
+        }
         if let Some(chrome) = &mut self.chrome {
             let focus = commit_focus(page, url, chrome.focused, chrome.typed)?;
             if focus == "page" {
@@ -520,6 +573,7 @@ impl Browser {
                     outcome.redraw = true;
                 }
                 Some("console") => outcome.console = Some("toggle"),
+                Some("viewSource") => outcome.view_source = true,
                 Some("settings") => {
                     if let Some(Route::Navigate(destination)) =
                         route(page, url, base, "address", &json!(":settings"), &self.home)?
@@ -591,6 +645,7 @@ impl Browser {
                             outcome.redraw = true;
                         }
                         Some("find") => outcome.find = Some("open"),
+                        Some("source") => outcome.view_source = true,
                         _ if hit.get("destination").is_some() => {
                             outcome.destination = route_destination(&hit["destination"]);
                         }
@@ -690,6 +745,7 @@ impl Browser {
 #[derive(Default)]
 pub struct ChromeOutcome {
     pub preference: Option<Value>,
+    pub view_source: bool,
     pub page_edit: Option<selection::Edit>,
     pub find: Option<&'static str>,
     pub address_focused: bool,
@@ -789,6 +845,7 @@ fn history_destination(answer: Value) -> Result<Option<Destination>> {
         profile_edit: None,
         history: Some(history),
         initiator: String::new(),
+        source: None,
     }))
 }
 
@@ -833,6 +890,7 @@ fn route_destination(answer: &Value) -> Option<Destination> {
         profile_edit: answer.get("profileEdit").cloned(),
         history: None,
         initiator: String::new(),
+        source: None,
     })
 }
 
@@ -903,6 +961,7 @@ fn command_for(page: &mut Session<'_>, event: &Event) -> Result<Option<u64>> {
         106 if event.b & 8 != 0 => "j",
         108 if event.b & 8 != 0 => "l",
         116 if event.b & 8 != 0 => "t",
+        117 if event.b & 8 != 0 => "u",
         118 if event.b & 8 != 0 => "v",
         119 if event.b & 8 != 0 => "w",
         120 if event.b & 8 != 0 => "x",

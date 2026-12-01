@@ -1,0 +1,9 @@
+# BubbleWrap View Source
+
+The native desktop runner handles the existing Mac View Source menu and Command-U, the Lean toolbar button, the Mac page context item and Linux Control-U. The runner supplies the decoded markup already held for the committed document. Lean builds the escaped, bounded view with `WebShell.sourcePage` and authorises a foreground tab through `WebHistory.openTab`. A source view takes the inert `foafnaut:source` address, while its heading shows the original URL. The original tab stays open. Reload and history replay reuse the preview held by that source tab. Neither path asks for original bytes from the filesystem or network.
+
+The pure `WebShell.nativeSourceView_atLimit` theorem proves a full window cannot receive a source-tab effect. Pinned Lean 4.33.1 compiled the full updated key module, the scoped source theorem with `propext`, `Classical.choice` and `Quot.sound`, and the extracted exact wire. The wire checks covered Linux’s shortcut, a foreground tab, the internal address, escaped script markup, the inherited 8,000-character clipping and denial at the tab limit. Source-view processing runs only when a user invokes it and produces no additional ordinary frame work.
+
+All 28 ordinary Apple Silicon Rust tests passed. A headless regression with the signed 9254b5ea9 renderer took 0.25 seconds and used the shared Lean source generator on held markup with a nonexistent file origin. The generated viewer had no scripts, images or external sheets and returned the escaped code as copyable text. The matching-engine test for the normal command, toolbar, tab opening and reload is included. It still needs the newly built renderer and a signed package replay.
+
+This slice displays the decoded HTML already available in the native document. The older Deno runner’s separate source tabs for XML, XSLT and transformed output, and the typed `:source` entry point, remain separate.

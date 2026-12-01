@@ -1447,7 +1447,7 @@ def nativePopupItems (s : Shell) (control link : Option String) (selection : Boo
   menu.toList.flatMap fun openState =>
     (menuItems openState).filterMap fun name => do
       let (action,text) ← menuItemAction openState name
-      if ["copy", "copySelection", "openTab"].contains action then
+      if ["copy", "copySelection", "openTab", "viewSource"].contains action then
         some (menuLabel name, action, text)
       else none
 
@@ -1460,8 +1460,8 @@ theorem nativePopupItems_other_control (s : Shell) (name : String) (link : Optio
 #guard nativePopupItems {address := "https://example.test/"} (some "address") none false ==
   [("Copy address","copy",some "https://example.test/")]
 #guard nativePopupItems {} (some "reload") none true == []
-#guard nativePopupItems {} none none false == []
-#guard nativePopupItems {} none none true == [("Copy","copySelection",none)]
+#guard nativePopupItems {} none none false == [("View source","viewSource",none)]
+#guard nativePopupItems {} none none true == [("View source","viewSource",none),("Copy","copySelection",none)]
 #guard nativePopupItems {} none (some "https://example.test/") true ==
   [("Open link in new tab","openTab",some "https://example.test/"),
    ("Copy link address","copy",some "https://example.test/"),("Copy","copySelection",none)]
@@ -1588,7 +1588,7 @@ def routeJson : WebRoute.Route → JSON.Json
 
 /-- Built-in pages provided by the native desktop renderer. -/
 def desktopPageName (url : String) : Option String :=
-  ["settings", "bookmarks", "history", "about"].find? (fun page => url == WebRoute.pageURL {} page)
+  ["settings", "bookmarks", "history", "about", "source"].find? (fun page => url == WebRoute.pageURL {} page)
 
 #guard desktopPageName "foafnaut:about" == some "about"
 
@@ -1772,15 +1772,30 @@ private def sourceLine (line : String) : String :=
 
 /-- A page that shows a source as text. The kind says what the source is. -/
 def sourcePage (kind url source : String) : String :=
-  let shown := String.ofList (source.toList.take sourceLimit)
-  let cut := if source.length > sourceLimit
-    then s!"<h2>Shown: the first {sourceLimit} of {source.length} characters</h2>" else ""
+  let shown := (source.take sourceLimit).toString
+  let length := source.length
+  let cut := if length > sourceLimit
+    then s!"<h2>Shown: the first {sourceLimit} of {length} characters</h2>" else ""
   let name := ((url.splitOn "/").getLast?).getD url
   "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>" ++ escapeText (kind ++ ": " ++ name) ++
   "</title><style>body{font-family:sans-serif;margin:12px;font-size:12px;line-height:16px;color:#203040;background:#f4f4ee}" ++
   "h1{margin:0;padding-bottom:8px;font-size:14px;line-height:20px;color:#a0186a}h2{margin:0;padding-bottom:8px;font-size:12px;color:#a0186a}p{margin:0}</style></head><body><h1>" ++
   escapeText (kind ++ " of " ++ url) ++ "</h1>" ++ cut ++
   String.join ((shown.splitOn "\n").map sourceLine) ++ "</body></html>"
+
+/-- View Source is prepared from the current document, in a dedicated local tab. -/
+def nativeSourceView (active count : Nat) (url source : String) : Option (WebHistory.TabChange × String) :=
+  (WebHistory.openTab active count true).map fun change => (change, sourcePage "Source" url source)
+
+theorem nativeSourceView_atLimit (active count : Nat) (url source : String)
+    (full : WebHistory.tabLimit ≤ count) : nativeSourceView active count url source = none := by
+  simp [nativeSourceView, WebHistory.openTab_atLimit active count full]
+
+#print axioms nativeSourceView_atLimit
+
+#guard (nativeSourceView 0 1 "https://example.test/" "<script>bad()</script>").any fun (change, html) =>
+  change == .openTab 1 && (html.splitOn "&lt;script&gt;bad()&lt;/script&gt;").length == 2
+#guard desktopPageName "foafnaut:source" == some "source"
 
 /-! ### The browser's own pages for words and for other programs
 

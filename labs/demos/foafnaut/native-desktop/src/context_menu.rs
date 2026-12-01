@@ -23,6 +23,7 @@ pub enum Action {
         text: String,
     },
     CopySelection,
+    ViewSource,
     OpenTab {
         destination: Value,
         #[serde(rename = "tabChange")]
