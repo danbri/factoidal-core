@@ -165,4 +165,49 @@ def render (profile : Profile) (seconds : Nat) (page : String) : IO String := do
   | .ok none => throw (IO.userError "Guest browser state page is unavailable")
   | .error error => throw (IO.userError error)
 
+private def checked : Except String α → IO α
+  | .ok value => pure value
+  | .error error => throw (IO.userError error)
+
+/-- Native-only export. The C bridge builds these closures from a live, leased
+host table. Nothing in the page-facing renderer constructs that table. -/
+@[export web_guest_state_open_lean]
+def openNative (read : String → Nat → IO (Option ByteArray))
+    (apply : Array NativeGuestPod.CallbackRow → ByteArray → IO Unit)
+    (entropy : Nat → IO ByteArray) (seeds : ByteArray) (seconds : UInt64) : IO Profile := do
+  unless seeds.size == 160 do throw (IO.userError "Guest seed region has the wrong size")
+  let material ← checked (NativeGuestPod.newGuestMaterial (seeds.extract 0 64) (seeds.extract 64 96))
+  let issuer ← checked (NativeGuestClient.newIssuerKeys (seeds.extract 96 160) seconds.toNat)
+  let host : NativeGuestPod.FileHost :=
+    { read, apply := fun plan => apply (plan.ops.map NativeGuestPod.callbackRow) plan.bytes, entropy }
+  NativeGuestClient.openProfile host material issuer seconds.toNat
+
+private def readNative (profile : Profile) (seconds : Nat) : IO String := do
+  let rows ← resources profile seconds
+  let entries := rows.map fun (path, body) => Json.object [("path", .string path), ("body", .string body)]
+  let some response ← checked (WebState.op "stateRead" (.object
+    [("resources", .array entries)])) |
+    throw (IO.userError "Guest state read is unavailable")
+  return response
+
+/-- The private C call exposes only browser-state operations. It cannot
+accept a raw LWS method, authority, token or host callback from JSON. -/
+@[export web_guest_state_call_lean]
+def callNative (profile : Profile) (input : String) (seconds milliseconds : UInt64) : IO String := do
+  let some request := parseJson? input | throw (IO.userError "invalid Guest state request")
+  let .object fields := request | throw (IO.userError "Guest state request must be an object")
+  if (fields.map Prod.fst).eraseDups.length != fields.length then
+    throw (IO.userError "duplicate Guest state request field")
+  let op := (request.getString? "op").getD ""
+  if op == "stateRead" then return ← readNative profile seconds.toNat
+  if op == "statePage" then return ← render profile seconds.toNat ((request.getString? "page").getD "")
+  let fields := fields.filter (fun (key, _) => key != "now")
+  let stamped := Json.object (("now", .number (toString milliseconds.toNat)) :: fields)
+  record profile seconds.toNat op stamped
+  return "{}"
+
+@[export web_guest_state_close_lean]
+def closeNative (profile : Profile) : IO Unit :=
+  NativeGuestClient.close profile
+
 end WebGuestState

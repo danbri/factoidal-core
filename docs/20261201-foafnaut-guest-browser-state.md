@@ -30,3 +30,29 @@ ordinary browser profile entry points, and verify import of legacy
 resources. A configured client for a remote pod is a separate part of
 the same acceptance item. No runtime, timing or package claims are made
 for this adapter alone.
+
+## Native renderer boundary
+
+The native shared library links `web_guest_shim.c` and a native-only Lean
+closure. The ordinary desktop document dispatcher, the Wasm renderer
+and the command-line renderer have no Guest imports or exports.
+`web_guest_state_open` needs a live callback table with the current ABI
+version, a leased Rust directory context, and the stable seed region.
+JSON never supplies a callback, path capability, token or endpoint.
+`web_guest_state_call` uses the same opaque handle for the typed browser
+operations. It accepts an OS time as seconds for LWS and milliseconds
+for browser records. Closing the Lean state must precede dropping the
+table and its exclusive file lease.
+
+The production C shim and the earlier linked fixture share the exact
+file and entropy marshallers. Both passed Clang C11 syntax checks with
+warnings treated as errors. A synthetic Lean 4.33.1 ABI exercise linked
+the production C bridge and passed open, bounded entropy, file-effect row
+transfer, a read after open, error handling and close. That exercise used
+the same exported argument types and synthetic callback values. It did
+not link the production Lean Guest closure. The native package test
+covers the real Rust lease, an attempted raw LWS operation, a bookmark
+and visit, restart, and rejection of a Guest operation by the ordinary
+document dispatcher. That test still requires a matching package.
+The ordinary browser profile attachment, legacy import and listener
+inspection remain due. No production timings have been measured.
