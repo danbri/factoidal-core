@@ -311,6 +311,52 @@ impl Wake {
     }
 }
 
+fn check_click_default(engine: &Engine) -> Result<(), Box<dyn Error>> {
+    const HTML: &str = r#"<!doctype html>
+<style>body{margin:0}a{display:block;width:80px;height:60px}</style>
+<a href="/next">Next</a><script>
+let clicks = 0;
+document.querySelector("a").addEventListener("click", event => {
+    if (++clicks === 1) event.preventDefault();
+});
+</script>"#;
+    let mut page = engine.session()?;
+    let start = start_fixture(&mut page, HTML, SIZE)?;
+    let target = page.call(
+        HTML,
+        &json!({"op":"nodeAt","url":URL,"commands":start["commands"],"x":20,"y":20}),
+        SIZE,
+    )?;
+    let node = target["node"]
+        .as_u64()
+        .ok_or("engine found no link target")?;
+    for (kind, expected) in [
+        ("up", Value::Null),
+        ("down", Value::Null),
+        ("up", json!(false)),
+        ("down", Value::Null),
+        ("up", json!(true)),
+        ("move", Value::Null),
+    ] {
+        let mut request = target.clone();
+        request["op"] = json!("scriptSession");
+        request["action"] = json!("pointer");
+        request["session"] = start["session"].clone();
+        request["kind"] = json!(kind);
+        request["node"] = json!(node);
+        request["button"] = json!(0);
+        request["buttons"] = json!(u32::from(kind == "down"));
+        let turn = page.call("", &request, SIZE)?;
+        check_turn(&turn)?;
+        if turn["clickDefault"] != expected {
+            return Err(
+                format!("pointer {kind}: expected click default {expected}, got {turn}").into(),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn check_timer(engine: &Engine) -> Result<(), Box<dyn Error>> {
     let mut page = engine.session()?;
     let start = start_fixture(
@@ -762,6 +808,7 @@ fn smoke(library: &Path) -> Result<(), Box<dyn Error>> {
     }
 
     check_timer(&engine)?;
+    check_click_default(&engine)?;
     check_fonts(&engine)?;
     check_viewport(&engine)?;
     println!(
@@ -1523,6 +1570,7 @@ fn show_document<'a>(
                     continue;
                 }
             }
+            let mut click_action = None;
             if let Some(browser) = browser.as_mut() {
                 if let Some(outcome) = browser.address_input(
                     page,
@@ -1623,6 +1671,14 @@ fn show_document<'a>(
                 }
                 if !matches!(event.kind, 3 | 9) {
                     match browser.input(page, &document.url, &document.base_url, &event)? {
+                        action @ Some(
+                            navigation::LinkAction::Navigate(_) | navigation::LinkAction::Tab(_),
+                        ) if scripting.is_some()
+                            && event.kind == 4
+                            && (event.flags >> 16) & 3 == 0 =>
+                        {
+                            click_action = action;
+                        }
                         Some(navigation::LinkAction::Preference(effect)) if chrome => {
                             settings::apply(
                                 page,
@@ -1819,6 +1875,27 @@ fn show_document<'a>(
             {
                 submission = Some((nav, matches!(kind, "down" | "up")));
                 break;
+            }
+            // The page's click dispatch in Lean authorises the default link action.
+            if turn["clickDefault"] == true
+                && let Some(browser) = browser.as_mut()
+            {
+                match click_action {
+                    Some(navigation::LinkAction::Navigate(destination)) => {
+                        *pending = Some(begin_navigation(
+                            engine,
+                            page,
+                            browser,
+                            (&document.url, title),
+                            profile.as_ref(),
+                            destination,
+                            viewport,
+                        )?);
+                        dirty = true;
+                    }
+                    Some(navigation::LinkAction::Tab(tab)) => tab_intent = Some(tab),
+                    _ => {}
+                }
             }
         }
         if let Some((nav, activated)) = submission

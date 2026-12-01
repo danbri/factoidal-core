@@ -213,6 +213,29 @@ def moveWake (s : σ) : Option Nat :=
   | some _, some f => some ((f + 1) * 16)
   | _, _ => none
 
+/-- Dispatch a click for a released press and return whether its default is available. -/
+def releaseClick (s : σ) (pressed : Option Nat) (target : Nat) (init : String) : σ × Option Bool :=
+  match pressed with
+  | none => (s, none)
+  | some node =>
+    let (s, prevented) := e.dispatchWith s (commonAncestor (e.host s).dom.dom node target) "click" init
+    (s, some (!prevented))
+
+/-- Kind: cancellation.
+Says: a release with a press reports the inverse of the dispatched click's cancellation result.
+Does not say: the host applied the reply. -/
+theorem releaseClick_default (s : σ) (node target : Nat) (init : String) :
+    (e.releaseClick s (some node) target init).2 =
+      some (!(e.dispatchWith s (commonAncestor (e.host s).dom.dom node target) "click" init).2) :=
+  rfl
+
+/-- Kind: cancellation.
+Says: a release without a press reports no click default.
+Does not say: how the host routes a release. -/
+theorem releaseClick_unpressed (s : σ) (target : Nat) (init : String) :
+    e.releaseClick s none target init = (s, none) :=
+  rfl
+
 /-- Pointer input of the user at `node` (as `Page.Session.pointerP`). -/
 def pointer (s : σ) (kind : PointerKind) (node : Nat) (init : String) : σ :=
   let target := elementOf (e.host s).dom.dom node
@@ -232,10 +255,8 @@ def pointer (s : σ) (kind : PointerKind) (node : Nat) (init : String) : σ :=
     | .up =>
       let s := (e.dispatchWith s target "pointerup" init).1
       let s := if p.pressed.isSome && p.canceled then s else (e.dispatchWith s target "mouseup" init).1
-      let s := match p.pressed with
-        | some pressed => (e.dispatchWith s (commonAncestor (e.host s).dom.dom pressed target) "click" init).1
-        | none => s
-      e.setPointer s { (e.host s).pointer with pressed := none, canceled := false }
+      let (s, clickDefault) := e.releaseClick s p.pressed target init
+      e.setPointer s { (e.host s).pointer with pressed := none, canceled := false, clickDefault }
     | .cancel =>
       let s := (e.dispatchWith s target "pointercancel" init).1
       e.setPointer s { (e.host s).pointer with pressed := none, canceled := false, pending := none }
