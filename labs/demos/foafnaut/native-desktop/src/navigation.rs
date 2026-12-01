@@ -711,6 +711,7 @@ impl Browser {
                 }
                 Some("console") => outcome.console = Some("toggle"),
                 Some("openFile") => outcome.open_file = true,
+                Some("savePage") => outcome.save_page = true,
                 Some("viewSource") => outcome.view_source = true,
                 Some("settings") => {
                     if let Some(Route::Navigate(destination)) = route(
@@ -891,6 +892,7 @@ pub struct ChromeOutcome {
     pub scroll_command: Option<u64>,
     pub text_scale: Option<u64>,
     pub open_file: bool,
+    pub save_page: bool,
     pub view_source: bool,
     pub page_edit: Option<selection::Edit>,
     pub find: Option<&'static str>,

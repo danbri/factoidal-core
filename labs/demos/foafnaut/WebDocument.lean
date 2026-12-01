@@ -21,6 +21,7 @@ import WebSparql
 import WebScripts
 import WebAudioRun
 import L4Factoidal.Net.Subresource
+import L4Factoidal.WHATWG.URL.PercentDecode
 import L4Factoidal.Net.Navigation
 import L4Factoidal.Net.NativeHttpCookies
 import L4Factoidal.Net.TorSetting
@@ -50,6 +51,28 @@ open L4Factoidal
 
 private def str (j : JSON.Json) (key : String) (fallback : String := "") : String :=
   match j.field? key with | some (.string s) => s | _ => fallback
+/-- The Save panel gets a safe suggestion from the URL path. Its choice of the actual
+file remains with the user. -/
+def pageSaveName (url : String) : String :=
+  let leaf := Net.Subresource.lastSegment (Syntax.parseIri url).path
+  let decoded := (String.fromUTF8? (WHATWG.URL.percentDecode leaf.toUTF8)).getD leaf
+  Net.Subresource.safeName (if decoded.isEmpty then "page.html" else decoded)
+
+/-- Save Page As always supplies a visible leaf, even for encoded path separators. -/
+theorem pageSaveName_safe (url : String) :
+    (pageSaveName url).toList ≠ [] ∧
+    (∀ c ∈ (pageSaveName url).toList, Net.Subresource.badNameChar c = false) ∧
+    (pageSaveName url).toList.head? ≠ some '.' := by
+  unfold pageSaveName
+  exact Net.Subresource.safeName_safe _
+
+#print axioms pageSaveName_safe
+
+#guard pageSaveName "https://example.test/" == "page.html"
+#guard pageSaveName "https://example.test" == "page.html"
+#guard pageSaveName "https://example.test/a/April%20sales.html?file=bad#x" == "April sales.html"
+#guard pageSaveName "file:///tmp/..%2Ffolder%5C%00.html" == "_folder__.html"
+
 private def attr (n : DOM.Node) (key : String) := Rendering.CSS.attrValue n key
 private def stylesheet (n : DOM.Node) : Bool :=
   DOM.Dom.isHtmlElement n "link" &&
@@ -1519,6 +1542,10 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   if let some answer ← WebEventLoop.op op request then return some answer
   -- Boundary traces of host shells checked against the host contract (WebHostContract).
   if let some answer := WebHostContract.op op request then return some answer
+  if op == "pageSavePlan" then
+    let source := if request.field? "heldOriginal" == some (.bool true) then "original" else "utf8"
+    return some (JSON.Json.object [("name", .string (pageSaveName (str request "url"))),
+      ("source", .string source)]).toString
   if op == "sourcePage" then
     return some (JSON.Json.object [("source",.string (WebShell.sourcePage (str request "kind") (str request "url") (str request "source")))]).toString
   if op == "shellLink" then return some (WebShell.link (str request "href")).json.toString

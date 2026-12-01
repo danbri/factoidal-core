@@ -252,6 +252,32 @@ impl Window {
         Some(path)
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn choose_save_file(&self, name: &str) -> Option<PathBuf> {
+        let name = CString::new(name).ok()?;
+        let free = self.clipboard.as_ref()?.free;
+        let symbol = self._library.symbol(c"ng_save_file_panel").ok()?;
+        // SAFETY: AppKit receives the suggestion during this main-thread call and
+        // returns null or its owned filesystem path, to be released by ng_free.
+        unsafe {
+            let choose = std::mem::transmute::<
+                *mut c_void,
+                unsafe extern "C" fn(*const c_char) -> *mut c_char,
+            >(symbol.as_ptr());
+            let pointer = NonNull::new(choose(name.as_ptr()))?;
+            let path = PathBuf::from(OsStr::from_bytes(
+                CStr::from_ptr(pointer.as_ptr()).to_bytes(),
+            ));
+            free(pointer.as_ptr().cast());
+            Some(path)
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn choose_save_file(&self, _name: &str) -> Option<PathBuf> {
+        None
+    }
+
     #[cfg(target_os = "linux")]
     pub fn choose_file(&self) -> Option<PathBuf> {
         None

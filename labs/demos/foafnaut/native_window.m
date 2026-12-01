@@ -484,7 +484,7 @@ char *ng_open_file_panel(void) {
   }
 }
 char *ng_save_file_panel(const char *name) {
-  if (!pthread_main_np()) return NULL;
+  if (!pthread_main_np() || !window || offscreenScale > 0) return NULL;
   @autoreleasepool {
     NSSavePanel *panel=[NSSavePanel savePanel];
     NSString *value=name ? [NSString stringWithUTF8String:name] : nil;
