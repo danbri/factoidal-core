@@ -1183,10 +1183,13 @@ def NativeLinkFrames.issue (frames : NativeLinkFrames) (previous width height : 
     presented := if previous == 0 then none
       else (frames.find previous).orElse fun _ => frames.presented }
 
-def NativeLinkFrame.hit (frame : NativeLinkFrame) (x y : Float) : String :=
+def NativeLinkFrame.target (frame : NativeLinkFrame) (x y : Float) : Option Rendering.LinkRegion :=
   if !x.isFinite || !y.isFinite || x < 0 || y < 0 ||
-      x >= Float.ofNat frame.width || y >= Float.ofNat frame.height then "null"
-  else Rendering.Links.targetJSON (Rendering.hitLink frame.regions x y)
+      x >= Float.ofNat frame.width || y >= Float.ofNat frame.height then none
+  else Rendering.hitLink frame.regions x y
+
+def NativeLinkFrame.hit (frame : NativeLinkFrame) (x y : Float) : String :=
+  Rendering.Links.targetJSON (frame.target x y)
 
 /-- The host supplies the token of the frame it actually presented. At
 the first click this can already be the latest issue, before a new render
@@ -4509,6 +4512,30 @@ def nativeLinkHit (frames : NativeLinkFrames) (request : JSON.Json) : String :=
   | some x, some y => frames.hit (natField request "frame") x y
   | _, _ => "null"
 
+/-- Only controls and links in the frame the window has presented choose a cursor. -/
+def nativePointer (frames : NativeLinkFrames) (token : Nat) (shell : Option WebShell.Shell)
+    (width x y : Nat) : WebShell.Pointer :=
+  let control := shell.bind (fun value => WebShell.hit value width x y)
+  let onLink := control.isNone && token != 0 &&
+    (frames.find token).any (fun frame => (frame.target (Float.ofNat x) (Float.ofNat y)).isSome)
+  WebShell.pointer (shell.getD {}) control onLink
+
+theorem nativePointer_without_frame (frames : NativeLinkFrames) (width x y : Nat) :
+    nativePointer frames 0 none width x y = .arrow := rfl
+
+#print axioms nativePointer_without_frame
+
+private def nativeCursor (frames : NativeLinkFrames) (request : JSON.Json) : String :=
+  let shell := (request.field? "shell").map WebShell.Shell.ofJson
+  let readPoint := fun name => match request.field? name with
+    | some (.number n) => n.toNat?
+    | _ => none
+  let pointer := match readPoint "x", readPoint "y" with
+    | some x, some y => nativePointer frames (natField request "frame") shell (natField request "width") x y
+    | _, _ => .arrow
+  let code := match pointer with | .arrow => 0 | .hand => 1 | .text => 2
+  (JSON.Json.object [("cursor", .number (toString (code : Nat)))]).toString
+
 /-- What the accessibility tree reads of a layout (`HTML.AccessibleTree.Env`): an element
 with `display: none` makes no box, `visibility` hides one, and the border boxes. With no
 computed styles (a layout that kept none) the markup decides what makes no box. -/
@@ -4778,6 +4805,8 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   if (fields.map Prod.fst).eraseDups.length != fields.length then throw "duplicate document request field"
   if str request "op" == "nativeLinkHit" then
     return (nativeLinkHit (← get).nativeLinks request,#[])
+  if str request "op" == "nativeCursor" then
+    return (nativeCursor (← get).nativeLinks request,#[])
   if str request "op" == "nativeStartPage" then
     let fields := [("url", JSON.Json.string WebShell.desktopStartURL),
       ("source", .string WebShell.desktopStartSource)]
