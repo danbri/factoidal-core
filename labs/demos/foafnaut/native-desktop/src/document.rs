@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::fs::OpenOptions;
 use std::io::Read as _;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -63,6 +63,61 @@ pub struct Description {
     pub scripts: u64,
     pub has_form: bool,
     pub tab_title: String,
+}
+
+/// A native selection. The saved URL identifies this exact path in history.
+#[derive(Clone)]
+pub struct LocalFile {
+    path: PathBuf,
+    url: String,
+}
+
+impl LocalFile {
+    pub fn select(path: &Path) -> Result<Self> {
+        let path = path.canonicalize()?;
+        // Convert OS path bytes to a file URL before passing it to Lean.
+        let mut url = String::from("file://");
+        for &byte in path.as_os_str().as_encoded_bytes() {
+            if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+                url.push(char::from(byte));
+            } else {
+                write!(url, "%{byte:02X}")?;
+            }
+        }
+        Ok(Self { path, url })
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub fn read(&self, engine: &Engine) -> Result<Document> {
+        let mut file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+            .open(&self.path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() {
+            return Err("open a regular HTML file".into());
+        }
+        if metadata.len() > SOURCE_LIMIT {
+            return Err("HTML file exceeds 16 MiB".into());
+        }
+        let mut bytes = Vec::new();
+        (&mut file).take(SOURCE_LIMIT + 1).read_to_end(&mut bytes)?;
+        if u64::try_from(bytes.len())? > SOURCE_LIMIT {
+            return Err("HTML file exceeds 16 MiB".into());
+        }
+        let decoded = engine.decode_document(&bytes, "")?;
+        if u64::try_from(decoded.source.len())? > SOURCE_LIMIT {
+            return Err("decoded HTML exceeds 16 MiB".into());
+        }
+        Ok(Document {
+            base_url: self.url.clone(),
+            encoding: decoded.encoding,
+            ..Document::internal(decoded.source, self.url.clone())
+        })
+    }
 }
 
 pub struct Document {
@@ -131,54 +186,7 @@ impl Document {
     }
 
     pub fn open(engine: &Engine, path: &Path) -> Result<Document> {
-        let path = path.canonicalize()?;
-        let mut file = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(&path)?;
-        let metadata = file.metadata()?;
-        if !metadata.is_file() {
-            return Err("open a regular HTML file".into());
-        }
-        if metadata.len() > SOURCE_LIMIT {
-            return Err("HTML file exceeds 16 MiB".into());
-        }
-        let mut bytes = Vec::new();
-        (&mut file).take(SOURCE_LIMIT + 1).read_to_end(&mut bytes)?;
-        if u64::try_from(bytes.len())? > SOURCE_LIMIT {
-            return Err("HTML file exceeds 16 MiB".into());
-        }
-        let decoded = engine.decode_document(&bytes, "")?;
-        if u64::try_from(decoded.source.len())? > SOURCE_LIMIT {
-            return Err("decoded HTML exceeds 16 MiB".into());
-        }
-
-        // Convert the native absolute path into a file URL before it crosses the
-        // ABI. The engine interprets and resolves the URL.
-        let mut url = String::from("file://");
-        for &byte in path.as_os_str().as_encoded_bytes() {
-            if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
-                url.push(char::from(byte));
-            } else {
-                write!(url, "%{byte:02X}")?;
-            }
-        }
-        Ok(Document {
-            html: Cow::Owned(decoded.source),
-            url: Cow::Owned(url),
-            encoding: decoded.encoding,
-            stylesheets: Vec::new(),
-            stylesheet_failures: Vec::new(),
-            imported_stylesheets: Vec::new(),
-            scripts: Vec::new(),
-            remote: false,
-            base_url: String::new(),
-            response_headers: Vec::new(),
-            images: Vec::new(),
-            web_fonts: Vec::new(),
-            description: None,
-            image_viewport: None,
-        })
+        LocalFile::select(path)?.read(engine)
     }
 
     pub async fn navigate(

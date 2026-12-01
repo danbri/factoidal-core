@@ -1,8 +1,10 @@
 use std::borrow::Cow;
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::time::Duration;
+#[cfg(target_os = "macos")]
+use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
@@ -41,6 +43,8 @@ pub struct Window {
     history: unsafe extern "C" fn(i32, i32),
     event_clock: Option<unsafe extern "C" fn() -> u32>,
     clipboard: Option<ClipboardFunctions>,
+    #[cfg(target_os = "macos")]
+    file_panel: Option<unsafe extern "C" fn() -> *mut c_char>,
     surface_state: unsafe extern "C" fn(*mut f64),
 }
 
@@ -88,6 +92,15 @@ impl Window {
                 ),
                 free: function!(c"ng_free", unsafe extern "C" fn(*mut c_void)),
             })
+        } else {
+            None
+        };
+        #[cfg(target_os = "macos")]
+        let file_panel = if chrome {
+            Some(function!(
+                c"ng_open_file_panel",
+                unsafe extern "C" fn() -> *mut c_char
+            ))
         } else {
             None
         };
@@ -142,8 +155,29 @@ impl Window {
             history,
             event_clock,
             clipboard,
+            #[cfg(target_os = "macos")]
+            file_panel,
             surface_state,
         })
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn choose_file(&self) -> Option<PathBuf> {
+        let chooser = self.file_panel?;
+        let free = self.clipboard.as_ref()?.free;
+        // SAFETY: the bridge is retained, and the main-thread picker returns
+        // either null or an owned C path from the same allocator as ng_free.
+        let pointer = NonNull::new(unsafe { chooser() })?;
+        let path = PathBuf::from(OsStr::from_bytes(
+            unsafe { CStr::from_ptr(pointer.as_ptr()) }.to_bytes(),
+        ));
+        unsafe { free(pointer.as_ptr().cast()) };
+        Some(path)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn choose_file(&self) -> Option<PathBuf> {
+        None
     }
 
     pub fn surface(&self, instance: &wgpu::Instance) -> Result<wgpu::Surface<'_>> {

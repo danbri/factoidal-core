@@ -161,6 +161,7 @@ mod tests {
                 history: None,
                 initiator: first.to_owned(),
                 post: None,
+                local_file: None,
             },
         )?;
         let mut trackpad = Trackpad::default();

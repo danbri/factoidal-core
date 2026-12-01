@@ -1,6 +1,9 @@
+use std::collections::HashMap;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::document::LocalFile;
 use crate::engine::Session;
 use crate::window::Event;
 
@@ -22,6 +25,7 @@ pub struct Destination {
     pub history: Option<History>,
     pub initiator: String,
     pub post: Option<crate::network::FormPost>,
+    pub local_file: Option<LocalFile>,
 }
 
 #[derive(Deserialize)]
@@ -82,6 +86,7 @@ pub struct Browser {
     active: usize,
     navigation: Value,
     pub home: String,
+    local_files: HashMap<String, LocalFile>,
 }
 
 impl Browser {
@@ -103,6 +108,7 @@ impl Browser {
             active: 0,
             navigation: Value::Null,
             home: url.to_owned(),
+            local_files: HashMap::new(),
         };
         if let Some(shell) = browser.shell() {
             let answer = commit_focus(page, url, false, false)?;
@@ -273,6 +279,33 @@ impl Browser {
         Some(shell)
     }
 
+    pub fn selected_file(
+        &self,
+        page: &mut Session<'_>,
+        from: &str,
+        selection: LocalFile,
+    ) -> Result<Destination> {
+        // Only the OS picker passes files:true. Page routes and address
+        // edits leave it false; even an exact previously opened URL needs
+        // a new pick or the browser's own history command.
+        let answer = page.call(
+            "",
+            &json!({"op":"shellRoute","files":true,"address":selection.url(),
+                "base":selection.url(),"document":from}),
+            [1, 1],
+        )?;
+        let mut destination = route_destination(&answer)
+            .filter(|destination| destination.url == selection.url() && destination.page.is_none())
+            .ok_or("Lean did not admit the selected file")?;
+        destination.local_file = Some(selection);
+        Ok(destination)
+    }
+
+    pub fn history_file(&self, destination: &Destination) -> Option<LocalFile> {
+        destination.history.as_ref()?;
+        self.local_files.get(&destination.url).cloned()
+    }
+
     pub fn committed(
         &mut self,
         page: &mut Session<'_>,
@@ -283,6 +316,15 @@ impl Browser {
             Some(history) => history,
             None => push(page, &self.history.history, url)?,
         };
+        if let Some(file) = destination.local_file {
+            self.local_files.insert(url.to_owned(), file);
+        }
+        if !self.local_files.is_empty() {
+            let entries = self.history.history["entries"].as_array();
+            self.local_files.retain(|url, _| {
+                entries.is_some_and(|list| list.iter().any(|entry| entry.as_str() == Some(url)))
+            });
+        }
         if let Some(chrome) = &mut self.chrome {
             let focus = commit_focus(page, url, chrome.focused, chrome.typed)?;
             if focus == "page" {
@@ -501,6 +543,7 @@ impl Browser {
                     outcome.redraw = true;
                 }
                 Some("console") => outcome.console = Some("toggle"),
+                Some("openFile") => outcome.open_file = true,
                 Some("settings") => {
                     if let Some(Route::Navigate(destination)) =
                         route(page, url, base, "address", &json!(":settings"), &self.home)?
@@ -665,6 +708,7 @@ pub struct ChromeOutcome {
     pub preference: Option<Value>,
     pub scroll_command: Option<u64>,
     pub text_scale: Option<u64>,
+    pub open_file: bool,
     pub find: Option<&'static str>,
     pub address_focused: bool,
     pub console: Option<&'static str>,
@@ -750,6 +794,7 @@ pub(super) fn history_destination(answer: Value) -> Result<Option<Destination>> 
         history: Some(history),
         initiator: String::new(),
         post: None,
+        local_file: None,
     }))
 }
 
@@ -795,6 +840,7 @@ fn route_destination(answer: &Value) -> Option<Destination> {
         history: None,
         initiator: String::new(),
         post: None,
+        local_file: None,
     })
 }
 
