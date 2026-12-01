@@ -62,14 +62,13 @@ private def utf8Body (response : HTTP.Response) : IO String := do
   let some body := String.fromUTF8? response.content | throw (IO.userError "Guest resource is not UTF-8")
   return body
 
-/-- Load only the model's direct resources. LWS follows pagination through
-its ordinary client; the profile checks its own retained byte and item limits. -/
-def resources (profile : Profile) (seconds : Nat) : IO (List (String × String)) := do
+private def resourcesIn (profile : Profile) (seconds : Nat) (containers : List String) :
+    IO (List (String × String)) := do
   let mut found := []
   let mut total := 0
   let mut count := 0
   let mut seen : Std.HashSet String := {}
-  for parent in WebState.containers do
+  for parent in containers do
     let some result ← operation profile seconds { kind := "list", url := urlOf parent } true |
       continue
     let some members := result.report.getArray? "members" |
@@ -88,6 +87,11 @@ def resources (profile : Profile) (seconds : Nat) : IO (List (String × String))
       let body ← utf8Body response
       found := (path, body) :: found
   return found.reverse
+
+/-- Load only the model's direct resources. LWS follows pagination through
+its ordinary client; the profile checks its own retained byte and item limits. -/
+def resources (profile : Profile) (seconds : Nat) : IO (List (String × String)) :=
+  resourcesIn profile seconds WebState.containers
 
 private def get (j : Json) (key : String) : IO String := do
   let some value := j.getString? key | throw (IO.userError s!"Guest plan lacks {key}")
@@ -161,7 +165,9 @@ def record (profile : Profile) (seconds : Nat) (op : String) (request : Json) : 
 /-- Page generation and profile reads use the same existing WebState op.
 Neither the logical storage address nor its credentials reach the page. -/
 def render (profile : Profile) (seconds : Nat) (page : String) : IO String := do
-  let rows ← resources profile seconds
+  let some (container, _) := WebState.pageResources page |
+    throw (IO.userError s!"statePage: no page {page}")
+  let rows ← resourcesIn profile seconds [container]
   let inputs := rows.map fun (path, body) =>
     Json.object [("path", .string path), ("body", .string body)]
   let request := Json.object [("page", .string page),
