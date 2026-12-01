@@ -2038,6 +2038,10 @@ session.
 - [`foafnaut-native-desktop`](skills/foafnaut-native-desktop/SKILL.md) —
   find the Deno-free desktop package built by cloud CI and run the Linux
   x86-64 binary on an Apple Silicon Mac with Docker or Podman.
+- [`foafnaut-typescript-port`](skills/foafnaut-typescript-port/SKILL.md) —
+  trace historical Deno cases into Lean and record their acceptance evidence.
+- [`foafnaut-native-build-evidence`](skills/foafnaut-native-build-evidence/SKILL.md) —
+  diagnose renderer, package and installed-probe results by exact source.
 - [`code-zones`](skills/code-zones/SKILL.md) — tag source files, inspect the dependency matrix and
   module crossings, and propose cross-zone theorems.
 - [`theorem-pipeline`](skills/theorem-pipeline/SKILL.md) — the standing theorem list: statement first,
