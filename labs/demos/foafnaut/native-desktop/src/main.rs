@@ -3,6 +3,7 @@ mod document;
 mod download;
 mod engine;
 mod gpu;
+mod page_gpu;
 mod http1;
 mod navigation;
 mod network;
@@ -2140,7 +2141,7 @@ fn show_or_check<'a>(
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    const USAGE: &str = "Usage: foafnaut-native-desktop LIBWEB_RENDER [--version | --check-render-plan | --check-audio | --check-file HTML_FILE | --check-url URL | --window LIBNATIVE_WINDOW [--audio | --file HTML_FILE | --url URL | --browser [URL]]]";
+    const USAGE: &str = "Usage: foafnaut-native-desktop LIBWEB_RENDER [--version | --check-render-plan | --check-page-gpu | --check-webgl-readback | --check-audio | --check-file HTML_FILE | --check-url URL | --window LIBNATIVE_WINDOW [--audio | --file HTML_FILE | --url URL | --browser [URL]]]";
     let mut args = std::env::args_os().skip(1);
     let library = args.next().ok_or(USAGE)?;
     let library = Path::new(&library);
@@ -2154,6 +2155,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         (Some(flag), None, None, None) if flag == "--version" => print_version(library),
         (Some(flag), None, None, None) if flag == "--check-render-plan" => {
             check_render_plan(library)
+        }
+        (Some(flag), None, None, None) if flag == "--check-page-gpu" => page_gpu::check(library),
+        (Some(flag), None, None, None) if flag == "--check-webgl-readback" => {
+            page_gpu::check_webgl(library)
         }
         (Some(flag), None, None, None) if flag == "--check-audio" => check_audio(library),
         (Some(flag), Some(file), None, None) if flag == "--check-file" => {
