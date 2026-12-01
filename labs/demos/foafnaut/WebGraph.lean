@@ -121,7 +121,57 @@ def acts (request : JSON.Json) (x y : Int) : Bool :=
     | some (.person _ _) => true
     | _ => false
 
-/-- `graphStart`, `graphEvent` and `graphPage`. A frame says what the host must do. -/
+/-- A queued graph input. The host supplies a distinct page identity on each loaded page. -/
+structure QueuedInput where
+  page : Nat
+  kind : Nat
+  a : Int
+  b : Int
+  deriving BEq
+
+/-- The replacement, if any, for the last input that has yet to start. Resizes and
+pointer moves keep the latest coordinates. Clock ticks retain all elapsed time. -/
+def QueuedInput.replaceTail (pending next : QueuedInput) : Option QueuedInput :=
+  if pending.page == next.page && pending.kind == next.kind then
+    match next.kind with
+    | 1 | 3 => some next
+    | 7 => some {pending with a := pending.a + next.a}
+    | _ => none
+  else none
+
+theorem QueuedInput.replaceTail_other_page (pending next : QueuedInput)
+    (different : pending.page ≠ next.page) : pending.replaceTail next = none := by
+  simp [replaceTail, different]
+
+theorem QueuedInput.replaceTail_discrete (pending next : QueuedInput)
+    (resize : next.kind ≠ 1) (move : next.kind ≠ 3) (tick : next.kind ≠ 7) :
+    pending.replaceTail next = none := by
+  unfold replaceTail
+  split
+  · split <;> simp_all
+  · rfl
+
+theorem QueuedInput.replaceTail_tick (page : Nat) (elapsed nextElapsed oldB nextB : Int) :
+    (QueuedInput.mk page 7 elapsed oldB).replaceTail ⟨page, 7, nextElapsed, nextB⟩ =
+      some ⟨page, 7, elapsed + nextElapsed, oldB⟩ := by
+  simp [replaceTail]
+
+#print axioms QueuedInput.replaceTail_other_page
+#print axioms QueuedInput.replaceTail_discrete
+#print axioms QueuedInput.replaceTail_tick
+
+private def QueuedInput.parse (wire : JSON.Json) : Option QueuedInput := do
+  let .number page ← wire.field? "page" | none
+  let .number kind ← wire.field? "kind" | none
+  let .number a ← wire.field? "a" | none
+  let .number b ← wire.field? "b" | none
+  return ⟨← page.toNat?, ← kind.toNat?, ← a.toInt?, ← b.toInt?⟩
+
+private def QueuedInput.json (input : QueuedInput) : JSON.Json :=
+  .object [("page", .number (toString input.page)), ("kind", .number (toString input.kind)),
+    ("a", .number (toString input.a)), ("b", .number (toString input.b))]
+
+/-- Graph requests. A frame says what the host must do. -/
 def op (name : String) (request : JSON.Json) : Except String (Option String) := do
   if name == "graphStart" then
     let width := (int request "width").toNat
@@ -135,6 +185,31 @@ def op (name : String) (request : JSON.Json) : Except String (Option String) := 
     return some (response model result.commands false result.clipboardWrite result.clipboardRead)
   if name == "graphPage" then
     return some (JSON.Json.object [("source",.string (← page (str request "model")))]).toString
+  if name == "graphQueuedInput" then
+    let some next := (request.field? "next").bind QueuedInput.parse |
+      throw "invalid next graph input"
+    let replacement ← match request.field? "pending" with
+      | none | some .null => pure none
+      | some wire =>
+        let some pending := QueuedInput.parse wire | throw "invalid pending graph input"
+        pure (pending.replaceTail next)
+    return some (JSON.Json.object [("replacement", (replacement.map QueuedInput.json).getD .null)]).toString
   return none
+
+private def queuedKind (kind : Nat) : Bool :=
+  (QueuedInput.mk 2 kind 11 (-4)).replaceTail ⟨2, kind, 24, 13⟩ ==
+    some ⟨2, kind, 24, 13⟩
+
+#guard queuedKind 1 && queuedKind 3
+#guard [2, 4, 5, 9].all fun kind =>
+  ((QueuedInput.mk 2 kind 11 (-4)).replaceTail ⟨2, kind, 24, 13⟩).isNone
+#guard (QueuedInput.mk 2 3 11 (-4)).replaceTail ⟨3, 3, 24, 13⟩ == none
+#guard (QueuedInput.mk 2 7 11 0).replaceTail ⟨2, 7, 24, 0⟩ == some ⟨2, 7, 35, 0⟩
+#guard (op "graphQueuedInput" (.object [
+  ("pending", (QueuedInput.mk 2 3 11 (-4)).json),
+  ("next", (QueuedInput.mk 2 3 24 13).json)])).toOption ==
+  some (some "{\"replacement\":{\"page\":2,\"kind\":3,\"a\":24,\"b\":13}}")
+#guard (op "graphQueuedInput" (.object [
+  ("next", (QueuedInput.mk 2 2 24 13).json)])).toOption == some (some "{\"replacement\":null}")
 
 end WebGraph
