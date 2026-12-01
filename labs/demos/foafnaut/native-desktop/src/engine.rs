@@ -44,6 +44,12 @@ type RenderPlan = unsafe extern "C" fn(
     u32,
 ) -> *mut c_char;
 
+#[derive(Deserialize)]
+pub struct TextResource {
+    pub encoding: String,
+    pub source: String,
+}
+
 pub struct DeviceLimits {
     pub uniform_bytes: u32,
     pub texture_dimension: u32,
@@ -136,7 +142,7 @@ impl Engine {
         }
     }
 
-    pub fn decode_document(&self, bytes: &[u8], content_type: &str) -> Result<String> {
+    pub fn decode_document(&self, bytes: &[u8], content_type: &str) -> Result<TextResource> {
         let content_type = CString::new(content_type)?;
         let symbol = self.library.symbol(c"web_document_decode2_call_bin")?;
         let length = u32::try_from(bytes.len())?;
@@ -156,10 +162,13 @@ impl Engine {
         // SAFETY: the result is an owned, NUL-terminated string from the engine.
         let html = (|| {
             let text = unsafe { CStr::from_ptr(result.as_ptr()) }.to_str()?;
-            let (_, html) = text
+            let (encoding, html) = text
                 .split_once('\n')
                 .ok_or("the engine returned no encoding label")?;
-            Ok(html.to_owned())
+            Ok(TextResource {
+                encoding: encoding.to_owned(),
+                source: html.to_owned(),
+            })
         })();
         unsafe { (self.free_answer)(result.as_ptr()) };
         html
@@ -312,6 +321,35 @@ impl Session<'_> {
             return Err(format!("the native engine did not load {family:?}: {answer}").into());
         }
         Ok(())
+    }
+
+    pub fn decode_resource(
+        &self,
+        bytes: &[u8],
+        content_type: &str,
+        environment: &str,
+        kind: &str,
+    ) -> Result<TextResource> {
+        let symbol = self
+            .engine
+            .library
+            .symbol(c"web_resource_decode_call_bin")?;
+        let content_type = CString::new(content_type)?;
+        let environment = CString::new(environment)?;
+        let kind = CString::new(kind)?;
+        let length = u32::try_from(bytes.len())?;
+        // SAFETY: the engine copies the slice and the three C strings during the call.
+        let result = unsafe {
+            let decode = std::mem::transmute::<*mut c_void, Decode>(symbol.as_ptr());
+            decode(
+                bytes.as_ptr(),
+                length,
+                content_type.as_ptr(),
+                environment.as_ptr(),
+                kind.as_ptr(),
+            )
+        };
+        Ok(serde_json::from_value(self.engine.read_answer(result)?)?)
     }
 
     pub fn native_link_hit(&mut self, frame: u64, x: i32, y: i32) -> Result<Value> {

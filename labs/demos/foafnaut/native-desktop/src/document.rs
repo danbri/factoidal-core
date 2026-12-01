@@ -68,6 +68,7 @@ pub struct Description {
 pub struct Document {
     pub html: Cow<'static, str>,
     pub url: Cow<'static, str>,
+    encoding: String,
     stylesheets: Vec<Value>,
     stylesheet_failures: Vec<Value>,
     imported_stylesheets: Vec<Value>,
@@ -80,19 +81,12 @@ pub struct Document {
     image_viewport: Option<Viewport>,
 }
 
-fn resource_text(bytes: &[u8], limit: usize) -> Result<Cow<'_, str>> {
-    let source = String::from_utf8_lossy(bytes);
-    if source.len() > limit {
-        return Err("decoded document resource limit exceeded".into());
-    }
-    Ok(source)
-}
-
 impl Document {
     pub fn embedded(html: &'static str, url: &'static str) -> Document {
         Document {
             html: Cow::Borrowed(html),
             url: Cow::Borrowed(url),
+            encoding: String::from("UTF-8"),
             stylesheets: Vec::new(),
             stylesheet_failures: Vec::new(),
             imported_stylesheets: Vec::new(),
@@ -132,8 +126,8 @@ impl Document {
         if u64::try_from(bytes.len())? > SOURCE_LIMIT {
             return Err("HTML file exceeds 16 MiB".into());
         }
-        let html = engine.decode_document(&bytes, "")?;
-        if u64::try_from(html.len())? > SOURCE_LIMIT {
+        let decoded = engine.decode_document(&bytes, "")?;
+        if u64::try_from(decoded.source.len())? > SOURCE_LIMIT {
             return Err("decoded HTML exceeds 16 MiB".into());
         }
 
@@ -148,8 +142,9 @@ impl Document {
             }
         }
         Ok(Document {
-            html: Cow::Owned(html),
+            html: Cow::Owned(decoded.source),
             url: Cow::Owned(url),
+            encoding: decoded.encoding,
             stylesheets: Vec::new(),
             stylesheet_failures: Vec::new(),
             imported_stylesheets: Vec::new(),
@@ -177,13 +172,14 @@ impl Document {
                 Navigation::Page(page) => page,
                 Navigation::Download(download) => return Ok(Navigation::Download(download)),
             };
-        let html = engine.decode_document(&fetched.bytes, &fetched.content_type)?;
-        if u64::try_from(html.len())? > SOURCE_LIMIT {
+        let decoded = engine.decode_document(&fetched.bytes, &fetched.content_type)?;
+        if u64::try_from(decoded.source.len())? > SOURCE_LIMIT {
             return Err("decoded HTML exceeds 16 MiB".into());
         }
         let mut document = Document {
-            html: Cow::Owned(html),
+            html: Cow::Owned(decoded.source),
             url: Cow::Owned(fetched.url),
+            encoding: decoded.encoding,
             stylesheets: Vec::new(),
             stylesheet_failures: Vec::new(),
             imported_stylesheets: Vec::new(),
@@ -233,7 +229,12 @@ impl Document {
                     background,
                 )
                 .await?;
-                let source = resource_text(&fetched.bytes, remaining.min(SOURCE_LIMIT as usize))?;
+                let source = self.resource_text(
+                    session,
+                    &fetched,
+                    kind,
+                    remaining.min(SOURCE_LIMIT as usize),
+                )?;
                 remaining -= source.len();
                 Ok(json!({"nodeId":item.node_id,"url":fetched.url,"source":source}))
             }
@@ -244,7 +245,8 @@ impl Document {
                 Err(error) if kind == "style" => self.stylesheet_failures.push(json!({
                     "nodeId":item.node_id,"url":item.url,"reason":error.to_string()
                 })),
-                Err(error) => return Err(error),
+                // Lean reports an external script that has no supplied source.
+                Err(_) => {}
             }
         }
         // Linked sheets can introduce imports, backgrounds and font faces.
@@ -314,6 +316,21 @@ impl Document {
         Ok(())
     }
 
+    fn resource_text(
+        &self,
+        session: &Session<'_>,
+        fetched: &network::Fetched,
+        kind: &str,
+        limit: usize,
+    ) -> Result<String> {
+        let text =
+            session.decode_resource(&fetched.bytes, &fetched.content_type, &self.encoding, kind)?;
+        if text.source.len() > limit {
+            return Err("decoded document resource limit exceeded".into());
+        }
+        Ok(text.source)
+    }
+
     async fn load_imported_stylesheets(
         &mut self,
         session: &mut Session<'_>,
@@ -346,7 +363,7 @@ impl Document {
                     // Lean still lays out the sheets it received.
                     continue;
                 };
-                let Ok(source) = resource_text(&fetched.bytes, budget) else {
+                let Ok(source) = self.resource_text(session, &fetched, "style", budget) else {
                     continue;
                 };
                 *remaining -= source.len();
@@ -520,6 +537,40 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching libweb-render"]
+    fn packaged_engine_decodes_resource_bytes_and_reports_missing_scripts() -> Result<()> {
+        const HTML: &str = concat!(
+            r#"<script src="data:text/javascript;base64,*"></script>"#,
+            r#"<script src="data:text/javascript;charset=windows-1252;base64,Y29uc29sZS5sb2coJ2NhZuknKQ=="></script>"#,
+            r#"<script>console.log("inline still ran")</script>"#,
+        );
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut session = engine.session()?;
+        let decoded = session.decode_resource(
+            &[0xEF, 0xBB, 0xBF, b'a', 0],
+            "text/css; charset=windows-1252",
+            "",
+            "style",
+        )?;
+        assert_eq!(decoded.encoding, "UTF-8");
+        assert_eq!(decoded.source, "a\0");
+
+        let mut document = Document {
+            remote: true,
+            ..Document::embedded(HTML, "https://example.test/")
+        };
+        pollster::block_on(document.load_external(&mut session, false))?;
+        assert_eq!(document.scripts.len(), 1);
+        let viewport = Viewport::unscaled([480, 240]);
+        let turn = crate::start_document(&mut session, &document, 3, false, viewport)?
+            .ok_or("document did not start its script session")?;
+        assert_eq!(turn["logs"], json!(["café", "inline still ran"]));
+        assert_eq!(turn["errors"].as_array().map(Vec::len), Some(1));
+        Ok(())
+    }
 
     #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching libweb-render"]
