@@ -19,7 +19,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
-use document::Document;
+use document::{Document, LocalFile};
 use download::Navigation;
 use engine::{DeviceLimits, Engine, FontRequest, Session};
 use gpu::{Gpu, Scene};
@@ -931,6 +931,12 @@ async fn load_page<'a>(
             )
         }
         Some(page) => return Err(format!("unsupported built-in page {page}").into()),
+        None if let Some(local_file) = &destination.local_file => {
+            if local_file.url() != destination.url {
+                return Err("selected path does not match its history URL".into());
+            }
+            local_file.read(engine)?
+        }
         None if destination.url == document::BLANK_URL => {
             Document::embedded("", document::BLANK_URL)
         }
@@ -971,9 +977,12 @@ fn begin_navigation<'a>(
     browser: &mut navigation::Browser,
     (committed, title): (&str, &str),
     profile: Option<&ProfileStore>,
-    destination: navigation::Destination,
+    mut destination: navigation::Destination,
     viewport: Viewport,
 ) -> Result<PendingPage<'a>, Box<dyn Error>> {
+    if destination.local_file.is_none() {
+        destination.local_file = browser.history_file(&destination);
+    }
     let serial = browser.begin_navigation(page, committed, &destination.url)?;
     let edit_context = destination
         .profile_edit
@@ -1532,6 +1541,31 @@ fn show_document<'a>(
                     &window,
                 )? {
                     dirty |= outcome.redraw;
+                    if outcome.open_file {
+                        if let Some(path) = window.choose_file() {
+                            match LocalFile::select(&path)
+                                .and_then(|file| browser.selected_file(page, &document.url, file))
+                            {
+                                Ok(destination) => {
+                                    *pending = Some(begin_navigation(
+                                        engine,
+                                        page,
+                                        browser,
+                                        (&document.url, title),
+                                        profile.as_ref(),
+                                        destination,
+                                        viewport,
+                                    )?);
+                                    dirty = true;
+                                    break;
+                                }
+                                Err(error) => {
+                                    eprintln!("Foafnaut could not open the selected file: {error}")
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     if let Some(effect) = outcome.preference {
                         settings::apply(
                             page,
@@ -2213,6 +2247,176 @@ mod tests {
         fn write(&self, text: &str) {
             self.0.replace(text.to_owned());
         }
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_engine_opens_only_the_selected_local_file_and_replays_history()
+    -> Result<(), Box<dyn Error>> {
+        use std::fs;
+        use std::path::PathBuf;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let remote = "https://example.test/start";
+        let mut browser = navigation::Browser::open(&mut page, remote, Some(1))?;
+        let clipboard = Clipboard(RefCell::default());
+        let outcome = browser
+            .address_input(
+                &mut page,
+                remote,
+                remote,
+                &Event {
+                    kind: 10,
+                    a: 44,
+                    ..Event::default()
+                },
+                &clipboard,
+            )?
+            .ok_or("Open File command missing")?;
+        assert!(outcome.open_file && !outcome.redraw && outcome.destination.is_none());
+        assert_eq!(browser.history.url.as_deref(), Some(remote));
+        assert!(!browser.history.can_back);
+
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("foafnaut-file-{}-{nonce}", std::process::id()));
+        fs::create_dir(&directory)?;
+        let fixture = Fixture(directory);
+        let path = fixture.0.join("Chosen #100%.html");
+        fs::write(
+            &path,
+            "<title>Local file</title><link rel='stylesheet' href='theme.css'><p>Selected file contents</p>",
+        )?;
+        fs::write(fixture.0.join("theme.css"), "p { color: blue; }")?;
+        let file = LocalFile::select(&path)?;
+        let url = file.url().to_owned();
+        assert!(url.ends_with("/Chosen%20%23100%25.html"));
+        let dest = browser.selected_file(&mut page, remote, file)?;
+        let viewport = Viewport::unscaled(SIZE);
+        let start = begin_navigation(
+            &engine,
+            &mut page,
+            &mut browser,
+            (remote, ""),
+            None,
+            dest,
+            viewport,
+        )?;
+        let Navigation::Page(opened) = pollster::block_on(start.load)? else {
+            return Err("local document opened as a download".into());
+        };
+        assert_eq!(opened.document.url, url);
+        assert_eq!(opened.document.base_url, url);
+        assert!(opened.document.html.contains("Selected file contents"));
+        let inspected = opened.document.request(
+            &mut page,
+            &json!({"op":"inspect","url":url}),
+            viewport.size,
+        )?;
+        assert!(
+            inspected["stylesheets"][0]["url"]
+                .as_str()
+                .is_some_and(|value| value.ends_with("/theme.css"))
+        );
+        assert_eq!(browser.history.url.as_deref(), Some(remote));
+        browser.committed(&mut page, &url, opened.destination)?;
+        assert_eq!(browser.history.url.as_deref(), Some(url.as_str()));
+
+        // A remote document cannot turn a file URL into a local capability,
+        // even if it supplies a file base or names the already chosen resource.
+        let refused = page.call(
+            "",
+            &json!({
+                "op":"shellRoute","files":false,"document":remote,"base":url,"href":url
+            }),
+            SIZE,
+        )?;
+        assert_eq!(refused["route"], "refuse");
+        assert!(
+            browser
+                .form_input(
+                    &mut page,
+                    remote,
+                    &url,
+                    json!({"url":url,"method":"get"}),
+                    true
+                )?
+                .is_none()
+        );
+        let remote_asset = pollster::block_on(network::subresource(
+            &mut page,
+            "style",
+            &url,
+            remote,
+            4096,
+            Instant::now() + Duration::from_millis(250),
+            false,
+        ));
+        assert!(remote_asset.is_err());
+
+        let next = "https://example.test/after";
+        browser.committed(
+            &mut page,
+            next,
+            navigation::Destination {
+                url: next.to_owned(),
+                page: None,
+                profile_edit: None,
+                history: None,
+                initiator: String::new(),
+                local_file: None,
+            },
+        )?;
+        fs::write(
+            &path,
+            "<title>Local file</title><p>Updated selected file</p>",
+        )?;
+        let back = browser
+            .address_input(
+                &mut page,
+                next,
+                next,
+                &Event {
+                    kind: 10,
+                    a: 6,
+                    ..Event::default()
+                },
+                &clipboard,
+            )?
+            .and_then(|outcome| outcome.destination)
+            .ok_or("history has no local file")?;
+        let start = begin_navigation(
+            &engine,
+            &mut page,
+            &mut browser,
+            (next, ""),
+            None,
+            back,
+            viewport,
+        )?;
+        let Navigation::Page(reopened) = pollster::block_on(start.load)? else {
+            return Err("local history was not reopened as a page".into());
+        };
+        assert!(reopened.document.html.contains("Updated selected file"));
+        assert_eq!(browser.history.url.as_deref(), Some(next));
+        browser.committed(&mut page, &url, reopened.destination)?;
+        assert_eq!(browser.history.url.as_deref(), Some(url.as_str()));
+        assert!(browser.history.can_forward);
+
+        let literal = Document::open(&engine, &path)?;
+        assert_eq!(literal.url, url);
+        assert!(literal.html.contains("Updated selected file"));
+        Ok(())
     }
 
     #[test]
