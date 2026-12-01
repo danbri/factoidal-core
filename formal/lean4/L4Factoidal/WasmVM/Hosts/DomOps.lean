@@ -890,7 +890,7 @@ def domOpM (id op : Nat) (q : String) : Op String := do
       | none => return "0"
       | some el =>
         let u := if st.hostLoads then p.url else ""
-        set { st with navigations := (st.navigations.filter fun (nv : Nat × String) => nv.1 != el).push (el, u) }
+        set (st.queueFrameNavigation el u true)
         return "1"
   | 190 =>
     -- HTML §4.6.4 "follow the hyperlink" of the `a` or `area` element `id` (or an SVG `a`
@@ -923,7 +923,7 @@ def domOpM (id op : Nat) (q : String) : Op String := do
     | none => return "0"
     | some el =>
       let u := if st.hostLoads then url else ""
-      set { st with navigations := (st.navigations.filter fun (nv : Nat × String) => nv.1 != el).push (el, u) }
+      set (st.queueFrameNavigation el u true)
       return "1"
   | 173 =>
     -- the referrer source of document `id` (0: the page's) for a request one of its scripts

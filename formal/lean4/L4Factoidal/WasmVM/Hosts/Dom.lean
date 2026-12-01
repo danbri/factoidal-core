@@ -205,6 +205,12 @@ structure State where
   /-- Navigations the page started and the embedder has not answered: an `iframe` and
   the URL of its `src` ("" for its initial `about:blank`, whose `load` event is due). -/
   navigations : Array (Nat × String) := #[]
+  /-- The owner-tracked native frame adapter is opt-in. Existing frame hosts
+  use the legacy navigation queue. -/
+  trackFrameRequests : Bool := false
+  /-- The most recent external navigation for each pending frame and its generation. -/
+  frameRequests : Std.HashMap Nat (Nat × String) := {}
+  nextFrameRequest : Nat := 1
   /-- A navigation of the page itself that the embedder has not been told of (a turn says it
   once, as `navigate`). The last one asked for wins, as a later navigation of a navigable
   cancels an earlier one that has not been made. -/
@@ -737,6 +743,36 @@ def frameURL (s : State) (el : Nat) (v : String) : String :=
   | some u => u.href
   | none => v
 
+def maxFrameRequests : Nat := 64
+
+/-- Preserve the legacy navigation queue while recording the latest external
+request separately. A same-URL replacement still receives a new generation. -/
+def State.queueFrameNavigation (s : State) (node : Nat) (url : String) (replace : Bool := false) : State :=
+  let previous := if replace then s.navigations.filter (·.1 != node) else s.navigations
+  let s := { s with navigations := previous.push (node, url) }
+  if !s.trackFrameRequests || !s.hostLoads then s
+  else if url.isEmpty || url == "about:srcdoc" then { s with frameRequests := s.frameRequests.erase node }
+  else if s.frameRequests.size ≥ maxFrameRequests && !s.frameRequests.contains node then s
+  else { s with
+    frameRequests := s.frameRequests.insert node (s.nextFrameRequest, url)
+    nextFrameRequest := s.nextFrameRequest + 1 }
+
+structure FrameRequest where
+  generation : Nat
+  url : String
+  arenaStamp : Nat
+  deriving BEq, DecidableEq
+
+/-- The frame request the renderer may still work on. The arena stamp is a
+conservative revocation fence, including for detach/reinsert and changed
+sandbox attributes during an outstanding load. -/
+def State.currentFrameRequest (s : State) (node : Nat) : Option FrameRequest := do
+  if !s.trackFrameRequests || !frameOwner (s.dom.get node) || !s.dom.connected node then none else
+  let (generation, url) ← s.frameRequests.get? node
+  if s.navigations.contains (node, url) then
+    some { generation, url, arenaStamp := stamp s }
+  else none
+
 def setAttribute (mem : Nat) (args : Array Value) (s : State) (st : StoreOf M) : State × HostResult :=
   let n := arg args 0
   if !isElement s.dom n then (s, ret (-2)) else
@@ -762,7 +798,7 @@ def setAttribute (mem : Nat) (args : Array Value) (s : State) (st : StoreOf M) :
       | (s, r) =>
         -- HTML §4.8.5: setting `src` of an iframe with a browsing context navigates it.
         if frameOwner (s.dom.get n) && Dom.asciiLower name == "src" && s.frames.any (·.1 == n) then
-          ({ s with navigations := s.navigations.push (n, if s.hostLoads && !v.trimAscii.toString.isEmpty then frameURL s n v else "") }, r)
+          (s.queueFrameNavigation n (if s.hostLoads && !v.trimAscii.toString.isEmpty then frameURL s n v else ""), r)
         else (s, r)
 
 def createElement (mem : Nat) (args : Array Value) (s : State) (st : StoreOf M) : State × HostResult :=
@@ -1329,9 +1365,8 @@ def connectFrames (s : State) (inserted : Array Nat) : State := Id.run do
               (s.baseContext (s.dom.get k).doc).policies) } }
         match addCommand withBase (.frameDocument k "" false doc) d with
         | (s', .values #[.i32 0]) =>
-          let s'' := { s' with frames := s'.frames.push (k, doc), frameInfo := s'.frameInfo.push (k, info),
-                               navigations := s'.navigations.push (k, nav) }
-          s := noteFrameDoc s'' k doc
+          let installed := { s' with frames := s'.frames.push (k, doc), frameInfo := s'.frameInfo.push (k, info) }
+          s := noteFrameDoc (installed.queueFrameNavigation k nav) k doc
         | _ => pure ()
   return s
 
@@ -1411,7 +1446,7 @@ def attachDocument (s : State) (el : Nat) (source : String) (xml : Bool := false
   let navURL := match navURL, responseUrl with
     | some u, some r => if r.isEmpty then some u else some r
     | n, _ => n
-  let s := { s with navigations := s.navigations.filter (·.1 != el) }
+  let s := { s with navigations := s.navigations.filter (·.1 != el), frameRequests := s.frameRequests.erase el }
   if !isNode s.dom el then (s, none) else
   let s := s.ensureBases
   let inherited := s.documentBase (s.dom.get el).doc

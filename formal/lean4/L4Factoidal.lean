@@ -1138,6 +1138,9 @@ import L4Factoidal.Net.Navigation
 import L4Factoidal.Net.NavigationTheorems
 import L4Factoidal.Net.FrameNavigation
 import L4Factoidal.Net.FrameNavigationTests
+import L4Factoidal.Net.FrameLoad
+import L4Factoidal.WasmVM.Hosts.FrameLoad
+import L4Factoidal.Net.FrameLoadTests
 import L4Factoidal.HTML.ReferrerSource
 import L4Factoidal.HTML.CspSource
 import L4Factoidal.HTML.AccessibleTree
