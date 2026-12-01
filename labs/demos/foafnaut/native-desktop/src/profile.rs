@@ -205,6 +205,33 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to a native libweb-render with desktopSettingsRead"]
+    fn packaged_engine_restores_explicit_text_zoom_from_the_profile() -> Result<()> {
+        use crate::settings::{TextZoom, read_window};
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = crate::engine::Engine::open(std::path::Path::new(&library))?;
+        let profile = TemporaryProfile::create()?;
+        let store = &profile.0;
+        let mut page = engine.session()?;
+        store.transact(&mut page, json!({"action":"theme","argument":"arcade"}))?;
+        assert!(read_window(&mut page, Some(store)).1.is_none());
+        TextZoom {
+            percent: 265,
+            unit: 200,
+        }
+        .save(&mut page, Some(store));
+        drop(page);
+
+        let mut reopened = engine.session()?;
+        let (theme, zoom) = read_window(&mut reopened, Some(store));
+        let zoom = zoom.ok_or("missing saved text zoom")?;
+        assert_eq!(theme, "arcade");
+        assert_eq!(zoom.on_screen(&mut reopened, 2)?, 265);
+        assert_eq!(zoom.on_screen(&mut reopened, 1)?, 132);
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to a native libweb-render with stateProfile"]
     fn packaged_engine_preserves_profile_visits_bookmarks_and_tombstones() -> Result<()> {
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;

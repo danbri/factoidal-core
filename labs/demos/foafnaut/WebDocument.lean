@@ -1286,6 +1286,10 @@ private def wantsTabChanges (request : JSON.Json) : Bool :=
 /-- Input decisions need no document, so they do not parse one. -/
 private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : String) (request : JSON.Json) : ExceptT String M (Option String) := do
   if op == "textZoom" then return some (← textZoomAnswer request)
+  if op == "restoreTextZoom" then
+    let percent ← scalePercent request
+    let restored := WebSelection.scaleAtUnit percent (natField request "textZoomUnit") (zoomUnit request)
+    return some (JSON.Json.object [("textScalePercent", .number (toString restored))]).toString
   -- The console tab (WebConsole): the page of the entries the host kept for a tab.
   if op == "consolePage" then return some (WebConsole.answer request)
   if op == "command" then
@@ -4801,10 +4805,12 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       let motion := match request.field? "wheelMotion" with
         | some (.number n) => n.toInt?.getD 0
         | _ => 0
-      if motion == 0 && value.scroll == 0 then none else
+      let command := natField request "nativeScrollCommand"
+      if command == 0 && motion == 0 && value.scroll == 0 then none else
       let (view,_) := layersBand value width height
       let limit := scrollLimit laid.scrollRows.get view
-      some (WebHistory.wheelScroll value.scroll limit motion)
+      (WebHistory.scrollTarget command value.scroll view limit (80 * max 1 value.scale)).orElse
+        fun _ => some (WebHistory.wheelScroll value.scroll limit motion)
     else none
   let shell := match scroll with
     | some position => shell.map fun value => {value with scroll := position}

@@ -67,6 +67,7 @@ pub struct Browser {
     viewport: [u32; 2],
     scroll: u64,
     displayed_scroll: u64,
+    pub text_scale: Option<u64>,
     find_shell: Value,
     pub theme: Value,
     press: Option<(i32, i32, u32, Value)>,
@@ -87,6 +88,7 @@ impl Browser {
             viewport: [0, 0],
             scroll: 0,
             displayed_scroll: 0,
+            text_scale: None,
             find_shell: Value::Null,
             theme: Value::Null,
             press: None,
@@ -248,6 +250,10 @@ impl Browser {
         self.displayed_scroll = self.scroll;
     }
 
+    pub fn address_focused(&self) -> bool {
+        self.chrome.as_ref().is_some_and(|chrome| chrome.focused)
+    }
+
     pub fn rendered_scroll(&mut self, position: Option<u64>) {
         if let Some(position) = position {
             self.scroll = position;
@@ -399,13 +405,16 @@ impl Browser {
     }
 
     pub fn command(&self, page: &mut Session<'_>, code: u64) -> Result<Value> {
-        command_answer(
-            page,
-            &self.history,
-            self.chrome.as_ref().is_some_and(|chrome| chrome.focused),
-            code,
-            self.active,
-            self.tab_count(),
+        let scale = self.chrome.as_ref().map_or(1, |chrome| chrome.scale);
+        let zoom_unit = u64::from(scale) * 100;
+        page.call(
+            "",
+            &json!({
+                "op":"command","tabChanges":true,"command":code,"history":self.history.history,
+                "textScalePercent":self.text_scale.unwrap_or(zoom_unit),"zoomUnit":zoom_unit,
+                "focused":self.address_focused(),"active":self.active,"tabs":self.tab_count()
+            }),
+            [1, 1],
         )
     }
 
@@ -424,17 +433,17 @@ impl Browser {
             return Ok(None);
         };
         let display = self.navigation["display"].as_str().unwrap_or(url);
-        let active = self.active;
-        let tab_count = self.tab_count();
         let command = command_for(page, event)?
-            .map(|code| self.command(page, code))
+            .map(|code| self.command(page, code).map(|answer| (code, answer)))
             .transpose()?;
         let chrome = self.chrome.as_mut().expect("a shell has chrome");
         let mut outcome = ChromeOutcome {
             consumed: true,
             ..ChromeOutcome::default()
         };
-        if let Some(command) = command {
+        if let Some((code, command)) = command
+            && !(chrome.focused && command.get("scrollTo").is_some())
+        {
             if let Some(change) = tab_change(&command)? {
                 outcome.tab = Some(TabIntent {
                     change,
@@ -459,6 +468,10 @@ impl Browser {
                 Some("stop") if self.navigation["loading"] == true => {
                     outcome.stop = true;
                 }
+                Some("zoomIn" | "zoomOut" | "zoomReset") => {
+                    outcome.text_scale = command["textScalePercent"].as_u64();
+                }
+                _ if command.get("scrollTo").is_some() => outcome.scroll_command = Some(code),
                 Some("find") => outcome.find = Some("open"),
                 Some("findNext") => outcome.find = Some("next"),
                 Some("findPrevious") => outcome.find = Some("previous"),
@@ -525,14 +538,8 @@ impl Browser {
                                 "forward" => 7,
                                 _ => 8,
                             };
-                            outcome.destination = history_destination(command_answer(
-                                page,
-                                &self.history,
-                                chrome.focused,
-                                code,
-                                active,
-                                tab_count,
-                            )?)?;
+                            outcome.destination = history_destination(self.command(page, code)?)?;
+                            return Ok(Some(outcome));
                         }
                         _ => {
                             if let Some(change) = tab_change(&hit)? {
@@ -613,6 +620,8 @@ impl Browser {
 #[derive(Default)]
 pub struct ChromeOutcome {
     pub preference: Option<Value>,
+    pub scroll_command: Option<u64>,
+    pub text_scale: Option<u64>,
     pub find: Option<&'static str>,
     pub address_focused: bool,
     pub console: Option<&'static str>,
@@ -680,20 +689,6 @@ fn edit(page: &mut Session<'_>, shell: &Value, action: &str, text: &str) -> Resu
         &json!({"op":"shellEdit","shell":shell,"action":action,"text":text}),
         [1, 1],
     )
-}
-
-fn command_answer(
-    page: &mut Session<'_>,
-    history: &History,
-    focused: bool,
-    code: u64,
-    active: usize,
-    tabs: usize,
-) -> Result<Value> {
-    page.call("", &json!({
-        "op":"command","tabChanges":true,"command":code,"history":history.history,"textScalePercent":100,"focused":focused,
-        "active":active,"tabs":tabs
-    }), [1, 1])
 }
 
 fn history_destination(answer: Value) -> Result<Option<Destination>> {
@@ -781,6 +776,40 @@ pub fn field_key(event: &Event) -> Option<(i32, i32)> {
     Some((key, event.b))
 }
 
+fn linux_viewport_key(code: i32) -> Option<&'static str> {
+    match code {
+        32 => Some("Space"),
+        1_073_741_898 => Some("Home"),
+        1_073_741_899 => Some("PageUp"),
+        1_073_741_901 => Some("End"),
+        1_073_741_902 => Some("PageDown"),
+        1_073_741_905 => Some("ArrowDown"),
+        1_073_741_906 => Some("ArrowUp"),
+        _ => None,
+    }
+}
+
+/// Adapt a physical viewport key for the existing trusted script key turn.
+pub fn viewport_key(event: &Event) -> Option<Value> {
+    if cfg!(target_os = "macos") && event.kind == 5 {
+        return Some(json!({"mac":event.a,"modifiers":event.b}));
+    }
+    if !cfg!(target_os = "linux") || event.kind != 16 {
+        return None;
+    }
+    let name = linux_viewport_key(event.a)?;
+    let key = if name == "Space" { " " } else { name };
+    Some(json!({"key":key,"modifiers":event.b}))
+}
+
+pub fn is_space_key(event: &Event) -> bool {
+    if cfg!(target_os = "macos") {
+        event.kind == 5 && event.a == 49
+    } else {
+        event.kind == 16 && event.a == 32
+    }
+}
+
 fn push(page: &mut Session<'_>, history: &Value, url: &str) -> Result<History> {
     let result = page.call(
         "",
@@ -809,11 +838,18 @@ fn command_for(page: &mut Session<'_>, event: &Event) -> Result<Option<u64>> {
     }
     // SDL supplies a platform key code. Lean's key table assigns its command.
     let key = match event.a {
+        code if let Some(key) = linux_viewport_key(code) => key,
         1_073_741_904 => "ArrowLeft",
         1_073_741_903 => "ArrowRight",
+        43 => "+",
+        45 if event.b & 1 != 0 => "_",
+        45 => "-",
+        48 => "0",
+        61 if event.b & 1 != 0 => "+",
+        61 => "=",
+        1_073_741_910 => "-",
+        1_073_741_911 => "+",
         9 if event.b & 8 != 0 => "Tab",
-        1_073_741_899 if event.b & 8 != 0 => "PageUp",
-        1_073_741_902 if event.b & 8 != 0 => "PageDown",
         49..=57 if event.b & 8 != 0 => {
             const DIGITS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
             DIGITS[usize::try_from(event.a - 49)?]

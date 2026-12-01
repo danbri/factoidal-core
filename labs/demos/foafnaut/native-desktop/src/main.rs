@@ -49,6 +49,7 @@ const SIZE: [u32; 2] = [480, 240];
 struct Viewport {
     size: [u32; 2],
     backing_scale: u32,
+    text_scale: Option<u64>,
 }
 
 impl Viewport {
@@ -56,6 +57,7 @@ impl Viewport {
         Self {
             size,
             backing_scale: 1,
+            text_scale: None,
         }
     }
 
@@ -64,6 +66,9 @@ impl Viewport {
             // The engine's device ratio and default text zoom use percent units.
             let percent = self.backing_scale * 100;
             request["zoomUnit"] = json!(percent);
+            request["textScalePercent"] = json!(percent);
+        }
+        if let Some(percent) = self.text_scale {
             request["textScalePercent"] = json!(percent);
         }
     }
@@ -552,6 +557,7 @@ struct FrameDetails<'a> {
     find: Option<&'a Value>,
     diagnostics: bool,
     link_frame: Option<u64>,
+    scroll_command: Option<u64>,
 }
 
 fn frame_with_shell(
@@ -572,6 +578,9 @@ fn frame_with_shell(
     if let Some(shell) = shell {
         request["shell"] = shell;
         request["nativeScroll"] = json!(true);
+        if let Some(command) = details.scroll_command {
+            request["nativeScrollCommand"] = json!(command);
+        }
         if let Some(motion) = wheel_motion {
             request["wheelMotion"] = json!(motion);
         }
@@ -643,6 +652,7 @@ addEventListener('resize', dimensions);
     let two = Viewport {
         size: [960, 480],
         backing_scale: 2,
+        text_scale: None,
     };
     let mut first_hit = None;
     for viewport in [one, two] {
@@ -1132,7 +1142,9 @@ impl<'a> Tab<'a> {
             };
             let mut request = json!({"op":"scriptSession","action":"resize","session":session});
             viewport.apply_script_viewport(&mut request);
-            if viewport.backing_scale != self.viewport.backing_scale {
+            if viewport.backing_scale != self.viewport.backing_scale
+                || viewport.text_scale != self.viewport.text_scale
+            {
                 viewport.apply_script_layout(&self.document, &mut request);
             }
             let resize = self.page.call("", &request, page_size)?;
@@ -1279,9 +1291,15 @@ fn show_document<'a>(
             size = [u32::try_from(event.a)?, u32::try_from(event.b)?];
         }
     }
+    let profile = chrome.then(ProfileStore::discover).flatten();
+    let (mut window_theme, mut saved_zoom) = settings::read_window(&mut page, profile.as_ref());
+    let mut text_scale = saved_zoom
+        .map(|zoom| zoom.on_screen(&mut page, backing_scale))
+        .transpose()?;
     let viewport = Viewport {
         size,
         backing_scale,
+        text_scale,
     };
     let document = initial(&mut page, viewport)?;
     let mut active = 0;
@@ -1293,9 +1311,7 @@ fn show_document<'a>(
         chrome,
         viewport,
     )?];
-    let profile = chrome.then(ProfileStore::discover).flatten();
     let start = &mut tabs[active];
-    let mut window_theme = settings::read_theme(&mut start.page, profile.as_ref());
     if start.document.remote
         && let Some(store) = &profile
     {
@@ -1316,6 +1332,8 @@ fn show_document<'a>(
     let mut queued_wheel = None;
     let mut context = Context::from_waker(Waker::noop());
     let mut wheel_motion = None;
+    let mut scroll_command = None;
+    let mut space_key = None;
     let mut deferred_input = None;
     let mut find = WindowFind::default();
 
@@ -1323,9 +1341,11 @@ fn show_document<'a>(
         let viewport = Viewport {
             size,
             backing_scale,
+            text_scale,
         };
         if dirty && let Some(browser) = &mut tabs[active].browser {
             browser.theme.clone_from(&window_theme);
+            browser.text_scale = text_scale;
         }
         if tabs[active].resize(engine, viewport)? {
             window.set_title(&tabs[active].title);
@@ -1358,6 +1378,7 @@ fn show_document<'a>(
             }
             let shell = browser.as_ref().and_then(navigation::Browser::shell);
             let motion = wheel_motion.take();
+            let scroll_command = scroll_command.take();
             let frame_answer = if let Some(view) = &mut console.view {
                 let shell = shell.map(|mut shell| {
                     shell["scroll"] = json!(view.scroll);
@@ -1370,7 +1391,10 @@ fn show_document<'a>(
                     viewport,
                     shell,
                     motion,
-                    FrameDetails::default(),
+                    FrameDetails {
+                        scroll_command,
+                        ..FrameDetails::default()
+                    },
                 )?
             } else {
                 frame_with_shell(
@@ -1384,12 +1408,13 @@ fn show_document<'a>(
                         find: find.render(),
                         diagnostics: chrome && !console.inspected,
                         link_frame: browser.as_ref().map(navigation::Browser::link_frame),
+                        scroll_command,
                     },
                 )?
             };
             let scroll = frame_answer["scrollPosition"].as_u64();
-            if motion.is_some() && scroll.is_none() {
-                return Err("the native wheel frame has no scroll position".into());
+            if (motion.is_some() || scroll_command.is_some()) && scroll.is_none() {
+                return Err("the native scroll frame has no scroll position".into());
             }
             if let Some(view) = &mut console.view {
                 if let Some(position) = scroll {
@@ -1476,6 +1501,16 @@ fn show_document<'a>(
         while tab_intent.is_none()
             && let Some(mut event) = deferred_input.take().or_else(|| window.next())
         {
+            if event.kind == 9
+                && event.flags & 2 != 0
+                && space_key.take() == Some(event.b)
+                && event.a == 32
+            {
+                continue;
+            }
+            if matches!(event.kind, 5 | 16 | 17 | 18) {
+                space_key = None;
+            }
             if event.kind == 6 {
                 return Ok(());
             }
@@ -1489,6 +1524,11 @@ fn show_document<'a>(
                 let next_scale = window.backing_scale();
                 if next != size || next_scale != backing_scale {
                     size = next;
+                    if backing_scale != next_scale {
+                        text_scale = saved_zoom
+                            .map(|zoom| zoom.on_screen(page, next_scale))
+                            .transpose()?;
+                    }
                     backing_scale = next_scale;
                     dirty = true;
                     // Process the next queued event against the resized frame.
@@ -1523,6 +1563,7 @@ fn show_document<'a>(
                     continue;
                 }
             }
+            let mut key_scroll = None;
             if let Some(browser) = browser.as_mut() {
                 if let Some(outcome) = browser.address_input(
                     page,
@@ -1532,6 +1573,34 @@ fn show_document<'a>(
                     &window,
                 )? {
                     dirty |= outcome.redraw;
+                    if let Some(next) = outcome.text_scale {
+                        if text_scale.unwrap_or(u64::from(backing_scale) * 100) != next {
+                            text_scale = Some(next);
+                            let zoom = settings::TextZoom {
+                                percent: next,
+                                unit: u64::from(backing_scale) * 100,
+                            };
+                            saved_zoom = Some(zoom);
+                            zoom.save(page, profile.as_ref());
+                            dirty = true;
+                            break;
+                        }
+                        continue;
+                    }
+                    if let Some(command) = outcome.scroll_command {
+                        if find.focused() {
+                            continue;
+                        }
+                        if navigation::is_space_key(&event) {
+                            space_key = Some(event.a);
+                        }
+                        if scripting.is_none() || console.view.is_some() {
+                            scroll_command = Some(command);
+                            dirty = true;
+                            break;
+                        }
+                        key_scroll = Some(command);
+                    }
                     if let Some(effect) = outcome.preference {
                         settings::apply(
                             page,
@@ -1610,7 +1679,7 @@ fn show_document<'a>(
                         )?);
                         dirty = true;
                     }
-                    if outcome.consumed {
+                    if outcome.consumed && key_scroll.is_none() {
                         if event.kind != 4 || !down {
                             continue;
                         }
@@ -1685,7 +1754,9 @@ fn show_document<'a>(
             };
             // Both platform bridges send committed Unicode scalars as event 9.
             // The engine decides focus, default editing and event dispatch.
-            let page_key = if event.kind == 9 {
+            let page_key = if key_scroll.is_some() {
+                navigation::viewport_key(&event)
+            } else if event.kind == 9 {
                 u32::try_from(event.a)
                     .ok()
                     .and_then(char::from_u32)
@@ -1733,7 +1804,19 @@ fn show_document<'a>(
                     submission = Some((nav, true));
                     break;
                 }
+                if let Some(command) = key_scroll
+                    && turn["keyDefault"] != false
+                {
+                    scroll_command = Some(command);
+                    dirty = true;
+                    break;
+                }
                 continue;
+            }
+            if key_scroll.is_some() {
+                scroll_command = key_scroll;
+                dirty = true;
+                break;
             }
             let kind = match event.kind {
                 2 if (event.flags >> 16) & 3 == 0 => {
@@ -1758,11 +1841,7 @@ fn show_document<'a>(
                     "op":"nodeAt","url":document.url,"commands":commands,
                     "x":event.a.max(0),"y":event.b.max(0)
                 });
-                Viewport {
-                    size,
-                    backing_scale,
-                }
-                .apply_scale(&mut request);
+                viewport.apply_scale(&mut request);
                 if let Some(shell) = browser
                     .as_ref()
                     .and_then(navigation::Browser::displayed_shell)
@@ -1855,6 +1934,7 @@ fn show_document<'a>(
             == (Viewport {
                 size,
                 backing_scale,
+                text_scale,
             })
             && let Some(load) = pending.as_mut()
             && let Poll::Ready(result) = load.load.as_mut().poll(&mut context)
@@ -1901,6 +1981,7 @@ fn show_document<'a>(
                 let viewport = Viewport {
                     size: page_size,
                     backing_scale,
+                    text_scale,
                 };
                 let scripting = start_document(
                     &mut next.session,
@@ -1969,6 +2050,7 @@ fn show_document<'a>(
                     *has_form = next_has_form;
                     (*scripting, *commands) = initial_scripting;
                     wheel_motion = None;
+                    scroll_command = None;
                     dirty = true;
                     down = false;
                     last_pointer = None;
@@ -2036,6 +2118,7 @@ fn show_document<'a>(
             }
             tabs[active].sync_window(&window);
             wheel_motion = None;
+            scroll_command = None;
             dirty = true;
             down = false;
             last_pointer = None;
@@ -2935,6 +3018,158 @@ throw new Error('startup fixture');
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let engine = Engine::open(Path::new(&library))?;
         check_viewport(&engine)
+    }
+
+    fn viewport_key_event(mac: i32, linux: i32, modifiers: i32) -> Event {
+        if cfg!(target_os = "macos") {
+            Event {
+                kind: 5,
+                a: mac,
+                b: modifiers,
+                ..Event::default()
+            }
+        } else {
+            Event {
+                kind: 16,
+                a: linux,
+                b: modifiers,
+                ..Event::default()
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_engine_zoom_routes_shortcuts_at_fixed_backing_scale() -> Result<(), Box<dyn Error>>
+    {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let document = Document::embedded("<p style='font-size:20px'>Text zoom</p>", URL);
+        let mut browser = navigation::Browser::open(&mut page, URL, Some(2))?;
+        let clipboard = Clipboard(RefCell::default());
+        let viewport = Viewport {
+            size: SIZE,
+            backing_scale: 2,
+            text_scale: None,
+        };
+        let baseline = frame_with_shell(
+            &mut page,
+            &document,
+            &json!([]),
+            viewport,
+            browser.shell(),
+            None,
+            FrameDetails::default(),
+        )?;
+        for (code, key, expected) in [(1, 61, 220), (2, 45, 200), (1, 61, 220), (3, 48, 200)] {
+            let event = if cfg!(target_os = "macos") {
+                Event {
+                    kind: 10,
+                    a: code,
+                    ..Event::default()
+                }
+            } else {
+                viewport_key_event(0, key, 8)
+            };
+            let outcome = browser
+                .address_input(&mut page, URL, URL, &event, &clipboard)?
+                .ok_or("zoom shortcut was not routed")?;
+            assert_eq!(outcome.text_scale, Some(expected));
+            browser.text_scale = outcome.text_scale;
+            let shown = frame_with_shell(
+                &mut page,
+                &document,
+                &json!([]),
+                Viewport {
+                    text_scale: outcome.text_scale,
+                    ..viewport
+                },
+                browser.shell(),
+                None,
+                FrameDetails::default(),
+            )?;
+            assert_eq!(shown["width"], baseline["width"]);
+            assert_eq!(shown["height"], baseline["height"]);
+            assert_eq!(shown["data"] == baseline["data"], expected == 200);
+        }
+        assert_eq!(browser.history.url.as_deref(), Some(URL));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to a libweb-render with nativeScrollCommand"]
+    fn packaged_engine_keyboard_scroll_uses_the_current_layout() -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let document = Document::embedded(
+            "<style>body{margin:0}div{height:600px}</style><div></div><a href='/below'>Bottom</a>",
+            URL,
+        );
+        let mut browser = navigation::Browser::open(&mut page, URL, Some(1))?;
+        let clipboard = Clipboard(RefCell::default());
+        let viewport = Viewport::unscaled(SIZE);
+        let full = frame_with_shell(
+            &mut page,
+            &document,
+            &json!([]),
+            viewport,
+            browser.shell(),
+            Some(-4000),
+            FrameDetails::default(),
+        )?["scrollPosition"]
+            .as_u64()
+            .ok_or("missing wheel scroll limit")?;
+        assert!(full > u64::from(SIZE[1]));
+        let mut offset = 0;
+        for (mac, linux, modifiers, expected) in [
+            (121, 1_073_741_902, 0, None),
+            (49, 32, 1, Some(0)),
+            (119, 1_073_741_901, 0, Some(full)),
+            (115, 1_073_741_898, 0, Some(0)),
+            (125, 1_073_741_905, 0, Some(80)),
+            (126, 1_073_741_906, 0, Some(0)),
+        ] {
+            let event = viewport_key_event(mac, linux, modifiers);
+            let effect = browser
+                .address_input(&mut page, URL, URL, &event, &clipboard)?
+                .and_then(|outcome| outcome.scroll_command)
+                .ok_or("missing scroll command")?;
+            let frame = frame_with_shell(
+                &mut page,
+                &document,
+                &json!([]),
+                viewport,
+                browser.shell(),
+                None,
+                FrameDetails {
+                    scroll_command: Some(effect),
+                    ..FrameDetails::default()
+                },
+            )?;
+            let next = frame["scrollPosition"]
+                .as_u64()
+                .ok_or("missing keyboard scroll position")?;
+            if let Some(expected) = expected {
+                assert_eq!(next, expected);
+            } else {
+                assert!(next > offset && next < full);
+            }
+            offset = next;
+            browser.rendered_scroll(Some(next));
+        }
+        let focus = Event {
+            kind: 10,
+            a: 9,
+            ..Event::default()
+        };
+        browser.address_input(&mut page, URL, URL, &focus, &clipboard)?;
+        assert!(browser.address_focused());
+        let home = viewport_key_event(115, 1_073_741_898, 0);
+        let outcome = browser.address_input(&mut page, URL, URL, &home, &clipboard)?;
+        assert!(outcome.is_none_or(|outcome| outcome.scroll_command.is_none()));
+        Ok(())
     }
 
     #[test]

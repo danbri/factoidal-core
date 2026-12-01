@@ -451,6 +451,7 @@ mod tests {
         document.image_viewport = Some(Viewport {
             size: [2560, 1600],
             backing_scale: 2,
+            text_scale: None,
         });
         let mut resized = json!({});
         Viewport::unscaled([900, 600]).apply_script_layout(&document, &mut resized);

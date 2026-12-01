@@ -234,6 +234,32 @@ def scrollTarget (command scroll view limit line : Nat) : Option Nat :=
   else if command == lineUpCommand then some (scroll-min scroll line)
   else none
 
+theorem scrollTarget_le_limit (command scroll view limit line position : Nat)
+    (h : scrollTarget command scroll view limit line = some position) : position ≤ limit := by
+  unfold scrollTarget at h
+  have left : min scroll limit ≤ limit := Nat.min_le_right _ _
+  split at h
+  · simp only [Option.some.injEq] at h
+    rw [← h]
+    exact Nat.min_le_left _ _
+  split at h
+  · simp only [Option.some.injEq] at h
+    omega
+  split at h
+  · simp_all <;> omega
+  split at h
+  · simp_all
+  split at h
+  · simp only [Option.some.injEq] at h
+    rw [← h]
+    exact Nat.min_le_left _ _
+  split at h
+  · simp only [Option.some.injEq] at h
+    omega
+  · contradiction
+
+#print axioms scrollTarget_le_limit
+
 /-- Native wheel motion is signed content movement in backing pixels. Up is
 positive, so moving the content up subtracts from the page offset. -/
 def wheelScroll (scroll limit : Nat) (motion : Int) : Nat :=
