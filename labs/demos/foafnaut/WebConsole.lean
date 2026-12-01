@@ -162,6 +162,21 @@ private def systemEntry (item : JSON.Json) : JSON.Json :=
   .object ([("source",.string "System")] ++
     ["severity", "message", "feature", "where", "action"].map fun k => (k,.string (boundedText (str item k))))
 
+/-- Convert the filesystem result into a System diagnostic. Only this reducer chooses
+the message and severity. The host supplies the destination name and the raw error. -/
+def downloadEntry (name url : String) (failure : Option String) : JSON.Json :=
+  let (severity, message) := match failure with
+    | none => ("info", s!"Saved {name}")
+    | some reason => ("error", s!"Could not save {name}: {reason}")
+  .object [("source", .string "System"), ("severity", .string severity),
+    ("message", .string (boundedText message)), ("feature", .string "download"),
+    ("where", .string (boundedText url))]
+
+theorem downloadEntry_severity (name url : String) (failure : Option String) :
+    (downloadEntry name url failure).field? "severity" =
+      some (.string (if failure.isSome then "error" else "info")) := by
+  cases failure <;> rfl
+
 private def entriesOf (request : JSON.Json) : List JSON.Json :=
   let logs := (lastEntries (array request "logs")).filterMap (pageEntry "log")
   let errors := (lastEntries (array request "errors")).filterMap (pageEntry "error")
@@ -201,6 +216,13 @@ def answer (request : JSON.Json) : String :=
   let action := str request "action"
   let next := match action with
     | "record" => some (s.record (entriesOf request))
+    | "download" =>
+      let failure := request.field? "failure"
+      match failure with
+      | some .null => some (s.record [downloadEntry (str request "name") (str request "downloadURL") none])
+      | some (.string reason) =>
+        some (s.record [downloadEntry (str request "name") (str request "downloadURL") (some reason)])
+      | _ => some s
     | "toggle" => some s.toggle
     | "open" => some {s with openView := true}
     | _ => none
@@ -216,6 +238,18 @@ def answer (request : JSON.Json) : String :=
 #print axioms State.record_bounded
 #print axioms State.toggle_twice
 #print axioms State.record_visibility
+#print axioms downloadEntry_severity
+
+#guard let source := answer (.object [("action", .string "download"), ("name", .string "a<b.bin"),
+    ("downloadURL", .string "https://example.org/file"), ("failure", .null),
+    ("state", .object [("open", .bool true)])])
+  (source.splitOn "Saved a&lt;b.bin").length == 2 && (source.splitOn "System info").length == 2
+#guard let source := answer (.object [("action", .string "download"), ("name", .string "a.bin"),
+    ("failure", .string "disk & directory"), ("state", .object [("open", .bool true)])])
+  (source.splitOn "Could not save a.bin: disk &amp; directory").length == 2 &&
+    (source.splitOn "System error").length == 2
+#guard answer (.object [("action", .string "download")]) ==
+  answer (.object [("action", .string "record")])
 
 #guard (page (.object [])).1.startsWith "<!doctype html>"
 #guard ((page (.object [("entries",.array [.object [("source",.string "System"),("severity",.string "warning"),

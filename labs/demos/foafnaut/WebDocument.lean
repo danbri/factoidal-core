@@ -4481,13 +4481,30 @@ def subresourceOp (tab : Net.Subresource.Table) (request : JSON.Json) : Net.Subr
     (Net.Subresource.cancel tab id, none, "{}")
   | _ => (tab, none, "{\"error\":\"subresource: unknown action\"}")
 
-/-- An answer of op `navigation`: the request for the host to make, done, or failed. -/
-def navigationJson : Net.Navigation.Out → JSON.Json
+private def downloadJson : Net.Subresource.Navigated → JSON.Json
+  | .show => .object [("action", .string "show")]
+  | .save name => .object [("action", .string "save"), ("name", .string name)]
+
+private def navigationDownload (statusClass contentType url : String)
+    (headers : List (String × String)) : JSON.Json :=
+  match statusClass with
+  | "ok" => downloadJson (Net.Subresource.navigatedFromHeaders contentType headers url)
+  | "error-page" => downloadJson .show
+  | _ => .object [("action", .string "refuse"),
+      ("reason", .string "the engine did not admit the navigation response")]
+
+private def navigationReply (downloadHeaders : Option (List (String × String))) :
+    Net.Navigation.Out → JSON.Json
   | .wire id w => .object [("id", WebScripts.num id), ("wire", WebScripts.wireJson w)]
   | .done id st ty u n =>
-    .object [("id", WebScripts.num id), ("done", .object [("status", WebScripts.num st), ("type", .string ty),
-      ("url", .string u), ("redirects", WebScripts.num n), ("statusClass", .string (Net.Navigation.statusClass st))])]
+    let statusClass := Net.Navigation.statusClass st
+    let effect := downloadHeaders.toList.map fun headers => ("download", navigationDownload statusClass ty u headers)
+    .object [("id", WebScripts.num id), ("done", .object ([("status", WebScripts.num st), ("type", .string ty),
+      ("url", .string u), ("redirects", WebScripts.num n), ("statusClass", .string statusClass)] ++ effect))]
   | .fail id why => .object [("id", WebScripts.num id), ("fail", .string why)]
+
+/-- An answer of op `navigation`: the request for the host to make, done, or failed. -/
+def navigationJson (out : Net.Navigation.Out) : JSON.Json := navigationReply none out
 
 /-- Op `navigation` (Net.Navigation): a top-level navigation with its redirects, one step a call
 (https://github.com/danbri/factoidal-core/issues/1060). `start`: `url`, `method` ("GET" or
@@ -4497,7 +4514,8 @@ chosen address), `referrerPolicy` (the initiator's; "" for the default), for a f
 hop of one navigation has the partition of its first URL's origin, theorems
 `NavigationTheorems.Nav.start_tor`, `answer_tor`, `answer_partition`). `answer`: `id` and the
 host's `answer` to the wire. `cancel`: `id`. The native host supplies its
-session cookie state and clock on each step. -/
+session cookie state and clock on each step. The optional `nativeDownload`
+flag on `answer` adds a download effect only to the final `done` reply. -/
 def navigationOp (tab : Net.Navigation.Table) (request : JSON.Json) : Net.Navigation.Table × String :=
   match str request "action" with
   | "start" =>
@@ -4518,7 +4536,8 @@ def navigationOp (tab : Net.Navigation.Table) (request : JSON.Json) : Net.Naviga
     let (tab, o) := Net.Navigation.answer tab id a
     let o := cookies.elim o fun state =>
       Net.NativeHttpCookies.navigationWire tab { state with jar := updated.getD state.jar } o
-    (tab, nativeCookieReply (navigationJson o) updated)
+    let downloadHeaders := if request.field? "nativeDownload" == some (.bool true) then some a.headers else none
+    (tab, nativeCookieReply (navigationReply downloadHeaders o) updated)
   | "cancel" =>
     let id := match request.field? "id" with | some (.number n) => n.toNat?.getD 0 | _ => 0
     (Net.Navigation.cancel tab id, "{}")
@@ -4597,10 +4616,8 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       | _ => JSON.Json.object [("error", .string "cookies: the action is request, response or keep")]
     return (answer.toString, #[])
   if str request "op" == "download" then
-    let answer := match Net.Subresource.navigated (str request "contentType") (str request "disposition") (str request "url") with
-      | .show => JSON.Json.object [("action", .string "show")]
-      | .save name => JSON.Json.object [("action", .string "save"), ("name", .string name)]
-    return (answer.toString, #[])
+    let answer := Net.Subresource.navigated (str request "contentType") (str request "disposition") (str request "url")
+    return ((downloadJson answer).toString, #[])
   if str request "op" == "imageLoad" then
     return (← stepState fun e => let (h,r) := loadImage e.holds request; ({e with holds := h},r),#[])
   -- The ops of held images and frame work: a host asks this before it calls them (issue 1274).
