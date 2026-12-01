@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -22,7 +23,7 @@ pub struct History {
 
 pub enum PreparedPage {
     Search(Value),
-    Source(String),
+    Snapshot(Arc<str>),
 }
 
 pub struct Destination {
@@ -114,7 +115,7 @@ pub struct Browser {
     navigation: Value,
     pub home: String,
     local_files: HashMap<String, LocalFile>,
-    source_preview: Option<String>,
+    snapshots: HashMap<String, Arc<str>>,
 }
 
 impl Browser {
@@ -140,7 +141,7 @@ impl Browser {
             navigation: Value::Null,
             home: url.to_owned(),
             local_files: HashMap::new(),
-            source_preview: None,
+            snapshots: HashMap::new(),
         };
         if let Some(shell) = browser.shell() {
             let answer = commit_focus(page, url, false, false)?;
@@ -405,7 +406,7 @@ impl Browser {
             initiator: String::new(),
             post: None,
             local_file: None,
-            prepared_page: Some(Box::new(PreparedPage::Source(source))),
+            prepared_page: Some(Box::new(PreparedPage::Snapshot(source.into()))),
         };
         Ok(Some(TabIntent {
             change,
@@ -413,12 +414,13 @@ impl Browser {
         }))
     }
 
-    pub fn source_history(&self, destination: &Destination) -> Option<String> {
-        if destination.history.is_some() && destination.page.as_deref() == Some("source") {
-            self.source_preview.clone()
-        } else {
-            None
-        }
+    pub fn history_wire(&self) -> &Value {
+        &self.history.history
+    }
+
+    pub fn snapshot_history(&self, destination: &Destination) -> Option<Arc<str>> {
+        destination.history.as_ref()?;
+        self.snapshots.get(&destination.url).cloned()
     }
 
     pub fn committed(
@@ -441,9 +443,15 @@ impl Browser {
             });
         }
         if let Some(prepared) = destination.prepared_page
-            && let PreparedPage::Source(source) = *prepared
+            && let PreparedPage::Snapshot(source) = *prepared
         {
-            self.source_preview = Some(source);
+            self.snapshots.insert(url.to_owned(), source);
+        }
+        if !self.snapshots.is_empty() {
+            let entries = self.history.history["entries"].as_array();
+            self.snapshots.retain(|url, _| {
+                entries.is_some_and(|list| list.iter().any(|entry| entry.as_str() == Some(url)))
+            });
         }
         if let Some(chrome) = &mut self.chrome {
             let focus = commit_focus(page, url, chrome.focused, chrome.typed)?;
@@ -1087,6 +1095,7 @@ fn route_destination(answer: &Value) -> Option<Destination> {
                     | "stress"
                     | "sparql"
                     | "wasm"
+                    | "accessibility"
             ) {
                 return None;
             }

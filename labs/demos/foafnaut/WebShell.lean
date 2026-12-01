@@ -1608,7 +1608,7 @@ def routeJson : WebRoute.Route → JSON.Json
 def desktopPageName (url : String) : Option String :=
   let names := ["settings", "bookmarks", "history", "about", "source", "start", "newtab", "demos", "stress"]
   names.find? (fun page => url == WebRoute.pageURL {} page) <|>
-    ["search", "sparql", "wasm"].find? (fun page => url.startsWith (WebRoute.pageURL {} page) &&
+    ["search", "sparql", "wasm", "accessibility"].find? (fun page => url.startsWith (WebRoute.pageURL {} page) &&
       (WebRoute.pageArgument page url).isSome)
 
 #guard desktopPageName "foafnaut:about" == some "about"
@@ -1620,6 +1620,58 @@ def desktopPageFields (url : String) : List (String × JSON.Json) :=
   match desktopPageName url with
   | some name => [("page", .string name)]
   | none => if WebRoute.nativeOutside url == some url then [("page", .string "outside")] else []
+
+private def inspectionId (url : String) : Nat :=
+  let start := WebRoute.pageURL {} "accessibility" ++ "/"
+  if url.startsWith start then ((url.drop start.length).toString.toNat?).getD 0 else 0
+
+def desktopInspectionNext (entries : List String) : Nat :=
+  (0 :: entries.map inspectionId).max (by simp) + 1
+
+def desktopInspectionURL (entries : List String) : String :=
+  WebRoute.pageURL {} "accessibility" ++ "/" ++ toString (desktopInspectionNext entries)
+
+theorem desktopInspectionNext_fresh (entries : List String) (url : String) (h : url ∈ entries) :
+    inspectionId url < desktopInspectionNext entries := by
+  have mem : inspectionId url ∈ 0 :: entries.map inspectionId :=
+    List.mem_cons_of_mem _ (List.mem_map.mpr ⟨url, h, rfl⟩)
+  exact Nat.lt_succ_of_le (List.le_max_of_mem mem)
+
+#print axioms desktopInspectionNext_fresh
+
+#guard desktopInspectionURL ["https://example.test/", "foafnaut:accessibility/8"] ==
+  "foafnaut:accessibility/9"
+#guard desktopPageName "foafnaut:accessibility/9" == some "accessibility"
+
+def desktopInspectionMaxEntries : Nat := 1024
+def desktopInspectionMaxBytes : Nat := 512 * 1024
+
+private def inspectionRefusal : String :=
+  "<!doctype html><title>Accessibility tree</title><p>The snapshot exceeds the size limit.</p>"
+
+private def inspectionSizeGate (html : String) : String :=
+  if html.utf8ByteSize ≤ desktopInspectionMaxBytes then html else inspectionRefusal
+
+private theorem inspectionSizeGate_bounded (html : String) :
+    (inspectionSizeGate html).utf8ByteSize ≤ desktopInspectionMaxBytes := by
+  unfold inspectionSizeGate
+  split
+  · assumption
+  · have short : inspectionRefusal.utf8ByteSize ≤ 128 := by decide
+    exact Nat.le_trans short (by unfold desktopInspectionMaxBytes; omega)
+
+/-- Reuse the engine's normal inspection HTML, with a bounded archived snapshot. -/
+def desktopInspectionPage (about : String) (entries : List HTML.AccessibleTree.Entry) : String :=
+  let html := HTML.AccessibleTree.viewPage about (entries.take desktopInspectionMaxEntries)
+  inspectionSizeGate (if entries.length > desktopInspectionMaxEntries then
+      html.replace "</body>" "<p>Only the first 1024 entries are shown.</p></body>"
+    else html)
+
+theorem desktopInspectionPage_bounded (about : String) (entries : List HTML.AccessibleTree.Entry) :
+    (desktopInspectionPage about entries).utf8ByteSize ≤ desktopInspectionMaxBytes :=
+  inspectionSizeGate_bounded _
+
+#print axioms desktopInspectionPage_bounded
 
 def desktopStartURL : String := WebRoute.pageURL {} "start"
 

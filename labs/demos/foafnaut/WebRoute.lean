@@ -52,7 +52,7 @@ argument after a slash (`foafnaut:sparql/q=...`, `foafnaut:wasm/NAME.wasm#export
 The graph page is `graphURL`: the graph app draws it. -/
 def builtinPages : List (String × Bool) :=
   [("bookmarks",false),("history",false),("settings",false),("wasm",true),("sparql",true),("console",true),("about",false),
-   ("search",true),("accessibility",false),("start",false),("newtab",false),("demos",false),("stress",false)]
+   ("search",true),("accessibility",true),("start",false),("newtab",false),("demos",false),("stress",false)]
 
 /-- The FOAF graph is a page of the browser, drawn by the graph app (issue 1268). -/
 def graphURL : String := "foafnaut:graph"
