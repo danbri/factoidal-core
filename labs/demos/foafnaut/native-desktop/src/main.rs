@@ -1193,17 +1193,21 @@ struct LoadedPage<'a> {
     destination: navigation::Destination,
 }
 
-fn bundled_page(session: &mut Session<'_>, op: &str) -> Result<Document, Box<dyn Error>> {
-    let reply = session.call("", &json!({"op":op}), [1, 1])?;
+fn bundled_page(session: &mut Session<'_>, request: Value) -> Result<Document, Box<dyn Error>> {
+    let reply = session.call("", &request, [1, 1])?;
     let url = reply["url"].as_str().ok_or("missing built-in page URL")?;
     let source = reply["source"]
         .as_str()
         .ok_or("missing built-in page source")?;
-    Ok(Document::internal(source.to_owned(), url.to_owned()))
+    let mut document = Document::internal(source.to_owned(), url.to_owned());
+    if let Some(base) = reply["base"].as_str() {
+        document.base_url = base.to_owned();
+    }
+    Ok(document)
 }
 
 fn start_page(session: &mut Session<'_>) -> Result<Document, Box<dyn Error>> {
-    bundled_page(session, "nativeStartPage")
+    bundled_page(session, json!({"op":"nativeStartPage"}))
 }
 
 fn wasm_page(session: &mut Session<'_>, url: &str) -> Result<Document, Box<dyn Error>> {
@@ -1242,7 +1246,10 @@ async fn load_page<'a>(
     let mut session = engine.session()?;
     let document = match destination.page.as_deref() {
         Some("start") => start_page(&mut session)?,
-        Some("newtab") => bundled_page(&mut session, "nativeNewTabPage")?,
+        Some("newtab") => bundled_page(&mut session, json!({"op":"nativeNewTabPage"}))?,
+        Some(name @ ("demos" | "stress")) => {
+            bundled_page(&mut session, json!({"op":"nativeDemoIndex","page":name}))?
+        }
         Some("wasm") => wasm_page(&mut session, &destination.url)?,
         Some("sparql") => {
             let reply = session.call(
@@ -1758,7 +1765,10 @@ fn apply_tab_intent<'a>(
             let mut session = engine.session()?;
             let (document, known_scripts) =
                 if matches!(tab.change, TabChange::Open { bundled: true, .. }) {
-                    (bundled_page(&mut session, "nativeNewTabPage")?, None)
+                    (
+                        bundled_page(&mut session, json!({"op":"nativeNewTabPage"}))?,
+                        None,
+                    )
                 } else {
                     (Document::embedded("", document::BLANK_URL), Some(0))
                 };
@@ -5635,8 +5645,24 @@ throw new Error('startup fixture');
         assert!(!start.remote);
         assert!(start.html.contains("<h1>Foafnaut</h1>"));
         assert!(start.html.contains("href=\"foafnaut:settings\""));
-        assert!(start.html.contains("/pages/index.html\""));
-        assert!(start.html.contains("/pages/stress.html\""));
+        assert!(start.html.contains("href=\"foafnaut:demos\""));
+        assert!(start.html.contains("href=\"foafnaut:stress\""));
+        for (index, file) in [("demos", "index.html"), ("stress", "stress.html")] {
+            let url = format!("foafnaut:{index}");
+            let result = page.call(
+                "",
+                &json!({"op":"shellRoute","document":start.url,"base":start.base_url,"href":url}),
+                [1, 1],
+            )?;
+            assert_eq!(result["route"], "page");
+            assert_eq!(result["name"], index);
+            let catalog = bundled_page(&mut page, json!({"op":"nativeDemoIndex","page":index}))?;
+            assert_eq!(catalog.url, url);
+            assert!(!catalog.remote);
+            assert!(catalog.base_url.ends_with(file));
+            assert!(!catalog.html.is_empty());
+        }
+
         assert!(
             !frame_at(&mut page, &start, &json!([]), [900, 360])?["data"]
                 .as_array()
@@ -5678,7 +5704,7 @@ throw new Error('startup fixture');
     fn packaged_engine_routes_built_in_demo_pages() -> Result<(), Box<dyn Error>> {
         let engine = Engine::open(Path::new(&std::env::var("FOAFNAUT_TEST_ENGINE")?))?;
         let mut page = engine.session()?;
-        let new_tab = bundled_page(&mut page, "nativeNewTabPage")?;
+        let new_tab = bundled_page(&mut page, json!({"op":"nativeNewTabPage"}))?;
         let mut browser = navigation::Browser::open(&mut page, &new_tab.url, Some(1))?;
         let form = json!({"url":"foafnaut:sparql?q=ASK+%7B%7D","method":"get"});
         let Some(navigation::LinkAction::Navigate(destination)) =

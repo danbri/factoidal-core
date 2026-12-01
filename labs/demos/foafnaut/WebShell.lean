@@ -1606,7 +1606,7 @@ def routeJson : WebRoute.Route → JSON.Json
 
 /-- Built-in pages provided by the native desktop renderer. -/
 def desktopPageName (url : String) : Option String :=
-  let names := ["settings", "bookmarks", "history", "about", "source", "start", "newtab"]
+  let names := ["settings", "bookmarks", "history", "about", "source", "start", "newtab", "demos", "stress"]
   names.find? (fun page => url == WebRoute.pageURL {} page) <|>
     ["search", "sparql", "wasm"].find? (fun page => url.startsWith (WebRoute.pageURL {} page) &&
       (WebRoute.pageArgument page url).isSome)
@@ -1627,16 +1627,38 @@ def desktopNewTabURL : String := WebRoute.pageURL {} "newtab"
 
 private def demoPages : String := "https://danbri.github.io/factoidal/web/hub/foafnaut/pages/"
 
-private def publishedDemoLink (source file : String) : String :=
-  source.replace ("href=\"" ++ file ++ "\"") ("href=\"" ++ demoPages ++ file ++ "\"")
+private def linkPage (source file address : String) : String :=
+  source.replace ("href=\"" ++ file ++ "\"") ("href=\"" ++ address ++ "\"")
 
-/-- The original desktop new-tab page, with explicit routes from its built-in address.
-Relative file addresses grant no access from a built-in page. -/
+private def nativeIndexLinks (source : String) : String :=
+  [("start.html", "start"), ("newtab.html", "newtab"), ("index.html", "demos"),
+    ("stress.html", "stress"), ("settings.html", "settings")].foldl
+    (fun html (file, page) => linkPage html file (WebRoute.pageURL {} page)) source
+
+/-- Reuse the original desktop new-tab page with its built-in cross-links. -/
 def desktopNewTabSource : String :=
-  let source := include_str "pages/newtab.html"
-  let source := (source.replace "href=\"start.html\"" "href=\"foafnaut:start\"").replace
-    "href=\"newtab.html\"" "href=\"foafnaut:newtab\""
-  ["index.html", "particle-rex.html", "tone.html"].foldl publishedDemoLink source
+  ["particle-rex.html", "tone.html"].foldl
+    (fun html file => linkPage html file (demoPages ++ file))
+    (nativeIndexLinks (include_str "pages/newtab.html"))
+
+/-- The packaged indexes link to each other locally. The ordinary demonstration
+links use their existing published base. No relative link grants local file access. -/
+def desktopDemoIndex (name : String) : Option (String × String × String) :=
+  let source file html := some (WebRoute.pageURL {} name, nativeIndexLinks html, demoPages ++ file)
+  if name = "demos" then source "index.html" (include_str "pages/index.html")
+  else if name = "stress" then source "stress.html" (include_str "pages/stress.html")
+  else none
+
+theorem desktopDemoIndex_only_indexes (name url html base : String)
+    (h : desktopDemoIndex name = some (url, html, base)) :
+    name = "demos" ∨ name = "stress" := by
+  by_cases demos : name = "demos"
+  · exact Or.inl demos
+  by_cases stress : name = "stress"
+  · exact Or.inr stress
+  simp [desktopDemoIndex, demos, stress] at h
+
+#print axioms desktopDemoIndex_only_indexes
 
 /-- A new tab or the existing blank staging document takes initial address focus.
 Other commits preserve focus only when the user has already typed into the field. -/
@@ -1652,12 +1674,12 @@ theorem desktopNewTab_replay :
 #guard desktopPageName "foafnaut:sparql/q=ASK+%7B%7D" == some "sparql"
 #guard desktopPageName "https://example.test/foafnaut:sparql" == none
 
-/-- Reuse the bundled desktop and Hub start page. The browser Settings link
-uses the native route. The two demo indexes use their published addresses. -/
-def desktopStartSource : String :=
-  let source := include_str "pages/start.html"
-  ["index.html", "stress.html"].foldl publishedDemoLink
-    (source.replace "href=\"settings.html\"" "href=\"foafnaut:settings\"")
+/-- Reuse the original start page with native routes for its neighbouring indexes. -/
+def desktopStartSource : String := nativeIndexLinks (include_str "pages/start.html")
+
+#guard desktopPageName "foafnaut:demos" == some "demos" &&
+  desktopPageName "foafnaut:stress" == some "stress"
+#guard desktopStartSource.contains "href=\"foafnaut:demos\""
 
 /-- The default window stays on the bundled route. An explicit launch address
 continues to be the Home destination for its window. -/

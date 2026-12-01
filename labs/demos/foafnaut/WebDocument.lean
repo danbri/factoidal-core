@@ -4838,6 +4838,11 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     let fields := [("url", JSON.Json.string WebShell.desktopStartURL),
       ("source", .string WebShell.desktopStartSource)]
     return ((JSON.Json.object fields).toString, #[])
+  if str request "op" == "nativeDemoIndex" then
+    let some (url, source, base) := WebShell.desktopDemoIndex (str request "page") |
+      throw "unknown bundled demo index"
+    let fields := [("url", JSON.Json.string url), ("source", .string source), ("base", .string base)]
+    return ((JSON.Json.object fields).toString, #[])
   if str request "op" == "nativeNewTabPage" then
     let fields := [("url", JSON.Json.string WebShell.desktopNewTabURL),
       ("source", .string WebShell.desktopNewTabSource)]

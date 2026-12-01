@@ -1083,6 +1083,8 @@ fn route_destination(answer: &Value) -> Option<Destination> {
                     | "search"
                     | "start"
                     | "newtab"
+                    | "demos"
+                    | "stress"
                     | "sparql"
                     | "wasm"
             ) {
