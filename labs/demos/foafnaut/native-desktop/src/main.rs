@@ -183,6 +183,19 @@ fn finish_document_turn(
 }
 
 #[cfg(test)]
+fn script_window_key(
+    page: &mut Session<'_>,
+    session: &Value,
+    event: &Event,
+    size: [u32; 2],
+    allow_network: bool,
+) -> Result<Value, Box<dyn Error>> {
+    let request = json!({"op":"scriptSession","action":"nativeKey","session":session,
+        "kind":event.kind,"a":event.a,"b":event.b,"flags":event.flags});
+    let turn = page.call("", &request, size)?;
+    finish_document_turn(page, turn, size, allow_network)
+}
+
 fn finish_script_start(
     turn: Value,
     reply: impl FnMut(Value) -> Result<Value, Box<dyn Error>>,
@@ -1412,7 +1425,7 @@ struct Tab<'a> {
     title: String,
     icon: Option<favicon::Favicon<'a>>,
     scripting: ScriptWake<'a>,
-    has_form: bool,
+    keys_held: bool,
     commands: Value,
     pending: Option<PendingPage<'a>>,
     console: console::Console<'a>,
@@ -1515,7 +1528,7 @@ impl<'a> Tab<'a> {
             title: details.tab_title,
             icon,
             scripting,
-            has_form: details.has_form,
+            keys_held: false,
             commands,
             pending: None,
             console,
@@ -1583,6 +1596,41 @@ impl<'a> Tab<'a> {
         }
         self.viewport = viewport;
         Ok(title_changed)
+    }
+
+    fn release_keys(&mut self, engine: &Engine) -> Result<(), Box<dyn Error>> {
+        if self.keys_held
+            && let Some((session, wake)) = &mut self.scripting
+        {
+            let event = Event {
+                kind: 14,
+                ..Event::default()
+            };
+            let turn = script_window_key(
+                &mut self.page,
+                session,
+                &event,
+                self.viewport.size,
+                self.document.remote,
+            )?;
+            self.keys_held = turn["nativeKeysHeld"].as_bool().unwrap_or(false);
+            wake.observe(&turn)?;
+            report_page_errors(&self.document.url, &turn);
+            update_script_title(&mut self.title, &turn);
+            if let Some(updated) = turn.get("commands") {
+                self.commands = updated.clone();
+            }
+            self.console.record(
+                engine,
+                &mut self.page,
+                console::Context {
+                    url: &self.document.url,
+                    title: &self.title,
+                },
+                &turn,
+            )?;
+        }
+        Ok(())
     }
 
     fn switch_away(&mut self) {
@@ -1844,7 +1892,6 @@ fn show_document<'a>(
     let mut context = Context::from_waker(Waker::noop());
     let mut wheel_motion = None;
     let mut scroll_command = None;
-    let mut space_key = None;
     let mut trackpad = trackpad::Trackpad::default();
     let mut deferred_input = None;
     let mut find = WindowFind::default();
@@ -1942,7 +1989,7 @@ fn show_document<'a>(
             title,
             icon,
             scripting,
-            has_form,
+            keys_held,
             commands,
             pending,
             console,
@@ -2161,16 +2208,7 @@ fn show_document<'a>(
                 }
                 continue;
             }
-            if event.kind == 9
-                && event.flags & 2 != 0
-                && space_key.take() == Some(event.b)
-                && event.a == 32
-            {
-                continue;
-            }
-            if matches!(event.kind, 5 | 16 | 17 | 18) {
-                space_key = None;
-            }
+            let window_lost_focus = event.kind == 14 && *keys_held;
             if event.kind == 6 {
                 return Ok(());
             }
@@ -2332,9 +2370,6 @@ fn show_document<'a>(
                     if let Some(command) = outcome.scroll_command {
                         if find.focused() {
                             continue;
-                        }
-                        if navigation::is_space_key(&event) {
-                            space_key = Some(event.a);
                         }
                         if scripting.is_none() || console.view.is_some() {
                             scroll_command = Some(command);
@@ -2577,30 +2612,13 @@ fn show_document<'a>(
             let Some((session, wake)) = scripting.as_mut() else {
                 continue;
             };
-            // Both platform bridges send committed Unicode scalars as event 9.
-            // The engine decides focus, default editing and event dispatch.
-            let page_key = if key_scroll.is_some() {
-                navigation::viewport_key(&event)
-            } else if event.kind == 9 {
-                u32::try_from(event.a)
-                    .ok()
-                    .and_then(char::from_u32)
-                    .map(|text| json!({"text":text.to_string()}))
-            } else if *has_form {
-                navigation::field_key(&event)
-                    .filter(|(key, _)| {
-                        matches!(key, 36 | 48 | 51 | 76 | 115 | 117 | 119 | 123..=126)
-                    })
-                    .map(|(key, modifiers)| json!({"mac":key,"modifiers":modifiers}))
-            } else {
-                None
-            };
-            if let Some(mut request) = page_key {
-                request["op"] = json!("scriptSession");
-                request["action"] = json!("key");
-                request["session"] = session.clone();
-                let turn = page.call("", &request, size)?;
-                let mut turn = finish_document_turn(page, turn, size, document.remote)?;
+            // Send the raw bridge events. Lean associates committed text and
+            // releases with the original physical key in this script session.
+            if window_lost_focus || matches!(event.kind, 5 | 9 | 16 | 17 | 18) {
+                let mut turn = script_window_key(page, session, &event, size, document.remote)?;
+                if let Some(held) = turn["nativeKeysHeld"].as_bool() {
+                    *keys_held = held;
+                }
                 wake.observe(&turn)?;
                 report_page_errors(&document.url, &turn);
                 if update_script_title(title, &turn) {
@@ -2636,7 +2654,9 @@ fn show_document<'a>(
                     dirty = true;
                     break;
                 }
-                continue;
+                if event.kind != 14 {
+                    continue;
+                }
             }
             if key_scroll.is_some() {
                 scroll_command = key_scroll;
@@ -2882,19 +2902,11 @@ fn show_document<'a>(
                     initial,
                     details.tab_title,
                     next_console,
-                    details.has_form,
                     details.icon_url,
                 ))
             });
             match result {
-                Ok((
-                    mut next,
-                    initial_scripting,
-                    tab_title,
-                    next_console,
-                    next_has_form,
-                    next_icon,
-                )) => {
+                Ok((mut next, initial_scripting, tab_title, next_console, next_icon)) => {
                     if !browser.finish_navigation(
                         page,
                         serial,
@@ -2930,8 +2942,8 @@ fn show_document<'a>(
                     *title = tab_title;
                     window.set_title(title);
                     *console = next_console;
-                    *has_form = next_has_form;
                     (*scripting, *commands) = initial_scripting;
+                    *keys_held = false;
                     wheel_motion = None;
                     scroll_command = None;
                     trackpad = trackpad::Trackpad::default();
@@ -2992,6 +3004,9 @@ fn show_document<'a>(
                 TabChange::Close { index, .. } => *index == active,
                 TabChange::CloseWindow => false,
             };
+            if changed {
+                tabs[active].release_keys(engine)?;
+            }
             tabs[active].switch_away();
             let Some(next) = apply_tab_intent(
                 engine,
@@ -4784,6 +4799,57 @@ mod tests {
         assert_eq!(before["data"], restored["data"]);
         assert_eq!(browser.history.url.as_deref(), Some(URL));
         assert!(tab.scripting.is_some());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching libweb-render"]
+    fn packaged_engine_delivers_window_key_phases() -> Result<(), Box<dyn Error>> {
+        // The same listener used by the baseline Particle Rex held-key test.
+        const KEYS: &str = r#"<!doctype html><script>
+for(const k of ['keydown','keyup'])
+  addEventListener(k,e=>console.log(k+' '+e.code+' '+e.repeat+' '+e.shiftKey));
+</script>"#;
+        let engine = Engine::open(Path::new(&std::env::var("FOAFNAUT_TEST_ENGINE")?))?;
+        let mut page = engine.session()?;
+        let document = Document::embedded(KEYS, URL);
+        let initial = start_document(&mut page, &document, 1, false, Viewport::unscaled(SIZE))?
+            .ok_or("missing script fixture session")?;
+        let session = &initial["session"];
+        let (down, up, w) = if cfg!(target_os = "macos") {
+            (5, 17, 13)
+        } else {
+            (16, 18, 119)
+        };
+        let mut send = |kind, a, b, flags| -> Result<Vec<String>, Box<dyn Error>> {
+            let event = Event {
+                kind,
+                a,
+                b,
+                flags,
+                ..Event::default()
+            };
+            let turn = script_window_key(&mut page, session, &event, SIZE, false)?;
+            Ok(serde_json::from_value(turn["logs"].clone())?)
+        };
+        assert!(send(down, w, 1, 2)?.is_empty());
+        assert_eq!(
+            send(9, i32::from(b'W'), w, 2)?,
+            ["keydown ShiftLeft false true", "keydown KeyW false true"]
+        );
+        assert!(send(down, w, 1, 3)?.is_empty());
+        assert_eq!(send(9, i32::from(b'W'), w, 3)?, ["keydown KeyW true true"]);
+        assert_eq!(
+            send(up, w, 0, 2)?,
+            ["keyup KeyW false true", "keyup ShiftLeft false false"]
+        );
+        assert!(send(down, w, 0, 2)?.is_empty());
+        assert_eq!(
+            send(9, i32::from(b'w'), w, 2)?,
+            ["keydown KeyW false false"]
+        );
+        assert_eq!(send(14, 0, 0, 0)?, ["keyup KeyW false false"]);
+        assert!(send(up, w, 0, 2)?.is_empty());
         Ok(())
     }
 
