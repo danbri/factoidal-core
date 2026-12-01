@@ -138,6 +138,7 @@ fn start_document(
     });
     if document.remote {
         start["network"] = json!(true);
+        start["nativeWorkerScripts"] = json!(true);
         document.script_response_headers(&mut start);
     }
     viewport.apply_script_viewport(&mut start);

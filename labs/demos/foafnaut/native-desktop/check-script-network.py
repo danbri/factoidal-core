@@ -42,6 +42,27 @@ fetch('/blocked-by-csp').then(() => console.log('csp:unexpected'),
 </script>"""
 
 
+WORKER_PAGE = b"""<!doctype html><p>Worker fixture</p><script>
+const worker = new Worker('/worker.js');
+worker.onmessage = ev => console.log(ev.data);
+worker.postMessage('hello');
+new Worker('/worker-terminated.js').terminate();
+const protectedWorker = new Worker('/worker-protected.js');
+protectedWorker.onmessage = ev => console.log(ev.data);
+const redirected = new Worker('/worker-redirect.js');
+redirected.onerror = ev => { console.log('worker:redirect-denied'); ev.preventDefault(); };
+const wrongType = new Worker('/worker-wrong-type.js');
+wrongType.onerror = ev => { console.log('worker:mime-denied'); ev.preventDefault(); };
+</script>"""
+
+
+WORKER_CSP_PAGE = b"""<!doctype html><p>Worker CSP fixture</p><script>
+const blocked = new Worker('/worker-page-csp.js');
+blocked.onerror = ev => { console.log('worker:page-csp'); ev.preventDefault(); };
+fetch('/worker-csp-tick').then(r => r.text()).then(() => console.log('worker:csp-tick'));
+</script>"""
+
+
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self, *_):
         return
@@ -72,6 +93,30 @@ class Fixture(BaseHTTPRequestHandler):
             self.reply(200, POLICY_PAGE, "text/html",
                        (("Content-Security-Policy", "script-src 'unsafe-inline'"),
                         ("Content-Security-Policy", "connect-src 'none'")))
+        elif self.path == "/worker-page":
+            self.reply(200, WORKER_PAGE, "text/html")
+        elif self.path == "/worker-csp-page":
+            self.reply(200, WORKER_CSP_PAGE, "text/html",
+                       (("Content-Security-Policy", "worker-src 'none'"),))
+        elif self.path == "/worker-csp-tick":
+            self.reply(200, b"tick")
+        elif self.path == "/worker.js":
+            self.reply(200, b"""onmessage = ev => {
+              fetch('/worker-runtime').then(r => r.text()).then(text =>
+                postMessage('worker:' + typeof document + ':' + ev.data + ':' + text));
+            };""", "text/javascript")
+        elif self.path == "/worker-runtime":
+            self.reply(200, b"runtime")
+        elif self.path == "/worker-protected.js":
+            self.reply(200, b"""fetch('/worker-blocked-runtime').then(
+              () => postMessage('worker:csp-unexpected'),
+              () => postMessage('worker:response-csp'));
+            """, "text/javascript", (("Content-Security-Policy", "connect-src 'none'"),))
+        elif self.path == "/worker-redirect.js":
+            self.reply(302, fields=(("Location", self.server.cross_origin + "/worker-external.js"),))
+        elif self.path == "/worker-wrong-type.js":
+            self.reply(200, b"postMessage('worker:mime-unexpected');", "text/plain",
+                       (("X-Content-Type-Options", "nosniff"),))
         elif self.path == "/redirect":
             self.reply(302, fields=(("Location", "/binary"),))
         elif self.path == "/binary":
@@ -129,6 +174,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", type=Path)
     parser.add_argument("engine", type=Path)
+    parser.add_argument("--worker-scripts", action="store_true",
+                        help="also qualify the Lean dedicated worker entry feature")
     args = parser.parse_args()
     with peer() as (other, cross_origin), peer() as (local, origin):
         local.cross_origin = cross_origin
@@ -142,6 +189,15 @@ def main():
             ("GET", "/redirect"), ("GET", "/binary"), ("GET", "/policy"),
             ("GET", "/module-page"), ("GET", "/module.js"),
         ]
+        if args.worker_scripts:
+            check(args.host, args.engine, origin + "/worker-page",
+                  ["worker:undefined:hello:runtime", "worker:response-csp",
+                   "worker:redirect-denied", "worker:mime-denied"])
+            check(args.host, args.engine, origin + "/worker-csp-page", ["worker:page-csp", "worker:csp-tick"])
+            expected.extend(("GET", path) for path in (
+                "/worker-page", "/worker.js", "/worker-runtime", "/worker-protected.js",
+                "/worker-redirect.js", "/worker-wrong-type.js", "/worker-csp-page",
+                "/worker-csp-tick"))
         if Counter(local.calls) != Counter(expected) or other.calls != [
             ("GET", "/cors"), ("OPTIONS", "/preflight"), ("POST", "/preflight"),
         ]:
