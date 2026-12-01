@@ -110,6 +110,12 @@ test('the installed foafnaut library comes before the fetch, and FOAFNAUT_HOME m
   const choice = chooseEngine(['p.html'], { FOAFNAUT_HOME: join(home, 'fh') }, home, 'darwin');
   assert.equal(choice.how, 'installed foafnaut');
   assert.equal(choice.env.TEXTNAUT_NATIVE, join(lib, 'libweb-render.dylib'));
+  const set = 'foafnaut-native-darwin-arm64';
+  const managed = join(home, 'fh', 'native-releases', set, 'current', set);
+  mkdirSync(managed, { recursive: true });
+  writeFileSync(join(managed, 'libweb-render.dylib'), '');
+  const native = chooseEngine(['p.html'], { FOAFNAUT_HOME: join(home, 'fh') }, home, 'darwin');
+  assert.equal(native.env.TEXTNAUT_NATIVE, join(managed, 'libweb-render.dylib'));
   assert.equal(chooseEngine(['p.html'], { FOAFNAUT_HOME: join(home, 'none') }, home, 'darwin').fetch, true);
 });
 

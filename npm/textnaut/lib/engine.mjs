@@ -116,8 +116,14 @@ export async function ensureEngine({ env = process.env, fetchImpl = globalThis.f
 
 /** The library of an installed foafnaut (FOAFNAUT_HOME or ~/.foafnaut), or undefined. */
 export function installedLibrary(env = process.env, home = homedir(), os = platform()) {
+  const root = env.FOAFNAUT_HOME || join(home, '.foafnaut');
+  if (os === 'darwin') {
+    const set = 'foafnaut-native-darwin-arm64';
+    const native = join(root, 'native-releases', set, 'current', set, 'libweb-render.dylib');
+    if (existsSync(native)) return native;
+  }
   const lib = os === 'darwin' ? 'libweb-render.dylib' : 'libweb-render.so';
-  const path = join(env.FOAFNAUT_HOME || join(home, '.foafnaut'), 'current', 'foafnaut', lib);
+  const path = join(root, 'current', 'foafnaut', lib);
   return existsSync(path) ? path : undefined;
 }
 

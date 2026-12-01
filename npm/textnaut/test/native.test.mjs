@@ -130,5 +130,5 @@ test('install refuses to replace a current that is a real directory, and on macO
   writeFileSync(join(env.FOAFNAUT_HOME, 'current', 'mine'), 'x');
   await assert.rejects(installNative({ channel: 'latest', env, home, os: 'linux', cpu: 'x64', fetchImpl: fakeFetch(), log: () => {}, thePin: { repository: 'r/b' } }), /not a symbolic link/);
   assert(existsSync(join(env.FOAFNAUT_HOME, 'current', 'mine')));
-  await assert.rejects(installNative({ env, home, os: 'darwin', cpu: 'arm64', fetchImpl: fakeFetch(), log: () => {} }), /foafnaut app/);
+  await assert.rejects(installNative({ env, home, os: 'darwin', cpu: 'arm64', fetchImpl: fakeFetch(), log: () => {} }), /foafnaut --update/);
 });
