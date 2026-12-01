@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::context_menu::Menu;
 use crate::document::LocalFile;
 use crate::engine::Session;
 use crate::selection;
@@ -347,6 +348,51 @@ impl Browser {
         self.press = None;
         self.selection = selection::State::default();
         Ok(())
+    }
+
+    pub fn popup_menu(
+        &self,
+        page: &mut Session<'_>,
+        document: &str,
+        base: &str,
+        event: &Event,
+    ) -> Result<Menu> {
+        let Some(shell) = self.displayed_shell().filter(|_| self.link_frame != 0) else {
+            return Ok(Menu::default());
+        };
+        if event.a < 0 || event.b < 0 {
+            return Ok(Menu::default());
+        }
+        let target = page.native_link_hit(self.link_frame, event.a, event.b)?;
+        let platform = if cfg!(target_os = "macos") {
+            "mac"
+        } else {
+            "other"
+        };
+        // Type 13 is the bridge's secondary-button event, including on AppKit.
+        let button = if event.kind == 13 {
+            1
+        } else {
+            (event.flags >> 16) & 3
+        };
+        let reply = page.call(
+            "",
+            &json!({"op":"shellNativeMenu","shell":shell,"platform":platform,"button":button,
+                "modifiers":event.flags & 15,"width":self.viewport[0],"height":self.viewport[1],
+                "x":event.a,"y":event.b,"document":document,"base":base,"link":target["href"],
+                "selection":self.selection.selected.is_some(),"tabs":self.tab_count(),"active":self.active}),
+            [1, 1],
+        )?;
+        Ok(Menu::from_reply(reply)?)
+    }
+
+    pub fn popup_tab(change: TabChange, answer: &Value, from: &str) -> Result<TabIntent> {
+        let mut destination = route_destination(answer).ok_or("missing Lean popup destination")?;
+        destination.initiator = from.to_owned();
+        Ok(TabIntent {
+            change,
+            destination: Some(destination),
+        })
     }
 
     pub fn selection_input(&mut self, page: &mut Session<'_>, event: &Event) -> Result<bool> {

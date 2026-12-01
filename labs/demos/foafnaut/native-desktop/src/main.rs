@@ -1,4 +1,5 @@
 mod console;
+mod context_menu;
 mod document;
 mod download;
 mod engine;
@@ -1563,6 +1564,7 @@ fn show_document<'a>(
     start.sync_window(&window);
     let mut dirty = true;
     let mut down = false;
+    let mut popup_release = false;
     let mut last_pointer = None;
     let mut frame = 0u64;
     let mut queued_releases = Vec::new();
@@ -1857,6 +1859,56 @@ fn show_document<'a>(
                     }
                 }
                 continue;
+            }
+            if event.kind == 2 {
+                popup_release = false;
+            }
+            if event.kind == 4 && (event.flags >> 16) & 3 == 0 && std::mem::take(&mut popup_release)
+            {
+                continue;
+            }
+            // A secondary press or a primary press carrying the platform's
+            // Control bit can be a context gesture. Lean decides which.
+            if chrome
+                && console.view.is_none()
+                && window.supports_popup_menu()
+                && (event.kind == 13 || (event.kind == 2 && event.flags & 8 != 0))
+                && let Some(browser) = browser.as_ref()
+            {
+                match browser.popup_menu(page, &document.url, &document.base_url, &event) {
+                    Ok(menu) if menu.handled => {
+                        popup_release = event.kind == 2;
+                        let selected = window.popup_menu(&event, &menu.labels());
+                        match menu.choose(selected) {
+                            Some(context_menu::Action::Copy { text }) if !text.is_empty() => {
+                                navigation::Clipboard::write(&window, &text);
+                            }
+                            Some(context_menu::Action::CopySelection) => {
+                                if let Err(error) = copy_page_selection(
+                                    page, browser, document, commands, viewport, &window,
+                                ) {
+                                    eprintln!(
+                                        "Foafnaut could not copy the page selection: {error}"
+                                    );
+                                }
+                            }
+                            Some(context_menu::Action::OpenTab {
+                                change,
+                                destination,
+                            }) => {
+                                tab_intent = Some(navigation::Browser::popup_tab(
+                                    change,
+                                    &destination,
+                                    &document.url,
+                                )?);
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
+                    Ok(_) => {}
+                    Err(error) => eprintln!("Foafnaut could not open the context menu: {error}"),
+                }
             }
             if console.view.is_none()
                 && find.open()
@@ -2906,6 +2958,95 @@ mod tests {
         let literal = Document::open(&engine, &path)?;
         assert_eq!(literal.url, url);
         assert!(literal.html.contains("Updated selected file"));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged renderer with shellNativeMenu"]
+    fn packaged_engine_offers_authorised_context_actions_from_the_presented_frame()
+    -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let url = "https://example.test/start";
+        let mut browser = navigation::Browser::open(&mut page, url, Some(1))?;
+        let document = Document::embedded(
+            "<style>body{margin:0}a{display:block;height:30px}</style><a href='next'>Next page</a>             <a href='file:///fixture/must-not-read.html'>Local file</a>",
+            url,
+        );
+        let viewport = Viewport::unscaled(SIZE);
+        let frame = frame_with_shell(
+            &mut page,
+            &document,
+            &json!([]),
+            viewport,
+            browser.shell(),
+            None,
+            FrameDetails {
+                link_frame: Some(browser.link_frame()),
+                ..FrameDetails::default()
+            },
+        )?;
+        browser.shown(
+            frame["nativeLinkFrame"]
+                .as_u64()
+                .ok_or("missing menu frame")?,
+            SIZE,
+        );
+        let page_size = browser.page_size(&mut page, SIZE)?;
+        let y = i32::try_from(SIZE[1] - page_size[1])?;
+        let right = |a, b| Event {
+            kind: 13,
+            a,
+            b,
+            ..Event::default()
+        };
+        let original = browser.shell();
+        let address = browser.popup_menu(&mut page, url, url, &right(140, 22))?;
+        assert_eq!(address.labels(), ["Copy address"]);
+        assert!(address.choose(None).is_none());
+        assert_eq!(browser.shell(), original);
+
+        let menu = browser.popup_menu(&mut page, url, url, &right(5, y + 10))?;
+        assert_eq!(menu.labels(), ["Open link in new tab", "Copy link address"]);
+        let Some(context_menu::Action::OpenTab {
+            change,
+            destination,
+        }) = menu.choose(Some(0))
+        else {
+            return Err("expected an ordinary link tab effect".into());
+        };
+        let intent = navigation::Browser::popup_tab(change, &destination, url)?;
+        assert!(matches!(
+            intent.change,
+            navigation::TabChange::Open { active: 1 }
+        ));
+        assert_eq!(
+            intent.destination.ok_or("missing context link target")?.url,
+            "https://example.test/next"
+        );
+        assert_eq!(browser.history.url.as_deref(), Some(url));
+
+        let refused = browser.popup_menu(&mut page, url, url, &right(5, y + 40))?;
+        assert_eq!(refused.labels(), ["Copy link address"]);
+        browser.selection.select_all();
+        let selected = browser.popup_menu(&mut page, url, url, &right(400, y + 120))?;
+        assert_eq!(selected.labels(), ["Copy"]);
+        assert!(matches!(
+            selected.choose(Some(0)),
+            Some(context_menu::Action::CopySelection)
+        ));
+        assert!(browser.selection.selected.is_some());
+
+        let control = Event {
+            kind: 2,
+            a: 140,
+            b: 22,
+            flags: 8,
+            ..Event::default()
+        };
+        let controlled = browser.popup_menu(&mut page, url, url, &control)?;
+        assert_eq!(controlled.handled, cfg!(target_os = "macos"));
         Ok(())
     }
 

@@ -29,6 +29,9 @@ struct ClipboardFunctions {
     free: unsafe extern "C" fn(*mut c_void),
 }
 
+#[cfg(target_os = "macos")]
+type PopupMenu = unsafe extern "C" fn(i32, i32, *const *const c_char, u32) -> i32;
+
 pub struct Window {
     _library: Library,
     display: RawDisplayHandle,
@@ -45,6 +48,8 @@ pub struct Window {
     clipboard: Option<ClipboardFunctions>,
     #[cfg(target_os = "macos")]
     file_panel: Option<unsafe extern "C" fn() -> *mut c_char>,
+    #[cfg(target_os = "macos")]
+    popup_menu: Option<PopupMenu>,
     surface_state: unsafe extern "C" fn(*mut f64),
 }
 
@@ -104,6 +109,15 @@ impl Window {
         } else {
             None
         };
+        #[cfg(target_os = "macos")]
+        let popup_menu = if chrome {
+            library.symbol(c"ng_popup_menu").ok().map(|address| {
+                // SAFETY: this is the AppKit bridge's optional popup ABI.
+                unsafe { std::mem::transmute::<*mut c_void, PopupMenu>(address.as_ptr()) }
+            })
+        } else {
+            None
+        };
         let surface_state = function!(c"ng_surface_state", unsafe extern "C" fn(*mut f64));
 
         // SAFETY: called from main. Both bridges require their main thread and
@@ -157,6 +171,8 @@ impl Window {
             clipboard,
             #[cfg(target_os = "macos")]
             file_panel,
+            #[cfg(target_os = "macos")]
+            popup_menu,
             surface_state,
         })
     }
@@ -177,6 +193,37 @@ impl Window {
 
     #[cfg(target_os = "linux")]
     pub fn choose_file(&self) -> Option<PathBuf> {
+        None
+    }
+
+    pub fn supports_popup_menu(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.popup_menu.is_some()
+        }
+        #[cfg(target_os = "linux")]
+        {
+            false
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn popup_menu(&self, at: &Event, labels: &[&str]) -> Option<usize> {
+        let popup = self.popup_menu?;
+        let labels: Vec<CString> = labels
+            .iter()
+            .map(|label| CString::new(*label))
+            .collect::<std::result::Result<_, _>>()
+            .ok()?;
+        let pointers: Vec<*const c_char> = labels.iter().map(|label| label.as_ptr()).collect();
+        let count = u32::try_from(pointers.len()).ok()?;
+        // SAFETY: on main, the bridge reads this array and copies each label before
+        // displaying the menu. The strings remain alive until it returns.
+        usize::try_from(unsafe { popup(at.a, at.b, pointers.as_ptr(), count) }).ok()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn popup_menu(&self, _at: &Event, _labels: &[&str]) -> Option<usize> {
         None
     }
 

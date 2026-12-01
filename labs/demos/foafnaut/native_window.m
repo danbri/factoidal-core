@@ -428,6 +428,38 @@ int ng_open_url(const char *text) {
     return [[NSWorkspace sharedWorkspace] openURL:url] ? 1 : 0;
   }
 }
+// The popup has no action other than returning the chosen label's position.
+@interface NGPopupChoice : NSObject
+@property(nonatomic) int32_t chosen;
+- (void)choose:(NSMenuItem *)item;
+@end
+@implementation NGPopupChoice
+- (void)choose:(NSMenuItem *)item { self.chosen=(int32_t)item.tag; }
+@end
+
+int32_t ng_popup_menu(int32_t x, int32_t y, const char *const *labels, uint32_t count) {
+  if (!canPresent() || offscreenScale>0 || !labels || count==0 || count>16) return -1;
+  @autoreleasepool {
+    NSSize backing=backingSize(content);
+    NSRect bounds=content.bounds;
+    if (x<0 || y<0 || x>=backing.width || y>=backing.height) return -1;
+    NSPoint local=NSMakePoint(bounds.origin.x+x*bounds.size.width/backing.width,
+                              bounds.origin.y+y*bounds.size.height/backing.height);
+    NGPopupChoice *choice=[NGPopupChoice new];
+    choice.chosen=-1;
+    NSMenu *menu=[[NSMenu alloc] initWithTitle:@""];
+    for (uint32_t i=0;i<count;++i) {
+      if (!labels[i]) return -1;
+      NSString *label=[NSString stringWithUTF8String:labels[i]];
+      if (!label.length) return -1;
+      NSMenuItem *item=[menu addItemWithTitle:label action:@selector(choose:) keyEquivalent:@""];
+      item.target=choice;
+      item.tag=i;
+    }
+    [menu popUpMenuPositioningItem:nil atLocation:local inView:content];
+    return choice.chosen;
+  }
+}
 // File > Open File… and Save Page As…: the system panels. Each answers a path owned by the
 // caller until ng_free, or NULL when the person cancels. Only the host reads or writes it.
 static char *copyPath(NSURL *url) {
