@@ -10,6 +10,7 @@ mod profile;
 mod settings;
 mod socket_http1;
 mod tls;
+mod trackpad;
 mod window;
 
 use std::error::Error;
@@ -1241,17 +1242,22 @@ fn sync_tab_strip(tabs: &mut [Tab<'_>], active: usize) {
 fn wheel_run(
     mut motion: i32,
     mut next: impl FnMut() -> Option<window::Event>,
+    trackpad: &mut trackpad::Trackpad,
 ) -> (i32, Option<window::Event>) {
     while let Some(event) = next() {
-        // BubbleWrap has no horizontal gesture handler. AppKit interleaves phase
-        // events with the vertical samples, including during momentum.
-        if event.kind == 12 || (event.kind == 11 && event.a == 0) {
+        // AppKit interleaves phases with vertical samples. Retain ordering
+        // for horizontal decisions and keep batching vertical-only motion.
+        if event.kind == 12 && !trackpad.defer_phase(&event) {
+            continue;
+        }
+        if event.kind == 11 && event.a == 0 {
             continue;
         }
         if event.kind == 11
             && motion.signum() == event.a.signum()
             && let Some(sum) = motion.checked_add(event.a)
         {
+            trackpad.vertical(event.a);
             motion = sum;
         } else {
             return (motion, Some(event));
@@ -1334,6 +1340,7 @@ fn show_document<'a>(
     let mut wheel_motion = None;
     let mut scroll_command = None;
     let mut space_key = None;
+    let mut trackpad = trackpad::Trackpad::default();
     let mut deferred_input = None;
     let mut find = WindowFind::default();
 
@@ -1376,7 +1383,15 @@ fn show_document<'a>(
                     find.refresh(page, document, commands, viewport, browser)?;
                 }
             }
-            let shell = browser.as_ref().and_then(navigation::Browser::shell);
+            let shell = browser
+                .as_ref()
+                .and_then(navigation::Browser::shell)
+                .map(|mut shell| {
+                    if trackpad.hint != 0 {
+                        shell["swipe"] = json!(trackpad.hint);
+                    }
+                    shell
+                });
             let motion = wheel_motion.take();
             let scroll_command = scroll_command.take();
             let frame_answer = if let Some(view) = &mut console.view {
@@ -1525,6 +1540,7 @@ fn show_document<'a>(
                 if next != size || next_scale != backing_scale {
                     size = next;
                     if backing_scale != next_scale {
+                        trackpad = trackpad::Trackpad::default();
                         text_scale = saved_zoom
                             .map(|zoom| zoom.on_screen(page, next_scale))
                             .transpose()?;
@@ -1541,12 +1557,39 @@ fn show_document<'a>(
                     if measure {
                         queued_wheel.get_or_insert(event.time);
                     }
-                    let (motion, boundary) = wheel_run(event.a, || window.next());
+                    trackpad.vertical(event.a);
+                    let (motion, boundary) = wheel_run(event.a, || window.next(), &mut trackpad);
                     wheel_motion = Some(motion);
                     deferred_input = boundary;
                     dirty = true;
                     // Draw the new link positions before processing the deferred event.
                     break;
+                }
+                continue;
+            }
+            if event.kind == 12 {
+                if chrome && let Some(browser) = browser.as_mut() {
+                    let hint = trackpad.hint;
+                    if let Some(destination) =
+                        trackpad.route(page, browser, &event, backing_scale)?
+                    {
+                        *pending = Some(begin_navigation(
+                            engine,
+                            page,
+                            browser,
+                            (&document.url, title),
+                            profile.as_ref(),
+                            destination,
+                            viewport,
+                        )?);
+                        dirty = true;
+                    }
+                    if hint != trackpad.hint {
+                        dirty = true;
+                    }
+                    if dirty {
+                        break;
+                    }
                 }
                 continue;
             }
@@ -2051,6 +2094,7 @@ fn show_document<'a>(
                     (*scripting, *commands) = initial_scripting;
                     wheel_motion = None;
                     scroll_command = None;
+                    trackpad = trackpad::Trackpad::default();
                     dirty = true;
                     down = false;
                     last_pointer = None;
@@ -2119,6 +2163,7 @@ fn show_document<'a>(
             tabs[active].sync_window(&window);
             wheel_motion = None;
             scroll_command = None;
+            trackpad = trackpad::Trackpad::default();
             dirty = true;
             down = false;
             last_pointer = None;
@@ -2362,7 +2407,8 @@ mod tests {
         let mut queued = (1..120)
             .flat_map(|_| [sample(12, 1), sample(11, -5)])
             .chain([sample(12, 0), sample(4, 34), sample(11, -7)]);
-        let (motion, deferred) = wheel_run(-5, || queued.next());
+        let (motion, deferred) =
+            wheel_run(-5, || queued.next(), &mut trackpad::Trackpad::default());
         assert_eq!(motion, -600);
         assert_eq!(deferred.unwrap().kind, 4);
         assert_eq!(queued.next().unwrap().a, -7);
@@ -2377,7 +2423,8 @@ mod tests {
         };
         for (first, delayed) in [(20, -4), (i32::MAX, 1), (i32::MIN, -1)] {
             let mut queued = [sample(delayed)].into_iter();
-            let (motion, deferred) = wheel_run(first, || queued.next());
+            let (motion, deferred) =
+                wheel_run(first, || queued.next(), &mut trackpad::Trackpad::default());
             assert_eq!(motion, first);
             assert_eq!(deferred.unwrap().a, delayed);
         }

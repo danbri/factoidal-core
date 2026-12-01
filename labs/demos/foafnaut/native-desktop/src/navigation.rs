@@ -691,7 +691,7 @@ fn edit(page: &mut Session<'_>, shell: &Value, action: &str, text: &str) -> Resu
     )
 }
 
-fn history_destination(answer: Value) -> Result<Option<Destination>> {
+pub(super) fn history_destination(answer: Value) -> Result<Option<Destination>> {
     if !matches!(
         answer["action"].as_str(),
         Some("back" | "forward" | "reload")
