@@ -69,9 +69,10 @@ private def projectionLabel : SparseReplace.Error → String
   | .resourceLimit => "resourceLimit"
 
 private def withdrawal (value : Json) : Except String JointCommitments.Withdrawal := do
-  return { index := ← decimalField value "index",
-    validatorIndex := ← decimalField value "validatorIndex",
-    address := ← hexField value "addressHex",
+  return {
+    index := ← decimalField value "index"
+    validatorIndex := ← decimalField value "validatorIndex"
+    address := ← hexField value "addressHex"
     amount := ← decimalField value "amount" }
 
 private def jointChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance) (value : Json)
