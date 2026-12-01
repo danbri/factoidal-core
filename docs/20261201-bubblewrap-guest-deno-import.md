@@ -18,16 +18,37 @@ hold them, and leaves existing settings and sessions in place. It validates
 the merged size and count before the first write. The profile already has
 an exclusive lease, and updates also carry the destination resource's ETag.
 
-The native launcher still needs a read-only old-pod directory capability
-with regular-file and bounded read checks. It also needs to hold a compatible
-offline lease or accept an immutable copy, confirm the input generation,
-and expose an explicit import action. The old Deno `lws.lock` protocol differs
-from the Guest profile flock. No page-facing call or native startup action
-uses this importer yet. An interrupted import can be repeated; the
-destination resource writes are independently durable.
+The isolated native proposal exposes an explicit command in the packaged
+launcher.
 
-The existing fixture set uses synthetic 0.38.1 pods from the released npm
-engine in clear and sealed forms. The added cases compare exact body bytes,
-test replay and ensure existing native settings and sessions remain in place.
-Run those cases against the new Lean source and then through the native
-directory boundary once it exists.
+```sh
+/path/to/native-package/foafnaut --import-legacy-pod "/path/to/closed/pod"
+```
+
+Finish any running Foafnaut session using either profile first. The old
+source is a closed local pod, or an offline copy selected by the operator.
+For a sealed pod the caller supplies its original `FACTOIDAL_LWS_KEY` in
+the environment already used by 0.38.x. The import never prints that key.
+No browser startup or page action runs this command.
+
+Lean produces the old `DirLock` filename and holder bytes. The native
+proposal moves these bytes through an exclusive marker create and opens
+the control and body files read-only under the pinned directory descriptor.
+It checks path ownership, refuses symlinks, rejects oversized reads, and
+checks marker and observed file identities again before the imported
+resource writes. It removes its unchanged marker at the end. It refuses
+any marker present at acquisition, including stale locks. The old
+writer’s crash recovery has a documented remove-and-create race for
+stale markers. The import does not take over locks or make a live
+migration guarantee. The normal Guest destination can be provisioned
+before the input is admitted. An interrupted import can be repeated
+because the destination resource writes are individually durable.
+
+The synthetic 0.38.1 fixtures cover clear and sealed file layouts and
+snapshots. The isolated native tests cover caps, links, changed source
+state and held or replaced markers. The 0.38.0 writer host refused a live
+Lean-format marker and could acquire after release, using the published
+0.38.1 Lean lock engine with no listener. A small C/Lean ABI probe tested
+the new callback marshalling. The assembled package replay still needs
+to run against all four source fixtures. The native proposal remains
+isolated pending explicit approval for the OS glue.

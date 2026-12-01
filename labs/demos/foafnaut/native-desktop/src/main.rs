@@ -3384,8 +3384,22 @@ fn show_or_check<'a>(
     Ok(())
 }
 
+fn import_legacy_pod(library: &Path, path: &Path) -> Result<(), Box<dyn Error>> {
+    let profile = ProfileStore::discover().ok_or("Foafnaut profile storage is disabled")?;
+    let key = match std::env::var("FACTOIDAL_LWS_KEY") {
+        Ok(value) if !value.is_empty() => Some(value),
+        Ok(_) | Err(std::env::VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
+    let engine = Engine::open(library)?;
+    let session = engine.session()?;
+    let imported = profile.import_legacy_deno(&session, path, key.as_deref())?;
+    println!("Imported {imported} profile resources into Guest.");
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
-    const USAGE: &str = "Usage: foafnaut-native-desktop LIBWEB_RENDER [--version | --check-render-plan | --check-audio | --check-file HTML_FILE | --check-url URL | --window LIBNATIVE_WINDOW [--audio | --file HTML_FILE | --url URL | --browser [URL]]]";
+    const USAGE: &str = "Usage: foafnaut-native-desktop LIBWEB_RENDER [--version | --import-legacy-pod CLOSED_POD_DIR | --check-render-plan | --check-audio | --check-file HTML_FILE | --check-url URL | --window LIBNATIVE_WINDOW [--audio | --file HTML_FILE | --url URL | --browser [URL]]]";
     let mut args = std::env::args_os().skip(1);
     let library = args.next().ok_or(USAGE)?;
     let library = Path::new(&library);
@@ -3397,6 +3411,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     ) {
         (None, None, None, None) => smoke(library),
         (Some(flag), None, None, None) if flag == "--version" => print_version(library),
+        (Some(flag), Some(path), None, None) if flag == "--import-legacy-pod" => {
+            import_legacy_pod(library, Path::new(&path))
+        }
         (Some(flag), None, None, None) if flag == "--check-render-plan" => {
             check_render_plan(library)
         }

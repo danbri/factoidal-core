@@ -51,14 +51,27 @@ struct foafnaut_guest_effect {
     size_t length;
 };
 
+typedef int32_t (*foafnaut_guest_read)(void *context, struct foafnaut_guest_span path,
+    uint8_t *output, size_t capacity, size_t *written);
+
 struct foafnaut_guest_host {
     uint32_t abi;
     void *context;
-    int32_t (*read)(void *context, struct foafnaut_guest_span path, uint8_t *output,
-                    size_t capacity, size_t *written);
+    foafnaut_guest_read read;
     int32_t (*apply)(void *context, const struct foafnaut_guest_effect *effects,
                      size_t effect_count, struct foafnaut_guest_span bytes);
     int32_t (*entropy)(void *context, uint8_t *output, size_t length);
+};
+
+/* The selected closed source is borrowed only for one explicit import.
+ * The only possible source write is acquiring its legacy writer marker. */
+struct foafnaut_legacy_source {
+    uint32_t abi;
+    void *context;
+    int32_t (*take_lease)(void *context, struct foafnaut_guest_span name,
+                         struct foafnaut_guest_span contents);
+    foafnaut_guest_read read;
+    int32_t (*verify)(void *context);
 };
 
 #endif

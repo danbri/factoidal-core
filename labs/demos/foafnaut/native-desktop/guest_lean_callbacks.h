@@ -18,15 +18,15 @@ static inline struct foafnaut_guest_span guest_string_span(b_lean_obj_arg string
     };
 }
 
-static inline lean_obj_res guest_read(const struct foafnaut_guest_host *host,
-                                      b_lean_obj_arg path, b_lean_obj_arg limit) {
-    if (!host || !lean_is_scalar(limit)) return guest_fail("invalid Guest read");
+static inline lean_obj_res guest_read_from(void *context, foafnaut_guest_read read,
+                                           b_lean_obj_arg path, b_lean_obj_arg limit) {
+    if (!context || !read || !lean_is_scalar(limit)) return guest_fail("invalid Guest read");
     size_t capacity = lean_unbox(limit);
     if (capacity > 64 * 1024 * 1024) return guest_fail("Guest read exceeds the file cap");
     uint8_t *output = capacity ? malloc(capacity) : NULL;
     if (capacity && !output) return guest_fail("Guest read allocation failed");
     size_t written = 0;
-    int32_t result = host->read(host->context, guest_string_span(path), output, capacity, &written);
+    int32_t result = read(context, guest_string_span(path), output, capacity, &written);
     lean_object *answer;
     if (result == FOAFNAUT_GUEST_ABSENT) {
         answer = lean_io_result_mk_ok(lean_box(0));
@@ -41,6 +41,12 @@ static inline lean_obj_res guest_read(const struct foafnaut_guest_host *host,
     }
     free(output);
     return answer;
+}
+
+static inline lean_obj_res guest_read(const struct foafnaut_guest_host *host,
+                                      b_lean_obj_arg path, b_lean_obj_arg limit) {
+    if (!host) return guest_fail("Guest capability is closed");
+    return guest_read_from(host->context, host->read, path, limit);
 }
 
 /* Row is a closed Lean product of two Strings and three boxed Nats. */

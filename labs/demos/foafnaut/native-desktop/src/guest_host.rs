@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::ptr::NonNull;
 
-use crate::guest_files::{FileEffect, GuestFiles};
+use crate::guest_files::{FileEffect, GuestFiles, LegacyPodSource};
 
 const ABI: u32 = 1;
 const OK: i32 = 0;
@@ -40,7 +40,7 @@ struct Effect {
 pub struct GuestHost<'lease> {
     abi: u32,
     context: *mut c_void,
-    read: unsafe extern "C" fn(*mut c_void, Span, *mut u8, usize, *mut usize) -> i32,
+    read: Read,
     apply: unsafe extern "C" fn(*mut c_void, *const Effect, usize, Span) -> i32,
     entropy: unsafe extern "C" fn(*mut c_void, *mut u8, usize) -> i32,
     lease: PhantomData<&'lease mut GuestFiles>,
@@ -54,6 +54,33 @@ impl<'lease> GuestHost<'lease> {
             read,
             apply,
             entropy,
+            lease: PhantomData,
+        }
+    }
+}
+
+type Read = unsafe extern "C" fn(*mut c_void, Span, *mut u8, usize, *mut usize) -> i32;
+
+/// Read-only capabilities for a single explicit import. Only the marker
+/// callback may write to the source, and only through the acquired lease.
+#[repr(C)]
+pub struct LegacySourceHost<'lease> {
+    abi: u32,
+    context: *mut c_void,
+    take_lease: unsafe extern "C" fn(*mut c_void, Span, Span) -> i32,
+    read: Read,
+    verify: unsafe extern "C" fn(*mut c_void) -> i32,
+    lease: PhantomData<&'lease mut LegacyPodSource>,
+}
+
+impl<'lease> LegacySourceHost<'lease> {
+    pub fn from_source(source: &'lease mut LegacyPodSource) -> Self {
+        Self {
+            abi: ABI,
+            context: NonNull::from(source).as_ptr().cast(),
+            take_lease: take_legacy_lease,
+            read: read_legacy,
+            verify: verify_legacy,
             lease: PhantomData,
         }
     }
@@ -124,20 +151,36 @@ unsafe extern "C" fn read(
     capacity: usize,
     written: *mut usize,
 ) -> i32 {
-    if written.is_null() || !written.is_aligned() || (capacity != 0 && output.is_null()) {
-        return INVALID;
-    }
     // SAFETY: context comes from the exclusively borrowed Guest lease.
     let Some(files) = (unsafe { leased_files(context) }) else {
         return INVALID;
     };
+    // SAFETY: the bridge supplies live, independent output regions.
+    unsafe {
+        read_to_output(path, output, capacity, written, |path, cap| {
+            files.read(path, cap)
+        })
+    }
+}
+
+unsafe fn read_to_output(
+    path: Span,
+    output: *mut u8,
+    capacity: usize,
+    written: *mut usize,
+    get: impl FnOnce(&str, usize) -> std::io::Result<Option<Vec<u8>>>,
+) -> i32 {
+    if written.is_null() || !written.is_aligned() || (capacity != 0 && output.is_null()) {
+        return INVALID;
+    }
     // SAFETY: the caller supplies a live immutable path span.
     let Some(path) = (unsafe { path.text() }) else {
         return INVALID;
     };
-    match files.read(path, capacity) {
+    match get(path, capacity) {
         Ok(None) => ABSENT,
         Err(_) => IO_ERROR,
+        Ok(Some(bytes)) if bytes.len() > capacity => INVALID,
         Ok(Some(bytes)) => {
             let length = bytes.len();
             // SAFETY: the caller provides independent writable outputs.
@@ -150,6 +193,60 @@ unsafe extern "C" fn read(
             }
             OK
         }
+    }
+}
+
+unsafe fn legacy_source<'call>(context: *mut c_void) -> Option<&'call mut LegacyPodSource> {
+    let context = context.cast::<LegacyPodSource>();
+    if !context.is_aligned() {
+        return None;
+    }
+    // SAFETY: the bridge uses the exclusive capability serially during one call.
+    unsafe { context.as_mut() }
+}
+
+unsafe extern "C" fn take_legacy_lease(context: *mut c_void, name: Span, contents: Span) -> i32 {
+    // SAFETY: the source capability and input spans are live through this call.
+    let (Some(source), Some(name), Some(contents)) =
+        (unsafe { (legacy_source(context), name.text(), contents.text()) })
+    else {
+        return INVALID;
+    };
+    if source.take_lease(name, contents).is_ok() {
+        OK
+    } else {
+        IO_ERROR
+    }
+}
+
+unsafe extern "C" fn read_legacy(
+    context: *mut c_void,
+    path: Span,
+    output: *mut u8,
+    capacity: usize,
+    written: *mut usize,
+) -> i32 {
+    // SAFETY: context comes from the exclusively borrowed legacy lease.
+    let Some(source) = (unsafe { legacy_source(context) }) else {
+        return INVALID;
+    };
+    // SAFETY: the bridge supplies live, independent output regions.
+    unsafe {
+        read_to_output(path, output, capacity, written, |path, cap| {
+            source.read(path, cap)
+        })
+    }
+}
+
+unsafe extern "C" fn verify_legacy(context: *mut c_void) -> i32 {
+    // SAFETY: the source capability remains live throughout this call.
+    let Some(source) = (unsafe { legacy_source(context) }) else {
+        return INVALID;
+    };
+    if source.verify().is_ok() {
+        OK
+    } else {
+        IO_ERROR
     }
 }
 

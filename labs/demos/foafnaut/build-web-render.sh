@@ -342,7 +342,7 @@ PY
       SHARED=(-dynamiclib -Wl,-dead_strip -lc++ ${AUDIO_FRAMEWORKS[@]+"${AUDIO_FRAMEWORKS[@]}"})
       # Exports are dead-strip roots. Keep the shim ABI and let ld discard unused engine internals.
       for symbol in "${SHIM_EXPORTS[@]}" _web_render_plan _web_http1_start _web_http1_receive _web_http1_free _web_http1_stream_start _web_http1_stream_step \
-        _web_guest_state_open _web_guest_state_call _web_guest_state_import _web_guest_state_close; do SHARED+=("-Wl,-exported_symbol,$symbol"); done
+        _web_guest_state_open _web_guest_state_call _web_guest_state_import _web_guest_state_import_deno _web_guest_state_close; do SHARED+=("-Wl,-exported_symbol,$symbol"); done
       ;;
     Linux) LIBRARY="$BUILD/engines/libweb-render.so";;
     *) LIBRARY="";;

@@ -275,6 +275,21 @@ def importDeno (profile : Profile) (seconds : Nat)
     store profile seconds path body old
   return rows.length
 
+/-- The old writer exclusively creates the same file before opening its
+storage. Its normal live-holder rule refuses to open the directory while
+the importing process owns that file. -/
+@[export web_guest_state_import_deno_lean]
+def importDenoNative (profile : Profile) (takeLease : String → String → IO Unit)
+    (readSource : String → Nat → IO (Option ByteArray)) (checkSource : IO Unit)
+    (key : Option String) (host token : String) (pid seconds : UInt64) : IO UInt64 := do
+  unless pid > 0 && !host.isEmpty && !token.isEmpty do
+    throw (IO.userError "legacy profile lease has invalid process identity")
+  let claim : DirLock.Holder := {
+    pid := pid.toNat, command := "foafnaut-import-legacy-pod",
+    started := WebState.isoOf (1000 * seconds.toNat), host, token }
+  takeLease DirLock.lockFile (DirLock.contentsOf claim)
+  return (← importDeno profile seconds.toNat readSource checkSource key).toUInt64
+
 /-- The private C call exposes only browser-state operations. It cannot
 accept a raw LWS method, authority, token or host callback from JSON. -/
 @[export web_guest_state_call_lean]

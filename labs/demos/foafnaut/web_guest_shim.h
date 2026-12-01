@@ -15,6 +15,11 @@ char *web_guest_state_call(struct web_guest_state *state, const char *request,
                           uint64_t seconds, uint64_t milliseconds);
 int32_t web_guest_state_import(struct web_guest_state *state, const char *snapshot,
                                uint64_t seconds);
+/* Negative means failure. The caller owns the temporary source table.
+ * The optional key is bounded UTF-8 text. It is never returned. */
+int64_t web_guest_state_import_deno(struct web_guest_state *state,
+    const struct foafnaut_legacy_source *source, const char *key,
+    const char *host, const char *token, uint64_t pid, uint64_t seconds);
 void web_guest_state_close(struct web_guest_state *state);
 
 #endif

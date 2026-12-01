@@ -1,8 +1,9 @@
 //! Native file effects for the Lean Guest pod. A handle owns an exclusive
 //! lease and an open directory descriptor throughout the pod lifecycle.
 
+use std::collections::BTreeMap;
 use std::ffi::{CString, c_int};
-use std::fs::{DirBuilder, File, OpenOptions};
+use std::fs::{DirBuilder, File, Metadata, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -142,6 +143,10 @@ impl GuestFiles {
     }
 
     fn read_file(&self, path: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
+        Ok(read_bounded(self.file(path)?, limit)?.map(|(data, _)| data))
+    }
+
+    fn file(&self, path: &str) -> io::Result<Option<File>> {
         let Some((parent, name)) = self.parent(path, false).optional()? else {
             return Ok(None);
         };
@@ -149,16 +154,7 @@ impl GuestFiles {
             return Ok(None);
         };
         check_file(&file)?;
-        let cap = u64::try_from(limit)
-            .ok()
-            .and_then(|n| n.checked_add(1))
-            .ok_or_else(|| invalid("invalid Guest read byte limit"))?;
-        let mut bytes = Vec::new();
-        file.take(cap).read_to_end(&mut bytes)?;
-        if bytes.len() > limit {
-            return Err(invalid("Guest file exceeds its read byte limit"));
-        }
-        Ok(Some(bytes))
+        Ok(Some(file))
     }
 
     /// Replay the Lean plan in order. An error after a disk effect
@@ -244,17 +240,9 @@ impl GuestFiles {
     }
 
     fn parent(&self, relative: &str, create: bool) -> io::Result<(File, CString)> {
-        check_path(relative)?;
-        let mut parts = relative.split('/').peekable();
-        let mut directory = self.directory.try_clone()?;
-        while let Some(part) = parts.next() {
-            let name = c_path(part)?;
-            if parts.peek().is_none() {
-                return Ok((directory, name));
-            }
-            directory = directory_at(&directory, &name, create)?;
-        }
-        Err(invalid("empty Guest file path"))
+        relative_parent(&self.directory, relative, |parent, name| {
+            directory_at(parent, name, create)
+        })
     }
 
     fn replace(&self, path: &str, temp: &str, bytes: &[u8]) -> io::Result<()> {
@@ -278,6 +266,198 @@ impl GuestFiles {
         }
         result
     }
+}
+
+/// A user-selected closed 0.38.x pod. Only its exclusive writer marker
+/// is created; the source data is opened and read relative to the descriptor.
+pub struct LegacyPodSource {
+    directory: File,
+    marker: Option<(CString, File, Generation)>,
+    observed: BTreeMap<String, Option<Generation>>,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct Generation {
+    device: u64,
+    inode: u64,
+    length: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl From<Metadata> for Generation {
+    fn from(metadata: Metadata) -> Self {
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            length: metadata.size(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        }
+    }
+}
+
+impl LegacyPodSource {
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let directory = OpenOptions::new()
+            .read(true)
+            .custom_flags(NO_LINKS | libc::O_DIRECTORY)
+            .open(path)?;
+        check_legacy_owner(&directory)?;
+        Ok(Self {
+            directory,
+            marker: None,
+            observed: BTreeMap::new(),
+        })
+    }
+
+    pub fn take_lease(&mut self, name: &str, contents: &str) -> io::Result<()> {
+        if self.marker.is_some() || name != "lws.lock" {
+            return Err(invalid("invalid legacy pod lease"));
+        }
+        let name = c_path(name)?;
+        let mut marker = open_at(
+            &self.directory,
+            &name,
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+        )?;
+        let result = marker
+            .write_all(contents.as_bytes())
+            .and_then(|()| marker.sync_all());
+        let generation = marker.metadata()?.into();
+        self.marker = Some((name, marker, generation));
+        result
+    }
+
+    pub fn read(&mut self, path: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
+        self.check_lease()?;
+        let value = read_bounded(self.source_file(path)?, limit)?;
+        let generation = value.as_ref().map(|(_, generation)| *generation);
+        if let Some(previous) = self.observed.insert(path.to_owned(), generation)
+            && previous != generation
+        {
+            return Err(invalid("legacy pod changed while reading"));
+        }
+        Ok(value.map(|(data, _)| data))
+    }
+
+    pub fn verify(&self) -> io::Result<()> {
+        self.check_lease()?;
+        for (path, original) in &self.observed {
+            let current = self
+                .source_file(path)?
+                .map(|file| file.metadata().map(Generation::from))
+                .transpose()?;
+            if current != *original {
+                return Err(invalid("legacy pod changed while reading"));
+            }
+        }
+        self.check_lease()
+    }
+
+    pub fn distinct_from(&self, destination: &GuestFiles) -> io::Result<()> {
+        let source = self.directory.metadata()?;
+        let target = destination.directory.metadata()?;
+        if (source.dev(), source.ino()) == (target.dev(), target.ino()) {
+            return Err(invalid("legacy pod is the current Guest destination"));
+        }
+        Ok(())
+    }
+
+    fn source_file(&self, path: &str) -> io::Result<Option<File>> {
+        let Some((parent, name)) = relative_parent(&self.directory, path, |parent, name| {
+            let directory = open_at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY)?;
+            check_legacy_owner(&directory)?;
+            Ok(directory)
+        })
+        .optional()?
+        else {
+            return Ok(None);
+        };
+        let Some(file) = open_at(&parent, &name, libc::O_RDONLY).optional()? else {
+            return Ok(None);
+        };
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || metadata.nlink() != 1 {
+            return Err(invalid("legacy source file is not regular"));
+        }
+        check_legacy_owner(&file)?;
+        Ok(Some(file))
+    }
+
+    fn check_lease(&self) -> io::Result<()> {
+        let (name, _held, expected) = self
+            .marker
+            .as_ref()
+            .ok_or_else(|| invalid("legacy lease is not held"))?;
+        let current = open_at(&self.directory, name, libc::O_RDONLY)?;
+        if Generation::from(current.metadata()?) != *expected {
+            return Err(invalid("legacy pod lease changed"));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for LegacyPodSource {
+    fn drop(&mut self) {
+        if self.check_lease().is_ok()
+            && let Some((name, _, _)) = &self.marker
+        {
+            let _ = remove(&self.directory, name);
+        }
+    }
+}
+
+fn relative_parent(
+    root: &File,
+    relative: &str,
+    open_child: impl Fn(&File, &std::ffi::CStr) -> io::Result<File>,
+) -> io::Result<(File, CString)> {
+    check_path(relative)?;
+    let mut parts = relative.split('/').peekable();
+    let mut directory = root.try_clone()?;
+    while let Some(part) = parts.next() {
+        let name = c_path(part)?;
+        if parts.peek().is_none() {
+            return Ok((directory, name));
+        }
+        directory = open_child(&directory, &name)?;
+    }
+    Err(invalid("empty Guest file path"))
+}
+
+fn read_bounded(file: Option<File>, limit: usize) -> io::Result<Option<(Vec<u8>, Generation)>> {
+    let Some(mut file) = file else {
+        return Ok(None);
+    };
+    let before = Generation::from(file.metadata()?);
+    let cap = u64::try_from(limit)
+        .ok()
+        .and_then(|n| n.checked_add(1))
+        .ok_or_else(|| invalid("invalid Guest read byte limit"))?;
+    if before.length >= cap {
+        return Err(invalid("Guest file exceeds its read byte limit"));
+    }
+    let mut bytes = Vec::new();
+    (&mut file).take(cap).read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(invalid("Guest file exceeds its read byte limit"));
+    }
+    if Generation::from(file.metadata()?) != before {
+        return Err(invalid("Guest file changed while reading"));
+    }
+    Ok(Some((bytes, before)))
+}
+
+fn check_legacy_owner(file: &File) -> io::Result<()> {
+    let metadata = file.metadata()?;
+    // Legacy directories may be readable by others, but the importer only
+    // accepts data and directories writable by this user alone.
+    // SAFETY: geteuid has no preconditions.
+    if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o022 != 0 {
+        return Err(invalid("legacy pod is owned or writable by another user"));
+    }
+    check_acl(file)
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -664,6 +844,62 @@ mod tests {
         };
         assert!(guest.apply(&[untrusted_parent], b"x").is_err());
         assert_eq!(fs::read(keep)?, b"unchanged");
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_source_refuses_a_held_marker_and_detects_input_changes() -> io::Result<()> {
+        let fixture = Fixture::new()?;
+        let old = fixture.root.join("old-pod");
+        DirBuilder::new().mode(0o750).create(&old)?;
+        let marker = old.join("lws.lock");
+        let body = old.join("lws-state.json");
+        fs::write(&body, b"original")?;
+        fs::write(&marker, b"other writer")?;
+        let mut source = LegacyPodSource::open(&old)?;
+        assert_eq!(
+            source.take_lease("lws.lock", "import").unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        drop(source);
+        assert_eq!(fs::read(&marker)?, b"other writer");
+        fs::remove_file(&marker)?;
+
+        let mut source = LegacyPodSource::open(&old)?;
+        source.take_lease("lws.lock", "import")?;
+        assert!(source.read("lws-state.json", 7).is_err());
+        assert_eq!(
+            source.read("lws-state.json", 8)?.as_deref(),
+            Some(&b"original"[..])
+        );
+        assert_eq!(source.read("lws-files.json", 8)?, None);
+        assert!(source.read("../elsewhere", 8).is_err());
+        symlink(&body, old.join("linked"))?;
+        assert!(source.read("linked", 8).is_err());
+        source.verify()?;
+
+        let replacement = old.join("replacement");
+        fs::write(&replacement, b"replaced")?;
+        fs::rename(&replacement, &body)?;
+        assert!(source.verify().is_err());
+        drop(source);
+        assert!(!marker.exists());
+        assert_eq!(fs::read(&body)?, b"replaced");
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_source_never_removes_a_replaced_marker() -> io::Result<()> {
+        let fixture = Fixture::new()?;
+        let mut source = LegacyPodSource::open(&fixture.root)?;
+        source.take_lease("lws.lock", "import")?;
+        let marker = fixture.root.join("lws.lock");
+        let replacement = fixture.root.join("replacement");
+        fs::write(&replacement, b"another marker")?;
+        fs::rename(&replacement, &marker)?;
+        assert!(source.verify().is_err());
+        drop(source);
+        assert_eq!(fs::read(marker)?, b"another marker");
         Ok(())
     }
 

@@ -15,6 +15,9 @@ extern lean_obj_res web_guest_state_call_lean(lean_obj_arg profile, lean_obj_arg
     uint64_t seconds, uint64_t milliseconds);
 extern lean_obj_res web_guest_state_import_lean(lean_obj_arg profile, lean_obj_arg snapshot,
     uint64_t seconds);
+extern lean_obj_res web_guest_state_import_deno_lean(lean_obj_arg profile, lean_obj_arg take_lease,
+    lean_obj_arg read, lean_obj_arg verify, lean_obj_arg key, lean_obj_arg host, lean_obj_arg token,
+    uint64_t pid, uint64_t seconds);
 extern lean_obj_res web_guest_state_close_lean(lean_obj_arg profile);
 
 struct web_guest_state {
@@ -66,7 +69,7 @@ static lean_obj_res entropy(lean_obj_arg host, lean_obj_arg length, lean_obj_arg
 }
 
 static lean_obj_res callback(void *function, unsigned arity,
-                             const struct foafnaut_guest_host *host) {
+                             const void *host) {
     lean_object *value = lean_alloc_closure(function, arity, 1);
     lean_closure_set(value, 0, lean_box_usize((size_t)(uintptr_t)host));
     return value;
@@ -127,6 +130,69 @@ int32_t web_guest_state_import(struct web_guest_state *state, const char *snapsh
     int32_t ok = lean_io_result_is_ok(result);
     lean_dec(result);
     return ok;
+}
+
+static const struct foafnaut_legacy_source *source_table(b_lean_obj_arg packed) {
+    return (const struct foafnaut_legacy_source *)(uintptr_t)lean_unbox_usize(packed);
+}
+
+static lean_obj_res take_source(lean_obj_arg packed, lean_obj_arg name, lean_obj_arg contents,
+                               lean_obj_arg world) {
+    (void)world;
+    const struct foafnaut_legacy_source *source = source_table(packed);
+    int32_t status = source->take_lease(source->context, guest_string_span(name),
+                                       guest_string_span(contents));
+    lean_dec(packed);
+    lean_dec(name);
+    lean_dec(contents);
+    if (status != FOAFNAUT_GUEST_OK) return guest_fail("legacy pod lease refused");
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+static lean_obj_res read_source(lean_obj_arg packed, lean_obj_arg path, lean_obj_arg limit,
+                               lean_obj_arg world) {
+    (void)world;
+    const struct foafnaut_legacy_source *source = source_table(packed);
+    lean_object *answer = guest_read_from(source->context, source->read, path, limit);
+    lean_dec(packed);
+    lean_dec(path);
+    lean_dec(limit);
+    return answer;
+}
+
+static lean_obj_res verify_source(lean_obj_arg packed, lean_obj_arg world) {
+    (void)world;
+    const struct foafnaut_legacy_source *source = source_table(packed);
+    int32_t status = source->verify(source->context);
+    lean_dec(packed);
+    if (status != FOAFNAUT_GUEST_OK) return guest_fail("legacy pod changed while reading");
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+int64_t web_guest_state_import_deno(struct web_guest_state *state,
+    const struct foafnaut_legacy_source *source, const char *key,
+    const char *host, const char *token, uint64_t pid, uint64_t seconds) {
+    if (!state || !source || source->abi != FOAFNAUT_GUEST_HOST_ABI || !source->context ||
+        !source->take_lease || !source->read || !source->verify ||
+        !host || strnlen(host, 257) > 256 || !token || strnlen(token, 129) > 128 ||
+        (key && strnlen(key, 129) > 128)) return -1;
+    lean_object *key_option = lean_box(0);
+    if (key) {
+        key_option = lean_alloc_ctor(1, 1, 0);
+        lean_ctor_set(key_option, 0, lean_mk_string(key));
+    }
+    lean_inc(state->profile);
+    lean_object *result = web_guest_state_import_deno_lean(state->profile,
+        callback((void *)take_source, 4, source), callback((void *)read_source, 4, source),
+        callback((void *)verify_source, 2, source), key_option,
+        lean_mk_string(host), lean_mk_string(token), pid, seconds);
+    int64_t count = -1;
+    if (lean_io_result_is_ok(result)) {
+        uint64_t value = lean_unbox_uint64(lean_io_result_get_value(result));
+        if (value <= 4096) count = (int64_t)value;
+    }
+    lean_dec(result);
+    return count;
 }
 
 void web_guest_state_close(struct web_guest_state *state) {

@@ -71,6 +71,9 @@ if [ "\$#" -eq 0 ]; then set -- --browser; fi
 if [ "\$#" -eq 1 ] && [ "\$1" = --version ]; then
   exec "\$bundle/foafnaut-native-desktop" "\$bundle/libweb-render.$extension" --version
 fi
+if [ "\$#" -eq 2 ] && [ "\$1" = --import-legacy-pod ]; then
+  exec "\$bundle/foafnaut-native-desktop" "\$bundle/libweb-render.$extension" "\$@"
+fi
 exec "\$bundle/foafnaut-native-desktop" "\$bundle/libweb-render.$extension" --window "\$bundle/libnative-window.$extension" "\$@"
 LAUNCHER
 chmod 755 "$stage/foafnaut"
@@ -120,6 +123,9 @@ frameworks="$(dirname -- "$macos")/Frameworks"
 if [ "$#" -eq 0 ]; then set -- --browser; fi
 if [ "$#" -eq 1 ] && [ "$1" = --version ]; then
   exec "$macos/foafnaut-native-desktop" "$frameworks/libweb-render.dylib" --version
+fi
+if [ "$#" -eq 2 ] && [ "$1" = --import-legacy-pod ]; then
+  exec "$macos/foafnaut-native-desktop" "$frameworks/libweb-render.dylib" "$@"
 fi
 exec "$macos/foafnaut-native-desktop" "$frameworks/libweb-render.dylib" \
   --window "$frameworks/libnative-window.dylib" "$@"

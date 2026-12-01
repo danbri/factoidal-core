@@ -1,5 +1,8 @@
 //! Native ownership of a private Lean Guest handle and its Rust file leases.
-use foafnaut_native_desktop::{guest_files::GuestFiles, guest_host::GuestHost};
+use foafnaut_native_desktop::{
+    guest_files::{GuestFiles, LegacyPodSource},
+    guest_host::{GuestHost, LegacySourceHost},
+};
 use serde_json::Value;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::fs::File;
@@ -13,6 +16,15 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Open = unsafe extern "C" fn(*const GuestHost<'_>, *const u8, usize, u64) -> *mut c_void;
 type Call = unsafe extern "C" fn(*mut c_void, *const c_char, u64, u64) -> *mut c_char;
 type Import = unsafe extern "C" fn(*mut c_void, *const c_char, u64) -> i32;
+type ImportDeno = unsafe extern "C" fn(
+    *mut c_void,
+    *const LegacySourceHost<'_>,
+    *const c_char,
+    *const c_char,
+    *const c_char,
+    u64,
+    u64,
+) -> i64;
 type Free = unsafe extern "C" fn(*mut c_void);
 
 pub(crate) struct GuestProfile {
@@ -71,6 +83,55 @@ impl GuestProfile {
             }
         }
         Ok(state)
+    }
+
+    pub(crate) fn import_deno(
+        &self,
+        library: &Library,
+        mut source: LegacyPodSource,
+        key: Option<&str>,
+    ) -> Result<usize> {
+        source.distinct_from(&self._files)?;
+        // SAFETY: the native renderer exports this exact C signature.
+        let import = unsafe {
+            std::mem::transmute::<*mut c_void, ImportDeno>(
+                library.symbol(c"web_guest_state_import_deno")?.as_ptr(),
+            )
+        };
+        let mut host = [0u8; 256];
+        // SAFETY: the array is a valid writable buffer of the supplied size.
+        if unsafe { libc::gethostname(host.as_mut_ptr().cast(), host.len()) } != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let host = CStr::from_bytes_until_nul(&host)?;
+        host.to_str()?;
+        let mut nonce = [0; 24];
+        GuestFiles::entropy(&mut nonce)?;
+        use std::fmt::Write as _;
+        let mut token = String::with_capacity(2 * nonce.len());
+        for byte in nonce {
+            write!(token, "{byte:02x}")?;
+        }
+        let token = CString::new(token)?;
+        let key = key.map(CString::new).transpose()?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        let source = LegacySourceHost::from_source(&mut source);
+        // SAFETY: the bridge borrows this source lease and inputs for one
+        // synchronous serial call. Nothing from this table enters the profile.
+        let count = unsafe {
+            import(
+                self.state.as_ptr(),
+                &source,
+                key.as_ref().map_or(std::ptr::null(), |key| key.as_ptr()),
+                host.as_ptr(),
+                token.as_ptr(),
+                std::process::id().into(),
+                now,
+            )
+        };
+        usize::try_from(count).map_err(|_| {
+            "Legacy import refused. Check the source is closed, readable and uses the supplied key.".into()
+        })
     }
 
     pub(crate) fn request(&self, request: Value) -> Result<Value> {

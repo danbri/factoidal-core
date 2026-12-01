@@ -184,3 +184,73 @@ fn installed_guest_persists_through_the_privileged_lease() -> Result<()> {
         Ok(())
     })
 }
+
+#[test]
+#[ignore = "set FOAFNAUT_TEST_ENGINE and FOAFNAUT_LEGACY_PODS to the package and four synthetic 0.38.1 pods"]
+fn installed_guest_imports_legacy_pods_only_on_request() -> Result<()> {
+    use std::process::Command;
+
+    fn copy_pod(source: &Path, destination: &Path) -> std::io::Result<()> {
+        fs::DirBuilder::new().mode(0o700).create(destination)?;
+        for entry in fs::read_dir(source)? {
+            let entry = entry?;
+            let target = destination.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                copy_pod(&entry.path(), &target)?;
+            } else {
+                fs::copy(entry.path(), target)?;
+            }
+        }
+        Ok(())
+    }
+
+    let engine = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing package engine")?;
+    let input = PathBuf::from(
+        std::env::var_os("FOAFNAUT_LEGACY_PODS").ok_or("missing synthetic pod fixtures")?,
+    );
+    let fixture = Fixture::new()?;
+    for name in [
+        "files-clear",
+        "files-sealed",
+        "snapshot-clear",
+        "snapshot-sealed",
+    ] {
+        let source = fixture.0.join(name);
+        copy_pod(&input.join(name).join("pod"), &source)?;
+        let profile = fixture.0.join(format!("state-{name}"));
+        let run = |key: Option<&str>| -> Result<std::process::Output> {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_foafnaut-native-desktop"));
+            command
+                .arg(&engine)
+                .arg("--import-legacy-pod")
+                .arg(&source)
+                .env("FOAFNAUT_STATE_DIR", &profile)
+                .env_remove("FOAFNAUT_NO_STATE")
+                .env_remove("FACTOIDAL_LWS_KEY");
+            if let Some(key) = key {
+                command.env("FACTOIDAL_LWS_KEY", key);
+            }
+            Ok(command.output()?)
+        };
+        let marker = source.join("lws.lock");
+        fs::write(&marker, b"busy")?;
+        assert!(!run(None)?.status.success(), "{name}: busy source admitted");
+        assert_eq!(fs::read(&marker)?, b"busy");
+        fs::remove_file(&marker)?;
+        let key = "21".repeat(32);
+        let key = name.ends_with("-sealed").then_some(key.as_str());
+        if key.is_some() {
+            assert!(!run(None)?.status.success(), "{name}: missing key admitted");
+            assert!(!marker.exists());
+        }
+        let imported = run(key)?;
+        assert!(imported.status.success(), "{name}: {:?}", imported);
+        assert!(String::from_utf8(imported.stdout)?.contains("Imported 5 profile resources"));
+        assert!(!marker.exists());
+        let repeated = run(key)?;
+        assert!(repeated.status.success(), "{name}: {:?}", repeated);
+        assert!(String::from_utf8(repeated.stdout)?.contains("Imported 0 profile resources"));
+        assert!(!marker.exists());
+    }
+    Ok(())
+}

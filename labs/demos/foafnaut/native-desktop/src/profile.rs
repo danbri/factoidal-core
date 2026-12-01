@@ -12,6 +12,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use foafnaut_native_desktop::guest_files::LegacyPodSource;
 use serde_json::{Value, json};
 
 use crate::{engine::Session, guest_profile::GuestProfile};
@@ -74,6 +75,17 @@ impl ProfileStore {
             .map_err(|error| format!("Guest profile unavailable. Previous data kept: {error}"))
         });
         opened.as_ref().map_err(|error| error.clone().into())
+    }
+
+    pub fn import_legacy_deno(
+        &self,
+        page: &Session<'_>,
+        path: &Path,
+        key: Option<&str>,
+    ) -> Result<usize> {
+        let source = LegacyPodSource::open(path)?;
+        self.guest(page)?
+            .import_deno(page.native_library(), source, key)
     }
 
     pub fn transact(&self, page: &mut Session<'_>, mut request: Value) -> Result<Value> {
