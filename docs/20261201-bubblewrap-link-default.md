@@ -5,7 +5,7 @@ covers page pointer events and default actions. BubbleWrap used to start native
 navigation on release before the page script received its click. BubblePopJS now
 returns a one-shot `clickDefault` reply. The existing default link action for a
 scripted primary click, including a link opened in a new tab, waits for that
-reply. A form navigation received in the same turn takes precedence. A page
+reply. An admitted form navigation from the same turn takes precedence. A page
 without a script session continues along its existing link path.
 
 `PageEvents.Engine.releaseClick_default` states the relation between the
