@@ -38,6 +38,15 @@ structure FileHost where
   apply : Files.Plan → IO Unit
   entropy : (bytes : Nat) → IO ByteArray
 
+/-- The native callback ABI's closed file-plan row. -/
+abbrev CallbackRow := String × String × Nat × Nat × Nat
+
+def callbackRow : Files.FileOp → CallbackRow
+  | .write path temp offset length => (path, temp, 1, offset, length)
+  | .append path offset length => (path, "", 2, offset, length)
+  | .remove path => (path, "", 3, 0, 0)
+  | .rename source destination => (source, destination, 4, 0, 0)
+
 private inductive Phase
   | ready
   | busy
