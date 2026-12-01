@@ -585,6 +585,36 @@ private def sheetA := importedSheet "https://e.test/p/a.css" "@import 'sub/b.css
 #guard importSize [("imported",.array [sheetA])] == some 30
 -- the nested sheet comes before the sheet that imports it: a.css's 30px is the later rule
 #guard importSize [("imported",.array [sheetA,importedSheet "https://e.test/p/sub/b.css" "p{font-size:40px}"])] == some 30
+-- A redirected import keeps its requested URL as the lookup key. Nested imports, image
+-- and font URLs use their own final response URLs. The parent still wins the cascade.
+private def redirectSheetA := json [("url",.string "https://e.test/p/a.css"),
+  ("responseUrl",.string "https://e.test/bundle/a.css"),
+  ("source",.string "@import 'nested/b.css'; p{font-size:31px;background-image:url(parent.png)}")]
+private def redirectSheetB := json [("url",.string "https://e.test/bundle/nested/b.css"),
+  ("responseUrl",.string "https://e.test/assets/b.css"),
+  ("source",.string ("@import '/p/a.css'; @import '/bundle/a.css'; " ++
+    "@font-face{font-family:Fixture;src:url(face.woff2)} p{font-size:41px;background-image:url(child.png)}"))]
+private def redirectImports : List (String × JSON.Json) := [("imported",.array [redirectSheetA,redirectSheetB])]
+#guard importsOf [("imported",.array [redirectSheetA])] ==
+  some (.array [json [("url",.string "https://e.test/bundle/nested/b.css")]])
+#guard importsOf redirectImports == none
+#guard importSize redirectImports == some 31
+#guard WebDocument.backgroundImageRequests importDOM "https://e.test/p/" (importRequest redirectImports) ==
+  ["https://e.test/bundle/parent.png", "https://e.test/assets/child.png"]
+#guard (WebDocument.fontFaces importDOM (importRequest redirectImports)).toOption.map
+  (·.map (·.sources)) == some #[["https://e.test/assets/face.woff2"]]
+#guard (WebDocument.importedSheets (json [("imported",.array [json [("url",.string "a.css"),
+  ("source",.string ""),("responseUrl",.number "5")]])])).toOption.isNone
+-- A top-level linked sheet carries its own final URL and recovers the requested alias
+-- from the link. A back-edge to either alias does not open another request.
+private def linkedRedirectDOM := DOM.parseHtmlDocument "<link id=sheet rel=stylesheet href='a.css'><p>A</p>"
+private def linkedRedirectOptions (dom : DOM.Dom) : JSON.Json :=
+  let id := (dom.getElementById 0 "sheet").getD 0
+  importRequest [("resources",.array [json [("nodeId",.number (toString id)),
+    ("url",.string "https://e.test/bundle/a.css"),
+    ("source",.string "@import '/p/a.css'; @import '/bundle/a.css'; @import 'nested/b.css';")]])]
+#guard WebDocument.importsLacking linkedRedirectDOM "https://e.test/p/" (linkedRedirectOptions linkedRedirectDOM) ==
+  ["https://e.test/bundle/nested/b.css"]
 -- an imported sheet that takes the document's sheets past 8 MiB (here 5 MiB of the page's own
 -- sheet and an import of 3.5 MiB; imports alone stop at 4 MiB, `importedSheets`) is left out
 -- and reported (issue 865)
