@@ -5,10 +5,11 @@ use std::fmt::Write as _;
 use std::fs::OpenOptions;
 use std::io::Read as _;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -42,10 +43,82 @@ struct Resource {
     src: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Image {
     key: String,
     url: String,
+}
+
+#[derive(Deserialize)]
+struct ImagePhase {
+    generation: u64,
+    requests: Vec<Image>,
+}
+
+struct ImagePlan {
+    owner: network::DocumentOwner,
+    requests: Vec<Image>,
+    remaining: usize,
+    timeout: Duration,
+}
+
+pub struct LateImages<'engine> {
+    owner: network::DocumentOwner,
+    requests: std::vec::IntoIter<Image>,
+    remaining: usize,
+    deadline: Instant,
+    active: Option<(String, network::ImageTransfer<'engine>)>,
+}
+
+impl<'engine> LateImages<'engine> {
+    pub fn in_flight(&self) -> bool {
+        self.active.is_some()
+    }
+
+    /// Drive only one image at a time. A bounded background worker owns all
+    /// late image sockets and never queues ahead of a stylesheet.
+    pub fn advance(
+        &mut self,
+        session: &mut Session<'engine>,
+        generation: u64,
+        document: &mut Document,
+        context: &mut Context<'_>,
+    ) -> (bool, bool) {
+        if !self.owner.matches(session, generation) {
+            return (false, false);
+        }
+        if self.active.is_none() {
+            if self.remaining == 0 || Instant::now() >= self.deadline {
+                return (false, false);
+            }
+            let Some(image) = self.requests.next() else {
+                return (false, false);
+            };
+            let transfer = network::ImageTransfer::start(
+                session,
+                generation,
+                &image.url,
+                &document.url,
+                self.remaining.min(SOURCE_LIMIT as usize),
+                self.deadline,
+            );
+            if let Ok(transfer) = transfer {
+                self.active = Some((image.key, transfer));
+            }
+        }
+        let mut changed = false;
+        if let Some((_, transfer)) = &mut self.active {
+            let Poll::Ready(result) = transfer.advance(session, generation, context) else {
+                return (true, false);
+            };
+            let (key, _) = self.active.take().expect("active image transfer");
+            if let Ok(fetched) = result {
+                self.remaining -= fetched.bytes.len();
+                changed = document.install_image(session, &key, &fetched.bytes);
+            }
+        }
+        (self.requests.len() != 0, changed)
+    }
 }
 
 #[derive(Deserialize)]
@@ -63,57 +136,40 @@ pub struct Description {
     pub scripts: u64,
     pub has_form: bool,
     pub tab_title: String,
+    pub icon_url: Option<String>,
 }
 
-pub struct Document {
-    pub html: Cow<'static, str>,
-    pub url: Cow<'static, str>,
-    encoding: String,
-    stylesheets: Vec<Value>,
-    stylesheet_failures: Vec<Value>,
-    imported_stylesheets: Vec<Value>,
-    pub scripts: Vec<Value>,
-    pub remote: bool,
-    pub base_url: String,
-    images: Vec<Value>,
-    web_fonts: Vec<Value>,
-    description: Option<Description>,
-    image_viewport: Option<Viewport>,
+/// A native selection. The saved URL identifies this exact path in history.
+#[derive(Clone)]
+pub struct LocalFile {
+    path: PathBuf,
+    url: String,
 }
 
-impl Document {
-    pub fn embedded(html: &'static str, url: &'static str) -> Document {
-        Document {
-            html: Cow::Borrowed(html),
-            url: Cow::Borrowed(url),
-            encoding: String::from("UTF-8"),
-            stylesheets: Vec::new(),
-            stylesheet_failures: Vec::new(),
-            imported_stylesheets: Vec::new(),
-            scripts: Vec::new(),
-            remote: false,
-            base_url: String::new(),
-            images: Vec::new(),
-            web_fonts: Vec::new(),
-            description: None,
-            image_viewport: None,
-        }
-    }
-
-    pub fn internal(html: String, url: String) -> Document {
-        Document {
-            html: Cow::Owned(html),
-            url: Cow::Owned(url),
-            ..Self::embedded("", "")
-        }
-    }
-
-    pub fn open(engine: &Engine, path: &Path) -> Result<Document> {
+impl LocalFile {
+    pub fn select(path: &Path) -> Result<Self> {
         let path = path.canonicalize()?;
+        // Convert OS path bytes to a file URL before passing it to Lean.
+        let mut url = String::from("file://");
+        for &byte in path.as_os_str().as_encoded_bytes() {
+            if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+                url.push(char::from(byte));
+            } else {
+                write!(url, "%{byte:02X}")?;
+            }
+        }
+        Ok(Self { path, url })
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub fn read(&self, engine: &Engine, can_save: bool) -> Result<Document> {
         let mut file = OpenOptions::new()
             .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(&path)?;
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+            .open(&self.path)?;
         let metadata = file.metadata()?;
         if !metadata.is_file() {
             return Err("open a regular HTML file".into());
@@ -130,45 +186,133 @@ impl Document {
         if u64::try_from(decoded.source.len())? > SOURCE_LIMIT {
             return Err("decoded HTML exceeds 16 MiB".into());
         }
+        Ok(Document {
+            base_url: self.url.clone(),
+            encoding: decoded.encoding,
+            original_source: distinct_source(can_save, bytes, &decoded.source),
+            ..Document::internal(decoded.source, self.url.clone())
+        })
+    }
+}
 
-        // Convert the native absolute path into a file URL before it crosses the
-        // ABI. The engine interprets and resolves the URL.
-        let mut url = String::from("file://");
-        for &byte in path.as_os_str().as_encoded_bytes() {
-            if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
-                url.push(char::from(byte));
-            } else {
-                write!(url, "%{byte:02X}")?;
+// The existing String already owns identical UTF-8 bytes in the common case.
+fn distinct_source(can_save: bool, received: Vec<u8>, decoded: &str) -> Option<Vec<u8>> {
+    (can_save && received != decoded.as_bytes()).then_some(received)
+}
+
+pub struct Document {
+    pub html: Cow<'static, str>,
+    pub url: Cow<'static, str>,
+    encoding: String,
+    original_source: Option<Vec<u8>>,
+    stylesheets: Vec<Value>,
+    stylesheet_failures: Vec<Value>,
+    imported_stylesheets: Vec<Value>,
+    pub scripts: Vec<Value>,
+    pub remote: bool,
+    pub base_url: String,
+    // Present only on the Lean-generated confirmation, even after its open is consumed.
+    outside_confirmation: Option<bool>,
+    response_headers: Vec<(String, String)>,
+    images: Vec<Value>,
+    web_fonts: Vec<Value>,
+    description: Option<Description>,
+    image_viewport: Option<Viewport>,
+    startup_plan: Option<Value>,
+    late_image_plan: Option<ImagePlan>,
+}
+
+impl Document {
+    pub fn script_response_headers(&self, request: &mut Value) {
+        // These are raw field values from the final response. Lean parses
+        // the combined fields and decides the policies they express.
+        for (name, field) in [
+            ("content-security-policy", "csp"),
+            ("content-security-policy-report-only", "cspReportOnly"),
+            ("referrer-policy", "referrerPolicy"),
+        ] {
+            let values = self
+                .response_headers
+                .iter()
+                .filter(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+                .collect::<Vec<_>>();
+            if !values.is_empty() {
+                request[field] = json!(values.join(", "));
             }
         }
-        Ok(Document {
-            html: Cow::Owned(decoded.source),
-            url: Cow::Owned(url),
-            encoding: decoded.encoding,
+    }
+
+    pub fn embedded(html: &'static str, url: &'static str) -> Document {
+        Document {
+            html: Cow::Borrowed(html),
+            url: Cow::Borrowed(url),
+            encoding: String::from("UTF-8"),
+            original_source: None,
             stylesheets: Vec::new(),
             stylesheet_failures: Vec::new(),
             imported_stylesheets: Vec::new(),
             scripts: Vec::new(),
             remote: false,
             base_url: String::new(),
+            outside_confirmation: None,
+            response_headers: Vec::new(),
             images: Vec::new(),
             web_fonts: Vec::new(),
             description: None,
             image_viewport: None,
-        })
+            startup_plan: None,
+            late_image_plan: None,
+        }
+    }
+
+    pub fn internal(html: String, url: String) -> Document {
+        Document {
+            html: Cow::Owned(html),
+            url: Cow::Owned(url),
+            ..Self::embedded("", "")
+        }
+    }
+
+    pub fn outside_page(html: String, url: String) -> Self {
+        Self {
+            outside_confirmation: Some(true),
+            ..Self::internal(html, url)
+        }
+    }
+
+    pub fn outside_confirmation(&self) -> Option<(&str, bool)> {
+        self.outside_confirmation
+            .map(|ready| (self.url.as_ref(), ready))
+    }
+
+    pub fn dispatch_outside(&mut self, url: &str, open: impl FnOnce(&str) -> bool) -> bool {
+        if self.outside_confirmation() != Some((url, true)) {
+            return false;
+        }
+        self.outside_confirmation = Some(false);
+        open(url)
+    }
+
+    pub fn open(engine: &Engine, path: &Path) -> Result<Document> {
+        LocalFile::select(path)?.read(engine, false)
+    }
+
+    pub fn original_source(&self) -> Option<&[u8]> {
+        self.original_source.as_deref()
     }
 
     pub async fn navigate(
         engine: &Engine,
         session: &mut Session<'_>,
-        url: &str,
-        initiator: &str,
+        request: network::NavigationRequest<'_>,
         background: bool,
         allow_download: bool,
-        image_viewport: Option<Viewport>,
+        window: Option<(Viewport, u64)>,
+        can_save: bool,
     ) -> Result<Navigation<Self>> {
         let fetched =
-            match network::navigation(session, url, initiator, background, allow_download).await? {
+            match network::navigation(session, request, background, allow_download).await? {
                 Navigation::Page(page) => page,
                 Navigation::Download(download) => return Ok(Navigation::Download(download)),
             };
@@ -176,26 +320,43 @@ impl Document {
         if u64::try_from(decoded.source.len())? > SOURCE_LIMIT {
             return Err("decoded HTML exceeds 16 MiB".into());
         }
+        let original_source = distinct_source(can_save, fetched.bytes, &decoded.source);
         let mut document = Document {
             html: Cow::Owned(decoded.source),
             url: Cow::Owned(fetched.url),
             encoding: decoded.encoding,
+            original_source,
             stylesheets: Vec::new(),
             stylesheet_failures: Vec::new(),
             imported_stylesheets: Vec::new(),
             scripts: Vec::new(),
             remote: true,
             base_url: String::new(),
+            outside_confirmation: None,
+            response_headers: fetched.headers,
             images: Vec::new(),
             web_fonts: Vec::new(),
             description: None,
-            image_viewport,
+            image_viewport: window.map(|(viewport, _)| viewport),
+            startup_plan: None,
+            late_image_plan: None,
         };
-        document.load_external(session, background).await?;
+        document
+            .load_external(
+                session,
+                background,
+                window.map(|(_, generation)| generation),
+            )
+            .await?;
         Ok(Navigation::Page(document))
     }
 
-    async fn load_external(&mut self, session: &mut Session<'_>, background: bool) -> Result<()> {
+    async fn load_external(
+        &mut self,
+        session: &mut Session<'_>,
+        background: bool,
+        window_generation: Option<u64>,
+    ) -> Result<()> {
         let inspect = json!({"op":"inspect","url":self.url,"webFontHint":true,"tabTitleHint":true});
         let inspection = self.request(session, &inspect, [1, 1])?;
         self.description = Some(Self::describe_inspection(&inspection)?);
@@ -277,12 +438,35 @@ impl Document {
                     .filter(|image| requested_images.insert(image.key.clone())),
             );
         }
+        let mut late_phase = None;
         if !images.is_empty() {
             let info = session.call("", &json!({"op":"imageInfo"}), [1, 1])?;
             if info["held"].as_u64().is_none() {
                 return Err("engine does not expose held images".into());
             }
-            for image in images.into_iter().take(MAX_RESOURCES) {
+            images.truncate(MAX_RESOURCES);
+            if let Some(generation) = window_generation
+                && remaining != 0
+                && Instant::now() < deadline
+            {
+                let details = self.description.as_ref().ok_or("missing page inspection")?;
+                let mut request = crate::script_plan_request(details.scripts, details.has_form);
+                request["windowImageGeneration"] = json!(generation);
+                request["windowImages"] = json!(images);
+                let mut startup = session.call("", &request, [1, 1])?;
+                if let Some(effect) = startup.get_mut("deferredImages") {
+                    let phase: ImagePhase = serde_json::from_value(effect.take())?;
+                    if phase.generation != generation {
+                        return Err(
+                            "engine returned a different image navigation generation".into()
+                        );
+                    }
+                    late_phase = Some((generation, phase.requests));
+                    images.clear();
+                }
+                self.startup_plan = Some(startup);
+            }
+            for image in images {
                 if remaining == 0 || Instant::now() >= deadline {
                     break;
                 }
@@ -301,19 +485,57 @@ impl Document {
                     continue;
                 };
                 remaining -= fetched.bytes.len();
-                let sha256 = format!("{:x}", Sha256::digest(&fetched.bytes));
-                if session
-                    .load_image(&fetched.bytes, &image.key, &sha256)
-                    .is_ok()
-                {
-                    self.images.push(json!({"key":image.key,"sha256":sha256}));
-                }
+                self.install_image(session, &image.key, &fetched.bytes);
             }
         }
         if inspection["mayHaveWebFonts"] == true {
             self.load_web_fonts(session, deadline, background).await?;
         }
+        if let Some((generation, requests)) = late_phase {
+            self.late_image_plan = Some(ImagePlan {
+                owner: network::DocumentOwner::new(session, generation),
+                requests,
+                remaining,
+                timeout: deadline.saturating_duration_since(Instant::now()),
+            });
+        }
         Ok(())
+    }
+
+    fn install_image(&mut self, session: &mut Session<'_>, key: &str, bytes: &[u8]) -> bool {
+        let sha256 = format!("{:x}", Sha256::digest(bytes));
+        if session.load_image(bytes, key, &sha256).is_err() {
+            return false;
+        }
+        self.images.push(json!({"key":key,"sha256":sha256}));
+        true
+    }
+
+    pub fn startup_plan(&self) -> Option<&Value> {
+        self.startup_plan.as_ref()
+    }
+
+    pub fn presented_images<'engine>(
+        &mut self,
+        session: &Session<'engine>,
+        generation: u64,
+    ) -> Option<LateImages<'engine>> {
+        let ImagePlan {
+            owner,
+            requests,
+            remaining,
+            timeout,
+        } = self.late_image_plan.take()?;
+        if timeout.is_zero() || !owner.matches(session, generation) {
+            return None;
+        }
+        Some(LateImages {
+            owner,
+            requests: requests.into_iter(),
+            remaining,
+            deadline: Instant::now() + timeout,
+            active: None,
+        })
     }
 
     fn resource_text(
@@ -516,6 +738,7 @@ impl Document {
             scripts: Self::count_scripts(reply)?,
             has_form: reply["hasForm"] == true,
             tab_title: tab_title.to_owned(),
+            icon_url: reply["icon"].as_str().map(str::to_owned),
         })
     }
 
@@ -542,6 +765,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn external_confirmation_moves_exact_bytes_once_to_the_os_effect() {
+        const MAIL: &str = "mailto:author@example.org?subject=one%20two";
+        let mut untrusted = Document::internal("<p>Look alike</p>".to_owned(), MAIL.to_owned());
+        assert!(!untrusted.dispatch_outside(MAIL, |_| panic!("untrusted document opened a URL")));
+        let mut confirmed =
+            Document::outside_page("<p>Confirmation</p>".to_owned(), MAIL.to_owned());
+        assert!(!confirmed.dispatch_outside("tel:+441234", |_| panic!("wrong URL was opened")));
+        let mut bytes = Vec::new();
+        assert!(confirmed.dispatch_outside(MAIL, |url| {
+            bytes.extend_from_slice(url.as_bytes());
+            true
+        }));
+        assert_eq!(bytes, MAIL.as_bytes());
+        assert_eq!(confirmed.outside_confirmation(), Some((MAIL, false)));
+        assert!(!confirmed.dispatch_outside(MAIL, |_| panic!("confirmation was replayed")));
+    }
+
+    #[test]
+    fn only_different_sources_are_retained_in_save_capable_documents() {
+        let utf8 = "a".repeat(1024 * 1024);
+        let identical = distinct_source(true, utf8.as_bytes().to_vec(), &utf8);
+        let held = identical.as_ref().map_or(0, Vec::capacity);
+        assert_eq!(held, 0);
+        println!(
+            "1 MiB UTF-8 source held {held} duplicate heap bytes, {} inline bytes",
+            std::mem::size_of_val(&identical)
+        );
+        let legacy = b"<p>Caf\xe9</p>";
+        assert_eq!(distinct_source(false, legacy.to_vec(), "<p>Café</p>"), None);
+        let exact = distinct_source(true, legacy.to_vec(), "<p>Café</p>");
+        assert_eq!(exact.as_deref(), Some(legacy.as_slice()));
+    }
+
+    #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching libweb-render"]
     fn packaged_engine_decodes_resource_bytes_and_reports_missing_scripts() -> Result<()> {
         const HTML: &str = concat!(
@@ -565,7 +822,7 @@ mod tests {
             remote: true,
             ..Document::embedded(HTML, "https://example.test/")
         };
-        pollster::block_on(document.load_external(&mut session, false))?;
+        pollster::block_on(document.load_external(&mut session, false, None))?;
         assert_eq!(document.scripts.len(), 1);
         let viewport = Viewport::unscaled([480, 240]);
         let turn = crate::start_document(&mut session, &document, 3, false, viewport)?
@@ -595,7 +852,7 @@ mod tests {
         let render = json!({"op":"render","url":document.url,"checks":false});
         let size = [480, 240];
         let before = document.request(&mut session, &render, size)?;
-        pollster::block_on(document.load_external(&mut session, false))?;
+        pollster::block_on(document.load_external(&mut session, false, None))?;
         assert_eq!(document.imported_stylesheets.len(), 2);
         assert_eq!(document.imported_stylesheets[0]["url"], OUTER);
         assert_eq!(document.imported_stylesheets[1]["url"], NESTED);
@@ -605,6 +862,125 @@ mod tests {
         );
         let after = document.request(&mut session, &render, size)?;
         assert_ne!(before["data"], after["data"]);
+        Ok(())
+    }
+
+    const IMAGE_HTML: &str = concat!(
+        "<style>img{width:32px;height:32px} p{background:#c0d0e0}</style>",
+        "<p>Image fixture</p><img alt='blue swatch' src='http://127.0.0.1:1/swatch.png'>",
+    );
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_late_images_replace_the_fallback_on_the_owning_document() -> Result<()> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut session = engine.session()?;
+        let mut other = engine.session()?;
+        let mut document = Document {
+            remote: true,
+            ..Document::embedded(IMAGE_HTML, "https://example.test/")
+        };
+        let size = [480, 240];
+        let render = json!({"op":"render","url":document.url,"checks":false});
+        let inspection = document.request(
+            &mut session,
+            &json!({"op":"inspect","url":document.url}),
+            size,
+        )?;
+        let mut requests: Vec<Image> = serde_json::from_value(inspection["images"].clone())?;
+        assert_eq!(requests.len(), 1);
+        // Preserve the inspected external image key and supply deterministic
+        // bytes without opening a socket in this scene-only check.
+        requests[0].url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQCFgAAAGkARElzLOcAAAAAElFTkSuQmCC".to_owned();
+        let generation = 7;
+        document.late_image_plan = Some(ImagePlan {
+            owner: network::DocumentOwner::new(&session, generation),
+            requests,
+            remaining: 4096,
+            timeout: Duration::from_secs(5),
+        });
+        let before = document.request(&mut session, &render, size)?;
+        assert_eq!(document.image_count(), 0);
+        let mut images = document
+            .presented_images(&session, generation)
+            .ok_or("no presented images")?;
+        assert!(document.presented_images(&session, generation).is_none());
+
+        let mut context = Context::from_waker(std::task::Waker::noop());
+        assert_eq!(
+            images.advance(&mut other, generation, &mut document, &mut context),
+            (false, false)
+        );
+        assert_eq!(
+            images.advance(&mut session, generation + 1, &mut document, &mut context),
+            (false, false)
+        );
+        assert_eq!(document.image_count(), 0);
+        assert_eq!(
+            document.request(&mut session, &render, size)?["data"],
+            before["data"]
+        );
+
+        assert_eq!(
+            images.advance(&mut session, generation, &mut document, &mut context),
+            (false, true)
+        );
+        assert_eq!(document.image_count(), 1);
+        let after = document.request(&mut session, &render, size)?;
+        assert_ne!(before["data"], after["data"]);
+        assert_eq!(
+            session.call("", &json!({"op":"imageInfo"}), size)?["held"],
+            1
+        );
+        assert_eq!(other.call("", &json!({"op":"imageInfo"}), size)?["held"], 0);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the exact renderer with deferredImages"]
+    fn packaged_lean_initial_image_plan_keeps_script_form_and_headless_eager() -> Result<()> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut session = engine.session()?;
+        let mut document = Document {
+            remote: true,
+            ..Document::embedded(IMAGE_HTML, "https://example.test/")
+        };
+        pollster::block_on(document.load_external(&mut session, false, Some(4)))?;
+        assert_eq!(document.image_count(), 0);
+        assert!(document.presented_images(&session, 4).is_some());
+
+        for (prefix, generation) in [
+            ("<script>let x = 1</script>", Some(5)),
+            ("<form><input name='x'></form>", Some(6)),
+            ("", None),
+        ] {
+            let mut session = engine.session()?;
+            let mut document = Document {
+                remote: true,
+                ..Document::internal(
+                    format!("{prefix}{IMAGE_HTML}"),
+                    "https://example.test/".to_owned(),
+                )
+            };
+            pollster::block_on(document.load_external(&mut session, false, generation))?;
+            // Lean refuses the fixture's private address in the eager lane.
+            assert_eq!(document.image_count(), 0);
+            assert_eq!(
+                document.startup_plan().map(|plan| &plan["run"]),
+                generation.map(|_| &Value::Bool(true))
+            );
+            assert!(document.late_image_plan.is_none());
+        }
+
+        let mut document = Document {
+            remote: true,
+            ..Document::embedded("<p>No images</p>", "https://example.test/")
+        };
+        pollster::block_on(document.load_external(&mut session, false, Some(7)))?;
+        assert!(document.startup_plan.is_none());
+        assert!(document.late_image_plan.is_none());
         Ok(())
     }
 
@@ -625,6 +1001,7 @@ mod tests {
         document.image_viewport = Some(Viewport {
             size: [2560, 1600],
             backing_scale: 2,
+            text_scale: None,
         });
         let mut resized = json!({});
         Viewport::unscaled([900, 600]).apply_script_layout(&document, &mut resized);

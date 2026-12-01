@@ -10,6 +10,17 @@ after the page's click handlers have had a chance to cancel it. Lean
 also decodes linked CSS and classic-script responses and uses the
 final stylesheet URL for nested imports, backgrounds and fonts.
 
+The native host also carries Lean's decisions for keyboard scrolling,
+text zoom, trackpad history, reopening closed tabs, per-tab favicons,
+page selection, context menus and View Source. The Mac file panels
+support opening selected files and saving the committed source. The
+first frame of a script-free page can precede its images.
+
+The Lean library includes the first JSON-LD and legacy HTML metadata
+extractors and the pinned Schema.org 30.1 context. They preserve valid
+results when a metadata block fails. The proposal for browser controls
+and feedback is tracked in the [metadata worknote](20261201-web-metadata.md).
+
 Plain `foafnaut` selects the installed native release on Apple Silicon.
 `foafnaut --bleeding-edge` selects the local native development build.
 See the [desktop migration checklist](20261130-bubblewrap-desktop-ts-checklist.md)

@@ -266,3 +266,9 @@ int ng_clipboard_write(const char *text) {
 int ng_open_url(const char *text) {
   return text && (!strncasecmp(text, "http://", 7) || !strncasecmp(text, "https://", 8)) && SDL_OpenURL(text) == 0;
 }
+int ng_open_external(const char *text) {
+  if (!text || !window || offscreen_scale || !ng_is_main_thread()) return 0;
+  int supported = !strncasecmp(text, "mailto:", 7) || !strncasecmp(text, "tel:", 4) ||
+    !strncasecmp(text, "sms:", 4);
+  return supported && SDL_OpenURL(text) == 0;
+}

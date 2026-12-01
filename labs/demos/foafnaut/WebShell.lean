@@ -1443,6 +1443,35 @@ def MenuAction.json (a : MenuAction) : JSON.Json :=
     ("rect",.array [n a.rect.1,n a.rect.2.1,n a.rect.2.2.1,n a.rect.2.2.2])] ++
     (match a.text with | some t => [("text",.string t)] | none => []))
 
+/-- Labels and effects for the desktop popup. This uses a temporary shell, so
+dismissing the host popup does not edit or focus the live address field. -/
+def nativePopupItems (s : Shell) (control link : Option String) (selection : Bool) :
+    List (String × String × Option String) :=
+  let menu := if opensMenu control "context" false then
+      some (({s with focused := true}).edit "menu").1
+    else if control.isNone then some (s.openContext link selection) else none
+  menu.toList.flatMap fun openState =>
+    (menuItems openState).filterMap fun name => do
+      let (action,text) ← menuItemAction openState name
+      if ["copy", "copySelection", "openTab", "viewSource"].contains action then
+        some (menuLabel name, action, text)
+      else none
+
+theorem nativePopupItems_other_control (s : Shell) (name : String) (link : Option String) (selection : Bool)
+    (other : name ≠ "address") : nativePopupItems s (some name) link selection = [] := by
+  simp [nativePopupItems, opensMenu, other]
+
+#print axioms nativePopupItems_other_control
+
+#guard nativePopupItems {address := "https://example.test/"} (some "address") none false ==
+  [("Copy address","copy",some "https://example.test/")]
+#guard nativePopupItems {} (some "reload") none true == []
+#guard nativePopupItems {} none none false == [("View source","viewSource",none)]
+#guard nativePopupItems {} none none true == [("View source","viewSource",none),("Copy","copySelection",none)]
+#guard nativePopupItems {} none (some "https://example.test/") true ==
+  [("Open link in new tab","openTab",some "https://example.test/"),
+   ("Copy link address","copy",some "https://example.test/"),("Copy","copySelection",none)]
+
 /-- The menu commands that act on the address bar when it has the focus. -/
 def addressCommands : List String := ["copy","selectAll","cut","paste","undo","redo"]
 
@@ -1553,6 +1582,18 @@ def routeAddress (site : WebRoute.Site) (base input : String) (search : String :
     | .outside address => .system address
     | other => other
 
+/-- A typed desktop address can display a confirmation. Web addresses remain internal. -/
+def nativeRouteAddress (site : WebRoute.Site) (base input search : String) : WebRoute.Route :=
+  match WebRoute.nativeOutside input with
+  | some url => .outside url
+  | none => match routeAddress site base input search with
+    | .system url => WebRoute.route {} "" url
+    | r => r
+
+#guard nativeRouteAddress {} "" "mailto:a@example.org" "" == .outside "mailto:a@example.org"
+#guard nativeRouteAddress {} "" ":open mailto:a@example.org" "" == .outside "mailto:a@example.org"
+#guard nativeRouteAddress {} "" ":open https://example.org" "" == .navigate "https://example.org/"
+
 /-- The answer of the op `shellRoute` (docs/web/hub/foafnaut/link-route.mjs). -/
 def routeJson : WebRoute.Route → JSON.Json
   | .page name url => .object [("route",.string "page"),("name",.string name),("url",.string url)]
@@ -1565,14 +1606,20 @@ def routeJson : WebRoute.Route → JSON.Json
 
 /-- Built-in pages provided by the native desktop renderer. -/
 def desktopPageName (url : String) : Option String :=
-  ["settings", "bookmarks", "history", "about"].find? (fun page => url == WebRoute.pageURL {} page)
+  match ["settings", "bookmarks", "history", "about", "source"].find? (fun page => url == WebRoute.pageURL {} page) with
+  | some page => some page
+  | none =>
+    if url.startsWith "foafnaut:search" && (WebRoute.searchArgument url).isSome then some "search" else none
 
 #guard desktopPageName "foafnaut:about" == some "about"
+#guard desktopPageName "foafnaut:search/lean+browser" == some "search"
+#guard desktopPageName "foafnaut:source" == some "source"
+#guard desktopPageName "https://example.test/foafnaut:settings" == none
 
 def desktopPageFields (url : String) : List (String × JSON.Json) :=
   match desktopPageName url with
   | some name => [("page", .string name)]
-  | none => []
+  | none => if WebRoute.nativeOutside url == some url then [("page", .string "outside")] else []
 
 /-- The window's initial address is supplied by its trusted launcher. -/
 def desktopHomeRoute (home : String) : Option WebRoute.Route :=
@@ -1624,7 +1671,8 @@ private def desktopTlsChoices (available : Net.TlsSetting.Availability) : String
 /-- Settings for the native renderer. Lean supplies the selected TLS choice and
 the choices offered by the reported transport capabilities. -/
 def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Bool)
-    (theme : String) (choices : List (String × String)) (storageRootForm : Bool := false) : String :=
+    (theme : String) (choices : List (String × String)) (storageRootForm : Bool := false)
+    (searchChoices : String := "") : String :=
   let appearance := if profile then
     let links := choices.map fun (id,label) =>
       if id == theme then s!"<strong aria-current=\"true\">{label}</strong>"
@@ -1649,7 +1697,8 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   desktopTlsChoices available ++
   "<p>The Lean TLS choices require entering <code>" ++ Net.TlsSetting.confirmText ++ "</code>.</p>" ++
   "<label>Lean TLS confirmation <input type=\"text\" disabled></label></fieldset>" ++
-  "<!--foafnaut:tor-note--><p>Tor is off in this build.</p>" ++ storage ++ browsingData ++ "</main></html>"
+  "<!--foafnaut:tor-note--><p>Tor is off in this build.</p>" ++ storage ++ browsingData ++
+  searchChoices ++ "</main></html>"
 
 #guard (desktopSettingsHTML {nativeRustls := true} true "next" []).contains "href=\"foafnaut:bookmarks\""
 #guard !(desktopSettingsHTML {nativeRustls := true} false "next" []).contains "href=\"foafnaut:history\""
@@ -1756,15 +1805,30 @@ private def sourceLine (line : String) : String :=
 
 /-- A page that shows a source as text. The kind says what the source is. -/
 def sourcePage (kind url source : String) : String :=
-  let shown := String.ofList (source.toList.take sourceLimit)
-  let cut := if source.length > sourceLimit
-    then s!"<h2>Shown: the first {sourceLimit} of {source.length} characters</h2>" else ""
+  let shown := (source.take sourceLimit).toString
+  let length := source.length
+  let cut := if length > sourceLimit
+    then s!"<h2>Shown: the first {sourceLimit} of {length} characters</h2>" else ""
   let name := ((url.splitOn "/").getLast?).getD url
   "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>" ++ escapeText (kind ++ ": " ++ name) ++
   "</title><style>body{font-family:sans-serif;margin:12px;font-size:12px;line-height:16px;color:#203040;background:#f4f4ee}" ++
   "h1{margin:0;padding-bottom:8px;font-size:14px;line-height:20px;color:#a0186a}h2{margin:0;padding-bottom:8px;font-size:12px;color:#a0186a}p{margin:0}</style></head><body><h1>" ++
   escapeText (kind ++ " of " ++ url) ++ "</h1>" ++ cut ++
   String.join ((shown.splitOn "\n").map sourceLine) ++ "</body></html>"
+
+/-- View Source is prepared from the current document, in a dedicated local tab. -/
+def nativeSourceView (active count : Nat) (url source : String) : Option (WebHistory.TabChange × String) :=
+  (WebHistory.openTab active count true).map fun change => (change, sourcePage "Source" url source)
+
+theorem nativeSourceView_atLimit (active count : Nat) (url source : String)
+    (full : WebHistory.tabLimit ≤ count) : nativeSourceView active count url source = none := by
+  simp [nativeSourceView, WebHistory.openTab_atLimit active count full]
+
+#print axioms nativeSourceView_atLimit
+
+#guard (nativeSourceView 0 1 "https://example.test/" "<script>bad()</script>").any fun (change, html) =>
+  change == .openTab 1 && (html.splitOn "&lt;script&gt;bad()&lt;/script&gt;").length == 2
+#guard desktopPageName "foafnaut:source" == some "source"
 
 /-! ### The browser's own pages for words and for other programs
 

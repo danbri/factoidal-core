@@ -7,23 +7,77 @@ pub const STORAGE_ROOT_FORM: bool = false;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-pub fn read_theme(page: &mut Session<'_>, profile: Option<&ProfileStore>) -> Value {
-    let Some(profile) = profile else {
-        return Value::Null;
-    };
-    match profile.transact(page, json!({"action":"themeRead"})) {
-        Ok(mut answer) => answer["shell"]["theme"].take(),
-        Err(error) => {
-            eprintln!("Foafnaut could not read the chrome theme: {error}");
-            Value::Null
+#[derive(Default)]
+pub struct Preferences {
+    pub theme: Value,
+    pub search: String,
+}
+
+#[derive(Clone, Copy)]
+pub struct TextZoom {
+    pub percent: u64,
+    pub unit: u64,
+}
+
+impl TextZoom {
+    pub fn on_screen(self, page: &mut Session<'_>, scale: u32) -> Result<u64> {
+        let unit = u64::from(scale) * 100;
+        if self.unit == unit {
+            return Ok(self.percent);
+        }
+        let answer = page.call(
+            "",
+            &json!({"op":"restoreTextZoom","textScalePercent":self.percent,
+                "textZoomUnit":self.unit,"zoomUnit":unit}),
+            [1, 1],
+        )?;
+        answer["textScalePercent"]
+            .as_u64()
+            .ok_or_else(|| "missing Lean text zoom".into())
+    }
+
+    pub fn save(self, page: &mut Session<'_>, profile: Option<&ProfileStore>) {
+        if let Some(profile) = profile
+            && let Err(error) = profile.transact(
+                page,
+                json!({"action":"textZoom","textZoom":self.percent,"textZoomUnit":self.unit}),
+            )
+        {
+            eprintln!("Foafnaut could not save the text zoom: {error}");
         }
     }
 }
 
-pub fn source(page: &mut Session<'_>, profile: bool, theme: &Value) -> Result<String> {
+pub fn read_window(
+    page: &mut Session<'_>,
+    profile: Option<&ProfileStore>,
+) -> (Preferences, Option<TextZoom>) {
+    let Some(profile) = profile else {
+        return (Preferences::default(), None);
+    };
+    match profile.transact(page, json!({"action":"desktopSettingsRead"})) {
+        Ok(mut answer) => {
+            let zoom = answer["textZoom"]
+                .as_u64()
+                .zip(answer["textZoomUnit"].as_u64())
+                .map(|(percent, unit)| TextZoom { percent, unit });
+            let preferences = Preferences {
+                theme: answer["shell"]["theme"].take(),
+                search: answer["search"].as_str().unwrap_or_default().to_owned(),
+            };
+            (preferences, zoom)
+        }
+        Err(error) => {
+            eprintln!("Foafnaut could not read browser settings: {error}");
+            (Preferences::default(), None)
+        }
+    }
+}
+
+pub fn source(page: &mut Session<'_>, profile: bool, preferences: &Preferences) -> Result<String> {
     let mut answer = page.call(
         "",
-        &json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":profile,"theme":theme,
+        &json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":profile,"theme":preferences.theme,"search":preferences.search,
             "storageRootForm":STORAGE_ROOT_FORM}),
         [1, 1],
     )?;
@@ -36,27 +90,34 @@ pub fn source(page: &mut Session<'_>, profile: bool, theme: &Value) -> Result<St
 pub fn apply(
     page: &mut Session<'_>,
     profile: Option<&ProfileStore>,
-    window_theme: &mut Value,
+    preferences: &mut Preferences,
     html: &mut Cow<'static, str>,
     effect: Value,
 ) {
-    let Some(profile) = profile else {
-        return;
-    };
     let refresh = effect["refreshSettings"] == true;
     let result = (|| -> Result<()> {
-        let mut answer = profile.transact(page, effect)?;
-        let theme = answer["shell"]["theme"].take();
-        if !theme.is_string() {
-            return Err("missing Lean chrome theme".into());
+        if let Some(profile) = profile {
+            let mut answer = profile.transact(page, effect)?;
+            let theme = answer["shell"]["theme"].take();
+            if theme.is_string() {
+                preferences.theme = theme;
+            }
+            if let Value::String(search) = answer["search"].take() {
+                preferences.search = search;
+            }
+        } else if effect["action"] == "search"
+            && let Some(search) = effect["argument"].as_str()
+        {
+            preferences.search = search.to_owned();
+        } else {
+            return Ok(());
         }
-        *window_theme = theme;
         if refresh {
-            *html = source(page, true, window_theme)?.into();
+            *html = source(page, profile.is_some(), preferences)?.into();
         }
         Ok(())
     })();
     if let Err(error) = result {
-        eprintln!("Foafnaut could not change the chrome theme: {error}");
+        eprintln!("Foafnaut could not change browser settings: {error}");
     }
 }

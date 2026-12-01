@@ -8,6 +8,8 @@
 - Lean resolves Console toolbar clicks and decides whether a page click can navigate after its event handlers have run.
 - Lean decodes stylesheet and classic-script response bytes and resolves CSS imports and relative URLs against the final stylesheet response.
 - Download outcomes report the saved name or failure in the originating tab's Console.
+- Native browsing adds closed-tab restore, keyboard scrolling, text zoom, trackpad history, selection and context menus, View Source, Open File and Save Page. Script-free pages can present before deferred images arrive.
+- The Lean library adds JSON-LD and legacy HTML metadata extraction with a pinned Schema.org 30.1 context.
 
 ## 0.39.0 (2026-11-30)
 

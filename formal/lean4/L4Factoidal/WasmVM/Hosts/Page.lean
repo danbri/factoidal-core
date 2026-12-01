@@ -159,6 +159,13 @@ theorem ScriptClock.reading_after (c : ScriptClock) (clock k : Nat) (h : c.markS
 
 /-! ### Pointer input and layout reads -/
 
+/-- Result of the dispatched click. The optional link came from the live
+activation element after its listeners ran. -/
+structure ClickDefault where
+  allowed : Bool
+  href : Option String := none
+  deriving Inhabited, Repr
+
 /-- A press, a pointer move waiting for its frame, and the event being dispatched. -/
 structure PointerState where
   /-- The target of the press not yet released, and whether its `pointerdown` was
@@ -179,7 +186,7 @@ structure PointerState where
   keyDefault : Option Bool := none
   /-- Whether the page left a dispatched click's default action available.
   No click gives no result. The host receives it once. -/
-  clickDefault : Option Bool := none
+  clickDefault : Option ClickDefault := none
   /-- A focused disclosure summary that will activate when its Space press is released. -/
   spaceSummary : Option Nat := none
   /-- The touch points on the surface (`WebDriver.Touch`), from the touch pointers. -/

@@ -43,6 +43,8 @@ argument for `start`:
   `Page.Session.pointer`, with a click on release; at most one move in a frame. A host
   that finds no `pointer` in `info` sends `click`. In BubblePopJS the reply includes
   `clickDefault` when a click was dispatched. It is false when the page canceled the click.
+  A release with `presentedLink` also reports `clickHref` if that link was the
+  activation target and still has an href after dispatch.
 - `actions` (BubblePopJS sessions): input of the user as WebDriver's Perform Actions
   (`L4Factoidal.WebDriver.Actions`; W3C WebDriver §15). `actions` is the request's list of
   input sources (key, pointer, wheel, none) with their actions, or `text` is a text to type
@@ -96,6 +98,9 @@ argument for `start`:
   them in `fetches` (`[{id, url, kind}]`, kind `worker` or `script`; and `settle` stops
   there); the embedder fetches them and answers with this action (status 0, a status not
   2xx, or a type that is not JavaScript: a network error), which then runs what is due.
+  With `nativeWorkerScripts:true` and `network:true` in `start`, Lean drives dedicated
+  worker entries and same-origin classic imports through `netRequests`, `net` and
+  `netCancels`. Each worker's imports use its own response policy and source table.
 
 - `net` (`results`: `[{id, status, statusText, url, headers, bodyBase64}]`, optional
   `elapsedMs`): the host's answers to a turn's `netRequests` (a host that sets
@@ -299,6 +304,8 @@ structure Held where
   startParsed : Option (String × String × String × (Array (Nat × String) × Array String × Bool × DOM.Dom)) := none
   /-- The dedicated workers of that session's page (`Hosts.LeanJSWorkers`). -/
   leanWorkers : LeanJSWorkers.Workers := {}
+  /-- The embedder uses the ordinary byte transport for dedicated worker entries. -/
+  nativeWorkerScripts : Bool := false
   /-- The `layout` request of the session's `start`: its layout reads (`Page.Reads.measure`)
   are made anew from it before each action, with the fonts and images held then. -/
   layoutRequest : JSON.Json := .object []
@@ -695,7 +702,11 @@ def pointerInit (request : JSON.Json) : String :=
   let kind := if ["mouse","pen","touch"].contains kind then kind else "mouse"
   let screen := (if fields.any (·.1 == "screenX") then [] else (fields.find? (·.1 == "clientX")).map (fun f => ("screenX",f.2)) |>.toList) ++
     (if fields.any (·.1 == "screenY") then [] else (fields.find? (·.1 == "clientY")).map (fun f => ("screenY",f.2)) |>.toList)
-  (JSON.Json.object (fields ++ screen ++ [("pointerType",.string kind),("isPrimary",.bool true)] ++
+  let modifiers := match natField request "modifiers" with
+    | none => []
+    | some flags => [("shiftKey", .bool (flags.testBit 0)), ("metaKey", .bool (flags.testBit 1)),
+      ("altKey", .bool (flags.testBit 2)), ("ctrlKey", .bool (flags.testBit 3))]
+  (JSON.Json.object (fields ++ screen ++ modifiers ++ [("pointerType",.string kind),("isPrimary",.bool true)] ++
     (if fields.any (·.1 == "pointerId") then [] else [("pointerId",num 1)]))).toString
 
 def boolField (request : JSON.Json) (k : String) : Bool := request.field? k == some (.bool true)
@@ -1249,7 +1260,8 @@ def inputFields (s : LeanJS.Session) : List (String × JSON.Json) :=
   | some b => [("keyDefault", .bool b)]
   | none => []) ++
   (match s.host.pointer.clickDefault with
-  | some b => [("clickDefault", .bool b)]
+  | some click => [("clickDefault", .bool click.allowed)] ++
+    (match click.href with | some href => [("clickHref", .string href)] | none => [])
   | none => [])
 
 /-- The input error and default-action results are reported once. -/
@@ -1365,13 +1377,15 @@ def leanTurn (held : Held) (id : Nat) (before : Before) (a : LeanJSWorkers.Agent
   let page := a.page
   let a := { a with page := default }
   let a := { a with page := undoEnd page }
+  let a := if held.nativeWorkerScripts then LeanJSWorkers.emitEntries a else a
   let (s, loads) := srcdocLoads (·.host) (fun s el src scripts => LeanJS.loadFrame s el src scripts) a.page
   let (s, frames, scan) := match held.leanBase with
     | some base => pumpFrames (leanFrameOps base s.limits fEnt) s held.leanFrames held.frameScan
     | none => (s, held.leanFrames, held.frameScan)
   let workers : List (String × JSON.Json) :=
     if a.w.list.isEmpty && a.w.loads.isEmpty then [] else
-    [("workers", num a.w.list.size)] ++ (if a.w.loads.isEmpty then [] else [("fetches", .array a.w.fetches)])
+    [("workers", num a.w.list.size)] ++
+      (if held.nativeWorkerScripts || a.w.loads.isEmpty then [] else [("fetches", .array a.w.fetches)])
   let view := View.ofLean s
   let view := if a.waits then { view with quiet := false } else view
   -- a start that stopped at its step budget: the rest is due at once
@@ -1453,6 +1467,8 @@ def startEnd (held : Held) (html : String) (request : JSON.Json) (id : Nat) (bas
         leanSession := none
         nextSession := id + 1
         leanWorkers := {}
+        nativeWorkerScripts := request.field? "nativeWorkerScripts" == some (.bool true) &&
+          request.field? "network" == some (.bool true)
         layoutRequest := layoutOf request
         syncCache := #[]
         moduleMemo := #[]
@@ -1612,7 +1628,7 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
     match pointerKind (str request "kind"), natField request "node" with
     | some kind, some node =>
       let press := fun a => if hostPointerActivates kind request then activateLean a (e.loop a).clock else a
-      run fun a => e.pointer (press a) kind node (pointerInit request)
+      run fun a => e.pointer (press a) kind node (pointerInit request) (natField request "presentedLink")
     | _, _ => keep "scriptSession: pointer needs kind (down, move, up, cancel) and node"
   | "key" =>
     -- a key a person pressed in a host (the window, the Hub): its WebDriver key actions
@@ -1716,6 +1732,7 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
     | _, .error e => keep s!"scriptSession: frame: {e}"
     | none, _ => keep "scriptSession: frame needs node"
   | "fetched" =>
+    if held.nativeWorkerScripts then keep "scriptSession: workers use the net transport" else
     let got := match request.field? "results" with
       | some (.array xs) => xs.toArray.filterMap fun x =>
         held.leanWorkers.result ((natField x "id").getD 0) ((natField x "status").getD 0) (str x "url")
@@ -1735,9 +1752,11 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
       let a := if ms == 0 then a else (e.advance a ((e.loop a).clock + ms)).1
       -- the answers to workers' requests go to them (`LeanJSWorkers.giveNet`), the rest to the page
       let all := netResults request
-      let (a, rest) := LeanJSWorkers.giveNet a all
-      let a := if rest.size == all.size then a else LeanJSWorkers.pump a
+      let (a, workerAnswers) := if held.nativeWorkerScripts then LeanJSWorkers.giveEntries a all else (a, all)
+      let (a, rest) := LeanJSWorkers.giveNet a workerAnswers
+      let a := if rest.size == workerAnswers.size then a else LeanJSWorkers.pump a
       let a := { a with page := a.page.setHost (netGiveAll a.page.host rest) }
+      let a := if held.nativeWorkerScripts then LeanJSWorkers.emitEntries a else a
       (e.advance a (e.loop a).clock).1
   | "gpuRead" =>
     run fun a =>

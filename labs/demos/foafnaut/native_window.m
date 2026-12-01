@@ -180,9 +180,9 @@ static NSRect axViewBox(NGAXNode *n) {
   return [content.window convertRectToScreen:[content convertRect:axViewBox(self) toView:nil]];
 }
 - (NSArray *)accessibilityChildren { return self.kids ?: @[]; }
-- (BOOL)isAccessibilityFocused { return self.node == axFocus; }
+- (BOOL)isAccessibilityFocused { return self.node == axFocus && axNodes[@(self.node)] == self; }
 - (BOOL)accessibilityPerformPress {
-  if (!self.canPress || !content) return NO;
+  if (!self.canPress || !content || axNodes[@(self.node)] != self) return NO;
   NSRect r = axFrameBox(self); NSSize size = backingSize(content);
   double x = floor(NSMidX(r)), y = floor(NSMidY(r));
   // An element with no box, or whose centre is not on screen, can not be clicked.
@@ -191,7 +191,7 @@ static NSRect axViewBox(NGAXNode *n) {
   return YES;
 }
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
-  if (selector == @selector(accessibilityPerformPress)) return self.canPress;
+  if (selector == @selector(accessibilityPerformPress)) return self.canPress && axNodes[@(self.node)] == self;
   return [super isAccessibilitySelectorAllowed:selector];
 }
 @end
@@ -428,6 +428,49 @@ int ng_open_url(const char *text) {
     return [[NSWorkspace sharedWorkspace] openURL:url] ? 1 : 0;
   }
 }
+// Pass a confirmed external-program URL to its OS handler.
+int ng_open_external(const char *text) {
+  @autoreleasepool {
+    if (!text || !window || offscreenScale > 0 || !pthread_main_np()) return 0;
+    NSString *value=[NSString stringWithUTF8String:text];
+    NSURL *url=value ? [NSURL URLWithString:value] : nil;
+    NSString *scheme=url.scheme.lowercaseString;
+    if (!scheme || ![@[@"mailto", @"tel", @"sms"] containsObject:scheme]) return 0;
+    return [[NSWorkspace sharedWorkspace] openURL:url] ? 1 : 0;
+  }
+}
+// The popup has no action other than returning the chosen label's position.
+@interface NGPopupChoice : NSObject
+@property(nonatomic) int32_t chosen;
+- (void)choose:(NSMenuItem *)item;
+@end
+@implementation NGPopupChoice
+- (void)choose:(NSMenuItem *)item { self.chosen=(int32_t)item.tag; }
+@end
+
+int32_t ng_popup_menu(int32_t x, int32_t y, const char *const *labels, uint32_t count) {
+  if (!canPresent() || offscreenScale>0 || !labels || count==0 || count>16) return -1;
+  @autoreleasepool {
+    NSSize backing=backingSize(content);
+    NSRect bounds=content.bounds;
+    if (x<0 || y<0 || x>=backing.width || y>=backing.height) return -1;
+    NSPoint local=NSMakePoint(bounds.origin.x+x*bounds.size.width/backing.width,
+                              bounds.origin.y+y*bounds.size.height/backing.height);
+    NGPopupChoice *choice=[NGPopupChoice new];
+    choice.chosen=-1;
+    NSMenu *menu=[[NSMenu alloc] initWithTitle:@""];
+    for (uint32_t i=0;i<count;++i) {
+      if (!labels[i]) return -1;
+      NSString *label=[NSString stringWithUTF8String:labels[i]];
+      if (!label.length) return -1;
+      NSMenuItem *item=[menu addItemWithTitle:label action:@selector(choose:) keyEquivalent:@""];
+      item.target=choice;
+      item.tag=i;
+    }
+    [menu popUpMenuPositioningItem:nil atLocation:local inView:content];
+    return choice.chosen;
+  }
+}
 // File > Open File… and Save Page As…: the system panels. Each answers a path owned by the
 // caller until ng_free, or NULL when the person cancels. Only the host reads or writes it.
 static char *copyPath(NSURL *url) {
@@ -452,7 +495,7 @@ char *ng_open_file_panel(void) {
   }
 }
 char *ng_save_file_panel(const char *name) {
-  if (!pthread_main_np()) return NULL;
+  if (!pthread_main_np() || !window || offscreenScale > 0) return NULL;
   @autoreleasepool {
     NSSavePanel *panel=[NSSavePanel savePanel];
     NSString *value=name ? [NSString stringWithUTF8String:name] : nil;
@@ -728,6 +771,7 @@ int ng_ax_set_tree(const char *json) {
     if (![parsed isKindOfClass:NSDictionary.class]) return -1;
     NSArray *nodes = ((NSDictionary *)parsed)[@"nodes"];
     if (![nodes isKindOfClass:NSArray.class]) return -1;
+    NSDictionary<NSNumber *, NGAXNode *> *reusable = [((NSDictionary *)parsed)[@"retire"] isEqual:@YES] ? nil : axNodes;
     axChrome = axNumber(((NSDictionary *)parsed)[@"top"]); axScroll = axNumber(((NSDictionary *)parsed)[@"scroll"]);
     NSMutableDictionary<NSNumber *, NGAXNode *> *next = [NSMutableDictionary dictionary];
     NSMutableArray<NGAXNode *> *tops = [NSMutableArray array], *path = [NSMutableArray array];
@@ -738,7 +782,7 @@ int ng_ax_set_tree(const char *json) {
       NSDictionary *ax = [d[@"ax"] isKindOfClass:NSDictionary.class] ? d[@"ax"] : @{};
       NSNumber *key = @((int32_t)axNumber(d[@"id"]));
       if (next[key]) continue;
-      NGAXNode *n = axNodes[key] ?: [NGAXNode new];
+      NGAXNode *n = reusable[key] ?: [NGAXNode new];
       n.node = key.intValue;
       n.kids = [NSMutableArray array];
       NSArray *box = [d[@"box"] isKindOfClass:NSArray.class] && [d[@"box"] count] == 4 ? d[@"box"] : nil;
@@ -766,6 +810,7 @@ int ng_ax_set_tree(const char *json) {
       [path addObject:n];
       next[key] = n;
     }
+    if (!reusable) axFocus = -1;
     axTop = tops; axNodes = next;
     NSAccessibilityPostNotification(content, NSAccessibilityLayoutChangedNotification);
     if (focus != axFocus) {

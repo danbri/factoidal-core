@@ -64,6 +64,13 @@ impl ProfileStore {
         Ok(answer)
     }
 
+    pub fn search(&self, page: &mut Session<'_>, mut request: Value) -> Result<Value> {
+        let _lease = self.take_lease()?;
+        request["snapshot"] = json!(self.read()?);
+        request["state"] = json!(true);
+        page.call("", &request, [1, 1])
+    }
+
     pub fn visit(&self, page: &mut Session<'_>, url: &str, title: &str, from: &str) -> Result<()> {
         self.transact(
             page,
@@ -188,6 +195,82 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the renderer with desktop profile search"]
+    fn packaged_engine_searches_the_private_profile_without_writing() -> Result<()> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = crate::engine::Engine::open(std::path::Path::new(&library))?;
+        let mut page = engine.session()?;
+        let profile = TemporaryProfile::create()?;
+        profile
+            .0
+            .visit(&mut page, "https://example.test/steel", "Steel Archive", "")?;
+        profile
+            .0
+            .visit(&mut page, "https://example.test/other", "Unrelated", "")?;
+        let settings = "foafnaut:settings";
+        let provider = "mojeek";
+        let href = "foafnaut:search-engine/mojeek";
+        let denied = page.call(
+            "",
+            &json!({"op":"shellRoute","nativeProfile":true,
+            "document":"https://example.test/steel","base":settings,"href":href}),
+            [1, 1],
+        )?;
+        assert!(denied["preference"].is_null());
+        let trusted = page.call(
+            "",
+            &json!({"op":"shellRoute","nativeProfile":true,
+            "document":settings,"base":settings,"href":href}),
+            [1, 1],
+        )?;
+        assert_eq!(trusted["preference"]["argument"], provider);
+        profile
+            .0
+            .transact(&mut page, trusted["preference"].clone())?;
+        drop(page);
+        let mut page = engine.session()?;
+        let (preferences, _) = crate::settings::read_window(&mut page, Some(&profile.0));
+        assert_eq!(preferences.search, provider);
+        let original = profile.0.read()?;
+        let result = profile.0.search(
+            &mut page,
+            json!({"op":"searchPage","url":"foafnaut:search/steel+archive"}),
+        )?;
+        let source = result["source"].as_str().ok_or("missing search document")?;
+        assert!(source.contains("You typed: steel archive"));
+        assert!(source.contains("Steel Archive"));
+        assert!(!source.contains("Unrelated"));
+        assert!(source.contains("https://www.mojeek.com/search?q=steel+archive"));
+        let chosen = page.call(
+            "",
+            &json!({"op":"shellRoute","document":settings,"base":settings,
+            "address":"steel archive","search":preferences.search}),
+            [1, 1],
+        )?;
+        assert_eq!(
+            chosen["url"],
+            "https://www.mojeek.com/search?q=steel+archive"
+        );
+        let rendered = crate::settings::source(&mut page, true, &preferences)?;
+        assert!(rendered.contains("class=\"chosen\" href=\"foafnaut:search-engine/mojeek\""));
+        assert_eq!(profile.0.read()?, original);
+        let mut session_only = crate::settings::Preferences::default();
+        let mut settings_html = std::borrow::Cow::Borrowed("");
+        crate::settings::apply(
+            &mut page,
+            None,
+            &mut session_only,
+            &mut settings_html,
+            trusted["preference"].clone(),
+        );
+        assert_eq!(session_only.search, provider);
+        assert!(settings_html.contains("class=\"chosen\" href=\"foafnaut:search-engine/mojeek\""));
+        assert!(!settings_html.contains("href=\"foafnaut:history\""));
+        assert_eq!(profile.0.read()?, original);
+        Ok(())
+    }
+
+    #[test]
     fn profile_lock_serializes_the_read_and_atomic_replace() -> Result<()> {
         let profile = TemporaryProfile::create()?;
         let store = &profile.0;
@@ -201,6 +284,33 @@ mod tests {
         drop(lease);
         let _lease = store.take_lease()?;
         assert_eq!(store.read()?, "committed snapshot");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to a native libweb-render with desktopSettingsRead"]
+    fn packaged_engine_restores_explicit_text_zoom_from_the_profile() -> Result<()> {
+        use crate::settings::{TextZoom, read_window};
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = crate::engine::Engine::open(std::path::Path::new(&library))?;
+        let profile = TemporaryProfile::create()?;
+        let store = &profile.0;
+        let mut page = engine.session()?;
+        store.transact(&mut page, json!({"action":"theme","argument":"arcade"}))?;
+        assert!(read_window(&mut page, Some(store)).1.is_none());
+        TextZoom {
+            percent: 265,
+            unit: 200,
+        }
+        .save(&mut page, Some(store));
+        drop(page);
+
+        let mut reopened = engine.session()?;
+        let (preferences, zoom) = read_window(&mut reopened, Some(store));
+        let zoom = zoom.ok_or("missing saved text zoom")?;
+        assert_eq!(preferences.theme, "arcade");
+        assert_eq!(zoom.on_screen(&mut reopened, 2)?, 265);
+        assert_eq!(zoom.on_screen(&mut reopened, 1)?, 132);
         Ok(())
     }
 

@@ -120,15 +120,19 @@ impl DownloadWriter {
 
 struct StagedFile {
     file: File,
-    path: PathBuf,
+    path: Option<PathBuf>,
     directory: PathBuf,
     count: usize,
 }
 
 impl StagedFile {
     fn create(directory: PathBuf) -> io::Result<Self> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
         fs::create_dir_all(&directory)?;
+        Self::create_in(directory)
+    }
+
+    fn create_in(directory: PathBuf) -> io::Result<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         for _ in 0..1000 {
             let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = directory.join(format!(".foafnaut-download-{}-{nonce}", std::process::id()));
@@ -136,7 +140,7 @@ impl StagedFile {
                 Ok(file) => {
                     return Ok(Self {
                         file,
-                        path,
+                        path: Some(path),
                         directory,
                         count: 0,
                     });
@@ -149,9 +153,10 @@ impl StagedFile {
     }
 
     fn publish(&self, name: &str) -> io::Result<PathBuf> {
+        let staged = self.path.as_deref().ok_or_else(no_free_name)?;
         for collision in 0..1000 {
             let path = named_path(&self.directory, name, collision);
-            match fs::hard_link(&self.path, &path) {
+            match fs::hard_link(staged, &path) {
                 Ok(()) => return Ok(path),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
@@ -163,8 +168,25 @@ impl StagedFile {
 
 impl Drop for StagedFile {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        if let Some(path) = &self.path {
+            let _ = fs::remove_file(path);
+        }
     }
+}
+
+/// Commit to the exact path selected and, when needed, confirmed by the OS save panel.
+/// Stage beside the destination so renaming never exposes partial bytes or follows a leaf symlink.
+pub(crate) fn replace_selected_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let directory = path
+        .parent()
+        .filter(|_| path.is_absolute() && path.file_name().is_some())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid save-panel path"))?;
+    let mut staged = StagedFile::create_in(directory.to_owned())?;
+    staged.file.write_all(bytes)?;
+    staged.file.sync_all()?;
+    fs::rename(staged.path.as_deref().ok_or_else(no_free_name)?, path)?;
+    staged.path = None;
+    Ok(())
 }
 
 fn checked_name(name: &str) -> io::Result<()> {
@@ -259,7 +281,7 @@ mod tests {
             let mut pending =
                 DownloadWriter::start(Some(&directory), "data.bin".into(), url.into())?;
             pending.chunk(b"incomplete")?;
-            pending.data.file = File::open(&pending.data.path)?;
+            pending.data.file = File::open(pending.data.path.as_deref().ok_or_else(no_free_name)?)?;
             let error = pending
                 .chunk(b"cannot write to a read-only descriptor")
                 .unwrap_err();

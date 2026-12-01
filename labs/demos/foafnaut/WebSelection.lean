@@ -52,12 +52,21 @@ def Selection.ofClicks (clicks : Nat) (ax ay fx fy : Float) : Selection :=
   | .character => .span ax ay fx fy
   | unit => .spanBy unit ax ay fx fy
 
-/-- Move a selection up, from window coordinates into page coordinates. -/
-def shift (s : Selection) (top : Float) : Selection :=
+/-- The two endpoints may have been sampled at different scroll positions. -/
+def shiftBetween (s : Selection) (anchorTop focusTop : Float) : Selection :=
   match s with
   | .all => .all
-  | .span ax ay fx fy => .span ax (ay-top) fx (fy-top)
-  | .spanBy u ax ay fx fy => .spanBy u ax (ay-top) fx (fy-top)
+  | .span ax ay fx fy => .span ax (ay-anchorTop) fx (fy-focusTop)
+  | .spanBy u ax ay fx fy => .spanBy u ax (ay-anchorTop) fx (fy-focusTop)
+
+/-- Move a selection up, from window coordinates into page coordinates. -/
+def shift (s : Selection) (top : Float) : Selection := shiftBetween s top top
+
+theorem shiftBetween_span (ax ay fx fy anchorTop focusTop : Float) :
+    shiftBetween (.span ax ay fx fy) anchorTop focusTop =
+      .span ax (ay-anchorTop) fx (fy-focusTop) := rfl
+
+#print axioms shiftBetween_span
 
 /-- Layout emits runs in document (logical) order, one for each word or each piece
 of a word at one bidi level. The clusters of a run count characters from the start
@@ -335,6 +344,7 @@ private def wordCells : Array Cell := cellsOf [(0,"Hel"),(0,"lo,"),(8,"big"),(8,
 #guard text wordCells (.spanBy .word 76 4 76 4) == "big"
 #guard text wordCells (.spanBy .word 44 4 44 4) == ","
 #guard text wordCells (.spanBy .word 12 4 76 4) == "Hello, big"
+#guard text wordCells (shiftBetween (.spanBy .word 12 104 76 44) 100 40) == "Hello, big"
 #guard text wordCells (.spanBy .line 76 4 76 4) == "Hello, big world"
 #guard text wordCells (Selection.ofClicks 3 76 4 76 4) == "Hello, big world"
 #guard text wordCells (Selection.ofClicks 1 0 4 19 4) == "He"
@@ -481,6 +491,21 @@ theorem stepDown_shrinks (s : Nat) (h : minPercent < s) : stepDown s < s := by
 /-- The zoom of a link is never below the smallest that layout takes (`scalePercent`). -/
 theorem textZoom_min (ask : ZoomAsk) (percent unit : Nat) : minPercent ≤ textZoom ask percent unit := by
   unfold textZoom unitPercent; omega
+
+/-- Carry an explicit native text zoom onto a screen at another backing scale. -/
+def scaleAtUnit (percent previous next : Nat) : Nat :=
+  max minPercent (percent * next / max 1 previous)
+
+theorem scaleAtUnit_min (percent previous next : Nat) :
+    minPercent ≤ scaleAtUnit percent previous next := Nat.le_max_left _ _
+
+theorem scaleAtUnit_same (percent unit : Nat) (hu : 0 < unit) (hp : minPercent ≤ percent) :
+    scaleAtUnit percent unit unit = percent := by
+  simp [scaleAtUnit, Nat.max_eq_right hu, Nat.mul_div_cancel _ hu, Nat.max_eq_right hp]
+
+#print axioms scaleAtUnit_min
+#print axioms scaleAtUnit_same
+#guard scaleAtUnit 265 200 200 == 265 && scaleAtUnit 265 200 100 == 132
 
 /-- Window command 3 (zoom reset) gives the default text size on a screen of `unit`. -/
 def commandPercent (command percent : Nat) (unit : Nat := 100) : Nat :=

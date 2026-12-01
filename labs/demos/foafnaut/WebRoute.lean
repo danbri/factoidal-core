@@ -164,6 +164,18 @@ def searchSetting (v : String) : String :=
   else if validTemplate v then v
   else ""
 
+/-- Only a typed command or a click on Settings can choose a provider. -/
+def nativeSearchChoice (typed onSettings : Bool) (name argument : String) : Option String :=
+  if name == "search-engine" && (typed || onSettings) then some (searchSetting argument)
+  else none
+
+theorem nativeSearchChoice_untrusted (name argument : String) :
+    nativeSearchChoice false false name argument = none := by
+  simp [nativeSearchChoice]
+
+#guard nativeSearchChoice false true "search-engine" "mojeek" == some "mojeek"
+#guard nativeSearchChoice true false "search-engine" "none" == some ""
+
 /-- The template of a setting, if a search engine is chosen. -/
 def searchTemplate (setting : String) : Option String :=
   if setting.isEmpty then none else
@@ -468,6 +480,19 @@ def builtin (rest : List Char) : Builtin :=
     | some command => .command command (String.ofList argument)
     | none => if name == "help".toList then .page "settings" none else .refuse "this browser has no such page"
 
+/-- The encoded search words in a browser-generated page URL. -/
+def searchArgument (url : String) : Option String :=
+  match analyze "" url with
+  | .ok (.foafnaut rest) =>
+    match builtin rest with
+    | .page "search" argument => some (argument.getD "")
+    | _ => none
+  | _ => none
+
+#guard searchArgument "foafnaut:search/lean+browser" == some "lean+browser"
+#guard searchArgument "foafnaut:search?q=lean+browser" == some "lean+browser"
+#guard searchArgument "https://example.test/foafnaut:search/lean" == none
+
 def Builtin.route (site : Site) (url : String) : Builtin → Route
   | .page name none => .page name (pageURL site name)
   | .page name (some argument) => .page name ("foafnaut:" ++ name ++ "/" ++ argument)
@@ -522,6 +547,46 @@ def route (site : Site) (base href : String) : Route :=
   | .ok target => decide site base target
   | .error reason => .refuse (String.ofList (clean href.toList)) reason
 
+/-- Desktop outside pages are only for the external schemes accepted by `route`.
+An ordinary web address is handled by the desktop's internal browser. -/
+def nativeOutside (url : String) : Option String :=
+  match route {} "" url with
+  | .outside target => some target
+  | _ => none
+
+/-- Authorise an OS open from the exact button on a committed native Outside page.
+The host provides the committed confirmation and the real primary activation. -/
+def nativeOutsideOpen (committed : Option String) (href : String) (activated : Bool) : Option String := do
+  let url ← committed
+  if activated && (url == href) && (nativeOutside url == some url) then some url else none
+
+theorem nativeOutsideOpen_exact (committed : Option String) (href url : String) (activated : Bool)
+    (h : nativeOutsideOpen committed href activated = some url) :
+    committed = some url ∧ href = url ∧ activated = true ∧ nativeOutside url = some url := by
+  cases committed with
+  | none => simp [nativeOutsideOpen] at h
+  | some target =>
+    change (if activated && (target == href) && (nativeOutside target == some target) then
+      some target else none) = some url at h
+    split at h <;> rename_i gate
+    · simp only [Option.some.injEq] at h
+      subst target
+      simp at gate
+      exact ⟨rfl, gate.1.2.symm, gate.1.1, gate.2⟩
+    · contradiction
+
+#print axioms nativeOutsideOpen_exact
+
+#guard nativeOutsideOpen none "mailto:a@example.org" true == none
+#guard nativeOutsideOpen (some "mailto:a@example.org") "mailto:a@example.org" false == none
+#guard nativeOutsideOpen (some "mailto:a@example.org") "mailto:b@example.org" true == none
+#guard nativeOutsideOpen (some "https://example.org/") "https://example.org/" true == none
+#guard nativeOutsideOpen (some "javascript:void(0)") "javascript:void(0)" true == none
+#guard nativeOutsideOpen (some "mailto:a@example.org") "mailto:a@example.org" true == some "mailto:a@example.org"
+#guard nativeOutside "TEL:+441234" == some "tel:+441234"
+#guard nativeOutside "SMS:+441234" == some "sms:+441234"
+#guard nativeOutside "file:///private/tmp/example" == none
+
 /-- Route a link with the committed document identity supplied separately from the
 base used to resolve relative addresses. The host supplies the committed identity. -/
 def routeFromDocument (site : Site) (document base href : String) : Route :=
@@ -547,18 +612,43 @@ def routeAddressFromDocument (site : Site) (document base href : String) : Route
   if clean href.toList == "about:foafnaut".toList then foafnautRoute site "about".toList
   else routeFromDocument site document base href
 
-/-- The native runner can hand a top-level GET back to the ordinary link router.
-Only the UA-approved form target crosses this seam. A new tab needs a press/key
-and an available slot; a named/unsupported target is never treated as the current tab. -/
+/-- An ordinary displayed link can ask for a new foreground tab through the
+context menu. Local files and other route kinds do not carry that capability. -/
+def nativeContextTab (document base href : String) (active tabs : Nat) :
+    Option (Route × WebHistory.TabChange) := do
+  let r@(.navigate _) := routeAddressFromDocument {} document base href | none
+  let change ← WebHistory.openTab active tabs true
+  return (r, change)
+
+theorem nativeContextTab_refused (document base href address reason : String) (active tabs : Nat)
+    (refused : routeAddressFromDocument {} document base href = .refuse address reason) :
+    nativeContextTab document base href active tabs = none := by
+  simp [nativeContextTab, refused]
+
+#print axioms nativeContextTab_refused
+
+-- A context menu can open an ordinary link in a foreground tab, without
+-- file authority or the program hand-off actions of the typed address bar.
+#guard (nativeContextTab "https://example.test/" "https://example.test/" "next" 0 1).isSome
+#guard (nativeContextTab "https://example.test/" "file:///a/" "file:///a/secret" 0 1).isNone
+#guard (nativeContextTab "https://example.test/" "https://example.test/" "javascript:doThing()" 0 1).isNone
+#guard (nativeContextTab "https://example.test/" "https://example.test/" "next" 0 WebHistory.tabLimit).isNone
+
+/-- Forms may navigate to an ordinary document. Built-in pages admit only GET. -/
+def nativeFormDestination (method : String) (route : Route) : Option Route :=
+  match method, route with
+  | "get", r@(.navigate _) | "get", r@(.page _ _) | "post", r@(.navigate _) => some r
+  | _, _ => none
+
+/-- The native runner hands the approved form target to the ordinary link router.
+A new tab needs activation and an available slot. A named target has no native action. -/
 def nativeFormRoute (site : Site) (document base url method target : String)
     (activated : Bool) (active tabs : Nat) : Option (Route × Option WebHistory.TabChange) := do
-  if method != "get" then none else
-    let after ← if target.isEmpty then some none
-      else if target == "_blank" && activated then (WebHistory.openTab active tabs true).map some
-      else none
-    match routeAddressFromDocument site document base url with
-    | r@(.navigate _) | r@(.page _ _) => some (r, after)
-    | _ => none
+  let after ← if target.isEmpty then some none
+    else if target == "_blank" && activated then (WebHistory.openTab active tabs true).map some
+    else none
+  let route ← nativeFormDestination method (routeAddressFromDocument site document base url)
+  return (route, after)
 
 /-- The trusted Settings form transports one URL field as an opaque value.
 Only an activated, same-tab GET from the committed Settings document can provide it. -/
@@ -579,16 +669,21 @@ theorem storageRootForm_untrusted (site : Site) (document base url method target
     storageRootForm site document base url method target activated = none := by
   simp [storageRootForm, h]
 
-theorem nativeFormRoute_noPOST (site : Site) (document base url target : String)
-    (activated : Bool) (active tabs : Nat) :
-    nativeFormRoute site document base url "post" target activated active tabs = none := by
-  simp [nativeFormRoute]
+/-- Kind: authority.
+Says: form POST cannot address a built-in page.
+Does not say: which network requests and redirects the transport will admit. -/
+theorem nativeFormDestination_post_page (name url : String) :
+    nativeFormDestination "post" (.page name url) = none := rfl
 
 #print axioms storageRootForm_untrusted
-#print axioms nativeFormRoute_noPOST
+#print axioms nativeFormDestination_post_page
 
 #guard (nativeFormRoute {} "https://example.test/" "https://example.test/" "https://example.test/?q=a%26b"
   "get" "" true 0 1).any (fun (r,c) => r == .navigate "https://example.test/?q=a%26b" && c.isNone)
+#guard (nativeFormRoute {} "https://example.test/" "https://example.test/" "/submit"
+  "post" "" true 0 1).any (fun (r,c) => r == .navigate "https://example.test/submit" && c.isNone)
+#guard (nativeFormRoute {} "" "" "https://example.test/" "post" "_blank" false 0 1).isNone
+#guard (nativeFormRoute {} "" "" "https://example.test/" "post" "named" true 0 1).isNone
 #guard (nativeFormRoute {} "" "" "https://example.test/" "get" "_blank" true 0 1).any
   (fun (_,c) => c == some (.openTab 1))
 #guard (nativeFormRoute {} "" "" "https://example.test/" "get" "_blank" false 0 1).isNone

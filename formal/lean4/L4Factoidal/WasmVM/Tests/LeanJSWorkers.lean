@@ -120,4 +120,96 @@ def runNet : Except String (List String × List (String × Option String) × Nat
     routes == 0
   | .error _ => false
 
+/-- Drive the same DNS, HTTP and cancel effects as the native window, without a socket.
+The worker starts only from a served JavaScript entry and fetches from its separate realm. -/
+def runNativeEntry : Except String (List String × List (String × Bool) × Nat) := do
+  let base ← LeanJS.prepareSource
+  let dom := DOM.parseHtmlDocument
+    ("<!doctype html><script>" ++
+      "new Worker('/abandoned.js').terminate();" ++
+      "const w = new Worker('/worker.js'); w.onmessage = ev => console.log(ev.data);" ++
+      "w.postMessage('hello');</script>")
+  let s := LeanJS.start base dom "https://a.test/page" (scriptsOf dom) { network := true } {}
+    { instructionsPerMs := 1000000000000 }
+  let e := LeanJSWorkers.engine
+  let mut a : LeanJSWorkers.Agents := LeanJSWorkers.pump { page := s, base := some base }
+  let mut seen : List (String × Bool) := []
+  for _ in [0:12] do
+    a := LeanJSWorkers.emitEntries a
+    let net := a.page.host.web.net
+    if net.outbox.isEmpty then break
+    a := { a with page := LeanJSWorkers.setNet a.page { net with outbox := #[] } }
+    seen := seen ++ net.outbox.toList.map fun w => (w.url, w.resolve)
+    let answers := net.outbox.map fun w =>
+      let r : Net.PageFetch.Answer :=
+        if w.resolve then { addresses := ["93.184.215.14"] }
+        else if w.url.endsWith "/worker.js" then
+          { status := 302, headers := [("Location", "/new/entry.js")] }
+        else if w.url.endsWith "/new/entry.js" then
+          {
+            status := 200
+            url := w.url
+            headers := [("content-type", "text/javascript")]
+            body := ("importScripts('lib.js'); onmessage = ev => { importScripts('runtime.js');" ++
+              "fetch('data').then(r => r.text()).then(t => " ++
+              "postMessage([typeof document, location.pathname, ev.data, t, libValue, runtimeValue].join(':'))); };").toUTF8 }
+        else if w.url.endsWith "/new/lib.js" then
+          { status := 200, headers := [("content-type", "text/javascript")], body := "var libValue = 'lib';".toUTF8 }
+        else if w.url.endsWith "/new/runtime.js" then
+          { status := 200, headers := [("content-type", "text/javascript")], body := "var runtimeValue = 'runtime';".toUTF8 }
+        else { status := 200, url := w.url, headers := [("content-type", "text/plain")], body := "reply".toUTF8 }
+      (w.id, r)
+    let (a', rest) := LeanJSWorkers.giveEntries a answers
+    let (a', _) := LeanJSWorkers.giveNet a' rest
+    a := (e.settle (LeanJSWorkers.pump a') 1000 100000 LeanJSWorkers.Agents.waits).1
+  return (a.page.logs.toList, seen, a.w.entries.size + a.w.importTransfers.size + a.w.routes.size)
+
+#guard match runNativeEntry with
+  | .ok (logs, seen, left) =>
+    logs == ["undefined:/new/entry.js:hello:reply:lib:runtime"] &&
+    seen.filter (!·.2) == [("https://a.test/worker.js", false), ("https://a.test/new/entry.js", false),
+      ("https://a.test/new/lib.js", false), ("https://a.test/new/runtime.js", false), ("https://a.test/new/data", false)] &&
+    seen.all (!·.1.endsWith "/abandoned.js") && left == 0
+  | .error _ => false
+
+/-- A second worker receives its own response policies. A script already fetched for a
+different worker must never get into this realm through the shared entry table. -/
+def runNativeImportSeparation : Except String (List String × List String) := do
+  let base ← LeanJS.prepareSource
+  let dom := DOM.parseHtmlDocument
+    ("<script>const first = new Worker('/cached.js'); first.onmessage = () => {" ++
+      "const second = new Worker('/confined.js'); second.onmessage = ev => console.log(ev.data);" ++
+      "};</script>")
+  let s := LeanJS.start base dom "https://a.test/page" (scriptsOf dom) { network := true } {}
+    { instructionsPerMs := 1000000000000 }
+  let e := LeanJSWorkers.engine
+  let mut a : LeanJSWorkers.Agents := LeanJSWorkers.pump { page := s, base := some base }
+  let mut seen : List String := []
+  for _ in [0:8] do
+    a := LeanJSWorkers.emitEntries a
+    let net := a.page.host.web.net
+    if net.outbox.isEmpty then break
+    a := { a with page := LeanJSWorkers.setNet a.page { net with outbox := #[] } }
+    seen := seen ++ (net.outbox.filter (!·.resolve)).toList.map (·.url)
+    let answers := net.outbox.map fun w =>
+      let r : Net.PageFetch.Answer :=
+        if w.resolve then { addresses := ["93.184.215.14"] }
+        else if w.url.endsWith "/cached.js" then
+          { status := 200, headers := [("content-type", "text/javascript")], body := "postMessage('cached');".toUTF8 }
+        else
+          {
+            status := 200
+            headers := [("content-type", "text/javascript"), ("content-security-policy", "script-src 'none'")]
+            body := ("try { importScripts('/cached.js'); postMessage('cache bypass'); }" ++
+              "catch (error) { postMessage('isolated:' + error.name); }").toUTF8 }
+      (w.id, r)
+    let (a', _) := LeanJSWorkers.giveEntries a answers
+    a := (e.settle (LeanJSWorkers.emitEntries a') 1000 100000 LeanJSWorkers.Agents.waits).1
+  return (a.page.logs.toList, seen)
+
+#guard match runNativeImportSeparation with
+  | .ok (logs, seen) =>
+    logs == ["isolated:NetworkError"] && seen == ["https://a.test/cached.js", "https://a.test/confined.js"]
+  | .error _ => false
+
 end L4Factoidal.WasmVM.Tests.LeanJSWorkers

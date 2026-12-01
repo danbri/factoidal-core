@@ -21,6 +21,7 @@ import WebSparql
 import WebScripts
 import WebAudioRun
 import L4Factoidal.Net.Subresource
+import L4Factoidal.WHATWG.URL.PercentDecode
 import L4Factoidal.Net.Navigation
 import L4Factoidal.Net.NativeHttpCookies
 import L4Factoidal.Net.TorSetting
@@ -40,6 +41,7 @@ import WebConsole
 import WebPaint
 import L4Factoidal.Rendering.FontFaceRule
 import L4Factoidal.Rendering.ImportTree
+import L4Factoidal.Rendering.InitialImagePhase
 import L4Factoidal.HTML.AccessibleTree
 
 /-! Browser document transaction. Lean discovers resources, applies DOM commands,
@@ -50,6 +52,28 @@ open L4Factoidal
 
 private def str (j : JSON.Json) (key : String) (fallback : String := "") : String :=
   match j.field? key with | some (.string s) => s | _ => fallback
+/-- The Save panel gets a safe suggestion from the URL path. Its choice of the actual
+file remains with the user. -/
+def pageSaveName (url : String) : String :=
+  let leaf := Net.Subresource.lastSegment (Syntax.parseIri url).path
+  let decoded := (String.fromUTF8? (WHATWG.URL.percentDecode leaf.toUTF8)).getD leaf
+  Net.Subresource.safeName (if decoded.isEmpty then "page.html" else decoded)
+
+/-- Save Page As always supplies a visible leaf, even for encoded path separators. -/
+theorem pageSaveName_safe (url : String) :
+    (pageSaveName url).toList ≠ [] ∧
+    (∀ c ∈ (pageSaveName url).toList, Net.Subresource.badNameChar c = false) ∧
+    (pageSaveName url).toList.head? ≠ some '.' := by
+  unfold pageSaveName
+  exact Net.Subresource.safeName_safe _
+
+#print axioms pageSaveName_safe
+
+#guard pageSaveName "https://example.test/" == "page.html"
+#guard pageSaveName "https://example.test" == "page.html"
+#guard pageSaveName "https://example.test/a/April%20sales.html?file=bad#x" == "April sales.html"
+#guard pageSaveName "file:///tmp/..%2Ffolder%5C%00.html" == "_folder__.html"
+
 private def attr (n : DOM.Node) (key : String) := Rendering.CSS.attrValue n key
 private def stylesheet (n : DOM.Node) : Bool :=
   DOM.Dom.isHtmlElement n "link" &&
@@ -1285,17 +1309,48 @@ private def tabChangeFields (change : Option WebHistory.TabChange) : List (Strin
   let fields : List (String × JSON.Json) := match change with
     | none => []
     | some (.openTab active) => [("action",.string "open"),("active",number active)]
+    | some (.reopen index active) => [("action",.string "reopen"),("index",number index),("active",number active)]
     | some (.select active) => [("action",.string "select"),("active",number active)]
-    | some (.close index active) => [("action",.string "close"),("index",number index),("active",number active)]
+    | some (.close index active) => [("action",.string "close"),("index",number index),("active",number active),
+        ("retain",number WebHistory.closedTabLimit)]
     | some .closeWindow => [("action",.string "closeWindow")]
   if fields.isEmpty then [] else [("tabChange",.object fields)]
 
 private def wantsTabChanges (request : JSON.Json) : Bool :=
   request.field? "tabChanges" == some (.bool true)
 
+private def startupImages (startup : JSON.Json) (scripts : Nat) (request : JSON.Json) :
+    List (String × JSON.Json) := Id.run do
+  if let some (.number generation) := request.field? "windowImageGeneration" then
+    if let (some generation, some (.array images)) :=
+        (generation.toNat?, request.field? "windowImages") then
+      -- The native ABI call already identifies its session. Only its navigation
+      -- generation must be echoed across this JSON boundary.
+      let owner : Rendering.InitialImagePhase.Owner := ⟨0, generation⟩
+      let starts := startup.field? "run" != some (.bool false)
+      if let some effect := Rendering.InitialImagePhase.plan .normalWindow scripts starts owner images then
+        let late := JSON.Json.object [
+          ("generation", .number (toString effect.owner.navigation)),
+          ("requests", .array effect.requests)]
+        return [("deferredImages", late)]
+  return []
+
+private def windowImageFixture : JSON.Json :=
+  .object [("windowImageGeneration", .number "7"), ("windowImages", .array [.string "a", .string "b"])]
+
+#guard startupImages (.object [("run", .bool false)]) 0 windowImageFixture ==
+  [("deferredImages", .object [("generation", .number "7"), ("requests", .array [.string "a", .string "b"])])]
+#guard (startupImages (.object [("run", .bool true)]) 0 windowImageFixture).isEmpty
+#guard (startupImages (.object [("run", .bool false)]) 1 windowImageFixture).isEmpty
+#guard (startupImages (.object [("run", .bool false)]) 0 (.object [])).isEmpty
+
 /-- Input decisions need no document, so they do not parse one. -/
 private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : String) (request : JSON.Json) : ExceptT String M (Option String) := do
   if op == "textZoom" then return some (← textZoomAnswer request)
+  if op == "restoreTextZoom" then
+    let percent ← scalePercent request
+    let restored := WebSelection.scaleAtUnit percent (natField request "textZoomUnit") (zoomUnit request)
+    return some (JSON.Json.object [("textScalePercent", .number (toString restored))]).toString
   -- The console tab (WebConsole): the page of the entries the host kept for a tab.
   if op == "consolePage" then return some (WebConsole.answer request)
   if op == "command" then
@@ -1318,7 +1373,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let fields := [("action",JSON.Json.string action)] ++
       (if WebShell.addressCommands.contains action then [("target",JSON.Json.string target)] else []) ++
       [("textScalePercent",.number (toString (WebSelection.commandPercent command percent (zoomUnit request))))] ++ tab ++ scrollTo ++
-      (if wantsTabChanges request then tabChangeFields (WebHistory.commandTabChange command (nat "active") (nat "tabs")) else [])
+      (if wantsTabChanges request then tabChangeFields (WebHistory.commandTabChange command (nat "active") (nat "tabs") (nat "closedTabs")) else [])
     if (request.field? "history").isNone then return some (JSON.Json.object fields).toString
     let (next,url) := WebHistory.apply command (← history request)
     return some (JSON.Json.object (fields ++ historyFields next url)).toString
@@ -1333,9 +1388,14 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   if op == "scriptPlan" then
     let scripts := match request.field? "scripts" with | some (.number n) => n.toNat?.getD 0 | _ => 0
     let inputOnly := scripts == 0 && request.field? "formInput" == some (.bool true)
-    return some (if inputOnly then WebRenderScript.formInputPlan
+    let startup := (if inputOnly then WebRenderScript.formInputPlan
       else WebRenderScript.plan (str request "setting") scripts (str request "host" "native")
-        (str request "unavailable") (str request "failure")).json.toString
+        (str request "unavailable") (str request "failure")).json
+    let answer := match startupImages startup scripts request, startup with
+      | [], _ => startup
+      | late, .object fields => JSON.Json.object (fields ++ late)
+      | _, _ => startup
+    return some answer.toString
   -- The default encoding of pages that declare none (WebState.encodingSetting, the
   -- settings page section).
   if op == "encodingSetting" then
@@ -1348,7 +1408,9 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let profile := request.field? "profile" == some (.bool true)
     let theme := (WebState.themeChoice (str request "theme")).getD "next"
     let form := request.field? "storageRootForm" == some (.bool true)
-    let html := Net.TorSetting.withIsolationNote (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form)
+    let choices := WebShell.searchChoicesHTML (str request "search")
+    let html := Net.TorSetting.withIsolationNote
+      (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices)
     return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"
@@ -1462,6 +1524,33 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let link := match request.field? "link" with | some (.string h) => if h.isEmpty then none else some h | _ => none
     let shell := WebShell.Shell.ofJson ((request.field? "shell").getD .null)
     return some (shell.openContext link (request.field? "selection" == some (.bool true))).editJson.toString
+  -- Native context popup: the window shows the returned labels verbatim and
+  -- reports a chosen index. Resolve and authorise the link before offering it.
+  if op == "shellNativeMenu" then
+    let shell := WebShell.Shell.ofJson ((request.field? "shell").getD .null)
+    let width := natField request "width"
+    let height := natField request "height"
+    let x := natField request "x"
+    let y := natField request "y"
+    let gesture := WebShell.linkGesture (str request "platform" "other")
+      (natField request "button") (natField request "modifiers")
+    let accepted := gesture == "menu" && x < width && y < height
+    let link := match request.field? "link" with
+      | some (.string href) => if href.isEmpty then none else some href
+      | _ => none
+    let items := if !accepted then [] else
+      WebShell.nativePopupItems shell (WebShell.hit shell width x y) link
+        (request.field? "selection" == some (.bool true))
+    let items : List JSON.Json := items.filterMap fun (label, action, text) =>
+      let fields := [("label",JSON.Json.string label),("action",JSON.Json.string action)]
+      if action == "openTab" then do
+        let href ← text
+        let (route, change) ← WebRoute.nativeContextTab (str request "document") (str request "base") href
+          (natField request "active") (natField request "tabs")
+        some (.object (fields ++ [("destination", WebShell.routeJson route)] ++ tabChangeFields (some change)))
+      else
+        some (.object (fields ++ (text.toList.map fun value => ("text", .string value))))
+    return some (JSON.Json.object [("handled", .bool accepted), ("items", .array items)]).toString
   -- The key table for a host with no menu, which must decide at once which keys it keeps.
   if op == "keyTable" then
     let platform := str request "platform" "other"
@@ -1484,6 +1573,10 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   if let some answer ← WebEventLoop.op op request then return some answer
   -- Boundary traces of host shells checked against the host contract (WebHostContract).
   if let some answer := WebHostContract.op op request then return some answer
+  if op == "pageSavePlan" then
+    let source := if request.field? "heldOriginal" == some (.bool true) then "original" else "utf8"
+    return some (JSON.Json.object [("name", .string (pageSaveName (str request "url"))),
+      ("source", .string source)]).toString
   if op == "sourcePage" then
     return some (JSON.Json.object [("source",.string (WebShell.sourcePage (str request "kind") (str request "url") (str request "source")))]).toString
   if op == "shellLink" then return some (WebShell.link (str request "href")).json.toString
@@ -1514,9 +1607,20 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
       let some (route,change) := WebRoute.nativeFormRoute site document base url method target
         activated (nat "active") (nat "tabs") | return some "{}"
       let .object fields := WebShell.routeJson route | return some "{}"
-      return some (JSON.Json.object (fields ++ tabChangeFields change)).toString
+      let postFields := if method == "post" then
+        [("post", JSON.Json.object [
+          ("bodyBase64", .string (WHATWG.Base64.encode (str form "body").toUTF8)),
+          ("bodyType", .string (str form "contentType"))])]
+        else []
+      return some (JSON.Json.object (fields ++ tabChangeFields change ++ postFields)).toString
     let route := match request.field? "address" with
-      | some (.string address) => WebShell.routeAddress {site with outside := ""} (str request "base") address (str request "search")
+      | some (.string address) =>
+        let typedSite := {site with outside := ""}
+        let base := str request "base"
+        let search := str request "search"
+        if request.field? "nativeOutside" == some (JSON.Json.bool true) then
+          WebShell.nativeRouteAddress typedSite base address search
+        else WebShell.routeAddress typedSite base address search
       | _ => match request.field? "document" with
         | some (.string document) => WebRoute.routeAddressFromDocument site document (str request "base") (str request "href")
         | _ => WebRoute.routeAddress site (str request "base") (str request "href")
@@ -1529,6 +1633,10 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         let onSettings := WebShell.desktopPageName (str request "document") == some "settings"
         if let some effect := WebState.themeCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
+        if let some choice := WebRoute.nativeSearchChoice typed onSettings name argument then
+          let effect : JSON.Json := .object [("action", .string "search"), ("argument", .string choice),
+            ("refreshSettings", .bool onSettings)]
+          return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some action := WebState.profileEdit typed name then
           return some (JSON.Json.object [("route", .string "page"), ("name", .string "bookmarks"),
             ("url", .string (WebRoute.pageURL {} "bookmarks")),
@@ -1538,21 +1646,34 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   -- `foafnaut:search/WORDS`, from the stored `resources` and the open `tabs` the host passes:
   -- no request is made to show it.
   if op == "searchPage" then
-    let words := WebRoute.decodeQuery (str request "argument")
+    let argument := str request "argument" ((WebRoute.searchArgument (str request "url")).getD "")
+    let words := WebRoute.decodeQuery argument
     let tabs := match request.field? "tabs" with
       | some (.array items) => items.filterMap fun t =>
           let url := str t "url"; let title := str t "title"
           if !url.isEmpty && WebState.matchesWords words url title then some ("Open tab", url, title) else none
       | _ => []
-    let found := tabs.take WebState.maxFound ++ WebState.searchFoundOf words request
+    let (localFound, savedSearch) ← match request.field? "snapshot" with
+      | some (.string snapshot) => WebState.profileSearch words snapshot
+      | _ => pure (WebState.searchFoundOf words request, "")
+    let found := tabs.take WebState.maxFound ++ localFound
     let stateOn := request.field? "state" == some (.bool true)
     return some (JSON.Json.object [("title",.string (words ++ " (search)")),
-      ("source",.string (WebShell.searchPage words found stateOn (str request "search")))]).toString
+      ("source",.string (WebShell.searchPage words found stateOn (str request "search" savedSearch)))]).toString
   if op == "searchChoices" then
     return some (JSON.Json.object [("html",.string (WebShell.searchChoicesHTML (str request "setting")))]).toString
   if op == "searchSetting" then
     let setting := WebRoute.searchSetting (str request "setting")
     return some (JSON.Json.object [("setting",.string setting),("name",.string (WebRoute.searchName setting))]).toString
+  if op == "desktopOutsideOpen" then
+    let committed := match request.field? "committed" with | some (.string url) => some url | _ => none
+    let allowed := WebRoute.nativeOutsideOpen committed (str request "href")
+      (request.field? "activated" == some (.bool true))
+    return some (JSON.Json.object [("open", match allowed with | some url => .string url | none => .null)]).toString
+  if op == "desktopOutsidePage" then
+    let url := str request "url"
+    if WebRoute.nativeOutside url != some url then return some "{}"
+    return some (JSON.Json.object [("source",.string (WebShell.outsidePage url false false))]).toString
   if op == "outsidePage" then
     return some (JSON.Json.object [("title",.string "Another site"),
       ("source",.string (WebShell.outsidePage (str request "url") (request.field? "hub" == some (.bool true)) (request.field? "textnaut" == some (.bool true))))]).toString
@@ -4606,6 +4727,12 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   if (fields.map Prod.fst).eraseDups.length != fields.length then throw "duplicate document request field"
   if str request "op" == "nativeLinkHit" then
     return (nativeLinkHit (← get).nativeLinks request,#[])
+  if str request "op" == "nativeSourceView" then
+    let some (change, source) := WebShell.nativeSourceView (natField request "active")
+      (natField request "tabs") (str request "url") html | return ("{}", #[])
+    let fields := [("url", JSON.Json.string (WebRoute.pageURL {} "source")),
+      ("page", .string "source"), ("source", .string source)]
+    return ((JSON.Json.object (fields ++ tabChangeFields (some change))).toString, #[])
   if str request "op" == "epubReader" then
     -- The host transports bytes. The EPUB reader sets all limits and generates passive HTML.
     if html.utf8ByteSize > (Epub.maxArchiveBytes + 2) / 3 * 4 then throw "EPUB archive size limit exceeded"
@@ -4840,10 +4967,12 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       let motion := match request.field? "wheelMotion" with
         | some (.number n) => n.toInt?.getD 0
         | _ => 0
-      if motion == 0 && value.scroll == 0 then none else
+      let command := natField request "nativeScrollCommand"
+      if command == 0 && motion == 0 && value.scroll == 0 then none else
       let (view,_) := layersBand value width height
       let limit := scrollLimit laid.scrollRows.get view
-      some (WebHistory.wheelScroll value.scroll limit motion)
+      (WebHistory.scrollTarget command value.scroll view limit (80 * max 1 value.scale)).orElse
+        fun _ => some (WebHistory.wheelScroll value.scroll limit motion)
     else none
   let shell := match scroll with
     | some position => shell.map fun value => {value with scroll := position}
@@ -4868,8 +4997,13 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     modify fun e => {e with axLive := live}
     return (answer,#[])
   -- Pointer positions are in window coordinates; the page starts below the chrome.
-  let moved := Float.ofNat top-Float.ofNat ((shell.map (·.scroll)).getD 0)
-  let chosen := (← selection request).map (fun value => WebSelection.shift value moved)
+  let chosen := (← selection request).map fun value =>
+    let moved (scroll : Nat) := Float.ofNat top-Float.ofNat scroll
+    let actualScroll := (shell.map (·.scroll)).getD 0
+    let (anchorScroll,focusScroll) := match request.field? "selectionScroll" with
+      | some (.array [.number a,.number f]) => (a.toNat?.getD actualScroll, f.toNat?.getD actualScroll)
+      | _ => (actualScroll,actualScroll)
+    WebSelection.shiftBetween value (moved anchorScroll) (moved focusScroll)
   -- The node under a window point (`x`, `y`), for the pointer events that page scripts
   -- receive: the smallest layout box that holds the point, in page rows (`y` below the
   -- chrome, plus the scroll), and inside an embedded `svg` the shape under the point

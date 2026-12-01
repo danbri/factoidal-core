@@ -1,8 +1,10 @@
 use std::borrow::Cow;
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::time::Duration;
+#[cfg(target_os = "macos")]
+use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
@@ -27,8 +29,18 @@ struct ClipboardFunctions {
     free: unsafe extern "C" fn(*mut c_void),
 }
 
+#[cfg(target_os = "macos")]
+type PopupMenu = unsafe extern "C" fn(i32, i32, *const *const c_char, u32) -> i32;
+
+struct AccessibilityFunctions {
+    wanted: unsafe extern "C" fn() -> i32,
+    tree: unsafe extern "C" fn(*const c_char) -> i32,
+    view: unsafe extern "C" fn(f64, f64),
+    announce: unsafe extern "C" fn(*const c_char, i32),
+}
+
 pub struct Window {
-    _library: Library,
+    library: Library,
     display: RawDisplayHandle,
     window: RawWindowHandle,
     pump: unsafe extern "C" fn(),
@@ -41,6 +53,11 @@ pub struct Window {
     history: unsafe extern "C" fn(i32, i32),
     event_clock: Option<unsafe extern "C" fn() -> u32>,
     clipboard: Option<ClipboardFunctions>,
+    accessibility: Option<AccessibilityFunctions>,
+    #[cfg(target_os = "macos")]
+    file_panel: Option<unsafe extern "C" fn() -> *mut c_char>,
+    #[cfg(target_os = "macos")]
+    popup_menu: Option<PopupMenu>,
     surface_state: unsafe extern "C" fn(*mut f64),
 }
 
@@ -91,7 +108,37 @@ impl Window {
         } else {
             None
         };
+        #[cfg(target_os = "macos")]
+        let file_panel = if chrome {
+            Some(function!(
+                c"ng_open_file_panel",
+                unsafe extern "C" fn() -> *mut c_char
+            ))
+        } else {
+            None
+        };
+        #[cfg(target_os = "macos")]
+        let popup_menu = if chrome {
+            library.symbol(c"ng_popup_menu").ok().map(|address| {
+                // SAFETY: this is the AppKit bridge's optional popup ABI.
+                unsafe { std::mem::transmute::<*mut c_void, PopupMenu>(address.as_ptr()) }
+            })
+        } else {
+            None
+        };
         let surface_state = function!(c"ng_surface_state", unsafe extern "C" fn(*mut f64));
+        let accessibility = (|| -> Result<_> {
+            Ok(AccessibilityFunctions {
+                wanted: function!(c"ng_ax_wanted", unsafe extern "C" fn() -> i32),
+                tree: function!(
+                    c"ng_ax_set_tree",
+                    unsafe extern "C" fn(*const c_char) -> i32
+                ),
+                view: function!(c"ng_ax_set_view", unsafe extern "C" fn(f64, f64)),
+                announce: function!(c"ng_ax_announce", unsafe extern "C" fn(*const c_char, i32)),
+            })
+        })()
+        .ok();
 
         // SAFETY: called from main. Both bridges require their main thread and
         // return null if a native window could not be created.
@@ -129,7 +176,7 @@ impl Window {
         };
 
         Ok(Self {
-            _library: library,
+            library,
             display,
             window,
             pump,
@@ -142,8 +189,129 @@ impl Window {
             history,
             event_clock,
             clipboard,
+            accessibility,
+            #[cfg(target_os = "macos")]
+            file_panel,
+            #[cfg(target_os = "macos")]
+            popup_menu,
             surface_state,
         })
+    }
+
+    pub fn accessibility_available(&self) -> bool {
+        self.accessibility.is_some()
+    }
+
+    pub fn accessibility_wanted(&self) -> bool {
+        // SAFETY: the bridge lives alongside this main-thread window.
+        self.accessibility
+            .as_ref()
+            .is_some_and(|ax| unsafe { (ax.wanted)() != 0 })
+    }
+
+    pub fn accessibility_tree(&self, tree: &serde_json::Value) -> Result<()> {
+        let ax = self
+            .accessibility
+            .as_ref()
+            .ok_or("accessibility bridge unavailable")?;
+        let text = CString::new(serde_json::to_vec(tree)?)?;
+        // SAFETY: the bridge reads the terminated JSON during the main-thread call.
+        if unsafe { (ax.tree)(text.as_ptr()) } < 0 {
+            return Err("the window refused the engine accessibility tree".into());
+        }
+        Ok(())
+    }
+
+    pub fn accessibility_view(&self, top: f64, scroll: f64) {
+        if let Some(ax) = &self.accessibility {
+            // SAFETY: the bridge lives alongside this main-thread window.
+            unsafe { (ax.view)(top, scroll) };
+        }
+    }
+
+    pub fn accessibility_announce(&self, text: &str, assertive: bool) {
+        if let Some(ax) = &self.accessibility
+            && let Ok(text) = CString::new(text)
+        {
+            // SAFETY: the bridge reads the terminated text during the main-thread call.
+            unsafe { (ax.announce)(text.as_ptr(), assertive.into()) };
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn choose_file(&self) -> Option<PathBuf> {
+        let chooser = self.file_panel?;
+        let free = self.clipboard.as_ref()?.free;
+        // SAFETY: the bridge is retained, and the main-thread picker returns
+        // either null or an owned C path from the same allocator as ng_free.
+        let pointer = NonNull::new(unsafe { chooser() })?;
+        let path = PathBuf::from(OsStr::from_bytes(
+            unsafe { CStr::from_ptr(pointer.as_ptr()) }.to_bytes(),
+        ));
+        unsafe { free(pointer.as_ptr().cast()) };
+        Some(path)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn choose_save_file(&self, name: &str) -> Option<PathBuf> {
+        let name = CString::new(name).ok()?;
+        let free = self.clipboard.as_ref()?.free;
+        let symbol = self.library.symbol(c"ng_save_file_panel").ok()?;
+        // SAFETY: AppKit receives the suggestion during this main-thread call and
+        // returns null or its owned filesystem path, to be released by ng_free.
+        unsafe {
+            let choose = std::mem::transmute::<
+                *mut c_void,
+                unsafe extern "C" fn(*const c_char) -> *mut c_char,
+            >(symbol.as_ptr());
+            let pointer = NonNull::new(choose(name.as_ptr()))?;
+            let path = PathBuf::from(OsStr::from_bytes(
+                CStr::from_ptr(pointer.as_ptr()).to_bytes(),
+            ));
+            free(pointer.as_ptr().cast());
+            Some(path)
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn choose_save_file(&self, _name: &str) -> Option<PathBuf> {
+        None
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn choose_file(&self) -> Option<PathBuf> {
+        None
+    }
+
+    pub fn supports_popup_menu(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.popup_menu.is_some()
+        }
+        #[cfg(target_os = "linux")]
+        {
+            false
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn popup_menu(&self, at: &Event, labels: &[&str]) -> Option<usize> {
+        let popup = self.popup_menu?;
+        let labels: Vec<CString> = labels
+            .iter()
+            .map(|label| CString::new(*label))
+            .collect::<std::result::Result<_, _>>()
+            .ok()?;
+        let pointers: Vec<*const c_char> = labels.iter().map(|label| label.as_ptr()).collect();
+        let count = u32::try_from(pointers.len()).ok()?;
+        // SAFETY: on main, the bridge reads this array and copies each label before
+        // displaying the menu. The strings remain alive until it returns.
+        usize::try_from(unsafe { popup(at.a, at.b, pointers.as_ptr(), count) }).ok()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn popup_menu(&self, _at: &Event, _labels: &[&str]) -> Option<usize> {
+        None
     }
 
     pub fn surface(&self, instance: &wgpu::Instance) -> Result<wgpu::Surface<'_>> {
@@ -203,6 +371,21 @@ impl Window {
         let mut event = Event::default();
         // SAFETY: the bridge's event size was checked at construction.
         (unsafe { (self.next)(&mut event) } == 1).then_some(event)
+    }
+
+    pub fn open_external(&self, url: &str) -> bool {
+        let (Ok(symbol), Ok(url)) = (self.library.symbol(c"ng_open_external"), CString::new(url))
+        else {
+            return false;
+        };
+        // SAFETY: the window library's ABI takes a null-terminated UTF-8 URL and
+        // completes before the CString and library are dropped.
+        unsafe {
+            let open = std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_char) -> i32>(
+                symbol.as_ptr(),
+            );
+            open(url.as_ptr()) != 0
+        }
     }
 }
 

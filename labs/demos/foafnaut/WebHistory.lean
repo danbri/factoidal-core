@@ -66,6 +66,9 @@ def findPreviousCommand : Nat := 43
 def openFileCommand : Nat := 44
 def savePageCommand : Nat := 45
 
+/-- The View Source menu item opens an inert source view in a new tab. -/
+def viewSourceCommand : Nat := 13
+
 /-- Keys that the common desktop browsers (Safari, Chrome, Firefox, Edge) share, for
 one platform: `primary` is Command on macOS and Control elsewhere. -/
 private def shared (p primary : String) : List (String × String × String × Nat) :=
@@ -73,7 +76,7 @@ private def shared (p primary : String) : List (String × String × String × Na
    (p,primary,"0",3),(p,primary,"c",4),(p,primary,"a",5),(p,primary,"r",reloadCommand),
    (p,"shift+"++primary,"r",reloadCommand),
    (p,primary,"x",15),(p,primary,"v",14),(p,primary,"z",16),(p,"shift+"++primary,"z",17),
-   (p,primary,"p",18),(p,primary,"l",9),(p,primary,"t",newTabCommand),(p,primary,"w",closeTabCommand),
+   (p,primary,"p",18),(p,primary,"u",viewSourceCommand),(p,primary,"l",9),(p,primary,"t",newTabCommand),(p,primary,"w",closeTabCommand),
    (p,"shift+"++primary,"t",reopenTabCommand),(p,primary,"f",findCommand),
    (p,primary,"g",findNextCommand),(p,"shift+"++primary,"g",findPreviousCommand)] ++
   ((List.range 8).map fun i => (p,primary,toString (i+1),selectTabCommand (i+1))) ++
@@ -130,9 +133,11 @@ def tabTarget (command active count : Nat) : Option Nat :=
 
 /-- The maximum number of tab slots in a window. -/
 def tabLimit : Nat := 32
+def closedTabLimit : Nat := 25
 
 inductive TabChange where
   | openTab (active : Nat)
+  | reopen (closed active : Nat)
   | select (active : Nat)
   | close (index active : Nat)
   | closeWindow
@@ -155,8 +160,16 @@ def closeTab (active count index : Nat) : Option TabChange :=
 def selectTab (active count index : Nat) : Option TabChange :=
   if index < count ∧ index ≠ active then some (.select index) else none
 
-def commandTabChange (command active count : Nat) : Option TabChange :=
+/-- A closed tab takes the same foreground position as a new tab, within the same limit. -/
+def reopenClosedTab (active count closed : Nat) : Option TabChange :=
+  if closed == 0 then none else
+  (openTab active count true).bind fun
+    | .openTab next => some (.reopen (closed-1) next)
+    | _ => none
+
+def commandTabChange (command active count : Nat) (closed : Nat := 0) : Option TabChange :=
   if command == newTabCommand then openTab active count true
+  else if command == reopenTabCommand then reopenClosedTab active count closed
   else if command == closeTabCommand then closeTab active count active
   else (tabTarget command active count).bind (selectTab active count)
 
@@ -180,6 +193,20 @@ theorem openTab_active_bound (active count next : Nat) (foreground : Bool)
     have ha : active < count := valid.1
     cases foreground <;> simp_all <;> omega
   · simp at h
+
+theorem reopenClosedTab_bounds (active count closed index next : Nat)
+    (h : reopenClosedTab active count closed = some (.reopen index next)) :
+    index < closed ∧ next < count+1 := by
+  unfold reopenClosedTab at h
+  split at h
+  · simp at h
+  · rename_i available
+    cases opened : openTab active count true with
+    | none => simp [opened] at h
+    | some change =>
+      cases change <;> simp [opened] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨by simp at available; omega, openTab_active_bound _ _ _ _ opened⟩
 
 theorem closeTab_active_bound (active count index removed next : Nat)
     (h : closeTab active count index = some (.close removed next)) : removed < count ∧ next < count-1 := by
@@ -209,11 +236,15 @@ theorem selectTab_in_range (active count index next : Nat)
 
 #print axioms openTab_atLimit
 #print axioms openTab_active_bound
+#print axioms reopenClosedTab_bounds
 #print axioms closeTab_active_bound
 #print axioms selectTab_in_range
 
 #guard openTab 0 1 false == some (.openTab 0)
 #guard openTab 0 1 true == some (.openTab 1)
+#guard commandTabChange reopenTabCommand 0 2 3 == some (.reopen 2 2)
+#guard commandTabChange reopenTabCommand 0 2 == none
+#guard commandTabChange reopenTabCommand 0 tabLimit 3 == none
 #guard closeTab 0 1 0 == some .closeWindow
 #guard closeTab 1 3 0 == some (.close 0 0)
 #guard closeTab 1 3 1 == some (.close 1 1)
@@ -233,6 +264,32 @@ def scrollTarget (command scroll view limit line : Nat) : Option Nat :=
   else if command == lineDownCommand then some (min limit (scroll+line))
   else if command == lineUpCommand then some (scroll-min scroll line)
   else none
+
+theorem scrollTarget_le_limit (command scroll view limit line position : Nat)
+    (h : scrollTarget command scroll view limit line = some position) : position ≤ limit := by
+  unfold scrollTarget at h
+  have left : min scroll limit ≤ limit := Nat.min_le_right _ _
+  split at h
+  · simp only [Option.some.injEq] at h
+    rw [← h]
+    exact Nat.min_le_left _ _
+  split at h
+  · simp only [Option.some.injEq] at h
+    omega
+  split at h
+  · simp_all <;> omega
+  split at h
+  · simp_all
+  split at h
+  · simp only [Option.some.injEq] at h
+    rw [← h]
+    exact Nat.min_le_left _ _
+  split at h
+  · simp only [Option.some.injEq] at h
+    omega
+  · contradiction
+
+#print axioms scrollTarget_le_limit
 
 /-- Native wheel motion is signed content movement in backing pixels. Up is
 positive, so moving the content up subtracts from the page offset. -/
@@ -325,6 +382,7 @@ private def toGraph : History := (({} : History).push "file:///pages/index.html"
 #guard keyCommand "mac" "shift+command" "}" == some nextTabCommand && keyCommand "other" "control" "PageUp" == some previousTabCommand
 #guard keyCommand "mac" "command" "f" == some findCommand && keyCommand "other" "control" "f" == some findCommand
 #guard keyCommand "mac" "command" "g" == some findNextCommand && keyCommand "mac" "shift+command" "g" == some findPreviousCommand
+#guard keyCommand "other" "control" "u" == some viewSourceCommand
 #guard keyCommand "mac" "command" "o" == some openFileCommand && keyCommand "other" "control" "o" == none
 #guard keyCommand "mac" "" "Space" == some pageDownCommand && keyCommand "other" "shift" "Space" == some pageUpCommand
 #guard keyCommand "mac" "" "Home" == some topCommand && keyCommand "mac" "command" "ArrowDown" == some bottomCommand

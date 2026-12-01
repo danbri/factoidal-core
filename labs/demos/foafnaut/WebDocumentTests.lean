@@ -230,6 +230,19 @@ private def historyField' (request : List (String × JSON.Json)) (key : String) 
 #guard historyField' [("op",.string "download"),("url",.string "https://a.test/report"),
     ("contentType",.string "text/html"),("disposition",.string "attachment; filename=old.html")]
   "name" == some (.string "old.html")
+private def externalMail : String := "mailto:author@example.test?subject=one%20two"
+
+#guard historyField'
+  [("op",.string "shellRoute"),("address",.string externalMail),("nativeOutside",.bool true)]
+  "route" == some (.string "outside")
+
+private def externalOpen (committed : String) (activated : Bool) : Option JSON.Json :=
+  historyField' [("op",.string "desktopOutsideOpen"),("committed",.string committed),
+    ("href",.string externalMail),("activated",.bool activated)] "open"
+
+#guard externalOpen externalMail true == some (.string externalMail)
+#guard externalOpen "https://example.test/" true == some .null
+#guard externalOpen externalMail false == some .null
 
 private def menu (number : Nat) (percent : Nat := 100) : Option String :=
   (WebDocument.run "" (json [("op",.string "command"),("command",.number (toString number)),("textScalePercent",.number (toString percent))]) 1 1).toOption
