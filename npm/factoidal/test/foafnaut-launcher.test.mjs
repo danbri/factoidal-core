@@ -205,7 +205,7 @@ test('--which shows what runs, how far behind it is, and the local build; --list
   const text = which_.out.join('\n');
   assert.match(text, new RegExp(`^runs: +.*versions/${sha('b')}/foafnaut/foafnaut.app$`, 'm'));
   assert.match(text, new RegExp(`^installed: +${sha('b')} \\(committed 2026-11-16 01:00Z, built 2026-11-16 09:00Z\\)$`, 'm'));
-  assert.match(text, new RegExp(`^newest on main: ${sha('d')} .*published 2026-11-16 23:19Z\\n {4}2 commits newer than the installed build; foafnaut --update installs it`, 'm'));
+  assert.match(text, new RegExp(`^newest on main: ${sha('d')} .*published 2026-11-16 23:19Z\\n {4}2 commits newer than the installed build; foafnaut --deno --update installs it`, 'm'));
   assert.match(text, /^bleeding edge: +.*no-local-build\/foafnaut.app \(not found\)$/m);
   const offline = lines();
   await which({ env, fetchImpl: github({ offline: true }), out: offline.log });
@@ -270,8 +270,8 @@ const NATIVE_FILES = ['foafnaut', 'foafnaut-native-desktop'];
 const MAC_FILES = [...NATIVE_FILES, 'libweb-render.dylib', 'libnative-window.dylib'];
 const LINUX_FILES = [...NATIVE_FILES, 'libweb-render.so', 'libnative-window.so'];
 
-test('host options select explicitly and the original launcher remains the default', () => {
-  assert.equal(parseArgs([]).host, 'default');
+test('host options can override the platform default', () => {
+  assert.equal(parseArgs([]).host, process.platform === 'darwin' ? 'native' : 'default');
   assert.equal(parseArgs(['--native']).host, 'native');
   assert.equal(parseArgs(['--deno', '--latest']).host, 'deno');
   assert.throws(() => parseArgs(['--native', '--deno']), /can not be used together/);
@@ -302,6 +302,9 @@ test('the Linux native entry reads config.json and uses the native file argument
   const result = run('--file', 'page #1.html', '--native');
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(log, 'utf8'), '--file\n' + join(root, 'page #1.html') + '\n');
+  const unqualified = run('page #1.html');
+  assert.equal(unqualified.status, 1, unqualified.stderr);
+  assert.match(unqualified.stderr, /the Foafnaut app is for macOS only/);
   const which_ = run('--native', '--which');
   assert.equal(which_.status, 0, which_.stderr);
   assert.match(which_.stdout, /verified native package/);
@@ -347,7 +350,7 @@ test('the Linux Deno entry uses the published Linux package layout and Deno argu
   assert.equal(readFileSync(log, 'utf8'), '--html\n' + join(root, 'view.html') + '\n--follow-links\n');
 });
 
-test('the default and explicit macOS Deno entries still use open and Deno page arguments', (t) => {
+test('explicit macOS Deno still uses open and Deno page arguments', (t) => {
   const { dir, env, log, root, run } = desktopFixture(t, MAC_FILES);
   const app = join(dir, 'Installed Foafnaut.app');
   mkdirSync(app);
@@ -355,11 +358,9 @@ test('the default and explicit macOS Deno entries still use open and Deno page a
   env.FOAFNAUT_APP = app;
   env.PATH = root + ':' + env.PATH;
   const expected = '-n\n-W\n' + app + '\n--args\n--url\nhttps://example.org/\n';
-  for (const args of [[], ['--deno']]) {
-    const result = run(...args, 'https://example.org/');
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(readFileSync(log, 'utf8'), expected);
-  }
+  const result = run('--deno', 'https://example.org/');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(log, 'utf8'), expected);
 });
 
 /** A local archive and simulated public GitHub endpoints for the selected native platform. */
@@ -457,6 +458,83 @@ for (const platform of ['darwin', 'linux']) {
     assert.equal(readFileSync(log, 'utf8'), '--url\nhttps://example.net/\n');
   });
 }
+
+test('macOS defaults to the verified native browser even with an installed Deno app and old preview', (t) => {
+  const { current, dir, env, legacy, log, mock, requests, root, run, set } = nativeReleaseFixture(t, 'darwin');
+  const app = join(root, readlinkSync(legacy), 'foafnaut', 'foafnaut.app');
+  mkdirSync(app, { recursive: true });
+  const local = join(root, 'native');
+  cpSync(dir, local, { recursive: true });
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'open'), '#!/bin/sh\nprintf "%s\\n" "$@" > "$LAUNCH_ARGS"\n', { mode: 0o755 });
+  env.PATH = bin + ':' + env.PATH;
+  env.FOAFNAUT_APP = app;
+
+  let result = run();
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /no native release is installed/);
+  assert(!existsSync(log));
+  assert.equal(readFileSync(requests, 'utf8'), '');
+
+  result = run('--update');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(readlinkSync(current), /^versions\/d{12}-/);
+  const installed = join(dirname(current), readlinkSync(current), set);
+  mock({ commits: [], listError: true });
+  result = run('https://example.org/');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(log, 'utf8'), '--browser\nhttps://example.org/\n');
+  writeFileSync(join(root, 'local page.html'), '<p>open a file</p>');
+  result = run('--file', 'local page.html');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(log, 'utf8'), '--file\n' + join(root, 'local page.html') + '\n');
+  result = run('--which');
+  assert.equal(result.status, 0, result.stderr);
+  assert(result.stdout.includes(installed));
+  result = run('--list');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^\* d{12}/m);
+  result = run('--version');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(log, 'utf8'), '--version\n');
+  assert.equal(readFileSync(requests, 'utf8'), '');
+
+  result = run('--latest', 'https://example.net/');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /could not update/);
+  assert.equal(readFileSync(log, 'utf8'), '--browser\nhttps://example.net/\n');
+
+  writeFileSync(join(installed, 'libweb-render.dylib'), 'wrong digest');
+  result = run('--which');
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /SHA-256 check failed/);
+  assert.equal(readFileSync(log, 'utf8'), '--browser\nhttps://example.net/\n');
+
+  result = run('--deno', 'https://example.com/');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /from FOAFNAUT_APP/);
+  assert.equal(readFileSync(log, 'utf8'), '-n\n-W\n' + app + '\n--args\n--url\nhttps://example.com/\n');
+  result = run('--native', '--which');
+  assert.equal(result.status, 0, result.stderr);
+  assert(result.stdout.includes(local));
+});
+
+test('a local Mac native package must be selected explicitly for bleeding edge', (t) => {
+  const { env, log, run } = desktopFixture(t, MAC_FILES);
+  const selected = env.FOAFNAUT_NATIVE_PACKAGE;
+  delete env.FOAFNAUT_NATIVE_PACKAGE;
+  let result = run('--bleeding-edge');
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /set FOAFNAUT_NATIVE_PACKAGE/);
+  env.FOAFNAUT_NATIVE_PACKAGE = selected;
+  result = run('--bleeding-edge');
+  assert.equal(result.status, 0, result.stderr);
+  assert(existsSync(log));
+  result = run('--wasm-engine');
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /--wasm-engine requires --deno/);
+});
 
 test('native latest can bootstrap from its release pointer, with independent ancestry checks', (t) => {
   const { current, mock, run, log } = nativeReleaseFixture(t, 'darwin');

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // foafnaut: start the Foafnaut web browser in its own window.
 // The launcher chooses and starts the desktop package. The selected host does all page work.
-// Layout: $FOAFNAUT_HOME (default ~/.foafnaut), versions/<12 hex>/, current -> versions/<12 hex>,
-// config.json {"bleedingEdge":"/path/to/App.app"}.
+// Layout: $FOAFNAUT_HOME (default ~/.foafnaut), native-releases/<set>/ for managed native builds,
+// versions/<12 hex>/ and current for the legacy Deno app.
 //
 // Modes (owner, 2026-11-16: the old ones were confusing):
 //   foafnaut                 the installed build (current), with no network use
@@ -20,37 +20,35 @@ import { ReleaseError, assetUrl, mainReleases } from './foafnaut-releases.mjs';
 
 const HELP = `foafnaut: the Foafnaut web browser
 
-  foafnaut [PAGE]                  open PAGE in the installed macOS build (no network check)
+  foafnaut [PAGE]                  open PAGE in the installed Apple Silicon native browser (no network check)
   foafnaut --native [PAGE]         start the installed native package (Apple silicon or Linux x86-64)
   foafnaut --deno [PAGE]           use the Deno build (macOS, or an extracted Linux x86-64 release)
-  foafnaut --update                install the newest build of main and make it the one
-                                   that runs; prints what it replaced
+  foafnaut --update                install and select the newest published build of main
   foafnaut --latest [PAGE]         --update, then open PAGE
-  foafnaut --bleeding-edge [PAGE]  open PAGE in your local build (config.json "bleedingEdge",
+  foafnaut --bleeding-edge [PAGE]  open PAGE in an explicitly configured local native package
+  foafnaut --deno --bleeding-edge  open your local Deno app (config.json "bleedingEdge",
                                    else ~/Applications/foafnaut.app)
-  foafnaut --which                 which build runs, the newest build of main, your local build
-  foafnaut --list                  installed builds (* is the one that runs)
+  foafnaut --which                 verify and print the selected package
+  foafnaut --list                  list installed builds (* is the one that runs)
   foafnaut --version               commit and build time, as the app reports them
 
 PAGE is an http(s) or file: URL or an HTML file (or --url URL, --html FILE); none opens the
-start page. --verbose prints the choice and follows the trace; --detach returns at once.
+start page. --detach returns at once. With --deno, --verbose also follows the app trace.
 
-Deno app options: --perf-summary, --check-pixels, --wasm-engine,
+Deno app options (use --deno): --perf-summary, --check-pixels, --wasm-engine,
 --native-engine PATH, --font FILE, --bitmap-font, --follow-links,
 --be-liberal-in-what-we-accept (draw pages that use features the browser skips, listing them
 in the console, Option-Command-J); more after --, and in --dev-help.
 
-The native package accepts --url URL or --file FILE. With no page it opens its built-in page.
-Use --native --browser URL with a package that supports the address and Back controls.
-Use --native --update to install the newest native release from main, --native --latest to
-update and then run it, and --native --which to verify the selected package. Without --native,
---latest and --update use macOS Deno releases.
-FOAFNAUT_NATIVE_PACKAGE, config.json "nativePackage", or an existing ~/.foafnaut/native directory
-selects an extracted native package in preference to the managed release. --native --latest
-runs that extracted package when selected. --native --update always manages published releases.
+On macOS, --update, --latest, --which, --list and --version use native releases by default.
+On Linux x86-64, select the native package with --native. --native URL opens a preview; use
+--native --browser URL for the address and Back controls. The native file option is --file FILE.
+FOAFNAUT_NATIVE_PACKAGE or config.json "nativePackage" selects an extracted native package.
+Explicit --native can also use the legacy ~/.foafnaut/native directory. --latest runs an
+extracted package when selected. --update always manages published releases.
 On Linux, --deno reads FOAFNAUT_DENO_PACKAGE (or config.json "denoPackage"), default ~/.foafnaut/deno.
 
-Environment: FOAFNAUT_APP selects the macOS Deno app; FOAFNAUT_HOME defaults to ~/.foafnaut.
+Environment: FOAFNAUT_APP selects the macOS app with --deno; FOAFNAUT_HOME defaults to ~/.foafnaut.
 GITHUB_TOKEN is used by --update if set. Deno macOS trace: ~/Library/Logs/foafnaut/trace.jsonl.
 Old names still work: --install-latest (now --update), foafnaut-latest, foafnaut-bleedingedge.
 
@@ -58,7 +56,7 @@ EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NOT CREATE PUBLIC SERVICES
 `;
 const DEV_HELP = `foafnaut --dev-help: tools for developing and testing the browser
 
-More app options (passed to the app as they are)
+More Deno app options (pass them after -- with --deno)
   --offscreen            no window: draw into a GPU texture (for tests and captures)
   --shot FILE            write a PNG of the page (with --offscreen)
   --print-pdf FILE       print the page to a PDF file
@@ -184,7 +182,7 @@ async function installRelease(env, release, fetchImpl, log) {
   writeFileSync(join(staging, 'build-info.json'), JSON.stringify(info, null, 2));
   if (!versionApp(staging)) {
     rmSync(staging, { recursive: true, force: true });
-    fail(`${release.tag} has no ${APP}; it predates the native window. Use --bleeding-edge.`);
+    fail(`${release.tag} has no ${APP}; it predates the native window. Use --deno --bleeding-edge.`);
   }
   rmSync(dir, { recursive: true, force: true });
   renameSync(staging, dir);
@@ -240,7 +238,7 @@ export async function update({ env = process.env, fetchImpl = globalThis.fetch, 
 /** --which: the build that runs, the newest build of main, and the local build. */
 export async function which({ env = process.env, fetchImpl = globalThis.fetch, out = (s) => console.log(s), channel = 'current' } = {}) {
   const name = currentName(env), local = bleedingEdgeApp(env);
-  const runs = env.FOAFNAUT_APP ? `${env.FOAFNAUT_APP} (from FOAFNAUT_APP)` : channel === 'bleeding-edge' ? local : currentApp(env) ?? (existsSync(local) ? `${local} (your local build: no release is installed)` : 'nothing: run foafnaut --update');
+  const runs = env.FOAFNAUT_APP ? `${env.FOAFNAUT_APP} (from FOAFNAUT_APP)` : channel === 'bleeding-edge' ? local : currentApp(env) ?? (existsSync(local) ? `${local} (your local build: no release is installed)` : 'nothing: run foafnaut --deno --update');
   out(`runs:           ${runs}`);
   const cur = name ? versionInfo(env, name) : undefined;
   let found;
@@ -255,8 +253,8 @@ export async function which({ env = process.env, fetchImpl = globalThis.fetch, o
   else {
     const gap = found.current?.onBranch && newest.aheadBy !== undefined ? found.current.aheadBy - newest.aheadBy : undefined;
     const state = name === newest.sha12 ? 'installed; up to date'
-      : gap === undefined ? 'not installed; foafnaut --update installs it'
-      : gap > 0 ? `${gap} commits newer than the installed build; foafnaut --update installs it`
+      : gap === undefined ? 'not installed; foafnaut --deno --update installs it'
+      : gap > 0 ? `${gap} commits newer than the installed build; foafnaut --deno --update installs it`
       : 'the installed build is as new or newer';
     out(`newest on main: ${describe(newest)}, published ${when(newest.publishedAt)}\n    ${state}` +
       (newest.aheadBy ? `; main has ${newest.aheadBy} later commits with no macOS build yet` : ''));
@@ -269,7 +267,7 @@ export function list({ env = process.env, out = (s) => console.log(s) } = {}) {
   const versions = join(home(env), 'versions'), current = currentName(env);
   const names = existsSync(versions) ? readdirSync(versions).filter((n) => !n.includes('.tmp') && versionApp(join(versions, n))) : [];
   const infos = names.map((n) => versionInfo(env, n)).sort((a, b) => (b.builtAt ?? '').localeCompare(a.builtAt ?? ''));
-  if (infos.length === 0) out('no builds installed (foafnaut --update installs one)');
+  if (infos.length === 0) out('no builds installed (foafnaut --deno --update installs one)');
   for (const v of infos) out(`${v.name === current ? '*' : ' '} ${describe(v)}`);
   const local = bleedingEdgeApp(env);
   out(`  bleeding edge: ${local}${existsSync(local) ? '' : ' (not found)'}`);
@@ -332,10 +330,15 @@ export function parseArgs(argv, channel = 'current') {
     else if (arg.startsWith('-')) fail(`unknown option ${arg}; see --help`);
     else setPage(arg);
   }
-  if (r.browser && (r.host !== 'native' || !/^https?:\/\//i.test(r.page))) {
+  r.implicitNative = r.host === 'default' && process.platform === 'darwin';
+  if (r.implicitNative) r.host = 'native';
+  const httpPage = /^https?:\/\//i.test(r.page);
+  if (r.browser && (r.host !== 'native' || !httpPage)) {
     fail('--browser needs --native and an HTTP(S) URL');
   }
   if (nativeFile && r.host !== 'native') fail('--file is a native package option; use --native or give one page');
+  if (r.implicitNative && r.app_.length) fail(`${r.app_[0]} requires --deno on macOS`);
+  r.browser ||= r.implicitNative && httpPage;
   return r;
 }
 
@@ -393,6 +396,20 @@ function nativeRelease(env) {
     files: platform === 'darwin' ? MAC_NATIVE_FILES : LINUX_NATIVE_FILES };
 }
 
+const NATIVE_VERSION_DIR = /^[0-9a-f]{12}-[a-zA-Z0-9]{6}$/;
+
+function nativeVersion(lane, name) {
+  const dir = join(lane.root, 'versions', name);
+  const info = readJson(join(dir, 'build-info.json'));
+  const commit = info?.source_commit;
+  return {
+    name: join('versions', name),
+    commit: isFullCommit(commit) && commit.startsWith(name.slice(0, 12)) ? commit : undefined,
+    builtAt: typeof info?.built_at === 'string' ? info.built_at : undefined,
+    package: join(dir, lane.set),
+  };
+}
+
 function nativeCurrent(lane) {
   const link = join(lane.root, 'current');
   let name;
@@ -400,11 +417,10 @@ function nativeCurrent(lane) {
     if (error.code === 'ENOENT') return undefined;
     fail(`cannot read the native release link ${link}: ${error.message}`);
   }
-  if (!/^versions\/[0-9a-f]{12}-[a-zA-Z0-9]{6}$/.test(name)) fail(`invalid native release link ${link}: ${name}`);
-  const dir = join(lane.root, name);
-  const commit = readJson(join(dir, 'build-info.json'))?.source_commit;
-  return { name, commit: isFullCommit(commit) && commit.startsWith(basename(name).slice(0, 12)) ? commit : undefined,
-    package: join(dir, lane.set) };
+  const prefix = 'versions/';
+  const version = name.slice(prefix.length);
+  if (!name.startsWith(prefix) || !NATIVE_VERSION_DIR.test(version)) fail(`invalid native release link ${link}: ${name}`);
+  return nativeVersion(lane, version);
 }
 
 async function checkNativeRelease(lane, current) {
@@ -502,15 +518,34 @@ async function updateNative({ env = process.env, fetchImpl = globalThis.fetch, l
   return dir;
 }
 
-async function chooseNativePackage(r, env, cfg, lane) {
+function nativeOverride(r, env, cfg) {
   const legacy = join(home(env), 'native');
-  const override = env.FOAFNAUT_NATIVE_PACKAGE || cfg.nativePackage || (existsSync(legacy) ? legacy : undefined);
+  return env.FOAFNAUT_NATIVE_PACKAGE || cfg.nativePackage || (!r.implicitNative && existsSync(legacy) ? legacy : undefined);
+}
+
+function listNativeReleases(lane, override) {
+  const current = nativeCurrent(lane);
+  const versions = join(lane.root, 'versions');
+  const installed = existsSync(versions) ? readdirSync(versions)
+    .filter((name) => NATIVE_VERSION_DIR.test(name))
+    .map((name) => nativeVersion(lane, name))
+    .filter((release) => release.commit)
+    .sort((a, b) => (b.builtAt ?? '').localeCompare(a.builtAt ?? '')) : [];
+  if (override) console.log(`* ${resolve(override)} (extracted native package)`);
+  if (!installed.length) console.log('no managed native releases installed (foafnaut --update installs one)');
+  for (const release of installed) {
+    console.log(`${!override && current?.name === release.name ? '*' : ' '} ${describe(release)}`);
+  }
+}
+
+async function chooseNativePackage(r, env, override, lane) {
   if (override) {
     const dir = resolve(override);
-    if (r.channel === 'latest') console.error(`foafnaut: using the extracted native package at ${dir}`);
+    if (r.channel === 'latest' || r.channel === 'bleeding-edge') console.error(`foafnaut: using the extracted native package at ${dir}`);
     await checkDesktopPackage(dir, lane.files);
     return dir;
   }
+  if (r.channel === 'bleeding-edge') fail('set FOAFNAUT_NATIVE_PACKAGE or nativePackage in config.json for a local native package, or use --deno --bleeding-edge');
   if (r.channel === 'latest') {
     try { return await updateNative({ env, verbose: r.verbose }); } catch (error) {
       if (!(error instanceof LaunchError) || !nativeCurrent(lane)) throw error;
@@ -534,12 +569,18 @@ async function runDesktopPackage(r, env) {
     await updateNative({ env, verbose: r.verbose });
     return;
   }
-  if ((r.channel !== 'current' && !(native && r.channel === 'latest' && r.action === 'run')) ||
-    !(native ? ['run', 'which'] : ['run', 'which', 'version']).includes(r.action)) {
+  if (native && platform === 'darwin' && r.action === 'list') {
+    listNativeReleases(lane, nativeOverride(r, env, config(env)));
+    return;
+  }
+  const localMac = native && platform === 'darwin' && r.channel === 'bleeding-edge';
+  const actions = native && platform !== 'darwin' ? ['run', 'which'] : ['run', 'which', 'version'];
+  if ((r.channel !== 'current' && !(native && (r.channel === 'latest' || localMac) && r.action === 'run')) ||
+    !actions.includes(r.action)) {
     fail(`this option is unavailable with --${r.host}; use --help for package launch options`);
   }
   const cfg = config(env);
-  const dir = native ? await chooseNativePackage(r, env, cfg, lane)
+  const dir = native ? await chooseNativePackage(r, env, nativeOverride(r, env, cfg), lane)
     : resolve(env.FOAFNAUT_DENO_PACKAGE || cfg.denoPackage || join(home(env), 'deno'));
   if (!native) await checkDesktopPackage(dir, LINUX_DENO_FILES);
   const program = join(dir, 'foafnaut');
@@ -569,7 +610,7 @@ async function chooseApp(r, env) {
   if (env.FOAFNAUT_APP) return { app: env.FOAFNAUT_APP, say: `foafnaut: running ${env.FOAFNAUT_APP} (from FOAFNAUT_APP)` };
   const local = bleedingEdgeApp(env);
   if (r.channel === 'bleeding-edge') {
-    if (!existsSync(local)) fail(`no local build at ${local}. Set "bleedingEdge" in ${join(home(env), 'config.json')}, or run foafnaut --update for a release.`);
+    if (!existsSync(local)) fail(`no local build at ${local}. Set "bleedingEdge" in ${join(home(env), 'config.json')}, or run foafnaut --deno --update for a release.`);
     return { app: local, say: `foafnaut: running your local build ${localInfo(local).text}` };
   }
   if (r.channel === 'latest') {
@@ -582,10 +623,10 @@ async function chooseApp(r, env) {
   if (app) {
     const v = versionInfo(env, currentName(env));
     const newerLocal = existsSync(local) && statSync(local).mtimeMs > statSync(app).mtimeMs;
-    return { app, say: `foafnaut: running ${describe(v)}` + (newerLocal ? '\nfoafnaut: your local build is newer; foafnaut --bleeding-edge runs it' : '') };
+    return { app, say: `foafnaut: running ${describe(v)}` + (newerLocal ? '\nfoafnaut: your local build is newer; foafnaut --deno --bleeding-edge runs it' : '') };
   }
-  if (existsSync(local)) return { app: local, say: `foafnaut: no release is installed (foafnaut --update installs one); running your local build ${localInfo(local).text}` };
-  fail('Foafnaut is not installed yet. Run: foafnaut --update');
+  if (existsSync(local)) return { app: local, say: `foafnaut: no release is installed (foafnaut --deno --update installs one); running your local build ${localInfo(local).text}` };
+  fail('Foafnaut is not installed yet. Run: foafnaut --deno --update');
 }
 
 export async function main(argv, channel = 'current', env = process.env) {
@@ -603,7 +644,7 @@ export async function main(argv, channel = 'current', env = process.env) {
     if (process.platform !== 'darwin') fail('the Foafnaut app is for macOS only; elsewhere use the Hub page in a WebGPU browser');
     if (r.action === 'update') { await update({ env, verbose: r.verbose }); return; }
     const { app, say } = await chooseApp(r, env);
-    if (!existsSync(app)) fail(`no app at ${app}. Run foafnaut --update.`);
+    if (!existsSync(app)) fail(`no app at ${app}. Run foafnaut --deno --update.`);
     // The app answers for itself. `open` shows no output, so run its program directly.
     if (r.action === 'version') {
       const run = spawnSync(join(dirname(app), 'native-webgpu-html-darwin-arm64'), ['--version'], { encoding: 'utf8' });
