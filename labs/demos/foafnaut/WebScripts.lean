@@ -41,7 +41,8 @@ argument for `start`:
 - `pointer` (`kind` down, move, up or cancel; `node`; the coordinates of the `nodeAt`
   answer; `button`, `buttons`, `pointerType`): the pointer and mouse events of
   `Page.Session.pointer`, with a click on release; at most one move in a frame. A host
-  that finds no `pointer` in `info` sends `click`.
+  that finds no `pointer` in `info` sends `click`. In BubblePopJS the reply includes
+  `clickDefault` when a click was dispatched. It is false when the page canceled the click.
 - `actions` (BubblePopJS sessions): input of the user as WebDriver's Perform Actions
   (`L4Factoidal.WebDriver.Actions`; W3C WebDriver §15). `actions` is the request's list of
   input sources (key, pointer, wheel, none) with their actions, or `text` is a text to type
@@ -1246,13 +1247,16 @@ def inputFields (s : LeanJS.Session) : List (String × JSON.Json) :=
   -- whether the host may scroll for the last key (`PointerState.keyDefault`)
   (match s.host.pointer.keyDefault with
   | some b => [("keyDefault", .bool b)]
+  | none => []) ++
+  (match s.host.pointer.clickDefault with
+  | some b => [("clickDefault", .bool b)]
   | none => [])
 
-/-- The error and the key's default are reported once. -/
+/-- The input error and default-action results are reported once. -/
 def inputReported (s : LeanJS.Session) : LeanJS.Session :=
   let s := if s.trusted.error.isNone then s else s.setTrusted { s.trusted with error := none }
-  if s.host.pointer.keyDefault.isNone then s
-  else s.setHost { s.host with pointer := { s.host.pointer with keyDefault := none } }
+  if s.host.pointer.keyDefault.isNone && s.host.pointer.clickDefault.isNone then s
+  else s.setHost { s.host with pointer := { s.host.pointer with keyDefault := none, clickDefault := none } }
 
 /-- The node of an element reference of a host's `actions`: `path:` and the child indices
 from the document (`WebDriver.Input.resolvePath`). -/

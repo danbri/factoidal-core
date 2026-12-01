@@ -177,6 +177,9 @@ structure PointerState where
   /-- The default action of the last `keydown` for the host, until the host reads it:
   `true` when the page leaves the key available for host scrolling. -/
   keyDefault : Option Bool := none
+  /-- Whether the page left a dispatched click's default action available.
+  No click gives no result. The host receives it once. -/
+  clickDefault : Option Bool := none
   /-- A focused disclosure summary that will activate when its Space press is released. -/
   spaceSummary : Option Nat := none
   /-- The touch points on the surface (`WebDriver.Touch`), from the touch pointers. -/
