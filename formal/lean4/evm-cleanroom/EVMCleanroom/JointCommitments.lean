@@ -173,6 +173,10 @@ inductive BlockHashRefusal where
   | parentHashWidth
   | parentHeader (error : HeaderRLP.Error)
   | parentHashMismatch
+  | withdrawalShape
+  | withdrawalRoot (error : OrderedCommitments.Error)
+  | withdrawalRootMismatch
+  | withdrawalStateUnavailable
 
 /-- Check the actual child RLP digest, then execute the same restricted
     post-Merge joint runner. This does not reconstruct the header from SSZ. -/
@@ -314,5 +318,101 @@ theorem parentBound_mismatch_refused (a : Keccak.Acceptance) (c : SecpRecovery.A
 #print axioms parentBound_checked_source
 #print axioms parentBound_width_refused
 #print axioms parentBound_mismatch_refused
+
+/-! EIP-4895 body commitment, not yet the post-transaction balance credits. -/
+structure Withdrawal where
+  index : Nat
+  validatorIndex : Nat
+  address : Array UInt8
+  amount : Nat
+
+def withdrawalBytes (w : Withdrawal) : Except BlockHashRefusal (Array UInt8) := do
+  if w.index ≥ 2^64 || w.validatorIndex ≥ 2^64 || w.address.size != 20 ||
+      w.amount = 0 || w.amount ≥ 2^64 then throw .withdrawalShape
+  return OrderedCommitments.listRLP #[
+    SignedTransaction.encodeScalar w.index, SignedTransaction.encodeScalar w.validatorIndex,
+    OrderedCommitments.bytesRLP w.address, SignedTransaction.encodeScalar w.amount]
+
+/-- Trie keys are positions in the payload, not the global withdrawal index. -/
+def withdrawalRoot (a : Keccak.Acceptance) (ws : List Withdrawal) :
+    Except BlockHashRefusal (Array UInt8) := do
+  if !TransactionList.countFits 16 ws then throw .withdrawalShape
+  let values ← ws.mapM withdrawalBytes
+  match OrderedCommitments.root a values with
+  | .error e => throw (.withdrawalRoot e)
+  | .ok root => return root
+
+structure WithdrawalsBoundChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (anchor declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (entries : List SignedTransaction.RawEntry)
+    (ws : List Withdrawal) where
+  parentChecked : ParentBoundChecked a c parent child anchor declared accounts entries
+  root : Array UInt8
+  computed : withdrawalRoot a ws = .ok root
+  rootMatches : root = HeaderRLP.field child 16
+  empty : ws.isEmpty = true
+
+/-- Only empty withdrawals can currently reach the transaction-only state
+    checker. Nonempty lists with a matching root are unavailable, not invalid.
+    EIP-4788 and consensus authentication remain outside this entry. -/
+def runWithdrawalsBound (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (anchor declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (entries : List SignedTransaction.RawEntry)
+    (ws : List Withdrawal) :
+    Except BlockHashRefusal (WithdrawalsBoundChecked a c parent child anchor declared accounts entries ws) :=
+  match hr : withdrawalRoot a ws with
+  | .error e => .error e
+  | .ok root =>
+    if hm : root = HeaderRLP.field child 16 then
+      if he : ws.isEmpty = true then
+        match runParentBound a c parent child anchor declared accounts entries with
+        | .error e => .error e
+        | .ok out => .ok ⟨out, root, hr, hm, he⟩
+      else .error .withdrawalStateUnavailable
+    else .error .withdrawalRootMismatch
+
+/-- Kind: executable linkage.
+Says: checked output binds the supplied withdrawal list root and empty list
+to the actual signed execution.
+Does not say: nonempty withdrawals settle or the consensus list is authentic. -/
+theorem withdrawalsBound_checked_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (anchor declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (entries : List SignedTransaction.RawEntry)
+    (ws : List Withdrawal)
+    (out : WithdrawalsBoundChecked a c parent child anchor declared accounts entries ws) :
+    withdrawalRoot a ws = .ok out.root ∧ out.root = HeaderRLP.field child 16 ∧
+    ws.isEmpty = true ∧ SignedTransaction.run a c parent child accounts entries =
+      .accepted out.parentChecked.childChecked.postMerge.joint.execution :=
+  ⟨out.computed, out.rootMatches, out.empty, out.parentChecked.childChecked.postMerge.joint.ran⟩
+
+/-- Kind: executable refusal.
+Says: a correctly committed nonempty list returns unavailable before the signed runner.
+Does not say: the withdrawal list is protocol-valid. -/
+theorem withdrawalsBound_nonempty_refused (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (anchor declared root : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (entries : List SignedTransaction.RawEntry)
+    (ws : List Withdrawal) (hr : withdrawalRoot a ws = .ok root)
+    (hm : root = HeaderRLP.field child 16) (he : ws.isEmpty ≠ true) :
+    runWithdrawalsBound a c parent child anchor declared accounts entries ws =
+      .error .withdrawalStateUnavailable := by
+  unfold runWithdrawalsBound
+  split <;> simp_all
+
+/-- Kind: executable refusal.
+Says: mismatch between the computed root and header field 16 refuses.
+Does not say: matching roots establish full block validity. -/
+theorem withdrawalsBound_mismatch_refused (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (anchor declared root : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (entries : List SignedTransaction.RawEntry)
+    (ws : List Withdrawal) (hr : withdrawalRoot a ws = .ok root)
+    (hm : root ≠ HeaderRLP.field child 16) :
+    runWithdrawalsBound a c parent child anchor declared accounts entries ws =
+      .error .withdrawalRootMismatch := by
+  unfold runWithdrawalsBound
+  split <;> simp_all
+
+#print axioms withdrawalsBound_checked_source
+#print axioms withdrawalsBound_nonempty_refused
+#print axioms withdrawalsBound_mismatch_refused
 
 end EVMCleanroom.JointCommitments
