@@ -180,9 +180,9 @@ static NSRect axViewBox(NGAXNode *n) {
   return [content.window convertRectToScreen:[content convertRect:axViewBox(self) toView:nil]];
 }
 - (NSArray *)accessibilityChildren { return self.kids ?: @[]; }
-- (BOOL)isAccessibilityFocused { return self.node == axFocus; }
+- (BOOL)isAccessibilityFocused { return self.node == axFocus && axNodes[@(self.node)] == self; }
 - (BOOL)accessibilityPerformPress {
-  if (!self.canPress || !content) return NO;
+  if (!self.canPress || !content || axNodes[@(self.node)] != self) return NO;
   NSRect r = axFrameBox(self); NSSize size = backingSize(content);
   double x = floor(NSMidX(r)), y = floor(NSMidY(r));
   // An element with no box, or whose centre is not on screen, can not be clicked.
@@ -191,7 +191,7 @@ static NSRect axViewBox(NGAXNode *n) {
   return YES;
 }
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
-  if (selector == @selector(accessibilityPerformPress)) return self.canPress;
+  if (selector == @selector(accessibilityPerformPress)) return self.canPress && axNodes[@(self.node)] == self;
   return [super isAccessibilitySelectorAllowed:selector];
 }
 @end
@@ -760,6 +760,7 @@ int ng_ax_set_tree(const char *json) {
     if (![parsed isKindOfClass:NSDictionary.class]) return -1;
     NSArray *nodes = ((NSDictionary *)parsed)[@"nodes"];
     if (![nodes isKindOfClass:NSArray.class]) return -1;
+    NSDictionary<NSNumber *, NGAXNode *> *reusable = [((NSDictionary *)parsed)[@"retire"] isEqual:@YES] ? nil : axNodes;
     axChrome = axNumber(((NSDictionary *)parsed)[@"top"]); axScroll = axNumber(((NSDictionary *)parsed)[@"scroll"]);
     NSMutableDictionary<NSNumber *, NGAXNode *> *next = [NSMutableDictionary dictionary];
     NSMutableArray<NGAXNode *> *tops = [NSMutableArray array], *path = [NSMutableArray array];
@@ -770,7 +771,7 @@ int ng_ax_set_tree(const char *json) {
       NSDictionary *ax = [d[@"ax"] isKindOfClass:NSDictionary.class] ? d[@"ax"] : @{};
       NSNumber *key = @((int32_t)axNumber(d[@"id"]));
       if (next[key]) continue;
-      NGAXNode *n = axNodes[key] ?: [NGAXNode new];
+      NGAXNode *n = reusable[key] ?: [NGAXNode new];
       n.node = key.intValue;
       n.kids = [NSMutableArray array];
       NSArray *box = [d[@"box"] isKindOfClass:NSArray.class] && [d[@"box"] count] == 4 ? d[@"box"] : nil;
@@ -798,6 +799,7 @@ int ng_ax_set_tree(const char *json) {
       [path addObject:n];
       next[key] = n;
     }
+    if (!reusable) axFocus = -1;
     axTop = tops; axNodes = next;
     NSAccessibilityPostNotification(content, NSAccessibilityLayoutChangedNotification);
     if (focus != axFocus) {
