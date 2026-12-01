@@ -113,3 +113,40 @@ can serve the trial app and the embeddable view.
   two commits. The Mac and Simulator can use the same Lean render plan and
   WGSL through `wgpu`'s Metal backend; this does not require a new Metal
   renderer plugin.
+
+## Simulator document session
+
+The earlier SVG showcase object references NativeSVG directly. A separate
+probe in `tools/ios/SessionProbe.c` exercises the document session ABI.
+The local Simulator runtime archives were present by the time this probe
+ran. Linking the renderer archive against them exposed missing
+`Std.Time.DateTime.Timestamp` initialisation and timestamp arithmetic
+symbols. Generating the pinned Lean 4.33.1 `Std/Time` sources and archiving
+the resulting Simulator objects let the linker select the needed modules.
+
+To reproduce the probe with matching Simulator archives:
+
+```sh
+sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+xcrun --sdk iphonesimulator clang++ \
+  -target arm64-apple-ios18.0-simulator -isysroot "$sdk" \
+  -x c tools/ios/SessionProbe.c -x none \
+  "$renderer_archive" "$std_time_archive" "$lean_core_archive" \
+  "$lean_runtime_archive" "$libuv_archive" -o "$probe"
+xcrun vtool -show-build "$probe"
+xcrun simctl spawn "$simulator_udid" "$probe" |
+  jq -e '.abi == "lean-svg-v1" and .width == 200 and .height == 100
+         and .primitiveCount > 0 and (.data | length) > 0'
+```
+
+The linked binary targets iOS Simulator 18.0 using SDK 27.2. On a booted
+iPhone Duo running iOS 27.2, a session compiled `<p>Foafnaut</p>` into a
+200 by 100 scene with 39 painted primitives. This covered session
+creation, document compilation and destruction. UIKit presentation, Rust
+frame scheduling and animation still need a view integration.
+
+The first view fixture will load the animated cut-paper Foafnaut identity
+as HTML or SVG document content. Route the desktop `PageAnimation` clock
+and the renderer's animation receipt through the UIKit frame scheduler.
+Keep CSS and SMIL evaluation in the engine and exercise the same fixture
+through the public view entry.
