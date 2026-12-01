@@ -18,22 +18,48 @@ const MAX_DOCUMENT: usize = 16 * 1024 * 1024;
 const NAVIGATION_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_STEPS: usize = 64;
 
+fn socket_worker(
+    slot: &'static OnceLock<std::io::Result<SocketWorker>>,
+) -> Result<&'static SocketWorker> {
+    slot.get_or_init(|| {
+        SocketWorker::launch(|socket, name, deadline| {
+            TlsStream::connect(socket, name, deadline)
+                .map(|stream| Box::new(stream) as Box<dyn ByteStream>)
+        })
+    })
+    .as_ref()
+    .map_err(|error| error.to_string().into())
+}
+
 fn transfer_worker() -> Result<&'static SocketWorker> {
     static WORKER: OnceLock<std::io::Result<SocketWorker>> = OnceLock::new();
-    WORKER
-        .get_or_init(|| {
-            SocketWorker::launch(|socket, name, deadline| {
-                TlsStream::connect(socket, name, deadline)
-                    .map(|stream| Box::new(stream) as Box<dyn ByteStream>)
-            })
-        })
-        .as_ref()
-        .map_err(|error| error.to_string().into())
+    socket_worker(&WORKER)
+}
+
+pub(crate) async fn script_wire(
+    codec: &crate::http1::Http1<'_>,
+    wire: &Value,
+    deadline: Instant,
+    background: bool,
+) -> Result<Value> {
+    // An asynchronous page request and a synchronous script continuation can
+    // coexist with a document load. Each lane reuses the same byte transport.
+    static ASYNC: OnceLock<std::io::Result<SocketWorker>> = OnceLock::new();
+    static SYNC: OnceLock<std::io::Result<SocketWorker>> = OnceLock::new();
+    let worker = socket_worker(if background { &ASYNC } else { &SYNC })?;
+    let (mut answer, body) =
+        socket_http1::complete_wire(codec, worker, wire, MAX_DOCUMENT, deadline, background)
+            .await?;
+    if answer.get("status").is_some() {
+        answer["bodyBase64"] = json!(STANDARD.encode(body));
+    }
+    Ok(answer)
 }
 
 pub struct Fetched {
     pub url: String,
     pub content_type: String,
+    pub headers: Vec<(String, String)>,
     pub bytes: Vec<u8>,
 }
 
@@ -183,7 +209,7 @@ async fn stream_navigation(
                 )?;
                 if let Some(done) = answer.get("done") {
                     let decision = download_decision(session, done, disposition)?;
-                    return finish_stream(body, done, decision, directory).await;
+                    return finish_stream(body, done, decision, directory, response.headers).await;
                 }
                 // A redirect/refusal discards the old codec continuation and closes its socket.
                 drop(body);
@@ -217,6 +243,7 @@ async fn finish_stream(
     done: &Value,
     decision: DownloadDecision,
     directory: Option<&Path>,
+    headers: Vec<(String, String)>,
 ) -> Result<Navigation<Fetched>> {
     let url = done["url"]
         .as_str()
@@ -232,6 +259,7 @@ async fn finish_stream(
                 url,
                 bytes,
                 content_type: done["type"].as_str().unwrap_or_default().to_owned(),
+                headers,
             }))
         }
         DownloadDecision::Save { name } => {
@@ -266,6 +294,7 @@ fn inline_document(done: &Value, limit: usize) -> Result<Fetched> {
             .ok_or("transfer result has no URL")?
             .to_owned(),
         content_type: done["type"].as_str().unwrap_or_default().to_owned(),
+        headers: Vec::new(),
         bytes,
     })
 }
@@ -318,10 +347,17 @@ async fn fetch(
                     return Err("inline resource exceeds the byte limit".into());
                 }
             }
+            let headers = head
+                .get("headers")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()?
+                .unwrap_or_default();
             return Ok(Transfer {
                 fetched: Fetched {
                     url: url.to_owned(),
                     content_type: content_type.to_owned(),
+                    headers,
                     bytes,
                 },
                 head,
@@ -433,6 +469,7 @@ mod tests {
             fetched: Fetched {
                 url: "https://example.net/report".into(),
                 content_type: "text/html".into(),
+                headers: Vec::new(),
                 bytes: vec![0, 255, 42],
             },
             head: json!({"headers":[["content-disposition",disposition]]}),

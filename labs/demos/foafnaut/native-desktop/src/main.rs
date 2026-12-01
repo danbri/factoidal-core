@@ -7,6 +7,7 @@ mod http1;
 mod navigation;
 mod network;
 mod profile;
+mod script_network;
 mod settings;
 mod socket_http1;
 mod tls;
@@ -129,26 +130,57 @@ fn start_document(
         "op":"scriptSession","action":"start","url":document.url,"resources":document.scripts,
         "engine":plan["engine"],"tabTitleHint":true
     });
+    if document.remote {
+        start["network"] = json!(true);
+        document.script_response_headers(&mut start);
+    }
     viewport.apply_script_viewport(&mut start);
     viewport.apply_script_layout(document, &mut start);
     let turn = document.request(page, &start, viewport.size)?;
-    finish_script_start(turn, |answer| page.call("", &answer, viewport.size)).map(Some)
+    finish_document_turn(page, turn, viewport.size, document.remote).map(Some)
 }
 
-const MAX_DECLINED_START_REQUESTS: usize = 64;
+const MAX_SYNC_EFFECTS: usize = 64;
 
-/// A suspended script start needs a reply before it can yield a script turn.
-/// Native startup supplies no script networking. Status zero is Lean's
-/// transport-failure answer, so the engine can continue startup after a failed fetch.
+fn finish_document_turn(
+    page: &mut Session<'_>,
+    turn: Value,
+    viewport: [u32; 2],
+    network: bool,
+) -> Result<Value, Box<dyn Error>> {
+    if turn.get("netSync").is_none() {
+        validate_turn(&turn)?;
+        return Ok(turn);
+    }
+    let codec = if network { page.http1().ok() } else { None };
+    let deadline = Instant::now() + script_network::TIMEOUT;
+    finish_script_turn(
+        turn,
+        |answer| page.call("", &answer, viewport),
+        |wire| script_network::sync_answer(codec.as_ref(), wire, deadline),
+    )
+}
+
+#[cfg(test)]
 fn finish_script_start(
+    turn: Value,
+    reply: impl FnMut(Value) -> Result<Value, Box<dyn Error>>,
+) -> Result<Value, Box<dyn Error>> {
+    finish_script_turn(turn, reply, script_network::failure)
+}
+
+/// Lean rolls back a turn that waits for a synchronous effect and resumes it
+/// with each reply. Only a completed turn updates the displayed session.
+fn finish_script_turn(
     mut turn: Value,
-    mut continue_start: impl FnMut(Value) -> Result<Value, Box<dyn Error>>,
+    mut continue_turn: impl FnMut(Value) -> Result<Value, Box<dyn Error>>,
+    mut answer: impl FnMut(&Value) -> Value,
 ) -> Result<Value, Box<dyn Error>> {
     let mut suspended_session = None;
-    for declines in 0..=MAX_DECLINED_START_REQUESTS {
+    for effects in 0..=MAX_SYNC_EFFECTS {
         let session = turn["session"].as_u64();
         if suspended_session.is_some() && suspended_session != session {
-            return Err("script start changed session during a continuation".into());
+            return Err("script turn changed session during a continuation".into());
         }
         let Some(request) = turn.get("netSync") else {
             validate_turn(&turn)?;
@@ -183,16 +215,20 @@ fn finish_script_start(
         {
             return Err("malformed engine script continuation".into());
         }
-        if declines == MAX_DECLINED_START_REQUESTS {
+        if effects == MAX_SYNC_EFFECTS {
             break;
         }
         suspended_session = Some(session);
-        turn = continue_start(json!({
+        let response = answer(request);
+        if response["id"].as_u64() != Some(id) {
+            return Err("script continuation received a different effect ID".into());
+        }
+        turn = continue_turn(json!({
             "op":"scriptSession","action":"syncAnswer","session":session,
-            "answer":{"id":id,"status":0}
+            "answer":response
         }))?;
     }
-    Err("engine script start exceeded the continuation limit".into())
+    Err("engine script turn exceeded the continuation limit".into())
 }
 
 fn validate_turn(turn: &Value) -> Result<(), Box<dyn Error>> {
@@ -245,20 +281,28 @@ fn report_page_errors(url: &str, turn: &Value) {
 
 // The engine gives both numbers in its own clock. The host only maps elapsed
 // monotonic time to that clock and reports it back when Lean asks for a turn.
-struct Wake {
+struct Wake<'engine> {
     origin: Instant,
     initial_clock: u64,
     clock: u64,
     due: Option<u64>,
+    allow_network: bool,
+    network: script_network::Pending<'engine>,
 }
 
-impl Wake {
+impl<'engine> Wake<'engine> {
     fn new(turn: &Value) -> Result<Self, Box<dyn Error>> {
+        Self::for_document(turn, false)
+    }
+
+    fn for_document(turn: &Value, allow_network: bool) -> Result<Self, Box<dyn Error>> {
         let mut wake = Self {
             origin: Instant::now(),
             initial_clock: 0,
             clock: 0,
             due: None,
+            allow_network,
+            network: script_network::Pending::default(),
         };
         wake.observe(turn)?;
         wake.initial_clock = wake.clock;
@@ -272,6 +316,9 @@ impl Wake {
             Some(value) => Some(value.as_u64().ok_or("invalid script wake time")?),
             None => return Err("script answer has no wake time".into()),
         };
+        if self.allow_network {
+            self.network.observe(turn);
+        }
         Ok(())
     }
 
@@ -284,28 +331,32 @@ impl Wake {
         let wait = self
             .due
             .map_or(250, |due| due.saturating_sub(self.elapsed()).min(250));
-        Duration::from_millis(wait)
+        Duration::from_millis(if self.network.pending() {
+            wait.min(10)
+        } else {
+            wait
+        })
     }
 
     fn advance(
         &mut self,
-        page: &mut Session<'_>,
+        page: &mut Session<'engine>,
         session: &Value,
         size: [u32; 2],
     ) -> Result<Option<Value>, Box<dyn Error>> {
         let elapsed = self.elapsed();
-        if !self.due.is_some_and(|due| elapsed >= due) {
-            return Ok(None);
-        }
-        let turn = page.call(
-            "",
-            &json!({
-                "op":"scriptSession","action":"advance","session":session,
-                "ms":elapsed.saturating_sub(self.clock)
-            }),
-            size,
-        )?;
-        validate_turn(&turn)?;
+        let ms = elapsed.saturating_sub(self.clock);
+        let request = if self.due.is_some_and(|due| elapsed >= due) {
+            json!({"op":"scriptSession","action":"advance","session":session,"ms":ms})
+        } else {
+            let replies = self.network.next(page);
+            if replies.is_empty() {
+                return Ok(None);
+            }
+            json!({"op":"scriptSession","action":"net","session":session,"results":replies,"elapsedMs":ms})
+        };
+        let turn = page.call("", &request, size)?;
+        let turn = finish_document_turn(page, turn, size, self.allow_network)?;
         self.observe(&turn)?;
         Ok(Some(turn))
     }
@@ -958,7 +1009,7 @@ async fn load_page<'a>(
     }))
 }
 
-type ScriptWake = Option<(Value, Wake)>;
+type ScriptWake<'a> = Option<(Value, Wake<'a>)>;
 
 struct PendingPage<'a> {
     serial: u64,
@@ -997,7 +1048,7 @@ struct Tab<'a> {
     browser: Option<navigation::Browser>,
     document: Document,
     title: String,
-    scripting: ScriptWake,
+    scripting: ScriptWake<'a>,
     has_form: bool,
     commands: Value,
     pending: Option<PendingPage<'a>>,
@@ -1016,16 +1067,17 @@ fn update_script_title(title: &mut String, turn: &Value) -> bool {
     true
 }
 
-fn page_scripting(
+fn page_scripting<'a>(
     initial: Option<Value>,
     url: &str,
-) -> Result<(ScriptWake, Value), Box<dyn Error>> {
+    network: bool,
+) -> Result<(ScriptWake<'a>, Value), Box<dyn Error>> {
     if let Some(turn) = &initial {
         report_page_errors(url, turn);
     }
     let wake = initial
         .as_ref()
-        .map(|turn| Wake::new(turn).map(|wake| (turn["session"].clone(), wake)))
+        .map(|turn| Wake::for_document(turn, network).map(|wake| (turn["session"].clone(), wake)))
         .transpose()?;
     let commands = initial.map_or_else(
         || Value::Array(Vec::new()),
@@ -1088,7 +1140,7 @@ impl<'a> Tab<'a> {
                 turn,
             )?;
         }
-        let (scripting, commands) = page_scripting(initial, &document.url)?;
+        let (scripting, commands) = page_scripting(initial, &document.url, document.remote)?;
         Ok(Self {
             page,
             browser,
@@ -1136,7 +1188,8 @@ impl<'a> Tab<'a> {
                 viewport.apply_script_layout(&self.document, &mut request);
             }
             let resize = self.page.call("", &request, page_size)?;
-            validate_turn(&resize)?;
+            let resize =
+                finish_document_turn(&mut self.page, resize, page_size, self.document.remote)?;
             wake.observe(&resize)?;
             title_changed = update_script_title(&mut self.title, &resize);
             report_page_errors(&self.document.url, &resize);
@@ -1334,6 +1387,15 @@ fn show_document<'a>(
         if chrome && dirty {
             sync_tab_strip(&mut tabs, active);
         }
+        let mut background_network = false;
+        for (index, tab) in tabs.iter_mut().enumerate() {
+            if index != active
+                && let Some((_, wake)) = &mut tab.scripting
+            {
+                wake.network.progress();
+                background_network |= wake.network.in_flight();
+            }
+        }
         let Tab {
             page,
             browser,
@@ -1465,6 +1527,11 @@ fn show_document<'a>(
         };
         let wait = if pending.is_some() {
             wait.min(Duration::from_millis(16))
+        } else {
+            wait
+        };
+        let wait = if background_network {
+            wait.min(Duration::from_millis(10))
         } else {
             wait
         };
@@ -1703,8 +1770,8 @@ fn show_document<'a>(
                 request["op"] = json!("scriptSession");
                 request["action"] = json!("key");
                 request["session"] = session.clone();
-                let mut turn = page.call("", &request, size)?;
-                validate_turn(&turn)?;
+                let turn = page.call("", &request, size)?;
+                let mut turn = finish_document_turn(page, turn, size, document.remote)?;
                 wake.observe(&turn)?;
                 report_page_errors(&document.url, &turn);
                 if update_script_title(title, &turn) {
@@ -1787,8 +1854,8 @@ fn show_document<'a>(
             if down {
                 last_pointer = Some(hit);
             }
-            let mut turn = page.call("", &request, size)?;
-            validate_turn(&turn)?;
+            let turn = page.call("", &request, size)?;
+            let mut turn = finish_document_turn(page, turn, size, document.remote)?;
             wake.observe(&turn)?;
             report_page_errors(&document.url, &turn);
             if update_script_title(title, &turn) {
@@ -1924,7 +1991,7 @@ fn show_document<'a>(
                         turn,
                     )?;
                 }
-                let initial = page_scripting(scripting, &next.document.url)?;
+                let initial = page_scripting(scripting, &next.document.url, next.document.remote)?;
                 Ok((
                     next,
                     initial,
@@ -2111,13 +2178,34 @@ fn show_or_check<'a>(
         return show_document(engine, page, window, |_, _| Ok(document), None, chrome);
     }
     let description = document.describe(&mut page, SIZE)?;
-    let first = start_document(
+    let mut first = start_document(
         &mut page,
         &document,
         description.scripts,
         description.has_form,
         Viewport::unscaled(SIZE),
     )?;
+    if let Some(initial) = first.as_mut() {
+        let mut wake = Wake::for_document(initial, document.remote)?;
+        let session = initial["session"].clone();
+        let deadline = Instant::now() + script_network::TIMEOUT;
+        let mut turns = 0;
+        while wake.network.pending() && Instant::now() < deadline && turns < 256 {
+            if let Some(mut turn) = wake.advance(&mut page, &session, SIZE)? {
+                turns += 1;
+                if let Some(commands) = turn.get_mut("commands") {
+                    initial["commands"] = commands.take();
+                }
+                for key in ["logs", "errors"] {
+                    if let Some(values) = turn[key].as_array_mut() {
+                        initial[key].as_array_mut().unwrap().append(values);
+                    }
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
     let empty_commands = Value::Array(Vec::new());
     let commands = first
         .as_ref()
@@ -2331,10 +2419,12 @@ mod tests {
         assert_eq!(turn, completed);
         assert_eq!(
             requests,
-            [1, 2].map(|id| json!({
-                "op":"scriptSession","action":"syncAnswer","session":7,
-                "answer":{"id":id,"status":0}
-            }))
+            [
+                json!({"op":"scriptSession","action":"syncAnswer","session":7,
+                       "answer":{"id":1,"addresses":[]}}),
+                json!({"op":"scriptSession","action":"syncAnswer","session":7,
+                       "answer":{"id":2,"status":0}}),
+            ]
         );
     }
 
@@ -2359,7 +2449,7 @@ mod tests {
                 .to_string()
                 .contains("continuation limit")
         );
-        assert_eq!(declines, MAX_DECLINED_START_REQUESTS);
+        assert_eq!(declines, MAX_SYNC_EFFECTS);
     }
 
     #[test]
@@ -2380,7 +2470,7 @@ mod tests {
         assert_eq!(paused["netSync"]["resolve"], true);
         let mut declined = 0;
         let turn = finish_script_start(paused, |answer| {
-            assert_eq!(answer["answer"]["status"], 0);
+            assert_eq!(answer["answer"]["addresses"], json!([]));
             declined += 1;
             page.call("", &answer, SIZE)
         })?;
@@ -2589,7 +2679,7 @@ throw new Error('startup fixture');
             "{initial}"
         );
         assert!(check_turn(&initial).is_err());
-        let (waking, commands) = page_scripting(Some(initial), &document.url)?;
+        let (waking, commands) = page_scripting(Some(initial), &document.url, document.remote)?;
         let (session, mut wake) = waking.expect("page session retained");
         let first = frame_at(&mut page, &document, &commands, SIZE)?;
         assert!(!first["data"].as_array().unwrap().is_empty());
