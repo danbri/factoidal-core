@@ -633,7 +633,7 @@ mod tests {
             };
             assert_eq!(ambiguous.bytes, b"body");
             assert_eq!(std::fs::read_dir(&directory)?.count(), 2);
-            let too_big = pollster::block_on(stream_navigation(
+            let Navigation::Download(too_big) = pollster::block_on(stream_navigation(
                 &mut session,
                 &binding,
                 &worker,
@@ -641,11 +641,18 @@ mod tests {
                 "",
                 false,
                 Some(&directory),
-            ));
+            ))?
+            else {
+                return Err("the oversized attachment lost its download outcome".into());
+            };
+            assert_eq!(too_big.name, "oversize");
+            assert_eq!(too_big.url, url("/oversize"));
             assert!(
                 too_big
-                    .err()
-                    .is_some_and(|e| e.to_string().contains("bodyLimit"))
+                    .save()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("bodyLimit")
             );
             assert_eq!(std::fs::read_dir(&directory)?.count(), 2);
             Ok(())
