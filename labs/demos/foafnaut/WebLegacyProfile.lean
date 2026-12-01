@@ -221,6 +221,32 @@ theorem import_preserves_other_row (incoming : Std.HashMap String String) (path 
   simp [mergeImportRow, outside]
   rfl
 
+private def importRows (exported : Export) (includeDesktop : Bool) :
+    Except String (Std.HashMap String String × List (String × String)) :=
+  exported.resources.foldlM (fun (incoming, rows) r => do
+    let kind := WebState.kindOf r.path
+    if !(importKind kind || includeDesktop) then return (incoming, rows)
+    if incoming.contains r.path then throw "legacy import: duplicate profile path"
+    let some body := String.fromUTF8? r.body | throw "legacy import: invalid profile text"
+    if importKind kind then
+      discard (importIdentity r.path body)
+    else
+      let some doc := WebState.parse body | throw "legacy import: invalid desktop profile JSON"
+      let expected := if kind == .settings then "foafnaut:Settings" else "foafnaut:Session"
+      unless doc.getString? "@type" == some expected do
+        throw "legacy import: invalid desktop profile document type"
+    return (incoming.insert r.path body, (r.path, body) :: rows))
+    (({} : Std.HashMap String String), ([] : List (String × String)))
+
+private def mergedRows (incoming : Std.HashMap String String) (old rows : List (String × String)) :
+    Except String (List (String × String) × List (String × String)) := do
+  let updated ← old.mapM (mergeImportRow incoming)
+  let oldPaths := old.foldl (fun (paths : Std.HashSet String) r => paths.insert r.1) {}
+  let added := rows.reverse.filter (fun r => !oldPaths.contains r.1)
+  unless (WebState.profileSnapshot (updated ++ added)).utf8ByteSize ≤ WebState.profileMaxBytes do
+    throw "legacy import: merged profile exceeds byte limit"
+  return (updated, added)
+
 /-- Plan a clear-to-clear import. Sealed custody is refused before looking at any
 export entries or destination. The caller must commit an offered replacement
 under the destination profile lease, with the same destination bytes. -/
@@ -229,24 +255,47 @@ def planClearImport (exported : Export) (destination : String) : Except String C
   | .sealed => throw "legacy import: sealed input requires a sealed destination"
   | .clear => pure ()
   let old ← WebState.readProfile destination
-  let (incoming, rows) ← exported.resources.foldlM (fun (incoming, rows) r => do
-    let kind := WebState.kindOf r.path
-    if !importKind kind then return (incoming, rows)
-    if incoming.contains r.path then throw "legacy import: duplicate browsing data path"
-    let some body := String.fromUTF8? r.body | throw "legacy import: invalid browsing data text"
-    discard (importIdentity r.path body)
-    return (incoming.insert r.path body, (r.path, body) :: rows))
-    (({} : Std.HashMap String String), ([] : List (String × String)))
-  let updated ← old.mapM (mergeImportRow incoming)
-  let oldPaths := old.foldl (fun (paths : Std.HashSet String) r => paths.insert r.1) {}
-  let added := rows.reverse.filter (fun r => !oldPaths.contains r.1)
+  let (incoming, rows) ← importRows exported false
+  let (updated, added) ← mergedRows incoming old rows
   let changed := added.length + (old.zip updated).countP (fun p => p.1.2 != p.2.2)
   let bookmarks := rows.countP (fun r => WebState.kindOf r.1 == .bookmark)
   if changed == 0 then
     return { snapshot := none, bookmarks, historyDays := rows.length - bookmarks, changed }
-  let snapshot := WebState.profileSnapshot (updated ++ added)
-  if snapshot.utf8ByteSize > WebState.profileMaxBytes then throw "legacy import: merged profile exceeds byte limit"
-  return { snapshot := some snapshot, bookmarks, historyDays := rows.length - bookmarks, changed }
+  return { snapshot := some (WebState.profileSnapshot (updated ++ added)),
+           bookmarks, historyDays := rows.length - bookmarks, changed }
+
+/-- Choose the changed rows for a sealed Guest profile. Bookmarks and history
+use the WebState merge. Settings and the saved session fill missing resources
+only, so a retry after desktop use keeps the current preferences and tabs. -/
+def planGuestImport (exported : Export) (old : List (String × String)) :
+    Except String (List (String × String)) := do
+  let (incoming, rows) ← importRows exported true
+  let (updated, added) ← mergedRows incoming old rows
+  unless updated.length + added.length ≤ 4096 do
+    throw "legacy import: merged profile exceeds resource limit"
+  return added ++ (old.zip updated).filterMap (fun (before, after) =>
+    if before.2 == after.2 then none else some after)
+
+private def checked : Except String α → IO α
+  | .ok value => pure value
+  | .error error => throw (IO.userError error)
+
+/-- Read a closed legacy pod through a caller's read-only directory
+capability. The callback must enforce each byte cap before allocating. -/
+def readOffline (read : String → Nat → IO (Option ByteArray)) (keyText : Option String) : IO Export := do
+  let key ← checked (keyText.mapM Seal.parseStorageKey)
+  let metadata ← read Files.metaPath controlLimit
+  let journal ← read Files.journalPath (controlLimit - (metadata.map ByteArray.size).getD 0)
+  let used := (metadata.map ByteArray.size).getD 0 + (journal.map ByteArray.size).getD 0
+  let snapshot ← read Files.snapshotPath (controlLimit - used)
+  match ← checked (begin key {metadata, journal, snapshot}) with
+  | .ready exported => return exported
+  | .readBodies plan =>
+    let raw ← plan.reads.foldlM (fun files request => do
+      let some bytes ← read request.name request.maxBytes |
+        throw (IO.userError s!"legacy profile: missing {request.name}")
+      return files.insert request.name bytes) ({} : Std.HashMap String ByteArray)
+    checked (finish key plan raw)
 
 theorem sealed_import_never_writes (layout : Layout) (resources : List Resource) (destination : String) :
     planClearImport { source := ⟨layout, .sealed⟩, resources } destination =

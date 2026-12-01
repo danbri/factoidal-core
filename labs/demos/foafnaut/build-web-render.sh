@@ -291,6 +291,7 @@ if [ "$MODE" = --native ]; then
   # Separate native-only Guest closure. It does not enter the document
   # request dispatcher, Wasm renderer, or command-line renderer.
   lake build Wasm.Ops.NativeGuestClient libl4hacl
+  lean -R "$LAB" -o "$BUILD/olean/WebLegacyProfile.olean" -c "$BUILD/ir/WebLegacyProfile.c" "$LAB/WebLegacyProfile.lean"
   lean -R "$LAB" -o "$BUILD/olean/WebGuestState.olean" -c "$BUILD/ir/WebGuestState.c" "$LAB/WebGuestState.lean"
   python3 - "$PROJECT" "$BUILD" <<'PY'
 from pathlib import Path
@@ -324,9 +325,11 @@ PY
     compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} leanc -O3 -DNDEBUG -fPIC -c "$source" -o "$object"
     LIBRARY_OBJECTS+=("$object")
   done < "$BUILD/native-guest-c-files.txt"
-  object="$BUILD/obj-native/WebGuestState.o"
-  compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} leanc -O3 -DNDEBUG -fPIC -c "$BUILD/ir/WebGuestState.c" -o "$object"
-  LIBRARY_OBJECTS+=("$object")
+  for module in WebLegacyProfile WebGuestState; do
+    object="$BUILD/obj-native/$module.o"
+    compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} leanc -O3 -DNDEBUG -fPIC -c "$BUILD/ir/$module.c" -o "$object"
+    LIBRARY_OBJECTS+=("$object")
+  done
   object="$BUILD/obj-native/web_guest_shim.o"
   compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} "${CC:-cc}" -O3 -DNDEBUG -fPIC -I "$TOOLCHAIN/include" \
     -c "$LAB/web_guest_shim.c" -o "$object"

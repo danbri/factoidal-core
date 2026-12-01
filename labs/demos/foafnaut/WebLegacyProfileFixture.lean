@@ -82,6 +82,18 @@ private def checkImport (result : Export) (expected : List (String × ByteArray)
   if (planClearImport { result with resources := mismatched } next).isOk then
     throw (IO.userError "legacy history from a different day was admitted")
 
+private def checkGuestImport (result : Export) (expected : List (String × ByteArray)) : IO Unit := do
+  let wanted := expected.filterMap fun (path, bytes) => (String.fromUTF8? bytes).map (path, ·)
+  let fresh ← resultIO (planGuestImport result [])
+  unless fresh.length == 5 && wanted.all fresh.contains do
+    throw (IO.userError "new sealed Guest did not preserve every exact profile body")
+  unless (← resultIO (planGuestImport result fresh)).isEmpty do
+    throw (IO.userError "repeating the Guest import requested a write")
+  let existing := [(WebState.settingsPath, "{}"), (WebState.sessionPath, "{}")]
+  let writes ← resultIO (planGuestImport result existing)
+  unless writes.length == 3 && existing.all (fun row => (writes.lookup row.1).isNone) do
+    throw (IO.userError "Guest import requested a change to existing settings or session")
+
 private def checkFixture (root : System.FilePath) (name : String) (layout : Layout)
     (protection : Protection) (expected : List (String × ByteArray)) : IO Unit := do
   let pod := root / name / "pod"
@@ -125,6 +137,15 @@ private def checkFixture (root : System.FilePath) (name : String) (layout : Layo
   unless actual.length == expected.length && expected.all (fun resource => actual.contains resource) do
     throw (IO.userError s!"{name}: profile bytes changed")
   checkImport result expected
+  checkGuestImport result expected
+  let keyText := if protection == .sealed then some (String.join (List.replicate 32 "21")) else none
+  let copied ← readOffline (fun name limit => do
+    let bytes ← bytesIfPresent (pod / name)
+    unless (bytes.map ByteArray.size).getD 0 ≤ limit do
+      throw (IO.userError "synthetic legacy read exceeds its cap")
+    return bytes) keyText
+  unless copied.source == result.source && (copied.resources.map fun r => (r.path, r.body)) == actual do
+    throw (IO.userError "legacy offline read disagrees with the direct Lean export")
   IO.println s!"{name}: {actual.length} exact resources; browsing-data import policy passed"
 
 def main (args : List String) : IO Unit := do

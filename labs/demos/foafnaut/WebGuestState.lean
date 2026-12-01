@@ -1,4 +1,5 @@
 import WebState
+import WebLegacyProfile
 import Wasm.Ops.NativeGuestClient
 
 /-! The privileged browser-state adapter to the private LWS client.
@@ -257,6 +258,22 @@ def importNative (profile : Profile) (source : String) (seconds : UInt64) : IO U
       | none => pure incoming
       | some response => do return WebState.merge path incoming (← utf8Body response)
     store profile seconds.toNat path body old
+
+/-- Import an explicitly opened offline Deno pod into the sealed Guest
+profile. The caller leases the source read-only, checks its generation
+before writes, and excludes active legacy writers. Every destination write
+uses the ordinary private LWS operation and its checked precondition. -/
+def importDeno (profile : Profile) (seconds : Nat)
+    (readSource : String → Nat → IO (Option ByteArray)) (checkSource : IO Unit)
+    (key : Option String) : IO Nat := do
+  let exported ← WebLegacyProfile.readOffline readSource key
+  let current ← resources profile seconds
+  let rows ← checked (WebLegacyProfile.planGuestImport exported current)
+  checkSource
+  for (path, body) in rows do
+    let old ← read profile seconds path
+    store profile seconds path body old
+  return rows.length
 
 /-- The private C call exposes only browser-state operations. It cannot
 accept a raw LWS method, authority, token or host callback from JSON. -/
