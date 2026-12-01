@@ -8,6 +8,10 @@ the package, `foafnaut --list` lists the installed native releases, and
 An old Deno installation can be opened with `foafnaut --deno` and updated
 separately with `foafnaut --deno --update`.
 
+The native launcher also prints `foafnaut --update` on Apple Silicon when the
+managed package needs to be installed or its source metadata needs repair.
+The Linux recovery command includes `--native`.
+
 `foafnaut --native --update` installs the newest published native release of
 main for Apple silicon or Linux x86-64. `foafnaut --native --which` verifies the
 selected package. `foafnaut --native https://example.org/` starts it, and
