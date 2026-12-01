@@ -29,6 +29,7 @@ URLs to fetch (a turn's `fetches`), and the action `fetched` gives them.
 import L4Factoidal.WasmVM.Hosts.LeanJS
 import L4Factoidal.WHATWG.URL.Parser
 import L4Factoidal.Net.Xhr
+import L4Factoidal.WHATWG.Encoding.Core
 
 namespace L4Factoidal.WasmVM.Hosts.LeanJSWorkers
 open L4Factoidal.WasmVM
@@ -105,6 +106,11 @@ structure Workers where
   own numbering, so it is never a page request's), the worker, and the worker's own id of
   the transfer (`forwardNet`, `giveNet`). -/
   routes : Array (Nat × Nat × Nat) := #[]
+  /-- Entry-script transfers driven by the same transport as page requests. Each record
+  retains the requested URL and the Lean transfer for its next answer. -/
+  entries : Array (String × Net.PageFetch.Transfer) := #[]
+  /-- Each fetched entry's response policy container. -/
+  entryCsp : Array (String × List Net.CspPolicy.Policy) := #[]
   deriving Inhabited
 
 /-- A page on BubblePopJS with its workers, and the realm a worker starts from (the page
@@ -279,27 +285,26 @@ def workerPolicy (owner : Net.Xhr.State) (policy : Option String) : Net.Referrer
 owner's policy for the worker's URL (`PageFetch.Page.forWorker`: the owner's origin, or
 opaque for a `data:` worker; always the owner's local, secure and `hostCors` rules); sync
 requests by undo and redo of the worker's run (`syncCache`: the answers so far). A worker
-whose script is a `data:` or `blob:` URL has its owner's Content Security Policy (CSP §4.1.4:
-a local scheme inherits); a worker from the network has none here yet (its own response's
-fields are not read: an open item of the design record). -/
+whose script is a `data:` or `blob:` URL has its owner's Content Security Policy (CSP §4.1.4).
+An entry loaded over the native page transfer lane uses its response's policies. -/
 def workerNet (owner : Net.Xhr.State) (url : String) (syncCache : Array Net.PageFetch.Answer)
-    (policy : Option String := none) : Net.Xhr.State :=
+    (policy : Option String := none) (csp : List Net.CspPolicy.Policy := []) : Net.Xhr.State :=
   { enabled := owner.enabled, page := owner.page.forWorker url, syncOk := true, syncAnswers := syncCache, window := false,
     blobs := owner.blobs, client := url, policy := workerPolicy owner policy,
-    csp := if url.startsWith "data:" || url.startsWith "blob:" then owner.csp else [] }
+    csp := if url.startsWith "data:" || url.startsWith "blob:" then owner.csp else csp }
 
 /-- The host of a new worker: an empty arena, the page's clock and clock rate, its own
 fresh entropy (`Agents.entropy`), so a worker's random values and keys owe nothing to the
 page's seed, its network state (`workerNet`), and what the page's canvases draw with (fonts,
 the SVG path parser; `OffscreenCanvas` is exposed in workers), as the page had it then. -/
 def workerHost (page : Session) (entropy : ByteArray) (url : String := "") (syncCache : Array Net.PageFetch.Answer := #[])
-    (policy : Option String := none) : Page.Host :=
+    (policy : Option String := none) (csp : List Net.CspPolicy.Policy := []) : Page.Host :=
   let ph := page.host
   { dom := { dom := Page.emptyDocument, commandLimit := 0, logLimit := maxLogs },
     loop := { clock := ph.loop.clock },
     time := { instructionsPerMs := ph.time.instructionsPerMs },
     reads := { canvasEnv := ph.reads.canvasEnv },
-    web := { entropy, docEncoding := "UTF-8", net := workerNet ph.web.net url syncCache policy } }
+    web := { entropy, docEncoding := "UTF-8", net := workerNet ph.web.net url syncCache policy csp } }
 
 /-- Kind: definitional lemma (worker canvases). Says: a worker's canvases draw with the fonts
 and path parser the page's had when the worker started; nothing else of the page's reads (no
@@ -335,7 +340,7 @@ def syncWanted (s : Session) : Option Net.PageFetch.Wire := s.host.web.net.syncW
 scope, its script run, its microtask checkpoint, then the messages that waited. When the
 start needs a script not yet fetched, nothing is kept and the worker still waits. -/
 def start (base page : Session) (w : Worker) (src : String) (scripts : Array (String × Option String))
-    (entropy : ByteArray) (policy : Option String := none) : Worker × Option String × Option Net.PageFetch.Wire :=
+    (entropy : ByteArray) (policy : Option String := none) (csp : List Net.CspPolicy.Policy := []) : Worker × Option String × Option Net.PageFetch.Wire :=
   let limits := { page.limits with entropy := ByteArray.empty, commands := 0, logs := maxLogs }
   let s : Session := { base with limits, steps := 0, jobs := 0, tasks := 0, errors := #[], lastFrame := none }
   -- Math.random: a seed from this worker's own entropy, not the realm snapshot's constant
@@ -344,7 +349,7 @@ def start (base page : Session) (w : Worker) (src : String) (scripts : Array (St
   let s := match Hosts.WebApi.mathRandomSeed entropy with
     | some x => { s with heap := { s.heap with rng := x } }
     | none => s
-  let s := (s.setHost (workerHost page entropy w.url w.syncCache policy)).setBudget workerBudget
+  let s := (s.setHost (workerHost page entropy w.url w.syncCache policy csp)).setBudget workerBudget
   let s := s.setWk { scripts }
   let s := (s.api? "worker" #[.str (JS.Str.ofHost w.url), .str (JS.Str.ofHost w.name)]).1
   let s := s.eval src
@@ -403,13 +408,13 @@ def moduleGraph (url src : String) (fetched : Array (String × Option String)) :
 /-- Start a module worker: as `start`, with its module graph linked and evaluated in place of
 a classic script. -/
 def startModule (base page : Session) (w : Worker) (g : JS.ModGraph) (root : Nat)
-    (entropy : ByteArray) (policy : Option String := none) : Worker × Option Net.PageFetch.Wire :=
+    (entropy : ByteArray) (policy : Option String := none) (csp : List Net.CspPolicy.Policy := []) : Worker × Option Net.PageFetch.Wire :=
   let limits := { page.limits with entropy := ByteArray.empty, commands := 0, logs := maxLogs }
   let s : Session := { base with limits, steps := 0, jobs := 0, tasks := 0, errors := #[], lastFrame := none }
   let s := match Hosts.WebApi.mathRandomSeed entropy with
     | some x => { s with heap := { s.heap with rng := x } }
     | none => s
-  let s := (s.setHost (workerHost page entropy w.url w.syncCache policy)).setBudget workerBudget
+  let s := (s.setHost (workerHost page entropy w.url w.syncCache policy csp)).setBudget workerBudget
   let s := (s.api? "worker" #[.str (JS.Str.ofHost w.url), .str (JS.Str.ofHost w.name)]).1
   let (s, _) := s.runModule g #[] 0 (.run root false)
   let s := wEngine.checkpoint s
@@ -674,7 +679,8 @@ def runWorkers (a : Agents) : Agents := Id.run do
   let some base := a.base | return a
   let clock := (LeanJS.engine.loop a.page).clock
   let mut page := a.page
-  let mut w := a.w
+  -- Rebuild the current demand from the workers that still need scripts.
+  let mut w := { a.w with loads := #[] }
   let mut budget := pumpSteps
   for i in [0:w.list.size] do
     let mut x := w.list[i]!
@@ -693,25 +699,27 @@ def runWorkers (a : Agents) : Agents := Id.run do
             x := x.stop
           | .ok (.inr (g, root)) =>
             let (x', wire) := startModule base page x g root (a.entropy x.id)
-              ((w.policies.find? fun (e : String × String) => e.1 == x.url).map (·.2))
+              ((w.policies.find? (·.1 == x.url)).map (·.2))
+              (((w.entryCsp.find? (·.1 == x.url)).map (·.2)).getD [])
             x := x'
             sync := wire
         else if !hints.isEmpty then
           w := hints.foldl Workers.request w
         else
           let (x', need, wire) := start base page x src w.scripts (a.entropy x.id)
-            ((w.policies.find? fun (e : String × String) => e.1 == x.url).map (·.2))
+            ((w.policies.find? (·.1 == x.url)).map (·.2))
+              (((w.entryCsp.find? (·.1 == x.url)).map (·.2)).getD [])
           x := x'
           sync := wire
           if let some u := need then w := w.request u
       | some none =>
         page := deliver page { worker := x.id, kind := "loaderror" }
         x := x.stop
-      | none => pure ()
+      | none => w := w.request x.url
     | .blocked u =>
       match w.script? u with
       | some _ => x := { x with phase := .running }
-      | none => pure ()
+      | none => w := w.request u
     | _ => pure ()
     if x.phase == .running && budget > 0 then
       -- the scripts fetched so far, for importScripts
@@ -753,6 +761,142 @@ def give (a : Agents) (got : Array (String × Option String)) : Agents :=
   let w := got.foldl (fun w (u, src) =>
     if w.scripts.any (·.1 == u) then w else { w with scripts := w.scripts.push (u, src) }) a.w
   pump { a with w := { w with loads := w.loads.filter fun u => !got.any (·.1 == u) } }
+
+/-! ## Dedicated worker entry loading over the page's byte transport
+
+Only entry scripts use this lane. A dependency needs its own request mode and
+policy container. Hosts that use the older `fetched` action keep that contract. -/
+
+open Net.PageFetch in
+/-- The entry script is fetched under the creating document's origin and referrer
+policy. Redirects are refused until the worker records its final script URL as its
+base. A local-scheme entry is answered inside the engine. -/
+def entryTransfer (n : Net.Xhr.State) (url : String) : Transfer :=
+  { id := n.nextTransfer, page := n.page, url, method := "GET", headers := [], body := none,
+    destination := "worker", sameOriginOnly := !(url.startsWith "data:" || url.startsWith "blob:"),
+    redirectError := true, blob := n.blobOf url, referrer := n.client, referrerPolicy := n.policy,
+    jar := n.cookies, now := n.now }
+
+open Net.PageFetch in
+/-- A network entry outside the document's origin emits neither DNS nor HTTP. -/
+theorem entryTransfer_cross (n : Net.Xhr.State) (url : String)
+    (hd : url.startsWith "data:" = false) (hb : url.startsWith "blob:" = false)
+    (hs : (entryTransfer n url).same = false) (t : Transfer) (wire : Wire) :
+    planNet (entryTransfer n url) ≠ .send t wire := by
+  have hm : (entryTransfer n url).sameOriginOnly = true := by simp [entryTransfer, hd, hb]
+  unfold planNet
+  split <;> simp [hm, hs]
+
+/-- Forget transport records whose document no longer needs the corresponding script. -/
+def Workers.keepEntries (w : Workers) : Array (String × Net.PageFetch.Transfer) :=
+  w.entries.filter (w.loads.contains ·.1)
+
+/-- Terminating the last worker waiting on an entry removes that entry from the byte lane. -/
+theorem keepEntries_not_needed (w : Workers) (url : String) (t : Net.PageFetch.Transfer)
+    (h : w.loads.contains url = false) : (url, t) ∉ w.keepEntries := by
+  have hn : url ∉ w.loads := by simpa using h
+  simp [Workers.keepEntries, hn]
+
+open Net.PageFetch in
+private def entryOutcome (a : Agents) (url : String) : Step → Agents
+  | .send t wire =>
+    let n := netOf a.page
+    { a with
+      page := setNet a.page { n with outbox := n.outbox.push wire }
+      w := { a.w with entries := a.w.entries.push (url, t) } }
+  | .fail _ => give a #[(url, none)]
+  | .deliver _ r =>
+    let field := fun name => (headerGet r.headers name).getD ""
+    let fields := fun name => ", ".intercalate ((r.headers.filter (fun h => h.1.toLower == name)).map (·.2))
+    let ct := field "content-type"
+    if originOfUrl r.url != originOfUrl url || ct.isEmpty ||
+        !scriptAccepted r.status ct (field "x-content-type-options") then
+      give a #[(url, none)]
+    else
+      let ps := if url.startsWith "data:" || url.startsWith "blob:" then a.w.policies
+        else a.w.policies.push (url, fields "referrer-policy")
+      let csp := Net.Xhr.cspOf (fields "content-security-policy") (fields "content-security-policy-report-only") ""
+      let w := { a.w with policies := ps, entryCsp := a.w.entryCsp.push (url, csp) }
+      let src := WHATWG.Encoding.utf8Decode r.body
+      give { a with w } #[(url, some src)]
+
+open Net.PageFetch in
+/-- Start each newly demanded entry once and cancel it as soon as its last reader goes
+away, including between DNS and HTTP. The page id allocator is also used by fetch/XHR. -/
+def emitEntries (a : Agents) : Agents := Id.run do
+  if a.w.loads.isEmpty && a.w.entries.isEmpty then return a
+  let mut a := a
+  for (url, t) in a.w.entries do
+    if !a.w.loads.contains url then
+      let n := netOf a.page
+      a := { a with page := setNet a.page { n with cancels := n.cancels.push t.id } }
+  a := { a with w := { a.w with entries := a.w.keepEntries } }
+  for url in a.w.loads do
+    if !a.w.loads.contains url || a.w.entries.any (·.1 == url) then continue
+    if !a.w.list.any (fun x => x.phase == .starting && x.url == url) then
+      a := give a #[(url, none)]
+      continue
+    let (n, blocked) := Net.Xhr.cspRequest (netOf a.page) "worker-src" url
+    let t := entryTransfer n url
+    a := { a with page := setNet a.page { n with nextTransfer := t.id + 1 } }
+    a := entryOutcome a url (if blocked || !workerUrlAllowed n.page.origin url then
+      .fail "worker entry refused" else plan t)
+  return a
+
+open Net.PageFetch in
+/-- Handle only answers for entries still demanded by this document. Any other id can
+belong to the worker's runtime network API or to the page. -/
+def giveEntries (a : Agents) (answers : Array (Nat × Answer)) : Agents × Array (Nat × Answer) := Id.run do
+  if a.w.entries.isEmpty then return (a, answers)
+  let mut a := a
+  let mut rest : Array (Nat × Answer) := #[]
+  for (id, answer) in answers do
+    match a.w.entries.find? (·.2.id == id) with
+    | none => rest := rest.push (id, answer)
+    | some (url, t) =>
+      a := { a with w := { a.w with entries := a.w.entries.filter (·.2.id != id) } }
+      if a.w.loads.contains url then
+        a := entryOutcome a url (onAnswer t answer)
+  return (a, rest)
+
+private def entryTestUrl := "https://worker.example/worker.js"
+
+private def entryTest (csp : String := "") : Agents :=
+  let page := setNet default {
+    enabled := true
+    page := Net.PageFetch.Page.ofUrl entryTestUrl
+    csp := Net.Xhr.cspOf csp "" "" }
+  let w := (Workers.create {} false "https://worker.example" 1 entryTestUrl "").getD {}
+  { page, w }
+
+-- The same-origin entry uses the page's byte lane, with separate DNS and HTTP steps.
+private def entryDns := emitEntries (entryTest "")
+private def entryMain := (giveEntries entryDns #[(1, { addresses := ["93.184.215.14"] })]).1
+#guard (netOf entryDns.page).outbox[0]?.any fun w => w.id == 1 && w.resolve
+#guard (netOf entryMain.page).outbox.back?.any fun w => w.id == 1 && !w.resolve && w.url == entryTestUrl
+#guard (netOf (emitEntries (entryTest "worker-src 'none'")).page).outbox.isEmpty
+
+-- Closing the worker while DNS is pending cancels that id and a late answer cannot send HTTP.
+private def entryCancelled := emitEntries { entryDns with w := { entryDns.w with loads := #[], list := #[] } }
+#guard (netOf entryCancelled.page).cancels == #[1]
+#guard (giveEntries entryCancelled #[(1, { addresses := ["93.184.215.14"] })]).1.w.entries.isEmpty
+
+-- A redirect fails before the host receives another request.
+private def entryRedirect := (giveEntries entryMain #[(1, {
+  status := 302
+  headers := [("Location", "https://other.example/worker.js")] })]).1
+#guard (netOf entryRedirect.page).outbox.size == (netOf entryMain.page).outbox.size
+#guard entryRedirect.w.script? entryTestUrl == some none
+
+-- MIME admission and a worker's own response policy are both engine decisions.
+private def entryResponse (contentType : String) := (giveEntries entryMain #[(1, {
+  status := 200
+  headers := [("Content-Type", contentType), ("Content-Security-Policy", "connect-src 'none'"),
+    ("X-Content-Type-Options", "nosniff")]
+  body := "postMessage('ready');".toUTF8 })]).1
+#guard (entryResponse "text/plain").w.script? entryTestUrl == some none
+#guard (entryResponse "text/javascript").w.script? entryTestUrl == some (some "postMessage('ready');")
+#guard !(((entryResponse "text/javascript").w.entryCsp[0]?.map (·.2)).getD []).isEmpty
 
 /-- The page with its workers as an engine of `Hosts.PageEvents`: the page's steps, and
 the pump after each checkpoint. -/
