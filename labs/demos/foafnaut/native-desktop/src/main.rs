@@ -3863,6 +3863,153 @@ throw new Error('startup fixture');
 
     #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching libweb-render"]
+    fn packaged_engine_keeps_history_and_scrolled_links_per_tab() -> Result<(), Box<dyn Error>> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let viewport = Viewport::unscaled([900, 360]);
+        let make_tab =
+            |start: &'static str, next: &'static str, html| -> Result<Tab<'_>, Box<dyn Error>> {
+                let mut tab = Tab::new(
+                    &engine,
+                    engine.session()?,
+                    Document::embedded("", start),
+                    Some(0),
+                    true,
+                    viewport,
+                )?;
+                let browser = tab.browser.as_mut().expect("browser tab");
+                browser.committed(
+                    &mut tab.page,
+                    next,
+                    navigation::Destination {
+                        url: next.to_owned(),
+                        page: None,
+                        profile_edit: None,
+                        history: None,
+                        initiator: start.to_owned(),
+                    },
+                )?;
+                tab.document = Document::embedded(html, next);
+                Ok(tab)
+            };
+        let mut tabs = vec![
+            make_tab(
+                "https://example.org/a",
+                "https://example.org/a2",
+                "<style>body{margin:0}div{height:600px}a{display:block;height:60px}</style>\
+                 <div></div><a href='https://example.org/a3'>A link</a><div></div>",
+            )?,
+            make_tab(
+                "https://example.org/b",
+                "https://example.org/b2",
+                "<style>body{margin:0}div{height:600px}a{display:block;height:60px}</style>\
+                 <div></div><a href='https://example.org/b3'>B link</a><div></div>",
+            )?,
+        ];
+        let publish = |tab: &mut Tab<'_>, motion, offset, href| -> Result<(), Box<dyn Error>> {
+            let browser = tab.browser.as_mut().expect("browser tab");
+            let shell = browser.shell().expect("tab controls");
+            let chrome = tab.page.call(
+                "",
+                &json!({"op":"shellInfo","shell":shell,"width":viewport.size[0]}),
+                viewport.size,
+            )?["full"]
+                .as_i64()
+                .ok_or("missing chrome height")?;
+            let frame = frame_with_shell(
+                &mut tab.page,
+                &tab.document,
+                &tab.commands,
+                viewport,
+                Some(shell),
+                motion,
+                FrameDetails {
+                    link_frame: Some(browser.link_frame()),
+                    ..FrameDetails::default()
+                },
+            )?;
+            assert_eq!(frame["scrollPosition"], offset);
+            browser.rendered_scroll(frame["scrollPosition"].as_u64());
+            let token = frame["nativeLinkFrame"]
+                .as_u64()
+                .ok_or("missing link frame")?;
+            browser.shown(token, viewport.size);
+            let y = i32::try_from(chrome + 610 - offset)?;
+            assert_eq!(tab.page.native_link_hit(token, 15, y)?["href"], href);
+            assert!(tab.page.native_link_hit(token, 15, y - 70)?.is_null());
+            Ok(())
+        };
+        sync_tab_strip(&mut tabs, 0);
+        publish(&mut tabs[0], Some(-410), 410, "https://example.org/a3")?;
+
+        let clipboard = Clipboard(RefCell::new(String::new()));
+        for (active, index, motion, offset, href, previous) in [
+            (
+                0,
+                1,
+                Some(-475),
+                475,
+                "https://example.org/b3",
+                "https://example.org/b",
+            ),
+            (
+                1,
+                0,
+                None,
+                410,
+                "https://example.org/a3",
+                "https://example.org/a",
+            ),
+            (
+                0,
+                1,
+                None,
+                475,
+                "https://example.org/b3",
+                "https://example.org/b",
+            ),
+        ] {
+            let tab = &mut tabs[active];
+            let browser = tab.browser.as_mut().expect("browser tab");
+            let mut intent = None;
+            for kind in [2, 4] {
+                let event = Event {
+                    kind,
+                    a: if index == 0 { 20 } else { 220 },
+                    b: 12,
+                    flags: 1 << 8,
+                    ..Event::default()
+                };
+                intent = browser
+                    .address_input(
+                        &mut tab.page,
+                        &tab.document.url,
+                        &tab.document.base_url,
+                        &event,
+                        &clipboard,
+                    )?
+                    .and_then(|outcome| outcome.tab);
+            }
+            let actual = apply_tab_intent(
+                &engine,
+                &mut tabs,
+                intent.expect("tab click"),
+                viewport,
+                None,
+            )?;
+            assert_eq!(actual, Some(index));
+            sync_tab_strip(&mut tabs, index);
+            let tab = &mut tabs[index];
+            publish(tab, motion, offset, href)?;
+            let browser = tab.browser.as_mut().expect("browser tab");
+            assert!(!browser.history.can_forward);
+            assert_eq!(browser.command(&mut tab.page, 6)?["url"], previous);
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching libweb-render"]
     fn packaged_engine_opens_selects_and_closes_real_tabs() -> Result<(), Box<dyn Error>> {
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let engine = Engine::open(Path::new(&library))?;
