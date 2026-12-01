@@ -15,3 +15,8 @@ an escaped failure. The installed probe requires the matching renderer.
 The host still makes one Console request per completed download with browser
 chrome. Browser and Console paths without a download perform no additional
 engine calls or file operations.
+
+If a file already occupies the requested name, the filesystem returns the
+actual saved path. The host sends its leaf name to Lean for the success
+message. Failures keep the requested name. The ordinary Rust file test checks
+that the next available name is returned while earlier files stay intact.

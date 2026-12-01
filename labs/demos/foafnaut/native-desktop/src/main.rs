@@ -1865,10 +1865,15 @@ fn show_document<'a>(
             let result = match result {
                 Ok(Navigation::Page(next)) => Ok(next),
                 Ok(Navigation::Download(download)) => {
-                    let name = download.name.clone();
+                    let mut name = download.name.clone();
                     let url = download.url.clone();
                     let (end, failure) = match download.save() {
-                        Ok(()) => (navigation::NavigationEnd::Stopped, None),
+                        Ok(path) => {
+                            if let Some(leaf) = path.file_name().and_then(|leaf| leaf.to_str()) {
+                                leaf.clone_into(&mut name);
+                            }
+                            (navigation::NavigationEnd::Stopped, None)
+                        }
                         Err(error) => {
                             eprintln!("Foafnaut download failed: {error}");
                             (navigation::NavigationEnd::Failed, Some(error.to_string()))

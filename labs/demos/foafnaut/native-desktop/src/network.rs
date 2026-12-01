@@ -572,7 +572,7 @@ mod tests {
             assert!(!directory.join("wrong.bin").exists());
             assert_eq!(std::fs::read_dir(&directory)?.count(), 1);
             std::fs::write(directory.join("out.bin"), b"existing")?;
-            download.save()?;
+            assert_eq!(download.save()?, directory.join("out (1).bin"));
             assert_eq!(std::fs::read(directory.join("out.bin"))?, b"existing");
             assert_eq!(
                 std::fs::read(directory.join("out (1).bin"))?,
