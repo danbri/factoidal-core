@@ -287,13 +287,59 @@ if [ "$MODE" = --native ]; then
   compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} "${CC:-cc}" -O3 -DNDEBUG -fPIC -I "$TOOLCHAIN/include" \
     -c "$LAB/web_http1_shim.c" -o "$object"
   LIBRARY_OBJECTS+=("$object")
+
+  # Separate native-only Guest closure. It does not enter the document
+  # request dispatcher, Wasm renderer, or command-line renderer.
+  lake build Wasm.Ops.NativeGuestClient libl4hacl
+  lean -R "$LAB" -o "$BUILD/olean/WebGuestState.olean" -c "$BUILD/ir/WebGuestState.c" "$LAB/WebGuestState.lean"
+  python3 - "$PROJECT" "$BUILD" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+project, build = map(Path, sys.argv[1:])
+shared = set((build / 'core-c-files.txt').read_text().splitlines())
+seen = set()
+sources = []
+
+def visit(module):
+    if module in seen or not module.startswith(('L4Factoidal.', 'Wasm.')):
+        return
+    seen.add(module)
+    path = Path(*module.split('.'))
+    generated = str(project / '.lake/build/ir' / path.with_suffix('.c'))
+    if generated in shared:
+        return
+    source = project / path.with_suffix('.lean')
+    for imported in re.findall(r'^import\s+(\S+)', source.read_text(), re.M):
+        visit(imported)
+    sources.append(generated)
+
+visit('Wasm.Ops.NativeGuestClient')
+(build / 'native-guest-c-files.txt').write_text('\n'.join(sources) + '\n')
+PY
+  while IFS= read -r source; do
+    name=$(echo "$source" | sed 's|.*/ir/||;s|/|_|g;s|\.c$||')
+    object="$BUILD/obj-native/Guest_$name.o"
+    compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} leanc -O3 -DNDEBUG -fPIC -c "$source" -o "$object"
+    LIBRARY_OBJECTS+=("$object")
+  done < "$BUILD/native-guest-c-files.txt"
+  object="$BUILD/obj-native/WebGuestState.o"
+  compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} leanc -O3 -DNDEBUG -fPIC -c "$BUILD/ir/WebGuestState.c" -o "$object"
+  LIBRARY_OBJECTS+=("$object")
+  object="$BUILD/obj-native/web_guest_shim.o"
+  compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} "${CC:-cc}" -O3 -DNDEBUG -fPIC -I "$TOOLCHAIN/include" \
+    -c "$LAB/web_guest_shim.c" -o "$object"
+  LIBRARY_OBJECTS+=("$object" "$PROJECT/.lake/build/lib/libl4hacl.a")
+
   compile_wait
   case "$(uname -s)" in
     Darwin)
       LIBRARY="$BUILD/engines/libweb-render.dylib"
       SHARED=(-dynamiclib -Wl,-dead_strip -lc++ ${AUDIO_FRAMEWORKS[@]+"${AUDIO_FRAMEWORKS[@]}"})
       # Exports are dead-strip roots. Keep the shim ABI and let ld discard unused engine internals.
-      for symbol in "${SHIM_EXPORTS[@]}" _web_render_plan _web_http1_start _web_http1_receive _web_http1_free _web_http1_stream_start _web_http1_stream_step; do SHARED+=("-Wl,-exported_symbol,$symbol"); done
+      for symbol in "${SHIM_EXPORTS[@]}" _web_render_plan _web_http1_start _web_http1_receive _web_http1_free _web_http1_stream_start _web_http1_stream_step \
+        _web_guest_state_open _web_guest_state_call _web_guest_state_close; do SHARED+=("-Wl,-exported_symbol,$symbol"); done
       ;;
     Linux) LIBRARY="$BUILD/engines/libweb-render.so";;
     *) LIBRARY="";;

@@ -26,24 +26,16 @@ private opaque guestSeeds (owner : @& Capability) : IO ByteArray := unavailable
 private opaque guestRead (owner : @& Capability) (path : @& String) (limit : @& Nat) :
     IO (Option ByteArray) := unavailable
 
-private abbrev Row := String × String × Nat × Nat × Nat
-
 @[extern "guest_fixture_apply"]
-private opaque guestApply (owner : @& Capability) (effects : @& Array Row) (bytes : @& ByteArray) :
+private opaque guestApply (owner : @& Capability) (effects : @& Array NativeGuestPod.CallbackRow) (bytes : @& ByteArray) :
     IO Unit := unavailable
 
 @[extern "guest_fixture_entropy"]
 private opaque guestEntropy (owner : @& Capability) (length : @& Nat) : IO ByteArray := unavailable
 
-private def effect : Files.FileOp → Row
-  | .write path temp offset length => (path, temp, 1, offset, length)
-  | .append path offset length => (path, "", 2, offset, length)
-  | .remove path => (path, "", 3, 0, 0)
-  | .rename source destination => (source, destination, 4, 0, 0)
-
 private def fileHost (owner : Capability) : NativeGuestPod.FileHost where
   read := guestRead owner
-  apply plan := guestApply owner (plan.ops.map effect) plan.bytes
+  apply plan := guestApply owner (plan.ops.map NativeGuestPod.callbackRow) plan.bytes
   entropy := guestEntropy owner
 
 private def checked : Except String α → IO α

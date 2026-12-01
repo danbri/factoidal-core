@@ -606,6 +606,10 @@ lean_lib ClosureChecks where
              `Wasm.Ops.ParseJsonLd, `Wasm.Ops.ReasonDl, `Wasm.Ops.ReasonDlCertified, `Wasm.Ops.ShExValidate,
              `Wasm.Ops.QueryHdt]
 
+-- The private browser profile is linked only into the native renderer.
+lean_lib NativeGuestLws where
+  roots := #[`Wasm.Ops.NativeGuestPod, `Wasm.Ops.NativeGuestClient]
+
 -- Runs the XML parser over real W3C XML Conformance Test Suite files:
 -- reads paths from stdin, prints WF / NWF per file. See
 -- L4Factoidal/XML/ConfProbe.lean for what a verdict does and does not
