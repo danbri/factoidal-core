@@ -44,11 +44,12 @@ def resources():
     }
 
 
-def probe(bundle, case, hold_seconds, headless):
+def probe(bundle, case, hold_seconds, headless, expect_progressive=False):
     documents = resources()
     request_seen = threading.Event()
     release = threading.Event()
     scene_seen = threading.Event()
+    image_presented = threading.Event()
     requested = []
     trace = []
     marks = {}
@@ -87,6 +88,8 @@ def probe(bundle, case, hold_seconds, headless):
             args.extend(["--window", bundle / "libnative-window.so", "--browser", url])
         env = {**os.environ, "FOAFNAUT_NATIVE_GPU_TRACE": "1", "FOAFNAUT_NO_STATE": "1"}
         env.pop("FOAFNAUT_NATIVE_BOOTSTRAP_URL", None)
+        if expect_progressive:
+            env["FOAFNAUT_NATIVE_PERF"] = "1"
         started = time.monotonic()
         try:
             with subprocess.Popen(args, env=env, stdout=subprocess.PIPE,
@@ -94,15 +97,26 @@ def probe(bundle, case, hold_seconds, headless):
                 def read_trace():
                     for line in host.stdout:
                         trace.append(line)
-                        evidence = not headless and line.rstrip() == FRAME_PLAN
-                        if headless and line.startswith("{"):
+                        evidence = not (headless or expect_progressive) and line.rstrip() == FRAME_PLAN
+                        if (headless or expect_progressive) and line.startswith("{"):
                             try:
                                 report = json.loads(line)
                             except json.JSONDecodeError:
                                 continue
-                            evidence = report.get("url") == url and report.get("sceneFloats", 0) > 0
-                            if evidence:
-                                marks["payload"] = report
+                            if report.get("url") != url:
+                                continue
+                            if headless:
+                                evidence = report.get("sceneFloats", 0) > 0
+                                if evidence:
+                                    marks["payload"] = report
+                            elif report.get("type") == "foafnaut-native-frame" and report.get("presented") is True:
+                                evidence = True
+                                if not scene_seen.is_set():
+                                    marks["firstFrame"] = report
+                                if report.get("images", 0) > 0 and not image_presented.is_set():
+                                    marks["imageFrame"] = report
+                                    marks["imageScene"] = time.monotonic()
+                                    image_presented.set()
                         if evidence and not scene_seen.is_set():
                             marks["scene"] = time.monotonic()
                             scene_seen.set()
@@ -121,6 +135,17 @@ def probe(bundle, case, hold_seconds, headless):
                         raise RuntimeError(f"{case} did not produce its first scene evidence")
                     if headless and host.wait(timeout=5) != 0:
                         raise RuntimeError(f"{case} headless check returned a failure")
+                    if expect_progressive:
+                        if marks["firstFrame"].get("images") != 0:
+                            raise RuntimeError(f"{case} presented its first scene with images already held")
+                        if delayed is not None and (marks["scene"] < marks["release"]) != (case == "image"):
+                            raise RuntimeError(f"{case} first presentation was on the wrong side of release")
+                        if not image_presented.wait(12):
+                            raise RuntimeError(f"{case} never presented a frame with the held image")
+                        if marks["imageFrame"]["frame"] <= marks["firstFrame"]["frame"]:
+                            raise RuntimeError(f"{case} did not present a separate image frame")
+                        if case == "image" and marks["imageScene"] <= marks["release"]:
+                            raise RuntimeError("the image frame preceded the response release")
                 finally:
                     release.set()
                     if host.poll() is None:
@@ -137,7 +162,8 @@ def probe(bundle, case, hold_seconds, headless):
 
     receipt = {
         "case": case, "requests": requested,
-        "evidence": "headless-scene" if headless else "first-gpu-frame-plan-call",
+        "evidence": ("headless-scene" if headless else
+                     "presented-target-window-frames" if expect_progressive else "first-gpu-frame-plan-call"),
         "sceneMs": round((marks["scene"] - started) * 1000, 1),
     }
     if delayed is not None:
@@ -149,6 +175,14 @@ def probe(bundle, case, hold_seconds, headless):
         )
     if headless:
         receipt.update({key: marks["payload"][key] for key in ("sceneFloats", "stylesheets", "images")})
+    if expect_progressive:
+        receipt.update(
+            firstFrame=marks["firstFrame"]["frame"],
+            firstFrameImages=marks["firstFrame"]["images"],
+            imageFrame=marks["imageFrame"]["frame"],
+            imageFrameImages=marks["imageFrame"]["images"],
+            imageSceneMs=round((marks["imageScene"] - started) * 1000, 1),
+        )
     return receipt
 
 
@@ -157,14 +191,19 @@ def main():
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--case", choices=CASES, action="append", help="default runs all cases")
     parser.add_argument("--headless", action="store_true", help="measure the single-shot scene instead of a window plan call")
+    parser.add_argument("--expect-progressive", action="store_true",
+                        help="require a presented fallback and a later presented image frame")
     parser.add_argument("--hold-seconds", type=float, default=1.2)
     args = parser.parse_args()
     if {device.name for device in Path("/sys/class/net").iterdir()} != {"lo"}:
         parser.error("use the sealed fixture network namespace with only loopback")
     if not 0 < args.hold_seconds <= 5:
         parser.error("--hold-seconds must be in (0, 5]")
+    if args.headless and args.expect_progressive:
+        parser.error("--expect-progressive requires an actual window")
     for case in args.case or CASES:
-        print(json.dumps(probe(args.bundle.resolve(), case, args.hold_seconds, args.headless)), flush=True)
+        receipt = probe(args.bundle.resolve(), case, args.hold_seconds, args.headless, args.expect_progressive)
+        print(json.dumps(receipt), flush=True)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,9 @@
 use std::ffi::c_void;
+use std::future::Future;
+use std::pin::Pin;
 use std::ptr::NonNull;
 use std::sync::OnceLock;
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -387,17 +390,21 @@ struct TransferOptions {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct DocumentOwner {
+pub(crate) struct DocumentOwner {
     session: NonNull<c_void>,
     generation: u64,
 }
 
 impl DocumentOwner {
-    fn new(session: &Session<'_>, generation: u64) -> Self {
+    pub(crate) fn new(session: &Session<'_>, generation: u64) -> Self {
         Self {
             session: session.identity(),
             generation,
         }
+    }
+
+    pub(crate) fn matches(self, session: &Session<'_>, generation: u64) -> bool {
+        self == Self::new(session, generation)
     }
 }
 
@@ -495,7 +502,7 @@ impl<'engine> TransferJob<'engine> {
     }
 
     fn check_owner(&self, session: &Session<'_>, generation: u64) -> Result<()> {
-        if self.owner != DocumentOwner::new(session, generation) {
+        if !self.owner.matches(session, generation) {
             return Err("transfer belongs to a different document generation".into());
         }
         Ok(())
@@ -612,6 +619,66 @@ impl<'engine> TransferJob<'engine> {
             head,
             done,
         })
+    }
+}
+
+type ImageWire<'a> = Pin<Box<dyn Future<Output = WireReply> + 'a>>;
+
+pub(crate) struct ImageTransfer<'engine> {
+    job: TransferJob<'engine>,
+    wire: Option<ImageWire<'engine>>,
+}
+
+impl<'engine> ImageTransfer<'engine> {
+    pub(crate) fn start(
+        session: &mut Session<'engine>,
+        generation: u64,
+        url: &str,
+        document_url: &str,
+        body_limit: usize,
+        deadline: Instant,
+    ) -> Result<Self> {
+        fn image_worker() -> Result<&'static SocketWorker> {
+            static IMAGE: OnceLock<std::io::Result<SocketWorker>> = OnceLock::new();
+            socket_worker(&IMAGE)
+        }
+        Ok(Self {
+            job: TransferJob::start(
+                session,
+                generation,
+                "subresource",
+                json!({"kind":"image","url":url,"documentURL":document_url}),
+                TransferOptions {
+                    body_limit,
+                    deadline,
+                    background: true,
+                    worker: image_worker,
+                },
+            )?,
+            wire: None,
+        })
+    }
+
+    pub(crate) fn advance(
+        &mut self,
+        session: &mut Session<'engine>,
+        generation: u64,
+        context: &mut Context<'_>,
+    ) -> Poll<Result<Fetched>> {
+        self.job.check_owner(session, generation)?;
+        loop {
+            if let Some(wire) = &mut self.wire {
+                let Poll::Ready(reply) = wire.as_mut().poll(context) else {
+                    return Poll::Pending;
+                };
+                self.wire = None;
+                self.job.answer(session, generation, reply)?;
+            }
+            match self.job.next(session, generation)? {
+                TransferStep::Wire(effect) => self.wire = Some(Box::pin(effect.run())),
+                TransferStep::Done(transfer) => return Poll::Ready(Ok(transfer.fetched)),
+            }
+        }
     }
 }
 

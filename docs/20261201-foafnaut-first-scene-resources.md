@@ -138,12 +138,44 @@ before its socket starts. The owner and generation checks are exercised in
 Rust. The six Lean theorems above cover the phase decision and its document
 identity independently.
 
-The next change must expose the Lean phase effect after stylesheet discovery
-and the script/session plan, then give each tab its own admitted image work.
-It should drive socket effects only after the target frame is shown and drop
-outstanding effects on tab close or document replacement. If the scheduler
-retires work while keeping its owning session alive, it must drop the socket
-future and cancel the Lean transfer in that session. The displayed document
-must still match the effect's session and generation when decoded pixels
-are installed. A visible regression must capture both the fallback and the
-image, while confirming that held CSS still precedes the first styled frame.
+## Window scheduling
+
+After linked and imported CSS, the window loader supplies the inspected
+image order and its navigation generation to the existing Lean startup
+plan. Lean adds the deferred effect for an eligible page and the host uses
+that same startup decision when it starts the document. Script and form
+sessions and headless loads retain eager images. Image-free windows send
+no extra Lean call or network work. Bundled and admitted web fonts stay
+ahead of the first scene.
+
+Only a successful presentation of the owning page arms the image batch.
+The window drives one image transfer at a time through a separate socket
+worker, leaving the stylesheet, document and favicon workers available.
+The batch keeps the remaining byte and time budgets from document
+preparation, excluding time spent waiting for the first presentation.
+A selected tab can resume after the current transfer. Closing a tab or
+committing a replacement drops its pending effects and old Lean session.
+The owning session and navigation generation govern both the transfer
+and installation. A successful Lean image upload marks the active
+document for redraw through the usual layout path.
+
+The signed 0.39.0 renderer test seeds the effect from an inspected external
+image key and deterministic image bytes. It confirms the fallback scene,
+rejects a different session or generation, then checks that the owner
+has a different Lean scene with one held image. This verifies the scene
+transition. The separate exact-renderer test exercises the startup wire
+decision for a normal window, script and form startup, a headless request
+and a page without images.
+
+For an exact matching Linux package, run the sealed loopback probe on a
+working compositor as described above, adding `--expect-progressive`.
+It checks the URL-labelled presented fallback and a later presented frame
+with the image. Held CSS and its import must still be released before the
+first frame. For the held image case, the first frame must arrive before
+response release. Run `--headless` separately to retain the complete scene
+comparison. The older recorded baseline measures scene handoff rather
+than confirmed presentation. An exact candidate window receipt and
+compositor pixel captures of both frames are still due. macOS also needs
+that physical check with the candidate app and bundled renderer. In either
+window, hold an image during tab close or replacement navigation and verify
+that no late repaint reaches the replacement tab.

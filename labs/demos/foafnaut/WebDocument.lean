@@ -40,6 +40,7 @@ import WebConsole
 import WebPaint
 import L4Factoidal.Rendering.FontFaceRule
 import L4Factoidal.Rendering.ImportTree
+import L4Factoidal.Rendering.InitialImagePhase
 import L4Factoidal.HTML.AccessibleTree
 
 /-! Browser document transaction. Lean discovers resources, applies DOM commands,
@@ -1295,6 +1296,31 @@ private def tabChangeFields (change : Option WebHistory.TabChange) : List (Strin
 private def wantsTabChanges (request : JSON.Json) : Bool :=
   request.field? "tabChanges" == some (.bool true)
 
+private def startupImages (startup : JSON.Json) (scripts : Nat) (request : JSON.Json) :
+    List (String × JSON.Json) := Id.run do
+  if let some (.number generation) := request.field? "windowImageGeneration" then
+    if let (some generation, some (.array images)) :=
+        (generation.toNat?, request.field? "windowImages") then
+      -- The native ABI call already identifies its session. Only its navigation
+      -- generation must be echoed across this JSON boundary.
+      let owner : Rendering.InitialImagePhase.Owner := ⟨0, generation⟩
+      let starts := startup.field? "run" != some (.bool false)
+      if let some effect := Rendering.InitialImagePhase.plan .normalWindow scripts starts owner images then
+        let late := JSON.Json.object [
+          ("generation", .number (toString effect.owner.navigation)),
+          ("requests", .array effect.requests)]
+        return [("deferredImages", late)]
+  return []
+
+private def windowImageFixture : JSON.Json :=
+  .object [("windowImageGeneration", .number "7"), ("windowImages", .array [.string "a", .string "b"])]
+
+#guard startupImages (.object [("run", .bool false)]) 0 windowImageFixture ==
+  [("deferredImages", .object [("generation", .number "7"), ("requests", .array [.string "a", .string "b"])])]
+#guard (startupImages (.object [("run", .bool true)]) 0 windowImageFixture).isEmpty
+#guard (startupImages (.object [("run", .bool false)]) 1 windowImageFixture).isEmpty
+#guard (startupImages (.object [("run", .bool false)]) 0 (.object [])).isEmpty
+
 /-- Input decisions need no document, so they do not parse one. -/
 private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : String) (request : JSON.Json) : ExceptT String M (Option String) := do
   if op == "textZoom" then return some (← textZoomAnswer request)
@@ -1339,9 +1365,14 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   if op == "scriptPlan" then
     let scripts := match request.field? "scripts" with | some (.number n) => n.toNat?.getD 0 | _ => 0
     let inputOnly := scripts == 0 && request.field? "formInput" == some (.bool true)
-    return some (if inputOnly then WebRenderScript.formInputPlan
+    let startup := (if inputOnly then WebRenderScript.formInputPlan
       else WebRenderScript.plan (str request "setting") scripts (str request "host" "native")
-        (str request "unavailable") (str request "failure")).json.toString
+        (str request "unavailable") (str request "failure")).json
+    let answer := match startupImages startup scripts request, startup with
+      | [], _ => startup
+      | late, .object fields => JSON.Json.object (fields ++ late)
+      | _, _ => startup
+    return some answer.toString
   -- The default encoding of pages that declare none (WebState.encodingSetting, the
   -- settings page section).
   if op == "encodingSetting" then
