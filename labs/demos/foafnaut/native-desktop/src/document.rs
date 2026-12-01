@@ -166,12 +166,23 @@ impl LocalFile {
         &self.url
     }
 
+    /// The chrome-free file viewer displays a complete static document.
     pub fn read(&self, engine: &Engine, can_save: bool) -> Result<Document> {
-        self.read_at(engine, can_save, &self.url)
+        self.read_selected(engine, can_save, None)
     }
 
     pub fn read_at(&self, engine: &Engine, can_save: bool, url: &str) -> Result<Document> {
+        self.read_selected(engine, can_save, Some(url))
+    }
+
+    fn read_selected(
+        &self,
+        engine: &Engine,
+        can_save: bool,
+        destination: Option<&str>,
+    ) -> Result<Document> {
         let mut session = engine.session()?;
+        let url = destination.unwrap_or(&self.url);
         let plan = session.call(
             "",
             &json!({"op":"nativeEpubPlan","archive":self.url,"url":url}),
@@ -180,11 +191,11 @@ impl LocalFile {
         if let Some(limit) = plan["limit"].as_u64() {
             let chapter = plan["chapter"].as_u64().ok_or("missing EPUB chapter")?;
             let bytes = read_selected_file(&self.path, limit)?;
-            let reply = session.call(
-                &STANDARD.encode(&bytes),
-                &json!({"op":"epubReader","epubChapter":chapter}),
-                [1, 1],
-            )?;
+            let request = match destination {
+                Some(_) => json!({"op":"epubReader","epubChapter":chapter}),
+                None => json!({"op":"epubReader","allChapters":true}),
+            };
+            let reply = session.call(&STANDARD.encode(&bytes), &request, [1, 1])?;
             return Ok(Document::internal(local_source(&reply)?, url.to_owned()));
         }
         if self.url != url {
