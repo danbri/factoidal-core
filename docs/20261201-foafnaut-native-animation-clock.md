@@ -14,8 +14,13 @@ for the visible foreground document. `window.rs` reads visibility from the
 existing platform surface state. The host sends timestamps. Lean computes
 the timing curves, animation state and pixels.
 
-The installed fixture exercises a static page and samples a running SVG
-animation at the start, midpoint and end. Compiled and visible checks are
-pending. SMIL triggered by page clicks and page reduced-motion parity
-remain in the acceptance issue. No full build has been launched for this
-follow-up.
+The host forwards primary press and release coordinates while a document
+has animations. Lean's existing pointer-up decision excludes drags and
+multi-click selections and converts accepted points to page coordinates.
+The frame engine resolves those points to nodes for click-triggered SMIL.
+
+The installed fixture samples a static page and a timed SVG animation at
+the start, midpoint and end. It checks that a click is admitted and a drag
+is refused at the animation seam. Compiled and visible checks, including
+an actual click-triggered scene and page reduced motion, remain pending.
+No full build has been launched for this follow-up.

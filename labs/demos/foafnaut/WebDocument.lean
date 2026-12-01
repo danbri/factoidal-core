@@ -1711,7 +1711,18 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     -- A double or triple click (`clicks`, issue 1031) selects: it is not a click on a link.
     let clicks := match request.field? "clicks" with | some (.number n) => n.toNat?.getD 0 | _ => 0
     let click := WebSelection.isClick ax ay fx fy && WebSelection.granularity clicks == .character
-    return some (JSON.Json.object [("action",.string (if click then "click" else "select"))]).toString
+    let animation := match request.field? "animationTime" with
+      | some (.number time) =>
+        let width := match request.field? "width" with | some (.number n) => n.toNat?.getD 0 | _ => 0
+        let shell := (request.field? "shell").map WebShell.Shell.ofJson
+        let top := (shell.map (fun value => WebShell.height value width)).getD 0
+        let scroll := (shell.map (·.scroll)).getD 0
+        if click && ax ≥ 0 && fx ≥ 0 && ay ≥ Float.ofNat top && fy ≥ Float.ofNat top then
+          [("animationClick", .array [.number time, .number (toString fx),
+            .number (toString (fy-Float.ofNat top+Float.ofNat scroll))])]
+        else []
+      | _ => []
+    return some (JSON.Json.object ([("action",.string (if click then "click" else "select"))] ++ animation)).toString
   return none
 
 /-- A long page must not fill the GPU buffer with text nobody can see. Glyphs carry

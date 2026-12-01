@@ -751,6 +751,7 @@ struct FrameDetails<'a> {
     splash: Option<(u64, bool)>,
     follow_animation: bool,
     animation_time: Option<u64>,
+    animation_clicks: Option<&'a [Value]>,
 }
 
 fn frame_with_shell(
@@ -768,6 +769,9 @@ fn frame_with_shell(
         request["nativeAnimation"] = json!(true);
         if let Some(ms) = details.animation_time {
             request["animationTime"] = json!(ms);
+        }
+        if let Some(clicks) = details.animation_clicks.filter(|clicks| !clicks.is_empty()) {
+            request["animationClicks"] = json!(clicks);
         }
     }
     if let Some((ms, reduced)) = details.splash {
@@ -1430,15 +1434,61 @@ struct PageAnimation {
     first_presentation: Instant,
     sample: u64,
     running: bool,
+    press: Option<(i32, i32, u32)>,
+    clicks: Vec<Value>,
 }
 
 impl PageAnimation {
+    fn now(&self) -> u64 {
+        u64::try_from(self.first_presentation.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
     fn sample(&mut self) -> u64 {
         if self.running {
-            self.sample =
-                u64::try_from(self.first_presentation.elapsed().as_millis()).unwrap_or(u64::MAX);
+            self.sample = self.now();
         }
         self.sample
+    }
+
+    fn pointer(
+        &mut self,
+        page: &mut Session<'_>,
+        event: &window::Event,
+        width: u32,
+        browser: Option<&navigation::Browser>,
+    ) -> Result<bool, Box<dyn Error>> {
+        if event.kind == 14 {
+            self.press = None;
+        }
+        if (event.flags >> 16) & 3 != 0 {
+            return Ok(false);
+        }
+        let count = (event.flags >> 8) & 255;
+        if event.kind == 2 {
+            self.press = Some((event.a, event.b, count));
+            return Ok(false);
+        }
+        if event.kind != 4 {
+            return Ok(false);
+        }
+        let Some((x, y, pressed_count)) = self.press.take() else {
+            return Ok(false);
+        };
+        let mut request = json!({"op":"pointerUp", "selection":[x,y,event.a,event.b],
+            "clicks":count.max(pressed_count), "animationTime":self.now(), "width":width});
+        if let Some(shell) = browser.and_then(navigation::Browser::displayed_shell) {
+            request["shell"] = shell;
+        }
+        let mut answer = page.call("", &request, [1, 1])?;
+        if answer["animationClick"].is_array() {
+            self.clicks.push(answer["animationClick"].take());
+            if self.clicks.len() > 16 {
+                self.clicks.remove(0);
+            }
+            self.running = true;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     fn presented(animation: &mut Option<Self>, receipt: Option<bool>) {
@@ -1447,6 +1497,8 @@ impl PageAnimation {
                 first_presentation: Instant::now(),
                 sample: 0,
                 running,
+                press: None,
+                clicks: Vec::new(),
             });
             clock.running = running;
         } else {
@@ -1675,6 +1727,9 @@ impl<'a> Tab<'a> {
     }
 
     fn switch_away(&mut self) {
+        if let Some(clock) = self.animation.as_mut() {
+            clock.press = None;
+        }
         if let Some(browser) = &mut self.browser {
             browser.switch_away();
         }
@@ -2100,6 +2155,7 @@ fn show_document<'a>(
                         splash,
                         follow_animation: true,
                         animation_time: animation.as_mut().map(PageAnimation::sample),
+                        animation_clicks: animation.as_ref().map(|clock| clock.clicks.as_slice()),
                     },
                 )?
             };
@@ -2676,6 +2732,9 @@ fn show_document<'a>(
             if event.kind == 2 && find.focused() {
                 let (_, redraw) = find.apply(page, json!({"action":"blur"}))?;
                 dirty |= redraw;
+            }
+            if let Some(clock) = animation.as_mut() {
+                dirty |= clock.pointer(page, &event, size[0], browser.as_ref())?;
             }
             let Some((session, wake)) = scripting.as_mut() else {
                 continue;
@@ -5482,6 +5541,48 @@ throw new Error('startup fixture');
         assert_eq!(middle["nativeAnimation"], true);
         assert_eq!(done["nativeAnimation"], false);
         assert_ne!(first["data"], middle["data"]);
+        let click = page.call(
+            "",
+            &json!({"op":"pointerUp","selection":[20,30,20,30],"animationTime":10}),
+            [1, 1],
+        )?;
+        assert_eq!(click["animationClick"][0], json!(10));
+        assert_eq!(click["animationClick"][1].as_f64(), Some(20.0));
+        assert_eq!(click["animationClick"][2].as_f64(), Some(30.0));
+        let drag = page.call(
+            "",
+            &json!({"op":"pointerUp","selection":[20,30,110,180],"animationTime":10}),
+            [1, 1],
+        )?;
+        assert!(drag["animationClick"].is_null());
+
+        let source = animated
+            .html
+            .replace("<svg", "<style>body{margin:0}</style><svg")
+            .replace("dur=\"2s\"", "begin=\"zoom.click\" dur=\"2s\"");
+        let clicked = Document::internal(source, URL.to_owned());
+        let mut unlocked = |clicks| {
+            frame_with_shell(
+                &mut page,
+                &clicked,
+                &json!([]),
+                Viewport::unscaled(SIZE),
+                None,
+                None,
+                FrameDetails {
+                    follow_animation: true,
+                    animation_time: Some(1010),
+                    animation_clicks: clicks,
+                    ..FrameDetails::default()
+                },
+            )
+        };
+        let idle = unlocked(None)?;
+        let click_inside = [json!([10, 5, 5])];
+        let running = unlocked(Some(&click_inside))?;
+        assert_eq!(idle["nativeAnimation"], false);
+        assert_eq!(running["nativeAnimation"], true);
+        assert_ne!(idle["data"], running["data"]);
         Ok(())
     }
 
