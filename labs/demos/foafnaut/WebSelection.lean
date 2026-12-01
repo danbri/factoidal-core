@@ -482,6 +482,21 @@ theorem stepDown_shrinks (s : Nat) (h : minPercent < s) : stepDown s < s := by
 theorem textZoom_min (ask : ZoomAsk) (percent unit : Nat) : minPercent ≤ textZoom ask percent unit := by
   unfold textZoom unitPercent; omega
 
+/-- Carry an explicit native text zoom onto a screen at another backing scale. -/
+def scaleAtUnit (percent previous next : Nat) : Nat :=
+  max minPercent (percent * next / max 1 previous)
+
+theorem scaleAtUnit_min (percent previous next : Nat) :
+    minPercent ≤ scaleAtUnit percent previous next := Nat.le_max_left _ _
+
+theorem scaleAtUnit_same (percent unit : Nat) (hu : 0 < unit) (hp : minPercent ≤ percent) :
+    scaleAtUnit percent unit unit = percent := by
+  simp [scaleAtUnit, Nat.max_eq_right hu, Nat.mul_div_cancel _ hu, Nat.max_eq_right hp]
+
+#print axioms scaleAtUnit_min
+#print axioms scaleAtUnit_same
+#guard scaleAtUnit 265 200 200 == 265 && scaleAtUnit 265 200 100 == 132
+
 /-- Window command 3 (zoom reset) gives the default text size on a screen of `unit`. -/
 def commandPercent (command percent : Nat) (unit : Nat := 100) : Nat :=
   match command with

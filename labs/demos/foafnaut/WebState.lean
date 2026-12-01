@@ -358,6 +358,8 @@ structure Settings where
   theme : String := "next"
   /-- Text size in percent; the browsers start at 150. -/
   textZoom : Nat := 150
+  /-- The backing scale at which an explicit native text zoom was chosen. -/
+  textZoomUnit : Option Nat := none
   /-- The classic chrome, always full (owner, 2026-11-08: on by default). Off, the chrome
   folds to the domain as the page scrolls down. -/
   classicUI : Bool := true
@@ -391,6 +393,7 @@ def searchStored (v : String) : String :=
 def Settings.doc (s : Settings) : Json :=
   document "foafnaut:Settings" ([("foafnaut:theme", .string s.theme), ("foafnaut:textZoom", num s.textZoom),
     ("foafnaut:classicUI", .bool s.classicUI), ("foafnaut:liberal", .bool s.liberal)] ++
+    (s.textZoomUnit.toList.map fun unit => ("foafnaut:textZoomUnit", num unit)) ++
     (if s.permitAudio then [("foafnaut:permitAudio", .bool true)] else []) ++
     (if s.scripts.isEmpty then [] else [("foafnaut:scripts", .string s.scripts)]) ++
     (if s.encoding.isEmpty then [] else [("foafnaut:defaultEncoding", .string s.encoding)]) ++
@@ -401,6 +404,7 @@ def Settings.doc (s : Settings) : Json :=
 
 def Settings.ofDoc (j : Json) : Settings :=
   { theme := str j "foafnaut:theme" "next", textZoom := max 50 (natField j "foafnaut:textZoom" 150),
+    textZoomUnit := (some (natField j "foafnaut:textZoomUnit")).filter (· > 0),
     classicUI := (match j.field? "foafnaut:classicUI" with | some (.bool b) => b | _ => true),
     scripts := str j "foafnaut:scripts",
     liberal := j.field? "foafnaut:liberal" != some (.bool false), encoding := str j "foafnaut:defaultEncoding",
@@ -705,6 +709,9 @@ def op (name : String) (request : Json) : Except String (Option String) := do
     let fallback := match request.field? "fallback" with | some _ => strings request "fallback" | none => old.fallback
     let s : Settings := {
       theme := str request "theme" old.theme, textZoom := max 50 (natField request "textZoom" old.textZoom),
+      textZoomUnit := if (request.field? "textZoom").isSome then
+        (some (natField request "textZoomUnit")).filter (· > 0)
+        else old.textZoomUnit,
       classicUI := (match request.field? "classicUI" with | some (.bool b) => b | _ => old.classicUI),
       scripts := (match request.field? "scripts" with
         | some (.string v) => if v.isEmpty || ["bubblepop", "quickjs", "none"].contains v then v else old.scripts
@@ -867,6 +874,13 @@ def profileTransaction (request : Json) : Except String String := do
   let pageAnswer := fun rs => runProfileOp "statePage" (.object
     [("page", .string page), ("resources", profileResources rs), ("localProfile", .bool true)])
   if action == "themeRead" then return (Json.object [themeShell (storedTheme resources)]).toString
+  if action == "desktopSettingsRead" then
+    let settings := (resources.lookup settingsPath >>= parse).map Settings.ofDoc
+    let fields := match settings with
+      | some value => value.textZoomUnit.toList.flatMap fun unit =>
+          [("textZoom", num value.textZoom), ("textZoomUnit", num unit)]
+      | none => []
+    return (Json.object (themeShell (storedTheme resources) :: fields)).toString
   if action == "show" then return (← pageAnswer resources).toString
   if action == "read" then
     return (← runProfileOp "stateRead" (.object [("resources", profileResources resources)])).toString
@@ -876,7 +890,7 @@ def profileTransaction (request : Json) : Except String String := do
     | none => throw "unknown chrome theme"
     else pure none
   let stateAction ←
-    if theme.isSome then pure "stateSettings"
+    if theme.isSome || action == "textZoom" then pure "stateSettings"
     else if action == "visit" then pure "stateVisit"
     else if action == "bookmark" then pure "stateBookmark"
     else if action == "unbookmark" then pure "stateUnbookmark"
@@ -885,7 +899,9 @@ def profileTransaction (request : Json) : Except String String := do
   let fields := [("url", .string (str request "url")), ("title", .string (str request "title")),
     ("from", .string (str request "from")), ("now", num (natField request "now"))] ++
     (if tags.isEmpty then [] else [("tags", .array (tags.map .string))]) ++
-    (theme.toList.map fun choice => ("theme", .string choice))
+    (theme.toList.map fun choice => ("theme", .string choice)) ++
+    (if action == "textZoom" then
+      [("textZoom", num (natField request "textZoom")), ("textZoomUnit", num (natField request "textZoomUnit"))] else [])
   let plan ← runProfileOp stateAction (.object fields)
   if plan.field? "skip" == some (.bool true) then return "{}"
   let path := str plan "path"
@@ -930,6 +946,18 @@ def profileTransaction (request : Json) : Except String String := do
   | _ => false
 
 #print axioms themeCommand_untrusted
+#guard let original : Settings := {theme := "arcade", scripts := "quickjs", textZoom := 175}
+  let snapshot := profileSnapshot [(settingsPath, original.doc.toString)]
+  let write := profileTransaction (.object [("action", .string "textZoom"), ("textZoom", num 265),
+    ("textZoomUnit", num 200), ("snapshot", .string snapshot)])
+  match write.toOption >>= parse >>= (·.field? "snapshot") with
+  | some (.string saved) =>
+    (profileTransaction (.object [("action", .string "desktopSettingsRead"), ("snapshot", .string saved)])).toOption ==
+      some (Json.object [themeShell "arcade", ("textZoom", num 265), ("textZoomUnit", num 200)]).toString &&
+    ((readProfile saved).toOption.bind (·.lookup settingsPath) >>= parse).map
+      (fun json => let next := Settings.ofDoc json; (next.theme, next.scripts)) == some ("arcade", "quickjs")
+  | _ => false
+
 #print axioms untouched_profile_resource
 #print axioms profileEdit_requires_typing
 
