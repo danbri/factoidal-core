@@ -108,6 +108,8 @@ pub struct Engine {
     // One browser-session jar across tabs. Only Lean reads its format.
     http_cookies: RefCell<Option<String>>,
     cookie_profile: RefCell<Option<CookieProfile>>,
+    document_encoding: RefCell<String>,
+    system_locale: String,
 }
 
 impl Engine {
@@ -142,12 +144,39 @@ impl Engine {
                 font_directory,
                 http_cookies: RefCell::new(None),
                 cookie_profile: RefCell::new(None),
+                document_encoding: RefCell::new(String::new()),
+                system_locale: ["LC_ALL", "LC_MESSAGES", "LANG"]
+                    .into_iter()
+                    .filter_map(|name| std::env::var(name).ok())
+                    .find(|locale| !locale.is_empty())
+                    .unwrap_or_default(),
             })
         }
     }
 
     pub fn decode_document(&self, bytes: &[u8], content_type: &str) -> Result<TextResource> {
+        self.decode_text(
+            bytes,
+            content_type,
+            &self.document_encoding.borrow(),
+            &self.system_locale,
+        )
+    }
+
+    pub fn decode_local_stylesheet(&self, bytes: &[u8]) -> Result<TextResource> {
+        self.decode_text(bytes, "", "", "")
+    }
+
+    fn decode_text(
+        &self,
+        bytes: &[u8],
+        content_type: &str,
+        fallback: &str,
+        locale: &str,
+    ) -> Result<TextResource> {
         let content_type = CString::new(content_type)?;
+        let fallback = CString::new(fallback)?;
+        let locale = CString::new(locale)?;
         let symbol = self.library.symbol(c"web_document_decode2_call_bin")?;
         let length = u32::try_from(bytes.len())?;
         // SAFETY: the engine copies this live byte slice and the three
@@ -158,8 +187,8 @@ impl Engine {
                 bytes.as_ptr(),
                 length,
                 content_type.as_ptr(),
-                c"".as_ptr(),
-                c"".as_ptr(),
+                fallback.as_ptr(),
+                locale.as_ptr(),
             )
         };
         let result = NonNull::new(result).ok_or("the engine returned no decoded document")?;
@@ -259,6 +288,18 @@ impl<'engine> Session<'engine> {
 impl Session<'_> {
     pub fn identity(&self) -> NonNull<c_void> {
         self.handle
+    }
+
+    pub(crate) fn document_encoding(&self) -> std::cell::Ref<'_, String> {
+        self.engine.document_encoding.borrow()
+    }
+
+    pub(crate) fn system_locale(&self) -> &str {
+        &self.engine.system_locale
+    }
+
+    pub(crate) fn set_document_encoding(&self, encoding: String) {
+        self.engine.document_encoding.replace(encoding);
     }
 
     pub(crate) fn attach_cookie_profile(&mut self, store: &ProfileStore) -> Result<()> {

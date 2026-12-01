@@ -197,7 +197,7 @@ impl LocalFile {
                 // directory. A symbolic link in that directory is refused by the file open.
                 let parent = self.path.parent().ok_or("selected file has no directory")?;
                 let stylesheet = read_selected_file(&parent.join(name), SOURCE_LIMIT)?;
-                let stylesheet = engine.decode_document(&stylesheet, "")?;
+                let stylesheet = engine.decode_local_stylesheet(&stylesheet)?;
                 let reply = session.call(
                     &decoded.source,
                     &json!({"op":"xslt","url":self.url,"stylesheet":stylesheet.source,

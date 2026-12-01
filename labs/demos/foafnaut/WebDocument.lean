@@ -1413,8 +1413,9 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let theme := (WebState.themeChoice (str request "theme")).getD "next"
     let form := request.field? "storageRootForm" == some (.bool true)
     let choices := WebShell.searchChoicesHTML (str request "search")
+    let encoding := WebState.encodingChoicesHTML (str request "encoding") (str request "locale")
     let html := Net.TorSetting.withIsolationNote
-      (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices)
+      (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices encoding)
     return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"
@@ -1636,6 +1637,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         let typed := match request.field? "address" with | some (.string _) => true | _ => false
         let onSettings := WebShell.desktopPageName (str request "document") == some "settings"
         if let some effect := WebState.themeCommand typed onSettings name argument then
+          return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
+        if let some effect := WebState.encodingCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some choice := WebRoute.nativeSearchChoice typed onSettings name argument then
           let effect : JSON.Json := .object [("action", .string "search"), ("argument", .string choice),

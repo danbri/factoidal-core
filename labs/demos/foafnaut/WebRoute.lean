@@ -68,11 +68,12 @@ def commands : List String :=
 (`:search-engine ...`). A page of any site could otherwise choose the search engine, or let
 every page make sound before it is used (`permit-audio`: owner, 2026-11-26, "with a Settings or
 CLI setting --dangerously-permit-audio"; `Risk.audioWithoutActivation`). -/
-def settingsOnly : List String := ["search-engine", "permit-audio"]
+def settingsOnly : List String := ["search-engine", "permit-audio", "encoding"]
 
 /-- Why a link on another page may not give the settings-only command `name`. -/
 def settingsOnlyReason (name : String) : String :=
   if name == "permit-audio" then "only the Settings page, or the address bar, lets pages make sound before they are used"
+  else if name == "encoding" then "only the Settings page, or the address bar, chooses the default encoding"
   else "only the Settings page, or the address bar, chooses a search engine"
 
 /-- What the browser loads itself. -/
