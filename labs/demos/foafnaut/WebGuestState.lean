@@ -1,0 +1,168 @@
+import WebState
+import Wasm.Ops.NativeGuestClient
+
+/-! The privileged browser-state adapter to the private LWS client.
+It supplies the existing browser-state plans to the same typed client
+used with an LWS server. There is no request from a page and no listener. -/
+
+namespace WebGuestState
+open L4Factoidal
+open L4Factoidal.JSON
+open L4Factoidal.LWS
+open NativeGuestClient (Profile Completed)
+open Client.PrivateLoopback (base)
+
+private def urlOf (path : String) : String :=
+  base ++ (path.drop 1).toString
+
+/-- Accept only direct data-resource members named by the browser state model.
+The private transport supplies the exact logical origin. -/
+def listedPath (parent url : String) : Option String := do
+  let path ← Client.PrivateLoopback.target? url
+  if (path.startsWith parent && WebState.kindOf path != .other &&
+      !((path.drop parent.length).toString.contains '/')) then some path else none
+
+/-- Safety theorem.
+Says: A listing entry at another authority cannot become a profile path.
+Does not say: Which listing has been supplied by the storage host. -/
+theorem listedPath_rejects_other_authority (parent url : String)
+    (h : (Syntax.parseIri url).authority ≠ some Client.PrivateLoopback.authority) :
+    listedPath parent url = none := by
+  simp [listedPath, Client.PrivateLoopback.target?, h]
+
+#print axioms listedPath_rejects_other_authority
+
+#guard listedPath WebState.root (urlOf WebState.settingsPath) == some WebState.settingsPath
+#guard listedPath WebState.root (urlOf (WebState.bookmarkPath "https://example.org/")) == none
+#guard listedPath WebState.bookmarksDir (urlOf "/foafnaut/bookmarks/../settings.jsonld") == none
+
+private def status (report : Json) : Option Nat :=
+  report.field? "status" >>= fun
+    | .number n => n.toNat?
+    | _ => none
+
+private def operation (profile : Profile) (seconds : Nat) (op : Client.Op)
+    (allowNotFound : Bool := false) : IO (Option Completed) := do
+  match ← NativeGuestClient.run profile op seconds with
+  | .done value => return some value
+  | .failed report =>
+    if allowNotFound && status report == some 404 then return none
+    throw (IO.userError s!"Guest {op.kind} refused ({(status report).getD 0})")
+
+private def read (profile : Profile) (seconds : Nat) (path : String) : IO (Option HTTP.Response) := do
+  unless WebState.kindOf path != .other do throw (IO.userError "unknown browser state resource")
+  let some result ← operation profile seconds { kind := "read", url := urlOf path } true |
+    return none
+  let some response := result.resource | throw (IO.userError "Guest resource response missing")
+  return some response
+
+private def utf8Body (response : HTTP.Response) : IO String := do
+  unless response.content.size ≤ WebState.profileMaxBytes do
+    throw (IO.userError "Guest profile resource exceeds its byte limit")
+  let some body := String.fromUTF8? response.content | throw (IO.userError "Guest resource is not UTF-8")
+  return body
+
+/-- Load only the model's direct resources. LWS follows pagination through
+its ordinary client; the profile checks its own retained byte and item limits. -/
+def resources (profile : Profile) (seconds : Nat) : IO (List (String × String)) := do
+  let mut found := []
+  let mut total := 0
+  let mut count := 0
+  let mut seen : Std.HashSet String := {}
+  for parent in WebState.containers do
+    let some result ← operation profile seconds { kind := "list", url := urlOf parent } true |
+      continue
+    let some members := result.report.getArray? "members" |
+      throw (IO.userError "Guest profile listing has no members")
+    for member in members do
+      unless member.getString? "type" == some "DataResource" do continue
+      let some path := (member.getString? "id").bind (listedPath parent) | continue
+      if seen.contains path then continue
+      if count ≥ 4096 then throw (IO.userError "Guest profile exceeds its resource limit")
+      seen := seen.insert path
+      count := count + 1
+      let some response ← read profile seconds path | continue
+      total := total + response.content.size
+      if total > WebState.profileMaxBytes then
+        throw (IO.userError "Guest profile exceeds its byte limit")
+      let body ← utf8Body response
+      found := (path, body) :: found
+  return found.reverse
+
+private def get (j : Json) (key : String) : IO String := do
+  let some value := j.getString? key | throw (IO.userError s!"Guest plan lacks {key}")
+  return value
+
+private def ensureParent (profile : Profile) (seconds : Nat) (container : Json) : IO Unit := do
+  let url ← get container "url"
+  if (← operation profile seconds { kind := "head", url } true).isSome then return
+  let parent ← get container "parent"
+  let slug ← get container "slug"
+  let some result ← operation profile seconds { kind := "create", url := parent, slug, container := true } |
+    throw (IO.userError "Guest container was not created")
+  unless result.report.getString? "location" == some url do
+    throw (IO.userError "Guest created a different container")
+
+private def create (profile : Profile) (seconds : Nat) (plan : Json) (bytes : ByteArray) : IO Unit := do
+  let some containers := plan.getArray? "containers" | throw (IO.userError "Guest plan has no containers")
+  for container in containers do ensureParent profile seconds container
+  let url ← get plan "url"
+  let parent ← get plan "parent"
+  let slug ← get plan "slug"
+  let some result ← operation profile seconds {
+    kind := "create", url := parent, slug, mediaType := WebState.mediaType, body := bytes } |
+    throw (IO.userError "Guest profile resource was not created")
+  unless result.report.getString? "location" == some url do
+    throw (IO.userError "Guest created a different profile resource")
+
+private def plan (operation : String) (request : Json) (current : Option String) : IO Json := do
+  let .object fields := request | throw (IO.userError "invalid browser state request")
+  let fields := fields.filter (fun (key, _) => key != "base" && key != "current")
+  let fields := ("base", Json.string base) :: fields
+  let fields := current.elim fields (fun body => ("current", Json.string body) :: fields)
+  match WebState.op operation (.object fields) with
+  | .ok (some plan) =>
+    let some json := parseJson? plan | throw (IO.userError "invalid browser state plan")
+    return json
+  | .ok none => throw (IO.userError "unknown browser state operation")
+  | .error error => throw (IO.userError error)
+
+/-- Apply a normal browser-state write. The profile owns the file lease;
+an unexpected 412 returns a failure to the caller for explicit reread. -/
+def record (profile : Profile) (seconds : Nat) (op : String) (request : Json) : IO Unit := do
+  unless ["stateVisit", "stateBookmark", "stateUnbookmark", "stateSettings", "stateSession"].contains op do
+    throw (IO.userError "unsupported Guest browser state operation")
+  let first ← plan op request none
+  if first.getBool? "skip" == some true then return
+  let path ← get first "path"
+  let old ← read profile seconds path
+  let current ← old.mapM utf8Body
+  let write ← plan op request current
+  unless write.getString? "path" == some path && write.getString? "url" == some (urlOf path) do
+    throw (IO.userError "Guest browser state plan changed its resource")
+  let bytes := (← get write "body").toUTF8
+  unless bytes.size ≤ WebState.profileMaxBytes do
+    throw (IO.userError "Guest profile resource exceeds its byte limit")
+  match old with
+  | none => create profile seconds write bytes
+  | some previous =>
+    let some (_, tag) := previous.headers.find? (fun pair => pair.1 == "etag") |
+      throw (IO.userError "Guest resource has no ETag")
+    discard <| operation profile seconds {
+      kind := "update", url := urlOf path, body := bytes, mediaType := WebState.mediaType,
+      precondition := "ifMatch", tag, retry412 := 0 }
+
+/-- Page generation and profile reads use the same existing WebState op.
+Neither the logical storage address nor its credentials reach the page. -/
+def render (profile : Profile) (seconds : Nat) (page : String) : IO String := do
+  let rows ← resources profile seconds
+  let inputs := rows.map fun (path, body) =>
+    Json.object [("path", .string path), ("body", .string body)]
+  let request := Json.object [("page", .string page),
+    ("resources", .array inputs), ("localProfile", .bool true)]
+  match WebState.op "statePage" request with
+  | .ok (some answer) => return answer
+  | .ok none => throw (IO.userError "Guest browser state page is unavailable")
+  | .error error => throw (IO.userError error)
+
+end WebGuestState
