@@ -48,6 +48,86 @@ def Band.keeps (b : Band) (view scroll : Nat) : Bool :=
 (`scroll_prefetch.keepReach`): 384 for a view of at most 3072 rows. -/
 def reach (view : Nat) : Nat := margin view-refreshMargin
 
+inductive ScrollDirection where
+  | idle | up | down
+  deriving BEq, DecidableEq, Repr
+
+structure ScrollMotion where
+  direction : ScrollDirection
+  rowsPerMs : Float
+  scroll : Nat
+  atMs : Nat
+  deriving Repr
+
+/-- Retain direction over repeated positions and average speed while the motion continues. -/
+def trackScrollMotion (previous : Option ScrollMotion) (scroll atMs : Nat) : ScrollMotion :=
+  let idle : ScrollMotion := ⟨.idle, 0, scroll, atMs⟩
+  match previous with
+  | none => idle
+  | some old =>
+    let elapsed := atMs - old.atMs
+    if elapsed > 250 then idle
+    else if scroll == old.scroll then {old with atMs := atMs}
+    else
+      let direction := if scroll > old.scroll then ScrollDirection.down else .up
+      let rows := max scroll old.scroll - min scroll old.scroll
+      let speed := Float.ofNat rows / Float.ofNat (max 1 elapsed)
+      let average := if direction == old.direction then (old.rowsPerMs + speed) / 2 else speed
+      ⟨direction, average, scroll, atMs⟩
+
+private def scrollPrefetchCandidate (b : Band) (view scroll limit : Nat)
+    (motion : ScrollMotion) (renderMs : Float) : Option Nat :=
+  let down := motion.direction == .down
+  let distance := if down then b.keepTo view - scroll else scroll - b.keepFrom
+  let horizon := 2 * (1000 / 60 : Float) + renderMs
+  if motion.direction == .idle || !b.keeps view scroll || reach view == 0 ||
+      (if down then decide (b.keepTo view ≥ limit) else b.keepFrom == 0) then none
+  else if distance > 256 && motion.rowsPerMs * horizon < Float.ofNat distance then none
+  else some (if down then b.keepTo view + reach view else b.keepFrom - reach view)
+
+/-- Lean chooses whether and where to prefetch. The time horizon is two 60 Hz frames
+plus the measured time to render a band. The ordinary frame handles positions already
+outside the current keep range. -/
+def scrollPrefetchTarget (b : Band) (view scroll limit : Nat)
+    (motion : ScrollMotion) (renderMs : Float) : Option Nat :=
+  (scrollPrefetchCandidate b view scroll limit motion renderMs).map (min limit)
+
+theorem scrollPrefetchTarget_bounded (b : Band) (view scroll limit : Nat)
+    (motion : ScrollMotion) (renderMs : Float) (target : Nat)
+    (h : scrollPrefetchTarget b view scroll limit motion renderMs = some target) :
+    target ≤ limit := by
+  cases plan : scrollPrefetchCandidate b view scroll limit motion renderMs with
+  | none => simp [scrollPrefetchTarget, plan] at h
+  | some value =>
+    have eq : min limit value = target := by simpa [scrollPrefetchTarget, plan] using h
+    exact eq ▸ Nat.min_le_left _ _
+
+/-- A display may use a prefetched band only after leaving the shown band and only for
+the same layout generation. The identity includes all render inputs except scroll. -/
+def swapScrollPrefetch (shown candidate : Band) (view scroll candidateId currentId : Nat) : Bool :=
+  !shown.keeps view scroll && candidate.keeps view scroll && candidateId == currentId
+
+def holdForScrollPrefetch (candidateId : Option Nat) (currentId : Nat) : Bool :=
+  candidateId == some currentId
+
+theorem swapScrollPrefetch_changed (shown candidate : Band)
+    (view scroll candidateId currentId : Nat) (h : candidateId ≠ currentId) :
+    swapScrollPrefetch shown candidate view scroll candidateId currentId = false := by
+  simp [swapScrollPrefetch, h]
+
+#guard let motion := trackScrollMotion (some (trackScrollMotion none 0 0)) 120 16
+  motion.direction == .down && motion.rowsPerMs == 7.5 &&
+    (trackScrollMotion (some motion) 150 267).direction == .idle
+#guard let b := band 2000 1000
+  scrollPrefetchTarget b 1000 (b.keepTo 1000 - 300) 5000 ⟨.down, 1, 0, 0⟩ 30 == none &&
+  scrollPrefetchTarget b 1000 (b.keepTo 1000 - 300) 5000 ⟨.down, 7.5, 0, 0⟩ 30 == some 2768
+#guard let b := band 3000 1000
+  scrollPrefetchTarget b 1000 (b.keepFrom + 100) 5000 ⟨.up, 0.1, 0, 0⟩ 30 == some 2232
+#guard !(holdForScrollPrefetch (some 1) 2)
+
+#print axioms scrollPrefetchTarget_bounded
+#print axioms swapScrollPrefetch_changed
+
 theorem band_fits (scroll view : Nat) : (band scroll view).fits view scroll = true := by
   dsimp only [band,Band.fits]
   rw [Bool.and_eq_true]
