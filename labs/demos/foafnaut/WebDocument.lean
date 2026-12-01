@@ -1452,6 +1452,33 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let link := match request.field? "link" with | some (.string h) => if h.isEmpty then none else some h | _ => none
     let shell := WebShell.Shell.ofJson ((request.field? "shell").getD .null)
     return some (shell.openContext link (request.field? "selection" == some (.bool true))).editJson.toString
+  -- Native context popup: the window shows the returned labels verbatim and
+  -- reports a chosen index. Resolve and authorise the link before offering it.
+  if op == "shellNativeMenu" then
+    let shell := WebShell.Shell.ofJson ((request.field? "shell").getD .null)
+    let width := natField request "width"
+    let height := natField request "height"
+    let x := natField request "x"
+    let y := natField request "y"
+    let gesture := WebShell.linkGesture (str request "platform" "other")
+      (natField request "button") (natField request "modifiers")
+    let accepted := gesture == "menu" && x < width && y < height
+    let link := match request.field? "link" with
+      | some (.string href) => if href.isEmpty then none else some href
+      | _ => none
+    let items := if !accepted then [] else
+      WebShell.nativePopupItems shell (WebShell.hit shell width x y) link
+        (request.field? "selection" == some (.bool true))
+    let items : List JSON.Json := items.filterMap fun (label, action, text) =>
+      let fields := [("label",JSON.Json.string label),("action",JSON.Json.string action)]
+      if action == "openTab" then do
+        let href ← text
+        let (route, change) ← WebRoute.nativeContextTab (str request "document") (str request "base") href
+          (natField request "active") (natField request "tabs")
+        some (.object (fields ++ [("destination", WebShell.routeJson route)] ++ tabChangeFields (some change)))
+      else
+        some (.object (fields ++ (text.toList.map fun value => ("text", .string value))))
+    return some (JSON.Json.object [("handled", .bool accepted), ("items", .array items)]).toString
   -- The key table for a host with no menu, which must decide at once which keys it keeps.
   if op == "keyTable" then
     let platform := str request "platform" "other"

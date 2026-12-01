@@ -547,6 +547,28 @@ def routeAddressFromDocument (site : Site) (document base href : String) : Route
   if clean href.toList == "about:foafnaut".toList then foafnautRoute site "about".toList
   else routeFromDocument site document base href
 
+/-- An ordinary displayed link can ask for a new foreground tab through the
+context menu. Local files and other route kinds do not carry that capability. -/
+def nativeContextTab (document base href : String) (active tabs : Nat) :
+    Option (Route × WebHistory.TabChange) := do
+  let r@(.navigate _) := routeAddressFromDocument {} document base href | none
+  let change ← WebHistory.openTab active tabs true
+  return (r, change)
+
+theorem nativeContextTab_refused (document base href address reason : String) (active tabs : Nat)
+    (refused : routeAddressFromDocument {} document base href = .refuse address reason) :
+    nativeContextTab document base href active tabs = none := by
+  simp [nativeContextTab, refused]
+
+#print axioms nativeContextTab_refused
+
+-- A context menu can open an ordinary link in a foreground tab, without
+-- file authority or the program hand-off actions of the typed address bar.
+#guard (nativeContextTab "https://example.test/" "https://example.test/" "next" 0 1).isSome
+#guard (nativeContextTab "https://example.test/" "file:///a/" "file:///a/secret" 0 1).isNone
+#guard (nativeContextTab "https://example.test/" "https://example.test/" "javascript:doThing()" 0 1).isNone
+#guard (nativeContextTab "https://example.test/" "https://example.test/" "next" 0 WebHistory.tabLimit).isNone
+
 /-- The native runner can hand a top-level GET back to the ordinary link router.
 Only the UA-approved form target crosses this seam. A new tab needs a press/key
 and an available slot; a named/unsupported target is never treated as the current tab. -/

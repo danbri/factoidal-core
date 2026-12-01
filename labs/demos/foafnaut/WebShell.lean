@@ -1437,6 +1437,35 @@ def MenuAction.json (a : MenuAction) : JSON.Json :=
     ("rect",.array [n a.rect.1,n a.rect.2.1,n a.rect.2.2.1,n a.rect.2.2.2])] ++
     (match a.text with | some t => [("text",.string t)] | none => []))
 
+/-- Labels and effects for the desktop popup. This uses a temporary shell, so
+dismissing the host popup does not edit or focus the live address field. -/
+def nativePopupItems (s : Shell) (control link : Option String) (selection : Bool) :
+    List (String × String × Option String) :=
+  let menu := if opensMenu control "context" false then
+      some (({s with focused := true}).edit "menu").1
+    else if control.isNone then some (s.openContext link selection) else none
+  menu.toList.flatMap fun openState =>
+    (menuItems openState).filterMap fun name => do
+      let (action,text) ← menuItemAction openState name
+      if ["copy", "copySelection", "openTab"].contains action then
+        some (menuLabel name, action, text)
+      else none
+
+theorem nativePopupItems_other_control (s : Shell) (name : String) (link : Option String) (selection : Bool)
+    (other : name ≠ "address") : nativePopupItems s (some name) link selection = [] := by
+  simp [nativePopupItems, opensMenu, other]
+
+#print axioms nativePopupItems_other_control
+
+#guard nativePopupItems {address := "https://example.test/"} (some "address") none false ==
+  [("Copy address","copy",some "https://example.test/")]
+#guard nativePopupItems {} (some "reload") none true == []
+#guard nativePopupItems {} none none false == []
+#guard nativePopupItems {} none none true == [("Copy","copySelection",none)]
+#guard nativePopupItems {} none (some "https://example.test/") true ==
+  [("Open link in new tab","openTab",some "https://example.test/"),
+   ("Copy link address","copy",some "https://example.test/"),("Copy","copySelection",none)]
+
 /-- The menu commands that act on the address bar when it has the focus. -/
 def addressCommands : List String := ["copy","selectAll","cut","paste","undo","redo"]
 
