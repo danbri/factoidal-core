@@ -145,6 +145,67 @@ try {
   console.log(JSON.stringify({postMergeAccepted,postMergeRefused}));
   assert.deepEqual({blockHashAccepted,blockHashRefused},{blockHashAccepted:4,blockHashRefused:10});
   console.log(JSON.stringify({blockHashAccepted,blockHashRefused}));
+  // Falsify composition at the outer entry, not merely the inner checker:
+  // a correctly recomputed digest must not authorise wrong commitments.
+  const composition=structuredClone(jointSelected);
+  composition.parentHeader[1]=composition.childHeader[1]=emptyOmmers;
+  relink(composition);
+  composition.blockHash=hashChild(composition);
+  assert.equal(run('--block-hash-joint',composition).status,'block-hash-checked');
+  let boundCommitmentRefusals=0, boundWitnessRefusals=0;
+  for(const [index,reason] of [[3,'stateRootMismatch'],[4,'transactionRootMismatch'],[5,'receiptRootMismatch'],[6,'logsBloomMismatch']]){
+    const changed=structuredClone(composition);
+    const old=changed.childHeader[index];
+    changed.childHeader[index]=(old[0]==='0'?'1':'0')+old.slice(1);
+    changed.blockHash=hashChild(changed);
+    assert.notEqual(changed.blockHash,composition.blockHash);
+    const inner=run('--joint',changed);
+    assert.equal(inner.status,'commitment-refused');
+    assert(inner.reason.includes(reason),inner.reason);
+    const outer=run('--block-hash-joint',changed);
+    assert.deepEqual(outer,inner);
+    noCommitments(outer);
+    boundCommitmentRefusals++;
+  }
+  const absent=structuredClone(composition);
+  assert(absent.accounts[0].accountProof.length>0);
+  absent.accounts[0].accountProof=[];
+  const innerMissing=run('--joint',absent);
+  assert.equal(innerMissing.status,'indeterminate');
+  const outerMissing=run('--block-hash-joint',absent);
+  assert.deepEqual(outerMissing,innerMissing);
+  noCommitments(outerMissing);
+  boundWitnessRefusals++;
+  // Search only in test data, bounded and deterministic. A leading zero is
+  // significant to the wire width even though it does not change the integer.
+  const leading=structuredClone(emptySelected);
+  leading.parentHeader[1]=leading.childHeader[1]=emptyOmmers;
+  relink(leading);
+  let found=false;
+  for(let i=0;i<4096;i++){
+    leading.childHeader[12]=i.toString(16).padStart(4,'0');
+    leading.blockHash=hashChild(leading);
+    if(leading.blockHash.startsWith('00')){found=true;break;}
+  }
+  assert(found,'no leading-zero digest found in bounded fixture search');
+  assert.equal(leading.blockHash.length,64);
+  const leadingGood=run('--block-hash-joint',leading);
+  assert.equal(leadingGood.status,'block-hash-checked');
+  for(const [field,index] of [['stateRoot',3],['transactionRoot',4],['receiptsRoot',5],['logsBloom',6]])
+    assert.equal(normalized(leadingGood[field]),leading.childHeader[index],field);
+  assert.equal(leadingGood.receipts,0);
+  let leadingWidthRefusals=0;
+  for(const digest of [leading.blockHash.slice(2),'00'+leading.blockHash]){
+    assert.equal(BigInt('0x'+digest),BigInt('0x'+leading.blockHash));
+    const result=run('--block-hash-joint',{...leading,blockHash:digest});
+    assert.deepEqual(result,{status:'block-hash-refused',reason:'hashWidth'});
+    noCommitments(result);
+    leadingWidthRefusals++;
+  }
+  assert.deepEqual({boundCommitmentRefusals,boundWitnessRefusals,leadingWidthRefusals},
+    {boundCommitmentRefusals:4,boundWitnessRefusals:1,leadingWidthRefusals:2});
+  console.log(JSON.stringify({boundPositive:1,boundCommitmentRefusals,boundWitnessRefusals,
+    leadingPositive:1,leadingWidthRefusals,leadingExtraData:leading.childHeader[12],leadingHash:leading.blockHash}));
   for(const [index,reason] of [[3,'stateRootMismatch'],[4,'transactionRootMismatch'],[5,'receiptRootMismatch'],[6,'logsBloomMismatch']]){
     const request=structuredClone(jointSelected);
     const old=request.childHeader[index];
