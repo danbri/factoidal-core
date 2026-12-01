@@ -25,7 +25,7 @@ const HELP = `foafnaut: the Foafnaut web browser
   foafnaut --deno [PAGE]           use the Deno build (macOS, or an extracted Linux x86-64 release)
   foafnaut --update                install and select the newest published build of main
   foafnaut --latest [PAGE]         --update, then open PAGE
-  foafnaut --bleeding-edge [PAGE]  open PAGE in an explicitly configured local native package
+  foafnaut --bleeding-edge [PAGE]  open PAGE in the local native dev build (Apple Silicon)
   foafnaut --deno --bleeding-edge  open your local Deno app (config.json "bleedingEdge",
                                    else ~/Applications/foafnaut.app)
   foafnaut --which                 verify and print the selected package
@@ -44,6 +44,8 @@ On Apple Silicon, --update, --latest, --which, --list and --version use native r
 On Linux x86-64, select the native package with --native. --native URL opens a preview; use
 --native --browser URL for the address and Back controls. The native file option is --file FILE.
 FOAFNAUT_NATIVE_PACKAGE or config.json "nativePackage" selects an extracted native package.
+The native dev package defaults to ~/.foafnaut/native-dev/current. Set "nativeBleedingEdge"
+in config.json to select a different dev package.
 Explicit --native can also use the legacy ~/.foafnaut/native directory. --latest runs an
 extracted package when selected. --update always manages published releases.
 On Linux, --deno reads FOAFNAUT_DENO_PACKAGE (or config.json "denoPackage"), default ~/.foafnaut/deno.
@@ -521,6 +523,11 @@ async function updateNative({ env = process.env, fetchImpl = globalThis.fetch, l
 
 function nativeOverride(r, env, cfg) {
   const legacy = join(home(env), 'native');
+  if (process.platform === 'darwin' && r.channel === 'bleeding-edge') {
+    const dev = join(home(env), 'native-dev', 'current');
+    const fallback = !r.implicitNative && !existsSync(dev) && existsSync(legacy) ? legacy : dev;
+    return env.FOAFNAUT_NATIVE_PACKAGE || cfg.nativeBleedingEdge || cfg.nativePackage || fallback;
+  }
   return env.FOAFNAUT_NATIVE_PACKAGE || cfg.nativePackage || (!r.implicitNative && existsSync(legacy) ? legacy : undefined);
 }
 
@@ -542,11 +549,11 @@ function listNativeReleases(lane, override) {
 async function chooseNativePackage(r, env, override, lane) {
   if (override) {
     const dir = resolve(override);
+    if (r.channel === 'bleeding-edge' && !existsSync(dir)) fail(`no native dev package at ${dir}`);
     if (r.channel === 'latest' || r.channel === 'bleeding-edge') console.error(`foafnaut: using the extracted native package at ${dir}`);
     await checkDesktopPackage(dir, lane.files);
     return dir;
   }
-  if (r.channel === 'bleeding-edge') fail('set FOAFNAUT_NATIVE_PACKAGE or nativePackage in config.json for a local native package, or use --deno --bleeding-edge');
   if (r.channel === 'latest') {
     try { return await updateNative({ env, verbose: r.verbose }); } catch (error) {
       if (!(error instanceof LaunchError) || !nativeCurrent(lane)) throw error;
@@ -576,7 +583,7 @@ async function runDesktopPackage(r, env) {
   }
   const localMac = native && platform === 'darwin' && r.channel === 'bleeding-edge';
   const actions = native && platform !== 'darwin' ? ['run', 'which'] : ['run', 'which', 'version'];
-  if ((r.channel !== 'current' && !(native && (r.channel === 'latest' || localMac) && r.action === 'run')) ||
+  if ((r.channel !== 'current' && !localMac && !(native && r.channel === 'latest' && r.action === 'run')) ||
     !actions.includes(r.action)) {
     fail(`this option is unavailable with --${r.host}; use --help for package launch options`);
   }
