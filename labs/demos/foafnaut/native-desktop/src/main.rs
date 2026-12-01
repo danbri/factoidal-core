@@ -1117,7 +1117,7 @@ async fn load_page<'a>(
                 network::NavigationRequest {
                     url: &destination.url,
                     initiator: &destination.initiator,
-                    post: destination.post.as_ref(),
+                    post: destination.post.as_deref(),
                 },
                 true,
                 true,

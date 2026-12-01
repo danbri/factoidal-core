@@ -24,7 +24,7 @@ pub struct Destination {
     pub profile_edit: Option<Value>,
     pub history: Option<History>,
     pub initiator: String,
-    pub post: Option<crate::network::FormPost>,
+    pub post: Option<Box<crate::network::FormPost>>,
     pub local_file: Option<LocalFile>,
 }
 

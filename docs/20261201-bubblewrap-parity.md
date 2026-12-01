@@ -1,0 +1,25 @@
+# BubbleWrap parity preview, 1 December
+
+The first integrated preview `0eb20528f4f6` restores page Fetch and XHR,
+nested CSS imports and resource encoding, native keyboard scroll and text
+zoom, AppKit history swipes and cancellation of scripted primary link clicks.
+It also carries the per-tab history and scroll regression. All 30 ordinary
+Rust tests and Clippy passed. The unchanged paint-count check passed against
+the signed renderer at 14,693 items and 411,148 floats for the current status
+note, and 703 items and 19,668 floats for the default page.
+[Apple Silicon package](https://github.com/danbri/factoidal-builds/actions/runs/46548012938)
+· [Linux preview](https://github.com/danbri/factoidal-builds/actions/runs/46548082664)
+
+The next preview adds form POST, live-DOM link activation and modifiers,
+classic dedicated worker entry loads, approved worker redirects and Mac
+Open File from an explicit chooser grant. Its combined Rust host passed
+Clippy, 30 ordinary tests and 23 applicable headless tests against the
+signed 0.39.0 renderer. These include streaming form redirects,
+selected-file history, closed-tab operations, and distinct tab scroll
+and history state. New engine interfaces require the source-matched
+renderer and their own packaged tests.
+
+Frame admission, native worker imports and module graphs, Linux file
+choosing, relative local subresources and physical hardware acceptance
+remain open. This checkpoint continues the full recorded migration queue.
+[Migration checklist](https://github.com/danbri/factoidal-core/blob/63f3e6df1/docs/20261130-bubblewrap-desktop-ts-checklist.md)
