@@ -228,14 +228,15 @@ truncation, oversized attachments and Console text. [Review](https://github.com/
 
 The download-authority change landed as `a171be547` after the full Linux
 gate passed. The merged source tree matches the tested `e497972cf` tree.
-The separate outcome follow-up targets main at `f6609c967`. Its own
-matching Linux host and renderer passed all 24 installed probes and the
+The outcome follow-up landed as `3c405db8d` after its full Linux gate
+passed. The merged tree matches the tested `f6609c967` tree. Its matching
+Linux host and renderer passed all 24 installed probes and the
 visible Find, Settings, Home, Console, saved-list and download replay.
 Checksum-pinned replays on that same package also passed tab open,
 switch, close and last-window exit, live titles, ordinary links, address
 entry, Back, Forward, Reload and the clipboard. The warm tab-launch
-observations were 19.5 and 89.3 ms. The full Linux merge gate is running.
-The matching Mac engine is building. The preview package waits for it.
+observations were 19.5 and 89.3 ms. The matching Mac preview package
+waits for the engine build.
 [Merged review](https://github.com/danbri/factoidal-core/pull/1283) ·
 [Full parent gate](https://github.com/danbri/factoidal-builds/actions/runs/46583105935) ·
 [Follow-up review](https://github.com/danbri/factoidal-core/pull/1284) ·
