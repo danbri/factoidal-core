@@ -243,6 +243,49 @@ theorem hold_iff (h : Hold) : hold h = .hold ↔ h.lifted = false ∧ h.still = 
   unfold hold
   cases hl : h.lifted <;> cases hs : h.still <;> simp
 
+/-! ### Pointer input before the first presented frame -/
+
+/-- Resize, close and occlusion can unblock a window's first presentation. -/
+def firstFrameImmediate (kind : Nat) : Bool := [1, 6, 8].contains kind
+
+/-- Drain the waiting events ahead of new events after presentation. Until then,
+the first press starts a queue. Window lifecycle events bypass that queue.
+The event values, including their original timestamps, are carried unchanged. -/
+def beforeFirstFrame {Event : Type} (kind : Event → Nat) (presented : Bool)
+    (waiting batch : List Event) : List Event × List Event :=
+  if presented then (waiting ++ batch, [])
+  else
+    let immediate := fun event => firstFrameImmediate (kind event)
+    match waiting with
+    | [] =>
+      let beforeDown := fun event => kind event != 2
+      let beforePress := batch.takeWhile beforeDown
+      let rest := batch.dropWhile beforeDown
+      (beforePress ++ rest.filter immediate, rest.filter (fun event => !immediate event))
+    | first :: earlier =>
+      (batch.filter immediate, first :: (earlier ++ batch.filter (fun event => !immediate event)))
+
+theorem beforeFirstFrame_presented {Event : Type} (kind : Event → Nat) (waiting batch : List Event) :
+    beforeFirstFrame kind true waiting batch = (waiting ++ batch, []) := rfl
+
+theorem beforeFirstFrame_waiting_allows_only_lifecycle {Event : Type} (kind : Event → Nat)
+    (first : Event) (earlier batch : List Event) (event : Event)
+    (ready : event ∈ (beforeFirstFrame kind false (first :: earlier) batch).1) :
+    kind event = 1 ∨ kind event = 6 ∨ kind event = 8 := by
+  change event ∈ batch.filter (fun item => firstFrameImmediate (kind item)) at ready
+  simpa [firstFrameImmediate] using (List.mem_filter.mp ready).2
+
+#print axioms beforeFirstFrame_presented
+#print axioms beforeFirstFrame_waiting_allows_only_lifecycle
+
+#guard beforeFirstFrame id false [] [3, 1, 10] == ([3, 1, 10], [])
+#guard beforeFirstFrame Prod.fst false [] [(1, 0), (2, 1), (3, 2), (4, 3), (6, 4), (14, 5)] ==
+  ([(1, 0), (6, 4)], [(2, 1), (3, 2), (4, 3), (14, 5)])
+#guard beforeFirstFrame Prod.fst false [(2, 1), (3, 2)] [(4, 3), (1, 4), (8, 5), (10, 6)] ==
+  ([(1, 4), (8, 5)], [(2, 1), (3, 2), (4, 3), (10, 6)])
+#guard beforeFirstFrame Prod.fst true [(2, 1), (4, 2)] [(10, 3)] == ([(2, 1), (4, 2), (10, 3)], [])
+#guard beforeFirstFrame Prod.fst true [(2, 1), (4, 2)] [] == ([(2, 1), (4, 2)], [])
+
 /-! ### The shell's hint and the op -/
 
 /-- The value of `WebShell.Shell.swipe`: −100 .. 100 in steps of 10, negative for back. -/
@@ -271,15 +314,26 @@ def Decision.json (d : Decision) : JSON.Json :=
     ("direction",match d.direction with | some x => .string x.name | none => .null),
     ("progress",number d.progress),("navigate",.bool d.navigate),("hint",number (hint d))]
 
+private def firstFrameEvents (request : JSON.Json) (field : String) :
+    Except String (List (Nat × JSON.Json)) := do
+  let some (.array items) := request.field? field | throw s!"gesture: {field} must be an array"
+  items.mapM fun item => do
+    let some event := item.field? "event" | throw "gesture: missing host event"
+    let some (.number encoded) := event.field? "kind" | throw "gesture: missing event kind"
+    let some kind := encoded.toNat? | throw "gesture: invalid event kind"
+    return (kind, item)
+
 /-- The thresholds, for a host that asks first whether this engine has the op. -/
 def info : JSON.Json :=
-  .object [("actions",.array [.string "touch",.string "wheel",.string "hold"]),("edgeZone",number edgeZone),("holdMs",number holdMs),
+  .object [("actions",.array [.string "touch",.string "wheel",.string "hold",.string "beforeFirstFrame"]),
+    ("edgeZone",number edgeZone),("holdMs",number holdMs),
     ("tapSlop",number tapSlop),("commitPercent",number commitPercent),("flingSpeed",number flingSpeed),
     ("wheelCommit",number wheelCommit),("dominance",number dominance)]
 
 /-- The op `gesture`. `action` "info" gives the thresholds; "touch" takes `width`,
 `startX`, `startY`, `x`, `y`, `vx`, `fingers`, `ended`; "wheel" takes `dx`, `dy`, `ended`;
-"hold" takes `startX`, `startY`, `x`, `y`, `elapsed`, `lifted` and answers `phase`. -/
+"hold" takes `startX`, `startY`, `x`, `y`, `elapsed`, `lifted` and answers `phase`.
+"beforeFirstFrame" takes `presented`, `waiting` and `batch` and returns `ready` and `waiting`. -/
 def op (name : String) (request : JSON.Json) : Except String (Option String) := do
   if name != "gesture" then return none
   match request.field? "action" with
@@ -309,7 +363,19 @@ def op (name : String) (request : JSON.Json) : Except String (Option String) := 
       elapsed := int request "elapsed"
       lifted := flag request "lifted" }
     return some (JSON.Json.object [("phase",.string (hold h).name)]).toString
-  | _ => throw "gesture: action must be info, touch, wheel or hold"
+  | some (.string "beforeFirstFrame") =>
+    let waiting ← firstFrameEvents request "waiting"
+    let batch ← firstFrameEvents request "batch"
+    let (ready, waiting) := beforeFirstFrame Prod.fst (flag request "presented") waiting batch
+    return some (JSON.Json.object [("ready", .array (ready.map Prod.snd)),
+      ("waiting", .array (waiting.map Prod.snd))]).toString
+  | _ => throw "gesture: action must be info, touch, wheel, hold or beforeFirstFrame"
+
+#guard (op "gesture" (.object [
+  ("action", .string "beforeFirstFrame"), ("presented", .bool true),
+  ("waiting", .array [.object [("event", .object [("kind", .number "2")]), ("at", .number "17")]]),
+  ("batch", .array [])])).toOption ==
+  some (some "{\"ready\":[{\"event\":{\"kind\":2},\"at\":17}],\"waiting\":[]}")
 
 /-! ### Theorems -/
 
