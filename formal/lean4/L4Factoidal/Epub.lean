@@ -12,6 +12,9 @@ namespace L4Factoidal.Epub
 open XML
 
 def maxArchiveBytes : Nat := 8 * 1024 * 1024
+
+/-- Maximum number of entries in an EPUB spine. -/
+def maxChapters : Nat := 512
 def maxExpandedBytes : Nat := 16 * 1024 * 1024
 def maxMetadataBytes : Nat := 256 * 1024
 def maxChapterBytes : Nat := 4 * 1024 * 1024
@@ -140,7 +143,7 @@ def openBook (bytes : ByteArray) : Except String Book := do
     let some resource := byId.get? (attr item "idref") | throw "Unresolved EPUB spine item"
     if resource.mediaType != "application/xhtml+xml" then throw "Only XHTML spine items are supported"
     total := total + resource.bytes.size
-    if readingOrder.size >= 512 || total > maxChapterBytes then throw "EPUB reading-order limit exceeded"
+    if readingOrder.size >= maxChapters || total > maxChapterBytes then throw "EPUB reading-order limit exceeded"
     readingOrder := readingOrder.push resource
   if readingOrder.isEmpty then throw "EPUB has an empty reading order"
   return ⟨title, resources, readingOrder⟩

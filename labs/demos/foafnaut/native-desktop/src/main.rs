@@ -1346,10 +1346,7 @@ async fn load_page<'a>(
         }
         Some(page) => return Err(format!("unsupported built-in page {page}").into()),
         None if let Some(local_file) = &destination.local_file => {
-            if local_file.url() != destination.url {
-                return Err("selected path does not match its history URL".into());
-            }
-            local_file.read(engine, can_save)?
+            local_file.read_at(engine, can_save, &destination.url)?
         }
         None if destination.url == document::BLANK_URL => {
             Document::embedded("", document::BLANK_URL)
@@ -4346,6 +4343,88 @@ mod tests {
         let literal = Document::open(&engine, &path)?;
         assert_eq!(literal.url, url);
         assert!(literal.html.contains("Updated selected file"));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE and FOAFNAUT_TEST_EPUB to the packaged renderer and two-chapter EPUB fixture"]
+    fn packaged_engine_follows_a_chapter_in_the_selected_epub() -> Result<(), Box<dyn Error>> {
+        const LINK: &str = "?epubChapter=2#epub-chapter-2-order";
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let path = std::env::var_os("FOAFNAUT_TEST_EPUB").ok_or("missing EPUB fixture")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let file = LocalFile::select(Path::new(&path))?;
+        let url = file.url().to_owned();
+        let mut browser = navigation::Browser::open(&mut page, URL, Some(1))?;
+        let selected = browser.selected_file(&mut page, URL, file.clone())?;
+        let first = file.read(&engine, false)?;
+        assert!(first.html.contains("id=\"epub-chapter-1\""));
+        assert!(!first.html.contains("id=\"epub-chapter-2\""));
+        assert!(first.html.contains(LINK));
+        assert!(
+            file.read_at(&engine, false, "file:///unselected.epub?epubChapter=2")
+                .is_err()
+        );
+        assert!(
+            file.read_at(&engine, false, &format!("{url}?epubChapter=0"))
+                .is_err()
+        );
+        browser.committed(&mut page, &url, selected)?;
+
+        let mut options =
+            json!({"url":url,"shell":browser.shell(),"checks":false,"nativeScroll":true});
+        let reference = page.call(&first.html, &options, SIZE)?;
+        let link = reference["webRender"]["links"]
+            .as_array()
+            .and_then(|links| links.iter().find(|link| link[1] == LINK))
+            .ok_or("missing chapter link in frame")?;
+        let centre = |offset: usize| {
+            Some((link[offset].as_f64()? + link[offset + 2].as_f64()? / 2.0) as i32)
+        };
+        let event = |kind| -> Result<Event, Box<dyn Error>> {
+            Ok(Event {
+                kind,
+                a: centre(2).ok_or("missing chapter link x coordinate")?,
+                b: centre(3).ok_or("missing chapter link y coordinate")?,
+                flags: 1 << 8,
+                ..Event::default()
+            })
+        };
+        options["nativeLinkFrame"] = json!(browser.link_frame());
+        let frame = page.call(&first.html, &options, SIZE)?;
+        browser.shown(
+            frame["nativeLinkFrame"]
+                .as_u64()
+                .ok_or("missing chapter frame")?,
+            SIZE,
+        );
+        for current in [URL, &url] {
+            assert!(
+                browser
+                    .input(&mut page, current, &url, &event(2)?, false, None)?
+                    .is_none()
+            );
+            let action = browser.input(&mut page, current, &url, &event(4)?, false, None)?;
+            if current == URL {
+                assert!(action.is_none());
+                continue;
+            }
+            let Some(navigation::LinkAction::Navigate(second)) = action else {
+                return Err("click did not open the second chapter".into());
+            };
+            let second_url = format!("{url}{LINK}");
+            assert_eq!(second.url, second_url);
+            let loaded = second
+                .local_file
+                .as_ref()
+                .ok_or("chapter lost the selected file")?
+                .read_at(&engine, false, &second.url)?;
+            assert!(!loaded.html.contains("id=\"epub-chapter-1\""));
+            assert!(loaded.html.contains("id=\"epub-chapter-2\""));
+            browser.committed(&mut page, &second_url, second)?;
+            assert!(browser.history.can_back);
+        }
         Ok(())
     }
 

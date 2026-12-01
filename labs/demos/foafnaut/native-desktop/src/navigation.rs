@@ -649,7 +649,21 @@ impl Browser {
                 return Ok(Some(LinkAction::Preference(effect)));
             }
             Some(Route::Console) if tab.is_none() => return Ok(Some(LinkAction::Console)),
-            _ => return Ok(None),
+            _ => {
+                let Some(file) = self.local_files.get(url) else {
+                    return Ok(None);
+                };
+                let answer = page.call(
+                    "",
+                    &json!({"op":"nativeEpubLink","archive":file.url(),"document":url,"href":href}),
+                    [1, 1],
+                )?;
+                let Some(mut destination) = route_destination(&answer) else {
+                    return Ok(None);
+                };
+                destination.local_file = Some(file.clone());
+                destination
+            }
         };
         destination.initiator = url.to_owned();
         Ok(Some(match tab {

@@ -4826,6 +4826,55 @@ theorem nativeEpubLimit_requires_file (url : String)
     (h : (Syntax.parseIri url).scheme ≠ some "file") : nativeEpubLimit url = none := by
   simp [nativeEpubLimit, h]
 
+/-- The selected file grant refers to the archive, independent of the reader location. -/
+def nativeEpubArchive (target : String) : String :=
+  Syntax.recompose { Syntax.parseIri target with query := none, fragment := none }
+
+/-- Read one chapter from the exact selected archive. The reader uses zero-based spine indices. -/
+def nativeEpubPlan (archive target : String) : Option (Nat × Nat) := do
+  if nativeEpubArchive target != archive then none else
+    let limit ← nativeEpubLimit archive
+    match (Syntax.parseIri target).query with
+    | none => some (limit, 0)
+    | some query =>
+      match query.splitOn "=" with
+      | ["epubChapter", number] => do
+        let chapter ← number.toNat?
+        if number == toString chapter && 1 ≤ chapter && chapter ≤ Epub.maxChapters then
+          some (limit, chapter - 1)
+        else none
+      | _ => none
+
+/-- Safety theorem. Every chapter read plan is confined to its selected archive.
+Obtaining and retaining the selected file grant is a host responsibility. -/
+theorem nativeEpubPlan_same_archive (archive target : String) (plan : Nat × Nat)
+    (h : nativeEpubPlan archive target = some plan) : nativeEpubArchive target = archive := by
+  by_cases same : nativeEpubArchive target = archive
+  · exact same
+  · simp [nativeEpubPlan, same] at h
+
+/-- Accept only links shaped like those the Lean reader emits for this archive. -/
+def nativeEpubLink (archive document href : String) : Option String := do
+  let _ ← nativeEpubPlan archive document
+  if !(href.startsWith "?epubChapter=" || href.startsWith "#epub-chapter-") then none else
+    let .ok (.file target) := WebRoute.analyze document href | none
+    let _ ← nativeEpubPlan archive target
+    some target
+
+#guard nativeEpubPlan "file:///tmp/Book.epub" "file:///tmp/Book.epub" ==
+  some (Epub.maxArchiveBytes, 0)
+#guard nativeEpubLink "file:///tmp/My%20Book.EPUB" "file:///tmp/My%20Book.EPUB"
+  "?epubChapter=2#epub-chapter-2-heading" ==
+  some "file:///tmp/My%20Book.EPUB?epubChapter=2#epub-chapter-2-heading"
+#guard nativeEpubLink "file:///tmp/Book.epub" "file:///tmp/Book.epub?epubChapter=2"
+  "#epub-chapter-2-heading" == some "file:///tmp/Book.epub?epubChapter=2#epub-chapter-2-heading"
+#guard nativeEpubLink "file:///tmp/Book.epub" "file:///tmp/Book.epub" "Other.epub?epubChapter=2" == none
+#guard nativeEpubPlan "file:///tmp/Book.epub" "file:///tmp/Other.epub?epubChapter=2" == none
+#guard nativeEpubPlan "file:///tmp/Book.epub" "file:///tmp/Book.epub?epubChapter=2&epubChapter=3" == none
+#guard nativeEpubPlan "file:///tmp/Book.epub" "file:///tmp/Book.epub?epubChapter=0" == none
+#guard nativeEpubPlan "file:///tmp/Book.epub" "file:///tmp/Book.epub?epubChapter=513" == none
+#print axioms nativeEpubPlan_same_archive
+
 #guard nativeEpubLimit "file:///tmp/My%20Book.EPUB" == some Epub.maxArchiveBytes
 #print axioms nativeEpubLimit_requires_file
 
@@ -4863,6 +4912,16 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   if str request "op" == "nativeEpubLimit" then
     let limit := nativeEpubLimit (str request "url")
     return ((JSON.Json.object [("limit", (limit.map fun n => JSON.Json.number (toString n)).getD .null)]).toString, #[])
+  if str request "op" == "nativeEpubPlan" then
+    let some (limit, chapter) := nativeEpubPlan (str request "archive") (str request "url") |
+      return ("{}", #[])
+    let fields := [("limit", JSON.Json.number (toString limit)), ("chapter", .number (toString chapter))]
+    return ((JSON.Json.object fields).toString, #[])
+  if str request "op" == "nativeEpubLink" then
+    let some url := nativeEpubLink (str request "archive") (str request "document") (str request "href") |
+      return ("{}", #[])
+    let fields := [("route", JSON.Json.string "navigate"), ("url", .string url)]
+    return ((JSON.Json.object fields).toString, #[])
   if str request "op" == "epubReader" then
     -- The host transports bytes. The EPUB reader sets all limits and generates passive HTML.
     if html.utf8ByteSize > (Epub.maxArchiveBytes + 2) / 3 * 4 then throw "EPUB archive size limit exceeded"
