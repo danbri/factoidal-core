@@ -1276,8 +1276,10 @@ private def tabChangeFields (change : Option WebHistory.TabChange) : List (Strin
   let fields : List (String × JSON.Json) := match change with
     | none => []
     | some (.openTab active) => [("action",.string "open"),("active",number active)]
+    | some (.reopen index active) => [("action",.string "reopen"),("index",number index),("active",number active)]
     | some (.select active) => [("action",.string "select"),("active",number active)]
-    | some (.close index active) => [("action",.string "close"),("index",number index),("active",number active)]
+    | some (.close index active) => [("action",.string "close"),("index",number index),("active",number active),
+        ("retain",number WebHistory.closedTabLimit)]
     | some .closeWindow => [("action",.string "closeWindow")]
   if fields.isEmpty then [] else [("tabChange",.object fields)]
 
@@ -1313,7 +1315,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let fields := [("action",JSON.Json.string action)] ++
       (if WebShell.addressCommands.contains action then [("target",JSON.Json.string target)] else []) ++
       [("textScalePercent",.number (toString (WebSelection.commandPercent command percent (zoomUnit request))))] ++ tab ++ scrollTo ++
-      (if wantsTabChanges request then tabChangeFields (WebHistory.commandTabChange command (nat "active") (nat "tabs")) else [])
+      (if wantsTabChanges request then tabChangeFields (WebHistory.commandTabChange command (nat "active") (nat "tabs") (nat "closedTabs")) else [])
     if (request.field? "history").isNone then return some (JSON.Json.object fields).toString
     let (next,url) := WebHistory.apply command (← history request)
     return some (JSON.Json.object (fields ++ historyFields next url)).toString

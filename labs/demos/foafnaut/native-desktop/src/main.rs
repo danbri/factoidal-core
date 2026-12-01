@@ -1271,6 +1271,7 @@ type ScriptWake<'a> = Option<(Value, Wake<'a>)>;
 struct PendingPage<'a> {
     serial: u64,
     load: PageLoad<'a>,
+    restore_scroll: Option<u64>,
 }
 
 fn begin_navigation<'a>(
@@ -1305,6 +1306,7 @@ fn begin_navigation<'a>(
     };
     Ok(PendingPage {
         serial,
+        restore_scroll: None,
         load: Box::pin(load_page(
             engine,
             destination,
@@ -1497,6 +1499,12 @@ impl<'a> Tab<'a> {
     }
 }
 
+struct ClosedTab {
+    browser: navigation::Browser,
+    title: String,
+    scroll: u64,
+}
+
 fn apply_tab_intent<'a>(
     engine: &'a Engine,
     tabs: &mut Vec<Tab<'a>>,
@@ -1504,21 +1512,37 @@ fn apply_tab_intent<'a>(
     viewport: Viewport,
     profile: Option<&ProfileStore>,
     preferences: &settings::Preferences,
+    closed: &mut Vec<ClosedTab>,
 ) -> Result<Option<usize>, Box<dyn Error>> {
     use navigation::TabChange;
     let next = match tab.change {
         TabChange::CloseWindow => return Ok(None),
-        TabChange::Open { active } => {
+        TabChange::Open { active } | TabChange::Reopen { active, .. } => {
             let blank = Document::embedded("", document::BLANK_URL);
             let mut open = Tab::new(engine, engine.session()?, blank, Some(0), true, viewport)?;
-            if let Some(browser) = &mut open.browser {
+            let (browser, destination, scroll) = if let TabChange::Reopen { index, .. } = tab.change
+            {
+                let archived = closed
+                    .get_mut(index)
+                    .ok_or("invalid closed tab from the engine")?;
+                let destination =
+                    navigation::history_destination(archived.browser.command(&mut open.page, 8)?)?;
+                (
+                    Some(&mut archived.browser),
+                    destination,
+                    Some(archived.scroll),
+                )
+            } else {
+                (open.browser.as_mut(), tab.destination, None)
+            };
+            if let Some(browser) = browser {
                 if let Some(initial) = tabs.first().and_then(|tab| tab.browser.as_ref()) {
                     browser.home.clone_from(&initial.home);
                 }
                 browser.theme.clone_from(&preferences.theme);
                 browser.search_provider.clone_from(&preferences.search);
-                if let Some(destination) = tab.destination {
-                    open.pending = Some(begin_navigation(
+                if let Some(destination) = destination {
+                    let mut pending = begin_navigation(
                         engine,
                         &mut open.page,
                         browser,
@@ -1526,18 +1550,42 @@ fn apply_tab_intent<'a>(
                         profile,
                         destination,
                         viewport,
-                    )?);
+                    )?;
+                    pending.restore_scroll = scroll;
+                    open.pending = Some(pending);
                 }
+            }
+            if let TabChange::Reopen { index, .. } = tab.change {
+                let archived = closed.remove(index);
+                open.browser = Some(archived.browser);
+                open.title = archived.title;
             }
             tabs.push(open);
             active
         }
         TabChange::Select { active } => active,
-        TabChange::Close { index, active } => {
+        TabChange::Close {
+            index,
+            active,
+            retain,
+        } => {
             if index >= tabs.len() {
                 return Err("invalid tab removal from the engine".into());
             }
-            tabs.remove(index);
+            let tab = tabs.remove(index);
+            if retain > 0
+                && let Some(mut browser) = tab.browser
+            {
+                if closed.len() >= retain {
+                    closed.drain(..=closed.len() - retain);
+                }
+                let scroll = browser.prepare_archive(&tab.document.url);
+                closed.push(ClosedTab {
+                    browser,
+                    title: tab.title,
+                    scroll,
+                });
+            }
             active
         }
     };
@@ -1686,6 +1734,7 @@ fn show_document<'a>(
     let mut trackpad = trackpad::Trackpad::default();
     let mut deferred_input = None;
     let mut find = WindowFind::default();
+    let mut closed_tabs = Vec::new();
     let mut accessibility = window
         .accessibility_wanted()
         .then(AccessibilityView::default);
@@ -1700,6 +1749,7 @@ fn show_document<'a>(
             browser.theme.clone_from(&preferences.theme);
             browser.search_provider.clone_from(&preferences.search);
             browser.text_scale = text_scale;
+            browser.closed_tabs = closed_tabs.len();
         }
         if tabs[active].resize(engine, viewport)? {
             window.set_title(&tabs[active].title);
@@ -2556,6 +2606,7 @@ fn show_document<'a>(
             && let Some(browser) = browser.as_mut()
         {
             let serial = load.serial;
+            let restore_scroll = load.restore_scroll;
             *pending = None;
             let result = match result {
                 Ok(Navigation::Page(next)) => Ok(next),
@@ -2641,6 +2692,7 @@ fn show_document<'a>(
                     }
                     let new_visit = next.destination.history.is_none() && next.document.remote;
                     browser.committed(&mut next.session, &next.document.url, next.destination)?;
+                    browser.rendered_scroll(restore_scroll);
                     if new_visit && let Some(store) = &profile {
                         record_profile_visit(
                             store,
@@ -2714,9 +2766,11 @@ fn show_document<'a>(
             }
             use navigation::TabChange;
             let changed = match &tab.change {
-                TabChange::Open { active: selected } | TabChange::Select { active: selected } => {
-                    *selected != active
+                TabChange::Open { active: selected }
+                | TabChange::Reopen {
+                    active: selected, ..
                 }
+                | TabChange::Select { active: selected } => *selected != active,
                 TabChange::Close { index, .. } => *index == active,
                 TabChange::CloseWindow => false,
             };
@@ -2728,6 +2782,7 @@ fn show_document<'a>(
                 viewport,
                 profile.as_ref(),
                 &preferences,
+                &mut closed_tabs,
             )?
             else {
                 return Ok(());
@@ -2943,6 +2998,115 @@ mod tests {
 
     #[test]
     #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
+    fn packaged_engine_reopens_a_tab_with_its_own_navigation_state() -> Result<(), Box<dyn Error>> {
+        use navigation::{TabChange, TabIntent};
+
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let viewport = Viewport::unscaled([900, 360]);
+        let settings = "foafnaut:settings";
+        let blank = document::BLANK_URL;
+        let new_tab = |url| {
+            Tab::new(
+                &engine,
+                engine.session()?,
+                Document::embedded("", url),
+                Some(0),
+                true,
+                viewport,
+            )
+        };
+        let mut tabs = vec![new_tab(blank)?, new_tab(URL)?];
+        let closed_tab = &mut tabs[1];
+        let browser = closed_tab.browser.as_mut().ok_or("missing tab browser")?;
+        let destination = navigation::Destination {
+            url: settings.to_owned(),
+            page: Some("settings".to_owned()),
+            profile_edit: None,
+            history: None,
+            initiator: URL.to_owned(),
+            post: None,
+            local_file: None,
+            prepared_page: None,
+        };
+        browser.committed(&mut closed_tab.page, settings, destination)?;
+        browser.rendered_scroll(Some(186));
+        browser.shown(1, viewport.size);
+        closed_tab.document = Document::embedded("", settings);
+        closed_tab.title = String::from("Previous Settings");
+
+        // Use the matched Rust effect shapes so this also checks the transport
+        // against signed libraries that predate the new tab-command decoder.
+        let close = TabIntent {
+            change: TabChange::Close {
+                index: 1,
+                active: 0,
+                retain: 25,
+            },
+            destination: None,
+        };
+        let reopen = TabIntent {
+            change: TabChange::Reopen {
+                index: 0,
+                active: 1,
+            },
+            destination: None,
+        };
+        let preferences = settings::Preferences::default();
+        let mut closed = Vec::new();
+        assert_eq!(
+            apply_tab_intent(
+                &engine,
+                &mut tabs,
+                close,
+                viewport,
+                None,
+                &preferences,
+                &mut closed
+            )?,
+            Some(0)
+        );
+        assert_eq!(closed.len(), 1);
+        assert_eq!(
+            apply_tab_intent(
+                &engine,
+                &mut tabs,
+                reopen,
+                viewport,
+                None,
+                &preferences,
+                &mut closed
+            )?,
+            Some(1)
+        );
+        assert!(closed.is_empty());
+        assert_eq!(tabs[0].document.url, blank);
+        let tab = &mut tabs[1];
+        assert_eq!(tab.title, "Previous Settings");
+        let pending = tab
+            .pending
+            .take()
+            .ok_or("the reopened tab did not reload")?;
+        assert_eq!(pending.restore_scroll, Some(186));
+        let Navigation::Page(mut loaded) = pollster::block_on(pending.load)? else {
+            return Err("reopening Settings produced a download".into());
+        };
+        assert_eq!(loaded.document.url, settings);
+        assert!(loaded.destination.history.is_some());
+        let browser = tab.browser.as_mut().ok_or("missing restored browser")?;
+        browser.committed(
+            &mut loaded.session,
+            &loaded.document.url,
+            loaded.destination,
+        )?;
+        browser.rendered_scroll(pending.restore_scroll);
+        assert_eq!(browser.shell().ok_or("no restored shell")?["scroll"], 186);
+        assert_eq!(browser.command(&mut loaded.session, 6)?["url"], URL);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the packaged libweb-render"]
     fn packaged_engine_publishes_accessibility_for_the_presented_document()
     -> Result<(), Box<dyn Error>> {
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
@@ -3150,6 +3314,7 @@ mod tests {
             viewport,
             None,
             &settings::Preferences::default(),
+            &mut Vec::new(),
         )?
         .ok_or("View Source requested closing the window")?;
         assert_eq!(active, 1);
@@ -5246,6 +5411,7 @@ throw new Error('startup fixture');
                 viewport,
                 None,
                 &settings::Preferences::default(),
+                &mut Vec::new(),
             )?;
             assert_eq!(actual, Some(index));
             sync_tab_strip(&mut tabs, index);
@@ -5337,6 +5503,7 @@ throw new Error('startup fixture');
             viewport,
             None,
             &settings::Preferences::default(),
+            &mut Vec::new(),
         )?
         .expect("window still open");
         assert_eq!(active, 1);
@@ -5358,6 +5525,7 @@ throw new Error('startup fixture');
             viewport,
             None,
             &settings::Preferences::default(),
+            &mut Vec::new(),
         )?
         .expect("window still open");
         assert_eq!(active, 0);
@@ -5402,6 +5570,7 @@ throw new Error('startup fixture');
             viewport,
             None,
             &settings::Preferences::default(),
+            &mut Vec::new(),
         )?
         .expect("window still open");
         assert_eq!(active, 0);
@@ -5418,6 +5587,7 @@ throw new Error('startup fixture');
             viewport,
             None,
             &settings::Preferences::default(),
+            &mut Vec::new(),
         )?
         .expect("window still open");
         assert_eq!(active, 0);
@@ -5432,6 +5602,7 @@ throw new Error('startup fixture');
             viewport,
             None,
             &settings::Preferences::default(),
+            &mut Vec::new(),
         )?
         .expect("window still open");
         publish(&mut tabs, 0)?;
@@ -5443,6 +5614,7 @@ throw new Error('startup fixture');
             viewport,
             None,
             &settings::Preferences::default(),
+            &mut Vec::new(),
         )?
         .expect("window still open");
         assert_eq!(active, 1);
@@ -5470,6 +5642,7 @@ throw new Error('startup fixture');
             viewport,
             None,
             &settings::Preferences::default(),
+            &mut Vec::new(),
         )?
         .expect("window still open");
         assert_eq!(active, 0);
@@ -5482,6 +5655,7 @@ throw new Error('startup fixture');
             viewport,
             None,
             &settings::Preferences::default(),
+            &mut Vec::new(),
         )?
         .expect("window still open");
         publish(&mut tabs, 0)?;
@@ -5493,7 +5667,8 @@ throw new Error('startup fixture');
                 close,
                 viewport,
                 None,
-                &settings::Preferences::default()
+                &settings::Preferences::default(),
+                &mut Vec::new(),
             )?
             .is_none()
         );
