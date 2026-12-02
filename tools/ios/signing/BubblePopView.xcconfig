@@ -1,0 +1,14 @@
+BUBBLEPOP_INPUTS = /private/tmp/bubblepopview-signing
+SDKROOT = iphoneos
+SUPPORTED_PLATFORMS = iphoneos
+IPHONEOS_DEPLOYMENT_TARGET = 18.0
+TARGETED_DEVICE_FAMILY = 1,2
+PRODUCT_NAME = BubblePopView
+PRODUCT_BUNDLE_IDENTIFIER = org.factoidal.foafnaut.ios-view-probe
+INFOPLIST_FILE = Info.plist
+CLANG_ENABLE_OBJC_ARC = YES
+GCC_PREPROCESSOR_DEFINITIONS = $(inherited) BUBBLEPOP_VIEW_PROBE
+CODE_SIGN_STYLE = Automatic
+LIBRARY_SEARCH_PATHS = $(inherited) "$(BUBBLEPOP_INPUTS)"
+OTHER_LDFLAGS = $(inherited) -lview_host -lweb_render -llean_time -llean_core -lleanrt -luv -lc++ -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore
+ALWAYS_SEARCH_USER_PATHS = NO
