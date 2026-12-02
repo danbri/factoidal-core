@@ -48,6 +48,7 @@ dependencies = [
 name = "bubblepop-ios-view-host"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "pollster",
  "serde",
  "serde_json",

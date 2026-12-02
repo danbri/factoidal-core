@@ -1,5 +1,9 @@
 use serde::Deserialize;
-use wgpu::util::DeviceExt;
+use std::num::NonZeroU64;
+
+// The scene words go to the GPU as raw bytes; the WGSL reads them as little-endian.
+#[cfg(not(target_endian = "little"))]
+compile_error!("the lean-svg-v1 scene upload assumes a little-endian target");
 
 use crate::engine::{DeviceLimits, Engine};
 
@@ -15,7 +19,7 @@ pub struct Scene {
     pub wgsl: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Plan {
     abi: String,
@@ -32,7 +36,7 @@ struct Plan {
     commands: Vec<Command>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Params {
     float_count: u32,
@@ -42,7 +46,7 @@ struct Params {
     usage: Vec<String>,
 }
 
-#[derive(Deserialize, PartialEq, Eq)]
+#[derive(Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Pipeline {
     layout: String,
@@ -51,7 +55,7 @@ struct Pipeline {
     topology: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Binding {
     index: u32,
@@ -59,14 +63,14 @@ struct Binding {
     binding: u32,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Pass {
     clear: [f64; 4],
     load: String,
     store: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Draw {
     vertex_count: u32,
@@ -75,14 +79,14 @@ struct Draw {
     first_instance: u32,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Target {
     alpha_mode: String,
     usage: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Command {
     BeginPass,
@@ -92,6 +96,31 @@ enum Command {
     EndPass,
     Submit,
     Present,
+}
+
+/// A storage buffer kept from frame to frame. It grows when a scene needs more
+/// bytes and never shrinks. Only the first `bytes` of the frame are bound, so
+/// `arrayLength` in the shader sees the scene's own length, not the capacity.
+struct KeptBuffer {
+    buffer: wgpu::Buffer,
+    capacity: u64,
+}
+
+/// The bind group of the last frame, with the byte lengths it binds. It is
+/// valid only for the current pipeline and the current kept buffers.
+struct KeptGroup {
+    data_bytes: u64,
+    tile_bytes: u64,
+    group: wgpu::BindGroup,
+}
+
+/// The inputs of `RenderPlan.request` that change between frames. The mode,
+/// format and device limits are fixed for one `Gpu`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PlanKey {
+    width: u32,
+    height: u32,
+    floats: u32,
 }
 
 struct CompiledPipeline {
@@ -107,6 +136,13 @@ pub struct Gpu<'window> {
     format: wgpu::TextureFormat,
     config: Option<wgpu::SurfaceConfiguration>,
     pipeline: Option<CompiledPipeline>,
+    /// The last plan from Lean and the inputs it was made for. `RenderPlan.request`
+    /// is a pure function of those inputs, so a frame with the same inputs uses it
+    /// without another engine call.
+    plan: Option<(PlanKey, Plan)>,
+    data: Option<KeptBuffer>,
+    tiles: Option<KeptBuffer>,
+    group: Option<KeptGroup>,
     trace: bool,
 }
 
@@ -156,8 +192,34 @@ impl<'window> Gpu<'window> {
             format,
             config: None,
             pipeline: None,
+            plan: None,
+            data: None,
+            tiles: None,
+            group: None,
             trace,
         })
+    }
+
+    /// Makes sure `slot` holds a buffer of at least `bytes`. A new buffer has
+    /// half again the size asked for, within the device limit, so a scene that
+    /// grows a little does not reallocate on each frame. True when it made one.
+    fn keep_buffer(device: &wgpu::Device, slot: &mut Option<KeptBuffer>, bytes: u64) -> Result<bool> {
+        if slot.as_ref().is_some_and(|kept| kept.capacity >= bytes) {
+            return Ok(false);
+        }
+        let limit = device.limits().max_buffer_size;
+        if bytes == 0 || bytes % 4 != 0 || bytes > limit {
+            return Err("scene buffer size outside the device limits".into());
+        }
+        let capacity = bytes.saturating_add(bytes / 2).min(limit) & !3;
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: capacity,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        *slot = Some(KeptBuffer { buffer, capacity });
+        Ok(true)
     }
 
     fn trace(&self, stage: &str) {
@@ -167,7 +229,7 @@ impl<'window> Gpu<'window> {
     }
 
     pub fn present(&mut self, engine: &Engine, scene: Scene) -> Result<bool> {
-        self.trace("requesting frame plan");
+        self.trace("checking frame plan");
         if scene.abi != "lean-svg-v1" || scene.data.iter().any(|x| !x.is_finite()) {
             return Err("invalid native scene payload".into());
         }
@@ -179,42 +241,55 @@ impl<'window> Gpu<'window> {
         };
         let limits = self.device.limits();
         let floats = u32::try_from(scene.data.len())?;
-        let plan: Plan = serde_json::from_value(engine.render_plan(
-            c"svg-window",
-            format,
-            size,
-            floats,
-            &DeviceLimits {
-                uniform_bytes:
-                    u32::try_from(limits.max_uniform_buffer_binding_size).unwrap_or(u32::MAX),
-                texture_dimension: limits.max_texture_dimension_2d,
-                storage_bytes:
-                    u32::try_from(limits.max_storage_buffer_binding_size).unwrap_or(u32::MAX),
-                buffer_bytes: u32::try_from(limits.max_buffer_size).unwrap_or(u32::MAX),
-            },
-        )?)?;
+        let key = PlanKey { width: size[0], height: size[1], floats };
+        let plan = match &self.plan {
+            Some((kept, plan)) if *kept == key => plan.clone(),
+            _ => {
+                self.trace("requesting frame plan from the engine");
+                let plan: Plan = serde_json::from_value(engine.render_plan(
+                    c"svg-window",
+                    format,
+                    size,
+                    floats,
+                    &DeviceLimits {
+                        uniform_bytes:
+                            u32::try_from(limits.max_uniform_buffer_binding_size).unwrap_or(u32::MAX),
+                        texture_dimension: limits.max_texture_dimension_2d,
+                        storage_bytes:
+                            u32::try_from(limits.max_storage_buffer_binding_size).unwrap_or(u32::MAX),
+                        buffer_bytes: u32::try_from(limits.max_buffer_size).unwrap_or(u32::MAX),
+                    },
+                )?)?;
+                if plan.abi != "lean-render-plan-v1"
+                    || plan.mode != "svg-window"
+                    || [plan.width, plan.height] != size
+                    || plan.format.as_bytes() != format.to_bytes()
+                    || plan.uniform.float_count != floats
+                    || plan.uniform.bytes != u64::from(floats) * 4
+                    || plan.uniform.offset != 0
+                    || plan.uniform.binding_type != "read-only-storage"
+                    || plan.uniform.usage != ["storage", "copy-dst"]
+                    || plan.surface.usage != ["render-attachment"]
+                    || plan.surface.alpha_mode != "opaque"
+                    || plan.pipeline.layout != "auto"
+                    || plan.pipeline.topology != "triangle-list"
+                    || plan.pass.load != "clear"
+                    || plan.pass.store != "store"
+                {
+                    return Err("unsupported or inconsistent native render plan".into());
+                }
+                self.plan = Some((key, plan.clone()));
+                plan
+            }
+        };
 
         let tile_bytes = u64::try_from(scene.tiles.len())?
             .checked_mul(4)
             .ok_or("tile data overflow")?;
-        if plan.abi != "lean-render-plan-v1"
-            || plan.mode != "svg-window"
-            || [plan.width, plan.height] != size
-            || plan.format.as_bytes() != format.to_bytes()
-            || plan.uniform.float_count != floats
-            || plan.uniform.bytes != u64::from(floats) * 4
-            || plan.uniform.offset != 0
-            || plan.uniform.binding_type != "read-only-storage"
-            || plan.uniform.usage != ["storage", "copy-dst"]
-            || plan.surface.usage != ["render-attachment"]
-            || plan.surface.alpha_mode != "opaque"
-            || plan.pipeline.layout != "auto"
-            || plan.pipeline.topology != "triangle-list"
-            || plan.pass.load != "clear"
-            || plan.pass.store != "store"
-            || tile_bytes == 0
+        if tile_bytes == 0
             || tile_bytes > limits.max_buffer_size
             || tile_bytes > limits.max_storage_buffer_binding_size
+            || plan.uniform.bytes == 0
         {
             return Err("unsupported or inconsistent native render plan".into());
         }
@@ -285,56 +360,64 @@ impl<'window> Gpu<'window> {
                     multiview_mask: None,
                     cache: None,
                 });
+            // A bind group belongs to the layout of the pipeline that made it.
+            self.group = None;
             self.pipeline = Some(CompiledPipeline {
                 descriptor: plan.pipeline,
                 wgsl: scene.wgsl,
                 handle: pipeline,
             });
         }
+        let data_bytes = plan.uniform.bytes;
+        let tile_bytes = u64::try_from(scene.tiles.len())? * 4;
+        let data_grew = Self::keep_buffer(&self.device, &mut self.data, data_bytes)?;
+        let tiles_grew = Self::keep_buffer(&self.device, &mut self.tiles, tile_bytes)?;
+        let data = &self.data.as_ref().expect("data buffer kept").buffer;
+        let tiles = &self.tiles.as_ref().expect("tile buffer kept").buffer;
+        // Writes are ordered before the next submit and do not change work
+        // already submitted for an earlier frame.
+        self.queue.write_buffer(data, 0, bytemuck::cast_slice(scene.data.as_slice()));
+        self.queue.write_buffer(tiles, 0, bytemuck::cast_slice(scene.tiles.as_slice()));
         let pipeline = &self.pipeline.as_ref().expect("pipeline initialised").handle;
-        let data = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        if data_grew
+            || tiles_grew
+            || self
+                .group
+                .as_ref()
+                .is_none_or(|kept| kept.data_bytes != data_bytes || kept.tile_bytes != tile_bytes)
+        {
+            // The lean-svg-v1 shader ABI puts the tile words immediately after the
+            // parameter binding. The existing host binds the same two byte streams.
+            let tile_binding = plan
+                .bind_group
+                .binding
+                .checked_add(1)
+                .ok_or("tile binding overflow")?;
+            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
-                contents: &scene
-                    .data
-                    .into_iter()
-                    .flat_map(f32::to_le_bytes)
-                    .collect::<Vec<_>>(),
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                layout: &pipeline.get_bind_group_layout(plan.bind_group.layout_index),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: plan.bind_group.binding,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: data,
+                            offset: 0,
+                            size: NonZeroU64::new(data_bytes),
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: tile_binding,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: tiles,
+                            offset: 0,
+                            size: NonZeroU64::new(tile_bytes),
+                        }),
+                    },
+                ],
             });
-        let tiles = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: None,
-                contents: &scene
-                    .tiles
-                    .into_iter()
-                    .flat_map(u32::to_le_bytes)
-                    .collect::<Vec<_>>(),
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            });
-        // The lean-svg-v1 shader ABI puts the tile words immediately after the
-        // parameter binding. The existing host binds the same two byte streams.
-        let tile_binding = plan
-            .bind_group
-            .binding
-            .checked_add(1)
-            .ok_or("tile binding overflow")?;
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &pipeline.get_bind_group_layout(plan.bind_group.layout_index),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: plan.bind_group.binding,
-                    resource: data.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: tile_binding,
-                    resource: tiles.as_entire_binding(),
-                },
-            ],
-        });
+            self.group = Some(KeptGroup { data_bytes, tile_bytes, group });
+        }
+        let group = &self.group.as_ref().expect("bind group kept").group;
         self.trace("acquiring surface texture");
         let mut texture = Some(match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture) => texture,
@@ -392,7 +475,7 @@ impl<'window> Gpu<'window> {
                 Command::SetBindGroup => pass
                     .as_mut()
                     .ok_or("setBindGroup outside pass")?
-                    .set_bind_group(plan.bind_group.index, &group, &[]),
+                    .set_bind_group(plan.bind_group.index, group, &[]),
                 Command::Draw => {
                     let draw = &plan.draw;
                     let end_vertex = draw

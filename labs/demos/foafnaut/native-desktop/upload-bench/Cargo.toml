@@ -1,0 +1,9 @@
+[package]
+name = "foafnaut-upload-bench"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+pollster = "0.4"
+bytemuck = "1"
+wgpu = { version = "=29.0.4", default-features = false, features = ["std", "vulkan", "wgsl"] }
+[workspace]

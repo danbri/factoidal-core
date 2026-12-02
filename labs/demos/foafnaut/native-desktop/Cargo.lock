@@ -306,6 +306,7 @@ name = "foafnaut-native-desktop"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "bytemuck",
  "libc",
  "pollster",
  "raw-window-handle",
