@@ -80,9 +80,9 @@ def toClip (clip : Rendering.ClipRect) : NativeSVG.ClipRect :=
   ⟨clip.x,clip.y,clip.width,clip.height,clip.transform⟩
 
 def fromPrimitive (p : NativeSVG.Primitive) : Rendering.Primitive :=
-  ⟨fromGeometry p.geometry,fromStyle p.style,p.opacity,p.transform,p.dashParts.map (·.map fromPiece),p.groupPath,p.clips.map fromClip,p.pathLength,p.element⟩
+  ⟨fromGeometry p.geometry,fromStyle p.style,p.opacity,p.transform,p.dashParts.map (·.map fromPiece),p.groupPath,p.clips.map fromClip,p.pathLength,p.element,p.opacityScopes⟩
 def toPrimitive (p : Rendering.Primitive) : NativeSVG.Primitive :=
-  ⟨toGeometry p.geometry,toStyle p.style,p.opacity,p.transform,p.dashParts.map (·.map toPiece),p.groupPath,p.clips.map toClip,p.pathLength,p.element⟩
+  ⟨toGeometry p.geometry,toStyle p.style,p.opacity,p.transform,p.dashParts.map (·.map toPiece),p.groupPath,p.clips.map toClip,p.pathLength,p.element,p.opacityScopes⟩
 
 def fromNode : NativeSVG.DisplayNode → Rendering.Node
   | .paint p => .paint ⟨none,fromPrimitive p⟩
@@ -94,6 +94,16 @@ def toNode : Rendering.Node → NativeSVG.DisplayNode
   | .paint p => .paint (toPrimitive p.primitive)
   | .group id t children => .group id t (children.map toNode)
   | .clipped id t clip children => .clipped id t (toClip clip) (children.map toNode)
+termination_by n => sizeOf n
+
+/-- Each inline SVG has its own opacity scope, even when two SVG documents
+share the same internal child paths. -/
+def scopeOpacity (root : Nat) : Rendering.Node → Rendering.Node
+  | .paint p =>
+    let scopes := p.primitive.opacityScopes.map fun scope => {scope with path := root :: scope.path}
+    .paint {p with primitive := {p.primitive with opacityScopes := scopes}}
+  | .group id t children => .group id t (children.map (scopeOpacity root))
+  | .clipped id t clip children => .clipped id t clip (children.map (scopeOpacity root))
 termination_by n => sizeOf n
 
 def fromMapping (m : NativeSVG.Mapping) : Rendering.Mapping :=
@@ -130,7 +140,7 @@ def toScene (s : Rendering.Scene) : Except String NativeSVG.Scene :=
 
 @[simp] theorem primitive_roundtrip (p : NativeSVG.Primitive) : toPrimitive (fromPrimitive p) = p := by
   cases p with
-  | mk geometry style opacity transform parts groups clips pathLength element =>
+  | mk geometry style opacity transform parts groups clips pathLength element opacityScopes =>
     cases parts <;> simp [toPrimitive,fromPrimitive,List.map_map,Function.comp_def]
 
 @[simp] theorem node_roundtrip (node : NativeSVG.DisplayNode) : toNode (fromNode node) = node := by

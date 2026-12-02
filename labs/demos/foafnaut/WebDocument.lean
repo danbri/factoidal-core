@@ -3294,6 +3294,34 @@ def attachBackgrounds (stores : WebRender.StoresKept) (images : List (String × 
     (.ok (d,styles),entry,over ++ WebAccept.LimitHit.check "maxVectorRedraws" maxVectorRedraws wanted "SVG background images shown larger than their pictures",pictures)
 
 private def depthRefusal : String := "unsupported HTML nesting depth (maximum 64)"
+/-- Pass selected 2D animated transforms to the SVG reader. This uses the same
+CSS winners as the document, including important author declarations. Ordinary
+SVG author attributes retain their own transform path. -/
+private def svgAnimatedCascade (dom : DOM.Dom) (rules : List Rendering.CSS.Rule)
+    (scope : Option Rendering.CSS.TreeScope) (state : Rendering.CSS.ElementState)
+    (width height : Nat) (styles : Array Rendering.CSS.Computed) : Array Rendering.CSS.Computed :=
+  let targets := (state.animated.filterMap fun (id, property, _, _) =>
+    if property == "transform" && (dom.get id).ns == some DOM.svgNS then some id else none).eraseDups
+  if targets.isEmpty then styles else
+  let matchesOf := match scope with
+    | some ts =>
+      let index := Rendering.CSS.ScopedIndex.build rules
+      let keys := Rendering.CSS.ElemKeys.of ts.tree
+      fun id => index.matched (keys.get ts.tree) ts id state
+    | none =>
+      let index := Rendering.CSS.RuleIndex.build rules
+      let keys := Rendering.CSS.ElemKeys.of dom
+      fun id => index.matched (keys.get dom) dom id state
+  let view : Rendering.ComputedGeneric.View :=
+    {dom, styles, matchesOf := Rendering.CSS.withAnimated state matchesOf,
+     viewportW := width, viewportH := height, rules}
+  targets.foldl (fun styles id =>
+    let value := Rendering.Animation.Value.resolvedTransformText
+      (Rendering.ComputedGeneric.computedOf view id "transform")
+    if value == "none" || value.startsWith "matrix(" then
+      styles.modify id fun style => {style with svgAuthor := ("transform", value) :: style.svgAuthor}
+    else styles) styles
+
 /-- `layOutDOM` in mode `m`, with its skip points. A liberal run is made only after a strict
 run refused (`WebAccept.accept`), so it puts `partialNote` on the page. -/
 def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : Option NativeFoafNaut.Model) (dom : DOM.Dom)
@@ -3349,7 +3377,8 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   let dom := styleAttributesAbsolute dom url
   let made := Rendering.Generated.styled treeScope dom rules textScale state
   let cascade := if (WebRender.documentElement dom).any (fun id =>
-    DOM.Dom.isHtmlElement (dom.get id) "html") then made.toOption.map (·.2) else none
+    DOM.Dom.isHtmlElement (dom.get id) "html") then
+    made.toOption.map (fun frame => svgAnimatedCascade dom rules treeScope state width rows frame.2) else none
   let (embedding,pictures,dom,d0,madeStore,madeWords) ← match graph with
     | some g => pure (WebGraph.embedding g,Rendering.Layout.noPictures,dom,([] : List WebAccept.Diagnostic),none,({} : NativeSVGText.Words))
     | none => match m with

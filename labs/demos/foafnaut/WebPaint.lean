@@ -572,11 +572,14 @@ def sameStyle (bm : Rendering.Bitmap → Rendering.Bitmap → Bool) (a b : Rende
   decide (a.fillOpacity = b.fillOpacity) && decide (a.strokeOpacity = b.strokeOpacity) && a.visible == b.visible &&
   decide (a.rule = b.rule) && decide (a.lineCap = b.lineCap) && decide (a.lineJoin = b.lineJoin) &&
   decide (a.miterLimit = b.miterLimit) && a.pointerEvents == b.pointerEvents
+deriving instance DecidableEq for Rendering.OpacityScope
+
 /-- Primitives equal in every field, bitmaps compared by `bm`. -/
 def samePrimitive (bm : Rendering.Bitmap → Rendering.Bitmap → Bool) (a b : Rendering.Primitive) : Bool :=
   decide (a.geometry = b.geometry) && sameStyle bm a.style b.style && decide (a.opacity = b.opacity) &&
   decide (a.transform = b.transform) && decide (a.dashParts = b.dashParts) && decide (a.groupPath = b.groupPath) &&
-  decide (a.clips = b.clips) && decide (a.pathLength = b.pathLength) && decide (a.element = b.element)
+  decide (a.clips = b.clips) && decide (a.pathLength = b.pathLength) && decide (a.element = b.element) &&
+  decide (a.opacityScopes = b.opacityScopes)
 
 section
 variable {bm : Rendering.Bitmap → Rendering.Bitmap → Bool} (hbm : ∀ x y, bm x y = true → x = y)
@@ -607,7 +610,7 @@ theorem sameStyle_eq {a b : Rendering.Style} (h : sameStyle bm a b = true) : a =
 theorem samePrimitive_eq {a b : Rendering.Primitive} (h : samePrimitive bm a b = true) : a = b := by
   rcases a; rcases b
   simp only [samePrimitive, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨h1,h2⟩,h3⟩,h4⟩,h5⟩,h6⟩,h7⟩,h8⟩,h9⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨h1,h2⟩,h3⟩,h4⟩,h5⟩,h6⟩,h7⟩,h8⟩,h9⟩,h10⟩ := h
   cases sameStyle_eq hbm h2; subst_vars; rfl
 end
 
@@ -615,7 +618,7 @@ end
 reused. -/
 theorem samePrimitive_refl (bm : Rendering.Bitmap → Rendering.Bitmap → Bool) (hrefl : ∀ x, bm x x = true) (a : Rendering.Primitive) :
     samePrimitive bm a a = true := by
-  rcases a with ⟨g,s,o,t,d,gp,c,pl,e⟩
+  rcases a with ⟨g,s,o,t,d,gp,c,pl,e,scopes⟩
   rcases s with ⟨f,st,_,_,_,_,_,_,_,_,_,_,_,_⟩
   have hp : ∀ p, samePaint bm p p = true := by
     intro p; cases p <;> simp [samePaint, sameImage, hrefl]

@@ -135,6 +135,17 @@ private theorem svgAuthorAttributes_preservePresentation (attrs : List XML.Names
 
 #print axioms svgAuthorAttributes_preservePresentation
 
+/-- A selected CSS transform replaces the presentation attribute. Its value
+is already reduced to a 2D matrix by the document cascade. -/
+private def svgCascadeAttributes (attrs : List XML.NamespaceAttribute)
+    (values : List (String × String)) : List XML.NamespaceAttribute :=
+  let paint := svgAuthorAttributes attrs (values.filter fun (key, _) => key != "transform")
+  match values.lookup "transform" with
+  | none => paint
+  | some matrix =>
+    let retained := paint.filter fun a => !(a.name.namespace_.isNone && a.name.localPart == "transform")
+    if matrix == "none" then retained else retained ++ [{name := ⟨none, "transform"⟩, value := matrix}]
+
 /-- Convert the original HTML element subtree bottom-up. Every original child
 index survives, including text/comments; no host extraction or XML reparse. A `script`
 element (HTML's or SVG's) draws nothing: it stays in its place as an empty comment, so the
@@ -171,7 +182,7 @@ def documentNamespaceTree (dom : DOM.Dom) (cascade : Option (Array Rendering.CSS
             ({name := ⟨a.ns,a.lname⟩,value := a.value} : XML.NamespaceAttribute)
           let attrs := if node.ns == some DOM.svgNS then
             match cascade.bind (fun styles => styles[id]?) with
-            | some style => svgAuthorAttributes attrs style.svgAuthor
+            | some style => svgCascadeAttributes attrs style.svgAuthor
             | none => attrs
           else attrs
           values := values.insert id (.element ⟨node.ns,node.lname⟩ attrs children)
@@ -262,6 +273,7 @@ def placeSVG (scene : NativeSVG.Scene) (id : Nat) (style : Rendering.CSS.Compute
     | none => []
     | some color => if style.visible then [.paint ⟨some id,{geometry := .rect 0 0 width height,style := {fill := .solid color}}⟩] else []
   let tree := (WebRenderSVG.fromScene scene).tree
+  let tree := if scene.hasOpacityScopes then tree.map (WebRenderSVG.scopeOpacity id) else tree
   let content := if style.clipOverflow then
     Rendering.Node.clipped none transform ⟨0,0,width,height,Rendering.identity⟩ tree
     else .group none transform tree

@@ -1,10 +1,17 @@
 // iOS platform glue for the existing BubblePopKit document session ABI.
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::{c_char, c_void};
 use std::time::Instant;
 
 unsafe extern "C" {
     fn web_session_new() -> *mut c_void;
     fn web_session_free(session: *mut c_void);
+    fn web_session_call(
+        session: *mut c_void,
+        html: *const c_char,
+        request: *const c_char,
+        width: u32,
+        height: u32,
+    ) -> *mut c_char;
     fn web_session_call_bin(
         session: *mut c_void,
         html: *const c_char,
@@ -38,20 +45,34 @@ unsafe extern "C" fn bpk_view_presented(view: &mut ViewHost) {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn bpk_view_elapsed(view: &ViewHost) -> u64 {
+    let elapsed = view
+        .first_presentation
+        .map_or(0, |start| start.elapsed().as_millis());
+    u64::try_from(elapsed).unwrap_or(u64::MAX)
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_query(
+    view: &ViewHost,
+    html: *const c_char,
+    request: *const c_char,
+    width: u32,
+    height: u32,
+) -> *mut c_char {
+    unsafe { web_session_call(view.session, html, request, width, height) }
+}
+
+#[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_frame(
     view: &ViewHost,
     html: *const c_char,
+    request: *const c_char,
     width: u32,
     height: u32,
     length: *mut u32,
 ) -> *mut u8 {
-    let elapsed = view
-        .first_presentation
-        .map_or(0, |start| start.elapsed().as_millis());
-    let time = u64::try_from(elapsed).unwrap_or(u64::MAX);
-    let request = format!("{{\"cpu\":true,\"nativeAnimation\":true,\"animationTime\":{time}}}\0");
-    let request = CStr::from_bytes_with_nul(request.as_bytes()).expect("numeric frame request");
-    unsafe { web_session_call_bin(view.session, html, request.as_ptr(), width, height, length) }
+    unsafe { web_session_call_bin(view.session, html, request, width, height, length) }
 }
 
 #[unsafe(no_mangle)]

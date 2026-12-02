@@ -465,8 +465,117 @@ def _root_.NativeSVG.Scene.rasterFast (s : Scene) (top rows : Nat) : ByteArray :
   let preps := all.map (prep s.mapping data)
   rowsFrom s g data preps index (data.size/4) top rows 0 none (ByteArray.emptyWithCapacity (s.width*rows*4))
 
+/-! ## SVG group opacity
+
+Scope paths are attached to leaves in painter order. A tile may drop any leaf
+that cannot cover it. Its remaining leaves retain the same nested scope order.
+The layer of a group is made on a transparent backdrop, then multiplied by the
+group opacity once. Regular scenes keep the flat raster path above. -/
+
+open L4Factoidal.Rendering (OpacityScope)
+open NativeGraphics (PremultipliedLayer)
+
+private def clearLayer : PremultipliedLayer := ⟨0,0,0,0⟩
+
+private def overLayer (source backdrop : PremultipliedLayer) : PremultipliedLayer :=
+  let rest := 1 - source.alpha
+  ⟨source.r + backdrop.r * rest, source.g + backdrop.g * rest,
+   source.b + backdrop.b * rest, source.alpha + backdrop.alpha * rest⟩
+
+private def groupOpacity (value : Float) (layer : PremultipliedLayer) : PremultipliedLayer :=
+  ⟨layer.r * value, layer.g * value, layer.b * value, layer.alpha * value⟩
+
+/-- Applying group opacity changes the alpha of the combined layer once. -/
+theorem groupOpacity_alpha (value : Float) (layer : PremultipliedLayer) :
+    (groupOpacity value layer).alpha = layer.alpha * value := rfl
+
+private def preparedLayer (sample : PreparedSample) (point : Float × Float) :
+    PremultipliedLayer :=
+  paintLayer (sample.fill point) (sample.stroke point) sample.opacity (sample.coverage.eval point)
+
+private inductive ScopedPaint where
+  | sample (value : Prep)
+  | group (opacity : Float) (children : List ScopedPaint)
+
+private abbrev ScopedLeaf := List OpacityScope × Prep
+
+private def scopedPaint (fuel depth : Nat) (leaves : List ScopedLeaf) : List ScopedPaint :=
+  match fuel, leaves with
+  | 0, _ | _, [] => []
+  | fuel+1, (scopes, paint) :: tail =>
+    match scopes[depth]? with
+    | none => .sample paint :: scopedPaint fuel depth tail
+    | some scope =>
+      let same := fun (leaf : ScopedLeaf) =>
+        leaf.1[depth]?.any (fun next => next.path == scope.path && next.instances == scope.instances)
+      let inside := tail.takeWhile same
+      .group scope.opacity (scopedPaint fuel (depth+1) ((scopes, paint) :: inside)) ::
+        scopedPaint fuel depth (tail.drop inside.length)
+
+/-- Evaluate a prepared painter-ordered tree on a transparent backdrop. -/
+private def paintScopes (point : Float × Float) (x y : Float) (fuel : Nat)
+    (paints : List ScopedPaint) :
+    PremultipliedLayer :=
+  match fuel with
+  | 0 => clearLayer
+  | fuel+1 => paints.foldl (fun dst src =>
+      let layer := match src with
+        | .sample paint =>
+          if paint.meetsColumn x && paint.meetsRow y then preparedLayer paint.sample point else clearLayer
+        | .group opacity children =>
+          if opacity == 0 then clearLayer
+          else groupOpacity opacity (paintScopes point x y fuel children)
+      overLayer layer dst) clearLayer
+
+private def groupedTiles (s : Scene) (g : Grid) (all : Array Item) (index : Std.HashMap Nat Nat) :
+    Array (List ScopedPaint) :=
+  let data := s.data
+  let prepared := all.map fun item => (item.1.opacityScopes, prep s.mapping data item)
+  (Array.range (g.across * g.down)).map fun t =>
+    let leaves := (g.rows t).filterMap fun row => (index.get? row).bind (prepared[·]?)
+    let depth := leaves.foldl (fun n leaf => max n leaf.1.length) 0
+    scopedPaint (leaves.length + depth + 1) 0 leaves
+
+private def rasterGrouped (s : Scene) (top rows : Nat) : ByteArray := Id.run do
+  let g : Grid := ⟨s.tiles⟩
+  let (all, index) := items s
+  let tiles := groupedTiles s g all index
+  let depth := all.foldl (fun n item => max n item.1.opacityScopes.length) 0
+  let words := s.data.size / 4
+  let mut out := ByteArray.emptyWithCapacity (s.width * rows * 4)
+  for row in [:rows] do
+    let y := top + row
+    for x in [:s.width] do
+      let tree := tiles[g.tile x y]?.getD []
+      let xf := Float.ofNat x
+      let yf := Float.ofNat y
+      let color := adaptiveSample (fun px py =>
+        if outside s.mapping px py then white else
+          (paintScopes (world s.mapping px py) xf yf (depth+1) tree).overOpaque white) words x y
+      out := out.push (channel color.r) |>.push (channel color.g) |>.push (channel color.b) |>.push 255
+  return out
+
 /-- The scene's whole target: what a host shows in place of the GPU's texture. -/
-def _root_.NativeSVG.Scene.rgba (s : Scene) : ByteArray := s.rasterFast 0 s.height
+def _root_.NativeSVG.Scene.rgba (s : Scene) : ByteArray :=
+  if s.hasOpacityScopes then rasterGrouped s 0 s.height
+  else s.rasterFast 0 s.height
+
+/-- The normal CPU renderer runs unchanged when no group opacity was admitted. -/
+theorem _root_.NativeSVG.Scene.rgba_without_group_opacity (s : Scene)
+    (h : s.hasOpacityScopes = false) : s.rgba = s.rasterFast 0 s.height := by
+  simp [NativeSVG.Scene.rgba, h]
+
+private def overlapGroupOpacity : Bool :=
+  match parse "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><g opacity='0.5'><rect width='4' height='4' fill='red'/><rect width='4' height='4' fill='blue'/></g></svg>" 4 4 with
+  | .error _ => false
+  | .ok s =>
+    let pixels := s.rgba
+    let i := 4 * (1 * 4 + 1)
+    pixels[i]! == 128 && pixels[i+1]! == 128 && pixels[i+2]! == 255 && pixels[i+3]! == 255
+
+-- Opaque blue covers red inside the group. Only their already-composed pixel
+-- is blended with white. Fading the children separately would leave red behind.
+#guard overlapGroupOpacity
 
 /-- A small scene with each kind of record the fast form treats apart: a rectangle fill
 (prepared as a plain rectangle test), a stroked circle with opacity, an even-odd path, a

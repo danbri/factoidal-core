@@ -174,8 +174,8 @@ xcrun simctl install "$simulator_udid" "$app"
 xcrun simctl launch "$simulator_udid" org.factoidal.foafnaut.ios-view-probe
 ```
 
-The renderer must include the Lean `nativeAnimation` receipt from
-`4cec4660f` to schedule timed frames. With the earlier Simulator renderer,
+The SMIL frame scheduler uses the Lean `nativeAnimation` receipt from
+`4cec4660f`. With the earlier Simulator renderer,
 the view displayed a static HTML control and the first frame of the
 unmodified cut-paper Foafnaut HTML on the primary display. The branch
 does not bundle the external artwork. Presentation uses the existing CPU
@@ -212,3 +212,57 @@ opacity also needs group compositing so overlapping children receive
 opacity once for their combined output. An existing per-leaf SMIL fade
 does not preserve that property for overlapping children. The diagnostic
 did not change the source artwork.
+
+## CSS presentation and SVG opacity candidate
+
+The view asks the Lean script session for a presentation turn before its
+first frame and at subsequent wake receipts. That turn reuses the engine's
+measured layout and animation sampling. The host passes animated values
+back by their existing render input. Page scripts do not need a layout
+read to start the visual timeline.
+
+For SVG groups, the CPU renderer retains each non-opaque group's scope on
+its painter-ordered leaves. It composites the members of each scope over
+transparent, scales their combined RGBA once, then composites the group
+onto its parent. Scopes include SVG placements and use instances so
+adjacent groups in separate source trees stay distinct. Ungrouped CPU
+scenes still select the flat raster. GPU artifacts refuse scoped opacity
+until the GPU renderer can implement it too.
+
+The overlap guard uses a blue rectangle fully covering a red rectangle in
+an opacity-0.5 group. Over white the result is RGB 128, 128, 255. This
+checks a case a per-child fade would get wrong. It passed during the Lean
+raster source build. The retained primitive comparison includes the scopes
+so a retained frame cannot reuse a primitive with a different group opacity.
+
+
+## 2 December 2026: original Foaflets running in the view
+
+After CSS sampling and group opacity worked, the viewport still showed
+stripes. The SVG adapter omitted the winning CSS transforms. The document
+renderer now resolves animated 2D SVG transforms through the existing
+CSS cascade, serialises its affine matrix for the SVG reader and keeps
+SVG presentation attributes where there is no supported animated winner.
+
+The original `foafnaut-ident/cut-paper/index.html` ran locally as the
+first document in BubblePopView on iPhone 17 Pro Simulator, iOS 27.2.
+The bundled page retained SHA-256
+`0a778c4f717d05ca96666ca0a0463683e8242f9bbea6a2fdf043e0e7c26cc492`.
+Captured frames show rain and puddles, the purple and green faces, and
+the final four Foaflets, word mark and replay hint. Frame pairs 06–07,
+07–10 and 10–12 differ by 272,618, 754,222 and 144,650 pixels respectively.
+Local captures are in `/private/tmp/ios1337-animation-v2-frames/`, with
+contact sheets `/private/tmp/ios1337-v2-sheet.png` and
+`/private/tmp/ios1337-v2-ending.png`.
+
+The SVG's square is aligned at the top in the portrait Simulator. The
+browser reference centres it vertically. View input and the hint's tap
+action are still pending. Large generated Layout, WebRender and
+WebDocument objects used `-O0` in this Simulator preview to get around a
+long optimisation pass. Frame rate was not benchmarked.
+
+The package script also builds the Rust glue and links the engine
+archives for `iphoneos`. An arm64 device bundle linked successfully and
+reached the connected iPhone 17 Pro installer. The phone refused the
+ad-hoc signature with `0xe8008014`. Install needs an Apple Development
+certificate and the corresponding provisioning profile.

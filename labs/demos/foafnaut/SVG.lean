@@ -1035,6 +1035,7 @@ structure Primitive (contourType : Type := NativeSVGPath.Contour) where
       of the document the reader was given), for hit testing: a `use` instance is its
       `use` element. Not drawn. -/
   element : List Nat := []
+  opacityScopes : List L4Factoidal.Rendering.OpacityScope := []
   deriving Repr
 
 abbrev BackendPrimitive := Primitive NativeSVGPath.LinearContour
@@ -1079,10 +1080,21 @@ inductive DisplayNode where
 /-- Every painted leaf belongs to the element at `owner` (the `use` element of an
     instance). Nothing drawn changes. -/
 def DisplayNode.ownedBy (owner : List Nat) : DisplayNode → DisplayNode
-  | .paint p => .paint {p with element := owner}
+  | .paint p =>
+    let scopes := p.opacityScopes.map fun scope => {scope with instances := owner :: scope.instances}
+    .paint {p with element := owner, opacityScopes := scopes}
   | .group id t children => .group id t (children.map (DisplayNode.ownedBy owner))
   | .clipped id t clip children => .clipped id t clip (children.map (DisplayNode.ownedBy owner))
 termination_by n => sizeOf n
+
+/-- Add an enclosing group to each primitive, preserving painter order and
+the existing transform and clip hierarchy. An opaque group needs no scope. -/
+def DisplayNode.withOpacityScope (scope : L4Factoidal.Rendering.OpacityScope) :
+    DisplayNode → DisplayNode
+  | .paint p => .paint {p with opacityScopes := scope :: p.opacityScopes}
+  | .group id t children => .group id t (children.map (DisplayNode.withOpacityScope scope))
+  | .clipped id t clip children => .clipped id t clip (children.map (DisplayNode.withOpacityScope scope))
+termination_by node => sizeOf node
 
 mutual
   def DisplayNode.paintCount : DisplayNode → Nat
@@ -1849,12 +1861,16 @@ private def readNode (references : NativeSVGReferences.Index) (rules : List Nati
         let painted := {inherited with fill:=.image {map,id,bitmap},stroke:=.none,fillOpacity:=1}
         return [.paint {geometry:=.rect ax ay aw ah,style:=painted,opacity:=max 0 (min 1 opacity),transform,element:=path}]
       else if tag == "g" then
-        validateAttrs tag attrs ["transform","clip-path"]
+        validateAttrs tag attrs ["transform","clip-path","opacity"]
         let transform ← checkedTransform (← elementTransform parent ((attr attrs "transform").getD ""))
         let cumulative ← checkedTransform (parent.compose transform)
         let inherited ← readStyle lengths paints attrs style
+        let opacity ← match attr attrs "opacity" with | none => pure 1 | some value => number value
+        let opacity := max 0 (min 1 opacity)
         let retainedChildren ← readChildren lengths cumulative inherited children
         if displaySuppressed attrs then return []
+        let retainedChildren := if opacity == 1 then retainedChildren else
+          retainedChildren.map (DisplayNode.withOpacityScope {path, opacity})
         match attr attrs "clip-path" with
         | none => return [.group (NativeSVGReferences.elementId attrs) transform retainedChildren]
         | some source =>
@@ -2064,7 +2080,7 @@ private def compilePrimitive (mapping : Mapping) (cursor : Nat) (p : Primitive) 
       else pure (some parts)
     | none,.path _ => dashedParts geometry style p.pathLength
     | none,_ => pure none
-  return {geometry,style,opacity:=p.opacity,transform:=p.transform,dashParts,groupPath:=p.groupPath,clips:=p.clips,pathLength:=p.pathLength}
+  return {geometry,style,opacity:=p.opacity,transform:=p.transform,dashParts,groupPath:=p.groupPath,clips:=p.clips,pathLength:=p.pathLength,opacityScopes:=p.opacityScopes}
 
 /-- `compilePrimitive`, for the retained compile of a layer (`Retained`). -/
 def compileOne (mapping : Mapping) (cursor : Nat) (p : Primitive) : Except String BackendPrimitive :=
@@ -4609,14 +4625,16 @@ theorem Scene.hitTestAt_none_outside_viewport (s : Scene) (screenX screenY : Flo
     s.hitTestAt screenX screenY = none := by
   simp [Scene.hitTestAt, outside]
 
-def overColors (fill stroke : List Float) (opacity : Float)
-    (hits : Bool × Bool) (result : Color) : Color :=
+def paintLayer (fill stroke : List Float) (opacity : Float)
+    (hits : Bool × Bool) : NativeGraphics.PremultipliedLayer :=
   let fa : Float := if hits.1 then fill[3]! else 0
   let sa : Float := if hits.2 then stroke[3]! else 0
   let premul : Color := ⟨stroke[0]!*sa+fill[0]!*fa*(1-sa),stroke[1]!*sa+fill[1]!*fa*(1-sa),stroke[2]!*sa+fill[2]!*fa*(1-sa)⟩
-  let layer : NativeGraphics.PremultipliedLayer :=
-    ⟨premul.r*opacity,premul.g*opacity,premul.b*opacity,(sa+fa*(1-sa))*opacity⟩
-  layer.overOpaque result
+  ⟨premul.r*opacity,premul.g*opacity,premul.b*opacity,(sa+fa*(1-sa))*opacity⟩
+
+def overColors (fill stroke : List Float) (opacity : Float)
+    (hits : Bool × Bool) (result : Color) : Color :=
+  (paintLayer fill stroke opacity hits).overOpaque result
 
 /-- Paint `[r,g,b,a]` at a world position: the row of a plain paint, and the
     colour of a gradient at the primitive's local point. -/
@@ -4780,7 +4798,7 @@ private def Scene.sampleAtFold (s : Scene) (data : Array Float)
 
 private theorem Scene.sampleAt_eq_fold (s : Scene) (data : Array Float) (x y : Float) :
     s.sampleAt data x y = s.sampleAtFold data x y := by
-  simp [Scene.sampleAt,Scene.sampleAtFold,sampleFold,Primitive.sampleStep,overColors]
+  simp [Scene.sampleAt,Scene.sampleAtFold,sampleFold,Primitive.sampleStep,overColors,paintLayer]
   rfl
 
 -- Prepare each primitive once, preserving its packed-data cursor and paint order.
@@ -5404,14 +5422,22 @@ def damageRects {κ : Type} (prev items : Array (RetainedItem κ)) (changed : Ar
 def damageJSON (rects : Array DamageRect) : String :=
   jsonArray (rects.toList.map fun (x,y,w,h) => jsonArray [toString x,toString y,toString w,toString h])
 
+def Scene.hasOpacityScopes (s : Scene) : Bool :=
+  s.compiled.any (fun p => !p.opacityScopes.isEmpty)
+
 private def Scene.json (s : Scene) (live binary : Bool := false) (checks : Bool := true)
-    (tree : Bool := true) : Except String String :=
+    (tree : Bool := true) : Except String String := do
+  if s.hasOpacityScopes then throw "SVG group opacity requires the CPU compositor"
   Prod.fst <$> s.jsonWith live (if binary then .base64 else .decimal) checks tree
 /-- The answer of `Scene.artifact` with the storage floats and tile words in the form
 `form`, and the sections that it names. -/
 def Scene.artifactWith (s : Scene) (live : Bool) (form : DataForm) (checks tree : Bool) :
-    Except String (String × Array ByteArray) :=
-  s.jsonWith live form checks tree
+    Except String (String × Array ByteArray) := do
+  if s.hasOpacityScopes then
+    match form with
+    | .sectionsCpu _ => pure ()
+    | _ => throw "SVG group opacity requires the CPU compositor"
+  s.jsonWith live form (checks && !s.hasOpacityScopes) tree
 /-- Serialize an existing checked SVG scene through the same packed-data/WGSL
     producer as the string ABI; no XML serialization or reparsing is required. -/
 def Scene.artifact (s : Scene) (live binary : Bool := false) (checks : Bool := true)
@@ -5457,7 +5483,9 @@ def compileWithURL (xml : String) (width height : UInt32) (documentURL : String)
 def sample (xml : String) (width height x y : UInt32) : String :=
   match parse xml width.toNat height.toNat with
   | .error message => "{\"error\":" ++ quote message ++ "}"
-  | .ok s => "{\"rgb\":" ++ (s.samplePixel x.toNat y.toNat).json ++ "}"
+  | .ok s =>
+    if s.hasOpacityScopes then "{\"error\":" ++ quote "SVG group opacity requires the CPU compositor" ++ "}"
+    else "{\"rgb\":" ++ (s.samplePixel x.toNat y.toNat).json ++ "}"
 @[export svg_hit]
 def hit (xml : String) (width height : UInt32) (x y : Float) : String :=
   match parse xml width.toNat height.toNat with

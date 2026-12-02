@@ -373,11 +373,11 @@ def frameEntropyOf (id : Nat) (parent b : ByteArray) : Nat → ByteArray :=
   fun el => if parent.isEmpty || b.isEmpty then ByteArray.empty
     else b ++ ("frame:" ++ toString id ++ ":" ++ toString el).toUTF8
 
-def actions : List String := ["info", "load", "start", "click", "pointer", "key", "actions", "message", "webdriverStart", "webdriver", "computed", "resize", "advance", "settle", "turn", "close",
+def actions : List String := ["info", "load", "start", "click", "pointer", "key", "actions", "message", "webdriverStart", "webdriver", "computed", "resize", "advance", "presentation", "settle", "turn", "close",
   "aotModule", "resume", "host", "frame", "fetched", "net", "syncAnswer", "cookies", "gpuRead"]
 
 /-- The actions that name a session the engine holds (`session` in the request). -/
-def sessionActions : List String := ["click", "pointer", "key", "actions", "message", "computed", "resize", "advance", "settle", "turn",
+def sessionActions : List String := ["click", "pointer", "key", "actions", "message", "computed", "resize", "advance", "presentation", "settle", "turn",
   "resume", "host", "frame", "fetched", "net", "cookies", "gpuRead"]
 
 /-- The start of the error answer that says the session is gone: the host ends the page's
@@ -1578,6 +1578,18 @@ def startLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (h
         else Sum.inl (finish (LeanJS.startScripts begin scripts.toList))
       return startEnd held html request id base ent memo mods missing b r (ns0 + ns)
 
+/-- The same layout and animation sample that page reads get, requested for
+presentation even when no script read the layout. -/
+def presentationHost (host : Page.Host) : Page.Host :=
+  host.measured.1
+
+/-- A fresh layout wins over a second request at the same animation time. -/
+theorem presentationHost_fresh (host : Page.Host) (answers : Page.Answers)
+    (kept : host.reads.kept = some (host.reads.version, answers))
+    (time : host.reads.keptNow = host.anim.now) :
+    presentationHost host = host :=
+  congrArg Prod.fst (Page.Host.measured_kept host answers kept (.inr time))
+
 /-- A later action on the Lean engine's session (the actions of `act`). -/
 def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action : String) (request : JSON.Json) (id : Nat) (s : LeanJS.Session) (marks : Marks) :
     M (Held × Except String String) := do
@@ -1690,6 +1702,11 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
     match viewport request with
     | some (w, h) => run fun s => let s := e.resize s w h; (e.advance s (e.loop s).clock).1
     | none => keep "scriptSession: resize needs width and height"
+  | "presentation" =>
+    let ms := (natField request "ms").getD 0
+    runAll fun a =>
+      let a := e.flushMove (e.advance a ((e.loop a).clock + ms)).1
+      {a with page := a.page.setHost (presentationHost a.page.host)}
   | "advance" =>
     let ms := (natField request "ms").getD 0
     match natField request "sliceSteps", held.startTodo with

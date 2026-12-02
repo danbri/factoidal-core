@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Set the explicit matching static archives to build the Simulator document view.
+# Set the explicit matching static archives to build the document view.
 # This leaves the SDK-only probe available for both Apple targets.
 usage() {
   printf 'Usage: %s --check | <iphonesimulator|iphoneos> <output-directory>\n' "$0" >&2
@@ -27,11 +27,13 @@ case "$1" in
     triple="arm64-apple-ios${minimum}-simulator"
     platform=IOSSIMULATOR
     bundle_platform=iPhoneSimulator
+    rust_target=aarch64-apple-ios-sim
     ;;
   iphoneos)
     triple="arm64-apple-ios${minimum}"
     platform=IOS
     bundle_platform=iPhoneOS
+    rust_target=aarch64-apple-ios
     ;;
   *) usage ;;
 esac
@@ -60,9 +62,8 @@ binary="$bundle/FoafnautIOSProbe"
 sources=("$source_dir/Probe.m")
 link=()
 if [[ -n ${BUBBLEPOP_FIRST_PAGE:-} ]]; then
-  [[ "$1" == iphonesimulator ]] || usage
   cp -- "$BUBBLEPOP_FIRST_PAGE" "$bundle/FirstPage.html"
-  rustc --edition 2024 --crate-type staticlib --target aarch64-apple-ios-sim \
+  rustc --edition 2024 --crate-type staticlib --target "$rust_target" \
     -O "$source_dir/view_host.rs" -o "$stage/libview_host.a"
   sources+=(-DBUBBLEPOP_VIEW_PROBE "$source_dir/BubblePopView.m")
   link+=("$stage/libview_host.a" "${BUBBLEPOP_RENDERER:?}" "${BUBBLEPOP_STD_TIME:?}"
