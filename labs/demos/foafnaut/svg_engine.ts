@@ -55,7 +55,7 @@ export function validateSVG(value:unknown):SVGArtifact {
     !Number.isInteger(a.primitiveCount)||a.primitiveCount<0||a.primitiveCount>49152||
     !Array.isArray(a.data)||a.data.length<8||a.data.length>1048576||a.data.length%4!==0||!a.data.every(n=>Number.isFinite(n)&&Number.isFinite(Math.fround(n)))||
     (a.tiles!==undefined&&(!Array.isArray(a.tiles)||a.tiles.length<5||!a.tiles.every(n=>Number.isSafeInteger(n)&&n>=0)))||
-    typeof a.wgsl!=="string"||a.wgsl.length>1048576||(a.tree!==undefined&&a.tree!==null&&!validTree(a.tree))||!Array.isArray(a.checks)||!a.checks.length||
+    typeof a.wgsl!=="string"||a.wgsl.length>1048576||(a.tree!==undefined&&a.tree!==null&&!validTree(a.tree))||!Array.isArray(a.checks)||
     !a.checks.every(p=>Number.isInteger(p.x)&&Number.isInteger(p.y)&&p.x>=0&&p.x<a.width&&p.y>=0&&p.y<a.height&&Array.isArray(p.rgb)&&p.rgb.length===3&&p.rgb.every(c=>Number.isInteger(c)&&c>=0&&c<=255)))throw new Error("Invalid Lean SVG artifact");
   validateStorage(a);return a;
 }

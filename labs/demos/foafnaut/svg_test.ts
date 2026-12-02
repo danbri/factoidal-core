@@ -83,6 +83,21 @@ Deno.test("SVG element opacity composites fill and stroke once, unlike separate 
  assert(grouped.wgsl.includes("groupColor"),"group opacity needs the grouped shader");
 });
 
+Deno.test("WebGPU applies SVG opacity to overlapping and nested groups",async()=>{
+ const engine=await loadSVG();
+ const red='<rect width="20" height="20" fill="red"/>';
+ const blue='<rect width="20" height="20" fill="blue"/>';
+ const svg=wrap(`<g opacity=".5">${red}${blue}</g>`+
+  `<g opacity=".5" transform="translate(30 0)">${red}<g opacity=".5">${blue}</g></g>`);
+ const pixels=await renderSVG(engine.compile(svg));
+ if(!pixels){console.log("NOT RUN: no WebGPU adapter for SVG group opacity");return;}
+ for(const [x,y,expected] of [[8,8,[128,128,255]],[38,8,[191,128,191]],[25,8,[255,255,255]]] as const){
+  const offset=(y*64+x)*4;
+  assert(expected.every((channel,i)=>Math.abs(pixels[offset+i]-channel)<=1),
+   `GPU ${[...pixels.slice(offset,offset+3)]}, expected ${expected} at ${x},${y}`);
+ }
+});
+
 Deno.test("SVG round line caps use capsule geometry with inherited overrides",async()=>{
  const e=await loadSVG();
  for(const [ax,ay,bx,by,width] of [[10,10.5,20,10.5,4],[7.25,8.75,23.25,22.75,5],[16.5,16.5,16.5,16.5,7]]) {
