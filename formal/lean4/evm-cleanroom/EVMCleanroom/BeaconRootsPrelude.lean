@@ -599,4 +599,65 @@ theorem cancun_block_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance
 #print axioms cancun_block_wire_exact
 #print axioms cancun_block_source
 
+/-- Both blocks use actual serialized admission. The second parent is the
+first admitted header, with the digest already checked by the first run. -/
+structure TwoBlockChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent anchor firstHash firstRaw secondHash secondRaw : Array UInt8)
+    (firstAccounts secondAccounts : List WitnessAdmission.AccountInput)
+    (firstFuels secondFuels : List Nat) where
+  first : RawCancunChecked a c parent anchor firstHash firstRaw firstAccounts
+  firstRun : runCancunBlock a c parent anchor firstHash firstRaw firstAccounts firstFuels = .ok first
+  second : RawCancunChecked a c first.wire.header firstHash secondHash secondRaw secondAccounts
+  secondRun : runCancunBlock a c first.wire.header firstHash secondHash secondRaw secondAccounts secondFuels = .ok second
+  continuity : HeaderRLP.field second.executed.body.block.parentHeader.fields 3 =
+    first.executed.body.block.checked.stateRoot
+
+inductive TwoBlockError where
+  | first (reason : RawCancunBlockError)
+  | second (reason : RawCancunBlockError)
+  | continuity
+
+/-- Bounded two-block replay. No second external parent or parent digest
+is accepted. A failed second execution returns no successful prefix. -/
+def runTwoBlocks (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent anchor firstHash firstRaw secondHash secondRaw : Array UInt8)
+    (firstAccounts secondAccounts : List WitnessAdmission.AccountInput)
+    (firstFuels secondFuels : List Nat) :
+    Except TwoBlockError
+      (TwoBlockChecked a c parent anchor firstHash firstRaw secondHash secondRaw
+        firstAccounts secondAccounts firstFuels secondFuels) := do
+  match hfirst : runCancunBlock a c parent anchor firstHash firstRaw firstAccounts firstFuels with
+  | .error e => throw (.first e)
+  | .ok first =>
+    match hsecond : runCancunBlock a c first.wire.header firstHash secondHash secondRaw
+        secondAccounts secondFuels with
+    | .error e => throw (.second e)
+    | .ok second =>
+      if h : HeaderRLP.field second.executed.body.block.parentHeader.fields 3 =
+          first.executed.body.block.checked.stateRoot then
+        return ⟨first, hfirst, second, hsecond, h⟩
+      else throw .continuity
+
+/-- Kind: executable state continuity.
+Says: both exact blocks execute, the second uses the first checked header
+and digest input, and its admitted parent state root equals the first
+computed post-state root.
+Does not say: the initial anchor is canonical, or that the fork is fully implemented. -/
+theorem two_block_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent anchor firstHash firstRaw secondHash secondRaw : Array UInt8)
+    (firstAccounts secondAccounts : List WitnessAdmission.AccountInput)
+    (firstFuels secondFuels : List Nat)
+    (out : TwoBlockChecked a c parent anchor firstHash firstRaw secondHash secondRaw
+      firstAccounts secondAccounts firstFuels secondFuels)
+    (_h : runTwoBlocks a c parent anchor firstHash firstRaw secondHash secondRaw
+      firstAccounts secondAccounts firstFuels secondFuels = .ok out) :
+    runCancunBlock a c parent anchor firstHash firstRaw firstAccounts firstFuels = .ok out.first ∧
+    runCancunBlock a c out.first.wire.header firstHash secondHash secondRaw
+      secondAccounts secondFuels = .ok out.second ∧
+    HeaderRLP.field out.second.executed.body.block.parentHeader.fields 3 =
+      out.first.executed.body.block.checked.stateRoot :=
+  ⟨out.firstRun, out.secondRun, out.continuity⟩
+
+#print axioms two_block_source
+
 end EVMCleanroom.BeaconRootsPrelude

@@ -282,6 +282,19 @@ private def rawTransactionsChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acc
       ("withdrawalsRoot", .str (hexBytes out.withdrawal)),
       ("receipts", toJson out.execution.receipts.length)]
 
+private def fullBlockFailure (e : BeaconRootsPrelude.RawCancunBlockError) : Except String Json := do
+  match e with
+  | (.wire reason) =>
+    return Json.mkObj [("status", .str (if reason == "block-wire-resource-limit" then
+      "indeterminate" else "block-wire-refused")), ("reason", .str reason)]
+  | (.execution (.transactions reason)) => return transactionWireFailure reason
+  | (.execution (.body (.withdrawals reason))) =>
+    return Json.mkObj [("status", .str (if reason == "withdrawal-rlp-resource-limit" then
+      "indeterminate" else "withdrawal-wire-refused")), ("reason", .str reason)]
+  | (.execution (.body (.block (.parentWire reason)))) => return rawHeaderFailure "parent" reason
+  | (.execution (.body (.block (.childWire reason)))) => return rawHeaderFailure "child" reason
+  | (.execution (.body (.block (.block e)))) => jointFailure e
+
 private def fullBlockChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     (value : Json) : Except String Json := do
   if (← (← value.getObjVal? "schemaVersion").getNat?) != 7 then throw "schema"
@@ -295,16 +308,7 @@ private def fullBlockChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptanc
     return transactionWireFailure "transaction-list-resource-limit"
   let fuels ← fuelValues.toList.mapM decimalJSON
   match BeaconRootsPrelude.runCancunBlock a c parent anchor declared raw accounts fuels with
-  | .error (.wire reason) =>
-    return Json.mkObj [("status", .str (if reason == "block-wire-resource-limit" then
-      "indeterminate" else "block-wire-refused")), ("reason", .str reason)]
-  | .error (.execution (.transactions reason)) => return transactionWireFailure reason
-  | .error (.execution (.body (.withdrawals reason))) =>
-    return Json.mkObj [("status", .str (if reason == "withdrawal-rlp-resource-limit" then
-      "indeterminate" else "withdrawal-wire-refused")), ("reason", .str reason)]
-  | .error (.execution (.body (.block (.parentWire reason)))) => return rawHeaderFailure "parent" reason
-  | .error (.execution (.body (.block (.childWire reason)))) => return rawHeaderFailure "child" reason
-  | .error (.execution (.body (.block (.block e)))) => jointFailure e
+  | .error e => fullBlockFailure e
   | .ok result =>
     let out := result.executed.body.block.checked
     return Json.mkObj [("status", .str "beacon-prelude-withdrawals-bound-checked"),
@@ -314,6 +318,43 @@ private def fullBlockChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptanc
       ("logsBloom", .str (hexBytes out.roots.logsBloom)),
       ("withdrawalsRoot", .str (hexBytes out.withdrawal)),
       ("receipts", toJson out.execution.receipts.length)]
+
+
+private def twoBlockChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (value : Json) : Except String Json := do
+  if (← (← value.getObjVal? "schemaVersion").getNat?) != 8 then throw "schema"
+  let first ← value.getObjVal? "first"
+  let second ← value.getObjVal? "second"
+  let parent ← hexField first "parentHeaderRlp"
+  let anchor ← hexField first "expectedParentHash"
+  let firstRaw ← hexField first "blockRlp"
+  let secondRaw ← hexField second "blockRlp"
+  let firstHash ← hexField first "blockHash"
+  let secondHash ← hexField second "blockHash"
+  let firstAccounts ← (← arrayField first "accounts" CallTransaction.maxAccounts).mapM account
+  let secondAccounts ← (← arrayField second "accounts" CallTransaction.maxAccounts).mapM account
+  let f ← (← first.getObjVal? "transactionFuels").getArr?
+  let s ← (← second.getObjVal? "transactionFuels").getArr?
+  if f.size > TransactionList.maxTransactions then
+    return Json.mkObj [("status", .str "first-refused"), ("failure", transactionWireFailure "transaction-list-resource-limit")]
+  if s.size > TransactionList.maxTransactions then
+    return Json.mkObj [("status", .str "second-input-refused"), ("failure", transactionWireFailure "transaction-list-resource-limit")]
+  let firstFuels ← f.toList.mapM decimalJSON
+  let secondFuels ← s.toList.mapM decimalJSON
+  match BeaconRootsPrelude.runTwoBlocks a c parent anchor firstHash firstRaw secondHash secondRaw
+      firstAccounts secondAccounts firstFuels secondFuels with
+  | .error (.first e) =>
+    return Json.mkObj [("status", .str "first-refused"), ("failure", ← fullBlockFailure e)]
+  | .error (.second e) =>
+    return Json.mkObj [("status", .str "second-refused"), ("failure", ← fullBlockFailure e)]
+  | .error .continuity =>
+    return Json.mkObj [("status", .str "indeterminate"), ("reason", .str "state-continuity")]
+  | .ok out =>
+    return Json.mkObj [("status", .str "two-block-checked"),
+      ("firstStateRoot", .str (hexBytes out.first.executed.body.block.checked.stateRoot)),
+      ("secondStateRoot", .str (hexBytes out.second.executed.body.block.checked.stateRoot)),
+      ("firstReceipts", toJson out.first.executed.body.block.checked.execution.receipts.length),
+      ("secondReceipts", toJson out.second.executed.body.block.checked.execution.receipts.length)]
 
 /-- Test-only transport extraction; no envelope-validity verdict. -/
 private def rawTransactionsOnly (value : Json) : Except String Json := do
@@ -359,6 +400,7 @@ def cliMain (args : List String) : IO UInt32 := do
       else if mode == "--raw-body-beacon-prelude-joint" then rawBodyChecked a c value
       else if mode == "--raw-transactions-beacon-prelude-joint" then rawTransactionsChecked a c value
       else if mode == "--full-cancun-block" then fullBlockChecked a c value
+      else if mode == "--two-cancun-blocks" then twoBlockChecked a c value
       else if mode == "--raw-transaction-list" then rawTransactionsOnly value
       else if mode == "--root" then rootOnly a value else .error "unknown test mode"
     match result with

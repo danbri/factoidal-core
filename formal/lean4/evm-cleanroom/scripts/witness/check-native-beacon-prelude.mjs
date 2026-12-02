@@ -274,6 +274,40 @@ try {
   altered.childHeader[19]='20'.repeat(32);
   altered.blockHash=hex(keccak(RLP.encode(altered.childHeader.map(bytes))));
   refuse(mode,altered,'commitment-refused','stateRootMismatch');
+
+  const chain=fixture('chain');
+  const twoMode='--two-cancun-blocks';
+  const pair={schemaVersion:8,first:fullRequest(chain.first),second:fullRequest(chain.second)};
+  const expectedPair={status:'two-block-checked',firstStateRoot:chain.first.childHeader[3],
+    secondStateRoot:chain.second.childHeader[3],firstReceipts:1,secondReceipts:0};
+  assert.deepEqual(run(twoMode,pair),expectedPair);
+  const conflictingPair=structuredClone(pair);
+  conflictingPair.second.parentHeaderRlp='80';
+  conflictingPair.second.expectedParentHash='00'.repeat(32);
+  assert.deepEqual(run(twoMode,conflictingPair),expectedPair);
+  let pairControls=0;
+  function refusePair(r,status,reason) {
+    const result=run(twoMode,r);
+    assert.equal(result.status,status,JSON.stringify(result));
+    assert.equal(result.failure.reason,reason,JSON.stringify(result));
+    for(const k of ['firstStateRoot','secondStateRoot','firstReceipts','secondReceipts'])
+      assert(!Object.hasOwn(result,k),k);
+    pairControls++;
+  }
+  const missingPair=structuredClone(pair); missingPair.second.accounts=[];
+  refusePair(missingPair,'second-refused','beacon-roots-account-unavailable');
+  const badFirst=structuredClone(pair); badFirst.first.blockHash='00'.repeat(32);
+  badFirst.second.accounts=[];
+  refusePair(badFirst,'first-refused','hashMismatch');
+  function mutatedSecond(i,v) {
+    const changed=structuredClone(chain.second);
+    changed.childHeader[i]=v;
+    changed.blockHash=hex(keccak(RLP.encode(changed.childHeader.map(bytes))));
+    return {...pair,second:fullRequest(changed)};
+  }
+  refusePair(mutatedSecond(0,'00'.repeat(32)),'second-refused','header-pair-refused');
+  refusePair(mutatedSecond(3,'00'.repeat(32)),'second-refused','stateRootMismatch');
+  assert.equal(pairControls,4);
   assert.equal(controls,5);
-  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,fixtures}));
+  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockConflictingFieldsIgnored:1,fixtures}));
 } finally {rmSync(dir,{recursive:true,force:true});}
