@@ -79,7 +79,7 @@ Deno.test("SVG element opacity composites fill and stroke once, unlike separate 
  equal(e.sample(circle('opacity=".5"'),16,16),[255,128,128]);
  equal(e.sample(circle('fill-opacity=".5" stroke-opacity=".5"'),24,16),[128,64,191]);
  for(const property of ['opacity','fill-opacity','stroke-opacity'])rejects(()=>e.compile(circle(`${property}="0.5px"`)),"SVG profile:");
- rejects(()=>e.compile(wrap('<g opacity=".5"><rect width="20" height="20"/></g>')),"unsupported attribute");
+ rejects(()=>e.compile(wrap('<g opacity=".5"><rect width="20" height="20"/></g>')),"SVG group opacity requires the CPU compositor");
 });
 
 Deno.test("SVG round line caps use capsule geometry with inherited overrides",async()=>{

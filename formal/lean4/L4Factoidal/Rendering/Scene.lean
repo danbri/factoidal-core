@@ -319,6 +319,14 @@ structure ClipRect where
 def ClipRect.lowerUnder (parent : Transform) (clip : ClipRect) : ClipRect :=
   {clip with transform := Math.Affine2.compose .float parent clip.transform}
 
+/-- One SVG group whose descendants must composite before applying opacity.
+The path and instance chain identify the group within the placed scene. -/
+structure OpacityScope where
+  path : List Nat
+  opacity : Float
+  instances : List (List Nat) := []
+  deriving Repr, BEq
+
 structure Primitive where
   geometry : Geometry
   style : Style := {}
@@ -331,6 +339,7 @@ structure Primitive where
   /-- The source path of the SVG element that painted it, from the root element of its
   document (`NativeSVG.Primitive.element`); empty for HTML paint. Not drawn. -/
   element : List Nat := []
+  opacityScopes : List OpacityScope := []
   deriving Repr
 structure PaintItem where
   /-- Index in the source DOM arena, shared by boxes, glyphs and input targets. -/

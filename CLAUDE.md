@@ -2042,6 +2042,9 @@ session.
   trace historical Deno cases into Lean and record their acceptance evidence.
 - [`foafnaut-native-build-evidence`](skills/foafnaut-native-build-evidence/SKILL.md) —
   diagnose renderer, package and installed-probe results by exact source.
+- [`foafnaut-ios`](skills/foafnaut-ios/SKILL.md) — set up Xcode Simulator,
+  build the iOS UIKit probe, inspect generated engine C for Apple targets,
+  and continue BubblePopView work without moving browser decisions into UIKit.
 - [`code-zones`](skills/code-zones/SKILL.md) — tag source files, inspect the dependency matrix and
   module crossings, and propose cross-zone theorems.
 - [`theorem-pipeline`](skills/theorem-pipeline/SKILL.md) — the standing theorem list: statement first,
