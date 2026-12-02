@@ -2,6 +2,7 @@ import WebRender
 import WebHit
 import L4Factoidal.Rendering.Smil
 import L4Factoidal.JSON.Parser
+import L4Factoidal.Rendering.Animation.Value
 
 /-! # Paint-only changes: SVG `transform`, and SVG declarative animation
 
@@ -347,17 +348,140 @@ def slots (commands : List JSON.Json) : List JSON.Json × Slots := Id.run do
     | _, _, _, _ => out := out.push c
   return (out.toList,values)
 
-/-- The layout request with the slot values out (`slots`), and those values. -/
+/-! ### `transform` slots of CSS animations and transitions
+
+A request's `animated` field holds the values of the page's running CSS animations and
+transitions at the frame's time, as `[node, property, value, transition]` items. A
+`transform` value of an SVG element moves what is drawn and nothing else (SVG 2 §8.5),
+as a script's `transform` does. So such an item is a slot too: `animatedSlots` takes its
+value out of the layout key (the key keeps `slotMark`), and the frame paints the value
+on the kept layout. Before this (until 2026-12-02), each new value made a new layout key,
+and a page whose SVG animates by CSS was laid out, and its SVG read again, on each frame
+(the iOS view, https://github.com/danbri/factoidal-core/issues/1337).
+
+The layout before this change gives an animated SVG element the matrix of its computed
+`transform` (`resolvedTransformText`, no reference box, in `svgAnimatedCascade`). A slot
+paints the same matrix. A value is a slot only when its computed value is the value as
+written: transform functions of `cssTransformFunctions` with numbers, `px` lengths and
+angles only (CSS Transforms 1 §11: lengths become absolute; nothing else changes). Any
+other value (`var()`, `calc()`, `em`, `%`, a 3D function) stays in the key. An element
+with both an animation's and a transition's `transform`, or with any value that is not a
+slot, keeps all its items in the key: the cascade orders them. The layout lays out with
+its values (`Plan.unpaintable`) an element that is not painted alone, an element that
+has a script slot too, and an element whose `transform` an `!important` declaration can
+override (`importantOverAnimation` in `WebDocument`).
+
+Not proved: that the painted frame equals the frame of the layout with the values. It
+is measured by `tools/ios/replay-frame-loop.py --compare`. -/
+
+/-- The transform functions that `animatedTransformMatrix` paints (lower case, as
+`Animation.Value.parse` gives them). -/
+def cssTransformFunctions : List String :=
+  ["matrix","translate","translatex","translatey","scale","scalex","scaley","rotate","skew","skewx","skewy"]
+
+/-- The units whose computed value is the specified value. -/
+def absoluteUnits : List String := ["px","deg","rad","grad","turn"]
+
+/-- The matrix text that the layout would give a CSS `transform` value on an SVG element
+(`resolvedTransformText`), when the value's computed value is the value as written; `none`
+for `none`. -/
+def animatedTransformMatrix (value : String) : Option String :=
+  let v := value.trimAscii.toString
+  if v == "none" then some "none" else
+  let plain := (Animation.Value.parse v).all fun t => match t with
+    | .num _ | .close | .comma => true
+    | .dim _ u => absoluteUnits.contains u
+    | .op name => cssTransformFunctions.contains name
+    | _ => false
+  if !plain then none else
+  let m := Animation.Value.resolvedTransformText v
+  if m.startsWith "matrix(" then some m else none
+
+private def animatedTransformItem (j : JSON.Json) : Option (Nat × String × Bool) := match j with
+  | .array [.number n, .string "transform", .string v, .bool t] => n.toNat?.map (·,v,t)
+  | _ => none
+
+/-- The `animated` items with each slot's value replaced by `slotMark`, and the slots'
+matrices by node (see the section doc). -/
+def animatedSlots (items : List JSON.Json) : List JSON.Json × Std.TreeMap Nat String := Id.run do
+  -- per node: the transition flags of its `transform` items, and whether all are slots
+  let mut flags : Std.TreeMap Nat (List Bool) := {}
+  let mut plain : Std.TreeMap Nat Bool := {}
+  for j in items do
+    if let some (n,v,t) := animatedTransformItem j then
+      flags := flags.insert n (t :: flags.getD n [])
+      plain := plain.insert n (plain.getD n true && (animatedTransformMatrix v).isSome)
+  let slot := fun (n : Nat) =>
+    let fs := flags.getD n []
+    plain.getD n false && !(fs.contains true && fs.contains false)
+  let mut out : Array JSON.Json := #[]
+  let mut values : Std.TreeMap Nat String := {}
+  for j in items do
+    match animatedTransformItem j with
+    | some (n,v,t) =>
+      match (if slot n then animatedTransformMatrix v else none) with
+      | some m =>
+        values := values.insert n m
+        out := out.push (.array [.number (toString n), .string "transform", .string slotMark, .bool t])
+      | none => out := out.push j
+    | none => out := out.push j
+  return (out.toList,values)
+
+/-- The layout request with the slot values out (`slots`, `animatedSlots`), and those
+values. A CSS slot's value is put after a script's: the animation's value is above the
+attribute in the cascade (and such an element is laid out with its values anyway). -/
 def slotKey (request : JSON.Json) : JSON.Json × Slots :=
   match request with
   | .object fields =>
-    match fields.find? (·.1 == "commands") with
-    | some (_,.array commands) =>
-      let (cs,values) := slots commands
-      if values.isEmpty then (request,{}) else
-      (.object (fields.map fun (k,v) => if k == "commands" then (k,.array cs) else (k,v)),values)
-    | _ => (request,{})
+    let (fields,values) := match fields.find? (·.1 == "commands") with
+      | some (_,.array commands) =>
+        let (cs,values) := slots commands
+        if values.isEmpty then (fields,({} : Slots)) else
+        (fields.map fun (k,v) => if k == "commands" then (k,.array cs) else (k,v),values)
+      | _ => (fields,{})
+    match fields.find? (·.1 == "animated") with
+    | some (_,.array items) =>
+      let (items,css) := animatedSlots items
+      if css.isEmpty then (.object fields,values) else
+      (.object (fields.map fun (k,v) => if k == "animated" then (k,.array items) else (k,v)),
+        {values with transforms := css.foldl (fun m n v => m.insert n v) values.transforms})
+    | _ => (.object fields,values)
   | _ => (request,{})
+
+/-- The request of a layout with its `animated` slots (`slotMark`) taken out, and the
+slots' nodes with their transition flags. -/
+def unmarkAnimated (request : JSON.Json) : JSON.Json × List (Nat × Bool) :=
+  match request with
+  | .object fields =>
+    match fields.find? (·.1 == "animated") with
+    | some (_,.array items) =>
+      let marked := items.filterMap fun j => match animatedTransformItem j with
+        | some (n,v,t) => if v == slotMark then some (n,t) else none
+        | none => none
+      if marked.isEmpty then (request,[]) else
+      let rest := items.filter fun j => match animatedTransformItem j with
+        | some (_,v,_) => v != slotMark
+        | none => true
+      (.object (fields.map fun (k,x) => if k == "animated" then (k,.array rest) else (k,x)),marked.eraseDups)
+    | _ => (request,[])
+  | _ => (request,[])
+
+#guard animatedTransformMatrix "translate(0px, 340px)" == some "matrix(1, 0, 0, 1, 0, 340)"
+#guard animatedTransformMatrix "none" == some "none"
+#guard animatedTransformMatrix "translate(10%, 0px)" == none
+#guard animatedTransformMatrix "translate(var(--x), 0px)" == none
+#guard animatedTransformMatrix "translate(2em, 0px)" == none
+#guard (animatedSlots [.array [.number "3", .string "transform", .string "translate(0px, 5px)", .bool false],
+    .array [.number "4", .string "opacity", .string "0.5", .bool false]]).2.toList
+  == [(3, "matrix(1, 0, 0, 1, 0, 5)")]
+-- a node with a value that is not a slot keeps all its items
+#guard (animatedSlots [.array [.number "3", .string "transform", .string "translate(0px, 5px)", .bool false],
+    .array [.number "3", .string "transform", .string "translate(1em, 5px)", .bool false]]).2.isEmpty
+-- an animation and a transition on one node: the cascade orders them
+#guard (animatedSlots [.array [.number "3", .string "transform", .string "translate(0px, 5px)", .bool false],
+    .array [.number "3", .string "transform", .string "translate(0px, 6px)", .bool true]]).2.isEmpty
+#guard (unmarkAnimated (slotKey (.object [("animated", .array [.array [.number "3", .string "transform",
+    .string "translate(0px, 5px)", .bool false]])])).1).2 == [(3,false)]
 
 /-- The arena of a layout with slots: each `transform` that holds `slotMark` is made
 empty (the identity), each `opacity` that holds `opacityMark` is taken out (opacity 1),

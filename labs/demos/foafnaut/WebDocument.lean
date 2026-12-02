@@ -3356,15 +3356,45 @@ private def svgAnimatedCascade (dom : DOM.Dom) (rules : List Rendering.CSS.Rule)
       styles.modify id fun style => {style with svgAuthor := ("transform", value) :: style.svgAuthor}
     else styles) styles
 
+/-- The CSS `transform` slots (`WebPaint.unmarkAnimated`) whose value an `!important`
+declaration of the element could override (CSS Cascade 4 §6.1: an animation loses to an
+important declaration; a transition does not). Such an element is laid out with its
+values (`Plan.unpaintable`). The `style` attribute is not read here: an element whose
+`style` attribute names `transform` is counted too. -/
+private def importantOverAnimation (dom : DOM.Dom) (rules : List Rendering.CSS.Rule)
+    (scope : Option Rendering.CSS.TreeScope) (state : Rendering.CSS.ElementState)
+    (slots : List (Nat × Bool)) : List Nat :=
+  let candidates := (slots.filter (!·.2)).map (·.1)
+  if candidates.isEmpty then [] else
+  let matchesOf := match scope with
+    | some ts =>
+      let index := Rendering.CSS.ScopedIndex.build rules
+      let keys := Rendering.CSS.ElemKeys.of ts.tree
+      fun id => index.matched (keys.get ts.tree) ts id state
+    | none =>
+      let index := Rendering.CSS.RuleIndex.build rules
+      let keys := Rendering.CSS.ElemKeys.of dom
+      fun id => index.matched (keys.get dom) dom id state
+  candidates.filter fun id =>
+    id >= dom.size ||
+    ((attr (dom.get id) "style").splitOn "transform").length > 1 ||
+    (matchesOf id).any fun (_,rule,_) =>
+      rule.declarations.any fun d => d.property == "transform" && d.important
+
 /-- `layOutDOM` in mode `m`, with its skip points. A liberal run is made only after a strict
 run refused (`WebAccept.accept`), so it puts `partialNote` on the page. -/
 def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : Option NativeFoafNaut.Model) (dom : DOM.Dom)
     (width rows : Nat) (held : List (String × String)) (pointer : Option Nat × Option Nat) (kept : Kept := {}) :
     ExceptT String (StateM Made) (Laid × List WebAccept.Diagnostic) := do
   -- Paint-only changes (WebPaint): script `transform` slots are the identity here, and
-  -- animation elements are comments; the frame puts their values on the scene.
+  -- animation elements are comments; the frame puts their values on the scene. CSS
+  -- `transform` slots (`WebPaint.animatedSlots`) are out of the cascade here; an element
+  -- with a script slot and a CSS slot is laid out with its values.
+  let (request,cssSlots) := WebPaint.unmarkAnimated request
   let (dom,slots) := WebPaint.unmark dom
-  let (dom,paint) := WebPaint.prepare dom slots
+  let cssNodes := (cssSlots.map (·.1)).eraseDups
+  let (dom,paint) := WebPaint.prepare dom (slots ++ cssNodes.filter (!slots.contains ·))
+  let paint := {paint with unpaintable := cssNodes.filter slots.contains ++ paint.unpaintable}
   validateResources dom request
   let (_,d1) ← classicScriptsIn m (scripting request) (WebRenderScript.scriptRecords dom)
   let percent ← scalePercent request
@@ -3413,6 +3443,7 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   let cascade := if (WebRender.documentElement dom).any (fun id =>
     DOM.Dom.isHtmlElement (dom.get id) "html") then
     made.toOption.map (fun frame => svgAnimatedCascade dom rules treeScope state width rows frame.2) else none
+  let paint := {paint with unpaintable := importantOverAnimation dom rules treeScope state cssSlots ++ paint.unpaintable}
   let (embedding,pictures,dom,d0,madeStore,madeWords) ← match graph with
     | some g => pure (WebGraph.embedding g,Rendering.Layout.noPictures,dom,([] : List WebAccept.Diagnostic),none,({} : NativeSVGText.Words))
     | none => match m with
