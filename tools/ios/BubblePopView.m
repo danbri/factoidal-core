@@ -2,6 +2,8 @@
 #import <QuartzCore/CAMetalLayer.h>
 #import <Metal/Metal.h>
 #import <math.h>
+#import <stdio.h>
+#import <stdlib.h>
 
 typedef struct ViewHost ViewHost;
 extern ViewHost *bpk_view_create(void);
@@ -24,6 +26,13 @@ extern void web_render_free(void *);
     NSArray *_animated;
     NSArray *_commands;
     NSString *_reportedRenderError;
+    // Frame record (observability rule, 2026-11-05): one JSON line per second on
+    // standard error, so a device run gives numbers, not an impression.
+    double _statStart;
+    double _statFrameMs[512];
+    int _statCount;
+    double _statPresentMs;
+    double _statRenderMs;
 }
 
 + (Class)layerClass {
@@ -120,7 +129,9 @@ static NSString *jsonString(NSDictionary *request) {
     uint32_t zoomUnit = (uint32_t)lround(scale * 100.0);
     metal.drawableSize = CGSizeMake(width, height);
     uint64_t time = bpk_view_elapsed(_host);
+    CFTimeInterval frameStart = CACurrentMediaTime();
     [self updatePresentationAt:time width:width height:height zoomUnit:zoomUnit];
+    CFTimeInterval presented = CACurrentMediaTime();
     NSMutableDictionary *request = [@{@"cpu": @NO, @"nativeAnimation": @YES,
         @"animationTime": @(time), @"checks": @NO, @"zoomUnit": @(zoomUnit)} mutableCopy];
     if (_animated) request[@"animated"] = _animated;
@@ -130,6 +141,7 @@ static NSString *jsonString(NSDictionary *request) {
     uint8_t nativeAnimation = 0;
     int32_t result = bpk_view_render(_host, (__bridge void *)metal, _document.UTF8String,
         encoded.UTF8String, width, height, &nativeAnimation);
+    [self recordFrameFrom:frameStart presented:presented width:width height:height];
     if (result > 0) {
         _reportedRenderError = nil;
         bpk_view_presented(_host);
@@ -142,6 +154,40 @@ static NSString *jsonString(NSDictionary *request) {
         [_displayLink invalidate];
         _displayLink = nil;
     }
+}
+
+static int compareDoubles(const void *a, const void *b) {
+    double x = *(const double *)a, y = *(const double *)b;
+    return x < y ? -1 : x > y;
+}
+
+/// Adds one frame to the record and prints the record once a second:
+/// {"bubblepopFrames":n,"seconds":s,"fps":f,"frameMsMedian":m,"frameMsMax":x,
+///  "presentationMsMean":p,"renderMsMean":r,"animated":a,"width":w,"height":h}.
+/// frameMs is the engine and GPU work of drawFrame, from the presentation turn to
+/// the end of the render call; it does not include the wait for the next display tick.
+- (void)recordFrameFrom:(CFTimeInterval)start presented:(CFTimeInterval)presented
+                  width:(uint32_t)width height:(uint32_t)height {
+    CFTimeInterval end = CACurrentMediaTime();
+    if (_statCount == 0 && _statStart == 0) _statStart = start;
+    if (_statCount < 512) _statFrameMs[_statCount++] = (end - start) * 1000.0;
+    _statPresentMs += (presented - start) * 1000.0;
+    _statRenderMs += (end - presented) * 1000.0;
+    double seconds = end - _statStart;
+    if (seconds < 1.0 || _statCount == 0) return;
+    double sorted[512];
+    memcpy(sorted, _statFrameMs, sizeof(double) * (size_t)_statCount);
+    qsort(sorted, (size_t)_statCount, sizeof(double), compareDoubles);
+    fprintf(stderr, "{\"bubblepopFrames\":%d,\"seconds\":%.3f,\"fps\":%.1f,\"frameMsMedian\":%.1f,"
+        "\"frameMsMax\":%.1f,\"presentationMsMean\":%.1f,\"renderMsMean\":%.1f,\"animated\":%lu,"
+        "\"width\":%u,\"height\":%u}\n",
+        _statCount, seconds, _statCount / seconds, sorted[_statCount / 2], sorted[_statCount - 1],
+        _statPresentMs / _statCount, _statRenderMs / _statCount, (unsigned long)_animated.count,
+        width, height);
+    _statCount = 0;
+    _statStart = end;
+    _statPresentMs = 0;
+    _statRenderMs = 0;
 }
 
 - (void)displayFrame:(CADisplayLink *)link {
