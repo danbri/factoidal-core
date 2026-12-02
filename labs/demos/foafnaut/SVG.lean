@@ -4128,8 +4128,8 @@ private def closeGroupShader : String :=
 
 private def enterGroupsShader : String :=
   "let stack=scopes+tiles[scopes+base];let wanted=select(tiles[stack],0u,stack==scopes);" ++
-  "var common=0u;while(common<min(depth,wanted)){if(ids[common]!=tiles[stack+1u+2u*common]){break;}common++;}" ++
-  "while(depth>common){" ++ closeGroupShader ++ "}" ++
+  "var sharedDepth=0u;while(sharedDepth<min(depth,wanted)){if(ids[sharedDepth]!=tiles[stack+1u+2u*sharedDepth]){break;}sharedDepth++;}" ++
+  "while(depth>sharedDepth){" ++ closeGroupShader ++ "}" ++
   "while(depth<wanted){ids[depth]=tiles[stack+1u+2u*depth];alphas[depth]=word(stack+2u+2u*depth);depth++;groups[depth]=vec4f(0.0);}"
 
 private def sampleCall (x y : Float) : String :=
