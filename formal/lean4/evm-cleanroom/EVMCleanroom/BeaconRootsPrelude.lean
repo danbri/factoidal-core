@@ -228,4 +228,80 @@ theorem checked_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
 #print axioms missing_account
 #print axioms checked_source
 
+/-- A header admitted from actual canonical serialized bytes. The exact
+wire equation is erased in native execution. -/
+structure RawHeader (raw : Array UInt8) where
+  fields : HeaderRLP.Fields
+  exactWire : HeaderRLP.wire fields = .ok raw
+
+private def rawRLPError : CanonicalRLP.Error → String
+  | .resourceLimit => "header-rlp-resource-limit"
+  | .malformed why => "header-rlp:" ++ why
+
+/-- The existing bounded RLP decoder supplies flat byte-string fields.
+Re-encoding must give the identical wire, including the list prefix. -/
+def admitRawHeader (raw : Array UInt8) : Except String (RawHeader raw) := do
+  let item ← (CanonicalRLP.decode raw).mapError rawRLPError
+  let members ← (CanonicalRLP.children item).mapError rawRLPError
+  if members.any (fun member => member.isList) then
+    throw "header-rlp:nested member"
+  let fields := members.map (fun member => member.payload)
+  match hw : HeaderRLP.wire fields with
+  | .error why => throw ("header-wire:" ++ reprStr why)
+  | .ok encoded =>
+    if he : encoded = raw then
+      return { fields := fields, exactWire := by rw [hw, he] }
+    else throw "header-wire:roundtrip mismatch"
+
+/-- Kind: exact serialized input linkage.
+Says: an admitted header re-encodes to the actual input bytes.
+Does not say: complete RLP grammar refinement or canonical-chain membership. -/
+theorem raw_header_exact (raw : Array UInt8) (out : RawHeader raw)
+    (_h : admitRawHeader raw = .ok out) :
+    HeaderRLP.wire out.fields = .ok raw := out.exactWire
+
+inductive RawBlockError where
+  | parentWire (reason : String)
+  | childWire (reason : String)
+  | block (reason : BlockHashRefusal)
+
+structure RawBlockChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child anchor declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (entries : List SignedTransaction.RawEntry)
+    (ws : List Withdrawal) where
+  parentHeader : RawHeader parent
+  childHeader : RawHeader child
+  checked : BlockChecked a c parentHeader.fields childHeader.fields anchor declared accounts entries ws
+
+/-- Both actual wire inputs are the sole authority for header fields.
+The existing checked block runner supplies all execution and commitments. -/
+def runRawBlock (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child anchor declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (entries : List SignedTransaction.RawEntry)
+    (ws : List Withdrawal) :
+    Except RawBlockError (RawBlockChecked a c parent child anchor declared accounts entries ws) := do
+  let p ← (admitRawHeader parent).mapError RawBlockError.parentWire
+  let h ← (admitRawHeader child).mapError RawBlockError.childWire
+  let checked ← (runBlock a c p.fields h.fields anchor declared accounts entries ws).mapError RawBlockError.block
+  return ⟨p, h, checked⟩
+
+/-- Kind: serialized execution boundary.
+Says: the checked block uses the two exact encoded headers and carries the
+actual signed execution equation for those fields.
+Does not say: the parent anchor or beacon root is consensus-authenticated. -/
+theorem raw_block_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child anchor declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (entries : List SignedTransaction.RawEntry)
+    (ws : List Withdrawal)
+    (out : RawBlockChecked a c parent child anchor declared accounts entries ws)
+    (_h : runRawBlock a c parent child anchor declared accounts entries ws = .ok out) :
+    HeaderRLP.wire out.parentHeader.fields = .ok parent ∧
+    HeaderRLP.wire out.childHeader.fields = .ok child ∧
+    runSigned a c out.parentHeader.fields out.childHeader.fields accounts entries =
+      .accepted out.checked.execution :=
+  ⟨out.parentHeader.exactWire, out.childHeader.exactWire, out.checked.ran⟩
+
+#print axioms raw_header_exact
+#print axioms raw_block_source
+
 end EVMCleanroom.BeaconRootsPrelude

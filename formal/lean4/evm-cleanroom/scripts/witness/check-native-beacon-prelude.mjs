@@ -33,6 +33,30 @@ function check(r) {
   for(const [f,i] of fields) assert.equal(hex(bytes(result[f])),r.childHeader[i],f);
   assert.equal(result.receipts,r.transactions.length);
 }
+const rawMode='--raw-beacon-prelude-joint';
+function rawRequest(r) {
+  const out=structuredClone(r);
+  out.schemaVersion=4;
+  out.parentHeaderRlp=hex(RLP.encode(r.parentHeader.map(bytes)));
+  out.childHeaderRlp=hex(RLP.encode(r.childHeader.map(bytes)));
+  delete out.parentHeader; delete out.childHeader;
+  return out;
+}
+let rawChecked=0, rawControls=0;
+function checkRaw(r) {
+  const expected=run(mode,r);
+  assert.equal(expected.status,'beacon-prelude-withdrawals-bound-checked');
+  assert.deepEqual(run(rawMode,rawRequest(r)),expected);
+  rawChecked++;
+}
+function rawRefuse(r,status,which) {
+  const result=run(rawMode,r);
+  assert.equal(result.status,status,JSON.stringify(result));
+  if(which) assert.equal(result.header,which,JSON.stringify(result));
+  for(const [f] of fields) assert(!Object.hasOwn(result,f),f);
+  rawControls++;
+  return result;
+}
 let controls=0;
 function refuse(m,r,status,reason) {
   const result=run(m,r);
@@ -43,8 +67,33 @@ function refuse(m,r,status,reason) {
 }
 try {
   const replacement=fixture('replace'); check(replacement);
-  check(fixture('insert'));
-  check(fixture('no-code'));
+  const insertion=fixture('insert'), noCode=fixture('no-code');
+  check(insertion);
+  check(noCode);
+  for(const positive of [replacement,insertion,noCode]) checkRaw(positive);
+  const trailing=rawRequest(replacement);
+  trailing.parentHeaderRlp+='80';
+  rawRefuse(trailing,'header-wire-refused','parent');
+  const nested=rawRequest(replacement);
+  const nestedFields=replacement.childHeader.map(bytes);
+  nestedFields[12]=[];
+  nested.childHeaderRlp=hex(RLP.encode(nestedFields));
+  rawRefuse(nested,'header-wire-refused','child');
+  const leading=rawRequest(replacement);
+  const leadingFields=replacement.childHeader.map(bytes);
+  leadingFields[8]=bytes('00'+replacement.childHeader[8]);
+  leading.childHeaderRlp=hex(RLP.encode(leadingFields));
+  rawRefuse(leading,'header-wire-refused','child');
+  const wrongAnchor=rawRequest(replacement);
+  wrongAnchor.expectedParentHash='00'.repeat(32);
+  assert.equal(rawRefuse(wrongAnchor,'parent-anchor-refused').reason,'parentHashMismatch');
+  const oversized=rawRequest(replacement);
+  oversized.childHeaderRlp='00'.repeat(4097);
+  assert.equal(rawRefuse(oversized,'indeterminate','child').reason,'header-rlp-resource-limit');
+  const conflicting=rawRequest(replacement);
+  conflicting.parentHeader=[]; conflicting.childHeader=[];
+  assert.deepEqual(run(rawMode,conflicting),run(mode,replacement));
+  assert.equal(rawChecked,3); assert.equal(rawControls,5);
   refuse(mode,fixture('other-code'),'indeterminate','beacon-roots-code-unavailable');
   refuse('--settled-withdrawals-joint',replacement,'commitment-refused','stateRootMismatch');
   const missing=structuredClone(replacement);
@@ -58,5 +107,5 @@ try {
   altered.blockHash=hex(keccak(RLP.encode(altered.childHeader.map(bytes))));
   refuse(mode,altered,'commitment-refused','stateRootMismatch');
   assert.equal(controls,5);
-  console.log(JSON.stringify({checked:3,controls,fixtures}));
+  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,fixtures}));
 } finally {rmSync(dir,{recursive:true,force:true});}
