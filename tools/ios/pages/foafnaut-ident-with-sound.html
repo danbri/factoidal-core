@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>foafnaut ident</title>
+<style>
+:root{
+  /* one visual world: ink, paper and the four FOAF colours, flat. The SVG fills the frame. */
+  --ink:#15122e; --paper:#f5eedc;
+  --foaf-1:#9999cb; --foaf-2:#fc6866; --foaf-3:#9ecd9a; --foaf-4:#fcfe9b;
+  --ui:'Avenir Next','Helvetica Neue','Segoe UI',Roboto,Arial,sans-serif;
+  color-scheme:dark;
+}
+html,body{height:100%;margin:0;background:var(--ink);color:var(--paper);overflow:hidden}
+svg{display:block;width:100%;height:100%;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.chip{position:fixed;font:600 11px/1 var(--ui);letter-spacing:.18em;text-transform:uppercase;color:var(--paper);background:rgba(21,18,46,.62);border:0;border-radius:999px;padding:9px 14px;margin:0}
+.hint{left:50%;bottom:18px;transform:translateX(-50%);white-space:nowrap;pointer-events:none;opacity:0;animation:hint .8s ease 1.2s both}
+#snd{top:14px;right:14px;cursor:pointer}
+#snd:focus-visible{outline:2px solid var(--foaf-4);outline-offset:2px}
+@keyframes hint{to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.hint{animation-delay:0s}}
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" version="1.2" id="foafnaut-ident" class="play" viewBox="0 0 1000 1000" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" role="img" aria-labelledby="ident-title ident-desc">
+<title id="ident-title">foafnaut</title>
+<desc id="ident-desc">Cut-paper animation. Rain falls on a field of colour; two drops become puddles, and the puddles are the eyes of a face. A second face is flicked in like a tiddlywink. The view dives through its eye, down a tunnel of rings, to a third face, then pulls back out of the eye of a fourth. Four bars slam down and fold into the four faces of the FOAF logo above the word foafnaut.</desc>
+<style>
+.eye{fill:#15122e}
+.shadow{fill:#15122e;fill-opacity:.16}
+.drop,.absorb{fill:#15122e}
+.rip{fill:none;stroke:#15122e;stroke-width:3;opacity:0}
+.sub{font:600 17px 'Avenir Next','Helvetica Neue','Segoe UI',Roboto,Arial,sans-serif;letter-spacing:10px;fill:#f5eedc;fill-opacity:.7;opacity:0}
+.track{transition:transform .2s ease-out}
+@keyframes fall{from{transform:translateY(-640px)}to{transform:translateY(2250px)}}
+@keyframes landfall{from{transform:translateY(-1500px)}to{transform:translateY(0)}}
+@keyframes absorb{from{transform:scale(1,1)}to{transform:scale(1,0)}}
+@keyframes rip{0%{transform:scale(.8);opacity:0}8%{opacity:1}100%{transform:scale(3.4);opacity:0}}
+@keyframes fx{from{transform:translateX(1400px)}to{transform:translateX(0)}}
+@keyframes fy{0%{transform:translateY(520px);animation-timing-function:cubic-bezier(.1,.6,.4,1)}52%{transform:translateY(-250px);animation-timing-function:cubic-bezier(.6,0,.9,.4)}100%{transform:translateY(0)}}
+@keyframes flip{0%{transform:rotate(50deg) scale(1,1)}14.8%{transform:rotate(39deg) scale(1,.07)}29.6%{transform:rotate(29deg) scale(1,1)}44.4%{transform:rotate(18deg) scale(1,.07)}59.2%{transform:rotate(8deg) scale(1,1)}70.4%{transform:rotate(0deg) scale(1,1)}77%{transform:rotate(0deg) scale(1.14,.84)}87%{transform:rotate(0deg) scale(.95,1.06)}100%{transform:rotate(0deg) scale(1,1)}}
+@keyframes wx{0%{transform:translateX(520px);opacity:0}2%{opacity:1}100%{transform:translateX(0);opacity:1}}
+@keyframes wy{0%{transform:translateY(160px);animation-timing-function:cubic-bezier(.1,.6,.4,1)}50%{transform:translateY(-150px);animation-timing-function:cubic-bezier(.6,0,.9,.4)}100%{transform:translateY(0)}}
+@keyframes wf{0%{transform:scale(1,1)}18%{transform:scale(1,.1)}36%{transform:scale(1,1)}54%{transform:scale(1,.1)}72.5%{transform:scale(1,1)}83%{transform:scale(1.35,.65)}100%{transform:scale(1,1)}}
+@keyframes tun{from{transform:scale(0)}to{transform:scale(24)}}
+@keyframes arrive{0%{transform:scale(0)}70%{transform:scale(1.07)}100%{transform:scale(1)}}
+@keyframes slam{from{transform:translateY(-3300px)}to{transform:translateY(0)}}
+@keyframes collapse{from{transform:scale(1,1)}to{transform:scale(.86,0)}}
+@keyframes pop{0%{transform:scale(1)}40%{transform:scale(1.13)}100%{transform:scale(1)}}
+@keyframes eyein{0%{transform:scale(0)}60%{transform:scale(1.35)}100%{transform:scale(1)}}
+@keyframes drop2{0%{transform:translate(0,-1100px) rotate(-22deg);opacity:0}1%{opacity:1}72%{transform:translate(0,9px) rotate(3deg)}100%{transform:translate(0,0) rotate(0deg)}}
+@keyframes fadein{from{opacity:0}to{opacity:1}}
+@keyframes boil{0%{transform:rotate(0deg)}33.3%{transform:rotate(7deg)}66.6%{transform:rotate(-5deg)}}
+@keyframes nict{0%,4.4%,100%{transform:scale(1,1)}1.8%{transform:scale(1,.07)}}
+@keyframes idlehop{0%,6%,100%{transform:translate(0,0) scale(1,1)}1.7%{transform:translate(0,-50px) scale(1,.08)}3.2%{transform:translate(0,-58px) scale(1,1)}5%{transform:translate(0,0) scale(1,1)}5.5%{transform:translate(0,0) scale(1.08,.9)}}
+.play .drop{animation:fall .9s linear both}
+.play .landfall{animation:landfall .5s linear both}
+.play .absorb{animation:absorb .16s ease-in both}
+.play .rip{animation:rip .8s ease-out both}
+.play .fx{animation:fx .95s cubic-bezier(.25,.5,.5,1) both}
+.play .fy{animation:fy .95s linear both}
+.play .flip{animation:flip 1.35s linear both}
+.play .wx{animation:wx .45s cubic-bezier(.25,.5,.5,1) both}
+.play .wy{animation:wy .45s linear both}
+.play .wf{animation:wf .62s linear both}
+.play .tun{animation:tun .95s cubic-bezier(.6,0,.9,.5) both}
+.play .arrive{animation:arrive .8s cubic-bezier(.15,.7,.3,1) both}
+.play .slam{animation:slam .26s cubic-bezier(.7,0,1,1) both}
+.play .collapse{animation:collapse .55s cubic-bezier(.5,0,.2,1) both}
+.play .pop{animation:pop .45s ease-out both}
+.play .eyein{animation:eyein .35s ease-out both}
+.play .drop2{animation:drop2 .42s cubic-bezier(.3,.1,.3,1) both}
+.play .sub{animation:fadein .5s ease-out 18.2s both}
+.play .boil{animation:boil .72s step-end infinite}
+.play .nictL1{animation:nict 6.1s linear 22.4s infinite}
+.play .nictL2{animation:nict 7.3s linear 21.2s infinite}
+.play .nictL3{animation:nict 5.3s linear 23.9s infinite}
+.play .nictL4{animation:nict 8.9s linear 22s infinite}
+.play .idle1{animation:idlehop 13s linear 27s infinite}
+.play .idle2{animation:idlehop 17s linear 23s infinite}
+.play .idle3{animation:idlehop 19s linear 31s infinite}
+.play .idle4{animation:idlehop 11s linear 36s infinite}
+@keyframes hopA{0%{transform:translate(0,0) scale(1,1);animation-timing-function:cubic-bezier(.2,.6,.4,1)}28%{transform:translate(0,-103.84px) scale(1,.08);animation-timing-function:linear}52%{transform:translate(0,-118px) scale(1,1);animation-timing-function:cubic-bezier(.6,0,.9,.4)}82%{transform:translate(0,0) scale(1,1)}90%{transform:translate(0,0) scale(1.09,.9)}100%{transform:translate(0,0) scale(1,1)}}
+.play .hopA{animation:hopA .6s linear}
+@keyframes hopB{0%{transform:translate(0,0) scale(1,1);animation-timing-function:cubic-bezier(.2,.6,.4,1)}28%{transform:translate(0,-132px) scale(1,.08);animation-timing-function:linear}52%{transform:translate(0,-150px) scale(1,1);animation-timing-function:cubic-bezier(.6,0,.9,.4)}82%{transform:translate(0,0) scale(1,1)}90%{transform:translate(0,0) scale(1.09,.9)}100%{transform:translate(0,0) scale(1,1)}}
+.play .hopB{animation:hopB .6s linear}
+@keyframes hopC{0%{transform:translate(0,0) scale(1,1);animation-timing-function:cubic-bezier(.2,.6,.4,1)}28%{transform:translate(0,-54.56px) scale(1,.08);animation-timing-function:linear}52%{transform:translate(0,-62px) scale(1,1);animation-timing-function:cubic-bezier(.6,0,.9,.4)}82%{transform:translate(0,0) scale(1,1)}90%{transform:translate(0,0) scale(1.09,.9)}100%{transform:translate(0,0) scale(1,1)}}
+.play .hopC{animation:hopC .6s linear}
+@keyframes camA{0.000%{transform:translate(90.12px,-254.13px) scale(1.3663);animation-timing-function:cubic-bezier(.45,0,.25,1)}25.500%{transform:translate(90.12px,-254.13px) scale(1.3663);animation-timing-function:cubic-bezier(.5,0,.2,1)}29.750%{transform:translate(0px,0px) scale(1.0000);animation-timing-function:cubic-bezier(.45,0,.25,1)}44.000%{transform:translate(0px,0px) scale(1.0000);animation-timing-function:cubic-bezier(.7,0,1,.55)}48.750%{transform:translate(-29860px,-17540px) scale(40.0000);animation-timing-function:cubic-bezier(.45,0,.25,1)}100.000%{transform:translate(-29860px,-17540px) scale(40.0000);animation-timing-function:cubic-bezier(.45,0,.25,1)}}
+.play .camA{animation:camA 20s linear both}
+@keyframes stageA{0.000%{opacity:1;animation-timing-function:step-end}48.750%{opacity:0;animation-timing-function:cubic-bezier(.45,0,.25,1)}100.000%{opacity:0;animation-timing-function:cubic-bezier(.45,0,.25,1)}}
+.play .stageA{animation:stageA 20s linear both}
+@keyframes f1disc{0.000%{transform:scale(9,9);animation-timing-function:cubic-bezier(.45,0,.25,1)}14.500%{transform:scale(9,9);animation-timing-function:cubic-bezier(.6,0,.15,1)}19.500%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}100.000%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}}
+.play .f1disc{animation:f1disc 20s linear both}
+@keyframes pudL{0.000%{transform:scale(0,0);animation-timing-function:cubic-bezier(.45,0,.25,1)}7.750%{transform:scale(0,0);animation-timing-function:cubic-bezier(.2,.7,.2,1)}8.600%{transform:scale(1.55,0.5);animation-timing-function:cubic-bezier(.45,0,.25,1)}9.750%{transform:scale(1.3,0.42);animation-timing-function:cubic-bezier(.45,0,.25,1)}15.000%{transform:scale(1.3,0.42);animation-timing-function:cubic-bezier(.6,0,.15,1)}19.000%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}100.000%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}}
+.play .pudL{animation:pudL 20s linear both}
+@keyframes pudR{0.000%{transform:scale(0,0);animation-timing-function:cubic-bezier(.45,0,.25,1)}10.250%{transform:scale(0,0);animation-timing-function:cubic-bezier(.2,.7,.2,1)}11.100%{transform:scale(1.55,0.5);animation-timing-function:cubic-bezier(.45,0,.25,1)}12.250%{transform:scale(1.3,0.42);animation-timing-function:cubic-bezier(.45,0,.25,1)}15.000%{transform:scale(1.3,0.42);animation-timing-function:cubic-bezier(.6,0,.15,1)}19.000%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}100.000%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}}
+.play .pudR{animation:pudR 20s linear both}
+@keyframes gaze1{0.000%{transform:translate(0px,0px);animation-timing-function:cubic-bezier(.45,0,.25,1)}20.000%{transform:translate(0px,0px);animation-timing-function:cubic-bezier(.45,0,.25,1)}21.000%{transform:translate(-24px,2px);animation-timing-function:cubic-bezier(.45,0,.25,1)}22.750%{transform:translate(-24px,2px);animation-timing-function:cubic-bezier(.45,0,.25,1)}24.000%{transform:translate(24px,2px);animation-timing-function:cubic-bezier(.45,0,.25,1)}25.750%{transform:translate(24px,2px);animation-timing-function:cubic-bezier(.45,0,.25,1)}27.250%{transform:translate(0px,11px);animation-timing-function:cubic-bezier(.45,0,.25,1)}30.750%{transform:translate(0px,11px);animation-timing-function:cubic-bezier(.2,.7,.2,1)}31.750%{transform:translate(20px,-9px);animation-timing-function:cubic-bezier(.45,0,.25,1)}34.500%{transform:translate(21px,-3px);animation-timing-function:cubic-bezier(.45,0,.25,1)}100.000%{transform:translate(21px,-3px);animation-timing-function:cubic-bezier(.45,0,.25,1)}}
+.play .gaze1{animation:gaze1 20s linear both}
+@keyframes lid1{0.000%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}19.650%{transform:scale(1,1);animation-timing-function:cubic-bezier(.4,0,1,1)}20.050%{transform:scale(1,0.07);animation-timing-function:cubic-bezier(.2,.7,.2,1)}20.900%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}39.850%{transform:scale(1,1);animation-timing-function:cubic-bezier(.4,0,1,1)}40.250%{transform:scale(1,0.07);animation-timing-function:cubic-bezier(.2,.7,.2,1)}41.100%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}100.000%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}}
+.play .lid1{animation:lid1 20s linear both}
+@keyframes gaze2{0.000%{transform:translate(0px,0px);animation-timing-function:cubic-bezier(.45,0,.25,1)}38.750%{transform:translate(0px,0px);animation-timing-function:cubic-bezier(.45,0,.25,1)}39.500%{transform:translate(-18px,4px);animation-timing-function:cubic-bezier(.45,0,.25,1)}42.500%{transform:translate(-18px,4px);animation-timing-function:cubic-bezier(.45,0,.25,1)}43.600%{transform:translate(0px,0px);animation-timing-function:cubic-bezier(.45,0,.25,1)}100.000%{transform:translate(0px,0px);animation-timing-function:cubic-bezier(.45,0,.25,1)}}
+.play .gaze2{animation:gaze2 20s linear both}
+@keyframes lid2{0.000%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}40.000%{transform:scale(1,1);animation-timing-function:cubic-bezier(.4,0,1,1)}40.400%{transform:scale(1,0.07);animation-timing-function:cubic-bezier(.2,.7,.2,1)}41.250%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}100.000%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}}
+.play .lid2{animation:lid2 20s linear both}
+@keyframes camB{0.000%{transform:translate(-12160px,-13180px) scale(30.0000);animation-timing-function:cubic-bezier(.45,0,.25,1)}65.000%{transform:translate(-12160px,-13180px) scale(30.0000);animation-timing-function:cubic-bezier(.12,.72,.28,1)}71.500%{transform:translate(0px,0px) scale(1.0000);animation-timing-function:cubic-bezier(.45,0,.25,1)}100.000%{transform:translate(0px,0px) scale(1.0000);animation-timing-function:cubic-bezier(.45,0,.25,1)}}
+.play .camB{animation:camB 20s linear both}
+@keyframes stageB{0.000%{opacity:0;animation-timing-function:step-end}48.750%{opacity:1;animation-timing-function:step-end}78.100%{opacity:0;animation-timing-function:cubic-bezier(.45,0,.25,1)}100.000%{opacity:0;animation-timing-function:cubic-bezier(.45,0,.25,1)}}
+.play .stageB{animation:stageB 20s linear both}
+@keyframes gaze3{0.000%{transform:translate(0px,0px);animation-timing-function:cubic-bezier(.45,0,.25,1)}61.750%{transform:translate(0px,0px);animation-timing-function:cubic-bezier(.45,0,.25,1)}62.500%{transform:translate(-20px,2px);animation-timing-function:cubic-bezier(.45,0,.25,1)}63.500%{transform:translate(-20px,2px);animation-timing-function:cubic-bezier(.45,0,.25,1)}64.250%{transform:translate(20px,2px);animation-timing-function:cubic-bezier(.45,0,.25,1)}65.250%{transform:translate(20px,2px);animation-timing-function:cubic-bezier(.45,0,.25,1)}100.000%{transform:translate(20px,2px);animation-timing-function:cubic-bezier(.45,0,.25,1)}}
+.play .gaze3{animation:gaze3 20s linear both}
+@keyframes lid3{0.000%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}60.750%{transform:scale(1,1);animation-timing-function:cubic-bezier(.4,0,1,1)}61.150%{transform:scale(1,0.07);animation-timing-function:cubic-bezier(.2,.7,.2,1)}62.000%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}100.000%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}}
+.play .lid3{animation:lid3 20s linear both}
+@keyframes f3fade{0.000%{opacity:1;animation-timing-function:cubic-bezier(.45,0,.25,1)}67.000%{opacity:1;animation-timing-function:cubic-bezier(.45,0,.25,1)}69.750%{opacity:0;animation-timing-function:cubic-bezier(.45,0,.25,1)}100.000%{opacity:0;animation-timing-function:cubic-bezier(.45,0,.25,1)}}
+.play .f3fade{animation:f3fade 20s linear both}
+@keyframes lid4{0.000%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}70.600%{transform:scale(1,1);animation-timing-function:cubic-bezier(.4,0,1,1)}71.000%{transform:scale(1,0.07);animation-timing-function:cubic-bezier(.2,.7,.2,1)}71.850%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}100.000%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}}
+.play .lid4{animation:lid4 20s linear both}
+@keyframes baseC{0.000%{opacity:0;animation-timing-function:step-end}78.100%{opacity:1;animation-timing-function:cubic-bezier(.45,0,.25,1)}100.000%{opacity:1;animation-timing-function:cubic-bezier(.45,0,.25,1)}}
+.play .baseC{animation:baseC 20s linear both}
+@keyframes lidL{0.000%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}89.000%{transform:scale(1,1);animation-timing-function:cubic-bezier(.4,0,1,1)}89.400%{transform:scale(1,0.07);animation-timing-function:cubic-bezier(.2,.7,.2,1)}90.250%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}100.000%{transform:scale(1,1);animation-timing-function:cubic-bezier(.45,0,.25,1)}}
+.play .lidL{animation:lidL 20s linear both}
+@keyframes shake{0.000%{transform:translate(0px,0px);animation-timing-function:step-end}76.300%{transform:translate(0px,7px);animation-timing-function:step-end}76.550%{transform:translate(0px,0px);animation-timing-function:step-end}76.800%{transform:translate(0px,7px);animation-timing-function:step-end}77.050%{transform:translate(0px,0px);animation-timing-function:step-end}77.300%{transform:translate(0px,7px);animation-timing-function:step-end}77.550%{transform:translate(0px,0px);animation-timing-function:step-end}77.800%{transform:translate(0px,7px);animation-timing-function:step-end}78.050%{transform:translate(0px,0px);animation-timing-function:cubic-bezier(.45,0,.25,1)}100.000%{transform:translate(0px,0px);animation-timing-function:cubic-bezier(.45,0,.25,1)}}
+.play .shake{animation:shake 20s linear both}
+@media (prefers-reduced-motion:reduce){.play *{animation-duration:.001s!important;animation-delay:0s!important;animation-iteration-count:1!important}}</style>
+<rect x="-3000" y="-3000" width="7000" height="7000" fill="#15122e"/>
+<g class="shake">
+<g class="stageA">
+<rect x="-3000" y="-3000" width="7000" height="7000" fill="#f5eedc"/>
+<g class="camA">
+<g transform="translate(241,511)"><ellipse class="rip" style="animation-delay:1.60s" rx="47.5" ry="15.3"/></g>
+<g transform="translate(241,511)"><ellipse class="rip" style="animation-delay:1.80s" rx="47.5" ry="15.3"/></g>
+<g transform="translate(359,511)"><ellipse class="rip" style="animation-delay:2.10s" rx="47.5" ry="15.3"/></g>
+<g transform="translate(359,511)"><ellipse class="rip" style="animation-delay:2.30s" rx="47.5" ry="15.3"/></g>
+<g transform="translate(300,530)"><g class="hopA" style="animation-delay:8.10s"><g class="f1disc"><path class="shadow" transform="translate(8.6,11.18)" d="M163.97,-46.2Q176.24,-6.86 163.67,38.97Q151.11,84.79 125.09,114.09Q99.08,143.39 58.74,159.25Q18.4,175.1 -17.81,169.24Q-54.02,163.39 -94.23,137.09Q-134.43,110.79 -151.23,73.63Q-168.03,36.48 -169.44,-2.29Q-170.85,-41.06 -153.29,-77.25Q-135.73,-113.43 -94.92,-138.4Q-54.1,-163.37 -20.91,-168.85Q12.29,-174.34 58.83,-156.36Q105.38,-138.38 128.54,-111.96Q151.69,-85.54 163.97,-46.2Z"/><g class="boil" style="animation-delay:-0s"><path fill="#9999cb" d="M163.97,-46.2Q176.24,-6.86 163.67,38.97Q151.11,84.79 125.09,114.09Q99.08,143.39 58.74,159.25Q18.4,175.1 -17.81,169.24Q-54.02,163.39 -94.23,137.09Q-134.43,110.79 -151.23,73.63Q-168.03,36.48 -169.44,-2.29Q-170.85,-41.06 -153.29,-77.25Q-135.73,-113.43 -94.92,-138.4Q-54.1,-163.37 -20.91,-168.85Q12.29,-174.34 58.83,-156.36Q105.38,-138.38 128.54,-111.96Q151.69,-85.54 163.97,-46.2Z"/></g></g><g transform="translate(-59,-19)"><g class="gaze1"><g class="lid1"><g class="nict1"><g class="pudL"><circle class="eye" r="36.5"/></g></g></g></g></g><g transform="translate(59,-19)"><g class="gaze1"><g class="lid1"><g class="nict1"><g class="pudR"><circle class="eye" r="36.5"/></g></g></g></g></g></g></g>
+<g transform="translate(700,470)"><g class="fx" style="animation-delay:5.95s"><g class="fy" style="animation-delay:5.95s"><g class="flip" style="animation-delay:5.95s"><path class="shadow" transform="translate(8.6,11.18)" d="M166,-37.74Q176.69,8.57 166.47,40.7Q156.24,72.83 125.44,110.48Q94.64,148.14 56.22,160.39Q17.81,172.63 -23.07,167.83Q-63.94,163.02 -97.12,138.23Q-130.3,113.44 -149.47,78.16Q-168.63,42.88 -169.79,-1.79Q-170.94,-46.46 -148.04,-84.24Q-125.14,-122.02 -93.78,-141.87Q-62.42,-161.71 -25.06,-166.68Q12.29,-171.64 55.19,-157.44Q98.08,-143.24 126.7,-113.65Q155.32,-84.06 166,-37.74Z"/><g class="boil" style="animation-delay:-0.3s"><path fill="#fc6866" d="M166,-37.74Q176.69,8.57 166.47,40.7Q156.24,72.83 125.44,110.48Q94.64,148.14 56.22,160.39Q17.81,172.63 -23.07,167.83Q-63.94,163.02 -97.12,138.23Q-130.3,113.44 -149.47,78.16Q-168.63,42.88 -169.79,-1.79Q-170.94,-46.46 -148.04,-84.24Q-125.14,-122.02 -93.78,-141.87Q-62.42,-161.71 -25.06,-166.68Q12.29,-171.64 55.19,-157.44Q98.08,-143.24 126.7,-113.65Q155.32,-84.06 166,-37.74Z"/></g></g></g></g><g transform="translate(-59,-19)"><g class="gaze2"><g class="lid2"><g class="nict2"><g class="wx" style="animation-delay:6.85s"><g class="wy" style="animation-delay:6.85s"><g class="wf" style="animation-delay:6.85s"><circle class="eye" r="36.5"/></g></g></g></g></g></g></g><g transform="translate(59,-19)"><g class="gaze2"><g class="lid2"><g class="nict2"><g class="wx" style="animation-delay:7.10s"><g class="wy" style="animation-delay:7.10s"><g class="wf" style="animation-delay:7.10s"><circle class="eye" r="36.5"/></g></g></g></g></g></g></g></g>
+</g>
+</g>
+<g><g transform="translate(577.02,0)"><path class="drop" style="animation-delay:0.08s;animation-duration:1.12s" d="M-7.75,-360.15 L8.52,-360.15 L9.4,0 L-10.81,0Z"/></g>
+<g transform="translate(60.21,0)"><path class="drop" style="animation-delay:0.13s;animation-duration:1.02s" d="M-4.22,-346.43 L8.55,-346.43 L4.71,0 L-8.52,0Z"/></g>
+<g transform="translate(527.05,0)"><path class="drop" style="animation-delay:0.20s;animation-duration:1.23s" d="M-8.64,-296.86 L8.68,-296.86 L7.14,0 L-7.61,0Z"/></g>
+<g transform="translate(765.79,0)"><path class="drop" style="animation-delay:0.30s;animation-duration:1.35s" d="M-2.06,-366.35 L2,-366.35 L7.19,0 L-2.15,0Z"/></g>
+<g transform="translate(1287.58,0)"><path class="drop" style="animation-delay:0.39s;animation-duration:1.07s" d="M-5.63,-307.43 L7.13,-307.43 L5.85,0 L-7.4,0Z"/></g>
+<g transform="translate(693.89,0)"><path class="drop" style="animation-delay:0.42s;animation-duration:1.22s" d="M-6.34,-243.06 L8.98,-243.06 L6.32,0 L-9.55,0Z"/></g>
+<g transform="translate(647.77,0)"><path class="drop" style="animation-delay:0.51s;animation-duration:1.30s" d="M-5.77,-432.41 L4.72,-432.41 L7.75,0 L-5.1,0Z"/></g>
+<g transform="translate(-580.81,0)"><path class="drop" style="animation-delay:0.56s;animation-duration:1.22s" d="M-7.14,-440.72 L4.37,-440.72 L6.66,0 L-4.65,0Z"/></g>
+<g transform="translate(311.27,0)"><path class="drop" style="animation-delay:0.63s;animation-duration:1.01s" d="M-9.3,-302.91 L14.29,-302.91 L12.62,0 L-12.47,0Z"/></g>
+<g transform="translate(507.53,0)"><path class="drop" style="animation-delay:0.71s;animation-duration:1.06s" d="M-5.77,-316.29 L5.54,-316.29 L8.94,0 L-6.42,0Z"/></g>
+<g transform="translate(-212.52,0)"><path class="drop" style="animation-delay:0.77s;animation-duration:1.07s" d="M-18.24,-552.7 L15.88,-552.7 L16.92,0 L-15.3,0Z"/></g>
+<g transform="translate(197.27,0)"><path class="drop" style="animation-delay:0.86s;animation-duration:1.19s" d="M-8.59,-479.68 L5.47,-479.68 L4.49,0 L-8.72,0Z"/></g>
+<g transform="translate(667.38,0)"><path class="drop" style="animation-delay:0.94s;animation-duration:1.33s" d="M-8.17,-269.5 L5.7,-269.5 L4.99,0 L-4.6,0Z"/></g>
+<g transform="translate(107.04,0)"><path class="drop" style="animation-delay:0.99s;animation-duration:1.22s" d="M-14.89,-251.23 L14.46,-251.23 L13.21,0 L-9.22,0Z"/></g>
+<g transform="translate(-513.03,0)"><path class="drop" style="animation-delay:1.08s;animation-duration:1.02s" d="M-10.13,-261.53 L6.82,-261.53 L6.43,0 L-9.28,0Z"/></g>
+<g transform="translate(675.28,0)"><path class="drop" style="animation-delay:1.15s;animation-duration:1.03s" d="M-18.22,-475.89 L18.78,-475.89 L15.05,0 L-18.49,0Z"/></g>
+<g transform="translate(653.99,0)"><path class="drop" style="animation-delay:1.22s;animation-duration:1.00s" d="M-11.82,-542.16 L9,-542.16 L6.09,0 L-8.03,0Z"/></g>
+<g transform="translate(781.26,0)"><path class="drop" style="animation-delay:1.29s;animation-duration:1.26s" d="M-4.16,-265.66 L7.96,-265.66 L7.28,0 L-3.63,0Z"/></g>
+<g transform="translate(962.91,0)"><path class="drop" style="animation-delay:1.36s;animation-duration:1.03s" d="M-12.22,-386.48 L12.25,-386.48 L12.11,0 L-11.91,0Z"/></g>
+<g transform="translate(511.43,0)"><path class="drop" style="animation-delay:1.43s;animation-duration:1.00s" d="M-3.81,-313.67 L4.98,-313.67 L5.69,0 L-2.48,0Z"/></g>
+<g transform="translate(110.36,0)"><path class="drop" style="animation-delay:1.54s;animation-duration:1.17s" d="M-6.33,-285.83 L7.11,-285.83 L8.52,0 L-7.94,0Z"/></g>
+<g transform="translate(-93.53,0)"><path class="drop" style="animation-delay:1.61s;animation-duration:1.31s" d="M-5,-344.63 L4.19,-344.63 L5.59,0 L-4.16,0Z"/></g>
+<g transform="translate(363.22,0)"><path class="drop" style="animation-delay:1.68s;animation-duration:1.01s" d="M-6.48,-310.26 L7.26,-310.26 L6.81,0 L-9.9,0Z"/></g>
+<g transform="translate(946.17,0)"><path class="drop" style="animation-delay:1.72s;animation-duration:1.14s" d="M-6.34,-544 L3.01,-544 L4.7,0 L-6.35,0Z"/></g>
+<g transform="translate(797.26,0)"><path class="drop" style="animation-delay:1.79s;animation-duration:1.29s" d="M-14.97,-406.39 L17.3,-406.39 L18.05,0 L-15.25,0Z"/></g>
+<g transform="translate(734.69,0)"><path class="drop" style="animation-delay:1.89s;animation-duration:1.01s" d="M-9.75,-519.31 L8.25,-519.31 L7.42,0 L-8.15,0Z"/></g>
+<g transform="translate(-287.76,0)"><path class="drop" style="animation-delay:1.96s;animation-duration:1.34s" d="M-7.86,-369.66 L7.62,-369.66 L4.6,0 L-4.32,0Z"/></g>
+<g transform="translate(685.7,0)"><path class="drop" style="animation-delay:2.03s;animation-duration:1.07s" d="M-4.22,-382.87 L5.93,-382.87 L6.84,0 L-2.25,0Z"/></g>
+<g transform="translate(907.24,0)"><path class="drop" style="animation-delay:2.08s;animation-duration:1.27s" d="M-7.71,-321.93 L10.53,-321.93 L9.21,0 L-11.78,0Z"/></g>
+<g transform="translate(-615.5,0)"><path class="drop" style="animation-delay:2.18s;animation-duration:1.32s" d="M-11.88,-463.14 L12.69,-463.14 L13.54,0 L-12.64,0Z"/></g>
+<g transform="translate(564.28,0)"><path class="drop" style="animation-delay:2.25s;animation-duration:1.00s" d="M-2.64,-371.35 L4.33,-371.35 L4.7,0 L-6.82,0Z"/></g>
+<g transform="translate(822.67,0)"><path class="drop" style="animation-delay:2.31s;animation-duration:1.07s" d="M-9.72,-422.02 L13.78,-422.02 L14.67,0 L-12.22,0Z"/></g>
+<g transform="translate(419.39,444.04)"><g class="landfall" style="animation-delay:1.05s"><path class="absorb" style="animation-delay:1.55s" d="M-11,-420 L10,-423 L11,0 L-10,0Z"/></g></g>
+<g transform="translate(580.61,444.04)"><g class="landfall" style="animation-delay:1.55s"><path class="absorb" style="animation-delay:2.05s" d="M-11,-420 L10,-423 L11,0 L-10,0Z"/></g></g></g>
+<g class="stageB">
+<rect x="-3000" y="-3000" width="7000" height="7000" fill="#fc6866"/>
+<g class="camB">
+<g transform="translate(500,480)"><g class="hopB" style="animation-delay:14.40s"><g class="boil" style="animation-delay:-0.15s"><path fill="#fcfe9b" d="M219.41,-52.63Q230.55,-6.47 218.13,49.31Q205.71,105.08 173.3,145.16Q140.89,185.24 79.43,210.03Q17.97,234.83 -35.09,224.43Q-88.15,214.03 -131.15,183.55Q-174.14,153.07 -198.02,108.01Q-221.9,62.96 -226.53,6.69Q-231.15,-49.58 -200.95,-105.93Q-170.75,-162.28 -122.91,-190.51Q-75.06,-218.75 -25.76,-225.94Q23.53,-233.12 81.14,-211.95Q138.75,-190.78 173.52,-144.79Q208.28,-98.8 219.41,-52.63Z"/></g><g transform="translate(-78,-24)"><g class="gaze4"><g class="lid4"><g class="nict4"><circle class="eye" r="48"/><g transform="scale(0.033333)"><circle class="tun" style="animation-delay:9.75s" r="60" fill="#f5eedc"/><circle class="tun" style="animation-delay:9.99s" r="60" fill="#15122e"/><circle class="tun" style="animation-delay:10.23s" r="60" fill="#fc6866"/><circle class="tun" style="animation-delay:10.47s" r="60" fill="#15122e"/><circle class="tun" style="animation-delay:10.71s" r="60" fill="#9999cb"/><circle class="tun" style="animation-delay:10.95s" r="60" fill="#15122e"/><g class="f3fade"><g class="arrive" style="animation-delay:11.25s"><g class="boil" style="animation-delay:-0.5s"><path fill="#9ecd9a" d="M236.47,-63.99Q253.95,-7.08 240.46,54.03Q226.97,115.15 183.22,161.56Q139.48,207.96 91.75,230.22Q44.01,252.47 -19.59,245.01Q-83.2,237.54 -140.76,197.7Q-198.33,157.86 -223.25,104.85Q-248.18,51.83 -245.51,-5.92Q-242.84,-63.68 -216.19,-118.26Q-189.55,-172.84 -139.79,-206Q-90.03,-239.17 -27.66,-243.57Q34.71,-247.98 92.46,-226.65Q150.21,-205.33 184.6,-163.11Q218.99,-120.9 236.47,-63.99Z"/></g><g transform="translate(-85,-27)"><g class="gaze3"><g class="lid3"><g class="nict3"><circle class="eye" r="53"/></g></g></g></g><g transform="translate(85,-27)"><g class="gaze3"><g class="lid3"><g class="nict3"><circle class="eye" r="53"/></g></g></g></g></g></g></g></g></g></g></g><g transform="translate(78,-24)"><g class="gaze4"><g class="lid4"><g class="nict4"><circle class="eye" r="48"/></g></g></g></g></g></g>
+</g>
+</g>
+<g>
+<g class="baseC">
+<rect x="-3000" y="-3000" width="7000" height="7000" fill="#15122e"/>
+<g transform="translate(500,545) scale(1.14) translate(-500,-530)">
+<g transform="translate(200,425)"><g class="hopC" style="animation-delay:18.50s"><g class="idle1"><g class="pop" style="animation-delay:16.30s"><g class="boil" style="animation-delay:-0s"><path fill="#9999cb" d="M89.57,-19.47Q93.16,0.71 87.37,22.2Q81.58,43.69 66.26,61.51Q50.94,79.33 30.29,85.62Q9.64,91.91 -11.74,89.34Q-33.13,86.78 -51.14,75.7Q-69.14,64.62 -79.8,40.95Q-90.45,17.29 -90.23,-4.29Q-90.01,-25.88 -80.11,-43.26Q-70.2,-60.63 -50.82,-74.21Q-31.44,-87.79 -9.15,-90.34Q13.15,-92.89 31.77,-86.19Q50.4,-79.48 68.19,-59.56Q85.98,-39.64 89.57,-19.47Z"/></g></g><g transform="translate(-31,-12)"><g class="gazeL1"><g class="track"><g class="lidL"><g class="nictL1"><g class="eyein" style="animation-delay:16.55s"><circle class="eye" r="20"/></g></g></g></g></g></g><g transform="translate(31,-12)"><g class="gazeL1"><g class="track"><g class="lidL"><g class="nictL1"><g class="eyein" style="animation-delay:16.60s"><circle class="eye" r="20"/></g></g></g></g></g></g></g></g></g>
+<g transform="translate(400,345)"><g class="hopC" style="animation-delay:18.62s"><g class="idle2"><g class="pop" style="animation-delay:16.37s"><g class="boil" style="animation-delay:-0.17s"><path fill="#fc6866" d="M87.05,-23.1Q93.53,-0.47 87.04,23.28Q80.55,47.02 66.83,62.05Q53.11,77.08 33.74,84.69Q14.36,92.29 -10.13,89.94Q-34.61,87.6 -50.68,76.04Q-66.75,64.49 -78.59,45.5Q-90.43,26.51 -89.68,1.32Q-88.94,-23.87 -78.24,-45.1Q-67.55,-66.33 -49.67,-77.23Q-31.78,-88.13 -12.01,-89.91Q7.76,-91.68 30.16,-83.67Q52.57,-75.67 66.57,-60.7Q80.57,-45.73 87.05,-23.1Z"/></g></g><g transform="translate(-31,-12)"><g class="gazeL2"><g class="track"><g class="lidL"><g class="nictL2"><g class="eyein" style="animation-delay:16.64s"><circle class="eye" r="20"/></g></g></g></g></g></g><g transform="translate(31,-12)"><g class="gazeL2"><g class="track"><g class="lidL"><g class="nictL2"><g class="eyein" style="animation-delay:16.69s"><circle class="eye" r="20"/></g></g></g></g></g></g></g></g></g>
+<g transform="translate(600,425)"><g class="hopC" style="animation-delay:18.74s"><g class="idle3"><g class="pop" style="animation-delay:16.44s"><g class="boil" style="animation-delay:-0.34s"><path fill="#9ecd9a" d="M87.68,-24.02Q93.81,-0.25 87.41,22.06Q81.01,44.36 68.88,59.03Q56.75,73.7 35.18,83.47Q13.6,93.25 -10.69,90.06Q-34.98,86.87 -52.79,74.33Q-70.61,61.78 -80.1,43.74Q-89.59,25.7 -91.05,3.2Q-92.51,-19.31 -82.96,-39.22Q-73.41,-59.13 -55.32,-72.66Q-37.23,-86.19 -13.81,-89.4Q9.62,-92.6 32.31,-83.19Q54.99,-73.78 68.28,-60.78Q81.56,-47.79 87.68,-24.02Z"/></g></g><g transform="translate(-31,-12)"><g class="gazeL3"><g class="track"><g class="lidL"><g class="nictL3"><g class="eyein" style="animation-delay:16.73s"><circle class="eye" r="20"/></g></g></g></g></g></g><g transform="translate(31,-12)"><g class="gazeL3"><g class="track"><g class="lidL"><g class="nictL3"><g class="eyein" style="animation-delay:16.78s"><circle class="eye" r="20"/></g></g></g></g></g></g></g></g></g>
+<g transform="translate(800,345)"><g class="hopC" style="animation-delay:18.86s"><g class="idle4"><g class="pop" style="animation-delay:16.51s"><g class="boil" style="animation-delay:-0.51s"><path fill="#fcfe9b" d="M89.63,-21.07Q93.85,-2.41 88.26,21.53Q82.66,45.47 68.9,59.94Q55.13,74.42 34.86,82.93Q14.6,91.44 -10.14,88.46Q-34.88,85.49 -52.18,73.32Q-69.49,61.15 -79.72,42.71Q-89.96,24.27 -90.02,-0.7Q-90.09,-25.67 -81.29,-41.75Q-72.5,-57.83 -54.63,-72.39Q-36.77,-86.95 -11.17,-90.03Q14.43,-93.11 35.26,-84.31Q56.08,-75.5 70.74,-57.62Q85.4,-39.74 89.63,-21.07Z"/></g></g><g transform="translate(-31,-12)"><g class="gazeL4"><g class="track"><g class="lidL"><g class="nictL4"><g class="eyein" style="animation-delay:16.82s"><circle class="eye" r="20"/></g></g></g></g></g></g><g transform="translate(31,-12)"><g class="gazeL4"><g class="track"><g class="lidL"><g class="nictL4"><g class="eyein" style="animation-delay:16.87s"><circle class="eye" r="20"/></g></g></g></g></g></g></g></g></g>
+<g transform="translate(205.2,578) scale(0.8)"><g transform="translate(35,56.23) rotate(1.45)"><g class="drop2" style="animation-delay:16.95s"><g transform="translate(-35,-55)"><path fill="#9999cb" d="M17.85,111.36 L16.31,57.22 L3.66,58.59 L0.66,33.45 L19.37,33.79 L16.3,25.43 L24.67,8.51 L44.43,-0.14 L71.66,-1.16 L70.38,22.61 L55.68,22.72 L46.05,31.2 L47.38,32.55 L65.36,35.23 L63.34,58.92 L45.02,56.75 L44.79,109.31Z"/></g></g></g><g transform="translate(127,57.95) rotate(2.65)"><g class="drop2" style="animation-delay:17.05s"><g transform="translate(-44,-55)"><path fill="#fc6866" fill-rule="evenodd" d="M83.64,55.52Q89.54,68.96 83.26,83.18Q76.99,97.39 65.1,104.15Q53.21,110.92 37.4,108.14Q21.58,105.36 11.79,94.63Q2.01,83.89 1.14,70.19Q0.27,56.48 11.88,43.61Q23.49,30.73 38.11,29.32Q52.72,27.91 65.23,34.99Q77.74,42.07 83.64,55.52ZM29,69A15,15 0 1 1 59,69A15,15 0 1 1 29,69Z"/></g></g></g><g transform="translate(229,57.4) rotate(2.53)"><g class="drop2" style="animation-delay:17.15s"><g transform="translate(-45,-55)"><path fill="#9ecd9a" fill-rule="evenodd" d="M81.43,56.31Q86.39,71.72 80.36,84.86Q74.33,97.99 62.73,104.8Q51.13,111.61 36.4,108.86Q21.67,106.11 11.35,96.04Q1.03,85.97 2.2,68.96Q3.36,51.96 11.02,42.84Q18.67,33.72 34.82,30.2Q50.96,26.68 63.71,33.78Q76.46,40.89 81.43,56.31ZM26,69A15,15 0 1 1 56,69A15,15 0 1 1 26,69Z"/><path fill="#9ecd9a" d="M62.5,28.29 L89.19,29 L90.85,110.64 L63.41,108.51Z"/></g></g></g><g transform="translate(322,50.29) rotate(-0.21)"><g class="drop2" style="animation-delay:17.25s"><g transform="translate(-35,-55)"><path fill="#fcfe9b" d="M16.34,110.71 L16.72,57.87 L2.62,59.05 L1.83,33.99 L16.27,33.76 L17.54,25.27 L26.17,8.92 L43.76,-1.17 L71.26,1.15 L69.55,22.54 L54.04,23.99 L46.98,30.35 L46.02,34.27 L63.56,32.38 L62.42,59.59 L47.22,57.27 L47.4,110.08Z"/></g></g></g><g transform="translate(413,59.43) rotate(0.89)"><g class="drop2" style="animation-delay:17.35s"><g transform="translate(-43,-55)"><path fill="#f5eedc" d="M-0.33,110.15 L1.3,28.84 L27.01,28.3 L26.62,36.23 L40.76,30.05 L67.76,30.7 L85.56,45.66 L86.69,109.37 L56.46,111.23 L58.42,60.6 L50.45,54.54 L35.65,54.59 L28.45,63.69 L26.33,109.59Z"/></g></g></g><g transform="translate(514,59.01) rotate(-2.32)"><g class="drop2" style="animation-delay:17.45s"><g transform="translate(-45,-55)"><path fill="#f5eedc" fill-rule="evenodd" d="M82.31,54.91Q86.79,68.45 81.05,83.11Q75.31,97.77 62.92,104.29Q50.53,110.81 36.07,108.63Q21.6,106.45 11.58,93.57Q1.56,80.69 1.8,67.53Q2.05,54.37 11.82,42.99Q21.59,31.6 34.56,29.76Q47.53,27.91 62.68,34.64Q77.84,41.37 82.31,54.91ZM26,69A15,15 0 1 1 56,69A15,15 0 1 1 26,69Z"/><path fill="#f5eedc" d="M61.18,29.96 L88.49,29.42 L88.46,108.24 L61.22,108.62Z"/></g></g></g><g transform="translate(615,54.69) rotate(-1.52)"><g class="drop2" style="animation-delay:17.55s"><g transform="translate(-43,-55)"><path fill="#f5eedc" d="M1.4,29.64 L28.32,31.3 L27.02,78.06 L34.3,85.61 L50.32,82.45 L57.35,79.17 L59.24,28.69 L87.51,30.1 L87.68,111.56 L56.53,111.71 L57.92,100.76 L43.88,108.47 L20.9,110.16 L-1.41,93.01Z"/></g></g></g><g transform="translate(704,55.44) rotate(0.44)"><g class="drop2" style="animation-delay:17.65s"><g transform="translate(-33,-55)"><path fill="#f5eedc" d="M15.47,5.75 L43.83,1.44 L44.04,33.61 L62.35,33.71 L62.29,56.57 L43.15,59.68 L43.93,82.17 L51.5,89.44 L66.24,85.03 L66.08,109.49 L35.65,108.32 L15.55,96.68 L16.36,58.21 L0.94,57.06 L1.23,35.49 L14.33,33.4Z"/></g></g></g></g>
+<text class="sub" x="505" y="724" text-anchor="middle">WEB BROWSER</text>
+</g>
+</g>
+<g transform="translate(500,545) scale(1.14) translate(-500,-530)">
+<g transform="translate(200,425)"><g class="slam" style="animation-delay:15.00s"><g class="collapse" style="animation-delay:15.90s"><rect x="-2900" y="-1325" width="3001" height="2800" fill="#9999cb"/></g></g></g>
+<g transform="translate(400,345)"><g class="slam" style="animation-delay:15.10s"><g class="collapse" style="animation-delay:15.97s"><rect x="-101" y="-1245" width="202" height="2800" fill="#fc6866"/></g></g></g>
+<g transform="translate(600,425)"><g class="slam" style="animation-delay:15.20s"><g class="collapse" style="animation-delay:16.04s"><rect x="-101" y="-1325" width="202" height="2800" fill="#9ecd9a"/></g></g></g>
+<g transform="translate(800,345)"><g class="slam" style="animation-delay:15.30s"><g class="collapse" style="animation-delay:16.11s"><rect x="-101" y="-1245" width="3001" height="2800" fill="#fcfe9b"/></g></g></g>
+</g>
+</g>
+</g>
+
+</svg>
+
+<button class="chip" id="snd" type="button" aria-pressed="true">Sound on</button>
+<p class="chip hint" id="hint">Tap to play with sound</p>
+<script>
+(function () {
+  var svg = document.getElementById('foafnaut-ident'), story = 20000, t0 = Date.now();
+  var RAIN = [[0.42,0.11,18],[0.43,-0.63,14],[0.57,0.04,18],[0.7,0.38,10],[0.71,0.8,10],[0.79,0.28,14],[0.9,0.21,10],[0.93,-0.8,12],[0.94,-0.27,24],[1.03,0.01,14],[1.1,-0.8,32],[1.21,-0.43,12],[1.34,0.24,12],[1.35,-0.56,24],[1.38,-0.8,18],[1.46,0.25,32],[1.52,0.22,18],[1.67,0.4,10],[1.67,0.66,24],[1.73,0.02,10],[1.89,-0.56,14],[2.0,-0.8,12],[1.98,-0.2,18],[2.06,0.64,10],[2.18,0.42,32],[2.19,0.34,14],[2.37,-0.8,12],[2.35,0.27,10],[2.46,0.58,18],[2.57,-0.8,24],[2.56,0.09,10],[2.64,0.46,24]];
+
+  // ---------------------------------------------------------------- sound
+  // Everything pitched is a harmonic of one low F (87.3 Hz) that is never
+  // itself played. The four foaflets sing harmonics 4, 6, 5 and 8: F, C, A, F.
+  function score(ctx, out, T, part) {
+    var F = 87.307, H = [4, 6, 5, 8], PAN = [-.45, -.15, .15, .45];
+    var sr = ctx.sampleRate, nodes = [], seed = 2525, i, c;
+    function rand() { seed = seed * 16807 % 2147483647; return seed / 2147483647; }
+
+    var nbuf = ctx.createBuffer(1, sr * 2, sr), nd = nbuf.getChannelData(0);
+    for (i = 0; i < nd.length; i++) nd[i] = rand() * 2 - 1;
+    var ir = ctx.createBuffer(2, Math.floor(sr * 1.5), sr);      // a small dark room
+    for (c = 0; c < 2; c++) {
+      var id = ir.getChannelData(c), y = 0;
+      for (i = 0; i < id.length; i++) { y += .3 * (rand() * 2 - 1 - y); id[i] = y * Math.exp(-i / sr / .3); }
+    }
+    var bus = ctx.createGain(), muffle = ctx.createBiquadFilter(), verb = ctx.createConvolver();
+    var wet = ctx.createGain(), master = ctx.createGain();
+    muffle.type = 'lowpass'; muffle.Q.value = .7; muffle.frequency.value = 18000;
+    verb.buffer = ir; wet.gain.value = .35; master.gain.value = 1.3;
+    bus.connect(muffle); muffle.connect(master); muffle.connect(wet); wet.connect(verb); verb.connect(master);
+    master.connect(out);
+
+    function to(node, p) {
+      if (p && ctx.createStereoPanner) { var s = ctx.createStereoPanner(); s.pan.value = p; node.connect(s); s.connect(bus); }
+      else node.connect(bus);
+    }
+    // a sine: attack a, then exponential decay dec. rev plays the envelope backwards (swell for dec, then cut)
+    function sine(t, f, peak, dec, a, p, f2, glide, rev) {
+      var o = ctx.createOscillator(), v = ctx.createGain(); t += T; a = a || .004; v.gain.value = 0;
+      o.frequency.setValueAtTime(f, t);
+      if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + glide);
+      if (rev) {
+        v.gain.setValueAtTime(peak * .004, t); v.gain.exponentialRampToValueAtTime(peak, t + dec);
+        v.gain.linearRampToValueAtTime(0, t + dec + .012);
+      } else {
+        v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(peak, t + a); v.gain.setTargetAtTime(0, t + a, dec);
+      }
+      o.connect(v); to(v, p); o.start(t); o.stop(rev ? t + dec + .03 : t + a + dec * 7); nodes.push(o);
+    }
+    // noise through a filter that sweeps from f to f2
+    function hiss(t, dur, type, f, q, peak, a, p, f2, rev) {
+      var s = ctx.createBufferSource(), b = ctx.createBiquadFilter(), v = ctx.createGain(); t += T; v.gain.value = 0;
+      s.buffer = nbuf; s.loop = true; b.type = type; b.Q.value = q;
+      b.frequency.setValueAtTime(f, t);
+      if (f2) b.frequency.exponentialRampToValueAtTime(f2, t + dur);
+      if (rev) {
+        v.gain.setValueAtTime(peak * .01, t); v.gain.exponentialRampToValueAtTime(peak, t + dur - .012);
+        v.gain.linearRampToValueAtTime(0, t + dur);
+      } else {
+        v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(peak, t + a); v.gain.setTargetAtTime(0, t + a, (dur - a) / 5);
+      }
+      s.connect(b); b.connect(v); to(v, p); s.start(t, rand() * 1.5); s.stop(t + dur + .02); nodes.push(s);
+    }
+    // a held sine that fades in a..b, holds to c, fades out by d
+    function pad(f, a, b, c, d, peak) {
+      var o = ctx.createOscillator(), v = ctx.createGain(); o.frequency.value = f; v.gain.value = 0;
+      v.gain.setValueAtTime(0, T + a); v.gain.linearRampToValueAtTime(peak, T + b);
+      v.gain.setValueAtTime(peak, T + c); v.gain.linearRampToValueAtTime(0, T + d);
+      o.connect(v); v.connect(bus); o.start(T + a); o.stop(T + d + .02); nodes.push(o);
+    }
+    // one foaflet's note: a dry pluck with a plastic snap on the front
+    function pluck(t, n, peak, dec, shimmer) {
+      var f = F * H[n], p = PAN[n];
+      sine(t, f, peak, dec, .004, p); sine(t, f * 2, peak * .2, dec * .4, .003, p); sine(t, f * 3, peak * .06, dec * .22, .002, p);
+      sine(t, f * 4, peak * .12, .035, .001, p);
+      if (shimmer) sine(t, f + .5 + n * .13, peak * .3, dec, .02, -p);    // slow beating, across the stereo field
+      hiss(t, .03, 'bandpass', 3200, 5, peak * .3, .001, p);
+    }
+    function tick(t, h, peak, p) { sine(t, F * h, peak, .016, .001, p); hiss(t, .02, 'highpass', 5000, .7, peak * .5, .001, p); }
+    function tap(t, peak, p) { hiss(t, .06, 'bandpass', 1100 + rand() * 500, 3, peak, .001, p); sine(t, F * 3, peak * .5, .03, .002, p); }
+    function thump(t, peak, p) {
+      hiss(t, .18, 'lowpass', 420, .8, peak, .002, p); hiss(t, .05, 'bandpass', 850, 2, peak * .5, .001, p);
+      sine(t, F * 2, peak * .5, .07, .002, p); sine(t, F * 3, peak * .35, .06, .002, p);
+    }
+    function plip(t, h, peak, p, rev) {
+      if (rev) { sine(t, F * h * 2.2, peak, .11, 0, p, F * h, .11, true); return; }
+      sine(t, F * h, peak, .05, .003, p, F * h * 2.2, .09);
+      sine(t + .07, F * h * 1.5, peak * .4, .04, .003, p, F * h * 3, .07);
+      hiss(t, .12, 'bandpass', 1800, 1.5, peak * .3, .004, p);
+    }
+    // Shepard-Risset glissando: octaves of F sliding under a fixed bell of loudness.
+    // It moves a whole number of octaves, so it ends on the notes it began on.
+    function gliss(t, dur, oct, peak, fadeIn, fadeOut) {
+      var g = ctx.createGain(), N = 8, n = 64, k, j; t += T; g.gain.value = 0;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + fadeIn);
+      g.gain.setValueAtTime(peak, t + dur - fadeOut); g.gain.linearRampToValueAtTime(0, t + dur);
+      g.connect(bus);
+      for (k = -2; k <= N + 2; k++) {
+        var o = ctx.createOscillator(), v = ctx.createGain(), curve = new Float32Array(n), any = 0; v.gain.value = 0;
+        for (j = 0; j < n; j++) {
+          var pos = k + oct * j / (n - 1);
+          curve[j] = pos > 0 && pos < N ? .5 - .5 * Math.cos(2 * Math.PI * pos / N) : 0; any += curve[j];
+        }
+        if (!any) continue;
+        o.frequency.setValueAtTime(F / 2 * Math.pow(2, k), t);
+        o.frequency.exponentialRampToValueAtTime(F / 2 * Math.pow(2, k + oct), t + dur);
+        v.gain.setValueCurveAtTime(curve, t, dur);
+        o.connect(v); v.connect(g); o.start(t); o.stop(t + dur + .02); nodes.push(o);
+      }
+    }
+
+    var full = part === 'full';
+    T -= part === 'lockup' ? 15.16 : part === 'motif' ? 18.94 : 0;
+
+    if (full) {
+      // 1. rain of paper strips; two drops land; the field is cut down to a disc
+      RAIN.forEach(function (r) { hiss(r[0], .28, 'bandpass', 2600 - r[2] * 40, 1.4, .07 + r[2] * .0028, .06, r[1], 1100 - r[2] * 15); });
+      plip(1.55, 8, .12, -.2); plip(2.05, 12, .12, .2);
+      hiss(2.9, 1.0, 'bandpass', 500, 2, .13, .6, 0, 2600);
+      pluck(3.9, 0, .2, .6);
+
+      // 2. tiddlywinks: snap, flight, clack; two ticks for the eyes; the two notes together
+      hiss(5.95, .05, 'bandpass', 3400, 7, .22, .001, .5); sine(5.95, 1900, .05, .012, .001, .5, 1200, .03);
+      hiss(6.1, .12, 'bandpass', 1400, 1.2, .04, .05, .45); hiss(6.5, .12, 'bandpass', 1400, 1.2, .04, .05, .3);
+      hiss(6.9, .09, 'bandpass', 900, 3, .16, .001, .2); hiss(6.9, .04, 'bandpass', 2600, 4, .08, .001, .2);
+      sine(6.9, F * 2, .1, .05, .002, .2); sine(6.9, F * 3, .07, .04, .002, .2);
+      pluck(6.92, 1, .2, .6);
+      tick(7.3, 24, .05, .1); tick(7.55, 32, .05, .3);
+      hiss(8.15, .12, 'bandpass', 1500, 1.2, .035, .05, -.3);
+      tap(8.59, .05, -.3); pluck(8.6, 0, .1, .5); pluck(8.6, 1, .1, .5);
+
+      // 3. into the eye: the sound goes muffled, rings pass, the glissando falls and never arrives
+      muffle.frequency.setValueAtTime(18000, T + 8.85); muffle.frequency.exponentialRampToValueAtTime(650, T + 9.75);
+      muffle.frequency.setValueAtTime(650, T + 13.0); muffle.frequency.exponentialRampToValueAtTime(18000, T + 13.75);
+      wet.gain.setValueAtTime(.35, T + 9.3); wet.gain.linearRampToValueAtTime(.35 * 2.4, T + 9.9);
+      wet.gain.setValueAtTime(.35 * 2.4, T + 13.0); wet.gain.linearRampToValueAtTime(.35, T + 13.8);
+      hiss(8.85, .9, 'bandpass', 2400, 1.5, .08, .8, .25, 300);
+      hiss(9.75, 3.2, 'bandpass', 240, 8, .04, .5, 0);
+      for (i = 0; i < 6; i++) {
+        hiss(10.43 + i * .24, .22, 'lowpass', 700 - i * 70, 1, .11 - i * .012, .12, 0, 180);
+        sine(10.55 + i * .24, 262 - i * 22, .06 - i * .006, .07, .004, 0, 150 - i * 10, .12);
+      }
+      gliss(8.95, 3.3, -2, .015, .7, .6);
+      pluck(11.8, 2, .17, .7);
+
+      // 4. the pull-back is the dive run backwards, so its sounds run backwards too
+      plip(13.02, 12, .07, -.1, true); plip(13.2, 8, .07, -.25, true);
+      hiss(13.0, .22, 'lowpass', 300, 1, .09, 0, 0, 900, true); hiss(13.22, .2, 'lowpass', 400, 1, .08, 0, 0, 1200, true);
+      hiss(13.42, .18, 'lowpass', 500, 1, .07, 0, 0, 1600, true);
+      gliss(13.0, .78, 1, .015, .12, .3);
+      sine(12.98, F * 8, .1, .7, 0, PAN[3], 0, 0, true); sine(12.98, F * 16, .025, .7, 0, PAN[3], 0, 0, true);
+      pluck(13.7, 3, .2, .7);
+      hiss(14.45, .12, 'bandpass', 1500, 1.2, .035, .05, .3); tap(14.89, .05, .3);
+    }
+
+    if (part !== 'motif') {
+      // 5. four bars, four notes: the motif is heard whole for the first time
+      for (i = 0; i < 4; i++) { thump(15.26 + i * .1, .2, PAN[i]); pluck(15.26 + i * .1, i, .2, 1.0, true); }
+      // harmonics 2 and 3 fade in underneath, so the four notes settle into one low voice that is not there
+      pad(F * 2, 15.6, 16.5, 17.3, 18.5, .02); pad(F * 3, 15.6, 16.5, 17.3, 18.5, .02 * .8);
+      for (i = 0; i < 4; i++) hiss(15.9 + i * .07, .45, 'bandpass', 700, 2, .06, .3, PAN[i], 3200);
+      for (i = 0; i < 4; i++) { tick(16.76 + i * .09, 24, .03, PAN[i] - .08); tick(16.81 + i * .09, 32, .03, PAN[i] + .08); }
+      for (i = 0; i < 8; i++) tap(17.25 + i * .1, .07, -.5 + i * .14);
+    }
+    // sign-off: each foaflet flips and sounds its note
+    for (i = 0; i < 4; i++) pluck(18.99 + i * .12, i, .17, .7, true);
+
+    return { master: master, nodes: nodes };
+  }
+  svg.__score = score;
+
+  var ctx, cur;
+  function hush() {
+    if (!cur) return;
+    var now = ctx.currentTime;
+    cur.master.gain.setTargetAtTime(0, now, .015);
+    cur.nodes.forEach(function (n) { try { n.stop(now + .1); } catch (e) {} });
+    cur = null;
+  }
+  svg.addEventListener('mute', hush);
+
+  // ----------------------------------------------------------------- eyes
+  var eyes = svg.querySelectorAll('.track'), rest;
+  function gaze(x, y) {
+    for (var i = 0; i < eyes.length; i++) {
+      var v = '';
+      if (x !== null) {
+        var b = eyes[i].getBoundingClientRect();
+        var dx = x - (b.left + b.width / 2), dy = y - (b.top + b.height / 2);
+        var d = Math.sqrt(dx * dx + dy * dy) || 1, k = 9 * Math.min(1, d / (b.width * 4)) / d;
+        v = 'translate(' + (dx * k).toFixed(2) + 'px,' + (dy * k).toFixed(2) + 'px)';
+      }
+      eyes[i].style.transform = v;
+    }
+  }
+  // once the story has played, the eyes follow the pointer
+  svg.addEventListener('pointermove', function (e) {
+    if (Date.now() - t0 < story) return;
+    gaze(e.clientX, e.clientY);
+    clearTimeout(rest);
+    rest = setTimeout(function () { gaze(null); }, 2500);
+  });
+
+  // --------------------------------------------------------------- replay
+  function restart() {
+    gaze(null);
+    svg.setAttribute('class', '');
+    svg.getBoundingClientRect();
+    svg.setAttribute('class', 'play');
+    t0 = Date.now();
+  }
+  // click or tap: play again, this time with sound (browsers only allow audio after a tap)
+  svg.addEventListener('click', function () {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (ctx) hush();
+    if (!AC || svg.getAttribute('data-sound') === 'off') { restart(); return; }
+    try {
+      ctx = ctx || new AC(); svg.__ctx = ctx;
+      var go = function () {
+        var lead = .06;
+        cur = score(ctx, ctx.destination, ctx.currentTime + lead, 'full');
+        // start the picture when the sound is actually heard
+        setTimeout(restart, (lead + (ctx.outputLatency || ctx.baseLatency || 0)) * 1000);
+      };
+      var p = ctx.resume();
+      if (p && p.then) p.then(go, restart); else go();
+    } catch (e) { restart(); }
+  });
+})();
+
+(function () {
+  var svg = document.getElementById('foafnaut-ident'), b = document.getElementById('snd'), h = document.getElementById('hint');
+  b.addEventListener('click', function () {
+    var on = svg.getAttribute('data-sound') === 'off';
+    svg.setAttribute('data-sound', on ? 'on' : 'off');
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.textContent = on ? 'Sound on' : 'Sound off';
+    h.textContent = on ? 'Tap to play with sound' : 'Tap to replay';
+    if (!on) svg.dispatchEvent(new Event('mute'));
+  });
+})();
+</script>
+</body>
+</html>
