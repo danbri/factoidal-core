@@ -196,10 +196,10 @@ theorem getF_iter_push (f : Nat → Float) (k : Nat) :
 about the values of `f`. -/
 theorem getF_mkChan (n : Nat) (f : Nat → Float) (i : Nat) :
     getF (mkChan n f) i = if i < n then f i else 0.0 := by
-  have := getF_iter_push f n 0 ⟨#[]⟩ i
+  have := getF_iter_push f n 0 (FloatArray.emptyWithCapacity n) i
   unfold mkChan
   rw [this]
-  simp [FloatArray.size]
+  simp [FloatArray.size, FloatArray.emptyWithCapacity]
 
 /-! ## AudioBuffer -/
 

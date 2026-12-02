@@ -216,18 +216,34 @@ def destChannels (st : State) : Nat := (st.nodes[st.dest]?.map (·.chan.count)).
 
 /-! ## The plan: the order of the steps, computed once per graph -/
 
-/-- The ordered steps, the muted nodes, and which nodes are delays in a cycle. -/
+/-- The ordered steps, the muted nodes, which nodes are delays in a cycle, and for each node the
+connections to it (in the graph's order), so that a quantum does not search all the connections
+of the graph for each node. -/
 structure Plan where
   steps : List Graph.Step
   muted : List Nat
   cycleDelay : Array Bool
+  /-- Entry `id`: the audio connections whose `dst` is `id` (`inEdgesOf`). -/
+  inEdges : Array (List Graph.Edge) := #[]
+  /-- Entry `id`: the parameter connections whose `dst` is `id` (`inParamEdgesOf`). -/
+  inParamEdges : Array (List Graph.ParamEdge) := #[]
+
+/-- The audio connections to each node `0 .. n - 1`, in the order of `es`. -/
+def inEdgesOf (n : Nat) (es : List Graph.Edge) : Array (List Graph.Edge) :=
+  (Array.range n).map fun id => es.filter (fun e => e.dst == id)
+
+/-- The parameter connections to each node `0 .. n - 1`, in the order of `es`. -/
+def inParamEdgesOf (n : Nat) (es : List Graph.ParamEdge) : Array (List Graph.ParamEdge) :=
+  (Array.range n).map fun id => es.filter (fun e => e.dst == id)
 
 /-- The plan of a graph (`Graph.order`, computed by `Graph.orderFast`, which gives the same
 value: `Plan.of_order`). -/
 def Plan.of (g : Graph.Graph) : Plan :=
   let o := Graph.orderFast g
   { steps := o.steps, muted := o.muted
-    cycleDelay := (Array.range g.kinds.size).map (fun i => Graph.isCycleDelay g i) }
+    cycleDelay := (Array.range g.kinds.size).map (fun i => Graph.isCycleDelay g i)
+    inEdges := inEdgesOf g.kinds.size g.edges
+    inParamEdges := inParamEdgesOf g.kinds.size g.paramEdges }
 
 /-- Says: the steps and the muted nodes of the plan are those of `Graph.order`. Does not say:
 anything about the cost of computing them. -/
@@ -263,8 +279,33 @@ def paramValues (n : Nat) (sampleRate : Float) (frame : Nat) (p : ParamState)
   -- array as constant over the block, `Kernels.paramAt`), not `cnt` equal ones
   | some v => ⟨#[finalValue p.spec (v + Kernels.zeroF)]⟩
   | none =>
-    let intr := Automation.fill p.timeline p.spec.defaultValue frame cnt sampleRate
-    ⟨intr.mapIdx fun i v => finalValue p.spec (v + getF inputSum i)⟩
+    -- unboxed (`Automation.fillF`), and made in one pass (`mkChan_mapIdx`): the values of
+    -- `⟨(Automation.fill ..).mapIdx fun i v => finalValue p.spec (v + getF inputSum i)⟩`
+    let intr := Automation.fillF p.timeline p.spec.defaultValue frame cnt sampleRate
+    mkChan intr.size fun i => finalValue p.spec (getF intr i + getF inputSum i)
+
+/-- Says: a channel made from the values of `a` (`getF a i` at frame `i`) holds the values of
+`a.data.mapIdx`. So `paramValues` gives the values of `Automation.fill` mapped by `finalValue`
+(`Automation.fillF_data`). Does not say: anything about the values of `f`. -/
+theorem mkChan_mapIdx (a : FloatArray) (f : Nat → Float → Float) :
+    mkChan a.size (fun i => f i (getF a i)) = ⟨a.data.mapIdx f⟩ := by
+  have hs : (mkChan a.size (fun i => f i (getF a i))).data.size = a.data.size := by
+    have := Kernels.mkChan_size a.size (fun i => f i (getF a i))
+    simpa [FloatArray.size] using this
+  cases hm : mkChan a.size (fun i => f i (getF a i)) with
+  | mk d =>
+    congr 1
+    rw [hm] at hs
+    apply Array.ext
+    · simpa using hs
+    · intro i h1 h2
+      have hg := Buffer.getF_mkChan a.size (fun i => f i (getF a i)) i
+      rw [hm] at hg
+      have hi : i < a.size := by simpa [FloatArray.size] using h2
+      simp only [hi, if_true] at hg
+      simp only [getF, FloatArray.size, show i < d.size from h1, if_true, show i < a.data.size from by simpa using h2] at hg
+      simp only [Array.getElem_mapIdx]
+      simpa [FloatArray.get!, FloatArray.get, Array.getD, h1, show i < a.data.size from by simpa using h2] using hg
 
 /-- Accumulator over the steps of one quantum. -/
 structure Acc where
@@ -272,11 +313,33 @@ structure Acc where
   outs : Array (Array Block)
   destIn : Block
 
+/-- The connections of `es` to input `j` of node `id` are those of the connections to `id` (`es`
+filtered on `dst`) to input `j`: `nodeInputs` reads them from the plan. -/
+theorem filter_dst_inp (es : List Graph.Edge) (id j : Nat) :
+    (es.filter (fun e => e.dst == id)).filter (fun e => e.inp == j) =
+      es.filter (fun e => e.dst == id && e.inp == j) := by
+  rw [List.filter_filter]; congr 1; funext e; exact Bool.and_comm _ _
+
+theorem filter_dst_param (es : List Graph.ParamEdge) (id j : Nat) :
+    (es.filter (fun e => e.dst == id)).filter (fun e => e.param == j) =
+      es.filter (fun e => e.dst == id && e.param == j) := by
+  rw [List.filter_filter]; congr 1; funext e; exact Bool.and_comm _ _
+
+/-- Says: for a node of the graph, the plan's connections to it are those of the graph. So
+`nodeInputs` and `nodeParams` with the plan of `Plan.of` read the connections that a search of
+the graph finds (`filter_dst_inp`, `filter_dst_param`). Does not say: anything for a plan of
+another graph. -/
+theorem Plan.of_inEdges (g : Graph.Graph) (id : Nat) (h : id < g.kinds.size) :
+    (Plan.of g).inEdges.getD id [] = g.edges.filter (fun e => e.dst == id) ∧
+    (Plan.of g).inParamEdges.getD id [] = g.paramEdges.filter (fun e => e.dst == id) := by
+  simp [Plan.of, inEdgesOf, inParamEdgesOf, Array.getD, h]
+
 /-- The values of the parameters of node `id` at this point of the quantum. -/
-def nodeParams (st : State) (acc : Acc) (id : Nat) (node : Node) : Array FloatArray :=
+def nodeParams (st : State) (pl : Plan) (acc : Acc) (id : Nat) (node : Node) : Array FloatArray :=
   let n := st.quantum
+  let toNode := pl.inParamEdges.getD id []
   node.params.mapIdx fun j p =>
-    let conns := (st.graph.paramEdges.filter (fun e => e.dst == id && e.param == j)).map
+    let conns := (toNode.filter (fun e => e.param == j)).map
       (fun e => srcBlock acc.outs n e.src e.out)
     let sum : FloatArray :=
       if conns.isEmpty then ⟨#[]⟩ else (Mix.mixInput .speakers 1 conns n).getD 0 ⟨#[]⟩
@@ -284,11 +347,12 @@ def nodeParams (st : State) (acc : Acc) (id : Nat) (node : Node) : Array FloatAr
 
 /-- The mixed input blocks of node `id`: one block per input, each mixed to the node's
 `computedNumberOfChannels`. -/
-def nodeInputs (st : State) (acc : Acc) (id : Nat) (node : Node) (numInputs : Nat) :
+def nodeInputs (st : State) (pl : Plan) (acc : Acc) (id : Nat) (node : Node) (numInputs : Nat) :
     Array Block :=
   let n := st.quantum
+  let toNode := pl.inEdges.getD id []
   Array.ofFn (n := numInputs) fun j =>
-    let conns := (st.graph.edges.filter (fun e => e.dst == id && e.inp == j.1)).map
+    let conns := (toNode.filter (fun e => e.inp == j.1)).map
       (fun e => srcBlock acc.outs n e.src e.out)
     let toCh := Mix.computedChannels node.chan.mode node.chan.count (conns.map (·.size))
     Mix.mixInput node.chan.interp toCh conns n
@@ -336,8 +400,8 @@ def runStep (st : State) (pl : Plan) (acc : Acc) : Graph.Step → Acc
   | .node id =>
     match acc.nodes[id]?, st.graph.kinds[id]? with
     | some node, some k =>
-      let inputs := nodeInputs st acc id node k.numInputs
-      let params := nodeParams st acc id node
+      let inputs := nodeInputs st pl acc id node k.numInputs
+      let params := nodeParams st pl acc id node
       let cyc := pl.cycleDelay.getD id false
       let r := runKernel st.quantum st.frame k cyc node.chan.interp node.ks inputs params
       let acc' := if id == st.dest then { acc with destIn := inputs.getD 0 #[] } else acc
@@ -350,15 +414,15 @@ def runStep (st : State) (pl : Plan) (acc : Acc) : Graph.Step → Acc
       match node.ks with
       | .delay s _ =>
         let silent : Array Block := #[silence s.bufs.size st.quantum]
-        let r := runKernel st.quantum st.frame k true node.chan.interp node.ks silent (nodeParams st acc id node)
+        let r := runKernel st.quantum st.frame k true node.chan.interp node.ks silent (nodeParams st pl acc id node)
         { acc with outs := acc.outs.set! id (roundOut r.2) }
       | _ => acc
     | _, _ => acc
   | .delayWrite id =>
     match acc.nodes[id]?, st.graph.kinds[id]? with
     | some node, some k =>
-      let inputs := nodeInputs st acc id node k.numInputs
-      let r := runKernel st.quantum st.frame k true node.chan.interp node.ks inputs (nodeParams st acc id node)
+      let inputs := nodeInputs st pl acc id node k.numInputs
+      let r := runKernel st.quantum st.frame k true node.chan.interp node.ks inputs (nodeParams st pl acc id node)
       { acc with nodes := acc.nodes.set! id { node with ks := r.1 } }
     | _, _ => acc
 
