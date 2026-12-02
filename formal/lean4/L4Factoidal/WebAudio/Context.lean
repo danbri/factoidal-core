@@ -5,10 +5,10 @@ Follows https://webaudio.github.io/web-audio-api/ : the `OfflineAudioContext` in
 (constructor `OfflineAudioContext(numberOfChannels, length, sampleRate)` and its checks,
 `startRendering`), section 2.4 "Supported Sample Rates", section 2.5 "Supported Render Quantum
 Sizes", the factory methods of `BaseAudioContext` (`createGain`, `createConstantSource`,
-`createDelay`, `createStereoPanner`, `createChannelSplitter`, `createChannelMerger`,
+`createDelay`, `createStereoPanner`, `createConvolver`, `createChannelSplitter`, `createChannelMerger`,
 `createOscillator`, `createBiquadFilter`, `createBufferSource`, `createBuffer`,
 `createPeriodicWave`), the setters of those nodes (`type`, `setPeriodicWave`, `buffer`, `loop`,
-`loopStart`, `loopEnd`), `connect`,
+`loopStart`, `loopEnd`, the `ConvolverNode`'s `buffer` and `normalize`), `connect`,
 `AudioScheduledSourceNode.start` and `stop`, and the `AudioParam` methods.
 
 Stage B of https://github.com/danbri/factoidal-core/issues/1169 (audio in Foafnaut); plan:
@@ -160,6 +160,11 @@ def OfflineContext.createConstantSource (c : OfflineContext) :
 def OfflineContext.createStereoPanner (c : OfflineContext) :
     Except Error (OfflineContext × Nat) :=
   .ok (c.addNode .stereoPanner)
+
+/-- `createConvolver()`: `buffer` null, `normalize` true, channel count 2, `clamped-max`. -/
+def OfflineContext.createConvolver (c : OfflineContext) :
+    Except Error (OfflineContext × Nat) :=
+  .ok (c.addNode .convolver)
 
 /-- `createDelay(maxDelayTime)`: `NotSupportedError` unless `0 < maxDelayTime < 180`
 ("greater than zero and less than three minutes"). -/
@@ -373,6 +378,37 @@ def OfflineContext.acquireBuffer (c : OfflineContext) (id : Nat) (b : Buffer.Aud
     match ks with
     | .buf cfg s set => .ok (.buf (if set then { cfg with buffer := some b } else cfg) s set)
     | _ => .error (.invalidState "the node is not an AudioBufferSourceNode")
+
+/-- The `buffer` setter of a `ConvolverNode` (section 1.17, "set convolver buffer"):
+`NotSupportedError` when the buffer's number of channels is not 1, 2 or 4, or its sample rate is
+not the context's (both as binary32, the IDL `float`). Then the content is acquired: the kernel is
+made from the samples now, with the normalization that `normalize` has now. `null` is allowed. A
+second non-null buffer is allowed (the specification has no `InvalidStateError` here). -/
+def OfflineContext.setConvolverBuffer (c : OfflineContext) (id : Nat) (b : Option Buffer.AudioBuffer) :
+    Except Error OfflineContext :=
+  match b with
+  | some buf =>
+    if !(buf.numberOfChannels == 1 || buf.numberOfChannels == 2 || buf.numberOfChannels == 4) then
+      .error (.notSupported "the buffer of a ConvolverNode must have 1, 2 or 4 channels")
+    else if buf.sampleRate.toFloat32.toFloat != c.sampleRate.toFloat32.toFloat then
+      .error (.notSupported "the sample rate of the buffer is not that of the context")
+    else setConv c id (some (buf.data, buf.length, buf.sampleRate))
+  | none => setConv c id none
+where
+  setConv (c : OfflineContext) (id : Nat) (ir : Option (Array FloatArray × Nat × Float)) :
+      Except Error OfflineContext :=
+    c.modifyKs id fun ks =>
+      match ks with
+      | .conv s => .ok (.conv (s.setBuffer c.state.quantum ir))
+      | _ => .error (.invalidState "the node is not a ConvolverNode")
+
+/-- The `normalize` attribute of a `ConvolverNode`. It takes effect the next time `buffer` is set. -/
+def OfflineContext.setConvolverNormalize (c : OfflineContext) (id : Nat) (v : Bool) :
+    Except Error OfflineContext :=
+  c.modifyKs id fun ks =>
+    match ks with
+    | .conv s => .ok (.conv { s with normalize := v })
+    | _ => .error (.invalidState "the node is not a ConvolverNode")
 
 /-- The `loop` attribute. -/
 def OfflineContext.setLoop (c : OfflineContext) (id : Nat) (loop : Bool) :
@@ -1490,6 +1526,51 @@ private def delayCycle (c : OfflineContext) : Except Error OfflineContext := do
     let c ← c.connect k1 0 d 0
     let c ← c.connectParam k2 0 d 0
     c.start k1) [zeros 6 ++ ones 6]
+
+-- 37. ConvolverNode: a buffer source of `[1, 2, 3, 4]` into a convolver with the IR `[1, 0.5]`
+-- (normalize false), stereo destination. Mono input, mono IR: one output channel, up-mixed by the
+-- destination (speakers: mono to both). [1, 2.5, 4, 5.5, 2] is the convolution; the tail (frame 4)
+-- comes after the source has ended.
+private def convTo (c : OfflineContext) (ir : List (List Float)) (norm : Bool := false) :
+    Except Error (OfflineContext × Nat) := do
+  let (c, s) ← bufTo c
+  let c ← match Graph.disconnectAll c.state.graph s with
+    | .ok g => pure { c with state := { c.state with graph := g } }
+    | .error e => throw (Error.ofGraph e)
+  let (c, v) ← c.createConvolver
+  let c ← c.setConvolverNormalize v norm
+  let irb ← mkBuf c ir
+  let c ← c.setConvolverBuffer v (some irb)
+  let c ← c.connect s 0 v 0
+  let c ← c.connect v 0 0 0
+  let c ← c.start s
+  pure (c, v)
+
+#guard chk (go 2 12 fun c => do let (c, _) ← convTo c [[1, 0.5]]; pure c)
+  [[1, 2.5, 4, 5.5, 2] ++ zeros 7, [1, 2.5, 4, 5.5, 2] ++ zeros 7]
+-- Stereo IR: left `[1]`, right `[0, 0, 0, 0, 0, 1]` (a delay of 5 frames, longer than a quantum).
+#guard chk (go 2 12 fun c => do let (c, _) ← convTo c [[1, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 1]]; pure c)
+  [[1, 2, 3, 4] ++ zeros 8, zeros 5 ++ [1, 2, 3, 4] ++ zeros 3]
+-- 38. The buffer checks: 3 channels, and a sample rate that is not the context's: NotSupportedError.
+#guard (match (do
+    let c ← OfflineContext.new 1 8 4096.0 4
+    let (c, v) ← c.createConvolver
+    let b ← c.createBuffer 3 4 4096.0
+    c.setConvolverBuffer v (some b)) with | .error (.notSupported _) => true | _ => false)
+#guard (match (do
+    let c ← OfflineContext.new 1 8 4096.0 4
+    let (c, v) ← c.createConvolver
+    let b ← c.createBuffer 1 4 8192.0
+    c.setConvolverBuffer v (some b)) with | .error (.notSupported _) => true | _ => false)
+-- A second buffer and null are allowed; with null the output is silence.
+#guard chk (go 1 8 fun c => do
+    let (c, v) ← convTo c [[1]]
+    let b ← mkBuf c [[2]]
+    let c ← c.setConvolverBuffer v (some b)
+    c.setConvolverBuffer v none) [zeros 8]
+-- normalize true: the IR `[1]` at 4096 Hz has power 1, scale 0.00125 * 44100 / 4096.
+#guard chk (go 1 8 fun c => do let (c, _) ← convTo c [[1]] true; pure c)
+  [[1, 2, 3, 4].map (· * (0.00125 * 44100.0 / 4096.0)) ++ zeros 4]
 
 end Tests
 
