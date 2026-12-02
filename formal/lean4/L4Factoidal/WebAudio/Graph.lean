@@ -84,7 +84,7 @@ Stage B of https://github.com/danbri/factoidal-core/issues/1169 (audio in Foafna
 * `DelayNode` `maxDelayTime` and the rule that a delay in a cycle has a minimum of one render
   quantum are for the kernel stage, not for the order.
 * The kind table gives the number of inputs, outputs and parameters of the node types named in
-  `Kind`; `AudioWorkletNode`, `ConvolverNode`, `AnalyserNode`, `WaveShaperNode` and the others
+  `Kind`; `AudioWorkletNode`, `AnalyserNode`, `WaveShaperNode` and the others
   go through `Kind.other` with explicit numbers.
 * The `ChannelMerger`/`ChannelSplitter` counts are fixed at construction (`Kind.merger n`,
   `Kind.splitter n`); the specification's default of 6 is for the constructor, not here.
@@ -108,6 +108,7 @@ inductive Kind where
   | delay
   | biquad
   | stereoPanner
+  | convolver
   | splitter (outputs : Nat)
   | merger (inputs : Nat)
   | other (name : String) (inputs outputs params : Nat)
@@ -123,6 +124,7 @@ def Kind.numInputs : Kind → Nat
   | .delay => 1
   | .biquad => 1
   | .stereoPanner => 1
+  | .convolver => 1
   | .splitter _ => 1
   | .merger n => n
   | .other _ i _ _ => i
@@ -137,12 +139,14 @@ def Kind.numOutputs : Kind → Nat
   | .delay => 1
   | .biquad => 1
   | .stereoPanner => 1
+  | .convolver => 1
   | .splitter n => n
   | .merger _ => 1
   | .other _ _ o _ => o
 
 /-- Number of `AudioParam`s of the node: `gain`; `offset`; `frequency` and `detune`;
-`playbackRate` and `detune`; `delayTime`; `frequency`, `detune`, `Q` and `gain`; `pan`. -/
+`playbackRate` and `detune`; `delayTime`; `frequency`, `detune`, `Q` and `gain`; `pan`; none for
+`ConvolverNode`. -/
 def Kind.numParams : Kind → Nat
   | .destination => 0
   | .gain => 1
@@ -152,6 +156,7 @@ def Kind.numParams : Kind → Nat
   | .delay => 1
   | .biquad => 4
   | .stereoPanner => 1
+  | .convolver => 0
   | .splitter _ => 0
   | .merger _ => 0
   | .other _ _ _ p => p

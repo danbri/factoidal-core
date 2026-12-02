@@ -40,7 +40,8 @@ them (a source that is on a cycle with the reader is muted and contributes silen
 ## Node types with their own kernel file
 
 `Oscillator.lean` (`oscProcess`, `OscState`), `Filters.lean` (`biquadProcess`, `BiquadState`) and
-`Buffer.lean` (`Buffer.process`, `SourceConfig`, `SourceState`) are called by `runKernel` without
+`Buffer.lean` (`Buffer.process`, `SourceConfig`, `SourceState`) and `Convolver.lean`
+(`Convolver.process`, `Convolver.State`; no `AudioParam`, channel count 2, `clamped-max`) are called by `runKernel` without
 change. Their `AudioParam`s are the rows of `paramSpecs`: OscillatorNode `frequency` (default 440,
 -Nyquist to Nyquist) and `detune` (default 0, plus or minus 1200 log2 of the largest binary32
 value), both a-rate; BiquadFilterNode `frequency` (350, 0 to Nyquist), `detune`, `Q` (1, plus or
@@ -70,6 +71,7 @@ import L4Factoidal.WebAudio.Graph
 import L4Factoidal.WebAudio.Oscillator
 import L4Factoidal.WebAudio.Filters
 import L4Factoidal.WebAudio.Buffer
+import L4Factoidal.WebAudio.Convolver
 
 namespace L4Factoidal.WebAudio.Render
 
@@ -90,6 +92,7 @@ structure ChannelSettings where
 def chanDefaults (destChannels : Nat) : Graph.Kind → ChannelSettings
   | .destination => ⟨destChannels, .explicit, .speakers⟩
   | .stereoPanner => ⟨2, .clampedMax, .speakers⟩
+  | .convolver => ⟨2, .clampedMax, .speakers⟩
   | .splitter n => ⟨n, .explicit, .discrete⟩
   | .merger _ => ⟨1, .explicit, .speakers⟩
   | _ => ⟨2, .max, .speakers⟩
@@ -166,6 +169,8 @@ inductive KState where
   and whether `buffer` was set to a non-null value (a second non-null value is
   `InvalidStateError`). -/
   | buf (cfg : Buffer.SourceConfig) (s : Buffer.SourceState) (bufferSet : Bool)
+  /-- ConvolverNode (`Convolver.lean`): the prepared impulse response and the delay lines. -/
+  | conv (s : Convolver.State)
 
 /-- One node: channel settings, `AudioParam`s, kernel state. -/
 structure Node where
@@ -184,6 +189,7 @@ def Node.new (k : Graph.Kind) (destChannels : Nat) (sampleRate : Float)
       | .oscillator => .osc { sampleRate, type := .sine, wave := sineWave () }
       | .bufferSource => .buf {} { sampleRate } false
       | .biquad => .biquad { type := .lowpass, sampleRate }
+      | .convolver => .conv {}
       | _ => .none }
 
 /-! ## State of one context -/
@@ -371,6 +377,9 @@ def runKernel (n frame : Nat) (k : Graph.Kind) (cyc : Bool) (interp : Mix.Interp
     let r := Kernels.delayProcess n { s with minFrames := if cyc then n else 0, interp } inputs params
     (.delay r.1 md, r.2)
   | .stereoPanner, _ => (ks, (Kernels.panProcess n () inputs params).2)
+  | .convolver, .conv s =>
+    let r := Convolver.process n s inputs
+    (.conv r.1, r.2)
   | .splitter m, _ => (ks, (Kernels.splitProcess n m inputs params).2)
   | .merger m, _ => (ks, (Kernels.mergeProcess n m inputs params).2)
   | .destination, _ => (ks, #[])
