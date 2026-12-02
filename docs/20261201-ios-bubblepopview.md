@@ -244,7 +244,8 @@ renderer now resolves animated 2D SVG transforms through the existing
 CSS cascade, serialises its affine matrix for the SVG reader and keeps
 SVG presentation attributes where there is no supported animated winner.
 
-The original `foafnaut-ident/cut-paper/index.html` ran locally as the
+The original `foafnaut-ident/cut-paper/index.html` (in this repository as
+`tools/ios/pages/foafnaut-ident-cut-paper.html`) ran locally as the
 first document in BubblePopView on iPhone 17 Pro Simulator, iOS 27.2.
 The bundled page retained SHA-256
 `0a778c4f717d05ca96666ca0a0463683e8242f9bbea6a2fdf043e0e7c26cc492`.
