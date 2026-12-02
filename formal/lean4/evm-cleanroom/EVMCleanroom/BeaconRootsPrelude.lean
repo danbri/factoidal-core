@@ -660,4 +660,99 @@ theorem two_block_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
 
 #print axioms two_block_source
 
+/-- A replay item contains no caller-supplied parent authority. -/
+structure ReplayInput where
+  declared : Array UInt8
+  raw : Array UInt8
+  accounts : List WitnessAdmission.AccountInput
+  fuels : List Nat
+
+structure ReplayCursor where
+  header : Array UInt8
+  digest : Array UInt8
+  stateRoot : Option (Array UInt8)
+
+def nextReplayCursor (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (start : ReplayCursor) (input : ReplayInput)
+    (out : RawCancunChecked a c start.header start.digest input.declared input.raw input.accounts) :
+    ReplayCursor :=
+  ⟨out.wire.header, input.declared, some out.executed.body.block.checked.stateRoot⟩
+
+/-- Proof-only trace over the entire ordered input list. Intermediate checked
+results and their equations are erased by the native compiler. -/
+inductive ReplayTrace (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance) :
+    ReplayCursor → List ReplayInput → ReplayCursor → Prop where
+  | done (start : ReplayCursor) : ReplayTrace a c start [] start
+  | step {start finish : ReplayCursor} {rest : List ReplayInput}
+      (input : ReplayInput)
+      (out : RawCancunChecked a c start.header start.digest input.declared input.raw input.accounts)
+      (ran : runCancunBlock a c start.header start.digest input.declared input.raw
+        input.accounts input.fuels = .ok out)
+      (continuity : start.stateRoot = none ∨ start.stateRoot =
+        some (HeaderRLP.field out.executed.body.block.parentHeader.fields 3))
+      (tail : ReplayTrace a c (nextReplayCursor a c start input out) rest finish) :
+      ReplayTrace a c start (input :: rest) finish
+
+structure ReplayChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (start : ReplayCursor) (inputs : List ReplayInput) where
+  final : ReplayCursor
+  trace : ReplayTrace a c start inputs final
+
+inductive ReplayError where
+  | empty
+  | resourceLimit
+  | execution (index : Nat) (reason : RawCancunBlockError)
+  | continuity (index : Nat)
+
+def maxReplayBlocks : Nat := 16
+
+/-- At most fuel block calls and stack frames, with a fixed public bound of
+16. Every successful result covers the complete remaining list. -/
+private def runReplayAux (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance) :
+    (fuel index : Nat) → (start : ReplayCursor) → (inputs : List ReplayInput) →
+      Except ReplayError (ReplayChecked a c start inputs)
+  | _, _, start, [] => .ok ⟨start, .done start⟩
+  | 0, _, _, _ :: _ => .error .resourceLimit
+  | n + 1, index, start, input :: rest =>
+    match h : runCancunBlock a c start.header start.digest input.declared input.raw
+        input.accounts input.fuels with
+    | .error e => .error (.execution index e)
+    | .ok out =>
+      if hc : start.stateRoot = none ∨ start.stateRoot =
+          some (HeaderRLP.field out.executed.body.block.parentHeader.fields 3) then
+        match runReplayAux a c n (index + 1) (nextReplayCursor a c start input out) rest with
+        | .error e => .error e
+        | .ok tail => .ok ⟨tail.final, .step input out h hc tail.trace⟩
+      else .error (.continuity index)
+
+def runReplay (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent anchor : Array UInt8) (inputs : List ReplayInput) :
+    Except ReplayError (ReplayChecked a c ⟨parent, anchor, none⟩ inputs) :=
+  if inputs.length > maxReplayBlocks then .error .resourceLimit
+  else if inputs.isEmpty then .error .empty
+  else runReplayAux a c maxReplayBlocks 0 ⟨parent, anchor, none⟩ inputs
+
+/-- Kind: executable replay linkage.
+Says: every input in order has an actual successful runCancunBlock equation;
+the next cursor is derived from its checked output, and every later parent
+state root matches the prior computed root.
+Does not say: the external initial anchor is canonical or the fork complete. -/
+theorem replay_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent anchor : Array UInt8) (inputs : List ReplayInput)
+    (out : ReplayChecked a c ⟨parent, anchor, none⟩ inputs)
+    (_h : runReplay a c parent anchor inputs = .ok out) :
+    ReplayTrace a c ⟨parent, anchor, none⟩ inputs out.final := out.trace
+
+/-- Kind: local resource policy.
+Says: the public replay entry refuses a list above its fixed block bound.
+Does not say: such a chain is invalid under Ethereum consensus. -/
+theorem replay_limit (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent anchor : Array UInt8) (inputs : List ReplayInput)
+    (h : inputs.length > maxReplayBlocks) :
+    runReplay a c parent anchor inputs = .error .resourceLimit := by
+  simp only [runReplay, if_pos h]
+
+#print axioms replay_source
+#print axioms replay_limit
+
 end EVMCleanroom.BeaconRootsPrelude

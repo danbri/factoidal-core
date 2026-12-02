@@ -14,7 +14,8 @@ globals().update({name: g[name] for name in (
     'k', 'rlp', 'build', 'root', 'proof', 'storage', 'state_rows', 'be',
     'accounts', 'absent', 'base', 'post', 'ws', 'request', 'parent', 'child', 'empty', 'ec')})
 
-chain = sys.argv[1] == 'chain'
+replay = sys.argv[1] == 'replay'
+chain = sys.argv[1] == 'chain' or replay
 mode = 'no-code' if chain else sys.argv[1]
 assert mode in ('replace', 'insert', 'no-code', 'other-code')
 address = bytes.fromhex('000f3df6d732807ef1319fb7b8bb8522d0beac02')
@@ -90,6 +91,21 @@ if chain:
                      blockHash=k(rlp(nxt)).hex(), transactions=[], withdrawals=[],
                      accounts=[dict(address=str(int.from_bytes(address,'big')), codeHex='',
                                     accountProof=proof(r,k(address),nodes,None), storage=[])])
-    print(json.dumps(dict(first=request,second=successor),indent=2))
+    if replay:
+        third = list(nxt)
+        third[0] = k(rlp(nxt))
+        third[8] = be(int.from_bytes(nxt[8], 'big') + 1)
+        third[11] = be(int.from_bytes(nxt[11], 'big') + 12)
+        fee2 = int.from_bytes(nxt[15], 'big')
+        third[15] = be(fee2 - fee2 // 8)
+        third[18] = be(max(0, int.from_bytes(nxt[17], 'big') +
+                          int.from_bytes(nxt[18], 'big') - 3*131072))
+        third[19] = bytes.fromhex('21'*32)
+        last = dict(successor, parentHeader=[v.hex() for v in nxt],
+                    childHeader=[v.hex() for v in third],
+                    expectedParentHash=third[0].hex(), blockHash=k(rlp(third)).hex())
+        print(json.dumps(dict(first=request,second=successor,third=last),indent=2))
+    else:
+        print(json.dumps(dict(first=request,second=successor),indent=2))
 else:
     print(json.dumps(request,indent=2))

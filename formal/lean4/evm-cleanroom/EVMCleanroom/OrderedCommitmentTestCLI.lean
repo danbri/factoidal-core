@@ -356,6 +356,39 @@ private def twoBlockChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance
       ("firstReceipts", toJson out.first.executed.body.block.checked.execution.receipts.length),
       ("secondReceipts", toJson out.second.executed.body.block.checked.execution.receipts.length)]
 
+private def replayInput (value : Json) : Except String BeaconRootsPrelude.ReplayInput := do
+  let fs ← (← value.getObjVal? "transactionFuels").getArr?
+  if fs.size > TransactionList.maxTransactions then throw "transaction-list-resource-limit"
+  return { declared := ← hexField value "blockHash"
+           raw := ← hexField value "blockRlp"
+           accounts := ← (← arrayField value "accounts" CallTransaction.maxAccounts).mapM account
+           fuels := ← fs.toList.mapM decimalJSON }
+
+private def replayChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (value : Json) : Except String Json := do
+  if (← (← value.getObjVal? "schemaVersion").getNat?) != 9 then throw "schema"
+  let rows ← (← value.getObjVal? "blocks").getArr?
+  if rows.size > BeaconRootsPrelude.maxReplayBlocks then
+    return Json.mkObj [("status", .str "indeterminate"), ("reason", .str "replay-resource-limit")]
+  let parent ← hexField value "parentHeaderRlp"
+  let anchor ← hexField value "expectedParentHash"
+  let inputs ← rows.toList.mapM replayInput
+  match BeaconRootsPrelude.runReplay a c parent anchor inputs with
+  | .error .empty =>
+    return Json.mkObj [("status", .str "replay-input-refused"), ("reason", .str "empty-replay")]
+  | .error .resourceLimit =>
+    return Json.mkObj [("status", .str "indeterminate"), ("reason", .str "replay-resource-limit")]
+  | .error (.execution index e) =>
+    return Json.mkObj [("status", .str "replay-refused"), ("index", toJson index),
+      ("failure", ← fullBlockFailure e)]
+  | .error (.continuity index) =>
+    return Json.mkObj [("status", .str "indeterminate"), ("index", toJson index),
+      ("reason", .str "state-continuity")]
+  | .ok out =>
+    let some stateRoot := out.final.stateRoot | throw "missing replay result"
+    return Json.mkObj [("status", .str "replay-checked"), ("blocks", toJson inputs.length),
+      ("lastBlockHash", .str (hexBytes out.final.digest)), ("stateRoot", .str (hexBytes stateRoot))]
+
 /-- Test-only transport extraction; no envelope-validity verdict. -/
 private def rawTransactionsOnly (value : Json) : Except String Json := do
   let raw ← hexField value "transactionsRlp"
@@ -401,6 +434,7 @@ def cliMain (args : List String) : IO UInt32 := do
       else if mode == "--raw-transactions-beacon-prelude-joint" then rawTransactionsChecked a c value
       else if mode == "--full-cancun-block" then fullBlockChecked a c value
       else if mode == "--two-cancun-blocks" then twoBlockChecked a c value
+      else if mode == "--replay-cancun-blocks" then replayChecked a c value
       else if mode == "--raw-transaction-list" then rawTransactionsOnly value
       else if mode == "--root" then rootOnly a value else .error "unknown test mode"
     match result with

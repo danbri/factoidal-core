@@ -322,6 +322,63 @@ try {
   refusePair(mutatedSecond(0,'00'.repeat(32)),'second-refused','header-pair-refused');
   refusePair(mutatedSecond(3,'00'.repeat(32)),'second-refused','stateRootMismatch');
   assert.equal(pairControls,5);
+  const replayFixture=fixture('replay');
+  assert.deepEqual(replayFixture.first,chain.first);
+  assert.deepEqual(replayFixture.second,chain.second);
+  const third=fullRequest(replayFixture.third);
+  const thirdStandalone=run(fullMode,third);
+  assert.equal(thirdStandalone.status,'beacon-prelude-withdrawals-bound-checked');
+  for(const [name,index] of fields)
+    assert.equal(hex(bytes(thirdStandalone[name])),replayFixture.third.childHeader[index],name);
+  assert.equal(thirdStandalone.receipts,0);
+  const replayMode='--replay-cancun-blocks';
+  const requests=[pair.first,pair.second,third];
+  const replayRequest=blocks=>({schemaVersion:9,parentHeaderRlp:pair.first.parentHeaderRlp,
+    expectedParentHash:pair.first.expectedParentHash,blocks});
+  const standalones=[firstStandalone,secondStandalone,thirdStandalone];
+  let replayChecked=0,replayControls=0;
+  for(let n=1;n<=3;n++) {
+    assert.deepEqual(run(replayMode,replayRequest(requests.slice(0,n))),{
+      status:'replay-checked',blocks:n,lastBlockHash:requests[n-1].blockHash,
+      stateRoot:standalones[n-1].stateRoot});
+    replayChecked++;
+  }
+  const conflictingReplay=structuredClone(requests);
+  for(const q of conflictingReplay.slice(1)) {
+    q.parentHeaderRlp='80'; q.expectedParentHash='00'.repeat(32);
+  }
+  assert.deepEqual(run(replayMode,replayRequest(conflictingReplay)),
+    run(replayMode,replayRequest(requests)));
+  function refuseReplay(blocks,index,reason,status) {
+    const result=run(replayMode,replayRequest(blocks));
+    assert.equal(result.status,'replay-refused',JSON.stringify(result));
+    assert.equal(result.index,index,JSON.stringify(result));
+    if(reason) assert.equal(result.failure.reason,reason,JSON.stringify(result));
+    if(status) assert.equal(result.failure.status,status,JSON.stringify(result));
+    assert(!Object.hasOwn(result,'stateRoot'));
+    assert(!Object.hasOwn(result,'lastBlockHash'));
+    replayControls++;
+  }
+  const badThird=structuredClone(requests); badThird[2].accounts=[];
+  refuseReplay(badThird,2,'beacon-roots-account-unavailable');
+  const staleThird=structuredClone(requests);
+  staleThird[2].accounts=chain.first.accounts.filter(a=>a.address===addr);
+  refuseReplay(staleThird,2,null,'indeterminate');
+  const wrongFirst=structuredClone(badThird); wrongFirst[0].blockHash='00'.repeat(32);
+  refuseReplay(wrongFirst,0,'hashMismatch');
+  for(const [field,reason] of [[0,'header-pair-refused'],[3,'stateRootMismatch']]) {
+    const mutated=structuredClone(replayFixture.third);
+    mutated.childHeader[field]='00'.repeat(32);
+    mutated.blockHash=hex(keccak(RLP.encode(mutated.childHeader.map(bytes))));
+    refuseReplay([pair.first,pair.second,fullRequest(mutated)],2,reason);
+  }
+  assert.deepEqual(run(replayMode,replayRequest([])),
+    {status:'replay-input-refused',reason:'empty-replay'});
+  replayControls++;
+  assert.deepEqual(run(replayMode,replayRequest(Array.from({length:17},()=>({})))),
+    {status:'indeterminate',reason:'replay-resource-limit'});
+  replayControls++;
+  assert.equal(replayChecked,3); assert.equal(replayControls,7);
   assert.equal(controls,5);
-  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockConflictingFieldsIgnored:1,fixtures}));
+  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,fixtures}));
 } finally {rmSync(dir,{recursive:true,force:true});}
