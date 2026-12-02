@@ -75,6 +75,48 @@ private def withdrawal (value : Json) : Except String JointCommitments.Withdrawa
     address := ← hexField value "addressHex"
     amount := ← decimalField value "amount" }
 
+private def jointFailure (e : JointCommitments.BlockHashRefusal) : Except String Json := do
+  match e with
+  | .withdrawalShape =>
+    return Json.mkObj [("status", .str "withdrawal-refused"), ("reason", .str "withdrawalShape")]
+  | (.withdrawalRoot _) =>
+    return Json.mkObj [("status", .str "indeterminate"), ("reason", .str "withdrawalRootUnavailable")]
+  | .withdrawalRootMismatch =>
+    return Json.mkObj [("status", .str "withdrawal-refused"), ("reason", .str "withdrawalRootMismatch")]
+  | .withdrawalStateUnavailable =>
+    return Json.mkObj [("status", .str "indeterminate"), ("reason", .str "withdrawalStateUnavailable")]
+  | .parentHashWidth =>
+    return Json.mkObj [("status", .str "parent-anchor-refused"), ("reason", .str "parentHashWidth")]
+  | .parentHashMismatch =>
+    return Json.mkObj [("status", .str "parent-anchor-refused"), ("reason", .str "parentHashMismatch")]
+  | (.parentHeader _) =>
+    return Json.mkObj [("status", .str "parent-anchor-refused"), ("reason", .str "parentHeader")]
+  | .hashWidth =>
+    return Json.mkObj [("status", .str "block-hash-refused"), ("reason", .str "hashWidth")]
+  | .hashMismatch =>
+    return Json.mkObj [("status", .str "block-hash-refused"), ("reason", .str "hashMismatch")]
+  | (.header _) =>
+    return Json.mkObj [("status", .str "header-encoding-refused")]
+  | (.postMerge .parentConstants) =>
+    return Json.mkObj [("status", .str "header-constant-refused"), ("reason", .str "parentConstants")]
+  | (.postMerge .childConstants) =>
+    return Json.mkObj [("status", .str "header-constant-refused"), ("reason", .str "childConstants")]
+  | (.postMerge (.joint (.prior (.rejected index why)))) =>
+    return Json.mkObj [("status", .str "rejected"), ("index", (index.map toJson).getD .null),
+      ("reason", .str why)]
+  | (.postMerge (.joint (.prior (.indeterminate index why)))) =>
+    let fields := match why with
+      | .frame error => transactionErrorFields error
+      | .invalidWitness => [("reason", Json.str "invalidWitness")]
+      | .unsupported message => [("reason", Json.str message)]
+    return Json.mkObj ([("status", .str "indeterminate"), ("index", (index.map toJson).getD .null)] ++ fields)
+  | (.postMerge (.joint (.prior (.accepted _)))) => throw "unexpected accepted prior refusal"
+  | (.postMerge (.joint (.projection e))) =>
+    return Json.mkObj [("status", .str "projectionRefused"), ("reason", .str (projectionLabel e))]
+  | (.postMerge (.joint (.ordered e))) => return failJSON e
+  | (.postMerge (.joint .stateRootMismatch)) =>
+    return Json.mkObj [("status", .str "commitment-refused"), ("reason", .str "stateRootMismatch")]
+
 private def jointChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance) (value : Json)
     (postMerge : Bool := false) (blockHash : Bool := false) (parentBound : Bool := false) (withdrawalsBound : Bool := false) : Except String Json := do
   let (parent, child, accounts, entries) ← parseRequest value
@@ -106,50 +148,28 @@ private def jointChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance) (
       | .ok out => .ok out
       | .error e => .error (.postMerge (.joint e))
   match result with
-  | .error .withdrawalShape =>
-    return Json.mkObj [("status", .str "withdrawal-refused"), ("reason", .str "withdrawalShape")]
-  | .error (.withdrawalRoot _) =>
-    return Json.mkObj [("status", .str "indeterminate"), ("reason", .str "withdrawalRootUnavailable")]
-  | .error .withdrawalRootMismatch =>
-    return Json.mkObj [("status", .str "withdrawal-refused"), ("reason", .str "withdrawalRootMismatch")]
-  | .error .withdrawalStateUnavailable =>
-    return Json.mkObj [("status", .str "indeterminate"), ("reason", .str "withdrawalStateUnavailable")]
-  | .error .parentHashWidth =>
-    return Json.mkObj [("status", .str "parent-anchor-refused"), ("reason", .str "parentHashWidth")]
-  | .error .parentHashMismatch =>
-    return Json.mkObj [("status", .str "parent-anchor-refused"), ("reason", .str "parentHashMismatch")]
-  | .error (.parentHeader _) =>
-    return Json.mkObj [("status", .str "parent-anchor-refused"), ("reason", .str "parentHeader")]
-  | .error .hashWidth =>
-    return Json.mkObj [("status", .str "block-hash-refused"), ("reason", .str "hashWidth")]
-  | .error .hashMismatch =>
-    return Json.mkObj [("status", .str "block-hash-refused"), ("reason", .str "hashMismatch")]
-  | .error (.header _) =>
-    return Json.mkObj [("status", .str "header-encoding-refused")]
-  | .error (.postMerge .parentConstants) =>
-    return Json.mkObj [("status", .str "header-constant-refused"), ("reason", .str "parentConstants")]
-  | .error (.postMerge .childConstants) =>
-    return Json.mkObj [("status", .str "header-constant-refused"), ("reason", .str "childConstants")]
-  | .error (.postMerge (.joint (.prior (.rejected index why)))) =>
-    return Json.mkObj [("status", .str "rejected"), ("index", (index.map toJson).getD .null),
-      ("reason", .str why)]
-  | .error (.postMerge (.joint (.prior (.indeterminate index why)))) =>
-    let fields := match why with
-      | .frame error => transactionErrorFields error
-      | .invalidWitness => [("reason", Json.str "invalidWitness")]
-      | .unsupported message => [("reason", Json.str message)]
-    return Json.mkObj ([("status", .str "indeterminate"), ("index", (index.map toJson).getD .null)] ++ fields)
-  | .error (.postMerge (.joint (.prior (.accepted _)))) => throw "unexpected accepted prior refusal"
-  | .error (.postMerge (.joint (.projection e))) =>
-    return Json.mkObj [("status", .str "projectionRefused"), ("reason", .str (projectionLabel e))]
-  | .error (.postMerge (.joint (.ordered e))) => return failJSON e
-  | .error (.postMerge (.joint .stateRootMismatch)) =>
-    return Json.mkObj [("status", .str "commitment-refused"), ("reason", .str "stateRootMismatch")]
+  | .error e => jointFailure e
   | .ok out => return Json.mkObj [("status", .str (if withdrawalsBound then "empty-withdrawals-bound-checked" else if parentBound then "parent-bound-block-hash-checked" else if blockHash then "block-hash-checked" else if postMerge then "post-merge-constants-checked" else "joint-commitment-checked")),
       ("stateRoot", .str (hexBytes out.stateRoot)),
       ("transactionRoot", .str (hexBytes out.roots.transactions)),
       ("receiptsRoot", .str (hexBytes out.roots.receipts)),
       ("logsBloom", .str (hexBytes out.roots.logsBloom)),
+      ("receipts", toJson out.execution.receipts.length)]
+
+private def settledChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance) (value : Json) :
+    Except String Json := do
+  let (parent, child, accounts, entries) ← parseRequest value
+  let declared ← hexField value "blockHash"
+  let anchor ← hexField value "expectedParentHash"
+  let ws ← (← arrayField value "withdrawals" TransactionList.maxTransactions).mapM withdrawal
+  match JointCommitments.runSettledWithdrawalsBound a c parent child anchor declared accounts entries ws with
+  | .error e => jointFailure e
+  | .ok out => return Json.mkObj [("status", .str "settled-withdrawals-bound-checked"),
+      ("stateRoot", .str (hexBytes out.stateRoot)),
+      ("transactionRoot", .str (hexBytes out.roots.transactions)),
+      ("receiptsRoot", .str (hexBytes out.roots.receipts)),
+      ("logsBloom", .str (hexBytes out.roots.logsBloom)),
+      ("withdrawalsRoot", .str (hexBytes out.withdrawal)),
       ("receipts", toJson out.execution.receipts.length)]
 
 private def rootOnly (a : Keccak.Acceptance) (value : Json) : Except String Json := do
@@ -177,6 +197,7 @@ def cliMain (args : List String) : IO UInt32 := do
       else if mode == "--block-hash-joint" then jointChecked a c value true true
       else if mode == "--parent-bound-joint" then jointChecked a c value true true true
       else if mode == "--withdrawals-bound-joint" then jointChecked a c value true true true true
+      else if mode == "--settled-withdrawals-joint" then settledChecked a c value
       else if mode == "--root" then rootOnly a value else .error "unknown test mode"
     match result with
     | .ok out => IO.println out.compress; return 0
