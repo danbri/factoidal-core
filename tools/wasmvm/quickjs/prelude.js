@@ -5559,7 +5559,7 @@
   // and releases the rule (WebScripts.performInput, WebAudio.Api.activate); no code here can.
   //
   // What this section does not do, each with the issue that tracks it:
-  //  - The nodes that the engine cannot render (Analyser, Convolver, DynamicsCompressor, IIRFilter,
+  //  - The nodes that the engine cannot render (Analyser, DynamicsCompressor, IIRFilter,
   //    Panner, WaveShaper, ScriptProcessor, the MediaElement and MediaStream nodes, AudioWorklet and
   //    AudioListener) exist as interface objects; their constructors and factory methods throw
   //    NotSupportedError. Nothing here fakes their behaviour.
@@ -5746,6 +5746,7 @@
       switch (kind) {
         case 'destination': return { count: cs.channels, mode: 'explicit', interp: 'speakers' };
         case 'stereoPanner': return { count: 2, mode: 'clamped-max', interp: 'speakers' };
+        case 'convolver': return { count: 2, mode: 'clamped-max', interp: 'speakers' };
         case 'channelSplitter': return { count: Number(createArgs[0] ?? 6), mode: 'explicit', interp: 'discrete' };
         case 'channelMerger': return { count: 1, mode: 'explicit', interp: 'speakers' };
         default: return { count: 2, mode: 'max', interp: 'speakers' };
@@ -5790,6 +5791,14 @@
       if (b === null) ask(184, [st.cs.id, st.id, '', ''], 'AudioBufferSourceNode.buffer');
       else if (st.startCalled) { ask(184, [st.cs.id, st.id, '', b.numberOfChannels, b.length, f64(b.sampleRate), ...bufferData(b)], 'AudioBufferSourceNode.buffer'); st.buffer = b; detachData(b); return; }
       else ask(184, [st.cs.id, st.id, '2', b.numberOfChannels, b.length, f64(b.sampleRate)], 'AudioBufferSourceNode.buffer');
+      st.buffer = b;
+    };
+    // The buffer setter of a ConvolverNode (op 184 on a convolver): the checks (1, 2 or 4 channels, the
+    // context's sample rate: NotSupportedError) and the kernel are Lean's; the content is acquired at
+    // once (the samples are sent now, and the buffer gets fresh copies for the next getChannelData()).
+    const setConvolverBuffer = (st, b) => {
+      if (b === null) ask(184, [st.cs.id, st.id, '', ''], 'ConvolverNode.buffer');
+      else { ask(184, [st.cs.id, st.id, '', b.numberOfChannels, b.length, f64(b.sampleRate), ...bufferData(b)], 'ConvolverNode.buffer'); detachData(b); }
       st.buffer = b;
     };
     const waveBytes = w => [w.real === null ? '-' : u8(w.real), w.imag === null ? '-' : u8(w.imag), w.disable ? '1' : '0'];
@@ -6010,6 +6019,18 @@
         super(SECRET, nodeState('StereoPannerNode', args, { dict: 'StereoPannerOptions', kind: 'stereoPanner', init: (st, o) => paramOpts(st, o, 'StereoPannerOptions', ['pan']) }));
       }
     }
+    // ConvolverNode constructor: normalize is the inverse of disableNormalization, then the buffer (so
+    // that it is normalized as normalize says), then the channel options (nodeState applies those
+    // first; only the order of the errors differs).
+    class ConvolverNode extends AudioNode {
+      constructor(...args) {
+        super(SECRET, nodeState('ConvolverNode', args, { dict: 'ConvolverOptions', kind: 'convolver', init: (st, o) => {
+          st.normalize = !o.disableNormalization;
+          if (!st.normalize) attrSet(st, 'normalize', '0');
+          if (o.buffer !== null && o.buffer !== undefined) setConvolverBuffer(st, brandOf(o.buffer, 'AudioBuffer'));
+        } }));
+      }
+    }
     class ChannelSplitterNode extends AudioNode {
       constructor(...args) {
         super(SECRET, nodeState('ChannelSplitterNode', args, { dict: 'ChannelSplitterOptions', kind: 'channelSplitter', create: o => [String(o.numberOfOutputs)] }));
@@ -6034,7 +6055,7 @@
     }
     Object.assign(classes, { BaseAudioContext, AudioContext, OfflineAudioContext, OfflineAudioCompletionEvent, AudioProcessingEvent, AudioBuffer, AudioParam,
       AudioNode, AudioScheduledSourceNode, AudioDestinationNode, GainNode, ConstantSourceNode, OscillatorNode, BiquadFilterNode,
-      AudioBufferSourceNode, DelayNode, StereoPannerNode, ChannelSplitterNode, ChannelMergerNode, PeriodicWave });
+      AudioBufferSourceNode, DelayNode, StereoPannerNode, ConvolverNode, ChannelSplitterNode, ChannelMergerNode, PeriodicWave });
     // The interfaces the engine cannot render (header of this section): the interface object, and a
     // constructor that throws.
     const parentClass = name => { const p = ifaces[name].parent; return p === '' ? null : classes[p] ?? (p === 'Worklet' ? globalThis.Worklet : undefined) ?? null; };
@@ -6092,6 +6113,12 @@
         if (b === undefined) throw new TypeError("Failed to set the 'buffer' property on 'AudioBufferSourceNode': The provided value is not of type 'AudioBuffer'.");
         setBufferOf(s, b);
       } },
+      'ConvolverNode.buffer': { get: s => s.buffer === null ? null : s.buffer.self, set: (s, v) => {
+        const b = v === null || v === undefined ? null : brandOf(v, 'AudioBuffer');
+        if (b === undefined) throw new TypeError("Failed to set the 'buffer' property on 'ConvolverNode': The provided value is not of type 'AudioBuffer'.");
+        setConvolverBuffer(s, b);
+      } },
+      'ConvolverNode.normalize': { get: s => s.normalize, set: (s, v) => { attrSet(s, 'normalize', v ? '1' : '0'); s.normalize = !!v; } },
       'AudioBufferSourceNode.loop': { get: s => s.loop, set: (s, v) => { attrSet(s, 'loop', v ? '1' : '0'); s.loop = !!v; } },
       'AudioBufferSourceNode.loopStart': { get: s => s.loopStart, set: (s, v) => { const x = toDouble(v, 'loopStart'); ask(183, [s.cs.id, s.id, 'loopStart', f64(x)], 'AudioBufferSourceNode.loopStart'); s.loopStart = x; } },
       'AudioBufferSourceNode.loopEnd': { get: s => s.loopEnd, set: (s, v) => { const x = toDouble(v, 'loopEnd'); ask(183, [s.cs.id, s.id, 'loopEnd', f64(x)], 'AudioBufferSourceNode.loopEnd'); s.loopEnd = x; } },
@@ -6177,6 +6204,7 @@
       'BaseAudioContext.createGain': (s, a, self) => new GainNode(self),
       'BaseAudioContext.createOscillator': (s, a, self) => new OscillatorNode(self),
       'BaseAudioContext.createStereoPanner': (s, a, self) => new StereoPannerNode(self),
+      'BaseAudioContext.createConvolver': (s, a, self) => new ConvolverNode(self),
       'BaseAudioContext.createBiquadFilter': (s, a, self) => new BiquadFilterNode(self),
       'BaseAudioContext.createPeriodicWave': (s, a, self) => {
         const what = "Failed to execute 'createPeriodicWave' on 'BaseAudioContext'";
