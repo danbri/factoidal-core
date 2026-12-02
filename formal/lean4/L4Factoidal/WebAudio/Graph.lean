@@ -1,3 +1,5 @@
+import Std.Data.HashSet
+
 /-!
 # Web Audio API: the audio graph and the processing order
 
@@ -183,7 +185,7 @@ inductive Step where
   | node (id : NodeId)
   | delayWrite (id : NodeId)
   | delayRead (id : NodeId)
-  deriving DecidableEq, Repr
+  deriving DecidableEq, Repr, Hashable
 
 /-- The node a step belongs to. -/
 def Step.nodeId : Step → NodeId
@@ -1230,6 +1232,123 @@ theorem addNode_wellFormed (g : Graph) (k : Kind) (hwf : WellFormed g) :
     rw [Array.size_push]
     exact ⟨Nat.lt_succ_of_lt h1, Nat.lt_succ_of_lt h2⟩
 
+/-! ## `order` with fewer steps of work, for a graph with no cycle (`orderFast`)
+
+`order` is written to be proved, and its cost grows fast with the number of nodes: a search from
+every node for a cycle through it (`mutedIds`, with `mutedNodes` computed again for each node),
+and Kahn's loop that looks for each placed step in a list. A real-time context with 80 nodes took
+4 s to apply the messages of one page turn, because `Render.Plan.of` ran after each of them (issue
+1169 of danbri/factoidal-core, plan section 13).
+
+`orderFast g` gives the same value (`orderFast_eq`). It ranks the nodes with Kahn's algorithm on
+arrays (`depRanks`, not proved) and checks the ranks: when every connection goes from a lower rank
+to a higher one (`rankedBy`), no node is on a cycle (`path_rank`), so no node is muted
+(`muted_on_graph_cycle`); then the steps are those of `kahn`, computed with the placed steps also
+in a hash set (`kahnSet_eq`). A graph that fails the check (a cycle, or an id outside the graph)
+takes `order`. -/
+
+/-- Kahn's loop of `kahn`, with the placed steps also in `placed` (a hash set), so that "is it
+placed" is one hash lookup. A tail call on the fuel. -/
+def kahnSet (preds : Step → List Step) : Nat → List Step → List Step → Std.HashSet Step → List Step
+  | 0, _, acc, _ => acc
+  | f + 1, rem, acc, placed =>
+    match rem.find? (fun v => !placed.contains v && (preds v).all (fun p => placed.contains p)) with
+    | none => acc
+    | some v => kahnSet preds f (rem.filter (fun w => w != v)) (acc ++ [v]) (placed.insert v)
+
+/-- Says: `kahnSet` lists the steps that `kahn` lists, in the same order, when `placed` holds the
+steps of `acc`. Does not say: anything about the cost. -/
+theorem kahnSet_eq (preds : Step → List Step) : ∀ (f : Nat) (rem acc : List Step)
+    (placed : Std.HashSet Step), (∀ x, placed.contains x = acc.contains x) →
+    kahnSet preds f rem acc placed = kahn preds f rem acc := by
+  intro f
+  induction f with
+  | zero => intro rem acc placed _; rfl
+  | succ f ih =>
+    intro rem acc placed h
+    have hp : (fun v => !placed.contains v && (preds v).all (fun p => placed.contains p)) =
+        (fun v => !acc.contains v && (preds v).all (fun p => acc.contains p)) := by
+      funext v; simp only [h]
+    simp only [kahnSet, kahn, hp]
+    split
+    · rfl
+    · rename_i v _
+      apply ih
+      intro x
+      rw [Std.HashSet.contains_insert, h, List.contains_append, List.contains_cons, List.contains_nil,
+        Bool.or_false, Bool.or_comm]
+      cases hx : (v == x) <;> cases hx' : (x == v) <;> simp_all [beq_iff_eq]
+
+/-- Ranks of the nodes `0` to `n - 1`: the position of each in an order found by Kahn's algorithm
+on the edges `es` (arrays of successors and of counts of predecessors). A node on a cycle, or after
+one, keeps rank 0. Not proved: the ranks are checked (`rankedBy`) before they are used. -/
+def depRanks (n : Nat) (es : List (NodeId × NodeId)) : Array Nat := Id.run do
+  let mut outs : Array (Array Nat) := Array.replicate n #[]
+  let mut indeg : Array Nat := Array.replicate n 0
+  for e in es do
+    if e.1 < n && e.2 < n then
+      outs := outs.modify e.1 (·.push e.2)
+      indeg := indeg.modify e.2 (· + 1)
+  let mut queue : Array Nat := Array.mkEmpty n
+  for i in [0:n] do
+    if indeg.getD i 0 == 0 then queue := queue.push i
+  let mut rank : Array Nat := Array.replicate n 0
+  let mut head := 0
+  for _ in [0:n] do
+    if head < queue.size then
+      let v := queue.getD head 0
+      rank := rank.set! v head
+      head := head + 1
+      for w in outs.getD v #[] do
+        let d := indeg.getD w 0 - 1
+        indeg := indeg.set! w d
+        if d == 0 then queue := queue.push w
+  return rank
+
+/-- Every edge of `es` goes from a node of lower rank to a node of higher rank. -/
+def rankedBy (r : Array Nat) (es : List (NodeId × NodeId)) : Bool :=
+  es.all (fun e => r.getD e.1 0 < r.getD e.2 0)
+
+/-- Says: along a path of edges that all go up in rank, the rank goes up. So a graph whose edges
+are `rankedBy` some ranks has no cycle. Does not say: that `depRanks` gives such ranks. -/
+theorem path_rank {r : Array Nat} {es : List (NodeId × NodeId)} (h : rankedBy r es = true)
+    {a b : NodeId} (p : Path es a b) : r.getD a 0 < r.getD b 0 := by
+  have he : ∀ e ∈ es, r.getD e.1 0 < r.getD e.2 0 := by
+    intro e he
+    have := List.all_eq_true.mp h e he
+    simpa using this
+  induction p with
+  | edge hm => exact he _ hm
+  | step hm _ ih => exact Nat.lt_trans (he _ hm) ih
+
+/-- `order g`, with less work when the ranks of `depRanks` show that `g` has no cycle. -/
+def orderFast (g : Graph) : Order :=
+  if rankedBy (depRanks g.kinds.size (depEdges g)) (depEdges g) then
+    let vs := nodeSteps g
+    { steps := kahnSet (predsOf (stepEdges g)) vs.length vs [] {}, muted := [] }
+  else order g
+
+/-- Says: `orderFast g` is `order g`. Does not say: when it is faster (only when the check of the
+ranks passes). -/
+theorem orderFast_eq (g : Graph) : orderFast g = order g := by
+  unfold orderFast
+  split
+  · rename_i h
+    have hm : mutedIds g = [] := by
+      apply List.eq_nil_iff_forall_not_mem.mpr
+      intro i hi
+      have hp := muted_on_graph_cycle g (i := i) (by simpa [order] using hi)
+      exact Nat.lt_irrefl _ (path_rank h hp)
+    have hl : ∀ es : List (Step × Step), liveEdges [] es = es := by
+      intro es; simp [liveEdges, isMuted]
+    have hv : ∀ vs : List Step, liveVerts [] vs = vs := by
+      intro vs; simp [liveVerts, isMuted]
+    simp only [order, hm, hl, hv]
+    rw [kahnSet_eq]
+    intro x
+    simp
+  · rfl
+
 /-! ## Tests -/
 
 namespace Tests
@@ -1451,6 +1570,21 @@ open Step Kind
     | .ok g => (order g).steps == [node 0, node 1, node 2]
     | .error _ => false
   | .error _ => false
+
+-- 31. `orderFast` gives `order`'s value on graphs with and without cycles, and on a fan-in of 40
+-- voices (each an oscillator through its own gain into a bus) whose steps are in index order.
+#guard [mk [oscillator, gain, destination] [(0,0,1,0), (1,0,2,0)],
+        mk [destination, gain, oscillator] [(2,0,1,0), (1,0,0,0)],
+        mk [gain, constantSource, destination] [(0,0,2,0)] [(1,0,0,0)],
+        mk [gain, delay, destination, oscillator] [(3,0,0,0), (0,0,1,0), (1,0,0,0), (0,0,2,0)],
+        mk [gain, gain, gain] [(0,0,1,0), (1,0,2,0), (2,0,0,0)],
+        mk [gain, gain] [(1,0,0,0)] [(0,0,1,0)],
+        mk [oscillator, gain] [(0,0,5,0)], Graph.empty].all fun g => orderFast g == order g
+#guard
+  let ks := [destination, gain] ++ (List.range 40).flatMap (fun _ => [oscillator, gain])
+  let es := (1,0,0,0) :: (List.range 40).flatMap (fun k => [(2 + 2 * k, 0, 3 + 2 * k, 0), (3 + 2 * k, 0, 1, 0)])
+  let g := mk ks es
+  orderFast g == order g && (orderFast g).steps.length == 82
 
 end Tests
 

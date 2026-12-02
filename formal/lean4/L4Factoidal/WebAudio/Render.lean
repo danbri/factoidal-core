@@ -222,11 +222,18 @@ structure Plan where
   muted : List Nat
   cycleDelay : Array Bool
 
-/-- The plan of a graph (`Graph.order`). -/
+/-- The plan of a graph (`Graph.order`, computed by `Graph.orderFast`, which gives the same
+value: `Plan.of_order`). -/
 def Plan.of (g : Graph.Graph) : Plan :=
-  let o := Graph.order g
+  let o := Graph.orderFast g
   { steps := o.steps, muted := o.muted
     cycleDelay := (Array.range g.kinds.size).map (fun i => Graph.isCycleDelay g i) }
+
+/-- Says: the steps and the muted nodes of the plan are those of `Graph.order`. Does not say:
+anything about the cost of computing them. -/
+theorem Plan.of_order (g : Graph.Graph) :
+    (Plan.of g).steps = (Graph.order g).steps ∧ (Plan.of g).muted = (Graph.order g).muted := by
+  simp [Plan.of, Graph.orderFast_eq]
 
 /-! ## Values of one quantum -/
 
