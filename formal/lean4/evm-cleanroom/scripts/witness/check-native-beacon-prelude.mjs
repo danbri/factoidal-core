@@ -82,6 +82,40 @@ function refuseBody(r,status,reason) {
   for(const [f] of fields) assert(!Object.hasOwn(result,f),f);
   bodyControls++;
 }
+const txMode='--raw-transactions-beacon-prelude-joint';
+const extractionMode='--raw-transaction-list';
+function txRequest(r) {
+  const out=bodyRequest(r);
+  out.schemaVersion=6;
+  out.transactionsRlp=hex(RLP.encode(r.transactions.map(t=>{
+    const b=bytes(t.rawHex); return b[0]>=192?RLP.decode(b):b;
+  })));
+  out.transactionFuels=r.transactions.map(t=>String(t.fuel));
+  delete out.transactions;
+  return out;
+}
+let txChecked=0,txControls=0,txExtracted=0;
+function checkTx(r) {
+  const expected=run(bodyMode,bodyRequest(r));
+  assert.equal(expected.status,'beacon-prelude-withdrawals-bound-checked');
+  assert.deepEqual(run(txMode,txRequest(r)),expected);
+  txChecked++;
+}
+function refuseTx(r,status,reason) {
+  const result=run(txMode,r);
+  assert.equal(result.status,status,JSON.stringify(result));
+  if(reason) assert.equal(result.reason,reason,JSON.stringify(result));
+  for(const [f] of fields) assert(!Object.hasOwn(result,f),f);
+  txControls++;
+}
+function checkExtraction(rows,expected) {
+  const fuels=rows.map((_,i)=>String(i+1));
+  const result=run(extractionMode,{transactionsRlp:hex(RLP.encode(rows)),transactionFuels:fuels});
+  assert.equal(result.status,'transaction-list-extracted',JSON.stringify(result));
+  assert.deepEqual(result.rawEntries.map(x=>hex(bytes(x))),expected);
+  assert.deepEqual(result.fuels,fuels);
+  txExtracted++;
+}
 let controls=0;
 function refuse(m,r,status,reason) {
   const result=run(m,r);
@@ -143,6 +177,38 @@ try {
   bodyConflicting.withdrawals=[];
   assert.deepEqual(run(bodyMode,bodyConflicting),run(rawMode,rawRequest(replacement)));
   assert.equal(bodyChecked,3); assert.equal(bodyControls,10);
+  for(const positive of [replacement,insertion,noCode]) checkTx(positive);
+  const txConflicting=txRequest(replacement);
+  txConflicting.transactions=[];
+  assert.deepEqual(run(txMode,txConflicting),run(bodyMode,bodyRequest(replacement)));
+  const txTrailing=txRequest(replacement);
+  txTrailing.transactionsRlp+='80';
+  refuseTx(txTrailing,'transaction-wire-refused','transaction-list-rlp:trailing bytes');
+  const txOuter=txRequest(replacement);
+  txOuter.transactionsRlp='80';
+  refuseTx(txOuter,'transaction-wire-refused','transaction-list-rlp:expected list');
+  const txWrapped=txRequest(replacement);
+  txWrapped.transactionsRlp=hex(RLP.encode([bytes('c180')]));
+  refuseTx(txWrapped,'transaction-wire-refused');
+  const txUnknown=txRequest(replacement);
+  txUnknown.transactionsRlp=hex(RLP.encode([bytes('04c0')]));
+  refuseTx(txUnknown,'indeterminate','transaction-list-type-unavailable');
+  const txFuel=txRequest(replacement);
+  txFuel.transactionFuels=[];
+  refuseTx(txFuel,'indeterminate','transaction-list-fuel-count');
+  const txCount=txRequest(replacement);
+  txCount.transactionsRlp=hex(RLP.encode(Array.from({length:257},()=>bytes('03c0'))));
+  refuseTx(txCount,'indeterminate','transaction-list-resource-limit');
+  const txFuelLimit=txRequest(replacement);
+  txFuelLimit.transactionFuels=['1000001'];
+  refuseTx(txFuelLimit,'indeterminate','transaction-list-resource-limit');
+  // These are extraction cases only: no signed-envelope validity is asserted.
+  checkExtraction([],[]);
+  const mixed=[[bytes('01')],bytes('01c0'),bytes('02c0'),bytes('03c0')];
+  checkExtraction(mixed,['c101','01c0','02c0','03c0']);
+  const large='03'+'00'.repeat(5000);
+  checkExtraction([bytes(large)],[large]);
+  assert.equal(txChecked,3); assert.equal(txControls,7); assert.equal(txExtracted,3);
   refuse(mode,fixture('other-code'),'indeterminate','beacon-roots-code-unavailable');
   refuse('--settled-withdrawals-joint',replacement,'commitment-refused','stateRootMismatch');
   const missing=structuredClone(replacement);
@@ -156,5 +222,5 @@ try {
   altered.blockHash=hex(keccak(RLP.encode(altered.childHeader.map(bytes))));
   refuse(mode,altered,'commitment-refused','stateRootMismatch');
   assert.equal(controls,5);
-  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,fixtures}));
+  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fixtures}));
 } finally {rmSync(dir,{recursive:true,force:true});}

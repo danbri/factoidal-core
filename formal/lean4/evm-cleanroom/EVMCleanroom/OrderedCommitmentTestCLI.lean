@@ -245,6 +245,56 @@ private def rawBodyChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
       ("withdrawalsRoot", .str (hexBytes out.withdrawal)),
       ("receipts", toJson out.execution.receipts.length)]
 
+private def transactionWireFailure (reason : String) : Json :=
+  Json.mkObj [("status", .str (if reason == "transaction-list-resource-limit" ||
+      reason == "transaction-list-type-unavailable" || reason == "transaction-list-fuel-count" then
+      "indeterminate" else "transaction-wire-refused")), ("reason", .str reason)]
+
+private def rawTransactionsChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (value : Json) : Except String Json := do
+  if (← (← value.getObjVal? "schemaVersion").getNat?) != 6 then throw "schema"
+  let parent ← hexField value "parentHeaderRlp"
+  let child ← hexField value "childHeaderRlp"
+  let accounts ← (← arrayField value "accounts" CallTransaction.maxAccounts).mapM account
+  let declared ← hexField value "blockHash"
+  let anchor ← hexField value "expectedParentHash"
+  let withdrawals ← hexField value "withdrawalsRlp"
+  let raw ← hexField value "transactionsRlp"
+  let fuelValues ← (← value.getObjVal? "transactionFuels").getArr?
+  if fuelValues.size > TransactionList.maxTransactions then
+    return transactionWireFailure "transaction-list-resource-limit"
+  let fuels ← fuelValues.toList.mapM decimalJSON
+  match BeaconRootsPrelude.runRawTransactions a c parent child anchor declared withdrawals raw accounts fuels with
+  | .error (.transactions reason) => return transactionWireFailure reason
+  | .error (.body (.withdrawals reason)) =>
+    return Json.mkObj [("status", .str (if reason == "withdrawal-rlp-resource-limit" then
+      "indeterminate" else "withdrawal-wire-refused")), ("reason", .str reason)]
+  | .error (.body (.block (.parentWire reason))) => return rawHeaderFailure "parent" reason
+  | .error (.body (.block (.childWire reason))) => return rawHeaderFailure "child" reason
+  | .error (.body (.block (.block e))) => jointFailure e
+  | .ok result =>
+    let out := result.body.block.checked
+    return Json.mkObj [("status", .str "beacon-prelude-withdrawals-bound-checked"),
+      ("stateRoot", .str (hexBytes out.stateRoot)),
+      ("transactionRoot", .str (hexBytes out.roots.transactions)),
+      ("receiptsRoot", .str (hexBytes out.roots.receipts)),
+      ("logsBloom", .str (hexBytes out.roots.logsBloom)),
+      ("withdrawalsRoot", .str (hexBytes out.withdrawal)),
+      ("receipts", toJson out.execution.receipts.length)]
+
+/-- Test-only transport extraction; no envelope-validity verdict. -/
+private def rawTransactionsOnly (value : Json) : Except String Json := do
+  let raw ← hexField value "transactionsRlp"
+  let fuelValues ← (← value.getObjVal? "transactionFuels").getArr?
+  if fuelValues.size > TransactionList.maxTransactions then
+    return transactionWireFailure "transaction-list-resource-limit"
+  let fuels ← fuelValues.toList.mapM decimalJSON
+  match BeaconRootsPrelude.admitRawTransactions raw fuels with
+  | .error reason => return transactionWireFailure reason
+  | .ok result => return Json.mkObj [("status", .str "transaction-list-extracted"),
+      ("rawEntries", toJson (result.entries.map (fun e => hexBytes e.raw))),
+      ("fuels", toJson (result.entries.map (fun e => toString e.fuel)))]
+
 private def rootOnly (a : Keccak.Acceptance) (value : Json) : Except String Json := do
   let rows ← value.getArr?
   if rows.size > TransactionList.maxTransactions then return failJSON .resourceLimit
@@ -274,6 +324,8 @@ def cliMain (args : List String) : IO UInt32 := do
       else if mode == "--beacon-prelude-joint" then preludeChecked a c value
       else if mode == "--raw-beacon-prelude-joint" then rawPreludeChecked a c value
       else if mode == "--raw-body-beacon-prelude-joint" then rawBodyChecked a c value
+      else if mode == "--raw-transactions-beacon-prelude-joint" then rawTransactionsChecked a c value
+      else if mode == "--raw-transaction-list" then rawTransactionsOnly value
       else if mode == "--root" then rootOnly a value else .error "unknown test mode"
     match result with
     | .ok out => IO.println out.compress; return 0

@@ -391,4 +391,111 @@ theorem raw_body_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
 #print axioms raw_withdrawals_exact
 #print axioms raw_body_source
 
+/-- Body-list transport failures, not a block-validity judgement. -/
+private def transactionRLPError : CanonicalRLP.Error → String
+  | .resourceLimit => "transaction-list-resource-limit"
+  | .malformed why => "transaction-list-rlp:" ++ why
+
+private def transactionMember (item : CanonicalRLP.Item) : Except String (Array UInt8) := do
+  if item.isList then return item.encoded
+  let tag := (item.payload[0]?).getD 0
+  if item.payload.isEmpty || tag ≥ 128 then
+    throw "transaction-list-rlp:expected legacy list or typed bytes"
+  if tag != 1 && tag != 2 && tag != 3 then
+    throw "transaction-list-type-unavailable"
+  return item.payload
+
+/-- EIP-2718 block list encoding, distinct from the transaction trie values.
+Legacy entries are list items; typed entries are RLP byte strings. -/
+def transactionsWire (entries : List SignedTransaction.RawEntry) : Except String (Array UInt8) := do
+  if !TransactionList.countFits TransactionList.maxTransactions entries ||
+      entries.foldl (fun n e => n + e.raw.size) 0 > TransactionList.maxInputBytes then
+    throw "transaction-list-resource-limit"
+  if entries.any (fun e => e.raw.isEmpty) then throw "transaction-list-rlp:empty member"
+  return OrderedCommitments.listRLP (entries.toArray.map fun e =>
+    if (e.raw[0]?).getD 0 ≥ 192 then e.raw else OrderedCommitments.bytesRLP e.raw)
+
+structure RawTransactions (raw : Array UInt8) where
+  entries : List SignedTransaction.RawEntry
+  exactWire : transactionsWire entries = .ok raw
+
+/-- Bounded outer RLP admission; reuse the signed-list member walker rather
+than the 4096-byte trie-node decoder. Fuel is positional resource policy,
+not a transaction field. Signature/envelope semantics remain in runSigned. -/
+def admitRawTransactions (raw : Array UInt8) (fuels : List Nat) :
+    Except String (RawTransactions raw) := do
+  if raw.size > TransactionList.maxInputBytes ||
+      !TransactionList.countFits TransactionList.maxTransactions fuels ||
+      fuels.foldl (· + ·) 0 > TransactionList.maxReservedFuel then
+    throw "transaction-list-resource-limit"
+  let h ← (CanonicalRLP.readHeader raw 0 raw.size).mapError transactionRLPError
+  if h.stop != raw.size then throw "transaction-list-rlp:trailing bytes"
+  if !h.isList then throw "transaction-list-rlp:expected list"
+  (CanonicalRLP.validateSegments raw (raw.size + 1) [⟨0, raw.size, 0⟩]).mapError transactionRLPError
+  let item : CanonicalRLP.Item := ⟨true, raw.extract h.payloadStart h.stop, raw⟩
+  let members ← (SignedTransaction.members item TransactionList.maxTransactions).mapError
+    (fun e => match e with
+      | .resourceLimit => "transaction-list-resource-limit"
+      | _ => "transaction-list-rlp:member")
+  if members.size != fuels.length then throw "transaction-list-fuel-count"
+  let raws ← members.mapM transactionMember
+  let fuelArray := fuels.toArray
+  let entries : List SignedTransaction.RawEntry :=
+    (raws.mapIdx fun i bytes => ⟨bytes, (fuelArray[i]?).getD 0⟩).toList
+  match hw : transactionsWire entries with
+  | .error why => throw why
+  | .ok encoded =>
+    if he : encoded = raw then
+      return { entries := entries, exactWire := by rw [hw, he] }
+    else throw "transaction-list-rlp:roundtrip mismatch"
+
+/-- Kind: exact serialized input linkage.
+Says: the ordered admitted entries re-encode to the supplied block list.
+Does not say: the envelopes have valid signatures or the RLP grammar is complete. -/
+theorem raw_transactions_exact (raw : Array UInt8) (fuels : List Nat) (out : RawTransactions raw)
+    (_h : admitRawTransactions raw fuels = .ok out) :
+    transactionsWire out.entries = .ok raw := out.exactWire
+
+inductive RawTransactionsError where
+  | transactions (reason : String)
+  | body (reason : RawBodyError)
+
+structure RawTransactionsChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child anchor declared withdrawals raw : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) where
+  transactions : RawTransactions raw
+  body : RawBodyChecked a c parent child anchor declared withdrawals accounts transactions.entries
+
+/-- Execute and commit the very same ordered signed bytes admitted from the
+block transaction list. No decoded transaction fields are accepted here. -/
+def runRawTransactions (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child anchor declared withdrawals raw : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (fuels : List Nat) :
+    Except RawTransactionsError
+      (RawTransactionsChecked a c parent child anchor declared withdrawals raw accounts) := do
+  let txs ← (admitRawTransactions raw fuels).mapError RawTransactionsError.transactions
+  let body ← (runRawBody a c parent child anchor declared withdrawals accounts txs.entries).mapError RawTransactionsError.body
+  return ⟨txs, body⟩
+
+/-- Kind: executable linkage.
+Says: the same admitted entries feed actual signed execution and ordered
+commitments, including equality to the child's transaction root.
+Does not say: full Ethereum refinement or consensus authentication. -/
+theorem raw_transactions_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child anchor declared withdrawals raw : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (fuels : List Nat)
+    (out : RawTransactionsChecked a c parent child anchor declared withdrawals raw accounts)
+    (_h : runRawTransactions a c parent child anchor declared withdrawals raw accounts fuels = .ok out) :
+    transactionsWire out.transactions.entries = .ok raw ∧
+    runSigned a c out.body.block.parentHeader.fields out.body.block.childHeader.fields
+      accounts out.transactions.entries = .accepted out.body.block.checked.execution ∧
+    OrderedCommitments.compute a out.transactions.entries out.body.block.checked.execution =
+      .ok out.body.block.checked.roots ∧
+    out.body.block.checked.roots.transactions = HeaderRLP.field out.body.block.childHeader.fields 4 :=
+  ⟨out.transactions.exactWire, out.body.block.checked.ran, out.body.block.checked.computed,
+    out.body.block.checked.txMatches⟩
+
+#print axioms raw_transactions_exact
+#print axioms raw_transactions_source
+
 end EVMCleanroom.BeaconRootsPrelude
