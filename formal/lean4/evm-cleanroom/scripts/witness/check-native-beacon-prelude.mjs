@@ -5,7 +5,7 @@ import {writeFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {bytes,hex,keccak,RLP,digest,checkSources} from './oracle.mjs';
+import {bytes,hex,nat,keccak,RLP,digest,checkSources} from './oracle.mjs';
 const binary=process.argv[2]; assert(binary); checkSources();
 const dir=mkdtempSync(join(tmpdir(),'beacon-prelude-'));
 const path=join(dir,'request.json');
@@ -57,6 +57,31 @@ function rawRefuse(r,status,which) {
   rawControls++;
   return result;
 }
+const bodyMode='--raw-body-beacon-prelude-joint';
+const withdrawalFields=r=>r.withdrawals.map(w=>[
+  nat(w.index),nat(w.validatorIndex),bytes(w.addressHex),nat(w.amount)]);
+function bodyRequest(r,rows=withdrawalFields(r)) {
+  const out=rawRequest(r);
+  out.schemaVersion=5;
+  out.withdrawalsRlp=hex(RLP.encode(rows));
+  delete out.withdrawals;
+  return out;
+}
+let bodyChecked=0,bodyControls=0;
+function checkBody(r) {
+  const expected=run(rawMode,rawRequest(r));
+  assert(r.withdrawals.length>0);
+  assert.equal(expected.status,'beacon-prelude-withdrawals-bound-checked');
+  assert.deepEqual(run(bodyMode,bodyRequest(r)),expected);
+  bodyChecked++;
+}
+function refuseBody(r,status,reason) {
+  const result=run(bodyMode,r);
+  assert.equal(result.status,status,JSON.stringify(result));
+  if(reason) assert.equal(result.reason,reason,JSON.stringify(result));
+  for(const [f] of fields) assert(!Object.hasOwn(result,f),f);
+  bodyControls++;
+}
 let controls=0;
 function refuse(m,r,status,reason) {
   const result=run(m,r);
@@ -94,6 +119,30 @@ try {
   conflicting.parentHeader=[]; conflicting.childHeader=[];
   assert.deepEqual(run(rawMode,conflicting),run(mode,replacement));
   assert.equal(rawChecked,3); assert.equal(rawControls,5);
+  for(const positive of [replacement,insertion,noCode]) checkBody(positive);
+  const malformed=bodyRequest(replacement);
+  malformed.withdrawalsRlp+='80';
+  refuseBody(malformed,'withdrawal-wire-refused');
+  const rows=withdrawalFields(replacement);
+  const changed=(field,value)=>{
+    const copy=structuredClone(rows); copy[0][field]=value;
+    return bodyRequest(replacement,copy);
+  };
+  refuseBody(changed(0,bytes('00')),'withdrawal-wire-refused');
+  refuseBody(changed(1,[]),'withdrawal-wire-refused');
+  refuseBody(changed(2,bytes('00'.repeat(19))),'withdrawal-wire-refused');
+  refuseBody(changed(3,bytes('01'.repeat(9))),'withdrawal-wire-refused');
+  refuseBody(changed(3,nat(0)),'withdrawal-wire-refused');
+  refuseBody(bodyRequest(replacement,Array.from({length:17},()=>rows[0])),'withdrawal-wire-refused');
+  refuseBody(bodyRequest(replacement,[rows[0].slice(0,3)]),'withdrawal-wire-refused');
+  refuseBody(changed(3,nat(BigInt(replacement.withdrawals[0].amount)+1n)),'withdrawal-refused','withdrawalRootMismatch');
+  const bodyOversized=bodyRequest(replacement);
+  bodyOversized.withdrawalsRlp='00'.repeat(4097);
+  refuseBody(bodyOversized,'indeterminate','withdrawal-rlp-resource-limit');
+  const bodyConflicting=bodyRequest(replacement);
+  bodyConflicting.withdrawals=[];
+  assert.deepEqual(run(bodyMode,bodyConflicting),run(rawMode,rawRequest(replacement)));
+  assert.equal(bodyChecked,3); assert.equal(bodyControls,10);
   refuse(mode,fixture('other-code'),'indeterminate','beacon-roots-code-unavailable');
   refuse('--settled-withdrawals-joint',replacement,'commitment-refused','stateRootMismatch');
   const missing=structuredClone(replacement);
@@ -107,5 +156,5 @@ try {
   altered.blockHash=hex(keccak(RLP.encode(altered.childHeader.map(bytes))));
   refuse(mode,altered,'commitment-refused','stateRootMismatch');
   assert.equal(controls,5);
-  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,fixtures}));
+  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,fixtures}));
 } finally {rmSync(dir,{recursive:true,force:true});}

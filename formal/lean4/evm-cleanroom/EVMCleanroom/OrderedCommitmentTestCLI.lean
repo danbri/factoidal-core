@@ -218,6 +218,33 @@ private def rawPreludeChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptan
       ("withdrawalsRoot", .str (hexBytes out.withdrawal)),
       ("receipts", toJson out.execution.receipts.length)]
 
+private def rawBodyChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (value : Json) : Except String Json := do
+  if (← (← value.getObjVal? "schemaVersion").getNat?) != 5 then throw "schema"
+  let parent ← hexField value "parentHeaderRlp"
+  let child ← hexField value "childHeaderRlp"
+  let accounts ← (← arrayField value "accounts" CallTransaction.maxAccounts).mapM account
+  let entries ← (← arrayField value "transactions" TransactionList.maxTransactions).mapM rawEntry
+  let declared ← hexField value "blockHash"
+  let anchor ← hexField value "expectedParentHash"
+  let raw ← hexField value "withdrawalsRlp"
+  match BeaconRootsPrelude.runRawBody a c parent child anchor declared raw accounts entries with
+  | .error (.withdrawals reason) =>
+    return Json.mkObj [("status", .str (if reason == "withdrawal-rlp-resource-limit" then
+      "indeterminate" else "withdrawal-wire-refused")), ("reason", .str reason)]
+  | .error (.block (.parentWire reason)) => return rawHeaderFailure "parent" reason
+  | .error (.block (.childWire reason)) => return rawHeaderFailure "child" reason
+  | .error (.block (.block e)) => jointFailure e
+  | .ok body =>
+    let out := body.block.checked
+    return Json.mkObj [("status", .str "beacon-prelude-withdrawals-bound-checked"),
+      ("stateRoot", .str (hexBytes out.stateRoot)),
+      ("transactionRoot", .str (hexBytes out.roots.transactions)),
+      ("receiptsRoot", .str (hexBytes out.roots.receipts)),
+      ("logsBloom", .str (hexBytes out.roots.logsBloom)),
+      ("withdrawalsRoot", .str (hexBytes out.withdrawal)),
+      ("receipts", toJson out.execution.receipts.length)]
+
 private def rootOnly (a : Keccak.Acceptance) (value : Json) : Except String Json := do
   let rows ← value.getArr?
   if rows.size > TransactionList.maxTransactions then return failJSON .resourceLimit
@@ -246,6 +273,7 @@ def cliMain (args : List String) : IO UInt32 := do
       else if mode == "--settled-withdrawals-joint" then settledChecked a c value
       else if mode == "--beacon-prelude-joint" then preludeChecked a c value
       else if mode == "--raw-beacon-prelude-joint" then rawPreludeChecked a c value
+      else if mode == "--raw-body-beacon-prelude-joint" then rawBodyChecked a c value
       else if mode == "--root" then rootOnly a value else .error "unknown test mode"
     match result with
     | .ok out => IO.println out.compress; return 0
