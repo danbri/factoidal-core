@@ -456,9 +456,9 @@ def creditOne (state : WithdrawalState) (w : Withdrawal) :
     if !next.validAuthenticated then throw .withdrawalStateUnavailable
     let resets := if !old.present && !state.resets.contains address then
       address :: state.resets else state.resets
-    return { witnesses := state.witnesses.map (fun account =>
-      if account.address == address then creditRecord account w.amount else account),
-      resets }
+    let witnesses := state.witnesses.map (fun account =>
+      if account.address == address then creditRecord account w.amount else account)
+    return { witnesses := witnesses, resets := resets }
 
 /-- The signed runner admits unique addresses and bounds the final inventory.
 Retain explicit bounds here as well; a local resource refusal is unavailable. -/
@@ -478,7 +478,7 @@ structure DigestBound (a : Keccak.Acceptance) (header : HeaderRLP.Fields)
   digest : Nat
   computed : HeaderRLP.hash a header = .ok (wire, digest)
   width : declared.size = 32
-  matches : digest = HeaderRLP.readNat #[declared] 0
+  digestMatches : digest = HeaderRLP.readNat #[declared] 0
 
 def bindDigest (a : Keccak.Acceptance) (header : HeaderRLP.Fields)
     (declared : Array UInt8) (widthError mismatch : BlockHashRefusal)
@@ -589,8 +589,8 @@ theorem settled_withdrawals_source (a : Keccak.Acceptance) (c : SecpRecovery.Acc
     out.roots.transactions = HeaderRLP.field child 4 ∧
     out.roots.receipts = HeaderRLP.field child 5 ∧
     out.roots.logsBloom = HeaderRLP.field child 6 :=
-  ⟨out.parentBound.computed, out.parentBound.matches, out.childBound.computed,
-    out.childBound.matches, out.withdrawalComputed, out.withdrawalMatches,
+  ⟨out.parentBound.computed, out.parentBound.digestMatches, out.childBound.computed,
+    out.childBound.digestMatches, out.withdrawalComputed, out.withdrawalMatches,
     out.ran, out.credits, out.projected, out.computed, out.stateMatches, out.txMatches,
     out.receiptMatches, out.bloomMatches⟩
 
