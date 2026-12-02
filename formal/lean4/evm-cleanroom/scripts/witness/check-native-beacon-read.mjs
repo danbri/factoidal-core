@@ -97,7 +97,7 @@ async function frame(rows,expected) {
     prevRandao:bytes(template.childHeader[13]),getBlobGasPrice:()=>1n}};
   const {execResult:ex}=await evm.runCall({caller:addr(sender),origin:addr(sender),
     to:addr(recipient),gasLimit:79000n,value:7n,skipNonceIncrement:true,block});
-  assert.equal(ex.exceptionError,undefined);
+  assert(!ex.exceptionError, String(ex.exceptionError?.error));
   assert.equal(ex.logs.length,1);
   const [emitter,topics,data]=ex.logs[0];
   assert.equal(hex(emitter),hex(fixed(recipient,20)));
