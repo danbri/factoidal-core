@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Run the BubblePopView frame loop against the native engine library on Linux.
+
+This sends the same engine calls in the same order as `tools/ios/BubblePopView.m`
+(`updatePresentationAt` then `drawFrame`): a `scriptSession` start, a `presentation`
+turn whenever the clock reaches `nextWake`, then a binary render request with the
+latest `animated` and `commands` lists. It does no GPU work. It times each engine call
+and reads the size of each frame's scene sections, so the engine's share of an iOS
+frame can be measured on a machine without Xcode.
+
+Usage (from the repository root, after `labs/demos/foafnaut/build-web-render.sh --native`):
+
+    python3 tools/ios/replay-frame-loop.py --lib labs/demos/foafnaut/.build/web-render/engines/libweb-render.so \
+        --html tools/ios/fixtures/css-svg-animation.html --frames 60
+
+Default size: iPhone 17 Pro portrait, 402 x 874 points at scale 3 (1206 x 2622 pixels).
+One JSON line per frame goes to standard output; a summary goes to standard error.
+
+`--record FILE` also writes each frame's request (time, `animated`, `commands`) to FILE.
+`--replay FILE --out DIR` sends those requests again, with `cpu:true`, and writes each
+frame's CPU pixel sections to DIR. `--compare DIR1 DIR2` compares two such directories, for
+example the replay of one recording through an engine before and after a change.
+"""
+import argparse
+import ctypes
+import json
+import statistics
+import struct
+import sys
+import time
+
+
+def load(path):
+    lib = ctypes.CDLL(path)
+    lib.web_session_new.restype = ctypes.c_void_p
+    lib.web_session_free.argtypes = [ctypes.c_void_p]
+    lib.web_session_call.restype = ctypes.c_void_p
+    lib.web_session_call.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p,
+                                     ctypes.c_uint32, ctypes.c_uint32]
+    lib.web_session_call_bin.restype = ctypes.c_void_p
+    lib.web_session_call_bin.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p,
+                                         ctypes.c_uint32, ctypes.c_uint32,
+                                         ctypes.POINTER(ctypes.c_uint32)]
+    lib.web_render_free.argtypes = [ctypes.c_void_p]
+    lib.web_render_plan.restype = ctypes.c_void_p
+    lib.web_render_plan.argtypes = [ctypes.c_char_p, ctypes.c_char_p] + [ctypes.c_uint32] * 7
+    return lib
+
+
+def query(lib, session, html, request, w, h):
+    t = time.perf_counter()
+    ptr = lib.web_session_call(session, html, json.dumps(request).encode(), w, h)
+    ms = (time.perf_counter() - t) * 1e3
+    if not ptr:
+        return None, ms
+    text = ctypes.string_at(ptr).decode()
+    lib.web_render_free(ptr)
+    value = json.loads(text)
+    return (value if isinstance(value, dict) else None), ms
+
+
+def render(lib, session, html, request, w, h):
+    length = ctypes.c_uint32(0)
+    t = time.perf_counter()
+    ptr = lib.web_session_call_bin(session, html, json.dumps(request).encode(), w, h,
+                                   ctypes.byref(length))
+    ms = (time.perf_counter() - t) * 1e3
+    if not ptr:
+        raise SystemExit("engine returned no frame packet")
+    packet = ctypes.string_at(ptr, length.value)
+    lib.web_render_free(ptr)
+    total, json_len, count = struct.unpack_from("<III", packet, 0)
+    lengths = struct.unpack_from(f"<{count}I", packet, 12)
+    start = 12 + 4 * count
+    header = json.loads(packet[start:start + json_len])
+    return header, list(lengths), ms
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--lib", required=True)
+    ap.add_argument("--html", required=True)
+    ap.add_argument("--frames", type=int, default=60)
+    ap.add_argument("--points", default="402x874")
+    ap.add_argument("--scale", type=float, default=3.0)
+    ap.add_argument("--record")
+    ap.add_argument("--replay")
+    ap.add_argument("--out")
+    ap.add_argument("--compare", nargs=2)
+    args = ap.parse_args()
+    if args.compare:
+        return compare(*args.compare)
+    if args.replay:
+        return replay(args)
+
+    lib = load(args.lib)
+    session = lib.web_session_new()
+    if not session:
+        raise SystemExit("engine did not start")
+    document = open(args.html, "rb").read()
+    pw, ph = (int(x) for x in args.points.split("x"))
+    width, height = int(-(-pw * args.scale // 1)), int(-(-ph * args.scale // 1))
+    zoom = int(round(args.scale * 100))
+
+    # updatePresentationAt, first call: start the script session.
+    start, start_ms = query(lib, session, document, {
+        "op": "scriptSession", "action": "start", "engine": "bubblepop", "url": "about:blank",
+        "width": width, "height": height, "zoomUnit": zoom}, width, height)
+    start = start or {}
+    script_session = start.get("session")
+    commands = start.get("commands")
+    clock = start.get("clock", 0) or 0
+    initial_clock = clock
+    wake = None
+    animated = None
+    print(json.dumps({"stage": "start", "ms": round(start_ms, 3), "session": script_session,
+                      "clock": clock, "error": start.get("error")}), flush=True)
+
+    first_presented = None
+    frames = []
+    recorded = []
+    plan_key = None
+    for index in range(args.frames):
+        frame_start = time.perf_counter()
+        now = 0 if first_presented is None else int((time.perf_counter() - first_presented) * 1e3)
+        elapsed = now + initial_clock
+        presentation_ms = 0.0
+        if script_session is not None and (index == 0 or (wake is not None and elapsed >= wake)):
+            advance = max(0, elapsed - clock)
+            turn, presentation_ms = query(lib, session, b"", {
+                "op": "scriptSession", "action": "presentation", "session": script_session,
+                "ms": advance, "full": True, "zoomUnit": zoom}, width, height)
+            turn = turn or {}
+            wake = turn.get("nextWake")
+            clock = turn.get("clock", clock)
+            if isinstance(turn.get("animated"), list):
+                animated = turn["animated"]
+            if isinstance(turn.get("commands"), list):
+                commands = turn["commands"]
+        request = {"cpu": False, "nativeAnimation": True, "animationTime": now,
+                   "checks": False, "zoomUnit": zoom}
+        if animated is not None:
+            request["animated"] = animated
+        if commands is not None:
+            request["commands"] = commands
+        recorded.append(request)
+        header, sections, render_ms = render(lib, session, document, request, width, height)
+        if first_presented is None and "dataSection" in header:
+            first_presented = time.perf_counter()
+        data_bytes = sections[header["dataSection"]] if "dataSection" in header else 0
+        tile_bytes = sections[header["tilesSection"]] if "tilesSection" in header else 0
+        plan_ms = None
+        key = (header.get("width"), header.get("height"), data_bytes // 4)
+        if "dataSection" in header and key != plan_key:
+            t = time.perf_counter()
+            ptr = lib.web_render_plan(b"svg-window", b"bgra8unorm", key[0], key[1], key[2],
+                                      65536, 16384, 0x7fffffff, 0x7fffffff)
+            plan_ms = (time.perf_counter() - t) * 1e3
+            if ptr:
+                lib.web_render_free(ptr)
+            plan_key = key
+        record = {
+            "frame": index, "animationTime": now, "presentationMs": round(presentation_ms, 3),
+            "renderMs": round(render_ms, 3), "planMs": None if plan_ms is None else round(plan_ms, 3),
+            "frameMs": round((time.perf_counter() - frame_start) * 1e3, 3),
+            "animated": len(animated or []), "nextWake": wake,
+            "dataBytes": data_bytes, "tileBytes": tile_bytes,
+            "nativeAnimation": header.get("nativeAnimation"), "error": header.get("error"),
+        }
+        frames.append(record)
+        print(json.dumps(record), flush=True)
+        if header.get("error") and index == 0:
+            break
+
+    lib.web_session_free(session)
+    if args.record:
+        with open(args.record, "w") as f:
+            json.dump({"html": args.html, "width": width, "height": height, "requests": recorded}, f)
+    steady = frames[3:] or frames
+    def summary(field):
+        values = [f[field] for f in steady]
+        return f"median {statistics.median(values):.1f} ms, max {max(values):.1f} ms"
+    print(f"frames {len(frames)} (summary skips the first 3): frame {summary('frameMs')}; "
+          f"render {summary('renderMs')}; presentation {summary('presentationMs')}; "
+          f"scene {steady[-1]['dataBytes']} data bytes, {steady[-1]['tileBytes']} tile bytes",
+          file=sys.stderr)
+
+
+def render_raw(lib, session, html, request, w, h):
+    length = ctypes.c_uint32(0)
+    t = time.perf_counter()
+    ptr = lib.web_session_call_bin(session, html, json.dumps(request).encode(), w, h,
+                                   ctypes.byref(length))
+    ms = (time.perf_counter() - t) * 1e3
+    packet = ctypes.string_at(ptr, length.value)
+    lib.web_render_free(ptr)
+    total, json_len, count = struct.unpack_from("<III", packet, 0)
+    lengths = struct.unpack_from(f"<{count}I", packet, 12)
+    cursor = 12 + 4 * count
+    header = json.loads(packet[cursor:cursor + json_len])
+    cursor += json_len
+    sections = []
+    for n in lengths:
+        sections.append(packet[cursor:cursor + n])
+        cursor += n + (4 - n % 4) % 4
+    return header, sections, ms
+
+
+def replay(args):
+    import os
+    rec = json.load(open(args.replay))
+    lib = load(args.lib)
+    session = lib.web_session_new()
+    document = open(rec["html"], "rb").read()
+    os.makedirs(args.out, exist_ok=True)
+    times = []
+    for index, request in enumerate(rec["requests"]):
+        request = dict(request, cpu=True)
+        header, sections, ms = render_raw(lib, session, document, request, rec["width"], rec["height"])
+        times.append(ms)
+        head = {k: v for k, v in header.items() if k not in ("wgsl",)}
+        with open(f"{args.out}/{index:04d}.json", "w") as f:
+            json.dump(head, f)
+        for k, data in enumerate(sections):
+            with open(f"{args.out}/{index:04d}.{k}.bin", "wb") as f:
+                f.write(data)
+    lib.web_session_free(session)
+    steady = times[3:] or times
+    print(f"replayed {len(times)} frames: render median {statistics.median(steady):.1f} ms, "
+          f"max {max(steady):.1f} ms (first 3 skipped)", file=sys.stderr)
+
+
+def pixel_sections(directory, index):
+    head = json.load(open(f"{directory}/{index:04d}.json"))
+    keys = sorted(k for k in head if k.lower().endswith("section") and "pixel" in k.lower())
+    return head, {k: open(f"{directory}/{index:04d}.{head[k]}.bin", "rb").read() for k in keys}
+
+
+def compare(a, b):
+    import glob
+    count = len(glob.glob(f"{a}/*.json"))
+    worst = 0
+    differing = 0
+    for index in range(count):
+        ha, pa = pixel_sections(a, index)
+        hb, pb = pixel_sections(b, index)
+        if not pa:
+            raise SystemExit(f"frame {index}: no pixel section in header keys {sorted(ha)}")
+        for key in pa:
+            x, y = pa[key], pb.get(key, b"")
+            if len(x) != len(y):
+                print(f"frame {index} {key}: lengths {len(x)} and {len(y)}")
+                differing += 1
+                continue
+            import numpy
+            u = numpy.frombuffer(x, dtype=numpy.uint8).astype(numpy.int16)
+            v = numpy.frombuffer(y, dtype=numpy.uint8).astype(numpy.int16)
+            delta = numpy.abs(u - v)
+            diff = int(numpy.count_nonzero(delta.reshape(-1, 4).max(axis=1))) if len(x) % 4 == 0 else int(numpy.count_nonzero(delta))
+            big = int(delta.max()) if len(x) else 0
+            worst = max(worst, big)
+            if diff:
+                differing += 1
+            print(f"frame {index} {key}: {diff} pixels differ, largest channel difference {big}")
+    print(f"{count} frames compared; {differing} pixel sections differ; largest channel difference {worst}")
+    return 1 if differing else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
