@@ -1,0 +1,231 @@
+import EVMCleanroom.JointCommitments
+
+/-! Restricted mainnet Cancun EIP-4788 prelude. The canonical code is an
+EIP-specified protocol constant, not an external executable dependency.
+No-code is a no-op only with authenticated admission. Other code or missing
+witnesses are unavailable. The parent beacon root still needs CL binding. -/
+namespace EVMCleanroom.BeaconRootsPrelude
+open JointCommitments
+
+def address : Nat := 0x000f3df6d732807ef1319fb7b8bb8522d0beac02
+def historyLength : Nat := 8191
+
+/-- Exact 97-byte runtime code specified by EIP-4788 (deployment input
+without the nine-byte constructor). -/
+def runtimeCode : Array UInt8 :=
+    #[0x33, 0x73, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe, 0x14, 0x60,
+    0x4d, 0x57, 0x60, 0x20, 0x36, 0x14, 0x60, 0x24, 0x57, 0x5f, 0x5f, 0xfd,
+    0x5b, 0x5f, 0x35, 0x80, 0x15, 0x60, 0x49, 0x57, 0x62, 0x00, 0x1f, 0xff,
+    0x81, 0x06, 0x90, 0x81, 0x54, 0x14, 0x60, 0x3c, 0x57, 0x5f, 0x5f, 0xfd,
+    0x5b, 0x62, 0x00, 0x1f, 0xff, 0x01, 0x54, 0x5f, 0x52, 0x60, 0x20, 0x5f,
+    0xf3, 0x5b, 0x5f, 0x5f, 0xfd, 0x5b, 0x62, 0x00, 0x1f, 0xff, 0x42, 0x06,
+    0x42, 0x81, 0x55, 0x5f, 0x35, 0x90, 0x62, 0x00, 0x1f, 0xff, 0x01, 0x55,
+    0x00]
+
+def writeSlot (timestamp root : Nat) (slot : CallTransaction.Slot) : CallTransaction.Slot :=
+  { slot with value :=
+      if slot.key = timestamp % historyLength then timestamp
+      else if slot.key = timestamp % historyLength + historyLength then root
+      else slot.value }
+
+/-- Kind: storage update equation.
+Says: the key is retained and the value is the timestamp, root or old value.
+Does not say: the supplied slot was authenticated or the EVM bytecode refines this equation. -/
+theorem slot_equation (timestamp root : Nat) (slot : CallTransaction.Slot) :
+    (writeSlot timestamp root slot).key = slot.key ∧
+    (writeSlot timestamp root slot).value =
+      (if slot.key = timestamp % historyLength then timestamp
+       else if slot.key = timestamp % historyLength + historyLength then root
+       else slot.value) := ⟨rfl, rfl⟩
+
+def writeAccount (timestamp root : Nat) (old : CallTransaction.WitnessAccount) :
+    CallTransaction.WitnessAccount :=
+  { old with storage := old.storage.map (writeSlot timestamp root) }
+
+/-- Kind: record preservation.
+Says: the actual update leaves account metadata unchanged and maps the old slot inventory.
+Does not say: the original account is a canonical-chain account. -/
+theorem account_equation (timestamp root : Nat) (old : CallTransaction.WitnessAccount) :
+    (writeAccount timestamp root old).address = old.address ∧
+    (writeAccount timestamp root old).present = old.present ∧
+    (writeAccount timestamp root old).balance = old.balance ∧
+    (writeAccount timestamp root old).nonce = old.nonce ∧
+    (writeAccount timestamp root old).code = old.code ∧
+    (writeAccount timestamp root old).residualStorage = old.residualStorage ∧
+    (writeAccount timestamp root old).storage = old.storage.map (writeSlot timestamp root) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- The caller is the authenticated signed-list entry below. It has already
+checked inventory bounds and uniqueness. The two slot keys must be present,
+even if their old authenticated values are zero. -/
+def applyPrelude (timestamp root : Nat) (witnesses : List CallTransaction.WitnessAccount) :
+    Except String (List CallTransaction.WitnessAccount) :=
+  match witnesses.find? (fun w => w.address == address) with
+  | none => .error "beacon-roots-account-unavailable"
+  | some old =>
+    if old.code.isEmpty then .ok witnesses
+    else if old.code != runtimeCode then .error "beacon-roots-code-unavailable"
+    else
+      let index := timestamp % historyLength
+      if !(old.storage.any (fun s => s.key == index) &&
+          old.storage.any (fun s => s.key == index + historyLength)) then
+        .error "beacon-roots-storage-unavailable"
+      else .ok (witnesses.map (fun w =>
+        if w.address == address then writeAccount timestamp root w else w))
+
+/-- Kind: executable refusal.
+Says: missing target witness cannot be interpreted as a no-code account.
+Does not say: a missing witness makes the block protocol-invalid. -/
+theorem missing_account (timestamp root : Nat) (witnesses : List CallTransaction.WitnessAccount)
+    (h : witnesses.find? (fun w => w.address == address) = none) :
+    applyPrelude timestamp root witnesses = .error "beacon-roots-account-unavailable" := by
+  simp [applyPrelude, h]
+
+/-- The original raw list checks, with the prelude applied after authenticating
+the parent state and checking the Cancun header pair, before the first signed
+transaction. The ordinary cursor starts with zero block gas and no receipts.
+The legacy signed runner is unchanged. -/
+def runSigned (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (accounts : List WitnessAdmission.AccountInput)
+    (entries : List SignedTransaction.RawEntry) : TransactionList.Outcome :=
+  if !TransactionList.countFits TransactionList.maxTransactions entries then
+    .indeterminate none (.frame .resourceLimit)
+  else if entries.foldl (fun acc e => acc+e.fuel) 0 > TransactionList.maxReservedFuel ||
+      entries.foldl (fun acc e => acc+e.raw.size) 0 > TransactionList.maxInputBytes then
+    .indeterminate none (.frame .resourceLimit)
+  else
+    match WitnessAdmission.admit a (HeaderRLP.field parent 3) accounts with
+    | .error error => .indeterminate none error.unavailable
+    | .ok witnesses =>
+      let input : TransactionList.Input := { parent, child, initialWitnesses := witnesses, transactions := [] }
+      if entries.foldl (fun acc e => acc+e.raw.size) (TransactionList.inputBytes input) >
+          TransactionList.maxInputBytes then .indeterminate none (.frame .resourceLimit)
+      else
+        match TransactionList.preflight input true with
+        | .error reason => TransactionList.refusal none reason
+        | .ok () =>
+          let time := HeaderRLP.readNat child 11
+          if time < HeaderRLP.cancunTime || time ≥ HeaderRLP.pragueTime then
+            .indeterminate none (.unsupported "outside-cancun-transaction-rules")
+          else
+            match HeaderRLP.checkedFeePair a parent child with
+            | .error _ => .indeterminate none (.unsupported "header-pair-refused")
+            | .ok fees =>
+              match applyPrelude time (HeaderRLP.readNat child 19) witnesses with
+              | .error why => .indeterminate none (.unsupported why)
+              | .ok updated =>
+                let ready := { input with initialWitnesses := updated }
+                match SignedTransaction.loop a c ready fees (TransactionList.initial ready) entries with
+                | .error fail => TransactionList.refusal (some fail.index) fail.reason
+                | .ok cursor => TransactionList.finish ready cursor
+
+
+structure BlockChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (anchor declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (entries : List SignedTransaction.RawEntry)
+    (ws : List Withdrawal) where
+  parentBound : DigestBound a parent anchor
+  childBound : DigestBound a child declared
+  parentConstants : PostMergeConstants parent
+  childConstants : PostMergeConstants child
+  withdrawal : Array UInt8
+  withdrawalComputed : withdrawalRoot a ws = .ok withdrawal
+  withdrawalMatches : withdrawal = HeaderRLP.field child 16
+  execution : TransactionList.Result
+  ran : runSigned a c parent child accounts entries = .accepted execution
+  settled : WithdrawalState
+  credits : settleWithdrawals execution ws = .ok settled
+  stateRoot : Array UInt8
+  projected : SparseSettlement.project a (HeaderRLP.field parent 3) accounts
+    settled.witnesses settled.resets = .ok stateRoot
+  roots : OrderedCommitments.Roots
+  computed : OrderedCommitments.compute a entries execution = .ok roots
+  stateMatches : stateRoot = HeaderRLP.field child 3
+  txMatches : roots.transactions = HeaderRLP.field child 4
+  receiptMatches : roots.receipts = HeaderRLP.field child 5
+  bloomMatches : roots.logsBloom = HeaderRLP.field child 6
+
+/-- Restricted Cancun entry, not full block validity. In particular, the
+parent anchor and beacon root are external; the canonical EIP-4788 prelude
+is executed by runSigned. The final
+state comparison occurs only after executing the signed bytes and settling
+the ordered withdrawals. No partial commitment is returned on refusal. -/
+def runBlock (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (anchor declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (entries : List SignedTransaction.RawEntry)
+    (ws : List Withdrawal) :
+    Except BlockHashRefusal (BlockChecked a c parent child anchor declared accounts entries ws) := do
+  match hw : withdrawalRoot a ws with
+  | .error e => throw e
+  | .ok withdrawal =>
+    if hwm : withdrawal = HeaderRLP.field child 16 then
+      let parentBound ← bindDigest a parent anchor .parentHashWidth .parentHashMismatch .parentHeader
+      let childBound ← bindDigest a child declared .hashWidth .hashMismatch .header
+      if hpc : PostMergeConstants parent then
+        if hcc : PostMergeConstants child then
+          match hr : runSigned a c parent child accounts entries with
+          | .rejected index why => throw (.postMerge (.joint (.prior (.rejected index why))))
+          | .indeterminate index why => throw (.postMerge (.joint (.prior (.indeterminate index why))))
+          | .accepted execution =>
+            match hs : settleWithdrawals execution ws with
+            | .error e => throw e
+            | .ok settled =>
+              match hp : SparseSettlement.project a (HeaderRLP.field parent 3) accounts
+                  settled.witnesses settled.resets with
+              | .error e => throw (.postMerge (.joint (.projection e)))
+              | .ok stateRoot =>
+                if hstate : stateRoot = HeaderRLP.field child 3 then
+                  match hc : OrderedCommitments.compute a entries execution with
+                  | .error e => throw (.postMerge (.joint (.ordered e)))
+                  | .ok roots =>
+                    if ht : roots.transactions = HeaderRLP.field child 4 then
+                      if hreceipt : roots.receipts = HeaderRLP.field child 5 then
+                        if hb : roots.logsBloom = HeaderRLP.field child 6 then
+                          return ⟨parentBound, childBound, hpc, hcc, withdrawal, hw, hwm,
+                            execution, hr, settled, hs, stateRoot, hp, roots, hc, hstate, ht, hreceipt, hb⟩
+                        else throw (.postMerge (.joint (.ordered .logsBloomMismatch)))
+                      else throw (.postMerge (.joint (.ordered .receiptRootMismatch)))
+                    else throw (.postMerge (.joint (.ordered .transactionRootMismatch)))
+                else throw (.postMerge (.joint .stateRootMismatch))
+        else throw (.postMerge .childConstants)
+      else throw (.postMerge .parentConstants)
+    else throw .withdrawalRootMismatch
+
+/-- Kind: executable linkage.
+Says: the checked result carries the signed execution, ordered credit fold,
+sparse projection and all child commitment equations, with both header
+digest bindings.
+Does not say: full Ethereum refinement, canonical anchor, or complete later-fork system operations. -/
+theorem checked_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (anchor declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (entries : List SignedTransaction.RawEntry)
+    (ws : List Withdrawal)
+    (out : BlockChecked a c parent child anchor declared accounts entries ws) :
+    HeaderRLP.hash a parent = .ok (out.parentBound.wire, out.parentBound.digest) ∧
+    out.parentBound.digest = HeaderRLP.readNat #[anchor] 0 ∧
+    HeaderRLP.hash a child = .ok (out.childBound.wire, out.childBound.digest) ∧
+    out.childBound.digest = HeaderRLP.readNat #[declared] 0 ∧
+    withdrawalRoot a ws = .ok out.withdrawal ∧
+    out.withdrawal = HeaderRLP.field child 16 ∧
+    runSigned a c parent child accounts entries = .accepted out.execution ∧
+    settleWithdrawals out.execution ws = .ok out.settled ∧
+    SparseSettlement.project a (HeaderRLP.field parent 3) accounts
+      out.settled.witnesses out.settled.resets = .ok out.stateRoot ∧
+    OrderedCommitments.compute a entries out.execution = .ok out.roots ∧
+    out.stateRoot = HeaderRLP.field child 3 ∧
+    out.roots.transactions = HeaderRLP.field child 4 ∧
+    out.roots.receipts = HeaderRLP.field child 5 ∧
+    out.roots.logsBloom = HeaderRLP.field child 6 :=
+  ⟨out.parentBound.computed, out.parentBound.digestMatches, out.childBound.computed,
+    out.childBound.digestMatches, out.withdrawalComputed, out.withdrawalMatches,
+    out.ran, out.credits, out.projected, out.computed, out.stateMatches, out.txMatches,
+    out.receiptMatches, out.bloomMatches⟩
+
+
+#print axioms slot_equation
+#print axioms account_equation
+#print axioms missing_account
+#print axioms checked_source
+
+end EVMCleanroom.BeaconRootsPrelude
