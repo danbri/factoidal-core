@@ -20,7 +20,7 @@
   A10000000000000000000002 = {
    isa = PBXNativeTarget;
    buildConfigurationList = A10000000000000000000011;
-   buildPhases = (A10000000000000000000007, A10000000000000000000008);
+   buildPhases = (A10000000000000000000007, A10000000000000000000018, A10000000000000000000008);
    buildRules = ();
    dependencies = ();
    name = BubblePopView;
@@ -30,7 +30,7 @@
   };
   A10000000000000000000003 = {
    isa = PBXGroup;
-   children = (A10000000000000000000005, A10000000000000000000006, A1000000000000000000000C, A10000000000000000000004);
+   children = (A10000000000000000000005, A10000000000000000000006, A1000000000000000000000C, A10000000000000000000016, A10000000000000000000004);
    sourceTree = "<group>";
   };
   A10000000000000000000004 = { isa = PBXGroup; children = (A10000000000000000000009); name = Products; sourceTree = "<group>"; };
@@ -52,6 +52,9 @@
   A1000000000000000000000A = { isa = PBXBuildFile; fileRef = A10000000000000000000005; };
   A1000000000000000000000B = { isa = PBXBuildFile; fileRef = A10000000000000000000006; };
   A1000000000000000000000C = { isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = BubblePopView.xcconfig; sourceTree = "<group>"; };
+  A10000000000000000000016 = { isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+  A10000000000000000000017 = { isa = PBXBuildFile; fileRef = A10000000000000000000016; };
+  A10000000000000000000018 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000017); runOnlyForDeploymentPostprocessing = 0; };
   A10000000000000000000010 = { isa = XCConfigurationList; buildConfigurations = (A10000000000000000000012, A10000000000000000000013); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
   A10000000000000000000011 = { isa = XCConfigurationList; buildConfigurations = (A10000000000000000000014, A10000000000000000000015); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
   A10000000000000000000012 = { isa = XCBuildConfiguration; name = Debug; buildSettings = {}; };
