@@ -250,14 +250,14 @@ try {
   refuseFull(fullOuter,'block-wire-refused','block-wire-rlp:expected list');
   const fullNonminimal=fullRequest(replacement); fullNonminimal.blockRlp='f800';
   refuseFull(fullNonminimal,'block-wire-refused','block-wire-rlp:nonminimal length');
-  const rows=fullRows(replacement);
-  refuseFull(fullRequest(replacement,rows.slice(0,3)),'block-wire-refused','block-wire-rlp:arity');
-  refuseFull(fullRequest(replacement,[...rows,[]]),'block-wire-refused','block-wire-rlp:arity');
-  refuseFull(fullRequest(replacement,[rows[0],rows[1],bytes(''),rows[3]]),
+  const blockRows=fullRows(replacement);
+  refuseFull(fullRequest(replacement,blockRows.slice(0,3)),'block-wire-refused','block-wire-rlp:arity');
+  refuseFull(fullRequest(replacement,[...blockRows,[]]),'block-wire-refused','block-wire-rlp:arity');
+  refuseFull(fullRequest(replacement,[blockRows[0],blockRows[1],bytes(''),blockRows[3]]),
     'block-wire-refused','block-wire-rlp:expected list members');
-  refuseFull(fullRequest(replacement,[rows[0],rows[1],[rows[0]],rows[3]]),
+  refuseFull(fullRequest(replacement,[blockRows[0],blockRows[1],[blockRows[0]],blockRows[3]]),
     'block-wire-refused','block-wire-rlp:nonempty ommers');
-  refuseFull(fullRequest(replacement,[bytes(txRequest(replacement).childHeaderRlp),rows[1],[],rows[3]]),
+  refuseFull(fullRequest(replacement,[bytes(txRequest(replacement).childHeaderRlp),blockRows[1],[],blockRows[3]]),
     'block-wire-refused','block-wire-rlp:expected list members');
   const fullHash=fullRequest(replacement); fullHash.blockHash='00'.repeat(32);
   refuseFull(fullHash,'block-hash-refused','hashMismatch');
