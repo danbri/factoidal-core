@@ -340,13 +340,21 @@ def addRows (mixed : Array FloatArray) (frames : Nat) : Nat → Nat → Array Fl
   | 0, _, acc => acc
   | k + 1, r, acc => addRows mixed frames k (r + 1) (acc.modify r (addFrames mixed[r]! frames 0))
 
-/-- Mix each connection to `toCh` channels by the rule of `interp` and add it to `acc`. -/
+/-- Mix each connection to `toCh` channels by the rule of `interp` and add it to `acc`.
+A connection that already has `toCh` channels is added directly: for an equal count every rule
+gives the identity matrix (`speakerRows` has no `(n, n)` entry, so `discreteMatrix n n`), and
+`apply` of the identity gives `0.0 + 1.0 * x` per sample. That equals `x` in IEEE 754 except for
+`x = -0.0`, where it gives `+0.0`; the sum `acc + x` is then the same, because a channel of `acc`
+starts at `+0.0` and a sum that starts at `+0.0` is never `-0.0` (round to nearest). So the
+samples are the same; checked by the checksums of `Harness/WebAudioVoices.lean`. Float arithmetic
+is opaque to the kernel, so this step is a differential check, not a theorem. -/
 def mixConns (interp : Interpretation) (toCh frames : Nat) :
     List (Array FloatArray) → Array FloatArray → Array FloatArray
   | [], acc => acc
   | conn :: rest, acc =>
     mixConns interp toCh frames rest
-      (addRows (apply (matrix interp conn.size toCh) conn frames) frames toCh 0 acc)
+      (if conn.size == toCh then addRows conn frames toCh 0 acc
+       else addRows (apply (matrix interp conn.size toCh) conn frames) frames toCh 0 acc)
 
 /-- Section 4, the algorithm: each connection is up- or down-mixed to `toCh` channels by the
 rule of `interp`, then the results are summed channel by channel. An input with no
@@ -431,9 +439,13 @@ private theorem mixConns_ok (interp : Interpretation) (toCh frames : Nat)
   | nil => exact ⟨rfl, h⟩
   | cons c rest ih =>
     simp only [mixConns]
-    have h1 := addRows_ok (apply (matrix interp c.size toCh) c frames) frames toCh 0 acc h
-    have h2 := ih _ h1.2
-    exact ⟨h2.1.trans h1.1, h2.2⟩
+    split
+    · have h1 := addRows_ok c frames toCh 0 acc h
+      have h2 := ih _ h1.2
+      exact ⟨h2.1.trans h1.1, h2.2⟩
+    · have h1 := addRows_ok (apply (matrix interp c.size toCh) c frames) frames toCh 0 acc h
+      have h2 := ih _ h1.2
+      exact ⟨h2.1.trans h1.1, h2.2⟩
 
 /-- Says: for any connections, `mixInput interp toCh connections frames` has exactly `toCh`
 channels and every channel has exactly `frames` samples. Does not say: anything about the sample
