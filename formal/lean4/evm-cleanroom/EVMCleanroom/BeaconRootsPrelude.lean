@@ -304,4 +304,91 @@ theorem raw_block_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
 #print axioms raw_header_exact
 #print axioms raw_block_source
 
+/-- Wire admission for the bounded Cancun withdrawal list. Resource
+refusals are distinct from malformed or unsupported wire shapes. -/
+private def withdrawalRLPError : CanonicalRLP.Error → String
+  | .resourceLimit => "withdrawal-rlp-resource-limit"
+  | .malformed why => "withdrawal-rlp:" ++ why
+
+private def decodeWithdrawal (item : CanonicalRLP.Item) : Except String Withdrawal := do
+  let fields ← (CanonicalRLP.children item).mapError withdrawalRLPError
+  match fields.toList with
+  | [i, v, addr, m] =>
+    if addr.isList || addr.payload.size != 20 then throw "withdrawal-rlp:address"
+    let index ← (CanonicalRLP.scalar i 8).mapError withdrawalRLPError
+    let validatorIndex ← (CanonicalRLP.scalar v 8).mapError withdrawalRLPError
+    let amount ← (CanonicalRLP.scalar m 8).mapError withdrawalRLPError
+    if amount == 0 then throw "withdrawal-rlp:zero amount"
+    return { index := index, validatorIndex := validatorIndex, address := addr.payload, amount := amount }
+  | _ => throw "withdrawal-rlp:arity"
+
+/-- Re-encode the exact ordered withdrawal records with the existing
+commitment encoder. Cancun permits at most sixteen withdrawals. -/
+def withdrawalsWire (ws : List Withdrawal) : Except String (Array UInt8) := do
+  if !TransactionList.countFits 16 ws then throw "withdrawal-rlp:count"
+  let values ← ws.mapM fun w => (withdrawalBytes w).mapError (fun _ => "withdrawal-rlp:shape")
+  return OrderedCommitments.listRLP values.toArray
+
+structure RawWithdrawals (raw : Array UInt8) where
+  records : List Withdrawal
+  exactWire : withdrawalsWire records = .ok raw
+
+def admitRawWithdrawals (raw : Array UInt8) : Except String (RawWithdrawals raw) := do
+  let item ← (CanonicalRLP.decode raw).mapError withdrawalRLPError
+  let members ← (CanonicalRLP.children item).mapError withdrawalRLPError
+  if members.size > 16 then throw "withdrawal-rlp:count"
+  let records ← members.toList.mapM decodeWithdrawal
+  match hw : withdrawalsWire records with
+  | .error why => throw why
+  | .ok encoded =>
+    if he : encoded = raw then
+      return { records := records, exactWire := by rw [hw, he] }
+    else throw "withdrawal-rlp:roundtrip mismatch"
+
+/-- Kind: exact wire linkage.
+Says: an admitted withdrawal list re-encodes to the supplied bytes.
+Does not say: complete RLP grammar refinement or consensus authentication. -/
+theorem raw_withdrawals_exact (raw : Array UInt8) (out : RawWithdrawals raw)
+    (_h : admitRawWithdrawals raw = .ok out) :
+    withdrawalsWire out.records = .ok raw := out.exactWire
+
+inductive RawBodyError where
+  | withdrawals (reason : String)
+  | block (reason : RawBlockError)
+
+structure RawBodyChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child anchor declared raw : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (entries : List SignedTransaction.RawEntry) where
+  withdrawals : RawWithdrawals raw
+  block : RawBlockChecked a c parent child anchor declared accounts entries withdrawals.records
+
+/-- The raw withdrawal list is the sole withdrawal authority, including
+the list used for balance credits and the checked withdrawal commitment. -/
+def runRawBody (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child anchor declared raw : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (entries : List SignedTransaction.RawEntry) :
+    Except RawBodyError (RawBodyChecked a c parent child anchor declared raw accounts entries) := do
+  let ws ← (admitRawWithdrawals raw).mapError RawBodyError.withdrawals
+  let block ← (runRawBlock a c parent child anchor declared accounts entries ws.records).mapError RawBodyError.block
+  return ⟨ws, block⟩
+
+/-- Kind: executable settlement linkage.
+Says: the admitted exact wire supplies the same ordered records as actual
+settlement and withdrawal-root verification.
+Does not say: canonical-chain membership or complete Ethereum refinement. -/
+theorem raw_body_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child anchor declared raw : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (entries : List SignedTransaction.RawEntry)
+    (out : RawBodyChecked a c parent child anchor declared raw accounts entries)
+    (_h : runRawBody a c parent child anchor declared raw accounts entries = .ok out) :
+    withdrawalsWire out.withdrawals.records = .ok raw ∧
+    settleWithdrawals out.block.checked.execution out.withdrawals.records = .ok out.block.checked.settled ∧
+    withdrawalRoot a out.withdrawals.records = .ok out.block.checked.withdrawal ∧
+    out.block.checked.withdrawal = HeaderRLP.field out.block.childHeader.fields 16 :=
+  ⟨out.withdrawals.exactWire, out.block.checked.credits, out.block.checked.withdrawalComputed,
+    out.block.checked.withdrawalMatches⟩
+
+#print axioms raw_withdrawals_exact
+#print axioms raw_body_source
+
 end EVMCleanroom.BeaconRootsPrelude
