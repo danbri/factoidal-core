@@ -136,7 +136,8 @@ jobs:
           set -euo pipefail
           ulimit -v 8388608
           sha256sum --check "$RUNNER_TEMP/ordered/binary.sha256"
-          git hash-object evm-cleanroom/scripts/witness/{check-native-beacon-read.mjs,oracle.mjs,signed-withdrawal-request.py} | tee -a "$RUNNER_TEMP/ordered/source.txt"
+          git hash-object evm-cleanroom/scripts/witness/{check-native-beacon-read.mjs,beacon-setter-trace.py,oracle.mjs,signed-withdrawal-request.py} | tee -a "$RUNNER_TEMP/ordered/source.txt"
+          python3 evm-cleanroom/scripts/witness/beacon-setter-trace.py | tee "$RUNNER_TEMP/ordered/beacon-setter-trace.txt"
           node evm-cleanroom/scripts/witness/check-native-beacon-read.mjs "$PWD/evm-cleanroom/.lake/build/bin/evm-ordered-commitment-test" | tee "$RUNNER_TEMP/ordered/beacon-read.json"
           sha256sum --check "$RUNNER_TEMP/ordered/binary.sha256"
       - uses: actions/upload-artifact@v4
