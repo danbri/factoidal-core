@@ -498,4 +498,105 @@ theorem raw_transactions_source (a : Keccak.Acceptance) (c : SecpRecovery.Accept
 #print axioms raw_transactions_exact
 #print axioms raw_transactions_source
 
+/-- The post-Shanghai execution block wire, with the canonical empty
+ommer list required after the Merge. This is not an execution payload SSZ encoding. -/
+def cancunBlockWire (header transactions withdrawals : Array UInt8) : Array UInt8 :=
+  OrderedCommitments.listRLP #[header, transactions, #[0xc0], withdrawals]
+
+structure RawCancunWire (raw : Array UInt8) where
+  header : Array UInt8
+  transactions : Array UInt8
+  withdrawals : Array UInt8
+  exactWire : cancunBlockWire header transactions withdrawals = raw
+
+private def blockWireError : CanonicalRLP.Error → String
+  | .resourceLimit => "block-wire-resource-limit"
+  | .malformed why => "block-wire-rlp:" ++ why
+
+/-- Local input bound, canonical outer list, exactly four list items and
+empty ommers. The existing component admissions check their own semantics. -/
+def admitCancunBlock (raw : Array UInt8) : Except String (RawCancunWire raw) := do
+  if raw.size > TransactionList.maxInputBytes then throw "block-wire-resource-limit"
+  let h ← (CanonicalRLP.readHeader raw 0 raw.size).mapError blockWireError
+  if h.stop != raw.size then throw "block-wire-rlp:trailing bytes"
+  if !h.isList then throw "block-wire-rlp:expected list"
+  let item : CanonicalRLP.Item := ⟨true, raw.extract h.payloadStart h.stop, raw⟩
+  let members ← (SignedTransaction.members item 5).mapError
+    (fun e => match e with
+      | .resourceLimit => "block-wire-rlp:arity"
+      | _ => "block-wire-rlp:member")
+  match members.toList with
+  | [header, txs, ommers, ws] =>
+    if !header.isList || !txs.isList || !ommers.isList || !ws.isList then
+      throw "block-wire-rlp:expected list members"
+    if ommers.encoded != #[0xc0] then throw "block-wire-rlp:nonempty ommers"
+    (CanonicalRLP.validateSegments raw (raw.size + 1) [⟨0, raw.size, 0⟩]).mapError blockWireError
+    if he : cancunBlockWire header.encoded txs.encoded ws.encoded = raw then
+      return ⟨header.encoded, txs.encoded, ws.encoded, he⟩
+    else throw "block-wire-rlp:roundtrip mismatch"
+  | _ => throw "block-wire-rlp:arity"
+
+/-- Kind: exact block wire linkage.
+Says: the exact component bytes and canonical empty ommers reconstruct the input.
+Does not say: the components have valid protocol semantics. -/
+theorem cancun_block_wire_exact (raw : Array UInt8) (out : RawCancunWire raw)
+    (_h : admitCancunBlock raw = .ok out) :
+    cancunBlockWire out.header out.transactions out.withdrawals = raw := out.exactWire
+
+inductive RawCancunBlockError where
+  | wire (reason : String)
+  | execution (reason : RawTransactionsError)
+
+structure RawCancunChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent anchor declared raw : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) where
+  wire : RawCancunWire raw
+  executed : RawTransactionsChecked a c parent wire.header anchor declared
+    wire.withdrawals wire.transactions accounts
+
+/-- The one serialized block supplies all child fields, signed bytes and
+withdrawals. The parent anchor is still external, not consensus-authenticated. -/
+def runCancunBlock (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent anchor declared raw : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (fuels : List Nat) :
+    Except RawCancunBlockError (RawCancunChecked a c parent anchor declared raw accounts) := do
+  let wire ← (admitCancunBlock raw).mapError RawCancunBlockError.wire
+  let executed ← (runRawTransactions a c parent wire.header anchor declared wire.withdrawals
+    wire.transactions accounts fuels).mapError RawCancunBlockError.execution
+  return ⟨wire, executed⟩
+
+/-- Kind: executable composition.
+Says: the exact block and component encodings link to actual signed execution
+and all five commitment equalities.
+Does not say: normative refinement, network admission or canonical-chain membership. -/
+theorem cancun_block_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent anchor declared raw : Array UInt8) (accounts : List WitnessAdmission.AccountInput)
+    (fuels : List Nat) (out : RawCancunChecked a c parent anchor declared raw accounts)
+    (_h : runCancunBlock a c parent anchor declared raw accounts fuels = .ok out) :
+    cancunBlockWire out.wire.header out.wire.transactions out.wire.withdrawals = raw ∧
+    HeaderRLP.wire out.executed.body.block.childHeader.fields = .ok out.wire.header ∧
+    transactionsWire out.executed.transactions.entries = .ok out.wire.transactions ∧
+    withdrawalsWire out.executed.body.withdrawals.records = .ok out.wire.withdrawals ∧
+    runSigned a c out.executed.body.block.parentHeader.fields
+      out.executed.body.block.childHeader.fields accounts out.executed.transactions.entries =
+      .accepted out.executed.body.block.checked.execution ∧
+    out.executed.body.block.checked.stateRoot =
+      HeaderRLP.field out.executed.body.block.childHeader.fields 3 ∧
+    out.executed.body.block.checked.roots.transactions =
+      HeaderRLP.field out.executed.body.block.childHeader.fields 4 ∧
+    out.executed.body.block.checked.roots.receipts =
+      HeaderRLP.field out.executed.body.block.childHeader.fields 5 ∧
+    out.executed.body.block.checked.roots.logsBloom =
+      HeaderRLP.field out.executed.body.block.childHeader.fields 6 ∧
+    out.executed.body.block.checked.withdrawal =
+      HeaderRLP.field out.executed.body.block.childHeader.fields 16 :=
+  ⟨out.wire.exactWire, out.executed.body.block.childHeader.exactWire,
+    out.executed.transactions.exactWire, out.executed.body.withdrawals.exactWire,
+    out.executed.body.block.checked.ran, out.executed.body.block.checked.stateMatches,
+    out.executed.body.block.checked.txMatches, out.executed.body.block.checked.receiptMatches,
+    out.executed.body.block.checked.bloomMatches, out.executed.body.block.checked.withdrawalMatches⟩
+
+#print axioms cancun_block_wire_exact
+#print axioms cancun_block_source
+
 end EVMCleanroom.BeaconRootsPrelude

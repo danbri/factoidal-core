@@ -282,6 +282,39 @@ private def rawTransactionsChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acc
       ("withdrawalsRoot", .str (hexBytes out.withdrawal)),
       ("receipts", toJson out.execution.receipts.length)]
 
+private def fullBlockChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (value : Json) : Except String Json := do
+  if (← (← value.getObjVal? "schemaVersion").getNat?) != 7 then throw "schema"
+  let parent ← hexField value "parentHeaderRlp"
+  let raw ← hexField value "blockRlp"
+  let accounts ← (← arrayField value "accounts" CallTransaction.maxAccounts).mapM account
+  let declared ← hexField value "blockHash"
+  let anchor ← hexField value "expectedParentHash"
+  let fuelValues ← (← value.getObjVal? "transactionFuels").getArr?
+  if fuelValues.size > TransactionList.maxTransactions then
+    return transactionWireFailure "transaction-list-resource-limit"
+  let fuels ← fuelValues.toList.mapM decimalJSON
+  match BeaconRootsPrelude.runCancunBlock a c parent anchor declared raw accounts fuels with
+  | .error (.wire reason) =>
+    return Json.mkObj [("status", .str (if reason == "block-wire-resource-limit" then
+      "indeterminate" else "block-wire-refused")), ("reason", .str reason)]
+  | .error (.execution (.transactions reason)) => return transactionWireFailure reason
+  | .error (.execution (.body (.withdrawals reason))) =>
+    return Json.mkObj [("status", .str (if reason == "withdrawal-rlp-resource-limit" then
+      "indeterminate" else "withdrawal-wire-refused")), ("reason", .str reason)]
+  | .error (.execution (.body (.block (.parentWire reason)))) => return rawHeaderFailure "parent" reason
+  | .error (.execution (.body (.block (.childWire reason)))) => return rawHeaderFailure "child" reason
+  | .error (.execution (.body (.block (.block e)))) => jointFailure e
+  | .ok result =>
+    let out := result.executed.body.block.checked
+    return Json.mkObj [("status", .str "beacon-prelude-withdrawals-bound-checked"),
+      ("stateRoot", .str (hexBytes out.stateRoot)),
+      ("transactionRoot", .str (hexBytes out.roots.transactions)),
+      ("receiptsRoot", .str (hexBytes out.roots.receipts)),
+      ("logsBloom", .str (hexBytes out.roots.logsBloom)),
+      ("withdrawalsRoot", .str (hexBytes out.withdrawal)),
+      ("receipts", toJson out.execution.receipts.length)]
+
 /-- Test-only transport extraction; no envelope-validity verdict. -/
 private def rawTransactionsOnly (value : Json) : Except String Json := do
   let raw ← hexField value "transactionsRlp"
@@ -325,6 +358,7 @@ def cliMain (args : List String) : IO UInt32 := do
       else if mode == "--raw-beacon-prelude-joint" then rawPreludeChecked a c value
       else if mode == "--raw-body-beacon-prelude-joint" then rawBodyChecked a c value
       else if mode == "--raw-transactions-beacon-prelude-joint" then rawTransactionsChecked a c value
+      else if mode == "--full-cancun-block" then fullBlockChecked a c value
       else if mode == "--raw-transaction-list" then rawTransactionsOnly value
       else if mode == "--root" then rootOnly a value else .error "unknown test mode"
     match result with

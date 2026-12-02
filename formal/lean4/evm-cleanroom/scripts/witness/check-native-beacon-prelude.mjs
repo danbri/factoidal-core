@@ -116,6 +116,35 @@ function checkExtraction(rows,expected) {
   assert.deepEqual(result.fuels,fuels);
   txExtracted++;
 }
+const fullMode='--full-cancun-block';
+function fullRows(r) {
+  const t=txRequest(r);
+  return [RLP.decode(bytes(t.childHeaderRlp)), RLP.decode(bytes(t.transactionsRlp)),
+    [], RLP.decode(bytes(t.withdrawalsRlp))];
+}
+function fullRequest(r,rows=fullRows(r)) {
+  const out=txRequest(r);
+  out.schemaVersion=7;
+  out.blockRlp=hex(RLP.encode(rows));
+  delete out.childHeaderRlp; delete out.transactionsRlp; delete out.withdrawalsRlp;
+  return out;
+}
+let fullChecked=0,fullControls=0;
+function checkFull(r) {
+  const expected=run(txMode,txRequest(r));
+  assert.equal(expected.status,'beacon-prelude-withdrawals-bound-checked');
+  const actual=run(fullMode,fullRequest(r));
+  assert.deepEqual(actual,expected);
+  for(const [f,i] of fields) assert.equal(hex(bytes(actual[f])),r.childHeader[i],f);
+  fullChecked++;
+}
+function refuseFull(r,status,reason) {
+  const result=run(fullMode,r);
+  assert.equal(result.status,status,JSON.stringify(result));
+  if(reason) assert.equal(result.reason,reason,JSON.stringify(result));
+  for(const [f] of fields) assert(!Object.hasOwn(result,f),f);
+  fullControls++;
+}
 let controls=0;
 function refuse(m,r,status,reason) {
   const result=run(m,r);
@@ -209,6 +238,30 @@ try {
   const large='03'+'00'.repeat(5000);
   checkExtraction([bytes(large)],[large]);
   assert.equal(txChecked,3); assert.equal(txControls,7); assert.equal(txExtracted,3);
+  for(const positive of [replacement,insertion,noCode]) checkFull(positive);
+  const fullConflicting=fullRequest(replacement);
+  fullConflicting.childHeaderRlp='80'; fullConflicting.transactionsRlp='80';
+  fullConflicting.withdrawalsRlp='80'; fullConflicting.childHeader=[];
+  fullConflicting.transactions=[]; fullConflicting.withdrawals=[];
+  assert.deepEqual(run(fullMode,fullConflicting),run(txMode,txRequest(replacement)));
+  const fullTrailing=fullRequest(replacement); fullTrailing.blockRlp+='80';
+  refuseFull(fullTrailing,'block-wire-refused','block-wire-rlp:trailing bytes');
+  const fullOuter=fullRequest(replacement); fullOuter.blockRlp='80';
+  refuseFull(fullOuter,'block-wire-refused','block-wire-rlp:expected list');
+  const fullNonminimal=fullRequest(replacement); fullNonminimal.blockRlp='f800';
+  refuseFull(fullNonminimal,'block-wire-refused','block-wire-rlp:nonminimal length');
+  const rows=fullRows(replacement);
+  refuseFull(fullRequest(replacement,rows.slice(0,3)),'block-wire-refused','block-wire-rlp:arity');
+  refuseFull(fullRequest(replacement,[...rows,[]]),'block-wire-refused','block-wire-rlp:arity');
+  refuseFull(fullRequest(replacement,[rows[0],rows[1],bytes(''),rows[3]]),
+    'block-wire-refused','block-wire-rlp:expected list members');
+  refuseFull(fullRequest(replacement,[rows[0],rows[1],[rows[0]],rows[3]]),
+    'block-wire-refused','block-wire-rlp:nonempty ommers');
+  refuseFull(fullRequest(replacement,[bytes(txRequest(replacement).childHeaderRlp),rows[1],[],rows[3]]),
+    'block-wire-refused','block-wire-rlp:expected list members');
+  const fullHash=fullRequest(replacement); fullHash.blockHash='00'.repeat(32);
+  refuseFull(fullHash,'block-hash-refused','hashMismatch');
+  assert.equal(fullChecked,3); assert.equal(fullControls,9);
   refuse(mode,fixture('other-code'),'indeterminate','beacon-roots-code-unavailable');
   refuse('--settled-withdrawals-joint',replacement,'commitment-refused','stateRootMismatch');
   const missing=structuredClone(replacement);
@@ -222,5 +275,5 @@ try {
   altered.blockHash=hex(keccak(RLP.encode(altered.childHeader.map(bytes))));
   refuse(mode,altered,'commitment-refused','stateRootMismatch');
   assert.equal(controls,5);
-  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fixtures}));
+  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,fixtures}));
 } finally {rmSync(dir,{recursive:true,force:true});}
