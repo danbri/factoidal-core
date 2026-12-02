@@ -63,15 +63,17 @@ sources=("$source_dir/Probe.m")
 link=()
 if [[ -n ${BUBBLEPOP_FIRST_PAGE:-} ]]; then
   cp -- "$BUBBLEPOP_FIRST_PAGE" "$bundle/FirstPage.html"
-  rustc --edition 2024 --crate-type staticlib --target "$rust_target" \
-    -O "$source_dir/view_host.rs" -o "$stage/libview_host.a"
+  cargo build --release --manifest-path "$source_dir/view-host/Cargo.toml" \
+    --target "$rust_target" --target-dir "$output_dir/cargo-target"
+  cp -- "$output_dir/cargo-target/$rust_target/release/libbubblepop_ios_view_host.a" \
+    "$stage/libview_host.a"
   sources+=(-DBUBBLEPOP_VIEW_PROBE "$source_dir/BubblePopView.m")
   link+=("$stage/libview_host.a" "${BUBBLEPOP_RENDERER:?}" "${BUBBLEPOP_STD_TIME:?}"
     "${BUBBLEPOP_LEAN_CORE:?}" "${BUBBLEPOP_LEAN_RT:?}" "${BUBBLEPOP_LIBUV:?}" -lc++)
 fi
 
 xcrun --sdk "$1" clang -target "$triple" -isysroot "$sdk_path" -fobjc-arc \
-  -Wall -Wextra -Werror "${sources[@]}" "${link[@]}" -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -o "$binary"
+  -Wall -Wextra -Werror "${sources[@]}" "${link[@]}" -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework Metal -o "$binary"
 
 cat > "$bundle/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

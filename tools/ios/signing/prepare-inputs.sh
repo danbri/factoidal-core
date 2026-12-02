@@ -10,5 +10,7 @@ cp -c -- "${BUBBLEPOP_STD_TIME:?}" "$out/liblean_time.a"
 cp -c -- "${BUBBLEPOP_LEAN_CORE:?}" "$out/liblean_core.a"
 cp -c -- "${BUBBLEPOP_LEAN_RT:?}" "$out/libleanrt.a"
 cp -c -- "${BUBBLEPOP_LIBUV:?}" "$out/libuv.a"
-rustc --edition 2024 --crate-type staticlib --target aarch64-apple-ios -O \
-  "$source_dir/view_host.rs" -o "$out/libview_host.a"
+cargo build --release --manifest-path "$source_dir/view-host/Cargo.toml" \
+  --target aarch64-apple-ios --target-dir "$out/cargo-target"
+cp -- "$out/cargo-target/aarch64-apple-ios/release/libbubblepop_ios_view_host.a" \
+  "$out/libview_host.a"

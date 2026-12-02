@@ -2,7 +2,6 @@ use serde::Deserialize;
 use wgpu::util::DeviceExt;
 
 use crate::engine::{DeviceLimits, Engine};
-use crate::window::Window;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -112,17 +111,24 @@ pub struct Gpu<'window> {
 }
 
 impl<'window> Gpu<'window> {
-    pub fn open(window: &'window Window) -> Result<Self> {
+    pub fn from_surface(
+        instance: wgpu::Instance,
+        surface: wgpu::Surface<'window>,
+    ) -> Result<Self> {
         let trace = std::env::var_os("FOAFNAUT_NATIVE_GPU_TRACE").is_some();
         if trace {
             eprintln!("native GPU: opening surface");
         }
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let surface = window.surface(&instance)?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             compatible_surface: Some(&surface),
+            power_preference: wgpu::PowerPreference::HighPerformance,
             ..Default::default()
         }))?;
+        #[cfg(target_os = "ios")]
+        {
+            let info = adapter.get_info();
+            eprintln!("BubblePopView WebGPU adapter: {} ({:?}, {:?})", info.name, info.backend, info.device_type);
+        }
         if trace {
             let info = adapter.get_info();
             eprintln!("native GPU: adapter {} ({:?})", info.name, info.backend);
@@ -140,10 +146,9 @@ impl<'window> Gpu<'window> {
         }
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+                required_limits: adapter.limits(),
                 ..Default::default()
             }))?;
-        window.show();
         Ok(Self {
             surface,
             device,

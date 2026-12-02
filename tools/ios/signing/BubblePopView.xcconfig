@@ -10,5 +10,5 @@ CLANG_ENABLE_OBJC_ARC = YES
 GCC_PREPROCESSOR_DEFINITIONS = $(inherited) BUBBLEPOP_VIEW_PROBE
 CODE_SIGN_STYLE = Automatic
 LIBRARY_SEARCH_PATHS = $(inherited) "$(BUBBLEPOP_INPUTS)"
-OTHER_LDFLAGS = $(inherited) -lview_host -lweb_render -llean_time -llean_core -lleanrt -luv -lc++ -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore
+OTHER_LDFLAGS = $(inherited) -lview_host -lweb_render -llean_time -llean_core -lleanrt -luv -lc++ -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework Metal
 ALWAYS_SEARCH_USER_PATHS = NO

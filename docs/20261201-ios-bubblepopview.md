@@ -266,3 +266,32 @@ archives for `iphoneos`. An arm64 device bundle linked successfully and
 reached the connected iPhone 17 Pro installer. The phone refused the
 ad-hoc signature with `0xe8008014`. Install needs an Apple Development
 certificate and the corresponding provisioning profile.
+
+## 2 December 2026: native WebGPU surface bring-up
+
+The UIKit view now uses a `CAMetalLayer` and the Rust view host constructs a
+`wgpu` surface with `SurfaceTargetUnsafe::CoreAnimationLayer`. It imports
+the desktop `gpu.rs` renderer directly, so Lean's `lean-svg-v1` scene and
+render-plan contract and the Rust WebGPU command path are shared. The iOS
+host supplies the UIKit surface and the A19 Pro Metal device limits.
+
+An Xcode run on the connected iPhone 17 Pro selected
+`Apple A19 Pro GPU (Metal, IntegratedGpu)`. The animated cut-paper fixture
+then reached Lean's expected rejection for SVG group opacity. Issue
+[factoidal-core#1363](https://github.com/danbri/factoidal-core/issues/1363)
+tracks implementing that compositing in the Lean-planned WebGPU path,
+including CPU parity and proof requirements. The source artwork remains
+unchanged.
+
+For surface bring-up, `tools/ios/fixtures/native-gpu-smoke.html` contains a
+small opacity-free document. Its Xcode run selected the same Metal adapter
+and produced no Lean or WebGPU frame error. The first view was undersized:
+the host passed device-pixel dimensions while Lean defaulted to a 1x CSS
+viewport. `BubblePopView` now sends the screen's `zoomUnit` to page layout,
+script-session measurement and rendering (3x on the iPhone), matching
+Lean's device-pixel contract. The rebuilt app launched; Simulator capture
+is currently unavailable because CoreSimulatorService is disconnected.
+
+This verifies the native Metal surface and scene path on hardware, but does
+not yet establish frame rate or the original artwork's GPU rendering. Those
+remain gated on correct SVG group compositing in Lean.

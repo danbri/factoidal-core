@@ -1,24 +1,20 @@
 #import "BubblePopView.h"
+#import <QuartzCore/CAMetalLayer.h>
+#import <Metal/Metal.h>
+#import <math.h>
 
 typedef struct ViewHost ViewHost;
 extern ViewHost *bpk_view_create(void);
 extern void bpk_view_destroy(ViewHost *);
 extern void bpk_view_presented(ViewHost *);
 extern uint64_t bpk_view_elapsed(const ViewHost *);
+extern int32_t bpk_view_render(ViewHost *, void *, const char *, const char *, uint32_t, uint32_t, uint8_t *);
 extern char *bpk_view_query(const ViewHost *, const char *, const char *, uint32_t, uint32_t);
-extern uint8_t *bpk_view_frame(const ViewHost *, const char *, const char *, uint32_t, uint32_t, uint32_t *);
 extern void web_render_free(void *);
-
-static uint32_t word(const uint8_t *bytes, NSUInteger index) {
-    const uint8_t *p = bytes + 4 * index;
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
 
 @implementation BubblePopView {
     ViewHost *_host;
     NSString *_document;
-    UIImageView *_image;
     CADisplayLink *_displayLink;
     BOOL _started;
     NSNumber *_scriptSession;
@@ -30,15 +26,20 @@ static uint32_t word(const uint8_t *bytes, NSUInteger index) {
     NSString *_reportedRenderError;
 }
 
++ (Class)layerClass {
+    return CAMetalLayer.class;
+}
+
 - (instancetype)initWithDocument:(NSString *)document {
     self = [super initWithFrame:CGRectZero];
     if (self) {
         _host = bpk_view_create();
         if (!_host) return nil;
         _document = [document copy];
-        _image = [[UIImageView alloc] initWithFrame:self.bounds];
-        _image.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [self addSubview:_image];
+        CAMetalLayer *metal = (CAMetalLayer *)self.layer;
+        metal.pixelFormat = MTLPixelFormatBGRA8Unorm;
+        metal.framebufferOnly = YES;
+        metal.opaque = YES;
     }
     return self;
 }
@@ -80,12 +81,14 @@ static NSString *jsonString(NSDictionary *request) {
     return [result isKindOfClass:NSDictionary.class] ? result : nil;
 }
 
-- (void)updatePresentationAt:(uint64_t)time width:(uint32_t)width height:(uint32_t)height {
+- (void)updatePresentationAt:(uint64_t)time width:(uint32_t)width height:(uint32_t)height
+                   zoomUnit:(uint32_t)zoomUnit {
     BOOL first = !_started;
     if (first) {
         _started = YES;
         NSDictionary *start = [self query:@{@"op": @"scriptSession", @"action": @"start",
-            @"engine": @"bubblepop", @"url": @"about:blank", @"width": @(width), @"height": @(height)}
+            @"engine": @"bubblepop", @"url": @"about:blank", @"width": @(width), @"height": @(height),
+            @"zoomUnit": @(zoomUnit)}
             html:_document width:width height:height];
         if ([start[@"session"] isKindOfClass:NSNumber.class]) _scriptSession = start[@"session"];
         if ([start[@"commands"] isKindOfClass:NSArray.class]) _commands = start[@"commands"];
@@ -97,7 +100,8 @@ static NSString *jsonString(NSDictionary *request) {
     if (!_scriptSession || (!first && (!_scriptWake || elapsed < _scriptWake.unsignedLongLongValue))) return;
     uint64_t advance = elapsed > _scriptClock ? elapsed - _scriptClock : 0;
     NSDictionary *turn = [self query:@{@"op": @"scriptSession", @"action": @"presentation",
-        @"session": _scriptSession, @"ms": @(advance), @"full": @YES} html:@"" width:width height:height];
+        @"session": _scriptSession, @"ms": @(advance), @"full": @YES, @"zoomUnit": @(zoomUnit)}
+        html:@"" width:width height:height];
     _scriptWake = [turn[@"nextWake"] isKindOfClass:NSNumber.class] ? turn[@"nextWake"] : nil;
     if ([turn[@"clock"] isKindOfClass:NSNumber.class]) _scriptClock = [turn[@"clock"] unsignedLongLongValue];
     if ([turn[@"animated"] isKindOfClass:NSArray.class]) _animated = turn[@"animated"];
@@ -107,77 +111,30 @@ static NSString *jsonString(NSDictionary *request) {
 - (void)drawFrame {
     CGSize bounds = self.bounds.size;
     if (!_host || !self.window || bounds.width < 1 || bounds.height < 1) return;
-    uint32_t width = (uint32_t)bounds.width, height = (uint32_t)bounds.height;
+    CGFloat scale = self.window.screen.nativeScale;
+    self.contentScaleFactor = scale;
+    CAMetalLayer *metal = (CAMetalLayer *)self.layer;
+    metal.contentsScale = scale;
+    uint32_t width = (uint32_t)ceil(bounds.width * scale);
+    uint32_t height = (uint32_t)ceil(bounds.height * scale);
+    uint32_t zoomUnit = (uint32_t)lround(scale * 100.0);
+    metal.drawableSize = CGSizeMake(width, height);
     uint64_t time = bpk_view_elapsed(_host);
-    [self updatePresentationAt:time width:width height:height];
-    NSMutableDictionary *request = [@{@"cpu": @YES, @"nativeAnimation": @YES,
-        @"animationTime": @(time), @"checks": @NO} mutableCopy];
+    [self updatePresentationAt:time width:width height:height zoomUnit:zoomUnit];
+    NSMutableDictionary *request = [@{@"cpu": @NO, @"nativeAnimation": @YES,
+        @"animationTime": @(time), @"checks": @NO, @"zoomUnit": @(zoomUnit)} mutableCopy];
     if (_animated) request[@"animated"] = _animated;
     if (_commands) request[@"commands"] = _commands;
     NSString *encoded = jsonString(request);
     if (!encoded) return;
-    uint32_t length = 0;
-    uint8_t *bytes = bpk_view_frame(_host, _document.UTF8String, encoded.UTF8String, width, height, &length);
-    if (!bytes) return;
-    NSData *packet = [[NSData alloc] initWithBytesNoCopy:bytes length:length
-                                   deallocator:^(void *address, NSUInteger size) {
-        (void)size;
-        web_render_free(address);
-    }];
-    if (length < 12 || word(bytes, 0) != length) return;
-    NSUInteger head = word(bytes, 1), sections = word(bytes, 2);
-    if (sections > (length - 12) / 4) return;
-    NSUInteger body = 12 + 4 * sections;
-    if (head > length - body) return;
-    id reply = [NSJSONSerialization JSONObjectWithData:
-        [packet subdataWithRange:NSMakeRange(body, head)] options:0 error:NULL];
-    if (![reply isKindOfClass:NSDictionary.class]) return;
-    NSNumber *section = reply[@"pixelsSection"];
-    if (![section isKindOfClass:NSNumber.class] || section.unsignedIntegerValue >= sections) {
-        NSString *error = [reply[@"error"] isKindOfClass:NSString.class]
-            ? reply[@"error"] : @"Engine returned no pixel section";
-        if (![_reportedRenderError isEqualToString:error]) {
-            NSLog(@"BubblePopView could not present a document frame: %@", error);
-            _reportedRenderError = error;
-        }
-        return;
+    uint8_t nativeAnimation = 0;
+    int32_t result = bpk_view_render(_host, (__bridge void *)metal, _document.UTF8String,
+        encoded.UTF8String, width, height, &nativeAnimation);
+    if (result > 0) {
+        _reportedRenderError = nil;
+        bpk_view_presented(_host);
     }
-    _reportedRenderError = nil;
-    width = [reply[@"width"] unsignedIntValue];
-    height = [reply[@"height"] unsignedIntValue];
-    body += head;
-    for (NSUInteger i = 0; i <= section.unsignedIntegerValue; i++) {
-        NSUInteger count = word(bytes, 3 + i);
-        if (count > length - body) return;
-        if (i == section.unsignedIntegerValue) {
-            if (!width || !height || count / 4 / width != height ||
-                count != (NSUInteger)width * height * 4) return;
-            NSData *pixels = [packet subdataWithRange:NSMakeRange(body, count)];
-            CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
-            if (!provider) return;
-            CGColorSpaceRef colour = CGColorSpaceCreateDeviceRGB();
-            if (!colour) {
-                CGDataProviderRelease(provider);
-                return;
-            }
-            CGImageRef frame = CGImageCreate(width, height, 8, 32, 4 * (NSUInteger)width,
-                colour, kCGImageAlphaLast | kCGBitmapByteOrder32Big,
-                provider, NULL, false, kCGRenderingIntentDefault);
-            if (frame) {
-                _image.image = [UIImage imageWithCGImage:frame];
-                CGImageRelease(frame);
-                bpk_view_presented(_host);
-            }
-            CGColorSpaceRelease(colour);
-            CGDataProviderRelease(provider);
-            break;
-        }
-        NSUInteger padded = (count + 3) & ~(NSUInteger)3;
-        if (padded > length - body) return;
-        body += padded;
-    }
-
-    BOOL animating = [reply[@"nativeAnimation"] boolValue] || _scriptWake != nil;
+    BOOL animating = nativeAnimation || _scriptWake != nil;
     if (animating && !_displayLink) {
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayFrame:)];
         [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];

@@ -1736,7 +1736,10 @@ fn show_document<'a>(
 ) -> Result<(), Box<dyn Error>> {
     let measure = std::env::var_os("FOAFNAUT_NATIVE_PERF").is_some();
     let window = Window::open(window_library, SIZE, measure, chrome)?;
-    let mut gpu = Gpu::open(&window)?;
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let surface = window.surface(&instance)?;
+    let mut gpu = Gpu::from_surface(instance, surface)?;
+    window.show();
     let mut size = SIZE;
     let mut backing_scale = window.backing_scale();
     // Both bridges queue the initial physical backing size on window creation.
