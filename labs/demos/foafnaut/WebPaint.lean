@@ -763,7 +763,7 @@ def retainedAnswer (reuse : LeafKey → LeafKey → NativeSVG.Reuse) (prev : Opt
   let (retained,changed,moved) ← NativeSVG.compileRetained reuse prev layer.width layer.height (WebRenderSVG.toMapping layer.mapping) leaves
   let tiles := retained.tileWords
   if tiles.back! > NativeSVG.maxPaintTableWords then throw s!"paint table exceeds {NativeSVG.maxPaintTableWords} words"
-  let (head,sections) := retained.json first tiles
+  let (head,sections) ← retained.json first tiles
   let layout := layoutText.getD (WebRender.layoutJSON layer boxes face)
   let value := (head.dropEnd 1).toString ++ ",\"webRender\":" ++ layout ++ "}"
   let damage := match changed,prev with

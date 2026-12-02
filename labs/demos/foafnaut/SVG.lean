@@ -4070,11 +4070,73 @@ def tilesOf (width height : Nat) (mapping : Mapping) (compiled : List BackendPri
 /-- The tile words of a scene (`tilesOf` of its compiled primitives). -/
 def Scene.tiles (s : Scene) : Array Nat := tilesOf s.width s.height s.mapping s.compiled
 
+def Scene.hasOpacityScopes (s : Scene) : Bool :=
+  s.compiled.any (fun p => !p.opacityScopes.isEmpty)
+
+private def gpuOpacityDepth : Nat := 64
+
+/-- Each primitive row points to its active group stack. IDs distinguish
+consecutive group instances even if intervening leaves are culled from a tile. -/
+private def opacityWords (compiled : List BackendPrimitive) (rows : Nat) : Array Nat := Id.run do
+  let mut lookup := Array.replicate rows 0
+  let mut stacks : Array Nat := #[0]
+  let mut previous : Array (L4Factoidal.Rendering.OpacityScope × Nat) := #[]
+  let mut nextId := 1
+  let mut row := 2
+  for primitive in compiled do
+    let mut active := #[]
+    let mut shared := true
+    if !primitive.opacityScopes.isEmpty then
+      lookup := lookup.set! row (rows + stacks.size)
+      stacks := stacks.push primitive.opacityScopes.length
+    for scope in primitive.opacityScopes do
+      let mut id := nextId
+      if shared then
+        match previous[active.size]? with
+        | some (old, oldId) =>
+          if old.path == scope.path && old.instances == scope.instances then id := oldId
+          else shared := false
+        | none => shared := false
+      if !shared then nextId := nextId + 1
+      active := active.push (scope, id)
+      stacks := (stacks.push id).push scope.opacity.toFloat32.toBits.toNat
+    previous := active
+    row := row + primitive.rowCount
+  return lookup ++ stacks
+
+private def insertOpacityWords (tiles words : Array Nat) : Array Nat :=
+  let paintStart := tiles.size - 1 - tiles.back!
+  tiles.extract 0 paintStart ++ words ++ #[words.size] ++ tiles.extract paintStart tiles.size
+
+private def Scene.gpuTiles (s : Scene) (tiles : Array Nat) : Array Nat :=
+  if s.hasOpacityScopes then
+    insertOpacityWords tiles (opacityWords s.compiled (s.dataSize / 4))
+  else tiles
+
+private theorem Scene.gpuTiles_flat (s : Scene) (tiles : Array Nat)
+    (h : s.hasOpacityScopes = false) : s.gpuTiles tiles = tiles := by
+  simp [Scene.gpuTiles, h]
+
+private def groupStackShader : String :=
+  "let paintEnd=arrayLength(&tiles)-1u;let scopeEnd=paintEnd-tiles[paintEnd]-1u;" ++
+  "let scopes=scopeEnd-tiles[scopeEnd];var depth=0u;" ++
+  s!"var groups:array<vec4f,{gpuOpacityDepth+1}>;var ids:array<u32,{gpuOpacityDepth}>;var alphas:array<f32,{gpuOpacityDepth}>;" ++
+  "groups[0]=vec4f(1.0);"
+
+private def closeGroupShader : String :=
+  "let groupColor=groups[depth]*alphas[depth-1u];depth--;groups[depth]=groupColor+groups[depth]*(1.0-groupColor.a);"
+
+private def enterGroupsShader : String :=
+  "let stack=scopes+tiles[scopes+base];let wanted=select(tiles[stack],0u,stack==scopes);" ++
+  "var common=0u;while(common<min(depth,wanted)){if(ids[common]!=tiles[stack+1u+2u*common]){break;}common++;}" ++
+  "while(depth>common){" ++ closeGroupShader ++ "}" ++
+  "while(depth<wanted){ids[depth]=tiles[stack+1u+2u*depth];alphas[depth]=word(stack+2u+2u*depth);depth++;groups[depth]=vec4f(0.0);}"
+
 private def sampleCall (x y : Float) : String :=
   "samplePixel(vec4f(pixel.xy+vec2f(" ++ toString (x-0.5) ++ "," ++ toString (y-0.5) ++ "),0.0,1.0))"
 
 /-- The shader does not depend on the scene: all scene values are storage data. -/
-private def sceneShader : String :=
+private def sceneShader (grouped : Bool := false) : String :=
   "struct Params {rows:array<vec4f>};\n" ++
   "@group(0) @binding(0) var<storage,read> params:Params;\n" ++
   "@group(0) @binding(1) var<storage,read> tiles:array<u32>;\n" ++
@@ -4137,7 +4199,9 @@ private def sceneShader : String :=
   "let band=min((u32(pixel.y)-tileY*tiles[0])/" ++ toString cellSize ++ "u," ++ toString (cellsPerSide-1) ++ "u);" ++
   "let cell=band*" ++ toString cellsPerSide ++ "u+min((u32(pixel.x)-tileX*tiles[0])/" ++ toString cellSize ++ "u," ++ toString (cellsPerSide-1) ++ "u);" ++
   "let listBase=4u+across*down;let listEnd=tiles[4u+tile];let refBase=listBase+tiles[3u+across*down];\n" ++
+  (if grouped then groupStackShader else "") ++
   "for(var item=tiles[3u+tile];item<listEnd;item++)" ++ "{var base=tiles[listBase+item];let edgeList=tiles[refBase+item];" ++
+  (if grouped then enterGroupsShader else "") ++
   "let remaining=rowLimit-base;if(remaining<5u){break;}let header=vec4u(params.rows[base+1u]);let tag=header.x;let count=header.y;" ++
   "if(count>2u*remaining){break;}let shapeRows=select((count+1u)/2u,count,tag==" ++ toString Geometry.pathRecordTag ++ "u);let dashCount=u32(params.rows[base+4u].z);let clipCount=header.w/4u;" ++
   "if(shapeRows>remaining||dashCount>remaining/" ++ toString dashPieceRowCount ++ "u||clipCount>remaining/" ++ toString clipRowCount ++ "u){break;}let tailRows=shapeRows+" ++ toString dashPieceRowCount ++ "u*dashCount;let affineRows=select(0u," ++ toString affineTransformRowCount ++ "u,(header.w%4u)>=2u);let recordRows=" ++ toString primitiveFixedRowCount ++ "u+tailRows+affineRows+" ++ toString clipRowCount ++ "u*clipCount;if(recordRows>remaining){break;}var p=worldP;if((header.w%4u)>=2u)" ++ "{let tb=base+" ++ toString primitiveFixedRowCount ++ "u+tailRows;let x=params.rows[tb];let y=params.rows[tb+1u];" ++
@@ -4169,8 +4233,11 @@ private def sceneShader : String :=
   "fillHit=fillHit&&clipHit;strokeHit=strokeHit&&clipHit;var element=vec4f(0.0);" ++
   "if fillHit {let fill=paintSample(params.rows[base+2u],p.xy);element=vec4f(fill.rgb*fill.a,fill.a);}" ++
   "if strokeHit {let stroke=paintSample(params.rows[base+3u],p.xy);element=vec4f(stroke.rgb*stroke.a,stroke.a)+element*(1.0-stroke.a);}" ++
-  "let opacity=params.rows[base+4u].y;rgb=element.rgb*opacity+rgb*(1.0-element.a*opacity);" ++
-  "}return vec4f(rgb,1.0); }\n" ++
+  "let opacity=params.rows[base+4u].y;" ++
+  (if grouped then
+    "groups[depth]=element*opacity+groups[depth]*(1.0-element.a*opacity);}" ++
+    "while(depth>0u){" ++ closeGroupShader ++ "}return groups[0];}\n"
+   else "rgb=element.rgb*opacity+rgb*(1.0-element.a*opacity);}return vec4f(rgb,1.0); }\n") ++
   "@fragment fn fragment(@builtin(position) pixel:vec4f)->@location(0) vec4f {" ++
   String.join (pixelSampleFirstOffsets.zipIdx.map fun ((x,y),i) =>
     s!"let s{i}=" ++ sampleCall x y ++ ";") ++
@@ -4180,9 +4247,10 @@ private def sceneShader : String :=
   "return total/" ++ toString (pixelSampleFirstOffsets.length+pixelSampleRestOffsets.length) ++ ".0;}" ++
   "return total/" ++ toString pixelSampleFirstOffsets.length ++ ".0;}\n"
 
-private def Scene.wgsl (_s : Scene) : String := sceneShader
+private def Scene.wgsl (_s : Scene) : String := sceneShader false
 /-- JSON text of the shader, made once for the process. -/
-private def sceneShaderJSON : String := quote sceneShader
+private def sceneShaderJSON : String := quote (sceneShader false)
+private def groupedShaderJSON : String := quote (sceneShader true)
 
 
 /-- The clip rectangles of a record, from its first clip row: every one must hold the
@@ -5120,7 +5188,14 @@ private def Scene.jsonWith (s : Scene) (live : Bool) (form : DataForm) (checks t
   let tiles := s.tiles
   -- The last word of `tiles` is the size of the paint table.
   if tiles.back! > maxPaintTableWords then throw s!"paint table exceeds {maxPaintTableWords} words"
-  let checks := if checks then s.checks s.data live else []
+  let grouped := match form with
+    | .sectionsCpu _ => false
+    | _ => s.hasOpacityScopes
+  if grouped && s.compiled.any (fun p => p.opacityScopes.length > gpuOpacityDepth) then
+    throw s!"GPU opacity nesting exceeds {gpuOpacityDepth}"
+  let tiles := if grouped then s.gpuTiles tiles else tiles
+  let shader := if grouped then groupedShaderJSON else sceneShaderJSON
+  let checks := if checks && !s.hasOpacityScopes then s.checks s.data live else []
   let tree := if tree && DisplayNode.listNodeCount s.tree <= maxInspectorNodes
     then DisplayNode.listJSON s.tree else "null"
   let (dataText,tilesText,sections) := match form with
@@ -5134,7 +5209,7 @@ private def Scene.jsonWith (s : Scene) (live : Bool) (form : DataForm) (checks t
         #[s.float32Bytes,wordBytes tiles])
   return ("{\"abi\":\"lean-svg-v1\",\"profile\":\"painted-primitives-experiment\",\"binding\":\"read-only-storage\",\"width\":" ++ toString s.width ++
     ",\"height\":" ++ toString s.height ++ ",\"primitiveCount\":" ++ toString s.compiled.length ++
-    ",\"tree\":" ++ tree ++ dataText ++ tilesText ++ ",\"wgsl\":" ++ sceneShaderJSON ++ ",\"checks\":" ++ jsonArray checks ++ "}",
+    ",\"tree\":" ++ tree ++ dataText ++ tilesText ++ ",\"wgsl\":" ++ shader ++ ",\"checks\":" ++ jsonArray checks ++ "}",
     sections)
 /-! ### Retained compile of a layer (issue 1268, "partial compile")
 
@@ -5369,11 +5444,20 @@ def Retained.tileWords {κ : Type} (r : Retained κ) : Array Nat :=
 
 /-- The JSON of a layer answer with `sections` data (checks and inspector tree off), as
 `Scene.artifactWith` gives it, and its sections. -/
-def Retained.json {κ : Type} (r : Retained κ) (first : Nat) (tiles : Array Nat) : String × Array ByteArray :=
-  ("{\"abi\":\"lean-svg-v1\",\"profile\":\"painted-primitives-experiment\",\"binding\":\"read-only-storage\",\"width\":" ++ toString r.width ++
+def Retained.json {κ : Type} (r : Retained κ) (first : Nat) (tiles : Array Nat) :
+    Except String (String × Array ByteArray) := do
+  let grouped := r.items.any (fun item => !item.compiled.opacityScopes.isEmpty)
+  if grouped && r.items.any (fun item => item.compiled.opacityScopes.length > gpuOpacityDepth) then
+    throw s!"GPU opacity nesting exceeds {gpuOpacityDepth}"
+  let tiles := if grouped then
+    insertOpacityWords tiles (opacityWords (r.items.toList.map (·.compiled))
+      (r.items.foldl (fun n item => n + item.rows) 2))
+    else tiles
+  let shader := if grouped then groupedShaderJSON else sceneShaderJSON
+  return ("{\"abi\":\"lean-svg-v1\",\"profile\":\"painted-primitives-experiment\",\"binding\":\"read-only-storage\",\"width\":" ++ toString r.width ++
     ",\"height\":" ++ toString r.height ++ ",\"primitiveCount\":" ++ toString r.items.size ++
     ",\"tree\":null,\"dataSection\":" ++ toString first ++ ",\"tilesSection\":" ++ toString (first+1) ++
-    ",\"wgsl\":" ++ sceneShaderJSON ++ ",\"checks\":[]}",
+    ",\"wgsl\":" ++ shader ++ ",\"checks\":[]}",
    #[r.dataBytes,wordBytes tiles])
 
 /-- A damage rectangle: pixels `x .. x+w`, `y .. y+h`. -/
@@ -5422,21 +5506,13 @@ def damageRects {κ : Type} (prev items : Array (RetainedItem κ)) (changed : Ar
 def damageJSON (rects : Array DamageRect) : String :=
   jsonArray (rects.toList.map fun (x,y,w,h) => jsonArray [toString x,toString y,toString w,toString h])
 
-def Scene.hasOpacityScopes (s : Scene) : Bool :=
-  s.compiled.any (fun p => !p.opacityScopes.isEmpty)
-
 private def Scene.json (s : Scene) (live binary : Bool := false) (checks : Bool := true)
     (tree : Bool := true) : Except String String := do
-  if s.hasOpacityScopes then throw "SVG group opacity requires the CPU compositor"
   Prod.fst <$> s.jsonWith live (if binary then .base64 else .decimal) checks tree
 /-- The answer of `Scene.artifact` with the storage floats and tile words in the form
 `form`, and the sections that it names. -/
 def Scene.artifactWith (s : Scene) (live : Bool) (form : DataForm) (checks tree : Bool) :
     Except String (String × Array ByteArray) := do
-  if s.hasOpacityScopes then
-    match form with
-    | .sectionsCpu _ => pure ()
-    | _ => throw "SVG group opacity requires the CPU compositor"
   s.jsonWith live form (checks && !s.hasOpacityScopes) tree
 /-- Serialize an existing checked SVG scene through the same packed-data/WGSL
     producer as the string ABI; no XML serialization or reparsing is required. -/
