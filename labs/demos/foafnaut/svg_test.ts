@@ -79,7 +79,23 @@ Deno.test("SVG element opacity composites fill and stroke once, unlike separate 
  equal(e.sample(circle('opacity=".5"'),16,16),[255,128,128]);
  equal(e.sample(circle('fill-opacity=".5" stroke-opacity=".5"'),24,16),[128,64,191]);
  for(const property of ['opacity','fill-opacity','stroke-opacity'])rejects(()=>e.compile(circle(`${property}="0.5px"`)),"SVG profile:");
- rejects(()=>e.compile(wrap('<g opacity=".5"><rect width="20" height="20"/></g>')),"SVG group opacity requires the CPU compositor");
+ const grouped=e.compile(wrap('<g opacity=".5"><rect width="20" height="20"/></g>'));
+ assert(grouped.wgsl.includes("groupColor"),"group opacity needs the grouped shader");
+});
+
+Deno.test("WebGPU applies SVG opacity to overlapping and nested groups",async()=>{
+ const engine=await loadSVG();
+ const red='<rect width="20" height="20" fill="red"/>';
+ const blue='<rect width="20" height="20" fill="blue"/>';
+ const svg=wrap(`<g opacity=".5">${red}${blue}</g>`+
+  `<g opacity=".5" transform="translate(30 0)">${red}<g opacity=".5">${blue}</g></g>`);
+ const pixels=await renderSVG(engine.compile(svg));
+ if(!pixels){console.log("NOT RUN: no WebGPU adapter for SVG group opacity");return;}
+ for(const [x,y,expected] of [[8,8,[128,128,255]],[38,8,[191,128,191]],[25,8,[255,255,255]]] as const){
+  const offset=(y*64+x)*4;
+  assert(expected.every((channel,i)=>Math.abs(pixels[offset+i]-channel)<=1),
+   `GPU ${[...pixels.slice(offset,offset+3)]}, expected ${expected} at ${x},${y}`);
+ }
 });
 
 Deno.test("SVG round line caps use capsule geometry with inherited overrides",async()=>{

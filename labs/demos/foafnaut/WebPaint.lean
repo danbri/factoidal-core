@@ -714,7 +714,8 @@ def LeafKey.movedOf (a b : LeafKey) : NativeSVG.Reuse :=
   let ta := Math.Affine2.compose .float a.t a.primitive.transform
   let tb := Math.Affine2.compose .float b.t b.primitive.transform
   let linear := sameFloat ta.a tb.a && sameFloat ta.b tb.b && sameFloat ta.c tb.c && sameFloat ta.d tb.d
-  if linear && a.primitive.clips.isEmpty && b.primitive.clips.isEmpty &&
+  if linear && decide (a.primitive.opacityScopes = b.primitive.opacityScopes) &&
+      a.primitive.clips.isEmpty && b.primitive.clips.isEmpty &&
       a.primitive.dashParts.isNone && b.primitive.dashParts.isNone &&
       a.primitive.pathLength.isNone && b.primitive.pathLength.isNone &&
       sameFloat a.cull.1 b.cull.1 && sameFloat a.cull.2.1 b.cull.2.1 && sameFloat a.cull.2.2.1 b.cull.2.2.1 && sameFloat a.cull.2.2.2 b.cull.2.2.2 &&
@@ -763,7 +764,7 @@ def retainedAnswer (reuse : LeafKey → LeafKey → NativeSVG.Reuse) (prev : Opt
   let (retained,changed,moved) ← NativeSVG.compileRetained reuse prev layer.width layer.height (WebRenderSVG.toMapping layer.mapping) leaves
   let tiles := retained.tileWords
   if tiles.back! > NativeSVG.maxPaintTableWords then throw s!"paint table exceeds {NativeSVG.maxPaintTableWords} words"
-  let (head,sections) := retained.json first tiles
+  let (head,sections) ← retained.json first tiles
   let layout := layoutText.getD (WebRender.layoutJSON layer boxes face)
   let value := (head.dropEnd 1).toString ++ ",\"webRender\":" ++ layout ++ "}"
   let damage := match changed,prev with
