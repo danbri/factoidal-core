@@ -222,17 +222,29 @@ def destChannels (st : State) : Nat := (st.nodes[st.dest]?.map (·.chan.count)).
 
 /-! ## The plan: the order of the steps, computed once per graph -/
 
-/-- The ordered steps, the muted nodes, and which nodes are delays in a cycle. -/
+/-- The ordered steps, the muted nodes, which nodes are delays in a cycle, and for each node the
+audio connections and the parameter connections that end at it (in the order of the graph's
+lists). The last two are an index made once per graph: without them each node of each quantum
+searched every connection of the graph (a cost of nodes times connections per quantum: 6.5 ms a
+quantum for 200 sources, measured 2026-12-02 with `webaudio-bench h`). -/
 structure Plan where
   steps : List Graph.Step
   muted : List Nat
   cycleDelay : Array Bool
+  inEdges : Array (List Graph.Edge) := #[]
+  paramIn : Array (List Graph.ParamEdge) := #[]
+
+/-- `xs` grouped by `key` into `n` lists, each in the order of `xs`. -/
+def groupBy {α : Type} (n : Nat) (key : α → Nat) (xs : List α) : Array (List α) :=
+  (xs.reverse.foldl (fun a x => a.modify (key x) (x :: ·)) (Array.replicate n []))
 
 /-- The plan of a graph (`Graph.order`). -/
 def Plan.of (g : Graph.Graph) : Plan :=
   let o := Graph.order g
   { steps := o.steps, muted := o.muted
-    cycleDelay := (Array.range g.kinds.size).map (fun i => Graph.isCycleDelay g i) }
+    cycleDelay := (Array.range g.kinds.size).map (fun i => Graph.isCycleDelay g i)
+    inEdges := groupBy g.kinds.size (·.dst) g.edges
+    paramIn := groupBy g.kinds.size (·.dst) g.paramEdges }
 
 /-! ## Values of one quantum -/
 
@@ -272,10 +284,11 @@ structure Acc where
   destIn : Block
 
 /-- The values of the parameters of node `id` at this point of the quantum. -/
-def nodeParams (st : State) (acc : Acc) (id : Nat) (node : Node) : Array FloatArray :=
+def nodeParams (st : State) (pl : Plan) (acc : Acc) (id : Nat) (node : Node) : Array FloatArray :=
   let n := st.quantum
+  let mine := pl.paramIn.getD id []
   node.params.mapIdx fun j p =>
-    let conns := (st.graph.paramEdges.filter (fun e => e.dst == id && e.param == j)).map
+    let conns := (mine.filter (fun e => e.dst == id && e.param == j)).map
       (fun e => srcBlock acc.outs n e.src e.out)
     let sum : FloatArray :=
       if conns.isEmpty then ⟨#[]⟩ else (Mix.mixInput .speakers 1 conns n).getD 0 ⟨#[]⟩
@@ -283,11 +296,12 @@ def nodeParams (st : State) (acc : Acc) (id : Nat) (node : Node) : Array FloatAr
 
 /-- The mixed input blocks of node `id`: one block per input, each mixed to the node's
 `computedNumberOfChannels`. -/
-def nodeInputs (st : State) (acc : Acc) (id : Nat) (node : Node) (numInputs : Nat) :
+def nodeInputs (st : State) (pl : Plan) (acc : Acc) (id : Nat) (node : Node) (numInputs : Nat) :
     Array Block :=
   let n := st.quantum
+  let mine := pl.inEdges.getD id []
   Array.ofFn (n := numInputs) fun j =>
-    let conns := (st.graph.edges.filter (fun e => e.dst == id && e.inp == j.1)).map
+    let conns := (mine.filter (fun e => e.dst == id && e.inp == j.1)).map
       (fun e => srcBlock acc.outs n e.src e.out)
     let toCh := Mix.computedChannels node.chan.mode node.chan.count (conns.map (·.size))
     Mix.mixInput node.chan.interp toCh conns n
@@ -338,8 +352,8 @@ def runStep (st : State) (pl : Plan) (acc : Acc) : Graph.Step → Acc
   | .node id =>
     match acc.nodes[id]?, st.graph.kinds[id]? with
     | some node, some k =>
-      let inputs := nodeInputs st acc id node k.numInputs
-      let params := nodeParams st acc id node
+      let inputs := nodeInputs st pl acc id node k.numInputs
+      let params := nodeParams st pl acc id node
       let cyc := pl.cycleDelay.getD id false
       let r := runKernel st.quantum st.frame k cyc node.chan.interp node.ks inputs params
       let acc' := if id == st.dest then { acc with destIn := inputs.getD 0 #[] } else acc
@@ -352,15 +366,15 @@ def runStep (st : State) (pl : Plan) (acc : Acc) : Graph.Step → Acc
       match node.ks with
       | .delay s _ =>
         let silent : Array Block := #[silence s.bufs.size st.quantum]
-        let r := runKernel st.quantum st.frame k true node.chan.interp node.ks silent (nodeParams st acc id node)
+        let r := runKernel st.quantum st.frame k true node.chan.interp node.ks silent (nodeParams st pl acc id node)
         { acc with outs := acc.outs.set! id (roundOut r.2) }
       | _ => acc
     | _, _ => acc
   | .delayWrite id =>
     match acc.nodes[id]?, st.graph.kinds[id]? with
     | some node, some k =>
-      let inputs := nodeInputs st acc id node k.numInputs
-      let r := runKernel st.quantum st.frame k true node.chan.interp node.ks inputs (nodeParams st acc id node)
+      let inputs := nodeInputs st pl acc id node k.numInputs
+      let r := runKernel st.quantum st.frame k true node.chan.interp node.ks inputs (nodeParams st pl acc id node)
       { acc with nodes := acc.nodes.set! id { node with ks := r.1 } }
     | _, _ => acc
 

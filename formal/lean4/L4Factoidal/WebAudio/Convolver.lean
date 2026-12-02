@@ -11,7 +11,8 @@ Stage F of https://github.com/danbri/factoidal-core/issues/1169 (audio in Foafna
 
 ## Method
 
-Uniform partitioned convolution by overlap-save, with the radix-2 FFT of `FFT.lean`:
+Partitioned convolution by overlap-save, with the radix-2 FFT of `FFT.lean`. First the uniform
+scheme (what stage 0 does):
 
 * The partition length is the render quantum size `n` (128 by default). The transform size `N` is
   the smallest power of two with `N ≥ 2 n` (256 for `n = 128`).
@@ -94,23 +95,25 @@ def normalizationScale (data : Array FloatArray) (length : Nat) (sampleRate : Fl
 
 /-! ## The prepared impulse response -/
 
-/-- The IR in the frequency domain: for each IR channel, `parts` partitions of `nb` bins, each bin
-as two values (real, imaginary), partition `p` at `2 nb p`. -/
-structure Kernel where
-  /-- The partition length: the render quantum size. -/
-  n : Nat
-  plan : FFT.Plan
-  /-- `N / 2 + 1`. -/
-  nb : Nat
-  parts : Nat
-  chans : Nat
-  spec : Array FloatArray
-
 /-- `count` zeros. -/
 def zeros (count : Nat) : FloatArray := mkChan count fun _ => zeroF
 
-/-- The bins `0` to `nb - 1` of partition `start / n` of channel `ch`, times `scale`, appended to
-`acc`. -/
+/-- One stage of the partitioned convolution: blocks (and partitions) of `B` frames, `r = B / n`
+render quanta per block, the stage's part of the IR starting at frame `D`, a transform of
+`N = plan.size ≥ 2 B` values (`nb = N / 2 + 1` bins kept), `parts` partitions. `spec`: for each IR
+channel, partition `p` (IR frames `D + p B` to `D + (p + 1) B - 1`, times the scale, padded to `N`)
+in the frequency domain, at `2 nb p`, each bin as two values (real, imaginary). -/
+structure Stage where
+  B : Nat
+  r : Nat
+  D : Nat
+  plan : FFT.Plan
+  nb : Nat
+  parts : Nat
+  spec : Array FloatArray
+
+/-- The bins `0` to `nb - 1` of the `n` frames of `ch` from `start`, times `scale`, padded with
+zeros to `plan.size`, appended to `acc`. -/
 def partSpectrum (plan : FFT.Plan) (nb n : Nat) (ch : FloatArray) (start : Nat) (scale : Float)
     (acc : FloatArray) : FloatArray :=
   let N := plan.size
@@ -118,46 +121,113 @@ def partSpectrum (plan : FFT.Plan) (nb n : Nat) (ch : FloatArray) (start : Nat) 
   let (fr, fi) := FFT.forward plan re (zeros N)
   iter (fun k a => (a.push (getF fr k)).push (getF fi k)) nb 0 acc
 
+def Stage.make (data : Array FloatArray) (scale : Float) (n B D parts : Nat) : Stage :=
+  let plan := FFT.Plan.make (FFT.bitsFor (2 * B))
+  let nb := plan.size / 2 + 1
+  let spec := data.map fun ch =>
+    iter (fun p a => partSpectrum plan nb B ch (D + p * B) scale a) parts 0
+      (FloatArray.emptyWithCapacity (parts * nb * 2))
+  { B, r := B / n, D, plan, nb, parts, spec }
+
+/-- The stages for an IR of `len` frames, render quanta of `n` frames, at most `levels` doublings
+of the block size (non-uniform partitions whose block size doubles, after Gardner 1995):
+* stage 0: blocks of `n`; the IR from 0, 4 partitions when there is a next stage, else all of it;
+* stage `s ≥ 1`: blocks `B = n 2^s` from IR frame `D = 2 B`, 2 partitions (`2 B` to `4 B`, where
+  stage `s + 1` starts); the last stage (`s = levels`, or the IR ends before `4 B`) takes the rest.
+The offset `D = 2 B` is what lets a stage spread its work over the `r` quanta of a block: the
+output block `m` of the stage needs the input blocks up to `m - 2`, all known when block `m - 1`
+starts. Each entry: `(B, D, parts)`. -/
+def stageShapes (n len levels : Nat) : List (Nat × Nat × Nat) :=
+  let ceilDiv (a b : Nat) := (a + b - 1) / b
+  if levels = 0 || len ≤ 4 * n then [(n, 0, max 1 (ceilDiv len n))]
+  else
+    let rest := (iter (fun s (acc : List (Nat × Nat × Nat) × Bool) =>
+        if acc.2 then acc
+        else
+          let B := n <<< (s + 1)
+          let D := 2 * B
+          if s + 1 = levels || len ≤ 4 * B then ((B, D, max 1 (ceilDiv (len - D) B)) :: acc.1, true)
+          else ((B, D, 2) :: acc.1, false)) levels 0 ([], false)).1.reverse
+    (n, 0, 4) :: rest
+
+/-- The IR in the frequency domain, for render quanta of `n` frames. -/
+structure Kernel where
+  n : Nat
+  chans : Nat
+  len : Nat
+  stages : Array Stage
+  /-- Input frames each lane keeps: the largest transform size. -/
+  histLen : Nat
+  /-- Quanta of silent input after which the output is 0. -/
+  quietMax : Nat
+
+/-- Default `levels`: blocks of `n` and `2 n` (128 and 256 frames at the default quantum).
+Measured choice (`webaudio-bench k`, 72,000-frame stereo IR, 1,500 quanta): levels 1 gives a mean
+of 0.70 ms and a largest quantum of 2.5 ms; levels 3 gives 0.56 ms mean but 4.6 ms largest, over
+the 2.67 ms budget of a quantum at 48 kHz; levels 0 (uniform) gives 1.25 ms mean, 9.6 ms largest. -/
+def defaultLevels : Nat := 1
+
 /-- The kernel of an IR (`data`: one array of `length` frames per channel) for render quanta of
 `n` frames, multiplied by `scale`. -/
-def Kernel.make (n : Nat) (data : Array FloatArray) (length : Nat) (scale : Float) : Kernel :=
+def Kernel.make (n : Nat) (data : Array FloatArray) (length : Nat) (scale : Float)
+    (levels : Nat := defaultLevels) : Kernel :=
   let n := max n 1
-  let plan := FFT.Plan.make (FFT.bitsFor (2 * n))
-  let nb := plan.size / 2 + 1
-  let parts := max 1 ((length + n - 1) / n)
-  let spec := data.map fun ch =>
-    iter (fun p a => partSpectrum plan nb n ch (p * n) scale a) parts 0
-      (FloatArray.emptyWithCapacity (parts * nb * 2))
-  { n, plan, nb, parts, chans := data.size, spec }
+  let stages := ((stageShapes n length levels).map fun (B, D, parts) =>
+    Stage.make data scale n B D parts).toArray
+  let histLen := stages.foldl (fun m s => max m s.plan.size) 0
+  let maxB := stages.foldl (fun m s => max m s.B) n
+  { n, chans := data.size, len := length, stages, histLen
+    quietMax := (length + n - 1) / n + 3 * (maxB / n) + histLen / n + 2 }
 
 /-! ## State -/
 
+/-- The running state of one stage: its two delay lines (one per input lane, `parts` slots of
+`2 nb` values), the slot of the newest spectrum, and, for a stage after the first, the output
+spectra being summed (`acc0`, `acc1`, `2 nb` values) and the output block being played (`out0`,
+`out1`, `B` frames). -/
+structure StageState where
+  fdl0 : FloatArray
+  fdl1 : FloatArray
+  head : Nat := 0
+  acc0 : FloatArray
+  acc1 : FloatArray
+  out0 : FloatArray
+  out1 : FloatArray
+
+def StageState.init (st : Stage) : StageState :=
+  let L := st.parts * st.nb * 2
+  { fdl0 := zeros L, fdl1 := zeros L, acc0 := zeros (2 * st.nb), acc1 := zeros (2 * st.nb),
+    out0 := zeros st.B, out1 := zeros st.B }
+
+/-- A stage state with no arrays: what the stage table holds while a stage is being processed, so
+that the arrays of the stage are not shared and are written in place. -/
+def StageState.hole : StageState :=
+  { fdl0 := ⟨#[]⟩, fdl1 := ⟨#[]⟩, acc0 := ⟨#[]⟩, acc1 := ⟨#[]⟩, out0 := ⟨#[]⟩, out1 := ⟨#[]⟩ }
+
 /-- The state of a `ConvolverNode`: the kernel (`none`: `buffer` is null), the `normalize`
-attribute, the windows of the last `N` input frames of the two lanes, the two delay lines, the
-slot of the newest spectrum, and the number of quanta of silent input (`quiet`). -/
+attribute, the last `histLen` input frames of the two lanes, the stages, the frames processed since
+`buffer` was set, and the number of quanta of silent input (`quiet`). -/
 structure State where
   kernel : Option Kernel := none
   normalize : Bool := true
-  win0 : FloatArray := ⟨#[]⟩
-  win1 : FloatArray := ⟨#[]⟩
-  fdl0 : FloatArray := ⟨#[]⟩
-  fdl1 : FloatArray := ⟨#[]⟩
-  head : Nat := 0
+  hist0 : FloatArray := ⟨#[]⟩
+  hist1 : FloatArray := ⟨#[]⟩
+  stages : Array StageState := #[]
+  frame : Nat := 0
   quiet : Nat := 0
 
 /-- The `buffer` setter, after the checks of the context: `none` for null; else the channels, the
 length and the sample rate of the buffer. The kernel is made with the normalization that
 `normalize` has now; the delay lines start empty. -/
-def State.setBuffer (s : State) (n : Nat) (ir : Option (Array FloatArray × Nat × Float)) : State :=
+def State.setBuffer (s : State) (n : Nat) (ir : Option (Array FloatArray × Nat × Float))
+    (levels : Nat := defaultLevels) : State :=
   match ir with
   | none => { normalize := s.normalize }
   | some (data, len, sr) =>
     let scale := if s.normalize then normalizationScale data len sr else 1.0
-    let k := Kernel.make n data len scale
-    let N := k.plan.size
-    let L := k.parts * k.nb * 2
-    { kernel := some k, normalize := s.normalize, win0 := zeros N, win1 := zeros N,
-      fdl0 := zeros L, fdl1 := zeros L, head := 0, quiet := k.parts + 2 }
+    let k := Kernel.make n data len scale levels
+    { kernel := some k, normalize := s.normalize, hist0 := zeros k.histLen, hist1 := zeros k.histLen
+      stages := k.stages.map StageState.init, frame := 0, quiet := k.quietMax }
 
 /-! ## One quantum -/
 
@@ -165,85 +235,161 @@ def State.setBuffer (s : State) (n : Nat) (ir : Option (Array FloatArray × Nat 
 def isSilent (c : FloatArray) (n : Nat) : Bool :=
   iter (fun i b => b && getF c i == zeroF) n 0 true
 
-/-- The window moved by `n` frames: the last `N - n` values, then the `n` frames of `x`. In place:
-value `i` is read before it is written. -/
-def shiftIn (w x : FloatArray) (n N : Nat) : FloatArray :=
-  iter (fun i a => a.set! i (if i + n < N then getF a (i + n) else getF x (i + n - N))) N 0 w
+/-- The history moved by `n` frames: the last `L - n` values, then the `n` frames of `x`. In
+place: value `i` is read before it is written. -/
+def shiftIn (w x : FloatArray) (n L : Nat) : FloatArray :=
+  iter (fun i a => a.set! i (if i + n < L then getF a (i + n) else getF x (i + n - L))) L 0 w
+
+/-- The transform of the last `plan.size` frames of a history of `L` frames. -/
+def windowSpectrum (plan : FFT.Plan) (hist : FloatArray) (L : Nat) : FloatArray × FloatArray :=
+  let N := plan.size
+  FFT.forward plan (mkChan N fun i => getF hist (L - N + i)) (zeros N)
 
 /-- Bins `fr`, `fi` (`nb` of each) written at `base` of a delay line, interleaved. -/
 def putSpec (fdl : FloatArray) (base : Nat) (fr fi : FloatArray) (nb : Nat) : FloatArray :=
   iter (fun k a => (a.set! (base + 2 * k) (getF fr k)).set! (base + 2 * k + 1) (getF fi k)) nb 0 fdl
 
-/-- `acc[k] += x[fb + k] * h[hb + k]` for the `nb` complex values. -/
+/-- `acc[k] += x[fb + k] * h[hb + k]` for the `nb` complex values. `FloatArray.get!` reads 0 out
+of bounds, as `getF` does, with one bounds check instead of two (this is the inner loop). -/
 @[inline] def macPart (x h : FloatArray) (fb hb nb : Nat) (acc : FloatArray) : FloatArray :=
   iter (fun k a =>
-    let i := 2 * k
-    let ar := getF x (fb + i)
-    let ai := getF x (fb + i + 1)
-    let br := getF h (hb + i)
-    let bi := getF h (hb + i + 1)
-    let a := a.set! i (getF a i + (ar * br - ai * bi))
-    a.set! (i + 1) (getF a (i + 1) + (ar * bi + ai * br))) nb 0 acc
+    let i := k + k
+    let xi := fb + i
+    let hi := hb + i
+    let ar := x.get! xi
+    let ai := x.get! (xi + 1)
+    let br := h.get! hi
+    let bi := h.get! (hi + 1)
+    let a := a.set! i (a.get! i + (ar * br - ai * bi))
+    a.set! (i + 1) (a.get! (i + 1) + (ar * bi + ai * br))) nb 0 acc
 
-/-- `acc + sum_p slot (head - p) of fdl * partition p of h`. -/
-def mac (k : Kernel) (fdl h : FloatArray) (head : Nat) (acc : FloatArray) : FloatArray :=
-  let stride := 2 * k.nb
+/-- `acc + sum over p from lo to lo + cnt - 1 of slot (head - p) of fdl * partition p of h`. -/
+def mac (st : Stage) (fdl h : FloatArray) (head lo cnt : Nat) (acc : FloatArray) : FloatArray :=
+  let stride := 2 * st.nb
   iter (fun p a =>
-    let slot := (head + k.parts - p) % k.parts
-    macPart fdl h (slot * stride) (p * stride) k.nb a) k.parts 0 acc
+    let slot := (head + st.parts - p % st.parts) % st.parts
+    macPart fdl h (slot * stride) (p * stride) st.nb a) cnt lo acc
 
-/-- The `n` output frames of an output spectrum (bins `0` to `N / 2`): the full spectrum by
-conjugate symmetry, the inverse transform, the last `n` values divided by `N`. -/
-def outBlock (k : Kernel) (acc : FloatArray) (n : Nat) : FloatArray :=
-  let N := k.plan.size
+/-- The partitions `lo` to `lo + cnt - 1` of output channel `c` added to `acc`, by the channel
+configurations of the specification (module header). -/
+def macOut (chans c : Nat) (st : Stage) (fdl0 fdl1 : FloatArray) (head lo cnt : Nat)
+    (acc : FloatArray) : FloatArray :=
+  let H (j : Nat) : FloatArray := st.spec.getD j ⟨#[]⟩
+  if c == 0 then
+    if chans == 4 then mac st fdl1 (H 2) head lo cnt (mac st fdl0 (H 0) head lo cnt acc)
+    else mac st fdl0 (H 0) head lo cnt acc
+  else
+    if chans == 1 then mac st fdl1 (H 0) head lo cnt acc
+    else if chans == 2 then mac st fdl1 (H 1) head lo cnt acc
+    else mac st fdl1 (H 3) head lo cnt (mac st fdl0 (H 1) head lo cnt acc)
+
+/-- The last `B` values, divided by `N`, of the inverse transform of an output spectrum (bins `0`
+to `N / 2`, the rest by conjugate symmetry). -/
+def outBlock (plan : FFT.Plan) (acc : FloatArray) (B : Nat) : FloatArray :=
+  let N := plan.size
   let half := N / 2
   let re := mkChan N fun j => if j ≤ half then getF acc (2 * j) else getF acc (2 * (N - j))
   let im := mkChan N fun j => if j ≤ half then getF acc (2 * j + 1) else -getF acc (2 * (N - j) + 1)
-  let (yr, _) := FFT.inverse k.plan re im
+  let (yr, _) := FFT.inverse plan re im
   let inv := 1.0 / N.toFloat
-  mkChan n fun i => getF yr (N - n + i) * inv
+  mkChan B fun i => getF yr (N - B + i) * inv
+
+/-- `y[i] += src[off + i]` for `i < n`, in place. -/
+def addInto (y src : FloatArray) (off n : Nat) : FloatArray :=
+  iter (fun i a => a.set! i (a.get! i + src.get! (off + i))) n 0 y
+
+/-- The spectra of the newest window of each lane written to slot `head` of the delay lines. A
+mono input has one transform, written to both. -/
+def pushSpectra (k : Kernel) (st : Stage) (monoIn : Bool) (hist0 hist1 fdl0 fdl1 : FloatArray)
+    (head : Nat) : FloatArray × FloatArray :=
+  let base := head * 2 * st.nb
+  let (f0r, f0i) := windowSpectrum st.plan hist0 k.histLen
+  let fdl0 := putSpec fdl0 base f0r f0i st.nb
+  let fdl1 :=
+    if monoIn then putSpec fdl1 base f0r f0i st.nb
+    else
+      let (f1r, f1i) := windowSpectrum st.plan hist1 k.histLen
+      putSpec fdl1 base f1r f1i st.nb
+  (fdl0, fdl1)
+
+/-- Stage 0 for one quantum: the new spectra into the delay lines, then the whole sum and the
+inverse transform; the output is added to `y0` (and `y1`). -/
+def stage0 (k : Kernel) (st : Stage) (ss : StageState) (monoIn : Bool) (outCh : Nat)
+    (hist0 hist1 : FloatArray) (y0 y1 : FloatArray) : StageState × FloatArray × FloatArray :=
+  match ss with
+  | { fdl0, fdl1, head, acc0, acc1, out0, out1 } =>
+    let head := (head + 1) % st.parts
+    let (fdl0, fdl1) := pushSpectra k st monoIn hist0 hist1 fdl0 fdl1 head
+    let o0 := macOut k.chans 0 st fdl0 fdl1 head 0 st.parts (zeros (2 * st.nb))
+    let y0 := addInto y0 (outBlock st.plan o0 st.B) 0 k.n
+    let y1 := if outCh == 1 then y1 else
+      let o1 := macOut k.chans 1 st fdl0 fdl1 head 0 st.parts (zeros (2 * st.nb))
+      addInto y1 (outBlock st.plan o1 st.B) 0 k.n
+    ({ fdl0, fdl1, head, acc0, acc1, out0, out1 }, y0, y1)
+
+/-- A stage after the first, for the quantum at frame `frame` (phase `φ` of its block of `r`
+quanta): add slice `φ` of the output block being played; sum partition chunk `φ` into the output
+spectra; at the last quantum of the block, make the next output block from the spectra, then put
+the spectra of the block just completed into the delay lines (after the sum, which uses the older
+ones). -/
+def stageN (k : Kernel) (st : Stage) (ss : StageState) (monoIn : Bool) (outCh : Nat)
+    (hist0 hist1 : FloatArray) (frame : Nat) (y0 y1 : FloatArray) :
+    StageState × FloatArray × FloatArray :=
+  match ss with
+  | { fdl0, fdl1, head, acc0, acc1, out0, out1 } =>
+    let n := k.n
+    let φ := (frame / n) % st.r
+    let y0 := addInto y0 out0 (φ * n) n
+    let y1 := if outCh == 1 then y1 else addInto y1 out1 (φ * n) n
+    let lo := φ * st.parts / st.r
+    let cnt := (φ + 1) * st.parts / st.r - lo
+    let acc0 := macOut k.chans 0 st fdl0 fdl1 head lo cnt acc0
+    let acc1 := if outCh == 1 then acc1 else macOut k.chans 1 st fdl0 fdl1 head lo cnt acc1
+    if φ + 1 == st.r then
+      let out0 := outBlock st.plan acc0 st.B
+      let out1 := if outCh == 1 then out1 else outBlock st.plan acc1 st.B
+      let head := (head + 1) % st.parts
+      let (fdl0, fdl1) := pushSpectra k st monoIn hist0 hist1 fdl0 fdl1 head
+      ({ fdl0, fdl1, head, acc0 := zeros (2 * st.nb), acc1 := zeros (2 * st.nb), out0, out1 }, y0, y1)
+    else ({ fdl0, fdl1, head, acc0, acc1, out0, out1 }, y0, y1)
+
+/-- Stage `i` of the kernel run on the stage table: the entry is taken out of the table (a hole in
+its place) while it runs, so that its arrays are written in place. -/
+def runStage (k : Kernel) (monoIn : Bool) (outCh : Nat) (hist0 hist1 : FloatArray) (frame : Nat)
+    (i : Nat) (acc : Array StageState × FloatArray × FloatArray) :
+    Array StageState × FloatArray × FloatArray :=
+  match acc with
+  | (sts, y0, y1) =>
+    match k.stages[i]?, sts[i]? with
+    | some st, some ss =>
+      let sts := sts.set! i StageState.hole
+      let (ss, y0, y1) :=
+        if i == 0 then stage0 k st ss monoIn outCh hist0 hist1 y0 y1
+        else stageN k st ss monoIn outCh hist0 hist1 frame y0 y1
+      (sts.set! i ss, y0, y1)
+    | _, _ => (sts, y0, y1)
 
 /-- One render quantum of `n` frames on the input block `inp` (1 or 2 channels): the new state and
 the output block. -/
 def step (n : Nat) (s : State) (inp : Block) : State × Block :=
   match s with
   | { kernel := none, normalize, .. } => ({ normalize }, silence 1 n)
-  | { kernel := some k, normalize, win0, win1, fdl0, fdl1, head, quiet } =>
+  | { kernel := some k, normalize, hist0, hist1, stages, frame, quiet } =>
     let monoIn := inp.size ≤ 1
     let outCh := if monoIn && k.chans == 1 then 1 else 2
     let x0 := inp.getD 0 ⟨#[]⟩
     let x1 := if monoIn then x0 else inp.getD 1 ⟨#[]⟩
     let silentIn := isSilent x0 n && (monoIn || isSilent x1 n)
-    if (silentIn && quiet ≥ k.parts + 2) || k.n != n then
-      ({ kernel := some k, normalize, win0, win1, fdl0, fdl1, head, quiet }, silence outCh n)
+    if (silentIn && quiet ≥ k.quietMax) || k.n != n then
+      ({ kernel := some k, normalize, hist0, hist1, stages, frame := frame + n, quiet }, silence outCh n)
     else
-      let N := k.plan.size
-      let stride := 2 * k.nb
-      let head := (head + 1) % k.parts
-      let base := head * stride
-      let win0 := shiftIn win0 x0 n N
-      let win1 := shiftIn win1 x1 n N
-      let (f0r, f0i) := FFT.forward k.plan win0 (zeros N)
-      let fdl0 := putSpec fdl0 base f0r f0i k.nb
-      let fdl1 :=
-        if monoIn then putSpec fdl1 base f0r f0i k.nb
-        else
-          let (f1r, f1i) := FFT.forward k.plan win1 (zeros N)
-          putSpec fdl1 base f1r f1i k.nb
-      let H (c : Nat) : FloatArray := k.spec.getD c ⟨#[]⟩
-      let acc0 := zeros stride
-      let o0 := if k.chans == 4 then mac k fdl1 (H 2) head (mac k fdl0 (H 0) head acc0)
-        else mac k fdl0 (H 0) head acc0
-      let out0 := outBlock k o0 n
-      let st : State := { kernel := some k, normalize, win0, win1, fdl0, fdl1, head
-                          quiet := if silentIn then quiet + 1 else 0 }
-      if outCh == 1 then (st, #[out0])
-      else
-        let o1 :=
-          if k.chans == 1 then mac k fdl1 (H 0) head acc0
-          else if k.chans == 2 then mac k fdl1 (H 1) head acc0
-          else mac k fdl1 (H 3) head (mac k fdl0 (H 1) head acc0)
-        (st, #[out0, outBlock k o1 n])
+      let hist0 := shiftIn hist0 x0 n k.histLen
+      let hist1 := shiftIn hist1 x1 n k.histLen
+      match iter (runStage k monoIn outCh hist0 hist1 frame) k.stages.size 0 (stages, zeros n, zeros n) with
+      | (stages, y0, y1) =>
+        ({ kernel := some k, normalize, hist0, hist1, stages, frame := frame + n
+           quiet := if silentIn then quiet + 1 else 0 },
+         if outCh == 1 then #[y0] else #[y0, y1])
 
 /-- One render quantum of `n` frames. `inputs` is the one input, mixed to 1 or 2 channels by the
 renderer (`channelCount` 2, `clamped-max`). Returns the new state and the one output block. -/
@@ -254,6 +400,7 @@ def process (n : Nat) (s : State) (inputs : Array Block) : State × Array Block 
 /-- Says: the convolver has exactly one output block. Does not say: its channel count or values. -/
 theorem process_shape (n : Nat) (s : State) (inputs : Array Block) :
     (process n s inputs).2.size = 1 := rfl
+
 
 /-! ## Reference: the convolution sum -/
 
@@ -282,10 +429,10 @@ section Tests
 
 /-- Run `q` quanta of `n` frames of the input channels `xs` (frames past their end are 0) through a
 convolver with IR `ir` (sample rate 44100), and join the output blocks per channel. -/
-private def runConv (n q : Nat) (xs ir : Array FloatArray) (norm : Bool := false) :
-    Array FloatArray :=
+private def runConv (n q : Nat) (xs ir : Array FloatArray) (norm : Bool := false)
+    (levels : Nat := defaultLevels) : Array FloatArray :=
   let len := (ir.getD 0 ⟨#[]⟩).size
-  let s0 := ({ normalize := norm } : State).setBuffer n (some (ir, len, 44100.0))
+  let s0 := ({ normalize := norm } : State).setBuffer n (some (ir, len, 44100.0)) levels
   let r := iter (fun t (acc : State × Array FloatArray) =>
       let blk : Block := xs.map fun x => mkChan n fun i => getF x (t * n + i)
       let (s', out) := process n acc.1 #[blk]
@@ -311,13 +458,24 @@ private def hd (len : Nat) : FloatArray := sig len fun j => Float.sin (0.9 * j.t
 
 /-- The kernel against `refOut` over `q * n` frames: the input is 40 frames, so with `q * n > 40`
 the last frames are the tail. -/
-private def check (n q : Nat) (xs ir : Array FloatArray) : Bool :=
-  let got := runConv n q xs ir
+private def check (n q : Nat) (xs ir : Array FloatArray) (levels : Nat := defaultLevels) : Bool :=
+  let got := runConv n q xs ir false levels
   maxErr got (refOut xs ir 1.0 (n * q)) < 1e-9
+
+-- The stages: quanta of 128 and an IR of 72,000 frames: blocks of 128 (4 partitions), 256 and 512
+-- (2 each), 1024 (69 partitions, IR frames 2048 to 72,703, past the end of the IR).
+#guard stageShapes 128 72000 3 == [(128, 0, 4), (256, 512, 2), (512, 1024, 2), (1024, 2048, 69)]
+#guard stageShapes 128 72000 0 == [(128, 0, 563)]
+#guard stageShapes 128 500 3 == [(128, 0, 4)]
+#guard stageShapes 4 64 3 == [(4, 0, 4), (8, 16, 2), (16, 32, 2)]
 
 -- One channel in, IR of 1 channel: one output channel; IR of 1, 5, 13 and 64 frames; quanta of 4
 -- and 8 frames (a 13-frame IR is not a multiple of either).
 #guard [1, 5, 13, 64].all fun L => check 4 20 #[xa] #[ha L] && check 8 12 #[xa] #[ha L]
+-- Uniform partitions only (`levels` 0), and stages up to blocks of 4, 8 and 16 quanta, with IRs
+-- that end inside a stage, at a stage boundary and past the last doubling.
+#guard [5, 64, 100].all fun L => check 4 40 #[xa] #[ha L] 0
+#guard [17, 32, 33, 64, 65, 100, 129, 300].all fun L => check 4 100 #[xa] #[ha L] 2 && check 4 100 #[xa] #[ha L] 4
 #guard (runConv 4 3 #[xa] #[ha 5]).size == 1
 -- Stereo in, mono IR; mono in, stereo IR; stereo in, stereo IR: two output channels.
 #guard check 4 20 #[xa, xb] #[ha 13]
@@ -327,13 +485,22 @@ private def check (n q : Nat) (xs ir : Array FloatArray) : Bool :=
 -- True stereo (IR of 4 channels), stereo and mono input.
 #guard check 4 20 #[xa, xb] #[ha 9, hb 9, hc 9, hd 9]
 #guard check 8 10 #[xa] #[ha 17, hb 17, hc 17, hd 17]
--- The tail: an input of 40 frames (5 quanta of 8) and an IR of 64 frames (8 partitions): the
--- output goes on to frame 102 and is 0 after it. From quantum 15 on (10 silent quanta, `P + 2`)
--- the kernel skips the computation (`quiet`) and the output is exactly 0.
+-- The same configurations with several stages (IR of 150 frames, quanta of 4, `levels` 3).
+#guard check 4 60 #[xa, xb] #[ha 150]
+#guard check 4 60 #[xa] #[ha 150, hb 150]
+#guard check 4 60 #[xa, xb] #[ha 150, hb 150]
+#guard check 4 60 #[xa, xb] #[ha 150, hb 150, hc 150, hd 150]
+#guard check 4 60 #[xa] #[ha 150, hb 150, hc 150, hd 150]
+-- The tail: an input of 40 frames (5 quanta of 8) and an IR of 64 frames: the output goes on to
+-- frame 102 and is 0 after it. After `quietMax` silent quanta the kernel skips the computation
+-- (`quiet`) and the output is exactly 0.
 #guard check 8 16 #[xa] #[ha 64]
-#guard (let o := (runConv 8 30 #[xa] #[ha 64]).getD 0 ⟨#[]⟩
-  (List.range (240 - 103)).all (fun i => (getF o (103 + i)).abs < 1e-12) &&
-  (List.range (240 - 120)).all fun i => getF o (120 + i) == 0.0)
+#guard (let o := (runConv 8 40 #[xa] #[ha 64]).getD 0 ⟨#[]⟩
+  let k := Kernel.make 8 #[ha 64] 64 1.0
+  let skipFrom := 8 * (5 + k.quietMax + 1)
+  skipFrom < 320 &&
+  (List.range (320 - 103)).all (fun i => (getF o (103 + i)).abs < 1e-12) &&
+  (List.range (320 - skipFrom)).all fun i => getF o (skipFrom + i) == 0.0)
 -- Partition length 1 and 128 (the default quantum).
 #guard check 1 50 #[xa] #[ha 7]
 #guard check 128 2 #[xa, xb] #[ha 200, hb 200]
