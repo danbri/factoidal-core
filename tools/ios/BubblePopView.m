@@ -1,6 +1,7 @@
 #import "BubblePopView.h"
 #import <QuartzCore/CAMetalLayer.h>
 #import <Metal/Metal.h>
+#import <AVFoundation/AVFoundation.h>
 #import <math.h>
 #import <stdio.h>
 #import <stdlib.h>
@@ -33,6 +34,32 @@ extern void web_render_free(void *);
     int _statCount;
     double _statPresentMs;
     double _statRenderMs;
+    // The touch that is down, as a WebDriver pointer input source of the page (Lean does the hit
+    // test and decides user activation: WebScripts.performInput).
+    BOOL _pointerDown;
+}
+
+/// The page's audio goes to the engine's CoreAudio sink (formal/lean4/ffi/audio_sink.c, the
+/// RemoteIO unit on iOS). The playback category plays with the ring/silent switch on. iOS has no
+/// device API in C, so the session's rate and output latency go to the engine in its environment:
+/// FOAFNAUT_AUDIO_RATE and FOAFNAUT_AUDIO_LATENCY (seconds). Set before the engine starts a page.
+static void prepareAudio(void) {
+    AVAudioSession *session = AVAudioSession.sharedInstance;
+    NSError *error = nil;
+    if (![session setCategory:AVAudioSessionCategoryPlayback error:&error] ||
+        ![session setActive:YES error:&error]) {
+        fprintf(stderr, "{\"bubblepopAudio\":\"session\",\"error\":\"%s\"}\n",
+            error.localizedDescription.UTF8String ?: "");
+        return;
+    }
+    setenv("FOAFNAUT_AUDIO_SINK", "coreaudio", 0);
+    char value[64];
+    snprintf(value, sizeof value, "%.0f", session.sampleRate);
+    setenv("FOAFNAUT_AUDIO_RATE", value, 1);
+    snprintf(value, sizeof value, "%.6f", session.outputLatency + session.IOBufferDuration);
+    setenv("FOAFNAUT_AUDIO_LATENCY", value, 1);
+    fprintf(stderr, "{\"bubblepopAudio\":\"session\",\"rate\":%.0f,\"outputLatency\":%.4f,\"ioBuffer\":%.4f}\n",
+        session.sampleRate, session.outputLatency, session.IOBufferDuration);
 }
 
 + (Class)layerClass {
@@ -42,6 +69,9 @@ extern void web_render_free(void *);
 - (instancetype)initWithDocument:(NSString *)document {
     self = [super initWithFrame:CGRectZero];
     if (self) {
+        static dispatch_once_t audioOnce;
+        dispatch_once(&audioOnce, ^{ prepareAudio(); });
+        self.multipleTouchEnabled = NO;
         _host = bpk_view_create();
         if (!_host) return nil;
         _document = [document copy];
@@ -90,6 +120,62 @@ static NSString *jsonString(NSDictionary *request) {
     return [result isKindOfClass:NSDictionary.class] ? result : nil;
 }
 
+/// The fields of a script turn that the frame loop keeps (an `actions` turn as for a presentation turn).
+- (void)takeTurn:(NSDictionary *)turn {
+    if (!turn) return;
+    _scriptWake = [turn[@"nextWake"] isKindOfClass:NSNumber.class] ? turn[@"nextWake"] : nil;
+    if ([turn[@"clock"] isKindOfClass:NSNumber.class]) _scriptClock = [turn[@"clock"] unsignedLongLongValue];
+    if ([turn[@"animated"] isKindOfClass:NSArray.class]) _animated = turn[@"animated"];
+    if ([turn[@"commands"] isKindOfClass:NSArray.class]) _commands = turn[@"commands"];
+    NSArray *logs = [turn[@"logs"] isKindOfClass:NSArray.class] ? turn[@"logs"] : nil;
+    for (id line in logs)
+        if ([line isKindOfClass:NSString.class]) fprintf(stderr, "{\"bubblepopLog\":%s}\n", jsonString(@{@"l": line}).UTF8String);
+}
+
+/// One touch step as WebDriver Perform Actions on the page's touch input source, at the point in
+/// CSS pixels (UIKit points are CSS pixels: zoomUnit is the screen scale). The engine's Lean code
+/// hit-tests the point, dispatches pointer and click events and gives the page user activation
+/// (which the page needs to start an AudioContext).
+- (void)pointer:(NSArray *)steps at:(CGPoint)point {
+    if (!_host || !_scriptSession) return;
+    CGFloat scale = self.window.screen.nativeScale;
+    uint32_t width = (uint32_t)ceil(self.bounds.size.width * scale);
+    uint32_t height = (uint32_t)ceil(self.bounds.size.height * scale);
+    NSMutableArray *actions = [NSMutableArray arrayWithObject:@{@"type": @"pointerMove",
+        @"x": @(lround(point.x)), @"y": @(lround(point.y)), @"origin": @"viewport"}];
+    [actions addObjectsFromArray:steps];
+    NSDictionary *turn = [self query:@{@"op": @"scriptSession", @"action": @"actions",
+        @"session": _scriptSession, @"zoomUnit": @((uint32_t)lround(scale * 100.0)),
+        @"actions": @[@{@"type": @"pointer", @"id": @"touch1",
+            @"parameters": @{@"pointerType": @"touch"}, @"actions": actions}]}
+        html:@"" width:width height:height];
+    [self takeTurn:turn];
+    [self setNeedsLayout];
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)event;
+    if (_pointerDown) return;
+    _pointerDown = YES;
+    [self pointer:@[@{@"type": @"pointerDown", @"button": @0}] at:[touches.anyObject locationInView:self]];
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)event;
+    if (_pointerDown) [self pointer:@[] at:[touches.anyObject locationInView:self]];
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)event;
+    if (!_pointerDown) return;
+    _pointerDown = NO;
+    [self pointer:@[@{@"type": @"pointerUp", @"button": @0}] at:[touches.anyObject locationInView:self]];
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self touchesEnded:touches withEvent:event];
+}
+
 - (void)updatePresentationAt:(uint64_t)time width:(uint32_t)width height:(uint32_t)height
                    zoomUnit:(uint32_t)zoomUnit {
     BOOL first = !_started;
@@ -111,10 +197,7 @@ static NSString *jsonString(NSDictionary *request) {
     NSDictionary *turn = [self query:@{@"op": @"scriptSession", @"action": @"presentation",
         @"session": _scriptSession, @"ms": @(advance), @"full": @YES, @"zoomUnit": @(zoomUnit)}
         html:@"" width:width height:height];
-    _scriptWake = [turn[@"nextWake"] isKindOfClass:NSNumber.class] ? turn[@"nextWake"] : nil;
-    if ([turn[@"clock"] isKindOfClass:NSNumber.class]) _scriptClock = [turn[@"clock"] unsignedLongLongValue];
-    if ([turn[@"animated"] isKindOfClass:NSArray.class]) _animated = turn[@"animated"];
-    if ([turn[@"commands"] isKindOfClass:NSArray.class]) _commands = turn[@"commands"];
+    [self takeTurn:turn];
 }
 
 - (void)drawFrame {

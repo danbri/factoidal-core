@@ -15,9 +15,9 @@
  *              them. The period deadlines are absolute (CLOCK_MONOTONIC), so the pace does not drift.
  *   wav:PATH   as `null`, and the taken frames, silence included, go to PATH as a WAVE_FORMAT_IEEE_FLOAT
  *              32-bit WAV file; the sizes in the header are patched when the sink closes. For tests.
- *   coreaudio  macOS: the default output unit (section "The coreaudio consumer" below). Built only
- *              on macOS without L4_AUDIO_NO_DEVICE (the engine's own build); elsewhere it answers
- *              "no CoreAudio consumer in this build".
+ *   coreaudio  macOS: the default output unit; iOS and iPadOS: the RemoteIO unit (section "The
+ *              coreaudio consumer" below). Built only on Apple systems without L4_AUDIO_NO_DEVICE;
+ *              elsewhere it answers "no CoreAudio consumer in this build".
  *   alsa       Linux, explicitly selected: interleaved binary32 PCM to the ALSA default device.
  *              libasound is opened only when this sink is requested.
  * A paused consumer takes nothing and counts no under-run. Neither does a consumer before the
@@ -54,8 +54,15 @@
 #endif
 
 #if defined(__APPLE__) && !defined(L4_AUDIO_NO_DEVICE) && !defined(__EMSCRIPTEN__)
+#include <TargetConditionals.h>
 #include <AudioToolbox/AudioToolbox.h>
+#if TARGET_OS_IPHONE
+/* iOS has no AudioObject device API: the embedder (BubblePopView) reads its AVAudioSession and
+   gives the rate and the output latency in FOAFNAUT_AUDIO_RATE and FOAFNAUT_AUDIO_LATENCY. */
+#define L4_COREAUDIO_IOS 1
+#else
 #include <CoreAudio/CoreAudio.h>
+#endif
 #define L4_HAVE_COREAUDIO 1
 #endif
 
@@ -161,6 +168,24 @@ static OSStatus ca_get(AudioObjectID obj, AudioObjectPropertySelector sel, Audio
   return AudioObjectGetPropertyData(obj, &a, 0, NULL, &n, out);
 }
 
+#ifdef L4_COREAUDIO_IOS
+/* The rate is FOAFNAUT_AUDIO_RATE (l4_audio_device_info_c reads it), so 0 here. */
+static double ca_device_rate(void) { return 0; }
+
+/* FOAFNAUT_AUDIO_LATENCY (seconds: AVAudioSession outputLatency plus IOBufferDuration, set by
+   the embedder), else the unit's own latency property, in frames at `rate`. */
+static double ca_latency_frames_of(AudioComponentInstance u, double rate) {
+  const char *env = getenv("FOAFNAUT_AUDIO_LATENCY");
+  if (env != NULL) {
+    double v = strtod(env, NULL);
+    if (v >= 0 && v < 2.0) return v * rate;
+  }
+  Float64 lat = 0;
+  UInt32 n = (UInt32)sizeof lat;
+  if (u == NULL || AudioUnitGetProperty(u, kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0, &lat, &n) != noErr) return 0;
+  return lat > 0 && lat < 2.0 ? lat * rate : 0;
+}
+#else
 static AudioObjectID ca_default_device(void) {
   AudioObjectID dev = kAudioObjectUnknown;
   if (ca_get(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultOutputDevice,
@@ -192,6 +217,12 @@ static double ca_latency_frames(double rate) {
   return dev_rate > 0 ? frames * rate / dev_rate : frames;
 }
 
+static double ca_latency_frames_of(AudioComponentInstance u, double rate) {
+  (void)u;
+  return ca_latency_frames(rate);
+}
+#endif
+
 static void ca_fail(char *err, size_t errlen, const char *what, OSStatus st) {
   char msg[160];
   snprintf(msg, sizeof msg, "CoreAudio: %s failed (OSStatus %d)", what, (int)st);
@@ -203,7 +234,11 @@ static int ca_open(l4_sink *s, char *err, size_t errlen) {
   AudioComponentDescription d;
   memset(&d, 0, sizeof d);
   d.componentType = kAudioUnitType_Output;
+#ifdef L4_COREAUDIO_IOS
+  d.componentSubType = kAudioUnitSubType_RemoteIO;
+#else
   d.componentSubType = kAudioUnitSubType_DefaultOutput;
+#endif
   d.componentManufacturer = kAudioUnitManufacturer_Apple;
   AudioComponent comp = AudioComponentFindNext(NULL, &d);
   if (comp == NULL) { set_err(err, errlen, "CoreAudio: no default output unit"); return -1; }
@@ -232,7 +267,7 @@ static int ca_open(l4_sink *s, char *err, size_t errlen) {
   if (st == noErr) { what = "AudioUnitInitialize"; st = AudioUnitInitialize(u); }
   if (st != noErr) { ca_fail(err, errlen, what, st); AudioComponentInstanceDispose(u); return -1; }
   s->unit = u;
-  s->latency_frames = ca_latency_frames(s->rate);
+  s->latency_frames = ca_latency_frames_of(u, s->rate);
   return 0;
 }
 
