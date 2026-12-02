@@ -1,4 +1,5 @@
 import EVMCleanroom.JointCommitments
+import EVMCleanroom.BeaconRootsPrelude
 import EVMCleanroom.TransactionCodec
 import EVMCleanroom.WitnessJSON
 
@@ -172,6 +173,22 @@ private def settledChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
       ("withdrawalsRoot", .str (hexBytes out.withdrawal)),
       ("receipts", toJson out.execution.receipts.length)]
 
+private def preludeChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance) (value : Json) :
+    Except String Json := do
+  let (parent, child, accounts, entries) ← parseRequest value
+  let declared ← hexField value "blockHash"
+  let anchor ← hexField value "expectedParentHash"
+  let ws ← (← arrayField value "withdrawals" TransactionList.maxTransactions).mapM withdrawal
+  match BeaconRootsPrelude.runBlock a c parent child anchor declared accounts entries ws with
+  | .error e => jointFailure e
+  | .ok out => return Json.mkObj [("status", .str "beacon-prelude-withdrawals-bound-checked"),
+      ("stateRoot", .str (hexBytes out.stateRoot)),
+      ("transactionRoot", .str (hexBytes out.roots.transactions)),
+      ("receiptsRoot", .str (hexBytes out.roots.receipts)),
+      ("logsBloom", .str (hexBytes out.roots.logsBloom)),
+      ("withdrawalsRoot", .str (hexBytes out.withdrawal)),
+      ("receipts", toJson out.execution.receipts.length)]
+
 private def rootOnly (a : Keccak.Acceptance) (value : Json) : Except String Json := do
   let rows ← value.getArr?
   if rows.size > TransactionList.maxTransactions then return failJSON .resourceLimit
@@ -198,6 +215,7 @@ def cliMain (args : List String) : IO UInt32 := do
       else if mode == "--parent-bound-joint" then jointChecked a c value true true true
       else if mode == "--withdrawals-bound-joint" then jointChecked a c value true true true true
       else if mode == "--settled-withdrawals-joint" then settledChecked a c value
+      else if mode == "--beacon-prelude-joint" then preludeChecked a c value
       else if mode == "--root" then rootOnly a value else .error "unknown test mode"
     match result with
     | .ok out => IO.println out.compress; return 0
