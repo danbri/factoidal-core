@@ -66,9 +66,10 @@ literal); a named constant is evaluated once. -/
 @[inline] def getF (a : FloatArray) (i : Nat) : Float :=
   if i < a.size then a.get! i else zeroF
 
-/-- A channel of `n` frames, frame `i` being `f i`. -/
+/-- A channel of `n` frames, frame `i` being `f i`. The array starts with room for the `n` frames
+(`FloatArray.emptyWithCapacity` is the empty array), so the pushes do not grow it. -/
 @[specialize] def mkChan (n : Nat) (f : Nat → Float) : FloatArray :=
-  iter (fun i (a : FloatArray) => a.push (f i)) n 0 ⟨#[]⟩
+  iter (fun i (a : FloatArray) => a.push (f i)) n 0 (FloatArray.emptyWithCapacity n)
 
 /-- `channels` channels of `n` frames of silence. -/
 def silence (channels n : Nat) : Block :=
@@ -96,8 +97,8 @@ theorem iter_push_size (f : Nat → Float) (k i : Nat) (a : FloatArray) :
 
 /-- Says: `mkChan n f` has `n` frames. Does not say: anything about the values. -/
 theorem mkChan_size (n : Nat) (f : Nat → Float) : (mkChan n f).size = n := by
-  have := iter_push_size f n 0 ⟨#[]⟩
-  simpa [mkChan, FloatArray.size] using this
+  have := iter_push_size f n 0 (FloatArray.emptyWithCapacity n)
+  simpa [mkChan, FloatArray.size, FloatArray.emptyWithCapacity] using this
 
 /-- Says: `silence channels n` is a block of `channels` channels of `n` frames.
 Does not say: that the frames are zero. -/
@@ -401,17 +402,25 @@ def pi : Float := 3.141592653589793
 def clampPan (p : Float) : Float :=
   if p.isNaN then 0.0 else if p < -1.0 then -1.0 else if p > 1.0 then 1.0 else p
 
-/-- Left and right output frame for input frames `l`, `r` (for mono, `r` is unused) at `pan`. -/
-def panFrame (mono : Bool) (pan l r : Float) : Float × Float :=
+/-- The gains at `pan`: whether the clamped pan is at most 0, `gainL` and `gainR`. -/
+def panGains (mono : Bool) (pan : Float) : Bool × Float × Float :=
   let p := clampPan pan
   if mono then
     let x := (p + 1.0) / 2.0
-    (l * Float.cos (x * pi / 2.0), l * Float.sin (x * pi / 2.0))
+    (p ≤ 0.0, Float.cos (x * pi / 2.0), Float.sin (x * pi / 2.0))
   else
     let x := if p ≤ 0.0 then p + 1.0 else p
-    let gl := Float.cos (x * pi / 2.0)
-    let gr := Float.sin (x * pi / 2.0)
-    if p ≤ 0.0 then (l + r * gl, r * gr) else (l * gl, r + l * gr)
+    (p ≤ 0.0, Float.cos (x * pi / 2.0), Float.sin (x * pi / 2.0))
+
+/-- Left and right output frame for input frames `l`, `r` with the gains `gs` (`panGains`). -/
+@[inline] def panApply (mono : Bool) (gs : Bool × Float × Float) (l r : Float) : Float × Float :=
+  let (neg, gl, gr) := gs
+  if mono then (l * gl, l * gr)
+  else if neg then (l + r * gl, r * gr) else (l * gl, r + l * gr)
+
+/-- Left and right output frame for input frames `l`, `r` (for mono, `r` is unused) at `pan`. -/
+def panFrame (mono : Bool) (pan l r : Float) : Float × Float :=
+  panApply mono (panGains mono pan) l r
 
 def panProcess (n : Nat) (_ : Unit) (inputs : Array Block) (params : Array FloatArray) :
     Unit × Array Block :=
@@ -420,23 +429,39 @@ def panProcess (n : Nat) (_ : Unit) (inputs : Array Block) (params : Array Float
   let mono := decide (inp.size = 1)
   let a := inp.getD 0 ⟨#[]⟩
   let b := inp.getD 1 ⟨#[]⟩
-  let left := mkChan n fun i => (panFrame mono (paramAt pn i) (getF a i) (getF b i)).1
-  let right := mkChan n fun i => (panFrame mono (paramAt pn i) (getF a i) (getF b i)).2
-  ((), #[#[left, right]])
+  -- A k-rate or constant `pan` (one value, `paramAt`): the gains once for the block, not twice
+  -- for each frame; the same values as `panFrame` at each frame.
+  if pn.size = 1 then
+    let gs := panGains mono (getF pn 0)
+    let left := mkChan n fun i => (panApply mono gs (getF a i) (getF b i)).1
+    let right := mkChan n fun i => (panApply mono gs (getF a i) (getF b i)).2
+    ((), #[#[left, right]])
+  else
+    let left := mkChan n fun i => (panFrame mono (paramAt pn i) (getF a i) (getF b i)).1
+    let right := mkChan n fun i => (panFrame mono (paramAt pn i) (getF a i) (getF b i)).2
+    ((), #[#[left, right]])
+
+/-- Says: with one value of `pan`, frame `i` of the block computed with the gains once is
+`panFrame` at that value, as the frames of a varying `pan` are. Does not say: the values. -/
+theorem panApply_const (mono : Bool) (pn : FloatArray) (h : pn.size = 1) (i : Nat) (l r : Float) :
+    panApply mono (panGains mono (getF pn 0)) l r = panFrame mono (paramAt pn i) l r := by
+  simp [panFrame, paramAt, h]
 
 /-- Says: one output block of 2 channels of `n` frames, for any input. Does not say: the values. -/
 theorem pan_shape (n : Nat) (inputs : Array Block) (params : Array FloatArray) :
     let o := (panProcess n () inputs params).2
     o.size = 1 ∧ (∀ b ∈ o, b.size = 2 ∧ IsBlock n b) := by
   intro o
-  refine ⟨by simp [o, panProcess], ?_⟩
+  refine ⟨by simp only [o, panProcess]; split <;> simp, ?_⟩
   intro b hb
-  simp only [o, panProcess, Array.mem_singleton] at hb
-  subst hb
-  refine ⟨by simp, ?_⟩
-  intro c hc
-  simp at hc
-  rcases hc with rfl | rfl <;> exact mkChan_size n _
+  simp only [o, panProcess] at hb
+  split at hb <;>
+  · simp only [Array.mem_singleton] at hb
+    subst hb
+    refine ⟨by simp, ?_⟩
+    intro c hc
+    simp at hc
+    rcases hc with rfl | rfl <;> exact mkChan_size n _
 
 /-! ## ChannelSplitterNode
 
