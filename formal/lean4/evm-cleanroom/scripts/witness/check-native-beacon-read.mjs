@@ -81,7 +81,7 @@ const txTrie=new MerklePatriciaTrie({useKeyHashing:false});
 await txTrie.put(RLP.encode(nat(0)),raw);
 assert.equal(hex(txTrie.root()),template.childHeader[4]);
 
-async function frame(rows,expected) {
+async function makeEVM(rows) {
   const evm=await createEVM({common:new Common({chain:Mainnet,hardfork:Hardfork.Cancun})});
   for(const target of evm.precompiles.keys()) evm.journal.addAlwaysWarmAddress(target);
   for(const who of [sender,recipient,coinbase]) evm.journal.addAlwaysWarmAddress(addr(who).toString());
@@ -92,9 +92,36 @@ async function frame(rows,expected) {
     for(const s of a.storage) if(BigInt(s.value))
       await evm.stateManager.putStorage(who,fixed(s.key,32),bigIntToUnpaddedBytes(BigInt(s.value)));
   }
-  const block={header:{number:number(bytes(template.childHeader[8])),timestamp,
+  return evm;
+}
+function blockContext() {
+  return {header:{number:number(bytes(template.childHeader[8])),timestamp,
     coinbase:addr(coinbase),gasLimit:30000000n,baseFeePerGas:2n,
     prevRandao:bytes(template.childHeader[13]),getBlobGasPrice:()=>1n}};
+}
+// Separate fresh oracle frame: no system-call warmth or gas enters user execution.
+async function checkSetter(root,expectedRows) {
+  const evm=await makeEVM(parent);
+  const system=addr((1n<<160n)-2n);
+  await evm.stateManager.putAccount(system,new Account(0n,0n));
+  const {execResult:ex}=await evm.runCall({caller:system,origin:system,to:addr(beacon),
+    data:root,gasLimit:30000000n,value:0n,skipNonceIncrement:true,block:blockContext()});
+  assert(!ex.exceptionError, String(ex.exceptionError?.error));
+  assert.equal(ex.returnValue.length,0);
+  assert.equal((ex.logs??[]).length,0);
+  assert(ex.executionGasUsed>0n);
+  for(const slot of get(expectedRows,beacon).storage) {
+    const actual=await evm.stateManager.getStorage(addr(beacon),fixed(slot.key,32));
+    assert.equal(number(actual),BigInt(slot.value),'canonical setter slot '+slot.key);
+    if(BigInt(slot.value)===0n) assert.equal(actual.length,0,'zero slot is absent');
+  }
+  const account=await evm.stateManager.getAccount(addr(beacon));
+  assert.equal(account.nonce,1n); assert.equal(account.balance,13n);
+  return String(ex.executionGasUsed);
+}
+async function frame(rows,expected) {
+  const evm=await makeEVM(rows);
+  const block=blockContext();
   const {execResult:ex}=await evm.runCall({caller:addr(sender),origin:addr(sender),
     to:addr(recipient),gasLimit:79000n,value:7n,skipNonceIncrement:true,block});
   assert(!ex.exceptionError, String(ex.exceptionError?.error));
@@ -120,6 +147,7 @@ async function variant(rootByte,prelude) {
     putSlot(rows,index,timestamp);
     putSlot(rows,rootIndex,number(root));
   }
+  const systemGas=prelude?await checkSetter(root,rows):null;
   const expected=prelude?'00'.repeat(31)+'01'+hex(root):'00'.repeat(64);
   const {gas,logs}=await frame(rows,expected);
   // The retained envelope transfers 7 wei, base fee 2, priority 3, one blob
@@ -150,7 +178,7 @@ async function variant(rootByte,prelude) {
   request.childHeader[10]=hex(nat(gas));
   request.childHeader[19]=hex(root);
   rehash(request);
-  return {request,gas:String(gas),log:expected,receiptHex:hex(receipt)};
+  return {request,gas:String(gas),systemGas,log:expected,receiptHex:hex(receipt)};
 }
 const dir=mkdtempSync(join(tmpdir(),'beacon-read-'));
 const path=join(dir,'request.json');
@@ -177,6 +205,11 @@ function refuse(m,r,status,reason,index) {
 }
 try {
   const a=await variant('19',true), b=await variant('20',true), stale=await variant('19',false);
+  const zero=await variant('00',true);
+  assert.equal(zero.log,'00'.repeat(31)+'01'+'00'.repeat(32));
+  assert.equal(zero.gas,a.gas);
+  assert.notEqual(zero.request.childHeader[3],a.request.childHeader[3]);
+  assert.notEqual(zero.request.childHeader[5],stale.request.childHeader[5]);
   assert.equal(a.gas,b.gas);
   assert.notEqual(a.gas,stale.gas);
   assert.notEqual(a.request.childHeader[5],b.request.childHeader[5]);
@@ -184,6 +217,7 @@ try {
   check(mode,a.request,'beacon-prelude-withdrawals-bound-checked');
   check(mode,b.request,'beacon-prelude-withdrawals-bound-checked');
   check(legacy,stale.request,'settled-withdrawals-bound-checked');
+  check(mode,zero.request,'beacon-prelude-withdrawals-bound-checked');
   refuse(legacy,a.request,'rejected','execution-gas-total-mismatch');
   // The prelude path consumes more gas than the stale header declares.
   // The type-3 adapter rejects at transaction zero, before list finalisation.
@@ -193,7 +227,10 @@ try {
   const wrong=structuredClone(b.request);
   wrong.childHeader[5]=a.request.childHeader[5]; rehash(wrong);
   refuse(mode,wrong,'commitment-refused','receiptRootMismatch');
-  console.log(JSON.stringify({checked:3,controls:3,wrapper,
-    cases:[a,b,stale].map(x=>({gas:x.gas,log:x.log,receiptHex:x.receiptHex,
+  const wrongZero=structuredClone(zero.request);
+  wrongZero.childHeader[3]=a.request.childHeader[3]; rehash(wrongZero);
+  refuse(mode,wrongZero,'commitment-refused','stateRootMismatch');
+  console.log(JSON.stringify({checked:4,controls:4,setterComparisons:3,wrapper,
+    cases:[a,b,stale,zero].map(x=>({gas:x.gas,systemGas:x.systemGas,log:x.log,receiptHex:x.receiptHex,
       requestSha256:digest(JSON.stringify(x.request)),childHeader:x.request.childHeader}))}));
 } finally {rmSync(dir,{recursive:true,force:true});}
