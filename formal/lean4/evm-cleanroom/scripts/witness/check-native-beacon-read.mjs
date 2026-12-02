@@ -169,9 +169,10 @@ function check(m,r,status) {
   for(const [f,i] of fields) assert.equal(hex(bytes(result[f])),r.childHeader[i],f);
   assert.equal(result.receipts,1);
 }
-function refuse(m,r,status,reason) {
+function refuse(m,r,status,reason,index) {
   const result=run(m,r); assert.equal(result.status,status,JSON.stringify(result));
   assert(String(result.reason).endsWith(reason),JSON.stringify(result));
+  if(index!==undefined) assert.equal(result.index,index,JSON.stringify(result));
   for(const [f] of fields) assert(!Object.hasOwn(result,f),f);
 }
 try {
@@ -184,7 +185,9 @@ try {
   check(mode,b.request,'beacon-prelude-withdrawals-bound-checked');
   check(legacy,stale.request,'settled-withdrawals-bound-checked');
   refuse(legacy,a.request,'rejected','execution-gas-total-mismatch');
-  refuse(mode,stale.request,'rejected','execution-gas-total-mismatch');
+  // The prelude path consumes more gas than the stale header declares.
+  // The type-3 adapter rejects at transaction zero, before list finalisation.
+  refuse(mode,stale.request,'rejected','declared-gas-total-exceeded',0);
   // Only the receipt is stale: correct changed final state, block hash,
   // transaction root, bloom, gas and withdrawals must not hide the wrong log.
   const wrong=structuredClone(b.request);
