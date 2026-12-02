@@ -415,4 +415,186 @@ theorem withdrawalsBound_mismatch_refused (a : Keccak.Acceptance) (c : SecpRecov
 #print axioms withdrawalsBound_nonempty_refused
 #print axioms withdrawalsBound_mismatch_refused
 
+
+/-! Restricted post-transaction withdrawal settlement. The input inventory
+is the actual signed execution result; no caller-supplied settled values.
+The old empty-only entry remains as a retained baseline. -/
+structure WithdrawalState where
+  witnesses : List CallTransaction.WitnessAccount
+  resets : List Nat
+
+def creditRecord (w : CallTransaction.WitnessAccount) (amount : Nat) :
+    CallTransaction.WitnessAccount :=
+  { w with present := true, balance := w.balance + amount * 1000000000 }
+
+/-- Kind: executable record equation.
+Says: a credit changes presence and adds Gwei converted to Wei, preserving
+the address, nonce, code, slot inventory and residual storage metadata.
+Does not say: the record was authenticated or the amount fits the balance. -/
+theorem credit_record_fields (w : CallTransaction.WitnessAccount) (amount : Nat) :
+    (creditRecord w amount).present = true ∧
+    (creditRecord w amount).balance = w.balance + amount * 1000000000 ∧
+    (creditRecord w amount).address = w.address ∧
+    (creditRecord w amount).nonce = w.nonce ∧
+    (creditRecord w amount).code = w.code ∧
+    (creditRecord w amount).storage = w.storage ∧
+    (creditRecord w amount).residualStorage = w.residualStorage :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- A missing recipient is not evidence of account absence. Only an admitted
+record may be credited. Recreation of an absent settled account discards
+the old storage trie, including any unopened branches. -/
+def creditOne (state : WithdrawalState) (w : Withdrawal) :
+    Except BlockHashRefusal WithdrawalState := do
+  let _ ← withdrawalBytes w
+  let address := HeaderRLP.readNat #[w.address] 0
+  match state.witnesses.find? (fun account => account.address == address) with
+  | none => throw .withdrawalStateUnavailable
+  | some old =>
+    if !old.validAuthenticated then throw .withdrawalStateUnavailable
+    let next := creditRecord old w.amount
+    if !next.validAuthenticated then throw .withdrawalStateUnavailable
+    let resets := if !old.present && !state.resets.contains address then
+      address :: state.resets else state.resets
+    return { witnesses := state.witnesses.map (fun account =>
+      if account.address == address then creditRecord account w.amount else account),
+      resets }
+
+/-- The signed runner admits unique addresses and bounds the final inventory.
+Retain explicit bounds here as well; a local resource refusal is unavailable. -/
+def settleWithdrawals (execution : TransactionList.Result) (ws : List Withdrawal) :
+    Except BlockHashRefusal WithdrawalState := do
+  if !TransactionList.countFits 16 ws ||
+      !TransactionList.countFits CallTransaction.maxAccounts execution.finalWitnesses ||
+      !TransactionList.countFits TransactionList.maxTransactions execution.storageResets then
+    throw .withdrawalStateUnavailable
+  if !(decide ((execution.finalWitnesses.map (·.address)).Nodup)) then
+    throw .withdrawalStateUnavailable
+  ws.foldlM creditOne { witnesses := execution.finalWitnesses, resets := execution.storageResets }
+
+structure DigestBound (a : Keccak.Acceptance) (header : HeaderRLP.Fields)
+    (declared : Array UInt8) where
+  wire : Array UInt8
+  digest : Nat
+  computed : HeaderRLP.hash a header = .ok (wire, digest)
+  width : declared.size = 32
+  matches : digest = HeaderRLP.readNat #[declared] 0
+
+def bindDigest (a : Keccak.Acceptance) (header : HeaderRLP.Fields)
+    (declared : Array UInt8) (widthError mismatch : BlockHashRefusal)
+    (headerError : HeaderRLP.Error → BlockHashRefusal) :
+    Except BlockHashRefusal (DigestBound a header declared) :=
+  if hw : declared.size = 32 then
+    match hh : HeaderRLP.hash a header with
+    | .error e => .error (headerError e)
+    | .ok (wire, digest) =>
+      if hm : digest = HeaderRLP.readNat #[declared] 0 then
+        .ok ⟨wire, digest, hh, hw, hm⟩
+      else .error mismatch
+  else .error widthError
+
+structure SettledWithdrawalsChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (anchor declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (entries : List SignedTransaction.RawEntry)
+    (ws : List Withdrawal) where
+  parentBound : DigestBound a parent anchor
+  childBound : DigestBound a child declared
+  parentConstants : PostMergeConstants parent
+  childConstants : PostMergeConstants child
+  withdrawal : Array UInt8
+  withdrawalComputed : withdrawalRoot a ws = .ok withdrawal
+  withdrawalMatches : withdrawal = HeaderRLP.field child 16
+  execution : TransactionList.Result
+  ran : SignedTransaction.run a c parent child accounts entries = .accepted execution
+  settled : WithdrawalState
+  credits : settleWithdrawals execution ws = .ok settled
+  stateRoot : Array UInt8
+  projected : SparseSettlement.project a (HeaderRLP.field parent 3) accounts
+    settled.witnesses settled.resets = .ok stateRoot
+  roots : OrderedCommitments.Roots
+  computed : OrderedCommitments.compute a entries execution = .ok roots
+  stateMatches : stateRoot = HeaderRLP.field child 3
+  txMatches : roots.transactions = HeaderRLP.field child 4
+  receiptMatches : roots.receipts = HeaderRLP.field child 5
+  bloomMatches : roots.logsBloom = HeaderRLP.field child 6
+
+/-- Restricted Cancun entry, not full block validity. In particular, the
+parent anchor is external and EIP-4788 is not processed here. The final
+state comparison occurs only after executing the signed bytes and settling
+the ordered withdrawals. No partial commitment is returned on refusal. -/
+def runSettledWithdrawalsBound (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (anchor declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (entries : List SignedTransaction.RawEntry)
+    (ws : List Withdrawal) :
+    Except BlockHashRefusal (SettledWithdrawalsChecked a c parent child anchor declared accounts entries ws) := do
+  match hw : withdrawalRoot a ws with
+  | .error e => throw e
+  | .ok withdrawal =>
+    if hwm : withdrawal = HeaderRLP.field child 16 then
+      let parentBound ← bindDigest a parent anchor .parentHashWidth .parentHashMismatch .parentHeader
+      let childBound ← bindDigest a child declared .hashWidth .hashMismatch .header
+      if hpc : PostMergeConstants parent then
+        if hcc : PostMergeConstants child then
+          match hr : SignedTransaction.run a c parent child accounts entries with
+          | .rejected index why => throw (.postMerge (.joint (.prior (.rejected index why))))
+          | .indeterminate index why => throw (.postMerge (.joint (.prior (.indeterminate index why))))
+          | .accepted execution =>
+            match hs : settleWithdrawals execution ws with
+            | .error e => throw e
+            | .ok settled =>
+              match hp : SparseSettlement.project a (HeaderRLP.field parent 3) accounts
+                  settled.witnesses settled.resets with
+              | .error e => throw (.postMerge (.joint (.projection e)))
+              | .ok stateRoot =>
+                if hstate : stateRoot = HeaderRLP.field child 3 then
+                  match hc : OrderedCommitments.compute a entries execution with
+                  | .error e => throw (.postMerge (.joint (.ordered e)))
+                  | .ok roots =>
+                    if ht : roots.transactions = HeaderRLP.field child 4 then
+                      if hreceipt : roots.receipts = HeaderRLP.field child 5 then
+                        if hb : roots.logsBloom = HeaderRLP.field child 6 then
+                          return ⟨parentBound, childBound, hpc, hcc, withdrawal, hw, hwm,
+                            execution, hr, settled, hs, stateRoot, hp, roots, hc, hstate, ht, hreceipt, hb⟩
+                        else throw (.postMerge (.joint (.ordered .logsBloomMismatch)))
+                      else throw (.postMerge (.joint (.ordered .receiptRootMismatch)))
+                    else throw (.postMerge (.joint (.ordered .transactionRootMismatch)))
+                else throw (.postMerge (.joint .stateRootMismatch))
+        else throw (.postMerge .childConstants)
+      else throw (.postMerge .parentConstants)
+    else throw .withdrawalRootMismatch
+
+/-- Kind: executable linkage.
+Says: the checked result carries the signed execution, ordered credit fold,
+sparse projection and all child commitment equations, with both header
+digest bindings.
+Does not say: full Ethereum refinement, canonical anchor, or complete system
+operations. -/
+theorem settled_withdrawals_source (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (anchor declared : Array UInt8)
+    (accounts : List WitnessAdmission.AccountInput) (entries : List SignedTransaction.RawEntry)
+    (ws : List Withdrawal)
+    (out : SettledWithdrawalsChecked a c parent child anchor declared accounts entries ws) :
+    HeaderRLP.hash a parent = .ok (out.parentBound.wire, out.parentBound.digest) ∧
+    out.parentBound.digest = HeaderRLP.readNat #[anchor] 0 ∧
+    HeaderRLP.hash a child = .ok (out.childBound.wire, out.childBound.digest) ∧
+    out.childBound.digest = HeaderRLP.readNat #[declared] 0 ∧
+    withdrawalRoot a ws = .ok out.withdrawal ∧
+    out.withdrawal = HeaderRLP.field child 16 ∧
+    SignedTransaction.run a c parent child accounts entries = .accepted out.execution ∧
+    settleWithdrawals out.execution ws = .ok out.settled ∧
+    SparseSettlement.project a (HeaderRLP.field parent 3) accounts
+      out.settled.witnesses out.settled.resets = .ok out.stateRoot ∧
+    OrderedCommitments.compute a entries out.execution = .ok out.roots ∧
+    out.stateRoot = HeaderRLP.field child 3 ∧
+    out.roots.transactions = HeaderRLP.field child 4 ∧
+    out.roots.receipts = HeaderRLP.field child 5 ∧
+    out.roots.logsBloom = HeaderRLP.field child 6 :=
+  ⟨out.parentBound.computed, out.parentBound.matches, out.childBound.computed,
+    out.childBound.matches, out.withdrawalComputed, out.withdrawalMatches,
+    out.ran, out.credits, out.projected, out.computed, out.stateMatches, out.txMatches,
+    out.receiptMatches, out.bloomMatches⟩
+
+#print axioms credit_record_fields
+#print axioms settled_withdrawals_source
+
 end EVMCleanroom.JointCommitments
