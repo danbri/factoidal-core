@@ -87,6 +87,8 @@ def main():
     ap.add_argument("--replay")
     ap.add_argument("--out")
     ap.add_argument("--compare", nargs=2)
+    ap.add_argument("--full", choices=["yes", "no"], default="yes",
+                    help="the presentation turn's full field (BubblePopView sends yes)")
     args = ap.parse_args()
     if args.compare:
         return compare(*args.compare)
@@ -129,7 +131,7 @@ def main():
             advance = max(0, elapsed - clock)
             turn, presentation_ms = query(lib, session, b"", {
                 "op": "scriptSession", "action": "presentation", "session": script_session,
-                "ms": advance, "full": True, "zoomUnit": zoom}, width, height)
+                "ms": advance, "full": args.full == "yes", "zoomUnit": zoom}, width, height)
             turn = turn or {}
             wake = turn.get("nextWake")
             clock = turn.get("clock", clock)
