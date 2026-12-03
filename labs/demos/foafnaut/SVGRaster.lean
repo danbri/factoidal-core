@@ -600,6 +600,17 @@ private def guardScene (_ : Unit) : Option Scene := (parse ("<svg xmlns='http://
 #guard ((guardScene ()).map fun s => (s.rasterFast 9 20).data == (s.rasterSpec 9 20).data) == some true
 #guard ((guardScene ()).map fun s => (s.rgba.size,s.width*s.height*4)) == some (40*36*4,40*36*4)
 
+-- A primitive wholly off the grid, on any side, is listed in no tile (the tile index clamps to the
+-- edge, so it was listed in the tiles of the edge); one of opacity 0 in none; the tiled raster
+-- is the raster of every record at every pixel.
+private def offGridScene (_ : Unit) : Option Scene := (parse ("<svg xmlns='http://www.w3.org/2000/svg' width='40' height='36'>" ++
+  "<circle cx='-100' cy='10' r='5' fill='red'/><circle cx='200' cy='10' r='5' fill='red' stroke='black'/>" ++
+  "<rect x='5' y='-90' width='4' height='4' fill='blue'/><rect x='5' y='300' width='4' height='4' fill='blue'/>" ++
+  "<rect x='2' y='2' width='20' height='20' fill='green' opacity='0'/>" ++
+  "<rect x='2' y='2' width='4' height='4' fill='teal'/></svg>") 40 36).toOption
+#guard ((offGridScene ()).map fun s => s.compiled.map fun p => (p.tileListing s.mapping 2 2).tiles.size) == some [0,0,0,0,0,1]
+#guard ((offGridScene ()).map fun s => (s.rasterSpec 0 s.height).data == (s.rasterAll 0 s.height).data) == some true
+
 -- The tile edge lists give the reference bytes on the guard scene (above: paths in a rotation,
 -- a translation, a nested svg and even-odd) and on a path zoomed far past its tiles.
 private def zoomScene (k : String) : Option Scene := (parse ("<svg xmlns='http://www.w3.org/2000/svg' width='32' height='28' viewBox='0 0 96 80'>" ++

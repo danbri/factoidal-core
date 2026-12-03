@@ -11,49 +11,49 @@
   "pages": {
     "ident-cut-paper": {
       "dataBytesMax": {
-        "max": 2268370,
+        "max": 429005,
         "target": 100000,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "4.1"
       },
       "tileBytesMax": {
-        "max": 1399608,
+        "max": 581343,
         "target": null,
         "xfail": null,
         "finding": "4.1"
       },
       "packetBytesMax": {
-        "max": 3367451,
+        "max": 1035485,
         "target": null,
         "xfail": null,
         "finding": "4.1"
       },
       "rowsMax": {
-        "max": 141774,
+        "max": 26813,
         "target": 6250,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "4.1"
       },
       "invisibleRowsMax": {
-        "max": 137863,
+        "max": 874,
         "target": 250,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "4.1"
       },
       "offCanvasRowsMax": {
-        "max": 138675,
+        "max": 347,
         "target": 250,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "4.1"
       },
       "tileItemsMax": {
-        "max": 24,
+        "max": 10,
         "target": null,
         "xfail": null,
         "finding": "4.4"
       },
       "tileItemsP90": {
-        "max": 14,
+        "max": 8,
         "target": null,
         "xfail": null,
         "finding": "4.4"
@@ -71,13 +71,13 @@
         "finding": "3 and 7.3"
       },
       "instructionsPerRenderCall": {
-        "max": 274328245,
+        "max": 94647711,
         "target": 120000000,
-        "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
+        "xfail": null,
         "finding": "3 and 4.1"
       },
       "instructionsPerRepeatedCall": {
-        "max": 285277101,
+        "max": 95151582,
         "target": 17500000,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "4.3"
@@ -89,39 +89,39 @@
         "finding": "3"
       },
       "hotShare.lean_cstr_to_nat": {
-        "max": 0.05,
+        "max": 0.12,
         "target": 1,
         "xfail": null,
         "finding": "4.2"
       },
       "hotShare.lean::mpz::": {
-        "max": 1.18,
+        "max": 3.43,
         "target": 1,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "4.2"
       },
       "hotShare.l_Float_ofScientific": {
-        "max": 0.06,
+        "max": 0.16,
         "target": 2,
         "xfail": null,
         "finding": "4.2"
       },
       "hotShare.toTextPrecise": {
-        "max": 5.25,
+        "max": 15.98,
         "target": 2,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "3 and 7.5"
       },
       "hotShare.WebPaint_slotKey": {
-        "max": 11.81,
+        "max": 35.91,
         "target": 2,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "3 and 7.5"
       },
       "hotShare.lean_byte_array_push": {
-        "max": 15.87,
+        "max": 2.03,
         "target": 2,
-        "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
+        "xfail": null,
         "finding": "3"
       }
     }

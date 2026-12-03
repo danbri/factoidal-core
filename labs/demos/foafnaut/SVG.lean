@@ -3892,10 +3892,15 @@ def Primitive.tileListing (mapping : Mapping) (across down : Nat) (p : BackendPr
   -- A transform whose local y does not depend on x (no rotation or skew of y) maps a row
   -- of tiles to one range of local y: one edge part for the row.
   let byRow := p.transform.inverse.b == 0
+  -- Effective opacity 0 (`WebPaint.skipRecord` among others): the record changes no pixel of
+  -- a finite colour (the blend with opacity 0), so no tile lists it.
+  if p.effectiveOpacity == 0 then return ⟨#[],#[]⟩
   let box := p.paintBox mapping
-  -- Wholly clipped away: no tile.
+  -- Wholly clipped away, or wholly off the grid (the tile index clamps to the edge): no tile.
   if let some (x0,y0,x1,y1) := box then
     if x1 < x0 || y1 < y0 then return ⟨#[],#[]⟩
+    if x1 < 0 || y1 < 0 || x0 >= Float.ofNat (across*tileSize) || y0 >= Float.ofNat (down*tileSize) then
+      return ⟨#[],#[]⟩
   let (left,top,right,bottom) := match box with
     | some (x0,y0,x1,y1) => (tileIndex x0 across,tileIndex y0 down,tileIndex x1 across,tileIndex y1 down)
     | none => (0,0,across-1,down-1)
@@ -3928,6 +3933,15 @@ def Primitive.tileListing (mapping : Mapping) (across down : Nat) (p : BackendPr
         if ref == lists.size then lists := lists.push record
         tiles := tiles.push (y*across+x,ref)
   return ⟨tiles,lists⟩
+
+/-- Definition theorem. Says: a record of effective opacity 0 (opacity 0, not visible, or a
+singular transform) is listed in no tile, so the shader never tests its edges or pieces.
+Does not say: that such a record changes no pixel; that rests on the Float blend with opacity 0
+(`rgb*1 + 0`), which holds for a finite colour and is checked by the guards of `SVGRaster` and
+`WebPaint`, not proved. -/
+theorem Primitive.tileListing_hidden (mapping : Mapping) (across down : Nat) (p : BackendPrimitive)
+    (h : (p.effectiveOpacity == 0) = true) : p.tileListing mapping across down = ⟨#[],#[]⟩ := by
+  simp [Primitive.tileListing, h]
 
 /-- The tile words from the record rows of each primitive and its listing, in paint order
 (`tilesOf`), after `tail` (the paint table): a count of each tile's entries, then each entry

@@ -547,6 +547,19 @@ Several sessions work on the owner's laptop at once.
   89 ms ran for every frame of a CSS animation, and 25% of the render call was a number conversion
   that a rule of 2026-11-09 already named
   (`docs/designissues/2026-12-03-bubblepopview-frame-path.md`).
+- A primitive that paints nothing (`WebPaint.paintsNothing`: opacity 0, hidden, an opacity scope
+  of 0, or off the cull box by its hull and stroke reach) compiles to a skip record
+  (`WebPaint.skipRecord`: an empty rectangle of opacity 0, listed in no tile). The kept compile must
+  never move such a record: `Reuse.moved` keeps the old geometry and writes only a new transform
+  and opacity, so a skip record moved to opacity 0.5, or a shape moved from off the canvas onto it,
+  would draw nothing. `LeafKey.movedOf` answers `.different` when either leaf skips
+  (`LeafKey.movedOf_skips`). Any new path that changes a kept record's opacity or transform
+  without `cullPrimitive` (a GPU-side animation, a byte patch made by the host) must make the same
+  check. Hit testing must keep reading the scene before `WebPaint.cull` (`Laid.scene`): an
+  element of opacity 0 still takes pointer events. Tests: `partial_frame_test.ts` ("skipped
+  primitives through the kept compile") and `cull_scroll_test.ts`. Cost if missed: a shape that
+  fades in from opacity 0, or slides in from off the canvas, stays invisible on the desktop and Hub
+  hosts while the CPU picture shows it.
 - Do not `git pull`, `git rebase` or `git stash pop` in the checkout while `build-web-render.sh`
   runs there. The build reads the sources over 45 minutes; a pull in that time gives an engine of
   no single commit, and a before/after comparison with it is not valid. Commit and push from a
