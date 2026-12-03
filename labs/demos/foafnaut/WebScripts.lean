@@ -70,8 +70,10 @@ argument for `start`:
   `body` and `contentType`; `target` `_blank` for a new page), once; the embedder loads it.
 - `webdriverStart` (`address`, `port`, `platform`, `dangerouslyEnable`): a WebDriver
   endpoint (`WebDriver.Gate.start`: off unless `dangerouslyEnable`, which only the test
-  runner's `--dangerously-enable-webdriver-endpoint` sends; loopback only); answers its
-  `secret`. `webdriver` (`method`, `path`, `host`, `origin`, `body`): one request of its
+  runner's `--dangerously-enable-webdriver-endpoint` sends; loopback, or with
+  `dangerouslyEnableNetwork` and `client` the network mode: a private IPv4 address and one
+  client); answers its `secret`. `webdriver` (`method`, `path`, `host`, `origin`, `body`,
+  `peer`): one request of its
   listener, answered `{status, body}` (`WebDriver.Protocol.handle`: the gate first).
 - `message` (`data`: JSON text, `origin`): a message of the embedder to the page, as a
   `message` event at the window (a test host answers a page's request this way).
@@ -560,6 +562,8 @@ def turnAnswerOf (id : Nat) (before : Before) (s : View) (marks : Marks) (full :
     ("tasks",num (s.tasks - before.tasks)),("layouts",num (s.host.reads.layouts - before.layouts)),
     ("wholeStyles",num (s.host.reads.wholeStyles - before.wholeStyles)),("partStyles",num (s.host.reads.partStyles - before.partStyles)),
     ("wholeWhy",.string (" ".intercalate (s.host.reads.wholeWhy.toList.map fun (k, n) => k ++ ":" ++ toString n))),
+    -- (why each layout was made, counted since the session started: `Page.Host.layoutWhy`)
+    ("layoutWhy",.string (" ".intercalate (s.host.reads.layoutWhy.toList.map fun (k, n) => k ++ ":" ++ toString n))),
     ("reads",num (s.host.reads.queries - before.queries)),("readOps",.string (readOpsSince before.queryOps s.host.reads.queryOps)),
     ("ns",num ns)] ++
     (match animatedOf s.host.reads s.host.anim.now with
@@ -1690,7 +1694,8 @@ def startLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (h
 `opacity`, and no script listens for their events), the last layout is of the page as it is
 (no write since it: `Reads.version`), and the compositor snapshot of that layout is still of
 the page (`CompositorKept.validFor`: the same version, the same script changes of animations,
-the same `Compositor.key`; an animation that ends or starts changes the key). The render then
+the same `Compositor.key`; an animation that starts changes the key, one that ends at rate 1
+with an end delay of 0 or more does not: `Compositor.keyPlayer`). The render then
 takes the animated values from the timeline time and that snapshot
 (`WebDocument.compositedFrame`). The snapshot's thunk is not forced here. -/
 def presentationKeeps (host : Page.Host) : Bool :=
@@ -2028,12 +2033,23 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
     -- `Gate.start` refuses without it, off loopback, or with no entropy.
     let enabled : Option (Risk.Accepted .webdriverEndpoint) :=
       if request.field? "dangerouslyEnable" == some (.bool true) then some (Risk.dangerouslyAccept .webdriverEndpoint) else none
+    -- The network mode (https://github.com/danbri/factoidal-core/issues/1386): only the iOS test
+    -- app sends `dangerouslyEnableNetwork` with `client`, and only with its launch argument
+    -- `-BubblePopDangerouslyEnableWebDriverOverNetwork CLIENT`; this is the one acceptance of
+    -- `Risk.webdriverEndpointNetwork`. `Gate.start` then refuses an address or client that is not
+    -- a private IPv4 address.
+    let network : Option WebDriver.Gate.Network :=
+      match request.field? "dangerouslyEnableNetwork", request.field? "client" with
+      | some (.bool true), some (.string client) =>
+        some { accepted := Risk.dangerouslyAccept .webdriverEndpointNetwork, client }
+      | _, _ => none
     let entropy ← turnBytes
-    let launch : WebDriver.Gate.Launch := { enabled, address := str request "address", entropy }
+    -- One launch: `Gate.start` checks it, and `Gate.configOf` makes the configuration from it.
+    let launch : WebDriver.Gate.Launch := { enabled, address := str request "address", entropy, network }
     match WebDriver.Gate.start launch, natField request "port" with
     | .ok secret, some port =>
       let browser : WebDriver.Protocol.Browser := { platform := (match str request "platform" with | "" => "linux" | p => p) }
-      return ({ held with webdriver := some ({ secret, port }, {}, browser, {}, {}) },
+      return ({ held with webdriver := some (WebDriver.Gate.configOf launch secret port, {}, browser, {}, {}) },
         .ok (JSON.Json.object [("secret", .string secret)]).toString)
     | .ok _, none => return (held, .error "scriptSession: webdriverStart needs a port")
     | .error r, _ => return (held, .error s!"scriptSession: the WebDriver endpoint is refused ({repr r})")
@@ -2046,7 +2062,7 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
         | some (.string o) => some o
         | _ => none
       let entropy ← turnBytes
-      let r : WebDriver.Protocol.Request := { method := str request "method", path := str request "path", host := str request "host", body := str request "body", entropy, origin }
+      let r : WebDriver.Protocol.Request := { method := str request "method", path := str request "path", host := str request "host", body := str request "body", entropy, origin, peer := str request "peer" }
       let (srv, out) := WebDriver.Protocol.handle cfg browser srv r
       let reply := fun (status : Nat) (body : JSON.Json) =>
         (JSON.Json.object [("status", .number (toString status)), ("body", .string body.toString)]).toString
@@ -2085,6 +2101,12 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
                 | .ok j => WebDriver.Page.finish doc.refPrefix window.handle finish j
                 | .error _ => .error { code := .unknownError, message := "the page's answer is not JSON" }
               return answer { held with leanSession := some (id, s, marks) } result
+          -- Perform Actions, Release Actions and Take Screenshot need the host's input path and
+          -- frame; this endpoint does not have them yet (expected failures in
+          -- tools/ios/test_wd_endpoint.py).
+          | .actions _ | .release | .screenshot =>
+            let msg := "not supported by this endpoint yet: https://github.com/danbri/factoidal-core/issues/1386"
+            return answer held (.error { code := .unsupportedOperation, message := msg })
   | "close" => return ({ held with session := none, turn := none, leanSession := none, startTodo := none, leanWorkers := {}, frames := #[], leanFrames := #[], frameScan := 0 }, .ok "{\"closed\":true}")
   | _ =>
   if held.turn.isSome then return (held, .error "scriptSession: a turn waits for the host")

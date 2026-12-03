@@ -321,6 +321,30 @@ theorem quantaFor_bounds (target ahead q : Nat) (hq : 0 < q) :
     have := Nat.div_mul_le_self (target - ahead + q - 1) q
     omega
 
+/-- The frames the rendering task keeps ahead of the output: the context's `target`, but at least
+two of the output's reads (`ask`, the most frames one read of the output has asked for; 0 before
+the first read), and at most the ring's `capacity` less one quantum `q` (so a write is never
+refused). Reason (https://github.com/danbri/factoidal-core/issues/1384): on iOS the output reads
+1,024 frames at a time (IOBufferDuration 0.0213 s at 48 kHz), the same as the `interactive`
+target; with the target alone the ring held less than one read after each read, and every delay of
+the task (a batch of messages, its sleep, a slow quantum) gave an under-run. -/
+def effectiveTarget (target ask capacity q : Nat) : Nat :=
+  min (capacity - q) (max target (2 * ask))
+
+/-- Says: the effective target is at least two reads of the output and at least the context's
+target, when the ring has room for them and one quantum more. Does not say: that the task renders
+them in time. -/
+theorem effectiveTarget_ge (target ask capacity q : Nat) (h : max target (2 * ask) + q ≤ capacity) :
+    target ≤ effectiveTarget target ask capacity q ∧ 2 * ask ≤ effectiveTarget target ask capacity q := by
+  unfold effectiveTarget
+  omega
+
+/-- Says: the effective target and one quantum fit in the ring. -/
+theorem effectiveTarget_fits (target ask capacity q : Nat) (h : q ≤ capacity) :
+    effectiveTarget target ask capacity q + q ≤ capacity := by
+  unfold effectiveTarget
+  omega
+
 /-! ## Events and reports -/
 
 /-- The scheduled sources that ended since the last call, added to the next report once each, in
@@ -442,6 +466,11 @@ private def offline : Option (Array FloatArray) := do
 -- The quanta needed for the target.
 #guard quantaFor 1024 0 128 == 8 && quantaFor 1024 1000 128 == 1 && quantaFor 1024 1024 128 == 0 &&
   quantaFor 1024 2000 128 == 0 && quantaFor 1000 0 128 == 8
+
+-- The effective target: iOS (reads of 1,024 frames, target 1,024, ring 8,192) keeps 2,048; before
+-- the first read, the target; a large read is held within the ring.
+#guard effectiveTarget 1024 1024 8192 128 == 2048 && effectiveTarget 1024 0 8192 128 == 1024 &&
+  effectiveTarget 4096 256 16384 128 == 4096 && effectiveTarget 1024 8192 8192 128 == 8064
 
 -- Merging reports.
 #guard (mergeReport { framesRendered := 10, ended := #[1] } { framesRendered := 5, ended := #[2], confirmed := #[3] }).framesRendered == 10

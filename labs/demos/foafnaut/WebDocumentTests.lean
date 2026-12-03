@@ -873,6 +873,28 @@ private def nativePlainRender : Option Bool := do
 
 #guard nativePlainRender == some true
 
+/-- Request field `"stats": true`: the answer has `frameClass`, an object of numbers (the first
+render makes one layout; the same render again makes none); without the field, no `frameClass`
+(https://github.com/danbri/factoidal-core/issues/1381, BubblePopView `-BubblePopFrameStats 1`). -/
+private def frameClassStats : Option Bool := do
+  let source := "<p style='width:80px'>Stats</p>"
+  let fields : List (String × JSON.Json) := [("op",.string "render"),("url",.string "https://e.test/"),
+    ("checks",.bool false)]
+  let (engine,first) := Id.run (WebDocument.answerIn (M := Id) {} false source
+    (json (("stats",.bool true)::fields)) 320 240)
+  let (engine,second) := Id.run (WebDocument.answerIn (M := Id) engine false source
+    (json (("stats",.bool true)::fields)) 320 240)
+  let (_,plain) := Id.run (WebDocument.answerIn (M := Id) engine false source (json fields) 320 240)
+  let first ← JSON.parseJson? (← first.toOption).1
+  let second ← JSON.parseJson? (← second.toOption).1
+  let plain ← JSON.parseJson? (← plain.toOption).1
+  let c1 ← first.field? "frameClass"
+  let c2 ← second.field? "frameClass"
+  return c1.field? "layout" == some (.number "1") && c2.field? "layout" == some (.number "0") &&
+    plain.field? "frameClass" == none
+
+#guard frameClassStats == some true
+
 -- Other answers have no section.
 #guard (WebDocument.answerUncached true "" (json [("op",.string "shellSubmit"),("address",.string "a")]) 1 1).toOption.map (·.2.size) == some 0
 -- The layout of `packAnswer`.
@@ -1227,6 +1249,24 @@ private def inlineDisposition := ("content-disposition","inline")
   (JSON.parseJson? redirected).any (fun reply => (reply.field? "wire").isSome && (reply.field? "done").isNone) &&
     (((JSON.parseJson? final).bind (·.field? "done")).bind (·.field? "download")) ==
       some (json [("action",.string "show")])
+
+-- `"stats":true`: the first render lays out (`firstFrame`), the same render again keeps the layout
+-- and the scene, another document lays out (`documentChanged`)
+private def statsPage := "<p>a</p>"
+private def statsRequest := "{\"op\":\"render\",\"url\":\"https://e.test/p/\",\"stats\":true}"
+#guard
+  let first := WebDocument.runIn {} statsPage ((JSON.parseJson? statsRequest).getD .null) 40 40
+  let second := WebDocument.runIn first.1 statsPage ((JSON.parseJson? statsRequest).getD .null) 40 40
+  let other := WebDocument.runIn second.1 "<p>b</p>" ((JSON.parseJson? statsRequest).getD .null) 40 40
+  let plain := WebDocument.runIn first.1 statsPage ((JSON.parseJson? "{\"op\":\"render\",\"url\":\"https://e.test/p/\"}").getD .null) 40 40
+  let field := fun (a : String) (f : String) => (JSON.parseJson? a).bind (·.field? f)
+  match first.2, second.2, other.2, plain.2 with
+  | .ok a, .ok b, .ok d, .ok c =>
+    field a "frameClass" == some (.string "layout") && field a "layoutWhy" == some (.string "firstFrame") &&
+    field b "frameClass" == some (.string "same") && field b "layoutWhy" == none &&
+    field d "frameClass" == some (.string "layout") && field d "layoutWhy" == some (.string "documentChanged") &&
+    field c "frameClass" == none
+  | _, _, _, _ => false
 
 -- subresource start with "tor": true gives a tor wire, in the document's partition
 #guard

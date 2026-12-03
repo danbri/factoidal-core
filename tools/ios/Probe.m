@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <CommonCrypto/CommonDigest.h>
 #ifdef BUBBLEPOP_VIEW_PROBE
 #import "BubblePopView.h"
 #endif
@@ -35,6 +36,16 @@
         NSLog(@"Missing bundled FirstPage.html");
         return;
     }
+    // Which page the app shows: {"bubblepopPage":{"file":"FirstPage.html","bytes":N,"sha256":".."}}.
+    // The build prints the same SHA-256 (build-device.sh inputs, build-info.json firstPage). The
+    // hash names the file; it is not a security check.
+    NSData *pageBytes = [NSData dataWithContentsOfURL:page];
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(pageBytes.bytes, (CC_LONG)pageBytes.length, digest);
+    char hex[2 * CC_SHA256_DIGEST_LENGTH + 1];
+    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) snprintf(hex + 2 * i, 3, "%02x", digest[i]);
+    fprintf(stderr, "{\"bubblepopPage\":{\"file\":\"FirstPage.html\",\"bytes\":%lu,\"sha256\":\"%s\"}}\n",
+        (unsigned long)pageBytes.length, hex);
     // The page is laid out inside the safe area: a view that fills the window draws the top of
     // the page under the status bar and the Dynamic Island, and the bottom under the home
     // indicator. The engine is given the safe-area size as its viewport.

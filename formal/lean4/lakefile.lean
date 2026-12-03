@@ -513,6 +513,9 @@ lean_exe «audio-sink-test» where root := `Harness.AudioSinkTest
 -- Time of one Web Audio render quantum (issue 1169).
 lean_exe «webaudio-bench» where root := `Harness.WebAudioBench
 
+-- Time of `Render.Plan.of` at n, 2n, 4n, 8n nodes (issue 1384; tests/stack/webaudio_plan_scaling.sh).
+lean_exe «webaudio-plan-scale» where root := `Harness.WebAudioPlanScale
+
 -- The rendering side of a real-time context with many voices: batch and quantum times (issue 1169).
 lean_exe «webaudio-voices» where root := `Harness.WebAudioVoices
 

@@ -1,0 +1,1676 @@
+//! GPU compositor layers, host side: stage 1 of
+//! `docs/designissues/2026-12-03-gpu-compositor-layers.md`, wire contract of its
+//! section 9, version `lean-composite-v1` (tracking
+//! https://github.com/danbri/factoidal-core/issues/1383).
+//!
+//! The engine (Lean) decides which rasters to make, which to release, and the
+//! composite operations of each frame. This module:
+//! - decodes a composite frame (`CompositeFrame::decode`, contract 9.3 to 9.6);
+//! - keeps the textures by raster id, with a byte cap for the page and for one
+//!   raster (`TextureCache`), and gives the `compositeHave` list;
+//! - rasters a sub-scene into an `rgba8unorm` texture cleared to transparent, with
+//!   no blending (`Compositor::encode_rasters`, contract 9.4);
+//! - draws the composite pass: one draw of 6 vertices for each op, the op's 64 bytes
+//!   and the size as uniforms with dynamic offsets, the op's scissor, blend `One`,
+//!   `OneMinusSrcAlpha` (`Compositor::encode_composite`, contract 9.6);
+//! - times the raster passes and the composite pass on the GPU (`gpu::PassTimer`).
+//!
+//! The surface, the error scopes and the present are in `gpu::Gpu::present_composite`.
+
+// The desktop host does not draw composite frames yet (stage 5); the iOS view host does,
+// and does not read every accessor (`serial`, `evictions`, ...) or the contract shader copy,
+// which the tests use.
+#![allow(dead_code)]
+
+use std::collections::HashMap;
+use std::num::NonZeroU64;
+
+use serde_json::Value;
+
+use crate::gpu::PassTimer;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// The contract version that this host draws (`compositeAbi`).
+pub const COMPOSITE_ABI: &str = "lean-composite-v1";
+/// The byte cap for all textures held (section 3.5 of the record, proposed, not an
+/// owner decision). It is equal to the engine's cap, `WebLayers.pageCap`
+/// (`raster-above-cap`); the host cap is a second check, and the test
+/// `caps_are_equal_to_the_engine_caps` holds the two together. Until 2026-12-03 this
+/// was 64 MiB against 256 MiB in the engine: on the phone the first composite frame
+/// was refused (`page-budget`) and the host turned layers off for the session.
+pub const PAGE_BUDGET_BYTES: u64 = 256 << 20;
+/// The byte cap for one raster (section 3.5, proposed).
+pub const LAYER_BUDGET_BYTES: u64 = 16 << 20;
+/// Bytes for each texel of a raster (`rgba8unorm`, open decision 1).
+pub const TEXEL_BYTES: u64 = 4;
+/// The format of every raster texture (contract 9.4).
+pub const LAYER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// Words of one composite op record (contract 9.6).
+pub const OP_WORDS: usize = 16;
+/// The largest raster id (contract 9.4: 1 to 2^31 - 1).
+pub const MAX_RASTER_ID: u32 = (1 << 31) - 1;
+
+// ---------------------------------------------------------------------------
+// Texture cache
+// ---------------------------------------------------------------------------
+
+/// Why the cache did not take a texture.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Refusal {
+    /// Width or height is 0.
+    Empty,
+    /// Width or height is above the device's largest texture dimension.
+    Dimension,
+    /// The texture alone is above the cap for one raster.
+    LayerBudget,
+    /// The texture does not fit in the page cap after the eviction of every texture
+    /// not used in this frame.
+    PageBudget,
+}
+
+impl Refusal {
+    pub fn name(self) -> &'static str {
+        match self {
+            Refusal::Empty => "empty",
+            Refusal::Dimension => "dimension",
+            Refusal::LayerBudget => "layer-budget",
+            Refusal::PageBudget => "page-budget",
+        }
+    }
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "raster texture refused: {}", self.name())
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+struct Entry<T> {
+    serial: u32,
+    bytes: u64,
+    last_use: u64,
+    value: T,
+}
+
+/// Textures by raster id, with a byte budget.
+///
+/// - A texture of `width x height` costs `width * height * TEXEL_BYTES` bytes.
+/// - `insert` refuses a texture above the raster cap or the device dimension. When the
+///   page cap would be passed, it evicts the textures not used in this frame, the least
+///   recently used first, until the new texture fits. When it cannot fit, nothing is
+///   evicted and the texture is refused.
+/// - `touch` and `insert` mark a texture as used in this frame; it is not evicted in this
+///   frame. The host touches every raster id of the frame's ops before it makes the
+///   frame's rasters, so that no op loses its texture (`Compositor::prepare`).
+/// - An evicted id is not in the next `have` list, so the engine sends that raster again
+///   (contract 9.4).
+pub struct TextureCache<T> {
+    entries: HashMap<u32, Entry<T>>,
+    bytes: u64,
+    frame: u64,
+    page_budget: u64,
+    layer_budget: u64,
+    texture_dimension: u32,
+    evictions: u64,
+}
+
+impl<T> TextureCache<T> {
+    pub fn new(page_budget: u64, layer_budget: u64, texture_dimension: u32) -> Self {
+        TextureCache {
+            entries: HashMap::new(),
+            bytes: 0,
+            frame: 1,
+            page_budget,
+            layer_budget,
+            texture_dimension,
+            evictions: 0,
+        }
+    }
+
+    /// Starts a new frame: textures used only in earlier frames can be evicted.
+    pub fn begin_frame(&mut self) {
+        self.frame += 1;
+    }
+
+    /// The bytes of a `width x height` texture, or the reason the cache refuses it
+    /// whatever else it holds.
+    pub fn admit(&self, width: u32, height: u32) -> std::result::Result<u64, Refusal> {
+        if width == 0 || height == 0 {
+            return Err(Refusal::Empty);
+        }
+        if width > self.texture_dimension || height > self.texture_dimension {
+            return Err(Refusal::Dimension);
+        }
+        let bytes = u64::from(width) * u64::from(height) * TEXEL_BYTES;
+        if bytes > self.layer_budget {
+            return Err(Refusal::LayerBudget);
+        }
+        if bytes > self.page_budget {
+            return Err(Refusal::PageBudget);
+        }
+        Ok(bytes)
+    }
+
+    /// Adds `value` under `id` (it replaces a texture with the same id). Answers the ids
+    /// evicted to make room, the oldest use first; their values are dropped.
+    pub fn insert(
+        &mut self,
+        id: u32,
+        serial: u32,
+        width: u32,
+        height: u32,
+        value: T,
+    ) -> std::result::Result<Vec<u32>, Refusal> {
+        let bytes = self.admit(width, height)?;
+        let replaced = self.entries.get(&id).map_or(0, |entry| entry.bytes);
+        let need = (self.bytes - replaced + bytes).saturating_sub(self.page_budget);
+        let mut victims: Vec<(u64, u32, u64)> = self
+            .entries
+            .iter()
+            .filter(|(other, entry)| **other != id && entry.last_use < self.frame)
+            .map(|(other, entry)| (entry.last_use, *other, entry.bytes))
+            .collect();
+        victims.sort_unstable();
+        let mut chosen = Vec::new();
+        let mut freed = 0u64;
+        for (_, other, other_bytes) in victims {
+            if freed >= need {
+                break;
+            }
+            freed += other_bytes;
+            chosen.push(other);
+        }
+        if freed < need {
+            return Err(Refusal::PageBudget);
+        }
+        for other in &chosen {
+            if let Some(entry) = self.entries.remove(other) {
+                self.bytes -= entry.bytes;
+                self.evictions += 1;
+            }
+        }
+        let entry = Entry { serial, bytes, last_use: self.frame, value };
+        if let Some(old) = self.entries.insert(id, entry) {
+            self.bytes -= old.bytes;
+        }
+        self.bytes += bytes;
+        Ok(chosen)
+    }
+
+    /// Marks `id` as used in this frame. False when the cache does not hold it.
+    pub fn touch(&mut self, id: u32) -> bool {
+        let frame = self.frame;
+        self.entries.get_mut(&id).map(|entry| entry.last_use = frame).is_some()
+    }
+
+    /// The texture under `id`, marked as used in this frame.
+    pub fn get(&mut self, id: u32) -> Option<&T> {
+        let frame = self.frame;
+        self.entries.get_mut(&id).map(|entry| {
+            entry.last_use = frame;
+            &entry.value
+        })
+    }
+
+    fn get_mut(&mut self, id: u32) -> Option<&mut T> {
+        let frame = self.frame;
+        self.entries.get_mut(&id).map(|entry| {
+            entry.last_use = frame;
+            &mut entry.value
+        })
+    }
+
+    pub fn contains(&self, id: u32) -> bool {
+        self.entries.contains_key(&id)
+    }
+
+    /// The layout serial that the raster `id` was made for (records only).
+    pub fn serial(&self, id: u32) -> Option<u32> {
+        self.entries.get(&id).map(|entry| entry.serial)
+    }
+
+    /// Removes the texture `id`. True when the cache held it.
+    pub fn release(&mut self, id: u32) -> bool {
+        match self.entries.remove(&id) {
+            Some(entry) => {
+                self.bytes -= entry.bytes;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Removes every texture (a memory warning, a lost device, layers turned off).
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+
+    /// The raster ids held, in increasing order: the `compositeHave` list (contract 9.1).
+    pub fn have(&self) -> Vec<u32> {
+        let mut ids: Vec<u32> = self.entries.keys().copied().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn evictions(&self) -> u64 {
+        self.evictions
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Decode (contract 9.3 to 9.6)
+// ---------------------------------------------------------------------------
+
+/// One composite op (contract 9.6), decoded and checked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CompositeOp {
+    /// The raster id.
+    pub raster: u32,
+    /// Texture pixel `(u, v)` to target pixel: `x = a u + c v + e`, `y = b u + d v + f`.
+    pub affine: [f32; 6],
+    /// In (0, 1].
+    pub opacity: f32,
+    /// `x0 y0 x1 y1` in target pixels (`x1`, `y1` exclusive); None: the whole target.
+    pub scissor: Option<[u32; 4]>,
+    /// The slice number (records and traces only).
+    pub slice: u32,
+    /// The 16 words of the record, as sent: the uniform of binding 2.
+    pub words: [u32; OP_WORDS],
+}
+
+/// One raster of a composite frame (contract 9.3, 9.4).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RasterData {
+    pub id: u32,
+    pub serial: u32,
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<f32>,
+    pub tiles: Vec<u32>,
+    /// True: draw with `rasterGroupedWgsl`; false: with `rasterWgsl`.
+    pub grouped: bool,
+}
+
+/// The shader texts of one `shaderVersion` (contract 9.3).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shaders {
+    pub version: u32,
+    pub raster: String,
+    pub raster_grouped: String,
+    pub composite: String,
+}
+
+/// A composite frame (contract 9.3), decoded and checked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompositeFrame {
+    pub width: u32,
+    pub height: u32,
+    /// Premultiplied RGBA in 0 to 1.
+    pub clear: [f64; 4],
+    pub rasters: Vec<RasterData>,
+    pub release: Vec<u32>,
+    pub ops: Vec<CompositeOp>,
+    pub same: bool,
+    pub shader_version: u32,
+    /// The three texts, when the reply has them.
+    pub shaders: Option<Shaders>,
+}
+
+/// A composite frame that the host must refuse with the steps of contract 9.4 (no
+/// present, `compositeErrors` plus one, `compositeLayers: 0` for the rest of the session).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrameRefusal(pub String);
+
+impl std::fmt::Display for FrameRefusal {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "composite frame refused: {}", self.0)
+    }
+}
+
+impl std::error::Error for FrameRefusal {}
+
+fn refuse<T>(text: impl Into<String>) -> std::result::Result<T, FrameRefusal> {
+    Err(FrameRefusal(text.into()))
+}
+
+/// True when `header` is the head of a composite frame (contract 9.2).
+pub fn is_composite(header: &Value) -> bool {
+    header["compositeAbi"].as_str() == Some(COMPOSITE_ABI)
+}
+
+/// The `compositeFallback` reasons of a reply, or None when it has no such field.
+pub fn fallback_reasons(header: &Value) -> Option<Vec<String>> {
+    let reasons = header["compositeFallback"].as_array()?;
+    Some(reasons.iter().map(|reason| reason.as_str().unwrap_or("?").to_owned()).collect())
+}
+
+fn number_u32(value: &Value, what: &str) -> std::result::Result<u32, FrameRefusal> {
+    match value.as_u64().and_then(|n| u32::try_from(n).ok()) {
+        Some(n) => Ok(n),
+        None => refuse(format!("{what} is not a 32-bit count")),
+    }
+}
+
+fn section<'a>(sections: &[&'a [u8]], value: &Value, what: &str) -> std::result::Result<&'a [u8], FrameRefusal> {
+    let index = number_u32(value, what)? as usize;
+    let Some(bytes) = sections.get(index) else {
+        return refuse(format!("{what} {index} is not a section"));
+    };
+    if bytes.len() % 4 != 0 {
+        return refuse(format!("{what} {index} is not word aligned"));
+    }
+    Ok(bytes)
+}
+
+fn words(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
+    bytes.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// Decodes `count` op records from `bytes` (contract 9.6) for a target of `size`.
+/// Refuses: a length that is not `count * 64`; a kind other than 1; an affine word that
+/// is not finite; an opacity outside (0, 1]; a clip kind other than 0 or 1; a scissor
+/// outside the target or with `x1 < x0`; clip words that are not zero for clip kind 0.
+pub fn decode_ops(bytes: &[u8], count: usize, size: [u32; 2]) -> std::result::Result<Vec<CompositeOp>, FrameRefusal> {
+    if Some(bytes.len()) != count.checked_mul(OP_WORDS * 4) {
+        return refuse(format!("composite section has {} bytes for {count} ops", bytes.len()));
+    }
+    let all: Vec<u32> = words(bytes).collect();
+    let mut ops = Vec::with_capacity(count);
+    for (index, record) in all.chunks_exact(OP_WORDS).enumerate() {
+        let words: [u32; OP_WORDS] = record.try_into().expect("16 words");
+        if words[0] != 1 {
+            return refuse(format!("op {index}: unknown kind {}", words[0]));
+        }
+        let float = |at: usize| f32::from_bits(words[at]);
+        let affine = [float(2), float(3), float(4), float(5), float(6), float(7)];
+        if !affine.iter().all(|x| x.is_finite()) {
+            return refuse(format!("op {index}: affine value not finite"));
+        }
+        let opacity = float(8);
+        if !(opacity > 0.0 && opacity <= 1.0) {
+            return refuse(format!("op {index}: opacity {opacity} outside (0, 1]"));
+        }
+        let rect = [words[10], words[11], words[12], words[13]];
+        let scissor = match words[9] {
+            0 if rect == [0; 4] => None,
+            0 => return refuse(format!("op {index}: scissor words without clip kind")),
+            1 => {
+                let [x0, y0, x1, y1] = rect;
+                if !(x0 <= x1 && x1 <= size[0] && y0 <= y1 && y1 <= size[1]) {
+                    return refuse(format!("op {index}: scissor {rect:?} outside {size:?}"));
+                }
+                Some(rect)
+            }
+            kind => return refuse(format!("op {index}: unknown clip kind {kind}")),
+        };
+        ops.push(CompositeOp { raster: words[1], affine, opacity, scissor, slice: words[14], words });
+    }
+    Ok(ops)
+}
+
+impl CompositeFrame {
+    /// Decodes the head and sections of a reply for which `is_composite` holds.
+    pub fn decode(header: &Value, sections: &[&[u8]]) -> std::result::Result<Self, FrameRefusal> {
+        if !is_composite(header) {
+            return refuse("compositeAbi is not lean-composite-v1");
+        }
+        let width = number_u32(&header["width"], "width")?;
+        let height = number_u32(&header["height"], "height")?;
+        if width == 0 || height == 0 {
+            return refuse("target size is 0");
+        }
+        let clear = match header["clear"].as_array().map(|values| {
+            values.iter().map(Value::as_f64).collect::<Option<Vec<f64>>>()
+        }) {
+            Some(Some(values))
+                if values.len() == 4 && values.iter().all(|x| (0.0..=1.0).contains(x)) =>
+            {
+                [values[0], values[1], values[2], values[3]]
+            }
+            _ => return refuse("clear is not 4 numbers in 0 to 1"),
+        };
+        let mut rasters = Vec::new();
+        for (index, raster) in header["rasters"].as_array().map(Vec::as_slice).unwrap_or(&[]).iter().enumerate() {
+            let what = |field: &str| format!("rasters[{index}].{field}");
+            let id = number_u32(&raster["id"], &what("id"))?;
+            if id == 0 || id > MAX_RASTER_ID {
+                return refuse(format!("{} {id} outside 1 to 2^31-1", what("id")));
+            }
+            let data = section(sections, &raster["dataSection"], &what("dataSection"))?;
+            let tiles = section(sections, &raster["tilesSection"], &what("tilesSection"))?;
+            let data: Vec<f32> = words(data).map(f32::from_bits).collect();
+            if data.is_empty() || tiles.is_empty() || !data.iter().all(|x| x.is_finite()) {
+                return refuse(format!("rasters[{index}]: empty or not finite scene"));
+            }
+            let Some(grouped) = raster["grouped"].as_bool() else {
+                return refuse(what("grouped") + " is not a boolean");
+            };
+            rasters.push(RasterData {
+                id,
+                serial: number_u32(&raster["serial"], &what("serial"))?,
+                width: number_u32(&raster["width"], &what("width"))?,
+                height: number_u32(&raster["height"], &what("height"))?,
+                data,
+                tiles: words(tiles).collect(),
+                grouped,
+            });
+        }
+        let release = match &header["release"] {
+            Value::Null => Vec::new(),
+            Value::Array(ids) => ids
+                .iter()
+                .map(|id| number_u32(id, "release id"))
+                .collect::<std::result::Result<Vec<u32>, FrameRefusal>>()?,
+            _ => return refuse("release is not an array"),
+        };
+        let count = number_u32(&header["compositeOps"], "compositeOps")? as usize;
+        let ops_bytes = section(sections, &header["compositeSection"], "compositeSection")?;
+        let ops = decode_ops(ops_bytes, count, [width, height])?;
+        let same = header["compositeSame"].as_bool().unwrap_or(false);
+        if same && !rasters.is_empty() {
+            return refuse("compositeSame with rasters");
+        }
+        let shader_version = number_u32(&header["shaderVersion"], "shaderVersion")?;
+        let texts = [&header["rasterWgsl"], &header["rasterGroupedWgsl"], &header["compositeWgsl"]];
+        let shaders = match texts.map(Value::as_str) {
+            [Some(raster), Some(raster_grouped), Some(composite)] => Some(Shaders {
+                version: shader_version,
+                raster: raster.to_owned(),
+                raster_grouped: raster_grouped.to_owned(),
+                composite: composite.to_owned(),
+            }),
+            [None, None, None] => None,
+            _ => return refuse("only some of the three shader texts"),
+        };
+        Ok(CompositeFrame {
+            width,
+            height,
+            clear,
+            rasters,
+            release,
+            ops,
+            same,
+            shader_version,
+            shaders,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GPU
+// ---------------------------------------------------------------------------
+
+/// How a raster pass draws: the fields of the engine's `svg-layer` render plan that it
+/// uses (contract 9.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RasterPlan {
+    pub group_index: u32,
+    pub layout_index: u32,
+    /// The binding of the scene words; the tile words are at `binding + 1` (as today).
+    pub binding: u32,
+    pub vertex_entry: String,
+    pub fragment_entry: String,
+    pub vertex_count: u32,
+    pub instance_count: u32,
+}
+
+/// The entry points of the engine's `composite-window` render plan (contract 9.6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompositePlan {
+    pub vertex_entry: String,
+    pub fragment_entry: String,
+}
+
+/// The counts of the compositor since it was made (contract 9.8). Times are of the last
+/// valid GPU sample, or -1.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LayerStats {
+    pub composite_frames: u64,
+    pub composite_same_frames: u64,
+    pub fallback_frames: u64,
+    pub rasters_made: u64,
+    pub raster_px: u64,
+    pub texture_bytes: u64,
+    /// The sum of the ops of the composite frames drawn.
+    pub composite_ops: u64,
+    /// The largest op count of one composite frame.
+    pub composite_ops_max: u64,
+    pub gpu_raster_ms: f64,
+    pub gpu_composite_ms: f64,
+    pub composite_errors: u64,
+}
+
+/// The number of values that `LayerStats::values` gives.
+pub const LAYER_STAT_VALUES: usize = 11;
+
+impl LayerStats {
+    /// In this order: compositeFrames, compositeSameFrames, fallbackFrames, rastersMade,
+    /// rasterPx, textureBytes, compositeOps (sum), compositeOpsMax, gpuRasterMs,
+    /// gpuCompositeMs, compositeErrors.
+    pub fn values(&self) -> [f64; LAYER_STAT_VALUES] {
+        [
+            self.composite_frames as f64,
+            self.composite_same_frames as f64,
+            self.fallback_frames as f64,
+            self.rasters_made as f64,
+            self.raster_px as f64,
+            self.texture_bytes as f64,
+            self.composite_ops as f64,
+            self.composite_ops_max as f64,
+            self.gpu_raster_ms,
+            self.gpu_composite_ms,
+            self.composite_errors as f64,
+        ]
+    }
+}
+
+/// One raster texture, with the composite bind group made for the current uniform
+/// buffer (`generation`).
+pub struct LayerTexture {
+    pub texture: wgpu::Texture,
+    pub view: wgpu::TextureView,
+    pub width: u32,
+    pub height: u32,
+    group: Option<(u64, wgpu::BindGroup)>,
+}
+
+/// The composite shader of contract 9.6, version 1, as the record gives it. The engine
+/// sends it as `compositeWgsl`; this copy is for the tests.
+pub const CONTRACT_COMPOSITE_WGSL: &str = r#"struct Op { w : array<vec4<u32>, 4> };
+struct Size { v : vec4<f32> };  // target width, target height, texture width, texture height
+@group(0) @binding(0) var layerTexture : texture_2d<f32>;
+@group(0) @binding(1) var layerSampler : sampler;
+@group(0) @binding(2) var<uniform> op : Op;
+@group(0) @binding(3) var<uniform> size : Size;
+struct Out { @builtin(position) position : vec4<f32>, @location(0) uv : vec2<f32> };
+@vertex fn vs_composite(@builtin(vertex_index) i : u32) -> Out {
+  var corners = array<vec2<f32>, 6>(vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0),
+                                    vec2(0.0, 1.0), vec2(1.0, 0.0), vec2(1.0, 1.0));
+  let corner = corners[i];
+  let u = corner.x * size.v.z;
+  let v = corner.y * size.v.w;
+  let a = bitcast<f32>(op.w[0].z); let b = bitcast<f32>(op.w[0].w);
+  let c = bitcast<f32>(op.w[1].x); let d = bitcast<f32>(op.w[1].y);
+  let e = bitcast<f32>(op.w[1].z); let f = bitcast<f32>(op.w[1].w);
+  let x = a * u + c * v + e;
+  let y = b * u + d * v + f;
+  var out : Out;
+  out.position = vec4<f32>(2.0 * x / size.v.x - 1.0, 1.0 - 2.0 * y / size.v.y, 0.0, 1.0);
+  out.uv = corner;
+  return out;
+}
+@fragment fn fs_composite(input : Out) -> @location(0) vec4<f32> {
+  return textureSample(layerTexture, layerSampler, input.uv) * bitcast<f32>(op.w[2].x);
+}
+"#;
+
+/// The bytes of binding 2 (the op's 16 words) and binding 3 (four floats).
+const OP_UNIFORM_BYTES: u64 = 64;
+const SIZE_UNIFORM_BYTES: u64 = 16;
+
+/// The GPU side of compositor layers for one device.
+pub struct Compositor {
+    pub cache: TextureCache<LayerTexture>,
+    pub stats: LayerStats,
+    /// The shader texts held; `compositeShaders` of the request is their version.
+    pub shaders: Option<Shaders>,
+    raster_pipelines: HashMap<bool, (String, RasterPlan, wgpu::RenderPipeline)>,
+    composite_layout: wgpu::BindGroupLayout,
+    composite_pipeline_layout: wgpu::PipelineLayout,
+    composite_pipelines: HashMap<wgpu::TextureFormat, (String, CompositePlan, wgpu::RenderPipeline)>,
+    sampler: wgpu::Sampler,
+    /// The uniform buffer of the composite pass, its capacity and its generation.
+    uniforms: Option<(wgpu::Buffer, u64, u64)>,
+    /// The stride of one uniform slot: the device's uniform offset alignment, at least 256.
+    slot: u64,
+    raster_timer: Option<PassTimer>,
+    composite_timer: Option<PassTimer>,
+    raster_resolved: bool,
+    composite_resolved: bool,
+}
+
+impl Compositor {
+    /// `timers`: make a GPU timer for each pass kind; the device must have
+    /// `Features::TIMESTAMP_QUERY`.
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, timers: bool) -> Self {
+        let limits = device.limits();
+        let uniform = |size: u64| wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: true,
+            min_binding_size: NonZeroU64::new(size),
+        };
+        // An explicit layout: a layout derived from the shader has no dynamic offsets.
+        let composite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("composite"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: uniform(OP_UNIFORM_BYTES),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: uniform(SIZE_UNIFORM_BYTES),
+                    count: None,
+                },
+            ],
+        });
+        let composite_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("composite"),
+            bind_group_layouts: &[Some(&composite_layout)],
+            immediate_size: 0,
+        });
+        Compositor {
+            cache: TextureCache::new(PAGE_BUDGET_BYTES, LAYER_BUDGET_BYTES, limits.max_texture_dimension_2d),
+            stats: LayerStats { gpu_raster_ms: -1.0, gpu_composite_ms: -1.0, ..Default::default() },
+            shaders: None,
+            raster_pipelines: HashMap::new(),
+            composite_layout,
+            composite_pipeline_layout,
+            composite_pipelines: HashMap::new(),
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("layer sampler"),
+                address_mode_u: wgpu::AddressMode::ClampToEdge,
+                address_mode_v: wgpu::AddressMode::ClampToEdge,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
+            uniforms: None,
+            slot: u64::from(limits.min_uniform_buffer_offset_alignment).max(256),
+            raster_timer: timers.then(|| PassTimer::new(device, queue)),
+            composite_timer: timers.then(|| PassTimer::new(device, queue)),
+            raster_resolved: false,
+            composite_resolved: false,
+        }
+    }
+
+    /// `compositeShaders` for the next request: the version of the texts held, or 0.
+    pub fn shader_version(&self) -> u32 {
+        self.shaders.as_ref().map_or(0, |shaders| shaders.version)
+    }
+
+    /// Starts a frame: takes new shader texts, deletes the released textures, marks every
+    /// raster id of the frame's ops as used (so that no raster of this frame evicts one),
+    /// and reads finished GPU time samples (no wait). Answers whether this frame's raster
+    /// and composite passes are timed. Refuses a frame whose shader version is not held.
+    pub fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        frame: &CompositeFrame,
+    ) -> std::result::Result<(bool, bool), FrameRefusal> {
+        if let Some(shaders) = &frame.shaders {
+            if self.shaders.as_ref() != Some(shaders) {
+                self.shaders = Some(shaders.clone());
+                self.raster_pipelines.clear();
+                self.composite_pipelines.clear();
+            }
+        }
+        if self.shader_version() != frame.shader_version || self.shaders.is_none() {
+            return refuse(format!(
+                "shader version {} not held (held {})",
+                frame.shader_version,
+                self.shader_version()
+            ));
+        }
+        self.cache.begin_frame();
+        for id in &frame.release {
+            self.cache.release(*id);
+        }
+        for op in &frame.ops {
+            self.cache.touch(op.raster);
+        }
+        self.stats.texture_bytes = self.cache.bytes();
+        self.raster_resolved = false;
+        self.composite_resolved = false;
+        let now = std::time::Instant::now();
+        let raster = !frame.rasters.is_empty()
+            && self.raster_timer.as_mut().is_some_and(|timer| timer.collect_and_choose(device, now));
+        let composite = !frame.same
+            && self.composite_timer.as_mut().is_some_and(|timer| timer.collect_and_choose(device, now));
+        if let Some(timer) = &self.raster_timer {
+            self.stats.gpu_raster_ms = timer.last_ms;
+        }
+        if let Some(timer) = &self.composite_timer {
+            self.stats.gpu_composite_ms = timer.last_ms;
+        }
+        Ok((raster, composite))
+    }
+
+    fn raster_pipeline(&mut self, device: &wgpu::Device, grouped: bool, plan: &RasterPlan) -> Result<()> {
+        let shaders = self.shaders.as_ref().ok_or("no raster shader held")?;
+        let wgsl = if grouped { &shaders.raster_grouped } else { &shaders.raster };
+        if self
+            .raster_pipelines
+            .get(&grouped)
+            .is_some_and(|(text, kept, _)| text == wgsl && kept == plan)
+        {
+            return Ok(());
+        }
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("layer raster shader"),
+            source: wgpu::ShaderSource::Wgsl(wgsl.as_str().into()),
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("layer raster"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some(&plan.vertex_entry),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some(&plan.fragment_entry),
+                // Contract 9.4: no blending; the shader writes premultiplied colour.
+                targets: &[Some(LAYER_FORMAT.into())],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        self.raster_pipelines.insert(grouped, (wgsl.clone(), plan.clone(), pipeline));
+        Ok(())
+    }
+
+    fn composite_pipeline(
+        &mut self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        plan: &CompositePlan,
+    ) -> Result<()> {
+        let wgsl = &self.shaders.as_ref().ok_or("no composite shader held")?.composite;
+        if self
+            .composite_pipelines
+            .get(&format)
+            .is_some_and(|(text, kept, _)| text == wgsl && kept == plan)
+        {
+            return Ok(());
+        }
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("layer composite shader"),
+            source: wgpu::ShaderSource::Wgsl(wgsl.as_str().into()),
+        });
+        let over = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("layer composite"),
+            layout: Some(&self.composite_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some(&plan.vertex_entry),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some(&plan.fragment_entry),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState { color: over, alpha: over }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        self.composite_pipelines.insert(format, (wgsl.clone(), plan.clone(), pipeline));
+        Ok(())
+    }
+
+    /// Encodes one render pass for each raster of `frame`, in list order, into a new
+    /// texture cleared to `(0,0,0,0)` with no blending, and keeps each texture. With
+    /// `timed`, the GPU time from the start of the first pass to the end of the last is
+    /// measured. A raster that the cache or the device limits refuse is an error; then no
+    /// later raster is encoded (contract 9.4: the host refuses the frame).
+    pub fn encode_rasters(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        plan: &RasterPlan,
+        frame: &CompositeFrame,
+        timed: bool,
+    ) -> Result<()> {
+        let tile_binding = plan.binding.checked_add(1).ok_or("tile binding overflow")?;
+        let limits = device.limits();
+        let count = frame.rasters.len();
+        for (index, raster) in frame.rasters.iter().enumerate() {
+            self.cache.admit(raster.width, raster.height)?;
+            let data_bytes = u64::try_from(raster.data.len())? * 4;
+            let tile_bytes = u64::try_from(raster.tiles.len())? * 4;
+            for bytes in [data_bytes, tile_bytes] {
+                if bytes == 0
+                    || bytes > limits.max_buffer_size
+                    || bytes > limits.max_storage_buffer_binding_size
+                {
+                    return Err("raster section outside the device limits".into());
+                }
+            }
+            self.raster_pipeline(device, raster.grouped, plan)?;
+            let storage = |bytes: u64| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("raster scene"),
+                    size: bytes,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            };
+            let data = storage(data_bytes);
+            let tiles = storage(tile_bytes);
+            queue.write_buffer(&data, 0, bytemuck::cast_slice(&raster.data));
+            queue.write_buffer(&tiles, 0, bytemuck::cast_slice(&raster.tiles));
+            let pipeline = &self.raster_pipelines[&raster.grouped].2;
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("raster scene"),
+                layout: &pipeline.get_bind_group_layout(plan.layout_index),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: plan.binding,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &data,
+                            offset: 0,
+                            size: NonZeroU64::new(data_bytes),
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: tile_binding,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &tiles,
+                            offset: 0,
+                            size: NonZeroU64::new(tile_bytes),
+                        }),
+                    },
+                ],
+            });
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("raster"),
+                size: wgpu::Extent3d { width: raster.width, height: raster.height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: LAYER_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let timestamp_writes = self
+                .raster_timer
+                .as_ref()
+                .filter(|_| timed)
+                .and_then(|timer| timer.span_writes(index == 0, index + 1 == count));
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("layer raster"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    timestamp_writes,
+                    ..Default::default()
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(plan.group_index, &group, &[]);
+                pass.draw(0..plan.vertex_count, 0..plan.instance_count);
+            }
+            let layer = LayerTexture { texture, view, width: raster.width, height: raster.height, group: None };
+            self.cache.insert(raster.id, raster.serial, raster.width, raster.height, layer)?;
+            self.stats.rasters_made += 1;
+            self.stats.raster_px += u64::from(raster.width) * u64::from(raster.height);
+        }
+        if timed && count > 0 {
+            if let Some(timer) = &self.raster_timer {
+                timer.encode_resolve(encoder);
+                self.raster_resolved = true;
+            }
+        }
+        self.stats.texture_bytes = self.cache.bytes();
+        Ok(())
+    }
+
+    /// Encodes the composite pass of `frame` into `target` (of `format`): clear to
+    /// `frame.clear`, then for each op one draw of 6 vertices with its texture, its 64
+    /// bytes (binding 2), the size `(width, height, textureWidth, textureHeight)`
+    /// (binding 3) and its scissor. An op whose raster the cache does not hold is an error
+    /// and nothing is encoded.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_composite(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        plan: &CompositePlan,
+        frame: &CompositeFrame,
+        timed: bool,
+    ) -> Result<()> {
+        self.composite_pipeline(device, format, plan)?;
+        let slot = self.slot;
+        // Two slots for each op: the op words, then the size.
+        let mut bytes = vec![0u8; (frame.ops.len().max(1) * 2) * slot as usize];
+        for (index, op) in frame.ops.iter().enumerate() {
+            let texture = self
+                .cache
+                .get(op.raster)
+                .ok_or_else(|| FrameRefusal(format!("op {index}: raster {} not held", op.raster)))?;
+            let at = index * 2 * slot as usize;
+            bytes[at..at + 64].copy_from_slice(bytemuck::cast_slice(&op.words));
+            let size = [frame.width as f32, frame.height as f32, texture.width as f32, texture.height as f32];
+            bytes[at + slot as usize..at + slot as usize + 16].copy_from_slice(bytemuck::cast_slice(&size));
+        }
+        let length = bytes.len() as u64;
+        if self.uniforms.as_ref().is_none_or(|(_, capacity, _)| *capacity < length) {
+            let capacity = length.saturating_add(length / 2).next_multiple_of(slot * 2);
+            let generation = self.uniforms.as_ref().map_or(1, |(_, _, generation)| generation + 1);
+            self.uniforms = Some((
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("composite uniforms"),
+                    size: capacity,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }),
+                capacity,
+                generation,
+            ));
+        }
+        let (buffer, _, generation) = self.uniforms.as_ref().expect("uniform buffer kept");
+        let generation = *generation;
+        queue.write_buffer(buffer, 0, &bytes);
+        for op in &frame.ops {
+            let layer = self.cache.get_mut(op.raster).expect("raster checked above");
+            if layer.group.as_ref().is_none_or(|(made, _)| *made != generation) {
+                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("composite raster"),
+                    layout: &self.composite_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&layer.view) },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer,
+                                offset: 0,
+                                size: NonZeroU64::new(OP_UNIFORM_BYTES),
+                            }),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer,
+                                offset: 0,
+                                size: NonZeroU64::new(SIZE_UNIFORM_BYTES),
+                            }),
+                        },
+                    ],
+                });
+                layer.group = Some((generation, group));
+            }
+        }
+        let pipeline = &self.composite_pipelines[&format].2;
+        let timestamp_writes =
+            self.composite_timer.as_ref().filter(|_| timed).map(PassTimer::timestamp_writes);
+        let [r, g, b, a] = frame.clear;
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("layer composite"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                timestamp_writes,
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            for (index, op) in frame.ops.iter().enumerate() {
+                let [x0, y0, x1, y1] = op.scissor.unwrap_or([0, 0, frame.width, frame.height]);
+                if x1 == x0 || y1 == y0 {
+                    continue; // an empty scissor draws nothing; wgpu refuses a 0 size
+                }
+                pass.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
+                let group = &self.cache.entries[&op.raster].value.group.as_ref().expect("bind group made").1;
+                let at = u32::try_from(index as u64 * 2 * slot)?;
+                pass.set_bind_group(0, group, &[at, at + u32::try_from(slot)?]);
+                pass.draw(0..6, 0..1);
+            }
+        }
+        if timed {
+            if let Some(timer) = &self.composite_timer {
+                timer.encode_resolve(encoder);
+                self.composite_resolved = true;
+            }
+        }
+        let ops = u64::try_from(frame.ops.len())?;
+        self.stats.composite_frames += 1;
+        self.stats.composite_ops += ops;
+        self.stats.composite_ops_max = self.stats.composite_ops_max.max(ops);
+        Ok(())
+    }
+
+    /// Asks for the GPU time readbacks of this frame. Call after the submit.
+    pub fn after_submit(&mut self) {
+        if self.raster_resolved {
+            if let Some(timer) = &self.raster_timer {
+                timer.request_readback();
+            }
+        }
+        if self.composite_resolved {
+            if let Some(timer) = &self.composite_timer {
+                timer.request_readback();
+            }
+        }
+        self.raster_resolved = false;
+        self.composite_resolved = false;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A hand-made frame in the wire form of contract 9.2 (tests of this crate and of the
+// iOS view host's decode).
+// ---------------------------------------------------------------------------
+
+/// Builds a packet in the framing of contract 9.2: total, JSON length, section count,
+/// section lengths, the JSON head, then the sections, each padded to 4 bytes.
+#[cfg(test)]
+pub fn packet(head: &Value, sections: &[Vec<u8>]) -> Vec<u8> {
+    let json = serde_json::to_vec(head).unwrap();
+    let mut out = Vec::new();
+    let padded = |n: usize| n + (4 - n % 4) % 4;
+    let total = 12 + 4 * sections.len() + json.len() + sections.iter().map(|s| padded(s.len())).sum::<usize>();
+    for word in [total, json.len(), sections.len()] {
+        out.extend_from_slice(&(word as u32).to_le_bytes());
+    }
+    for section in sections {
+        out.extend_from_slice(&(section.len() as u32).to_le_bytes());
+    }
+    out.extend_from_slice(&json);
+    // Each section's own length is padded (not its end offset): the JSON head before the
+    // sections need not be a multiple of 4 bytes, and the readers advance by padded lengths.
+    for section in sections {
+        out.extend_from_slice(section);
+        out.resize(out.len() + padded(section.len()) - section.len(), 0);
+    }
+    assert_eq!(out.len(), total);
+    out
+}
+
+/// The 16 words of one op (contract 9.6) as bytes.
+#[cfg(test)]
+pub fn op_record(raster: u32, affine: [f32; 6], opacity: f32, scissor: Option<[u32; 4]>, slice: u32) -> Vec<u8> {
+    let mut words = vec![1, raster];
+    words.extend(affine.iter().map(|x| x.to_bits()));
+    words.push(opacity.to_bits());
+    match scissor {
+        Some(rect) => {
+            words.push(1);
+            words.extend(rect);
+        }
+        None => words.extend([0, 0, 0, 0, 0]),
+    }
+    words.extend([slice, 0]);
+    assert_eq!(words.len(), OP_WORDS);
+    words.iter().flat_map(|w| w.to_le_bytes()).collect()
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn admit_checks_size_dimension_and_caps() {
+        let cache: TextureCache<()> = TextureCache::new(1000, 400, 50);
+        assert_eq!(cache.admit(0, 4), Err(Refusal::Empty));
+        assert_eq!(cache.admit(51, 1), Err(Refusal::Dimension));
+        assert_eq!(cache.admit(10, 10), Ok(400));
+        assert_eq!(cache.admit(10, 11), Err(Refusal::LayerBudget));
+        let small: TextureCache<()> = TextureCache::new(100, 400, 50);
+        assert_eq!(small.admit(10, 10), Err(Refusal::PageBudget));
+    }
+
+    #[test]
+    fn default_caps_are_the_proposed_budget() {
+        let cache: TextureCache<()> = TextureCache::new(PAGE_BUDGET_BYTES, LAYER_BUDGET_BYTES, 16384);
+        assert_eq!(cache.admit(2048, 2048), Ok(16 << 20));
+        assert_eq!(cache.admit(2048, 2049), Err(Refusal::LayerBudget));
+        assert_eq!(cache.admit(1206, 2334), Ok(1206 * 2334 * 4), "the phone screen at scale 3");
+    }
+
+    #[test]
+    fn caps_are_equal_to_the_engine_caps() {
+        // The engine admits a frame with `WebLayers.layerCap` and `WebLayers.pageCap`. A
+        // host cap below the engine's refuses a frame that the engine admitted.
+        let lean = include_str!("../../WebLayers.lean");
+        assert!(lean.contains("def layerCap : Nat := 16 * 1024 * 1024"), "WebLayers.layerCap changed");
+        assert!(lean.contains("def pageCap : Nat := 256 * 1024 * 1024"), "WebLayers.pageCap changed");
+        assert_eq!(LAYER_BUDGET_BYTES, 16 * 1024 * 1024);
+        assert_eq!(PAGE_BUDGET_BYTES, 256 * 1024 * 1024);
+    }
+
+    #[test]
+    fn insert_counts_bytes_and_replaces_an_id() {
+        let mut cache = TextureCache::new(1000, 400, 50);
+        assert_eq!(cache.insert(1, 7, 10, 10, "a"), Ok(vec![]));
+        assert_eq!(cache.insert(2, 7, 5, 5, "b"), Ok(vec![]));
+        assert_eq!(cache.bytes(), 500);
+        assert_eq!(cache.insert(1, 8, 5, 5, "c"), Ok(vec![]));
+        assert_eq!(cache.bytes(), 200);
+        assert_eq!(cache.len(), 2);
+        assert_eq!(cache.get(1), Some(&"c"));
+        assert_eq!(cache.serial(1), Some(8));
+    }
+
+    #[test]
+    fn eviction_takes_the_least_recently_used_and_spares_this_frame() {
+        let mut cache = TextureCache::new(1000, 400, 50);
+        cache.insert(1, 0, 10, 10, 1).unwrap(); // 400
+        cache.begin_frame();
+        cache.insert(2, 0, 10, 10, 2).unwrap(); // 800
+        cache.begin_frame();
+        assert!(cache.touch(1)); // id 1 used now; id 2 is older
+        cache.begin_frame();
+        assert_eq!(cache.insert(3, 0, 10, 10, 3), Ok(vec![2]));
+        assert_eq!(cache.bytes(), 800);
+        assert_eq!(cache.evictions(), 1);
+        assert_eq!(cache.insert(4, 0, 10, 10, 4), Ok(vec![1]), "id 3 is of this frame, id 1 is not");
+        assert_eq!(cache.insert(5, 0, 10, 10, 5), Err(Refusal::PageBudget), "both held are of this frame");
+        assert_eq!(cache.bytes(), 800, "a refused insert evicts nothing");
+        assert!(cache.contains(3) && cache.contains(4));
+        assert!(!cache.touch(9));
+    }
+
+    #[test]
+    fn eviction_frees_only_what_it_needs() {
+        let mut cache = TextureCache::new(1000, 400, 50);
+        for id in 1..=4 {
+            cache.insert(id, 0, 5, 10, id).unwrap(); // 200 each
+            cache.begin_frame();
+        }
+        assert_eq!(cache.insert(9, 0, 10, 10, 9), Ok(vec![1]));
+        assert_eq!(cache.len(), 4);
+    }
+
+    #[test]
+    fn release_have_and_clear() {
+        let mut cache = TextureCache::new(10_000, 400, 50);
+        for id in [9, 3, 12] {
+            cache.insert(id, 1, 2, 2, ()).unwrap();
+        }
+        assert_eq!(cache.have(), vec![3, 9, 12]);
+        assert!(cache.release(9));
+        assert!(!cache.release(9));
+        assert_eq!(cache.have(), vec![3, 12]);
+        assert_eq!(cache.bytes(), 32);
+        cache.clear();
+        assert!(cache.have().is_empty());
+        assert_eq!(cache.bytes(), 0);
+    }
+
+    /// The contract's composite shader passes naga's front end and validator, and uses
+    /// the four bindings of group 0.
+    #[test]
+    fn contract_composite_shader_validates() {
+        let text = CONTRACT_COMPOSITE_WGSL;
+        let module = naga::front::wgsl::parse_str(text).unwrap_or_else(|error| panic!("{}", error.emit_to_string(text)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default())
+            .validate(&module)
+            .unwrap_or_else(|error| panic!("{}", error.emit_to_string(text)));
+        let bindings: Vec<u32> = module.global_variables.iter().filter_map(|(_, g)| g.binding.as_ref().map(|b| b.binding)).collect();
+        assert_eq!(bindings, vec![0, 1, 2, 3]);
+    }
+}
+
+#[cfg(test)]
+mod decode_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn floats(values: &[f32]) -> Vec<u8> {
+        values.iter().flat_map(|x| x.to_le_bytes()).collect()
+    }
+
+    fn words_bytes(values: &[u32]) -> Vec<u8> {
+        values.iter().flat_map(|x| x.to_le_bytes()).collect()
+    }
+
+    /// Splits a packet as `decode_packet` of the iOS view host does (contract 9.2).
+    pub fn split(packet: &[u8]) -> (Value, Vec<&[u8]>) {
+        let word = |at: usize| u32::from_le_bytes(packet[at..at + 4].try_into().unwrap()) as usize;
+        assert_eq!(word(0), packet.len());
+        let (json_len, count) = (word(4), word(8));
+        let mut cursor = 12 + 4 * count;
+        let head = serde_json::from_slice(&packet[cursor..cursor + json_len]).unwrap();
+        cursor += json_len;
+        let mut sections = Vec::new();
+        for index in 0..count {
+            let len = word(12 + 4 * index);
+            sections.push(&packet[cursor..cursor + len]);
+            cursor += len + (4 - len % 4) % 4;
+        }
+        assert_eq!(cursor, packet.len());
+        (head, sections)
+    }
+
+    /// The hand-made frame of the tests: a 390 x 844 target, two rasters (7 plain, 8
+    /// grouped), a release of 3, and three ops: raster 7 translated, raster 8 rotated 90
+    /// degrees at half opacity with a scissor, raster 5 (held from an earlier frame).
+    pub fn sample() -> (Value, Vec<Vec<u8>>) {
+        let head = json!({
+            "compositeAbi": "lean-composite-v1",
+            "width": 390, "height": 844,
+            "clear": [1, 1, 1, 1],
+            "rasters": [
+                {"id": 7, "serial": 41, "width": 64, "height": 32, "dataSection": 0, "tilesSection": 1, "grouped": false},
+                {"id": 8, "serial": 41, "width": 16, "height": 16, "dataSection": 2, "tilesSection": 3, "grouped": true}
+            ],
+            "release": [3],
+            "compositeSection": 4,
+            "compositeOps": 3,
+            "compositeSame": false,
+            "shaderVersion": 1,
+            "rasterWgsl": "// raster",
+            "rasterGroupedWgsl": "// grouped",
+            "compositeWgsl": CONTRACT_COMPOSITE_WGSL,
+            "nativeAnimation": true,
+            "compositorNextMs": 16
+        });
+        let mut ops = op_record(7, [1.0, 0.0, 0.0, 1.0, 10.0, 20.0], 1.0, None, 0);
+        ops.extend(op_record(8, [0.0, 1.0, -1.0, 0.0, 200.0, 300.0], 0.5, Some([100, 200, 390, 844]), 1));
+        ops.extend(op_record(5, [2.0, 0.0, 0.0, 2.0, 0.0, 0.0], 1.0, None, 2));
+        let sections = vec![
+            floats(&[1.0, 2.0, 3.0]),
+            words_bytes(&[4, 5]),
+            floats(&[0.5]),
+            words_bytes(&[6]),
+            ops,
+        ];
+        (head, sections)
+    }
+
+    #[test]
+    fn decodes_the_hand_made_frame() {
+        let (head, sections) = sample();
+        let bytes = packet(&head, &sections);
+        let (head, sections) = split(&bytes);
+        assert!(is_composite(&head));
+        assert_eq!(fallback_reasons(&head), None);
+        let frame = CompositeFrame::decode(&head, &sections).unwrap();
+        assert_eq!((frame.width, frame.height, frame.clear), (390, 844, [1.0; 4]));
+        assert_eq!(frame.release, vec![3]);
+        assert!(!frame.same);
+        assert_eq!(frame.shader_version, 1);
+        let shaders = frame.shaders.as_ref().unwrap();
+        assert_eq!((shaders.raster.as_str(), shaders.raster_grouped.as_str()), ("// raster", "// grouped"));
+        assert_eq!(frame.rasters.len(), 2);
+        let first = &frame.rasters[0];
+        assert_eq!((first.id, first.serial, first.width, first.height, first.grouped), (7, 41, 64, 32, false));
+        assert_eq!((first.data.as_slice(), first.tiles.as_slice()), (&[1.0f32, 2.0, 3.0][..], &[4u32, 5][..]));
+        assert!(frame.rasters[1].grouped);
+        assert_eq!(frame.ops.len(), 3);
+        let op = frame.ops[1];
+        assert_eq!(op.raster, 8);
+        assert_eq!(op.affine, [0.0, 1.0, -1.0, 0.0, 200.0, 300.0]);
+        assert_eq!(op.opacity, 0.5);
+        assert_eq!(op.scissor, Some([100, 200, 390, 844]));
+        assert_eq!(op.slice, 1);
+        assert_eq!(op.words[0], 1);
+        assert_eq!(op.words[8], 0.5f32.to_bits(), "opacity is word 8, bitcast in the shader");
+        assert_eq!(frame.ops[0].scissor, None);
+    }
+
+    #[test]
+    fn a_frame_without_shader_texts_and_compositeSame() {
+        let (mut head, mut sections) = sample();
+        for field in ["rasterWgsl", "rasterGroupedWgsl", "compositeWgsl"] {
+            head.as_object_mut().unwrap().remove(field);
+        }
+        head["rasters"] = json!([]);
+        head["compositeSame"] = json!(true);
+        sections.truncate(5);
+        let bytes = packet(&head, &sections);
+        let (head, sections) = split(&bytes);
+        let frame = CompositeFrame::decode(&head, &sections).unwrap();
+        assert!(frame.same && frame.shaders.is_none() && frame.rasters.is_empty());
+    }
+
+    #[test]
+    fn a_fallback_reply_is_not_composite() {
+        let head = json!({"abi": "lean-svg-v1", "compositeFallback": ["opacity-layer", "marks"]});
+        assert!(!is_composite(&head));
+        assert_eq!(fallback_reasons(&head), Some(vec!["opacity-layer".to_owned(), "marks".to_owned()]));
+        assert!(CompositeFrame::decode(&head, &[]).is_err());
+        assert!(!is_composite(&json!({"compositeAbi": "lean-composite-v2"})));
+    }
+
+    fn refused(edit: impl FnOnce(&mut Value, &mut Vec<Vec<u8>>)) -> String {
+        let (mut head, mut sections) = sample();
+        edit(&mut head, &mut sections);
+        let bytes = packet(&head, &sections);
+        let (head, sections) = split(&bytes);
+        CompositeFrame::decode(&head, &sections).unwrap_err().0
+    }
+
+    #[test]
+    fn refusals() {
+        let cases: Vec<(&str, Box<dyn FnOnce(&mut Value, &mut Vec<Vec<u8>>)>)> = vec![
+            ("unknown kind", Box::new(|_, s| s[4][0] = 2)),
+            ("bytes for", Box::new(|h, _| h["compositeOps"] = json!(4))),
+            ("bytes for", Box::new(|_, s| s[4].truncate(60))),
+            ("opacity", Box::new(|_, s| s[4][32..36].copy_from_slice(&0.0f32.to_le_bytes()))),
+            ("opacity", Box::new(|_, s| s[4][32..36].copy_from_slice(&1.5f32.to_le_bytes()))),
+            ("not finite", Box::new(|_, s| s[4][8..12].copy_from_slice(&f32::NAN.to_le_bytes()))),
+            ("clip kind", Box::new(|_, s| s[4][36] = 2)),
+            ("scissor words", Box::new(|_, s| s[4][40] = 1)),
+            ("outside", Box::new(|_, s| s[4][64 + 48..64 + 52].copy_from_slice(&845u32.to_le_bytes()))),
+            ("outside", Box::new(|_, s| s[4][64 + 40..64 + 44].copy_from_slice(&391u32.to_le_bytes()))),
+            ("not a section", Box::new(|h, _| h["rasters"][0]["dataSection"] = json!(9))),
+            ("word aligned", Box::new(|_, s| s[0].push(0))),
+            ("outside 1 to", Box::new(|h, _| h["rasters"][0]["id"] = json!(0))),
+            ("outside 1 to", Box::new(|h, _| h["rasters"][0]["id"] = json!(2147483648u64))),
+            ("grouped", Box::new(|h, _| h["rasters"][1]["grouped"] = json!(1))),
+            ("compositeSame with rasters", Box::new(|h, _| h["compositeSame"] = json!(true))),
+            ("some of the three", Box::new(|h, _| { h.as_object_mut().unwrap().remove("compositeWgsl"); })),
+            ("clear", Box::new(|h, _| h["clear"] = json!([1, 1, 1]))),
+            ("target size", Box::new(|h, _| h["width"] = json!(0))),
+        ];
+        for (expected, edit) in cases {
+            let message = refused(edit);
+            assert!(message.contains(expected), "expected {expected:?}, got {message:?}");
+        }
+    }
+}
+
+/// Rasters and composites on a real device with no surface, and reads the target back.
+/// Linux: `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json` (lavapipe).
+#[cfg(test)]
+mod gpu_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A raster shader with today's bindings: one full-target triangle; pixels with x
+    /// below `tiles[0]` get the premultiplied colour `params.rows[0..4]`, the others stay
+    /// transparent. A stand-in for `rasterWgsl` until the engine sends it.
+    const TEST_RASTER_WGSL: &str = r#"
+struct Params { rows: array<f32> };
+@group(0) @binding(0) var<storage, read> params: Params;
+@group(0) @binding(1) var<storage, read> tiles: array<u32>;
+@vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  let x = f32((i << 1u) & 2u) * 2.0 - 1.0;
+  let y = f32(i & 2u) * 2.0 - 1.0;
+  return vec4f(x, y, 0.0, 1.0);
+}
+@fragment fn fragment(@builtin(position) p: vec4f) -> @location(0) vec4f {
+  if (p.x < f32(tiles[0])) {
+    return vec4f(params.rows[0], params.rows[1], params.rows[2], params.rows[3]);
+  }
+  return vec4f(0.0);
+}
+"#;
+
+    fn raster_plan() -> RasterPlan {
+        RasterPlan {
+            group_index: 0,
+            layout_index: 0,
+            binding: 0,
+            vertex_entry: "vertex".into(),
+            fragment_entry: "fragment".into(),
+            vertex_count: 3,
+            instance_count: 1,
+        }
+    }
+
+    fn composite_plan() -> CompositePlan {
+        CompositePlan { vertex_entry: "vs_composite".into(), fragment_entry: "fs_composite".into() }
+    }
+
+    fn device() -> (wgpu::Device, wgpu::Queue, bool) {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .expect("no adapter");
+        let info = adapter.get_info();
+        eprintln!("layer test adapter: {} ({:?}, {:?})", info.name, info.backend, info.device_type);
+        let timers = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: if timers { wgpu::Features::TIMESTAMP_QUERY } else { wgpu::Features::empty() },
+            ..Default::default()
+        }))
+        .expect("no device");
+        (device, queue, timers)
+    }
+
+    fn target(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        })
+    }
+
+    /// Reads an rgba8 texture back as [r, g, b, a] for each pixel, row by row.
+    fn read(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<[u8; 4]> {
+        let (width, height) = (texture.width(), texture.height());
+        let row = (width * 4).next_multiple_of(256);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(row * height),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(height) },
+            },
+            texture.size(),
+        );
+        queue.submit([encoder.finish()]);
+        buffer.map_async(wgpu::MapMode::Read, .., |result| result.expect("map"));
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let view = buffer.get_mapped_range(..);
+        let mut pixels = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                let at = (y * row + x * 4) as usize;
+                pixels.push([view[at], view[at + 1], view[at + 2], view[at + 3]]);
+            }
+        }
+        pixels
+    }
+
+    fn near(actual: [u8; 4], expected: [u8; 4], what: &str) {
+        let off = actual.iter().zip(expected).map(|(a, e)| (i16::from(*a) - i16::from(e)).abs()).max().unwrap();
+        assert!(off <= 1, "{what}: {actual:?} against {expected:?}");
+    }
+
+    /// A frame on a 16 x 16 white target: raster 5 is 8 x 8, its left 4 columns red at
+    /// alpha 0.5 (premultiplied 0.5, 0, 0, 0.5), the rest transparent; one op `op`.
+    fn frame_with(op: Vec<u8>) -> CompositeFrame {
+        let head = json!({
+            "compositeAbi": "lean-composite-v1", "width": 16, "height": 16, "clear": [1, 1, 1, 1],
+            "rasters": [{"id": 5, "serial": 1, "width": 8, "height": 8, "dataSection": 0, "tilesSection": 1, "grouped": false}],
+            "release": [], "compositeSection": 2, "compositeOps": 1, "compositeSame": false,
+            "shaderVersion": 1, "rasterWgsl": TEST_RASTER_WGSL, "rasterGroupedWgsl": TEST_RASTER_WGSL,
+            "compositeWgsl": CONTRACT_COMPOSITE_WGSL,
+        });
+        let sections = vec![
+            [0.5f32, 0.0, 0.0, 0.5].iter().flat_map(|x| x.to_le_bytes()).collect(),
+            4u32.to_le_bytes().to_vec(),
+            op,
+        ];
+        let bytes = packet(&head, &sections);
+        let (head, sections) = super::decode_tests::split(&bytes);
+        CompositeFrame::decode(&head, &sections).unwrap()
+    }
+
+    /// Draws `frame` and reads the target back.
+    fn draw(frame: &CompositeFrame) -> (Vec<[u8; 4]>, Compositor) {
+        let (device, queue, timers) = device();
+        let mut compositor = Compositor::new(&device, &queue, timers);
+        let (raster_timed, composite_timed) = compositor.prepare(&device, frame).unwrap();
+        assert_eq!((raster_timed, composite_timed), (timers, timers), "the first frame is timed");
+        let out = target(&device, [frame.width, frame.height]);
+        let view = out.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        compositor.encode_rasters(&device, &queue, &mut encoder, &raster_plan(), frame, raster_timed).unwrap();
+        compositor
+            .encode_composite(
+                &device, &queue, &mut encoder, &view, wgpu::TextureFormat::Rgba8Unorm, &composite_plan(), frame,
+                composite_timed,
+            )
+            .unwrap();
+        queue.submit([encoder.finish()]);
+        compositor.after_submit();
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            panic!("validation: {error}");
+        }
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let pixels = read(&device, &queue, &out);
+        // A second frame with the same op and no raster reads the GPU times of the first.
+        let mut again = frame.clone();
+        again.rasters.clear();
+        again.shaders = None;
+        compositor.prepare(&device, &again).unwrap();
+        (pixels, compositor)
+    }
+
+    const WHITE: [u8; 4] = [255, 255, 255, 255];
+    // Premultiplied red at alpha 0.5 over white: (0.5 + 0.5, 0.5, 0.5, 1).
+    const PINK: [u8; 4] = [255, 128, 128, 255];
+
+    #[test]
+    #[ignore = "needs a GPU adapter, for example lavapipe"]
+    fn translated_raster_lands_on_its_pixels() {
+        let frame = frame_with(op_record(5, [1.0, 0.0, 0.0, 1.0, 4.0, 2.0], 1.0, None, 0));
+        let (pixels, compositor) = draw(&frame);
+        let at = |x: usize, y: usize| pixels[y * 16 + x];
+        near(at(4, 2), PINK, "top left of the red half");
+        near(at(7, 9), PINK, "bottom right of the red half");
+        near(at(8, 5), WHITE, "transparent half");
+        near(at(3, 5), WHITE, "left of the raster");
+        near(at(5, 10), WHITE, "below the raster");
+        near(at(15, 15), WHITE, "corner");
+        let s = compositor.stats;
+        assert_eq!(
+            (s.composite_frames, s.rasters_made, s.raster_px, s.composite_ops, s.composite_ops_max, s.texture_bytes),
+            (1, 1, 64, 1, 1, 256)
+        );
+        eprintln!("GPU times: raster {} ms, composite {} ms", s.gpu_raster_ms, s.gpu_composite_ms);
+        assert_eq!(compositor.cache.have(), vec![5]);
+        assert_eq!(compositor.shader_version(), 1);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU adapter, for example lavapipe"]
+    fn opacity_scales_premultiplied_colour() {
+        let (pixels, _) = draw(&frame_with(op_record(5, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0.5, None, 0)));
+        // 0.25 red at alpha 0.25 over white: (1.0, 0.75, 0.75).
+        near(pixels[3 * 16 + 1], [255, 191, 191, 255], "half opacity");
+        near(pixels[3 * 16 + 6], WHITE, "transparent half");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU adapter, for example lavapipe"]
+    fn scale_two_and_scissor() {
+        let (pixels, _) = draw(&frame_with(op_record(5, [2.0, 0.0, 0.0, 2.0, 0.0, 0.0], 1.0, Some([0, 0, 16, 6]), 0)));
+        let at = |x: usize, y: usize| pixels[y * 16 + x];
+        near(at(1, 1), PINK, "scaled red, inside the scissor");
+        near(at(6, 5), PINK, "scaled red, last scissor row");
+        near(at(2, 6), WHITE, "below the scissor");
+        near(at(12, 2), WHITE, "scaled transparent half");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU adapter, for example lavapipe"]
+    fn rotation_and_missing_raster() {
+        // 90 degrees: (u, v) -> (16 - v, u). The red half (u < 4) goes to the top rows.
+        let (pixels, _) = draw(&frame_with(op_record(5, [0.0, 1.0, -1.0, 0.0, 16.0, 0.0], 1.0, None, 0)));
+        let at = |x: usize, y: usize| pixels[y * 16 + x];
+        near(at(12, 1), PINK, "rotated red");
+        near(at(12, 6), WHITE, "rotated transparent half");
+        near(at(4, 1), WHITE, "left of the rotated raster");
+
+        let (device, queue, _) = device();
+        let mut compositor = Compositor::new(&device, &queue, false);
+        let frame = frame_with(op_record(5, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 1.0, None, 0));
+        compositor.prepare(&device, &frame).unwrap();
+        let out = target(&device, [16, 16]);
+        let view = out.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let error = compositor
+            .encode_composite(&device, &queue, &mut encoder, &view, wgpu::TextureFormat::Rgba8Unorm, &composite_plan(), &frame, false)
+            .unwrap_err();
+        assert!(error.to_string().contains("not held"), "{error}");
+        assert_eq!(compositor.stats.composite_frames, 0);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU adapter, for example lavapipe"]
+    fn an_old_shader_version_is_refused() {
+        let (device, queue, _) = device();
+        let mut compositor = Compositor::new(&device, &queue, false);
+        let mut frame = frame_with(op_record(5, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 1.0, None, 0));
+        frame.shaders = None;
+        let refusal = compositor.prepare(&device, &frame).unwrap_err();
+        assert!(refusal.0.contains("not held"), "{refusal}");
+    }
+}

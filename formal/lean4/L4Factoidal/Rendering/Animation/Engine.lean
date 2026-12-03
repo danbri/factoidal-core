@@ -863,6 +863,56 @@ structure PropPart where
   pks : List Effect.PK
   deriving Inhabited
 
+/-- From which timeline time the progress of a part's effect stops changing, and that progress:
+`never` (it may change at any time), `always p` (a held player, or one with no timeline: the
+progress does not depend on the time), `after t p` (a forwards run at rate 1 past its end:
+`p` at every time from `t` on, by `Timing.progress_after_end`). -/
+inductive Settle where
+  | never
+  | always (p : Option Int)
+  | after (t : Int) (p : Option Int)
+  deriving Inhabited, Repr
+
+/-- The progress that a `Settle` gives at timeline time `now`, when it gives one. -/
+def Settle.at : Settle → Int → Option (Option Int)
+  | .never, _ => none
+  | .always p, _ => some p
+  | .after t p, now => if t ≤ now then some p else none
+
+/-- The `Settle` of an effect's timing under a player. -/
+def settleOf (timing : Timing) (player : Player) (timeline : Bool) : Settle :=
+  if !timeline then .always (timing.progress (player.currentTime none) (player.rate < 0))
+  else match player.holdTime with
+    | some h => .always (timing.progress (some h) (player.rate < 0))
+    | none =>
+      match player.startTime, timing.endTime with
+      | some st, .fin e =>
+        if player.rate == one && 0 ≤ timing.endDelay then .after (st + e) (timing.progress (some e) false)
+        else .never
+      | _, _ => .never
+
+/-- The hold time of `a` is one that `Player.updateFinished` sets at the end of a forwards run at
+rate 1 on the timeline: an end time `e` of the effect with an end delay of 0 or more, a hold time
+at or after `e`, a start time, and no task and no rate change pending. With such a hold the effect
+gives at every later time the values that it gives at `e` (`Timing.progress_after_end`), as it
+does with no hold from the start time; and a `tick` at a time before the end takes the hold away
+again (`updateFinished` with no seek works from the start time). -/
+def endHeld (s : State) (a : AnimRec) : Bool :=
+  match a.player.holdTime, a.player.startTime, s.effectOf a with
+  | some h, some _, some eff =>
+    a.timeline && a.player.rate == one && a.player.pending == .none && a.player.pendingRate.isNone &&
+      decide (0 ≤ eff.timing.endDelay) &&
+      (match eff.timing.endTime with
+       | .fin e => decide (e ≤ h)
+       | .inf => false)
+  | _, _, _ => false
+
+/-- The player as the compositor reads it: with an end hold (`endHeld`) taken away, so that the end
+of a CSS animation with `fill: forwards` or `both` changes neither `key` nor the snapshot
+(section A5 of docs/designissues/2026-12-03-css-compositor.md). -/
+def keyPlayer (s : State) (a : AnimRec) : Player :=
+  if endHeld s a then { a.player with holdTime := none } else a.player
+
 /-- One animation of the effect stacks, in composite order. -/
 structure Part where
   node : Nat
@@ -877,14 +927,23 @@ structure Part where
   the keyframes only of an effect with a progress: a snapshot of a page whose animations
   have mostly ended or not started costs no more to make than one `overridesWhere`. -/
   props : Thunk (List PropPart)
-  deriving Inhabited
+  /-- From when the progress stops changing (`settleOf`), made once with the part: a part past
+  its end costs no `Timing.progress` call in a frame (`Part.progressAt_settled`). -/
+  settle : Settle := settleOf timing player timeline
+  settle_eq : settle = settleOf timing player timeline := by rfl
+
+instance : Inhabited Part where
+  default :=
+    { node := 0, timing := default, player := default, timeline := true, transition := false,
+      animates := false, props := Thunk.pure [] }
 
 structure Snapshot where
   parts : List Part := []
   deriving Inhabited
 
 /-- What `overridesWhere s ac keep` reads of `s` and `ac` that does not depend on the
-timeline time. -/
+timeline time. A player held at the end of its run (`endHeld`) is taken with no hold
+(`keyPlayer`): its values at every time from the end on are those of the hold. -/
 def snapshot (s : State) (ac : Access) (keep : Nat → Bool := fun _ => true) : Snapshot :=
   { parts := (ordered s (fun t => ac.connected t && keep t)).filterMap fun (_, a) => do
       let eff ← s.effectOf a
@@ -897,22 +956,93 @@ def snapshot (s : State) (ac : Access) (keep : Nat → Bool := fun _ => true) : 
         some { property, kind := kindOf property,
                base := (ac.base e property).map fun t => withCurrentColor ac e property (Value.parse t),
                pks := Effect.propertyKeyframes eff.keyframes eff.composite property compute eff.neutralEasing }
-      pure { node := e, timing := eff.timing, player := a.player, timeline := a.timeline,
+      pure { node := e, timing := eff.timing, player := keyPlayer s a, timeline := a.timeline,
              transition := isCssTransition a.origin, animates := names.any animatable, props } }
 
 /-- The progress of a part's effect at timeline time `now` (`State.progressOf`). -/
 def Part.progressAt (pt : Part) (now : Int) : Option Int :=
   pt.timing.progress (pt.player.currentTime (if pt.timeline then some now else none)) (pt.player.rate < 0)
 
-/-- The values of the effect stacks at timeline time `now`: for each element and property,
-in the order `overridesWhere` lists them, the top value (a `Value`, not text) and whether a
-transition gives it. -/
-def valuesAt (snap : Snapshot) (now : Int) : List (Nat × String × Value × Bool) := Id.run do
-  let mut stack : Std.HashMap (Nat × String) (Value × Bool) := {}
+theorem one_pos : (0 : Int) < one := by decide
+
+/-- Kind: property (a cost change that keeps the values). Says: where a part's `Settle` gives a
+progress at timeline time `now`, it is the progress `progressAt` computes there. Does not say:
+that the part's player is that of the page (`snapshot` takes `keyPlayer`; the key decides). -/
+theorem Part.progressAt_settled (pt : Part) (now : Int) (p : Option Int) (h : pt.settle.at now = some p) :
+    pt.progressAt now = p := by
+  rw [pt.settle_eq] at h
+  unfold settleOf at h
+  unfold Part.progressAt
+  cases ht : pt.timeline
+  · simp only [ht, Bool.not_false, if_true, Settle.at, Option.some.injEq] at h
+    simpa using h
+  · simp only [ht, Bool.not_true, Bool.false_eq_true, if_false, if_true] at h ⊢
+    cases hh : pt.player.holdTime with
+    | some hv =>
+      simp only [hh, Settle.at, Option.some.injEq] at h
+      simp only [Player.currentTime, hh]
+      exact h
+    | none =>
+      simp only [hh] at h
+      cases hs : pt.player.startTime with
+      | none => simp [hs, Settle.at] at h
+      | some st =>
+        cases he : pt.timing.endTime with
+        | inf => simp [hs, he, Settle.at] at h
+        | fin e =>
+          simp only [hs, he] at h
+          split at h
+          · rename_i hc
+            simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+            obtain ⟨hr, hd⟩ := hc
+            simp only [Settle.at] at h
+            split at h
+            · rename_i hle
+              simp only [Option.some.injEq] at h
+              subst h
+              simp only [Player.currentTime, hh, hs, hr, Fix.mul_one]
+              exact Timing.progress_after_end _ e (now - st) he hd (by omega)
+            · simp at h
+          · simp [Settle.at] at h
+
+/-- The progress of a part at timeline time `now`: its `Settle` when that gives one, otherwise
+`progressAt` (the same value: `Part.progressAt_settled`). -/
+@[inline] def Part.progressNow (pt : Part) (now : Int) : Option Int :=
+  match pt.settle.at now with
+  | some p => p
+  | none => pt.progressAt now
+
+/-- Kind: property. Says: `progressNow` is `progressAt`. Does not say: what either costs. -/
+theorem Part.progressNow_eq (pt : Part) (now : Int) : pt.progressNow now = pt.progressAt now := by
+  unfold Part.progressNow
+  split
+  · rename_i p h
+    exact (Part.progressAt_settled pt now p h).symm
+  · rfl
+
+/-- The effect stacks at timeline time `now`: for each element and property, in the order
+`overridesWhere` lists them, the top value (a `Value`, not text), whether a transition gives it,
+and whether it is a rest value. With `rests` false there is no rest value. With `rests` true, a
+part past the end of its run that gives no value now (`fill: none` or `backwards`, a `Settle`
+`after` that has started) puts the underlying value of each of its properties at its place in
+the order, where no part gives a value: the render can then paint the end of such an animation
+on the kept layout, as a value of a paint slot, when that value is a slot value
+(`WebDocument.compositedFrame`). A part past its end costs no `Timing.progress` call
+(`Part.progressNow`). -/
+def stackAt (snap : Snapshot) (now : Int) (rests : Bool := false) :
+    List (Nat × String × Value × Bool × Bool) := Id.run do
+  let mut stack : Std.HashMap (Nat × String) (Value × Bool × Bool) := {}
   let mut keys : Array (Nat × String) := #[]
   for pt in snap.parts do
-    let some p := pt.progressAt now | continue
     let e := pt.node
+    let some p := pt.progressNow now
+      | if rests && pt.animates && (match pt.settle with | .after t _ => t ≤ now | _ => false) then
+          for pr in pt.props.get do
+            if !stack.contains (e, pr.property) then
+              let some b := pr.base | continue
+              keys := keys.push (e, pr.property)
+              stack := stack.insert (e, pr.property) (b, pt.transition, true)
+        continue
     for pr in pt.props.get do
       let underlying : Value ← match stack[(e, pr.property)]? with
         | some (v, _) => pure v
@@ -922,9 +1052,15 @@ def valuesAt (snap : Snapshot) (now : Int) : List (Nat × String × Value × Boo
       match Effect.valueOfPks pr.pks pr.kind p underlying with
       | some v =>
         if !stack.contains (e, pr.property) then keys := keys.push (e, pr.property)
-        stack := stack.insert (e, pr.property) (v, pt.transition)
+        stack := stack.insert (e, pr.property) (v, pt.transition, false)
       | none => pure ()
-  return keys.toList.filterMap fun k => (stack[k]?).map fun (v, t) => (k.1, k.2, v, t)
+  return keys.toList.filterMap fun k => (stack[k]?).map fun (v, t, r) => (k.1, k.2, v, t, r)
+
+/-- The values of the effect stacks at timeline time `now`: for each element and property,
+in the order `overridesWhere` lists them, the top value (a `Value`, not text) and whether a
+transition gives it (`stackAt` with no rest value). -/
+def valuesAt (snap : Snapshot) (now : Int) : List (Nat × String × Value × Bool) :=
+  (stackAt snap now).map fun (n, p, v, t, _) => (n, p, v, t)
 
 /-- The effect stacks at timeline time `now`, as `overridesWhere` gives them at a state
 whose time is `now` (checked by the tests below and by the frame replay; not proved). -/
@@ -932,13 +1068,38 @@ def overridesAt (snap : Snapshot) (now : Int) : List Override :=
   (valuesAt snap now).map fun (node, property, v, transition) =>
     { node, property, transition, value := overrideText property v }
 
-/-- What `snapshot` reads of each animation that a frame (`tick`) or a script can change:
-the player's start time, hold time and rate (`Player.currentTime`), whether the animation
-is removed, and its replace state. Two states with the same `now`, the same effects, the
-same `key` and the same `Access` give the same snapshot. The rest of a player (the
-previous current time, the pending tasks, the acts) changes in frames and is not read. -/
+/-- What `snapshot` reads of one animation that a frame (`tick`) or a script can change:
+the start time, hold time and rate of `keyPlayer` (`Player.currentTime`), whether the
+animation is removed, and its replace state. -/
+def keyOf (s : State) (a : AnimRec) : Option Int × Option Int × Int × Bool × Nat :=
+  let p := keyPlayer s a
+  (p.startTime, p.holdTime, p.rate, a.dead, a.replace)
+
+/-- Kind: property (what the key reads). Says: two animations of states with the same effects
+have the same `keyOf` when they have the same effect, timeline flag, start time, hold time, rate,
+pending task, pending rate, removal and replace state. Does not say: anything of the rest of a
+player (acts, promises, the previous current time). -/
+theorem keyOf_congr (s s' : State) (a a' : AnimRec) (he : s.effects = s'.effects)
+    (h1 : a.effect = a'.effect) (h2 : a.timeline = a'.timeline)
+    (h3 : a.player.startTime = a'.player.startTime) (h4 : a.player.holdTime = a'.player.holdTime)
+    (h5 : a.player.rate = a'.player.rate) (h6 : a.player.pending = a'.player.pending)
+    (h7 : a.player.pendingRate = a'.player.pendingRate) (h8 : a.dead = a'.dead) (h9 : a.replace = a'.replace) :
+    keyOf s a = keyOf s' a' := by
+  have hh : endHeld s a = endHeld s' a' := by
+    simp only [endHeld, State.effectOf, he, h1, h2, h3, h4, h5, h6, h7]
+  unfold keyOf keyPlayer
+  rw [hh]
+  split <;> simp [h3, h4, h5, h8, h9]
+
+/-- What `snapshot` reads of each animation that a frame (`tick`) or a script can change
+(`keyOf`). Two states with the same `now`, the same effects, the same `key` and the same
+`Access` give snapshots with the same values (`Part.progressAt`) at every time from `now`
+on. The rest of a player (the previous current time, the pending tasks, the acts) changes
+in frames and is not read. A hold that `tick` sets at the end of a forwards run at rate 1 is
+not in the key (`keyPlayer`): until 2026-12-03 each such end changed the key, and on the
+ident page each end made a layout (section A5 of docs/designissues/2026-12-03-css-compositor.md). -/
 def key (s : State) : Array (Option Int × Option Int × Int × Bool × Nat) :=
-  s.anims.map fun a => (a.player.startTime, a.player.holdTime, a.player.rate, a.dead, a.replace)
+  s.anims.map (keyOf s)
 
 /-- A part's values change after timeline time `now`: it animates a property, its player
 runs on the timeline (no hold time, a start time, a rate that is not 0), and its effect is
@@ -946,7 +1107,7 @@ in the active phase, or before it while the rate is above 0, or after it while t
 below 0 (Web Animations 1 §4.6.5, the phase in the direction of play). Otherwise (held,
 idle, or past the active phase) the part gives the same values at every later time while
 its player stays as in the snapshot. -/
-def Part.moving (pt : Part) (now : Int) : Bool :=
+def Part.movingRef (pt : Part) (now : Int) : Bool :=
   if !pt.animates || !pt.timeline || pt.player.holdTime.isSome || pt.player.startTime.isNone ||
       pt.player.rate == 0 then false
   else match pt.timing.phase (pt.player.currentTime (some now)) (pt.player.rate < 0) with
@@ -954,6 +1115,52 @@ def Part.moving (pt : Part) (now : Int) : Bool :=
     | .before => pt.player.rate > 0
     | .after => pt.player.rate < 0
     | .idle => false
+
+/-- `movingRef` with no phase computed for a part whose `Settle` gives its progress at `now`
+(the same answer: `Part.moving_eq`). -/
+def Part.moving (pt : Part) (now : Int) : Bool :=
+  if (pt.settle.at now).isSome then false else pt.movingRef now
+
+/-- Kind: property (a cost change that keeps the answer). Says: `moving` is `movingRef`: a part
+whose `Settle` gives its progress at `now` does not move. Does not say: anything of a part that
+it does not settle. -/
+theorem Part.moving_eq (pt : Part) (now : Int) : pt.moving now = pt.movingRef now := by
+  unfold Part.moving
+  cases hs : pt.settle.at now with
+  | none => rfl
+  | some p =>
+    simp only [Option.isSome_some, if_true]
+    have h := hs
+    rw [pt.settle_eq] at h
+    unfold settleOf at h
+    unfold Part.movingRef
+    cases ht : pt.timeline
+    · simp
+    · simp only [ht, Bool.not_true, Bool.false_eq_true, if_false] at h
+      cases hh : pt.player.holdTime with
+      | some hv => simp
+      | none =>
+        simp only [hh] at h
+        cases hst : pt.player.startTime with
+        | none => simp
+        | some st =>
+          cases he : pt.timing.endTime with
+          | inf => simp [hst, he, Settle.at] at h
+          | fin e =>
+            simp only [hst, he] at h
+            split at h
+            · rename_i hc
+              simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+              obtain ⟨hr, hd⟩ := hc
+              simp only [Settle.at] at h
+              split at h
+              · rename_i hle
+                have h1 : decide (one < 0) = false := by decide
+                have hph : pt.timing.phase (some (now - st)) false = .after :=
+                  Timing.phase_after_end _ e (now - st) he hd (by omega)
+                simp [Player.currentTime, hh, hst, hr, Fix.mul_one, h1, hph]
+              · simp at h
+            · simp [Settle.at] at h
 
 /-- The motion of the values after timeline time `now`: whether a part is `moving`, and,
 when every moving part is before its active phase with a rate of 1 (CSS animations and
@@ -1243,5 +1450,93 @@ private def snapF : Compositor.Snapshot := Compositor.snapshot (tick (styleChang
 -- an infinite animation moves at any time; an animation past its end (fill none) does not
 #guard (Compositor.motion (Compositor.snapshot sX acX) (Fix.ofInt 100000)).1
 #guard Compositor.motion (Compositor.snapshot (tick (styleChange {} acA)) acA) (Fix.ofInt 120000) == (false, none)
+-- the end of a run with fill forwards: the hold that `tick` sets is not in the key, the snapshot of
+-- the state before the end gives the values of the state after it, and the part settles
+private def sF1 : State := tick { taken (tick (styleChange {} acF)) with now := Fix.ofInt 800 }
+private def sF2 : State := tick { taken sF1 with now := Fix.ofInt 1600 }
+#guard sF2.anims.any (·.player.holdTime.isSome) && Compositor.key sF2 == Compositor.key sF1
+#guard (laterSame sF1 acF [1200, 1499, 1500, 1600, 3000]).any (· ≥ 5)
+#guard (Compositor.snapshot sF2 acF).parts.all fun pt => match pt.settle with
+  | .after t _ => t == Fix.ofInt 1500
+  | _ => false
+#guard Compositor.overridesAt (Compositor.snapshot sF2 acF) (Fix.ofInt 1600) == overrides sF2 acF
+-- fill none (`acA`, 50 s from 50 s): no value after the end; with `rests`, the base value at its place
+#guard (Compositor.valuesAt (Compositor.snapshot (tick (styleChange {} acA)) acA) (Fix.ofInt 120000)).isEmpty
+#guard (Compositor.stackAt (Compositor.snapshot (tick (styleChange {} acA)) acA) (Fix.ofInt 120000) true).map
+  (fun (n, p, _, _, r) => (n, p, r)) == [(5, "width", true)]
+#guard (Compositor.stackAt (Compositor.snapshot (tick (styleChange {} acA)) acA) (Fix.ofInt 1000) true).all
+  fun (_, _, _, _, r) => !r
+
+/-! ## Zoom unit while an animation runs
+
+A host with a screen of many device pixels for each CSS pixel can draw fewer pixels while the
+page moves, and the full number when the picture is still. The engine decides it: the render
+reply's `nextZoomUnit` (WebDocument.lean, `withNextZoomUnit`), which the host uses for its next
+frame. Measured reason (iPhone, ident page, 2026-12-03): the GPU pass took about 33 ms at 3
+device pixels for each CSS pixel and at most 16.7 ms at 2. -/
+namespace Zoom
+
+/-- Kind: definition (a policy, not a theorem).
+Zoom unit (hundredths of a device pixel for each CSS pixel) for the next frame.
+`screen`: the screen's own zoom unit. `cap`: the highest zoom unit while an animation runs
+(0 = no rule). `moving`: an animation runs now or starts within the hold time (`movingSoon`).
+A cap below 100 counts as 100. -/
+def nextZoomUnit (screen cap : Nat) (moving : Bool) : Nat :=
+  if moving && cap != 0 then min screen (max cap 100) else screen
+
+/-- The hold time (ms of the script clock): an animation that starts within this time counts
+as moving, so the host does not switch to the screen's zoom unit for a short pause. -/
+def holdMs : Int := 1000
+
+/-- Kind: definition. True when `running` (the reply's `nativeAnimation`: a value changes
+after this frame's time), or when the compositor's next start `next` (the reply's
+`compositorNextMs`) is at most `holdMs` after the frame's time `now` (`timelineMs`). -/
+def movingSoon (running : Bool) (next now : Option Int) : Bool :=
+  running || match next, now with
+    | some n, some t => decide (n - t ≤ holdMs)
+    | _, _ => false
+
+/-- Invariant. Says: the next zoom unit is never above the screen's own zoom unit.
+Does not say: that a host must draw at less than the screen's zoom unit, or that a lower zoom
+unit is faster on every device. -/
+theorem nextZoomUnit_le_screen (s c : Nat) (m : Bool) : nextZoomUnit s c m ≤ s := by
+  unfold nextZoomUnit
+  split <;> omega
+
+/-- Invariant. Says: when nothing moves, the next zoom unit is the screen's own, so a still
+picture is drawn at full resolution.
+Does not say: that a host draws a frame when nothing moves (the host's idle rule decides). -/
+theorem nextZoomUnit_still (s c : Nat) : nextZoomUnit s c false = s := by
+  simp [nextZoomUnit]
+
+/-- Invariant. Says: with cap 0 (the rule off) the next zoom unit is the screen's own.
+Does not say: that the rule is off by default; the host chooses the cap. -/
+theorem nextZoomUnit_off (s : Nat) (m : Bool) : nextZoomUnit s 0 m = s := by
+  simp [nextZoomUnit]
+
+/-- Invariant. Says: on a screen of at least one device pixel for each CSS pixel, the next
+zoom unit is at least 100, whatever the cap.
+Does not say: that 100 is a good cap, or anything of a screen below 100. -/
+theorem nextZoomUnit_ge (s c : Nat) (m : Bool) (h : 100 ≤ s) : 100 ≤ nextZoomUnit s c m := by
+  unfold nextZoomUnit
+  split <;> omega
+
+-- the hypothesis of `nextZoomUnit_ge` holds on a phone (rule 10 of the theorem record)
+example : 100 ≤ nextZoomUnit 300 50 true := nextZoomUnit_ge 300 50 true (by decide)
+
+#guard nextZoomUnit 300 200 true == 200
+#guard nextZoomUnit 300 200 false == 300
+#guard nextZoomUnit 300 0 true == 300
+#guard nextZoomUnit 200 300 true == 200
+#guard nextZoomUnit 300 50 true == 100
+#guard nextZoomUnit 300 100 true == 100
+#guard movingSoon true none none
+#guard !movingSoon false none (some 5000)
+#guard movingSoon false (some 6000) (some 5000)
+#guard !movingSoon false (some 6001) (some 5000)
+#guard movingSoon false (some 4000) (some 5000)
+#guard !movingSoon false (some 6000) none
+
+end Zoom
 
 end L4Factoidal.Rendering.Animation

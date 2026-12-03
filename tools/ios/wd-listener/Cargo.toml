@@ -1,0 +1,8 @@
+[package]
+name = "bubblepop-wd-listener"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Rust standard library only: `cargo test` runs on Linux with no iOS or GPU dependency.
+[dependencies]

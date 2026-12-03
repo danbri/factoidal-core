@@ -48,6 +48,7 @@ dependencies = [
 name = "bubblepop-ios-view-host"
 version = "0.1.0"
 dependencies = [
+ "bubblepop-wd-listener",
  "bytemuck",
  "naga",
  "pollster",
@@ -55,6 +56,10 @@ dependencies = [
  "serde_json",
  "wgpu",
 ]
+
+[[package]]
+name = "bubblepop-wd-listener"
+version = "0.1.0"
 
 [[package]]
 name = "bumpalo"

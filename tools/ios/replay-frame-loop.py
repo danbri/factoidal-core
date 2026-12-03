@@ -32,6 +32,12 @@ ran in the tick, or `animated` or `commands` changed (the idle rule of branch
 and the ticks whose values differ from those of the last drawn frame (a change the host would not
 show); the exit code is 1 when there is one.
 
+With `--host-rule phone` the run also follows the host's scale rule (`--animation-scale`, default
+2; 0 turns it off; `-BubblePopAnimationScale` of `BubblePopView.m`): each render request has
+`screenZoomUnit` (`--scale` * 100) and `animationZoomUnit`, and the next tick draws at the reply's
+`nextZoomUnit` (decided in Lean, `Zoom.nextZoomUnit`), with the drawable size of that zoom unit. A
+reply that asks for another zoom unit keeps the display link for one more frame, and a tick whose
+size differs from the last drawn frame is drawn. Each frame line has `zoomUnit`.
 `--layer-count` (stage 0 of `docs/designissues/2026-12-03-gpu-compositor-layers.md`) asks the
 engine, after each render call, what the compositor layers of that frame would cost (op
 `layerCount`): layers, pass-throughs, slices, isolation groups, clips that cross a layer, raster
@@ -117,8 +123,10 @@ def main():
     ap.add_argument("--step", type=int, default=None,
                         help="fixed animation time step in ms per frame, instead of the wall clock "
                              "(two engines then get the same times, so --record outputs compare)")
-    ap.add_argument("--full", choices=["yes", "no"], default="yes",
-                    help="the presentation turn's full field (BubblePopView sends yes)")
+    ap.add_argument("--full", choices=["first", "yes", "no"], default="first",
+                    help="the presentation turn's full field: first (BubblePopView: only the first turn; "
+                         "later turns give commands only when the page changed), yes (every turn, the "
+                         "host before 2026-12-03), no")
     ap.add_argument("--pixels",
                     help="also write each frame's CPU pixel sections to this directory (cpu:true; "
                          "compare two runs with --compare)")
@@ -128,6 +136,9 @@ def main():
     ap.add_argument("--host-rule", choices=["every", "phone"], default="every",
                     help="every: a render call for each tick; phone: only while the last reply said "
                          "nativeAnimation true, a turn ran, or animated/commands changed (see above)")
+    ap.add_argument("--animation-scale", type=float, default=None,
+                    help="with --host-rule phone: the scale rule's cap while an animation runs "
+                         "(default 2, as BubblePopView; 0: the rule is off)")
     ap.add_argument("--behind",
                     help="a JSON list, for each frame, of ms to take from the frame's clock for its "
                          "timelineMs (with --compositor yes): to compare with a recording whose turns "
@@ -190,6 +201,14 @@ def main():
     pw, ph = (int(x) for x in args.points.split("x"))
     width, height = int(-(-pw * args.scale // 1)), int(-(-ph * args.scale // 1))
     zoom = int(round(args.scale * 100))
+    screen_zoom = zoom
+    phone = args.host_rule == "phone"
+    cap_scale = args.animation_scale if args.animation_scale is not None else (2.0 if phone else 0.0)
+    animation_zoom = int(round(cap_scale * 100)) if phone else 0
+    next_zoom = 0
+
+    def size_at(unit):
+        return int(-(-pw * unit // 100)), int(-(-ph * unit // 100))
 
     # updatePresentationAt, first call: start the script session.
     start_request = {
@@ -210,8 +229,8 @@ def main():
                       "clock": clock, "error": start.get("error")}), flush=True)
 
     first_presented = None
-    phone = args.host_rule == "phone"
     link, last_native, last_inputs, shown = True, False, None, None
+    last_size = None
     ticks_skipped, ticks_stopped, missed = 0, 0, []
 
     def picture(timeline):
@@ -224,6 +243,7 @@ def main():
                 return {"composited": True, "animated": values.get("animated") or []}
         return {"composited": False, "animated": animated or []}
 
+    full_sent = False
     frames = []
     recorded = []
     drawn_values = {}
@@ -239,6 +259,9 @@ def main():
             now = 0 if first_presented is None else int((time.perf_counter() - first_presented) * 1e3)
         elapsed = now + initial_clock
         timeline = elapsed
+        # the host's scale rule: this tick draws at the last reply's nextZoomUnit
+        zoom = next_zoom if animation_zoom and next_zoom else screen_zoom
+        width, height = size_at(zoom)
         if args.behind:
             timeline = elapsed - json.load(open(args.behind))[index]
         if phone and not link and not (pending_inputs and pending_inputs[0]["atMs"] <= now):
@@ -248,8 +271,10 @@ def main():
             pic = picture(timeline)
             if pic["animated"] != shown:
                 missed.append(index)
-            recorded.append({"animationTime": now, "timelineMs": timeline, "rendered": False, "composited": pic})
-            print(json.dumps({"frame": index, "animationTime": now, "tick": "no display link"}), flush=True)
+            recorded.append({"animationTime": now, "timelineMs": timeline, "rendered": False, "composited": pic,
+                             "zoomUnit": zoom})
+            print(json.dumps({"frame": index, "animationTime": now, "tick": "no display link",
+                              "zoomUnit": zoom}), flush=True)
             continue
         presentation_ms = 0.0
         turn_request = None
@@ -274,17 +299,20 @@ def main():
             advance = max(0, elapsed - clock)
             turn_request = {
                 "op": "scriptSession", "action": "presentation", "session": script_session,
-                "ms": advance, "full": args.full == "yes", "zoomUnit": zoom,
+                "ms": advance, "zoomUnit": zoom,
+                "full": args.full == "yes" or (args.full == "first" and not full_sent),
                 **({"compositor": True} if args.compositor == "yes" else {})}
             cpu0 = time.process_time()
             turn, presentation_ms = query(lib, session, b"", turn_request, width, height)
+            full_sent = full_sent or turn is not None
             turn = turn or {}
             turn_line = dict(turn_fields(turn), cpuMs=round((time.process_time() - cpu0) * 1e3, 3))
             wake = turn.get("nextWake")
             clock = turn.get("clock", clock)
             if isinstance(turn.get("animated"), list):
                 animated = turn["animated"]
-            if isinstance(turn.get("commands"), list):
+            # the host takes commands only from a turn that changed the page, or from a full one
+            if isinstance(turn.get("commands"), list) and (turn.get("changed") is True or turn_request["full"]):
                 commands = turn["commands"]
         request = {"cpu": False, "nativeAnimation": True, "animationTime": now,
                    "checks": False, "zoomUnit": zoom}
@@ -294,16 +322,21 @@ def main():
             request["commands"] = commands
         if args.compositor == "yes" and script_session is not None:
             request["timelineMs"] = timeline
+        if animation_zoom:
+            request["screenZoomUnit"] = screen_zoom
+            request["animationZoomUnit"] = animation_zoom
         composited = None
         if phone:
             pic = picture(timeline)
             inputs = json.dumps([animated, commands])
-            if not (index == 0 or turn_request is not None or input_lines or last_native or inputs != last_inputs):
+            if not (index == 0 or turn_request is not None or input_lines or last_native or inputs != last_inputs
+                    or (width, height) != last_size):
                 ticks_skipped += 1
                 if pic["animated"] != shown:
                     missed.append(index)
                 recorded.append(dict(request, rendered=False, composited=pic))
-                print(json.dumps({"frame": index, "animationTime": now, "tick": "skipped"}), flush=True)
+                print(json.dumps({"frame": index, "animationTime": now, "tick": "skipped",
+                                  "zoomUnit": zoom}), flush=True)
                 continue
             composited = pic
         elif args.compositor == "yes" and args.record and script_session is not None:
@@ -367,6 +400,7 @@ def main():
             "dataBytes": data_bytes, "tileBytes": tile_bytes,
             "nativeAnimation": header.get("nativeAnimation"),
             "compositorNextMs": header.get("compositorNextMs"), "error": header.get("error"),
+            "zoomUnit": zoom, "nextZoomUnit": header.get("nextZoomUnit"),
         }
         if args.nesting:
             record.update({"nesting": nesting, "shader": shader})
@@ -381,7 +415,11 @@ def main():
             last_native = header.get("nativeAnimation") is True
             last_inputs = inputs
             shown = pic["animated"]
-            link = last_native or wake is not None
+            last_size = (width, height)
+            if animation_zoom and isinstance(header.get("nextZoomUnit"), int) and header["nextZoomUnit"] > 0:
+                next_zoom = header["nextZoomUnit"]
+            rescale = bool(animation_zoom and next_zoom and next_zoom != zoom)
+            link = last_native or wake is not None or rescale
         if args.layer_count:
             dump = None
             if dump_file is not None and index % max(1, args.layer_dump_every) == 0:
@@ -447,7 +485,9 @@ def main():
     if phone:
         print(f"host rule phone: ticks {args.frames}, render calls {len(frames)}, skipped ticks "
               f"{ticks_skipped}, ticks with no display link {ticks_stopped}, ticks whose values differ "
-              f"from the last drawn frame {len(missed)}{' ' + str(missed[:10]) if missed else ''}",
+              f"from the last drawn frame {len(missed)}{' ' + str(missed[:10]) if missed else ''}; "
+              f"scale rule {'animationZoomUnit ' + str(animation_zoom) if animation_zoom else 'off'}, "
+              f"zoom units of render calls {sorted({f['zoomUnit'] for f in frames})}",
               file=sys.stderr)
         return 1 if missed else 0
 

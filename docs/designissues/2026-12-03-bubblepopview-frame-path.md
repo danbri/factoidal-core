@@ -1398,6 +1398,186 @@ CSS animations, with the same agent. K3 and K4 are decided after the phone resul
 with layers in use, the kept data is the layer textures, and K4 is a table for the composite
 ops.
 
+### 9.16 Build 7 on the phone: the sound breaks at full resolution fall from 638 to 21 (measured 2026-12-03)
+
+Build 7 is build 6 with three sound commits: c5fecf5d0 (one plan for each batch, plan time in
+the run record), 4d85200dc (the render task keeps two output reads ahead: 2,048 frames; window
+counters) and c8f7aaa72 (the one-second record prints the run measures). Integration commit
+6881f8728 on `wip/ios-next-build-7`. Three runs, as for build 6: `b9-default` (60 s, 57
+records), `b9-stats` (`-BubblePopFrameStats 1`, 47 records), `b9-scale3`
+(`-BubblePopAnimationScale 0`, 45 records). Thermal state nominal in all. Summary tool:
+`/private/tmp/next-build/rec7.py` on the Mac (not in the repository yet).
+
+| Run | Sink underruns, build 6 | Build 7 | When (build 7) | Silent frames |
+|---|---|---|---|---|
+| default (scale 2 during motion) | 25 | 6 | all in the first second | 6,144 |
+| stats | 39 | 31 | 4 at the start, 27 between 24 and 30 s | 14,592 |
+| scale 3 | 638 | 21 | 12 in the first 2 s, 18 at 10 s, 19 at 40 s | 14,592 (build 6: 160,768) |
+
+Sound start: first sound at 845, 896 and 1,877 ms. The load turn sends one batch of 3,873
+messages; the render task applies it in 158.8, 122.1 and 275.9 ms before its first quantum.
+One plan in each run (770 nodes, 752 edges): 22.9, 20.4 and 47.5 ms.
+
+Time of one render quantum (128 frames, 2.67 ms of sound), median of each one-second window:
+
+| Time of the run | Default scale | Scale 3 |
+|---|---|---|
+| 1 to 5 s | 0.42 to 0.82 ms | 0.85 to 0.88 ms |
+| 8 to 20 s | 0.57 to 1.08 ms | 1.65 to 1.87 ms |
+| 25 s to the end | 0.78 to 1.17 ms | 1.84 to 2.27 ms |
+
+The frames ahead of the output did not go below 1,024 in 56 of 57, 43 of 47 and 40 of 45
+windows. The longest loop period of a window was 171 ms, 135 ms and 287 ms (the start); the
+writer thread has QoS class 21 (default).
+
+Frames (frames divided by seconds for each part; not the medians of section 9.13):
+
+| Run | 0 to 5 s | 5 to 20 s | 20 to 25 s | 25 s to the end | Engine call, 25 s on | CPU for each second, 25 s on |
+|---|---|---|---|---|---|---|
+| default | 16.0 | 31.7 | 46.1 | 59.0 | 5.4 ms | 844 ms |
+| stats | 16.4 | 30.4 | 35.4 | 56.5 | 6.0 ms | 940 ms |
+| scale 3 | 4.4 | 12.9 | 16.0 | 27.2 | 14.4 ms | 1,411 ms |
+
+Footprint at the end: 392, 392 and 408 MB (highest 493, 475 and 462 MB). At scale 3 build 6
+ended at 615 MB; the reason for the difference is not known.
+
+**What it shows.**
+
+1. Two output reads ahead remove the underruns that continued to the end of the run at scale
+   3. The cause read from the code (section 9.13: the output reads 1,024 frames at a time and
+   the target was 1,024) agrees with the count.
+2. The underruns that stay are at the start (the batch of 3,873 messages) and in single long
+   delays of the render loop.
+3. At scale 3 a quantum costs 2 times its cost at the default scale, with the same graph, and
+   reaches 85% of real time. The render task has the default QoS class and shares the cores
+   with the tile-list worker tasks. Next step: the render task at the user-interactive class
+   (or in the audio work group of the output), then the same run.
+4. The quantum cost grows in the run at the default scale too (0.42 ms to 1.17 ms). On Linux
+   gdb samples give the biquad filter share 28% early and 38% late (weak evidence, 40 samples
+   each); tracking https://github.com/danbri/factoidal-core/issues/1384.
+5. The frame rates are those of build 6. The engine call of a steady frame is 5.4 ms (build 6:
+   4.3 to 4.5 ms) and the CPU 844 ms for each second (build 6: about 700). Not explained; an
+   instruction count of the render call of the two libraries on Linux decides if the code or
+   the phone's load is the cause.
+
+Not in this build: compositor layers (build 8, `wip/ios-next-build-8`), the change for the ends
+of CSS animations (the first 20 s), the audio buffer change of issue 1387.
+
+### 9.17 Build 8 on the phone: compositor layers stage 1 runs; full resolution at the speed of the default path (measured 2026-12-03)
+
+Build 8 is build 7 with compositor layers stage 1 (engine and host,
+[layers record](2026-12-03-gpu-compositor-layers.md)) behind the launch option
+`-BubblePopLayers 1`, on branch `wip/ios-next-build-8`. Tracking:
+https://github.com/danbri/factoidal-core/issues/1383 (compositor layers on the GPU). Thermal
+state nominal in all runs. Summary tool: `tools/ios/perf/phone-records.py`.
+
+**Two defects stopped layers before the first composite frame.**
+
+1. Library 80eef816f (Linux only, not on the phone): 0 composite frames of 1,281. The engine
+   refused each moving raster that covers the viewport (31 to 53 MB with its margin and scale
+   step) at the 16 MiB layer cap. Fix b504e2869: a raster takes the first size that fits.
+2. Commit a148c7b08 on the phone (runs `b10-*`): the host refused the first composite frame with
+   `raster texture refused: page-budget` and turned layers off for the session. The host's cap
+   for all textures was 64 MiB (`PAGE_BUDGET_BYTES`, `native-desktop/src/layers.rs`); the
+   engine's cap is 256 MiB (`WebLayers.pageCap`). The three runs measured the plain path. Fix
+   7ce7e5d4b: the host cap is 256 MiB, and the unit test `caps_are_equal_to_the_engine_caps`
+   reads both caps. The first defect hid the second on Linux: the engine fell back on each
+   frame, so the host cache was never asked.
+
+**Runs with 7ce7e5d4b.** `b11-layers-s3` (`-BubblePopLayers 1 -BubblePopAnimationScale 0`, 60 s),
+`b11-layers-s2` (`-BubblePopLayers 1`, 50 s), `b11-default` (45 s), `b12-plain-s3`
+(`-BubblePopAnimationScale 0`, 45 s), `b12-layers-s3` (as `b11-layers-s3`). `b10-layers-s3` of
+a148c7b08 is a second plain run at scale 3 (layers were off after the first frame). A touch on
+the screen is in three runs: `b11-layers-s3` at 25 s (a drag of 10 events), `b12-layers-s3` at
+10 s (a tap; the page played again from its start), `b12-plain-s3` at 38 s. Only the parts
+before a touch are in the first table.
+
+Frames served for each second. For a layers run this is frames plus the ticks that the engine
+answered with `compositeSame` (nothing changed, nothing is presented); the plain path presents
+a picture on each tick, changed or not.
+
+| Run | 0 to 5 s | 5 to 20 s | 20 to 25 s | 25 s to the end |
+|---|---|---|---|---|
+| plain, scale 3 (`b10-layers-s3`, `b12-plain-s3`) | 12.1, 14.4 | 25.3, 23.9 | 27.0, 28.1 | 36.7, 31.6 (touch at 38 s) |
+| layers, scale 3 (`b11-layers-s3`) | 18.0 | 32.2 | 45.7 | touch; see below |
+| plain, default: scale 2 during motion (`b11-default`, `b10-default`) | 13.2, 14.3 | 30.1, 27.6 | 44.2, 39.4 | 55.6, 56.8 |
+| layers, scale 2 during motion (`b11-layers-s2`) | 14.1 | 31.4 | 46.2 | 58.2 |
+
+After 25 s at scale 3 with layers there is no run without a touch. In `b12-layers-s3` the page
+played again from 10 s; from 27 s of that second play to the end of the run (22 seconds), 19
+seconds have 60 or 61 ticks served and 3 have 48 to 52 (one fallback frame in each, and about
+43 rasters in two of the three).
+
+Layers counts, `b11-layers-s3` (scale 3) and `b11-layers-s2` (scale 2):
+
+| Part | Composite frames of all frames | Fallback frames | Rasters made (megapixels) | Texture bytes, highest |
+|---|---|---|---|---|
+| 0 to 5 s, scale 3 | 81 of 94 | 13 | 92 (110) | 102 MB |
+| 5 to 20 s, scale 3 | 442 of 467 | 25 | 608 (871) | 210 MB |
+| 20 to 25 s, scale 3 | 120 of 124 | 4 | 174 (142) | 92 MB |
+| 0 to 5 s, scale 2 | 60 of 75 | 15 | 84 (82) | 95 MB |
+| 5 to 20 s, scale 2 | 431 of 459 | 28 | 428 (357) | 183 MB |
+| 20 to 25 s, scale 2 | 128 of 132 | 4 | 203 (113) | 80 MB |
+| 25 s on, scale 2 | 834 of 838, and 564 ticks with no change | 4 | 213 (276) | 80 MB |
+
+Each fallback has the reason `non-slot-value-changed` (an animated `opacity`, section 9.11). 0
+composite errors. GPU time: raster pass median 8.4 to 9.8 ms; composite pass 11.0 ms (one
+sample), 21 to 40 ops.
+
+Footprint: plain 383 to 475 MB (scale 2) and 345 to 439 MB (scale 3). Layers at scale 2: 484 to
+611 MB. Layers at scale 3: 518 to 641 MB in `b11-layers-s3` before the touch, 468 to 860 MB in
+`b12-layers-s3` (with the second play), highest 1,005 MB after the drag of `b11-layers-s3`.
+
+Touch records (`bubblepopTouch`): with layers a drag gave touch down 1,687 ms with 9 layouts,
+8 moves of 1,388 to 1,599 ms with 7 or 8 layouts each, touch up 1,406 ms with 7 layouts; one
+record of the run covers 14.3 s with 2 frames. A tap with layers: down 229 ms with 1 layout, up 26 ms. A touch
+down on the plain path at scale 3: 2,350 ms with 9 layouts.
+
+**What it shows.**
+
+1. Layers stage 1 runs on the phone: 80 to 99% of the frames of each part are composite frames,
+   with no error.
+2. At full resolution layers serve 1.3 to 1.7 times the frames of the plain path in the first
+   25 s (same build, same options), and 60 ticks for each second in most seconds after that
+   against 32 to 37.
+3. Layers at full resolution serve as many frames in each part as the default path, which
+   draws at scale 2 during motion (18.0, 32.2, 45.7 against 13 to 14, 28 to 30, 39 to 44).
+4. With the default animation scale, layers and the plain path are equal (inside the
+   difference between two plain runs).
+5. The slowest seconds are the same on both paths: the seconds with layout frames for an
+   animated `opacity` (4 to 7 frames per second near 3 to 5 s and 19 to 21 s). With layers the
+   engine call has a mean of 150 to 190 ms in the seconds that have only such frames (the plain
+   runs: a median of 96 to 108 ms in 0 to 5 s), and after such a frame the engine makes all 40
+   rasters again, because a raster is keyed by the layout serial.
+6. In motion the engine makes about one raster for each frame (5 to 20 s: 608 rasters in 467
+   frames at scale 3).
+7. The footprint with layers is 100 to 420 MB above the plain path. The textures are at most
+   212 MB of that. The rest is not explained.
+8. A touch costs 0.2 to 2.3 s for one event, on both paths (section 9.12, change 2: not done).
+
+**Not known.**
+
+- If the composed picture is correct. The compare of the composed picture with the plain
+  picture on Linux did not run before the phone runs: the Linux build of the library was more
+  than 30 minutes from its end, and a phone run is 3 minutes. The phone runs found defect 2
+  above. The app default does not change before the compare passes.
+- Why the plain path at scale 3 is 2 times faster here than in the build 7 run of section 9.16
+  (4.4, 12.9, 16.0, 27.2) with the same launch options: in that run the engine call was 41.8 ms
+  (here 16.5) in 5 to 20 s and the GPU pass 45.5 ms (here 15.7) after 25 s. The build 7 run at
+  scale 3 is not a base for a comparison.
+- The frame rate after 25 s at scale 3 with layers in a run with no touch.
+
+**Next, in the order of expected gain on the phone.**
+
+1. Animated `opacity` as a paint value and as a value of the composite reply (one contract for
+   both paths): removes the layout frames of point 5 and the fallback frames.
+   https://github.com/danbri/factoidal-core/issues/1381 (frame path).
+2. Layers: a raster keyed by its content, so that a new layout serial keeps it; the footprint
+   above the texture bytes; the picture compare on Linux; the rasters of point 6 by reason; a
+   refused raster makes one fallback frame and does not turn layers off for the session, and the
+   host gives its budget in the request. https://github.com/danbri/factoidal-core/issues/1383.
+3. Touch: inline `transform` and `opacity` writes as paint changes (section 9.12, change 2).
+
 ## 10. Threads and memory of the iPhone host (2026-12-03; read from the source; first memory numbers in section 9.13)
 
 Owner question, 2026-12-03: "are we using lean parallel/thread/process support appropriately? (and

@@ -2980,6 +2980,75 @@ structure LayoutKey where
   pointer : Option Nat × Option Nat := (none,none)
   deriving DecidableEq
 
+/-- How the animated values (`animated`: items `[node, property, value, transition]`) of a layout
+request `b` differ from those of `a`: `valueStart:<property>` (an element and property with a value
+that had none), `valueEnd:<property>` (one that had a value and has none), `value:<property>`
+(another value), `valueOrder` (the same values in another order); empty when the lists are equal. -/
+def animatedChange (a b : JSON.Json) : String :=
+  let items := fun (r : JSON.Json) => (match r.field? "animated" with
+    | some (.array xs) => xs.filterMap fun (x : JSON.Json) => match x with
+      | .array (n :: .string p :: v :: _) => some ((n, p), v)
+      | _ => none
+    | _ => [] : List ((JSON.Json × String) × JSON.Json))
+  let xs := items a
+  let ys := items b
+  match ys.find? (fun (k, _) => !(xs.any (·.1 == k))) with
+  | some ((_, p), _) => "valueStart:" ++ p
+  | none =>
+    match xs.find? (fun (k, _) => !(ys.any (·.1 == k))) with
+    | some ((_, p), _) => "valueEnd:" ++ p
+    | none =>
+      match ys.find? (fun (k, v) => xs.lookup k != some v) with
+      | some ((_, p), _) => "value:" ++ p
+      | none => if xs == ys then "" else "valueOrder"
+
+/-- Why a render lays out, from a closed list (`"stats":true`; issue
+https://github.com/danbri/factoidal-core/issues/1381): `firstFrame` (no layout kept),
+`documentChanged` (another document, or other `commands`), `viewport` (size or chrome), `fonts`,
+`images`, `pointer`, `request:<field>` (another layout field), and, when only the animated values
+differ from the last layout: on a composited frame `nonSlotValue:<property>` (a value that is not a
+paint slot changed), `valueStart:<property>` or `valueEnd:<property>` (an animated value starts or
+ends: `animatedChange`), or `valueOrder`; on another frame `hostWhy` (why the page's script session
+has no compositor snapshot: `Page.Host.frameWhy`), or `notComposited` when it gives none; `other`
+when the keys are equal (the layout was dropped from the memo). `last` is the key of the last
+layout used.
+Says: the first difference, in that order. Does not say: that it is the only one. -/
+def renderWhy (last : Option LayoutKey) (key : LayoutKey) (composited : Bool) (hostWhy : String) : String :=
+  match last with
+  | none => "firstFrame"
+  | some k =>
+    if k.html != key.html then "documentChanged"
+    else if k.width != key.width || k.height != key.height || k.top != key.top then "viewport"
+    else if k.fonts != key.fonts then "fonts"
+    else if k.held != key.held then "images"
+    else if k.pointer != key.pointer then "pointer"
+    else
+      match layoutFields.find? (fun f => f != "animated" && k.request.field? f != key.request.field? f) with
+      | some "commands" => "documentChanged"
+      | some f => "request:" ++ f
+      | none =>
+        let c := animatedChange k.request key.request
+        if c == "" then "other"
+        else if composited then
+          (if c.startsWith "value:" then "nonSlotValue:" ++ (c.drop 6).toString else c)
+        else if hostWhy == "" then "notComposited" else hostWhy
+
+private def whyKey (animated : List JSON.Json) : LayoutKey :=
+  { html := "<p>", request := .object [("animated", .array animated)], width := 1, height := 1, top := 0, fonts := [] }
+private def whyItem (p v : String) : JSON.Json := .array [.number "3", .string p, .string v, .bool false]
+
+#guard renderWhy none (whyKey []) false "" == "firstFrame"
+#guard renderWhy (some (whyKey [whyItem "opacity" "0.5"])) (whyKey [whyItem "opacity" "0.6"]) true "" ==
+  "nonSlotValue:opacity"
+#guard renderWhy (some (whyKey [whyItem "transform" "none"])) (whyKey [whyItem "transform" "scale(2)"]) false
+  "keyHoldTime" == "keyHoldTime"
+#guard renderWhy (some (whyKey [])) (whyKey [whyItem "opacity" "0.5"]) false "" == "notComposited"
+#guard renderWhy (some (whyKey [whyItem "transform" "none"])) (whyKey []) true "" == "valueEnd:transform"
+#guard renderWhy (some (whyKey [])) (whyKey [whyItem "transform" "none"]) true "" == "valueStart:transform"
+#guard renderWhy (some { whyKey [] with html := "<b>" }) (whyKey []) false "" == "documentChanged"
+#guard renderWhy (some { whyKey [] with width := 2 }) (whyKey []) false "" == "viewport"
+#guard renderWhy (some (whyKey [])) (whyKey []) false "" == "other"
+
 /-- A laid-out document: the scene before the window, the selection and the chrome. -/
 structure Laid where
   scene : Rendering.Scene
@@ -3845,7 +3914,9 @@ structure CompositedFrame where
 /-- A render request's animated values from the compositor: when the request gives
 `timelineMs` (the script clock of the frame, in ms) and the page's script session holds a
 snapshot that is of the page as it is (`Page.Host.compositorSnapshot`), the values at that
-time (`Compositor.valuesAt`) in place of the request's field `animated`. A `transform` value
+time (`Compositor.stackAt`) in place of the request's field `animated`. An animation past its
+end with no fill (`fill: none`) whose underlying `transform` is a slot value keeps its item, with
+that value (a rest value): the end is painted on the kept layout. A `transform` value
 that is a paint slot goes from the keyframes to the paint as a matrix of numbers: no CSS text
 is made or read for it (until 2026-12-03 each was printed, `Value.toTextPrecise`, and read
 again twice, `WebPaint.animatedTransformMatrix` and `NativeSVG.transformOf`, in each frame).
@@ -3855,7 +3926,13 @@ def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option Comp
   | some (.number n), some (_, s, _) =>
     match n.toInt?, s.host.compositorSnapshot with
     | some t, some snap =>
-      let values := Rendering.Animation.Compositor.valuesAt snap (Rendering.Animation.Fix.ofInt t)
+      -- (with the rest values of animations past their end: those that are paint slots keep the
+      -- layout key of the run, `Compositor.stackAt`; the others are left out, as before)
+      let stack := Rendering.Animation.Compositor.stackAt snap (Rendering.Animation.Fix.ofInt t) true
+      let values := stack.filterMap fun (node, p, v, tr, rest) =>
+        if !rest || (p == "transform" && (WebPaint.animatedTransformAffine v).isSome) then some (node, p, v, tr)
+        else none
+      let given := stack.filterMap fun (node, p, v, tr, rest) => if rest then none else some (node, p, v, tr)
       let (moving, next) := Rendering.Animation.Compositor.motion snap (Rendering.Animation.Fix.ofInt t)
       let scale := Rendering.Animation.Fix.scale
       let matrices : Std.TreeMap Nat Rendering.Transform := values.foldl (fun m (node, p, v, _) =>
@@ -3875,7 +3952,7 @@ def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option Comp
         if p == "transform" && matrices.contains node then item node p WebPaint.slotMark t
         else item node p (Rendering.Animation.overrideText p v) t
       some { keyed := withItems keyed, matrices,
-             full := Thunk.mk fun _ => withItems (values.map fun (node, p, v, t) =>
+             full := Thunk.mk fun _ => withItems (given.map fun (node, p, v, t) =>
                item node p (Rendering.Animation.overrideText p v) t),
              moving, nextMs := next.map fun n => (n + scale - 1) / scale }
     | _, _ => none
@@ -4519,6 +4596,8 @@ structure Engine where
   /-- Real-time Web Audio: the rendering tasks of the page's `AudioContext`s and the audio output
   (`WebAudioRun`; plan docs/designissues/2026-11-26-foafnaut-audio-plan.md, section 13). -/
   audio : WebAudioRun.Registry := {}
+  /-- Why the last render with `"stats":true` laid out, if it did (`renderWhy`). -/
+  renderWhy : String := ""
 
 instance : Inhabited Engine := ⟨{}⟩
 
@@ -4665,6 +4744,56 @@ private def withCompositorNext (next : Option Int) (answer : String × Array Byt
     if text.endsWith "}" then ((text.dropEnd 1).toString ++ ",\"compositorNextMs\":" ++ toString n ++ "}", sections)
     else answer
   | none => answer
+
+/-- `nextZoomUnit`: the zoom unit the host draws its next frame at, present only when the
+request has `animationZoomUnit` (the iOS view host sends it; other hosts send nothing and get
+nothing new). `Rendering.Animation.Zoom.nextZoomUnit` of the request's `screenZoomUnit` (the
+screen's own zoom unit; absent or 0: this frame's `zoomUnit`), its `animationZoomUnit` (the cap
+while an animation runs; 0: no rule) and `Zoom.movingSoon` of `running` (the reply's
+`nativeAnimation`), `next` (the reply's `compositorNextMs`) and the request's `timelineMs`. -/
+def withNextZoomUnit (request : JSON.Json) (running : Bool) (next : Option Int)
+    (answer : String × Array ByteArray) : String × Array ByteArray :=
+  let (text, sections) := answer
+  match request.field? "animationZoomUnit" with
+  | some (.number c) =>
+    match c.toNat? with
+    | some cap =>
+      if !text.endsWith "}" then answer else
+      let screen := match request.field? "screenZoomUnit" with
+        | some (.number s) => match s.toNat? with
+          | some u => if u = 0 then zoomUnit request else u
+          | none => zoomUnit request
+        | _ => zoomUnit request
+      let now := match request.field? "timelineMs" with
+        | some (.number t) => t.toInt?
+        | _ => none
+      let unit := Rendering.Animation.Zoom.nextZoomUnit screen cap
+        (Rendering.Animation.Zoom.movingSoon running next now)
+      ((text.dropEnd 1).toString ++ ",\"nextZoomUnit\":" ++ toString unit ++ "}", sections)
+    | none => answer
+  | _ => answer
+
+private def zoomRequest (fields : List (String × JSON.Json)) : JSON.Json :=
+  .object ([("zoomUnit", .number "200"), ("timelineMs", .number "5000")] ++ fields)
+-- no `animationZoomUnit`: the reply does not change
+#guard (withNextZoomUnit (zoomRequest []) true none ("{\"a\":1}", #[])).1 == "{\"a\":1}"
+#guard (withNextZoomUnit (zoomRequest [("screenZoomUnit", .number "300")]) true none ("{\"a\":1}", #[])).1 ==
+  "{\"a\":1}"
+-- an animation runs: the cap; nothing moves: the screen's zoom unit
+#guard (withNextZoomUnit (zoomRequest [("screenZoomUnit", .number "300"), ("animationZoomUnit", .number "200")])
+  true none ("{\"a\":1}", #[])).1 == "{\"a\":1,\"nextZoomUnit\":200}"
+#guard (withNextZoomUnit (zoomRequest [("screenZoomUnit", .number "300"), ("animationZoomUnit", .number "200")])
+  false none ("{\"a\":1}", #[])).1 == "{\"a\":1,\"nextZoomUnit\":300}"
+-- an animation starts within 1,000 ms of `timelineMs`: the cap; later: the screen's
+#guard (withNextZoomUnit (zoomRequest [("screenZoomUnit", .number "300"), ("animationZoomUnit", .number "200")])
+  false (some 5900) ("{\"a\":1}", #[])).1 == "{\"a\":1,\"nextZoomUnit\":200}"
+#guard (withNextZoomUnit (zoomRequest [("screenZoomUnit", .number "300"), ("animationZoomUnit", .number "200")])
+  false (some 7000) ("{\"a\":1}", #[])).1 == "{\"a\":1,\"nextZoomUnit\":300}"
+-- the rule off (cap 0), and no `screenZoomUnit` (this frame's zoom unit)
+#guard (withNextZoomUnit (zoomRequest [("screenZoomUnit", .number "300"), ("animationZoomUnit", .number "0")])
+  true none ("{\"a\":1}", #[])).1 == "{\"a\":1,\"nextZoomUnit\":300}"
+#guard (withNextZoomUnit (zoomRequest [("animationZoomUnit", .number "200")])
+  false none ("{\"a\":1}", #[])).1 == "{\"a\":1,\"nextZoomUnit\":200}"
 
 def nativeLinkHit (frames : NativeLinkFrames) (request : JSON.Json) : String :=
   let point := fun key => match request.field? key with
@@ -5298,9 +5427,23 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- A canceled call (an engine session that the host stopped, `WebSession.cancel`) stops here,
   -- before its layout, and below, before its paint. A layout in progress runs to its end.
   if ← WebWasm.Machine.canceled then throw "engine call canceled"
+  -- (with `"stats":true`: why this render lays out, if it does: `renderWhy`)
+  let stats := request.field? "stats" == some (.bool true)
+  let laidBefore := (← get).frameWork.1
+  if stats then
+    let last := (← get).layouts.head?.map (·.1)
+    let hostWhy := if (request.field? "timelineMs").isNone then "noTimeline" else
+      match scriptsNow.leanSession with
+      | some (_, s, _) => s.host.frameWhy
+      | none => "noScriptSession"
+    modify fun e => {e with renderWhy := renderWhy last key composited.isSome hostWhy}
   let laid ← laidOut key
+  let firstLaidOut := (← get).frameWork.1 > laidBefore
   let (laid,slotValues) ← if laid.paint.unpaintable.isEmpty || slotValues.isEmpty then pure (laid,slotValues)
-    else do pure (← laidOut {key with request := layoutRequest ((composited.map (·.full.get)).getD request)},{})
+    else do
+      -- (a slot's element that is not painted alone: the layout takes the values)
+      if stats && !firstLaidOut then modify fun e => {e with renderWhy := "unpaintableSlot"}
+      pure (← laidOut {key with request := layoutRequest ((composited.map (·.full.get)).getD request)},{})
   if ← WebWasm.Machine.canceled then throw "engine call canceled"
   -- Paint-only values: slots and animations at the page clock (`animationTime`, ms),
   -- with the clicks of the page (`animationClicks`: [[ms, pageX, pageY], ...]).
@@ -5504,7 +5647,8 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       let (answer,sent) ← result
       if let some page := sent then
         modify fun e => {e with pagesSent := (page :: e.pagesSent.filter (·.1 != page.1)).take pagesSentSlots}
-      return withCompositorNext compositorNext <| withWants laid <| withDiagnostics request laid answer
+      return withNextZoomUnit request animating compositorNext <| withCompositorNext compositorNext <|
+        withWants laid <| withDiagnostics request laid answer
   -- The answer of the last frame when its inputs are these (`PlainKey`): the layout's own
   -- scene (no paint values; a number the engine gave), no marks.
   -- A wheel frame already needed the content height to clamp movement. An untouched
@@ -5559,7 +5703,9 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         let nativeLinks := e.nativeLinks.issue previous width height regions
         (nativeLinks.serial, {e with nativeLinks})
       pure (withNativeLinkFrame token answer)
-  return withCompositeFallback fallbackReasons <| withNativeAnimation (request.field? "nativeAnimation" == some (.bool true))
+  return withNextZoomUnit request animating compositorNext <|
+    withCompositeFallback fallbackReasons <|
+    withNativeAnimation (request.field? "nativeAnimation" == some (.bool true))
       hasAnimations animating <| withCompositorNext compositorNext <|
     withNativeSplash (splashRequest.map (fun nodes => !nodes.isEmpty)) <|
     withScrollPosition scroll <| withWants laid <| withDiagnostics request laid answer
@@ -5573,11 +5719,63 @@ def freshLayOut {M : Type → Type} [Monad M] (key : LayoutKey) : DocM M Laid :=
   | .ok laid => pure laid
   | .error x => throw x
 
-/-- A request on the engine `e`: the next state and the answer. -/
+/-- The work of one answer, from the engine counters before (`b`) and after (`a`) it: layouts
+made, kept layouts used and pointer repaints (`frameWork`), frames painted on a kept layout
+(`paintWork`), and chrome and plain answers given again whole (`keptWhole`). A JSON object of
+numbers; a host adds each number over its record period (BubblePopView, `-BubblePopFrameStats 1`,
+https://github.com/danbri/factoidal-core/issues/1381). A counter that op `frameWork` with `reset`
+set to 0 in the answer gives 0 (subtraction of `Nat`). -/
+def frameClassJson (b a : Engine) : String :=
+  let (l0,k0,r0) := b.frameWork
+  let (l1,k1,r1) := a.frameWork
+  "{\"layout\":" ++ toString (l1-l0) ++ ",\"kept\":" ++ toString (k1-k0) ++
+    ",\"repaint\":" ++ toString (r1-r0) ++ ",\"paint\":" ++ toString (a.paintWork-b.paintWork) ++
+    ",\"keptChrome\":" ++ toString (a.keptWhole.1-b.keptWhole.1) ++
+    ",\"keptFrame\":" ++ toString (a.keptWhole.2-b.keptWhole.2) ++ "}"
+
+/-- The class of the work of one call: `layout` when it laid out (`frameWork`, first count),
+`paint` when it painted a pointer state on a kept layout or made a scene on one (`frameWork` third
+count, `paintWork`), else `same` (a kept layout and a kept scene). The arguments are the counts
+before and after the call.
+Says: the class follows those counters. Does not say: that a `same` frame has the bytes of the
+frame before (a `have` answer or a `compositorNextMs` can differ), or that a `layout` frame looks
+different. -/
+def frameClass (before after : (Nat × Nat × Nat) × Nat) : String :=
+  let ((l0,_,r0),p0) := before
+  let ((l1,_,r1),p1) := after
+  if l1 > l0 then "layout" else if r1 > r0 || p1 > p0 then "paint" else "same"
+
+#guard frameClass ((3,5,1),2) ((4,5,1),3) == "layout"
+#guard frameClass ((3,5,1),2) ((3,5,1),3) == "paint"
+#guard frameClass ((3,5,1),2) ((3,5,2),2) == "paint"
+#guard frameClass ((3,5,1),2) ((3,6,1),2) == "same"
+-- a `frameWork` call with `reset` lowers the counts: not a layout
+#guard frameClass ((3,5,1),2) ((0,0,0),0) == "same"
+
+/-- The answer with the field `frameClass` (`frameClassJson`) when the request has `"stats": true`
+and the answer is a JSON object; and when the call laid out (`frameClass` gives `layout`), the
+field `layoutWhy`, the reason of the layout (`renderWhy`). Else the answer unchanged. -/
+def withFrameClass (request : JSON.Json) (b a : Engine) (r : Except String (String × Array ByteArray)) :
+    Except String (String × Array ByteArray) :=
+  if request.field? "stats" == some (.bool true) then
+    match r with
+    | .ok (text,sections) =>
+      if text.endsWith "}" && text.length > 2 then
+        let why := if frameClass (b.frameWork,b.paintWork) (a.frameWork,a.paintWork) == "layout" then
+          ",\"layoutWhy\":" ++ (JSON.Json.string a.renderWhy).toString else ""
+        .ok ((text.dropEnd 1).toString ++ ",\"frameClass\":" ++ frameClassJson b a ++ why ++ "}",sections)
+      else r
+    | .error _ => r
+  else r
+
+/-- A request on the engine `e`: the next state and the answer. With `"stats":true` the answer
+also has the call's `frameClass` counts, and for a layout its reason (`layoutWhy`, `renderWhy`). -/
 def answerIn {M : Type → Type} [Monad M] [WebWasm.Machine M] (e : Engine) (bytes : Bool) (html : String)
     (request : JSON.Json) (width height : Nat) : M (Engine × Except String (String × Array ByteArray)) := do
-  let (r,e) ← ((answerWith keptFrame bytes html request width height).run).run e
-  return (e,r)
+  let stats := request.field? "stats" == some (.bool true)
+  let e := if stats then {e with renderWhy := "other"} else e
+  let (r,e') ← ((answerWith keptFrame bytes html request width height).run).run e
+  return (e',withFrameClass request e e' r)
 
 /-- `answerIn` in the engine (`BaseIO`), with real-time Web Audio (`WebAudioRun`): before a
 `scriptSession` call the reports of the page's rendering tasks are merged and the callbacks of

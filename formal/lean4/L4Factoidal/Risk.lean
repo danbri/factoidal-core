@@ -21,6 +21,18 @@ inductive Risk where
   on each), nor that the host binds only the address it asked about. Bounded by the lock
   after `Gate.maxFailures` refusals. -/
   | webdriverEndpoint
+  /-- A WebDriver endpoint bound to a network address (`WebDriver.Gate.start` with
+  `Launch.network`), not loopback. Not shown: confidentiality or integrity of the traffic.
+  HTTP is in clear text, so a device that can read the network's traffic reads the secret,
+  the commands and the page's answers, and with the secret controls the page while the
+  endpoint is on; the client address check (`Gate.admit`) does not stop a device that can
+  take the client's address on that network. Bounded by: one private IPv4 address to bind,
+  one client address let in, the secret, the `Host` check, the `Origin` refusal and the lock
+  of the loopback mode. Accepted only by the engine's `webdriverStart` request with
+  `dangerouslyEnableNetwork: true`, which the iOS test app sends only for the launch argument
+  `-BubblePopDangerouslyEnableWebDriverOverNetwork`. Owner, 2026-12-03: "2 dangerously
+  webdriver, over wifi not need cable". -/
+  | webdriverEndpointNetwork
   /-- Verification of an RSA signature under a 1024-bit modulus
   (`Crypto.Rsa.rsaPublicOp1024`, XML Signature 1.1 through
   `XML.DSig11.nativeBackendRsa1024`). The arithmetic is HACL*'s, as for 2048 bits and more.

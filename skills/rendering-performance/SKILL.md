@@ -131,7 +131,7 @@ python3 tools/ios/replay-frame-loop.py --lib LIB --html PAGE --points 402x778 --
 | Number conversions and literals through Lean core | `python3 tools/lean-literal-parse-audit.py --conversions --count labs/demos/foafnaut/.build/web-render/ir` (also with no mode, and `--float-literals`) | a render module without `import L4Factoidal.Prim.FloatOfNat`; a `Float` literal parsed in a loop. The target for frame-path modules is 0 |
 | Same pixels before and after | `replay-frame-loop.py --replay REC --out DIR` with both libraries, then `--compare DIR1 DIR2` | a speed change that changes the picture |
 | Tests and pages | `python3 tools/foafnaut-ab.py gate BASE BRANCH` ([`foafnaut`](../foafnaut/SKILL.md), "A/B gate") | lost reftests, changed real pages |
-| A composited page still answers as an animated one | `python3 tools/ios/test_delayed_animation_write.py --lib LIB`; `tools/ios/replay-frame-loop.py --host-rule phone` (trap 12) | state that only a measure kept up to date (trap 15); frames the host does not draw |
+| A composited page still answers as an animated one | `python3 tools/ios/test_delayed_animation_write.py --lib LIB`; `tools/ios/replay-frame-loop.py --host-rule phone` (trap 12) | state that only a measure kept up to date (trap 16); frames the host does not draw |
 
 The gate runs these checks against budgets kept in the repository (`tools/frame-budget/budgets.json`, pages
 in `tools/frame-budget/pages.json`):
@@ -152,7 +152,7 @@ paint nothing (opacity 0) or are off the canvas, items in a tile, script turns i
 each render call, for the same request sent again, and for a script turn, the share of each watched runtime
 function in a render call, the count of conversion and literal sites in the generated C, and (page
 `ident-sound`, with `quietFrom` and `actions`) the layouts of quiet presentation turns and of each input
-(trap 14). Shown, not gated: times.
+(trap 15). Shown, not gated: times.
 `python3 tools/foafnaut-ab.py frames BASE BRANCH` compares two commits; `gate` there runs it after `pages`.
 
 State on `main`, 2026-12-03 (ident page, library of `main` d18300106): 23 checks, 6 pass, 17 expected
@@ -239,6 +239,18 @@ the function is called through Python `ctypes`. Symbols of the lab modules have 
    `bubblepopIdleEnded` with the CPU time of the idle period (`cpuMs` near 0) when it starts again. Status:
    compiled on a Mac and run on the phone on 2026-12-03 with an animated page; the idle lines are not yet
    checked with a page that stops (issue 1381, item 6).
+8a. **One summary for each phone run.** `python3 tools/ios/perf/phone-records.py CONSOLE_FILE [...]` reads the
+   one-second records of a run and prints, by part of the ident page (0 to 5 s, 5 to 20 s, 20 to 25 s, 25 s
+   on): frame rate, largest frame time, engine call, wait for the drawable, GPU pass, CPU time for each second;
+   the sound output counts and the quantum time of chosen seconds (`sinkRun.window`); and, for a run with
+   `-BubblePopLayers 1`, frames in composite mode against fallback frames with the fallback reasons, rasters
+   made, raster pixels, texture bytes, composite ops, GPU raster and composite time. A report of a layers run
+   gives the fallback share of each part: a run where most frames fell back measures the plain path.
+   `fps` counts new pictures only. With layers, a tick that the engine answers with `compositeSame` is not a
+   frame: compare `served/s` (frames plus those ticks) of a layers run with `fps` of a plain run. The tool
+   warns when a console file has touch records or a record of more than 3 s: a touch can start the page
+   again, and the parts after it are not the parts of a run with no touch (2026-12-03: a touch was in three
+   of five runs; ask for the phone to lie on a table during a run).
 9. Traps of the phone itself (trust, lock, stack size, audio session, safe area):
    [`foafnaut-ios`](../foafnaut-ios/SKILL.md).
 
@@ -297,7 +309,17 @@ older page file with no sound at load, and their frame rates were read as "with 
     425M instructions against 344M for one `overridesWhere`, and a presentation turn went from 714M to 769M
     instructions (`instructionsPerPresentationTurn` above its budget). The keyframes are now read per
     animation when a time first needs them.
-14. A turn that changes nothing must cost no layout. On the iPhone the sound page has a turn every 25 ms
+14. A frame loop makes the engine call and then waits for the drawable. With two drawables (wgpu
+    `desired_maximum_frame_latency` 1), the two waits are in sequence on the main thread. When their sum is
+    more than one display interval, each frame takes two display intervals, at any resolution. iPhone, ident
+    page, 2026-12-03: at scale 3 and at scale 2 the frame rate was 25.8 frames per second (`frameMsMedian`
+    33.2 ms). At scale 3 the engine call was 17.8 ms and the wait (`acquireMsMean`) 16.6 ms. At scale 2 the
+    engine call was 16.6 ms and the wait 18.4 ms. Fewer pixels gave no gain. With `frameLatency` 2 (three
+    drawables): 35.8 frames per second at scale 3 and 49.8 at scale 2. Read `frameMsMedian`,
+    `acquireMsMean` and `frameLatency` together. When `frameMsMedian` is near two display intervals and the
+    engine call and `acquireMsMean` are each near one, the number of drawables sets the frame rate. Cost of
+    one more drawable: the picture is up to one display interval later after an input.
+15. A turn that changes nothing must cost no layout. On the iPhone the sound page has a turn every 25 ms
     (its `AudioContext`), and each presentation turn made a layout with nothing written: 33 to 72 ms for
     each turn (frame path record section 9.12). Two causes: the presentation measured whenever the
     timeline time had moved, and animation events that no script hears stopped the compositor. Gate:
@@ -307,11 +329,42 @@ older page file with no sound at load, and their frame rates were read as "with 
     "A turn that changes nothing"). Each task in the 2 to 20 s story writes nothing to the document; the
     remaining layouts come at the ends of CSS animations. Check a turn's writes before you
     blame its task: a copy of the page with a `MutationObserver` that logs each write shows them.
-15. A state that a measure notes goes old when measures stop. The style change reads the animated
+16. A state that a measure notes goes old when measures stop. The style change reads the animated
     properties that the last measure noted (CSS Transitions 1 §3), and on a composited page no frame
     measures, so a delayed animation was not on the list and a script write started a wrong transition
     (`tools/ios/test_delayed_animation_write.py`; fixed by `Host.noteNow`). When you remove a measure
     from a path, list what the measure also noted, and who reads it later.
+16. Before you remove a frame, list who waits for it. The end of each CSS animation queued the finish
+    steps for its `Animation` object, and no script held one: the page asked two frames and made a layout
+    for each end. The first fix dropped those acts for every animation; then an animation that a script
+    held from `getAnimations()` resolved its `finished` promise at the next task, 714 ms, not in the
+    frame of its end, 340 ms. Now the acts are dropped only where no script holds the animation, and a
+    held animation that waits keeps the frames (`tools/ios/test_held_animation.py`; record
+    [`docs/designissues/2026-12-03-css-compositor.md`](../../docs/designissues/2026-12-03-css-compositor.md),
+    "Animations that a script holds (A4)").
+17. Count layouts by reason before you name a cause. `tools/frame-budget.py measure` prints the reason
+    of each turn layout and each layout-class render call in the windows of `layoutWindows`
+    (`layoutReasons`; reasons from a closed list, record section "The reason of each layout"). On page
+    `ident-sound`, A4 removed 91 of 161 quiet turn layouts, and the layout render calls of the first 5 s
+    stayed at 62: the 15 frames that an act made not composited are composited now, but an opacity
+    animation runs in them, so their reason went from `actWaiting` to `nonSlotValue:opacity` (60 of 62).
+    A fix is judged on the count of its own reason, and the gate is the count of the window.
+18. A value that can no longer change must cost nothing in a frame. At 25 s of the ident page, about 124
+    of 144 CSS animations had ended, and each frame still computed the progress of each one
+    (`Timing.progress`, `Timing.phase`, `Fix.mul` on big integers: 12.0 M of 72.7 M instructions of a
+    render call). And the hold time that an end sets was in the compositor key, so each end made a turn
+    layout. Now each part carries its settled progress (`Compositor.Settle`, made once with the
+    snapshot), and the end hold is not in the key (`Compositor.keyPlayer`): 2.65 M, and 0 quiet turn
+    layouts (record, "Ended animations as segments (A5)"). Measure a page late in its run, when most of
+    its animations have ended, as well as at its start.
+19. A limit that two sides of a contract check has one source, or a test that reads both. The engine
+    admitted a frame of layer textures up to 256 MiB (`WebLayers.pageCap`); the host refused above 64 MiB
+    (`PAGE_BUDGET_BYTES`), and after one refusal it turned layers off for the session with one console
+    line. Three phone runs with `-BubblePopLayers 1` measured the plain path, and one build and run cycle
+    (about 15 minutes) went to the constant. An earlier defect hid it on Linux: the engine fell back on
+    each frame, so the host cache was never asked. Now a unit test of the host reads both caps from
+    `WebLayers.lean` (`caps_are_equal_to_the_engine_caps`). After a run with a new path, read the count of
+    frames that took the path before any other number (item 8a), and search the console for `refused`.
 
 ## Not measured or not built yet
 
