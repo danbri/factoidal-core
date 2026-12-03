@@ -1,5 +1,9 @@
 import L4Factoidal.Rendering.Scene
 import L4Factoidal.Text.CaseMap
+-- The `csimp` theorems of `Prim.FloatOfNat` make this module's `Float.ofNat`, `Float.ofInt` and
+-- `n.toFloat` calls the fast twins (no decimal parse of 2^53 at each call, Lean 4.33.1): keep
+-- this import.
+import L4Factoidal.Prim.FloatOfNat
 
 /-! Text selection, zoom steps and window commands of the browser. The host
 sends pointer positions and command numbers. It holds no selection logic. -/
