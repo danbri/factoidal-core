@@ -26,6 +26,11 @@ extern int32_t bpk_view_shader_test(const ViewHost *, char *, uint32_t);
 // Test only (view-host/src/lib.rs): draw the last scene again from the kept GPU buffers and
 // present it, with no engine call and no upload (1 presented, 0 no drawable, -1 error).
 extern int32_t bpk_view_redraw(ViewHost *);
+// desired_maximum_frame_latency of the surface (view-host/src/lib.rs): set 1, 2 or 3 (1 set, 0
+// another value: no change), and read the value that the next frame uses. The view host's default
+// is 2.
+extern int32_t bpk_view_set_frame_latency(ViewHost *, uint32_t);
+extern uint32_t bpk_view_frame_latency(const ViewHost *);
 extern void web_render_free(void *);
 // Lean runtime (src/runtime/thread.cpp): the stack size of each new Lean thread. The default on
 // 64-bit systems is 1 GB, which iOS refuses ("failed to create thread" when the page's
@@ -81,6 +86,16 @@ static NSString *const kShaderTestKey = @"BubblePopShaderTest";
 // above 60 Hz can show. Console line at the switch: {"bubblepopGpuLoop":"start","afterSeconds":N}.
 // A frame rate from the loop is never a frame rate of the product.
 static NSString *const kGpuLoopKey = @"BubblePopGpuLoop";
+
+// The launch argument -BubblePopFrameLatency 1, 2 or 3 (read through NSUserDefaults) sets
+// desired_maximum_frame_latency of the surface (gpu::Gpu::set_frame_latency); with no argument or
+// another value the view host's default (2) stays. With 1 the surface has two drawables: the engine
+// call and the wait for the drawable run in sequence on the main thread, and on the iPhone each frame
+// took two display intervals (25.8 frames per second at scale 3 and at scale 2, 2026-12-03). With 2:
+// 35.8 frames per second at scale 3, 49.8 at scale 2. Cost of 2: one more frame can wait in the
+// queue, so the picture is up to one display interval later after an input. Console line at the
+// first frame: {"bubblepopFrameLatency":{"requested":N,"used":N}} (requested 0: no argument).
+static NSString *const kFrameLatencyKey = @"BubblePopFrameLatency";
 
 @implementation BubblePopView {
     ViewHost *_host;
@@ -145,6 +160,9 @@ static NSString *const kGpuLoopKey = @"BubblePopGpuLoop";
     BOOL _gpuLoop;
     // The label of the test options (kShaderTestKey, kGpuLoopKey); nil when none is set.
     UILabel *_testLabel;
+    // The launch argument kFrameLatencyKey as given (0: none), and whether its line was printed.
+    NSInteger _frameLatencyRequested;
+    BOOL _reportedFrameLatency;
 }
 
 /// The page's audio goes to the engine's CoreAudio sink (formal/lean4/ffi/audio_sink.c, the
@@ -187,6 +205,9 @@ static void prepareAudio(void) {
         if (!_host) return nil;
         _shaderTestState = -1;
         [self setShaderTest];
+        _frameLatencyRequested = [NSUserDefaults.standardUserDefaults integerForKey:kFrameLatencyKey];
+        if (_frameLatencyRequested >= 1 && _frameLatencyRequested <= 3)
+            bpk_view_set_frame_latency(_host, (uint32_t)_frameLatencyRequested);
         double loopAfter = [NSUserDefaults.standardUserDefaults doubleForKey:kGpuLoopKey];
         _gpuLoopAfter = isfinite(loopAfter) && loopAfter > 0 ? loopAfter : 0;
         [self updateTestLabel];
@@ -521,6 +542,11 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
             self.window.bounds.size.width, self.window.bounds.size.height,
             w.top, w.left, w.bottom, w.right, scale, self.userInteractionEnabled);
     }
+    if (!_reportedFrameLatency) {
+        _reportedFrameLatency = YES;
+        fprintf(stderr, "{\"bubblepopFrameLatency\":{\"requested\":%ld,\"used\":%u}}\n",
+            (long)_frameLatencyRequested, bpk_view_frame_latency(_host));
+    }
     metal.drawableSize = CGSizeMake(width, height);
     _turnThisTick = NO;
     uint64_t time = bpk_view_elapsed(_host);
@@ -671,7 +697,7 @@ static double median(double *values, int count) {
 ///  "gpuPassMs":g,"gpuPassChosen":..,"gpuPassSamples":..,"gpuPassRejects":..,"gpuPassMapFailures":..,
 ///  "gpuPassRejectZero":..,"gpuPassRejectMax":..,"gpuPassRejectOrder":..,
 ///  "tickMsMedian":i,"displayHz":z,"cpuMs":c,"cpuShare":q,"thermal":"..","lowPower":l,"scale":x,
-///  "shaderTest":"..","gpuLoop":l,"gpuPassOrderMs":o}.
+///  "shaderTest":"..","gpuLoop":l,"gpuPassOrderMs":o,"frameLatency":n}.
 /// - bubblepopFrames: render calls with a frame time in the period (at most 512). seconds: length
 ///   of the period. fps: bubblepopFrames / seconds.
 /// - frameMsMedian, frameMsMax (ms): frame time, as in recordFrameFrom:. presentationMsMean (ms):
@@ -708,6 +734,9 @@ static double median(double *values, int count) {
 ///   frame rate of the product. false otherwise.
 /// - gpuPassOrderMs (ms): begin minus end of the last timer sample rejected because end was before
 ///   begin (gpuPassRejectOrder); 0 when there is none.
+/// - frameLatency: desired_maximum_frame_latency of the surface (1, 2 or 3; kFrameLatencyKey,
+///   default 2). With 1 there are two drawables, and a frame whose engine call and wait for the
+///   drawable (acquireMsMean) add to more than one display interval takes two.
 /// When a period has no frame, the frame fields are 0.
 - (void)flushRecordAt:(CFTimeInterval)now width:(uint32_t)width height:(uint32_t)height {
     [self beginPeriodIfNeededAt:now];
@@ -736,7 +765,7 @@ static double median(double *values, int count) {
         "\"gpuPassRejectZero\":%.0f,\"gpuPassRejectMax\":%.0f,\"gpuPassRejectOrder\":%.0f,"
         "\"tickMsMedian\":%.2f,\"displayHz\":%ld,"
         "\"cpuMs\":%.1f,\"cpuShare\":%.2f,\"thermal\":\"%s\",\"lowPower\":%s,\"scale\":%.2f,"
-        "\"shaderTest\":\"%s\",\"gpuLoop\":%s,\"gpuPassOrderMs\":%.3f}\n",
+        "\"shaderTest\":\"%s\",\"gpuLoop\":%s,\"gpuPassOrderMs\":%.3f,\"frameLatency\":%u}\n",
         _statCount, seconds, _statCount / seconds, frameMedian, frameMax,
         _statPresentMs / perFrame, _statRenderMs / perFrame, (unsigned long)_animated.count,
         width, height, _statTicks, _statRenders, _statTurns, _statSkipped,
@@ -748,7 +777,7 @@ static double median(double *values, int count) {
         cpuMs, cpuMs / (seconds * 1000.0), thermalName(),
         [NSProcessInfo.processInfo isLowPowerModeEnabled] ? "true" : "false", _lastScale,
         _shaderTestState == 1 ? _shaderTest.UTF8String : "none",
-        _gpuLoop ? "true" : "false", _statGpuPassOrderMs);
+        _gpuLoop ? "true" : "false", _statGpuPassOrderMs, bpk_view_frame_latency(_host));
     [self resetPeriod];
     _statStart = now;
     _statCpuStartMs = cpuNow;

@@ -79,7 +79,17 @@ struct ViewHost {
     timing: [f64; TIMING_VALUES],
     /// The test-only shader change set by `bpk_view_set_shader_test`; None for the product.
     shader_test: Option<gpu::ShaderTest>,
+    /// `desired_maximum_frame_latency` of the surface (`bpk_view_set_frame_latency`).
+    frame_latency: u32,
 }
+
+/// The frame latency of the iOS view host. With 1 (two drawables) the engine call and the
+/// wait for the drawable run in sequence on the main thread, and each frame took two display
+/// intervals on the iPhone at scale 3 and at scale 2 (25.8 frames per second, 2026-12-03).
+/// With 2: 35.8 frames per second at scale 3, 49.8 at scale 2. Cost: one more frame can wait
+/// in the queue, so the picture is up to one display interval later after an input
+/// (`gpu::Gpu::set_frame_latency`).
+const IOS_FRAME_LATENCY: u32 = 2;
 
 fn ms_since(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0
@@ -119,6 +129,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         last_error: None,
         timing: [0.0; TIMING_VALUES],
         shader_test: None,
+        frame_latency: IOS_FRAME_LATENCY,
     }))
 }
 
@@ -236,6 +247,7 @@ unsafe fn render_frame(
         let engine = engine::Engine;
         let gpu = view.gpu.as_mut().ok_or("iOS GPU was not created")?;
         gpu.shader_test = view.shader_test;
+        gpu.set_frame_latency(view.frame_latency);
         let presented = gpu.present(&engine, scene);
         let split = gpu.last_timing;
         set_gpu_timing(&mut view.timing, &split);
@@ -312,6 +324,7 @@ unsafe extern "C" fn bpk_view_redraw(view: &mut ViewHost) -> i32 {
     let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<bool> {
         let gpu = view.gpu.as_mut().ok_or("no scene to redraw")?;
         gpu.shader_test = view.shader_test;
+        gpu.set_frame_latency(view.frame_latency);
         let presented = gpu.redraw();
         let split = gpu.last_timing;
         set_gpu_timing(&mut view.timing, &split);
@@ -378,6 +391,29 @@ unsafe extern "C" fn bpk_view_shader_test(view: &ViewHost, text: *mut c_char, ca
         }
     }
     i32::from(applied)
+}
+
+/// Sets `desired_maximum_frame_latency` of the surface for the frames that follow: 1, 2 or 3
+/// (the default of the iOS view host is 2, `IOS_FRAME_LATENCY`). The next frame configures the
+/// surface again. Returns 1 when `latency` is 1, 2 or 3, and 0 for another value (no change).
+/// Cost of a value above 1: one more frame can wait in the queue, so the picture is up to one
+/// display interval later after an input.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_frame_latency(view: &mut ViewHost, latency: u32) -> i32 {
+    if !(1..=3).contains(&latency) {
+        return 0;
+    }
+    view.frame_latency = latency;
+    if let Some(gpu) = view.gpu.as_mut() {
+        gpu.set_frame_latency(latency);
+    }
+    1
+}
+
+/// The frame latency that the next frame uses (1, 2 or 3).
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_frame_latency(view: &ViewHost) -> u32 {
+    view.frame_latency
 }
 
 #[unsafe(no_mangle)]

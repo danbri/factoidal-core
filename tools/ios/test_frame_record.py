@@ -75,7 +75,7 @@ def sample(names):
         values[name] = i + 3
     values.update({"seconds": 1.004, "fps": 58.8, "frameMsMedian": 9.5, "cpuShare": 0.41,
                    "thermal": "fair", "lowPower": "false", "animated": 12, "shaderTest": "none",
-                   "gpuLoop": "false", "gpuPassOrderMs": 0.0})
+                   "gpuLoop": "false", "gpuPassOrderMs": 0.0, "frameLatency": 2})
     return values
 
 
@@ -302,8 +302,8 @@ def main():
                ("gpuPassRejectZero", "gpuPassRejectMax", "gpuPassRejectOrder")] == [1, 7, 1],
               str({k: v for k, v in fields.items() if "Reject" in k}))
 
-        check("gpuLoop and gpuPassOrderMs are the last two fields of the record",
-              names[-2:] == ["gpuLoop", "gpuPassOrderMs"], str(names[-2:]))
+        check("gpuLoop, gpuPassOrderMs and frameLatency are the last three fields of the record",
+              names[-3:] == ["gpuLoop", "gpuPassOrderMs", "frameLatency"], str(names[-3:]))
         rc, out, err = run([write(tmp, "order.log", series([{"gpuPassSamples": 0,
                                                               "gpuPassOrderMs": 2.5}] * 3)), "--json"])
         fields = json.loads(out)["summary"]["fields"] if rc == 0 else {}
@@ -354,6 +354,32 @@ def main():
         rc, out, err = run([gpu_bound, "--compare", gpu_bound])
         check("--compare: no gpuLoop warning for two loop runs",
               rc == 0 and "differ in gpuLoop" not in out, out[:600])
+
+        # frameLatency: summarised as a number; --compare warns when two runs differ.
+        lat1 = write(tmp, "lat1.log", series([{"gpuPassSamples": 0, "frameLatency": 1}] * 3))
+        lat2 = write(tmp, "lat2.log", series([{"gpuPassSamples": 0, "frameLatency": 2}] * 3))
+        rc, out, err = run([lat2, "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        check("frameLatency is summarised as a number and listed",
+              summary.get("fields", {}).get("frameLatency", {}).get("median") == 2
+              and summary.get("frameLatencies") == [2], str(summary.get("fields", {}).get("frameLatency")))
+        rc, out, err = run([lat1, "--compare", lat2])
+        check("--compare warns when the records differ in frameLatency",
+              rc == 0 and "warning: the records differ in frameLatency: 1 against 2" in out, out[:600])
+        rc, out, err = run([lat2, "--compare", lat2])
+        check("--compare: no frameLatency warning for one value",
+              rc == 0 and "differ in frameLatency" not in out, out[:600])
+        rc, out, err = run([old_path, "--compare", lat2])
+        check("--compare: a record without frameLatency counts as 1",
+              rc == 0 and "differ in frameLatency: 1 against 2" in out, out[:600])
+        rc, out, err = run([old_path, "--compare", lat1])
+        check("--compare: no frameLatency warning between a record without the field and 1",
+              rc == 0 and "differ in frameLatency" not in out, out[:600])
+        rc, out, err = run([lat1, "--compare", lat2, "--json"])
+        rows = json.loads(out).get("compare", {}) if rc == 0 else {}
+        check("--compare: frameLatency 1 against 2, ratio 2",
+              close(rows.get("frameLatency", {}), {"median": 1, "otherMedian": 2, "ratio": 2.0}),
+              str(rows.get("frameLatency")))
 
         empty = write(tmp, "empty.log", ["no record here", '{"bubblepopTouch":"down"}'])
         rc, out, err = run([empty])

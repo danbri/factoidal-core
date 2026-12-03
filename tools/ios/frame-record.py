@@ -28,10 +28,13 @@ gpuPassSamples went up since the record before (the first record: gpuPassSamples
 Limit verdict. From the medians of the kept records that start after the first 3 seconds of
 the log:
 - acquireMsMean > 2 ms: "limit: GPU or display (wait for the drawable N ms)". Reason: the
-  surface has 2 drawables (wgpu `desired_maximum_frame_latency` 1). The CPU waits in
-  `get_current_texture` when both drawables are in use; one is free again only when the
+  surface has frameLatency + 1 drawables (wgpu `desired_maximum_frame_latency`). The CPU waits
+  in `get_current_texture` when all drawables are in use; one is free again only when the
   picture before it is on the display. So a long wait shows that the GPU work, or the display,
-  sets the frame rate, and less CPU work does not make more frames.
+  sets the frame rate, and less CPU work does not make more frames. With frameLatency 1 (two
+  drawables) the engine call and this wait are in sequence on the main thread: a frame whose
+  engine call and wait add to more than one display interval takes two (iPhone, 2026-12-03:
+  frameMsMedian 33.2 ms, engine 17.8 ms, wait 16.6 ms at scale 3).
 - else cpuShare >= 0.9: "limit: CPU (main thread)".
 - else: "limit: not clear".
 
@@ -56,10 +59,15 @@ no CPU work. It is, from the same medians:
 - else: "limit (GPU loop): not clear".
 gpuPassOrderMs is begin minus end (ms) of the last timer sample rejected for end before begin.
 
+frameLatency. `desired_maximum_frame_latency` of the surface (launch argument
+BubblePopFrameLatency, default 2 from 2026-12-03). A record without the field comes from a
+host that used 1. It is summarised as a number.
+
 `--compare OTHER` prints, for each numeric field, the median in FILE, the median in OTHER and
 the ratio OTHER / FILE, and a warning when the records have more than one `scale` (the
-render scale test option, BubblePopRenderScale), more than one `shaderTest`, or more than one
-`gpuLoop` value (a record without the field counts as false). `--json` prints
+render scale test option, BubblePopRenderScale), more than one `shaderTest`, more than one
+`gpuLoop` value (a record without the field counts as false), or more than one `frameLatency`
+(a record without the field counts as 1). `--json` prints
 the same as one JSON object.
 
 Exit status: 1 when FILE (or OTHER) has no `bubblepopFrames` record, or has a data defect
@@ -80,7 +88,7 @@ FRAME_FIELDS = (
     "gpuPassChosen", "gpuPassSamples", "gpuPassRejects", "gpuPassMapFailures",
     "gpuPassRejectZero", "gpuPassRejectMax", "gpuPassRejectOrder",
     "tickMsMedian", "displayHz", "cpuMs", "cpuShare", "thermal", "lowPower", "scale",
-    "shaderTest", "gpuLoop", "gpuPassOrderMs",
+    "shaderTest", "gpuLoop", "gpuPassOrderMs", "frameLatency",
 )
 # Fields whose values are counted, not summarised as numbers.
 STATE_FIELDS = ("thermal", "lowPower", "shaderTest", "gpuLoop")
@@ -99,6 +107,8 @@ GPU_LOOP = ("gpuLoop: frames are redraws of one scene; frame time = GPU pass or 
 # In the GPU loop, a median fps at or above this share of displayHz means that the display sets
 # the rate.
 DISPLAY_SHARE = 0.9
+# The frame latency of a record without the frameLatency field (hosts before 2026-12-03).
+OLD_FRAME_LATENCY = 1
 
 
 def json_lines(text):
@@ -248,6 +258,7 @@ def summarise(frames, kept, idle, min_frames):
         if name != "none":
             notes.append("shaderTest: %s: test shader change; not a frame rate of the product" % name)
     gpu_loops = sorted({is_loop(r) for r in kept})
+    latencies = sorted({frame_latency(r) for r in kept})
     loop = any(is_loop(r) for r in frames)
     if loop:
         notes.append(GPU_LOOP)
@@ -267,9 +278,15 @@ def summarise(frames, kept, idle, min_frames):
         "scales": scales,
         "shaderTests": shader_tests,
         "gpuLoops": gpu_loops,
+        "frameLatencies": latencies,
         "notes": notes,
         "defects": defects,
     }
+
+
+def frame_latency(record):
+    value = record.get("frameLatency", OLD_FRAME_LATENCY)
+    return value if is_number(value) else OLD_FRAME_LATENCY
 
 
 def number_text(value):
@@ -310,7 +327,7 @@ def compare(a, b):
 
 def scale_warning(a, b):
     """A warning when the kept records of the two files have more than one scale, more than one
-    shaderTest or more than one gpuLoop value, else None."""
+    shaderTest, more than one gpuLoop value or more than one frameLatency, else None."""
     lines = []
     if len(set(a["scales"]) | set(b["scales"])) > 1:
         lines.append("warning: the records differ in scale: %s against %s" % (
@@ -325,6 +342,12 @@ def scale_warning(a, b):
         text = lambda values: "/".join("true" if v else "false" for v in values) or "-"
         lines.append("warning: the records differ in gpuLoop: %s against %s; a GPU loop run is "
                      "not a frame rate of the product" % (text(loops_a), text(loops_b)))
+    lat_a = a.get("frameLatencies", [OLD_FRAME_LATENCY])
+    lat_b = b.get("frameLatencies", [OLD_FRAME_LATENCY])
+    if len(set(lat_a) | set(lat_b)) > 1:
+        text = lambda values: "/".join(number_text(v) for v in values) or "-"
+        lines.append("warning: the records differ in frameLatency: %s against %s" % (
+            text(lat_a), text(lat_b)))
     return "\n".join(lines) or None
 
 
