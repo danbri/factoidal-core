@@ -78,7 +78,13 @@ local clone that is not pushed. Check again before you write that a part is miss
   `XMLHttpRequest`, CORS in the engine). Record and replay proxy: `tools/devproxy/`. HTTP
   code of the library: `L4Factoidal/HTTP/`, `L4Factoidal/Net/`.
 - A TLS implementation in BubblePopKit: not found.
-- Chrome debugger protocol, headless control, MCP served by the browser: not found. The
+- Remote control and debugging. WebDriver classic is in Lean (`L4Factoidal/WebDriver/`) behind
+  the `scriptSession` actions `webdriverStart` and `webdriver`; its only listener is the WPT
+  runner (`--dangerously-enable-webdriver-endpoint`). WebDriver BiDi is stage 1 in Lean with no
+  listener. No Chrome DevTools Protocol server and no MCP served by the browser. State, gaps and
+  stages, also for BubblePopView on the iPhone:
+  `docs/designissues/2026-12-03-remote-debugging-for-bubblepopview.md`
+  (https://github.com/danbri/factoidal-core/issues/1386). The
   `labs/demos/foafnaut/hub_*_check.mjs` files use the Chrome debugger protocol as a client, to
   drive headless Chrome against the Hub: that is test tooling. The WPT runner on
   `wip/wptserve` classifies WebDriver tests. The work is tracked in
@@ -788,6 +794,9 @@ https://github.com/danbri/factoidal-core/issues/1038).
   (2026-12-03): the path of one frame call by call, the profile of a render call and a script
   turn, findings, the design for animated transforms on the GPU, the plan
   (https://github.com/danbri/factoidal-core/issues/1381, frame path and frame budget gate).
+- [Remote debugging for BubblePopView](../../docs/designissues/2026-12-03-remote-debugging-for-bubblepopview.md)
+  (2026-12-03): what exists of WebDriver, BiDi, the DevTools protocol and timeline export, the gaps
+  for the webview case, stages (https://github.com/danbri/factoidal-core/issues/1386).
 - [Compositor layers on the GPU](../../docs/designissues/2026-12-03-gpu-compositor-layers.md)
   (2026-12-03): animated subtrees as textures, composed with a matrix and an opacity for each frame;
   design and stages; tracking https://github.com/danbri/factoidal-core/issues/1383 (compositor layers).

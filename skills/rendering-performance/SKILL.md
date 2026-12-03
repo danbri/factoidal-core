@@ -99,6 +99,14 @@ measurement task.
 9. **How will the phone report this stage?** Each stage writes its time and sizes to the frame record
    (owner, 2026-11-05: "we must eng for observability, perf, debugging and automatic ai optimization from
    beginning").
+10. **Which states does the page have, and what does a frame cost in each?** List them: first play, replay
+    by script, a timer that runs, a sound context that runs, a pointer that moves. For each state name
+    what asks the host for a script turn and how often, and what a turn costs when it changes nothing
+    (target: no layout). A turn that changes nothing must cost less than 1 ms. (2026-12-03, phone: the
+    first play had no turns and ran at 36 frames per second; with a running sound context the engine
+    asked for a turn each 25 ms and each turn computed a layout of 47 to 72 ms: 3 to 13 frames per
+    second. Each touch event cost 8 layouts, 1.6 to 2.0 s, because the page read a box after each
+    write of an inline `transform`. Frame path record, section 9.12.)
 
 ## Checklist 2: before a change lands
 
@@ -233,6 +241,11 @@ Page, viewport and scale, commit, machine, load, number of frames. Then p50, p95
 the share of frames over 16.7 ms and over 8.3 ms ([`perceived-performance`](../perceived-performance/SKILL.md)
 rules 1 to 4), with the counts beside them: data bytes at the worst frame, rows, script turns in a frame,
 instructions for each render call. Say which numbers are from Linux and which from the device.
+
+Name the state of the page for each number (first play, replay, sound on or off, touch or no touch), and
+give `turns` for each second beside the frame rate. A frame rate with no state named is for the state the
+run happened to be in. The page file is an input: give its SHA-256 (2026-12-03: two phone builds ran an
+older page file with no sound at load, and their frame rates were read as "with sound").
 
 ## Traps, each with its cost (2026-12-03)
 

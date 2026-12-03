@@ -1576,6 +1576,23 @@ Context for the owner's question "Can chrome/firefox do that remotely??" (coordi
 the owner's words): Chrome DevTools attaches to any Chrome DevTools Protocol server over WebSocket;
 Firefox's remote debugger speaks its own protocol, not Chrome's, and supports WebDriver BiDi.
 
+### Remote debugging applies to the webview case too (owner, 2026-12-03)
+
+Owner, 2026-12-03, verbatim: "Also consider looking at our implementation of remote debugging
+technologies (the chrome devtools protocol or w3c headless thing) for the browser. It ought to be
+applicable to webview usecases too."
+
+- BubblePopView (the iPhone host today, an embedded view later) gets the same Lean protocol layer
+  as the desktop browser (`L4Factoidal/WebDriver`: `Gate`, `Protocol`, `Page`, `BiDi`), not a
+  second one. Stage 0 has no listener: scripted WebDriver actions from a file, and a record for
+  each frame that `trace_to_perfetto.py` reads. Survey, gaps, stages and security rules:
+  `docs/designissues/2026-12-03-remote-debugging-for-bubblepopview.md`; tracking
+  https://github.com/danbri/factoidal-core/issues/1386 (BubblePopView: remote debugging and
+  automation).
+- Coordinator's reading, not the owner's words: a listener in the app (stage 1) is a new security
+  surface and waits for two owner decisions (the route from the Mac to the phone; the acceptance
+  of `Risk.webdriverEndpoint` for the iOS test app). Stage 0 does not wait.
+
 ### Never report upstream (owner, 2026-11-25)
 
 Owner, 2026-11-25, verbatim: "Nothing upstream. Sites are swamped with sloppy llm tickets. Never

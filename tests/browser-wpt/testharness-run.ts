@@ -98,6 +98,9 @@ const layoutImageHost=args.includes("--diagnostic-layout-images")
 // of the browser: off without this flag, on 127.0.0.1 only, behind a 128-bit secret the engine makes
 // (L4Factoidal.WebDriver.Gate; risk Risk.webdriverEndpoint in skills/lean-risk-flags). Nothing else starts it.
 const webdriverOn=args.includes("--dangerously-enable-webdriver-endpoint");
+// A listening endpoint is a security surface: the experimental code notice (CLAUDE.md) and a warning at start.
+if(webdriverOn)console.error("EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NOT CREATE PUBLIC SERVICES USING THIS WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW.\n"+
+  "Warning: --dangerously-enable-webdriver-endpoint is on: a WebDriver endpoint on 127.0.0.1 gives remote control of this browser to a process that has its secret.");
 // --dangerously-permit-audio: each page's start request has dangerouslyPermitAudio, so a real-time
 // AudioContext starts with no user activation (Lean's Risk.audioWithoutActivation), as Chrome's WPT
 // runs pass --autoplay-policy=no-user-gesture-required. Off, an AudioContext starts suspended and
