@@ -3821,6 +3821,26 @@ def withAnimated (request : JSON.Json) (overrides : List Rendering.Animation.Ove
   | .object fields => .object (fields.filter (·.1 != "animated") ++ [("animated", field)])
   | j => j
 
+/-- A render request's animated values from the compositor (`Animation.Compositor`): when the
+request gives `timelineMs` (the script clock of the frame, in ms) and the page's script
+session holds a snapshot that is of the page as it is (`Page.Host.compositorSnapshot`), the
+field `animated` is the values at that time (`Compositor.overridesAt`), in place of the
+request's (none: no field). Otherwise the request as it is. No script runs and no CSS text is
+read for it. -/
+def compositedRequest (held : WebScripts.Held) (request : JSON.Json) : JSON.Json :=
+  match request.field? "timelineMs", held.leanSession with
+  | some (.number n), some (_, s, _) =>
+    match n.toInt?, s.host.compositorSnapshot with
+    | some t, some snap =>
+      let ovs := Rendering.Animation.Compositor.overridesAt snap (Rendering.Animation.Fix.ofInt t)
+      match request with
+      | .object fields =>
+        let rest := fields.filter (·.1 != "animated")
+        if ovs.isEmpty then .object rest else withAnimated (.object rest) ovs
+      | j => j
+    | _, _ => request
+  | _, _ => request
+
 /-- The image store of the page whose script session starts with `request`, made ahead of
 its first layout (`WebRender.storeAhead`, for the tree and the images of the session's
 `layout` request, as `layOutDOMIn` reads them): none when the engine keeps it already, when
@@ -5043,6 +5063,15 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     | .ok (some a) => return a
     | .ok none => pure ()
     | .error x => throw x
+  -- a frame of a page whose animations the render composites: the values at its time
+  let request := if request.field? "timelineMs" |>.isSome then compositedRequest (← get).scripts request else request
+  -- the values a frame at `timelineMs` takes, for measurement (`tools/ios/replay-frame-loop.py`):
+  -- `composited` false when the engine holds no snapshot of the page as it is
+  if str request "op" == "compositorValues" then
+    let held := (← get).scripts
+    let snap := held.leanSession.bind fun (_, s, _) => s.host.compositorSnapshot
+    return ((JSON.Json.object [("composited",.bool snap.isSome),
+      ("animated",(request.field? "animated").getD (.array []))]).toString,#[])
   let op := str request "op" "render"
   if op == "bundledFonts" && str request "purpose" == "session" then
     let holds := (← get).holds

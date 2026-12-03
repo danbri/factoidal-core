@@ -1676,14 +1676,26 @@ def startLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (h
 /-- The same layout and animation sample that page reads get, requested for
 presentation even when no script read the layout. -/
 def presentationHost (host : Page.Host) : Page.Host :=
+  -- a page whose animations the render composites has no animation frames: the
+  -- presentation is its rendering update (`Host.catchUp`)
+  let host := if host.compositorOn then host.catchUp else host
   host.measured.1
 
 /-- A fresh layout wins over a second request at the same animation time. -/
 theorem presentationHost_fresh (host : Page.Host) (answers : Page.Answers)
     (kept : host.reads.kept = some (host.reads.version, answers))
-    (time : host.reads.keptNow = host.anim.now) :
-    presentationHost host = host :=
-  congrArg Prod.fst (Page.Host.measured_kept host answers kept (.inr time))
+    (time : host.reads.keptNow = host.anim.now) (hc : host.compositorOn = false) :
+    presentationHost host = host := by
+  simp only [presentationHost, hc]
+  exact congrArg Prod.fst (Page.Host.measured_kept host answers kept (.inr time))
+
+/-- The host's `compositor` flag of a presentation request (`Page.Host.compositorHost`): a
+host that computes each frame's animated values from the time (render field `timelineMs`)
+says so; one that stops saying so gets the animation frames again. -/
+def withCompositorHost (flag : Bool) (host : Page.Host) : Page.Host :=
+  if host.compositorHost == flag then host else
+  let host := { host with compositorHost := flag }
+  if !flag && L4Factoidal.Rendering.Animation.needsFrame host.anim then host.askAnimationFrame else host
 
 /-- A later action on the Lean engine's session (the actions of `act`). -/
 def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action : String) (request : JSON.Json) (id : Nat) (s : LeanJS.Session) (marks : Marks) :
@@ -1818,7 +1830,9 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
     | none => keep "scriptSession: resize needs width and height"
   | "presentation" =>
     let ms := (natField request "ms").getD 0
+    let flag := request.field? "compositor" == some (.bool true)
     runAll fun a =>
+      let a := {a with page := a.page.setHost (withCompositorHost flag a.page.host)}
       let a := e.flushMove (e.advance a ((e.loop a).clock + ms)).1
       {a with page := a.page.setHost (presentationHost a.page.host)}
   | "advance" =>

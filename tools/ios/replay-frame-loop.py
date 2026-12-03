@@ -92,6 +92,9 @@ def main():
                              "(two engines then get the same times, so --record outputs compare)")
     ap.add_argument("--full", choices=["yes", "no"], default="yes",
                     help="the presentation turn's full field (BubblePopView sends yes)")
+    ap.add_argument("--compositor", choices=["yes", "no"], default="yes",
+                    help="send the presentation turn's compositor field and the render's timelineMs "
+                         "(BubblePopView sends both); no: the engine's animation frames as before")
     args = ap.parse_args()
     if args.compare:
         return compare(*args.compare)
@@ -137,7 +140,8 @@ def main():
             advance = max(0, elapsed - clock)
             turn, presentation_ms = query(lib, session, b"", {
                 "op": "scriptSession", "action": "presentation", "session": script_session,
-                "ms": advance, "full": args.full == "yes", "zoomUnit": zoom}, width, height)
+                "ms": advance, "full": args.full == "yes", "zoomUnit": zoom,
+                **({"compositor": True} if args.compositor == "yes" else {})}, width, height)
             turn = turn or {}
             wake = turn.get("nextWake")
             clock = turn.get("clock", clock)
@@ -151,6 +155,8 @@ def main():
             request["animated"] = animated
         if commands is not None:
             request["commands"] = commands
+        if args.compositor == "yes" and script_session is not None:
+            request["timelineMs"] = elapsed
         recorded.append(request)
         header, sections, render_ms = render(lib, session, document, request, width, height)
         if first_presented is None and "dataSection" in header:

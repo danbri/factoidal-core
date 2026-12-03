@@ -117,13 +117,10 @@ def interval (p : Int) : List PK → Option (PK × PK)
     if b.offset ≤ p && b.offset < one && !rest.isEmpty then interval p (b :: rest) else some (a, b)
   | _ => none
 
-/-- §5.3.4: the effect value of `prop` at iteration progress `p`; none when the effect
-gives the property no value. -/
-def value (kfs : List Keyframe) (effectComposite : Composite) (prop : String) (kind : Value.Kind)
-    (p : Int) (underlying : Value) (compute : String → Option Value) (neutralEasing : Easing := .linear) :
-    Option Value :=
-  if !kfs.any (fun k => (k.props.lookup prop).isSome) then none else
-  let pks := propertyKeyframes kfs effectComposite prop compute neutralEasing
+/-- §5.3.4 steps 8 to 12 on property-specific keyframes already computed
+(`propertyKeyframes`): the effect value at iteration progress `p` over `underlying`. The
+compositor (`Engine.Compositor`) computes the keyframes once and calls this each frame. -/
+def valueOfPks (pks : List PK) (kind : Value.Kind) (p : Int) (underlying : Value) : Option Value :=
   let zeros := pks.filter (·.offset == 0)
   let ones := pks.filter (·.offset == one)
   if p < 0 && zeros.length > 1 then zeros.head?.map (resolved kind underlying)
@@ -133,6 +130,14 @@ def value (kfs : List Keyframe) (effectComposite : Composite) (prop : String) (k
     | some (a, b) =>
       let distance := (Fix.div (p - a.offset) (b.offset - a.offset)).getD 0
       some (Value.interpolate kind (resolved kind underlying a) (resolved kind underlying b) (a.easing.eval distance))
+
+/-- §5.3.4: the effect value of `prop` at iteration progress `p`; none when the effect
+gives the property no value. -/
+def value (kfs : List Keyframe) (effectComposite : Composite) (prop : String) (kind : Value.Kind)
+    (p : Int) (underlying : Value) (compute : String → Option Value) (neutralEasing : Easing := .linear) :
+    Option Value :=
+  if !kfs.any (fun k => (k.props.lookup prop).isSome) then none else
+  valueOfPks (propertyKeyframes kfs effectComposite prop compute neutralEasing) kind p underlying
 
 /-- The properties an effect animates, each once, in keyframe order. -/
 def properties (kfs : List Keyframe) : List String :=
@@ -168,7 +173,7 @@ theorem fromTo_zero (prop a b : String) (e : Easing) (kind : Value.Kind) (underl
   have h0 : (Fix.div 0 1000000000).getD 0 = 0 := by decide
   unfold value
   rw [fromTo_pks prop a b e va vb compute ha hb]
-  simp [fromTo, interval, resolved, h0, he, one, Fix.scale]
+  simp [valueOfPks, fromTo, interval, resolved, h0, he, one, Fix.scale]
 
 /-- Kind: effect value end point. Says: for the keyframes `from` and `to` of a property
 whose values compute, with any keyframe easing that maps 1 to 1, the effect value at
@@ -183,7 +188,7 @@ theorem fromTo_one (prop a b : String) (e : Easing) (kind : Value.Kind) (underly
   have h1 : (Fix.div 1000000000 1000000000).getD 0 = 1000000000 := by decide
   unfold value
   rw [fromTo_pks prop a b e va vb compute ha hb]
-  simp [fromTo, interval, resolved, h1, he', one, Fix.scale]
+  simp [valueOfPks, fromTo, interval, resolved, h1, he', one, Fix.scale]
 
 /-! ## Tests -/
 

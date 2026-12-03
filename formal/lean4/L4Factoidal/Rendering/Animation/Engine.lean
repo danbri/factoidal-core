@@ -521,6 +521,13 @@ def ordered (s : State) (keep : Nat → Bool := fun _ => true) : List (Nat × An
     | none => none
   live.mergeSort fun x y => orderLE (orderKey x.2) (orderKey y.2)
 
+/-- The text of an animated value for the cascade: a transform's matrices keep six
+significant digits (their small entries matter). -/
+def overrideText (property : String) (v : Value) : String :=
+  if kindOf property == .transformList then Value.toTextPrecise v
+  else if lineWidth property then Value.toText (Value.snapWidths v)
+  else if nonNegativeList property then Value.toText (v.map Value.clampTok0) else Value.toText v
+
 /-- Web Animations 1 §5.4.2 the effect stack: each animation in composite order gives
 the value of each property of its keyframes at its progress, over the value below it
 (the computed style without animations at the bottom). The answer is the top of each
@@ -550,12 +557,7 @@ def overridesWhere (s : State) (ac : Access) (keep : Nat → Bool) : List Overri
         stack := stack.insert (e, property) (v, isCssTransition a.origin)
       | none => pure ()
   return keys.toList.filterMap fun k =>
-    (stack[k]?).map fun (v, t) =>
-      -- a transform's matrices keep six significant digits (their small entries matter)
-      { node := k.1, property := k.2, transition := t,
-        value := if kindOf k.2 == .transformList then Value.toTextPrecise v
-          else if lineWidth k.2 then Value.toText (Value.snapWidths v)
-          else if nonNegativeList k.2 then Value.toText (v.map Value.clampTok0) else Value.toText v }
+    (stack[k]?).map fun (v, t) => { node := k.1, property := k.2, transition := t, value := overrideText k.2 v }
 
 /-! ## Replaced animations (Web Animations 1 §5.5)
 
@@ -834,6 +836,138 @@ theorem needsFrame_out (s : State) (a : AnimRec) (h : a ∈ s.anims) (ho : a.pla
   right
   exact Array.any_eq_true'.mpr ⟨a, h, by simp [ho]⟩
 
+
+/-! ## The compositor snapshot
+
+On a page whose animations are all CSS animations and transitions of `transform` and
+`opacity`, and whose scripts can not observe an animation frame (`compositorEligible`),
+the animated values are a function of the timeline time alone until the next script
+turn. `Compositor.snapshot` takes, once, everything of `overridesWhere` that does not
+depend on the time: the animations in composite order, each animated property's
+keyframes with their computed values (`Effect.propertyKeyframes`, with the same
+`compute` and `withCurrentColor`), the underlying value, the timing and the player.
+`Compositor.overridesAt` then gives the effect stacks at any time with no CSS parse and
+no call to the page. The render uses it in place of a script turn for each frame
+(`WebDocument`, request field `timelineMs`). Record:
+docs/designissues/2026-12-03-css-compositor.md. -/
+
+namespace Compositor
+
+/-- One animated property of one animation. -/
+structure PropPart where
+  property : String
+  kind : Value.Kind
+  /-- The computed style without animations; none for a property the engine does not
+  compute (not animated). -/
+  base : Option Value
+  pks : List Effect.PK
+  deriving Inhabited
+
+/-- One animation of the effect stacks, in composite order. -/
+structure Part where
+  node : Nat
+  timing : Timing
+  player : Player
+  timeline : Bool
+  transition : Bool
+  props : List PropPart
+  deriving Inhabited
+
+structure Snapshot where
+  parts : List Part := []
+  deriving Inhabited
+
+/-- What `overridesWhere s ac keep` reads of `s` and `ac` that does not depend on the
+timeline time. -/
+def snapshot (s : State) (ac : Access) (keep : Nat → Bool := fun _ => true) : Snapshot :=
+  { parts := (ordered s (fun t => ac.connected t && keep t)).filterMap fun (_, a) => do
+      let eff ← s.effectOf a
+      let e ← eff.target
+      let props := (Effect.properties eff.keyframes).filterMap fun property =>
+        if !animatable property then none else
+        let compute := fun (text : String) =>
+          (ac.compute e property text).map fun t => withCurrentColor ac e property (Value.parse t)
+        some { property, kind := kindOf property,
+               base := (ac.base e property).map fun t => withCurrentColor ac e property (Value.parse t),
+               pks := Effect.propertyKeyframes eff.keyframes eff.composite property compute eff.neutralEasing }
+      pure { node := e, timing := eff.timing, player := a.player, timeline := a.timeline,
+             transition := isCssTransition a.origin, props } }
+
+/-- The progress of a part's effect at timeline time `now` (`State.progressOf`). -/
+def Part.progressAt (pt : Part) (now : Int) : Option Int :=
+  pt.timing.progress (pt.player.currentTime (if pt.timeline then some now else none)) (pt.player.rate < 0)
+
+/-- The effect stacks at timeline time `now`, as `overridesWhere` gives them at a state
+whose time is `now` (checked by the tests below and by the frame replay; not proved). -/
+def overridesAt (snap : Snapshot) (now : Int) : List Override := Id.run do
+  let mut stack : Std.HashMap (Nat × String) (Value × Bool) := {}
+  let mut keys : Array (Nat × String) := #[]
+  for pt in snap.parts do
+    let some p := pt.progressAt now | continue
+    let e := pt.node
+    for pr in pt.props do
+      let underlying : Value ← match stack[(e, pr.property)]? with
+        | some (v, _) => pure v
+        | none =>
+          let some b := pr.base | continue
+          pure b
+      match Effect.valueOfPks pr.pks pr.kind p underlying with
+      | some v =>
+        if !stack.contains (e, pr.property) then keys := keys.push (e, pr.property)
+        stack := stack.insert (e, pr.property) (v, pt.transition)
+      | none => pure ()
+  return keys.toList.filterMap fun k =>
+    (stack[k]?).map fun (v, t) => { node := k.1, property := k.2, transition := t, value := overrideText k.2 v }
+
+end Compositor
+
+/-- The properties a compositor frame may animate: those painted with no layout of the
+other elements. -/
+def compositorProperties : List String := ["transform", "opacity"]
+
+/-- Kind: definition (a policy, not a theorem).
+Says: true when every animation of the page is a CSS animation or a CSS transition (none
+made by a script), none waits for a play or pause task, none holds acts for a script
+object (a promise to settle), every live one has had its events looked for, no event
+waits for the page, every animatable property they animate is `transform` or `opacity`,
+and `listens` (a script listens for an animation or transition event) is false. Then a
+frame changes nothing that a script can observe without a turn of its own, and the
+render may compute the animated values from the time (`Compositor.overridesAt`) with no
+script turn.
+Does not say: that the page's scripts never read an animated value (a layout read in a
+script turn still gets them, from the measure); that the composited values equal those a
+turn would give (checked by test, not proved); anything of SVG animation elements or of
+script `requestAnimationFrame` (the page's own frames are asked for as before). -/
+def compositorEligible (s : State) (listens : Bool) : Bool :=
+  !listens && s.events.isEmpty && s.anims.all fun a =>
+    a.player.out.isEmpty &&
+    (if a.dead then a.phase == .idle
+     else
+      a.origin != .script && a.player.pending == .none &&
+      !(a.phase == .idle && (a.player.currentTime (s.tl a)).isSome) &&
+      (match a.origin with
+        | .cssTransition p => !animatable p || compositorProperties.contains p
+        | _ => true) &&
+      (match s.effectOf a with
+        | some eff => (Effect.properties eff.keyframes).all fun p => !animatable p || compositorProperties.contains p
+        | none => true))
+
+/-- Kind: property. Says: a page with a script that listens for animation events is
+never composited. Does not say: anything of a page with no such listener. -/
+theorem compositorEligible_listens (s : State) : compositorEligible s true = false := by
+  simp [compositorEligible]
+
+/-- Whether the page needs an animation frame for its animations when the render can
+composite them: as `needsFrame`, except that an eligible page needs none. -/
+def wantsFrame (s : State) (listens : Bool) : Bool :=
+  needsFrame s && !compositorEligible s listens
+
+/-- Kind: property (behaviour unchanged where the compositor does not apply). Says: on a
+page that is not eligible, `wantsFrame` is `needsFrame`. -/
+theorem wantsFrame_not_eligible (s : State) (listens : Bool) (h : compositorEligible s listens = false) :
+    wantsFrame s listens = needsFrame s := by
+  simp [wantsFrame, h]
+
 /-! ## Tests: the three paths of css/support/interpolation-testcommon.js -/
 
 private def acOf (styles : List (Nat × List (String × String))) (decls : List (Nat × List (String × String)))
@@ -968,5 +1102,49 @@ private def taken (s : State) : State :=
 private def sA0 : State := tick (styleChange {} acA)
 #guard sA0.events.toList.map (fun e => (e.type, e.name, e.elapsed)) == [("animationstart", "a1", Fix.ofInt 50000)]
 #guard ((tick { sA0 with events := #[] } (fun _ => false)).events.toList.map (·.type)) == ["animationcancel"]
+
+
+/-! ## Tests: the compositor snapshot against `overridesWhere`
+
+Differential: for each state, at its own time and at later times, the values of the
+snapshot (`Compositor.overridesAt`) equal the effect stacks of the state at that time
+(`overridesWhere`). A test, not a proof. -/
+
+/-- The snapshot of `s` gives at time `t` what `overridesWhere` gives at time `t`. -/
+private def sameAt (s : State) (ac : Access) (t : Int) : Bool :=
+  Compositor.overridesAt (Compositor.snapshot s ac) t == overridesWhere { s with now := t } ac (fun _ => true)
+
+private def sameOver (s : State) (ac : Access) (times : List Int) : Bool :=
+  times.all fun t => sameAt s ac (Fix.ofInt t)
+
+#guard sameOver sTwo acTwo [0, 1, 999, 25000, 50000, 99999, 150000]
+#guard sameOver (styleChange {} acA) acA [0, 1000, 49999, 50000, 120000]
+#guard sameOver (styleChange {} acN) acN [0, 3000, 60000]
+#guard sameOver (styleChange {} acT) acT [0, 10000, 49000, 51000, 200000]
+#guard sameOver sE1 acE [1000, 1500, 1999, 2000, 2500]
+#guard sameOver (styleChange {} acD) acD [0, 10, 60000]
+-- (overridesAt at the state's own time is `overrides`)
+#guard Compositor.overridesAt (Compositor.snapshot sTwo acTwo) sTwo.now == overrides sTwo acTwo
+
+-- transform and opacity, stacked on one element, two animations, three keyframes, an
+-- infinite alternate animation and one with a delay
+private def acX : Access := acOf [(4, [("transform", "none"), ("opacity", "1")])]
+  [(4, [("animation-name", "spin, fade"), ("animation-duration", "2s, 1s"), ("animation-delay", "0s, 500ms"),
+        ("animation-iteration-count", "infinite, 1"), ("animation-direction", "alternate, normal"),
+        ("animation-timing-function", "ease-in-out, steps(4, end)"), ("animation-fill-mode", "none, both")])]
+  ("@keyframes spin {0% {transform: translateX(0px) rotate(0deg)} 40% {transform: translateX(30px) rotate(45deg)} " ++
+   "100% {transform: translateX(100px) rotate(90deg)}} @keyframes fade {from {opacity: 0.2} to {opacity: 0.9; transform: scale(2)}}")
+private def sX : State := tick (styleChange {} acX)
+#guard (overrides sX acX).length == 2
+#guard sameOver sX acX [0, 1, 250, 499, 500, 777, 1000, 1499, 1500, 1501, 2000, 2345, 3999, 4000, 7777]
+-- eligible once ticked and the events taken; not with a listener, not with a script
+-- animation, not with `width`, not before the first frame
+#guard compositorEligible (taken sX) false
+#guard !compositorEligible (taken sX) true
+#guard !compositorEligible sX false
+#guard !compositorEligible (styleChange {} acX) false
+#guard !compositorEligible (taken (tick (styleChange {} acA))) false
+#guard !compositorEligible { taken sX with anims := (taken sX).anims.push {} } false
+#guard needsFrame (taken sX) && !wantsFrame (taken sX) false && wantsFrame (taken sX) true
 
 end L4Factoidal.Rendering.Animation
