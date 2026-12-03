@@ -128,7 +128,7 @@ jobs:
           set -euo pipefail
           ulimit -v 8388608
           sha256sum --check "$RUNNER_TEMP/ordered/binary.sha256"
-          git hash-object evm-cleanroom/EVMCleanroom/OrderedCommitmentTestCLI.lean evm-cleanroom/scripts/witness/{beacon-prelude-request.py,stateful-replay-request.py,check-native-beacon-prelude.mjs} | tee -a "$RUNNER_TEMP/ordered/source.txt"
+          git hash-object evm-cleanroom/EVMCleanroom/OrderedCommitmentTestCLI.lean evm-cleanroom/scripts/witness/{beacon-prelude-request.py,stateful-replay-request.py,signed-replay-request.py,check-native-beacon-prelude.mjs} | tee -a "$RUNNER_TEMP/ordered/source.txt"
           node evm-cleanroom/scripts/witness/check-native-beacon-prelude.mjs "$PWD/evm-cleanroom/.lake/build/bin/evm-ordered-commitment-test" | tee "$RUNNER_TEMP/ordered/beacon-prelude.json"
           sha256sum --check "$RUNNER_TEMP/ordered/binary.sha256"
       - name: Observe EIP-4788 getter output in the signed transaction receipt
