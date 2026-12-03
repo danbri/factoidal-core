@@ -436,6 +436,9 @@ def instruction_metrics(lib_path, recording, page, info, patterns, workdir):
         return {}, {k: reason for k in ("instructionsPerRenderCall", "instructionsPerRepeatedCall",
                                         "instructionsPerPresentationTurn")}
     workdir = Path(workdir)
+    # The callgrind jobs run in WORKDIR: a relative library path would not resolve there, and the
+    # job ends before its warm-up (seen 2026-12-03 with --lib labs/demos/...).
+    lib_path = Path(lib_path).resolve()
     rec_path = workdir / "recording.json"
     workdir.mkdir(parents=True, exist_ok=True)
     rec_path.write_text(json.dumps(recording))
