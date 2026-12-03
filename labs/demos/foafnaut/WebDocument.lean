@@ -5015,7 +5015,8 @@ def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Js
       | some (.number n) => n.toNat?.getD 16384
       | _ => 16384
     | _ => 16384
-  let input : WebLayers.Input := { scene := laid.scene, plan := laid.paint, values := values,
+  let input : WebLayers.Input := {
+    scene := laid.scene, plan := laid.paint, values := values,
     serial := laid.serial, width := width, height := height,
     deviceScale := Float.ofNat (zoomUnit request) / 100, hostHas := hostHas, shaders := shaders,
     maxDim := maxDim, marks := marks, cpu := request.field? "compositeCpu" == some (.bool true) }
