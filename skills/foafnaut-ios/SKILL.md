@@ -9,6 +9,10 @@ Tracking: [core issue 1337](https://github.com/danbri/factoidal-core/issues/1337
 
 Read [`skills/foafnaut/AGENT-BRIEF.md`](../foafnaut/AGENT-BRIEF.md), [`skills/foafnaut/SKILL.md`](../foafnaut/SKILL.md), and [`skills/local-lean-rules/SKILL.md`](../local-lean-rules/SKILL.md) first. Follow the repository's shared-Mac build lock and disk rules. Never run a Lake command outside `formal/lean4/`.
 
+## Goal (owner, 2026-12-03)
+
+The whole Foafnaut browser on iOS and iPadOS is a major goal. Owner, verbatim: "YES, entire Foafnaut browser running on iOS and iPadOS is (and was) always a MAJOR GOAL." The ident animation app (BubblePopView with one bundled page) is the first experimental app. Its purposes: to find the problems of Apple's developer tools and developer program, and to make iOS builds part of the regular routine. Mobile is touch-first and is not the desktop browser with functions removed. Motion must be fluid, and a result for a phone reports heat and energy with the frame times. Both owner statements in full: `CLAUDE.md`, "Foafnaut on iOS and iPadOS is a major goal".
+
 ## Boundary
 
 BubblePopKit decides how web content is parsed, routed, laid out, hit-tested and executed. BubblePopJS and BubblePopWASM execute page code. UIKit owns the application and view lifecycle, forwards user input, supplies the viewport and presents output from the engine. The host must not add browser policy or draw page content itself.
@@ -115,7 +119,7 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
 5. **Background commands on the Mac stop at 30 minutes.** A full `build-web-render.sh --native`
    plus the iOS compile of all 706 C files (11 minutes at `-O2`, 6 jobs) does not fit. Compile again
    for iOS only the C files newer than their objects of the last device build, and keep the rest
-   (`/private/tmp/ios-o2/ios-inc.py` on 2026-12-03: 60 files in 58 s).
+   (`tools/ios/build-device.sh engine` does this; 60 files took 58 s on 2026-12-03).
 6. **A page with percentage height on `html` and `body`** draws its full-height SVG short, and a
    tap lands on the HTML element
    ([core issue 1368](https://github.com/danbri/factoidal-core/issues/1368)). Page copies used on
@@ -130,6 +134,8 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
 
 ## Speed work
 
+Checklist for any change to the frame path, the host frame loop or the device build: [`rendering-performance`](../rendering-performance/SKILL.md) (its "Checklist 3: on a device" is for this host). Tracking: [core issue 1381](https://github.com/danbri/factoidal-core/issues/1381) (frame path, 60 to 90 Hz, frame budget gate).
+
 Read [`docs/designissues/2026-12-03-bubblepopview-frame-path.md`](../../docs/designissues/2026-12-03-bubblepopview-frame-path.md) first: the path of one frame call by call, where the time goes, and the plan in order of measured gain. The engine's share of a frame is measured on Linux with no Xcode:
 
 ```sh
@@ -139,8 +145,10 @@ python3 tools/ios/perf/scene-stats.py LIB REC 150 210            # primitives, r
 tools/ios/perf/callgrind-render.sh LIB REC 205 215 8 OUTDIR      # instructions of 8 render calls
 ```
 
-Traps of that record: a shape with `opacity:0` or off the canvas was still compiled and sent in every frame (finding 4.1); every Nat to Float conversion of Lean 4.33.1 parses a 16-digit literal (finding 4.2); the phone's "render ms" includes the wait for the drawable.
+Traps of that record: a shape with `opacity:0` or off the canvas was still compiled and sent in every frame (finding 4.1); a render module without `import L4Factoidal.Prim.FloatOfNat` parses a 16-digit literal in every Nat to Float conversion (finding 4.2); the phone's "render ms" includes the wait for the drawable; the phone build had lower optimisation levels than the Linux build that was profiled, and its Lean core had no `-ffp-contract=off` (finding 4.5).
+
+The device build is one script: `tools/ios/build-device.sh` (helper `tools/ios/build_device_lib.py`, test `python3 tools/ios/test_build_device.py`, which runs on Linux). **Status on 2026-12-03: the steps `runtime` (35 files), `libuv`, `core-c`, `core` (907 files: 862 of Lean core and 45 of Std.Time, about 4 minutes) and `engine` (706 files, about 12 minutes with 6 jobs) ran on a Mac for `--sdk iphoneos`. The steps `fetch`, `inputs`, `app`, `install` and `console` are not yet run on a Mac, and no step is run for `--sdk iphonesimulator`.** Do not call a step proven until it has run on a Mac. The `engine` step with `--audio device` needs the iOS audio sink (`formal/lean4/ffi/audio_sink.c` of `main` from commit ef0582406); an older tree has the macOS-only sink and fails with `'CoreAudio/CoreAudio.h' file not found`. Steps: `fetch core-c runtime libuv core engine inputs app install console`; `all` runs the build steps. Each step can be run again and compiles only the files whose source or command line changed. All C that Lean generates, and the hand-written C of the engine, is compiled with `-O3 -DNDEBUG -fwrapv -ffp-contract=off`; the runtime C++ with `-O3 -DNDEBUG -ffp-contract=off`; the flags are defined in one function (`flag_groups`). `BUBBLEPOP_OPT` lowers the level for a quick-check build only; such a build gives no speed number. `--print-commands` prints every command and runs nothing. How to use it: `tools/ios/signing/README.md`. The six scripts of 2026-12-02 and 2026-12-03 were on one Mac in `/private/tmp` (runtime at `-O2`, Init and Std at `-O1` with no `-fwrapv`); they are replaced by this script (item 6 of https://github.com/danbri/factoidal-core/issues/1381, frame path).
 
 ## Evidence record
 
-See [`docs/20261201-ios-bubblepopview.md`](../../docs/20261201-ios-bubblepopview.md) for the dated build record and limits. It is linked to [core issue 1337](https://github.com/danbri/factoidal-core/issues/1337). No browser rendering, touch handling, network request or physical-device browser session has been verified yet.
+See [`docs/20261201-ios-bubblepopview.md`](../../docs/20261201-ios-bubblepopview.md) for the dated build record and limits. It is linked to [core issue 1337](https://github.com/danbri/factoidal-core/issues/1337). State on 2026-12-03: BubblePopView draws the bundled ident page (CSS and SVG animation) on a physical iPhone, at a frame rate far below the display rate ([core issue 1381](https://github.com/danbri/factoidal-core/issues/1381)). Not verified on a device: sound, touch input, scrolling, link activation, a network request, tabs.

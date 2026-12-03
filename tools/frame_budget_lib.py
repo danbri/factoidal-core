@@ -1,0 +1,682 @@
+"""Library of tools/frame-budget.py: the frame loop, the scene decoder, the callgrind jobs, the
+static audit counts and the budget comparison. See the docstring of tools/frame-budget.py for
+what each metric is and which finding of docs/designissues/2026-12-03-bubblepopview-frame-path.md
+it catches.
+
+Nothing here builds Lean or the engine. The engine is a library that the caller built.
+"""
+import ctypes
+import importlib.util
+import json
+import math
+import os
+import re
+import shutil
+import statistics
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from array import array
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+ENGINE_FRAMES = (16.7, 11.1, 8.3)   # milliseconds: 60, 90 and 120 Hz frame budgets
+
+# --------------------------------------------------------------------------------------------
+# Engine calls: the same calls as tools/ios/replay-frame-loop.py
+# --------------------------------------------------------------------------------------------
+
+
+def replay_module():
+    """tools/ios/replay-frame-loop.py, imported by path (its file name has a hyphen)."""
+    spec = importlib.util.spec_from_file_location("replay_frame_loop", REPO / "tools/ios/replay-frame-loop.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def split_packet(packet):
+    """A binary frame packet: three u32 (total, head JSON length, section count), the section
+    lengths, the head JSON, then the sections, each padded to 4 bytes (as in replay-frame-loop.py,
+    `render_raw`). Returns (head, sections)."""
+    total, json_len, count = struct.unpack_from("<III", packet, 0)
+    lengths = struct.unpack_from("<%dI" % count, packet, 12)
+    cursor = 12 + 4 * count
+    head = json.loads(packet[cursor:cursor + json_len])
+    cursor += json_len
+    sections = []
+    for n in lengths:
+        sections.append(packet[cursor:cursor + n])
+        cursor += n + (4 - n % 4) % 4
+    return head, sections
+
+
+def render_packet(lib, session, html, request, width, height):
+    """One binary render call. Returns (packet bytes, milliseconds)."""
+    length = ctypes.c_uint32(0)
+    t = time.perf_counter()
+    ptr = lib.web_session_call_bin(session, html, json.dumps(request).encode(), width, height,
+                                   ctypes.byref(length))
+    ms = (time.perf_counter() - t) * 1e3
+    if not ptr:
+        raise RuntimeError("engine returned no frame packet")
+    packet = ctypes.string_at(ptr, length.value)
+    lib.web_render_free(ptr)
+    return packet, ms
+
+
+# --------------------------------------------------------------------------------------------
+# Scene decoder
+# --------------------------------------------------------------------------------------------
+
+TAG_RECT, TAG_CIRCLE, TAG_ELLIPSE, TAG_LINE, TAG_POLYGON, TAG_PATH = 1, 2, 3, 4, 5, 6
+
+
+def decode_records(data):
+    """Decode the data section of a frame packet (a sequence of binary32 floats, 4 to a row).
+
+    Layout, from labs/demos/foafnaut/SVG.lean: `Scene.data` (line 3146) is 8 floats (the
+    mapping: sx, sy, tx, ty, minX, minY, viewportWidth, viewportHeight), then one record for
+    each primitive (`Primitive.rows`, line 3076). A record is, in rows of 4 floats:
+      row 0       `geometryRows` (line 2911): the primitive's bounds in its OWN space, before its
+                  transform: rect x y w h; circle cx cy r 0; ellipse cx cy rx ry; line x1 y1 x2 y2;
+                  polygon and path: x0 y0 x1 y1 (the box of the points)
+      row 1       tag (1 rect, 2 circle, 3 ellipse, 4 line, 5 polygon, 6 path), count, even-odd
+                  flag, header mode code (`Primitive.fixedRows`, line 3012; `Primitive.headerModeCode`, line 2994): the code is
+                  `clips * 4 + (2 when a transform follows) + cap bit` (`headerModeCode`)
+      row 2, 3    fill and stroke, rgba, with alpha already multiplied in (`resolved`, line 2877)
+      row 4       stroke width, EFFECTIVE OPACITY (`Primitive.effectiveOpacity`, line 2922: 0 when
+                  the transform is singular, the style is not visible, or the opacity is 0),
+                  dash piece count, dash flag
+      then        shape rows (path: `count` edges; polygon: (count+1)/2 rows), 5 rows for each
+                  dash piece, 2 rows of the INVERSE transform (a c e 0 / b d f 0) when the
+                  header says so, 3 rows for each clip
+    The row count is `Primitive.rowCount` (line 3081) = `BackendPrimitive.storageRows` (line 1915).
+
+    Returns (mapping, records, rows_left). `rows_left` is the number of rows after the last
+    record that was read: 0 when the section is understood. A record that does not parse
+    stops the decoder."""
+    rows = len(data) // 4
+    mapping = tuple(data[0:8])
+    records = []
+    base = 2
+    while base + 5 <= rows:
+        i = base * 4
+        try:
+            tag, count, hw = int(data[i + 4]), int(data[i + 5]), int(data[i + 7])
+            dash = int(data[i + 16 + 2])
+        except (ValueError, OverflowError):
+            break
+        if not 1 <= tag <= 6 or dash < 0 or count < 0 or hw < 0:
+            break
+        shape = count if tag == TAG_PATH else (count + 1) // 2 if tag == TAG_POLYGON else 0
+        has_affine = hw % 4 >= 2
+        clips = hw // 4
+        n = 5 + shape + 5 * dash + (2 if has_affine else 0) + 3 * clips
+        if base + n > rows:
+            break
+        affine = None
+        if has_affine:
+            t = (base + 5 + shape + 5 * dash) * 4
+            affine = (data[t], data[t + 4], data[t + 1], data[t + 5], data[t + 2], data[t + 6])  # a b c d e f
+        records.append({
+            "row": base, "rows": n, "tag": tag, "bounds": tuple(data[i:i + 4]),
+            "stroke": tuple(data[i + 12:i + 16]), "strokeWidth": data[i + 16],
+            "opacity": data[i + 17], "inverse": affine,
+        })
+        base += n
+    return mapping, records, rows - base
+
+
+def local_box(record):
+    """x0, y0, x1, y1 of a record's bounds in the primitive's own space (the box that
+    `Primitive.screenBox`, SVG.lean line 3460, starts from)."""
+    a, b, c, d = record["bounds"]
+    tag = record["tag"]
+    if tag == TAG_RECT:
+        return min(a, a + c), min(b, b + d), max(a, a + c), max(b, b + d)
+    if tag == TAG_CIRCLE:
+        return a - c, b - c, a + c, b + c
+    if tag == TAG_ELLIPSE:
+        return a - c, b - d, a + c, b + d
+    if tag == TAG_LINE:
+        return min(a, c), min(b, d), max(a, c), max(b, d)
+    return a, b, c, d
+
+
+def device_box(mapping, record):
+    """The box of a primitive in device pixels, or None when it cannot be found.
+
+    Space of row 0: the primitive's own user space, before its transform. The record holds the
+    INVERSE of the primitive's transform; the forward transform is its inverse, and the pixel is
+    `((world - min) * s + t)` with the mapping of the first 8 floats. This is what
+    `Primitive.screenBox` does (SVG.lean line 3478: `p.transform.apply`, then
+    `(w.1-m.minX)*m.sx+m.tx`). The box is widened by 5 stroke widths plus 1 for a stroked
+    primitive (the Lean margin is `max 2 (miterLimit/2) * width + 1`; the miter limit is not in
+    the record, 5 is larger than the default of 4 and keeps a stroke from being missed)."""
+    sx, sy, tx, ty, min_x, min_y = mapping[:6]
+    x0, y0, x1, y1 = local_box(record)
+    pad = 5 * record["strokeWidth"] + 1 if record["stroke"][3] != 0 else 0
+    corners = [(x0 - pad, y0 - pad), (x1 + pad, y0 - pad), (x0 - pad, y1 + pad), (x1 + pad, y1 + pad)]
+    inv = record["inverse"]
+    if inv is not None:
+        a, b, c, d, e, f = inv
+        det = a * d - b * c
+        if det == 0 or not math.isfinite(det):
+            return None
+        # forward = the inverse of the stored matrix
+        fa, fb, fc, fd = d / det, -b / det, -c / det, a / det
+        fe = (c * f - d * e) / det
+        ff = (b * e - a * f) / det
+        pts = [(fa * x + fc * y + fe, fb * x + fd * y + ff) for x, y in corners]
+    else:
+        pts = corners
+    pixels = [((x - min_x) * sx + tx, (y - min_y) * sy + ty) for x, y in pts]
+    if not all(math.isfinite(v) for p in pixels for v in p):
+        return None
+    xs, ys = [p[0] for p in pixels], [p[1] for p in pixels]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def scene_stats(data_bytes, tiles_bytes, width, height):
+    """Everything the gate reads from one frame's data and tile sections."""
+    data = array("f")
+    data.frombytes(data_bytes[:len(data_bytes) // 4 * 4])
+    mapping, records, rows_left = decode_records(data)
+    invisible = sum(r["rows"] for r in records if r["opacity"] == 0)
+    off_canvas = 0
+    for r in records:
+        box = device_box(mapping, r)
+        if box is not None and (box[2] < 0 or box[0] > width or box[3] < 0 or box[1] > height):
+            off_canvas += r["rows"]
+    out = {"rows": len(data) // 4, "primitives": len(records), "rowsLeft": rows_left,
+           "invisibleRows": invisible, "offCanvasRows": off_canvas}
+    out.update(tile_stats(tiles_bytes))
+    return out
+
+
+def tile_stats(tiles_bytes):
+    """Items listed in each tile. Words: tile size, tiles across, tiles down, then the offsets of
+    the lists of the tiles (tiles + 1 values); the difference of two offsets is the item count
+    (as in tools/ios/perf/scene-stats.py)."""
+    words = struct.unpack("<%dI" % (len(tiles_bytes) // 4), tiles_bytes[:len(tiles_bytes) // 4 * 4])
+    if len(words) < 4:
+        return {"tileItemsMax": 0, "tileItemsP90": 0, "tiles": 0}
+    across, down = words[1], words[2]
+    count = across * down
+    offsets = words[3:4 + count]
+    items = [offsets[i + 1] - offsets[i] for i in range(count)]
+    if not items:
+        return {"tileItemsMax": 0, "tileItemsP90": 0, "tiles": 0}
+    ordered = sorted(items)
+    return {"tileItemsMax": max(items), "tileItemsP90": ordered[int(count * 0.9)], "tiles": count}
+
+
+# --------------------------------------------------------------------------------------------
+# The frame loop
+# --------------------------------------------------------------------------------------------
+
+
+def percentile(values, q):
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, int(len(ordered) * q))]
+
+
+def run_page(lib, page, root=REPO):
+    """Run the frame loop of one page: the same calls in the same order as
+    tools/ios/replay-frame-loop.py with a fixed `step` (script session start, a presentation turn
+    when the clock reaches `nextWake`, one binary render request for each frame). Returns
+    (metrics, reported, recording). `recording` is the document `callgrind-loop.py` reads."""
+    replay = replay_module()
+    html_path = (Path(root) / page["html"]).resolve()
+    document = html_path.read_bytes()
+    pw, ph = (int(x) for x in page["points"].split("x"))
+    scale = page["scale"]
+    width, height = int(-(-pw * scale // 1)), int(-(-ph * scale // 1))
+    zoom = int(round(scale * 100))
+    step, frames_n = page["step"], page["frames"]
+    samples = set(page["sampleFrames"])
+
+    session = lib.web_session_new()
+    if not session:
+        raise RuntimeError("engine did not start")
+    start, _ = replay.query(lib, session, document, {
+        "op": "scriptSession", "action": "start", "engine": "bubblepop", "url": "about:blank",
+        "width": width, "height": height, "zoomUnit": zoom}, width, height)
+    start = start or {}
+    script_session = start.get("session")
+    commands = start.get("commands")
+    clock = start.get("clock", 0) or 0
+    initial_clock = clock
+    wake = None
+    animated = None
+    turns = 0
+    requests, frames = [], []
+    sampled = []
+    for index in range(frames_n):
+        now = index * step
+        elapsed = now + initial_clock
+        presentation_ms = 0.0
+        if script_session is not None and (index == 0 or (wake is not None and elapsed >= wake)):
+            advance = max(0, elapsed - clock)
+            turn, presentation_ms = replay.query(lib, session, b"", {
+                "op": "scriptSession", "action": "presentation", "session": script_session,
+                "ms": advance, "full": True, "zoomUnit": zoom}, width, height)
+            turn = turn or {}
+            turns += 1
+            wake = turn.get("nextWake")
+            clock = turn.get("clock", clock)
+            if isinstance(turn.get("animated"), list):
+                animated = turn["animated"]
+            if isinstance(turn.get("commands"), list):
+                commands = turn["commands"]
+        request = {"cpu": False, "nativeAnimation": True, "animationTime": now,
+                   "checks": False, "zoomUnit": zoom}
+        if animated is not None:
+            request["animated"] = animated
+        if commands is not None:
+            request["commands"] = commands
+        requests.append(request)
+        packet, render_ms = render_packet(lib, session, document, request, width, height)
+        head, sections = split_packet(packet)
+        if head.get("error") and index == 0:
+            lib.web_session_free(session)
+            raise RuntimeError("engine error in frame 0: %s" % head["error"])
+        data_bytes = len(sections[head["dataSection"]]) if "dataSection" in head else 0
+        tile_bytes = len(sections[head["tilesSection"]]) if "tilesSection" in head else 0
+        frames.append({"dataBytes": data_bytes, "tileBytes": tile_bytes, "packetBytes": len(packet),
+                       "renderMs": render_ms, "presentationMs": presentation_ms})
+        if index in samples and "dataSection" in head:
+            stats = scene_stats(sections[head["dataSection"]], sections[head["tilesSection"]],
+                                head.get("width", width), head.get("height", height))
+            stats["frame"] = index
+            sampled.append(stats)
+    lib.web_session_free(session)
+
+    metrics = {
+        "dataBytesMax": max(f["dataBytes"] for f in frames),
+        "tileBytesMax": max(f["tileBytes"] for f in frames),
+        "packetBytesMax": max(f["packetBytes"] for f in frames),
+        "rowsMax": max(f["dataBytes"] for f in frames) // 16,
+        "presentationTurns": turns,
+        "turnsPerFrame": round(turns / len(frames), 4),
+    }
+    notrun = {}
+    if sampled:
+        metrics["invisibleRowsMax"] = max(s["invisibleRows"] for s in sampled)
+        metrics["offCanvasRowsMax"] = max(s["offCanvasRows"] for s in sampled)
+        metrics["tileItemsMax"] = max(s["tileItemsMax"] for s in sampled)
+        metrics["tileItemsP90"] = max(s["tileItemsP90"] for s in sampled)
+        metrics["sceneRowsNotDecoded"] = max(s["rowsLeft"] for s in sampled)
+    else:
+        for name in ("invisibleRowsMax", "offCanvasRowsMax", "tileItemsMax", "tileItemsP90"):
+            notrun[name] = "no sample frame has a scene"
+    steady = frames[3:] or frames
+    engine = [f["renderMs"] + f["presentationMs"] for f in frames]
+    reported = {
+        "renderMsMedian": round(statistics.median(f["renderMs"] for f in steady), 2),
+        "renderMsP95": round(percentile([f["renderMs"] for f in steady], 0.95), 2),
+        "renderMsMax": round(max(f["renderMs"] for f in steady), 2),
+        "turnMsMedian": round(statistics.median(f["presentationMs"] for f in steady), 2),
+    }
+    for limit in ENGINE_FRAMES:
+        reported["framesAbove%sMs" % str(limit).replace(".", "_")] = sum(1 for t in engine if t > limit)
+    recording = {"html": str(html_path), "width": width, "height": height, "requests": requests}
+    info = {"scriptSession": script_session is not None, "width": width, "height": height,
+            "zoom": zoom, "sampled": sampled, "initialClock": initial_clock, "frames": len(frames),
+            "turns": turns}
+    return metrics, reported, notrun, recording, info
+
+
+# --------------------------------------------------------------------------------------------
+# Callgrind
+# --------------------------------------------------------------------------------------------
+
+_NUM = r"[0-9][0-9,]*"
+
+
+def parse_annotate(text):
+    """Parse the output of `callgrind_annotate --inclusive=yes --threshold=100`.
+    Returns (total, rows): the program total of `Ir` and a list of (count, symbol) with the
+    inclusive count of each function line. Lines of both annotate formats are read: a count
+    (digits with commas, optionally followed by a percentage in parentheses) then the file and
+    function text."""
+    total = None
+    rows = []
+    for line in text.splitlines():
+        m = re.match(r"^\s*(%s)\s+(?:\([ 0-9.,]+%%\)\s+)?PROGRAM TOTALS" % _NUM, line)
+        if m:
+            total = int(m.group(1).replace(",", ""))
+            continue
+        m = re.match(r"^\s*(%s)\s+(?:\([ 0-9.,]+%%\)\s+)?(?:\*\s+)?(\S.*)$" % _NUM, line)
+        if m and total is not None:
+            name = re.sub(r"\s*\[[^\]]*\]$", "", m.group(2).strip())   # the library path
+            name = re.sub(r"^[^\s:]*:(?=\S)", "", name)                  # the file part (`???:`)
+            rows.append((int(m.group(1).replace(",", "")), name))
+    if total is None:
+        m = re.search(r"Collected\s*:\s*(%s)" % _NUM, text)
+        if m:
+            total = int(m.group(1).replace(",", ""))
+    return total, rows
+
+
+def hot_share(total, rows, patterns):
+    """For each pattern, the largest inclusive count among the symbols that contain it, as a
+    percentage of `total` (sums nothing: rows overlap where one function calls another). None
+    when no symbol matches the pattern; 0.0 is never produced for a missing symbol."""
+    out = {}
+    for pattern in patterns:
+        best = 0
+        for count, name in rows:
+            if pattern in name and count > best:
+                best = count
+        # Recursive functions are listed more than once and can exceed the total: cap at 100.
+        out[pattern] = min(100.0, round(100.0 * best / total, 2)) if total and best else 0.0
+    return out
+
+
+def run_callgrind(command, workdir, timeout=1800):
+    """Run `valgrind --tool=callgrind --instr-atstart=no COMMAND` in WORKDIR, where COMMAND is a
+    driver that writes `ready` (its process id) after its warm-up, waits for `go`, writes `ran`
+    and waits for `quit` (tools/ios/perf/callgrind-loop.py and tools/frame-budget/callgrind-turns.py).
+    Instrumentation is turned on after the warm-up and off after the calls. Returns the path of
+    the dump of the measured calls. Jobs are run one at a time by the caller."""
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    for name in ("ready", "go", "ran", "quit"):
+        (workdir / name).unlink(missing_ok=True)
+    for old in workdir.glob("callgrind.out*"):
+        old.unlink()
+    log = open(workdir / "run.log", "w")
+    proc = subprocess.Popen(
+        ["valgrind", "--tool=callgrind", "--instr-atstart=no",
+         "--callgrind-out-file=%s" % (workdir / "callgrind.out")] + command,
+        cwd=workdir, stdout=log, stderr=subprocess.STDOUT)
+    try:
+        deadline = time.time() + timeout
+        while not (workdir / "ready").exists():
+            if proc.poll() is not None or time.time() > deadline:
+                raise RuntimeError("callgrind job did not reach the end of its warm-up; see %s" % (workdir / "run.log"))
+            time.sleep(0.5)
+        pid = (workdir / "ready").read_text().strip()
+        subprocess.run(["callgrind_control", "-i", "on", pid], check=True, capture_output=True)
+        (workdir / "go").write_text("")
+        while not (workdir / "ran").exists():
+            if proc.poll() is not None or time.time() > deadline:
+                raise RuntimeError("callgrind job did not finish its calls; see %s" % (workdir / "run.log"))
+            time.sleep(0.5)
+        subprocess.run(["callgrind_control", "-d", pid], check=True, capture_output=True)
+        subprocess.run(["callgrind_control", "-i", "off", pid], capture_output=True)
+        (workdir / "quit").write_text("")
+        proc.wait(timeout=120)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        log.close()
+    dump = workdir / "callgrind.out.1"
+    if not dump.exists():
+        raise RuntimeError("callgrind wrote no dump of the measured calls in %s" % workdir)
+    return dump
+
+
+def annotate(dump):
+    out = subprocess.run(["callgrind_annotate", "--inclusive=yes", "--threshold=100", str(dump)],
+                         check=True, capture_output=True, text=True).stdout
+    return parse_annotate(out)
+
+
+def instruction_metrics(lib_path, recording, page, info, patterns, workdir):
+    """The callgrind metrics of one page, three jobs one after the other.
+    Returns (metrics, notrun)."""
+    if shutil.which("valgrind") is None or shutil.which("callgrind_annotate") is None:
+        reason = "valgrind (callgrind) is not installed"
+        return {}, {k: reason for k in ("instructionsPerRenderCall", "instructionsPerRepeatedCall",
+                                        "instructionsPerPresentationTurn")}
+    workdir = Path(workdir)
+    rec_path = workdir / "recording.json"
+    workdir.mkdir(parents=True, exist_ok=True)
+    rec_path.write_text(json.dumps(recording))
+    first, last = page["profileFrames"]
+    calls = 8
+    metrics, notrun = {}, {}
+    loop = REPO / "tools/ios/perf/callgrind-loop.py"
+    # 1. Changed frames: calls over the window of recorded requests.
+    dump = run_callgrind([sys.executable, str(loop), str(lib_path), str(rec_path), str(first), str(last),
+                          str(calls)], workdir / "render")
+    total, rows = annotate(dump)
+    metrics["instructionsPerRenderCall"] = total // calls
+    for pattern, share in hot_share(total, rows, patterns).items():
+        metrics["hotShare." + pattern] = share
+    # 2. The same request again and again.
+    dump = run_callgrind([sys.executable, str(loop), str(lib_path), str(rec_path), str(first), str(first + 1),
+                          str(calls)], workdir / "repeat")
+    total, _ = annotate(dump)
+    metrics["instructionsPerRepeatedCall"] = total // calls
+    # 3. Presentation turns.
+    if info["scriptSession"] and info.get("turns", 1):
+        turns = HERE / "frame-budget" / "callgrind-turns.py"
+        dump = run_callgrind([sys.executable, str(turns), str(lib_path), recording["html"],
+                              str(info["width"]), str(info["height"]), str(info["zoom"]),
+                              str(first * page["step"]), str(page["step"]), str(calls)], workdir / "turns")
+        total, _ = annotate(dump)
+        metrics["instructionsPerPresentationTurn"] = total // calls
+    else:
+        metrics["instructionsPerPresentationTurn"] = None
+        notrun["instructionsPerPresentationTurn"] = "the page needs no presentation turn"
+    return metrics, notrun
+
+
+# --------------------------------------------------------------------------------------------
+# Static counts (tools/lean-literal-parse-audit.py)
+# --------------------------------------------------------------------------------------------
+
+
+def parse_audit_counts(sites_line, conversions_line, floats_line):
+    """The counts from the three `--count` lines of tools/lean-literal-parse-audit.py."""
+    out = {}
+    m = re.match(r"\s*(\d+) sites in", sites_line)
+    out["literalParseSites"] = int(m.group(1)) if m else None
+    m = re.match(r"\s*(\d+) calls of Float\.ofNat or Float\.ofInt", conversions_line)
+    out["coreConversions"] = int(m.group(1)) if m else None
+    m = re.search(r": (\d+) slow case, (\d+) parse,", floats_line)
+    out["floatLiteralsSlowCase"] = int(m.group(1)) if m else None
+    out["floatLiteralsParse"] = int(m.group(2)) if m else None
+    return out
+
+
+def static_counts(ir_dir):
+    """Run the audit three times; returns (metrics, notrun)."""
+    names = ("literalParseSites", "coreConversions", "floatLiteralsParse", "floatLiteralsSlowCase")
+    if not ir_dir:
+        return {}, {n: "no --ir directory given" for n in names}
+    if not Path(ir_dir).is_dir():
+        return {}, {n: "--ir directory does not exist: %s" % ir_dir for n in names}
+    tool = REPO / "tools/lean-literal-parse-audit.py"
+    lines = []
+    for mode in ([], ["--conversions"], ["--float-literals"]):
+        p = subprocess.run([sys.executable, str(tool)] + mode + ["--count", str(ir_dir)],
+                           capture_output=True, text=True)
+        if p.returncode != 0:
+            reason = "audit exited %d: %s" % (p.returncode, p.stderr.strip()[:200])
+            return {}, {n: reason for n in names}
+        lines.append(p.stdout.strip().splitlines()[-1] if p.stdout.strip() else "")
+    counts = parse_audit_counts(*lines)
+    metrics = {k: v for k, v in counts.items() if v is not None}
+    notrun = {k: "audit output not understood: %r" % lines for k, v in counts.items() if v is None}
+    return metrics, notrun
+
+
+# --------------------------------------------------------------------------------------------
+# Budgets
+# --------------------------------------------------------------------------------------------
+
+UNITS = (("hotShare.", "% of render call"), ("instructions", "instructions"),
+         ("Bytes", "bytes"), ("Rows", "rows"), ("rowsMax", "rows"), ("tileItems", "items in a tile"),
+         ("presentationTurns", "turns"), ("turnsPerFrame", "turns per frame"),
+         ("literalParseSites", "sites"), ("coreConversions", "sites"),
+         ("floatLiterals", "sites"))
+
+
+def unit_of(metric):
+    for key, unit in UNITS:
+        if key in metric:
+            return unit
+    return ""
+
+
+def fmt(metric, value):
+    if value is None:
+        return "-"
+    if isinstance(value, float) and not value.is_integer():
+        text = ("%.4g" % value) if abs(value) < 1000 else "{:,.0f}".format(value)
+    else:
+        text = "{:,}".format(int(value))
+    unit = unit_of(metric)
+    if unit.startswith("%"):
+        return text + unit
+    return "%s %s" % (text, unit) if unit else text
+
+
+def flatten(measure):
+    """{(group, metric): (value, notrun reason)} for every gated metric of a `measure` result."""
+    out = {}
+    for group, body in [(name, p) for name, p in measure.get("pages", {}).items()] + \
+            [("engine", measure.get("engine", {}))]:
+        for metric, value in body.get("metrics", {}).items():
+            out[(group, metric)] = (value, None)
+        for metric, reason in body.get("notRun", {}).items():
+            out.setdefault((group, metric), (None, reason))
+    return out
+
+
+def check(value, budget):
+    """The status of one metric against its budget entry: PASS, FAIL, XFAIL, STALE or NOT RUN.
+
+    - no value: NOT RUN
+    - value above `max`: FAIL (a regression, whatever `xfail` says)
+    - `xfail` set and value above `target`: XFAIL
+    - `xfail` set and value at or below `target`: STALE (fails: remove `xfail`, lower `max`)
+    - otherwise PASS"""
+    if value is None:
+        return "NOT RUN"
+    if value > budget["max"]:
+        return "FAIL"
+    target = budget.get("target")
+    if budget.get("xfail"):
+        return "XFAIL" if target is None or value > target else "STALE"
+    return "PASS"
+
+
+def evaluate(measure, budgets, require_all=False):
+    """Compare a measure result with budgets. Returns (lines, exit_code). Each line is
+    (status, page, metric, value, reason, budget). Exit 0 only when no line is FAIL or STALE
+    (and, with `require_all`, none is NOT RUN)."""
+    values = flatten(measure)
+    lines = []
+    groups = dict(budgets.get("pages", {}))
+    groups["engine"] = budgets.get("engine", {})
+    for group in sorted(groups, key=lambda g: (g == "engine", g)):
+        for metric, budget in groups[group].items():
+            value, reason = values.get((group, metric), (None, "not measured"))
+            status = check(value, budget)
+            lines.append((status, group, metric, value, reason, budget))
+    bad = {"FAIL", "STALE"} | ({"NOT RUN"} if require_all else set())
+    code = 1 if any(l[0] in bad for l in lines) else 0
+    return lines, code
+
+
+def format_line(line):
+    status, group, metric, value, reason, budget = line
+    if status == "NOT RUN":
+        return "%-7s  %s  %s  (%s)" % (status, group, metric, reason or "not measured")
+    text = "%-7s  %s  %s  %s  (max %s, target %s)" % (
+        status, group, metric, fmt(metric, value), fmt(metric, budget["max"]),
+        "none" if budget.get("target") is None else fmt(metric, budget["target"]))
+    if budget.get("xfail") and status in ("XFAIL", "STALE"):
+        text += "  " + budget["xfail"]
+    if status == "STALE":
+        text += "  (at or below target: remove xfail and lower max)"
+    if status == "FAIL" and budget.get("finding"):
+        text += "  (finding %s)" % budget["finding"]
+    return text
+
+
+def round_up(value):
+    """`max` for a measured value: value plus 5 percent, rounded up (to a whole number for a
+    count, to 2 decimals for a share or a ratio)."""
+    raised = value * 1.05
+    if isinstance(value, int) or float(value).is_integer() and abs(value) >= 100:
+        return int(math.ceil(raised - 1e-9))
+    return math.ceil(raised * 100 - 1e-9) / 100
+
+
+def ratchet(measure, budgets):
+    """A copy of `budgets` in which `max` is the measured value plus 5 percent where that is
+    below the current `max`, and `xfail` is cleared where the value is at or below `target`.
+    Returns (new budgets, list of change descriptions)."""
+    values = flatten(measure)
+    new = json.loads(json.dumps(budgets))
+    changes = []
+    groups = dict(new.get("pages", {}))
+    groups["engine"] = new.get("engine", {})
+    for group, entries in groups.items():
+        for metric, budget in entries.items():
+            value = values.get((group, metric), (None, None))[0]
+            if value is None:
+                continue
+            target = budget.get("target")
+            if budget.get("xfail") and target is not None and value <= target:
+                changes.append("%s %s: value %s is at or below target %s; xfail cleared" % (group, metric, value, target))
+                budget["xfail"] = None
+            wanted = round_up(value)
+            if wanted < budget["max"]:
+                changes.append("%s %s: max %s -> %s" % (group, metric, budget["max"], wanted))
+                budget["max"] = wanted
+    return new, changes
+
+
+# Metrics that `compare` gates, and the relative increase that fails it.
+GATED_TOLERANCE = {"instructions": 0.03}
+DEFAULT_TOLERANCE = 0.05
+
+
+def tolerance_of(metric):
+    for key, tol in GATED_TOLERANCE.items():
+        if metric.startswith(key):
+            return tol
+    return DEFAULT_TOLERANCE
+
+
+def compare_measures(a, b):
+    """One line for each metric of both results; a metric of B more than 5 percent above A (3
+    percent for instruction counts) is a regression. `hotShare` values are shown, not gated (a
+    share rises when the total falls). Returns (lines, regressions)."""
+    va, vb = flatten(a), flatten(b)
+    lines, regressions = [], []
+    for key in sorted(set(va) | set(vb), key=lambda k: (k[0] == "engine", k)):
+        x, y = va.get(key, (None, None))[0], vb.get(key, (None, None))[0]
+        group, metric = key
+        if x is None and y is None:
+            continue                       # not measured on either side (no --instructions, no --ir)
+        if x is None or y is None:
+            lines.append("%s  %s  A %s  B %s  (not compared)" % (group, metric, fmt(metric, x), fmt(metric, y)))
+            continue
+        ratio = (y / x) if x else (1.0 if y == 0 else float("inf"))
+        gated = not metric.startswith("hotShare.")
+        bad = gated and y > x * (1 + tolerance_of(metric)) + (0 if x else 0) and y > x
+        lines.append("%s  %s  A %s  B %s  ratio %s%s" % (
+            group, metric, fmt(metric, x), fmt(metric, y), "%.3f" % ratio if ratio != float("inf") else "inf",
+            "  REGRESSION" if bad else ""))
+        if bad:
+            regressions.append(key)
+    return lines, regressions
+
+
+def load_average():
+    try:
+        return os.getloadavg()[0]
+    except OSError:
+        return None

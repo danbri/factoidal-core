@@ -12,7 +12,13 @@ Subcommands (each REF is any git commit-ish of this repository):
   pages BASE BRANCH         the real-page snapshots on both: status, picture hash, time
   overlap BASE NEW BRANCH   files that both BASE..NEW (main moved) and BASE..BRANCH change;
                             exit 0 when there are none (the gate result still holds), 1 otherwise
-  gate BASE BRANCH          build, suites (the one given by --first first), compare, pages
+  frames BASE BRANCH        the frame budget measures (tools/frame-budget.py) on the kept library
+                            of each commit, kept by commit, then their comparison; exit 1 when a
+                            gated metric of BRANCH is more than 5% above BASE (3% for instruction
+                            counts). `--instructions` adds the callgrind metrics. `--lib-base` and
+                            `--lib-branch` give the libraries directly (no build, no release)
+  gate BASE BRANCH          build, suites (the one given by --first first), compare, pages,
+                            frames (without `--instructions`; `--no-frames` leaves it out)
 
 Results of a commit are kept, so main is built and measured once per commit, whatever branch
 is compared with it. Inputs, by option or environment variable:
@@ -257,6 +263,45 @@ def pages(cache, base, branch, realpages):
     return 0 if same_status == len(rows) else 1
 
 
+def frame_measure(cache, key, lib, instructions, ir=None):
+    """`frame-budget.py measure` of one library, kept under `cache/frames` by KEY (a commit, or
+    the checksum of a library given by path) and by whether it has the callgrind metrics."""
+    out = cache / "frames" / f"{key}{'-instr' if instructions else ''}.json"
+    if out.exists():
+        print(f"frames {key[:12]}: kept {out}")
+        return out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [sys.executable, str(REPO / "tools/frame-budget.py"), "measure", "--lib", str(lib), "--out", str(out)]
+    if instructions:
+        cmd.append("--instructions")
+    if ir:
+        cmd += ["--ir", str(ir)]
+    print(f"frames {key[:12]}: measuring {lib}", flush=True)
+    rc = subprocess.run(cmd, cwd=REPO, stdout=subprocess.DEVNULL).returncode
+    if rc != 0:
+        out.unlink(missing_ok=True)
+        sys.exit(f"frame-budget measure of {lib} failed (rc {rc})")
+    return out
+
+
+def frames(cache, base, branch, instructions=False, lib_base=None, lib_branch=None, ir=None, use_release=True):
+    """The frame budget measures of both commits, one after the other (never together: the
+    times and the callgrind jobs would disturb each other), then `frame-budget.py compare`.
+    A library given by path is kept by its sha256, not by commit."""
+    import hashlib
+
+    def one(ref, lib, side):
+        if lib:
+            key = "lib-" + hashlib.sha256(Path(lib).read_bytes()).hexdigest()[:12]
+            return frame_measure(cache, key, lib, instructions, ir)
+        commit = sha(ref)
+        return frame_measure(cache, commit, build(cache, ref, side, use_release), instructions, ir)
+    a = one(base, lib_base, "a")
+    b = one(branch, lib_branch, "b")
+    return subprocess.run([sys.executable, str(REPO / "tools/frame-budget.py"), "compare", str(a), str(b)],
+                          cwd=REPO).returncode
+
+
 def overlap(base, new, branch):
     """Files that main changed after the gate (BASE..NEW) and that the branch's own commits
     change. BRANCH may be the gated commit or the one rebased onto NEW: its own commits are
@@ -290,7 +335,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, refs in [("build", ["ref"]), ("suites", ["ref"]), ("compare", ["base", "branch"]),
                        ("pages", ["base", "branch"]), ("overlap", ["base", "new", "branch"]),
-                       ("gate", ["base", "branch"])]:
+                       ("frames", ["base", "branch"]), ("gate", ["base", "branch"])]:
         sp = sub.add_parser(name)
         for r in refs:
             sp.add_argument(r)
@@ -298,6 +343,12 @@ def main():
             sp.add_argument("--first", help="suite prefix to run first, e.g. /css/css-backgrounds/")
         if name == "gate":
             sp.add_argument("--no-pages", action="store_true")
+            sp.add_argument("--no-frames", action="store_true")
+        if name == "frames":
+            sp.add_argument("--instructions", action="store_true", help="also run the callgrind jobs")
+            sp.add_argument("--lib-base", help="engine library of BASE, instead of the kept build")
+            sp.add_argument("--lib-branch", help="engine library of BRANCH, instead of the kept build")
+            sp.add_argument("--ir", help="generated C directory for the static counts (both sides)")
     a = ap.parse_args()
     a.cache.mkdir(parents=True, exist_ok=True)
     accepted = dict(x.split("=", 1) for x in a.accept)
@@ -314,6 +365,9 @@ def main():
         sys.exit(pages(a.cache, a.base, a.branch, a.realpages))
     elif a.cmd == "overlap":
         sys.exit(overlap(a.base, a.new, a.branch))
+    elif a.cmd == "frames":
+        sys.exit(frames(a.cache, a.base, a.branch, a.instructions, a.lib_base, a.lib_branch, a.ir,
+                        not a.no_release))
     elif a.cmd == "gate":
         need("manifest", "wpt")
         with cf.ThreadPoolExecutor(2) as ex:
@@ -327,6 +381,8 @@ def main():
         if rc == 0 and not a.no_pages:
             need("realpages")
             rc = pages(a.cache, a.base, a.branch, a.realpages)
+        if rc == 0 and not a.no_frames:
+            rc = frames(a.cache, a.base, a.branch, use_release=not a.no_release)
         sys.exit(rc)
 
 
