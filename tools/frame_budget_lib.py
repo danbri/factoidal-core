@@ -265,6 +265,8 @@ def run_page(lib, page, root=REPO):
     first_input = pending[0]["atMs"] if pending else None
     quiet_from = page.get("quietFrom")
     quiet_layouts, quiet_turns, input_layouts, input_instructions = 0, 0, [], []
+    # for each frame with input: the layouts of its input calls and of its presentation turn
+    input_frame_layouts = []
     start, _ = replay.query(lib, session, document, start_request, width, height)
     start = start or {}
     script_session = start.get("session")
@@ -282,6 +284,7 @@ def run_page(lib, page, root=REPO):
         presentation_ms = 0.0
         turn_request = None
         inputs_now = []
+        frame_layouts = 0
         while pending and script_session is not None and pending[0]["atMs"] <= now:
             act = pending.pop(0)
             input_request = {"op": "scriptSession", "action": "actions", "session": script_session,
@@ -294,6 +297,7 @@ def run_page(lib, page, root=REPO):
             inputs_now.append(input_request)
             presentation_ms += input_ms
             input_layouts.append(reply.get("layouts") or 0)
+            frame_layouts += reply.get("layouts") or 0
             input_instructions.append(reply.get("instructions") or 0)
             wake = reply.get("nextWake")
             clock = reply.get("clock", clock)
@@ -313,6 +317,7 @@ def run_page(lib, page, root=REPO):
                     (first_input is None or now < first_input)):
                 quiet_turns += 1
                 quiet_layouts += turn.get("layouts") or 0
+            frame_layouts += turn.get("layouts") or 0
             wake = turn.get("nextWake")
             clock = turn.get("clock", clock)
             if isinstance(turn.get("animated"), list):
@@ -330,6 +335,7 @@ def run_page(lib, page, root=REPO):
         entry = dict(request, turn=turn_request) if turn_request is not None else dict(request)
         if inputs_now:
             entry["inputs"] = inputs_now
+            input_frame_layouts.append(frame_layouts)
         recorded.append(entry)
         packet, render_ms = render_packet(lib, session, document, request, width, height)
         head, sections = split_packet(packet)
@@ -362,6 +368,7 @@ def run_page(lib, page, root=REPO):
     if page.get("actions"):
         if input_layouts:
             metrics["layoutsPerInputMax"] = max(input_layouts)
+            metrics["layoutsPerInputFrameMax"] = max(input_frame_layouts)
             metrics["inputInstructionsMax"] = max(input_instructions)
         else:
             notrun["layoutsPerInputMax"] = "no input was due within the frames"

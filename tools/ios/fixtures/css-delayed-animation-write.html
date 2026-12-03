@@ -1,0 +1,30 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>A script write of a property that a delayed animation animates</title>
+<!-- CSS Transitions 1 §3: the before-change and after-change styles both hold the values of
+animations, so a write of a property that a running animation gives a value starts no
+transition. The animation of `.box` starts after a delay of 300 ms (no backwards fill), so it
+gives no value at load and gives one from 300 ms. At 700 ms a timer writes the element's inline
+transform; the page then logs how many animations the element has: 1 (the animation) is
+correct, 2 means a transition started. The page listens for no animation event, so a host that
+composites makes no layout from about 70 ms to 700 ms (docs/designissues/2026-12-03-css-compositor.md,
+"A turn that changes nothing"), and the list of animated properties of that layout does not
+have the animation. The style change of the write takes the list at its own time
+(`Host.noteNow` in formal/lean4/L4Factoidal/WasmVM/Hosts/Page.lean). Checked by
+tools/ios/test_delayed_animation_write.py. -->
+<style>
+html,body{margin:0;background:#f4efe6}
+svg{display:block;width:100%;height:auto}
+.box{transition:transform 1s linear;animation:move 2s linear 0.3s forwards}
+@keyframes move{from{transform:translate(0px,0px)}to{transform:translate(200px,0px)}}
+</style></head><body>
+<svg viewBox="0 0 400 200" xmlns="http://www.w3.org/2000/svg">
+<rect id="box" class="box" x="40" y="60" width="80" height="60" rx="8" fill="#3fa35b"/>
+</svg>
+<script>
+setTimeout(function () {
+  var box = document.getElementById('box');
+  box.style.transform = 'translate(0px,50px)';
+  console.log('ANIMATIONS ' + box.getAnimations().length);
+}, 700);
+</script>
+</body></html>

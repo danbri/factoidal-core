@@ -154,6 +154,17 @@ has only animations that end, one after a delay.
   composited), `wantsFrame_not_eligible` (other pages ask frames as before). The theorems
   `Host.tickTask_running`, `Host.afterWrite_quiet` and `presentationHost_fresh` take one
   more hypothesis each (the page is not composited, or holds no snapshot).
+- Proved (section "A turn that changes nothing"): `presentationHost_composited` (with
+  `presentationKeeps` after the catch-up, the presentation is the catch-up alone),
+  `presentationHost_composited_reads` (no layout and no style is counted then),
+  `presentationHost_written` and `presentationHost_plain` (the cases of before), `catchUp_reads`;
+  `Host.unheard_block` (no change where a script listens for an animation or transition event,
+  or where the host does not composite), `Host.unheard_events`, `Host.catchUp_events` (a
+  catch-up that moves the timeline leaves no event to send on such a page), `Host.noteNow_reads`
+  (the list of animated properties taken at a measure changes nothing else). Not proved: that a
+  turn of the sound page makes no layout (measured by `quietPresentationLayouts`), nor that the
+  list `Host.noteNow` takes equals the one `Animation.overrides` gives (tested by
+  tools/ios/test_delayed_animation_write.py).
 
 ## What it does not do
 
@@ -185,10 +196,17 @@ has only animations that end, one after a delay.
 - No page with `requestAnimationFrame`, script animations (`Element.animate`), animation
   event listeners or other animated properties is composited.
 - Event handler attributes (`onanimationend` and others) are not seen by the listener
-  check; the engine does not support them for these events today.
+  check; the engine does not support them for these events today. When it does, they must
+  count as listeners (`Reads.animEvents`), or `Host.unheard` drops their events at the
+  catch-up.
 - A task on an eligible page moves the timeline to the clock (as a frame would). A page
   with many timer tasks that read layout between two display frames pays one measure per
   such task.
+- The list of animated properties that a style change reads (`Host.noteNow`) is taken again
+  only while the animations are those of the last snapshot (`Compositor.key`). After a change
+  of the key (an animation's end sets its hold time) the list is that of the last measure until
+  the next presentation, which measures because the snapshot is not valid
+  (`presentationKeeps`): the same bound as on a page whose frames measure (one frame).
 
 ## Measurements
 
@@ -339,6 +357,92 @@ retained compile run in both. The work that follows from this: an opacity paint 
 elements (branch `wip/opacity-slot`), the class of an HTML element's opacity in the key
 (https://github.com/danbri/factoidal-core/issues/1385), and one key item for each node with a
 transform animation for the life of the snapshot.
+
+## A turn that changes nothing
+
+Problem (record docs/designissues/2026-12-03-bubblepopview-frame-path.md, section 9.12): the
+sound version of the ident page (`tools/ios/pages/foafnaut-ident-sound-noconv.html`) runs a
+real-time `AudioContext`, which asks the host for a turn every 25 ms (`audioTurnMs` in
+WebScripts.lean). On the iPhone each presentation turn made a layout: 33 to 72 ms for each
+turn, with nothing written by the page. Rule from this: a turn that changes nothing costs no
+layout. Gate: `quietPresentationLayouts` of page `ident-sound` (tools/frame-budget/pages.json;
+budget 0 in tools/frame-budget/budgets.json, an expected failure of
+https://github.com/danbri/factoidal-core/issues/1381 until it is met).
+
+Three causes, three commits on branch `wip/css-compositor`:
+
+1. **A2, 1fc3937bb.** The presentation of a composited page was `Host.measured` after the
+   catch-up. The catch-up moves the timeline time, so `keptNow` was not the time of the kept
+   layout, and `Host.measured` made a new one, with nothing written. Now `presentationKeeps`
+   (WebScripts.lean): the page is composited, the kept layout is of the current version, and
+   the kept compositor snapshot is still valid (`CompositorKept.validFor`). Then the
+   presentation is the catch-up alone. Theorems: `presentationHost_composited`,
+   `presentationHost_composited_reads` (no layout and no style counted), and the two cases of
+   before, `presentationHost_written` and `presentationHost_plain`.
+2. **A3, 39ef03fce.** After the story the page runs infinite CSS animations (`nict`,
+   `idlehop`, `boil`). Each iteration gives an `animationiteration` event. `compositorEligible`
+   requires no waiting event, so each event made the page not eligible, the page asked a frame,
+   and the frame's part (op 67) changed the version: a layout. No script listens for these
+   events. Now `Host.unheard` drops the events at the catch-up when the host composites and no
+   script listens (`compositorBlock` false). Theorems: `Host.unheard_block`,
+   `Host.unheard_events`, `Host.catchUp_events`.
+3. **460b7076b** (found while checking A2; the cause came with the compositor, before A2). CSS
+   Transitions 1 §3 takes the before-change style with the animations at the current time, so
+   a script write of a property that an animation gives a value starts no transition. The
+   style change read the list of animated properties of the last measure
+   (`Animation.State.lastAnimated`). On a composited page no frame measures, so that list can
+   be seconds old. Fixture `tools/ios/fixtures/css-delayed-animation-write.html`: an
+   animation that starts after 300 ms, a write at 700 ms; the correct answer is 1 animation.
+   The old main (library of 06:08 on 2026-12-03, no compositor) answers 1 and lays the page out
+   in each frame; this branch before the fix (libraries v5, v7, v8) answers 2. Now
+   `Host.noteNow` takes the list again at the start of each measure, from the last snapshot at
+   the current time, when that snapshot was eligible and no script changed an animation. Test:
+   `python3 tools/ios/test_delayed_animation_write.py --lib LIB`. Theorem `Host.noteNow_reads`.
+
+Measurements, Linux (4-vCPU VM, load average 2 to 3; counts are exact, times are not). Library
+v7 is A2, v8 is A2 and A3. "Quiet turns" are the presentation turns from 2 s to the first input
+(21 s) of page `ident-sound`.
+
+| Measure | v7 (A2) | v8 (A2, A3) |
+|---|---|---|
+| `quietPresentationLayouts` (559 quiet turns) | 344 | 161 |
+| `turnMsMedian` (frame-budget, ms) | 79.9 | 6.6 |
+| Sound path, story (2 to 20 s): turns, layouts | 654, 405 | 594, 186 |
+| Sound path, after the story (20 to 32 s): turns, layouts | 401, 179 | 354, 3 |
+| Sound path, turn CPU median 2 to 32 s (ms) | 81.4 | 6.9 |
+| Sound path, story turns without a layout: CPU median (ms) | 5.2 | 4.5 |
+| `ident-cut-paper` `instructionsPerPresentationTurn` | 618,212,597 | 15,026,585 |
+| Render calls by class, whole sound run: layout, paint, same | 482, 2471, 365 | 480, 2477, 363 |
+| Render call CPU median by class (ms): layout, paint, same | 571.7, 30.3, 30.3 | 610.2, 30.9, 29.6 |
+
+The render call classes do not change: A2 and A3 remove turn layouts, not render layouts.
+Ticks whose values differ from the last drawn frame (host rule phone): 0 of 3330 on v8.
+
+Commands: `python3 tools/frame-budget.py measure --lib LIB` (page `ident-sound`; the gate
+numbers); the sound path is `tools/ios/replay-frame-loop.py --lib LIB --html
+tools/ios/pages/foafnaut-ident-sound-noconv.html --points 402x778 --scale 3 --frames 3330
+--step 17 --compositor yes --host-rule phone --frame-work --start-extra
+'{"instructionsPerMs":7000,"dangerouslyPermitAudio":true}'` with a tap at 32 s and touches at
+36 s and 54 s, its turns split by animation time.
+
+What the 186 layouts of the story are (v8). A copy of the page with a `MutationObserver` that
+logs each write shows that no task in the story writes the document: of 169 turns with a task
+(audio turns), 142 make a layout, and all 142 wrote nothing. The layouts come in groups of
+three turns (two with an animation frame, one without) at the end of CSS animations: 62
+groups in 2 to 20 s. Read in the code, not yet traced by a probe:
+`Player.updateFinished` (Model.lean) adds a `notify` act at the end of an animation; while an
+act waits, the page is not eligible (`compositorEligible`, Engine.lean) and asks a frame; op 67
+asks one more, because the script side takes the acts only after op 67 answers; and the hold
+time that the end sets changes `Compositor.key`, which makes one measure. No script object
+holds these animations, and the frame's script part drops their acts today. A next step (not
+done): drop the acts of CSS animations that no script holds at the catch-up, as A3 does for the
+events. That leaves one measure for each end (the key), not 0.
+
+A2 and A3 do not reduce the layouts of an input: `layoutsPerInputMax` is 9 on v8 and 8 on v7
+(probably the quiet turn before the touch made, on v7, the layout that the first read in
+`gaze()` makes on v8; not traced). The input is the work of `wip/opacity-slot` (fix B: a script
+write of an inline `transform` or `opacity` is a paint change, and a read after it computes no
+layout).
 
 ## Next: evaluation on the GPU
 

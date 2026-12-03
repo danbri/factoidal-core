@@ -933,6 +933,43 @@ def countWhy (ws : Array (String × Nat)) (why : String) : Array (String × Nat)
   | some i => ws.modify i fun (k, n) => (k, n + 1)
   | none => if ws.size < 64 then ws.push (why, 1) else ws
 
+/-- The list of animated properties (`Animation.State.lastAnimated`) at the current time, for
+the style change of a measure: CSS Transitions 1 §3 takes the before-change style with the
+animations "updated to the current time", and a property that an animation gives a value then
+starts no transition. A measure notes the list (`Animation.noteAnimated`), so on a page with
+an animation frame for each display frame the list is at most one frame old. On a page that
+the render composites no frame measures, and the list was that of the last measure, many
+seconds before: an animation that began to give a value after its delay was not on it, and a
+script write of that property started a transition (fixture
+`tools/ios/fixtures/css-delayed-animation-write.html`: 2 animations, 1 is correct). Here the
+list is taken again from the last measure's snapshot at the current time
+(`Compositor.overridesAt`), when that measure found the page eligible (the render forces the
+same snapshot; on another page the frames measure, and the snapshot is not made only for
+this) and the animations are still those of that snapshot: no script
+changed one (`animEpoch`) and the same start times, hold times, rates and removals
+(`Compositor.key`). Otherwise the list stays as it is (a change of the key asks the next
+presentation for a measure: `presentationKeeps` in WebScripts.lean). -/
+def Host.noteNow (h : Host) : Host :=
+  match h.compositor with
+  | some c =>
+    if c.eligible && c.epoch == h.reads.animEpoch && c.key == L4Factoidal.Rendering.Animation.Compositor.key h.anim then
+      let ovs := L4Factoidal.Rendering.Animation.Compositor.overridesAt c.snap.get h.anim.now
+      { h with anim := L4Factoidal.Rendering.Animation.noteAnimated h.anim ovs }
+    else h
+  | none => h
+
+/-- Kind: bookkeeping. Says: `Host.noteNow` changes only the animations' list of animated
+properties: the layout reads, the players and the compositor snapshot are as they were. Does
+not say: that the list equals the one `Animation.overrides` gives at that time (a test, not
+a proof: `laterSame` in `Animation.Engine`). -/
+theorem Host.noteNow_reads (h : Host) :
+    h.noteNow.reads = h.reads ∧ h.noteNow.compositor = h.compositor ∧
+      h.noteNow.anim.anims = h.anim.anims := by
+  unfold Host.noteNow
+  split
+  · split <;> simp [L4Factoidal.Rendering.Animation.noteAnimated]
+  · simp
+
 /-- A layout of the current arena and viewport for reads, counted. A page with an
 animation, or with an animation or transition declaration (measure op 28), has a style
 change first (`Animation.styleChange`), and its layout takes the animated values
@@ -993,7 +1030,8 @@ def Host.measureNow (h : Host) : Host × Option Answers :=
     let reads := h.reads
     let reads := if last.isNone then { reads with wholeStyles := reads.wholeStyles + 1, wholeWhy := countWhy reads.wholeWhy why }
       else { reads with partStyles := reads.partStyles + 1 }
-    let h := { h with reads := reads }
+    -- (the list of animated properties at the current time, for the style change: `noteNow`)
+    let h := ({ h with reads := reads } : Host).noteNow
     let (base, baseLeft) := m dom w ht [] (last.bind fun (k, nodes, _) => k.base.map fun c => (c, nodes))
     let keep := fun (h : Host) (f : Answers) (kept : Option StyleKept) =>
       ({ h with reads := { h.reads with

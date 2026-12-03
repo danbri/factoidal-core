@@ -32,6 +32,13 @@ ran in the tick, or `animated` or `commands` changed (the idle rule of branch
 and the ticks whose values differ from those of the last drawn frame (a change the host would not
 show); the exit code is 1 when there is one.
 
+With `--host-rule phone` the run also follows the host's scale rule (`--animation-scale`, default
+2; 0 turns it off; `-BubblePopAnimationScale` of `BubblePopView.m`): each render request has
+`screenZoomUnit` (`--scale` * 100) and `animationZoomUnit`, and the next tick draws at the reply's
+`nextZoomUnit` (decided in Lean, `Zoom.nextZoomUnit`), with the drawable size of that zoom unit. A
+reply that asks for another zoom unit keeps the display link for one more frame, and a tick whose
+size differs from the last drawn frame is drawn. Each frame line has `zoomUnit`.
+
 `--frame-work` sorts each render call into a class by the engine's own counts of that call (op
 `frameWork`, reset before and after the call): `layout` (a new layout: cascade, layout, scene and
 compile), `paint` (a kept layout and a new scene from `WebPaint.patch`: the compositor's path), or
@@ -40,13 +47,6 @@ counts), `cpuMs` (process CPU time of the call, engine threads included) and `ch
 properties whose value differs from the last drawn frame, with the count of elements; an item that
 is new counts as changed, an item that is gone does not). The summary gives the calls, CPU median
 and p95 of each class, and the calls above 3 times the median CPU with the properties that changed.
-
-With `--host-rule phone` the run also follows the host's scale rule (`--animation-scale`, default
-2; 0 turns it off; `-BubblePopAnimationScale` of `BubblePopView.m`): each render request has
-`screenZoomUnit` (`--scale` * 100) and `animationZoomUnit`, and the next tick draws at the reply's
-`nextZoomUnit` (decided in Lean, `Zoom.nextZoomUnit`), with the drawable size of that zoom unit. A
-reply that asks for another zoom unit keeps the display link for one more frame, and a tick whose
-size differs from the last drawn frame is drawn. Each frame line has `zoomUnit`.
 """
 import argparse
 import ctypes

@@ -314,15 +314,15 @@ mod tests {
     }
 
     fn update_live(buffer: bool, allocate: bool) {
-        LIVE.update(|(mut buffers, mut handles)| {
-            let count = if buffer { &mut buffers } else { &mut handles };
-            if allocate {
-                *count += 1;
-            } else {
-                *count -= 1;
-            }
-            (buffers, handles)
-        });
+        // get and set, not `LocalKey::update` (unstable `local_key_cell_update` on rustc 1.97).
+        let (mut buffers, mut handles) = LIVE.get();
+        let count = if buffer { &mut buffers } else { &mut handles };
+        if allocate {
+            *count += 1;
+        } else {
+            *count -= 1;
+        }
+        LIVE.set((buffers, handles));
     }
 
     fn allocate(bytes: &[u8]) -> *mut u8 {

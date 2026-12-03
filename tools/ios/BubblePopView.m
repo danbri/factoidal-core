@@ -8,6 +8,9 @@
 #import <stdlib.h>
 #import <sys/resource.h>
 #import <mach/mach.h>
+#import <ifaddrs.h>
+#import <arpa/inet.h>
+#import <net/if.h>
 
 typedef struct ViewHost ViewHost;
 extern ViewHost *bpk_view_create(void);
@@ -38,6 +41,26 @@ extern uint32_t bpk_view_next_zoom_unit(const ViewHost *);
 // frameClass of the last render reply as JSON text, copied when it fits (view-host/src/lib.rs);
 // answers its length, 0 when the reply had none.
 extern size_t bpk_view_frame_class(const ViewHost *, uint8_t *, size_t);
+// Compositor layers (view-host/src/lib.rs; contract section 9 of
+// docs/designissues/2026-12-03-gpu-compositor-layers.md). set_layers: 1 on, 0 off (answers 0 when
+// a refused composite frame turned layers off for the session). layer_stats: counts since start,
+// in this order: compositeFrames, compositeSameFrames, fallbackFrames, rastersMade, rasterPx,
+// textureBytes (held now), compositeOps (sum), compositeOpsMax, gpuRasterMs, gpuCompositeMs (-1 for
+// none), compositeErrors. layer_fallback_reasons: the reason counts as a JSON object text.
+// bpk_view_render answers 2 for a compositeSame reply: no submit, the shown image stays.
+extern int32_t bpk_view_set_layers(ViewHost *, uint32_t);
+extern uint32_t bpk_view_layer_stats(const ViewHost *, double *, uint32_t);
+extern size_t bpk_view_layer_fallback_reasons(const ViewHost *, uint8_t *, size_t);
+// The WebDriver endpoint (view-host/src/lib.rs; https://github.com/danbri/factoidal-core/issues/1386).
+// start: the engine's gate, then the listener; writes {"ok":true,"mode","address","port","secret"}
+// or {"ok":false,"error"} and answers its length. client NULL: loopback mode. poll: answers the
+// waiting requests (at most 8), -1 with no endpoint. stats: {"mode","port","served","refused",
+// "navigations"}.
+extern size_t bpk_view_webdriver_start(ViewHost *, uint64_t session, const char *address, uint32_t port,
+    const char *client, uint8_t *out, size_t capacity);
+extern int32_t bpk_view_webdriver_poll(ViewHost *, uint32_t width, uint32_t height);
+extern size_t bpk_view_webdriver_stats(const ViewHost *, uint8_t *, size_t);
+extern void bpk_view_webdriver_stop(ViewHost *);
 extern void web_render_free(void *);
 // Lean runtime (src/runtime/thread.cpp): the stack size of each new Lean thread. The default on
 // 64-bit systems is 1 GB, which iOS refuses ("failed to create thread" when the page's
@@ -123,6 +146,38 @@ static const NSInteger kDefaultAnimationScale = 2;
 // adds each number). Off by default: the engine does more work to count.
 static NSString *const kFrameStatsKey = @"BubblePopFrameStats";
 
+// The launch argument -BubblePopLayers 1: compositor layers, stage 1. Every op request gets
+// compositeLayers 1, compositeHave, compositeShaders and layerLimits (the view host adds them), and
+// the one-second record gets the layer fields (addLayersTo:). Without it nothing changes.
+static NSString *const kLayersKey = @"BubblePopLayers";
+
+// The launch argument -BubblePopTaps "X,Y@MS;X1,Y1>X2,Y2@MS+DUR": scripted taps and drags, sent
+// as the touches of touchesBegan/Moved/Ended are sent (pointer:phase:at:), MS after the script
+// session starts. Read from the launch arguments only (NSArgumentDomain), never from stored
+// defaults, so an old run cannot leave taps behind. Grammar, limits and event times: tools/ios/
+// touch_script.py and its tests (test_touch_script.py); parseTouchScript is the same parser.
+static NSString *const kTapsKey = @"BubblePopTaps";
+
+// The launch argument -BubblePopDangerouslyEnableWebDriverOverNetwork CLIENT (test app only):
+// a WebDriver endpoint on the phone's Wi-Fi address that lets in the one client address CLIENT
+// (the Mac). Owner, 2026-12-03, verbatim: "2 dangerously webdriver, over wifi not need cable".
+// The engine's Lean gate decides (Risk.webdriverEndpointNetwork: a private IPv4 bind address,
+// one client, the secret, Host, no Origin, a lock after 16 refused requests). HTTP over Wi-Fi:
+// the secret and the page's answers are clear text, so use it only on a network where each
+// device is trusted. -BubblePopWebDriverPort N: the port (default kWebDriverDefaultPort). Both
+// are read from the launch arguments only (NSArgumentDomain).
+static NSString *const kWebDriverNetworkKey = @"BubblePopDangerouslyEnableWebDriverOverNetwork";
+static NSString *const kWebDriverPortKey = @"BubblePopWebDriverPort";
+enum { kWebDriverDefaultPort = 4444 };
+static const char *const kReviewNotice = "EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NOT CREATE "
+    "PUBLIC SERVICES USING THIS WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW.";
+enum { kTapMs = 80, kMoveMs = 16, kTapsMaxItems = 64 };
+static const long long kTapsMaxCoord = 100000, kTapsMaxAtMs = 3600000, kTapsMaxDragMs = 60000;
+// The number of values of bpk_view_layer_stats, and their indexes.
+enum { kLayerStats = 11, kLayerComposite = 0, kLayerSame = 1, kLayerFallback = 2, kLayerRasters = 3,
+    kLayerRasterPx = 4, kLayerTextureBytes = 5, kLayerOps = 6, kLayerGpuRaster = 8,
+    kLayerGpuComposite = 9, kLayerErrors = 10 };
+
 @implementation BubblePopView {
     ViewHost *_host;
     NSString *_document;
@@ -179,6 +234,16 @@ static NSString *const kFrameStatsKey = @"BubblePopFrameStats";
     // The touch that is down, as a WebDriver pointer input source of the page (Lean does the hit
     // test and decides user activation: WebScripts.performInput).
     BOOL _pointerDown;
+    // The events of kTapsKey ({ms, phase, x, y}, sorted), nil without the argument or after a
+    // refusal; _scriptedTouch is YES while one of them is sent (reportTouch adds "scripted").
+    NSArray<NSDictionary *> *_touchScript;
+    BOOL _scriptedTouch;
+    // kWebDriverNetworkKey: the client address and the port asked for; _webdriverMode is the mode
+    // of the running endpoint ("network"), nil when none runs. The timer answers its requests.
+    NSString *_webdriverClient;
+    long _webdriverPort;
+    NSString *_webdriverMode;
+    NSTimer *_webdriverTimer;
     BOOL _reportedView;
     BOOL _snapshotTaken;
     // The test option kGpuLoopKey in seconds (0: off), and whether the loop has started.
@@ -202,6 +267,16 @@ static NSString *const kFrameStatsKey = @"BubblePopFrameStats";
     // The `audio` field of the last turn answer (the page's real-time audio contexts); nil before
     // an answer has it.
     NSArray *_audio;
+    // kLayersKey is 1 (layers were asked for; the view host may turn them off after a refusal).
+    BOOL _layers;
+    // bpk_view_layer_stats after the last render, and at the start of the record period.
+    double _layerNow[kLayerStats];
+    double _layerBase[kLayerStats];
+    // The largest op count of one composite frame, and the largest textureBytes, in the period.
+    double _layerOpsMax;
+    double _layerTexturePeak;
+    // The fallback reason counts at the start of the record period.
+    NSDictionary<NSString *, NSNumber *> *_layerReasonsBase;
 }
 
 /// The page's audio goes to the engine's CoreAudio sink (formal/lean4/ffi/audio_sink.c, the
@@ -250,6 +325,17 @@ static void prepareAudio(void) {
         [self readAnimationScale];
         _frameStats = [NSUserDefaults.standardUserDefaults integerForKey:kFrameStatsKey] == 1;
         _statFrameClass = [NSMutableDictionary dictionary];
+        if ([NSUserDefaults.standardUserDefaults integerForKey:kLayersKey] == 1) {
+            _layers = YES;
+            int32_t used = bpk_view_set_layers(_host, 1);
+            fprintf(stderr, "{\"bubblepopLayers\":{\"requested\":1,\"used\":%d}}\n", used);
+            fflush(stderr);
+            for (int i = 0; i < kLayerStats; i++) _layerNow[i] = _layerBase[i] = 0;
+            _layerNow[kLayerGpuRaster] = _layerNow[kLayerGpuComposite] = -1;
+            _layerReasonsBase = @{};
+        }
+        [self readTouchScript];
+        [self readWebDriver];
         double loopAfter = [NSUserDefaults.standardUserDefaults doubleForKey:kGpuLoopKey];
         _gpuLoopAfter = isfinite(loopAfter) && loopAfter > 0 ? loopAfter : 0;
         [self updateTestLabel];
@@ -291,6 +377,7 @@ static void prepareAudio(void) {
 
 - (void)dealloc {
     [_displayLink invalidate];
+    [_webdriverTimer invalidate];
     bpk_view_destroy(_host);
 }
 
@@ -468,6 +555,7 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
         line[@"reply"] = @"none";
     } else {
         line[@"keys"] = [turn.allKeys sortedArrayUsingSelector:@selector(compare:)];
+        if (_scriptedTouch) line[@"scripted"] = @YES;
         for (NSString *key in @[@"error", @"inputError", @"errors", @"logs", @"clickDefault",
                                 @"clickHref", @"changed", @"nextWake", @"layouts"])
             if (turn[key]) line[key] = turn[key];
@@ -475,6 +563,243 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
     }
     NSString *text = jsonString(line);
     fprintf(stderr, "%s\n", text ? text.UTF8String : "{\"bubblepopTouch\":\"unencodable\"}");
+}
+
+/// An integer without sign of at most 7 ASCII digits, at most `limit`; -1 otherwise.
+static long long tapsNumber(NSString *text, long long limit) {
+    if (text.length == 0 || text.length > 7) return -1;
+    long long value = 0;
+    for (NSUInteger i = 0; i < text.length; i++) {
+        unichar c = [text characterAtIndex:i];
+        if (c < '0' || c > '9') return -1;
+        value = value * 10 + (c - '0');
+    }
+    return value <= limit ? value : -1;
+}
+
+/// "X,Y" as two coordinates; NO when it is not that.
+static BOOL tapsPoint(NSString *text, long long *x, long long *y) {
+    NSArray<NSString *> *parts = [text componentsSeparatedByString:@","];
+    if (parts.count != 2) return NO;
+    *x = tapsNumber(parts[0], kTapsMaxCoord);
+    *y = tapsNumber(parts[1], kTapsMaxCoord);
+    return *x >= 0 && *y >= 0;
+}
+
+static NSDictionary *tapsEvent(long long ms, NSString *phase, long long x, long long y) {
+    return @{@"ms": @(ms), @"phase": phase, @"x": @(x), @"y": @(y)};
+}
+
+/// The events of a kTapsKey text, sorted by time (equal times keep the order of the text), or nil
+/// with *error set and *taps, *drags undefined. The grammar of tools/ios/touch_script.py.
+static NSArray<NSDictionary *> *parseTouchScript(NSString *spec, NSString **error, long *taps,
+                                                 long *drags) {
+    NSArray<NSString *> *items = [spec componentsSeparatedByString:@";"];
+    if (items.count > kTapsMaxItems) { *error = @"more than 64 items"; return nil; }
+    NSMutableArray<NSDictionary *> *events = [NSMutableArray array];
+    *taps = 0; *drags = 0;
+    NSCharacterSet *space = NSCharacterSet.whitespaceCharacterSet;
+    for (NSUInteger index = 0; index < items.count; index++) {
+        NSString *item = [items[index] stringByTrimmingCharactersInSet:space];
+        NSArray<NSString *> *at = [item componentsSeparatedByString:@"@"];
+        NSString *why = nil;
+        if (item.length == 0) why = @"empty item";
+        else if (at.count != 2) why = @"no single '@'";
+        else if ([at[0] containsString:@">"]) {
+            NSArray<NSString *> *ends = [at[0] componentsSeparatedByString:@">"];
+            NSArray<NSString *> *when = [at[1] componentsSeparatedByString:@"+"];
+            long long x1, y1, x2, y2;
+            long long ms = when.count == 2 ? tapsNumber(when[0], kTapsMaxAtMs) : -1;
+            long long dur = when.count == 2 ? tapsNumber(when[1], kTapsMaxDragMs) : -1;
+            if (ends.count != 2 || when.count != 2) why = @"a drag is X1,Y1>X2,Y2@MS+DUR";
+            else if (!tapsPoint(ends[0], &x1, &y1) || !tapsPoint(ends[1], &x2, &y2)) why = @"a point is not X,Y";
+            else if (ms < 0 || dur < 0) why = @"MS or DUR is not an integer without sign under its limit";
+            else if (dur == 0) why = @"DUR is 0";
+            else {
+                [events addObject:tapsEvent(ms, @"down", x1, y1)];
+                for (long long t = kMoveMs; t < dur; t += kMoveMs)
+                    [events addObject:tapsEvent(ms + t, @"move",
+                        x1 + (long long)floor((double)(x2 - x1) * (double)t / (double)dur),
+                        y1 + (long long)floor((double)(y2 - y1) * (double)t / (double)dur))];
+                [events addObject:tapsEvent(ms + dur, @"up", x2, y2)];
+                (*drags)++;
+            }
+        } else {
+            long long x, y;
+            long long ms = [at[1] containsString:@"+"] ? -2 : tapsNumber(at[1], kTapsMaxAtMs);
+            if (ms == -2) why = @"a tap is X,Y@MS";
+            else if (!tapsPoint(at[0], &x, &y)) why = @"a point is not X,Y";
+            else if (ms < 0) why = @"MS is not an integer without sign under its limit";
+            else {
+                [events addObject:tapsEvent(ms, @"down", x, y)];
+                [events addObject:tapsEvent(ms + kTapMs, @"up", x, y)];
+                (*taps)++;
+            }
+        }
+        if (why) {
+            *error = [NSString stringWithFormat:@"item %lu (%@): %@", (unsigned long)(index + 1), item, why];
+            return nil;
+        }
+    }
+    // A stable sort by time: NSSortStable keeps the order of the text for equal times.
+    return [events sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(id a, id b) {
+        return [a[@"ms"] compare:b[@"ms"]];
+    }];
+}
+
+/// Reads kTapsKey from the launch arguments only. A refused text gives one console line and no
+/// event; an accepted one gives the start line {"bubblepopTaps":{"taps","drags","events","lastMs"}}.
+- (void)readTouchScript {
+    id spec = [[NSUserDefaults.standardUserDefaults volatileDomainForName:NSArgumentDomain] objectForKey:kTapsKey];
+    if (!spec) return;
+    NSString *error = nil;
+    long taps = 0, drags = 0;
+    NSArray *events = [spec isKindOfClass:NSString.class]
+        ? parseTouchScript(spec, &error, &taps, &drags) : nil;
+    if (!events) {
+        NSString *line = jsonString(@{@"bubblepopTaps": @{@"refused": error ?: @"not a text",
+            @"spec": [spec isKindOfClass:NSString.class] ? spec : @""}});
+        fprintf(stderr, "%s\n", line ? line.UTF8String : "{\"bubblepopTaps\":{\"refused\":\"unencodable\"}}");
+        fflush(stderr);
+        return;
+    }
+    _touchScript = events;
+    NSString *line = jsonString(@{@"bubblepopTaps": @{@"taps": @(taps), @"drags": @(drags),
+        @"events": @(events.count), @"lastMs": events.lastObject[@"ms"] ?: @0}});
+    if (line) fprintf(stderr, "%s\n", line.UTF8String);
+    fflush(stderr);
+}
+
+/// Schedules the events of kTapsKey on the main queue, MS after now (the script session start).
+- (void)scheduleTouchScript {
+    if (!_touchScript || !_scriptSession) return;
+    NSArray<NSDictionary *> *events = _touchScript;
+    _touchScript = nil;
+    __weak BubblePopView *weakSelf = self;
+    for (NSDictionary *e in events) {
+        dispatch_time_t when = dispatch_time(DISPATCH_TIME_NOW, (int64_t)([e[@"ms"] longLongValue] * NSEC_PER_MSEC));
+        dispatch_after(when, dispatch_get_main_queue(), ^{ [weakSelf scriptedTouch:e]; });
+    }
+}
+
+/// One event of kTapsKey, sent as touchesBegan/Moved/Ended send a touch.
+- (void)scriptedTouch:(NSDictionary *)e {
+    NSString *phase = e[@"phase"];
+    NSArray *steps = [phase isEqualToString:@"down"] ? @[@{@"type": @"pointerDown", @"button": @0}]
+        : [phase isEqualToString:@"up"] ? @[@{@"type": @"pointerUp", @"button": @0}] : @[];
+    _scriptedTouch = YES;
+    [self pointer:steps phase:phase at:CGPointMake([e[@"x"] doubleValue], [e[@"y"] doubleValue])];
+    _scriptedTouch = NO;
+}
+
+/// The IPv4 address of the Wi-Fi interface (en0), or nil.
+static NSString *wifiAddress(void) {
+    struct ifaddrs *list = NULL;
+    if (getifaddrs(&list) != 0) return nil;
+    NSString *found = nil;
+    for (struct ifaddrs *a = list; a && !found; a = a->ifa_next) {
+        if (!a->ifa_addr || a->ifa_addr->sa_family != AF_INET || !(a->ifa_flags & IFF_UP)) continue;
+        if (strcmp(a->ifa_name, "en0") != 0) continue;
+        char text[INET_ADDRSTRLEN];
+        const struct sockaddr_in *in = (const struct sockaddr_in *)a->ifa_addr;
+        if (inet_ntop(AF_INET, &in->sin_addr, text, sizeof text)) found = @(text);
+    }
+    freeifaddrs(list);
+    return found;
+}
+
+/// One console line on standard output, flushed (the WebDriver lines: the Mac reads them).
+static void printLine(NSDictionary *fields) {
+    NSString *line = jsonString(fields);
+    printf("%s\n", line ? line.UTF8String : "{\"bubblepopWebDriver\":{\"refused\":\"unencodable\"}}");
+    fflush(stdout);
+}
+
+/// Reads kWebDriverNetworkKey and kWebDriverPortKey from the launch arguments only. A port that
+/// is not 1 to 65535 refuses the endpoint (one line); the client is checked by the Lean gate.
+- (void)readWebDriver {
+    NSDictionary *arguments = [NSUserDefaults.standardUserDefaults volatileDomainForName:NSArgumentDomain];
+    id client = [arguments objectForKey:kWebDriverNetworkKey];
+    if (!client) return;
+    id port = [arguments objectForKey:kWebDriverPortKey];
+    long value = kWebDriverDefaultPort;
+    if (port) {
+        value = [port isKindOfClass:NSString.class] ? tapsNumber(port, 65535) : -1;
+        if (value < 1) {
+            printLine(@{@"bubblepopWebDriver": @{@"refused": @"-BubblePopWebDriverPort is not 1 to 65535"}});
+            return;
+        }
+    }
+    if (![client isKindOfClass:NSString.class] || [client length] == 0) {
+        printLine(@{@"bubblepopWebDriver": @{@"refused": @"-BubblePopDangerouslyEnableWebDriverOverNetwork needs the client address"}});
+        return;
+    }
+    _webdriverClient = client;
+    _webdriverPort = value;
+}
+
+/// Starts the endpoint after the script session starts (kWebDriverNetworkKey): the notice and the
+/// warning, the gate and the listener (bpk_view_webdriver_start), then one line
+/// {"bubblepopWebDriver":{"mode","address","port","client","secret"}} and a timer that answers
+/// the requests every 50 ms (the display link stops when nothing changes).
+- (void)startWebDriver {
+    if (!_webdriverClient || !_scriptSession || _webdriverMode) return;
+    NSString *client = _webdriverClient;
+    _webdriverClient = nil;
+    printf("%s\n", kReviewNotice);
+    printLine(@{@"bubblepopWebDriver": @{@"warning": @"WebDriver endpoint on the network "
+        "(Risk.webdriverEndpointNetwork): the secret and the page's answers go over Wi-Fi in clear "
+        "text, and a device that can read the traffic can control the page while the endpoint is on. "
+        "Use it only on a network where each device is trusted."}});
+    NSString *address = wifiAddress();
+    if (!address) {
+        printLine(@{@"bubblepopWebDriver": @{@"refused": @"no IPv4 address on the Wi-Fi interface"}});
+        return;
+    }
+    uint8_t buffer[1024];
+    size_t length = bpk_view_webdriver_start(_host, _scriptSession.unsignedLongLongValue, address.UTF8String,
+        (uint32_t)_webdriverPort, client.UTF8String, buffer, sizeof buffer);
+    NSDictionary *answer = length > 0 && length <= sizeof buffer
+        ? [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:buffer length:length] options:0 error:nil] : nil;
+    if (![answer isKindOfClass:NSDictionary.class] || ![answer[@"ok"] boolValue]) {
+        id why = [answer isKindOfClass:NSDictionary.class] ? answer[@"error"] : nil;
+        printLine(@{@"bubblepopWebDriver": @{@"refused": why ?: @"no answer from the view host"}});
+        return;
+    }
+    _webdriverMode = answer[@"mode"];
+    printLine(@{@"bubblepopWebDriver": @{@"mode": _webdriverMode ?: @"", @"address": answer[@"address"] ?: @"",
+        @"port": answer[@"port"] ?: @0, @"client": client, @"secret": answer[@"secret"] ?: @""}});
+    __weak BubblePopView *weakSelf = self;
+    _webdriverTimer = [NSTimer timerWithTimeInterval:0.05 repeats:YES block:^(NSTimer *timer) {
+        (void)timer;
+        [weakSelf pollWebDriver];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:_webdriverTimer forMode:NSRunLoopCommonModes];
+}
+
+/// Answers the requests that wait (bpk_view_webdriver_poll), then draws a frame when there were
+/// some: a command may have changed the page.
+- (void)pollWebDriver {
+    if (!_host || !_webdriverMode) return;
+    CGFloat scale = [self renderScale];
+    uint32_t width = (uint32_t)ceil(self.bounds.size.width * scale);
+    uint32_t height = (uint32_t)ceil(self.bounds.size.height * scale);
+    if (bpk_view_webdriver_poll(_host, width, height) > 0) {
+        _needsRender = YES;
+        [self setNeedsLayout];
+    }
+}
+
+/// Adds "webdriver" (the mode) and "webdriverServed" (requests answered from the engine since
+/// start) to the record, while an endpoint runs.
+- (void)addWebDriverTo:(NSMutableDictionary *)fields {
+    if (!_webdriverMode) return;
+    fields[@"webdriver"] = _webdriverMode;
+    uint8_t buffer[512];
+    size_t length = bpk_view_webdriver_stats(_host, buffer, sizeof buffer);
+    NSDictionary *stats = length > 0 && length <= sizeof buffer
+        ? [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:buffer length:length] options:0 error:nil] : nil;
+    if ([stats isKindOfClass:NSDictionary.class] && stats[@"served"]) fields[@"webdriverServed"] = stats[@"served"];
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -517,6 +842,8 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
             @"dangerouslyPermitAudio": @YES}
             html:_document width:width height:height];
         if ([start[@"session"] isKindOfClass:NSNumber.class]) _scriptSession = start[@"session"];
+        [self scheduleTouchScript];
+        [self startWebDriver];
         if ([start[@"commands"] isKindOfClass:NSArray.class]) _commands = start[@"commands"];
         if ([start[@"clock"] isKindOfClass:NSNumber.class]) _scriptClock = [start[@"clock"] unsignedLongLongValue];
         _scriptInitialClock = _scriptClock;
@@ -668,19 +995,26 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
     uint8_t nativeAnimation = 0;
     int32_t result = bpk_view_render(_host, (__bridge void *)metal, _document.UTF8String,
         encoded.UTF8String, width, height, &nativeAnimation);
-    [self recordFrameFrom:frameStart presented:presented width:width height:height];
-    if (result > 0) {
-        _reportedRenderError = nil;
-        bpk_view_presented(_host);
+    // 1: presented. 2: compositeSame, no submit, the shown image stays (a render call that shows
+    // no new frame: it is not in the frame times; the record counts it as compositeSameFrames).
+    BOOL shown = result == 1;
+    BOOL rendered = result == 1 || result == 2;
+    if (_layers) [self countLayers];
+    if (result == 2) {
+        [self flushRecordAt:CACurrentMediaTime() width:width height:height];
+    } else {
+        [self recordFrameFrom:frameStart presented:presented width:width height:height];
     }
+    if (rendered) _reportedRenderError = nil;
+    if (shown) bpk_view_presented(_host);
     _needsRender = NO;
-    _lastRenderOK = result > 0;
+    _lastRenderOK = rendered;
     _lastNativeAnimation = nativeAnimation;
     _lastWidth = width;
     _lastHeight = height;
     _lastAnimated = _animated;
     _lastCommands = _commands;
-    if (_frameStats && result > 0) [self countFrameClass];
+    if (_frameStats && rendered) [self countFrameClass];
     // A reply with no nextZoomUnit (a failed frame, or the rule off) keeps the last one.
     uint32_t nextZoom = scaleRule ? bpk_view_next_zoom_unit(_host) : 0;
     if (nextZoom != 0) _nextZoomUnit = nextZoom;
@@ -705,6 +1039,67 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
         _displayLink = nil;
         [self beginIdle];
     }
+}
+
+/// Reads bpk_view_layer_stats after a render call (kLayersKey) and keeps the largest op count of
+/// one composite frame and the largest textureBytes of the record period. A count that went down
+/// (the view host freed its compositor after a refused frame) starts again from 0.
+- (void)countLayers {
+    double now[kLayerStats];
+    uint32_t written = bpk_view_layer_stats(_host, now, kLayerStats);
+    if (written < kLayerStats) return;
+    double frames = now[kLayerComposite] - _layerNow[kLayerComposite];
+    double ops = now[kLayerOps] - _layerNow[kLayerOps];
+    if (frames > 0 && ops >= 0 && ops / frames > _layerOpsMax) _layerOpsMax = ops / frames;
+    if (now[kLayerTextureBytes] > _layerTexturePeak) _layerTexturePeak = now[kLayerTextureBytes];
+    memcpy(_layerNow, now, sizeof now);
+}
+
+/// The difference of a layer count over the record period; the count itself when it went down.
+static double layerDelta(const double *now, const double *base, int index) {
+    return now[index] >= base[index] ? now[index] - base[index] : now[index];
+}
+
+/// The fallback reason counts of the view host, as a dictionary; empty when there are none.
+- (NSDictionary<NSString *, NSNumber *> *)layerReasons {
+    uint8_t buffer[2048];
+    size_t length = bpk_view_layer_fallback_reasons(_host, buffer, sizeof buffer);
+    if (length == 0 || length > sizeof buffer) return @{};
+    id value = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:buffer length:length]
+        options:0 error:nil];
+    return [value isKindOfClass:NSDictionary.class] ? value : @{};
+}
+
+/// Adds the layer fields of the record period (contract 9.8), with kLayersKey only:
+/// compositeFrames, compositeSameFrames, fallbackFrames, rastersMade, rasterPx, compositeErrors
+/// (counts in the period); fallbackReasons (counts by reason in the period, only when there are
+/// some); textureBytes (held at the end of the period) and textureBytesPeak; compositeOpsMean (ops
+/// for each composite frame) and compositeOpsMax; gpuRasterMs and gpuCompositeMs (the last GPU
+/// timer sample, -1 for none).
+- (void)addLayersTo:(NSMutableDictionary *)fields {
+    if (!_layers) return;
+    const double *now = _layerNow, *base = _layerBase;
+    double frames = layerDelta(now, base, kLayerComposite);
+    double ops = layerDelta(now, base, kLayerOps);
+    fields[@"compositeFrames"] = @(frames);
+    fields[@"compositeSameFrames"] = @(layerDelta(now, base, kLayerSame));
+    fields[@"fallbackFrames"] = @(layerDelta(now, base, kLayerFallback));
+    fields[@"rastersMade"] = @(layerDelta(now, base, kLayerRasters));
+    fields[@"rasterPx"] = @(layerDelta(now, base, kLayerRasterPx));
+    fields[@"compositeErrors"] = @(layerDelta(now, base, kLayerErrors));
+    fields[@"textureBytes"] = @(now[kLayerTextureBytes]);
+    fields[@"textureBytesPeak"] = @(MAX(_layerTexturePeak, now[kLayerTextureBytes]));
+    fields[@"compositeOpsMean"] = @(frames > 0 ? round(ops / frames * 10.0) / 10.0 : 0);
+    fields[@"compositeOpsMax"] = @(_layerOpsMax);
+    fields[@"gpuRasterMs"] = @(round(now[kLayerGpuRaster] * 1000.0) / 1000.0);
+    fields[@"gpuCompositeMs"] = @(round(now[kLayerGpuComposite] * 1000.0) / 1000.0);
+    NSDictionary<NSString *, NSNumber *> *reasons = [self layerReasons];
+    NSMutableDictionary *changed = [NSMutableDictionary dictionary];
+    for (NSString *reason in reasons) {
+        long long count = reasons[reason].longLongValue - _layerReasonsBase[reason].longLongValue;
+        if (count > 0) changed[reason] = @(count);
+    }
+    if (changed.count) fields[@"fallbackReasons"] = changed;
 }
 
 /// Adds the last render reply's frameClass to the counts of the record period (kFrameStatsKey).
@@ -855,6 +1250,12 @@ static double median(double *values, int count) {
     for (int i = 0; i < kSplitStages; i++) _statSplitMs[i] = 0;
     _statTickCount = 0;
     [_statFrameClass removeAllObjects];
+    if (_layers) {
+        memcpy(_layerBase, _layerNow, sizeof _layerBase);
+        _layerOpsMax = 0;
+        _layerTexturePeak = _layerNow[kLayerTextureBytes];
+        _layerReasonsBase = [self layerReasons];
+    }
 }
 
 /// Adds one render call to the record (its frame time, and the time split from bpk_view_timing),
@@ -942,6 +1343,10 @@ static double median(double *values, int count) {
 ///   the counts by class (countFrameClass).
 /// - audioState, audioContexts, audioFramesPlayed, audioUnderruns, sinkRuns, sinkFramesRead,
 ///   sinkUnderruns, sinkSilent: only when the page has a sound context (addSoundTo:).
+/// - compositeFrames, compositeSameFrames, fallbackFrames, fallbackReasons, rastersMade, rasterPx,
+///   textureBytes, textureBytesPeak, compositeOpsMean, compositeOpsMax, gpuRasterMs,
+///   gpuCompositeMs, compositeErrors: only with kLayersKey (addLayersTo:). A compositeSame render
+///   call is not in bubblepopFrames, renders or the frame times.
 /// When a period has no frame, the frame fields are 0.
 - (void)flushRecordAt:(CFTimeInterval)now width:(uint32_t)width height:(uint32_t)height {
     [self beginPeriodIfNeededAt:now];
@@ -965,6 +1370,8 @@ static double median(double *values, int count) {
     addMemory(more);
     if (_statFrameClass.count) more[@"frameClass"] = [_statFrameClass copy];
     [self addSoundTo:more width:width height:height];
+    [self addLayersTo:more];
+    [self addWebDriverTo:more];
     NSString *moreText = more.count ? jsonString(more) : nil;
     NSString *tail = moreText.length > 2
         ? [@"," stringByAppendingString:[moreText substringWithRange:NSMakeRange(1, moreText.length - 2)]] : @"";

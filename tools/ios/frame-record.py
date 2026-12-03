@@ -73,6 +73,12 @@ sinkSilent) are numbers. A record of a page with no audio context has none of th
 and `threads`: the summary's `memory` gives for each the first, last and largest value over all
 records of the file, and the growth for each minute (`perMinute`; none with less than 1 s between
 the first and the last record that has the field).
+Compositor layer fields (launch argument BubblePopLayers 1; section 9.8 of
+docs/designissues/2026-12-03-gpu-compositor-layers.md): the numbers are summarised as the others,
+and the summary's `layers` gives the totals over all records of the file of the counts
+(compositeFrames, compositeSameFrames, fallbackFrames, rastersMade, rasterPx, compositeErrors), the
+largest textureBytesPeak and compositeOpsMax, and `fallbackReasons` added by reason. A
+compositeSame render call is not in bubblepopFrames or the frame times.
 
 `--compare OTHER` prints, for each numeric field, the median in FILE, the median in OTHER and
 the ratio OTHER / FILE, and a warning when the records have more than one `scale` (the
@@ -110,6 +116,13 @@ FRAME_CLASS = "frameClass"
 # records of the file in log order, the first, last and largest value and the growth for each
 # minute (last minus first, divided by the minutes between them, from the records' seconds).
 MEMORY_FIELDS = ("footprintMb", "footprintPeakMb", "threads")
+# Compositor layer counts of a record period: the summary's "layers" adds them over all records.
+LAYER_COUNTS = ("compositeFrames", "compositeSameFrames", "fallbackFrames", "rastersMade",
+                "rasterPx", "compositeErrors")
+# Layer fields whose largest value over all records goes in the summary's "layers".
+LAYER_PEAKS = ("textureBytesPeak", "compositeOpsMax")
+# An object of counts by fallback reason; the summary's "layers" adds them.
+FALLBACK_REASONS = "fallbackReasons"
 IDLE_KEYS = ("bubblepopIdle", "bubblepopIdleEnded")
 # The limit verdict uses the records that start after this many seconds of the log.
 SETTLE_SECONDS = 3.0
@@ -306,6 +319,7 @@ def summarise(frames, kept, idle, min_frames):
         "frameLatencies": latencies,
         "frameClasses": dict(sorted(classes.items())),
         "memory": memory_summary(frames),
+        "layers": layer_summary(frames),
         "notes": notes,
         "defects": defects,
     }
@@ -327,6 +341,27 @@ def memory_summary(frames):
         growth = (points[-1][1] - points[0][1]) * 60.0 / span if span >= 1.0 else None
         out[key] = {"first": points[0][1], "last": points[-1][1],
                     "max": max(v for _, v in points), "perMinute": growth}
+    return out
+
+
+def layer_summary(frames):
+    """Totals of LAYER_COUNTS, the largest LAYER_PEAKS and the fallback reason counts over all
+    records of `frames`; an empty object when no record has a layer field."""
+    out, reasons = {}, {}
+    for r in frames:
+        for key in LAYER_COUNTS:
+            if is_number(r.get(key)):
+                out[key] = out.get(key, 0) + r[key]
+        for key in LAYER_PEAKS:
+            if is_number(r.get(key)):
+                out[key] = max(out.get(key, r[key]), r[key])
+        value = r.get(FALLBACK_REASONS)
+        if isinstance(value, dict):
+            for name, count in value.items():
+                if is_number(count):
+                    reasons[name] = reasons.get(name, 0) + count
+    if reasons:
+        out[FALLBACK_REASONS] = dict(sorted(reasons.items()))
     return out
 
 
@@ -355,6 +390,13 @@ def print_summary(name, summary):
         print("%s: first %s, last %s, max %s, per minute %s" % (
             key, number_text(m["first"]), number_text(m["last"]), number_text(m["max"]),
             "none" if m["perMinute"] is None else number_text(m["perMinute"])))
+    layers = summary.get("layers") or {}
+    if layers:
+        print("layers: %s" % ", ".join("%s %s" % (k, number_text(v))
+                                       for k, v in layers.items() if k != FALLBACK_REASONS))
+        if layers.get(FALLBACK_REASONS):
+            print("fallbackReasons: %s" % ", ".join("%s %s" % (k, number_text(v))
+                                                    for k, v in layers[FALLBACK_REASONS].items()))
     if summary.get("frameClasses"):
         print("frameClass: %s" % ", ".join("%s %s" % (k, number_text(v))
                                            for k, v in summary["frameClasses"].items()))
