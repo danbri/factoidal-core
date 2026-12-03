@@ -162,7 +162,10 @@ subcommand takes `--print-commands`, writes a log under `OUT/logs/` and ends wit
 
 Environment variables (defaults under `BUBBLEPOP_PHONE_WORK`):
 
-- `BUBBLEPOP_PHONE_WORK`: work directory. Default `/private/tmp/bubblepop-phone`.
+- `BUBBLEPOP_PHONE_WORK`: work directory. Default: the directory `bubblepop-phone` in the
+  Mac's temporary directory (the value is `DEFAULT_WORK` in `tools/ios/phone_lib.py`). A restart
+  of the Mac deletes that directory. Set this variable to a directory that stays when the build
+  outputs must be kept (the device build of the Lean runtime and core takes a long time).
 - `BUBBLEPOP_PHONE_ENV`: optional file of `KEY=VALUE` lines (`BUBBLEPOP_*` and
   `CARGO_TARGET_DIR` only) outside the repository. A variable of the environment wins over
   the file. Put the device id here or in the environment, never in the repository.
