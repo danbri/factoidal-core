@@ -14,6 +14,11 @@ extern uint64_t bpk_view_elapsed(const ViewHost *);
 extern int32_t bpk_view_render(ViewHost *, void *, const char *, const char *, uint32_t, uint32_t, uint8_t *);
 extern char *bpk_view_query(const ViewHost *, const char *, const char *, uint32_t, uint32_t);
 extern void web_render_free(void *);
+// Lean runtime (src/runtime/thread.cpp): the stack size of each new Lean thread. The default on
+// 64-bit systems is 1 GB, which iOS refuses ("failed to create thread" when the page's
+// AudioContext starts its dedicated render task). The lean program reads LEAN_STACK_SIZE_KB for
+// this; a library must call the function itself.
+extern void *lean_internal_set_thread_stack_size(size_t);
 
 @implementation BubblePopView {
     ViewHost *_host;
@@ -70,7 +75,10 @@ static void prepareAudio(void) {
     self = [super initWithFrame:CGRectZero];
     if (self) {
         static dispatch_once_t audioOnce;
-        dispatch_once(&audioOnce, ^{ prepareAudio(); });
+        dispatch_once(&audioOnce, ^{
+            lean_internal_set_thread_stack_size((size_t)64 << 20);
+            prepareAudio();
+        });
         self.multipleTouchEnabled = NO;
         _host = bpk_view_create();
         if (!_host) return nil;
