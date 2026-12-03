@@ -298,3 +298,74 @@ not the evaluation of the values.
 Each step reports its number before and after, on Linux and on the phone. Tracking:
 https://github.com/danbri/factoidal-core/issues/1381 (frame path and frame budget gate). Checklist
 and tools for later work: [`skills/rendering-performance/SKILL.md`](../../skills/rendering-performance/SKILL.md).
+
+## 8. Related work, and how general each finding is (added 2026-12-03, after the owner's questions)
+
+### 8.1 Earlier work that this joins
+
+- https://github.com/danbri/factoidal-core/issues/398 (BubblePopKit: keep scene state on the GPU;
+  2026-11-10): primitives kept in GPU buffers with only changes uploaded, a group transform as one
+  matrix write, layer textures kept for scroll and zoom in a tolerance, a glyph atlas, binning in
+  compute, group opacity. Its comment of 2026-11-15 has the `GpuKernel` modules (kernels from a
+  Lean IR with theorems; `Resident.lean`: `plan_noReupload`, `plan_steady`), which are on `main`.
+  Section 6 of this record (animated transforms on the GPU) is step 1 of that issue, not a new
+  direction.
+- https://github.com/danbri/factoidal-core/issues/1124 (kept display list and binary answer;
+  2026-11-25 and 26): stage A keeps the last answer for equal inputs (`PlainKey`, `ChromeKey`);
+  stage B sends layout as binary sections; stage C lets the host say which page answer it holds
+  (`have`) and get `{"kept":id}` or byte patches. Its stage A report says of the path with no
+  layers: "which neither host uses". The iPhone host was written a week later on that path.
+- https://github.com/danbri/factoidal-core/issues/1363 (group opacity in the GPU scene path; on
+  `main`): the grouped shader of finding 4.4.
+- https://github.com/danbri/factoidal-core/issues/1365 (iOS cut-paper preview, handoff): asks for
+  frame pacing on the device and a split of Lean and GPU cost. Sections 3 and 4 give the Lean
+  part; the GPU part is still open.
+- https://github.com/danbri/factoidal-core/issues/495 (animation frames fixed at 16 ms slots):
+  a page's `requestAnimationFrame` cannot run at 90 or 120 Hz in any host. CSS animations
+  computed in the render call do not need it; script-driven animation at those rates does.
+- https://github.com/danbri/factoidal-core/issues/1309 (native host: startup, scroll, input and
+  frame parity) and https://github.com/danbri/factoidal-core/issues/1233 (desktop host with no
+  Deno): the Rust desktop host.
+
+### 8.2 Which host sends which request (verified by a search of each host's source)
+
+| Host | Sends | Engine path |
+|---|---|---|
+| Deno desktop host (`native_html_engine.ts`, `run_html.ts`) | `layers:true`, `have` | `layersJSON`, `pageArtifact`: kept page layer, kept compile (`WebPaint.retainedAnswer`), byte patches; a scroll in the band makes no engine call |
+| Hub (`docs/web/hub/foafnaut/browser-worker.mjs`, `layers.mjs`) | `layers:true`; no `have` | `layersJSON`, `pageArtifact`: kept page layer and kept compile; whole sections sent |
+| Rust desktop host (`labs/demos/foafnaut/native-desktop/src/main.rs`) | `shell`, `nativeScroll`, `nativeAnimation`; no `layers`, no `have` | `plainArtifact` |
+| iPhone host (`tools/ios/view-host/src/lib.rs`) | `nativeAnimation`; no `shell`, no `layers` | `plainArtifact` |
+
+`plainArtifact` gives the kept answer only when the key is equal and `laid.paint` is empty
+(`WebDocument.lean`, `plainKey`), so a frame with an animation value is built whole. The work of
+issues 398 and 1124 is therefore not reached by the two Rust hosts. Proposed for item 7 of the
+plan (not decided): both Rust hosts use one shared Rust module for the GPU side and the request
+contract of the first row, and the reuse rule of section 6 is added to the kept compile, in
+place of a third variant on the plain path.
+
+### 8.3 How general each finding is (measured on `main` d18300106, Linux)
+
+- Finding 4.1 (invisible primitives). For HTML the scene already holds only a band near the
+  viewport: `web-render/fixtures/status.html` at width 1280 gives 6,264 primitives at height
+  400, 8,879 at 800, 14,625 at 1,600 and 14,693 at 3,200. So an ordinary page gains only for
+  content with opacity 0 or hidden, and for large shapes and zoomed content. It does not make
+  every page faster. The count on real pages is not measured yet.
+- Finding 4.2 (number conversion). On the first render of `status.html` (1280x800; 476 M
+  instructions in the process, 354 M in the engine call) `Float.ofScientific` is below the
+  profile's print threshold. The cost is in arcs (SVG) and in `Graphics`.
+- Keyframe values parsed again (section 3). Every page with a CSS animation pays it in each
+  script turn. On the first render of `status.html` the grammar match (`CssValues.matchG`) is
+  10 M instructions, 2%: no gain for a page with no animation.
+- Costs that every page pays in every render call that builds a scene, from the same profile:
+  the scene written as bytes (`Scene.jsonWith` 104 M, 22%; of it `float32BytesFast` 70 M),
+  the scene build (`WebRenderSVG.toScene` 86 M, 18%), the compile (`Scene.make` 78 M, 16%), the
+  tile listing (29 M, 6%), and the release of memory (`lean_dec_ref_cold` 108 M and `mi_free`
+  47 M, 33% together, counted inside the other figures). The scene is a list of boxed numbers
+  that is turned into bytes and then released. Writing the numbers into a byte array when a
+  primitive is compiled is the change that would help every page on every host; it is item 11
+  of https://github.com/danbri/factoidal-core/issues/1381.
+- Finding 4.3 (nothing kept): every animated or changing frame on both Rust hosts.
+- Finding 4.4 (shader): every pixel of every page; HTML is drawn through the same scene and
+  shader as SVG.
+- Finding 4.5 (build flags): all engine work on the phone.
+

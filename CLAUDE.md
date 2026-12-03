@@ -1466,6 +1466,37 @@ code based tooling would be invaluable here."
 - An insight from speed work goes into the skill of its area in the same landing (iron rule 14):
   `rendering-performance`, `foafnaut-ios`, `foafnaut`, `lean4-performance`, `perceived-performance`.
 
+Owner, 2026-12-03, verbatim, on the finding that the phone's Lean core was built at `-O1`: "I
+thought we were on -O2 😞 Slower builds for faster perf are generally worth it, unless we are
+making a test build for some specific quick check that isn't for device/graphics perf."
+
+- A build that goes on a device, or that gives a graphics or speed number, uses the full
+  optimisation of the reference build for all C that Lean generates (Lean core, runtime, engine):
+  the same level (`-O3` on Linux today) and the same flags (`-fwrapv`, `-ffp-contract=off`,
+  `-DNDEBUG`, heartbeat removed). A longer build is accepted. A quick-check build may use less;
+  its report says so, and no speed number comes from it. State on 2026-12-03: phone engine and
+  runtime `-O2`, Lean core `-O1`.
+
+Owner, 2026-12-03, verbatim, on the finding that the iPhone host uses the engine path that keeps
+nothing between frames: "this is a big screwup and maybe my fault from building this up from a toy
+demo instead of starting with clear instructions to make our entire browser work in iOS. We have
+had other investigations into doing more with GPU. I hope these enquiries are joined up with our
+treatment of this issue - please search Issues list."
+
+- Before a design for the frame path, a host frame loop or GPU work, search the issues and
+  `docs/designissues` and name the related work in the design record. The related work on
+  2026-12-03: https://github.com/danbri/factoidal-core/issues/398 (scene state kept on the GPU),
+  https://github.com/danbri/factoidal-core/issues/1124 (kept display list, `have` and byte
+  patches), https://github.com/danbri/factoidal-core/issues/495 (animation frames fixed at 16 ms),
+  https://github.com/danbri/factoidal-core/issues/1309 (native host frame parity). Cost of not
+  doing it: the kept-frame work of November is reached only with the request field `layers:true`,
+  which the Deno host and the Hub send. The Rust desktop host and the iPhone host, both written
+  later, do not send it, and no session compared the request fields.
+- Coordinator's reading, not the owner's words: a new host asks the engine for frames with the
+  same request contract as the desktop browser, not with a smaller one of its own. Whether the
+  whole Foafnaut browser on iOS (tabs, navigation, network) is now the goal is the owner's to say;
+  it is not recorded as decided.
+
 ### Formal-verification batch approved; claims register first (owner, 2026-11-27)
 
 Owner, 2026-11-27, verbatim: "file them all!", then "Approve, start P1", then "keep working on

@@ -55,6 +55,11 @@ for the drawable. Use Linux for counts and for before/after of the engine; use t
 Answer each question in the design record or the pull request. "Not known" is an answer; it becomes a
 measurement task.
 
+0. **What exists already?** Search the issues and `docs/designissues` for the stage that you change, and
+   name the related work in your record. On 2026-12-03 the kept-frame protocol of November (issues
+   [398](https://github.com/danbri/factoidal-core/issues/398) and
+   [1124](https://github.com/danbri/factoidal-core/issues/1124)) was found to be reached only with
+   `layers:true`; two hosts written later never sent it.
 1. **What changes between two frames?** Only work that depends on a changed input may run in a frame. Test:
    send the same request twice; the second call must cost a small part of the first. (Finding 4.3: on the
    path that the iPhone host uses, the same request cost 29 ms each time.)
@@ -71,9 +76,13 @@ measurement task.
 5. **Which thread, and does a frame wait for a script?** An animation that is a function of time
    (`transform`, `opacity`) is computed in the render call; it needs no script turn. Input never waits for
    page scripts (owner, 2026-11-25, `CLAUDE.md`).
-6. **Which path does each host use?** Name the request fields that each host sends (`layers`, `shell`,
-   `retained`, `nativeAnimation`). A fast path that a host does not ask for does not exist for that host.
-   (The desktop host asked for the kept compile; the iPhone host did not.)
+6. **Which path does each host use?** Name the request fields that each host sends (`layers`, `have`,
+   `shell`, `layoutSections`, `nativeAnimation`). A host that does not send the field does not get the fast
+   path. State on 2026-12-03, by a search of each host's source: the Deno host sends `layers:true` and
+   `have` (kept page layer, kept compile, byte patches, scroll in the band with no engine call); the Hub
+   sends `layers:true` with no `have`; the Rust desktop host (`labs/demos/foafnaut/native-desktop`) sends `shell` with no `layers`; the
+   iPhone host (`tools/ios/view-host`) sends neither. The last two get `WebDocument.plainArtifact`, which
+   keeps an answer only when the whole request is the same and no animation value is present.
 7. **What does one pixel cost on the GPU?** Samples for each pixel, times items listed in the tile, times
    the tests for each item. State it for the worst tile of the worst frame. (16 samples at edges; every
    listed item is tested, the hidden ones too; the grouped shader keeps three arrays of 64 for each sample.)
@@ -116,8 +125,11 @@ the function is called through Python `ctypes`. Symbols of the lab modules have 
 
 ## Checklist 3: on a device
 
-1. **Same flags as the reference build, for all C that Lean generates.** Optimisation level, `-fwrapv`,
-   `-ffp-contract=off`, `-DNDEBUG`, the heartbeat removal. State them in the report. On 2026-12-03 the phone
+1. **Full optimisation, and the same flags as the reference build, for all C that Lean generates** (Lean
+   core, runtime, engine): `-O3` today, `-fwrapv`, `-ffp-contract=off`, `-DNDEBUG`, the heartbeat removal.
+   Owner, 2026-12-03: "Slower builds for faster perf are generally worth it, unless we are making a test
+   build for some specific quick check that isn't for device/graphics perf." A quick-check build gives no
+   speed number. State the flags in the report. On 2026-12-03 the phone
    had Lean core at `-O1` without the two float and overflow flags, the engine at `-O2`, and Linux had both
    at `-O3` (finding 4.5).
 2. **The frame record has the split**: engine call, decode and upload, wait for the drawable, submit, GPU
