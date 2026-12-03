@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Linux test of tools/ios/frame-record.py and of the record format in tools/ios/BubblePopView.m.
+
+No Xcode. Reads the format string of the bubblepopFrames line out of BubblePopView.m, fills it
+as printf would, and checks that the line is JSON with the field names that the reader knows.
+Then runs the reader on the old record (two lines from a phone run) and on new lines.
+Prints "N pass, M fail (out of T)" and exits 1 on a failure.
+"""
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+READER = os.path.join(HERE, "frame-record.py")
+VIEW = os.path.join(HERE, "BubblePopView.m")
+RESULTS = []
+
+# Two lines of the old record (ten fields), from a run on an iPhone.
+OLD = [
+    '{"bubblepopFrames":7,"seconds":1.086,"fps":6.4,"frameMsMedian":122.4,"frameMsMax":292.6,'
+    '"presentationMsMean":74.3,"renderMsMean":70.8,"animated":140,"width":1206,"height":2334}',
+    '{"bubblepopFrames":7,"seconds":1.121,"fps":6.2,"frameMsMedian":133.2,"frameMsMax":221.8,'
+    '"presentationMsMean":67.5,"renderMsMean":85.4,"animated":140,"width":1206,"height":2334}',
+]
+
+
+def check(name, ok, detail=""):
+    ok = bool(ok)
+    RESULTS.append(ok)
+    print(("PASS " if ok else "FAIL ") + name + ("" if ok else "  " + detail))
+
+
+def close(got, want):
+    """True when `got` has the keys of `want` with values within 1e-9."""
+    return all(isinstance(got.get(k), (int, float)) and abs(got[k] - v) < 1e-9 for k, v in want.items())
+
+
+def load_reader():
+    spec = importlib.util.spec_from_file_location("frame_record", READER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def record_format(source):
+    """The printf format of the bubblepopFrames line in BubblePopView.m, as the C compiler joins
+    its string literals, or None."""
+    start = source.find('fprintf(stderr, "{\\"bubblepopFrames\\"')
+    if start < 0:
+        return None
+    pieces = []
+    for match in re.finditer(r'"((?:[^"\\]|\\.)*)"', source[start:]):
+        pieces.append(match.group(1))
+        if match.group(1).endswith("\\n"):
+            break
+    text = "".join(pieces)
+    return text.replace('\\"', '"').replace("\\n", "\n")
+
+
+def fill(fmt, values):
+    """printf of `fmt` with the value of each field name, for %d %u %ld %lu %.Nf %s."""
+    names = re.findall(r'"(\w+)":"?%', fmt)
+    python = re.sub(r"%l?[ud]|%ld", "%d", fmt)
+    args = tuple(values[name] for name in names)
+    return python % args, names
+
+
+def sample(names):
+    values = {}
+    for i, name in enumerate(names):
+        values[name] = i + 3
+    values.update({"seconds": 1.004, "fps": 58.8, "frameMsMedian": 9.5, "cpuShare": 0.41,
+                   "thermal": "fair", "lowPower": "false", "animated": 12})
+    return values
+
+
+def run(args):
+    r = subprocess.run([sys.executable, READER] + args, capture_output=True, text=True)
+    return r.returncode, r.stdout, r.stderr
+
+
+def write(directory, name, lines):
+    path = os.path.join(directory, name)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+    return path
+
+
+def main():
+    reader = load_reader()
+    with open(VIEW, encoding="utf-8") as handle:
+        source = handle.read()
+    fmt = record_format(source)
+    check("BubblePopView.m has the bubblepopFrames format string", fmt is not None)
+    if fmt is None:
+        fmt = ""
+    names = re.findall(r'"(\w+)":', fmt)
+    check("field names in BubblePopView.m and FRAME_FIELDS of the reader agree",
+          names == list(reader.FRAME_FIELDS), "%s against %s" % (names, list(reader.FRAME_FIELDS)))
+    check("the first ten fields are the old record's, in the same order",
+          names[:10] == list(json.loads(OLD[0]).keys()), str(names[:10]))
+    conversions = re.findall(r"%[.0-9]*l?[dusf]", fmt)
+    check("one printf conversion for each field", len(conversions) == len(names),
+          "%d conversions, %d fields" % (len(conversions), len(names)))
+
+    line, filled_names = fill(fmt, sample(names))
+    try:
+        new_record = json.loads(line)
+    except ValueError as error:
+        new_record = None
+        check("a line printed by the format string is JSON", False, "%s: %r" % (error, line))
+    else:
+        check("a line printed by the format string is JSON", True)
+    check("the printed line ends with one newline", line.endswith("}\n") and line.count("\n") == 1)
+    if new_record is not None:
+        check("thermal is a string and lowPower a JSON boolean",
+              new_record.get("thermal") == "fair" and new_record.get("lowPower") is False,
+              str(new_record))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        old_path = write(tmp, "old.log", ["2026-12-03 10:00:01 BubblePopView[412] " + OLD[0],
+                                          "noise without json", OLD[1]])
+        rc, out, err = run([old_path, "--json"])
+        check("old record: exit 0", rc == 0, err)
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        fields = summary.get("fields", {})
+        check("old record: both lines kept, the prefix before { is skipped",
+              summary.get("kept") == 2 and summary.get("records") == 2, out[:300])
+        check("old record: fps median 6.3, min 6.2, max 6.4, count 2",
+              close(fields.get("fps", {}), {"median": 6.3, "min": 6.2, "max": 6.4, "count": 2}),
+              str(fields.get("fps")))
+        check("old record: no new field is invented", "cpuMs" not in fields and not summary.get("states"))
+
+        new_lines = []
+        for i, (thermal, low) in enumerate([("nominal", "false"), ("fair", "false"), ("fair", "true")]):
+            values = sample(names)
+            values.update({"cpuMs": 400.0 + 100 * i, "thermal": thermal, "lowPower": low,
+                           "gpuPassSamples": i + 1, "gpuPassMs": 10.0 * (i + 1)})
+            new_lines.append(fill(fmt, values)[0].rstrip("\n"))
+        small = sample(names)
+        small.update({"bubblepopFrames": 2, "gpuPassSamples": 4})
+        still = sample(names)
+        still.update({"animated": 0, "gpuPassSamples": 5})
+        new_lines.append(fill(fmt, small)[0].rstrip("\n"))
+        new_lines.append(fill(fmt, still)[0].rstrip("\n"))
+        new_lines.append('{"bubblepopIdle":{"seconds":0.512,"cpuMs":31.0,"thermal":"nominal"}}')
+        new_lines.append('{"bubblepopIdleEnded":{"seconds":12.250,"cpuMs":0.4}}')
+        new_path = write(tmp, "new.log", new_lines)
+        rc, out, err = run([new_path, "--json"])
+        check("new record: exit 0", rc == 0, err)
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        fields = summary.get("fields", {})
+        check("new record: filter keeps 3 of 5 (bubblepopFrames 2 and animated 0 left out)",
+              summary.get("records") == 5 and summary.get("kept") == 3, out[:300])
+        check("new record: the filter is stated",
+              summary.get("filter") == "animated > 0 and bubblepopFrames >= 3", str(summary.get("filter")))
+        check("new record: cpuMs median 500, min 400, max 600",
+              fields.get("cpuMs") == {"median": 500.0, "min": 400.0, "max": 600.0, "count": 3},
+              str(fields.get("cpuMs")))
+        check("new record: every numeric field of the format is summarised",
+              set(fields) == set(n for n in names if n not in reader.STATE_FIELDS), str(sorted(fields)))
+        check("new record: thermal and lowPower are counted",
+              summary.get("states") == {"thermal": {"nominal": 1, "fair": 2},
+                                        "lowPower": {"false": 2, "true": 1}},
+              str(summary.get("states")))
+        check("new record: both idle lines are listed",
+              [list(x)[0] for x in summary.get("idle", [])] == ["bubblepopIdle", "bubblepopIdleEnded"],
+              str(summary.get("idle")))
+        rc, out, err = run([new_path, "--min-frames", "1"])
+        check("--min-frames 1 keeps 4 records", rc == 0 and "5 records, 4 kept" in out, out[:200])
+        check("text output names the filter and lists the idle lines",
+              "filter: animated > 0 and bubblepopFrames >= 1" in out and '"bubblepopIdleEnded"' in out,
+              out[-400:])
+
+        rc, out, err = run([old_path, "--compare", new_path, "--json"])
+        rows = json.loads(out).get("compare", {}) if rc == 0 else {}
+        check("--compare: fps 6.3 against 58.8, ratio 9.333",
+              close(rows.get("fps", {}), {"median": 6.3, "otherMedian": 58.8, "ratio": 58.8 / 6.3}),
+              str(rows.get("fps")))
+        check("--compare: a field only in OTHER has no ratio",
+              rows.get("cpuMs", {}).get("median") is None and rows.get("cpuMs", {}).get("ratio") is None,
+              str(rows.get("cpuMs")))
+        rc, out, err = run([old_path, "--compare", new_path])
+        check("--compare text output has a ratio column", rc == 0 and "ratio" in out and "9.333" in out,
+              out[-300:])
+
+        # gpuPassMs as a series: only from records where gpuPassSamples went up.
+        def series(rows, **fixed):
+            lines = []
+            for row in rows:
+                values = sample(names)
+                values.update(fixed)
+                values.update(row)
+                lines.append(fill(fmt, values)[0].rstrip("\n"))
+            return lines
+
+        constant = write(tmp, "constant.log", series(
+            [{"gpuPassSamples": 1, "gpuPassMs": 107.743} for _ in range(6)]))
+        rc, out, err = run([constant, "--json"])
+        summary = json.loads(out)["summary"] if out else {}
+        check("constant gpuPassMs with one sample: exit 1 (data defect)", rc == 1, "rc %d" % rc)
+        check("constant gpuPassMs: the defect is named",
+              summary.get("defects") == ["gpuPassMs: one sample only, not valid as a series"]
+              and "one sample only" in err, str(summary.get("defects")) + err)
+        check("constant gpuPassMs: only the record with the new sample counts",
+              summary.get("fields", {}).get("gpuPassMs", {}).get("count") == 1,
+              str(summary.get("fields", {}).get("gpuPassMs")))
+        rc, out, err = run([constant])
+        check("constant gpuPassMs: text output prints the defect line",
+              rc == 1 and "gpuPassMs: one sample only, not valid as a series" in out, out[-300:])
+
+        rising = write(tmp, "rising.log", series(
+            [{"gpuPassSamples": n, "gpuPassMs": ms}
+             for n, ms in [(1, 100.0), (1, 100.0), (3, 90.0), (3, 90.0), (5, 80.0)]]))
+        rc, out, err = run([rising, "--json"])
+        gpu = json.loads(out)["summary"]["fields"].get("gpuPassMs", {}) if rc == 0 else {}
+        check("rising samples: exit 0, gpuPassMs from the 3 records with a new sample, median 90",
+              rc == 0 and gpu.get("count") == 3 and gpu.get("median") == 90.0, "rc %d %s" % (rc, gpu))
+
+        nosamples = write(tmp, "zero.log", series([{"gpuPassSamples": 0, "gpuPassMs": -1}] * 3))
+        rc, out, err = run([nosamples, "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        check("no GPU sample: exit 0, note, no gpuPassMs field",
+              rc == 0 and summary.get("notes") == ["gpuPassMs: no sample"]
+              and "gpuPassMs" not in summary.get("fields", {}), str(summary.get("notes")))
+
+        # The record of commit d5747adae: gpuPassMs and no gpuPassSamples.
+        early = json.loads(OLD[0])
+        early.update({"acquireMsMean": 25.0, "cpuShare": 0.85, "gpuPassMs": 107.743})
+        early_path = write(tmp, "early.log", [json.dumps(early)] * 3)
+        rc, out, err = run([early_path, "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        check("record with gpuPassMs and no gpuPassSamples: exit 0, gpuPassMs left out with a note",
+              rc == 0 and "gpuPassMs" not in summary.get("fields", {})
+              and summary.get("notes") == ["gpuPassMs: the record has no gpuPassSamples, so gpuPassMs is left out"],
+              str(summary.get("notes")))
+
+        # Limit verdict: medians of the records after the first 3 s (seconds 1.004 each, so the
+        # first 3 records are left out).
+        def verdict(rows):
+            path = write(tmp, "verdict.log", series(rows, gpuPassSamples=0))
+            code, text, _ = run([path, "--json"])
+            return json.loads(text)["summary"] if code == 0 else {}
+
+        warm = [{"acquireMsMean": 0.02, "cpuShare": 0.99}] * 3
+        summary = verdict(warm + [{"acquireMsMean": a, "cpuShare": 0.8} for a in (20.0, 37.0, 30.0)])
+        check("verdict: GPU or display when the median wait for the drawable is above 2 ms",
+              summary.get("limit") == "limit: GPU or display (wait for the drawable 30 ms)"
+              and summary.get("limitRecords") == 3, str(summary.get("limit")))
+        summary = verdict([{"acquireMsMean": 40.0, "cpuShare": 0.5}] * 3 +
+                          [{"acquireMsMean": 0.5, "cpuShare": c} for c in (0.95, 0.92, 0.97)])
+        check("verdict: CPU when the wait is short and cpuShare >= 0.9",
+              summary.get("limit") == "limit: CPU (main thread)", str(summary.get("limit")))
+        summary = verdict([{"acquireMsMean": 0.5, "cpuShare": 0.5}] * 6)
+        check("verdict: not clear otherwise", summary.get("limit") == "limit: not clear",
+              str(summary.get("limit")))
+        summary = verdict(warm + [{"acquireMsMean": 0.5, "cpuShare": 0.5}] * 3)
+        check("verdict: the first 3 s are left out (a long wait there does not count)",
+              summary.get("limit") == "limit: not clear", str(summary.get("limit")))
+        check("old record: the verdict is not clear (no acquireMsMean)",
+              run([old_path, "--json"])[1].count('"limit": "limit: not clear"') == 1)
+
+        # Scale: shown, and --compare warns when the records differ.
+        scale2 = write(tmp, "scale2.log", series([{"gpuPassSamples": 0}] * 3, scale=2.0))
+        scale3 = write(tmp, "scale3.log", series([{"gpuPassSamples": 0}] * 3, scale=3.0))
+        rc, out, err = run([scale2, "--compare", scale3])
+        check("--compare warns when the records differ in scale",
+              rc == 0 and "warning: the records differ in scale: 2 against 3" in out, out[:400])
+        rc, out, err = run([scale3, "--compare", scale3])
+        check("--compare gives no scale warning for one scale", rc == 0 and "warning" not in out, out[:200])
+        rc, out, err = run([scale2])
+        check("the scale is shown", rc == 0 and "\nscale " in out, out[-600:])
+
+        empty = write(tmp, "empty.log", ["no record here", '{"bubblepopTouch":"down"}'])
+        rc, out, err = run([empty])
+        check("a file with no record: exit 1 and a message", rc == 1 and "no bubblepopFrames" in err,
+              "rc %d %s" % (rc, err))
+        rc, out, err = run([old_path, "--compare", empty])
+        check("--compare with a file with no record: exit 1", rc == 1, "rc %d" % rc)
+
+    # Mutation: the name check must see a renamed field.
+    renamed = fmt.replace('"cpuMs"', '"cpuMillis"')
+    check("mutation: a renamed field makes the name check fail",
+          re.findall(r'"(\w+)":', renamed) != list(reader.FRAME_FIELDS))
+
+    n_fail = RESULTS.count(False)
+    print("%d pass, %d fail (out of %d)" % (RESULTS.count(True), n_fail, len(RESULTS)))
+    sys.exit(1 if n_fail else 0)
+
+
+if __name__ == "__main__":
+    main()

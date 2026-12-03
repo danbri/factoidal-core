@@ -67,11 +67,20 @@ impl Engine {
 }
 }
 
+/// The number of values that `bpk_view_timing` can write.
+const TIMING_VALUES: usize = 15;
+
 struct ViewHost {
     session: *mut c_void,
     first_presentation: Option<Instant>,
     gpu: Option<gpu::Gpu<'static>>,
     last_error: Option<String>,
+    /// The time split of the last `bpk_view_render` call, in the order of `bpk_view_timing`.
+    timing: [f64; TIMING_VALUES],
+}
+
+fn ms_since(start: Instant) -> f64 {
+    start.elapsed().as_secs_f64() * 1000.0
 }
 
 unsafe extern "C" {
@@ -106,6 +115,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         first_presentation: None,
         gpu: None,
         last_error: None,
+        timing: [0.0; TIMING_VALUES],
     }))
 }
 
@@ -193,6 +203,7 @@ unsafe fn render_frame(
     height: u32,
     animating: *mut u8,
 ) -> Result<bool> {
+    view.timing = [0.0; TIMING_VALUES];
     if layer.is_null() || html.is_null() || request.is_null() || width == 0 || height == 0 {
         return Err("invalid iOS frame arguments".into());
     }
@@ -205,18 +216,34 @@ unsafe fn render_frame(
     }
 
     let mut length = 0u32;
+    let engine_start = Instant::now();
     let pointer = unsafe { web_session_call_bin(view.session, html, request, width, height, &mut length) };
+    view.timing[0] = ms_since(engine_start);
     let packet = NonNull::new(pointer).ok_or("Lean returned no frame packet")?;
     let packet_pointer = packet.as_ptr();
     let packet = unsafe { std::slice::from_raw_parts(packet_pointer, length as usize) };
     let result = (|| {
+        let decode_start = Instant::now();
         let (header, sections) = decode_packet(packet)?;
         if let Some(out) = unsafe { animating.as_mut() } {
             *out = u8::from(header["nativeAnimation"].as_bool().unwrap_or(false));
         }
         let scene = scene_from_frame(&header, &sections)?;
+        view.timing[1] = ms_since(decode_start);
         let engine = engine::Engine;
-        view.gpu.as_mut().ok_or("iOS GPU was not created")?.present(&engine, scene)
+        let gpu = view.gpu.as_mut().ok_or("iOS GPU was not created")?;
+        let presented = gpu.present(&engine, scene);
+        let split = gpu.last_timing;
+        // The array type has TIMING_VALUES entries, so a missing or extra value is a
+        // compile error, not a short copy.
+        let stages: [f64; TIMING_VALUES - 2] = [
+            split.plan_ms, split.upload_ms, split.acquire_ms, split.encode_ms,
+            split.submit_ms, split.present_ms, split.data_bytes, split.tile_bytes,
+            split.gpu_pass_ms, split.gpu_pass_chosen, split.gpu_pass_samples,
+            split.gpu_pass_rejects, split.gpu_pass_map_failures,
+        ];
+        view.timing[2..].copy_from_slice(&stages);
+        presented
     })();
     unsafe { web_render_free(packet_pointer.cast()) };
     result
@@ -253,6 +280,27 @@ unsafe extern "C" fn bpk_view_render(
             -1
         },
     }
+}
+
+/// Writes the time split of the last bpk_view_render call, in milliseconds, in this order:
+/// engine, decode, plan, upload, acquire, encode, submit, present, dataBytes, tileBytes, gpuPass,
+/// gpuPassChosen, gpuPassSamples, gpuPassRejects, gpuPassMapFailures.
+/// dataBytes and tileBytes are byte counts, not milliseconds. A stage that the call did not reach
+/// is 0. gpuPass is the GPU time of the render pass of the last valid sample, or -1
+/// (`gpu::FrameTiming::gpu_pass_ms`). The last four are counts since start
+/// (`gpu::PassTimerCounts`).
+/// The stages are defined on `gpu::FrameTiming`; engine is `web_session_call_bin`, decode is
+/// `decode_packet` and `scene_from_frame`. Returns the number of values written: the smaller of
+/// `count` and the number of values this library has, or 0 when `out` is null.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_timing(view: &ViewHost, out: *mut f64, count: u32) -> u32 {
+    if out.is_null() {
+        return 0;
+    }
+    let written = (count as usize).min(TIMING_VALUES);
+    // SAFETY: the caller gives `count` writable f64 values at `out`; `written <= count`.
+    unsafe { std::ptr::copy_nonoverlapping(view.timing.as_ptr(), out, written) };
+    written as u32
 }
 
 #[unsafe(no_mangle)]
