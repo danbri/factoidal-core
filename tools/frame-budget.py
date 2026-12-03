@@ -54,7 +54,9 @@ Files:
                                    (the frames of the callgrind window; null: no callgrind job),
                                    animatesOnly; optional `start` (fields added to the session
                                    start), `actions` (`{atMs, actions}` input calls, as touches)
-                                   and `quietFrom` (ms: where `quietPresentationLayouts` starts).
+                                   and `quietFrom` (ms: where `quietPresentationLayouts` starts),
+                                   `layoutWindows` (`{metric: [from ms, to ms]}`: the layout
+                                   render calls of each window).
   tools/frame-budget/budgets.json  for each page and metric `{max, target, xfail, finding}`;
                                    `engine` holds the static counts; `hotWatch` the watch list.
                                    `finding` is the section of the design record above.
@@ -102,6 +104,14 @@ Metrics, and the finding that each one catches. All are lower-is-better.
                     same record: the ident page's `gaze()` reads the box of each of 8 eyes and
                     writes its inline transform, and each read after a write made a layout (8 for
                     each pointer move, 1.6 to 2.0 s on the iPhone). Target: 1 for a frame.
+  layoutRenderCallsStart, layoutRenderCallsStory (the names of `layoutWindows`)
+                    (pages with `layoutWindows`) the render calls in the window whose work was a
+                    layout (`"stats": true`: the answer's `frameClass`). On the phone a layout
+                    render call is 0.6 to 1 s of CPU against about 30 ms for a paint (record
+                    docs/designissues/2026-12-03-css-compositor.md, "Reasons of the layouts"). The
+                    measure result has the reason of each (`layoutWhy` of the render answer, a
+                    closed list: `WebDocument.renderWhy`) and of each turn layout in the window
+                    (`Page.Host.layoutWhy`), printed by `gate` under the times. Target: 0.
   With `--instructions` (callgrind, `--instr-atstart=no`, 3 warm-up calls, then `callgrind_control
   -i on`, the calls, `-d`; the method of tools/ios/perf/callgrind-render.sh):
   instructionsPerRenderCall
@@ -190,6 +200,8 @@ def measure(args):
                 notrun["hotShare." + pattern] = "run with --instructions"
         result["pages"][page["name"]] = {"metrics": metrics, "reported": reported, "notRun": notrun,
                                          "animatesOnly": page.get("animatesOnly"), "frames": page["frames"]}
+        if info.get("layoutReasons"):
+            result["pages"][page["name"]]["layoutReasons"] = info["layoutReasons"]
     metrics, notrun = fb.static_counts(args.ir)
     result["engine"] = {"metrics": metrics, "notRun": notrun}
     load = result["loadAverage1m"]
@@ -214,6 +226,12 @@ def print_reported(result):
             parts.append("%s %s ms" % (key, value) if key.startswith(("render", "turn")) else
                          "%s %s of %s frames" % (key, value, page.get("frames", "?")))
         print("  " + name + ": " + ", ".join(parts))
+        for metric, why in (page.get("layoutReasons") or {}).items():
+            lo, hi = why["window"]
+            print("    %s (%d to %d ms): %d layout render calls (%s); %d turn layouts (%s)" % (
+                metric, lo, hi, why["renderLayoutCalls"],
+                ", ".join("%s %d" % kv for kv in why["render"].items()) or "none",
+                why["turnLayouts"], ", ".join("%s %d" % kv for kv in why["turn"].items()) or "none"))
 
 
 def gate(args):

@@ -319,6 +319,21 @@ older page file with no sound at load, and their frame rates were read as "with 
     measures, so a delayed animation was not on the list and a script write started a wrong transition
     (`tools/ios/test_delayed_animation_write.py`; fixed by `Host.noteNow`). When you remove a measure
     from a path, list what the measure also noted, and who reads it later.
+16. Before you remove a frame, list who waits for it. The end of each CSS animation queued the finish
+    steps for its `Animation` object, and no script held one: the page asked two frames and made a layout
+    for each end. The first fix dropped those acts for every animation; then an animation that a script
+    held from `getAnimations()` resolved its `finished` promise at the next task, 714 ms, not in the
+    frame of its end, 340 ms. Now the acts are dropped only where no script holds the animation, and a
+    held animation that waits keeps the frames (`tools/ios/test_held_animation.py`; record
+    [`docs/designissues/2026-12-03-css-compositor.md`](../../docs/designissues/2026-12-03-css-compositor.md),
+    "Animations that a script holds (A4)").
+17. Count layouts by reason before you name a cause. `tools/frame-budget.py measure` prints the reason
+    of each turn layout and each layout-class render call in the windows of `layoutWindows`
+    (`layoutReasons`; reasons from a closed list, record section "The reason of each layout"). On page
+    `ident-sound`, A4 removed 91 of 161 quiet turn layouts, and the layout render calls of the first 5 s
+    stayed at 62: the 15 frames that an act made not composited are composited now, but an opacity
+    animation runs in them, so their reason went from `actWaiting` to `nonSlotValue:opacity` (60 of 62).
+    A fix is judged on the count of its own reason, and the gate is the count of the window.
 
 ## Not measured or not built yet
 

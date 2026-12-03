@@ -163,7 +163,7 @@
         "finding": "9.12"
       },
       "quietPresentationLayouts": {
-        "max": 170,
+        "max": 74,
         "target": 0,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "9.12"
@@ -184,6 +184,18 @@
         "max": 7160,
         "target": null,
         "xfail": null,
+        "finding": "9.12"
+      },
+      "layoutRenderCallsStart": {
+        "max": 66,
+        "target": 0,
+        "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
+        "finding": "9.12"
+      },
+      "layoutRenderCallsStory": {
+        "max": 100,
+        "target": 0,
+        "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "9.12"
       }
     }

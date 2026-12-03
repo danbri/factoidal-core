@@ -1,0 +1,28 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>finished promises of CSS animations that a script holds</title>
+<!-- tools/ios/test_held_animation.py: `#held`'s animation is held by a script from the start
+(getAnimations()), `#box`'s is got by a script at 700 ms, after its end at 300 ms. Both finished
+promises resolve: the first in the frame of the end (Web Animations 1 §4.4.14), the second at once,
+since the animation has finished. -->
+<style>
+html,body{margin:0;background:#f4efe6}
+svg{display:block;width:100%;height:auto}
+.box{animation:move .3s linear both}
+.held{animation:move .3s linear both}
+@keyframes move{from{transform:translate(0px,0px)}to{transform:translate(200px,0px)}}
+</style></head><body>
+<svg viewBox="0 0 400 200" xmlns="http://www.w3.org/2000/svg">
+<rect id="box" class="box" x="40" y="60" width="80" height="60" rx="8" fill="#3fa35b"/>
+<rect id="held" class="held" x="40" y="130" width="80" height="60" rx="8" fill="#3f5ba3"/>
+</svg>
+<script>
+var h = document.getElementById('held').getAnimations()[0];
+h.finished.then(function () { console.log('HELD FINISHED ' + h.playState); });
+setTimeout(function () {
+  var a = document.getElementById('box').getAnimations();
+  console.log('LATE ' + a.length + ' ' + (a[0] ? a[0].playState : '-'));
+  if (a[0]) a[0].finished.then(function () { console.log('LATE FINISHED'); });
+}, 700);
+setTimeout(function () { console.log('END'); }, 1000);
+</script>
+</body></html>
