@@ -142,5 +142,22 @@
         ]
       }
     ]
+  },
+  {
+    "name": "ident-sound-memory",
+    "html": "tools/ios/pages/foafnaut-ident-sound-noconv.html",
+    "points": "402x778",
+    "scale": 3,
+    "frames": 24,
+    "step": 17,
+    "sampleFrames": [],
+    "profileFrames": null,
+    "animatesOnly": ["transform", "opacity"],
+    "sound": true,
+    "start": {"instructionsPerMs": 7000},
+    "audioBudgets": {
+      "audioAnonMb": {"max": 60, "issue": "https://github.com/danbri/factoidal-core/issues/1387"},
+      "audioSampleBytesSent": {"max": 384000, "issue": "https://github.com/danbri/factoidal-core/issues/1387"}
+    }
   }
 ]

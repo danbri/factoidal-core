@@ -191,20 +191,32 @@ def rss_anon_kb():
     return None
 
 
+def audio_start_request(page, width, height, zoom, sound):
+    """The session start of one run of a sound page: the page's `start` fields, with
+    `dangerouslyPermitAudio` set by the run (sound from load) or removed (no sound)."""
+    start = {"op": "scriptSession", "action": "start", "engine": "bubblepop", "url": "about:blank",
+             "width": width, "height": height, "zoomUnit": zoom, "instructionsPerMs": 7000}
+    start.update(page.get("start", {}))
+    start.pop("dangerouslyPermitAudio", None)
+    if sound:
+        start["dangerouslyPermitAudio"] = True
+    return start
+
+
 def audio_child(lib_path, page_json, sound):
     """One run of a sound page in this process; prints one JSON line."""
     page = json.loads(page_json)
     replay = fb.replay_module()
     lib = replay.load(lib_path)
     document = (fb.REPO / page["html"]).read_bytes()
-    width, height = (int(x) for x in page["points"].split("x"))
+    pw, ph = (int(x) for x in page["points"].split("x"))
+    scale = page.get("scale", 1)
+    # the picture size and zoom of fb.run_page (the iOS host's request contract)
+    width, height = int(-(-pw * scale // 1)), int(-(-ph * scale // 1))
+    zoom = int(round(scale * 100))
     step = page["step"]
     session = lib.web_session_new()
-    start = {"op": "scriptSession", "action": "start", "engine": "bubblepop", "url": "about:blank",
-             "width": width, "height": height, "zoomUnit": 100 * page.get("scale", 1),
-             "instructionsPerMs": 7000}
-    if sound:
-        start["dangerouslyPermitAudio"] = True
+    start = audio_start_request(page, width, height, zoom, sound)
     answer, _ = replay.query(lib, session, document, start, width, height)
     answer = answer or {}
     script, commands, clock = answer.get("session"), answer.get("commands"), answer.get("clock", 0) or 0
@@ -213,13 +225,13 @@ def audio_child(lib_path, page_json, sound):
         if script is not None:
             turn, _ = replay.query(lib, session, b"", {
                 "op": "scriptSession", "action": "presentation", "session": script,
-                "ms": step if index else 0, "full": index == 0, "zoomUnit": 100, "compositor": True},
+                "ms": step if index else 0, "full": index == 0, "zoomUnit": zoom, "compositor": True},
                 width, height)
             turn = turn or {}
             if isinstance(turn.get("commands"), list):
                 commands = turn["commands"]
         request = {"cpu": False, "nativeAnimation": True, "animationTime": index * step, "checks": False,
-                   "zoomUnit": 100, "timelineMs": index * step + clock}
+                   "zoomUnit": zoom, "timelineMs": index * step + clock}
         if commands is not None:
             request["commands"] = commands
         replay.render(lib, session, document, request, width, height)
@@ -227,7 +239,9 @@ def audio_child(lib_path, page_json, sound):
     runs, _ = replay.query(lib, session, b"", {"op": "audioRuns"}, width, height)
     items = (runs or {}).get("items", [])
     total = lambda key: sum(int(i.get(key, 0) or 0) for i in items)
-    out = {"rssAnonPeakKb": peak, "runs": len(items), "sampleBytes": total("sampleBytes"),
+    # an engine from before issue 1387 has no `sampleBytes` field: no value, not 0
+    counted = any("sampleBytes" in i for i in items)
+    out = {"rssAnonPeakKb": peak, "runs": len(items), "sampleBytes": total("sampleBytes") if counted else None,
            "byIdMsgs": total("byIdMsgs"), "underruns": total("underruns"),
            "firstSoundNs": min([int(i.get("firstSoundNs", 0) or 0) for i in items] or [0]),
            "batchMaxNs": max([int(i.get("batchMaxNs", 0) or 0) for i in items] or [0])}
@@ -253,14 +267,25 @@ def audio_metrics(lib_path, page):
         if proc.returncode != 0 or not lines:
             return {}, {}, {m: "the %s run failed (exit %s)" % (mode, proc.returncode) for m in AUDIO_METRICS}
         runs[mode] = json.loads(lines[-1])
-    sound, quiet = runs["sound"], runs["nosound"]
+    return audio_from_runs(runs["sound"], runs["nosound"])
+
+
+def audio_from_runs(sound, quiet):
+    """(metrics, reported, notRun) from the child results of the run with sound and the run with
+    no sound."""
     metrics = {"audioSampleBytesSent": sound["sampleBytes"],
                "audioAnonMb": round((sound["rssAnonPeakKb"] - quiet["rssAnonPeakKb"]) / 1024.0, 1)}
+    notrun = {}
+    if sound["sampleBytes"] is None:
+        del metrics["audioSampleBytesSent"]
+        notrun["audioSampleBytesSent"] = "the engine's op audioRuns has no sampleBytes field (before issue 1387)"
     reported = {"firstSoundMs": round(sound["firstSoundNs"] / 1e6, 1), "batchMaxMs": round(sound["batchMaxNs"] / 1e6, 1),
                 "underruns": sound["underruns"], "byIdMsgs": sound["byIdMsgs"], "audioRuns": sound["runs"],
                 "rssAnonSoundMb": round(sound["rssAnonPeakKb"] / 1024.0, 1),
                 "rssAnonQuietMb": round(quiet["rssAnonPeakKb"] / 1024.0, 1)}
-    notrun = {} if sound["runs"] else {m: "no audio run (no task manager?)" for m in AUDIO_METRICS}
+    if not sound["runs"]:
+        # no value to gate: a run with no sound engine would pass every budget with 0
+        return {}, reported, {m: "no audio run in the run with sound" for m in AUDIO_METRICS}
     return metrics, reported, notrun
 
 
