@@ -599,6 +599,21 @@ def instruction_metrics(lib_path, recording, page, info, patterns, workdir):
                           str(calls)], workdir / "repeat")
     total, _ = annotate(dump)
     metrics["instructionsPerRepeatedCall"] = total // calls
+    # 2b. Pages with `layersAsked`: the same repeated request with the composite fields of
+    # BubblePopView (compositeLayers 1), as a percentage of 2. A page with no layer must cost the
+    # same with layers asked (record docs/designissues/2026-12-03-gpu-compositor-layers.md,
+    # section 11.6: the fallback field was 316% of layers off on status.html until f563c9f2a).
+    if page.get("layersAsked"):
+        asked = dict(recording, requests=[dict(r, compositeLayers=1, compositeHave=[], compositeShaders=1,
+                                               layerLimits={"textureDimension": 8192})
+                                          for r in recording["requests"]])
+        asked_path = workdir / "recording-layers.json"
+        asked_path.write_text(json.dumps(asked))
+        dump = run_callgrind([sys.executable, str(loop), str(lib_path), str(asked_path), str(first),
+                              str(first + 1), str(calls)], workdir / "repeat-layers")
+        asked_total, _ = annotate(dump)
+        off = metrics["instructionsPerRepeatedCall"]
+        metrics["layersAskedPercent"] = round(100.0 * (asked_total // calls) / off, 1) if off else None
     # 3. Presentation turns.
     if info["scriptSession"] and info.get("turns", 1):
         turns = HERE / "frame-budget" / "callgrind-turns.py"
@@ -663,7 +678,7 @@ UNITS = (("hotShare.", "% of render call"), ("instructions", "instructions"),
          ("PresentationTurns", "turns"), ("Layouts", "layouts"), ("layoutsPer", "layouts"),
          ("layoutRenderCalls", "layout render calls"),
          ("literalParseSites", "sites"), ("coreConversions", "sites"),
-         ("floatLiterals", "sites"))
+         ("floatLiterals", "sites"), ("layersAsked", "% of layers off"))
 
 
 def unit_of(metric):

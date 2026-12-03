@@ -120,6 +120,13 @@ Metrics, and the finding that each one catches. All are lower-is-better.
                     the SAME request (frame `profileFrames[0]`) 8 times after the warm-up, total
                     / 8. Finding 4.3: the plain path that the iOS host uses keeps nothing, so it
                     costs the same as a changed frame. Target: under 5% of the changed frame.
+  layersAskedPercent
+                    (pages with `"layersAsked": true`) the repeated request of
+                    instructionsPerRepeatedCall again with the composite fields of BubblePopView
+                    (`compositeLayers: 1`), as a percentage of it. A page with no layer must cost
+                    the same with layers asked: until f563c9f2a the fallback field copied the
+                    whole answer head in each frame, 316% on status.html (layers record section
+                    11.6). Budget 110%.
   instructionsPerPresentationTurn
                     8 presentation turns, total / 8 (null when the page needs no turn). Finding
                     3: 716 M (keyframe values matched again in each turn, section 3).

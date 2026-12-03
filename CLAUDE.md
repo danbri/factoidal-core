@@ -1563,6 +1563,14 @@ except when memory or gpu constrained".
   more than 16 levels: 0.03% to 0.33%; longest row of such pixels: 7 to 22 px (edges of shapes only). The
   rule is a gate in the test: share under 0.5% and longest row 32 px or less. So phone build 9 has layers
   on by default.
+- Correction, 2026-12-03, 23:30 UTC (coordinator's error, rule 14): that compare ran on
+  `foafnaut-ident-cut-paper.html`. The app shows `foafnaut-ident-sound-noconv.html`. On that page the
+  compare fails on the build 9 library at scale 2 (3 of 3 samples: share 0.42% to 0.49%, longest row 359 to
+  441 px, largest difference 91 levels); the cause is not known yet. So the layers default of build 9 has
+  no picture check on the page of the app. Until the cause is found, a phone report of build 9 says "the
+  picture is not checked on this page", and the phone runs include the plain path for comparison. Rule: a
+  gate that decides a default runs on the page that the app shows, and on a page set
+  (`skills/rendering-performance/SKILL.md`, trap 20).
 
 Owner, the same message, verbatim: "Are we doing all the lean build caching that we can? Lake etc tooling i
 mean" and "Are devtools helping us with timings?"
@@ -1575,6 +1583,26 @@ mean" and "Are devtools helping us with timings?"
   picture copied from the phone) are in section 9.18 of the frame path record. A timeline for each frame on
   the phone is not built: https://github.com/danbri/factoidal-core/issues/1386 (BubblePopView: remote
   debugging and automation), stage 0.
+
+### The phone work must hold for all web content, and it is the foundation of the browser on iOS (owner, 2026-12-03)
+
+Owner, 2026-12-03, verbatim: "I hope all this work generalises to other web content on same engine/browser"
+and "You should be laying a foundation for the ios build of complete foafnaut browser..."
+
+- A change made for the ident page is an engine change for all content. A special case for that page (a
+  page name, an element id, a constant fitted to it) is a defect. A budget or a rule table that was fitted
+  on one page says so where it is written.
+- The iOS test app is the first stage of the browser host on iOS, not a product of its own. Its build
+  steps are scripts in `tools/ios/` in git, not files under `/private/tmp` on one Mac. Its host asks the
+  engine for frames with the request contract of the desktop host.
+- Coordinator's reading, not the owner's words: (a) before a frame path becomes the default for content
+  other than the bundled ident page (the desktop browser, a BubblePopView that loads other pages), its
+  gates (picture compare, frame budget, fallback counts by reason) run on a set of pages of different
+  kinds, not on one page. The layers default of phone build 9 is for the test app with its bundled page.
+  (b) The gap from the test app to the complete browser, with stages and a check for each stage, is in
+  `docs/designissues/2026-12-03-foafnaut-ios-browser-foundation.md`; it is a proposal until the owner
+  approves its stages. Tracking: https://github.com/danbri/factoidal-core/issues/1337 (Build Foafnaut for
+  iOS and define BubblePopView).
 
 ### Foafnaut on iOS and iPadOS is a major goal; mobile needs fluid motion (owner, 2026-12-03)
 
