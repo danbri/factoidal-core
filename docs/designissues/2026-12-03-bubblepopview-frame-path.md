@@ -202,6 +202,27 @@ as a 64-bit number, so that a site that the theorems do not reach costs tens of 
 and not 4,900. The gate that keeps the count from rising: `tools/frame-budget.py`
 (https://github.com/danbri/factoidal-core/issues/1381, frame path and frame budget gate).
 
+Result (2026-12-03, Linux x86-64, callgrind, 8 render calls of requests 205 to 215 of the ident
+page, 402 x 778 points at scale 3). Two steps, each measured alone.
+Step 1, runtime fast path (`labs/demos/foafnaut/leanrt_cstr_fast.cpp`; `object.cpp` is compiled with
+`-Dlean_cstr_to_nat=lean_cstr_to_nat_big`; differential test `leanrt_cstr_fast_test.cpp`, 1,021
+texts, run by `build-leanrt-no-gmp.sh`): total 2.80 G to 2.11 G instructions; `lean_cstr_to_nat`
+710 M to 17.1 M (about 120 instructions a call); `lean::mpz::init_str` no longer called from it;
+`l_Float_ofScientific` 23.6 M. Frame packets identical to the old library (60 frames, 0 pixel
+sections differ). Landed on `main` in commit `8cd27e839`. Targets: the native runtime of
+`build-leanrt-no-gmp.sh` (run on macOS arm64 on 2026-12-03 with `LEANRT_LTO=0` and `LEANRT_LTO=1`:
+1,021 texts, 0 mismatches in both) and the iOS runtime of `tools/ios/build-device.sh`
+(`tools/ios/build_device_lib.py` compiles the fast file when the checkout has it; not yet run on a
+Mac with it). Not changed: the wasm runtime (`formal/lean4/Wasm/build-wasm.sh`) and
+`labs/demos/foafnaut/leanrt-lto.sh`; the import of step 2 applies to every target, so these two
+keep the slow function only for sites that the import does not reach (item in
+https://github.com/danbri/factoidal-core/issues/1381, frame path).
+Step 2, at the source: `import L4Factoidal.Prim.FloatOfNat` in the five modules.
+`--conversions --count`: 17 calls to 0; `--float-literals --count`: 3 core literals to 0. Total
+2.11 G to 2.09 G; `l_Float_ofScientific` 1.07 M; `lean_cstr_to_nat` 0.77 M. Packets identical again.
+The trap was known since 2026-11-09 and came back because `SVGCurves.lean` had no import and no
+gate ran the audit tool.
+
 ### 4.3 The iOS host uses the path that keeps nothing (verified)
 
 The desktop host sends `shell` and `layers:true`; the engine then keeps the compile of each
@@ -331,7 +352,9 @@ not the evaluation of the values.
 5. Keep the compile between frames on the plain path (finding 4.3), with reuse under any
    affine within the flatness bound (section 6, step 2), and write animated values as numbers,
    not text (the 9.9% of `slotKey`).
-6. GPU work, chosen from the phone's GPU time: group stack depth from the scene's real
+6. GPU work (raised by section 9.5: on the phone the GPU is the limit in most seconds, so
+   this item is needed together with items 1 and 3), chosen from the phone's GPU time: group
+   stack depth from the scene's real
    nesting; drop items that an opaque item covers in a whole tile; one sample in a tile that
    no edge crosses; render scale and sample count as a setting for dense screens; flatness
    tolerance.
@@ -454,6 +477,9 @@ None of them had its final measurement when this was written.
   of the invisible ellipses. `-O3` for Lean core, runtime and engine adds no gain in frame rate (measured, section 9.4).
 - Sum: about 30 to 40 ms for each frame, so about 25 to 30 frames per second, 3 to 4 times the
   rate of build 5.
+  **Corrected by section 9.5 (2026-12-03):** this sum counts CPU work only. The phone record
+  shows a GPU limit of about 118 ms for each picture, so the estimate holds only if the GPU pass
+  falls below about 35 ms.
 - Limit: with an unchanged scene and no script turn the phone showed 30 frames per second, so
   the GPU pass or the wait for the display takes more than one 60 Hz refresh. 60 Hz needs the GPU
   time measured and reduced, and kept frames in the Rust hosts (items 7 and 8 of
@@ -521,6 +547,95 @@ https://github.com/danbri/factoidal-core/issues/1381 (frame path). Finding 4.5 s
 the effect of the flags on the phone was not measured; this is that measurement. "Render" in
 these records includes the wait for the drawable, so a part of the 44 ms is not engine work.
 
+Two more readings of the same 86 records:
+
+- Rate by second. From 38 s to the end every second has 8.0 frames per second and a frame time of
+  118 to 125 ms. In the first 37 s, 9 seconds have 4.9 to 6.5 frames per second, with single
+  frames of 230 to 290 ms and a render call mean of 83 to 140 ms (at about 3 s, 15 s and 18 to
+  21 s). The owner saw these as jumps, most in parts with a short motion: the eye animation of the
+  page is 0.35 s (`eyein .35s ease-out`), which is 2 or 3 frames at 125 ms. The page has no
+  `steps()` timing.
+- The script turn mean rises from 74 ms (5 s) to 85 ms (88 s) with 140 animated values in every
+  record. A Linux run of 720 frames at a step of 125 ms (CPU time of each call, the minimum of
+  each 60 frames, page `tools/ios/pages/foafnaut-ident-cut-paper.html`) does not show a rise with
+  run time: the turn is 65.5 ms with 140 animated values, 76.3 ms with 152 values at 30 s, and
+  76.0 to 77.0 ms from 37 s to 90 s (one window 80.6 ms). So the engine's work for each turn does
+  not grow with time on Linux. The cause of the rise on the phone is not known; a CPU that slows
+  as the phone warms is a possible cause, and the `thermal` and `cpuMs` fields of the next host
+  (branch `wip/ios-frame-record`) are the check. The render call mean falls in the same records
+  (44 to 37 ms) because it includes the wait for the drawable and the frame time is fixed to a
+  whole number of display intervals.
+
 Not recorded in this run: thermal state, Low Power Mode, CPU time of the process, GPU time
 (Checklist 3, items 7 and 8, of `skills/rendering-performance/SKILL.md`). The host of build 5 does
 not write them.
+
+### 9.5 First record with the time split: the GPU limits the frame rate in most seconds (measured 2026-12-03)
+
+Build: engine source `b5d4cb60` at `-O3` (the engine of section 9.4), host of branch
+`wip/ios-frame-record` (commit `d5747adae`), page of build 5. Run of 2026-12-03 11:08, 84
+one-second records, read with `tools/ios/frame-record.py`. Console file:
+`/private/tmp/bubblepop-ios-build/console-rec.txt` on the owner's Mac (in no repository). The host
+compiled against the iPhoneOS 27.3 SDK with no warning.
+
+Medians over the 84 records:
+
+- 7.5 frames per second; frame 124.5 ms; script turn 77.5 ms; render call 45.5 ms.
+- The render call is: engine call 24.3 ms (14.8 to 170.3), wait for the drawable 20.0 ms (0.02 to
+  37.6), decode 0.44 ms, plan 0.19 ms, upload 0.51 ms, encode 0.20 ms, submit 0.12 ms, present
+  0.01 ms.
+- Data 2,189,680 bytes and tiles 1,039,950 bytes for each frame.
+- CPU time of the process 895 ms for each second: 0.85 of one core (0.64 to 1.0).
+- Thermal state `nominal` in all 84 records. Low Power Mode off. `displayHz` 120.
+- No tick was skipped after the first second (the idle rule did not apply: each tick had a script
+  turn).
+
+**The wait for the drawable shows a GPU limit.** The surface has 2 drawables
+(`desired_maximum_frame_latency: 1` in `native-desktop/src/gpu.rs`; wgpu-hal 29.0.4 sets
+`maximumDrawableCount` to that value plus 1). One drawable is on the display. `nextDrawable` waits
+until the picture before is on the display and the other drawable is free. Sum of script turn,
+engine call and wait, for each second:
+
+- Seconds 23 to 62: the sum is 117.3 to 121.2 ms in every second that has no long engine call,
+  while the script turn rises from 73.6 to 88.5 ms and the wait falls from 24.3 to 5.4 ms. The CPU
+  share rises from 0.80 to 0.95. The frame interval (118.4 to 124.6 ms) does not follow the CPU
+  work.
+- Seconds 64 to 83 (the lettering): the sum is 130 to 137 ms. The script turn is 88 to 90 ms, and
+  the wait is back at 16 to 23 ms. The frame interval is 131 to 141 ms.
+- Seconds with a long engine call (140 to 170 ms, seconds 2 and 17): the wait is 0.02 ms. There
+  the CPU is the limit.
+
+So a free drawable comes about 118 ms after the frame before it (about 134 ms in the lettering),
+and that time sets the frame rate. The GPU timer gave one sample, 107.7 ms from the start of the
+vertex stage to the end of the fragment stage (first frame; the timestamp period is 1 ns on Apple
+GPUs in wgpu-hal 29.0.4). The sample and the wait agree. Evidence grade: one timer sample and an
+inference from 60 seconds of waits; not yet a measured series. Later timer samples did not arrive
+(`gpuPassMs` is 107.743 in all 84 records): a defect in the timer or its readback, in repair on
+the branch. Until it is repaired, `gpuPassMs` is not valid as a series.
+
+**Consequences.**
+
+1. Two limits of nearly the same size: main-thread work about 104 ms (script turn 77.5, engine
+   call 24.3, other stages 2), and the GPU about 108 to 118 ms. A fix of one shows no gain in
+   frame rate while the other stays. This is the reason that a CPU-only change can show nothing
+   on the phone.
+2. The estimate of section 9.2 (25 to 30 frames per second) counted CPU work only. It holds only
+   if the GPU pass falls below about 35 ms. Plan item 6 of section 7 (GPU work; item 8 of the
+   issue) is not a later item: it is a condition for any gain.
+3. The change that cuts GPU work is the same as plan item 1. The shader tests every item listed
+   in a tile for each of 4 samples (finding 4.4), and the invisible ellipses are listed. Branch
+   `wip/cull-invisible` cuts the rows at request 210 from 134,363 to 932 on Linux. The effect on
+   the GPU pass is not measured yet.
+4. The next phone build needs: the cull change; timer samples by time (2 each second), with
+   counts of samples and rejects in the record; a render scale option (`-BubblePopRenderScale 2`)
+   for an A/B test of the GPU limit.
+
+**Script turn.** It rises from 73 ms (second 5) to 89 ms (second 83) with thermal state `nominal`.
+On Linux (CPU time for each call, `growth_cpu.py`, 720 frames) the lowest turn time rises from
+65.5 to 76.3 ms in the first 30 s, while the animated values go from 140 to 152, and then stays
+at 76 to 77 ms to 82 s. The rise on the phone after 30 s (75 to 89 ms) is not reproduced. Cause
+not known. Not tested: CPU frequency control that the thermal state does not show; memory growth.
+
+**Rule for the skill** (`skills/rendering-performance/SKILL.md`, Checklist 3): read the wait for
+the drawable before any CPU work. A wait above 2 ms means that the GPU or the display is the
+limit, and a CPU fix will show no gain in frame rate.
