@@ -16,7 +16,8 @@ extern uint64_t bpk_view_elapsed(const ViewHost *);
 extern int32_t bpk_view_render(ViewHost *, void *, const char *, const char *, uint32_t, uint32_t, uint8_t *);
 extern char *bpk_view_query(const ViewHost *, const char *, const char *, uint32_t, uint32_t);
 // The time split of the last bpk_view_render call (view-host/src/lib.rs): engine, decode, plan,
-// upload, acquire, encode, submit, present (ms), dataBytes, tileBytes. Returns the count written.
+// upload, acquire, encode, submit, present (ms), dataBytes, tileBytes, gpuPass (ms, or -1).
+// Returns the count written.
 extern uint32_t bpk_view_timing(const ViewHost *, double *, uint32_t);
 extern void web_render_free(void *);
 // Lean runtime (src/runtime/thread.cpp): the stack size of each new Lean thread. The default on
@@ -42,7 +43,8 @@ static const float kDisplayMinimumHz = 30;
 static const float kDisplayMaximumHz = 120;
 static const float kDisplayPreferredHz = 60;
 
-// bpk_view_timing gives kSplitStages stage times in milliseconds, then two byte counts.
+// bpk_view_timing gives kSplitStages stage times in milliseconds, then two byte counts, then the
+// GPU time of the render pass.
 enum { kSplitStages = 8, kSplitValues = 12 };
 
 @implementation BubblePopView {
@@ -72,6 +74,7 @@ enum { kSplitStages = 8, kSplitValues = 12 };
     double _statSplitMs[kSplitStages];
     double _statDataBytes;
     double _statTileBytes;
+    double _statGpuPassMs;
     double _statTickMs[512];
     int _statTickCount;
     CFTimeInterval _lastTickTimestamp;
@@ -463,6 +466,7 @@ static double median(double *values, int count) {
         _statDataBytes = split[kSplitStages];
         _statTileBytes = split[kSplitStages + 1];
     }
+    _statGpuPassMs = written >= kSplitStages + 3 ? split[kSplitStages + 2] : -1;
     _statRenders++;
     [self flushRecordAt:end width:width height:height];
 }
@@ -473,7 +477,7 @@ static double median(double *values, int count) {
 ///  "ticks":t,"renders":c,"turns":u,"skipped":k,
 ///  "engineMsMean":..,"decodeMsMean":..,"planMsMean":..,"uploadMsMean":..,"acquireMsMean":..,
 ///  "encodeMsMean":..,"submitMsMean":..,"presentMsMean":..,"dataBytes":d,"tileBytes":b,
-///  "tickMsMedian":i,"displayHz":z,"cpuMs":c,"cpuShare":q,"thermal":"..","lowPower":l}.
+///  "gpuPassMs":g,"tickMsMedian":i,"displayHz":z,"cpuMs":c,"cpuShare":q,"thermal":"..","lowPower":l}.
 /// - bubblepopFrames: render calls with a frame time in the period (at most 512). seconds: length
 ///   of the period. fps: bubblepopFrames / seconds.
 /// - frameMsMedian, frameMsMax (ms): frame time, as in recordFrameFrom:. presentationMsMean (ms):
@@ -486,6 +490,8 @@ static double median(double *values, int count) {
 ///   gpu::FrameTiming). A failed render counts with 0 for the stages that it did not reach.
 ///   acquireMsMean holds the wait for a free drawable.
 /// - dataBytes, tileBytes (bytes): the scene buffers written by the last render.
+/// - gpuPassMs (ms): GPU time of the render pass of the last frame that the view host measured
+///   (timestamp queries, one frame in 60, read back with no wait); -1 when not available.
 /// - tickMsMedian (ms): median interval between successive display link timestamps.
 ///   displayHz: maximumFramesPerSecond of the screen.
 /// - cpuMs (ms): CPU time of the process in the period (getrusage, user plus system).
@@ -515,13 +521,15 @@ static double median(double *values, int count) {
         "\"width\":%u,\"height\":%u,\"ticks\":%d,\"renders\":%d,\"turns\":%d,\"skipped\":%d,"
         "\"engineMsMean\":%.2f,\"decodeMsMean\":%.2f,\"planMsMean\":%.2f,\"uploadMsMean\":%.2f,"
         "\"acquireMsMean\":%.2f,\"encodeMsMean\":%.2f,\"submitMsMean\":%.2f,\"presentMsMean\":%.2f,"
-        "\"dataBytes\":%.0f,\"tileBytes\":%.0f,\"tickMsMedian\":%.2f,\"displayHz\":%ld,"
+        "\"dataBytes\":%.0f,\"tileBytes\":%.0f,\"gpuPassMs\":%.3f,\"tickMsMedian\":%.2f,"
+        "\"displayHz\":%ld,"
         "\"cpuMs\":%.1f,\"cpuShare\":%.2f,\"thermal\":\"%s\",\"lowPower\":%s}\n",
         _statCount, seconds, _statCount / seconds, frameMedian, frameMax,
         _statPresentMs / perFrame, _statRenderMs / perFrame, (unsigned long)_animated.count,
         width, height, _statTicks, _statRenders, _statTurns, _statSkipped,
         split[0], split[1], split[2], split[3], split[4], split[5], split[6], split[7],
-        _statDataBytes, _statTileBytes, tickMedian, (long)self.window.screen.maximumFramesPerSecond,
+        _statDataBytes, _statTileBytes, _statGpuPassMs, tickMedian,
+        (long)self.window.screen.maximumFramesPerSecond,
         cpuMs, cpuMs / (seconds * 1000.0), thermalName(),
         [NSProcessInfo.processInfo isLowPowerModeEnabled] ? "true" : "false");
     [self resetPeriod];

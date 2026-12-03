@@ -158,7 +158,9 @@ the function is called through Python `ctypes`. Symbols of the lab modules have 
    engine time for a day.
 3. **GPU time is measured, not inferred.** Metal gives it for each command buffer (`GPUStartTime`,
    `GPUEndTime`); the Metal performance HUD (`MetalHudEnabled` in Info.plist) shows frame rate and GPU time
-   with no code. Neither is in the host yet (issue 1381, item 6).
+   with no code. The iPhone host's record has `gpuPassMs`: the render pass time from wgpu timestamp queries
+   (`Features::TIMESTAMP_QUERY`), one frame in 60, read back with no wait; -1 when the device has none.
+   Status: written on Linux, not compiled or run on a Mac yet (issue 1381, item 6).
 4. **Display rate.** A `CADisplayLink` on a ProMotion iPhone calls back at 60 Hz unless the app's Info.plist
    has `CADisableMinimumFrameDurationOnPhone` and the link has a `preferredFrameRateRange`. Low Power Mode
    holds the display at 60 Hz. Record the rate that the link reports.

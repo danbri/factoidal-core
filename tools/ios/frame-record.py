@@ -31,7 +31,8 @@ FRAME_FIELDS = (
     "bubblepopFrames", "seconds", "fps", "frameMsMedian", "frameMsMax", "presentationMsMean",
     "renderMsMean", "animated", "width", "height", "ticks", "renders", "turns", "skipped",
     "engineMsMean", "decodeMsMean", "planMsMean", "uploadMsMean", "acquireMsMean",
-    "encodeMsMean", "submitMsMean", "presentMsMean", "dataBytes", "tileBytes", "tickMsMedian",
+    "encodeMsMean", "submitMsMean", "presentMsMean", "dataBytes", "tileBytes", "gpuPassMs",
+    "tickMsMedian",
     "displayHz", "cpuMs", "cpuShare", "thermal", "lowPower",
 )
 # Fields whose values are counted, not summarised as numbers.

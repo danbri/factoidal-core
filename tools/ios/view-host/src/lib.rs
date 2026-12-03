@@ -68,7 +68,7 @@ impl Engine {
 }
 
 /// The number of values that `bpk_view_timing` can write.
-const TIMING_VALUES: usize = 10;
+const TIMING_VALUES: usize = 11;
 
 struct ViewHost {
     session: *mut c_void,
@@ -237,6 +237,7 @@ unsafe fn render_frame(
         view.timing[2..TIMING_VALUES].copy_from_slice(&[
             split.plan_ms, split.upload_ms, split.acquire_ms, split.encode_ms,
             split.submit_ms, split.present_ms, split.data_bytes, split.tile_bytes,
+            split.gpu_pass_ms,
         ]);
         presented
     })();
@@ -278,8 +279,10 @@ unsafe extern "C" fn bpk_view_render(
 }
 
 /// Writes the time split of the last bpk_view_render call, in milliseconds, in this order:
-/// engine, decode, plan, upload, acquire, encode, submit, present, dataBytes, tileBytes.
-/// The last two are byte counts, not milliseconds. A stage that the call did not reach is 0.
+/// engine, decode, plan, upload, acquire, encode, submit, present, dataBytes, tileBytes, gpuPass.
+/// dataBytes and tileBytes are byte counts, not milliseconds. A stage that the call did not reach
+/// is 0. gpuPass is the GPU time of the render pass of the last frame that was measured, or -1
+/// (`gpu::FrameTiming::gpu_pass_ms`).
 /// The stages are defined on `gpu::FrameTiming`; engine is `web_session_call_bin`, decode is
 /// `decode_packet` and `scene_from_frame`. Returns the number of values written: the smaller of
 /// `count` and the number of values this library has, or 0 when `out` is null.
