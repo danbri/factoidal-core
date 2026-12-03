@@ -667,6 +667,132 @@ What remains in the phone's first 5 s: 62 layout render calls, 60 of them
 `nonSlotValue:opacity` (the opacity slot, next), the first frame, and one `documentChanged`
 (a script write); turn layouts 7 (6 `documentChanged`, the first frame).
 
+## Generality: other pages on the same engine
+
+Owner, 2026-12-03, verbatim: "I hope all this work generalises to other web content on same
+engine/browser". This section checks the work of this record (A1 to A5: CSS animations as segments
+in the render, animated values as paint values) and of branch `wip/opacity-slot` (the opacity slot
+and touch fix B, not on `main`). Library: v10c (A5; for these parts, the code of `main` and of phone
+build 9). Shortfalls: https://github.com/danbri/factoidal-core/issues/1391 (animations that still lay
+out or run a script turn in each frame).
+
+### a. Which animations take the segment path
+
+Two conditions set the work of each frame:
+
+1. The page is eligible (`compositorEligible`) and the host sends `compositor: true`. Then a frame
+   runs no script turn: the values come from the snapshot (`Compositor.stackAt`). Otherwise each
+   frame runs a presentation turn (82 ms median on the ident page before A1).
+2. Each animated value is a paint slot. Then the frame keeps the layout. Otherwise the frame lays the
+   page out again when the value changes.
+
+| Item | Work in each frame | Test |
+|---|---|---|
+| `transform` with 2D functions of `WebPaint.cssTransformFunctions` and units `px`, `deg`, `rad`, `grad`, `turn`, on an SVG `g`, `text`, shape or `image` that `WebPaint.paintable` takes | no turn, no layout (paint slot) | WebPaint.lean `#guard animatedTransformMatrix`, `nearText`; page `many-svg` (below): 0 layouts in 48 frames |
+| `transform` with `%`, `em`, `var()` or 3D functions; `transform` of an HTML element; of an SVG element that `paintable` refuses (named by an `href` or `url(#…)`, or below an element other than `svg`, `g`, `a`) | no turn; a layout in each frame (`unpaintableSlot`, `nonSlotValue:transform`) | WebPaint.lean `#guard animatedTransformMatrix "translate(10%, 0px)" == none` and the `em`, `var()` cases; pages `many-html`: 48 layouts in 48 frames, `click-html`: 17 |
+| `opacity` | `main`: no turn; a layout in each frame where the value changes (`nonSlotValue:opacity`). Branch `wip/opacity-slot`: no layout for an SVG element of `WebPaint.fadeTag`; a layout for other elements | page `click-svg`: 17 layouts; `ident-sound` budgets `layoutRenderCallsStart`, `layoutRenderCallsStory` |
+| Every other property that the engine animates (`animatable`: all but `animation-*`, `transition-*`, `direction`, `unicode-bidi`), for example `color`, `fill`, `width`, `left`, `stroke-dashoffset`, and the CSS Transforms 2 properties `translate`, `rotate`, `scale` | not eligible: a presentation turn and a layout in each frame | Engine.lean `#guard !compositorEligible (taken (tick (styleChange {} acA))) false` (`width`) |
+| CSS animations and CSS transitions | eligible | Engine.lean `sameOver` on `acA`, `acT`, `acX` |
+| Script animations (`Element.animate`) | not eligible | Engine.lean `#guard !compositorEligible { taken sX with anims := … push {} } false` |
+| A script listens for an animation or transition event (`addEventListener`) | not eligible, in all frames | theorem `compositorEligible_listens` |
+| A script holds an animation from `getAnimations()` that waits for a promise | not eligible until the promise settles (A4) | `tools/ios/test_held_animation.py` |
+| Timing functions `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier()`, `steps()` with its four positions, `linear()` | segment path | Engine.lean `acA` (`cubic-bezier`), `acX` (`ease-in-out`, `steps(4, end)`), `acD` (`steps(1, end)`); scratch run: `linear()`, `steps(3, jump-none)` |
+| Fill modes `none`, `forwards`, `backwards`, `both` | segment path. A forwards run at rate 1 with a finite end and an end delay of 0 or more settles (A5): no progress is computed after its end | Engine.lean `acF` (`both`), `acA` (`none`), `sF1` and `sF2` (end hold); scratch run: `backwards` |
+| End of a `fill: none` animation or of a transition | the rest value is kept when the underlying value is a paint slot (a `transform`); otherwise one layout at the end (`valueEnd:<property>`) | Engine.lean `stackAt … true` guards; page `click-svg`: 1 `valueEnd:opacity` |
+| Directions `normal`, `reverse`, `alternate`, `alternate-reverse` | segment path | Engine.lean `acX` (`alternate`); scratch run: `reverse`, `alternate-reverse` |
+| Iteration counts: finite, fractional, `infinite` | segment path; an infinite run does not settle | Engine.lean `acX` (`infinite`); scratch run: `1.5` |
+| Delays: positive, negative | segment path; before the start the reply gives `compositorNextMs` | Engine.lean `acF` (500 ms), `acA` (−50 s); scratch run: −500 ms with fill `both` |
+| `animation-composition`: `replace`, `add`, `accumulate` | segment path | scratch run: `add` and `accumulate` of `transform`, `add` of `opacity` |
+| `animation-play-state: paused` | segment path (a held player: `Settle.always`) | scratch run |
+
+Scratch run: a Lean file with the helpers of the Engine.lean tests (`acOf`, `sameOver`), run with
+`lean --run` against the `.olean` files of build 9. For each of 10 cases, `Compositor.overridesAt`
+of the snapshot equals `overridesWhere` at 15 times from 0 to 7,777 ms, the case gives a value at
+777 ms, and the page is eligible: 10 of 10. The cases go into Engine.lean as `#guard` tests with the
+next build that changes Engine.lean (the opacity slot build).
+
+No WPT test runs on this path. The WPT runs use the desktop host, which does not send
+`compositor: true`, so the css-animations and css-transitions tests run on the turn path only
+(item 5 of https://github.com/danbri/factoidal-core/issues/1391). The tests above are our own.
+
+### b. Code fitted to the ident page
+
+Method: the added lines of the compositor commits on `main` (`git log` subjects with compositor,
+layout reason, acts or segments; `git show -U0 -- '*.lean'`) and of `wip/opacity-slot`
+(`git diff f66c74e7a ebe42a7f2`): numbers of two or more digits outside comments and tests, quoted
+names, and a reading of the eligibility, key and slot rules. Result:
+
+- No element id, class name, count of animations or cap taken from the ident page is in the code.
+- `compositorProperties` (`transform`, `opacity`; `Rendering/Animation/Engine.lean`, at
+  `def compositorProperties`): general. They are the two properties that change no box of the page.
+- `paintKeptOps` 17, 18, 21, 38 (fix B, `WasmVM/Hosts/Page.lean` on `wip/opacity-slot`): general.
+  They are the layout reads (border and client boxes, SVG bounding box, used content size, scroll
+  size) that a write of only `transform` and `opacity` does not change for an element that is
+  neither in nor above a written subtree; every other read lays out as before.
+- `tools/frame-budget/pages.json`, page `ident-sound`: `layoutWindows` (0 to 5 s, the phone's
+  first 5 s; 2 to 20 s, the story) and `quietFrom` 2000, and the `ident-sound` budgets of
+  `tools/frame-budget/budgets.json`: fitted on one page by design. Each is in the entry of its page
+  and names its finding.
+- No defect found.
+
+### c. 1,000 animated elements, and one transition from a click
+
+Four fixtures, now pages of `tools/frame-budget/pages.json` (402x778 points at scale 3, frames of
+17 ms; the click is a WebDriver mouse click at 1,000 ms):
+
+- `many-svg`, `tools/ios/fixtures/css-many-svg-animations.html`: 1,000 SVG `rect`, each with an
+  infinite `transform` animation (2D `translate`, `ease-in-out`, `alternate`, four phases). No script.
+- `many-html`, `css-many-html-animations.html`: the same on 1,000 HTML `div` in a wrapping flex box.
+- `click-svg`, `css-click-transition-svg.html`: a click toggles a class on one SVG `circle`;
+  `transform` and `opacity` transitions of 300 ms. The script listens for `click` only.
+- `click-html`, `css-click-transition-html.html`: the same on one HTML `div`.
+
+Command: `python3 tools/frame-budget.py measure --lib v10c.so --pages PAGES --instructions`. Counts
+and instructions do not depend on the load; times were taken at load average 6.5 to 8 (two builds
+ran) and are only for comparison in this table. The instructions are 8 render calls of frames 40
+to 48 (`many-*`, steady) or 62 to 70 (`click-*`, 54 to 190 ms into the transitions).
+
+| Page | Presentation turns (frames) | Layout render calls | Reasons | Instructions per render call | Render ms, median and p95 of all frames |
+|---|---|---|---|---|---|
+| `many-svg` | 3 (60) | 0 of 48 (0.2 to 1.02 s) | none | 512.0 M | 143, 248 |
+| `many-html` | 3 (60) | 48 of 48 (0.2 to 1.02 s) | `unpaintableSlot` 48 | 3,139.4 M | 488, 725 |
+| `click-svg` | 4 (120) | 19 of 24 (1.0 to 1.4 s); 0 before and after | `nonSlotValue:opacity` 17, `documentChanged` 1, `valueEnd:opacity` 1 | 10.3 M | 0.5, 2.0 |
+| `click-html` | 4 (120) | 19 of 24 (1.0 to 1.4 s); 0 before and after | `nonSlotValue:transform` 17, `documentChanged` 1, `valueEnd:opacity` 1 | 19.2 M | 0.1, 3.5 |
+
+What this shows:
+
+- 1,000 animations stay on the segment path: 3 presentation turns in 60 frames, no turn for each
+  frame. On SVG no frame lays out. But one render call costs 512 M instructions, 5.7 times the ident
+  page at scale 3 (89.7 M, A5 table). Where it goes (`tools/ios/perf/render-phases.py`, 8 calls of
+  frames 40 to 48 of a `replay-frame-loop.py --record` of the page, 509.2 M for each call):
+  - 292.3 M (57%) the animation values (`Compositor.stackAt`), of which 217 M the `cubic-bezier`
+    solve of `ease-in-out` (`Easing.solveT`, 1,000 calls of about 217,000 instructions each; the
+    record's "What it does not do" gives 242,000 on the ident page). A page with many animations
+    pays this in each frame. Item K2 of https://github.com/danbri/factoidal-core/issues/1389.
+  - 59.1 M (12%) the JSON parse of the request. The host sends the last turn's `animated` list in
+    each render request (host contract, item 2), here 1,000 items, and the render does not read it
+    when it holds a snapshot.
+  - 38 M (7.5%) `WebPaint.patch`: for each primitive it finds the shape slot by its source path in a
+    list (`shapeOf`, `List.find?`): 500,500 path compares for each call, a cost that grows with the
+    square of the number of shape slots (140 slots on the ident page: about 10,000). This is a
+    defect; the fix (a map by path) goes into the opacity slot build, which changes `patch`.
+  - The rest: tile lists 28.0 M, scene 13.6 M, scene write 21.7 M, tile table 6.8 M, the slot
+    the rest of `compositedFrame` (slot matrices, layout key) 36.9 M, cull and other 8.2 M, the rest
+    of the request and the reply 42.6 M.
+- On HTML elements each frame lays out (`unpaintableSlot`): 3,139 M instructions per render call, 6.1
+  times the SVG page. Expected failure: `many-html` `layoutsSteady`, target 0, issue 1391.
+- A click that starts a transition: the click's input call runs the handler and the turn's style
+  change starts the transitions (3 turn layouts, `documentChanged`). Then the page is eligible and
+  no frame of the transition runs a turn. But each frame of the transition lays out: `opacity` on
+  SVG (the opacity slot is for this case; expected failure `click-svg` `layoutsTransition`, target 1,
+  https://github.com/danbri/factoidal-core/issues/1381), `transform` on HTML (expected failure
+  `click-html` `layoutsTransition`, target 1, issue 1391). The target 1 is the layout of the click's
+  style change. The end of the `opacity` transition is one more layout (`valueEnd:opacity`): a rest
+  value is kept for a `transform` slot only.
+- `tools/ios/perf/callgrind-loop.py` did not send the input calls of a recording before this check:
+  the first measure of the click pages counted 0.6 M instructions per render call, the frames of a
+  page that had no click. It now sends them before the turn of their frame, as the measure does.
+
 ## Next: evaluation on the GPU
 
 Not implemented. Owner question, 2026-12-03, verbatim: "Re animation is there anything you
