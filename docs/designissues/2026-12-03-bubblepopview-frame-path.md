@@ -701,3 +701,46 @@ Next step on the phone (test only, no engine change): a launch argument
 (`flat`, `tile-only`, `arrays-only`, `depth8`, `one-sample`). One install then splits the 125 ms.
 `flat` is the control: if the frame is still 125 ms with a constant-colour shader, the limit is
 not the fragment shader. The shader change is chosen from that result.
+
+### 9.7 Shader test on the phone: the 64-entry group arrays are the GPU limit (measured 2026-12-03)
+
+Host of commit 60be98ec8 (launch argument `-BubblePopShaderTest <name>`, test only: the host
+changes the WGSL text that the engine sends; `skills/foafnaut-ios/SKILL.md` says what each name
+does). Engine archives of section 9.6, unchanged. One install, six runs of 35 s at scale 3
+(1206 by 2334), 12:14 to 12:18 UTC, thermal state `nominal`. Medians of the records between
+4 s and 30 s. A number from a variant is not a frame rate of the product.
+
+- Normal shader: 7.3 frames per second, frame 126.5 ms, wait for the drawable 48.7 ms, script
+  turn 61.1 ms, engine call 25.2 ms, CPU 645 ms each second.
+- `flat` (constant colour, no shader work): 14.0 frames per second, frame 51.9 ms, wait
+  0.01 ms, script turn 45.1 ms, engine call 15.9 ms, CPU 1,005 ms each second.
+- `tile-only` (tile lookup, no group arrays, no item loop): 13.2 frames per second, wait
+  0.01 ms. The owner closed the app during this run (14 records).
+- `arrays-only` (group arrays of 64 entries written and read, no item loop): wait 0.01 ms. The
+  CPU numbers of this run are not usable (the owner touched the screen: the page was white).
+- `depth8` (the normal shader with the three group arrays at 9, 8 and 8 entries, not 65, 64
+  and 64): 12.3 frames per second, frame 62.1 ms, wait 0.01 ms, script turn 53.6 ms, engine
+  call 19.9 ms, CPU 968 ms each second. The picture looked right.
+- `one-sample` (one sample for each pixel, not 4): 15.0 frames per second, frame 53.0 ms, wait
+  0.01 ms.
+
+What this shows:
+
+1. The fragment shader is the GPU limit: with a constant colour the wait is gone.
+2. The cause is the size of the three local arrays of the grouped shader
+   (`groupStackShader`, `gpuOpacityDepth` = 64), used inside the item loop. With 8 entries the
+   same shader, with every item and 4 samples, has no wait for the drawable at the screen's
+   own scale. The mechanism in the GPU compiler is not known and is not stated here.
+3. With 8 entries the limit at scale 3 is the main thread (script turn and engine call, CPU
+   share 0.93), as at scale 2 and 1 in section 9.6. The GPU pass time with 8 entries is below
+   the frame time of 62 ms; its value is not known (see 4).
+4. The GPU pass timer is not valid on this phone: every rejected sample (53 to 61 of 60 to
+   62 chosen) has its end time before its begin time (`gpuPassRejectOrder`; zero and
+   all-bits-set values: 0). The few accepted values are not used.
+5. The owner saw 2 or 3 runs with a white page: those are the variants that draw only the
+   background. A test variant needs a label on the screen, or the owner is told before the
+   run.
+
+Change that follows: the engine sizes the three arrays to the scene's nesting, in steps (2,
+4, 8, 16, 32, 64), branch `wip/shader-group-depth`. Then a phone build. Then the script turn
+is the limit, and the CSS compositor branch removes it.
