@@ -51,7 +51,10 @@ Files:
   tools/frame-budget/pages.json    the pages: name, html, points (`402x778`: the view in points),
                                    scale, frames, step (ms of animation time for each frame),
                                    sampleFrames (frames whose scene is decoded), profileFrames
-                                   (the frames of the callgrind window), animatesOnly.
+                                   (the frames of the callgrind window; null: no callgrind job),
+                                   animatesOnly; optional `start` (fields added to the session
+                                   start), `actions` (`{atMs, actions}` input calls, as touches)
+                                   and `quietFrom` (ms: where `quietPresentationLayouts` starts).
   tools/frame-budget/budgets.json  for each page and metric `{max, target, xfail, finding}`;
                                    `engine` holds the static counts; `hotWatch` the watch list.
                                    `finding` is the section of the design record above.
@@ -83,6 +86,22 @@ Metrics, and the finding that each one catches. All are lower-is-better.
                     script turns that the loop made in `frames` frames. Finding 3 and plan item 3
                     (section 7): the phone ran one turn in each frame, 70 to 89 ms each. A page
                     that animates only transform and opacity needs none after the first frame.
+  quietPresentationLayouts, quietPresentationTurns
+                    (pages with `quietFrom`) the layouts that the presentation turns made from
+                    `quietFrom` to the first input, and how many turns that was. A turn that
+                    changes nothing must cost no layout. Finding of 2026-12-03 (record
+                    docs/designissues/2026-12-03-css-compositor.md, "A turn that changes
+                    nothing"): with a real-time AudioContext running, the page has a turn every
+                    25 ms, and each presentation turn made a layout (33 to 72 ms on the iPhone,
+                    docs/designissues/2026-12-03-bubblepopview-frame-path.md section 9.12).
+                    Budget: 0.
+  layoutsPerInputMax, layoutsPerInputFrameMax, inputInstructionsMax
+                    (pages with `actions`) the most layouts of one input call, the most of one
+                    frame with input (its input calls and its presentation turn: what one touch
+                    costs on the phone), and the most script instructions of one input call. The
+                    same record: the ident page's `gaze()` reads the box of each of 8 eyes and
+                    writes its inline transform, and each read after a write made a layout (8 for
+                    each pointer move, 1.6 to 2.0 s on the iPhone). Target: 1 for a frame.
   With `--instructions` (callgrind, `--instr-atstart=no`, 3 warm-up calls, then `callgrind_control
   -i on`, the calls, `-d`; the method of tools/ios/perf/callgrind-render.sh):
   instructionsPerRenderCall
@@ -155,7 +174,9 @@ def measure(args):
     for page in pages:
         print("page %s: %d frames of %d ms" % (page["name"], page["frames"], page["step"]), file=sys.stderr)
         metrics, reported, notrun, recording, info = fb.run_page(lib, page)
-        if args.instructions:
+        if args.instructions and not page.get("profileFrames"):
+            print("page %s: no profile window (profileFrames), no callgrind job" % page["name"], file=sys.stderr)
+        elif args.instructions:
             print("page %s: callgrind, three jobs" % page["name"], file=sys.stderr)
             with tempfile.TemporaryDirectory(prefix="frame-budget-") as work:
                 extra, extra_notrun = fb.instruction_metrics(args.lib, recording, page, info, watch, work)

@@ -148,12 +148,26 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
    [core issue 1386](https://github.com/danbri/factoidal-core/issues/1386) (remote debugging and
    automation for BubblePopView; record
    [`docs/designissues/2026-12-03-remote-debugging-for-bubblepopview.md`](../../docs/designissues/2026-12-03-remote-debugging-for-bubblepopview.md)).
+10. **Report a run by time window, not by one median.** Build 6 had a median of 55.7 frames per
+    second for the run, 4.3 in the first 5 s and 27.6 from 5 to 20 s (frame path record, section
+    9.13). Give the rate for each part of the page's timeline (start, story, idle motion), the
+    lowest seconds with their engine time, and the longest frame of a second.
+11. **A test option changes more than its own number.** In the runs of 2026-12-03 the same app
+    had 25 sound underruns with no option, 39 with `-BubblePopFrameStats 1` (and the sound
+    started about 11 s late), and 638 with `-BubblePopAnimationScale 0`. Compare two builds only
+    with the same options, and read the sound counters (`played`, underruns, silent frames) of
+    each run, not only its frame rate.
+12. **A command on the Mac from a cloud session waits for the owner's approval, and the wait ends
+    after 30 minutes with no run.** When the owner is at the phone, do the fetch, the review
+    diffs, the apply, the build and the runs in one sitting, and say before each run what it
+    shows. When an approval times out, stop Mac calls, do the cloud work, and tell the owner
+    which call did not run.
 
 ## Speed work
 
 Checklist for any change to the frame path, the host frame loop or the device build: [`rendering-performance`](../rendering-performance/SKILL.md) (its "Checklist 3: on a device" is for this host). Tracking: [core issue 1381](https://github.com/danbri/factoidal-core/issues/1381) (frame path, 60 to 90 Hz, frame budget gate).
 
-Read [`docs/designissues/2026-12-03-bubblepopview-frame-path.md`](../../docs/designissues/2026-12-03-bubblepopview-frame-path.md) first: the path of one frame call by call, where the time goes, and the plan in order of measured gain. The engine's share of a frame is measured on Linux with no Xcode:
+Read [`docs/designissues/2026-12-03-bubblepopview-frame-path.md`](../../docs/designissues/2026-12-03-bubblepopview-frame-path.md) first: the path of one frame call by call, where the time goes, and the plan in order of measured gain. Its section 9.13 has the first runs with sound from load (builds 5 and 6: 16.3, then 55.7 frames per second median at animation scale 2; 25 to 29 at full resolution; sound underruns; footprint 386 to 654 MB) and the order of the open speed work after them. Its section 10 says which thread does each kind of work on the phone (page calls on the main thread, sound on a dedicated Lean task), which session-task exports the iPhone host does not use yet, and which memory fields the record has. The engine's share of a frame is measured on Linux with no Xcode:
 
 ```sh
 python3 tools/ios/replay-frame-loop.py --lib LIB --html PAGE --points 402x778 --scale 3 --frames 240 --step 50 --record REC
