@@ -603,3 +603,57 @@ not known. Not tested: CPU frequency control that the thermal state does not sho
 **Rule for the skill** (`skills/rendering-performance/SKILL.md`, Checklist 3): read the wait for
 the drawable before any CPU work. A wait above 2 ms means that the GPU or the display is the
 limit, and a CPU fix will show no gain in frame rate.
+
+### 9.6 Build with the cull and the fast number conversion: no gain at the screen's own scale; the scale test (measured 2026-12-03)
+
+Build: integration commit 141f96503 (`main` 0e17aec2c with the number conversion fix of finding
+4.2, `wip/cull-invisible` 739145585 for finding 4.1, phone host of `wip/ios-frame-record`
+ef5e8aaa0). Installed 11:52 UTC. Three runs from one install, 11:53 to 11:57 UTC, thermal state
+`nominal` in every record, `displayHz` 120. The values are medians of the records whose start is
+between 5 s and 40 s of the run (the same part of the animation in each run; a median over a
+whole run is not comparable, because the runs have different lengths). "Before" is the record of
+section 9.5 in the same window.
+
+- **Scale 3, the screen's own (1206 by 2334). Before:** 7.2 frames per second, frame 122.4 ms,
+  script turn 73.3 ms, engine call 34.3 ms, wait for the drawable 23.6 ms, data 2,189,680 bytes,
+  tiles 1,040,168 bytes, CPU 830 ms each second (share 0.81).
+- **Scale 3, new build:** 7.3 frames per second, frame 126.4 ms, script turn 61.6 ms, engine
+  call 24.5 ms, wait for the drawable 45.2 ms, data 78,352 bytes, tiles 254,096 bytes, CPU 693 ms
+  each second (share 0.63). In the window 40 s to 90 s: 7.8 frames per second, frame 122.5 ms,
+  engine call 7.8 ms (before 24.1 ms), wait 44.8 ms, CPU 644 ms each second.
+- **Scale 2 (804 by 1556), new build, `-BubblePopRenderScale 2`:** 13.3 frames per second, frame
+  58.2 ms, script turn 50.5 ms, engine call 15.2 ms, wait for the drawable 0.17 ms, CPU 938 ms
+  each second (share 0.90).
+- **Scale 1 (402 by 778), new build, `-BubblePopRenderScale 1`:** 15.0 frames per second, frame
+  53.8 ms, script turn 48.6 ms, engine call 5.1 ms, wait 0.01 ms, CPU 934 ms each second (share
+  0.90).
+
+What this shows:
+
+1. At the screen's own scale the frame is 122 to 126 ms before and after the change. The CPU
+   time that the change saved (engine call 34 to 25 ms in the busy window, 24 to 8 ms later;
+   137 to 290 ms of CPU each second) became wait for the drawable (24 to 45 ms). The limit is
+   the GPU or the display path.
+2. The GPU cost at scale 3 does not depend on the scene content: the tile words fell from
+   1.04 MB to 0.25 MB and the frame did not change. So the invisible ellipses were not the GPU
+   cost (consequence 3 of section 9.5 was wrong: the shader tested them only in the few tiles
+   that they cover).
+3. With 4/9 of the pixels the wait is gone and the frame rate is 1.8 times higher. Then the
+   limit is the main thread: script turn 50 ms and engine call 15 ms for each frame. The CSS
+   compositor (branch `wip/css-compositor`) removes the script turn.
+4. A cost in proportion to the pixel count fits the three runs: 125 ms at scale 3 is 44 ns for
+   each pixel; the same rate gives 56 ms at scale 2 (below the 66 ms of CPU work in a frame, so
+   no wait) and 14 ms at scale 1. Not shown: which part of the pass costs it (the pass itself,
+   the per-sample setup, the three group arrays of 64 entries that `samplePixel` declares for
+   each of 4 samples, the item loop, or the sample count).
+5. GPU pass timer: 91 samples chosen, 12 accepted, 78 rejected in the scale 3 run (scale 2: 78,
+   9, 69; scale 1: 73, 5, 68). Accepted values at scale 3: 14.0 to 455.1 ms, three of them
+   124.9 to 125.6 ms. At 86% rejects the timer does not decide anything yet.
+6. The script turn is 61.6 ms when the GPU limits the frame and 48.6 to 50.5 ms when it does
+   not. Cause not known (not tested: CPU frequency control while the main thread waits).
+
+Next step on the phone (test only, no engine change): a launch argument
+`-BubblePopShaderTest <name>` in the host that swaps the fragment shader for a cut-down variant
+(`flat`, `tile-only`, `arrays-only`, `depth8`, `one-sample`). One install then splits the 125 ms.
+`flat` is the control: if the frame is still 125 ms with a constant-colour shader, the limit is
+not the fragment shader. The shader change is chosen from that result.
