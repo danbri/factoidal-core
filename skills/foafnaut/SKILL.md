@@ -278,6 +278,15 @@ FACTOIDAL_WASM_RUNTIME_CACHE=<cache>/l4wasm-cache/l4wasm-work bash build-web-ren
   2026-12-03: three builds stopped on a syntax error in a late module (`WebDocument.lean` two
   times, `WebScripts.lean` one time), each after 17 to 25 minutes; the same check took 2.5
   minutes for the 16 modules from `WebScripts` to `RenderPlan`. Test: `bash tools/test_lab_precheck.sh`.
+- Build caches (`docs/designissues/2026-12-03-lean-build-caching.md`, with the measured split of a full
+  build and the trial of 2026-12-03). In an agent worktree, before `lake build` and before the lab build:
+  `eval "$(tools/lean-shared-cache.sh)"` turns on Lake's artifact cache, shared by all worktrees (a new
+  worktree whose sources equal a cached build got its formal tree in 25 s with 0 modules compiled, and
+  20 MB of disk in place of 1.6 GB). `LAB_CCACHE=1` puts `ccache` in front of the native C compiles
+  (12 of 12 sample objects equal by sha256; off by default until one full build has passed with it).
+  Never use the Lake cache in the CI gate `verify-lean4.yml`: a restored module prints no
+  `#print axioms` lines, and the hygiene audit reads them. Not checked yet: two builds that write the
+  cache at the same time.
 - A second build of a tree that already has a finished build: `LAB_SKIP=1 bash
   build-web-render.sh --native`. A lab module is not compiled again when no input of it is newer
   than its last compile and no module before it in `LAB_MODULES` was compiled in this run; a C

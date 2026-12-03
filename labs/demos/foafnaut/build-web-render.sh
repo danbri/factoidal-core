@@ -26,6 +26,22 @@ CPUS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null ||
 COMPILE_JOBS=${COMPILE_JOBS:-$(( CPUS < 4 ? CPUS : 4 ))}
 LAUNCH=()
 [ -n "${FOAFNAUT_CC_LAUNCHER:-}" ] && LAUNCH=("$FOAFNAUT_CC_LAUNCHER")
+# LAB_CCACHE=1 (off by default; https://github.com/danbri/factoidal-core/issues/1390): ccache in
+# front of the native C compiles, keyed by content, shared by all worktrees of one user.
+# CCACHE_BASEDIR=$ROOT makes the absolute paths of each worktree relative to formal/lean4, the
+# working directory of every compile; without it a second worktree gets 0 hits (trial of
+# 2026-12-03, docs/designissues/2026-12-03-lean-build-caching.md section 6). Wasm compiles are
+# not changed (EM_COMPILER_WRAPPER is for those).
+LAB_CCACHE=${LAB_CCACHE:-0}
+if [ "$LAB_CCACHE" = 1 ]; then
+  command -v ccache >/dev/null || { echo 'LAB_CCACHE=1 but ccache is not on PATH (apt-get install ccache, or brew install ccache); build refused' >&2; exit 1; }
+  [ -z "${FOAFNAUT_CC_LAUNCHER:-}" ] || { echo 'LAB_CCACHE=1 and FOAFNAUT_CC_LAUNCHER are both set: set one; build refused' >&2; exit 1; }
+  LAUNCH=(ccache)
+  export CCACHE_BASEDIR="$ROOT"
+  # This run's results only: the cache's own counters add up all builds that share it.
+  export CCACHE_STATSLOG="$BUILD/ccache-stats.log"
+  : > "$CCACHE_STATSLOG"
+fi
 COMPILE_PIDS=()
 COMPILE_FAILED=0
 # Every compile command, one per line, shell-quoted: CI recompiles a sample without its cache
@@ -117,7 +133,9 @@ lab_module_current(){
     [ -e "$LAB/$inc" ] && [ "$olean" -nt "$LAB/$inc" ] || return 1
   done < <(grep -o -E 'include_(str|bytes) "[^"]*"' "$src" | sed -e 's/^[^"]*"//' -e 's/"$//')
   [ "$calls" = "$paths" ] || return 1
-  [ -z "$(find "$PROJECT/.lake/build/lib/lean" -name '*.olean' -newer "$olean" -print -quit)" ]
+  # .trace too: a module that Lake restores from its artifact cache (tools/lean-shared-cache.sh)
+  # is a hard link that keeps the time of its first build, so only its new .trace is newer.
+  [ -z "$(find "$PROJECT/.lake/build/lib/lean" \( -name '*.olean' -o -name '*.trace' \) -newer "$olean" -print -quit)" ]
 }
 LAB_SKIPPED=0
 for module in "${LAB_MODULES[@]}"; do
@@ -278,7 +296,10 @@ if [ "$MODE" = --native ]; then
     # Prefix project paths to avoid names colliding with lab modules.
     case "$source" in *'/.lake/'*) name="Core_$(echo "$source" | sed 's|.*/ir/||;s|/|_|g;s|\.c$||')";; esac
     object="$BUILD/obj-native/$name.o"
-    if [ "$NATIVE_FLAGS_SAME" = 1 ] && [ -s "$object" ] && [ "$object" -nt "$source" ] && [ "$object" -nt "$LAB/lean_no_heartbeat.h" ]; then
+    # A formal-tree .c restored from Lake's artifact cache keeps the time of its first build;
+    # its module's .trace is new (same reason as in lab_module_current).
+    trace="${source/\/.lake\/build\/ir\///.lake/build/lib/lean/}"; trace="${trace%.c}.trace"
+    if [ "$NATIVE_FLAGS_SAME" = 1 ] && [ -s "$object" ] && [ "$object" -nt "$source" ] && [ "$object" -nt "$LAB/lean_no_heartbeat.h" ] && { [ ! -e "$trace" ] || [ "$object" -nt "$trace" ]; }; then
       NATIVE_SKIPPED=$((NATIVE_SKIPPED + 1))
       OBJECTS+=("$object")
       continue
@@ -349,6 +370,12 @@ if [ "$MODE" = --native ]; then
     -c "$LAB/web_http1_shim.c" -o "$object"
   LIBRARY_OBJECTS+=("$object")
   compile_wait
+  if [ "$LAB_CCACHE" = 1 ]; then
+    # awk, not grep -c: grep exits 1 when it counts 0, which set -e would take as a failure.
+    CCACHE_HITS=$(awk '/^(direct|preprocessed)_cache_hit$/ {n++} END {print n+0}' "$CCACHE_STATSLOG")
+    CCACHE_MISSES=$(awk '$0 == "cache_miss" {n++} END {print n+0}' "$CCACHE_STATSLOG")
+    echo "LAB_CCACHE: native C compiles: $CCACHE_HITS hits, $CCACHE_MISSES misses (cache $(ccache -k cache_dir))"
+  fi
   case "$(uname -s)" in
     Darwin)
       LIBRARY="$BUILD/engines/libweb-render.dylib"

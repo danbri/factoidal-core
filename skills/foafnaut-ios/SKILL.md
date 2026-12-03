@@ -130,7 +130,9 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
    guide (`tools/ios/Probe.m`, branch `wip/ios-audio` 68c88fc6); the engine viewport is then
    402x778 CSS px. Check the `{"bubblepopView":...}` console line (bounds, insets, scale), and
    the window snapshot that the app writes to `Documents/window.png` (copy it with
-   `xcrun devicectl device copy from --domain-type appDataContainer`).
+   `tools/ios/perf/pull-window.sh NAME`, which runs
+   `xcrun devicectl device copy from --domain-type appDataContainer`; the device id comes from
+   the environment variable `BUBBLEPOP_DEVICE`, never from a file in the repository).
 8. **The page in the app bundle is an input of the build.** Take `FirstPage.html` from the
    repository at the commit of the build (`tools/ios/pages/`), not from a folder of the Mac, and
    compare its SHA-256 with the repository file before a run. Cost, 2026-12-03: builds 3 and 4
@@ -171,6 +173,10 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
     off for the session after one refused texture, with one console line
     (`composite frame refused, layers off for this session`). Search the console for `refused`
     and `failed`, and read the count of frames that took the new path, before the frame rate.
+15. **Use a scripted tap, not a finger, to measure a touch.** `-BubblePopTaps "200,400@30000"`
+    sends one tap 30 s after start (console line `{"bubblepopTaps":...}`, touch records with
+    `scripted:true`). A finger touch has no fixed time and can come in a run that must have
+    none. First use 2026-12-03: touch down 1,736 ms with 9 layouts, touch up 37 ms.
 
 ## Speed work
 
