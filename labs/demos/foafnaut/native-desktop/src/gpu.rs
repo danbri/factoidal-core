@@ -1883,7 +1883,12 @@ mod layers_run {
     #[ignore = "needs FOAFNAUT_LAYERS_LIB (an engine library with compositor layers) and a GPU adapter"]
     fn layers_run() -> Result<()> {
         let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
-        let lib = env("FOAFNAUT_LAYERS_LIB").ok_or("set FOAFNAUT_LAYERS_LIB")?;
+        // Without a library this run has nothing to do; `cargo test layer -- --ignored` (the
+        // lavapipe tests of layers.rs) also selects it.
+        let Some(lib) = env("FOAFNAUT_LAYERS_LIB") else {
+            eprintln!("layers_run: not run (set FOAFNAUT_LAYERS_LIB)");
+            return Ok(());
+        };
         let html_path = env("FOAFNAUT_LAYERS_HTML").unwrap_or_else(|| {
             concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../tools/ios/pages/foafnaut-ident-cut-paper.html").into()
         });
