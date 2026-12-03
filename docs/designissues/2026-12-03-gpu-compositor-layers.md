@@ -152,8 +152,9 @@ op).
 Bytes of a raster = width × height × 4. Cap for a page 64 MB; cap for a layer 16 MB, and never
 above the device's texture dimension. Above a cap the engine chooses: first a lower scale
 step while the layer moves; then the largest layers are drawn direct (the present shader into
-the frame, over the layer's bounds). Estimate for the ident page at scale 3, not measured: 25
-to 40 MB. Stage 0 gives the count.
+the frame, over the layer's bounds). The earlier estimate for the ident page at scale 3 (25 to
+40 MB) was wrong: stage 0 measured 0.50 to 0.56 GB for all rasters of a frame and 78.0 MB for
+the root (section 8). The root layer gets no margin.
 
 ### 3.6 Zoom (proposed)
 
@@ -244,7 +245,8 @@ Each has a proposed choice. None is an owner decision yet.
 
 ## 7. Not verified
 
-- The layer, slice, byte and raster numbers are estimates until stage 0 runs.
+- The layer, slice, byte and raster numbers of the ident page are measured on Linux (section
+  8); the cause of the 5 new rasters for each frame is not measured yet.
 - The GPU cost of a composite pass on the phone, and the cost for each pixel of a layer raster
   with the shader that has no group stack.
 - Whether the SVG viewport puts a `.clipped` node around all layers of the ident page.
@@ -253,3 +255,345 @@ Each has a proposed choice. None is an owner decision yet.
 - That `nodeAt` gets `timelineMs` from the host.
 - The first frame rasters every layer: an estimate of 300 to 450 ms of GPU time at 44 ns for
   each pixel. Not measured; a later stage can spread the rasters over frames.
+
+## 8. Stage 0 result (measured 2026-12-03, Linux, engine of commit 11d47a7e4)
+
+All numbers in this section are measured, except where a line says "estimate". Engine:
+`build-web-render.sh --native` of commit 11d47a7e4 (the layer counter with a 25% margin on
+every raster, the root included).
+
+Ident page. Command:
+`python3 tools/ios/replay-frame-loop.py --lib labs/demos/foafnaut/.build/web-render/engines/libweb-render.so
+--html tools/ios/pages/foafnaut-ident-sound-noconv.html --points 402x778 --scale 3 --step 16
+--frames 4100 --host-rule phone --compositor yes --layer-count --layer-summary <file>`
+(65.6 s of the timeline, 4,100 render calls).
+
+- Layers 120 to 132; pass-throughs 37 to 49; slices 87; deepest nesting 7; 1 top layer, under
+  one axis-aligned clip; 0 isolation groups; 0 clips that are not axis-aligned.
+- Composite ops for each frame: 83 to 87 (median 83). Count time (`layerCountMs`) median
+  5.6 ms on this machine.
+- Animated values that are not slots: up to 20, all `opacity`. Frames with a new layout: 222
+  of 4,100; frames with the fallback "non-slot value changed": 204.
+- Every frame (4,100 of 4,100) falls back with "raster above the cap". At scale 3: the root
+  raster is 78.0 MB; 8 rasters of a frame are above the 16 MB cap; the largest dimension is
+  7,354 px; all rasters of a frame together are 0.50 to 0.56 GB (peak 1.12 GB).
+- Frames 1,000 to 4,100: 35 rasters kept and 5 new for each frame (median); new pixels
+  5,313,847 for each frame (median). A full frame at scale 3 is 1,206 × 2,334 = 2,814,804 px.
+  So, as counted, the layer plan rasters 1.9 times the pixels of today's full frame on each
+  frame. It removes no raster work on the ident page in this state.
+
+Causes, from the code (estimates, not measured one by one):
+
+1. The root raster. `scaleStep` takes the smallest step at or above the scale, so a raster can
+   be up to 2 times the scale in each axis (4 times the bytes); and the root got the 25%
+   margin (2.25 times the bytes). 78.0 MB / 2.25 = 34.7 MB without the margin (estimate). The
+   root layer does not move, so it gets no margin now (WebLayerCount, after 11d47a7e4). It is
+   still above 16 MB on the ident page until the root raster is made at its own scale, not at
+   a step: a decision for stage 1 (section 6, decision 4: the enlargement rule is for moving
+   layers).
+2. Large layer bounds. Layers whose content is far outside the viewport give regions of up to
+   7,354 px (the 25% margin is in the layer's own units after the inverse transform).
+3. 5 new rasters for each frame. The counter now writes the reason for each new raster
+   (`newWhy`: none held, new serial, scale, region) and the first 8 of a frame (`newList`).
+   The next run gives the cause.
+
+css-finite fixture (`python3 tools/ios/test_layer_count.py`, the same engine): 140 render
+frames, 2 layers, 0 pass-throughs, 4 slices, 2 axis-aligned clips, 0 isolation groups; 51
+frames with a new layout (the opacity animation is not a slot); root raster at scale 3 25.9 MB
+with the margin, 11.5 MB without it (estimate: 25.9 / 2.25). The 3 failures of that test are
+the root cap; the test is unchanged, because its expected values describe the root without
+a margin.
+
+Answers for stage 1 and stage 2:
+
+- (a) Isolation groups are not needed on the ident page (0 in all frames).
+- (b) The one clip is axis-aligned: the scissor of the composite op is enough.
+- (c) The cap decides the result. Without a change to the root scale and to the bounds of
+  layers outside the viewport, stage 1 falls back on every frame of the ident page.
+- (d) Opacity is the only animated value that is not a slot (up to 20 values). Stage 1 leaves
+  it out; the opacity slot is on branch `wip/opacity-slot`.
+- (e) For 83 ops the op section is 83 × 64 = 5,312 bytes, and the uniform buffer of the
+  composite plan (128 floats for each op, section 9.9) is 83 × 512 = 42,496 bytes.
+
+## 9. Stage 1 wire contract (version `lean-composite-v1`)
+
+Status: this is the contract for stage 1. It was written before the stage 1 engine code, so that
+the GPU host side (`gpu.rs`, `tools/ios/view-host`, `BubblePopView.m`) can be written at the
+same time. The engine side is in `labs/demos/foafnaut/WebLayers.lean` (stage 1). A change to this
+section changes the version string. Stage 1 composites only layers that animate `transform`. A
+layer that animates `opacity` is a fallback until the opacity slot exists (branch
+`wip/opacity-slot`).
+
+### 9.1 Request fields
+
+The host sends these fields in the JSON request of every op of the session (`render`, `nodeAt`
+and the others). The values are the same between two frames, so that the layout key does not
+change between ops.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `compositeLayers` | number | `1`: the host can draw a composite frame of version `lean-composite-v1`. Absent or `0`: the engine gives only today's packet. |
+| `compositeHave` | array of numbers | The raster ids whose textures the host holds now. The engine uses this list, not its own record of what it sent. Empty or absent: the host holds no texture. |
+| `compositeShaders` | number | The version of `rasterWgsl` and `compositeWgsl` that the host holds. `0` or absent: none. |
+| `layerLimits` | object | `{"textureDimension": n}`: the largest width and height of a 2D texture on the device (wgpu `max_texture_dimension_2d`). |
+| `timelineMs` | number | As on `wip/css-compositor`: the animation time of the frame. |
+
+### 9.2 Packet
+
+The packet framing does not change (`decode_packet`, `tools/ios/view-host/src/lib.rs`). All
+words are little-endian 32-bit:
+
+- Word 0 is the total length in bytes.
+- Word 1 is the JSON length.
+- Word 2 is the section count `n`.
+- Then come `n` words of section lengths, then the JSON head, then the sections.
+- Each section starts on a 4-byte boundary (zero padding).
+
+A reply is a composite frame if and only if its JSON head has
+`"compositeAbi": "lean-composite-v1"`. Any other reply is today's packet (`abi`, `width`,
+`height`, `dataSection`, `tilesSection`, `wgsl`), and the host draws it as today.
+
+### 9.3 JSON head of a composite frame
+
+| Field | Type | Meaning |
+|---|---|---|
+| `compositeAbi` | string | `"lean-composite-v1"`. |
+| `width`, `height` | numbers | The size of the target (the window or drawable) in pixels. |
+| `clear` | array of 4 numbers | The clear colour of the target, premultiplied RGBA in 0 to 1. Today it is `[1,1,1,1]` (opaque white, the start value of `samplePixel`). |
+| `rasters` | array | The rasters to make in this frame, before the composite pass, in list order. Each: `{"id", "serial", "width", "height", "dataSection", "tilesSection", "grouped"}`. |
+| `release` | array of numbers | The raster ids that the engine will not use again. The host deletes those textures. |
+| `compositeSection` | number | The index of the section that holds the composite ops. |
+| `compositeOps` | number | The number of ops in that section. |
+| `compositeSame` | boolean | `true`: the ops, the rasters used and the target size are the same as in the last composite frame, and `rasters` is empty. The host makes no GPU submit and keeps the shown image. |
+| `shaderVersion` | number | The version of the two shaders below. |
+| `rasterWgsl` | string | Present only when the request's `compositeShaders` is not equal to `shaderVersion`. The scene shader in its transparent form (9.5). |
+| `rasterGroupedWgsl` | string | Present under the same rule. The grouped scene shader (group stack of 8) in its transparent form (9.5). |
+| `compositeWgsl` | string | Present under the same rule. The composite shader (9.6). |
+| `nativeAnimation`, `compositorNextMs` | | As on `wip/css-compositor`. |
+
+### 9.4 Rasters
+
+- A raster id is a 32-bit number in 1 to 2^31 − 1. The engine never uses an id two times in a
+  session. `serial` is the `Laid.serial` of the layout that made the raster. It is for records
+  only.
+- `width` and `height` are at least 1 and at most `layerLimits.textureDimension`.
+- The texture format is `rgba8unorm` with premultiplied alpha (open decision 1). There is no
+  sRGB conversion: the values are in the colour space that today's shader writes to the target.
+- `dataSection` and `tilesSection` are section indexes. They use the encoding of today's scene
+  sections: `dataSection` holds 32-bit floats and `tilesSection` holds 32-bit unsigned words.
+  They describe a scene of `width` by `height` in the texture's pixel coordinates, with the
+  origin at the top-left corner of the texture.
+- The host makes a raster with these settings:
+  - The render plan mode `svg-layer` (`RenderPlan.lean`). The engine op `web_render_plan` gives
+    the pipeline, as it does for `svg-offscreen` today.
+  - The WGSL `rasterGroupedWgsl` when the raster's `grouped` is `true`, else `rasterWgsl`.
+  - The texture as the colour target.
+  - Load op clear to `(0,0,0,0)`.
+  - No blending.
+- A raster that is not in `release` stays valid in all later frames, fallback frames included.
+- The host can delete a texture between two frames, for example after a memory warning. The
+  host then does not put that id in the next `compositeHave`, and the engine sends the raster
+  again.
+- If the host cannot make a raster (texture creation fails), the host does these steps:
+  1. It does not present this frame and keeps the image shown.
+  2. It adds one to `compositeErrors`.
+  3. It sends `compositeLayers: 0` for the rest of the session. The engine then gives today's
+     packet.
+
+### 9.5 Raster shader
+
+`rasterWgsl` is today's scene shader with two changes:
+
+- A sample starts from transparent `(0,0,0,0)`, not from white.
+- The fragment output is premultiplied.
+
+`rasterGroupedWgsl` is the grouped scene shader (the form that today's packet sends when the
+scene has static group opacity) with a group stack of 8 and the same two changes. A raster has
+`grouped: true` when its slice has static group opacity inside the layer. A raster whose
+groups nest deeper than 8 is a fallback (`raster-nesting`, 9.7).
+
+Both have the same bindings and entry points as today's `wgsl`. Thus the host binds a raster
+scene in the same way that it binds a frame scene today.
+
+### 9.6 Composite ops
+
+The composite section holds `compositeOps` records in paint order (the host draws op 0
+first). Each record is 16 words (64 bytes):
+
+| Word | Type | Meaning |
+|---|---|---|
+| 0 | u32 | Kind. `1`: textured quad. Other values are reserved (stage 2: isolation groups). If the host reads an unknown kind, it refuses the frame, with the same steps as for a failed raster. |
+| 1 | u32 | Raster id. The id is in `compositeHave` of the request or in `rasters` of this reply. |
+| 2 to 7 | f32 | The affine `a b c d e f` from texture pixel `(u, v)` to target pixel `(x, y)`: `x = a·u + c·v + e`, `y = b·u + d·v + f`. This is the order of `Math.Affine2` and of SVG `matrix(a,b,c,d,e,f)`. `(0,0)` is the top-left corner of the texture and `(width, height)` is its bottom-right corner. |
+| 8 | f32 | Opacity, in (0, 1]. The engine does not send an op of opacity 0. |
+| 9 | u32 | Clip kind. `0`: no clip. `1`: scissor rectangle in words 10 to 13. |
+| 10 to 13 | u32 | Scissor `x0 y0 x1 y1` in target pixels. `x1` and `y1` are exclusive. `x0 ≤ x1 ≤ width` and `y0 ≤ y1 ≤ height`. All four are zero when word 9 is 0. |
+| 14 | u32 | The slice number of the layer. It is for records and traces only. |
+| 15 | u32 | Reserved, 0. |
+
+The host draws one composite pass into the target:
+
+- Render plan mode `composite-window`, with load op clear to `clear`.
+- For each op, in order: one draw of 6 vertices with the op's texture, the op's 64 bytes as a
+  uniform, and the scissor of words 9 to 13. When word 9 is 0, the scissor is the whole target.
+- Blend state: colour and alpha source factor `One`, destination factor `OneMinusSrcAlpha`
+  (premultiplied "over").
+- Sampler: linear filter, clamp to edge.
+
+The engine keeps at least one transparent pixel on each edge of a raster's content. Thus clamp
+to edge adds no colour.
+
+The engine sends this composite shader as `compositeWgsl` (version 1):
+
+```wgsl
+struct Op { w : array<vec4<u32>, 4> };
+struct Size { v : vec4<f32> };  // target width, target height, texture width, texture height
+@group(0) @binding(0) var layerTexture : texture_2d<f32>;
+@group(0) @binding(1) var layerSampler : sampler;
+@group(0) @binding(2) var<uniform> op : Op;
+@group(0) @binding(3) var<uniform> size : Size;
+struct Out { @builtin(position) position : vec4<f32>, @location(0) uv : vec2<f32> };
+@vertex fn vs_composite(@builtin(vertex_index) i : u32) -> Out {
+  var corners = array<vec2<f32>, 6>(vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0),
+                                    vec2(0.0, 1.0), vec2(1.0, 0.0), vec2(1.0, 1.0));
+  let corner = corners[i];
+  let u = corner.x * size.v.z;
+  let v = corner.y * size.v.w;
+  let a = bitcast<f32>(op.w[0].z); let b = bitcast<f32>(op.w[0].w);
+  let c = bitcast<f32>(op.w[1].x); let d = bitcast<f32>(op.w[1].y);
+  let e = bitcast<f32>(op.w[1].z); let f = bitcast<f32>(op.w[1].w);
+  let x = a * u + c * v + e;
+  let y = b * u + d * v + f;
+  var out : Out;
+  out.position = vec4<f32>(2.0 * x / size.v.x - 1.0, 1.0 - 2.0 * y / size.v.y, 0.0, 1.0);
+  out.uv = corner;
+  return out;
+}
+@fragment fn fs_composite(input : Out) -> @location(0) vec4<f32> {
+  return textureSample(layerTexture, layerSampler, input.uv) * bitcast<f32>(op.w[2].x);
+}
+```
+
+Binding 2 holds the op's 16 words in the order of the section. One possible method is one
+uniform buffer with a dynamic offset and a stride of 256 bytes. Binding 3 holds `(width,
+height, rasterWidth, rasterHeight)` as four 32-bit floats.
+
+### 9.7 Fallback
+
+The engine gives the whole frame in today's packet, never a mix of the two, when one of the
+conditions below is true. The reply then has no `compositeAbi` and has
+`compositeFallback: [reason, …]`. The host draws the frame as today and keeps its textures.
+
+| Reason | When |
+|---|---|
+| `isolation` | A layer with child layers has an opacity in (0, 1), or a static opacity scope is around a child layer (section 3.2; stage 2). |
+| `clip-not-axis-aligned` | A clip that crosses a layer boundary is not an axis-aligned rectangle in target pixels. |
+| `non-slot-value-changed` | An animated value that is not a slot changed. It changes the layout. In stage 1 this includes every animated `opacity`. |
+| `opacity-layer` | A layer animates `opacity` (until the opacity slot exists). |
+| `scale-step` | Reserved; the engine of stage 1 does not send it. A layer whose scale leaves the valid range of its raster (`Layers.valid`) gets a new raster at the new step in the same composite frame, and the old id goes in `release`. Look-ahead and hysteresis are stage 3. |
+| `raster-above-cap` | A raster is above 16 MB or above `textureDimension`, or the rasters held are above 64 MB (section 3.5). |
+| `raster-nesting` | The static group opacity in a slice nests deeper than 8. |
+| `marks` | Find marks, a selection, a splash or a link frame is present. |
+| `no-layers` | The page has no layer. |
+
+### 9.8 What the host reports
+
+In the next request, the host sends `compositeHave` (9.1). In its frame record (the
+`bubblepopFrames` record on the phone, the frame trace on the desktop), it reports these fields
+for each second or run:
+
+| Field | Meaning |
+|---|---|
+| `compositeFrames` | The frames drawn from a composite reply. |
+| `compositeSameFrames` | The composite replies with `compositeSame: true` (no submit). |
+| `fallbackFrames` | The replies with `compositeFallback`. `fallbackReasons` gives a count for each reason. |
+| `rastersMade` | The rasters made. |
+| `rasterPx` | The sum of the pixels (width × height) of the rasters made. |
+| `textureBytes` | The bytes of the textures held (width × height × 4), at the end of the second and at its peak. |
+| `compositeOps` | The ops in each composite frame: the mean and the maximum. |
+| `gpuRasterMs` | The GPU time of the raster passes, from the pass timer. |
+| `gpuCompositeMs` | The GPU time of the composite pass, from the pass timer. |
+| `compositeErrors` | The rasters that the host could not make (9.4). |
+
+The phone launch option `-BubblePopLayers 1` sends `compositeLayers: 1`.
+
+### 9.9 Render plans of the two new modes
+
+The host asks `web_render_plan` (`NativeRenderPlan.request`, `RenderPlan.lean`) with the same
+arguments as today: mode, format, width, height, floatCount, maxUniformBytes, maxDimension,
+maxStorageBytes, maxBufferBytes. Stage 1 adds the two modes below. Until the engine of stage 1
+is on the host, `web_render_plan` refuses them. A refused plan follows 9.4: the host counts
+`compositeErrors` and sends `compositeLayers: 0`.
+
+The host's first reading was: the plan of `svg-window`, plus checks of the mode, of the format
+`rgba8unorm`, of the layer clear `(0,0,0,0)`, and of 6 vertices for the composite. The plans
+below differ from that reading at these points:
+
+- `svg-layer`: the texture usage has `texture-binding`. The plan has no readback. The commands
+  end at `endPass`, with no `submit` and no `present`: all raster passes and the composite pass
+  of one frame go in one command encoder, with one submit after the composite pass.
+- `composite-window`: the layout is `explicit`. The entry points are `vs_composite` and
+  `fs_composite`. The plan has a blend state, a sampler and 4 bindings. The pass clear is the
+  head's `clear` (white today). `setScissor`, `setBindGroup` and `draw` repeat once for each op
+  (`perOp`). The uniform buffer is 2 slots of 256 bytes for each op.
+
+`svg-layer`, for a raster of `width` by `height` with `floatCount` storage floats (the
+arguments as for `svg-offscreen`; the format argument is ignored, and the format is always
+`rgba8unorm`):
+
+```json
+{"abi":"lean-render-plan-v1","mode":"svg-layer","width":W,"height":H,"format":"rgba8unorm",
+ "uniform":{"floatCount":F,"rowCount":F/4,"bytes":4F,"offset":0,
+            "bindingType":"read-only-storage","usage":["storage","copy-dst"]},
+ "pipeline":{"layout":"auto","vertexEntry":"vertex","fragmentEntry":"fragment",
+             "topology":"triangle-list"},
+ "bindGroup":{"index":0,"layoutIndex":0,"binding":0},
+ "pass":{"clear":[0,0,0,0],"load":"clear","store":"store"},
+ "draw":{"vertexCount":3,"instanceCount":1,"firstVertex":0,"firstInstance":0},
+ "texture":{"usage":["render-attachment","texture-binding"],"depth":1},
+ "commands":["beginPass","setPipeline","setBindGroup","draw","endPass"]}
+```
+
+Checks, as for `svg-offscreen`: 0 < W ≤ maxDimension, 0 < H ≤ maxDimension, 0 < F,
+F a multiple of 4, 4F ≤ maxStorageBytes, 4F ≤ maxBufferBytes, F ≤ `maxSceneFloats`. The tile
+words are binding 1 of the same bind group, as today.
+
+`composite-window`, for a frame of `opCount` ops (the host passes `floatCount = 128 × opCount`,
+which is 2 slots of 256 bytes for each op), on the surface format of the window:
+
+```json
+{"abi":"lean-render-plan-v1","mode":"composite-window","width":W,"height":H,"format":"bgra8unorm",
+ "uniform":{"floatCount":F,"rowCount":F/4,"bytes":4F,"offset":0,"bindingType":"uniform",
+            "usage":["uniform","copy-dst"],"slotBytes":256,"dynamicOffset":true},
+ "pipeline":{"layout":"explicit","vertexEntry":"vs_composite","fragmentEntry":"fs_composite",
+             "topology":"triangle-list",
+             "blend":{"color":{"src":"one","dst":"one-minus-src-alpha","operation":"add"},
+                      "alpha":{"src":"one","dst":"one-minus-src-alpha","operation":"add"}}},
+ "bindGroup":{"index":0,"layoutIndex":0,"binding":0,
+              "entries":[{"binding":0,"type":"texture","sampleType":"float","viewDimension":"2d"},
+                         {"binding":1,"type":"sampler","filter":"linear","address":"clamp-to-edge"},
+                         {"binding":2,"type":"uniform","dynamicOffset":true,"size":64},
+                         {"binding":3,"type":"uniform","dynamicOffset":true,"size":16}]},
+ "pass":{"clear":[1,1,1,1],"load":"clear","store":"store"},
+ "draw":{"vertexCount":6,"instanceCount":1,"firstVertex":0,"firstInstance":0},
+ "surface":{"alphaMode":"opaque","usage":["render-attachment"]},
+ "perOp":["setScissor","setBindGroup","draw"],
+ "commands":["beginPass","setPipeline","perOp","endPass","submit","present"]}
+```
+
+Here `format` is the format argument (`bgra8unorm` or `rgba8unorm`), as for `svg-window`.
+Slot `2i` holds op `i`'s 64 bytes, as they are in the composite section. Slot `2i + 1` holds its
+`(width, height, rasterWidth, rasterHeight)` as four 32-bit floats. For op `i`, binding 2 has
+the dynamic offset `512 i`, and binding 3 has the dynamic offset `512 i + 256`. Checks:
+0 < W ≤ maxDimension, 0 < H ≤ maxDimension, 0 < F, F a multiple of 128, 64 ≤ maxUniformBytes,
+4F ≤ maxBufferBytes. A frame with 0 ops still needs the clear: the host then passes
+`floatCount = 128` and draws no op.
+
+The bind group layout is explicit because the auto layout has no dynamic offsets (the host's
+choice). The bindings and the WGSL of 9.6 do not change.
+
+### 9.10 Return code of a frame on the phone
+
+`bpk_view_render` returns `2` for a reply with `compositeSame: true`: the frame is the same and
+the host made no submit. `BubblePopView` counts it as `compositeSameFrames`, not as a frame
+shown. The codes `1`, `0` and `-1` do not change.

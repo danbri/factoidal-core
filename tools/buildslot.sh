@@ -9,6 +9,7 @@
 # Slot 1 is /tmp/factoidal-lean-build.lock, the lock of the builds that were started with
 # `flock -w N /tmp/factoidal-lean-build.lock`: those keep working and count as slot 1.
 # Slot 2 is /tmp/factoidal-lean-build-2.lock.
+# Slot 3 is /tmp/factoidal-lean-build-3.lock, for a build with priority 1 only.
 #
 # The command gets COMPILE_JOBS=2 and CARGO_BUILD_JOBS=2 unless they are set, so that the C parts
 # of two builds use 4 jobs together. The command does not inherit the lock descriptor.
@@ -58,7 +59,11 @@ end=$(( $(date +%s) + wait_s ))
 export COMPILE_JOBS=${COMPILE_JOBS:-2}
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}
 while :; do
-  for slot in "$dir/factoidal-lean-build.lock" "$dir/factoidal-lean-build-2.lock"; do
+  slots=("$dir/factoidal-lean-build.lock" "$dir/factoidal-lean-build-2.lock")
+  # Slot 3 is for priority 1 only (owner, 2026-12-03: "Just ship layers"): at 18:11 UTC the layers
+  # build waited while two builds used 2 of 4 cores (one `lean`, one `clang` on one file).
+  if [ "$prio" -eq 1 ]; then slots+=("$dir/factoidal-lean-build-3.lock"); fi
+  for slot in "${slots[@]}"; do
     if lower_waits; then break; fi
     exec 9>>"$slot"
     if flock -n 9; then

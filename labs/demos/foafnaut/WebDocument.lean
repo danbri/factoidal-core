@@ -39,6 +39,8 @@ import WebHit
 import WebAccept
 import WebConsole
 import WebPaint
+import WebLayerCount
+import WebLayers
 import L4Factoidal.Rendering.FontFaceRule
 import L4Factoidal.Rendering.ImportTree
 import L4Factoidal.Rendering.InitialImagePhase
@@ -4493,6 +4495,9 @@ structure Engine where
   or a session) holds one tab, so this is that tab's page; a frame that starts later with web fonts of its
   own replaces it. -/
   canvasFaces : Array Rendering.SfntProfile.Font := #[]
+  /-- The GPU compositor layers of the last frames (`WebLayers.State`): the layer tree, the
+  rasters sent and not released. Only a request with `compositeLayers: 1` uses it. -/
+  layers : WebLayers.State := {}
   /-- The live regions of the last accessibility tree given (`accessibilityAnswer`); none
   until a host asks for a tree. -/
   axLive : Option (String × List HTML.AccessibleTree.Region) := none
@@ -5002,6 +5007,79 @@ theorem nativeEpubLimit_requires_file (url : String)
 #guard nativeEpubLimit "file:///tmp/My%20Book.EPUB" == some Epub.maxArchiveBytes
 #print axioms nativeEpubLimit_requires_file
 
+/-- The engine op `layerCount` (stage 0 of `docs/designissues/2026-12-03-gpu-compositor-layers.md`):
+what the compositor layers of this frame would cost (`WebLayerCount.count`). A count only: it draws
+nothing and changes no paint state. `slotRequest` is the layout request with the slot values out
+(`WebPaint.slotKey`): its `animated` items that are not `slotMark` are the values in the layout key. -/
+def layerCountAnswer (laid : Laid) (request slotRequest : JSON.Json) (slotValues : WebPaint.Slots) (now : Nat)
+    (clicks : List (Nat × Nat)) (composited : Bool) (width height : Nat) : String :=
+  let values := if laid.paint.empty then {} else (WebPaint.state laid.paint laid.dom slotValues now clicks).1
+  let notSlotItems : List (Nat × String × String) := match slotRequest.field? "animated" with
+    | some (.array items) => items.filterMap fun j => match j with
+      | .array (.number n :: .string p :: .string v :: _) =>
+        if v == WebPaint.slotMark || v == WebPaint.opacityMark then none else n.toNat?.map (·,p,v)
+      | _ => none
+    | _ => []
+  let floats : List Float := match request.field? "layerScales" with
+    | some (.array xs) => xs.filterMap fun x => match x with
+      | .number n => (Rendering.CSS.number n).toOption
+      | _ => none
+    | _ => [3, 2]
+  let heldList := match request.field? "layerHave" with
+    | some (.array xs) => xs.filterMap WebLayerCount.Held.ofJson
+    | _ => []
+  let maxDim := match request.field? "layerLimits" with
+    | some lim@(.object _) => match lim.field? "textureDimension" with
+      | some (.number n) => n.toNat?.getD 16384
+      | _ => 16384
+    | _ => 16384
+  let marks := (request.field? "selection").isSome || (request.field? "find").isSome ||
+    (request.field? "splash").isSome
+  let answer := WebLayerCount.count {
+    scene := laid.scene, plan := laid.paint, values, serial := laid.serial, width, height,
+    requestScale := Float.ofNat (zoomUnit request) / 100, scales := floats, held := heldList,
+    notSlots := notSlotItems.map fun (n,p,_) => (n,p),
+    notSlotText := String.intercalate ";" (notSlotItems.map fun (n,p,v) => s!"{n},{p},{v}"),
+    marks, maxDim, dump := request.field? "layerDump" == some (.bool true) }
+  let answer := match answer with
+    | .object fields => JSON.Json.object (fields ++ [("composited",JSON.Json.bool composited)])
+    | j => j
+  answer.toString
+
+/-- A composite frame of the GPU compositor layers (stage 1 of
+`docs/designissues/2026-12-03-gpu-compositor-layers.md`, contract section 9): the request fields
+`compositeHave`, `compositeShaders` and `layerLimits`, then `WebLayers.frameOf`. -/
+def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Json)
+    (values : Std.TreeMap Nat (Rendering.Transform × Option Float)) (marks : Bool) (width height : Nat) :
+    WebLayers.Outcome × WebLayers.State :=
+  let hostHas := match request.field? "compositeHave" with
+    | some (.array xs) => xs.filterMap fun x => match x with
+      | .number n => n.toNat?
+      | _ => none
+    | _ => []
+  let shaders := match request.field? "compositeShaders" with
+    | some (.number n) => n.toNat?.getD 0
+    | _ => 0
+  let maxDim := match request.field? "layerLimits" with
+    | some lim@(.object _) => match lim.field? "textureDimension" with
+      | some (.number n) => n.toNat?.getD 16384
+      | _ => 16384
+    | _ => 16384
+  let input : WebLayers.Input := {
+    scene := laid.scene, plan := laid.paint, values := values,
+    serial := laid.serial, width := width, height := height,
+    deviceScale := Float.ofNat (zoomUnit request) / 100, hostHas := hostHas, shaders := shaders,
+    maxDim := maxDim, marks := marks, cpu := request.field? "compositeCpu" == some (.bool true) }
+  WebLayers.frameOf st input
+
+/-- A fallback frame of a host that asked for composite frames: today's packet with
+`compositeFallback` (contract 9.7). -/
+def withCompositeFallback (reasons : List String) (answer : String × Array ByteArray) : String × Array ByteArray :=
+  let (text,sections) := answer
+  if reasons.isEmpty || !text.endsWith "}" then answer
+  else ((text.dropEnd 1).toString ++ ",\"compositeFallback\":" ++
+    (JSON.Json.array (reasons.map JSON.Json.string)).toString ++ "}",sections)
+
 /-- A document request, with `laidOut` as the layout of a render. `run` passes the
 kept layout (`Engine.frame`); `runUncached` passes `layOut`, so that tests compare the two. With
 `bytes`, a render answer names its storage floats and tile words as sections
@@ -5179,7 +5257,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     let holds := (← get).holds
     return (bundledFontAnswer (WebBundledFonts.standardRequests holds.font.isNone false false []),#[])
   if op != "render" && op != "selectedText" && op != "findInPage" && op != "printLayout" && op != "nodeAt" &&
-      op != "accessibilityTree" then
+      op != "accessibilityTree" && op != "layerCount" then
     let dom ← stepState fun e => match prepareDOMIn e.kept html request with
       | .ok (dom,made) => ({e with kept := e.kept.add made},.ok dom)
       | .error x => (e,.error x)
@@ -5279,9 +5357,13 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         some (t,node)
       | _ => none
     | _ => []
-  let (scene,animating) ← if laid.paint.empty then pure (laid.scene,false) else do
+  -- What the compositor layers of this frame would cost (stage 0 of the layers record,
+  -- `WebLayerCount`): a count only. It draws nothing and changes no paint state.
+  if op == "layerCount" then
+    return (layerCountAnswer laid request slotRequest slotValues now clicks composited.isSome width height,#[])
+  let (scene,animating,paintValues) ← if laid.paint.empty then pure (laid.scene,false,{}) else do
     let (values,running) := WebPaint.state laid.paint laid.dom slotValues now clicks
-    pure (← modifyGet (·.paint laid values),running)
+    pure (← modifyGet (·.paint laid values),running,values)
   -- A composited frame (`timelineMs`) depends on the time while one of its CSS animations runs
   -- or will start (`Compositor.motion`): the reply says so as for a running SMIL animation, so
   -- that a host keeps drawing frames with no presentation turn (`nativeAnimation`, `animating`).
@@ -5471,6 +5553,22 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   let nativeFrame := match request.field? "nativeLinkFrame" with
     | some (.number token) => token.toNat?
     | _ => none
+  -- A host that draws composite frames (`compositeLayers: 1`, contract section 9 of the layers
+  -- record): the composite answer, or today's answer with the fallback reasons.
+  let compositeAsked := natField request "compositeLayers" == 1 && op == "render" &&
+    (match form with | .sections _ => true | _ => false)
+  let composite ← if compositeAsked then do
+      let (outcome,st) := compositeLayersFrame (← get).layers laid request paintValues
+        (!marks.isEmpty || nativeFrame.isSome) width height
+      modify fun e => {e with layers := st}
+      pure (some outcome)
+    else pure none
+  if let some (.composite answer) := composite then
+    return withNativeAnimation (request.field? "nativeAnimation" == some (.bool true))
+      hasAnimations animating <| withCompositorNext compositorNext <| withWants laid answer
+  let fallbackReasons := match composite with
+    | some (.fallback reasons) => reasons
+    | _ => []
   let plainKey : Option PlainKey :=
     if laid.paint.empty && laid.serial != 0 && marks.isEmpty then
       some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree,nativeFrame.isSome⟩
@@ -5502,6 +5600,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         (nativeLinks.serial, {e with nativeLinks})
       pure (withNativeLinkFrame token answer)
   return withNextZoomUnit request animating compositorNext <|
+    withCompositeFallback fallbackReasons <|
     withNativeAnimation (request.field? "nativeAnimation" == some (.bool true))
       hasAnimations animating <| withCompositorNext compositorNext <|
     withNativeSplash (splashRequest.map (fun nodes => !nodes.isEmpty)) <|
