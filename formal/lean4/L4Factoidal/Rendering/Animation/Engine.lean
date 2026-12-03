@@ -933,6 +933,43 @@ previous current time, the pending tasks, the acts) changes in frames and is not
 def key (s : State) : Array (Option Int × Option Int × Int × Bool × Nat) :=
   s.anims.map fun a => (a.player.startTime, a.player.holdTime, a.player.rate, a.dead, a.replace)
 
+/-- A part's values change after timeline time `now`: it animates a property, its player
+runs on the timeline (no hold time, a start time, a rate that is not 0), and its effect is
+in the active phase, or before it while the rate is above 0, or after it while the rate is
+below 0 (Web Animations 1 §4.6.5, the phase in the direction of play). Otherwise (held,
+idle, or past the active phase) the part gives the same values at every later time while
+its player stays as in the snapshot. -/
+def Part.moving (pt : Part) (now : Int) : Bool :=
+  if pt.props.isEmpty || !pt.timeline || pt.player.holdTime.isSome || pt.player.startTime.isNone ||
+      pt.player.rate == 0 then false
+  else match pt.timing.phase (pt.player.currentTime (some now)) (pt.player.rate < 0) with
+    | .active => true
+    | .before => pt.player.rate > 0
+    | .after => pt.player.rate < 0
+    | .idle => false
+
+/-- The motion of the values after timeline time `now`: whether a part is `moving`, and,
+when every moving part is before its active phase with a rate of 1 (CSS animations and
+transitions), the first timeline time at which one of them starts (its start time plus the
+before-active boundary); the values stay as at `now` until then. None when a moving part is
+active (its values change at every time) or nothing moves. -/
+def motion (snap : Snapshot) (now : Int) : Bool × Option Int := Id.run do
+  let mut moving := false
+  let mut next : Option Int := none
+  let mut every := false
+  for pt in snap.parts do
+    if pt.moving now then
+      moving := true
+      match pt.player.startTime with
+      | some s =>
+        if pt.player.rate == Fix.one &&
+            pt.timing.phase (pt.player.currentTime (some now)) false == .before then
+          let t := s + pt.timing.beforeActive
+          next := some (match next with | some n => min n t | none => t)
+        else every := true
+      | none => every := true
+  return (moving, if every then none else next)
+
 end Compositor
 
 /-- The properties a compositor frame may animate: those painted with no layout of the
@@ -1180,5 +1217,24 @@ private def laterSame (s : State) (ac : Access) (times : List Int) : Option Nat 
 #guard (laterSame (tick (styleChange {} acA)) acA [1000, 20000, 49999, 50000, 120000]).any (· ≥ 3)
 #guard (laterSame (tick (styleChange {} acT)) acT [10000, 49000, 51000, 200000]).any (· ≥ 1)
 #guard (laterSame sTwo acTwo [1000, 25000, 99999, 150000]).isSome
+
+-- `Compositor.motion`: an opacity animation of 1s after a delay of 500ms, fill both
+private def acF : Access := acOf [(4, [("transform", "none"), ("opacity", "1")])]
+  [(4, [("animation-name", "fade"), ("animation-duration", "1s"), ("animation-delay", "500ms"),
+        ("animation-fill-mode", "both")])]
+  "@keyframes fade {from {opacity: 0.2} to {opacity: 0.9}}"
+private def snapF : Compositor.Snapshot := Compositor.snapshot (tick (styleChange {} acF)) acF
+-- before the delay ends: moving, with a start time; the values stay the same until it
+#guard match Compositor.motion snapF (Fix.ofInt 100) with
+  | (true, some t) => Compositor.overridesAt snapF (Fix.ofInt 100) == Compositor.overridesAt snapF (t - 1) &&
+      Compositor.overridesAt snapF (Fix.ofInt 100) != Compositor.overridesAt snapF (t + Fix.ofInt 100)
+  | _ => false
+-- active: every time; after the end (fill forwards): nothing moves, the values stay
+#guard Compositor.motion snapF (Fix.ofInt 900) == (true, none)
+#guard Compositor.motion snapF (Fix.ofInt 5000) == (false, none)
+#guard Compositor.overridesAt snapF (Fix.ofInt 5000) == Compositor.overridesAt snapF (Fix.ofInt 99000)
+-- an infinite animation moves at any time; an animation past its end (fill none) does not
+#guard (Compositor.motion (Compositor.snapshot sX acX) (Fix.ofInt 100000)).1
+#guard Compositor.motion (Compositor.snapshot (tick (styleChange {} acA)) acA) (Fix.ofInt 120000) == (false, none)
 
 end L4Factoidal.Rendering.Animation

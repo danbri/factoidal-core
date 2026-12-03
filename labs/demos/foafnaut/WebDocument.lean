@@ -3833,6 +3833,12 @@ structure CompositedFrame where
   /-- The request with every value as text (`Compositor.overridesAt`): for a layout that
   takes the values (an element that is not painted alone), and for measurement. -/
   full : Thunk JSON.Json
+  /-- A value changes after this frame's time: an animation runs or will start
+  (`Compositor.motion`). The reply's `nativeAnimation`. -/
+  moving : Bool
+  /-- When every animation that will change a value is before its start: the script clock
+  (ms, rounded up) of the first start. The reply's `compositorNextMs`. -/
+  nextMs : Option Int
 
 /-- A render request's animated values from the compositor: when the request gives
 `timelineMs` (the script clock of the frame, in ms) and the page's script session holds a
@@ -3848,6 +3854,8 @@ def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option Comp
     match n.toInt?, s.host.compositorSnapshot with
     | some t, some snap =>
       let values := Rendering.Animation.Compositor.valuesAt snap (Rendering.Animation.Fix.ofInt t)
+      let (moving, next) := Rendering.Animation.Compositor.motion snap (Rendering.Animation.Fix.ofInt t)
+      let scale := Rendering.Animation.Fix.scale
       let matrices : Std.TreeMap Nat Rendering.Transform := values.foldl (fun m (node, p, v, _) =>
         if p == "transform" then
           match WebPaint.animatedTransformAffine v with
@@ -3866,7 +3874,8 @@ def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option Comp
         else item node p (Rendering.Animation.overrideText p v) t
       some { keyed := withItems keyed, matrices,
              full := Thunk.mk fun _ => withItems (values.map fun (node, p, v, t) =>
-               item node p (Rendering.Animation.overrideText p v) t) }
+               item node p (Rendering.Animation.overrideText p v) t),
+             moving, nextMs := next.map fun n => (n + scale - 1) / scale }
     | _, _ => none
   | _, _ => none
 
@@ -4640,6 +4649,18 @@ theorem withNativeAnimation_static (requested running : Bool) (answer : String �
 
 #print axioms withNativeAnimation_static
 
+/-- `compositorNextMs`: on a composited frame whose animations are all before their start, the
+script clock (ms) at which the first one starts. The picture is the same until then; a host
+may draw nothing before it (docs/designissues/2026-12-03-css-compositor.md, "Host contract"). -/
+private def withCompositorNext (next : Option Int) (answer : String × Array ByteArray) :
+    String × Array ByteArray :=
+  let (text, sections) := answer
+  match next with
+  | some n =>
+    if text.endsWith "}" then ((text.dropEnd 1).toString ++ ",\"compositorNextMs\":" ++ toString n ++ "}", sections)
+    else answer
+  | none => answer
+
 def nativeLinkHit (frames : NativeLinkFrames) (request : JSON.Json) : String :=
   let point := fun key => match request.field? key with
     | some (.number n) => (Rendering.CSS.number n).toOption
@@ -5211,6 +5232,12 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   let (scene,animating) ← if laid.paint.empty then pure (laid.scene,false) else do
     let (values,running) := WebPaint.state laid.paint laid.dom slotValues now clicks
     pure (← modifyGet (·.paint laid values),running)
+  -- A composited frame (`timelineMs`) depends on the time while one of its CSS animations runs
+  -- or will start (`Compositor.motion`): the reply says so as for a running SMIL animation, so
+  -- that a host keeps drawing frames with no presentation turn (`nativeAnimation`, `animating`).
+  let animating := animating || composited.any (·.moving)
+  let hasAnimations := !laid.paint.animations.isEmpty || composited.isSome
+  let compositorNext := composited.bind (·.nextMs)
   let boxes := laid.boxes
   let face := laid.face
   let scroll := if request.field? "nativeScroll" == some (.bool true) then
@@ -5378,13 +5405,13 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       let sentPages := (← get).pagesSent
       let held := haveId.bind fun h => sentPages.find? (·.1 == h)
       let (kp,result) := layersJSON (← get).pages value scene marks boxes face width height live form checks tree laid.hoverRules
-        (canvasBoxes laid.dom boxes) animating (!laid.paint.animations.isEmpty)
+        (canvasBoxes laid.dom boxes) animating hasAnimations
         (request.field? "retained" != some (.bool false)) (!splash.isEmpty) holds.addressFont (some chrome) layout held
       modify fun e => {e with pages := kp}
       let (answer,sent) ← result
       if let some page := sent then
         modify fun e => {e with pagesSent := (page :: e.pagesSent.filter (·.1 != page.1)).take pagesSentSlots}
-      return withWants laid <| withDiagnostics request laid answer
+      return withCompositorNext compositorNext <| withWants laid <| withDiagnostics request laid answer
   -- The answer of the last frame when its inputs are these (`PlainKey`): the layout's own
   -- scene (no paint values; a number the engine gave), no marks.
   -- A wheel frame already needed the content height to clamp movement. An untouched
@@ -5424,7 +5451,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         (nativeLinks.serial, {e with nativeLinks})
       pure (withNativeLinkFrame token answer)
   return withNativeAnimation (request.field? "nativeAnimation" == some (.bool true))
-      (!laid.paint.animations.isEmpty) animating <|
+      hasAnimations animating <| withCompositorNext compositorNext <|
     withNativeSplash (splashRequest.map (fun nodes => !nodes.isEmpty)) <|
     withScrollPosition scroll <| withWants laid <| withDiagnostics request laid answer
 
