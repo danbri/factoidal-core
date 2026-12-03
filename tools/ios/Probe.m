@@ -35,7 +35,21 @@
         NSLog(@"Missing bundled FirstPage.html");
         return;
     }
-    controller.view = [[BubblePopView alloc] initWithDocument:document];
+    // The page is laid out inside the safe area: a view that fills the window draws the top of
+    // the page under the status bar and the Dynamic Island, and the bottom under the home
+    // indicator. The engine is given the safe-area size as its viewport.
+    BubblePopView *view = [[BubblePopView alloc] initWithDocument:document];
+    controller.view.backgroundColor = UIColor.blackColor;
+    controller.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    [controller.view addSubview:view];
+    UILayoutGuide *safe = controller.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [view.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [view.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+        [view.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [view.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor]
+    ]];
 #else
     UILabel *label = [UILabel new];
     label.text = @"Foafnaut iOS toolchain probe";

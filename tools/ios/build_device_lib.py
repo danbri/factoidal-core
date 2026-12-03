@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build the Foafnaut engine for an iPhone (device or Simulator) from one set of flags.
 
-Run it through tools/ios/build-device.sh. The runtime and libuv steps ran on a Mac on 2026-12-03; the others are not yet run on a Mac.
+Run it through tools/ios/build-device.sh. The runtime, libuv, core-c, core and engine steps ran on a Mac on 2026-12-03;
+fetch, inputs, app, install and console are not yet run on a Mac.
 
 Every compiler flag of every step is defined in the function `flag_groups` below, and
 nowhere else. Every step is restartable and incremental: a C or C++ file is compiled again

@@ -515,9 +515,9 @@ Several sessions work on the owner's laptop at once.
   Append only. One line, under 500 bytes. Format: `YYYY-MM-DD HH:MM UTC, session, TYPE: text`,
   TYPE one of CLAIM, RELEASE, DONE, NOTE, ASK. Read the CLAIM lines before you touch a
   shared resource (a file another session changes, a build tree, the bleeding-edge app).
-- One Lean build at a time, through `leanlock.sh <dir> <command>`. At 2026-11-09 it is at
-  `/private/tmp/claude-501/-Users-danbri-working-sandbox-october-tpac-depmap/c7798ecd-041f-428f-92ea-0a6389b033c2/scratchpad/wasmvm/leanlock.sh`.
-  That path is temporary and can vanish. The script: each waiter writes a ticket in
+- One Lean build at a time, through `leanlock.sh <dir> <command>`. At 2026-12-03 it is at
+  `/Users/danbri/working/foafnaut-tools/leanlock.sh` (found with `mdfind -name leanlock.sh`; the
+  path of 2026-11-09 under `/private/tmp/claude-501/` is gone). The script: each waiter writes a ticket in
   `/tmp/foafnaut-lean-build.queue` named by its arrival time (`0-` first for
   `LEANLOCK_PRIORITY=1`); only the oldest live ticket may take the lock, and only when no
   `lake`, `lean` or `leanc` process runs; the lock is the directory
