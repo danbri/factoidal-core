@@ -92,12 +92,16 @@ Metrics, and the finding that each one catches. All are lower-is-better.
                     changes nothing must cost no layout. Finding of 2026-12-03 (record
                     docs/designissues/2026-12-03-css-compositor.md, "A turn that changes
                     nothing"): with a real-time AudioContext running, the page has a turn every
-                    25 ms, and each presentation turn made a layout (47 to 72 ms on the iPhone).
-  layoutsPerInputMax, inputInstructionsMax
-                    (pages with `actions`) the most layouts, and script instructions, of one
-                    input call. The same record: the ident page's `gaze()` reads the box of each
-                    of 8 eyes and writes its inline transform, and each read after a write made a
-                    layout (8 for each pointer move, 1.6 to 2.0 s on the iPhone). Budget: 1.
+                    25 ms, and each presentation turn made a layout (33 to 72 ms on the iPhone,
+                    docs/designissues/2026-12-03-bubblepopview-frame-path.md section 9.12).
+                    Budget: 0.
+  layoutsPerInputMax, layoutsPerInputFrameMax, inputInstructionsMax
+                    (pages with `actions`) the most layouts of one input call, the most of one
+                    frame with input (its input calls and its presentation turn: what one touch
+                    costs on the phone), and the most script instructions of one input call. The
+                    same record: the ident page's `gaze()` reads the box of each of 8 eyes and
+                    writes its inline transform, and each read after a write made a layout (8 for
+                    each pointer move, 1.6 to 2.0 s on the iPhone). Target: 1 for a frame.
   With `--instructions` (callgrind, `--instr-atstart=no`, 3 warm-up calls, then `callgrind_control
   -i on`, the calls, `-d`; the method of tools/ios/perf/callgrind-render.sh):
   instructionsPerRenderCall
