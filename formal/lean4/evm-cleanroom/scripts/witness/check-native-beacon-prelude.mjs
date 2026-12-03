@@ -10,12 +10,13 @@ const binary=process.argv[2]; assert(binary); checkSources();
 const dir=mkdtempSync(join(tmpdir(),'beacon-prelude-'));
 const path=join(dir,'request.json');
 const generator=fileURLToPath(new URL('./beacon-prelude-request.py',import.meta.url));
+const statefulGenerator=fileURLToPath(new URL('./stateful-replay-request.py',import.meta.url));
 const oracle=fileURLToPath(new URL('./keccak-stdin.mjs',import.meta.url));
 const mode='--beacon-prelude-joint';
 const addr=BigInt('0x000f3df6d732807ef1319fb7b8bb8522d0beac02').toString();
 const fixtures={};
 function fixture(kind) {
-  const generated=spawnSync('python3',[generator,kind],{env:{...process.env,ETHEREUM_TEST_KECCAK_NODE:oracle},encoding:'utf8',timeout:180000,maxBuffer:1048576});
+  const generated=spawnSync('python3',[kind==='stateful'?statefulGenerator:generator,kind],{env:{...process.env,ETHEREUM_TEST_KECCAK_NODE:oracle},encoding:'utf8',timeout:180000,maxBuffer:1048576});
   assert.equal(generated.status,0,generated.stderr||String(generated.error));
   fixtures[kind]=digest(generated.stdout);
   return JSON.parse(generated.stdout);
@@ -379,6 +380,55 @@ try {
     {status:'indeterminate',reason:'replay-resource-limit'});
   replayControls++;
   assert.equal(replayChecked,3); assert.equal(replayControls,7);
+  // All three blocks change the state, including the transaction-free successors.
+  const stateful=fixture('stateful');
+  assert.equal(stateful.length,3);
+  assert.deepEqual(stateful.map(b=>b.transactions.length),[1,0,0]);
+  assert.deepEqual(stateful.map(b=>b.withdrawals.length),[4,1,0]);
+  assert.equal(new Set(stateful.map(b=>b.childHeader[3])).size,3);
+  const statefulRequests=stateful.map(b=>fullRequest(b));
+  const statefulRequest=blocks=>({schemaVersion:9,parentHeaderRlp:statefulRequests[0].parentHeaderRlp,
+    expectedParentHash:statefulRequests[0].expectedParentHash,blocks});
+  let statefulStandalone=0,statefulReplay=0,statefulControls=0;
+  for(let i=0;i<stateful.length;i++) {
+    const expected=stateful[i];
+    const actual=run(fullMode,statefulRequests[i]);
+    assert.equal(actual.status,'beacon-prelude-withdrawals-bound-checked',JSON.stringify(actual));
+    for(const [name,index] of fields) assert.equal(hex(bytes(actual[name])),expected.childHeader[index],name);
+    assert.equal(actual.receipts,expected.transactions.length);
+    statefulStandalone++;
+    assert.deepEqual(run(replayMode,statefulRequest(statefulRequests.slice(0,i+1))),{
+      status:'replay-checked',blocks:i+1,lastBlockHash:expected.blockHash,stateRoot:expected.childHeader[3]});
+    statefulReplay++;
+  }
+  function refuseStateful(blocks,index,status,reason) {
+    const result=run(replayMode,statefulRequest(blocks));
+    assert.equal(result.status,'replay-refused',JSON.stringify(result));
+    assert.equal(result.index,index,JSON.stringify(result));
+    assert.equal(result.failure.status,status,JSON.stringify(result));
+    if(reason) assert.equal(result.failure.reason,reason,JSON.stringify(result));
+    assert(!Object.hasOwn(result,'stateRoot'));
+    assert(!Object.hasOwn(result,'lastBlockHash'));
+    statefulControls++;
+  }
+  const statefulStale=structuredClone(statefulRequests);
+  statefulStale[1].accounts=statefulRequests[0].accounts;
+  refuseStateful(statefulStale,1,'indeterminate');
+  const missingStatefulSlot=structuredClone(statefulRequests);
+  const slotIndex=(BigInt('0x'+stateful[1].childHeader[11])%8191n).toString();
+  const systemAccount=missingStatefulSlot[1].accounts.find(a=>a.address===addr);
+  assert(systemAccount.storage.some(s=>s.key===slotIndex));
+  systemAccount.storage=systemAccount.storage.filter(s=>s.key!==slotIndex);
+  refuseStateful(missingStatefulSlot,1,'indeterminate','beacon-roots-storage-unavailable');
+  const wrongWithdrawal=structuredClone(stateful[1]);
+  wrongWithdrawal.withdrawals[0].amount='5';
+  refuseStateful([statefulRequests[0],fullRequest(wrongWithdrawal)],1,'withdrawal-refused','withdrawalRootMismatch');
+  const skippedPrelude=structuredClone(stateful[2]);
+  skippedPrelude.childHeader[3]=skippedPrelude.parentHeader[3];
+  skippedPrelude.blockHash=hex(keccak(RLP.encode(skippedPrelude.childHeader.map(bytes))));
+  refuseStateful([statefulRequests[0],statefulRequests[1],fullRequest(skippedPrelude)],2,
+    'commitment-refused','stateRootMismatch');
+  assert.equal(statefulStandalone,3); assert.equal(statefulReplay,3); assert.equal(statefulControls,4);
   assert.equal(controls,5);
-  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,fixtures}));
+  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,fixtures}));
 } finally {rmSync(dir,{recursive:true,force:true});}
