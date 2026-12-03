@@ -647,6 +647,8 @@ pub struct Gpu<'window> {
     frame_latency: u32,
     /// Compositor layers (iOS `-BubblePopLayers 1`): made at the first composite frame.
     pub layers: Option<layers::Compositor>,
+    /// The texture pool bound for the compositor (`set_texture_pool`); 0, no pool.
+    pool_budget: u64,
     /// The layer render plans from Lean, by their inputs (`layer_plan`).
     layer_plans: Vec<(LayerPlanKey, Plan)>,
 }
@@ -783,6 +785,17 @@ impl<'window> Gpu<'window> {
     /// scale 3). With 2: scale 3 35.8 frames per second (frame 24.8 ms, engine 14.3 ms,
     /// wait 13.0 ms); scale 2 49.8 frames per second (frame 16.5 ms, engine 9.5 ms,
     /// wait 4.8 ms). The iOS view host uses 2.
+    /// The bound of the pool of released raster textures, in bytes (0: no pool; at most
+    /// `layers::POOL_BUDGET_MAX_BYTES`), for the compositor now and the one made later.
+    #[allow(dead_code)] // called by the iOS view host only
+    pub fn set_texture_pool(&mut self, bytes: u64) -> u64 {
+        self.pool_budget = bytes.min(layers::POOL_BUDGET_MAX_BYTES);
+        if let Some(compositor) = self.layers.as_mut() {
+            compositor.set_pool_budget(self.pool_budget);
+        }
+        self.pool_budget
+    }
+
     #[allow(dead_code)] // called by the iOS view host only
     pub fn set_frame_latency(&mut self, latency: u32) -> bool {
         if !(1..=3).contains(&latency) {
@@ -860,6 +873,7 @@ impl<'window> Gpu<'window> {
             shader_test_result: None,
             frame_latency: 1,
             layers: None,
+            pool_budget: layers::POOL_BUDGET_BYTES,
             layer_plans: Vec::new(),
         })
     }
@@ -1090,7 +1104,9 @@ impl<'window> Gpu<'window> {
         let plan_start = Instant::now();
         if self.layers.is_none() {
             let timers = self.device.features().contains(wgpu::Features::TIMESTAMP_QUERY) && self.timer.is_some();
-            self.layers = Some(layers::Compositor::new(&self.device, &self.queue, timers));
+            let mut compositor = layers::Compositor::new(&self.device, &self.queue, timers);
+            compositor.set_pool_budget(self.pool_budget);
+            self.layers = Some(compositor);
         }
         let mut compositor = self.layers.take().expect("compositor made");
         let result = self.present_composite_with(engine, frame, &mut compositor, plan_start);
@@ -1184,6 +1200,14 @@ impl<'window> Gpu<'window> {
         self.queue.submit([finished]);
         self.last_timing.submit_ms = ms_since(submit_start);
         compositor.after_submit();
+        // After a frame that made rasters or dropped textures: let the device free the
+        // resources of finished work now, without a wait (wgpu frees a dropped texture
+        // only at a poll or a later submit).
+        if compositor.take_poll_wanted() {
+            if let Err(error) = self.device.poll(wgpu::PollType::Poll) {
+                eprintln!("layers: device poll after a raster batch failed: {error}");
+            }
+        }
         let present_start = Instant::now();
         texture.present();
         self.last_timing.present_ms = ms_since(present_start);
@@ -1837,6 +1861,54 @@ mod layers_run {
     const GATE_OVER16_SHARE: f64 = 0.005;
     const GATE_RUN16_PX: u64 = 32;
 
+    /// The rule of a sample in the page set (a sample is a number, rule `exact`, or
+    /// `{"at": S, "rule": "edges"}`): `exact` is the gate above on every pixel. `edges` is for a
+    /// sample at which a layer is in motion (a fractional offset is the motion, and resampling it
+    /// is expected): a pixel whose largest
+    /// channel difference is above 16 is excused when, for every channel, the composite value
+    /// lies within the range of the plain picture's 3 x 3 neighbourhood widened by 16 (what a
+    /// linear filter at an offset under 1 px can give); the gate above then applies to the
+    /// pixels that are not excused. Fitted on `css-finite-animation.html` (a box whose
+    /// transform animates, sampled at 0.5 and 1.5 s, 2026-12-03); the unit tests
+    /// `edge_rule_*` show that it fails a layer drawn 2 px off and a layer not drawn. It passes
+    /// a layer drawn 1 px off (each pixel is then inside the 3 x 3 range), so a sample at which
+    /// nothing moves must use `exact` (test `exact_rule_fails_a_box_at_rest_drawn_1_px_off`).
+    fn compare_edges(composite: &[u8], plain: &[u8], width: u32) -> Value {
+        let w = width as usize;
+        let h = plain.len() / 4 / w.max(1);
+        let mut kept = composite.to_vec();
+        let mut excused = 0u64;
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) * 4;
+                let d = (0..4).map(|k| composite[i + k].abs_diff(plain[i + k])).max().unwrap_or(0);
+                if d <= 16 {
+                    continue;
+                }
+                let inside = (0..4).all(|k| {
+                    let (mut lo, mut hi) = (255u8, 0u8);
+                    for yy in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                        for xx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                            let v = plain[(yy * w + xx) * 4 + k];
+                            lo = lo.min(v);
+                            hi = hi.max(v);
+                        }
+                    }
+                    let c = composite[i + k];
+                    c.saturating_add(16) >= lo && c <= hi.saturating_add(16)
+                });
+                if inside {
+                    // an excused pixel counts as equal to the plain one
+                    kept[i..i + 4].copy_from_slice(&plain[i..i + 4]);
+                    excused += 1;
+                }
+            }
+        }
+        let mut result = compare(&kept, plain, width);
+        result["excused"] = json!(excused);
+        result
+    }
+
     fn compare(a: &[u8], b: &[u8], width: u32) -> Value {
         let mut over = [0u64; 3];
         let mut largest = 0u8;
@@ -1868,6 +1940,8 @@ mod layers_run {
         commands: Option<Value>,
         animated: Option<Value>,
         first: bool,
+        /// Fields added to every render request (a page's `render` object in the page set).
+        extra: Value,
     }
 
     impl<'e> Driver<'e> {
@@ -1876,7 +1950,28 @@ mod layers_run {
             let start = session.call(html, &json!({"op": "scriptSession", "action": "start", "engine": "bubblepop",
                 "url": "about:blank", "width": size[0], "height": size[1], "zoomUnit": zoom}), size)?;
             Ok(Self { session, script: start["session"].clone(), commands: start.get("commands").cloned(),
-                      animated: None, first: true })
+                      animated: None, first: true, extra: json!({}) })
+        }
+
+        /// Takes the commands and the animated list of a turn reply.
+        fn take(&mut self, turn: &Value, full: bool) {
+            if turn["animated"].is_array() {
+                self.animated = Some(turn["animated"].clone());
+            }
+            if turn["commands"].is_array() && (turn["changed"] == Value::Bool(true) || full) {
+                self.commands = Some(turn["commands"].clone());
+            }
+        }
+
+        /// WebDriver input actions in a script turn (as the iOS host sends a touch).
+        fn actions(&mut self, actions: &Value, size: [u32; 2], zoom: u32) -> Result<()> {
+            let turn = self.session.call("", &json!({"op": "scriptSession", "action": "actions",
+                "session": self.script, "zoomUnit": zoom, "actions": actions}), size)?;
+            if let Some(message) = turn["error"].as_str() {
+                return Err(format!("actions turn refused: {message}").into());
+            }
+            self.take(&turn, false);
+            Ok(())
         }
 
         fn turn(&mut self, ms: u32, size: [u32; 2], zoom: u32) -> Result<()> {
@@ -1884,12 +1979,7 @@ mod layers_run {
             self.first = false;
             let turn = self.session.call("", &json!({"op": "scriptSession", "action": "presentation",
                 "session": self.script, "ms": ms, "zoomUnit": zoom, "full": full, "compositor": true}), size)?;
-            if turn["animated"].is_array() {
-                self.animated = Some(turn["animated"].clone());
-            }
-            if turn["commands"].is_array() && (turn["changed"] == Value::Bool(true) || full) {
-                self.commands = Some(turn["commands"].clone());
-            }
+            self.take(&turn, full);
             Ok(())
         }
 
@@ -1902,9 +1992,87 @@ mod layers_run {
             if let Some(commands) = &self.commands {
                 request["commands"] = commands.clone();
             }
+            if let Some(extra) = self.extra.as_object() {
+                for (key, value) in extra {
+                    request[key] = value.clone();
+                }
+            }
             request
         }
     }
+
+    /// One page of the gate: from the environment (one page) or from a page set file.
+    struct PageSpec {
+        name: String,
+        html_path: String,
+        points: String,
+        samples: Vec<u64>,
+        /// `(atMs, WebDriver actions)`: sent in a script turn before the frame of that time.
+        actions: Vec<(u64, Value)>,
+        /// Fields added to every render request, for example what a host sends when a
+        /// stylesheet fetch failed (`liberal`, `resources`, `resourceFailures`).
+        render: Value,
+        /// The sample times (ms) whose picture rule is `edges` (`compare_edges`); the other
+        /// samples use `exact`.
+        edges: Vec<u64>,
+    }
+
+    fn seconds(list: &str) -> Result<Vec<u64>> {
+        Ok(list.split(',').map(|s| s.trim().parse::<f64>().map(|x| (x * 1000.0).round() as u64))
+            .collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// The page set file (tools/ios/layers-gate-pages.json): a list of {name, html (from the
+    /// repository root), points ("WxH"), samples (seconds), actions ([{atMs, actions}],
+    /// optional), render (object, optional), note (text, not read)}.
+    fn page_set(path: &str) -> Result<Vec<PageSpec>> {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../..");
+        let list: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+        let mut pages = Vec::new();
+        for entry in list.as_array().ok_or("the page set is a list")? {
+            let text = |key: &str| -> Result<String> {
+                Ok(entry[key].as_str().ok_or_else(|| format!("page entry without {key}: {entry}"))?.to_string())
+            };
+            let (mut samples, mut edges) = (Vec::new(), Vec::new());
+            for x in entry["samples"].as_array().ok_or("page entry without samples")? {
+                let (at, rule) = match x {
+                    Value::Object(o) => (o.get("at").and_then(Value::as_f64), o.get("rule").and_then(Value::as_str)),
+                    _ => (x.as_f64(), None),
+                };
+                let ms = (at.ok_or_else(|| format!("sample without a time: {x}"))? * 1000.0).round() as u64;
+                match rule {
+                    None | Some("exact") => {}
+                    Some("edges") => edges.push(ms),
+                    Some(other) => return Err(format!("sample {x}: unknown rule {other}").into()),
+                }
+                samples.push(ms);
+            }
+            let mut actions = Vec::new();
+            for item in entry["actions"].as_array().into_iter().flatten() {
+                actions.push((item["atMs"].as_u64().ok_or("action without atMs")?, item["actions"].clone()));
+            }
+            pages.push(PageSpec {
+                name: text("name")?,
+                html_path: format!("{root}/{}", text("html")?),
+                points: text("points")?,
+                samples,
+                actions,
+                render: entry.get("render").cloned().unwrap_or_else(|| json!({})),
+                edges,
+            });
+        }
+        if pages.is_empty() {
+            return Err("the page set is empty".into());
+        }
+        Ok(pages)
+    }
+
+    /// NO LAYERS check: the run with layers on may use at most the render calls of the run
+    /// with layers off, and at most this share more engine time, plus `NO_LAYERS_SLACK_MS`
+    /// (both runs share the machine, frame by frame; the margin is for timing noise, not
+    /// measured on a quiet machine).
+    const NO_LAYERS_TIME_MARGIN: f64 = 0.10;
+    const NO_LAYERS_SLACK_MS: f64 = 50.0;
 
     #[test]
     #[ignore = "needs FOAFNAUT_LAYERS_LIB (an engine library with compositor layers) and a GPU adapter"]
@@ -1916,18 +2084,65 @@ mod layers_run {
             eprintln!("layers_run: not run (set FOAFNAUT_LAYERS_LIB)");
             return Ok(());
         };
-        let html_path = env("FOAFNAUT_LAYERS_HTML").unwrap_or_else(|| {
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../tools/ios/pages/foafnaut-ident-cut-paper.html").into()
-        });
+        // FOAFNAUT_LAYERS_PAGE_SET: a page set file; FOAFNAUT_LAYERS_PAGES (names, comma
+        // separated) runs only those pages of it. Without it: one page from the environment.
+        let pages = match env("FOAFNAUT_LAYERS_PAGE_SET") {
+            Some(path) => {
+                let only: Vec<String> = env("FOAFNAUT_LAYERS_PAGES").unwrap_or_default()
+                    .split(',').filter(|s| !s.is_empty()).map(String::from).collect();
+                let pages: Vec<PageSpec> = page_set(&path)?.into_iter()
+                    .filter(|p| only.is_empty() || only.contains(&p.name)).collect();
+                if pages.is_empty() {
+                    return Err(format!("no page of {path} is named in FOAFNAUT_LAYERS_PAGES").into());
+                }
+                pages
+            }
+            None => vec![PageSpec {
+                name: "env".into(),
+                html_path: env("FOAFNAUT_LAYERS_HTML").unwrap_or_else(|| {
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../tools/ios/pages/foafnaut-ident-cut-paper.html").into()
+                }),
+                points: env("FOAFNAUT_LAYERS_POINTS").unwrap_or_else(|| "402x778".into()),
+                samples: seconds(&env("FOAFNAUT_LAYERS_SAMPLES").unwrap_or_else(|| "1.5,3,8,15,24,32".into()))?,
+                actions: Vec::new(),
+                render: json!({}),
+                edges: Vec::new(),
+            }],
+        };
+        // Three outcomes, counted apart: pass, fail, no-layers (not a pass, not a failure).
+        let mut counts: BTreeMap<String, u64> = BTreeMap::new();
+        let mut failed = Vec::new();
+        for page in &pages {
+            let outcome = match run_page(&lib, page) {
+                Ok(outcome) => outcome,
+                Err(error) => json!({"page": page.name, "outcome": "fail", "why": error.to_string()}),
+            };
+            println!("{}", json!({"pageOutcome": outcome}));
+            let kind = outcome["outcome"].as_str().unwrap_or("fail").to_string();
+            if kind == "fail" {
+                failed.push(page.name.clone());
+            }
+            *counts.entry(kind).or_default() += 1;
+        }
+        println!("{}", json!({"pageSet": {"pass": counts.get("pass").copied().unwrap_or(0),
+            "fail": counts.get("fail").copied().unwrap_or(0),
+            "noLayers": counts.get("no-layers").copied().unwrap_or(0), "pages": pages.len(), "failed": failed}}));
+        if !failed.is_empty() {
+            return Err(format!("layers_run gate: {} of {} pages fail: {failed:?}", failed.len(), pages.len()).into());
+        }
+        Ok(())
+    }
+
+    /// One page: the composite run beside the plain reference. Answers the page's outcome
+    /// line, or an error for a failure that stops the run.
+    fn run_page(lib: &str, page: &PageSpec) -> Result<Value> {
+        let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+        let html_path = page.html_path.clone();
+        let points = page.points.clone();
+        let samples = page.samples.clone();
         let scale: f64 = env("FOAFNAUT_LAYERS_SCALE").unwrap_or_else(|| "3".into()).parse()?;
-        let points = env("FOAFNAUT_LAYERS_POINTS").unwrap_or_else(|| "402x778".into());
         let step: u32 = env("FOAFNAUT_LAYERS_STEP_MS").unwrap_or_else(|| "25".into()).parse()?;
-        let samples: Vec<u64> = env("FOAFNAUT_LAYERS_SAMPLES")
-            .unwrap_or_else(|| "1.5,3,8,15,24,32".into())
-            .split(',')
-            .map(|s| s.trim().parse::<f64>().map(|x| (x * 1000.0).round() as u64))
-            .collect::<std::result::Result<_, _>>()?;
-        let out = env("FOAFNAUT_LAYERS_OUT");
+        let out = env("FOAFNAUT_LAYERS_OUT").map(|dir| if page.name == "env" { dir } else { format!("{dir}/{}", page.name) });
         // FOAFNAUT_LAYERS_DUMP_AT: times in ms (multiples of the step) at which to print the
         // `layerCount` answer with `layerDump`
         let dump_at: Vec<u64> = env("FOAFNAUT_LAYERS_DUMP_AT").unwrap_or_default()
@@ -1969,9 +2184,15 @@ mod layers_run {
         });
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let engine = Engine::open(std::path::Path::new(&lib))?;
+        let engine = Engine::open(std::path::Path::new(lib))?;
         let mut layered = Driver::start(&engine, &html, size, zoom)?;
         let mut plain = Driver::start(&engine, &html, size, zoom)?;
+        layered.extra = page.render.clone();
+        plain.extra = page.render.clone();
+        // NO LAYERS check: render calls and engine time with layers on and off, over the frames
+        // whose layered reply was a `no-layers` fallback.
+        let (mut calls_on, mut calls_off, mut ms_on, mut ms_off) = (0u64, 0u64, 0f64, 0f64);
+        let (mut max_share, mut max_run) = (0f64, 0u64);
         let mut compositor = layers::Compositor::new(&device, &queue, timers);
         // FOAFNAUT_LAYERS_HOST_PAGE_BYTES: a host texture cap below the engine's (a test of the
         // refused-raster path, record 8.5: the host refuses rasters that the engine sends; the
@@ -1981,6 +2202,15 @@ mod layers_run {
             compositor.cache.set_page_budget(bytes.parse()?);
         }
         let expect_refused = env("FOAFNAUT_LAYERS_EXPECT_REFUSED").as_deref() == Some("1");
+        // Comparison runs: FOAFNAUT_LAYERS_POOL_MIB=N sets the texture pool bound (default 0,
+        // no pool: every raster makes a new texture); FOAFNAUT_LAYERS_POLL_EVERY=1 polls the
+        // device after every frame.
+        if let Some(mib) = env("FOAFNAUT_LAYERS_POOL_MIB") {
+            compositor.set_pool_budget(mib.parse::<u64>()? << 20);
+        }
+        let poll_every = env("FOAFNAUT_LAYERS_POLL_EVERY").as_deref() == Some("1");
+        let control = env("FOAFNAUT_LAYERS_CONTROL").as_deref() == Some("1");
+        let mut pooled_peak = 0u64;
         let (mut plain_redraws, mut refused_sent, mut composite_after_refused) = (0u64, 0u64, 0u64);
         let mut fallback: BTreeMap<String, u64> = BTreeMap::new();
         let (mut composite_frames, mut errors, mut drawn) = (0u64, Vec::<String>::new(), false);
@@ -2008,6 +2238,7 @@ mod layers_run {
             let c = device.get_internal_counters();
             json!({"rssKb": kb("VmRSS:"), "rssAnonKb": kb("RssAnon:"),
                    "cacheBytes": compositor.cache.bytes(), "cacheTextures": compositor.cache.have().len(),
+                   "poolBytes": compositor.pool.bytes(), "poolTextures": compositor.pool.len(),
                    "halTextures": c.hal.textures.read(), "halTextureMemory": c.hal.texture_memory.read(),
                    "halBuffers": c.hal.buffers.read(), "halBufferMemory": c.hal.buffer_memory.read(),
                    "halBindGroups": c.hal.bind_groups.read(), "halMemoryAllocations": c.hal.memory_allocations.read()})
@@ -2017,6 +2248,12 @@ mod layers_run {
         let mut pending: Option<u64> = None;
         let mut gate_failures: Vec<u64> = Vec::new();
         while t <= last || (pending.is_some() && t <= last + 5000) {
+            for (at, actions) in &page.actions {
+                if *at > t && *at <= t + u64::from(step) {
+                    layered.actions(actions, size, zoom)?;
+                    plain.actions(actions, size, zoom)?;
+                }
+            }
             layered.turn(step, size, zoom)?;
             plain.turn(step, size, zoom)?;
             t += u64::from(step);
@@ -2044,16 +2281,29 @@ mod layers_run {
                 let answer = layered.session.call(&html, &count, size)?;
                 println!("{}", json!({"dumpMs": t, "layerCount": answer}));
             }
+            let call_start = Instant::now();
             let packet = layered.session.call_bin(&html, &request, size)?;
+            let call_ms = ms_since(call_start);
             let (head, sections) = split(&packet)?;
             if let Some(message) = head["error"].as_str() {
                 return Err(format!("engine error at {t} ms: {message}").into());
             }
             if !layers::is_composite(&head) {
                 let reasons = layers::fallback_reasons(&head).unwrap_or_else(|| vec!["(no compositeFallback field)".into()]);
+                if reasons == ["no-layers"] {
+                    // the same frame from a host with layers off, for the NO LAYERS check
+                    let mut off = plain.request(t, zoom);
+                    off["compositeLayers"] = json!(0);
+                    let off_start = Instant::now();
+                    plain.session.call_bin(&html, &off, size)?;
+                    ms_off += ms_since(off_start);
+                    calls_off += 1;
+                    ms_on += call_ms;
+                    calls_on += 1;
+                }
                 if reasons.iter().any(|r| ["memory-constrained", "thermal", "texture-constrained"].contains(&r.as_str())) {
                     // the engine forgot all its rasters (record 8.6): free all textures
-                    compositor.cache.clear();
+                    compositor.forget_all();
                 }
                 for reason in reasons {
                     *by_part.entry(part_of(t)).or_default().entry(reason.clone()).or_default() += 1;
@@ -2064,6 +2314,14 @@ mod layers_run {
             } else {
                 let encoded = (|| -> Result<bool> {
                     let frame = layers::CompositeFrame::decode(&head, &sections)?;
+                    if dump_at.contains(&t) {
+                        // the ops of the frame (raster, affine texture-to-target, opacity, scissor)
+                        let ops: Vec<Value> = frame.ops.iter().map(|op| json!({"raster": op.raster,
+                            "affine": op.affine, "opacity": op.opacity, "scissor": op.scissor})).collect();
+                        let rasters: Vec<Value> = frame.rasters.iter().map(|r| json!({"id": r.id,
+                            "size": [r.width, r.height]})).collect();
+                        println!("{}", json!({"opsMs": t, "ops": ops, "rasters": rasters}));
+                    }
                     let scene_bytes: u64 = frame.rasters.iter()
                         .map(|r| (r.data.len() as u64 + r.tiles.len() as u64) * 4).sum();
                     scene_bytes_total += scene_bytes;
@@ -2097,7 +2355,11 @@ mod layers_run {
                     }
                     queue.submit([encoder.finish()]);
                     compositor.after_submit();
-                    device.poll(wgpu::PollType::Poll)?;
+                    // As the hosts do (`present_composite_with`); FOAFNAUT_LAYERS_POLL_EVERY=1
+                    // polls after every frame (the behaviour before the texture pool).
+                    if poll_every || compositor.take_poll_wanted() {
+                        device.poll(wgpu::PollType::Poll)?;
+                    }
                     Ok(true)
                 })();
                 match encoded {
@@ -2108,6 +2370,7 @@ mod layers_run {
                         }
                         *by_part.entry(part_of(t)).or_default().entry("composite".into()).or_default() += 1;
                         texture_peak = texture_peak.max(compositor.cache.bytes());
+                        pooled_peak = pooled_peak.max(compositor.cache.bytes() + compositor.pool.bytes());
                         drawn = now_drawn;
                         if compositor.stats.gpu_raster_ms >= 0.0 {
                             raster_ms.push(compositor.stats.gpu_raster_ms);
@@ -2151,14 +2414,37 @@ mod layers_run {
                 let (cpu_head, cpu_sections) = split(&cpu)?;
                 let pixels = cpu_head["pixelsSection"].as_u64().and_then(|k| cpu_sections.get(k as usize).copied());
                 let mut line = json!({"sampleMs": asked, "frameMs": t, "scale": scale, "composited": drawn});
+                if control {
+                    // FOAFNAUT_LAYERS_CONTROL=1: the plain CPU picture of the layered session
+                    // against that of the plain session (plain against plain). The two sessions
+                    // get the same turns and timeline; a difference here is page state that
+                    // does not come from the timeline, and the layers compare is not valid then.
+                    let second = layered.session.call_bin(&html, &dict_cpu(layered.request(t, zoom)), size)?;
+                    let (second_head, second_sections) = split(&second)?;
+                    let second_pixels = second_head["pixelsSection"].as_u64()
+                        .and_then(|k| second_sections.get(k as usize).copied());
+                    if let (Some(a), Some(b)) = (second_pixels, pixels) {
+                        line["control"] = compare(a, b, size[0]);
+                        if let Some(dir) = &out {
+                            std::fs::write(format!("{dir}/control-{t}.rgba"), a)?;
+                        }
+                    }
+                }
                 match pixels {
                     Some(reference) if drawn => {
                         let image = read(&device, &queue, &target);
-                        let result = compare(&image, reference, size[0]);
+                        let exact = compare(&image, reference, size[0]);
+                        let edges = compare_edges(&image, reference, size[0]);
+                        let moving = page.edges.contains(&t);
+                        let result = if moving { &edges } else { &exact };
+                        max_share = max_share.max(result["over16Share"].as_f64().unwrap_or(0.0));
+                        max_run = max_run.max(result["longestRun16"].as_u64().unwrap_or(0));
                         if result["gate"] != "pass" {
                             gate_failures.push(t);
                         }
-                        line["compare"] = result;
+                        line["rule"] = json!(if moving { "edges" } else { "exact" });
+                        line["compare"] = exact;
+                        line["compareEdges"] = edges;
                         if let Some(dir) = &out {
                             std::fs::write(format!("{dir}/composite-{t}.rgba"), &image)?;
                             std::fs::write(format!("{dir}/plain-{t}.rgba"), reference)?;
@@ -2178,7 +2464,7 @@ mod layers_run {
             v.sort_by(|a, b| a.total_cmp(b));
             json!({"median": v[v.len() / 2], "max": v[v.len() - 1], "samples": v.len()})
         };
-        println!("{}", json!({
+        let mut summary = json!({
             "run": "layers", "adapter": format!("{} ({:?})", info.name, info.device_type), "scale": scale,
             "size": size, "stepMs": step, "untilMs": t, "frames": t / u64::from(step),
             "compositeFrames": composite_frames, "compositeSameFrames": stats.composite_same_frames,
@@ -2186,12 +2472,22 @@ mod layers_run {
             "rastersMade": stats.rasters_made, "rasterPx": stats.raster_px, "textureBytes": stats.texture_bytes,
             "textureBytesHeld": compositor.cache.bytes(), "textureBytesPeak": texture_peak, "byPart": by_part,
             "evictions": compositor.cache.evictions(),
+            "texturesCreated": stats.textures_created, "poolReuses": stats.pool_reuses,
+            "poolBytesHeld": compositor.pool.bytes(), "poolDropped": compositor.pool.dropped(),
+            "heldAndPooledBytesPeak": pooled_peak, "poolMiB": compositor.pool.budget() >> 20, "pollEvery": poll_every,
             "compositeOps": stats.composite_ops, "compositeOpsMax": stats.composite_ops_max,
             "gpuRasterMs": median(&mut raster_ms), "gpuCompositeMs": median(&mut composite_ms),
             "gpuTimers": timers, "compositeErrors": errors, "pictureGateFailures": gate_failures,
             "pictureGateUnmatched": pending, "plainRedraws": plain_redraws, "refusedSent": refused_sent,
             "compositeAfterRefused": composite_after_refused, "layersOn": layers_on,
-        }));
+        });
+        summary["page"] = json!(page.name);
+        summary["noLayersCheck"] =
+            json!({"callsOn": calls_on, "callsOff": calls_off, "engineMsOn": ms_on, "engineMsOff": ms_off});
+        println!("{summary}");
+        let mut outcome = json!({"page": page.name, "compositeFrames": composite_frames,
+            "fallbackReasons": summary["fallbackReasons"], "maxOver16Share": max_share, "maxRun16": max_run,
+            "callsOn": calls_on, "callsOff": calls_off, "engineMsOn": ms_on, "engineMsOff": ms_off});
         if expect_refused {
             // every refused frame drawn plain, compositeRefused sent for it, layers still on and
             // composite frames after the first refusal
@@ -2200,17 +2496,172 @@ mod layers_run {
                 return Err(format!("refused-raster path: errors {}, plain redraws {plain_redraws}, refused sent \
                                     {refused_sent}, composite after {composite_after_refused}", errors.len()).into());
             }
-            return Ok(());
+            outcome["outcome"] = json!("pass");
+            return Ok(outcome);
+        }
+        let only_no_layers = !fallback.is_empty() && fallback.keys().all(|reason| reason == "no-layers");
+        if composite_frames == 0 && errors.is_empty() && only_no_layers {
+            // NO LAYERS: every frame plain; layers on must cost no more than layers off.
+            let limit = ms_off * (1.0 + NO_LAYERS_TIME_MARGIN) + NO_LAYERS_SLACK_MS;
+            if calls_on > calls_off || ms_on > limit {
+                outcome["outcome"] = json!("fail");
+                outcome["why"] = json!(format!("no layers, but layers on cost more: {calls_on} against {calls_off} \
+                    render calls, {ms_on:.0} against {ms_off:.0} ms (limit {limit:.0} ms)"));
+            } else {
+                outcome["outcome"] = json!("no-layers");
+            }
+            return Ok(outcome);
         }
         if !gate_failures.is_empty() || pending.is_some() || !errors.is_empty() {
-            return Err(format!("layers_run gate: picture failures at {gate_failures:?} ms, sample with no composite \
-                                frame {pending:?}, composite errors {}", errors.len()).into());
+            outcome["outcome"] = json!("fail");
+            outcome["why"] = json!(format!("picture failures at {gate_failures:?} ms, sample with no composite \
+                                frame {pending:?}, composite errors {}", errors.len()));
+            return Ok(outcome);
         }
-        Ok(())
+        outcome["outcome"] = json!("pass");
+        Ok(outcome)
     }
 
     fn dict_cpu(mut request: Value) -> Value {
         request["cpu"] = json!(true);
         request
+    }
+
+    /// A picture of `w x h` with a box from `x0` to `x1` (fractional, columns) over all rows
+    /// `y0..y1` (whole), drawn with exact coverage: colour (40,30,60) on (240,230,210).
+    fn boxed(w: usize, h: usize, x0: f64, x1: f64, y0: usize, y1: usize) -> Vec<u8> {
+        let (fg, bg) = ([40.0, 30.0, 60.0], [240.0, 230.0, 210.0]);
+        let mut out = vec![255u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let cover = if y >= y0 && y < y1 {
+                    ((x as f64 + 1.0).min(x1) - (x as f64).max(x0)).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                for k in 0..3 {
+                    out[(y * w + x) * 4 + k] = (fg[k] * cover + bg[k] * (1.0 - cover)).round() as u8;
+                }
+            }
+        }
+        out
+    }
+
+    /// `src` sampled with a linear filter at `x - t` (a raster drawn `t` px to the right).
+    fn shifted(src: &[u8], w: usize, t: f64) -> Vec<u8> {
+        let mut out = src.to_vec();
+        for (i, px) in out.chunks_exact_mut(4).enumerate() {
+            let (x, y) = ((i % w) as f64, i / w);
+            let u = x - t;
+            let (u0, f) = (u.floor(), u - u.floor());
+            let at = |c: f64| -> usize { (y * w + (c.clamp(0.0, (w - 1) as f64) as usize)) * 4 };
+            for k in 0..3 {
+                px[k] = (src[at(u0) + k] as f64 * (1.0 - f) + src[at(u0 + 1.0) + k] as f64 * f).round() as u8;
+            }
+        }
+        out
+    }
+
+    // A box 20 px wide and 200 rows tall on a 64 x 240 picture: its two vertical edges give
+    // about 400 pixels of difference when it is resampled (2.6% of the picture, above the 0.5%
+    // of the exact rule), so the tests show what the edge rule excuses and what it does not.
+    const EW: usize = 64;
+    const EH: usize = 240;
+
+    #[test]
+    fn edge_rule_passes_a_moving_box_drawn_at_a_fractional_offset() {
+        // the raster has the box at 10.3..30.3; the op moves it 0.5 px: the plain picture has
+        // it at 10.8..30.8
+        let raster = boxed(EW, EH, 10.3, 30.3, 20, 220);
+        let plain = boxed(EW, EH, 10.8, 30.8, 20, 220);
+        let composite = shifted(&raster, EW, 0.5);
+        let edges = compare_edges(&composite, &plain, EW as u32);
+        assert_eq!(edges["gate"], "pass", "{edges}");
+        assert!(edges["excused"].as_u64().unwrap() > 0, "{edges}");
+    }
+
+    #[test]
+    fn edge_rule_fails_a_layer_drawn_2_px_off() {
+        let raster = boxed(EW, EH, 10.3, 30.3, 20, 220);
+        let plain = boxed(EW, EH, 10.8, 30.8, 20, 220);
+        let composite = shifted(&raster, EW, 2.5);
+        let edges = compare_edges(&composite, &plain, EW as u32);
+        assert_eq!(edges["gate"], "fail", "{edges}");
+        assert_eq!(compare(&composite, &plain, EW as u32)["gate"], "fail");
+    }
+
+    #[test]
+    fn edge_rule_fails_a_layer_that_is_not_drawn() {
+        let plain = boxed(EW, EH, 10.8, 30.8, 20, 220);
+        let composite = boxed(EW, EH, 0.0, 0.0, 0, 0);
+        let edges = compare_edges(&composite, &plain, EW as u32);
+        assert_eq!(edges["gate"], "fail", "{edges}");
+        assert_eq!(compare(&composite, &plain, EW as u32)["gate"], "fail");
+    }
+
+    /// A box at rest drawn 1 px off fails the exact rule. The edge rule passes it (each pixel
+    /// of a 1 px shift lies inside the 3 x 3 range of the plain picture), and that is why the
+    /// edge rule is for samples at which a layer is in motion only.
+    #[test]
+    fn exact_rule_fails_a_box_at_rest_drawn_1_px_off() {
+        let plain = boxed(EW, EH, 10.0, 30.0, 20, 220);
+        let composite = boxed(EW, EH, 11.0, 31.0, 20, 220);
+        assert_eq!(compare(&composite, &plain, EW as u32)["gate"], "fail");
+        assert_eq!(compare_edges(&composite, &plain, EW as u32)["gate"], "pass");
+    }
+
+    #[test]
+    fn exact_rule_passes_the_same_picture_and_edge_rule_excuses_nothing_then() {
+        let plain = boxed(EW, EH, 10.8, 30.8, 20, 220);
+        assert_eq!(compare(&plain, &plain, EW as u32)["gate"], "pass");
+        assert_eq!(compare_edges(&plain, &plain, EW as u32)["excused"], 0);
+    }
+
+    /// The rules on saved pictures of a layers run (FOAFNAUT_LAYERS_OUT), with
+    /// FOAFNAUT_LAYERS_RULE_DIR=DIR and FOAFNAUT_LAYERS_RULE_WIDTH=W: prints both rules for each
+    /// composite-T.rgba, and for two mutations of it (its box region moved 2 px to the right,
+    /// and the pixels that differ from the plain picture by more than 16 set to the plain
+    /// picture's background, which removes a layer).
+    #[test]
+    #[ignore = "needs FOAFNAUT_LAYERS_RULE_DIR (pictures of a layers run)"]
+    fn rules_on_saved_pictures() -> Result<()> {
+        let dir = std::env::var("FOAFNAUT_LAYERS_RULE_DIR")?;
+        let w: usize = std::env::var("FOAFNAUT_LAYERS_RULE_WIDTH")?.parse()?;
+        let mut names: Vec<_> = std::fs::read_dir(&dir)?.filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with("composite-") && n.ends_with(".rgba")).collect();
+        names.sort();
+        for name in names {
+            let t = &name["composite-".len()..name.len() - ".rgba".len()];
+            let composite = std::fs::read(format!("{dir}/{name}"))?;
+            let plain = std::fs::read(format!("{dir}/plain-{t}.rgba"))?;
+            // shift: every pixel takes the value 2 px to its left (the whole picture moves)
+            let mut moved = composite.clone();
+            for (i, px) in moved.chunks_exact_mut(4).enumerate() {
+                if i % w >= 2 {
+                    px.copy_from_slice(&composite[(i - 2) * 4..(i - 2) * 4 + 4]);
+                }
+            }
+            // hide: the top-left pixel colour (the page background) wherever the plain picture
+            // differs from it by more than 16 inside the middle third of the picture (a layer
+            // of content is not drawn there)
+            let bg = [plain[0], plain[1], plain[2], plain[3]];
+            let h = plain.len() / 4 / w;
+            let mut hidden = composite.clone();
+            for (i, px) in hidden.chunks_exact_mut(4).enumerate() {
+                let (x, y) = (i % w, i / w);
+                let p = &plain[i * 4..i * 4 + 4];
+                if x > w / 3 && x < 2 * w / 3 && y > h / 3 && y < 2 * h / 3
+                    && (0..4).any(|k| p[k].abs_diff(bg[k]) > 16) {
+                    px.copy_from_slice(&bg);
+                }
+            }
+            for (what, image) in [("as drawn", &composite), ("moved 2 px", &moved), ("layer hidden", &hidden)] {
+                let exact = compare(image, &plain, w as u32);
+                let edges = compare_edges(image, &plain, w as u32);
+                println!("{}", json!({"picture": name, "case": what, "exact": exact, "edges": edges}));
+            }
+        }
+        Ok(())
     }
 }

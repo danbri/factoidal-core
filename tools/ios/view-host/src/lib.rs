@@ -84,6 +84,8 @@ struct ViewHost {
     shader_test: Option<gpu::ShaderTest>,
     /// `desired_maximum_frame_latency` of the surface (`bpk_view_set_frame_latency`).
     frame_latency: u32,
+    /// The texture pool bound in MiB (`bpk_view_set_texture_pool`); 0, no pool.
+    texture_pool_mib: u32,
     /// `nextZoomUnit` of the last render reply (the zoom unit the engine gives for the next
     /// frame while the request has `animationZoomUnit`); 0 when the reply had none.
     next_zoom_unit: u32,
@@ -194,6 +196,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         timing: [0.0; TIMING_VALUES],
         shader_test: None,
         frame_latency: IOS_FRAME_LATENCY,
+        texture_pool_mib: 0,
         next_zoom_unit: 0,
         frame_class: Vec::new(),
         layers: false,
@@ -375,7 +378,9 @@ unsafe fn render_frame(
         let surface = unsafe {
             instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer))?
         };
-        view.gpu = Some(gpu::Gpu::from_surface(instance, surface)?);
+        let mut gpu = gpu::Gpu::from_surface(instance, surface)?;
+        gpu.set_texture_pool(u64::from(view.texture_pool_mib) << 20);
+        view.gpu = Some(gpu);
     }
     let refused = view.gpu.as_mut().and_then(|gpu| gpu.layers.as_mut()).and_then(|c| c.take_refused());
     let rewritten = layer_request(view, request, RequestKind::Render, refused.as_deref())?;
@@ -462,8 +467,7 @@ unsafe fn call_and_draw(
                 // The engine has released all its rasters: free all layer textures, so that
                 // the next compositeHave is [].
                 if let Some(compositor) = view.gpu.as_mut().and_then(|gpu| gpu.layers.as_mut()) {
-                    compositor.cache.clear();
-                    compositor.stats.texture_bytes = 0;
+                    compositor.forget_all();
                 }
                 view.forgot_all += 1;
                 view.composite_policy = format!("plain: {reason}");
@@ -732,6 +736,18 @@ unsafe extern "C" fn bpk_view_set_layers(view: &mut ViewHost, on: u32) -> i32 {
     1
 }
 
+/// The bound of the texture pool of the compositor, in MiB (`-BubblePopTexturePoolMiB N`;
+/// 0, the default, is no pool; at most 64), for the GPU now or the one made at the first
+/// frame. Answers the bound used, in MiB.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_texture_pool(view: &mut ViewHost, mib: u32) -> i32 {
+    view.texture_pool_mib = mib.min((layers::POOL_BUDGET_MAX_BYTES >> 20) as u32);
+    if let Some(gpu) = view.gpu.as_mut() {
+        gpu.set_texture_pool(u64::from(view.texture_pool_mib) << 20);
+    }
+    view.texture_pool_mib as i32
+}
+
 /// The device state for `layerLimits` of the requests that follow (record 8.6):
 /// `memory_available` (`os_proc_available_memory()`), `memory_warning` not 0 when a memory
 /// warning came since the last call (it stays set until a render request sends it),
@@ -746,6 +762,13 @@ unsafe extern "C" fn bpk_view_set_device_state(
 ) {
     view.device = Some(DeviceState { memory_available, low_power: low_power != 0, thermal: thermal.min(3) });
     view.memory_warning |= memory_warning != 0;
+    if memory_warning != 0 {
+        // The pool of released textures goes at once; the held textures stay until the
+        // engine answers the warning (layerLimits.memoryWarning, record 8.6).
+        if let Some(compositor) = view.gpu.as_mut().and_then(|gpu| gpu.layers.as_mut()) {
+            compositor.release_pool();
+        }
+    }
 }
 
 /// The layer state as a JSON object text: {"policy": the last compositePolicy ("full",
