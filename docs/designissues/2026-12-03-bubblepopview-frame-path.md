@@ -1058,7 +1058,135 @@ each turn. Median 12.8 frames per second (36.2 with no sound context); lowest se
 Thermal state `nominal` for the 40 s. Not known from this run: whether the sound was heard from
 the start (the record has no sink counters yet), and its sync with the picture.
 
-## 10. Threads and memory of the iPhone host (2026-12-03; read from the source, memory not yet measured)
+### 9.13 Builds 5 and 6 on the phone: a turn that changes nothing makes no layout; 55 to 60 frames per second with sound at scale 2 (measured 2026-12-03)
+
+Build 5 is the engine of integration commit 1f1d67491: build 4, the engine fix A2 (1fc3937bb) and
+the host of 88ab1f561. Build 6 is d482f472: build 5 and the engine fix A3 (39ef03fce). The only
+source difference between the two is `formal/lean4/L4Factoidal/WasmVM/Hosts/Page.lean`.
+
+The host of both builds: the page of the repository (SHA-256 23309a0c…, sound at load);
+`"full": true` only in the first turn; animation scale 2 while values animate
+(`kDefaultAnimationScale`), the screen's scale 3 when they do not; frame latency 2; the record
+fields `footprintMb`, `footprintPeakMb`, `threads` and the sound counters.
+
+**The two engine fixes.**
+
+- A2 (`labs/demos/foafnaut/WebScripts.lean`, `presentationKeeps`): a presentation turn in which
+  no script ran and the document did not change does not call `catchUp` and `measured`. This is
+  change 1 of section 9.12.
+- A3 (`Page.lean`, `Host.unheard`): each iteration of an infinite CSS animation of the page
+  (`nict`, `idlehop`, `boil`) queued an `animationiteration` event. `Animation.compositorEligible`
+  is false while an event waits, so the compositor was off for two turns, about 6 times a second,
+  although no script of the page listens for the event. With A3 an event that no listener hears
+  does not count for eligibility and is dropped at catch-up. Theorems `Host.unheard_block`,
+  `Host.unheard_events`, `Host.catchUp_events`. A page that listens (`compositorBlock`) keeps the
+  old path.
+
+**Runs.** Four cold starts, 16:30 to 16:34 UTC, no touch, sound from load, `displayHz` 120.
+Medians of the one-second records.
+
+| Run | Build | Option | Records | Frames per second | Presentation turn | Engine call | Process CPU for each second | Footprint, first to last (highest) |
+|---|---|---|---|---|---|---|---|---|
+| `b7-default` | 5 | none | 55 | 16.3 | 32.9 ms | 16.4 ms | 1,262 ms | 410 to 600 MB (654) |
+| `b8-default` | 6 | none | 57 | 55.7 | 0.9 ms | 4.5 ms | 728 ms | 407 to 386 MB (472) |
+| `b8-stats` | 6 | `-BubblePopFrameStats 1` | 47 | 48.3 | | | | |
+| `b8-scale3` | 6 | `-BubblePopAnimationScale 0` (scale 3 during motion) | 46 | 25.1 | | 13.9 ms | 1,085 ms | 406 to 615 MB (629) |
+
+Frames per second by time of the run (medians):
+
+| Run | 0 to 5 s | 5 to 20 s | 20 to 40 s | 40 s to the end |
+|---|---|---|---|---|
+| `b7-default` (build 5) | 4.8 | 13.2 | 18.4 | 17.3 |
+| `b8-default` (build 6) | 4.3 | 27.6 | 56.0 | 56.0 |
+| `b8-stats` (build 6) | | | 54.4 | 60.0 |
+| `b8-scale3` (build 6) | | | 26.6 | 29.2 |
+
+Build 5 made 769 presentation turns for 874 render calls. Build 6 made 1,357 turns for 2,557
+render calls (0.53 turns for each render call: the sound context asks for a turn each 25 ms).
+
+**Build 6 from 25 s to the end (the page's idle motion, with sound):** 55 to 60 frames per
+second in each second; presentation turn 0.8 to 0.9 ms; engine call 4.3 to 4.5 ms; process CPU
+about 700 ms for each second; longest frame of a second 29 ms (one frame of two display
+intervals in most seconds); footprint flat at 386 MB from 23 s; 13 to 25 threads. The GPU pass
+sample is 19.6 ms at scale 2 (build 5: 12.7 ms). That sample is longer than one 60 Hz interval
+while the rate is 55 to 60; the reason is not known (one sample each 500 ms; three drawables).
+
+**Build 6, the slow parts.**
+
+1. Start: the seconds at 0.0, 2.3 and 3.4 s have 2.3 to 4.3 frames per second and an engine call
+   of 115 to 186 ms. No split of these seconds exists yet.
+2. Story part (5 to 25 s): median 27.6 frames per second, with frames of about 250 ms; the
+   seconds at 18.1 and 19.2 s have 4.6 frames per second and an engine call of 145 to 162 ms.
+   Cause, from a Linux run of the same engine commit (page `ident-sound`, 640 frames of 34 ms,
+   page writes counted with a `MutationObserver`): after the load the scripts of the page write
+   nothing to the document (2 mutation records in the run). The layouts of 2 to 20 s (186; 405
+   with A2 only) come in groups of 3 turns at the end of a CSS animation, 62 groups. A story turn
+   with a layout costs 184 ms of CPU on Linux, one without 4.5 ms. Mechanism, read from the code
+   and not yet traced: at the end of an animation `Player.updateFinished` adds a `notify` act;
+   while an act waits the page is not eligible for the compositor; the hold time that is set at
+   the end changes `Compositor.key`, which makes one layout by itself. So the opacity paint slot
+   of section 9.11 does not remove these layouts. The assumption of section 9.11 and of the
+   report of that day ("animated opacity and script writes go through layout" as the cause of
+   the story part) was wrong for the script writes.
+3. Full resolution during motion (`b8-scale3`): 25 to 29 frames per second, steady. The wait for
+   a drawable is 19 to 23 ms: the GPU limits the rate, as in section 9.10.
+
+Linux numbers of the same two engine commits (`tools/frame-budget.py measure`, page
+`ident-sound`): layouts in quiet presentation turns 344 with A2, 161 with A2 and A3 (559 quiet
+turns; the budget is 0); CPU median of a quiet turn 79.9 ms, then 6.6 ms; layouts after the
+story (20 to 32 s) 179, then 3.
+
+**Sound.** The record now has the sink counters.
+
+| Run | Sound played | Sink underruns | Notes |
+|---|---|---|---|
+| `b7-default` | 57.7 s of 58.0 s | 11 | 6,016 silent frames |
+| `b8-default` | 58.3 s of 58.7 s | 25 | all before 21 s |
+| `b8-stats` | 37.8 s of 48.8 s | 39 | the sound started about 11 s late |
+| `b8-scale3` | 45.0 s of 48.6 s | 638 | 160,768 silent frames; about 15 more underruns in each second, to the end of the run |
+
+In `b8-scale3` the underruns continue in the quiet part, where the page scripts do almost
+nothing and the main thread waits for drawables. What the audio render task waits for is not
+known. A cost of the render plan that grows too fast with the graph was found on Linux the same
+day (https://github.com/danbri/factoidal-core/issues/1384, branch `wip/1384-audio-plan-cost`:
+`Plan.of` of a graph of 205 nodes with one feedback delay 44 ms, then 1.4 ms); whether the page
+reaches such a graph is not yet measured.
+
+**Memory and threads.** First numbers on the phone: footprint 386 to 472 MB at animation scale
+2, up to 654 MB in build 5 (with changes of about 100 MB between seconds), 615 MB at scale 3,
+with a step of 218 MB at 5.5 s of that run. Peak field 500 MB (build 6), 696 MB (build 5).
+12 to 25 threads. What holds this memory is not investigated.
+
+**Defects found by these runs and by the Linux work of the same hours.**
+
+- With `-BubblePopFrameStats 1` no record has a `frameClass` field (run `b8-stats`).
+- On a page that the compositor runs, a script write of a property that a delayed animation
+  animates starts a wrong transition (2 animations where 1 is correct). In builds 3 to 6. Fix:
+  `Host.noteNow`, commit 460b7076b on `wip/css-compositor`; test
+  `tools/ios/test_delayed_animation_write.py`.
+
+**Not known:** what the owner saw and heard in the four runs, and so whether the picture of A3
+was correct on the phone (A3 had its first run on any machine in `b8-default`; a Linux run after
+it found no tick whose values differ from the last drawn frame); why the GPU pass sample differs
+between builds 5 and 6; the cause of the underruns at scale 3; what holds the memory.
+
+**Order of the open speed work after these runs** (by expected gain on the phone):
+
+1. The layouts at the end of CSS animations (story part): drop the acts of animations that no
+   script holds, then make the end of an animation of paint values only a segment of the
+   keyframe program, so that the key does not change. Branch `wip/css-compositor`.
+2. Sound: the plan cost fix on the phone (build 7), counters that name what the render task
+   waits for, then the fix. Branch `wip/1384-audio-plan-cost`.
+3. Full resolution at 60 frames per second: GPU layers
+   (`docs/designissues/2026-12-03-gpu-compositor-layers.md`). The first raster rules of stage 0
+   do not pay on this page (about 0.5 GB of rasters for a frame, 1.9 times the pixels of a full
+   frame drawn again); new region and scale rules are evaluated on a per-layer dump before more
+   host work. Branch `wip/layers-stage0`.
+4. The first 5 s: a split by turn of the Linux run, then a fix.
+5. Touch: inline `transform` and `opacity` writes as paint changes (change 2 of section 9.12).
+6. Memory: find what holds 386 MB; a footprint budget in `tools/frame-budget/pages.json`.
+
+## 10. Threads and memory of the iPhone host (2026-12-03; read from the source; first memory numbers in section 9.13)
 
 Owner question, 2026-12-03: "are we using lean parallel/thread/process support appropriately? (and
 not chewing up ram)".
@@ -1121,6 +1249,9 @@ This change does not make a turn shorter. The fixes with a measured cause come f
 ### 10.3 Memory
 
 Not measured on the phone before build 5. The frame path record said "Not tested: memory growth".
+
+First numbers (builds 5 and 6, section 9.13): footprint 386 to 654 MB for the ident page, 12 to
+25 threads. That is far above the layer budgets below; the cause is not investigated.
 
 From build 5 (host commit 88ab1f561) the one-second record has `footprintMb` (`phys_footprint` of
 `task_info`, the number that iOS compares with the app's memory limit), `footprintPeakMb` when the

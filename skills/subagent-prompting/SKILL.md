@@ -90,13 +90,39 @@ budget tools, the iOS host turn request, the layer count). The worktrees were
 still on disk after this restart, so the coordinator committed and pushed
 them; a restart that gives a new disk loses that work.
 
-**Cloud container: one heavy build at a time.** The container of a cloud
-session had 4 cores and 15 GB of memory on 2026-12-03. Three agents that each
-run `lake build` or `build-web-render.sh` share them. Briefs for agents that
-build say: run a heavy build as
-`flock -w 5400 /tmp/factoidal-lean-build.lock <command>`. The cause of the
-restart of 2026-12-03 is not known; memory use by parallel Lean and clang
-builds is a possible cause, not a measured one.
+**Cloud container: two heavy builds at a time, through `tools/buildslot.sh`.**
+The container of a cloud session had 4 cores and 15 GB of memory on
+2026-12-03. Three agents that each run `lake build` or `build-web-render.sh`
+share them. Briefs for agents that build say: run a heavy build as
+`tools/buildslot.sh [-w SECONDS] <command>`. It holds one of two lock files
+while the command runs, gives the command `COMPILE_JOBS=2` and
+`CARGO_BUILD_JOBS=2` unless they are set, and exits with the command's code
+(75 when no slot was free in time). Slot 1 is
+`/tmp/factoidal-lean-build.lock`, so a build started with
+`flock -w 5400 /tmp/factoidal-lean-build.lock <command>` counts as slot 1.
+
+Cost of the first rule (one build at a time, written the same day with no
+measurement): at 17:10 UTC four builds of 25 to 45 minutes waited in one
+queue, the layers build among them, while 3 of the 4 cores were idle. The
+measurement that the rule needed: the Lean part of a lab build is one `lean`
+process at 99% of one core with 0.7 GB resident, and 14 GB were available.
+Measure the resource before you write a rule that limits it. The cause of the
+restart of 2026-12-03 is still not known.
+
+A build that runs changes the time of a measurement run on the same machine.
+A time that goes into a record is measured at a load under 2 (`uptime`), or
+the record gives the load. Counts (layouts, instructions, render calls,
+pixels) do not depend on the load.
+
+**A design assumption about the cause of a slow part is checked by a count
+before the fix is ordered.** On 2026-12-03 the coordinator told the owner two
+times that the slow story part of the ident page came from "animated opacity
+and script writes" and ordered the opacity paint slot with the touch fix as
+the next step. A `MutationObserver` count on Linux then showed that the
+page's scripts write nothing after the load: the layouts were ends of CSS
+animations. The count took one run of an existing build. Briefs for a speed
+fix name the count that shows the cause, and the agent makes that count
+first.
 
 **After a container restart:** the agents and their background commands are
 stopped. For each worktree: `git -C <path> status --short`, commit and push
