@@ -131,7 +131,7 @@ python3 tools/ios/replay-frame-loop.py --lib LIB --html PAGE --points 402x778 --
 | Number conversions and literals through Lean core | `python3 tools/lean-literal-parse-audit.py --conversions --count labs/demos/foafnaut/.build/web-render/ir` (also with no mode, and `--float-literals`) | a render module without `import L4Factoidal.Prim.FloatOfNat`; a `Float` literal parsed in a loop. The target for frame-path modules is 0 |
 | Same pixels before and after | `replay-frame-loop.py --replay REC --out DIR` with both libraries, then `--compare DIR1 DIR2` | a speed change that changes the picture |
 | Tests and pages | `python3 tools/foafnaut-ab.py gate BASE BRANCH` ([`foafnaut`](../foafnaut/SKILL.md), "A/B gate") | lost reftests, changed real pages |
-| A composited page still answers as an animated one | `python3 tools/ios/test_delayed_animation_write.py --lib LIB`; `tools/ios/replay-frame-loop.py --host-rule phone` (trap 12) | state that only a measure kept up to date (trap 15); frames the host does not draw |
+| A composited page still answers as an animated one | `python3 tools/ios/test_delayed_animation_write.py --lib LIB`; `tools/ios/replay-frame-loop.py --host-rule phone` (trap 12) | state that only a measure kept up to date (trap 16); frames the host does not draw |
 
 The gate runs these checks against budgets kept in the repository (`tools/frame-budget/budgets.json`, pages
 in `tools/frame-budget/pages.json`):
@@ -152,7 +152,7 @@ paint nothing (opacity 0) or are off the canvas, items in a tile, script turns i
 each render call, for the same request sent again, and for a script turn, the share of each watched runtime
 function in a render call, the count of conversion and literal sites in the generated C, and (page
 `ident-sound`, with `quietFrom` and `actions`) the layouts of quiet presentation turns and of each input
-(trap 14). Shown, not gated: times.
+(trap 15). Shown, not gated: times.
 `python3 tools/foafnaut-ab.py frames BASE BRANCH` compares two commits; `gate` there runs it after `pages`.
 
 State on `main`, 2026-12-03 (ident page, library of `main` d18300106): 23 checks, 6 pass, 17 expected
@@ -317,7 +317,17 @@ older page file with no sound at load, and their frame rates were read as "with 
     425M instructions against 344M for one `overridesWhere`, and a presentation turn went from 714M to 769M
     instructions (`instructionsPerPresentationTurn` above its budget). The keyframes are now read per
     animation when a time first needs them.
-14. A turn that changes nothing must cost no layout. On the iPhone the sound page has a turn every 25 ms
+14. A frame loop makes the engine call and then waits for the drawable. With two drawables (wgpu
+    `desired_maximum_frame_latency` 1), the two waits are in sequence on the main thread. When their sum is
+    more than one display interval, each frame takes two display intervals, at any resolution. iPhone, ident
+    page, 2026-12-03: at scale 3 and at scale 2 the frame rate was 25.8 frames per second (`frameMsMedian`
+    33.2 ms). At scale 3 the engine call was 17.8 ms and the wait (`acquireMsMean`) 16.6 ms. At scale 2 the
+    engine call was 16.6 ms and the wait 18.4 ms. Fewer pixels gave no gain. With `frameLatency` 2 (three
+    drawables): 35.8 frames per second at scale 3 and 49.8 at scale 2. Read `frameMsMedian`,
+    `acquireMsMean` and `frameLatency` together. When `frameMsMedian` is near two display intervals and the
+    engine call and `acquireMsMean` are each near one, the number of drawables sets the frame rate. Cost of
+    one more drawable: the picture is up to one display interval later after an input.
+15. A turn that changes nothing must cost no layout. On the iPhone the sound page has a turn every 25 ms
     (its `AudioContext`), and each presentation turn made a layout with nothing written: 33 to 72 ms for
     each turn (frame path record section 9.12). Two causes: the presentation measured whenever the
     timeline time had moved, and animation events that no script hears stopped the compositor. Gate:
@@ -327,7 +337,7 @@ older page file with no sound at load, and their frame rates were read as "with 
     "A turn that changes nothing"). Each task in the 2 to 20 s story writes nothing to the document; the
     remaining layouts come at the ends of CSS animations. Check a turn's writes before you
     blame its task: a copy of the page with a `MutationObserver` that logs each write shows them.
-15. A state that a measure notes goes old when measures stop. The style change reads the animated
+16. A state that a measure notes goes old when measures stop. The style change reads the animated
     properties that the last measure noted (CSS Transitions 1 §3), and on a composited page no frame
     measures, so a delayed animation was not on the list and a script write started a wrong transition
     (`tools/ios/test_delayed_animation_write.py`; fixed by `Host.noteNow`). When you remove a measure

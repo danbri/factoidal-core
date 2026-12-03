@@ -412,6 +412,16 @@ def _():
     full = plain[:-1] + ',"frameClass":"layout","layoutWhy":"valueEnd:transform"}'
     assert fb.stats_extra(head) == len(full) - len(plain)
     assert fb.stats_extra({"x": 1}) == 0
+    # the count object of the phone branch (`WebDocument.frameClassJson`), as the engine writes it
+    counts = '{"layout":1,"kept":0,"repaint":0,"paint":0,"keptChrome":0,"keptFrame":0}'
+    full = plain[:-1] + ',"frameClass":' + counts + ',"layoutWhy":"firstFrame"}'
+    head = json.loads(full)
+    assert fb.stats_extra(head) == len(full) - len(plain)
+    assert fb.frame_class_name(head["frameClass"]) == "layout"
+    assert fb.frame_class_name({"layout": 0, "kept": 1, "repaint": 0, "paint": 1}) == "paint"
+    assert fb.frame_class_name({"layout": 0, "kept": 1, "repaint": 1, "paint": 0}) == "paint"
+    assert fb.frame_class_name({"layout": 0, "kept": 1, "repaint": 0, "paint": 0}) == "same"
+    assert fb.frame_class_name("layout") == "layout" and fb.frame_class_name(None) is None
 
 
 if __name__ == "__main__":

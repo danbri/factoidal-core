@@ -237,23 +237,64 @@ structure Plan where
   with the computation of every node (tests and `webaudio-voices`). -/
   skipIdle : Bool := true
 
-/-- The audio connections to each node `0 .. n - 1`, in the order of `es`. -/
-def inEdgesOf (n : Nat) (es : List Graph.Edge) : Array (List Graph.Edge) :=
-  (Array.range n).map fun id => es.filter (fun e => e.dst == id)
+/-- The elements of `es` whose `key` is `id`, for each `id` in `0 .. n - 1`, in the order of `es`:
+one pass over `es` (`bucketBy_eq`), not one for each `id`
+(https://github.com/danbri/factoidal-core/issues/1384). -/
+def bucketBy {β : Type} (n : Nat) (key : β → Nat) (es : List β) : Array (List β) :=
+  es.foldr (fun e acc => acc.modify (key e) (e :: ·)) (Array.replicate n [])
 
-/-- The parameter connections to each node `0 .. n - 1`, in the order of `es`. -/
+theorem bucketBy_size {β : Type} (n : Nat) (key : β → Nat) (es : List β) :
+    (bucketBy n key es).size = n := by
+  induction es with
+  | nil => simp [bucketBy]
+  | cons e es ih => simpa [bucketBy, List.foldr] using ih
+
+/-- Says: `bucketBy` gives, for each `id`, the filter of `es` by `key e == id`. Does not say:
+anything about the cost. -/
+theorem bucketBy_eq {β : Type} (n : Nat) (key : β → Nat) (es : List β) :
+    bucketBy n key es = (Array.range n).map fun id => es.filter (fun e => key e == id) := by
+  apply Array.ext
+  · simp [bucketBy_size]
+  · intro i h1 h2
+    simp only [Array.getElem_map, Array.getElem_range]
+    induction es with
+    | nil => simp [bucketBy]
+    | cons e es ih =>
+      have hs : i < (bucketBy n key es).size := by
+        rw [bucketBy_size]; rw [bucketBy_size] at h1; exact h1
+      have := ih hs (by simp only [Array.size_map, Array.size_range] at h2 ⊢; exact h2)
+      simp only [bucketBy, List.foldr] at this ⊢
+      rw [Array.getElem_modify, this]
+      by_cases hk : key e = i
+      · simp [hk]
+      · simp [hk]
+
+/-- The audio connections to each node `0 .. n - 1`, in the order of `es` (`inEdgesOf_eq`). -/
+def inEdgesOf (n : Nat) (es : List Graph.Edge) : Array (List Graph.Edge) :=
+  bucketBy n (·.dst) es
+
+theorem inEdgesOf_eq (n : Nat) (es : List Graph.Edge) :
+    inEdgesOf n es = (Array.range n).map fun id => es.filter (fun e => e.dst == id) :=
+  bucketBy_eq n _ es
+
+/-- The parameter connections to each node `0 .. n - 1`, in the order of `es`
+(`inParamEdgesOf_eq`). -/
 def inParamEdgesOf (n : Nat) (es : List Graph.ParamEdge) : Array (List Graph.ParamEdge) :=
-  (Array.range n).map fun id => es.filter (fun e => e.dst == id)
+  bucketBy n (·.dst) es
+
+theorem inParamEdgesOf_eq (n : Nat) (es : List Graph.ParamEdge) :
+    inParamEdgesOf n es = (Array.range n).map fun id => es.filter (fun e => e.dst == id) :=
+  bucketBy_eq n _ es
 
 /-- The plan of a graph (`Graph.order`, computed by `Graph.orderFast`, which gives the same
 value: `Plan.of_order`). -/
 def Plan.of (g : Graph.Graph) : Plan :=
   let o := Graph.orderFast g
-  -- `Graph.isCycleDelay g`, with the cycle test made once (`Graph.onCycleFn_eq`)
-  let ocd := Graph.onCycleFn (Graph.depEdges g)
+  -- `Graph.isCycleDelay g`, with the cycle test made once (`Graph.cycleTest_eq`)
+  let ocd := Graph.cycleTest (Graph.depEdges g)
   { steps := o.steps, muted := o.muted
     cycleDelay := (Array.range g.kinds.size).map (fun i =>
-      decide (g.kinds[i]? = some Graph.Kind.delay) && ocd i)
+      decide (g.kinds[i]? = some Graph.Kind.delay) && ocd.test i)
     inEdges := inEdgesOf g.kinds.size g.edges
     inParamEdges := inParamEdgesOf g.kinds.size g.paramEdges }
 
@@ -267,7 +308,7 @@ theorem Plan.of_order (g : Graph.Graph) :
 about the cost. -/
 theorem Plan.of_cycleDelay (g : Graph.Graph) :
     (Plan.of g).cycleDelay = (Array.range g.kinds.size).map (fun i => Graph.isCycleDelay g i) := by
-  simp [Plan.of, Graph.onCycleFn_apply, Graph.isCycleDelay]
+  simp [Plan.of, Graph.cycleTest_eq, Graph.isCycleDelay]
 
 /-! ## Values of one quantum -/
 
@@ -356,7 +397,7 @@ another graph. -/
 theorem Plan.of_inEdges (g : Graph.Graph) (id : Nat) (h : id < g.kinds.size) :
     (Plan.of g).inEdges.getD id [] = g.edges.filter (fun e => e.dst == id) ∧
     (Plan.of g).inParamEdges.getD id [] = g.paramEdges.filter (fun e => e.dst == id) := by
-  simp [Plan.of, inEdgesOf, inParamEdgesOf, Array.getD, h]
+  simp [Plan.of, inEdgesOf_eq, inParamEdgesOf_eq, Array.getD, h]
 
 /-- The values of the parameters of node `id` at this point of the quantum. -/
 def nodeParams (st : State) (pl : Plan) (acc : Acc) (id : Nat) (node : Node) : Array FloatArray :=

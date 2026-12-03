@@ -32,6 +32,19 @@ ran in the tick, or `animated` or `commands` changed (the idle rule of branch
 and the ticks whose values differ from those of the last drawn frame (a change the host would not
 show); the exit code is 1 when there is one.
 
+With `--host-rule phone` the run also follows the host's scale rule (`--animation-scale`, default
+2; 0 turns it off; `-BubblePopAnimationScale` of `BubblePopView.m`): each render request has
+`screenZoomUnit` (`--scale` * 100) and `animationZoomUnit`, and the next tick draws at the reply's
+`nextZoomUnit` (decided in Lean, `Zoom.nextZoomUnit`), with the drawable size of that zoom unit. A
+reply that asks for another zoom unit keeps the display link for one more frame, and a tick whose
+size differs from the last drawn frame is drawn. Each frame line has `zoomUnit`.
+`--layer-count` (stage 0 of `docs/designissues/2026-12-03-gpu-compositor-layers.md`) asks the
+engine, after each render call, what the compositor layers of that frame would cost (op
+`layerCount`): layers, pass-throughs, slices, isolation groups, clips that cross a layer, raster
+bytes at device scales 3 and 2, new rasters against the raster set held after the last frame, and
+the reasons why the frame would fall back to the present path. One `{"layerCount": ...}` line for
+each frame; the summary goes to standard error (and to `--layer-summary FILE`).
+
 `--frame-work` sorts each render call into a class by the engine's own counts of that call (op
 `frameWork`, reset before and after the call): `layout` (a new layout: cascade, layout, scene and
 compile), `paint` (a kept layout and a new scene from `WebPaint.patch`: the compositor's path), or
@@ -110,8 +123,10 @@ def main():
     ap.add_argument("--step", type=int, default=None,
                         help="fixed animation time step in ms per frame, instead of the wall clock "
                              "(two engines then get the same times, so --record outputs compare)")
-    ap.add_argument("--full", choices=["yes", "no"], default="yes",
-                    help="the presentation turn's full field (BubblePopView sends yes)")
+    ap.add_argument("--full", choices=["first", "yes", "no"], default="first",
+                    help="the presentation turn's full field: first (BubblePopView: only the first turn; "
+                         "later turns give commands only when the page changed), yes (every turn, the "
+                         "host before 2026-12-03), no")
     ap.add_argument("--pixels",
                     help="also write each frame's CPU pixel sections to this directory (cpu:true; "
                          "compare two runs with --compare)")
@@ -121,10 +136,40 @@ def main():
     ap.add_argument("--host-rule", choices=["every", "phone"], default="every",
                     help="every: a render call for each tick; phone: only while the last reply said "
                          "nativeAnimation true, a turn ran, or animated/commands changed (see above)")
+    ap.add_argument("--animation-scale", type=float, default=None,
+                    help="with --host-rule phone: the scale rule's cap while an animation runs "
+                         "(default 2, as BubblePopView; 0: the rule is off)")
     ap.add_argument("--behind",
                     help="a JSON list, for each frame, of ms to take from the frame's clock for its "
                          "timelineMs (with --compositor yes): to compare with a recording whose turns "
                          "drew their values at the last animation frame, not at the frame's clock")
+    ap.add_argument("--layer-count", action="store_true",
+                    help="after each render call, ask the engine what the compositor layers of the frame "
+                         "would cost (op layerCount, stage 0 of "
+                         "docs/designissues/2026-12-03-gpu-compositor-layers.md): one JSON line for each "
+                         "frame and a summary; the raster set held is carried from frame to frame")
+    ap.add_argument("--layer-summary",
+                    help="with --layer-count: also write the summary as JSON to this file")
+    ap.add_argument("--layer-dump",
+                    help="with --layer-count: write one JSON line for each dumped frame to this file: every "
+                         "layer (kind, parent, slots) and every op at scale 3 (bounds in the layer's space, "
+                         "total transform, clip in target px, the raster chosen and why); input of "
+                         "tools/ios/layer-rules.py")
+    ap.add_argument("--layer-dump-every", type=int, default=1,
+                    help="with --layer-dump: dump every N-th frame (default every frame)")
+    ap.add_argument("--composite", action="store_true",
+                    help="send compositeLayers 1 with each render (stage 1 of the layers record, contract "
+                         "section 9): count composite, same and fallback frames, rasters made and ops; the "
+                         "rasters held are carried from frame to frame (compositeHave, release)")
+    ap.add_argument("--composite-check", type=int, default=0,
+                    help="with --composite: every N-th composite frame (and the first), compose the frame "
+                         "on the CPU from the rasters' CPU pixels (compositeCpu) and compare it with "
+                         "today's CPU frame of the same request (cpu:true, no compositeLayers)")
+    ap.add_argument("--composite-check-at", type=float, nargs="*", default=[],
+                    help="with --composite: also check the first composite frame at or after each of "
+                         "these animation times (ms)")
+    ap.add_argument("--composite-summary",
+                    help="with --composite: also write the summary as JSON to this file")
     ap.add_argument("--start-extra",
                     help="a JSON object of more fields for the script session start (the iOS host "
                          "sends {\"instructionsPerMs\":7000,\"dangerouslyPermitAudio\":true})")
@@ -156,6 +201,14 @@ def main():
     pw, ph = (int(x) for x in args.points.split("x"))
     width, height = int(-(-pw * args.scale // 1)), int(-(-ph * args.scale // 1))
     zoom = int(round(args.scale * 100))
+    screen_zoom = zoom
+    phone = args.host_rule == "phone"
+    cap_scale = args.animation_scale if args.animation_scale is not None else (2.0 if phone else 0.0)
+    animation_zoom = int(round(cap_scale * 100)) if phone else 0
+    next_zoom = 0
+
+    def size_at(unit):
+        return int(-(-pw * unit // 100)), int(-(-ph * unit // 100))
 
     # updatePresentationAt, first call: start the script session.
     start_request = {
@@ -176,8 +229,8 @@ def main():
                       "clock": clock, "error": start.get("error")}), flush=True)
 
     first_presented = None
-    phone = args.host_rule == "phone"
     link, last_native, last_inputs, shown = True, False, None, None
+    last_size = None
     ticks_skipped, ticks_stopped, missed = 0, 0, []
 
     def picture(timeline):
@@ -190,10 +243,14 @@ def main():
                 return {"composited": True, "animated": values.get("animated") or []}
         return {"composited": False, "animated": animated or []}
 
+    full_sent = False
     frames = []
     recorded = []
     drawn_values = {}
     plan_key = None
+    layer_have, layer_frames, layer_prev = [], [], {}
+    dump_file = open(args.layer_dump, "w") if args.layer_dump else None
+    comp = CompositeHost(args.composite_check, args.composite_check_at) if args.composite else None
     for index in range(args.frames):
         frame_start = time.perf_counter()
         if args.step is not None:
@@ -202,6 +259,9 @@ def main():
             now = 0 if first_presented is None else int((time.perf_counter() - first_presented) * 1e3)
         elapsed = now + initial_clock
         timeline = elapsed
+        # the host's scale rule: this tick draws at the last reply's nextZoomUnit
+        zoom = next_zoom if animation_zoom and next_zoom else screen_zoom
+        width, height = size_at(zoom)
         if args.behind:
             timeline = elapsed - json.load(open(args.behind))[index]
         if phone and not link and not (pending_inputs and pending_inputs[0]["atMs"] <= now):
@@ -211,8 +271,10 @@ def main():
             pic = picture(timeline)
             if pic["animated"] != shown:
                 missed.append(index)
-            recorded.append({"animationTime": now, "timelineMs": timeline, "rendered": False, "composited": pic})
-            print(json.dumps({"frame": index, "animationTime": now, "tick": "no display link"}), flush=True)
+            recorded.append({"animationTime": now, "timelineMs": timeline, "rendered": False, "composited": pic,
+                             "zoomUnit": zoom})
+            print(json.dumps({"frame": index, "animationTime": now, "tick": "no display link",
+                              "zoomUnit": zoom}), flush=True)
             continue
         presentation_ms = 0.0
         turn_request = None
@@ -237,17 +299,20 @@ def main():
             advance = max(0, elapsed - clock)
             turn_request = {
                 "op": "scriptSession", "action": "presentation", "session": script_session,
-                "ms": advance, "full": args.full == "yes", "zoomUnit": zoom,
+                "ms": advance, "zoomUnit": zoom,
+                "full": args.full == "yes" or (args.full == "first" and not full_sent),
                 **({"compositor": True} if args.compositor == "yes" else {})}
             cpu0 = time.process_time()
             turn, presentation_ms = query(lib, session, b"", turn_request, width, height)
+            full_sent = full_sent or turn is not None
             turn = turn or {}
             turn_line = dict(turn_fields(turn), cpuMs=round((time.process_time() - cpu0) * 1e3, 3))
             wake = turn.get("nextWake")
             clock = turn.get("clock", clock)
             if isinstance(turn.get("animated"), list):
                 animated = turn["animated"]
-            if isinstance(turn.get("commands"), list):
+            # the host takes commands only from a turn that changed the page, or from a full one
+            if isinstance(turn.get("commands"), list) and (turn.get("changed") is True or turn_request["full"]):
                 commands = turn["commands"]
         request = {"cpu": False, "nativeAnimation": True, "animationTime": now,
                    "checks": False, "zoomUnit": zoom}
@@ -257,16 +322,21 @@ def main():
             request["commands"] = commands
         if args.compositor == "yes" and script_session is not None:
             request["timelineMs"] = timeline
+        if animation_zoom:
+            request["screenZoomUnit"] = screen_zoom
+            request["animationZoomUnit"] = animation_zoom
         composited = None
         if phone:
             pic = picture(timeline)
             inputs = json.dumps([animated, commands])
-            if not (index == 0 or turn_request is not None or input_lines or last_native or inputs != last_inputs):
+            if not (index == 0 or turn_request is not None or input_lines or last_native or inputs != last_inputs
+                    or (width, height) != last_size):
                 ticks_skipped += 1
                 if pic["animated"] != shown:
                     missed.append(index)
                 recorded.append(dict(request, rendered=False, composited=pic))
-                print(json.dumps({"frame": index, "animationTime": now, "tick": "skipped"}), flush=True)
+                print(json.dumps({"frame": index, "animationTime": now, "tick": "skipped",
+                                  "zoomUnit": zoom}), flush=True)
                 continue
             composited = pic
         elif args.compositor == "yes" and args.record and script_session is not None:
@@ -293,6 +363,8 @@ def main():
             header, raw, render_ms = render_raw(lib, session, document, request, width, height)
             sections = [len(r) for r in raw]
             nesting, shader = gpu_nesting(header, raw)
+        elif comp is not None:
+            header, sections, render_ms = comp.frame(lib, session, document, request, width, height, index, now)
         else:
             header, sections, render_ms = render(lib, session, document, request, width, height)
         if args.frame_work:
@@ -306,7 +378,7 @@ def main():
                 if drawn_values.get(k) != v:
                     changed[k[1]] = changed.get(k[1], 0) + 1
             drawn_values = now_values
-        if first_presented is None and "dataSection" in header:
+        if first_presented is None and ("dataSection" in header or "compositeAbi" in header):
             first_presented = time.perf_counter()
         data_bytes = sections[header["dataSection"]] if "dataSection" in header else 0
         tile_bytes = sections[header["tilesSection"]] if "tilesSection" in header else 0
@@ -328,6 +400,7 @@ def main():
             "dataBytes": data_bytes, "tileBytes": tile_bytes,
             "nativeAnimation": header.get("nativeAnimation"),
             "compositorNextMs": header.get("compositorNextMs"), "error": header.get("error"),
+            "zoomUnit": zoom, "nextZoomUnit": header.get("nextZoomUnit"),
         }
         if args.nesting:
             record.update({"nesting": nesting, "shader": shader})
@@ -342,7 +415,22 @@ def main():
             last_native = header.get("nativeAnimation") is True
             last_inputs = inputs
             shown = pic["animated"]
-            link = last_native or wake is not None
+            last_size = (width, height)
+            if animation_zoom and isinstance(header.get("nextZoomUnit"), int) and header["nextZoomUnit"] > 0:
+                next_zoom = header["nextZoomUnit"]
+            rescale = bool(animation_zoom and next_zoom and next_zoom != zoom)
+            link = last_native or wake is not None or rescale
+        if args.layer_count:
+            dump = None
+            if dump_file is not None and index % max(1, args.layer_dump_every) == 0:
+                dump = {"frame": index, "animationTime": now}
+            line = layer_count(lib, session, document, request, width, height, layer_have, layer_prev, dump)
+            if dump is not None:
+                dump_file.write(json.dumps(dump) + "\n")
+            line["frame"], line["animationTime"] = index, now
+            layer_have = line.pop("have")
+            layer_frames.append(line)
+            print(json.dumps({"layerCount": line}), flush=True)
         frames.append(record)
         print(json.dumps(record), flush=True)
         if header.get("error") and index == 0:
@@ -368,6 +456,20 @@ def main():
           f"presentation turns {sum(1 for f in frames if f['presentationMs'] > 0)}; "
           f"render layouts {(work or {}).get('layouts')}, kept {(work or {}).get('kept')}",
           file=sys.stderr)
+    if dump_file is not None:
+        dump_file.close()
+    if comp is not None:
+        comp_summary = comp.summary()
+        print("composite: " + json.dumps(comp_summary), file=sys.stderr)
+        if args.composite_summary:
+            with open(args.composite_summary, "w") as f:
+                json.dump(comp_summary, f, indent=1)
+    if args.layer_count:
+        layer_summary_out = layer_summary(layer_frames)
+        print("layer count: " + json.dumps(layer_summary_out), file=sys.stderr)
+        if args.layer_summary:
+            with open(args.layer_summary, "w") as f:
+                json.dump(layer_summary_out, f, indent=1)
     if args.frame_work:
         frame_work_summary(steady)
     if args.nesting:
@@ -383,9 +485,243 @@ def main():
     if phone:
         print(f"host rule phone: ticks {args.frames}, render calls {len(frames)}, skipped ticks "
               f"{ticks_skipped}, ticks with no display link {ticks_stopped}, ticks whose values differ "
-              f"from the last drawn frame {len(missed)}{' ' + str(missed[:10]) if missed else ''}",
+              f"from the last drawn frame {len(missed)}{' ' + str(missed[:10]) if missed else ''}; "
+              f"scale rule {'animationZoomUnit ' + str(animation_zoom) if animation_zoom else 'off'}, "
+              f"zoom units of render calls {sorted({f['zoomUnit'] for f in frames})}",
               file=sys.stderr)
         return 1 if missed else 0
+
+
+class CompositeHost:
+    """A host of composite frames (contract section 9 of the layers record), with no GPU: it keeps
+    the raster ids that a GPU host would hold, and counts frames by kind. With `check`, it also
+    keeps each raster's CPU pixels and composes some frames on the CPU (`compose`)."""
+
+    def __init__(self, check, check_at=()):
+        self.check = check
+        self.check_at = sorted(check_at)
+        self.have = set()
+        self.shaders = 0
+        self.pixels = {}
+        self.lines = []
+        self.checks = []
+        self.sizes = {}
+        # the sub-scene bytes (data and tiles) of each raster held: the engine keeps the same
+        # bytes for each raster (WebLayers.Raster.data, .tiles; record section 8.2)
+        self.scene = {}
+        self.composites = 0
+
+    def frame(self, lib, session, document, request, width, height, index, now):
+        req = dict(request, compositeLayers=1, compositeHave=sorted(self.have),
+                   compositeShaders=self.shaders, layerLimits={"textureDimension": 8192})
+        want_check = self.check > 0 and (self.composites == 0 or self.composites % self.check == 0)
+        if self.check_at and now >= self.check_at[0]:
+            want_check = True
+        if self.check > 0 or self.check_at:
+            req["compositeCpu"] = True
+        header, sections, ms = render_raw(lib, session, document, req, width, height)
+        line = {"frame": index, "animationTime": now, "renderMs": round(ms, 3)}
+        if header.get("compositeAbi") == "lean-composite-v1":
+            if "rasterWgsl" in header:
+                self.shaders = header["shaderVersion"]
+            rasters = header.get("rasters") or []
+            for r in rasters:
+                self.have.add(r["id"])
+                self.sizes[r["id"]] = (r["width"], r["height"])
+                self.scene[r["id"]] = len(sections[r["dataSection"]]) + len(sections[r["tilesSection"]])
+                if "pixelsSection" in r:
+                    self.pixels[r["id"]] = (r["width"], r["height"], sections[r["pixelsSection"]])
+            for i in header.get("release") or []:
+                self.have.discard(i)
+                self.sizes.pop(i, None)
+                self.scene.pop(i, None)
+                self.pixels.pop(i, None)
+            ops = decode_ops(sections[header["compositeSection"]], header["compositeOps"])
+            line.update(kind="same" if header.get("compositeSame") else "composite",
+                        rasters=len(rasters), rasterPx=sum(r["width"] * r["height"] for r in rasters),
+                        ops=len(ops), textureBytes=sum(4 * w * h for (w, h) in self.sizes.values()),
+                        sceneBytes=sum(self.scene.values()))
+            if want_check and self.pixels is not None:
+                plain_head, plain_sections, _ = render_raw(lib, session, document, dict(request, cpu=True), width, height)
+                self.checks.append(dict(compare_composite(header, ops, self.pixels, plain_head, plain_sections, width, height),
+                                        frame=index, animationTime=now))
+                while self.check_at and now >= self.check_at[0]:
+                    self.check_at.pop(0)
+            self.composites += 1
+        else:
+            line.update(kind="fallback", reasons=header.get("compositeFallback") or [])
+        self.lines.append(line)
+        print(json.dumps({"composite": line}), flush=True)
+        return header, [len(x) for x in sections], ms
+
+    def summary(self):
+        lines = self.lines
+        if not lines:
+            return {}
+        reasons = {}
+        for x in lines:
+            for r in x.get("reasons", []):
+                reasons[r] = reasons.get(r, 0) + 1
+        comp = [x for x in lines if x["kind"] != "fallback"]
+        ops = sorted(x["ops"] for x in comp) or [0]
+        seconds = max(1e-3, (lines[-1]["animationTime"] - lines[0]["animationTime"]) / 1000)
+        ms = sorted(x["renderMs"] for x in comp) or [0]
+        fb_ms = sorted(x["renderMs"] for x in lines if x["kind"] == "fallback") or [0]
+        return {
+            "frames": len(lines), "seconds": round(seconds, 3),
+            "compositeFrames": sum(1 for x in lines if x["kind"] == "composite"),
+            "compositeSameFrames": sum(1 for x in lines if x["kind"] == "same"),
+            "compositeFramesNoNewRaster": sum(1 for x in comp if x["rasters"] == 0),
+            "fallbackFrames": sum(1 for x in lines if x["kind"] == "fallback"),
+            "fallbackReasons": reasons,
+            "rastersMade": sum(x.get("rasters", 0) for x in comp),
+            "rasterPxPerSecond": round(sum(x.get("rasterPx", 0) for x in comp) / seconds),
+            "peakTextureBytes": max([x.get("textureBytes", 0) for x in comp] or [0]),
+            "compositeOps": {"min": ops[0], "median": statistics.median(ops), "max": ops[-1]},
+            "renderMsCompositeMedian": statistics.median(ms), "renderMsCompositeMax": ms[-1],
+            "renderMsFallbackMedian": statistics.median(fb_ms),
+            "checks": self.checks,
+        }
+
+
+def decode_ops(section, count):
+    ops = []
+    for i in range(count):
+        w = struct.unpack_from("<2I7f7I", section, 64 * i)
+        ops.append({"kind": w[0], "raster": w[1], "affine": w[2:8], "opacity": w[8], "clip": w[9],
+                    "scissor": w[10:14], "slice": w[14]})
+    return ops
+
+
+def compare_composite(header, ops, pixels, plain_head, plain_sections, width, height):
+    """Compose the frame on the CPU as the contract's composite pass does (premultiplied over
+    white, bilinear with clamp to edge, scissor), and compare with today's CPU frame."""
+    import numpy as np
+    out = np.ones((height, width, 4), dtype=np.float64)
+    ys, xs = np.mgrid[0:height, 0:width]
+    cx, cy = xs + 0.5, ys + 0.5
+    missing = 0
+    for op in ops:
+        if op["raster"] not in pixels:
+            missing += 1
+            continue
+        tw, th, raw = pixels[op["raster"]]
+        tex = np.frombuffer(raw, dtype=np.uint8).reshape(th, tw, 4).astype(np.float64) / 255
+        a, b, c, d, e, f = op["affine"]
+        det = a * d - b * c
+        if abs(det) < 1e-12:
+            continue
+        px, py = cx - e, cy - f
+        u = (d * px - c * py) / det
+        v = (-b * px + a * py) / det
+        inside = (u >= 0) & (u <= tw) & (v >= 0) & (v <= th)
+        if op["clip"] == 1:
+            x0, y0, x1, y1 = op["scissor"]
+            inside &= (xs >= x0) & (xs < x1) & (ys >= y0) & (ys < y1)
+        if not inside.any():
+            continue
+        fx = np.clip(u - 0.5, 0, tw - 1)
+        fy = np.clip(v - 0.5, 0, th - 1)
+        x0i = np.floor(fx).astype(int)
+        y0i = np.floor(fy).astype(int)
+        x1i = np.minimum(x0i + 1, tw - 1)
+        y1i = np.minimum(y0i + 1, th - 1)
+        wx = (fx - x0i)[..., None]
+        wy = (fy - y0i)[..., None]
+        top = tex[y0i, x0i] * (1 - wx) + tex[y0i, x1i] * wx
+        bottom = tex[y1i, x0i] * (1 - wx) + tex[y1i, x1i] * wx
+        src = (top * (1 - wy) + bottom * wy) * op["opacity"]
+        blended = src + out * (1 - src[..., 3:4])
+        out = np.where(inside[..., None], blended, out)
+    mine = np.clip(np.round(out[..., :3] * 255), 0, 255)
+    ref = np.frombuffer(plain_sections[plain_head["pixelsSection"]], dtype=np.uint8).reshape(height, width, 4)[..., :3]
+    diff = np.abs(mine - ref.astype(np.float64)).max(axis=2)
+    n = width * height
+    return {"pixels": n, "maxDiff": int(diff.max()), "above2": int((diff > 2).sum()),
+            "above8": int((diff > 8).sum()), "above64": int((diff > 64).sum()),
+            "fractionAbove8": round(float((diff > 8).sum()) / n, 6), "missingRasters": missing}
+
+
+def layer_count(lib, session, document, request, width, height, have, prev, dump=None):
+    """One `layerCount` op for the frame of `request`: the counts at device scales 3 and 2, the
+    fallback reasons (the engine's, and "non-slot value changed" when an animated value that is not
+    a paint slot differs from the last counted frame), and the raster set held after the frame."""
+    lc_request = dict(request, op="layerCount", layerHave=have, layerScales=[3, 2])
+    if dump is not None:
+        lc_request["layerDump"] = True
+    value, ms = query(lib, session, document, lc_request, width, height)
+    if not value or "layers" not in value:
+        raise SystemExit(f"layerCount gave no count: {value}")
+    reasons = list(value.get("fallback") or [])
+    if "notSlotHash" in prev and value["notSlotHash"] != prev["notSlotHash"]:
+        reasons.append("non-slot value changed")
+    new_layout = "serial" in prev and value["serial"] != prev["serial"]
+    if dump is not None:
+        d = value.get("dump") or {}
+        dump.update(serial=value["serial"], notSlotHash=value["notSlotHash"], newLayout=new_layout,
+                    width=width, height=height, layers=d.get("layers", []), notSlots=d.get("notSlots", []),
+                    ops=value["scales"].get("300", {}).get("opDump", []))
+    prev["notSlotHash"], prev["serial"] = value["notSlotHash"], value["serial"]
+    s3, s2 = value["scales"].get("300", {}), value["scales"].get("200", {})
+    s3 = {k: v for k, v in s3.items() if k != "opDump"}
+    return {
+        "layerCountMs": round(ms, 3), "serial": value["serial"], "newLayout": new_layout,
+        "composited": value.get("composited"),
+        **{k: value[k] for k in ("layers", "passThroughs", "slices", "rootSlices", "leaves", "maxDepth",
+                                 "topLayers", "topLayersUnderClip", "ops", "removed", "isolations",
+                                 "isolationScopes", "clipsAxisAligned", "clipsGeneral",
+                                 "animatedOpacityLayers", "notSlots", "notSlotsByProperty",
+                                 "notSlotNodesThatAreLayers")},
+        "passThroughNames": value.get("passThroughNames"),
+        "fallback": reasons, "scale3": s3, "scale2": s2, "have": value.get("have") or [],
+    }
+
+
+def layer_summary(lines):
+    """The summary of a --layer-count run (record section 5, stage 0)."""
+    if not lines:
+        return {}
+    reasons = {}
+    for line in lines:
+        for r in line["fallback"]:
+            reasons[r] = reasons.get(r, 0) + 1
+    clean = [x for x in lines if not x["fallback"]]
+    seconds = max(1e-3, (lines[-1]["animationTime"] - lines[0]["animationTime"]) / 1000)
+    ops = sorted(x["ops"] for x in lines)
+    def peak(scale, key):
+        return max(x[scale].get(key, 0) for x in lines)
+    return {
+        "frames": len(lines),
+        "seconds": round(seconds, 3),
+        "framesCompositeNoNewRaster": sum(1 for x in clean if x["scale3"].get("new", 0) == 0),
+        "framesCompositeWithNewRasters": sum(1 for x in clean if x["scale3"].get("new", 0) > 0),
+        "fallbackFrames": len(lines) - len(clean),
+        "fallbackFramesByReason": reasons,
+        "framesWithNewLayout": sum(1 for x in lines if x["newLayout"]),
+        "layers": {"min": min(x["layers"] for x in lines), "max": max(x["layers"] for x in lines)},
+        "passThroughs": {"min": min(x["passThroughs"] for x in lines), "max": max(x["passThroughs"] for x in lines)},
+        "slices": {"min": min(x["slices"] for x in lines), "max": max(x["slices"] for x in lines)},
+        "maxDepth": max(x["maxDepth"] for x in lines),
+        "isolationsMax": max(x["isolations"] for x in lines),
+        "clipsAxisAlignedMax": max(x["clipsAxisAligned"] for x in lines),
+        "clipsGeneralMax": max(x["clipsGeneral"] for x in lines),
+        "topLayers": lines[-1]["topLayers"], "topLayersUnderClip": lines[-1]["topLayersUnderClip"],
+        "notSlotsMax": max(x["notSlots"] for x in lines),
+        "notSlotsByPropertyLast": lines[-1]["notSlotsByProperty"],
+        "animatedOpacityLayersMax": max(x["animatedOpacityLayers"] for x in lines),
+        "peakTextureBytes": {"3": peak("scale3", "bytes"), "2": peak("scale2", "bytes")},
+        "peakRootBytes": {"3": peak("scale3", "rootBytes"), "2": peak("scale2", "rootBytes")},
+        "largestDimension": {"3": peak("scale3", "largestDimension"), "2": peak("scale2", "largestDimension")},
+        "framesAboveCap": {"3": sum(1 for x in lines if x["scale3"].get("aboveCap", 0) or x["scale3"].get("overPageCap")),
+                           "2": sum(1 for x in lines if x["scale2"].get("aboveCap", 0) or x["scale2"].get("overPageCap"))},
+        "rasterPixelsPerSecond": {
+            "3": round(sum(x["scale3"].get("newPixels", 0) for x in lines) / seconds),
+            "2": round(sum(x["scale2"].get("newPixels", 0) for x in lines) / seconds)},
+        "newRasters": {"3": sum(x["scale3"].get("new", 0) for x in lines),
+                       "2": sum(x["scale2"].get("new", 0) for x in lines)},
+        "compositeOps": {"min": ops[0], "median": statistics.median(ops), "max": ops[-1]},
+        "layerCountMsMedian": round(statistics.median(x["layerCountMs"] for x in lines), 3),
+    }
 
 
 def turn_fields(reply):

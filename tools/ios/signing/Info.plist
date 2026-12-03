@@ -18,6 +18,7 @@
     <string>UIInterfaceOrientationLandscapeRight</string>
   </array>
   <key>CADisableMinimumFrameDurationOnPhone</key><true/>
+  <key>NSLocalNetworkUsageDescription</key><string>Test builds only: the WebDriver test endpoint (launch argument -BubblePopDangerouslyEnableWebDriverOverNetwork) answers one Mac on this network.</string>
   <key>UILaunchScreen</key><dict/>
   <key>UIApplicationSceneManifest</key>
   <dict>

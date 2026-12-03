@@ -4148,11 +4148,11 @@ private theorem Scene.gpuTiles_flat (s : Scene) (tiles : Array Nat)
     (h : s.hasOpacityScopes = false) : s.gpuTiles tiles = tiles := by
   simp [Scene.gpuTiles, h]
 
-private def groupStackShader (depth : Nat) : String :=
+private def groupStackShader (depth : Nat) (transparent : Bool := false) : String :=
   "let paintEnd=arrayLength(&tiles)-1u;let scopeEnd=paintEnd-tiles[paintEnd]-1u;" ++
   "let scopes=scopeEnd-tiles[scopeEnd];var depth=0u;" ++
   s!"var groups:array<vec4f,{depth+1}>;var ids:array<u32,{depth}>;var alphas:array<f32,{depth}>;" ++
-  "groups[0]=vec4f(1.0);"
+  (if transparent then "groups[0]=vec4f(0.0);" else "groups[0]=vec4f(1.0);")
 
 private def closeGroupShader : String :=
   "let groupColor=groups[depth]*alphas[depth-1u];depth--;groups[depth]=groupColor+groups[depth]*(1.0-groupColor.a);"
@@ -4167,8 +4167,10 @@ private def sampleCall (x y : Float) : String :=
   "samplePixel(vec4f(pixel.xy+vec2f(" ++ toString (x-0.5) ++ "," ++ toString (y-0.5) ++ "),0.0,1.0))"
 
 /-- The shader does not depend on the scene: all scene values are storage data. A grouped
-shader depends only on the size `depth` of its group stack (`gpuDepthSteps`). -/
-private def sceneShader (grouped : Bool := false) (depth : Nat := gpuOpacityDepth) : String :=
+shader depends only on the size `depth` of its group stack (`gpuDepthSteps`). `transparent`: the
+form for a layer raster of the GPU compositor (record `2026-12-03-gpu-compositor-layers.md`,
+section 9.5): a sample starts from `(0,0,0,0)`, not from white, and the output is premultiplied. -/
+private def sceneShader (grouped : Bool := false) (depth : Nat := gpuOpacityDepth) (transparent : Bool := false) : String :=
   "struct Params {rows:array<vec4f>};\n" ++
   "@group(0) @binding(0) var<storage,read> params:Params;\n" ++
   "@group(0) @binding(1) var<storage,read> tiles:array<u32>;\n" ++
@@ -4224,14 +4226,17 @@ private def sceneShader (grouped : Bool := false) (depth : Nat := gpuOpacityDept
   "@vertex fn vertex(@builtin(vertex_index) i:u32)->@builtin(position) vec4f {" ++
   "let vertices=array<vec2f,3>(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3));return vec4f(vertices[i],0,1); }\n" ++
   "fn samplePixel(pixel:vec4f)->vec4f {" ++
-  "var rgb=vec3f(1.0);let rowLimit=arrayLength(&params.rows);if(rowLimit<2u){return vec4f(rgb,1.0);}if any(pixel.xy>=params.rows[1].zw){return vec4f(rgb,1.0);}" ++
+  (if transparent then
+    "var acc=vec4f(0.0);let rowLimit=arrayLength(&params.rows);if(rowLimit<2u){return acc;}if any(pixel.xy>=params.rows[1].zw){return acc;}"
+   else
+    "var rgb=vec3f(1.0);let rowLimit=arrayLength(&params.rows);if(rowLimit<2u){return vec4f(rgb,1.0);}if any(pixel.xy>=params.rows[1].zw){return vec4f(rgb,1.0);}") ++
   "let worldP=vec4f((pixel.xy-params.rows[0].zw)/params.rows[0].xy+params.rows[1].xy,0,1);" ++
   "let across=tiles[1];let down=tiles[2];let tileY=min(u32(pixel.y)/tiles[0],down-1u);let tileX=min(u32(pixel.x)/tiles[0],across-1u);let tile=tileY*across+tileX;" ++
   -- The sample's row band and cell of its tile (`edgeBands`, `tileCells`).
   "let band=min((u32(pixel.y)-tileY*tiles[0])/" ++ toString cellSize ++ "u," ++ toString (cellsPerSide-1) ++ "u);" ++
   "let cell=band*" ++ toString cellsPerSide ++ "u+min((u32(pixel.x)-tileX*tiles[0])/" ++ toString cellSize ++ "u," ++ toString (cellsPerSide-1) ++ "u);" ++
   "let listBase=4u+across*down;let listEnd=tiles[4u+tile];let refBase=listBase+tiles[3u+across*down];\n" ++
-  (if grouped then groupStackShader depth else "") ++
+  (if grouped then groupStackShader depth transparent else "") ++
   "for(var item=tiles[3u+tile];item<listEnd;item++)" ++ "{var base=tiles[listBase+item];let edgeList=tiles[refBase+item];" ++
   (if grouped then enterGroupsShader else "") ++
   "let remaining=rowLimit-base;if(remaining<5u){break;}let header=vec4u(params.rows[base+1u]);let tag=header.x;let count=header.y;" ++
@@ -4269,6 +4274,7 @@ private def sceneShader (grouped : Bool := false) (depth : Nat := gpuOpacityDept
   (if grouped then
     "groups[depth]=element*opacity+groups[depth]*(1.0-element.a*opacity);}" ++
     "while(depth>0u){" ++ closeGroupShader ++ "}return groups[0];}\n"
+   else if transparent then "acc=element*opacity+acc*(1.0-element.a*opacity);}return acc; }\n"
    else "rgb=element.rgb*opacity+rgb*(1.0-element.a*opacity);}return vec4f(rgb,1.0); }\n") ++
   "@fragment fn fragment(@builtin(position) pixel:vec4f)->@location(0) vec4f {" ++
   String.join (pixelSampleFirstOffsets.zipIdx.map fun ((x,y),i) =>
@@ -4280,6 +4286,16 @@ private def sceneShader (grouped : Bool := false) (depth : Nat := gpuOpacityDept
   "return total/" ++ toString pixelSampleFirstOffsets.length ++ ".0;}\n"
 
 private def Scene.wgsl (_s : Scene) : String := sceneShader false
+
+/-- The group stack of the grouped layer raster shader (contract 9.5 of the compositor layers
+record). -/
+def layerGroupedDepth : Nat := 8
+/-- JSON text of the transparent shaders of a layer raster (`rasterWgsl`, `rasterGroupedWgsl`),
+made once for the process. -/
+private def layerShaderFlatJSON : String := quote (sceneShader false gpuOpacityDepth true)
+private def layerShaderGroupedJSON : String := quote (sceneShader true layerGroupedDepth true)
+def layerShaderJSON (grouped : Bool) : String :=
+  if grouped then layerShaderGroupedJSON else layerShaderFlatJSON
 /-- JSON text of the shader, made once for the process. -/
 private def sceneShaderJSON : String := quote (sceneShader false)
 /-- JSON text of the grouped shader for each of `gpuDepthSteps`, made once for the process. -/
@@ -5260,6 +5276,16 @@ private def Scene.jsonWith (s : Scene) (live : Bool) (form : DataForm) (checks t
     ",\"height\":" ++ toString s.height ++ ",\"primitiveCount\":" ++ toString s.compiled.length ++
     ",\"tree\":" ++ tree ++ dataText ++ tilesText ++ ",\"wgsl\":" ++ shader ++ ",\"checks\":" ++ jsonArray checks ++ "}",
     sections)
+/-- The sections of a layer raster of the GPU compositor (contract 9.4): the storage floats
+(binary32), the tile words with the group words when the scene has static group opacity
+(uint32), and the deepest nesting of group scopes (0: the flat shader). -/
+def Scene.layerSections (s : Scene) : Except String (ByteArray × ByteArray × Nat) := do
+  if s.dataSize > maxDataFloats then throw s!"storage data exceeds {maxDataFloats} floats"
+  let tiles := s.tiles
+  if tiles.back! > maxPaintTableWords then throw s!"paint table exceeds {maxPaintTableWords} words"
+  let nesting := s.compiled.foldl (fun n p => max n p.opacityScopes.length) 0
+  return (s.float32Bytes, wordBytes (s.gpuTiles tiles), nesting)
+
 /-! ### Retained compile of a layer (issue 1268, "partial compile")
 
 A frame in which little of the page changed (a transform or an opacity set by a script or

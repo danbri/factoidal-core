@@ -1223,10 +1223,37 @@ the rule above: `memoTable f keys` (the map, a value made once with `let` at the
 `memoLookup f table` (`labs/demos/foafnaut/WebDocument.lean`); then the layout total of 17 pages
 fell 19%.
 
+Fourth cost, 2026-12-03 (https://github.com/danbri/factoidal-core/issues/1384, audio plan
+cost): `Graph.onCycleFn es : α → Bool` did one Kosaraju pass over the edges (`let d :=
+cycleData es`, a hash set, a rank check) and then returned `fun v => ...`. `orderCyc` and
+`Render.Plan.of` wrote `let t := onCycleFn es` and called `t v` for each step, so the whole pass
+ran again for each step. The generated C had no closure to find: the compiler specialised
+`onCycleFn` into `orderCyc` (`onCycleFn___at___...orderCyc_spec__0`, five arguments, `v`
+included) and called it with `es` and `v` together. Native -O3, the same machine and flags:
+`Plan.of` of 205 nodes with one feedback `DelayNode` 44 ms, of 1,605 nodes 2,772 ms; in the
+interpreter, `orderCyc` of 201 nodes 2,927 ms. The repair is the rule above: `structure
+CycleTest` holds the result of the pass, `cycleTest es` makes it once, `CycleTest.test` reads it,
+and `cycleTest_eq` proves `(cycleTest es).test = onCycle es`. After: 1.4 ms and 70 ms native,
+49 ms in the interpreter. `onCycleFn` stays as the specification and its theorem. A page with a
+feedback delay (Particle Rex has one) takes this path on each batch that changes the graph,
+on the audio render thread, where one quantum is 2.67 ms.
+
+The check: `python3 tools/lean-closure-let-audit.py` lists the definitions whose declared result
+type has an arrow and whose body starts with `let`, `have` or `Id.run` before a `fun`. It reads
+the Lean source, not the C, because a specialised call leaves no closure in the C. Default scope:
+`L4Factoidal/WebAudio`, `L4Factoidal/Rendering`, `labs/demos/foafnaut`; count there 0 on
+2026-12-03 (one allowed: `onCycleFn`, the specification). The gate form is `--max 0`; a new
+listing either becomes a structure as above or goes into `ALLOW` in the tool with the reason its
+`let` costs nothing. Its limits (a `let` inside a `match` arm or a `do` block, an abbreviation of
+a function type, a definition by equations) are in its docstring; self-test
+`tools/test_lean_closure_let_audit.py`. On the whole tree it lists two more:
+`Harness/MathMLRun.lean` `envOf` and `XML/DSigFilter2.lean` `expand` (not read yet).
+
 How it was found: a timed `#eval` of the pieces in a scratch file (`lake env lean
 scratch.lean`, `IO.monoMsNow` around the call), at 1,000 and 2,000 rows. Four times the
 time for twice the rows, in a function with one pass over its input, means work done for
-each call.
+each call. In 2026-12-03 the same: `lean --run` of a scratch file that timed `orderCyc`,
+`kahnSet`, `inEdgesOf` and the cycle pass apart, at 100 chains.
 
 ## A table in a state that a caller may keep: a hash map is copied whole, a tree along one path (paid for 2026-10-15)
 

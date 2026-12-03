@@ -2,11 +2,14 @@ use std::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::NonNull;
 use std::time::Instant;
+use bubblepop_wd_listener as wd;
 
 use serde_json::Value;
 
 #[path = "../../../../labs/demos/foafnaut/native-desktop/src/gpu.rs"]
 mod gpu;
+#[path = "../../../../labs/demos/foafnaut/native-desktop/src/layers.rs"]
+mod layers;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -79,7 +82,78 @@ struct ViewHost {
     timing: [f64; TIMING_VALUES],
     /// The test-only shader change set by `bpk_view_set_shader_test`; None for the product.
     shader_test: Option<gpu::ShaderTest>,
+    /// `desired_maximum_frame_latency` of the surface (`bpk_view_set_frame_latency`).
+    frame_latency: u32,
+    /// `nextZoomUnit` of the last render reply (the zoom unit the engine gives for the next
+    /// frame while the request has `animationZoomUnit`); 0 when the reply had none.
+    next_zoom_unit: u32,
+    /// `frameClass` of the last render reply as JSON text (the reply has it when the request has
+    /// `"stats": true`); empty when the reply had none.
+    frame_class: Vec<u8>,
+    /// Compositor layers (`bpk_view_set_layers`; on by default in BubblePopView,
+    /// `-BubblePopLayers 0` turns them off): the request gets the fields of contract 9.1 of
+    /// `docs/designissues/2026-12-03-gpu-compositor-layers.md`. A refused composite frame does
+    /// not turn them off (record 8.5): that frame is drawn from a plain render call.
+    layers: bool,
+    /// The device state of `layerLimits` (`bpk_view_set_device_state`); None until the app
+    /// sets it (then the fields are absent: no limit).
+    device: Option<DeviceState>,
+    /// A memory warning came since the last render request (`memoryWarning`); a render
+    /// request takes it.
+    memory_warning: bool,
+    /// `compositePolicy` of the last composite reply ("full", "reduced"), or the reason of a
+    /// policy fallback ("plain: memory-constrained"); empty before the first reply with one.
+    composite_policy: String,
+    /// Plain render calls made for refused composite frames, and fallbacks after which the
+    /// engine forgot all its rasters (memory-constrained, thermal, texture-constrained).
+    plain_redraws: u64,
+    forgot_all: u64,
+    /// Replies with `compositeFallback`, and the count for each reason (contract 9.8).
+    fallback_frames: u64,
+    fallback_reasons: std::collections::BTreeMap<String, u64>,
+    /// Composite frames that the host refused (contract 9.4).
+    composite_errors: u64,
+    /// The WebDriver endpoint of the test app (`bpk_view_webdriver_start`), when it runs.
+    webdriver: Option<WebDriverEndpoint>,
 }
+
+/// The device state that the app gives for `layerLimits` (record 8.6 of the layers record).
+#[derive(Clone, Copy)]
+struct DeviceState {
+    /// `os_proc_available_memory()`.
+    memory_available: u64,
+    low_power: bool,
+    /// `NSProcessInfo.thermalState`: 0 nominal, 1 fair, 2 serious, 3 critical.
+    thermal: u32,
+}
+
+/// Fallback reasons after which the engine has forgotten all its rasters (a fallback reply
+/// has no release list): the host frees all layer textures and sends compositeHave [] next.
+const FORGET_ALL_REASONS: [&str; 3] = ["memory-constrained", "thermal", "texture-constrained"];
+
+/// The WebDriver endpoint (https://github.com/danbri/factoidal-core/issues/1386): the listener
+/// thread and the script session whose `webdriver` action answers its requests. Every decision
+/// (secret, Host, Origin, peer, lock after 16 refusals, the commands) is the engine's Lean gate
+/// and protocol (`WebDriver.Gate`, `WebDriver.Protocol`); the host only carries bytes.
+struct WebDriverEndpoint {
+    listener: wd::Listener,
+    session: u64,
+    /// "loopback" or "network".
+    mode: &'static str,
+    /// Requests answered from the engine, refused before the engine (a body that is not
+    /// UTF-8), and answers with `navigate` (not followed by this host yet).
+    served: u64,
+    refused: u64,
+    navigations: u64,
+}
+
+/// The frame latency of the iOS view host. With 1 (two drawables) the engine call and the
+/// wait for the drawable run in sequence on the main thread, and each frame took two display
+/// intervals on the iPhone at scale 3 and at scale 2 (25.8 frames per second, 2026-12-03).
+/// With 2: 35.8 frames per second at scale 3, 49.8 at scale 2. Cost: one more frame can wait
+/// in the queue, so the picture is up to one display interval later after an input
+/// (`gpu::Gpu::set_frame_latency`).
+const IOS_FRAME_LATENCY: u32 = 2;
 
 fn ms_since(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0
@@ -119,6 +193,19 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         last_error: None,
         timing: [0.0; TIMING_VALUES],
         shader_test: None,
+        frame_latency: IOS_FRAME_LATENCY,
+        next_zoom_unit: 0,
+        frame_class: Vec::new(),
+        layers: false,
+        device: None,
+        memory_warning: false,
+        composite_policy: String::new(),
+        plain_redraws: 0,
+        forgot_all: 0,
+        fallback_frames: 0,
+        fallback_reasons: std::collections::BTreeMap::new(),
+        composite_errors: 0,
+        webdriver: None,
     }))
 }
 
@@ -197,6 +284,79 @@ fn scene_from_frame(header: &Value, sections: &[&[u8]]) -> Result<gpu::Scene> {
     Ok(scene)
 }
 
+/// What a request is for (`layer_request`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RequestKind {
+    /// An op other than a render (`nodeAt`, `actions`, ...): the layer fields, but it takes
+    /// neither `compositeRefused` nor `memoryWarning`.
+    Query,
+    /// A render: the layer fields, with `compositeRefused` (once) and `memoryWarning`.
+    Render,
+    /// The plain render call of a refused composite frame: `compositeLayers: 0`.
+    Plain,
+}
+
+/// The request of an op with the fields of contract 9.1 when layers are on
+/// (`compositeLayers: 1`, `compositeHave`, `compositeShaders`, `layerLimits`, and
+/// `compositeRefused` once after a refused frame), or with `compositeLayers: 0` for the plain
+/// render call of a refused frame. None: send `request` as it is (layers off). The same
+/// fields go with every op of the session (`render`, `nodeAt` and the others), so that the
+/// layout key does not change between ops. `refused`: the ids that a render request sends as
+/// `compositeRefused` (the caller took them from the compositor).
+fn layer_request(
+    view: &ViewHost,
+    request: *const c_char,
+    kind: RequestKind,
+    refused: Option<&[u32]>,
+) -> Result<Option<std::ffi::CString>> {
+    if !view.layers {
+        return Ok(None);
+    }
+    let text = unsafe { std::ffi::CStr::from_ptr(request) };
+    let mut value: Value = serde_json::from_slice(text.to_bytes())?;
+    let fields = value.as_object_mut().ok_or("request is not a JSON object")?;
+    if kind == RequestKind::Plain {
+        fields.insert("compositeLayers".into(), Value::from(0));
+    } else {
+        let compositor = view.gpu.as_ref().and_then(|gpu| gpu.layers.as_ref());
+        let have = compositor.map(|c| c.cache.have()).unwrap_or_default();
+        let shaders = compositor.map_or(0, |c| c.shader_version());
+        fields.insert("compositeLayers".into(), Value::from(1));
+        fields.insert("compositeHave".into(), Value::from(have));
+        fields.insert("compositeShaders".into(), Value::from(shaders));
+        if let Some(ids) = refused.filter(|_| kind == RequestKind::Render) {
+            fields.insert("compositeRefused".into(), Value::from(ids.to_vec()));
+        }
+        fields.insert("layerLimits".into(), Value::Object(layer_limits(view)));
+    }
+    Ok(Some(std::ffi::CString::new(serde_json::to_vec(&value)?)?))
+}
+
+/// `layerLimits` (record 8.6): textureDimension (once the GPU is made), the host budgets
+/// layerBytes and pageBytes, and, once the app has set the device state, memoryAvailableBytes,
+/// memoryWarning, lowPowerMode and thermalState.
+fn layer_limits(view: &ViewHost) -> serde_json::Map<String, Value> {
+    let mut limits = serde_json::Map::new();
+    if let Some(gpu) = view.gpu.as_ref() {
+        limits.insert("textureDimension".into(), Value::from(gpu.texture_dimension()));
+    }
+    limits.insert("layerBytes".into(), Value::from(layers::LAYER_BUDGET_BYTES));
+    limits.insert("pageBytes".into(), Value::from(layers::PAGE_BUDGET_BYTES));
+    if let Some(device) = view.device {
+        limits.insert("memoryAvailableBytes".into(), Value::from(device.memory_available));
+        limits.insert("memoryWarning".into(), Value::from(view.memory_warning));
+        limits.insert("lowPowerMode".into(), Value::from(device.low_power));
+        limits.insert("thermalState".into(), Value::from(device.thermal));
+    }
+    limits
+}
+
+/// The return codes of `bpk_view_render` and `bpk_view_redraw`.
+const FRAME_PRESENTED: i32 = 1;
+const FRAME_NO_DRAWABLE: i32 = 0;
+/// `compositeSame`: no submit, the shown image stays (contract 9.10).
+const FRAME_SAME: i32 = 2;
+
 unsafe fn render_frame(
     view: &mut ViewHost,
     layer: *mut c_void,
@@ -205,7 +365,7 @@ unsafe fn render_frame(
     width: u32,
     height: u32,
     animating: *mut u8,
-) -> Result<bool> {
+) -> Result<i32> {
     view.timing = [0.0; TIMING_VALUES];
     if layer.is_null() || html.is_null() || request.is_null() || width == 0 || height == 0 {
         return Err("invalid iOS frame arguments".into());
@@ -217,7 +377,53 @@ unsafe fn render_frame(
         };
         view.gpu = Some(gpu::Gpu::from_surface(instance, surface)?);
     }
+    let refused = view.gpu.as_mut().and_then(|gpu| gpu.layers.as_mut()).and_then(|c| c.take_refused());
+    let rewritten = layer_request(view, request, RequestKind::Render, refused.as_deref())?;
+    view.memory_warning = false;
+    let sent = rewritten.as_ref().map_or(request, |text| text.as_ptr());
+    match unsafe { call_and_draw(view, html, sent, width, height, animating)? } {
+        Drawn::Code(code) => Ok(code),
+        Drawn::Refused(error) => {
+            // Record 8.5: the composite reply is dropped (nothing was presented), the same
+            // frame is drawn from a plain render call, and the next render request sends
+            // compositeRefused once (the compositor keeps it). Layers stay on.
+            view.composite_errors += 1;
+            view.plain_redraws += 1;
+            let first_engine_ms = view.timing[0];
+            let plain = layer_request(view, request, RequestKind::Plain, None)?;
+            let sent = plain.as_ref().map_or(request, |text| text.as_ptr());
+            let result = match unsafe { call_and_draw(view, html, sent, width, height, animating)? } {
+                Drawn::Code(code) => Ok(code),
+                Drawn::Refused(again) => Err(format!("plain render call gave a composite reply: {again}").into()),
+            };
+            // The engine time of the frame is both calls.
+            view.timing[0] += first_engine_ms;
+            if view.last_error.as_deref() != Some(error.as_str()) {
+                eprintln!("BubblePopView composite frame refused, drawn plain: {error}");
+                view.last_error = Some(error);
+            }
+            result
+        }
+    }
+}
 
+/// The result of one engine call and its drawing.
+enum Drawn {
+    /// A return code of `bpk_view_render`.
+    Code(i32),
+    /// A composite reply that the host refused (record 8.5), with the reason.
+    Refused(String),
+}
+
+/// One render call of the engine with `request`, and the drawing of its reply.
+unsafe fn call_and_draw(
+    view: &mut ViewHost,
+    html: *const c_char,
+    request: *const c_char,
+    width: u32,
+    height: u32,
+    animating: *mut u8,
+) -> Result<Drawn> {
     let mut length = 0u32;
     let engine_start = Instant::now();
     let pointer = unsafe { web_session_call_bin(view.session, html, request, width, height, &mut length) };
@@ -231,18 +437,85 @@ unsafe fn render_frame(
         if let Some(out) = unsafe { animating.as_mut() } {
             *out = u8::from(header["nativeAnimation"].as_bool().unwrap_or(false));
         }
+        view.next_zoom_unit = header["nextZoomUnit"].as_u64()
+            .and_then(|unit| u32::try_from(unit).ok()).unwrap_or(0);
+        view.frame_class = match &header["frameClass"] {
+            serde_json::Value::Null => Vec::new(),
+            value => value.to_string().into_bytes(),
+        };
+        let engine = engine::Engine;
+        if layers::is_composite(&header) {
+            if let Some(policy) = header["compositePolicy"].as_str() {
+                if view.composite_policy != policy {
+                    view.composite_policy = policy.to_owned();
+                }
+            }
+            return composite_frame(view, &engine, &header, &sections, decode_start);
+        }
+        if let Some(reasons) = layers::fallback_reasons(&header) {
+            view.fallback_frames += 1;
+            let forget = reasons.iter().find(|r| FORGET_ALL_REASONS.contains(&r.as_str())).cloned();
+            for reason in reasons {
+                *view.fallback_reasons.entry(reason).or_insert(0) += 1;
+            }
+            if let Some(reason) = forget {
+                // The engine has released all its rasters: free all layer textures, so that
+                // the next compositeHave is [].
+                if let Some(compositor) = view.gpu.as_mut().and_then(|gpu| gpu.layers.as_mut()) {
+                    compositor.cache.clear();
+                    compositor.stats.texture_bytes = 0;
+                }
+                view.forgot_all += 1;
+                view.composite_policy = format!("plain: {reason}");
+            }
+        }
         let scene = scene_from_frame(&header, &sections)?;
         view.timing[1] = ms_since(decode_start);
-        let engine = engine::Engine;
         let gpu = view.gpu.as_mut().ok_or("iOS GPU was not created")?;
         gpu.shader_test = view.shader_test;
+        gpu.set_frame_latency(view.frame_latency);
         let presented = gpu.present(&engine, scene);
         let split = gpu.last_timing;
         set_gpu_timing(&mut view.timing, &split);
-        presented
+        presented.map(|shown| Drawn::Code(if shown { FRAME_PRESENTED } else { FRAME_NO_DRAWABLE }))
     })();
     unsafe { web_render_free(packet_pointer.cast()) };
     result
+}
+
+/// Draws a composite reply (contract 9). A frame that the host cannot draw is refused
+/// (record 8.5): nothing is presented, the compositor forgets the frame's rasters and keeps
+/// `compositeRefused` for the next render request (`gpu::Gpu::present_composite`); the
+/// caller draws the frame from a plain render call. A reply that does not decode is refused
+/// with no raster id: `compositeRefused` [].
+fn composite_frame(
+    view: &mut ViewHost,
+    engine: &engine::Engine,
+    header: &Value,
+    sections: &[&[u8]],
+    decode_start: Instant,
+) -> Result<Drawn> {
+    let frame = match layers::CompositeFrame::decode(header, sections) {
+        Ok(frame) => frame,
+        Err(error) => {
+            if let Some(compositor) = view.gpu.as_mut().and_then(|gpu| gpu.layers.as_mut()) {
+                compositor.refuse_frame(false);
+            }
+            return Ok(Drawn::Refused(error.to_string()));
+        }
+    };
+    view.timing[1] = ms_since(decode_start);
+    let gpu = view.gpu.as_mut().ok_or("iOS GPU was not created")?;
+    gpu.set_frame_latency(view.frame_latency);
+    let outcome = gpu.present_composite(engine, &frame);
+    let split = gpu.last_timing;
+    set_gpu_timing(&mut view.timing, &split);
+    match outcome {
+        Ok(gpu::CompositeOutcome::Presented) => Ok(Drawn::Code(FRAME_PRESENTED)),
+        Ok(gpu::CompositeOutcome::NoDrawable) => Ok(Drawn::Code(FRAME_NO_DRAWABLE)),
+        Ok(gpu::CompositeOutcome::Same) => Ok(Drawn::Code(FRAME_SAME)),
+        Err(error) => Ok(Drawn::Refused(error.to_string())),
+    }
 }
 
 /// Writes the GPU stages of `split` to `timing[2..]` (all but engine and decode).
@@ -262,10 +535,9 @@ fn set_gpu_timing(timing: &mut [f64; TIMING_VALUES], split: &gpu::FrameTiming) {
 
 /// Reports a frame result once per distinct message (`last_error`) and maps it to the
 /// return value of `bpk_view_render` and `bpk_view_redraw`.
-fn frame_status(view: &mut ViewHost, outcome: std::thread::Result<Result<bool>>) -> i32 {
+fn frame_status(view: &mut ViewHost, outcome: std::thread::Result<Result<i32>>) -> i32 {
     match outcome {
-        Ok(Ok(true)) => { view.last_error = None; 1 },
-        Ok(Ok(false)) => { view.last_error = None; 0 },
+        Ok(Ok(code)) => { view.last_error = None; code },
         Ok(Err(error)) => {
             let message = error.to_string();
             if view.last_error.as_deref() != Some(&message) {
@@ -309,13 +581,14 @@ unsafe extern "C" fn bpk_view_render(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_redraw(view: &mut ViewHost) -> i32 {
     view.timing = [0.0; TIMING_VALUES];
-    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<bool> {
+    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<i32> {
         let gpu = view.gpu.as_mut().ok_or("no scene to redraw")?;
         gpu.shader_test = view.shader_test;
+        gpu.set_frame_latency(view.frame_latency);
         let presented = gpu.redraw();
         let split = gpu.last_timing;
         set_gpu_timing(&mut view.timing, &split);
-        presented
+        presented.map(|shown| if shown { FRAME_PRESENTED } else { FRAME_NO_DRAWABLE })
     }));
     frame_status(view, outcome)
 }
@@ -380,6 +653,53 @@ unsafe extern "C" fn bpk_view_shader_test(view: &ViewHost, text: *mut c_char, ca
     i32::from(applied)
 }
 
+/// Sets `desired_maximum_frame_latency` of the surface for the frames that follow: 1, 2 or 3
+/// (the default of the iOS view host is 2, `IOS_FRAME_LATENCY`). The next frame configures the
+/// surface again. Returns 1 when `latency` is 1, 2 or 3, and 0 for another value (no change).
+/// Cost of a value above 1: one more frame can wait in the queue, so the picture is up to one
+/// display interval later after an input.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_frame_latency(view: &mut ViewHost, latency: u32) -> i32 {
+    if !(1..=3).contains(&latency) {
+        return 0;
+    }
+    view.frame_latency = latency;
+    if let Some(gpu) = view.gpu.as_mut() {
+        gpu.set_frame_latency(latency);
+    }
+    1
+}
+
+/// `nextZoomUnit` of the last `bpk_view_render` reply: the zoom unit (hundredths of a device pixel
+/// for each CSS pixel) that the engine gives for the next frame (`Zoom.nextZoomUnit` in
+/// `formal/lean4/L4Factoidal/Rendering/Animation/Engine.lean`). 0 when the last reply had none (the
+/// request had no `animationZoomUnit`, or the frame failed before its reply was read).
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_next_zoom_unit(view: &ViewHost) -> u32 {
+    view.next_zoom_unit
+}
+
+/// `frameClass` of the last `bpk_view_render` reply, as JSON text (UTF-8, no terminating 0),
+/// copied to `out` when it fits in `capacity` bytes. Answers its length in bytes; 0 when the last
+/// reply had no `frameClass`. When the answer is larger than `capacity`, nothing is copied.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_frame_class(view: &ViewHost, out: *mut u8, capacity: usize) -> usize {
+    let text = &view.frame_class;
+    if !out.is_null() && text.len() <= capacity {
+        unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) };
+    }
+    text.len()
+}
+
+/// The frame latency that the next frame uses (1, 2 or 3).
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_frame_latency(view: &ViewHost) -> u32 {
+    view.frame_latency
+}
+
+/// Runs an op other than a render (`nodeAt`, `actions`, `scriptSession`, ...). With layers
+/// on, the request gets the same layer fields as a render (`layer_request`). Answers null
+/// when the request is null, or is not a JSON object while layers are on.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_query(
     view: &ViewHost,
@@ -388,13 +708,266 @@ unsafe extern "C" fn bpk_view_query(
     width: u32,
     height: u32,
 ) -> *mut c_char {
-    unsafe { web_session_call(view.session, html, request, width, height) }
+    if request.is_null() {
+        return std::ptr::null_mut();
+    }
+    match layer_request(view, request, RequestKind::Query, None) {
+        Ok(Some(text)) => unsafe { web_session_call(view.session, html, text.as_ptr(), width, height) },
+        Ok(None) => unsafe { web_session_call(view.session, html, request, width, height) },
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Turns compositor layers on (`on` not 0) or off for the frames and ops that follow
+/// (BubblePopView: on by default, `-BubblePopLayers 0` turns them off). Off frees the
+/// textures. A refused composite frame does not turn them off (record 8.5). Answers 1.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_layers(view: &mut ViewHost, on: u32) -> i32 {
+    view.layers = on != 0;
+    if !view.layers {
+        if let Some(gpu) = view.gpu.as_mut() {
+            gpu.layers = None;
+        }
+    }
+    1
+}
+
+/// The device state for `layerLimits` of the requests that follow (record 8.6):
+/// `memory_available` (`os_proc_available_memory()`), `memory_warning` not 0 when a memory
+/// warning came since the last call (it stays set until a render request sends it),
+/// `low_power` (`lowPowerModeEnabled`) and `thermal` (`thermalState`, 0 to 3).
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_device_state(
+    view: &mut ViewHost,
+    memory_available: u64,
+    memory_warning: u32,
+    low_power: u32,
+    thermal: u32,
+) {
+    view.device = Some(DeviceState { memory_available, low_power: low_power != 0, thermal: thermal.min(3) });
+    view.memory_warning |= memory_warning != 0;
+}
+
+/// The layer state as a JSON object text: {"policy": the last compositePolicy ("full",
+/// "reduced"), or "plain: REASON" after a policy fallback, "" before either; "plainRedraws":
+/// plain render calls for refused composite frames; "forgotAll": policy fallbacks after which
+/// all layer textures were freed}. Copied to `out` when it fits in `capacity` bytes; answers
+/// its length.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_layer_policy(view: &ViewHost, out: *mut u8, capacity: usize) -> usize {
+    let text = serde_json::to_vec(&serde_json::json!({
+        "policy": view.composite_policy, "plainRedraws": view.plain_redraws, "forgotAll": view.forgot_all,
+    })).unwrap_or_default();
+    copy_out(&text, out, capacity)
+}
+
+/// Writes the compositor counts since the view was made (contract 9.8), in this order:
+/// compositeFrames, compositeSameFrames, fallbackFrames, rastersMade, rasterPx,
+/// textureBytes (held now), compositeOps (sum), compositeOpsMax, gpuRasterMs and
+/// gpuCompositeMs (last GPU sample, -1 for none), compositeErrors (composite frames refused
+/// and drawn plain). Before the first composite frame the counts read 0 and the times -1. Answers the number of values written (the smaller of `count` and
+/// 11), or 0 when `out` is null.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_layer_stats(view: &ViewHost, out: *mut f64, count: u32) -> u32 {
+    if out.is_null() {
+        return 0;
+    }
+    let mut stats = view.gpu.as_ref().and_then(|gpu| gpu.layers.as_ref()).map(|c| c.stats).unwrap_or(
+        layers::LayerStats { gpu_raster_ms: -1.0, gpu_composite_ms: -1.0, ..Default::default() },
+    );
+    stats.fallback_frames = view.fallback_frames;
+    stats.composite_errors = view.composite_errors;
+    let values = stats.values();
+    let written = (count as usize).min(layers::LAYER_STAT_VALUES);
+    // SAFETY: the caller gives `count` writable f64 values at `out`; `written <= count`.
+    unsafe { std::ptr::copy_nonoverlapping(values.as_ptr(), out, written) };
+    written as u32
+}
+
+/// The `compositeFallback` reason counts since the view was made, as a JSON object text
+/// (UTF-8, no terminating 0), copied to `out` when it fits in `capacity` bytes. Answers its
+/// length in bytes. When the answer is larger than `capacity`, nothing is copied.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_layer_fallback_reasons(view: &ViewHost, out: *mut u8, capacity: usize) -> usize {
+    let text = serde_json::to_vec(&view.fallback_reasons).unwrap_or_default();
+    if !out.is_null() && text.len() <= capacity {
+        unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) };
+    }
+    text.len()
+}
+
+/// Copies `text` to `out` when it fits in `capacity` bytes; answers its length.
+fn copy_out(text: &[u8], out: *mut u8, capacity: usize) -> usize {
+    if !out.is_null() && text.len() <= capacity {
+        // SAFETY: the caller gives `capacity` writable bytes at `out`.
+        unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) };
+    }
+    text.len()
+}
+
+/// One engine op (`web_session_call`) with the JSON text `request`; the reply as JSON, or the
+/// reason there is none.
+fn engine_op(view: &ViewHost, request: &str, width: u32, height: u32) -> std::result::Result<Value, String> {
+    let request = std::ffi::CString::new(request).map_err(|_| "the request has a 0 byte".to_owned())?;
+    let reply = unsafe { web_session_call(view.session, c"".as_ptr(), request.as_ptr(), width, height) };
+    if reply.is_null() {
+        return Err("the engine gave no reply".to_owned());
+    }
+    // SAFETY: the engine answers a 0-terminated text that the caller frees with web_render_free.
+    let value = serde_json::from_slice::<Value>(unsafe { std::ffi::CStr::from_ptr(reply) }.to_bytes());
+    unsafe { web_render_free(reply.cast()) };
+    value.map_err(|e| format!("the engine reply is not JSON: {e}"))
+}
+
+/// The HTTP answer of one engine reply of action `webdriver`: `{status, body}` (body: the JSON
+/// text of the WebDriver answer), maybe with `navigate`; an `error` reply or one with no status
+/// gives 500.
+fn webdriver_answer(reply: &Value) -> (wd::Answer, bool) {
+    if let Some(message) = reply["error"].as_str() {
+        return (wd::engine_failed(message), false);
+    }
+    match (reply["status"].as_u64(), reply["body"].as_str()) {
+        (Some(status), Some(body)) if (100..600).contains(&status) => {
+            (wd::Answer::json(status as u16, body.as_bytes().to_vec()), reply["navigate"].is_string())
+        }
+        _ => (wd::engine_failed("the engine reply has no status and body"), false),
+    }
+}
+
+fn c_text(p: *const c_char) -> Option<String> {
+    if p.is_null() {
+        None
+    } else {
+        // SAFETY: the caller gives a 0-terminated text.
+        unsafe { std::ffi::CStr::from_ptr(p) }.to_str().ok().map(str::to_owned)
+    }
+}
+
+/// One TCP connection attempt to `client` port 9 (discard), on its own thread, at most 1 s, and
+/// nothing sent. Reason: iOS asks the person for local network access
+/// (`NSLocalNetworkUsageDescription` in `tools/ios/signing/Info.plist`) at the app's first
+/// connection to the local network; a listener alone may not ask, and until access is given its
+/// answers do not reach the Mac. The result is not used.
+fn local_network_probe(client: &str) {
+    let Ok(ip) = client.parse::<std::net::Ipv4Addr>() else { return };
+    let address = std::net::SocketAddr::from((ip, 9));
+    let _ = std::thread::Builder::new().name("bubblepop-local-network".into()).spawn(move || {
+        let _ = std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(1));
+    });
+}
+
+/// Starts the WebDriver endpoint of the test app (launch argument
+/// `-BubblePopDangerouslyEnableWebDriverOverNetwork CLIENT`, or loopback with no client):
+/// first the engine's gate (action `webdriverStart` of script session `session`, which makes
+/// the secret and refuses an address, port or client that its mode does not allow), then the
+/// listener on `address`:`port` (it never binds 0.0.0.0). `client` null: the loopback mode.
+/// Writes a JSON text to `out` when it fits in `capacity` bytes and answers its length:
+/// `{"ok":true,"mode","address","port","secret"}` or `{"ok":false,"error"}`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_webdriver_start(
+    view: &mut ViewHost,
+    session: u64,
+    address: *const c_char,
+    port: u32,
+    client: *const c_char,
+    out: *mut u8,
+    capacity: usize,
+) -> usize {
+    let answer = (|| -> std::result::Result<Value, String> {
+        if view.webdriver.is_some() {
+            return Err("the WebDriver endpoint already runs".to_owned());
+        }
+        let address = c_text(address).ok_or("no address")?;
+        let client = if client.is_null() { None } else { Some(c_text(client).ok_or("the client is not UTF-8")?) };
+        let port = u16::try_from(port).ok().filter(|p| *p != 0).ok_or("the port is not 1 to 65535")?;
+        let ip: std::net::Ipv4Addr = address.parse().map_err(|_| "the address is not an IPv4 address".to_owned())?;
+        let reply = engine_op(view, &wd::start_request(session, &address, port, client.as_deref()), 0, 0)?;
+        if let Some(message) = reply["error"].as_str() {
+            return Err(message.to_owned());
+        }
+        let secret = reply["secret"].as_str().ok_or("the engine gave no secret")?.to_owned();
+        let listener = wd::start(std::net::SocketAddrV4::new(ip, port), wd::Limits::default())
+            .map_err(|e| format!("the listener did not start: {e}"))?;
+        if let Some(client) = client.as_deref() {
+            local_network_probe(client);
+        }
+        let mode = if client.is_some() { "network" } else { "loopback" };
+        view.webdriver = Some(WebDriverEndpoint { listener, session, mode, served: 0, refused: 0, navigations: 0 });
+        Ok(serde_json::json!({"ok": true, "mode": mode, "address": address, "port": port, "secret": secret}))
+    })();
+    let value = answer.unwrap_or_else(|e| serde_json::json!({"ok": false, "error": e}));
+    copy_out(&serde_json::to_vec(&value).unwrap_or_default(), out, capacity)
+}
+
+/// Answers the requests that wait at the WebDriver listener, at most 8 in one call, each by
+/// one engine op (action `webdriver`; `width` and `height` as for other ops). Call it from the
+/// main thread, where the other engine calls are made. Answers the number of requests
+/// answered, or -1 when no endpoint runs.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_webdriver_poll(view: &mut ViewHost, width: u32, height: u32) -> i32 {
+    let Some(endpoint) = view.webdriver.as_ref() else { return -1 };
+    let session = endpoint.session;
+    let mut pending = Vec::new();
+    while pending.len() < 8 {
+        match endpoint.listener.try_next() {
+            Some(p) => pending.push(p),
+            None => break,
+        }
+    }
+    let (mut served, mut refused, mut navigations) = (0u64, 0u64, 0u64);
+    let count = pending.len() as i32;
+    for p in pending {
+        let answer = match wd::engine_request(session, &p.request) {
+            None => {
+                refused += 1;
+                wd::not_utf8()
+            }
+            Some(request) => {
+                served += 1;
+                match engine_op(view, &request, width, height) {
+                    Ok(reply) => {
+                        let (answer, navigate) = webdriver_answer(&reply);
+                        navigations += u64::from(navigate);
+                        answer
+                    }
+                    Err(e) => wd::engine_failed(&e),
+                }
+            }
+        };
+        p.answer(answer);
+    }
+    if let Some(endpoint) = view.webdriver.as_mut() {
+        endpoint.served += served;
+        endpoint.refused += refused;
+        endpoint.navigations += navigations;
+    }
+    count
+}
+
+/// The endpoint's counts as a JSON text, copied to `out` when it fits: `{"mode","port",
+/// "served","refused","navigations"}`, or `{}` when no endpoint runs. Answers its length.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_webdriver_stats(view: &ViewHost, out: *mut u8, capacity: usize) -> usize {
+    let value = match &view.webdriver {
+        Some(e) => serde_json::json!({"mode": e.mode, "port": e.listener.address().port(),
+            "served": e.served, "refused": e.refused, "navigations": e.navigations}),
+        None => serde_json::json!({}),
+    };
+    copy_out(&serde_json::to_vec(&value).unwrap_or_default(), out, capacity)
+}
+
+/// Stops the WebDriver listener (its thread ends; a request that waits gets 503).
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_webdriver_stop(view: &mut ViewHost) {
+    drop(view.webdriver.take());
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_destroy(view: *mut ViewHost) {
     if !view.is_null() {
         let mut view = unsafe { Box::from_raw(view) };
+        // The listener thread first: no request reaches the engine after this.
+        drop(view.webdriver.take());
         drop(view.gpu.take());
         unsafe { web_session_free(view.session) };
     }

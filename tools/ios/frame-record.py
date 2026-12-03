@@ -28,10 +28,13 @@ gpuPassSamples went up since the record before (the first record: gpuPassSamples
 Limit verdict. From the medians of the kept records that start after the first 3 seconds of
 the log:
 - acquireMsMean > 2 ms: "limit: GPU or display (wait for the drawable N ms)". Reason: the
-  surface has 2 drawables (wgpu `desired_maximum_frame_latency` 1). The CPU waits in
-  `get_current_texture` when both drawables are in use; one is free again only when the
+  surface has frameLatency + 1 drawables (wgpu `desired_maximum_frame_latency`). The CPU waits
+  in `get_current_texture` when all drawables are in use; one is free again only when the
   picture before it is on the display. So a long wait shows that the GPU work, or the display,
-  sets the frame rate, and less CPU work does not make more frames.
+  sets the frame rate, and less CPU work does not make more frames. With frameLatency 1 (two
+  drawables) the engine call and this wait are in sequence on the main thread: a frame whose
+  engine call and wait add to more than one display interval takes two (iPhone, 2026-12-03:
+  frameMsMedian 33.2 ms, engine 17.8 ms, wait 16.6 ms at scale 3).
 - else cpuShare >= 0.9: "limit: CPU (main thread)".
 - else: "limit: not clear".
 
@@ -56,10 +59,32 @@ no CPU work. It is, from the same medians:
 - else: "limit (GPU loop): not clear".
 gpuPassOrderMs is begin minus end (ms) of the last timer sample rejected for end before begin.
 
+frameLatency. `desired_maximum_frame_latency` of the surface (launch argument
+BubblePopFrameLatency, default 2 from 2026-12-03). A record without the field comes from a
+host that used 1. It is summarised as a number.
+
+Fields after frameLatency that a record has only in some runs (BubblePopView.m, flushRecordAt:):
+`frameClass` (launch argument BubblePopFrameStats 1), an object of counts by class; the summary's
+`frameClasses` adds them over the kept records, and the text output prints them. `audioState`
+(the state of the page's first real-time audio context) is counted like `thermal`; the other sound
+fields (audioContexts, audioFramesPlayed, audioUnderruns, sinkRuns, sinkFramesRead, sinkUnderruns,
+sinkSilent) are numbers. A record of a page with no audio context has none of them.
+`footprintMb` (phys_footprint), `footprintPeakMb` (ledger_phys_footprint_peak, when the SDK has it)
+and `threads`: the summary's `memory` gives for each the first, last and largest value over all
+records of the file, and the growth for each minute (`perMinute`; none with less than 1 s between
+the first and the last record that has the field).
+Compositor layer fields (launch argument BubblePopLayers 1; section 9.8 of
+docs/designissues/2026-12-03-gpu-compositor-layers.md): the numbers are summarised as the others,
+and the summary's `layers` gives the totals over all records of the file of the counts
+(compositeFrames, compositeSameFrames, fallbackFrames, rastersMade, rasterPx, compositeErrors), the
+largest textureBytesPeak and compositeOpsMax, and `fallbackReasons` added by reason. A
+compositeSame render call is not in bubblepopFrames or the frame times.
+
 `--compare OTHER` prints, for each numeric field, the median in FILE, the median in OTHER and
 the ratio OTHER / FILE, and a warning when the records have more than one `scale` (the
-render scale test option, BubblePopRenderScale), more than one `shaderTest`, or more than one
-`gpuLoop` value (a record without the field counts as false). `--json` prints
+render scale test option, BubblePopRenderScale), more than one `shaderTest`, more than one
+`gpuLoop` value (a record without the field counts as false), or more than one `frameLatency`
+(a record without the field counts as 1). `--json` prints
 the same as one JSON object.
 
 Exit status: 1 when FILE (or OTHER) has no `bubblepopFrames` record, or has a data defect
@@ -80,10 +105,24 @@ FRAME_FIELDS = (
     "gpuPassChosen", "gpuPassSamples", "gpuPassRejects", "gpuPassMapFailures",
     "gpuPassRejectZero", "gpuPassRejectMax", "gpuPassRejectOrder",
     "tickMsMedian", "displayHz", "cpuMs", "cpuShare", "thermal", "lowPower", "scale",
-    "shaderTest", "gpuLoop", "gpuPassOrderMs",
+    "shaderTest", "gpuLoop", "gpuPassOrderMs", "frameLatency",
 )
 # Fields whose values are counted, not summarised as numbers.
-STATE_FIELDS = ("thermal", "lowPower", "shaderTest", "gpuLoop")
+STATE_FIELDS = ("thermal", "lowPower", "shaderTest", "gpuLoop", "audioState")
+# A field whose value is an object of counts: the kept records' counts are added
+# (summary "frameClasses").
+FRAME_CLASS = "frameClass"
+# Memory and thread fields (read once for each record): the summary's "memory" gives, over all
+# records of the file in log order, the first, last and largest value and the growth for each
+# minute (last minus first, divided by the minutes between them, from the records' seconds).
+MEMORY_FIELDS = ("footprintMb", "footprintPeakMb", "threads")
+# Compositor layer counts of a record period: the summary's "layers" adds them over all records.
+LAYER_COUNTS = ("compositeFrames", "compositeSameFrames", "fallbackFrames", "rastersMade",
+                "rasterPx", "compositeErrors")
+# Layer fields whose largest value over all records goes in the summary's "layers".
+LAYER_PEAKS = ("textureBytesPeak", "compositeOpsMax")
+# An object of counts by fallback reason; the summary's "layers" adds them.
+FALLBACK_REASONS = "fallbackReasons"
 IDLE_KEYS = ("bubblepopIdle", "bubblepopIdleEnded")
 # The limit verdict uses the records that start after this many seconds of the log.
 SETTLE_SECONDS = 3.0
@@ -99,6 +138,8 @@ GPU_LOOP = ("gpuLoop: frames are redraws of one scene; frame time = GPU pass or 
 # In the GPU loop, a median fps at or above this share of displayHz means that the display sets
 # the rate.
 DISPLAY_SHARE = 0.9
+# The frame latency of a record without the frameLatency field (hosts before 2026-12-03).
+OLD_FRAME_LATENCY = 1
 
 
 def json_lines(text):
@@ -248,6 +289,14 @@ def summarise(frames, kept, idle, min_frames):
         if name != "none":
             notes.append("shaderTest: %s: test shader change; not a frame rate of the product" % name)
     gpu_loops = sorted({is_loop(r) for r in kept})
+    latencies = sorted({frame_latency(r) for r in kept})
+    classes = {}
+    for r in kept:
+        value = r.get(FRAME_CLASS)
+        if isinstance(value, dict):
+            for name, count in value.items():
+                if is_number(count):
+                    classes[name] = classes.get(name, 0) + count
     loop = any(is_loop(r) for r in frames)
     if loop:
         notes.append(GPU_LOOP)
@@ -267,9 +316,58 @@ def summarise(frames, kept, idle, min_frames):
         "scales": scales,
         "shaderTests": shader_tests,
         "gpuLoops": gpu_loops,
+        "frameLatencies": latencies,
+        "frameClasses": dict(sorted(classes.items())),
+        "memory": memory_summary(frames),
+        "layers": layer_summary(frames),
         "notes": notes,
         "defects": defects,
     }
+
+
+def memory_summary(frames):
+    """For each field of MEMORY_FIELDS that a record of `frames` has: first, last, max, perMinute."""
+    out = {}
+    for key in MEMORY_FIELDS:
+        points, clock = [], 0.0
+        for r in frames:
+            if is_number(r.get("seconds")):
+                clock += r["seconds"]
+            if is_number(r.get(key)):
+                points.append((clock, r[key]))
+        if not points:
+            continue
+        span = points[-1][0] - points[0][0]
+        growth = (points[-1][1] - points[0][1]) * 60.0 / span if span >= 1.0 else None
+        out[key] = {"first": points[0][1], "last": points[-1][1],
+                    "max": max(v for _, v in points), "perMinute": growth}
+    return out
+
+
+def layer_summary(frames):
+    """Totals of LAYER_COUNTS, the largest LAYER_PEAKS and the fallback reason counts over all
+    records of `frames`; an empty object when no record has a layer field."""
+    out, reasons = {}, {}
+    for r in frames:
+        for key in LAYER_COUNTS:
+            if is_number(r.get(key)):
+                out[key] = out.get(key, 0) + r[key]
+        for key in LAYER_PEAKS:
+            if is_number(r.get(key)):
+                out[key] = max(out.get(key, r[key]), r[key])
+        value = r.get(FALLBACK_REASONS)
+        if isinstance(value, dict):
+            for name, count in value.items():
+                if is_number(count):
+                    reasons[name] = reasons.get(name, 0) + count
+    if reasons:
+        out[FALLBACK_REASONS] = dict(sorted(reasons.items()))
+    return out
+
+
+def frame_latency(record):
+    value = record.get("frameLatency", OLD_FRAME_LATENCY)
+    return value if is_number(value) else OLD_FRAME_LATENCY
 
 
 def number_text(value):
@@ -288,6 +386,20 @@ def print_summary(name, summary):
                                                number_text(s["max"]), s["count"]))
     for key, counts in summary["states"].items():
         print("%s: %s" % (key, ", ".join("%s %d" % (v, n) for v, n in sorted(counts.items()))))
+    for key, m in summary.get("memory", {}).items():
+        print("%s: first %s, last %s, max %s, per minute %s" % (
+            key, number_text(m["first"]), number_text(m["last"]), number_text(m["max"]),
+            "none" if m["perMinute"] is None else number_text(m["perMinute"])))
+    layers = summary.get("layers") or {}
+    if layers:
+        print("layers: %s" % ", ".join("%s %s" % (k, number_text(v))
+                                       for k, v in layers.items() if k != FALLBACK_REASONS))
+        if layers.get(FALLBACK_REASONS):
+            print("fallbackReasons: %s" % ", ".join("%s %s" % (k, number_text(v))
+                                                    for k, v in layers[FALLBACK_REASONS].items()))
+    if summary.get("frameClasses"):
+        print("frameClass: %s" % ", ".join("%s %s" % (k, number_text(v))
+                                           for k, v in summary["frameClasses"].items()))
     for line in summary["notes"] + summary["defects"]:
         print(line)
     print("%s (medians of %d records after the first %s s)" % (
@@ -310,7 +422,7 @@ def compare(a, b):
 
 def scale_warning(a, b):
     """A warning when the kept records of the two files have more than one scale, more than one
-    shaderTest or more than one gpuLoop value, else None."""
+    shaderTest, more than one gpuLoop value or more than one frameLatency, else None."""
     lines = []
     if len(set(a["scales"]) | set(b["scales"])) > 1:
         lines.append("warning: the records differ in scale: %s against %s" % (
@@ -325,6 +437,12 @@ def scale_warning(a, b):
         text = lambda values: "/".join("true" if v else "false" for v in values) or "-"
         lines.append("warning: the records differ in gpuLoop: %s against %s; a GPU loop run is "
                      "not a frame rate of the product" % (text(loops_a), text(loops_b)))
+    lat_a = a.get("frameLatencies", [OLD_FRAME_LATENCY])
+    lat_b = b.get("frameLatencies", [OLD_FRAME_LATENCY])
+    if len(set(lat_a) | set(lat_b)) > 1:
+        text = lambda values: "/".join(number_text(v) for v in values) or "-"
+        lines.append("warning: the records differ in frameLatency: %s against %s" % (
+            text(lat_a), text(lat_b)))
     return "\n".join(lines) or None
 
 

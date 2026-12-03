@@ -5,6 +5,7 @@ mod download;
 mod engine;
 mod favicon;
 mod gpu;
+mod layers;
 mod http1;
 mod navigation;
 mod network;

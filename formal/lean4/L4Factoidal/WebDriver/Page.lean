@@ -115,6 +115,18 @@ inductive Step where
   | reply (r : Except Error Json)
   | navigate (url : String)
   | call (body : String) (args : Json) (finish : Finish)
+  /-- Perform Actions (WebDriver §15.7): the body's `actions` member, a JSON array of input
+  source action sequences. The host gives it to the same input path as the engine's
+  `actions` action (`WebDriver.Actions.perform`), which checks each sequence; the answer is
+  `null` on success. -/
+  | actions (sequences : List Json)
+  /-- Release Actions (WebDriver §15.8): the host releases every pressed key and button of
+  the session's input state (`WebDriver.Actions`), with the events that releasing gives;
+  the answer is `null`. -/
+  | release
+  /-- Take Screenshot (WebDriver §17.1): the host renders the top-level browsing context's
+  viewport and answers the PNG as base64 text. No PNG code here: the host owns the frame. -/
+  | screenshot
   deriving Repr
 
 def str (body : Json) (k : String) : Option String :=
@@ -191,6 +203,15 @@ def step (url : String) (c : Command) (params : List String) (body : Json) : Ste
     | some s, some (.array xs) => .call s (.array xs) .value
     | some s, none => .call s (.array []) .value
     | _, _ => .reply (.error (bad "script is not a string or args is not an array"))
+  | .performActions =>
+    match body.field? "actions" with
+    | some (.array xs) => .actions xs
+    | _ => .reply (.error (bad "actions is not an array"))
+  | .releaseActions => .release
+  | .takeScreenshot => .screenshot
+  -- Element Click (§12.5.1) stays unsupported: it needs scrolling into view, the
+  -- in-view centre point and the check that no other element obscures it (`element click
+  -- intercepted`), which one `call` plus one `actions` step cannot state.
   | _ => .reply (.error { code := .unsupportedOperation, message := "this command is not supported yet" })
 
 /-- The answer of the glue (`{"value": …}` or `{"error": name, "message": …}`) finished as
@@ -219,6 +240,16 @@ nothing is loaded. -/
 theorem step_navigate_bad (url : String) (params : List String) (body : Json) (h : str body "url" = none) :
     step url .navigateTo params body = .reply (.error (bad "url is not a string")) := by
   simp [step, h]
+
+/-- Actions need an array. Says: a Perform Actions body whose `actions` member is not a
+JSON array is `invalid argument` (§15.7 step 2), and nothing reaches the input path. Does
+not say: that each sequence in an array is valid (`WebDriver.Actions` checks that). -/
+theorem step_performActions_bad (url : String) (params : List String) (body : Json)
+    (h : ∀ xs, body.field? "actions" ≠ some (.array xs)) :
+    step url .performActions params body = .reply (.error (bad "actions is not an array")) := by
+  rcases hf : body.field? "actions" with _ | j
+  · simp [step, hf]
+  · cases j <;> first | exact absurd hf (h _) | simp [step, hf]
 
 /-- Found nothing. Says: a find for one element whose glue found none is `no such element`. -/
 theorem finishOne_empty (p w : String) (answer : Json) (h1 : answer.field? "error" = none)
@@ -257,6 +288,25 @@ theorem toWire_unknown (p r : String) (fuel : Nat) (h : refNode p r = none) :
   | .ok _ => false
 #guard match step "u" .navigateTo [] (.object [("url", .string "not a url")]) with
   | .reply (.error e) => e.code == .invalidArgument
+  | _ => false
+
+#guard match step "u" .performActions [] (.object [("actions", .array [.object [("type", .string "none"), ("id", .string "n"), ("actions", .array [])]])]) with
+  | .actions [_] => true
+  | _ => false
+#guard match step "u" .performActions [] (.object [("actions", .object [])]) with
+  | .reply (.error e) => e.code == .invalidArgument
+  | _ => false
+#guard match step "u" .performActions [] (.object []) with
+  | .reply (.error e) => e.code == .invalidArgument
+  | _ => false
+#guard match step "u" .releaseActions [] (.object []) with
+  | .release => true
+  | _ => false
+#guard match step "u" .takeScreenshot [] (.object []) with
+  | .screenshot => true
+  | _ => false
+#guard match step "u" .elementClick ["p.1"] (.object []) with
+  | .reply (.error e) => e.code == .unsupportedOperation
   | _ => false
 
 end L4Factoidal.WebDriver.Page

@@ -408,7 +408,7 @@ def connect (cfg : Gate.Config) (srv : Protocol.Server) (st : State) (r : Gate.R
 /-! ## Theorems -/
 
 /-- Refused upgrade. Says: when the gate refuses the upgrade request (no secret, an `Origin`, a
-foreign `Host`, the lock), no connection is made, the session and the BiDi state are as before,
+foreign `Host`, a peer that is not the client in network mode, the lock), no connection is made, the session and the BiDi state are as before,
 and the answer is 403. Does not say: that the host closes the socket (host plumbing). -/
 theorem connect_refused (cfg : Gate.Config) (srv : Protocol.Server) (st : State) (r : Gate.Request)
     (gate : Gate.State) (why : Gate.Refusal) (h : Gate.admit cfg srv.gate r = (gate, .error why)) :
