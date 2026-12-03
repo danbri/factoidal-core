@@ -23,6 +23,9 @@ extern uint32_t bpk_view_timing(const ViewHost *, double *, uint32_t);
 // its result on the last shader made (1 applied, 0 not applied, -1 none yet) with its note.
 extern int32_t bpk_view_set_shader_test(ViewHost *, const char *);
 extern int32_t bpk_view_shader_test(const ViewHost *, char *, uint32_t);
+// Test only (view-host/src/lib.rs): draw the last scene again from the kept GPU buffers and
+// present it, with no engine call and no upload (1 presented, 0 no drawable, -1 error).
+extern int32_t bpk_view_redraw(ViewHost *);
 extern void web_render_free(void *);
 // Lean runtime (src/runtime/thread.cpp): the stack size of each new Lean thread. The default on
 // 64-bit systems is 1 GB, which iOS refuses ("failed to create thread" when the page's
@@ -49,10 +52,12 @@ static const float kDisplayPreferredHz = 60;
 
 // bpk_view_timing gives kSplitStages stage times in milliseconds, then two byte counts, then the
 // GPU time of the render pass, then four counts of the GPU pass timer, then the three reasons of
-// its rejects. kSplitValues is the size of the buffer; it is larger than the 18 values of today.
+// its rejects, then the begin-minus-end time of the last end-before-begin reject (ms). kSplitValues
+// is the size of the buffer; it is larger than the 19 values of today.
 enum { kSplitStages = 8, kSplitValues = 20 };
 enum { kSplitGpuPass = kSplitStages + 2, kSplitGpuCounts = kSplitStages + 3, kGpuCounts = 4 };
 enum { kSplitGpuRejects = kSplitGpuCounts + kGpuCounts, kGpuRejectKinds = 3 };
+enum { kSplitGpuOrderMs = kSplitGpuRejects + kGpuRejectKinds };
 
 // Test option: the launch argument -BubblePopRenderScale 1, 2 or 3 (read through NSUserDefaults)
 // sets the scale of the drawable in place of the screen's own scale. The page keeps its CSS size
@@ -66,6 +71,16 @@ static NSString *const kRenderScaleKey = @"BubblePopRenderScale";
 // never a frame rate of the product. Console line on each new result:
 // {"bubblepopShaderTest":"NAME","applied":true|false,"reason":"..."}.
 static NSString *const kShaderTestKey = @"BubblePopShaderTest";
+
+// Test option: the launch argument -BubblePopGpuLoop SECONDS (read through NSUserDefaults; a value
+// above 0 turns it on). The view runs as normal until SECONDS after the first presented frame, then
+// stops script turns and engine render calls, and on every display tick draws the last scene again
+// from the GPU buffers that the view host holds (bpk_view_redraw) and presents it. The record then
+// gives the GPU pass time by itself: the redraw rate is set by the larger of the GPU pass time and
+// the display interval. In the loop the display link asks for kDisplayMaximumHz, so that a rate
+// above 60 Hz can show. Console line at the switch: {"bubblepopGpuLoop":"start","afterSeconds":N}.
+// A frame rate from the loop is never a frame rate of the product.
+static NSString *const kGpuLoopKey = @"BubblePopGpuLoop";
 
 @implementation BubblePopView {
     ViewHost *_host;
@@ -97,6 +112,7 @@ static NSString *const kShaderTestKey = @"BubblePopShaderTest";
     double _statGpuPassMs;
     double _statGpuCounts[kGpuCounts];
     double _statGpuRejects[kGpuRejectKinds];
+    double _statGpuPassOrderMs;
     // The shader test option (kShaderTestKey) when its name is known, and the last result printed:
     // 1 applied, 0 not applied, -1 none yet.
     NSString *_shaderTest;
@@ -124,6 +140,11 @@ static NSString *const kShaderTestKey = @"BubblePopShaderTest";
     BOOL _pointerDown;
     BOOL _reportedView;
     BOOL _snapshotTaken;
+    // The test option kGpuLoopKey in seconds (0: off), and whether the loop has started.
+    double _gpuLoopAfter;
+    BOOL _gpuLoop;
+    // The label of the test options (kShaderTestKey, kGpuLoopKey); nil when none is set.
+    UILabel *_testLabel;
 }
 
 /// The page's audio goes to the engine's CoreAudio sink (formal/lean4/ffi/audio_sink.c, the
@@ -166,6 +187,9 @@ static void prepareAudio(void) {
         if (!_host) return nil;
         _shaderTestState = -1;
         [self setShaderTest];
+        double loopAfter = [NSUserDefaults.standardUserDefaults doubleForKey:kGpuLoopKey];
+        _gpuLoopAfter = isfinite(loopAfter) && loopAfter > 0 ? loopAfter : 0;
+        [self updateTestLabel];
         _document = [document copy];
         CAMetalLayer *metal = (CAMetalLayer *)self.layer;
         metal.pixelFormat = MTLPixelFormatBGRA8Unorm;
@@ -217,10 +241,81 @@ static void prepareAudio(void) {
     }
 }
 
+/// The label over the page while a test option is set, so that a picture changed by a test (a white
+/// page from a shader test) is not read as a failure. One line for each option: "TEST: shader NAME"
+/// (the name given, applied or not) and, once the loop has started, "TEST: GPU loop" (before that,
+/// "TEST: GPU loop after N s"). No label when no test option is set.
+- (void)updateTestLabel {
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    NSString *shader = [NSUserDefaults.standardUserDefaults stringForKey:kShaderTestKey];
+    if (shader.length > 0) [lines addObject:[NSString stringWithFormat:@"TEST: shader %@", shader]];
+    if (_gpuLoop) [lines addObject:@"TEST: GPU loop"];
+    else if (_gpuLoopAfter > 0)
+        [lines addObject:[NSString stringWithFormat:@"TEST: GPU loop after %g s", _gpuLoopAfter]];
+    if (lines.count == 0) return;
+    if (!_testLabel) {
+        _testLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+        _testLabel.font = [UIFont systemFontOfSize:12];
+        _testLabel.textColor = UIColor.whiteColor;
+        _testLabel.backgroundColor = [UIColor colorWithWhite:0 alpha:0.6];
+        _testLabel.numberOfLines = 0;
+        _testLabel.userInteractionEnabled = NO;
+        [self addSubview:_testLabel];
+    }
+    _testLabel.text = [lines componentsJoinedByString:@"\n"];
+    [self placeTestLabel];
+}
+
+/// Puts the test label at the top left, inside the safe area.
+- (void)placeTestLabel {
+    if (!_testLabel) return;
+    [_testLabel sizeToFit];
+    UIEdgeInsets safe = self.safeAreaInsets;
+    CGRect frame = _testLabel.frame;
+    frame.origin = CGPointMake(safe.left + 4, safe.top + 4);
+    _testLabel.frame = frame;
+    [self bringSubviewToFront:_testLabel];
+}
+
+- (void)safeAreaInsetsDidChange {
+    [super safeAreaInsetsDidChange];
+    [self placeTestLabel];
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
+    [self placeTestLabel];
+    // In the GPU loop only the display link draws: one redraw for each tick.
+    if (_gpuLoop) return;
     _needsRender = YES;
     [self drawFrame];
+}
+
+/// Starts the GPU loop (kGpuLoopKey) when its time has come and a frame was presented: prints the
+/// console line, changes the label, and makes sure the display link runs, at kDisplayMaximumHz.
+- (void)startGpuLoopIfDueAt:(uint64_t)time {
+    if (_gpuLoop || _gpuLoopAfter <= 0 || !_lastRenderOK || (double)time < _gpuLoopAfter * 1000.0) return;
+    _gpuLoop = YES;
+    fprintf(stderr, "{\"bubblepopGpuLoop\":\"start\",\"afterSeconds\":%g}\n", _gpuLoopAfter);
+    [self updateTestLabel];
+    [self endIdle];
+    if (!_displayLink) {
+        _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayFrame:)];
+        _lastTickTimestamp = 0;
+        [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    }
+    _displayLink.preferredFrameRateRange =
+        CAFrameRateRangeMake(kDisplayMinimumHz, kDisplayMaximumHz, kDisplayMaximumHz);
+    [self resetPeriod];
+}
+
+/// One tick of the GPU loop: no turn, no engine call, no idle rule; the last scene is drawn again.
+/// The record keeps its fields: turns 0, engineMsMean 0, presentationMsMean 0.
+- (void)drawGpuLoopFrameWidth:(uint32_t)width height:(uint32_t)height {
+    CFTimeInterval frameStart = CACurrentMediaTime();
+    int32_t result = bpk_view_redraw(_host);
+    [self recordFrameFrom:frameStart presented:frameStart width:width height:height];
+    _lastRenderOK = result > 0;
 }
 
 static NSString *jsonString(NSDictionary *request) {
@@ -259,6 +354,8 @@ static NSString *jsonString(NSDictionary *request) {
 /// (which a page needs to start an AudioContext, unless the start request has
 /// dangerouslyPermitAudio).
 - (void)pointer:(NSArray *)steps phase:(NSString *)phase at:(CGPoint)point {
+    // The GPU loop (kGpuLoopKey) runs no script turn, touch turns included.
+    if (_gpuLoop) return;
     if (!_host || !_scriptSession) {
         fprintf(stderr, "{\"bubblepopTouch\":\"%s\",\"dropped\":\"%s\"}\n", phase.UTF8String,
             _host ? "no script session" : "no host");
@@ -407,6 +504,12 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
     uint32_t width = (uint32_t)ceil(bounds.width * scale);
     uint32_t height = (uint32_t)ceil(bounds.height * scale);
     uint32_t zoomUnit = (uint32_t)lround(scale * 100.0);
+    [self startGpuLoopIfDueAt:bpk_view_elapsed(_host)];
+    if (_gpuLoop) {
+        // The drawable keeps the size of the last scene: the surface is configured for it.
+        [self drawGpuLoopFrameWidth:_lastWidth height:_lastHeight];
+        return;
+    }
     if (!_reportedView) {
         _reportedView = YES;
         UIEdgeInsets w = self.window.safeAreaInsets;
@@ -553,6 +656,7 @@ static double median(double *values, int count) {
         _statGpuCounts[i] = written > kSplitGpuCounts + i ? split[kSplitGpuCounts + i] : 0;
     for (uint32_t i = 0; i < kGpuRejectKinds; i++)
         _statGpuRejects[i] = written > kSplitGpuRejects + i ? split[kSplitGpuRejects + i] : 0;
+    _statGpuPassOrderMs = written > kSplitGpuOrderMs ? split[kSplitGpuOrderMs] : 0;
     [self reportShaderTest];
     _statRenders++;
     [self flushRecordAt:end width:width height:height];
@@ -567,7 +671,7 @@ static double median(double *values, int count) {
 ///  "gpuPassMs":g,"gpuPassChosen":..,"gpuPassSamples":..,"gpuPassRejects":..,"gpuPassMapFailures":..,
 ///  "gpuPassRejectZero":..,"gpuPassRejectMax":..,"gpuPassRejectOrder":..,
 ///  "tickMsMedian":i,"displayHz":z,"cpuMs":c,"cpuShare":q,"thermal":"..","lowPower":l,"scale":x,
-///  "shaderTest":".."}.
+///  "shaderTest":"..","gpuLoop":l,"gpuPassOrderMs":o}.
 /// - bubblepopFrames: render calls with a frame time in the period (at most 512). seconds: length
 ///   of the period. fps: bubblepopFrames / seconds.
 /// - frameMsMedian, frameMsMax (ms): frame time, as in recordFrameFrom:. presentationMsMean (ms):
@@ -598,6 +702,12 @@ static double median(double *values, int count) {
 /// - shaderTest: the name of the test shader change that the GPU runs (kShaderTestKey), or "none"
 ///   when there is no option or the change was not applied. A record with a name is not a record
 ///   of the product.
+/// - gpuLoop: true when the frames of the period are redraws of one scene (kGpuLoopKey): no turn
+///   and no engine call, so turns, engineMsMean and presentationMsMean are 0; fps and tickMsMedian
+///   give the redraw rate, set by the larger of the GPU pass time and the display interval. Not a
+///   frame rate of the product. false otherwise.
+/// - gpuPassOrderMs (ms): begin minus end of the last timer sample rejected because end was before
+///   begin (gpuPassRejectOrder); 0 when there is none.
 /// When a period has no frame, the frame fields are 0.
 - (void)flushRecordAt:(CFTimeInterval)now width:(uint32_t)width height:(uint32_t)height {
     [self beginPeriodIfNeededAt:now];
@@ -626,7 +736,7 @@ static double median(double *values, int count) {
         "\"gpuPassRejectZero\":%.0f,\"gpuPassRejectMax\":%.0f,\"gpuPassRejectOrder\":%.0f,"
         "\"tickMsMedian\":%.2f,\"displayHz\":%ld,"
         "\"cpuMs\":%.1f,\"cpuShare\":%.2f,\"thermal\":\"%s\",\"lowPower\":%s,\"scale\":%.2f,"
-        "\"shaderTest\":\"%s\"}\n",
+        "\"shaderTest\":\"%s\",\"gpuLoop\":%s,\"gpuPassOrderMs\":%.3f}\n",
         _statCount, seconds, _statCount / seconds, frameMedian, frameMax,
         _statPresentMs / perFrame, _statRenderMs / perFrame, (unsigned long)_animated.count,
         width, height, _statTicks, _statRenders, _statTurns, _statSkipped,
@@ -637,7 +747,8 @@ static double median(double *values, int count) {
         (long)self.window.screen.maximumFramesPerSecond,
         cpuMs, cpuMs / (seconds * 1000.0), thermalName(),
         [NSProcessInfo.processInfo isLowPowerModeEnabled] ? "true" : "false", _lastScale,
-        _shaderTestState == 1 ? _shaderTest.UTF8String : "none");
+        _shaderTestState == 1 ? _shaderTest.UTF8String : "none",
+        _gpuLoop ? "true" : "false", _statGpuPassOrderMs);
     [self resetPeriod];
     _statStart = now;
     _statCpuStartMs = cpuNow;

@@ -68,7 +68,7 @@ impl Engine {
 }
 
 /// The number of values that `bpk_view_timing` can write.
-const TIMING_VALUES: usize = 18;
+const TIMING_VALUES: usize = 19;
 
 struct ViewHost {
     session: *mut c_void,
@@ -238,35 +238,32 @@ unsafe fn render_frame(
         gpu.shader_test = view.shader_test;
         let presented = gpu.present(&engine, scene);
         let split = gpu.last_timing;
-        // The array type has TIMING_VALUES entries, so a missing or extra value is a
-        // compile error, not a short copy.
-        let stages: [f64; TIMING_VALUES - 2] = [
-            split.plan_ms, split.upload_ms, split.acquire_ms, split.encode_ms,
-            split.submit_ms, split.present_ms, split.data_bytes, split.tile_bytes,
-            split.gpu_pass_ms, split.gpu_pass_chosen, split.gpu_pass_samples,
-            split.gpu_pass_rejects, split.gpu_pass_map_failures,
-            split.gpu_pass_reject_zero, split.gpu_pass_reject_max, split.gpu_pass_reject_order,
-        ];
-        view.timing[2..].copy_from_slice(&stages);
+        set_gpu_timing(&mut view.timing, &split);
         presented
     })();
     unsafe { web_render_free(packet_pointer.cast()) };
     result
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn bpk_view_render(
-    view: &mut ViewHost,
-    layer: *mut c_void,
-    html: *const c_char,
-    request: *const c_char,
-    width: u32,
-    height: u32,
-    animating: *mut u8,
-) -> i32 {
-    match catch_unwind(AssertUnwindSafe(|| unsafe {
-        render_frame(view, layer, html, request, width, height, animating)
-    })) {
+/// Writes the GPU stages of `split` to `timing[2..]` (all but engine and decode).
+fn set_gpu_timing(timing: &mut [f64; TIMING_VALUES], split: &gpu::FrameTiming) {
+    // The array type has TIMING_VALUES entries, so a missing or extra value is a
+    // compile error, not a short copy.
+    let stages: [f64; TIMING_VALUES - 2] = [
+        split.plan_ms, split.upload_ms, split.acquire_ms, split.encode_ms,
+        split.submit_ms, split.present_ms, split.data_bytes, split.tile_bytes,
+        split.gpu_pass_ms, split.gpu_pass_chosen, split.gpu_pass_samples,
+        split.gpu_pass_rejects, split.gpu_pass_map_failures,
+        split.gpu_pass_reject_zero, split.gpu_pass_reject_max, split.gpu_pass_reject_order,
+        split.gpu_pass_order_ms,
+    ];
+    timing[2..].copy_from_slice(&stages);
+}
+
+/// Reports a frame result once per distinct message (`last_error`) and maps it to the
+/// return value of `bpk_view_render` and `bpk_view_redraw`.
+fn frame_status(view: &mut ViewHost, outcome: std::thread::Result<Result<bool>>) -> i32 {
+    match outcome {
         Ok(Ok(true)) => { view.last_error = None; 1 },
         Ok(Ok(false)) => { view.last_error = None; 0 },
         Ok(Err(error)) => {
@@ -287,14 +284,53 @@ unsafe extern "C" fn bpk_view_render(
     }
 }
 
-/// Writes the time split of the last bpk_view_render call, in milliseconds, in this order:
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_render(
+    view: &mut ViewHost,
+    layer: *mut c_void,
+    html: *const c_char,
+    request: *const c_char,
+    width: u32,
+    height: u32,
+    animating: *mut u8,
+) -> i32 {
+    let outcome = catch_unwind(AssertUnwindSafe(|| unsafe {
+        render_frame(view, layer, html, request, width, height, animating)
+    }));
+    frame_status(view, outcome)
+}
+
+/// Test only (`-BubblePopGpuLoop`): draws the last scene of `bpk_view_render` again from
+/// the GPU buffers, pipeline and bind group that the host holds, and presents it
+/// (`gpu::Gpu::redraw`). No engine call and no upload. Returns 1 when a frame was presented,
+/// 0 when the surface gave no drawable (outdated, occluded, timeout), -1 on an error (no
+/// scene drawn yet included). `bpk_view_timing` then gives engine 0, decode 0, upload 0 and
+/// the measured plan (error scope only), acquire, encode, submit and present times.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_redraw(view: &mut ViewHost) -> i32 {
+    view.timing = [0.0; TIMING_VALUES];
+    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<bool> {
+        let gpu = view.gpu.as_mut().ok_or("no scene to redraw")?;
+        gpu.shader_test = view.shader_test;
+        let presented = gpu.redraw();
+        let split = gpu.last_timing;
+        set_gpu_timing(&mut view.timing, &split);
+        presented
+    }));
+    frame_status(view, outcome)
+}
+
+/// Writes the time split of the last bpk_view_render or bpk_view_redraw call, in milliseconds,
+/// in this order:
 /// engine, decode, plan, upload, acquire, encode, submit, present, dataBytes, tileBytes, gpuPass,
 /// gpuPassChosen, gpuPassSamples, gpuPassRejects, gpuPassMapFailures, gpuPassRejectZero,
-/// gpuPassRejectMax, gpuPassRejectOrder.
+/// gpuPassRejectMax, gpuPassRejectOrder, gpuPassOrderMs.
 /// dataBytes and tileBytes are byte counts, not milliseconds. A stage that the call did not reach
-/// is 0. gpuPass is the GPU time of the render pass of the last valid sample, or -1
-/// (`gpu::FrameTiming::gpu_pass_ms`). The last seven are counts since start
-/// (`gpu::PassTimerCounts`); gpuPassRejects is the sum of the last three.
+/// is 0. gpuPassOrderMs is begin minus end (ms) of the last sample rejected for end before begin,
+/// or 0 (`gpu::order_ms`). gpuPass is the GPU time of the render pass of the last valid sample, or -1
+/// (`gpu::FrameTiming::gpu_pass_ms`). gpuPassChosen to gpuPassRejectOrder are counts since start
+/// (`gpu::PassTimerCounts`); gpuPassRejects is the sum of
+/// gpuPassRejectZero, gpuPassRejectMax and gpuPassRejectOrder.
 /// The stages are defined on `gpu::FrameTiming`; engine is `web_session_call_bin`, decode is
 /// `decode_packet` and `scene_from_frame`. Returns the number of values written: the smaller of
 /// `count` and the number of values this library has, or 0 when `out` is null.
