@@ -605,9 +605,12 @@ def build_info(ctx):
         sdk_version = r.stdout.strip() or "unknown"
         r = subprocess.run([ctx.prefix() + "/bin/lean", "--version"], capture_output=True, text=True)
         lean_version = r.stdout.strip() or "unknown"
+    # A build tree that is not a git checkout (tools/ios/phone.sh writes the files of one commit
+    # into a plain directory) names its commit in BUBBLEPOP_SOURCE_COMMIT.
+    given = ctx.env.get("BUBBLEPOP_SOURCE_COMMIT")
     return {
-        "sourceCommit": git("rev-parse", "HEAD"),
-        "sourceDirty": bool(git("status", "--porcelain", "--untracked-files=no")),
+        "sourceCommit": given or git("rev-parse", "HEAD"),
+        "sourceDirty": "unknown" if given else bool(git("status", "--porcelain", "--untracked-files=no")),
         "toolchain": ctx.lean_tag(),
         "leanVersion": lean_version,
         "sdk": ctx.sdk,
@@ -664,11 +667,15 @@ def step_inputs(ctx):
         "BUBBLEPOP_LIBUV": ctx.libuv_archive(),
         "BUBBLEPOP_RUST_TARGET": ctx.rust_target,
     })
+    view_host = ctx.env.get("BUBBLEPOP_VIEW_HOST_MANIFEST")
     cmd = [os.path.join(HERE, "signing", "prepare-inputs.sh"), out]
     if ctx.print_only:
         print("# env: " + " ".join("%s=%s" % (k, shq(env[k])) for k in sorted(env) if k.startswith("BUBBLEPOP_")
                                    and k in ("BUBBLEPOP_RENDERER", "BUBBLEPOP_STD_TIME", "BUBBLEPOP_LEAN_CORE",
                                              "BUBBLEPOP_LEAN_RT", "BUBBLEPOP_LIBUV", "BUBBLEPOP_RUST_TARGET")))
+        print("# view host: %s; cargo target directory: %s" % (
+            view_host or os.path.join(HERE, "view-host", "Cargo.toml"),
+            ctx.env.get("CARGO_TARGET_DIR") or out + "/cargo-target"))
         print(fmt(cmd))
         print("# write %s/build-info.json" % out)
         return
@@ -712,7 +719,9 @@ def need_device(ctx):
 
 def step_install(ctx):
     dev = need_device(ctx)
-    run_cmd(ctx, ["xcrun", "devicectl", "device", "install", "app", "--device", dev, app_path(ctx)])
+    # BUBBLEPOP_APP: another .app to install (tools/ios/phone.sh installs a kept copy).
+    app = ctx.env.get("BUBBLEPOP_APP") or app_path(ctx)
+    run_cmd(ctx, ["xcrun", "devicectl", "device", "install", "app", "--device", dev, app])
 
 
 def step_console(ctx, seconds):

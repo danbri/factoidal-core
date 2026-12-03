@@ -1,0 +1,457 @@
+#!/usr/bin/env python3
+"""Linux test of tools/ios/phone.sh. No Xcode, no phone, no network, no Lean build.
+
+A temporary git repository with two commits serves `review` and `apply`; a fake `xcrun` on PATH
+serves `lockstate` and `run`; the other subcommands are checked in --print-commands mode against
+the command lines they must print. Prints "N pass, M fail (out of T)" and exits 1 on a failure.
+"""
+import hashlib
+import importlib.util
+import json
+import os
+import shlex
+import stat
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
+SCRIPT = os.path.join(HERE, "phone.sh")
+DEVICE = "00008110-0011223344556677"   # a made-up id, for the masking checks
+RESULTS = []
+
+
+def check(name, ok, detail=""):
+    ok = bool(ok)
+    RESULTS.append(ok)
+    print(("PASS " if ok else "FAIL ") + name + ("" if ok else "  " + str(detail)[:3000]))
+
+
+def load_lib():
+    spec = importlib.util.spec_from_file_location("phone_lib", os.path.join(HERE, "phone_lib.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def run(args, env_extra=None, path_prefix=None):
+    env = dict(os.environ)
+    for k in list(env):
+        if k.startswith("BUBBLEPOP_") or k == "CARGO_TARGET_DIR":
+            del env[k]
+    env.update(env_extra or {})
+    if path_prefix:
+        env["PATH"] = path_prefix + os.pathsep + env["PATH"]
+    r = subprocess.run([SCRIPT] + args, capture_output=True, text=True, env=env)
+    return r.returncode, r.stdout, r.stderr
+
+
+def git(repo, *args, out=False):
+    r = subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=test",
+                        "-c", "commit.gpgsign=false"] + list(args), capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError("git %s: %s" % (" ".join(args), r.stderr))
+    return r.stdout.strip() if out else None
+
+
+def write(root, rel, text, mode=0o644):
+    p = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w") as f:
+        f.write(text)
+    os.chmod(p, mode)
+
+
+HOST_FILES = {
+    "tools/ios/BubblePopView.m": "// view\n", "tools/ios/BubblePopView.h": "// header\n",
+    "tools/ios/Probe.m": "// probe\n", "tools/ios/signing/Info.plist": "<plist/>\n",
+    "tools/ios/frame-record.py": "# reader\n", "tools/ios/test_frame_record.py": "# test\n",
+    "tools/ios/pages/foafnaut-ident-sound-noconv.html": "<html>page</html>\n",
+    "tools/ios/view-host/Cargo.toml": '[package]\nname="h"\n[dependencies]\nl = { path = "../wd-listener" }\n',
+    "tools/ios/view-host/Cargo.lock": "# lock\n",
+    "tools/ios/view-host/src/lib.rs": ('// mod commented;\n'
+                                       '#[path = "../../../../labs/demos/foafnaut/native-desktop/src/gpu.rs"]\n'
+                                       'mod gpu;\n#[path = "../../../../labs/demos/foafnaut/native-desktop/src/layers.rs"]\n'
+                                       'mod layers;\nmod helper;\n'),
+    "tools/ios/view-host/src/helper.rs": "pub fn f() {}\n",
+    "tools/ios/wd-listener/Cargo.toml": '[package]\nname="l"\n',
+    "tools/ios/wd-listener/Cargo.lock": "# lock\n",
+    "tools/ios/wd-listener/src/lib.rs": "pub fn g() {}\n",
+    "labs/demos/foafnaut/native-desktop/src/gpu.rs": 'const X: &str = include_str!("../tests/fixtures/a.wgsl");\n'
+                                                     'const Y: &str = include_str!("../tests/fixtures/absent.wgsl");\n',
+    "labs/demos/foafnaut/native-desktop/src/layers.rs": "// layers\n",
+    "labs/demos/foafnaut/native-desktop/tests/fixtures/a.wgsl": "// wgsl\n",
+}
+
+
+def make_repos(root):
+    """origin (two commits on branch `feature`), a clone REPO, and TREE holding commit 1."""
+    origin, repo, tree = (os.path.join(root, n) for n in ("origin", "repo", "tree"))
+    os.makedirs(origin)
+    git(origin, "init", "-q", "-b", "main")
+    files1 = {"tools/a.txt": "a1\n", "tools/same.txt": "s1\n", "tools/held.txt": "h1\nline2\n",
+              "tools/gone.txt": "g1\n", "formal/lean4/X.lean": "x1\n", "labs/demos/foafnaut/y.sh": "y1\n",
+              "docs/outside.md": "o1\n"}
+    for k, v in files1.items():
+        write(origin, k, v)
+    git(origin, "add", "-A")
+    git(origin, "commit", "-q", "-m", "one")
+    c1 = git(origin, "rev-parse", "HEAD", out=True)
+    subprocess.run(["git", "clone", "-q", origin, repo], check=True, capture_output=True)
+    os.makedirs(tree)
+    a = subprocess.run(["git", "-C", repo, "archive", c1], capture_output=True, check=True)
+    subprocess.run(["tar", "-x", "-C", tree], input=a.stdout, check=True)
+    git(origin, "checkout", "-q", "-b", "feature")
+    write(origin, "tools/a.txt", "a2\n")
+    write(origin, "tools/same.txt", "s2\n")
+    write(origin, "tools/held.txt", "h2\nline2\n")
+    os.remove(os.path.join(origin, "tools/gone.txt"))
+    write(origin, "tools/new-tool.sh", "#!/bin/sh\necho new\n", 0o755)
+    write(origin, "tools/CLAUDE.md", "instructions\n")
+    write(origin, "tools/sub/AGENTS.md", "instructions\n")
+    write(origin, "tools/.claude/settings.json", "{}\n")
+    write(origin, "formal/lean4/X.lean", "x2\n")
+    write(origin, "docs/outside.md", "o2\n")
+    for k, v in HOST_FILES.items():
+        write(origin, k, v)
+    git(origin, "add", "-A")
+    git(origin, "commit", "-q", "-m", "two")
+    c2 = git(origin, "rev-parse", "HEAD", out=True)
+    # TREE: same.txt already holds the new text; held.txt has a local change.
+    write(tree, "tools/same.txt", "s2\n")
+    write(tree, "tools/held.txt", "h1 local\nline2\n")
+    return origin, repo, tree, c1, c2
+
+
+def fake_xcrun(bindir):
+    """xcrun that answers devicectl lockState and process launch like the real tool, roughly."""
+    os.makedirs(bindir)
+    script = r'''#!/usr/bin/env python3
+import json, os, sys, time
+a = sys.argv[1:]
+dev = a[a.index("--device") + 1] if "--device" in a else "?"
+if a[:4] == ["devicectl", "device", "info", "lockState"]:
+    locked = os.environ.get("FAKE_LOCKED") == "1"
+    j = a[a.index("--json-output") + 1]
+    json.dump({"result": {"passcodeRequired": locked, "unlockedSinceBoot": True}}, open(j, "w"))
+    print("Lock state of %s:" % dev)
+    print("  passcodeRequired: %s" % ("true" if locked else "false"))
+    sys.exit(0)
+if a[:4] == ["devicectl", "device", "process", "launch"]:
+    print("Launched application on device %s" % dev, flush=True)
+    for t in range(3):
+        print(json.dumps({"bubblepopFrames": 30, "seconds": t + 1, "fps": 30.0}), flush=True)
+    print("render failed once on %s" % dev, flush=True)
+    time.sleep(float(os.environ.get("FAKE_RUN_SECONDS", "30")))
+    sys.exit(0)
+print("fake xcrun: unexpected %s" % a, file=sys.stderr)
+sys.exit(9)
+'''
+    p = os.path.join(bindir, "xcrun")
+    with open(p, "w") as f:
+        f.write(script)
+    os.chmod(p, 0o755)
+    return bindir
+
+
+def test_review_apply(root, lib):
+    origin, repo, tree, c1, c2 = make_repos(root)
+    work = os.path.join(root, "work")
+    env = {"BUBBLEPOP_PHONE_WORK": work, "BUBBLEPOP_PHONE_REPO": repo, "BUBBLEPOP_PHONE_TREE": tree}
+    out_dir = os.path.join(work, "out")
+
+    rc, out, err = run(["apply", c2, "--base", c1], env)
+    check("apply before review is refused", rc != 0 and "no review" in out, out + err)
+
+    rc, out, err = run(["review", "feature"], env)
+    check("review exits 0", rc == 0, out + err)
+    check("review prints the full commit id", "sha=%s" % c2 in out, out)
+    diff = os.path.join(out_dir, "review", c2 + ".diff")
+    check("review saves the full raw diff", os.path.isfile(diff) and "tools/a.txt" in open(diff).read(), diff)
+    check("review prints the counts", "mode-160000 lines=0 quoted names=0" in out and "paths=" in out, out)
+    instr = out.split("--- agent-instruction and git-control paths")[1] if "--- agent-instruction" in out else ""
+    check("review prints the instruction paths in full",
+          "tools/CLAUDE.md" in instr and "tools/sub/AGENTS.md" in instr and "tools/.claude/settings.json" in instr
+          and "tools/a.txt" not in instr, instr)
+    check("review ends with its marker", out.rstrip().endswith("PHONE_REVIEW_DONE rc=0"), out)
+    logs = os.listdir(os.path.join(out_dir, "logs"))
+    check("review writes a log file", any(n.startswith("review-") for n in logs), logs)
+
+    rc, out, err = run(["apply", "feature", "--base", c1], env)
+    check("apply refuses a branch name", rc != 0 and "40-character" in out, out + err)
+    rc, out, err = run(["apply", c2[:12], "--base", c1], env)
+    check("apply refuses a short id", rc != 0 and "40-character" in out, out + err)
+    rc, out, err = run(["apply", c2], env)
+    check("apply with no recorded base asks for --base", rc != 0 and "--base" in out, out + err)
+
+    rc, out, err = run(["apply", c2, "--base", c1], env)
+    check("apply exits 0", rc == 0, out + err)
+    check("apply counts written, same, held",
+          "written=%d same=1 held=1 skipped=3 deleted=1 forced=0" % (3 + len(HOST_FILES)) in out, out)
+    t = lambda p: open(os.path.join(tree, p)).read()
+    check("written: a changed file", t("tools/a.txt") == "a2\n" and t("formal/lean4/X.lean") == "x2\n")
+    check("held: the local change stays", t("tools/held.txt") == "h1 local\nline2\n" and "HELD tools/held.txt" in out, out)
+    check("deleted: the file stays in TREE", os.path.exists(os.path.join(tree, "tools/gone.txt")))
+    check("skipped: instruction files not written",
+          not os.path.exists(os.path.join(tree, "tools/CLAUDE.md"))
+          and not os.path.exists(os.path.join(tree, "tools/sub/AGENTS.md"))
+          and not os.path.exists(os.path.join(tree, "tools/.claude")) and "SKIP tools/CLAUDE.md" in out, out)
+    check("paths outside formal/lean4, labs/demos/foafnaut, tools are not written",
+          t("docs/outside.md") == "o1\n")
+    mode = os.stat(os.path.join(tree, "tools/new-tool.sh")).st_mode
+    check("executable bit of a 100755 file", mode & stat.S_IXUSR, oct(mode))
+    check("host files arrive under tools/ and labs/", os.path.exists(os.path.join(tree, "tools/ios/view-host/src/lib.rs")))
+    base = json.load(open(os.path.join(work, "state", "tree-base.json")))
+    check("apply records the new base", base.get("base") == c2, base)
+
+    rc, out, err = run(["apply", c2, "--base", c1, "--force-local"], env)
+    check("force: the held file is replaced", rc == 0 and t("tools/held.txt") == "h2\nline2\n" and "FORCED" in out, out)
+    backups = []
+    for dp, _d, fs in os.walk(os.path.join(out_dir, "apply-backup")):
+        backups += [os.path.join(dp, f) for f in fs]
+    check("force: a backup of the local file is kept",
+          any(open(b).read() == "h1 local\nline2\n" for b in backups), backups)
+    rc, out, err = run(["apply", c2], env)
+    check("apply again from the recorded base: nothing to write", rc == 0 and "written=0" in out, out)
+    return repo, c1, c2, work
+
+
+def test_host(repo, c1, c2, work, tree_for_print):
+    page_sha = hashlib.sha256(HOST_FILES["tools/ios/pages/foafnaut-ident-sound-noconv.html"].encode()).hexdigest()
+    host = os.path.join(work, "host-tree")
+    cargo = os.path.join(work, "cargo-target")
+    env = {"BUBBLEPOP_PHONE_WORK": work, "BUBBLEPOP_PHONE_REPO": repo, "BUBBLEPOP_PHONE_TREE": tree_for_print}
+    rc, out, err = run(["--print-commands", "host", "--sha", c2, "--page-sha256", page_sha], env)
+    check("host --print-commands exits 0", rc == 0, out + err)
+    lines = out.splitlines()
+    want = []
+    for p in ["tools/ios/BubblePopView.m", "tools/ios/view-host/src/helper.rs",
+              "tools/ios/wd-listener/src/lib.rs", "labs/demos/foafnaut/native-desktop/src/gpu.rs",
+              "labs/demos/foafnaut/native-desktop/src/layers.rs",
+              "labs/demos/foafnaut/native-desktop/tests/fixtures/a.wgsl",
+              "tools/ios/pages/foafnaut-ident-sound-noconv.html"]:
+        want.append("git -C %s cat-file blob %s:%s > %s" % (repo, c2, p, os.path.join(host, p)))
+    missing = [w for w in want if w not in lines]
+    check("host: files of the commit, with #[path], mod, path dependency and include targets", not missing, missing)
+    check("host: an include that is not in the commit is a note, not a failure",
+          "include of labs/demos/foafnaut/native-desktop/tests/fixtures/absent.wgsl" in out
+          and "is not in the commit" in out, out)
+    check("host: a commented-out mod is not read", "commented" not in out.replace("// mod", ""), out)
+    exp = [
+        'xcrun --sdk iphoneos clang -fsyntax-only -fobjc-arc -Wall -Wextra -target arm64-apple-ios18.0 '
+        '-isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -I %s %s'
+        % (os.path.join(host, "tools/ios"), os.path.join(host, "tools/ios/BubblePopView.m")),
+        'xcrun --sdk iphoneos clang -fsyntax-only -fobjc-arc -Wall -Wextra -target arm64-apple-ios18.0 '
+        '-isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -I %s %s'
+        % (os.path.join(host, "tools/ios"), os.path.join(host, "tools/ios/Probe.m")),
+        "python3 %s" % os.path.join(host, "tools/ios/test_frame_record.py"),
+        "env CARGO_TARGET_DIR=%s cargo build --release --locked --target aarch64-apple-ios --manifest-path %s"
+        % (cargo, os.path.join(host, "tools/ios/view-host/Cargo.toml")),
+    ]
+    missing = [w for w in exp if w not in lines]
+    check("host: clang, frame-record test and cargo command lines", not missing, missing)
+    check("host --print-commands writes nothing", not os.path.exists(host))
+
+    rc, out, err = run(["--print-commands", "host", "--sha", c2, "--page-sha256", "0" * 64], env)
+    check("host stops when the page sha256 differs", rc == 3 and "not the expected" in out, out + err)
+    rc, out, err = run(["--print-commands", "host", "--sha", c1, "--page-sha256", page_sha], env)
+    check("host fails with a clear message when host files are not in the commit",
+          rc != 0 and "does not have these host files" in out and "tools/ios/view-host/Cargo.toml" in out, out)
+    rc, out, err = run(["--print-commands", "host", "--sha", "feature", "--page-sha256", page_sha], env)
+    check("host refuses a branch name", rc != 0 and "40-character" in out, out)
+
+
+def test_print_modes(root):
+    work = os.path.join(root, "pwork")
+    sha, psha = "a" * 40, "b" * 64
+    base = {"BUBBLEPOP_PHONE_WORK": work, "BUBBLEPOP_PHONE_TREE": REPO_ROOT}
+    dev = dict(base, BUBBLEPOP_DEVICE=DEVICE)
+    host = os.path.join(work, "host-tree")
+    devwork = os.path.join(work, "iphoneos")
+    bd = os.path.join(REPO_ROOT, "tools/ios/build-device.sh")
+
+    rc, out, err = run(["--print-commands", "app", "--sha", sha, "--page-sha256", psha], base)
+    lines = out.splitlines()
+    exp = [
+        "cd %s && env BUBBLEPOP_FIRST_PAGE=%s BUBBLEPOP_SOURCE_COMMIT=%s BUBBLEPOP_VIEW_HOST_MANIFEST=%s "
+        "BUBBLEPOP_WORK=%s CARGO_TARGET_DIR=%s %s --sdk iphoneos inputs app"
+        % (REPO_ROOT, os.path.join(host, "tools/ios/pages/foafnaut-ident-sound-noconv.html"), sha,
+           os.path.join(host, "tools/ios/view-host/Cargo.toml"), devwork, os.path.join(work, "cargo-target"), bd),
+        "%s %s" % (os.path.join(REPO_ROOT, "tools/ios/signing/prepare-inputs.sh"), os.path.join(devwork, "inputs")),
+        "xcodebuild -project %s -scheme BubblePopView -configuration Release -destination generic/platform=iOS "
+        "-derivedDataPath %s -allowProvisioningUpdates BUBBLEPOP_INPUTS=%s build"
+        % (os.path.join(REPO_ROOT, "tools/ios/signing/BubblePopView.xcodeproj"), os.path.join(devwork, "derived"),
+           os.path.join(devwork, "inputs")),
+    ]
+    missing = [w for w in exp if w not in lines]
+    check("app --print-commands: build-device.sh inputs app, prepare-inputs.sh, xcodebuild",
+          rc == 0 and not missing, (missing, out, err))
+    check("app --print-commands: the view host of the host tree goes to prepare-inputs",
+          "# view host: %s" % os.path.join(host, "tools/ios/view-host/Cargo.toml") in out, out)
+
+    rc, out, err = run(["--print-commands", "engine"], base)
+    check("engine --print-commands: build-device.sh runtime engine",
+          rc == 0 and ("cd %s && env BUBBLEPOP_WORK=%s %s --sdk iphoneos --jobs 6 runtime engine" % (REPO_ROOT, devwork, bd))
+          in out.splitlines(), out + err)
+
+    rc, out, err = run(["--print-commands", "install"], dev)
+    lines = out.splitlines()
+    ok = rc == 0 and any(l.startswith("ditto %s " % os.path.join(devwork, "derived/Build/Products/Release-iphoneos/BubblePopView.app"))
+                         for l in lines) \
+        and any(l.startswith("xcrun devicectl device install app --device '<id>' ") or
+                l.startswith("xcrun devicectl device install app --device <id> ") for l in lines)
+    check("install --print-commands: ditto to a kept copy, devicectl install of that copy", ok, out + err)
+    check("install --print-commands: no uninstall", "uninstall" not in out)
+    check("install --print-commands: the device id is masked", DEVICE not in out and "<id>" in out, out)
+    rc, out, err = run(["--print-commands", "install"], base)
+    check("install refuses when BUBBLEPOP_DEVICE is unset", rc != 0 and "BUBBLEPOP_DEVICE is not set" in out, out)
+
+    rc, out, err = run(["--print-commands", "run", "first", "45", "--", "-BubblePopLayers", "1"], dev)
+    console = os.path.join(work, "out", "console-first.txt")
+    exp = ("xcrun devicectl device process launch --console --terminate-existing --device <id> "
+           "org.factoidal.foafnaut.ios-view-probe -BubblePopLayers 1 > %s 2>&1" % console)
+    check("run --print-commands: lock state, then the launch line", rc == 0 and
+          any(l.startswith("xcrun devicectl device info lockState --device <id>") for l in out.splitlines())
+          and any(l.startswith(exp) for l in out.splitlines()), out + err)
+    check("run --print-commands: the reader of the console", "python3 %s %s" % (
+        os.path.join(HERE, "perf/phone-records.py"), console) in out.splitlines(), out)
+    check("run --print-commands: the device id is masked", DEVICE not in out, out)
+    rc, out, err = run(["--print-commands", "run", "first", "45", "--window"], dev)
+    check("run --window prints pull-window.sh", "%s first %s" % (os.path.join(HERE, "perf/pull-window.sh"),
+                                                                 os.path.join(work, "out")) in out, out)
+    rc, out, err = run(["--print-commands", "run", "first", "45"], base)
+    check("run refuses when BUBBLEPOP_DEVICE is unset", rc != 0 and "BUBBLEPOP_DEVICE is not set" in out, out)
+    rc, out, err = run(["run", "first", "45"], dict(base, BUBBLEPOP_PHONE_WORK=os.path.join(root, "nodev")))
+    check("run refuses when BUBBLEPOP_DEVICE is unset (real mode)", rc != 0 and "BUBBLEPOP_DEVICE is not set" in out, out)
+    for step in ("source", "review x", "apply %s" % sha, "lockstate", "wait-for f x 5"):
+        rc, out, err = run(["--print-commands"] + step.split(), dev)
+        check("%s --print-commands ends with its marker" % step.split()[0],
+              out.rstrip().splitlines()[-1].startswith("PHONE_%s_DONE rc=" % step.split()[0].upper().replace("-", "_")),
+              out + err)
+    check("--print-commands writes no file under the work directory",
+          not os.path.exists(os.path.join(work, "out")) and not os.path.exists(os.path.join(work, "state")),
+          os.listdir(work) if os.path.exists(work) else [])
+
+
+def test_real_device_steps(root):
+    bindir = fake_xcrun(os.path.join(root, "bin"))
+    work = os.path.join(root, "rwork")
+    env = {"BUBBLEPOP_PHONE_WORK": work, "BUBBLEPOP_DEVICE": DEVICE, "FAKE_RUN_SECONDS": "30"}
+    rc, out, err = run(["lockstate"], env, bindir)
+    check("lockstate (fake devicectl): unlocked, id masked",
+          rc == 0 and "LOCK_STATE unlocked" in out and DEVICE not in out and "passcodeRequired: false" in out, out + err)
+    rc, out, err = run(["lockstate"], dict(env, FAKE_LOCKED="1"), bindir)
+    check("lockstate: locked gives exit 3", rc == 3 and "LOCK_STATE locked" in out, out + err)
+    rc, out, err = run(["run", "locked", "5"], dict(env, FAKE_LOCKED="1"), bindir)
+    check("run refuses a locked phone", rc == 3 and "locked" in out
+          and not os.path.exists(os.path.join(work, "out", "console-locked.txt")), out + err)
+
+    rc, out, err = run(["run", "r1", "2", "--", "-BubblePopLayers", "1"], env, bindir)
+    console = os.path.join(work, "out", "console-r1.txt")
+    check("run: exit 124 of the time limit is the normal end", rc == 0 and "exit=124 (normal end)" in out, out + err)
+    check("run: count of bubblepopFrames records", "bubblepopFrames=3" in out, out)
+    check("run: error lines printed, id masked", "render failed once on <id>" in out and DEVICE not in out, out)
+    logs = [os.path.join(work, "out", "logs", n) for n in os.listdir(os.path.join(work, "out", "logs"))
+            if n.startswith("run-")]
+    check("run: the log file has the id masked", logs and all(DEVICE not in open(l).read() for l in logs), logs)
+    check("run: console file saved", os.path.isfile(console) and "bubblepopFrames" in open(console).read())
+    check("run: phone-records.py ran on the console", "phone-records.py" in out, out)
+    rc, out, err = run(["run", "r1", "2"], env, bindir)
+    check("run refuses a name whose console file exists", rc != 0 and "exists" in out, out)
+
+    lst = os.path.join(root, "runs.txt")
+    with open(lst, "w") as f:
+        f.write("# two runs\nrA 1 -BubblePopRenderScale 2\n\nrB 1\n")
+    rc, out, err = run(["runs", lst], env, bindir)
+    check("runs: two runs in order", rc == 0 and out.find("run rA exit=") < out.find("run rB exit=")
+          and out.find("run rA exit=") >= 0, out + err)
+
+    log = os.path.join(root, "w.log")
+    with open(log, "w") as f:
+        f.write("one\nPHONE_ENGINE_DONE rc=0\n")
+    rc, out, err = run(["wait-for", log, r"PHONE_ENGINE_DONE rc=\d+", "5", "--interval", "0.1"], env)
+    check("wait-for finds the marker", rc == 0 and "found: PHONE_ENGINE_DONE rc=0" in out, out + err)
+    rc, out, err = run(["wait-for", log, "NEVER", "1", "--interval", "0.2"], env)
+    check("wait-for ends with exit 1 after its time", rc == 1 and "not found" in out, out + err)
+
+
+def test_env_file(root):
+    rc, out, err = run(["--print-commands", "engine"], {"BUBBLEPOP_PHONE_ENV": os.path.join(REPO_ROOT, "README.md")})
+    check("an environment file inside the repository is refused", rc != 0 and "outside the repository" in err, err)
+    envf = os.path.join(root, "phone.env")
+    with open(envf, "w") as f:
+        f.write("# local\nexport BUBBLEPOP_JOBS=3\nBUBBLEPOP_PHONE_TREE='%s'\n" % REPO_ROOT)
+    rc, out, err = run(["--print-commands", "engine"], {"BUBBLEPOP_PHONE_ENV": envf,
+                                                        "BUBBLEPOP_PHONE_WORK": os.path.join(root, "e")})
+    check("an environment file outside the repository is read", rc == 0 and "--jobs 3" in out, out + err)
+    rc, out, err = run(["--print-commands", "engine"], {"BUBBLEPOP_PHONE_ENV": envf, "BUBBLEPOP_JOBS": "5",
+                                                        "BUBBLEPOP_PHONE_WORK": os.path.join(root, "e")})
+    check("the environment wins over the file", rc == 0 and "--jobs 5" in out, out + err)
+    with open(envf, "w") as f:
+        f.write("PATH=/x\n")
+    rc, out, err = run(["--print-commands", "engine"], {"BUBBLEPOP_PHONE_ENV": envf})
+    check("the environment file sets only BUBBLEPOP_* and CARGO_TARGET_DIR", rc != 0 and "only BUBBLEPOP_" in err, err)
+
+
+FAKE_BWR = '''#!/usr/bin/env bash
+set -euo pipefail
+LAB=$(cd "$(dirname "$0")" && pwd)
+echo build
+for module in A B; do
+  lean -R "$LAB" -o "$BUILD/olean/$module.olean" -c "$BUILD/ir/$module.c" "$LAB/$module.lean"
+done
+for check in WebRenderTests WebRenderFontRequestsTests; do
+  lean -R "$LAB" "$LAB/$check.lean"
+done
+lean -R "$LAB" "$LAB/WebRenderCurveTests.lean"
+lean -R "$LAB" "$LAB/IncrementalProofs.lean"
+lean -R "$LAB" -c "$BUILD/ir/WebRenderCLI.c" "$LAB/WebRenderCLI.lean"
+echo done-building
+'''
+
+
+def test_strip(lib, root):
+    text, removed = lib.strip_test_lines(FAKE_BWR, "/lab dir")
+    check("source: test lines removed (loop of 3 lines and 2 single lines)", removed == 5, removed)
+    check("source: the loop and the single test lines are gone",
+          "WebRenderTests" not in text and "WebRenderCurveTests" not in text and "IncrementalProofs" not in text, text)
+    check("source: module compiles, the CLI line and other lines stay",
+          '-c "$BUILD/ir/$module.c"' in text and "WebRenderCLI.c" in text and "echo done-building" in text
+          and "for module in A B; do" in text and text.count("done") == 2, text)
+    check("source: LAB names the lab directory", "LAB='/lab dir'" in text, text)
+    try:
+        lib.strip_test_lines(FAKE_BWR.replace("for check in WebRenderTests", "for c in Other"), "/l")
+        check("source: a script without the test loop is refused", False)
+    except lib.Fail:
+        check("source: a script without the test loop is refused", True)
+    real = os.path.join(REPO_ROOT, "labs/demos/foafnaut/build-web-render.sh")
+    text, removed = lib.strip_test_lines(open(real).read(), "/lab")
+    check("source: the build-web-render.sh of this checkout is accepted (%d lines removed)" % removed,
+          removed > 5 and "WebRenderTests" not in text and "WebRenderCLI.c" in text)
+    p = os.path.join(root, "copy.sh")
+    with open(p, "w") as f:
+        f.write(text)
+    r = subprocess.run(["bash", "-n", p], capture_output=True, text=True)
+    check("source: the copy is valid bash (bash -n)", r.returncode == 0, r.stderr)
+
+
+def main():
+    lib = load_lib()
+    with tempfile.TemporaryDirectory() as root:
+        ra = os.path.join(root, "ra")
+        os.makedirs(ra)
+        repo, c1, c2, _work = test_review_apply(ra, lib)
+        test_host(repo, c1, c2, os.path.join(root, "hostwork"), REPO_ROOT)
+        test_print_modes(root)
+        test_real_device_steps(root)
+        test_env_file(root)
+        test_strip(lib, root)
+    passed = sum(RESULTS)
+    failed = len(RESULTS) - passed
+    print("%d pass, %d fail (out of %d)" % (passed, failed, len(RESULTS)))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
