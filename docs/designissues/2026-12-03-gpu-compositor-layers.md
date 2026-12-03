@@ -597,3 +597,36 @@ choice). The bindings and the WGSL of 9.6 do not change.
 `bpk_view_render` returns `2` for a reply with `compositeSame: true`: the frame is the same and
 the host made no submit. `BubblePopView` counts it as `compositeSameFrames`, not as a frame
 shown. The codes `1`, `0` and `-1` do not change.
+
+## 10. Stage 2: what the reply needs for an animated opacity of a layer
+
+Stage 1 gives the fallback `opacity-layer` when an animated opacity value is below 1, and
+`non-slot-value-changed` when an animated opacity that is not a slot changes the layout serial.
+On the ident page at scale 3 the dump of commit 80eef816f shows 20 animated opacity values that
+are not slots; no node with one of them is a layer (`layerName` is null in `notSlots`). The
+opacity slot of the compositor agent (after A5) must use the contract of section 9, not a second
+one. The rules below are what the engine and the host need for it.
+
+1. **Value source.** An opacity slot arrives in the same `values` table as a transform slot, keyed
+   by the node name, with `(transform?, opacity?)`. A change of a slot value does not change the
+   layout serial. If it changes the serial, the engine gives `non-slot-value-changed` and no
+   composite frame is possible.
+2. **Layer boundary.** A node with an opacity slot is a layer. `WebLayerCount.isLayer` and
+   `Layers.split` treat it as a layer boundary, as they do for a node with a transform slot. Its
+   raster is made at opacity 1.
+3. **Leaf layer (no child layers).** No new wire field. The opacity goes in word 8 of the op
+   (section 9.6): the product of the slot opacity and the static opacities of its ancestors. A
+   raster stays valid when only the opacity changes (`Layers.valid` does not read the opacity).
+   A change of word 8 makes `compositeSame` false; it makes no new raster.
+4. **Opacity 0.** The engine sends no op for the layer, but it keeps the raster in `held` and does
+   not put its id in `release`. A fade-in then needs no new raster. The host does not change.
+5. **Layer with child layers and an opacity in (0, 1).** Group opacity is not the same as the
+   opacity on each child, where children overlap. This needs an isolation group: draw the
+   children into an intermediate texture, then draw that texture with the opacity. Op kind 2
+   (reserved in 9.6) is for it: proposed `2` = begin group (words 10 to 13: the group's target
+   rectangle), `3` = end group (word 8: opacity). Until the host has kinds 2 and 3, the engine
+   gives `isolation` for such a frame.
+6. **Fallback table.** When rules 1 to 4 are in the engine, `opacity-layer` is given only for
+   rule 5 cases, and section 9.7 changes in the same landing.
+7. **Check.** The CPU compare of section 9 (`replay-frame-loop.py --composite-check-at`) runs on
+   a page whose fade has an opacity slot, at times inside the fade.
