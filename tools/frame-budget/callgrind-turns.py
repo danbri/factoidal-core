@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The process that tools/frame-budget.py runs under callgrind to count the instructions of
 presentation turns (the script session turn that BubblePopView sends when the clock reaches
-`nextWake`; tools/ios/replay-frame-loop.py sends the same request).
+`nextWake`, with `compositor: true`; tools/ios/replay-frame-loop.py sends the same request).
 
 usage: callgrind-turns.py LIB HTML WIDTH HEIGHT ZOOM ADVANCE STEP CALLS
 It starts a script session, runs one turn of ADVANCE milliseconds (to bring the page clock near
@@ -40,7 +40,7 @@ if script is None:
 
 def turn(ms):
     return call(b"", {"op": "scriptSession", "action": "presentation", "session": script,
-                      "ms": ms, "full": True, "zoomUnit": zoom})
+                      "ms": ms, "full": True, "zoomUnit": zoom, "compositor": True})
 
 
 turn(advance)
