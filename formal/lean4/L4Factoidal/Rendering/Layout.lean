@@ -2322,18 +2322,30 @@ private def append (a b : Result) : Result :=
    pending := a.pending ++ b.pending, baseline := a.baseline <|> b.baseline,
    lastBaseline := b.lastBaseline <|> a.lastBaseline, work := a.work+b.work, rough := a.rough || b.rough}
 
+/-- The point of the border box `x y w h` that `transform-origin` names (CSS Transforms 1 §6). -/
+private def originPoint (s : Computed) (x y w h : Float) : Float × Float :=
+  let (ox,ofWidth,oy,ofHeight) := s.pos.transformOrigin
+  (x+ox+ofWidth*w, y+oy+ofHeight*h)
+
+/-- A fragment in the group of its paint slot, when its element has one
+(`PositionStyle.paintGroup`, `Result.slotted`). -/
+private def slotAt (s : Computed) (x y w h : Float) (r : Result) : Result :=
+  r.slotted s.pos.paintGroup (originPoint s x y w h).1 (originPoint s x y w h).2
+
 private def transformInlineBorderBox (s : Computed) (x y w h : Float) (r : Result) : Result :=
-  if s.pos.transform.isEmpty then r else
+  if s.pos.transform.isEmpty then slotAt s x y w h r else
     let (ox,ofWidth,oy,ofHeight) := s.pos.transformOrigin
     let t := CSS.BoxTransform.about .float (CSS.BoxTransform.matrixOf s.pos.transform w h)
       (x+ox+ofWidth*w) (y+oy+ofHeight*h)
-    {r.transformed t with inlineFlowRight := some (inlineRight r)}
+    {(slotAt s x y w h r).transformed t with inlineFlowRight := some (inlineRight r)}
 
 /-- Applying the inline-block's transform preserves the right edge used for sizing. -/
 theorem transformInlineBorderBox_inlineRight (s : Computed) (x y w h : Float) (r : Result) :
     inlineRight (transformInlineBorderBox s x y w h r) = inlineRight r := by
   unfold transformInlineBorderBox
-  split <;> rfl
+  split
+  · simp only [slotAt, inlineRight, Result.slotted_inlineFlowRight, Result.slotted_boxes]
+  · rfl
 
 /-- An inline-block's border and decorations around its already positioned content. -/
 def framedAtomic (id : Nat) (s : Computed) (w h : Float) (inner : Result) : Inline :=
@@ -2355,7 +2367,7 @@ theorem framedAtomic_preserves (id : Nat) (s : Computed) (w h : Float) (inner : 
       owner = id ∧ r.boxes = #[⟨id,s.margin.left,s.margin.top,w,h⟩] ++ inner.boxes ∧
         r.runs = inner.runs ∧ r.baseline = inner.baseline ∧ r.lastBaseline = inner.lastBaseline
     | _ => False := by
-  simp [framedAtomic, transformInlineBorderBox, hEmpty]
+  simp [framedAtomic, transformInlineBorderBox, slotAt, hEmpty]
 
 /-- The line still aligns its inline-block by the same baselines. -/
 theorem framedAtomic_baselines (id : Nat) (s : Computed) (w h : Float) (inner : Result) :
@@ -2363,8 +2375,8 @@ theorem framedAtomic_baselines (id : Nat) (s : Computed) (w h : Float) (inner : 
     | .atomic _ _ _ _ r => r.baseline = inner.baseline ∧ r.lastBaseline = inner.lastBaseline
     | _ => False := by
   by_cases hEmpty : s.pos.transform.isEmpty = true
-  · simp [framedAtomic, transformInlineBorderBox, hEmpty]
-  · simp [framedAtomic, transformInlineBorderBox, hEmpty, Result.transformed]
+  · simp [framedAtomic, transformInlineBorderBox, slotAt, hEmpty]
+  · simp [framedAtomic, transformInlineBorderBox, slotAt, hEmpty, Result.transformed]
 
 /-- Kind: sizing. Says: the enclosing line measures the framed inline-block as one
 item of its margin-box width. Does not say: how its content width was chosen. -/
@@ -3118,6 +3130,7 @@ def absoluteContainer (dom : Dom) (styles : Array Computed) (id : Nat) : Compute
 /-- Apply the CSS transform about its origin in the border box, after layout has
 computed that box's untransformed geometry. -/
 private def transformBlockResult (s : Computed) (x y w h : Float) (r : Result) : Result :=
+  let r := slotAt s x y w h r
   if s.pos.transform.isEmpty then r else
   let (ox,ofWidth,oy,ofHeight) := s.pos.transformOrigin
   r.transformed (CSS.BoxTransform.about .float (CSS.BoxTransform.matrixOf s.pos.transform w h)

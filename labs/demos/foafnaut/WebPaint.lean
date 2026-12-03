@@ -36,7 +36,16 @@ SVG ancestors are `svg`, `g` or `a`, and neither it nor an ancestor is named by 
 `href` or `url(#...)` of the document (`use`, `textPath`, clip paths and markers draw
 another copy of what they name). Other script changes of `transform` are laid out as
 before (`Plan.unpaintable`); an animation of another element or attribute is not run,
-and the log says so: the element shows its base value. -/
+and the log says so: the element shows its base value.
+
+The CSS `transform` of an HTML element that an animation or a transition gives (a slot of the
+compositor, `WebDocument.compositedFrame`) is painted too (issue
+https://github.com/danbri/factoidal-core/issues/1391): the layout puts the element's fragment in
+a scene group of its own (`Rendering.PositionStyle.paintGroup`, `Layout.Result.slotted`), with
+the identity transform; `placeSlots` reads the element's transform origin from the layout; each
+frame sets the group's transform to the value about that origin (`state`). Until 2026-12-03
+every frame of such an animation laid the page out (48 layout render calls in 48 frames of a
+page of 1,000 animated `div`, 3,139 M instructions for each). -/
 namespace WebPaint
 open L4Factoidal L4Factoidal.Rendering
 
@@ -59,6 +68,12 @@ structure Target where
   of its `svg` root, then its source path (`WebRender.placeSVG`, `WebRenderSVG.scopeOpacity`).
   None for a `text`, a shape or an image: the SVG reader puts their opacity on each primitive. -/
   scope : Option (List Nat) := none
+  /-- An HTML element whose CSS `transform` the frame paints on the group of its fragment
+  (`Rendering.PositionStyle.paintGroup`). -/
+  html : Bool := false
+  /-- For an HTML element: its transform origin in the frame of its group, from the layout
+  (`placeSlots`). None before the layout, and for an SVG element. -/
+  origin : Option (Float × Float) := none
   deriving Inhabited
 
 inductive Kind where
@@ -201,10 +216,24 @@ def animationOf (dom : DOM.Dom) (id : Nat) (target : Nat) (base : Array Float) :
     freeze := get "fill" == some "freeze", values, keyTimes,
     discrete := get "calcMode" == some "discrete", additive := get "additive" == some "sum"}
 
+/-- An HTML element with no SVG ancestor: the HTML layout lays it out, and a CSS `transform` of
+it can be painted on the group of its fragment (`Target.html`). -/
+def htmlBox (dom : DOM.Dom) (id : Nat) : Bool := Id.run do
+  let n := dom.get id
+  if !(n.type == .element && n.ns == some DOM.htmlNS) then return false
+  let mut at_ := n.parent
+  for _ in [:dom.size+1] do
+    let some k := at_ | return true
+    if svgElement (dom.get k) then return false
+    at_ := (dom.get k).parent
+  return false
+
 /-- The layout's copy of the arena, and the plan of a frame: animation elements become
 comments, paintable targets get a group id, and `slots` (the elements whose
-`transform` scripts set) that are not paintable are listed. -/
-def prepare (dom : DOM.Dom) (slots : List Nat) : DOM.Dom × Plan := Id.run do
+`transform` scripts set) that are not paintable are listed. The HTML elements of `css` (the
+CSS `transform` slots of the compositor, among `slots`) are targets with `html` set
+(`htmlBox`). -/
+def prepare (dom : DOM.Dom) (slots : List Nat) (css : List Nat := []) : DOM.Dom × Plan := Id.run do
   let animated := (List.range dom.size).filter fun id =>
     let n := dom.get id
     svgElement n && animationTags.contains n.lname
@@ -216,9 +245,14 @@ def prepare (dom : DOM.Dom) (slots : List Nat) : DOM.Dom × Plan := Id.run do
     if let some v := attr (dom.get id) "id" then
       if !plan.ids.contains v then plan := {plan with ids := plan.ids.insert v id}
   let some root := WebHit.rootElement dom | return (dom,{plan with unpaintable := slots})
+  let cssSet : Std.HashSet Nat := css.foldl (·.insert ·) {}
   let target := fun (out : DOM.Dom) (plan : Plan) (id : Nat) => Id.run do
     if plan.targets.contains id then return some (out,plan)
-    if !paintable dom referenced id then return none
+    if !paintable dom referenced id then
+      if cssSet.contains id && htmlBox dom id then
+        return some (out,{plan with targets := plan.targets.insert id
+          {node := id, group := some (reservedId id), path := [], base := "", html := true}})
+      return none
     let n := dom.get id
     let some path := (WebRender.sourcePath dom root (dom.size+1) id []).toOption | return none
     let base := (attr n "transform").getD ""
@@ -271,6 +305,10 @@ def state (plan : Plan) (dom : DOM.Dom) (values : Slots) (now : Nat) (clicks : L
     let m := match values.matrices.get? id with
       | some m => m
       | none => (NativeSVG.transformOf ((values.transforms.get? id).getD t.base)).toOption.getD identity
+    -- an HTML element: the value about its transform origin (CSS Transforms 1 §6)
+    let m := match t.origin with
+      | some (ox,oy) => Math.Affine2.compose .float (Math.Affine2.compose .float ⟨1,0,0,1,ox,oy⟩ m) ⟨1,0,0,1,-ox,-oy⟩
+      | none => m
     out := out.insert id (m,opacity)
   let mut running := false
   for a in plan.animations do
@@ -401,7 +439,8 @@ private def patchNodes (groups : Std.TreeMap String (Transform × Option Float �
 /-- The scene with the transforms and opacities of `values` (by node) put on the nodes
 of their elements. The opacity of a `g` is its opacity scope (`placeScope`), as the SVG reader
 draws it; the opacity of a `text` (whose glyphs are its paths) fades each of its primitives, as
-the SVG reader draws it too. The depth is that of the SVG reader's groups (at most 64 here).
+the SVG reader draws it too. The depth is at most 1024 groups here: the SVG reader's groups, or
+those of an HTML layout (64 boxes deep at most, each with a few groups).
 The shapes are found by source path in a hash map: a search of a list for each primitive cost
 38 M instructions (7.5% of a render call) on a page of 1,000 animated SVG `rect` (generality check
 of 2026-12-03, `docs/designissues/2026-12-03-css-compositor.md`). -/
@@ -414,7 +453,70 @@ def patch (plan : Plan) (values : Std.TreeMap Nat (Transform × Option Float)) (
     | some g => groups := groups.insert g (m,o,t.scope)
     | none => shapes := shapes.insert t.path (m,o)
   let shapeOf := fun (p : List Nat) => if shapes.isEmpty then none else shapes.get? p
-  return {scene with tree := patchNodes groups shapeOf 64 1 [] scene.tree}
+  return {scene with tree := patchNodes groups shapeOf 1024 1 [] scene.tree}
+
+private def placeNodes (groups : Std.HashMap String Nat) :
+    Nat → List Node → StateM (Std.TreeMap Nat (Float × Float)) (List Node)
+  | 0, nodes => pure nodes
+  | fuel+1, nodes => nodes.mapM fun
+    | .group (some g) t children => do
+      match groups.get? g, children with
+      | some id, [.group none _ inner] =>
+        if t.a == 1 && t.b == 0 && t.c == 0 && t.d == 1 then
+          modify (·.insert id (t.e,t.f))
+          return .group (some g) identity (← placeNodes groups fuel inner)
+        else return .group (some g) t (← placeNodes groups fuel children)
+      | _, _ => return .group (some g) t (← placeNodes groups fuel children)
+    | .group none t children => return .group none t (← placeNodes groups fuel children)
+    | .clipped id t clip children => return .clipped id t clip (← placeNodes groups fuel children)
+    | .paint item => pure (.paint item)
+
+/-- The plan and the scene of a layout, with each HTML target's transform origin read and its
+group made plain: the layout gives `.group (some g) translate(o) [.group none translate(-o) c]`
+(`Layout.Result.slotted`); this gives `.group (some g) identity c`, and the target keeps `o`
+(`Target.origin`), so that the group holds the element's primitives with no wrapper and a frame
+value is one matrix about the origin (`state`). A target whose group is not in the scene (its
+element made no box that a transform applies to, or a liberal layout of the page made no slot)
+is laid out with its values (`Plan.unpaintable`). -/
+def placeSlots (plan : Plan) (scene : Scene) : Plan × Scene := Id.run do
+  let groups : Std.HashMap String Nat := plan.targets.foldl (fun m id t =>
+    match t.html, t.group with
+    | true, some g => m.insert g id
+    | _, _ => m) {}
+  if groups.isEmpty then return (plan,scene)
+  let (tree,found) := (placeNodes groups 1024 scene.tree).run {}
+  let mut plan := plan
+  for (_,id) in groups do
+    match found.get? id with
+    | some o => plan := {plan with targets := plan.targets.modify id fun t => {t with origin := some o}}
+    | none => plan := {plan with unpaintable := id :: plan.unpaintable}
+  return (plan,{scene with tree})
+
+-- An HTML target (node 7) whose layout group is at origin (30, 40): the group made plain, the
+-- origin kept; a frame value of `rotate(90deg)` about that origin maps the origin to itself and
+-- the point (40, 40) to (30, 50); a target with no group in the scene is laid out with its values.
+private def htmlPlan : Plan :=
+  {targets := (({} : Std.TreeMap Nat Target).insert 7
+    {node := 7, group := some (reservedId 7), path := [], base := "", html := true}).insert 9
+    {node := 9, group := some (reservedId 9), path := [], base := "", html := true}}
+private def htmlScene : Scene :=
+  {width := 100, height := 100, mapping := {},
+   tree := [.group none ⟨1,0,0,1,5,0⟩ [.group (some (reservedId 7)) ⟨1,0,0,1,30,40⟩
+     [.group none ⟨1,0,0,1,-30,-40⟩ [.group (some "inner") identity []]]]]}
+#guard match placeSlots htmlPlan htmlScene with
+  | (plan, scene) =>
+    (plan.targets.get? 7).bind (·.origin) == some (30,40) && plan.unpaintable == [9] &&
+    (match scene.tree with
+     | [.group none _ [.group (some g) t [.group (some "inner") _ []]]] => g == reservedId 7 && t == identity
+     | _ => false)
+#guard match placeSlots htmlPlan htmlScene with
+  | (plan, _) =>
+    let values := (state plan default {matrices := ({} : Std.TreeMap Nat Transform).insert 7 ⟨0,1,-1,0,0,0⟩} 0 []).1
+    match values.get? 7 with
+    | some (m, none) =>
+      let ap := fun (x y : Float) => (m.a*x+m.c*y+m.e, m.b*x+m.d*y+m.f)
+      ap 30 40 == (30,40) && ap 40 40 == (30,50)
+    | _ => false
 
 /-! ### `transform` slots of the script commands -/
 

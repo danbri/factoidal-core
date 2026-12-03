@@ -236,6 +236,15 @@ structure PositionStyle where
   /-- `transform-origin`: `(x, ofWidth, y, ofHeight)`, lengths and fractions of the border
   box; its centre by default. -/
   transformOrigin : Float × Float × Float × Float := (0,0.5,0,0.5)
+  /-- The element's `transform` is a value that each frame paints (a paint slot of the lab's
+  `WebPaint`: an animation or a transition of `transform`). The layout puts the element's
+  fragment in a scene group with this id, around its transform origin (`Result.slotted`), and
+  the frame sets that group's transform with no layout. The layout's own `transform` is then
+  the identity. The element is laid out as one with a transform: the containing block of its
+  absolutely positioned descendants (CSS Transforms 1 §2). Web Animations 1 ("Side effects of
+  animation") asks this of an element whose `transform` an effect animates: it acts as if
+  `will-change: transform` (CSS Will Change 1 §2.1). -/
+  paintGroup : Option String := none
   /-- `display: contents` (CSS Display 3 §2.5): the element makes no box, and its children
   are laid out as children of its parent. Set by the cascade with `display`. -/
   contents : Bool := false
@@ -264,7 +273,7 @@ def PositionStyle.same (a b : PositionStyle) : Bool :=
   a.listInside == b.listInside &&
   a.flowRoot == b.flowRoot && a.content == b.content && a.nowrap == b.nowrap && a.textTransform == b.textTransform &&
   a.lineBreak == b.lineBreak &&
-  sameSteps a.transform b.transform && a.transformOrigin == b.transformOrigin &&
+  sameSteps a.transform b.transform && a.transformOrigin == b.transformOrigin && a.paintGroup == b.paintGroup &&
   a.marginOf == b.marginOf && a.paddingOf == b.paddingOf && a.scrolls == b.scrolls &&
   a.viewportMargins == b.viewportMargins && a.viewportPadding == b.viewportPadding &&
   a.contents == b.contents && a.positionArea == b.positionArea && a.anchorNames == b.anchorNames && a.positionAnchor == b.positionAnchor &&
@@ -317,8 +326,10 @@ def PositionStyle.withViewportPadding (p : PositionStyle) (side : Nat)
 def PositionStyle.percentEdges (p : PositionStyle) : Bool := p.marginOf != (0,0,0,0) || p.paddingOf != (0,0,0,0)
 
 /-- A box that holds its absolutely positioned descendants: a positioned box, or a
-transformed one (CSS Transforms 1 §3: it is their containing block, so they move with it). -/
-def PositionStyle.containsAbsolutes (p : PositionStyle) : Bool := p.isPositioned || !p.transform.isEmpty
+transformed one (CSS Transforms 1 §3: it is their containing block, so they move with it), or
+one whose `transform` a frame paints (`paintGroup`). -/
+def PositionStyle.containsAbsolutes (p : PositionStyle) : Bool :=
+  p.isPositioned || !p.transform.isEmpty || p.paintGroup.isSome
 
 def positionProperties : List String :=
   ["position", "top", "right", "bottom", "left", "z-index", "anchor-name", "position-anchor", "position-area", "float", "clear", "box-sizing", "aspect-ratio",

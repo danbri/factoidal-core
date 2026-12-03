@@ -3435,6 +3435,16 @@ private def svgOpacitySlots (nodes : List Nat) (styles : Array Rendering.CSS.Com
   nodes.foldl (fun styles id => styles.modify id fun style =>
     {style with svgAuthor := style.svgAuthor.filter (·.1 != "opacity") ++ [("opacity","1")]}) styles
 
+/-- The cascade of a layout with each HTML `transform` slot of `paint` (`WebPaint.Target.html`,
+not `Plan.unpaintable`) at the identity, in the scene group of its slot
+(`Rendering.PositionStyle.paintGroup`): the frame paints its value (`WebPaint.state`). -/
+private def htmlSlotStyles (paint : WebPaint.Plan) (made : Except String (DOM.Dom × Array Rendering.CSS.Computed)) :
+    Except String (DOM.Dom × Array Rendering.CSS.Computed) :=
+  let nodes := paint.targets.foldl (fun acc id t => if t.html && !paint.unpaintable.contains id then id :: acc else acc) []
+  if nodes.isEmpty then made else
+  made.map fun (d,styles) => (d,nodes.foldl (fun styles id => styles.modify id fun s =>
+    {s with pos := {s.pos with paintGroup := some (WebPaint.reservedId id), transform := []}}) styles)
+
 /-- The CSS slots of `property` (`transform`: `WebPaint.unmarkAnimated`; `opacity`:
 `WebPaint.unmarkOpacity`) whose value an `!important` declaration of the element could override
 (CSS Cascade 4 §6.1: an animation loses to an important declaration; a transition does not).
@@ -3476,7 +3486,7 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   let fadeNodes := (fadeSlots.map (·.1)).eraseDups
   let (dom,slots) := WebPaint.unmark dom
   let cssNodes := ((cssSlots ++ fadeSlots).map (·.1)).eraseDups
-  let (dom,paint) := WebPaint.prepare dom (slots ++ cssNodes.filter (!slots.contains ·))
+  let (dom,paint) := WebPaint.prepare dom (slots ++ cssNodes.filter (!slots.contains ·)) (cssSlots.map (·.1))
   let paint := {paint with unpaintable := cssNodes.filter slots.contains ++ paint.unpaintable}
   validateResources dom request
   let (_,d1) ← classicScriptsIn m (scripting request) (WebRenderScript.scriptRecords dom)
@@ -3546,6 +3556,10 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   let made := if d0.isEmpty then made else Rendering.Generated.styled treeScope dom rules textScale state
   -- background images decoded into the cascade (issue 704); none on most pages
   let (made,bgStore,bgLimits,generated) := attachBackgrounds kept.stores images dom.size made
+  -- HTML `transform` slots (`WebPaint.Target.html`): each element's fragment goes in the group of
+  -- its slot, with the identity transform (`PositionStyle.paintGroup`); the frame sets the group's
+  -- transform. Not for a slot that is laid out with its values (`Plan.unpaintable`).
+  let made := htmlSlotStyles paint made
   modify (·.merge {store := bgStore})
   -- the images of `content` values lay out as replaced boxes (the pictures of nodes the
   -- cascade added, so none of the document's own)
@@ -3632,6 +3646,8 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
           | .error _ => throw e
   let hoverRules := rules.any fun rule => rule.selectors.any fun sel =>
     sel.parts.any (·.pseudo.contains .hover) || sel.slotted.any (·.pseudo.contains .hover)
+  -- the transform origins of the HTML slots, and their groups made plain (`WebPaint.placeSlots`)
+  let (paint,scene) := WebPaint.placeSlots paint scene
   let laid : Laid := {scene := scene,boxes := boxes,face := face,hoverRules := hoverRules,words := memo}
   -- A page whose text resolves to `serif` while the engine holds no serif face says so; a
   -- host with a page font then gives the face and draws again. Others pay nothing more.

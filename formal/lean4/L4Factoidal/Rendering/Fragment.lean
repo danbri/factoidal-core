@@ -159,6 +159,45 @@ def Result.transformed (t : Transform) (r : Result) : Result :=
             let (x,y) := point p.x p.y
             {p with x, y}}
 
+/-- A fragment in the scene group `g` of a paint slot (`PositionStyle.paintGroup`): the group
+with the translation to the transform origin `(ox, oy)`, and in it a group with the
+translation back, so that the layout draws the fragment where it is. The lab reads the origin
+from the first translation, keeps it, and puts the identity in its place (`WebPaint.placeSlots`);
+each frame then sets the transform of `g` to `translate(o) · M · translate(-o)` for the value
+`M`, which is the matrix with which `Result.transformed` draws a transform `M` about its
+origin. With `g` none, or a fragment that paints nothing: the fragment itself. -/
+def Result.slotted (g : Option String) (ox oy : Float) (r : Result) : Result :=
+  match g with
+  | some id =>
+    if r.nodes.isEmpty then r else
+    {r with nodes := #[.group (some id) ⟨1,0,0,1,ox,oy⟩ [.group none ⟨1,0,0,1,-ox,-oy⟩ r.nodes.toList]]}
+  | none => r
+
+/-- Kind: property. Says: a paint slot changes only the paint of a fragment: its boxes,
+glyphs, pending boxes, height, floats, baselines, work and inline right edge are those of the
+fragment. Does not say: anything of the pixels. -/
+theorem Result.slotted_keeps (g : Option String) (ox oy : Float) (r : Result) :
+    (r.slotted g ox oy).boxes = r.boxes ∧ (r.slotted g ox oy).runs = r.runs ∧
+    (r.slotted g ox oy).pending = r.pending ∧ (r.slotted g ox oy).height = r.height ∧
+    (r.slotted g ox oy).floats = r.floats ∧ (r.slotted g ox oy).work = r.work ∧
+    (r.slotted g ox oy).baseline = r.baseline ∧ (r.slotted g ox oy).lastBaseline = r.lastBaseline ∧
+    (r.slotted g ox oy).inlineFlowRight = r.inlineFlowRight := by
+  unfold Result.slotted
+  cases g with
+  | none => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | some id => split <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+@[simp] theorem Result.slotted_boxes (g : Option String) (ox oy : Float) (r : Result) :
+    (r.slotted g ox oy).boxes = r.boxes := (Result.slotted_keeps g ox oy r).1
+@[simp] theorem Result.slotted_runs (g : Option String) (ox oy : Float) (r : Result) :
+    (r.slotted g ox oy).runs = r.runs := (Result.slotted_keeps g ox oy r).2.1
+@[simp] theorem Result.slotted_baseline (g : Option String) (ox oy : Float) (r : Result) :
+    (r.slotted g ox oy).baseline = r.baseline := (Result.slotted_keeps g ox oy r).2.2.2.2.2.2.1
+@[simp] theorem Result.slotted_lastBaseline (g : Option String) (ox oy : Float) (r : Result) :
+    (r.slotted g ox oy).lastBaseline = r.lastBaseline := (Result.slotted_keeps g ox oy r).2.2.2.2.2.2.2.1
+@[simp] theorem Result.slotted_inlineFlowRight (g : Option String) (ox oy : Float) (r : Result) :
+    (r.slotted g ox oy).inlineFlowRight = r.inlineFlowRight := (Result.slotted_keeps g ox oy r).2.2.2.2.2.2.2.2
+
 /-- Says: a transform keeps the work, the height and the floats of a fragment. -/
 theorem Result.transformed_flow (t : Transform) (r : Result) :
     (r.transformed t).work = r.work ∧ (r.transformed t).height = r.height ∧ (r.transformed t).floats = r.floats :=
