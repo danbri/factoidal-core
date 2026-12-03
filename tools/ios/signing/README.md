@@ -7,8 +7,9 @@ available through `../build-probe.sh`.
 ## Build with one script
 
 `tools/ios/build-device.sh` builds every archive of the app from one set of
-compiler flags. Status: the `runtime` and `libuv` steps ran on a Mac on 2026-12-03.
-The other steps are written on Linux and not yet run on a Mac. The Linux test
+compiler flags. Status on 2026-12-03: the steps `runtime`, `libuv`, `core-c`, `core`
+and `engine` ran on a Mac for `--sdk iphoneos`. The steps `fetch`, `inputs`, `app`,
+`install` and `console` are not yet run on a Mac. The Linux test
 `python3 tools/ios/test_build_device.py` checks the flags and the incremental
 rule only. Tracking: https://github.com/danbri/factoidal-core/issues/1381
 (item 6) and https://github.com/danbri/factoidal-core/issues/1337.

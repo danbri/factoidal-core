@@ -435,5 +435,23 @@ Replace this section's estimate with measurements when the build exists: Linux g
 `tools/ios/build_device_lib.py`): `-O3 -DNDEBUG -fwrapv -ffp-contract=off` for all C that Lean
 generates and for the hand-written C, `-O3 -DNDEBUG -ffp-contract=off` for the runtime C++. State
 on 2026-12-03: its Linux test passes (`python3 tools/ios/test_build_device.py`: 53 pass, 0 fail,
-out of 53); on the Mac the `runtime` step (35 files) and the `libuv` step passed; the `core-c`,
-`core`, `engine`, `inputs`, `app`, `install` and `console` steps are not yet run to their end.
+out of 53); on the Mac, for `--sdk iphoneos`, these steps passed: `runtime` (35 files), `libuv`, `core-c` and
+`core` (907 files: 862 of Lean core and 45 of Std.Time, about 4 minutes), and `engine` (706 files:
+625 of the engine's Lean core list, 60 of the engine, 21 hand-written; about 12 minutes with 6
+jobs). All five archives are arm64. `liblean_core.a` and `liblean_time.a` have no symbol in common.
+`libweb_render.a` defines `web_session_new` once and has no `main`. The steps `fetch`, `inputs`,
+`app`, `install` and `console` are not yet run on a Mac.
+
+The Mac tree of that run was the engine source of phone build 5 (commit b5d4cb60). Its
+`audio_sink.c` was the macOS-only sink, and the `engine` step stopped at that file
+(`'CoreAudio/CoreAudio.h' file not found`) after 705 of 706 files. The iOS sink is on `main` from
+commit ef0582406.
+
+### 9.4 Flags-only build on the phone (not measured yet)
+
+An app with the five `-O3` archives, and with the host and page of build 5, was built and installed
+on the iPhone on 2026-12-03. Engine source, host and page are those of build 5; only the compiler
+flags differ (build 5: engine and runtime `-O2`, Lean core `-O1` with no `-fwrapv`). The launch
+with the console failed because the phone was locked, so there is no frame record. When the record
+exists, put its medians here beside those of build 5 (7.7 frames per second, frame 122 ms, script
+turn 74 ms, render call 48 ms).
