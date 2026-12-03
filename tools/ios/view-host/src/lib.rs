@@ -7,6 +7,8 @@ use serde_json::Value;
 
 #[path = "../../../../labs/demos/foafnaut/native-desktop/src/gpu.rs"]
 mod gpu;
+#[path = "../../../../labs/demos/foafnaut/native-desktop/src/layers.rs"]
+mod layers;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -87,6 +89,15 @@ struct ViewHost {
     /// `frameClass` of the last render reply as JSON text (the reply has it when the request has
     /// `"stats": true`); empty when the reply had none.
     frame_class: Vec<u8>,
+    /// Compositor layers (`bpk_view_set_layers`, `-BubblePopLayers 1`): the request gets
+    /// the fields of contract 9.1 of `docs/designissues/2026-12-03-gpu-compositor-layers.md`.
+    /// Set to false for the rest of the session after a refused composite frame (9.4).
+    layers: bool,
+    /// Replies with `compositeFallback`, and the count for each reason (contract 9.8).
+    fallback_frames: u64,
+    fallback_reasons: std::collections::BTreeMap<String, u64>,
+    /// Composite frames that the host refused (contract 9.4).
+    composite_errors: u64,
 }
 
 /// The frame latency of the iOS view host. With 1 (two drawables) the engine call and the
@@ -138,6 +149,10 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         frame_latency: IOS_FRAME_LATENCY,
         next_zoom_unit: 0,
         frame_class: Vec::new(),
+        layers: false,
+        fallback_frames: 0,
+        fallback_reasons: std::collections::BTreeMap::new(),
+        composite_errors: 0,
     }))
 }
 
@@ -216,6 +231,43 @@ fn scene_from_frame(header: &Value, sections: &[&[u8]]) -> Result<gpu::Scene> {
     Ok(scene)
 }
 
+/// The request of an op with the fields of contract 9.1 when layers are on
+/// (`compositeLayers: 1`, `compositeHave`, `compositeShaders`, `layerLimits`), or with
+/// `compositeLayers: 0` after a refused composite frame (9.4). None: send `request` as it is.
+/// The same fields go with every op of the session (`render`, `nodeAt` and the others), so
+/// that the layout key does not change between ops.
+fn layer_request(view: &ViewHost, request: *const c_char) -> Result<Option<std::ffi::CString>> {
+    if !view.layers && view.composite_errors == 0 {
+        return Ok(None);
+    }
+    let text = unsafe { std::ffi::CStr::from_ptr(request) };
+    let mut value: Value = serde_json::from_slice(text.to_bytes())?;
+    let fields = value.as_object_mut().ok_or("request is not a JSON object")?;
+    if !view.layers {
+        fields.insert("compositeLayers".into(), Value::from(0));
+    } else {
+        let compositor = view.gpu.as_ref().and_then(|gpu| gpu.layers.as_ref());
+        let have = compositor.map(|c| c.cache.have()).unwrap_or_default();
+        let shaders = compositor.map_or(0, |c| c.shader_version());
+        fields.insert("compositeLayers".into(), Value::from(1));
+        fields.insert("compositeHave".into(), Value::from(have));
+        fields.insert("compositeShaders".into(), Value::from(shaders));
+        if let Some(gpu) = view.gpu.as_ref() {
+            fields.insert(
+                "layerLimits".into(),
+                serde_json::json!({"textureDimension": gpu.texture_dimension()}),
+            );
+        }
+    }
+    Ok(Some(std::ffi::CString::new(serde_json::to_vec(&value)?)?))
+}
+
+/// The return codes of `bpk_view_render` and `bpk_view_redraw`.
+const FRAME_PRESENTED: i32 = 1;
+const FRAME_NO_DRAWABLE: i32 = 0;
+/// `compositeSame`: no submit, the shown image stays (contract 9.10).
+const FRAME_SAME: i32 = 2;
+
 unsafe fn render_frame(
     view: &mut ViewHost,
     layer: *mut c_void,
@@ -224,7 +276,7 @@ unsafe fn render_frame(
     width: u32,
     height: u32,
     animating: *mut u8,
-) -> Result<bool> {
+) -> Result<i32> {
     view.timing = [0.0; TIMING_VALUES];
     if layer.is_null() || html.is_null() || request.is_null() || width == 0 || height == 0 {
         return Err("invalid iOS frame arguments".into());
@@ -236,6 +288,8 @@ unsafe fn render_frame(
         };
         view.gpu = Some(gpu::Gpu::from_surface(instance, surface)?);
     }
+    let rewritten = layer_request(view, request)?;
+    let request = rewritten.as_ref().map_or(request, |text| text.as_ptr());
 
     let mut length = 0u32;
     let engine_start = Instant::now();
@@ -256,19 +310,63 @@ unsafe fn render_frame(
             serde_json::Value::Null => Vec::new(),
             value => value.to_string().into_bytes(),
         };
+        let engine = engine::Engine;
+        if layers::is_composite(&header) {
+            return composite_frame(view, &engine, &header, &sections, decode_start);
+        }
+        if let Some(reasons) = layers::fallback_reasons(&header) {
+            view.fallback_frames += 1;
+            for reason in reasons {
+                *view.fallback_reasons.entry(reason).or_insert(0) += 1;
+            }
+        }
         let scene = scene_from_frame(&header, &sections)?;
         view.timing[1] = ms_since(decode_start);
-        let engine = engine::Engine;
         let gpu = view.gpu.as_mut().ok_or("iOS GPU was not created")?;
         gpu.shader_test = view.shader_test;
         gpu.set_frame_latency(view.frame_latency);
         let presented = gpu.present(&engine, scene);
         let split = gpu.last_timing;
         set_gpu_timing(&mut view.timing, &split);
-        presented
+        presented.map(|shown| if shown { FRAME_PRESENTED } else { FRAME_NO_DRAWABLE })
     })();
     unsafe { web_render_free(packet_pointer.cast()) };
     result
+}
+
+/// Draws a composite reply (contract 9). A frame that the host cannot draw follows 9.4:
+/// nothing is presented (the shown image stays), `compositeErrors` goes up by one, the
+/// textures are freed and the next requests send `compositeLayers: 0`.
+fn composite_frame(
+    view: &mut ViewHost,
+    engine: &engine::Engine,
+    header: &Value,
+    sections: &[&[u8]],
+    decode_start: Instant,
+) -> Result<i32> {
+    let outcome = (|| -> Result<gpu::CompositeOutcome> {
+        let frame = layers::CompositeFrame::decode(header, sections)?;
+        view.timing[1] = ms_since(decode_start);
+        let gpu = view.gpu.as_mut().ok_or("iOS GPU was not created")?;
+        gpu.set_frame_latency(view.frame_latency);
+        let outcome = gpu.present_composite(engine, &frame);
+        let split = gpu.last_timing;
+        set_gpu_timing(&mut view.timing, &split);
+        outcome
+    })();
+    match outcome {
+        Ok(gpu::CompositeOutcome::Presented) => Ok(FRAME_PRESENTED),
+        Ok(gpu::CompositeOutcome::NoDrawable) => Ok(FRAME_NO_DRAWABLE),
+        Ok(gpu::CompositeOutcome::Same) => Ok(FRAME_SAME),
+        Err(error) => {
+            view.composite_errors += 1;
+            view.layers = false;
+            if let Some(gpu) = view.gpu.as_mut() {
+                gpu.layers = None;
+            }
+            Err(format!("composite frame refused, layers off for this session: {error}").into())
+        }
+    }
 }
 
 /// Writes the GPU stages of `split` to `timing[2..]` (all but engine and decode).
@@ -288,10 +386,9 @@ fn set_gpu_timing(timing: &mut [f64; TIMING_VALUES], split: &gpu::FrameTiming) {
 
 /// Reports a frame result once per distinct message (`last_error`) and maps it to the
 /// return value of `bpk_view_render` and `bpk_view_redraw`.
-fn frame_status(view: &mut ViewHost, outcome: std::thread::Result<Result<bool>>) -> i32 {
+fn frame_status(view: &mut ViewHost, outcome: std::thread::Result<Result<i32>>) -> i32 {
     match outcome {
-        Ok(Ok(true)) => { view.last_error = None; 1 },
-        Ok(Ok(false)) => { view.last_error = None; 0 },
+        Ok(Ok(code)) => { view.last_error = None; code },
         Ok(Err(error)) => {
             let message = error.to_string();
             if view.last_error.as_deref() != Some(&message) {
@@ -335,14 +432,14 @@ unsafe extern "C" fn bpk_view_render(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_redraw(view: &mut ViewHost) -> i32 {
     view.timing = [0.0; TIMING_VALUES];
-    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<bool> {
+    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<i32> {
         let gpu = view.gpu.as_mut().ok_or("no scene to redraw")?;
         gpu.shader_test = view.shader_test;
         gpu.set_frame_latency(view.frame_latency);
         let presented = gpu.redraw();
         let split = gpu.last_timing;
         set_gpu_timing(&mut view.timing, &split);
-        presented
+        presented.map(|shown| if shown { FRAME_PRESENTED } else { FRAME_NO_DRAWABLE })
     }));
     frame_status(view, outcome)
 }
@@ -451,6 +548,9 @@ unsafe extern "C" fn bpk_view_frame_latency(view: &ViewHost) -> u32 {
     view.frame_latency
 }
 
+/// Runs an op other than a render (`nodeAt`, `actions`, `scriptSession`, ...). With layers
+/// on, the request gets the same layer fields as a render (`layer_request`). Answers null
+/// when the request is null, or is not a JSON object while layers are on.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_query(
     view: &ViewHost,
@@ -459,7 +559,67 @@ unsafe extern "C" fn bpk_view_query(
     width: u32,
     height: u32,
 ) -> *mut c_char {
-    unsafe { web_session_call(view.session, html, request, width, height) }
+    if request.is_null() {
+        return std::ptr::null_mut();
+    }
+    match layer_request(view, request) {
+        Ok(Some(text)) => unsafe { web_session_call(view.session, html, text.as_ptr(), width, height) },
+        Ok(None) => unsafe { web_session_call(view.session, html, request, width, height) },
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Turns compositor layers on (`on` not 0) or off for the frames and ops that follow
+/// (launch option `-BubblePopLayers 1`). Off frees the textures. After a refused composite
+/// frame (contract 9.4) layers stay off: answers 0 then, else 1.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_layers(view: &mut ViewHost, on: u32) -> i32 {
+    if on != 0 && view.composite_errors > 0 {
+        return 0;
+    }
+    view.layers = on != 0;
+    if !view.layers {
+        if let Some(gpu) = view.gpu.as_mut() {
+            gpu.layers = None;
+        }
+    }
+    1
+}
+
+/// Writes the compositor counts since the view was made (contract 9.8), in this order:
+/// compositeFrames, compositeSameFrames, fallbackFrames, rastersMade, rasterPx,
+/// textureBytes (held now), compositeOps (sum), compositeOpsMax, gpuRasterMs and
+/// gpuCompositeMs (last GPU sample, -1 for none), compositeErrors. After a refused frame the
+/// compositor is freed: its counts read 0 and its times -1, but fallbackFrames and
+/// compositeErrors stay. Answers the number of values written (the smaller of `count` and
+/// 11), or 0 when `out` is null.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_layer_stats(view: &ViewHost, out: *mut f64, count: u32) -> u32 {
+    if out.is_null() {
+        return 0;
+    }
+    let mut stats = view.gpu.as_ref().and_then(|gpu| gpu.layers.as_ref()).map(|c| c.stats).unwrap_or(
+        layers::LayerStats { gpu_raster_ms: -1.0, gpu_composite_ms: -1.0, ..Default::default() },
+    );
+    stats.fallback_frames = view.fallback_frames;
+    stats.composite_errors = view.composite_errors;
+    let values = stats.values();
+    let written = (count as usize).min(layers::LAYER_STAT_VALUES);
+    // SAFETY: the caller gives `count` writable f64 values at `out`; `written <= count`.
+    unsafe { std::ptr::copy_nonoverlapping(values.as_ptr(), out, written) };
+    written as u32
+}
+
+/// The `compositeFallback` reason counts since the view was made, as a JSON object text
+/// (UTF-8, no terminating 0), copied to `out` when it fits in `capacity` bytes. Answers its
+/// length in bytes. When the answer is larger than `capacity`, nothing is copied.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_layer_fallback_reasons(view: &ViewHost, out: *mut u8, capacity: usize) -> usize {
+    let text = serde_json::to_vec(&view.fallback_reasons).unwrap_or_default();
+    if !out.is_null() && text.len() <= capacity {
+        unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) };
+    }
+    text.len()
 }
 
 #[unsafe(no_mangle)]
