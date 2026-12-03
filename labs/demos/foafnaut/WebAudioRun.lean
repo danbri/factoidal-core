@@ -123,7 +123,24 @@ structure Stats where
   write with a sample that is not zero; 0 before. -/
   firstWriteNs : Nat := 0
   firstSoundNs : Nat := 0
+  /-- Plans made (`RenderSide.freshPlan` after a batch that changed the graph), the longest in
+  nanoseconds, the first `planSampleCap` times (for the median), and the most nodes and
+  connections (audio and parameter) of the graph after such a batch
+  (https://github.com/danbri/factoidal-core/issues/1384). -/
+  plans : Nat := 0
+  planMaxNs : Nat := 0
+  planSamples : Array Nat := #[]
+  maxNodes : Nat := 0
+  maxEdges : Nat := 0
   deriving Inhabited
+
+/-- The most plan times that `Stats.planSamples` keeps. -/
+def planSampleCap : Nat := 4096
+
+/-- The median of the plan times (the element with as many below as above, after a sort). -/
+def Stats.planMedianNs (st : Stats) : Nat :=
+  let s := st.planSamples.qsort (· < ·)
+  s.getD (s.size / 2) 0
 
 /-- What a run's task and the engine share. -/
 structure Shared where
@@ -271,11 +288,23 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
             break
           rs ← evalNow fun _ => RenderSide.applyMessage sink?.isNone rs m
         if stopped then break
+        let stale := rs.planStale
+        let tp0 ← IO.monoNanosNow
         rs ← evalNow fun _ => RenderSide.freshPlan rs
         let tb1 ← IO.monoNanosNow
+        let g := rs.c.state.graph
         sh.stats.modify fun st =>
-          { st with batches := st.batches + 1, batchNs := st.batchNs + (tb1 - tb0),
-                    batchMaxNs := max st.batchMaxNs (tb1 - tb0), batchMaxMsgs := max st.batchMaxMsgs msgs.size }
+          let st :=
+            { st with batches := st.batches + 1, batchNs := st.batchNs + (tb1 - tb0),
+                      batchMaxNs := max st.batchMaxNs (tb1 - tb0),
+                      batchMaxMsgs := max st.batchMaxMsgs msgs.size }
+          if stale then
+            let samples := if st.planSamples.size < planSampleCap
+              then st.planSamples.push (tb1 - tp0) else st.planSamples
+            { st with plans := st.plans + 1, planMaxNs := max st.planMaxNs (tb1 - tp0),
+                      planSamples := samples, maxNodes := max st.maxNodes g.kinds.size,
+                      maxEdges := max st.maxEdges (g.edges.length + g.paramEdges.length) }
+          else st
         if rs.state != was then
           if let some s := sink? then
             match rs.state with
@@ -612,6 +641,8 @@ def runsAnswer (reg : Registry) : BaseIO String := do
       ("batches", num st.batches), ("batchNs", num st.batchNs), ("batchMaxNs", num st.batchMaxNs),
       ("batchMaxMsgs", num st.batchMaxMsgs), ("firstWriteNs", num st.firstWriteNs),
       ("firstSoundNs", num st.firstSoundNs),
+      ("plans", num st.plans), ("planMedianNs", num st.planMedianNs), ("planMaxNs", num st.planMaxNs),
+      ("maxNodes", num st.maxNodes), ("maxEdges", num st.maxEdges),
       ("finished", .bool (done || st.finished))])
   let device : JSON.Json := match reg.env.bind (·.device) with
     | some (rate, ch) => .object [("rate", .number (toString rate.toUInt64.toNat)), ("channels", num ch)]
