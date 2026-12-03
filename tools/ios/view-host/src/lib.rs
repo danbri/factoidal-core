@@ -462,8 +462,7 @@ unsafe fn call_and_draw(
                 // The engine has released all its rasters: free all layer textures, so that
                 // the next compositeHave is [].
                 if let Some(compositor) = view.gpu.as_mut().and_then(|gpu| gpu.layers.as_mut()) {
-                    compositor.cache.clear();
-                    compositor.stats.texture_bytes = 0;
+                    compositor.forget_all();
                 }
                 view.forgot_all += 1;
                 view.composite_policy = format!("plain: {reason}");
@@ -746,6 +745,13 @@ unsafe extern "C" fn bpk_view_set_device_state(
 ) {
     view.device = Some(DeviceState { memory_available, low_power: low_power != 0, thermal: thermal.min(3) });
     view.memory_warning |= memory_warning != 0;
+    if memory_warning != 0 {
+        // The pool of released textures goes at once; the held textures stay until the
+        // engine answers the warning (layerLimits.memoryWarning, record 8.6).
+        if let Some(compositor) = view.gpu.as_mut().and_then(|gpu| gpu.layers.as_mut()) {
+            compositor.release_pool();
+        }
+    }
 }
 
 /// The layer state as a JSON object text: {"policy": the last compositePolicy ("full",
