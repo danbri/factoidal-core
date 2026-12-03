@@ -259,6 +259,123 @@ B5. Not checked: a full build with `LAB_CCACHE=1` (it needs a build slot). The c
 one of the build agents to pass `LAB_CCACHE=1` on its next full build, and a second worktree to
 build after it; the numbers to record are the `LAB_CCACHE:` line and the C phase time of each.
 
+### C1: two builds that write the cache at the same time
+
+Result: safe as far as this test and the Lake source show. Two builds that write one cache at
+the same time gave correct outputs and a correct cache in 5 of 5 rounds. Lake puts each module
+artifact into the cache with one hard link of the finished file, so no reader can see a part of
+a file.
+
+Test. A generated Lake project of 20 modules plus a root module. Each module imports the
+module before it and the module 5 before it. Every third module has a `decide +kernel` proof
+and a literal array of 400 numbers, so it takes 1.1 to 1.7 s to compile. A build with no cache
+took 17.4 s; it is the reference. In each round, with a new empty cache:
+
+```
+export LAKE_CACHE_DIR=$ROUND/cache LAKE_ARTIFACT_CACHE=true LAKE_RESTORE_ARTIFACTS=true
+(cd a && lake build -v > a.log 2>&1) &  (cd b && lake build -v > b.log 2>&1) &  wait
+(cd c && lake build -v)    # third copy, after the round
+```
+
+- Exit codes: 0 and 0 in all 5 rounds.
+- Overlap: copy a compiled 19 to 21 of 21 modules, copy b 18 to 20, in each round. So both
+  builds compiled most modules and wrote them to the cache at about the same time.
+- Outputs: all 42 `.olean` and `.c` files of each copy had the same sha256 as the reference,
+  in each round (0 differences in 10 trees).
+- Cache: 84 files in each round (21 x `.olean`, `.ilean`, `.c`, and 21 output mappings). There
+  were no files of size 0, and every artifact name has the hash form (no temporary or partial
+  file).
+- Third copy: exit 0, 0 modules compiled, 21 reused, 42 of 42 files equal to the reference, in
+  each round.
+- No `invalid JSON`, `have issues` or `failed to cache` message in any log.
+
+Lake source (4.33.1):
+
+- `Cache.saveArtifact` in `Lake/Build/Common.lean`. This function puts a binary artifact into
+  the cache (all module outputs are binary: `Lake/Build/Module.lean` calls `cacheArtifact`
+  with `text := false`). If the cache file does not exist, it calls
+  `IO.FS.hardLink file cacheFile`. The local file is complete when this happens, so the
+  link is atomic. If a second build makes the link first, the error is `alreadyExists`, and
+  Lake ignores it.
+- Not atomic, case 1: when the hard link fails for another cause (for example a cache on
+  another file system), Lake calls `writeBinFileIfNew` (`Lake/Util/IO.lean`). That function
+  creates the file with `writeNew` (exclusive create) and then writes the data. A second build
+  can see the file before its data is written. Our cache and our worktrees are on one file
+  system, so this case does not occur. Keep `LAKE_CACHE_DIR` on the file system of the
+  worktrees.
+- Not atomic, case 2: the input-to-output mapping (`outputs/<scope>/<hash>.json`) is written
+  by `writeOutputsCore` (`Lake/Config/Cache.lean`) with `IO.FS.writeFile` (truncate, then
+  write). A build that reads a part of the file gets `invalid JSON` from `readOutputs?`, then a
+  warning, and it compiles the module again. The result is a lost cache hit, not a wrong
+  output. When both builds write, they write the same content.
+- No check: 5 rounds on 4 cores cannot show that no race exists. They show that the common
+  case (two builds of equal sources at the same time) is correct.
+
+### C2: where the compile time of SVGRaster and RenderPlan goes
+
+Result: 843 s of the 847 s compile of `SVGRaster` is `#guard` tests that the Lean interpreter
+runs while the file compiles. `RenderPlan` compiled in 2.1 s, so this trial did not reproduce
+its 310 s in section 1.
+
+Method. `free -g` gave 13 GB available. Sources and `.olean` files came from the idle agent
+worktree of A3, read only. Its `SVGRaster.lean`, `RenderPlan.lean` and `SVG.lean` differ from
+`main` (29, 104 and 38 changed lines). The other 43 files of the import closure are equal. So I
+compiled that worktree's own two files against its own build, which is consistent. Its
+`RenderPlan.lean` is byte-equal to the file at commit 2296c1e57, the commit of section 1.
+
+```
+LEAN_PATH=$W/labs/demos/foafnaut/.build/web-render/olean:$W/formal/lean4/.lake/build/lib/lean \
+LEAN_NUM_THREADS=1 nice -n 15 timeout 3000 /usr/bin/time -v \
+  lean -R $SCRATCH/lab -Dprofiler=true -Dprofiler.threshold=200 $SCRATCH/lab/SVGRaster.lean -o $SCRATCH/SVGRaster.olean
+```
+
+SVGRaster: 847 s wall, 677 s user CPU, peak resident memory 730 MB. The machine had a load
+of 7 to 8 from other builds. Cumulative profile, the largest entries:
+
+- interpretation: 843 s
+- elaboration: 0.97 s
+- typeclass inference: 0.63 s
+- import: 0.50 s
+- type checking: 0.44 s
+- code generation (LCNF base 0.33 s, mono 0.17 s, impure 0.09 s, IR 0.02 s): 0.61 s in all
+- tactic execution: 0.28 s
+- simp: 0.17 s
+- `.olean` serialization: 0.13 s
+
+Everything else was less than 0.12 s each. There was no `decide`, `omega` or instance search
+entry above the threshold.
+
+The slowest declarations. Only 9 went above the 200 ms threshold, and all 9 are the
+interpreter that runs a `#guard`. The profiler names each one by a generated name
+(`_private.SVGRaster.0._tmp._@.SVGRaster.<n>._hygCtx._hyg.<k>`), not by a line. In the order
+that they ran, the times were: 170 s, 91.9 s, 1.05 s, 2.14 s, 8.09 s, 65.5 s, 336 s, 62.6 s,
+105 s. The file has 16 `#guard` commands, at lines 607 to 692 (627 to 692 compare
+`rasterSpec`, `rasterAll`, `rasterTiles` and `rasterFast` on whole scenes). Each guard runs
+after the one before it, so this order is the source order of the 9 guards above the
+threshold. The profile does not say which line each one is.
+
+Cause. `#guard` evaluates its expression in the interpreter of the `lean` process.
+`build-web-render.sh` compiles the lab modules with plain `lean -o -c`, with no shared
+library and no `precompileModules`. So the raster code of this module and of the lab modules
+that it imports (`SVG` and the rest) runs as interpreted IR, pixel by pixel, on the test
+scenes. The evidence: interpretation is 99.5% of the wall time. Elaboration, type checking
+and code generation together are less than 3 s.
+
+RenderPlan: 2.1 s wall, 1.5 s user CPU. The largest entries were elaboration 0.79 s and
+`import` 0.39 s; interpretation was 0.02 s, for its 11 `#guard` lines. The 310 s of section 1
+is not the compile of this file. Section 1 does not say how it measured the time of each
+module. A time taken between two `LEAN <module>` lines of the build log would include other
+work. Not explained by this trial.
+
+A cheap change (described, not made). Move the differential `#guard` tests of `SVGRaster`
+(lines 607 to 692, with their scene helpers) out of the engine's import path. They can go into
+a test module that the build compiles to native code and runs as a program, or into a step
+that runs only in the test suite. Expected saving: about 840 s of CPU in each lab build that
+compiles `SVGRaster` (on this loaded machine); the module itself then compiles in about 4 s.
+The tests still have to run. As native code they would take much less time than in the
+interpreter, but this trial did not measure how much. A second option is smaller scenes in the
+guards; the saving depends on the size.
+
 ### Recommendation for agent worktrees
 
 - Lake cache: `eval "$(tools/lean-shared-cache.sh)"` before `lake build` in every agent
