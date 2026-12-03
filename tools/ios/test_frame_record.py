@@ -74,7 +74,8 @@ def sample(names):
     for i, name in enumerate(names):
         values[name] = i + 3
     values.update({"seconds": 1.004, "fps": 58.8, "frameMsMedian": 9.5, "cpuShare": 0.41,
-                   "thermal": "fair", "lowPower": "false", "animated": 12, "shaderTest": "none"})
+                   "thermal": "fair", "lowPower": "false", "animated": 12, "shaderTest": "none",
+                   "gpuLoop": "false", "gpuPassOrderMs": 0.0})
     return values
 
 
@@ -163,10 +164,10 @@ def main():
               str(fields.get("cpuMs")))
         check("new record: every numeric field of the format is summarised",
               set(fields) == set(n for n in names if n not in reader.STATE_FIELDS), str(sorted(fields)))
-        check("new record: thermal, lowPower and shaderTest are counted",
+        check("new record: thermal, lowPower, shaderTest and gpuLoop are counted",
               summary.get("states") == {"thermal": {"nominal": 1, "fair": 2},
                                         "lowPower": {"false": 2, "true": 1},
-                                        "shaderTest": {"none": 3}},
+                                        "shaderTest": {"none": 3}, "gpuLoop": {"false": 3}},
               str(summary.get("states")))
         check("new record: both idle lines are listed",
               [list(x)[0] for x in summary.get("idle", [])] == ["bubblepopIdle", "bubblepopIdleEnded"],
@@ -300,6 +301,59 @@ def main():
               [fields.get(k, {}).get("median") for k in
                ("gpuPassRejectZero", "gpuPassRejectMax", "gpuPassRejectOrder")] == [1, 7, 1],
               str({k: v for k, v in fields.items() if "Reject" in k}))
+
+        check("gpuLoop and gpuPassOrderMs are the last two fields of the record",
+              names[-2:] == ["gpuLoop", "gpuPassOrderMs"], str(names[-2:]))
+        rc, out, err = run([write(tmp, "order.log", series([{"gpuPassSamples": 0,
+                                                              "gpuPassOrderMs": 2.5}] * 3)), "--json"])
+        fields = json.loads(out)["summary"]["fields"] if rc == 0 else {}
+        check("gpuPassOrderMs is summarised as a number",
+              fields.get("gpuPassOrderMs", {}).get("median") == 2.5, str(fields.get("gpuPassOrderMs")))
+
+        # gpuLoop: warm-up records with turns and a busy CPU, then loop records.
+        warmup = [{"gpuPassSamples": 0, "turns": 30, "cpuShare": 0.99, "acquireMsMean": 0.1,
+                   "fps": 12.0}] * 4
+        def loop_rows(fps, acquire, share=0.99):
+            return [{"gpuPassSamples": 0, "gpuLoop": "true", "turns": 0, "engineMsMean": 0,
+                     "presentationMsMean": 0, "fps": fps, "acquireMsMean": acquire,
+                     "cpuShare": share, "displayHz": 120}] * 4
+        gpu_bound = write(tmp, "loop-gpu.log", series(warmup + loop_rows(40.0, 20.0)))
+        rc, out, err = run([gpu_bound, "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        check("gpuLoop: only the loop records are kept, and the filter says so",
+              rc == 0 and summary.get("records") == 8 and summary.get("kept") == 4
+              and summary.get("filter", "").endswith("and gpuLoop true (the log has GPU loop records)")
+              and summary.get("states", {}).get("gpuLoop") == {"true": 4}, str(summary.get("filter")))
+        check("gpuLoop: the note and the frame interval are printed",
+              reader.GPU_LOOP in summary.get("notes", [])
+              and "gpuLoop: frame interval 25 ms (1000 / median fps)" in summary.get("notes", []),
+              str(summary.get("notes")))
+        check("gpuLoop: GPU pass verdict when fps < 0.9 displayHz and the wait is long",
+              summary.get("limit") == "limit (GPU loop): GPU pass (frame interval 25 ms; wait for "
+              "the drawable 20 ms)", str(summary.get("limit")))
+        rc, out, err = run([write(tmp, "loop-display.log", series(warmup + loop_rows(119.0, 6.0))),
+                            "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        check("gpuLoop: display verdict when fps >= 0.9 displayHz",
+              summary.get("limit") == "limit (GPU loop): display (119 fps on a 120 Hz display)",
+              str(summary.get("limit")))
+        rc, out, err = run([write(tmp, "loop-cpu.log", series(warmup + loop_rows(50.0, 0.5))),
+                            "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        check("gpuLoop: never a CPU verdict, even with cpuShare 0.99 and a short wait",
+              summary.get("limit") == "limit (GPU loop): not clear", str(summary.get("limit")))
+        rc, out, err = run([gpu_bound])
+        check("gpuLoop: text output prints the note", rc == 0 and reader.GPU_LOOP in out, out[-500:])
+        rc, out, err = run([scale3, "--compare", gpu_bound])
+        check("--compare warns when the records differ in gpuLoop",
+              rc == 0 and "warning: the records differ in gpuLoop: false against true" in out,
+              out[:600])
+        rc, out, err = run([old_path, "--compare", gpu_bound])
+        check("--compare: a record without gpuLoop counts as false",
+              rc == 0 and "differ in gpuLoop: false against true" in out, out[:600])
+        rc, out, err = run([gpu_bound, "--compare", gpu_bound])
+        check("--compare: no gpuLoop warning for two loop runs",
+              rc == 0 and "differ in gpuLoop" not in out, out[:600])
 
         empty = write(tmp, "empty.log", ["no record here", '{"bubblepopTouch":"down"}'])
         rc, out, err = run([empty])

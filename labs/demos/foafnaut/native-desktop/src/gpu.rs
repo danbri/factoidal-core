@@ -157,6 +157,8 @@ struct CompiledPipeline {
 ///   `gpu_pass_map_failures`, `gpu_pass_reject_zero`, `gpu_pass_reject_max`,
 ///   `gpu_pass_reject_order`: the `PassTimerCounts` since the timer was made
 ///   (0 when there is no timer).
+/// - `gpu_pass_order_ms`: begin minus end, in ms, of the last pair rejected with
+///   `PassReject::Order` (`PassTimer::last_order_ms`); 0 when there is none.
 ///
 /// No path skips the upload: both buffers are written on every drawn frame.
 #[derive(Clone, Copy, Default)]
@@ -177,6 +179,7 @@ pub struct FrameTiming {
     pub gpu_pass_reject_zero: f64,
     pub gpu_pass_reject_max: f64,
     pub gpu_pass_reject_order: f64,
+    pub gpu_pass_order_ms: f64,
 }
 
 impl FrameTiming {
@@ -190,6 +193,7 @@ impl FrameTiming {
         self.gpu_pass_reject_zero = counts.reject_zero as f64;
         self.gpu_pass_reject_max = counts.reject_max as f64;
         self.gpu_pass_reject_order = counts.reject_order as f64;
+        self.gpu_pass_order_ms = timer.map_or(0.0, |timer| timer.last_order_ms);
         self
     }
 }
@@ -259,6 +263,9 @@ pub struct PassTimer {
     state: Arc<AtomicU8>,
     /// The GPU time of the last valid sample, in ms; -1 before the first one.
     pub last_ms: f64,
+    /// Begin minus end, in ms, of the last pair rejected with `PassReject::Order`;
+    /// 0 before the first one. It shows whether such rejects are a fixed offset.
+    pub last_order_ms: f64,
     pub counts: PassTimerCounts,
 }
 
@@ -275,6 +282,11 @@ pub fn pass_sample(begin: u64, end: u64, period_ns: f64) -> std::result::Result<
         return Err(PassReject::Order);
     }
     Ok((end - begin) as f64 * period_ns / 1.0e6)
+}
+
+/// Begin minus end in ms of a pair with end < begin (`PassReject::Order`); 0 otherwise.
+pub fn order_ms(begin: u64, end: u64, period_ns: f64) -> f64 {
+    begin.saturating_sub(end) as f64 * period_ns / 1.0e6
 }
 
 /// `pass_sample` without the reason (tests).
@@ -308,6 +320,7 @@ impl PassTimer {
             last_chosen: None,
             state: Arc::new(AtomicU8::new(READBACK_IDLE)),
             last_ms: -1.0,
+            last_order_ms: 0.0,
             counts: PassTimerCounts::default(),
         }
     }
@@ -341,7 +354,10 @@ impl PassTimer {
                         match reason {
                             PassReject::Zero => self.counts.reject_zero += 1,
                             PassReject::Max => self.counts.reject_max += 1,
-                            PassReject::Order => self.counts.reject_order += 1,
+                            PassReject::Order => {
+                                self.counts.reject_order += 1;
+                                self.last_order_ms = order_ms(begin, end, self.period_ns);
+                            }
                         }
                     }
                 }
@@ -762,8 +778,9 @@ impl<'window> Gpu<'window> {
         result
     }
 
-    fn draw(&mut self, scene: Scene, plan: Plan) -> Result<bool> {
-        let setup_start = Instant::now();
+    /// Configures the surface for the size of `plan` when it has no configuration
+    /// or another size.
+    fn configure(&mut self, plan: &Plan) {
         if self
             .config
             .as_ref()
@@ -783,6 +800,47 @@ impl<'window> Gpu<'window> {
             self.surface.configure(&self.device, &config);
             self.config = Some(config);
         }
+    }
+
+    /// Test only (iOS launch argument `-BubblePopGpuLoop`): draws the last scene
+    /// again from the buffers, pipeline and bind group that this `Gpu` holds, and
+    /// presents it. No engine call, no plan request, no upload: `upload_ms` is 0
+    /// and `data_bytes`, `tile_bytes` give the bound lengths of the kept scene.
+    /// The surface configuration is the one `present` uses. An error when no
+    /// scene was drawn yet.
+    #[allow(dead_code)] // called by the iOS view host only
+    pub fn redraw(&mut self) -> Result<bool> {
+        self.last_timing = FrameTiming::default().with_timer(self.timer.as_ref());
+        let plan_start = Instant::now();
+        let Some((key, plan)) = self.plan.take() else {
+            return Err("no scene to redraw".into());
+        };
+        let result = (|| {
+            let kept = self.group.as_ref().ok_or("no scene to redraw")?;
+            if self.pipeline.is_none() {
+                return Err("no scene to redraw".into());
+            }
+            self.last_timing.data_bytes = kept.data_bytes as f64;
+            self.last_timing.tile_bytes = kept.tile_bytes as f64;
+            self.configure(&plan);
+            let error_scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            self.last_timing.plan_ms = ms_since(plan_start);
+            let result = self.encode_and_present(&plan);
+            let pop_start = Instant::now();
+            let popped = pollster::block_on(error_scope.pop());
+            self.last_timing.plan_ms += ms_since(pop_start);
+            if let Some(error) = popped {
+                return Err(error.into());
+            }
+            result
+        })();
+        self.plan = Some((key, plan));
+        result
+    }
+
+    fn draw(&mut self, scene: Scene, plan: Plan) -> Result<bool> {
+        let setup_start = Instant::now();
+        self.configure(&plan);
 
         // Reuse only the exact shader and descriptor supplied by the engine.
         // The surface format and device are fixed for this window.
@@ -835,7 +893,7 @@ impl<'window> Gpu<'window> {
             // A bind group belongs to the layout of the pipeline that made it.
             self.group = None;
             self.pipeline = Some(CompiledPipeline {
-                descriptor: plan.pipeline,
+                descriptor: plan.pipeline.clone(),
                 wgsl: scene.wgsl,
                 handle: pipeline,
             });
@@ -893,8 +951,16 @@ impl<'window> Gpu<'window> {
             });
             self.group = Some(KeptGroup { data_bytes, tile_bytes, group });
         }
-        let group = &self.group.as_ref().expect("bind group kept").group;
         self.last_timing.upload_ms = ms_since(upload_start);
+        self.encode_and_present(&plan)
+    }
+
+    /// Acquires a drawable, encodes the commands of `plan` with the kept pipeline
+    /// and bind group, submits and presents. Sets the acquire, encode, submit and
+    /// present times of `last_timing`.
+    fn encode_and_present(&mut self, plan: &Plan) -> Result<bool> {
+        let pipeline = &self.pipeline.as_ref().ok_or("pipeline not initialised")?.handle;
+        let group = &self.group.as_ref().ok_or("bind group not kept")?.group;
         self.trace("acquiring surface texture");
         let acquire_start = Instant::now();
         let acquired = self.surface.get_current_texture();
@@ -936,7 +1002,7 @@ impl<'window> Gpu<'window> {
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
         let mut pass: Option<wgpu::RenderPass<'static>> = None;
-        for command in plan.commands {
+        for command in &plan.commands {
             match command {
                 Command::BeginPass if pass.is_none() => {
                     let [r, g, b, a] = plan.pass.clear;
@@ -1043,6 +1109,8 @@ mod pass_timer_tests {
         assert_eq!(pass_sample(9, 0, 1.0), Err(PassReject::Zero));
         assert_eq!(pass_sample(u64::MAX, 9, 1.0), Err(PassReject::Max));
         assert_eq!(pass_sample(0, u64::MAX, 1.0), Err(PassReject::Max), "Max is checked first");
+        assert_eq!(order_ms(3_000_010, 10, 1.0), 3.0, "begin minus end, in ms");
+        assert_eq!(order_ms(10, 20, 1.0), 0.0, "no offset when end is after begin");
     }
 
     /// Runs the timer on a real device with no surface: 40 frames 100 ms apart on

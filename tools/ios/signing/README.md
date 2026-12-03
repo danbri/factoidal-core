@@ -127,6 +127,21 @@ The app prints one `bubblepopShaderTest` line with `applied` and `reason`, and
 each record has `shaderTest`. The picture is not correct. A number from such a
 run is never a frame rate of the product.
 
+Test option, to measure the GPU pass by itself only: the launch argument
+`-BubblePopGpuLoop SECONDS`. After SECONDS of normal running, the view stops
+script turns and engine calls and draws the last scene again on every display
+tick, from the GPU buffers it already holds:
+
+```sh
+xcrun devicectl device process launch --device "$BUBBLEPOP_DEVICE" BUNDLE_ID -- -BubblePopGpuLoop 10 -BubblePopShaderTest flat
+```
+
+The app prints `{"bubblepopGpuLoop":"start","afterSeconds":N}`, and the records
+after it have `gpuLoop` true. The redraw rate is set by the larger of the GPU
+pass time and the display interval. A number from the loop is never a frame
+rate of the product. With a test option set, the view shows a small `TEST:`
+label at the top left (meanings: `skills/foafnaut-ios/SKILL.md`, Speed work).
+
 ## Open the project in Xcode
 
 After the `inputs` step, open the project:
