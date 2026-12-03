@@ -67,7 +67,7 @@
     "EVMCleanroom/World.lean"
   ],
   "repository_source_blobs": {
-    ".github/workflows/evm-cleanroom.yml": "08a784b2c14886ac4d90be196f185888a9f7f8da",
+    ".github/workflows/evm-cleanroom.yml": "c3661b1e5d3cbb7d9659c997c5f9f61514eb0c70",
     ".github/workflows/evm-witness.yml": "04937c3563d77fd5d6a04a150f2c7db68707f349",
     "tools/lean-tail-recursion-audit.py": "d1c53ce322b491381ea0a7b50bf608ad48035b6e"
   },
