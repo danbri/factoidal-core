@@ -38,6 +38,16 @@ extern uint32_t bpk_view_next_zoom_unit(const ViewHost *);
 // frameClass of the last render reply as JSON text, copied when it fits (view-host/src/lib.rs);
 // answers its length, 0 when the reply had none.
 extern size_t bpk_view_frame_class(const ViewHost *, uint8_t *, size_t);
+// Compositor layers (view-host/src/lib.rs; contract section 9 of
+// docs/designissues/2026-12-03-gpu-compositor-layers.md). set_layers: 1 on, 0 off (answers 0 when
+// a refused composite frame turned layers off for the session). layer_stats: counts since start,
+// in this order: compositeFrames, compositeSameFrames, fallbackFrames, rastersMade, rasterPx,
+// textureBytes (held now), compositeOps (sum), compositeOpsMax, gpuRasterMs, gpuCompositeMs (-1 for
+// none), compositeErrors. layer_fallback_reasons: the reason counts as a JSON object text.
+// bpk_view_render answers 2 for a compositeSame reply: no submit, the shown image stays.
+extern int32_t bpk_view_set_layers(ViewHost *, uint32_t);
+extern uint32_t bpk_view_layer_stats(const ViewHost *, double *, uint32_t);
+extern size_t bpk_view_layer_fallback_reasons(const ViewHost *, uint8_t *, size_t);
 extern void web_render_free(void *);
 // Lean runtime (src/runtime/thread.cpp): the stack size of each new Lean thread. The default on
 // 64-bit systems is 1 GB, which iOS refuses ("failed to create thread" when the page's
@@ -123,6 +133,15 @@ static const NSInteger kDefaultAnimationScale = 2;
 // adds each number). Off by default: the engine does more work to count.
 static NSString *const kFrameStatsKey = @"BubblePopFrameStats";
 
+// The launch argument -BubblePopLayers 1: compositor layers, stage 1. Every op request gets
+// compositeLayers 1, compositeHave, compositeShaders and layerLimits (the view host adds them), and
+// the one-second record gets the layer fields (addLayersTo:). Without it nothing changes.
+static NSString *const kLayersKey = @"BubblePopLayers";
+// The number of values of bpk_view_layer_stats, and their indexes.
+enum { kLayerStats = 11, kLayerComposite = 0, kLayerSame = 1, kLayerFallback = 2, kLayerRasters = 3,
+    kLayerRasterPx = 4, kLayerTextureBytes = 5, kLayerOps = 6, kLayerGpuRaster = 8,
+    kLayerGpuComposite = 9, kLayerErrors = 10 };
+
 @implementation BubblePopView {
     ViewHost *_host;
     NSString *_document;
@@ -202,6 +221,16 @@ static NSString *const kFrameStatsKey = @"BubblePopFrameStats";
     // The `audio` field of the last turn answer (the page's real-time audio contexts); nil before
     // an answer has it.
     NSArray *_audio;
+    // kLayersKey is 1 (layers were asked for; the view host may turn them off after a refusal).
+    BOOL _layers;
+    // bpk_view_layer_stats after the last render, and at the start of the record period.
+    double _layerNow[kLayerStats];
+    double _layerBase[kLayerStats];
+    // The largest op count of one composite frame, and the largest textureBytes, in the period.
+    double _layerOpsMax;
+    double _layerTexturePeak;
+    // The fallback reason counts at the start of the record period.
+    NSDictionary<NSString *, NSNumber *> *_layerReasonsBase;
 }
 
 /// The page's audio goes to the engine's CoreAudio sink (formal/lean4/ffi/audio_sink.c, the
@@ -250,6 +279,15 @@ static void prepareAudio(void) {
         [self readAnimationScale];
         _frameStats = [NSUserDefaults.standardUserDefaults integerForKey:kFrameStatsKey] == 1;
         _statFrameClass = [NSMutableDictionary dictionary];
+        if ([NSUserDefaults.standardUserDefaults integerForKey:kLayersKey] == 1) {
+            _layers = YES;
+            int32_t used = bpk_view_set_layers(_host, 1);
+            fprintf(stderr, "{\"bubblepopLayers\":{\"requested\":1,\"used\":%d}}\n", used);
+            fflush(stderr);
+            for (int i = 0; i < kLayerStats; i++) _layerNow[i] = _layerBase[i] = 0;
+            _layerNow[kLayerGpuRaster] = _layerNow[kLayerGpuComposite] = -1;
+            _layerReasonsBase = @{};
+        }
         double loopAfter = [NSUserDefaults.standardUserDefaults doubleForKey:kGpuLoopKey];
         _gpuLoopAfter = isfinite(loopAfter) && loopAfter > 0 ? loopAfter : 0;
         [self updateTestLabel];
@@ -668,19 +706,26 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
     uint8_t nativeAnimation = 0;
     int32_t result = bpk_view_render(_host, (__bridge void *)metal, _document.UTF8String,
         encoded.UTF8String, width, height, &nativeAnimation);
-    [self recordFrameFrom:frameStart presented:presented width:width height:height];
-    if (result > 0) {
-        _reportedRenderError = nil;
-        bpk_view_presented(_host);
+    // 1: presented. 2: compositeSame, no submit, the shown image stays (a render call that shows
+    // no new frame: it is not in the frame times; the record counts it as compositeSameFrames).
+    BOOL shown = result == 1;
+    BOOL rendered = result == 1 || result == 2;
+    if (_layers) [self countLayers];
+    if (result == 2) {
+        [self flushRecordAt:CACurrentMediaTime() width:width height:height];
+    } else {
+        [self recordFrameFrom:frameStart presented:presented width:width height:height];
     }
+    if (rendered) _reportedRenderError = nil;
+    if (shown) bpk_view_presented(_host);
     _needsRender = NO;
-    _lastRenderOK = result > 0;
+    _lastRenderOK = rendered;
     _lastNativeAnimation = nativeAnimation;
     _lastWidth = width;
     _lastHeight = height;
     _lastAnimated = _animated;
     _lastCommands = _commands;
-    if (_frameStats && result > 0) [self countFrameClass];
+    if (_frameStats && rendered) [self countFrameClass];
     // A reply with no nextZoomUnit (a failed frame, or the rule off) keeps the last one.
     uint32_t nextZoom = scaleRule ? bpk_view_next_zoom_unit(_host) : 0;
     if (nextZoom != 0) _nextZoomUnit = nextZoom;
@@ -705,6 +750,67 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
         _displayLink = nil;
         [self beginIdle];
     }
+}
+
+/// Reads bpk_view_layer_stats after a render call (kLayersKey) and keeps the largest op count of
+/// one composite frame and the largest textureBytes of the record period. A count that went down
+/// (the view host freed its compositor after a refused frame) starts again from 0.
+- (void)countLayers {
+    double now[kLayerStats];
+    uint32_t written = bpk_view_layer_stats(_host, now, kLayerStats);
+    if (written < kLayerStats) return;
+    double frames = now[kLayerComposite] - _layerNow[kLayerComposite];
+    double ops = now[kLayerOps] - _layerNow[kLayerOps];
+    if (frames > 0 && ops >= 0 && ops / frames > _layerOpsMax) _layerOpsMax = ops / frames;
+    if (now[kLayerTextureBytes] > _layerTexturePeak) _layerTexturePeak = now[kLayerTextureBytes];
+    memcpy(_layerNow, now, sizeof now);
+}
+
+/// The difference of a layer count over the record period; the count itself when it went down.
+static double layerDelta(const double *now, const double *base, int index) {
+    return now[index] >= base[index] ? now[index] - base[index] : now[index];
+}
+
+/// The fallback reason counts of the view host, as a dictionary; empty when there are none.
+- (NSDictionary<NSString *, NSNumber *> *)layerReasons {
+    uint8_t buffer[2048];
+    size_t length = bpk_view_layer_fallback_reasons(_host, buffer, sizeof buffer);
+    if (length == 0 || length > sizeof buffer) return @{};
+    id value = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:buffer length:length]
+        options:0 error:nil];
+    return [value isKindOfClass:NSDictionary.class] ? value : @{};
+}
+
+/// Adds the layer fields of the record period (contract 9.8), with kLayersKey only:
+/// compositeFrames, compositeSameFrames, fallbackFrames, rastersMade, rasterPx, compositeErrors
+/// (counts in the period); fallbackReasons (counts by reason in the period, only when there are
+/// some); textureBytes (held at the end of the period) and textureBytesPeak; compositeOpsMean (ops
+/// for each composite frame) and compositeOpsMax; gpuRasterMs and gpuCompositeMs (the last GPU
+/// timer sample, -1 for none).
+- (void)addLayersTo:(NSMutableDictionary *)fields {
+    if (!_layers) return;
+    const double *now = _layerNow, *base = _layerBase;
+    double frames = layerDelta(now, base, kLayerComposite);
+    double ops = layerDelta(now, base, kLayerOps);
+    fields[@"compositeFrames"] = @(frames);
+    fields[@"compositeSameFrames"] = @(layerDelta(now, base, kLayerSame));
+    fields[@"fallbackFrames"] = @(layerDelta(now, base, kLayerFallback));
+    fields[@"rastersMade"] = @(layerDelta(now, base, kLayerRasters));
+    fields[@"rasterPx"] = @(layerDelta(now, base, kLayerRasterPx));
+    fields[@"compositeErrors"] = @(layerDelta(now, base, kLayerErrors));
+    fields[@"textureBytes"] = @(now[kLayerTextureBytes]);
+    fields[@"textureBytesPeak"] = @(MAX(_layerTexturePeak, now[kLayerTextureBytes]));
+    fields[@"compositeOpsMean"] = @(frames > 0 ? round(ops / frames * 10.0) / 10.0 : 0);
+    fields[@"compositeOpsMax"] = @(_layerOpsMax);
+    fields[@"gpuRasterMs"] = @(round(now[kLayerGpuRaster] * 1000.0) / 1000.0);
+    fields[@"gpuCompositeMs"] = @(round(now[kLayerGpuComposite] * 1000.0) / 1000.0);
+    NSDictionary<NSString *, NSNumber *> *reasons = [self layerReasons];
+    NSMutableDictionary *changed = [NSMutableDictionary dictionary];
+    for (NSString *reason in reasons) {
+        long long count = reasons[reason].longLongValue - _layerReasonsBase[reason].longLongValue;
+        if (count > 0) changed[reason] = @(count);
+    }
+    if (changed.count) fields[@"fallbackReasons"] = changed;
 }
 
 /// Adds the last render reply's frameClass to the counts of the record period (kFrameStatsKey).
@@ -842,6 +948,12 @@ static double median(double *values, int count) {
     for (int i = 0; i < kSplitStages; i++) _statSplitMs[i] = 0;
     _statTickCount = 0;
     [_statFrameClass removeAllObjects];
+    if (_layers) {
+        memcpy(_layerBase, _layerNow, sizeof _layerBase);
+        _layerOpsMax = 0;
+        _layerTexturePeak = _layerNow[kLayerTextureBytes];
+        _layerReasonsBase = [self layerReasons];
+    }
 }
 
 /// Adds one render call to the record (its frame time, and the time split from bpk_view_timing),
@@ -929,6 +1041,10 @@ static double median(double *values, int count) {
 ///   the counts by class (countFrameClass).
 /// - audioState, audioContexts, audioFramesPlayed, audioUnderruns, sinkRuns, sinkFramesRead,
 ///   sinkUnderruns, sinkSilent: only when the page has a sound context (addSoundTo:).
+/// - compositeFrames, compositeSameFrames, fallbackFrames, fallbackReasons, rastersMade, rasterPx,
+///   textureBytes, textureBytesPeak, compositeOpsMean, compositeOpsMax, gpuRasterMs,
+///   gpuCompositeMs, compositeErrors: only with kLayersKey (addLayersTo:). A compositeSame render
+///   call is not in bubblepopFrames, renders or the frame times.
 /// When a period has no frame, the frame fields are 0.
 - (void)flushRecordAt:(CFTimeInterval)now width:(uint32_t)width height:(uint32_t)height {
     [self beginPeriodIfNeededAt:now];
@@ -952,6 +1068,7 @@ static double median(double *values, int count) {
     addMemory(more);
     if (_statFrameClass.count) more[@"frameClass"] = [_statFrameClass copy];
     [self addSoundTo:more width:width height:height];
+    [self addLayersTo:more];
     NSString *moreText = more.count ? jsonString(more) : nil;
     NSString *tail = moreText.length > 2
         ? [@"," stringByAppendingString:[moreText substringWithRange:NSMakeRange(1, moreText.length - 2)]] : @"";

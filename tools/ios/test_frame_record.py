@@ -427,8 +427,31 @@ def main():
         memory = json.loads(out)["summary"].get("memory", {}) if rc == 0 else {}
         check("memory: one record gives no growth", memory.get("footprintMb", {}).get("perMinute", 0) is None,
               str(memory))
+        # Compositor layer fields (-BubblePopLayers 1): totals, peaks and reasons over all records.
+        lay = [{"gpuPassSamples": 0, "compositeFrames": 50, "compositeSameFrames": 2, "fallbackFrames": 3,
+                "rastersMade": 4 - 2 * i, "rasterPx": 1000, "compositeErrors": 0,
+                "textureBytes": 4000, "textureBytesPeak": 4000 + i, "compositeOpsMean": 12.5,
+                "compositeOpsMax": 13 + i, "gpuRasterMs": 2.5, "gpuCompositeMs": 0.8,
+                "fallbackReasons": {"opacity-layer": 2, "marks": 1}} for i in range(3)]
+        rc, out, err = run([write(tmp, "layers.log", series(lay)), "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        layers = summary.get("layers", {})
+        check("layers: counts added, peaks the largest, reasons added by reason",
+              layers.get("compositeFrames") == 150 and layers.get("rastersMade") == 6
+              and layers.get("compositeSameFrames") == 6 and layers.get("textureBytesPeak") == 4002
+              and layers.get("compositeOpsMax") == 15
+              and layers.get("fallbackReasons") == {"marks": 3, "opacity-layer": 6}, str(layers))
+        check("layers: gpuCompositeMs is summarised as a number",
+              summary.get("fields", {}).get("gpuCompositeMs", {}).get("median") == 0.8,
+              str(summary.get("fields", {}).get("gpuCompositeMs")))
+        rc, out, err = run([write(tmp, "layers.log", series(lay))])
+        check("layers: text output prints the totals and the reasons",
+              rc == 0 and "layers: compositeFrames 150," in out
+              and "fallbackReasons: marks 3, opacity-layer 6" in out, out[-700:])
         rc, out, err = run([lat2, "--json"])
         summary = json.loads(out)["summary"] if rc == 0 else {}
+        check("a record with no layer field: layers is empty", summary.get("layers") == {},
+              str(summary.get("layers")))
         check("a record with no frameClass: frameClasses is empty, no audioState",
               summary.get("frameClasses") == {} and "audioState" not in summary.get("states", {}),
               str(summary.get("frameClasses")))
