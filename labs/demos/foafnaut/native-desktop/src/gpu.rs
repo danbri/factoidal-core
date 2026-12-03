@@ -1820,10 +1820,23 @@ mod layers_run {
     }
 
     /// Pixels whose largest channel difference is above `t`, and the largest difference.
-    fn compare(a: &[u8], b: &[u8]) -> Value {
+    /// The picture gate of a composite frame against the plain frame of the same time: the share
+    /// of pixels whose largest channel difference is above 16 is under `GATE_OVER16_SHARE`, and no
+    /// row has a run of such pixels longer than `GATE_RUN16_PX` (edge anti-aliasing after a
+    /// resampled raster gives short runs; a missing, moved or wrongly coloured shape gives long
+    /// ones). Measured on the ident page at scale 2 (build 8): share at most 0.33%, runs at most
+    /// 17 px.
+    const GATE_OVER16_SHARE: f64 = 0.005;
+    const GATE_RUN16_PX: u64 = 32;
+
+    fn compare(a: &[u8], b: &[u8], width: u32) -> Value {
         let mut over = [0u64; 3];
         let mut largest = 0u8;
-        for (p, q) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+        let (mut run, mut longest) = (0u64, 0u64);
+        for (i, (p, q)) in a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate() {
+            if i % width as usize == 0 {
+                run = 0;
+            }
             let d = (0..4).map(|k| p[k].abs_diff(q[k])).max().unwrap_or(0);
             largest = largest.max(d);
             for (i, t) in [2u8, 16, 64].iter().enumerate() {
@@ -1831,8 +1844,14 @@ mod layers_run {
                     over[i] += 1;
                 }
             }
+            run = if d > 16 { run + 1 } else { 0 };
+            longest = longest.max(run);
         }
-        json!({"pixels": a.len() / 4, "over2": over[0], "over16": over[1], "over64": over[2], "maxDiff": largest})
+        let pixels = (a.len() / 4) as u64;
+        let share = over[1] as f64 / pixels.max(1) as f64;
+        let pass = share < GATE_OVER16_SHARE && longest <= GATE_RUN16_PX;
+        json!({"pixels": pixels, "over2": over[0], "over16": over[1], "over64": over[2], "maxDiff": largest,
+               "over16Share": share, "longestRun16": longest, "gate": if pass { "pass" } else { "fail" }})
     }
 
     struct Driver<'e> {
@@ -1976,7 +1995,11 @@ mod layers_run {
                    "halBuffers": c.hal.buffers.read(), "halBufferMemory": c.hal.buffer_memory.read(),
                    "halBindGroups": c.hal.bind_groups.read(), "halMemoryAllocations": c.hal.memory_allocations.read()})
         };
-        while t <= last {
+        // a sample time that falls on a fallback frame waits for the next composite frame (at most
+        // 5 s after the last sample time)
+        let mut pending: Option<u64> = None;
+        let mut gate_failures: Vec<u64> = Vec::new();
+        while t <= last || (pending.is_some() && t <= last + 5000) {
             layered.turn(step, size, zoom)?;
             plain.turn(step, size, zoom)?;
             t += u64::from(step);
@@ -2079,15 +2102,24 @@ mod layers_run {
                 println!("{}", json!({"memMs": t, "scale": scale, "afterFrame": before, "afterWait": after,
                     "rasterSceneBytesTotal": scene_bytes_total, "rasterSceneBytesFrameMax": scene_bytes_frame_max}));
             }
-            if samples.contains(&t) {
+            // a sample time on a fallback frame is compared at the next composite frame
+            if samples.contains(&t) && !drawn && pending.is_none() {
+                pending = Some(t);
+            }
+            if samples.contains(&t) || (drawn && pending.is_some()) {
+                let asked = if drawn { pending.take().unwrap_or(t) } else { t };
                 let cpu = plain.session.call_bin(&html, &dict_cpu(plain.request(t, zoom)), size)?;
                 let (cpu_head, cpu_sections) = split(&cpu)?;
                 let pixels = cpu_head["pixelsSection"].as_u64().and_then(|k| cpu_sections.get(k as usize).copied());
-                let mut line = json!({"sampleMs": t, "scale": scale, "composited": drawn});
+                let mut line = json!({"sampleMs": asked, "frameMs": t, "scale": scale, "composited": drawn});
                 match pixels {
                     Some(reference) if drawn => {
                         let image = read(&device, &queue, &target);
-                        line["compare"] = compare(&image, reference);
+                        let result = compare(&image, reference, size[0]);
+                        if result["gate"] != "pass" {
+                            gate_failures.push(t);
+                        }
+                        line["compare"] = result;
                         if let Some(dir) = &out {
                             std::fs::write(format!("{dir}/composite-{t}.rgba"), &image)?;
                             std::fs::write(format!("{dir}/plain-{t}.rgba"), reference)?;
@@ -2117,8 +2149,13 @@ mod layers_run {
             "evictions": compositor.cache.evictions(),
             "compositeOps": stats.composite_ops, "compositeOpsMax": stats.composite_ops_max,
             "gpuRasterMs": median(&mut raster_ms), "gpuCompositeMs": median(&mut composite_ms),
-            "gpuTimers": timers, "compositeErrors": errors,
+            "gpuTimers": timers, "compositeErrors": errors, "pictureGateFailures": gate_failures,
+            "pictureGateUnmatched": pending,
         }));
+        if !gate_failures.is_empty() || pending.is_some() || !errors.is_empty() {
+            return Err(format!("layers_run gate: picture failures at {gate_failures:?} ms, sample with no composite \
+                                frame {pending:?}, composite errors {}", errors.len()).into());
+        }
         Ok(())
     }
 
