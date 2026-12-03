@@ -68,7 +68,7 @@ impl Engine {
 }
 
 /// The number of values that `bpk_view_timing` can write.
-const TIMING_VALUES: usize = 15;
+const TIMING_VALUES: usize = 18;
 
 struct ViewHost {
     session: *mut c_void,
@@ -77,6 +77,8 @@ struct ViewHost {
     last_error: Option<String>,
     /// The time split of the last `bpk_view_render` call, in the order of `bpk_view_timing`.
     timing: [f64; TIMING_VALUES],
+    /// The test-only shader change set by `bpk_view_set_shader_test`; None for the product.
+    shader_test: Option<gpu::ShaderTest>,
 }
 
 fn ms_since(start: Instant) -> f64 {
@@ -116,6 +118,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         gpu: None,
         last_error: None,
         timing: [0.0; TIMING_VALUES],
+        shader_test: None,
     }))
 }
 
@@ -232,6 +235,7 @@ unsafe fn render_frame(
         view.timing[1] = ms_since(decode_start);
         let engine = engine::Engine;
         let gpu = view.gpu.as_mut().ok_or("iOS GPU was not created")?;
+        gpu.shader_test = view.shader_test;
         let presented = gpu.present(&engine, scene);
         let split = gpu.last_timing;
         // The array type has TIMING_VALUES entries, so a missing or extra value is a
@@ -241,6 +245,7 @@ unsafe fn render_frame(
             split.submit_ms, split.present_ms, split.data_bytes, split.tile_bytes,
             split.gpu_pass_ms, split.gpu_pass_chosen, split.gpu_pass_samples,
             split.gpu_pass_rejects, split.gpu_pass_map_failures,
+            split.gpu_pass_reject_zero, split.gpu_pass_reject_max, split.gpu_pass_reject_order,
         ];
         view.timing[2..].copy_from_slice(&stages);
         presented
@@ -284,11 +289,12 @@ unsafe extern "C" fn bpk_view_render(
 
 /// Writes the time split of the last bpk_view_render call, in milliseconds, in this order:
 /// engine, decode, plan, upload, acquire, encode, submit, present, dataBytes, tileBytes, gpuPass,
-/// gpuPassChosen, gpuPassSamples, gpuPassRejects, gpuPassMapFailures.
+/// gpuPassChosen, gpuPassSamples, gpuPassRejects, gpuPassMapFailures, gpuPassRejectZero,
+/// gpuPassRejectMax, gpuPassRejectOrder.
 /// dataBytes and tileBytes are byte counts, not milliseconds. A stage that the call did not reach
 /// is 0. gpuPass is the GPU time of the render pass of the last valid sample, or -1
-/// (`gpu::FrameTiming::gpu_pass_ms`). The last four are counts since start
-/// (`gpu::PassTimerCounts`).
+/// (`gpu::FrameTiming::gpu_pass_ms`). The last seven are counts since start
+/// (`gpu::PassTimerCounts`); gpuPassRejects is the sum of the last three.
 /// The stages are defined on `gpu::FrameTiming`; engine is `web_session_call_bin`, decode is
 /// `decode_packet` and `scene_from_frame`. Returns the number of values written: the smaller of
 /// `count` and the number of values this library has, or 0 when `out` is null.
@@ -301,6 +307,41 @@ unsafe extern "C" fn bpk_view_timing(view: &ViewHost, out: *mut f64, count: u32)
     // SAFETY: the caller gives `count` writable f64 values at `out`; `written <= count`.
     unsafe { std::ptr::copy_nonoverlapping(view.timing.as_ptr(), out, written) };
     written as u32
+}
+
+/// Test only: sets the shader change `name` (`gpu::ShaderTest`: flat, tile-only, arrays-only,
+/// depth8, one-sample) for the frames that follow. Returns 1 when the name is known, 0 when it
+/// is not known or not UTF-8 (no change is set), and -1 when `name` is null. Call it before the
+/// first frame: the shader is changed when the pipeline is made.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_shader_test(view: &mut ViewHost, name: *const c_char) -> i32 {
+    if name.is_null() {
+        return -1;
+    }
+    let name = unsafe { std::ffi::CStr::from_ptr(name) };
+    view.shader_test = name.to_str().ok().and_then(gpu::ShaderTest::from_name);
+    i32::from(view.shader_test.is_some())
+}
+
+/// Test only: the result of the shader change on the last shader made. Returns 1 when the change
+/// was applied, 0 when the text was not found (the normal shader runs), and -1 when no change is
+/// set or no shader is made yet. Writes the note (applied) or the reason (not applied) as a
+/// NUL-terminated string of at most `capacity` bytes to `text`, when `text` is not null and
+/// `capacity` is not 0.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_shader_test(view: &ViewHost, text: *mut c_char, capacity: u32) -> i32 {
+    let Some((applied, note)) = view.gpu.as_ref().and_then(|gpu| gpu.shader_test_result) else {
+        return -1;
+    };
+    if !text.is_null() && capacity > 0 {
+        let length = note.len().min(capacity as usize - 1);
+        // SAFETY: the caller gives `capacity` writable bytes at `text`; `length + 1 <= capacity`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(note.as_ptr().cast::<c_char>(), text, length);
+            *text.add(length) = 0;
+        }
+    }
+    i32::from(applied)
 }
 
 #[unsafe(no_mangle)]

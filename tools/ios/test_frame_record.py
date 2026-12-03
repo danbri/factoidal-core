@@ -74,7 +74,7 @@ def sample(names):
     for i, name in enumerate(names):
         values[name] = i + 3
     values.update({"seconds": 1.004, "fps": 58.8, "frameMsMedian": 9.5, "cpuShare": 0.41,
-                   "thermal": "fair", "lowPower": "false", "animated": 12})
+                   "thermal": "fair", "lowPower": "false", "animated": 12, "shaderTest": "none"})
     return values
 
 
@@ -163,9 +163,10 @@ def main():
               str(fields.get("cpuMs")))
         check("new record: every numeric field of the format is summarised",
               set(fields) == set(n for n in names if n not in reader.STATE_FIELDS), str(sorted(fields)))
-        check("new record: thermal and lowPower are counted",
+        check("new record: thermal, lowPower and shaderTest are counted",
               summary.get("states") == {"thermal": {"nominal": 1, "fair": 2},
-                                        "lowPower": {"false": 2, "true": 1}},
+                                        "lowPower": {"false": 2, "true": 1},
+                                        "shaderTest": {"none": 3}},
               str(summary.get("states")))
         check("new record: both idle lines are listed",
               [list(x)[0] for x in summary.get("idle", [])] == ["bubblepopIdle", "bubblepopIdleEnded"],
@@ -274,6 +275,31 @@ def main():
         check("--compare gives no scale warning for one scale", rc == 0 and "warning" not in out, out[:200])
         rc, out, err = run([scale2])
         check("the scale is shown", rc == 0 and "\nscale " in out, out[-600:])
+
+        # shaderTest: a test shader run gets a note, and --compare warns.
+        flat = write(tmp, "flat.log", series([{"gpuPassSamples": 0}] * 3, shaderTest="flat"))
+        rc, out, err = run([flat, "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        check("shaderTest flat: exit 0, counted, and noted as not a frame rate of the product",
+              rc == 0 and summary.get("states", {}).get("shaderTest") == {"flat": 3}
+              and summary.get("notes") == ["gpuPassMs: no sample",
+                                           "shaderTest: flat: test shader change; not a frame "
+                                           "rate of the product"], str(summary.get("notes")))
+        rc, out, err = run([scale3, "--compare", flat])
+        check("--compare warns when the records differ in shaderTest",
+              rc == 0 and "warning: the records differ in shaderTest: none against flat" in out,
+              out[:600])
+        rc, out, err = run([scale3])
+        check("shaderTest none: no shaderTest note", rc == 0 and "test shader change" not in out,
+              out[-400:])
+        split = series([{"gpuPassSamples": 0, "gpuPassRejects": 9, "gpuPassRejectZero": 1,
+                         "gpuPassRejectMax": 7, "gpuPassRejectOrder": 1}] * 3)
+        rc, out, err = run([write(tmp, "split.log", split), "--json"])
+        fields = json.loads(out)["summary"]["fields"] if rc == 0 else {}
+        check("the reject reasons are summarised",
+              [fields.get(k, {}).get("median") for k in
+               ("gpuPassRejectZero", "gpuPassRejectMax", "gpuPassRejectOrder")] == [1, 7, 1],
+              str({k: v for k, v in fields.items() if "Reject" in k}))
 
         empty = write(tmp, "empty.log", ["no record here", '{"bubblepopTouch":"down"}'])
         rc, out, err = run([empty])

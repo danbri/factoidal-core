@@ -154,7 +154,8 @@ struct CompiledPipeline {
 ///   without a wait some frames later); -1 when the device has no timestamp
 ///   queries, the timer is off, or no valid sample has been read yet.
 /// - `gpu_pass_chosen`, `gpu_pass_samples`, `gpu_pass_rejects`,
-///   `gpu_pass_map_failures`: the `PassTimerCounts` since the timer was made
+///   `gpu_pass_map_failures`, `gpu_pass_reject_zero`, `gpu_pass_reject_max`,
+///   `gpu_pass_reject_order`: the `PassTimerCounts` since the timer was made
 ///   (0 when there is no timer).
 ///
 /// No path skips the upload: both buffers are written on every drawn frame.
@@ -173,6 +174,9 @@ pub struct FrameTiming {
     pub gpu_pass_samples: f64,
     pub gpu_pass_rejects: f64,
     pub gpu_pass_map_failures: f64,
+    pub gpu_pass_reject_zero: f64,
+    pub gpu_pass_reject_max: f64,
+    pub gpu_pass_reject_order: f64,
 }
 
 impl FrameTiming {
@@ -183,6 +187,9 @@ impl FrameTiming {
         self.gpu_pass_samples = counts.samples as f64;
         self.gpu_pass_rejects = counts.rejects as f64;
         self.gpu_pass_map_failures = counts.map_failures as f64;
+        self.gpu_pass_reject_zero = counts.reject_zero as f64;
+        self.gpu_pass_reject_max = counts.reject_max as f64;
+        self.gpu_pass_reject_order = counts.reject_order as f64;
         self
     }
 }
@@ -210,9 +217,27 @@ pub struct PassTimerCounts {
     /// Readbacks with a pair that is not valid: a word is 0 or `u64::MAX`
     /// (Metal writes `MTLCounterErrorValue`, all bits set, for a sample that
     /// the GPU did not take), or end < begin. `last_ms` does not change.
+    /// `rejects = reject_zero + reject_max + reject_order`.
     pub rejects: u64,
     /// `map_async` callbacks with an error.
     pub map_failures: u64,
+    /// Rejects with `PassReject::Zero`.
+    pub reject_zero: u64,
+    /// Rejects with `PassReject::Max`.
+    pub reject_max: u64,
+    /// Rejects with `PassReject::Order`.
+    pub reject_order: u64,
+}
+
+/// The reason a resolved pair of timestamps is not valid.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PassReject {
+    /// A word is `u64::MAX` (Metal's `MTLCounterErrorValue`). Checked first.
+    Max,
+    /// A word is 0 and no word is `u64::MAX`.
+    Zero,
+    /// Both words are valid and end < begin.
+    Order,
 }
 
 /// GPU time of the render pass from two timestamp queries (`Features::TIMESTAMP_QUERY`).
@@ -237,14 +262,25 @@ pub struct PassTimer {
     pub counts: PassTimerCounts,
 }
 
-/// The pass time in ms of one resolved pair, or None when the pair is not valid
+/// The pass time in ms of one resolved pair, or the reason the pair is not valid
 /// (see `PassTimerCounts::rejects`).
-pub fn pass_ms(begin: u64, end: u64, period_ns: f64) -> Option<f64> {
-    let invalid = |word: u64| word == 0 || word == u64::MAX;
-    if invalid(begin) || invalid(end) || end < begin {
-        return None;
+pub fn pass_sample(begin: u64, end: u64, period_ns: f64) -> std::result::Result<f64, PassReject> {
+    if begin == u64::MAX || end == u64::MAX {
+        return Err(PassReject::Max);
     }
-    Some((end - begin) as f64 * period_ns / 1.0e6)
+    if begin == 0 || end == 0 {
+        return Err(PassReject::Zero);
+    }
+    if end < begin {
+        return Err(PassReject::Order);
+    }
+    Ok((end - begin) as f64 * period_ns / 1.0e6)
+}
+
+/// `pass_sample` without the reason (tests).
+#[cfg(test)]
+pub fn pass_ms(begin: u64, end: u64, period_ns: f64) -> Option<f64> {
+    pass_sample(begin, end, period_ns).ok()
 }
 
 impl PassTimer {
@@ -295,12 +331,19 @@ impl PassTimer {
                     (word(0), word(8))
                 };
                 self.readback.unmap();
-                match pass_ms(begin, end, self.period_ns) {
-                    Some(ms) => {
+                match pass_sample(begin, end, self.period_ns) {
+                    Ok(ms) => {
                         self.last_ms = ms;
                         self.counts.samples += 1;
                     }
-                    None => self.counts.rejects += 1,
+                    Err(reason) => {
+                        self.counts.rejects += 1;
+                        match reason {
+                            PassReject::Zero => self.counts.reject_zero += 1,
+                            PassReject::Max => self.counts.reject_max += 1,
+                            PassReject::Order => self.counts.reject_order += 1,
+                        }
+                    }
                 }
                 self.state.store(READBACK_IDLE, Ordering::Release);
             }
@@ -349,6 +392,177 @@ impl PassTimer {
     }
 }
 
+/// A test-only change of the engine's scene shader (iOS launch argument
+/// `-BubblePopShaderTest <name>`). Each variant removes part of the fragment work,
+/// so that one install on a device can split the GPU time of a frame. A frame
+/// drawn with a variant is not a correct picture, and its frame rate is not a
+/// frame rate of the product.
+///
+/// The change is a text substitution on the WGSL from Lean (`sceneShader` in
+/// `labs/demos/foafnaut/SVG.lean`). It finds fixed text; when a text is not
+/// found, `apply` gives the reason and the host uses the shader unchanged.
+/// Every variant keeps a use of both bindings (`params` and `tiles`), because the
+/// pipeline layout is derived from the shader (`layout: None`).
+// Only the iOS view host sets a shader test; the desktop host has no option for it.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ShaderTest {
+    /// The fragment returns a constant colour and calls no `samplePixel`.
+    Flat,
+    /// `samplePixel` returns the background after the tile, band, cell and list
+    /// bounds, before the group arrays and the item loop.
+    TileOnly,
+    /// `samplePixel` declares the group arrays, writes and reads them with an
+    /// index from `tiles`, and returns with no item loop. Grouped shader only.
+    ArraysOnly,
+    /// The group arrays have 9, 8 and 8 entries in place of 65, 64 and 64.
+    /// Grouped shader only. A scene with more than 8 nested opacity groups draws
+    /// wrong.
+    Depth8,
+    /// The fragment returns its first sample `s0`: one `samplePixel` call for
+    /// each pixel in place of 4 or 16.
+    OneSample,
+}
+
+const SHADER_FRAGMENT_HEAD: &str =
+    "@fragment fn fragment(@builtin(position) pixel:vec4f)->@location(0) vec4f {";
+const SHADER_SAMPLE_HEAD: &str = "fn samplePixel(pixel:vec4f)->vec4f {";
+const SHADER_BOUNDS_END: &str = "let refBase=listBase+tiles[3u+across*down];";
+const SHADER_GROUP_ARRAYS: &str =
+    "var groups:array<vec4f,65>;var ids:array<u32,64>;var alphas:array<f32,64>;";
+const SHADER_GROUP_ARRAYS_8: &str =
+    "var groups:array<vec4f,9>;var ids:array<u32,8>;var alphas:array<f32,8>;";
+const SHADER_GROUP_START: &str = "groups[0]=vec4f(1.0);";
+
+/// The byte offset of the only occurrence of `pattern` in `text`.
+fn shader_find_once(text: &str, pattern: &str) -> Option<usize> {
+    let first = text.find(pattern)?;
+    text[first + pattern.len()..].find(pattern).is_none().then_some(first)
+}
+
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+impl ShaderTest {
+    pub const ALL: [ShaderTest; 5] = [
+        ShaderTest::Flat,
+        ShaderTest::TileOnly,
+        ShaderTest::ArraysOnly,
+        ShaderTest::Depth8,
+        ShaderTest::OneSample,
+    ];
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|test| test.name() == name)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ShaderTest::Flat => "flat",
+            ShaderTest::TileOnly => "tile-only",
+            ShaderTest::ArraysOnly => "arrays-only",
+            ShaderTest::Depth8 => "depth8",
+            ShaderTest::OneSample => "one-sample",
+        }
+    }
+
+    /// What the changed shader does, for the console line of the host.
+    pub fn note(self) -> &'static str {
+        match self {
+            ShaderTest::Flat => "fragment returns a constant colour; no samplePixel call",
+            ShaderTest::TileOnly => {
+                "samplePixel returns the background after the tile and list bounds"
+            }
+            ShaderTest::ArraysOnly => "samplePixel uses the group arrays and returns; no item loop",
+            ShaderTest::Depth8 => {
+                "group arrays 9/8/8; a scene with more than 8 nested opacity groups draws wrong"
+            }
+            ShaderTest::OneSample => "fragment returns s0; one samplePixel call for each pixel",
+        }
+    }
+
+    /// The changed shader, or the reason that `wgsl` was not changed.
+    pub fn apply(self, wgsl: &str) -> std::result::Result<String, &'static str> {
+        let fragment = shader_find_once(wgsl, SHADER_FRAGMENT_HEAD)
+            .ok_or("fragment function text not found")?;
+        let fragment_body = fragment + SHADER_FRAGMENT_HEAD.len();
+        if wgsl[fragment_body..].contains("fn ") || !wgsl.trim_end().ends_with('}') {
+            return Err("fragment function is not the last function");
+        }
+        let sample = shader_find_once(wgsl, SHADER_SAMPLE_HEAD)
+            .ok_or("samplePixel function text not found")?;
+        if sample > fragment
+            || wgsl[sample + SHADER_SAMPLE_HEAD.len()..fragment].contains("fn ")
+            || !wgsl[..fragment].trim_end().ends_with('}')
+        {
+            return Err("samplePixel is not the function before the fragment function");
+        }
+        // Cuts samplePixel after `at` (an offset inside it): `tail` is its last statement.
+        let cut_sample = |at: usize, tail: &str| -> String {
+            format!("{}{tail}}}\n{}", &wgsl[..at], &wgsl[fragment..])
+        };
+        let within_sample = |at: usize| sample < at && at < fragment;
+        match self {
+            ShaderTest::Flat => Ok(format!(
+                "{}{SHADER_FRAGMENT_HEAD}return select(vec4f(0.5,0.5,0.5,1.0),vec4f(0.0),\
+                 arrayLength(&params.rows)==0u&&arrayLength(&tiles)==0u);}}\n",
+                &wgsl[..fragment]
+            )),
+            ShaderTest::OneSample => {
+                let body = &wgsl[fragment_body..];
+                if !body.starts_with("let s0=") {
+                    return Err("fragment does not start with let s0=");
+                }
+                let end = body.find(';').ok_or("let s0= has no end")?;
+                Ok(format!(
+                    "{}{SHADER_FRAGMENT_HEAD}{}return s0;}}\n",
+                    &wgsl[..fragment],
+                    &body[..=end]
+                ))
+            }
+            ShaderTest::TileOnly => {
+                let at = shader_find_once(wgsl, SHADER_BOUNDS_END)
+                    .ok_or("tile and list bounds text not found")?
+                    + SHADER_BOUNDS_END.len();
+                if !within_sample(at) {
+                    return Err("tile and list bounds are not in samplePixel");
+                }
+                // The condition reads the bounds, so that the compiler keeps their loads;
+                // it is false for every scene.
+                Ok(cut_sample(
+                    at,
+                    "return select(vec4f(rgb,1.0),vec4f(0.0),\
+                     (listEnd^refBase^cell^tiles[3u+tile])==0xffffffffu);",
+                ))
+            }
+            ShaderTest::ArraysOnly => {
+                let arrays = format!("{SHADER_GROUP_ARRAYS}{SHADER_GROUP_START}");
+                let at = shader_find_once(wgsl, &arrays)
+                    .ok_or("group arrays not found (shader without opacity groups)")?
+                    + arrays.len();
+                if !within_sample(at) {
+                    return Err("group arrays are not in samplePixel");
+                }
+                // The index comes from the tile list, so the arrays are kept in memory.
+                // alphas holds 0 or 1, so the factor is 1 and the colour is the background.
+                Ok(cut_sample(
+                    at,
+                    "let probe=min(tiles[3u+tile],64u);ids[probe%64u]=listEnd;\
+                     alphas[probe%64u]=1.0;\
+                     groups[probe]=groups[0]*max(alphas[ids[probe%64u]%64u],1.0);\
+                     return groups[probe];",
+                ))
+            }
+            ShaderTest::Depth8 => {
+                let at = shader_find_once(wgsl, SHADER_GROUP_ARRAYS)
+                    .ok_or("group arrays not found (shader without opacity groups)")?;
+                if !within_sample(at) {
+                    return Err("group arrays are not in samplePixel");
+                }
+                Ok(wgsl.replacen(SHADER_GROUP_ARRAYS, SHADER_GROUP_ARRAYS_8, 1))
+            }
+        }
+    }
+}
+
 pub struct Gpu<'window> {
     surface: wgpu::Surface<'window>,
     device: wgpu::Device,
@@ -367,6 +581,10 @@ pub struct Gpu<'window> {
     /// The time split of the last `present` call.
     pub last_timing: FrameTiming,
     timer: Option<PassTimer>,
+    /// A test-only shader change (`ShaderTest`); None for the product.
+    pub shader_test: Option<ShaderTest>,
+    /// The result of `shader_test` on the last shader made: (applied, note or reason).
+    pub shader_test_result: Option<(bool, &'static str)>,
 }
 
 impl<'window> Gpu<'window> {
@@ -431,6 +649,8 @@ impl<'window> Gpu<'window> {
             trace,
             last_timing: FrameTiming::default(),
             timer,
+            shader_test: None,
+            shader_test_result: None,
         })
     }
 
@@ -572,11 +792,22 @@ impl<'window> Gpu<'window> {
             .is_none_or(|cached| cached.descriptor != plan.pipeline || cached.wgsl != scene.wgsl)
         {
             self.trace("creating frame pipeline");
+            // The cache compares the text from Lean; a test change is made again with it.
+            let changed = self.shader_test.map(|test| (test, test.apply(&scene.wgsl)));
+            self.shader_test_result = match &changed {
+                None => None,
+                Some((test, Ok(_))) => Some((true, test.note())),
+                Some((_, Err(reason))) => Some((false, *reason)),
+            };
+            let source = match &changed {
+                Some((_, Ok(text))) => text.as_str(),
+                _ => scene.wgsl.as_str(),
+            };
             let shader = self
                 .device
                 .create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: None,
-                    source: wgpu::ShaderSource::Wgsl(scene.wgsl.as_str().into()),
+                    source: wgpu::ShaderSource::Wgsl(source.into()),
                 });
             let pipeline = self
                 .device
@@ -807,6 +1038,11 @@ mod pass_timer_tests {
         assert_eq!(pass_ms(9, 0, 1.0), None, "end 0");
         assert_eq!(pass_ms(u64::MAX, 9, 1.0), None, "begin MTLCounterErrorValue");
         assert_eq!(pass_ms(9, u64::MAX, 1.0), None, "end MTLCounterErrorValue");
+        assert_eq!(pass_sample(10, 9, 1.0), Err(PassReject::Order));
+        assert_eq!(pass_sample(0, 9, 1.0), Err(PassReject::Zero));
+        assert_eq!(pass_sample(9, 0, 1.0), Err(PassReject::Zero));
+        assert_eq!(pass_sample(u64::MAX, 9, 1.0), Err(PassReject::Max));
+        assert_eq!(pass_sample(0, u64::MAX, 1.0), Err(PassReject::Max), "Max is checked first");
     }
 
     /// Runs the timer on a real device with no surface: 40 frames 100 ms apart on
@@ -900,5 +1136,109 @@ mod pass_timer_tests {
         assert!(counts.samples + counts.rejects + 1 >= counts.chosen, "readbacks arrive: {counts:?}");
         assert!(counts.samples >= 5, "valid samples: {counts:?}");
         assert!(last_ms >= 0.0);
+    }
+}
+
+/// Checks each `ShaderTest` variant on the real shader text from the engine, in both
+/// forms (`tests/fixtures/scene-plain.wgsl`, `scene-grouped.wgsl`; made again with
+/// `tools/ios/make-shader-fixtures.py`). Each changed text must pass naga's WGSL front
+/// end and validator, and its fragment entry point must still use both bindings,
+/// because the pipeline layout is derived from the shader.
+#[cfg(test)]
+mod shader_test_tests {
+    use super::ShaderTest;
+
+    const PLAIN: &str = include_str!("../tests/fixtures/scene-plain.wgsl");
+    const GROUPED: &str = include_str!("../tests/fixtures/scene-grouped.wgsl");
+
+    fn validate(text: &str, what: &str) {
+        let module = naga::front::wgsl::parse_str(text)
+            .unwrap_or_else(|error| panic!("{what}: WGSL front end: {}", error.emit_to_string(text)));
+        let info = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::default(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|error| panic!("{what}: validator: {}", error.emit_to_string(text)));
+        let (index, _) = module
+            .entry_points
+            .iter()
+            .enumerate()
+            .find(|(_, entry)| entry.stage == naga::ShaderStage::Fragment)
+            .unwrap_or_else(|| panic!("{what}: no fragment entry point"));
+        let uses = info.get_entry_point(index);
+        for (handle, global) in module.global_variables.iter() {
+            let name = global.name.as_deref().unwrap_or("?");
+            assert!(!uses[handle].is_empty(), "{what}: fragment does not use binding {name}");
+        }
+        assert_eq!(module.global_variables.len(), 2, "{what}: params and tiles");
+    }
+
+    #[test]
+    fn fixtures_are_the_two_forms() {
+        assert!(!PLAIN.contains("var groups:"));
+        assert!(GROUPED.contains("var groups:array<vec4f,65>;"));
+        validate(PLAIN, "plain");
+        validate(GROUPED, "grouped");
+    }
+
+    #[test]
+    fn every_variant_validates_or_says_why() {
+        for (form, text) in [("plain", PLAIN), ("grouped", GROUPED)] {
+            for test in ShaderTest::ALL {
+                let what = format!("{form} {}", test.name());
+                let grouped_only = matches!(test, ShaderTest::ArraysOnly | ShaderTest::Depth8);
+                match test.apply(text) {
+                    Ok(changed) => {
+                        assert!(!(grouped_only && form == "plain"), "{what}: applied");
+                        assert_ne!(changed, text, "{what}: no change");
+                        validate(&changed, &what);
+                    }
+                    Err(reason) => {
+                        assert!(grouped_only && form == "plain", "{what}: not applied: {reason}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn variants_remove_the_work_they_name() {
+        let flat = ShaderTest::Flat.apply(GROUPED).unwrap();
+        let fragment = &flat[flat.find("@fragment").unwrap()..];
+        assert!(!fragment.contains("samplePixel"));
+        let one = ShaderTest::OneSample.apply(GROUPED).unwrap();
+        let fragment = &one[one.find("@fragment").unwrap()..];
+        assert_eq!(fragment.matches("samplePixel(").count(), 1);
+        for test in [ShaderTest::TileOnly, ShaderTest::ArraysOnly] {
+            let text = test.apply(GROUPED).unwrap();
+            let sample = &text[text.find("fn samplePixel").unwrap()..text.find("@fragment").unwrap()];
+            assert!(!sample.contains("for(var item="), "{}: item loop", test.name());
+            assert_eq!(sample.contains("var groups:"), test == ShaderTest::ArraysOnly);
+        }
+        let deep = ShaderTest::Depth8.apply(GROUPED).unwrap();
+        assert!(deep.contains(
+            "var groups:array<vec4f,9>;var ids:array<u32,8>;var alphas:array<f32,8>;"
+        ));
+        assert!(!deep.contains("array<vec4f,65>"));
+    }
+
+    /// The binding check sees a fragment that drops a binding (the layout would lose it).
+    #[test]
+    #[should_panic(expected = "fragment does not use binding")]
+    fn binding_check_sees_a_dropped_binding() {
+        let at = GROUPED.find("@fragment").unwrap();
+        let head = "@fragment fn fragment(@builtin(position) pixel:vec4f)->@location(0) vec4f {";
+        validate(&format!("{}{head}return vec4f(1.0);}}\n", &GROUPED[..at]), "constant");
+    }
+
+    #[test]
+    fn names_and_unknown_text() {
+        for test in ShaderTest::ALL {
+            assert_eq!(ShaderTest::from_name(test.name()), Some(test));
+            assert!(test.apply("fn other()->f32 {return 1.0;}").is_err());
+        }
+        assert_eq!(ShaderTest::from_name("none"), None);
+        assert_eq!(ShaderTest::from_name("Flat"), None);
     }
 }

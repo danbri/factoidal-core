@@ -10,7 +10,8 @@ FILE is the standard error of the app (for example the output of
 
 The tool keeps the `bubblepopFrames` records with `animated` > 0 and `bubblepopFrames` >=
 `--min-frames`, and prints the filter. For each numeric field it prints median, minimum,
-maximum and count over the kept records; for `thermal` and `lowPower` the count of each value.
+maximum and count over the kept records; for `thermal`, `lowPower` and `shaderTest` the count
+of each value.
 It lists the `bubblepopIdle` and `bubblepopIdleEnded` lines. It reads the record before
 2026-12-03 (ten fields) and each later form of the record.
 
@@ -34,9 +35,17 @@ the log:
 - else cpuShare >= 0.9: "limit: CPU (main thread)".
 - else: "limit: not clear".
 
+gpuPassRejectZero, gpuPassRejectMax, gpuPassRejectOrder split gpuPassRejects by reason: a
+word 0, a word with all bits set (Metal's MTLCounterErrorValue), end before begin.
+
+shaderTest. A record with a shaderTest other than "none" comes from the test shader change
+(launch argument BubblePopShaderTest). The tool prints the note "shaderTest: NAME: test shader
+change; not a frame rate of the product".
+
 `--compare OTHER` prints, for each numeric field, the median in FILE, the median in OTHER and
 the ratio OTHER / FILE, and a warning when the records have more than one `scale` (the
-render scale test option, BubblePopRenderScale). `--json` prints the same as one JSON object.
+render scale test option, BubblePopRenderScale) or more than one `shaderTest`. `--json` prints
+the same as one JSON object.
 
 Exit status: 1 when FILE (or OTHER) has no `bubblepopFrames` record, or has a data defect
 (above); 2 on a usage error; else 0. Python standard library only.
@@ -54,10 +63,12 @@ FRAME_FIELDS = (
     "engineMsMean", "decodeMsMean", "planMsMean", "uploadMsMean", "acquireMsMean",
     "encodeMsMean", "submitMsMean", "presentMsMean", "dataBytes", "tileBytes", "gpuPassMs",
     "gpuPassChosen", "gpuPassSamples", "gpuPassRejects", "gpuPassMapFailures",
+    "gpuPassRejectZero", "gpuPassRejectMax", "gpuPassRejectOrder",
     "tickMsMedian", "displayHz", "cpuMs", "cpuShare", "thermal", "lowPower", "scale",
+    "shaderTest",
 )
 # Fields whose values are counted, not summarised as numbers.
-STATE_FIELDS = ("thermal", "lowPower")
+STATE_FIELDS = ("thermal", "lowPower", "shaderTest")
 IDLE_KEYS = ("bubblepopIdle", "bubblepopIdleEnded")
 # The limit verdict uses the records that start after this many seconds of the log.
 SETTLE_SECONDS = 3.0
@@ -188,6 +199,10 @@ def summarise(frames, kept, idle, min_frames):
                             "max": max(values), "count": len(values)}
     settled = after_settle(frames, kept)
     scales = sorted({r["scale"] for r in kept if is_number(r.get("scale"))})
+    shader_tests = sorted({r["shaderTest"] for r in kept if isinstance(r.get("shaderTest"), str)})
+    for name in shader_tests:
+        if name != "none":
+            notes.append("shaderTest: %s: test shader change; not a frame rate of the product" % name)
     return {
         "filter": "animated > 0 and bubblepopFrames >= %d" % min_frames,
         "records": len(frames),
@@ -198,6 +213,7 @@ def summarise(frames, kept, idle, min_frames):
         "limit": limit_verdict(settled),
         "limitRecords": len(settled),
         "scales": scales,
+        "shaderTests": shader_tests,
         "notes": notes,
         "defects": defects,
     }
@@ -240,12 +256,18 @@ def compare(a, b):
 
 
 def scale_warning(a, b):
-    """A warning when the kept records of the two files have more than one scale, else None."""
+    """A warning when the kept records of the two files have more than one scale or more than
+    one shaderTest, else None."""
+    lines = []
     if len(set(a["scales"]) | set(b["scales"])) > 1:
-        return "warning: the records differ in scale: %s against %s" % (
+        lines.append("warning: the records differ in scale: %s against %s" % (
             "/".join(number_text(x) for x in a["scales"]) or "none",
-            "/".join(number_text(x) for x in b["scales"]) or "none")
-    return None
+            "/".join(number_text(x) for x in b["scales"]) or "none"))
+    tests_a, tests_b = a.get("shaderTests", []), b.get("shaderTests", [])
+    if len(set(tests_a) | set(tests_b)) > 1:
+        lines.append("warning: the records differ in shaderTest: %s against %s" % (
+            "/".join(tests_a) or "-", "/".join(tests_b) or "-"))
+    return "\n".join(lines) or None
 
 
 def print_compare(rows):
