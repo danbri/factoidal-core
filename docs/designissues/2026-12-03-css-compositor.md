@@ -32,7 +32,14 @@ Measured on `main` 4c7bd96c, Linux, native library, `tools/ios/replay-frame-loop
    `compute` and `withCurrentColor` as `overridesWhere`). `overridesAt snap now` recomputes
    the progress from the player and timing at `now` and the values with the same stacking
    and the same text rules (`overrideText`, shared with `overridesWhere`). `Effect.value` is
-   split so that both call `Effect.valueOfPks` on the keyframes.
+   split so that both call `Effect.valueOfPks` on the keyframes. A part's keyframes are a
+   thunk (`Part.props`), made when `valuesAt` first meets a time at which the part gives a
+   value, as `overridesWhere` reads the keyframes only of an effect with a progress. First
+   written for every part at once, a snapshot of the ident page at 10 s (most animations
+   ended or not started) cost 425M instructions to make against 344M for one
+   `overridesWhere`, and a presentation turn that reused the last measure's snapshot cost
+   more than one that did not (callgrind, 8 turns, `instructionsPerPresentationTurn`
+   714,067,002 on `main`, 768,627,974 with the eager snapshot).
 2. **Eligibility** (`compositorEligible`, a Bool with a "Says / Does not say" comment):
    every animation is a CSS animation or transition; none is pending; none holds acts for a
    script object; every live one has had its events looked for; no event waits; every
@@ -134,6 +141,15 @@ has only animations that end, one after a delay.
 - Not proved: that `animatedTransformAffine v` is the matrix of the text path. Checked by
   `nearText` in `WebPaint.lean` (eleven values; entries within 0.001 of the text path's,
   which rounds to six significant digits).
+- Not proved: that the values of a snapshot are the same at every time after `now` when
+  `Compositor.motion snap now` is `(false, _)`, and at every time before the start it gives
+  when it is `(true, some t)`. Checked by `#guard` tests in `Engine.lean`: a fade of 1 s after
+  a delay of 500 ms with fill both (before the delay ends: moving, the first start time, the
+  same values at 100 ms and one unit before the start, other values 100 ms after it; active:
+  `(true, none)`; after the end: `(false, none)` and the same values at 5 s and 99 s), an
+  infinite animation (moving at 100 s), an animation past its end with fill none
+  (`(false, none)`). Tested at the level of the host by `replay-frame-loop.py --host-rule
+  phone` (section "Host contract"; results under "Measurements").
 - Proved: `compositorEligible_listens` (a page that listens for animation events is never
   composited), `wantsFrame_not_eligible` (other pages ask frames as before). The theorems
   `Host.tickTask_running`, `Host.afterWrite_quiet` and `presentationHost_fresh` take one
@@ -160,6 +176,12 @@ has only animations that end, one after a delay.
   the slot has no matrix, which drops a stylesheet `transform` of an element that animates
   `opacity` only. Order: after `wip/cull-invisible` lands, an opacity slot for SVG leaf
   shapes only, with an optional matrix in the patch.
+- The values cost about 16.5M instructions for each render call on the ident page
+  (`Compositor.valuesAt`, frames 205 to 215, callgrind). Half of it is the cubic Bézier
+  timing functions: `Easing.solveT` took 62.7M instructions for 259 calls in 8 render calls
+  (242k each), in `Fix` integer arithmetic whose products leave Lean's small-integer range
+  (`lean_int_big_mul` is in the profile). Not changed here: the turn path uses the same
+  function, and its results are what the values are compared with.
 - No page with `requestAnimationFrame`, script animations (`Element.animate`), animation
   event listeners or other animated properties is composited.
 - Event handler attributes (`onanimationend` and others) are not seen by the listener
