@@ -5064,7 +5064,8 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     | .ok none => pure ()
     | .error x => throw x
   -- a frame of a page whose animations the render composites: the values at its time
-  let request := if request.field? "timelineMs" |>.isSome then compositedRequest (← get).scripts request else request
+  let scriptsNow := (← get).scripts
+  let request := if (request.field? "timelineMs").isSome then compositedRequest scriptsNow request else request
   -- the values a frame at `timelineMs` takes, for measurement (`tools/ios/replay-frame-loop.py`):
   -- `composited` false when the engine holds no snapshot of the page as it is
   if str request "op" == "compositorValues" then

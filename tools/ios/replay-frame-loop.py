@@ -92,6 +92,9 @@ def main():
                              "(two engines then get the same times, so --record outputs compare)")
     ap.add_argument("--full", choices=["yes", "no"], default="yes",
                     help="the presentation turn's full field (BubblePopView sends yes)")
+    ap.add_argument("--pixels",
+                    help="also write each frame's CPU pixel sections to this directory (cpu:true; "
+                         "compare two runs with --compare)")
     ap.add_argument("--compositor", choices=["yes", "no"], default="yes",
                     help="send the presentation turn's compositor field and the render's timelineMs "
                          "(BubblePopView sends both); no: the engine's animation frames as before")
@@ -157,7 +160,21 @@ def main():
             request["commands"] = commands
         if args.compositor == "yes" and script_session is not None:
             request["timelineMs"] = elapsed
-        recorded.append(request)
+        composited = None
+        if args.compositor == "yes" and args.record and script_session is not None:
+            # the values this frame takes from the engine's compositor (none: the request's)
+            values, _ = query(lib, session, b"", {"op": "compositorValues", "timelineMs": elapsed}, width, height)
+            composited = values
+        recorded.append(dict(request, composited=composited) if composited is not None else request)
+        if args.pixels:
+            import os
+            os.makedirs(args.pixels, exist_ok=True)
+            head, raw, _ = render_raw(lib, session, document, dict(request, cpu=True), width, height)
+            with open(f"{args.pixels}/{index:04d}.json", "w") as f:
+                json.dump({k: v for k, v in head.items() if k != "wgsl"}, f)
+            for k, data in enumerate(raw):
+                with open(f"{args.pixels}/{index:04d}.{k}.bin", "wb") as f:
+                    f.write(data)
         header, sections, render_ms = render(lib, session, document, request, width, height)
         if first_presented is None and "dataSection" in header:
             first_presented = time.perf_counter()
