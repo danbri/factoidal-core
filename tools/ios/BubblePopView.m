@@ -766,6 +766,19 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
     fields[@"sinkFramesRead"] = @(read);
     fields[@"sinkUnderruns"] = @(sinkUnder);
     fields[@"sinkSilent"] = @(silent);
+    // The measures of the first run, as the engine gives them (engines from 4d85200dc on have
+    // maxAsk, writerQos, keepAhead and window, the measures since the last audioRuns, that is, of
+    // this record's second; https://github.com/danbri/factoidal-core/issues/1384).
+    id first = [runs[@"items"] firstObject];
+    if ([first isKindOfClass:NSDictionary.class]) {
+        NSMutableDictionary *run = [NSMutableDictionary dictionary];
+        for (NSString *key in @[@"quanta", @"renderNs", @"batches", @"batchNs", @"batchMaxNs",
+                                @"batchMaxMsgs", @"aheadMin", @"aheadMax", @"looks", @"firstWriteNs",
+                                @"firstSoundNs", @"plans", @"planMedianNs", @"planMaxNs", @"maxNodes",
+                                @"maxEdges", @"maxAsk", @"writerQos", @"keepAhead", @"window"])
+            if (first[key] != nil && first[key] != NSNull.null) run[key] = first[key];
+        if (run.count) fields[@"sinkRun"] = run;
+    }
 }
 
 static int compareDoubles(const void *a, const void *b) {
