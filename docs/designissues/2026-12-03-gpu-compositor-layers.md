@@ -592,7 +592,7 @@ conditions below is true. The reply then has no `compositeAbi` and has
 | `isolation` | A layer with child layers has an opacity in (0, 1), or a static opacity scope is around a child layer (section 3.2; stage 2). |
 | `clip-not-axis-aligned` | A clip that crosses a layer boundary is not an axis-aligned rectangle in target pixels. |
 | `non-slot-value-changed` | Not sent from commit f613b6942 (section 8.2): a new layout is drawn as a composite frame, and its rasters are found again by their sub-scene bytes. Before: an animated value that is not a slot changed the layout. |
-| `opacity-layer` | A layer animates `opacity` (until the opacity slot exists). |
+| `opacity-layer` | Not sent from the commit after 4d08acdd0 on `wip/layers-stage0`: an opacity slot is word 8 of the op (section 10). A layer with child layers and an opacity in (0, 1) gives `isolation`. |
 | `scale-step` | Reserved; the engine of stage 1 does not send it. A layer whose scale leaves the valid range of its raster (`Layers.valid`) gets a new raster at the new step in the same composite frame, and the old id goes in `release`. Look-ahead and hysteresis are stage 3. |
 | `raster-above-cap` | No candidate of section 8.1 rule 2 is at or below 16 MiB and `textureDimension` for some raster, or the rasters of the frame are above 256 MB (`pageCap`, section 8.1). |
 | `raster-nesting` | The static group opacity in a slice nests deeper than 8. |
@@ -730,7 +730,18 @@ one. The rules below are what the engine and the host need for it.
    (reserved in 9.6) is for it: proposed `2` = begin group (words 10 to 13: the group's target
    rectangle), `3` = end group (word 8: opacity). Until the host has kinds 2 and 3, the engine
    gives `isolation` for such a frame.
-6. **Fallback table.** When rules 1 to 4 are in the engine, `opacity-layer` is given only for
-   rule 5 cases, and section 9.7 changes in the same landing.
+6. **Fallback table.** Rules 1 to 3 are in the opacity slot of the compositor agent
+   (`wip/opacity-slot`: `WebPaint.fadeTag`, `Slots.alphas`; the layout draws the element at
+   opacity 1). Rule 4 is in `WebLayers.frameOf` (`hiddenOf`: a held raster of this serial whose
+   layer or an ancestor has opacity 0 stays held). `opacity-layer` is no longer sent; rule 5
+   cases give `isolation` (`plan.isolations`).
 7. **Check.** The CPU compare of section 9 (`replay-frame-loop.py --composite-check-at`) runs on
    a page whose fade has an opacity slot, at times inside the fade.
+8. **Open: static opacity scopes on HTML pages.** Finding of the compositor agent (2026-12-03):
+   on an HTML page the placed opacity scope paths have the inline `svg` root's node id as prefix
+   (`WebRender.placeSVG`, `WebRenderSVG.scopeOpacity`: `root :: scope.path`), but `LayerId.path`
+   is the source path with no prefix. `Layers.noteScopes` (`s.path == l.id.path`, `isPrefixOf`)
+   then never matches, and every static scope stays inside each raster's sub-scene. The picture
+   is the same where the scope holds one layer; where a static `g` opacity is around a layer and
+   other content, the result differs from group opacity. Fix with the opacity slot's
+   `svgRootOf` (branch `wip/opacity-slot`).
