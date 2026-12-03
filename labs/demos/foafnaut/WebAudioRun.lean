@@ -18,7 +18,7 @@ through the engine's audio output (`L4Factoidal.WebAudio.Sink`, `formal/lean4/ff
   (`RenderSide.quantum`), except while the output takes nothing yet (after the sink opens, or
   after a `resume()`: the sink stays paused until then), when they go in one write
   (`RenderSide.fill`); collect the sources that ended; publish the report; sleep until about half
-  the target has played (at least 1 ms). While suspended it waits for a message (a promise the
+  the target is left ahead of the output (at least 1 ms, at most half the target's time). While suspended it waits for a message (a promise the
   poster resolves, as `WebSession.serve` waits). The sink is opened by the task with the context's
   rate, the device's channels and a capacity of 4 times the target (at least 8192 frames), paused
   while the context is suspended and closed when it closes.
@@ -329,7 +329,17 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
                       looks := if first then st.looks + 1 else st.looks,
                       refused := st.refused + (k - wrote),
                       divergence := div, written := written', read := read', underruns := under, silent }
-          IO.sleep sleepMs
+          -- Sleep until about half the target is left ahead of the output: the frames ahead now
+          -- above half the target, as time (at least 1 ms, at most `sleepMs`). A fixed `sleepMs`
+          -- after the render made one loop (render, then sleep) longer than the target's audio
+          -- once the quanta to render took more than about half the target's time: the ident
+          -- page, at 1.5 ms a quantum, rendered 8 quanta (12 ms) and slept 10 ms for 21.3 ms of
+          -- audio, and the output ran dry 10 to 18% of the time.
+          let half := rs.target / 2
+          let aheadNow := written' - read'
+          let waitMs := if aheadNow ≤ half then 1
+            else min sleepMs.toNat (max 1 ((Float.ofNat (aheadNow - half) * 1000.0 / rs.rate).floor.toUInt64.toNat))
+          IO.sleep waitMs.toUInt32
         else
           -- suspended: the events so far, then wait for a message
           let (_, read', under, _, latency) := countersOf (← Sink.counters s)
