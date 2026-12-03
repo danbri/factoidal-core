@@ -252,6 +252,30 @@ it: with an unchanged scene and no script turn the phone showed 30 frames per se
 Lean call returns a kept answer then, so the GPU pass (or the wait for it) takes more than one
 60 Hz refresh. This must be measured directly before any shader change is chosen.
 
+Result (measured on the phone, 2026-12-03 12:15 UTC; ident page, scale 3 = 1206x2334, medians
+of 4 s to 30 s):
+
+- Normal shader: 7.3 frames per second, frame 126.5 ms, wait for the drawable 48.7 ms (the GPU
+  limits the frame).
+- The three arrays `groups`, `ids`, `alphas` at 9, 8, 8 entries in place of 65, 64, 64: 12.3
+  frames per second, frame 62.1 ms, wait 0.01 ms (the CPU limits the frame). The picture looked
+  right on the phone.
+- One sample for each pixel: 15.0 frames per second, wait 0.01 ms. Constant colour: 14.0 frames
+  per second. Arrays of 64 with no item loop: wait 0.01 ms.
+
+So the arrays of 64, used inside the item loop, cause the GPU limit on this page. The cause
+inside the GPU compiler is not known.
+
+Change (branch `wip/shader-group-depth`): `SVG.lean` makes the grouped shader for each size of
+`gpuDepthSteps` = 2, 4, 8, 16, 32, 64, once for the process (`groupedShaderJSONs`, a module
+constant; the C code calls `sceneShader` only from module initialisers). A frame takes the text of
+`gpuDepthFor nesting`, where the nesting is the largest `opacityScopes.length` of the scene; a
+nesting above 64 is refused as before. The plain shader and the grouped text at 64 are byte for
+byte the texts of before (`#guard`). The ident page has nesting 2 in all 240 frames of the frame
+budget run, so it gets step 2 in every frame, and no state holds the step.
+Test: `labs/demos/foafnaut/group_depth_gpu_test.ts` (WGSL compile of the six grouped texts and
+the plain text; a scene of nesting 3 drawn on lavapipe at step 4 and step 64, pixels equal).
+
 ### 4.5 Build flags of the phone engine (verified in the build scripts)
 
 Lean core (`Init`, `Std`) is compiled for the phone at `-O1`, the engine C at `-O2`, the
