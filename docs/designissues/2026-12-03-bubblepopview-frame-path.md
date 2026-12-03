@@ -768,3 +768,48 @@ What this shows:
 Change that follows: the engine sizes the three arrays to the scene's nesting, in steps (2,
 4, 8, 16, 32, 64), branch `wip/shader-group-depth`. Then a phone build. Then the script turn
 is the limit, and the CSS compositor branch removes it.
+
+### 9.8 GPU loop on the phone: the GPU pass time for each shader variant (measured 2026-12-03)
+
+Host of commit 8c32aca28 (launch argument `-BubblePopGpuLoop <seconds>`, test only: after that
+time of the animation the host draws the same scene again on each display tick, with no script
+turn and no engine call; the screen shows the label `TEST: GPU loop`). Engine archives of
+section 9.6, unchanged (no depth steps in the engine: `depth8` is the host's text change of
+section 9.7). Six runs of 26 s, loop from 10 s of the animation, 12:49 to 12:51 UTC, thermal
+state `nominal`, display rate reported 120 Hz. In this mode the frame time is the GPU pass time
+rounded up to a whole number of display intervals. The highest rate seen is 60 frames per
+second. Medians of 13 or 14 records of one second each.
+
+- Normal shader (group arrays of 65, 64 and 64 entries), scale 3: 8.0 frames per second,
+  frame 125.0 ms, CPU 19 ms each second.
+- `depth8` (arrays of 9, 8 and 8), scale 3: 29.9 frames per second, frame 33.4 ms, lowest
+  second 27.0 frames per second, CPU 30 ms each second.
+- `one-sample`, scale 3: 60.0 frames per second, frame 16.7 ms.
+- `tile-only`, scale 3: 60.0 frames per second.
+- `flat`, scale 3: 60.0 frames per second.
+- `depth8`, scale 2 (804 by 1556): 59.7 frames per second, frame 16.75 ms, lowest second 59.2.
+
+What this shows:
+
+1. With the 64-entry arrays the GPU pass is 125 ms for this scene at the screen's own scale.
+   That is the 7 to 8 frames per second of every phone build until now (sections 9.4 to 9.6).
+2. With 8 entries the GPU pass is at most 33.4 ms: 3.7 times less. The GPU then permits
+   30 frames per second at the screen's own scale with 4 samples for each pixel, not 60.
+3. The number of samples is the next GPU factor: with one sample the pass is at most 16.7 ms.
+   At scale 2 with 4 samples it is also at most 16.7 ms (2.25 times fewer pixels).
+4. 60 frames per second at the screen's own scale with 4 samples needs less shader work for
+   each pixel: layers kept as textures
+   (`docs/designissues/2026-12-03-gpu-compositor-layers.md`,
+   https://github.com/danbri/factoidal-core/issues/1383), or a shader that walks the item list
+   one time for each pixel and tests the 4 samples inside the walk.
+5. No value above 60 frames per second was seen with a reported display rate of 120 Hz. The
+   cause is not examined here (the surface has `PresentMode::Fifo`; the app's `Info.plist` has
+   no `CADisableMinimumFrameDurationOnPhone` key). A pass shorter than 16.7 ms is not
+   measurable with this mode until that is changed.
+6. The timer record `gpuPassOrderMs` (begin time less end time of the rejected samples) is 382
+   to 500 ms in all six runs. The cause is not known. The GPU pass timer stays not valid on
+   this phone; the loop mode is the measurement of the pass time.
+
+Not measured here: the pass time with arrays of 3, 2 and 2 entries, which the engine of
+`main` 00ebaa592 sends for this page (nesting 2 in all 240 frames). It is at most the `depth8`
+value.
