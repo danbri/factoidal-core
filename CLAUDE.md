@@ -1536,6 +1536,14 @@ laptop are on same network now".
   app's default stays the plain path until a phone run shows that layers are better, then the default
   changes. (b) "On the same network" means that the Mac can reach the phone for installs, runs and the
   WebDriver endpoint over Wi-Fi.
+- Result, 2026-12-03 (record section 9.17 of `docs/designissues/2026-12-03-bubblepopview-frame-path.md`):
+  layers stage 1 runs on the phone (build 8, commit 7ce7e5d4b). At full resolution it serves as many frames
+  as the default path, which draws at scale 2 during motion. The default stays the plain path: the picture
+  compare on Linux has not run and the footprint is 100 to 420 MB higher. The first phone runs went before
+  that compare (its Linux build was more than 30 minutes from its end; a phone run is 3 minutes) and found a
+  host defect. Coordinator's rule, not the owner's words: a phone run behind the launch option can go
+  before the Linux picture compare when its report says that the picture is not checked; the app default
+  does not change before the compare passes.
 
 ### Foafnaut on iOS and iPadOS is a major goal; mobile needs fluid motion (owner, 2026-12-03)
 

@@ -246,6 +246,11 @@ the function is called through Python `ctypes`. Symbols of the lab modules have 
    `-BubblePopLayers 1`, frames in composite mode against fallback frames with the fallback reasons, rasters
    made, raster pixels, texture bytes, composite ops, GPU raster and composite time. A report of a layers run
    gives the fallback share of each part: a run where most frames fell back measures the plain path.
+   `fps` counts new pictures only. With layers, a tick that the engine answers with `compositeSame` is not a
+   frame: compare `served/s` (frames plus those ticks) of a layers run with `fps` of a plain run. The tool
+   warns when a console file has touch records or a record of more than 3 s: a touch can start the page
+   again, and the parts after it are not the parts of a run with no touch (2026-12-03: a touch was in three
+   of five runs; ask for the phone to lie on a table during a run).
 9. Traps of the phone itself (trust, lock, stack size, audio session, safe area):
    [`foafnaut-ios`](../foafnaut-ios/SKILL.md).
 
@@ -342,6 +347,14 @@ older page file with no sound at load, and their frame rates were read as "with 
     snapshot), and the end hold is not in the key (`Compositor.keyPlayer`): 2.65 M, and 0 quiet turn
     layouts (record, "Ended animations as segments (A5)"). Measure a page late in its run, when most of
     its animations have ended, as well as at its start.
+19. A limit that two sides of a contract check has one source, or a test that reads both. The engine
+    admitted a frame of layer textures up to 256 MiB (`WebLayers.pageCap`); the host refused above 64 MiB
+    (`PAGE_BUDGET_BYTES`), and after one refusal it turned layers off for the session with one console
+    line. Three phone runs with `-BubblePopLayers 1` measured the plain path, and one build and run cycle
+    (about 15 minutes) went to the constant. An earlier defect hid it on Linux: the engine fell back on
+    each frame, so the host cache was never asked. Now a unit test of the host reads both caps from
+    `WebLayers.lean` (`caps_are_equal_to_the_engine_caps`). After a run with a new path, read the count of
+    frames that took the path before any other number (item 8a), and search the console for `refused`.
 
 ## Not measured or not built yet
 
