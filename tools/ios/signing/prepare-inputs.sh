@@ -4,7 +4,11 @@ set -euo pipefail
 out=${1:-/private/tmp/bubblepopview-signing}
 source_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 mkdir -p "$out"
-cp -- "${BUBBLEPOP_FIRST_PAGE:?}" "$out/FirstPage.html"
+# The first page: BUBBLEPOP_FIRST_PAGE, else the page in the repository (build-device.sh --page
+# sets the variable). Its SHA-256 is printed; the app prints the same in its bubblepopPage line.
+page=${BUBBLEPOP_FIRST_PAGE:-$source_dir/pages/foafnaut-ident-sound-noconv.html}
+cp -- "$page" "$out/FirstPage.html"
+echo "first page: $page sha256 $(shasum -a 256 "$out/FirstPage.html" | cut -d' ' -f1)"
 cp -c -- "${BUBBLEPOP_RENDERER:?}" "$out/libweb_render.a"
 cp -c -- "${BUBBLEPOP_STD_TIME:?}" "$out/liblean_time.a"
 cp -c -- "${BUBBLEPOP_LEAN_CORE:?}" "$out/liblean_core.a"

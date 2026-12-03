@@ -61,7 +61,13 @@ Environment variables:
 - `BUBBLEPOP_LEAN_SRC`, `BUBBLEPOP_MIMALLOC_SRC`, `BUBBLEPOP_LIBUV_SRC`: source
   directories (`BUBBLEPOP_LEAN_SRC` is the `src` directory of lean4).
 - `BUBBLEPOP_LIBUV`: an existing `libuv.a`. The `libuv` step is then skipped.
-- `BUBBLEPOP_FIRST_PAGE`: the first page, for the `inputs` step.
+- `BUBBLEPOP_FIRST_PAGE`: the first page, for the `inputs` step. Optional: `--page FILE` comes
+  first, and with neither the step takes `tools/ios/pages/foafnaut-ident-sound-noconv.html` from the
+  repository. The step prints the page's SHA-256 and writes it to `build-info.json` (`firstPage`);
+  the app prints the SHA-256 of its bundled `FirstPage.html` at start
+  (`{"bubblepopPage":{"file":"FirstPage.html","bytes":N,"sha256":"..."}}`). Reason: on
+  2026-12-03 the phone app held an old page from a temporary folder of one Mac, with no
+  `play(false)` call, so sound did not start at load.
 - `BUBBLEPOP_DEVICE`: the device, for `install` and `console`.
 - `BUBBLEPOP_OPT`: a lower optimisation level, for a quick-check build only.
   The script prints "quick-check build: no speed number comes from it" and
