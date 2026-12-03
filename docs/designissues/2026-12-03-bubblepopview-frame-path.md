@@ -1057,3 +1057,84 @@ each turn. Median 12.8 frames per second (36.2 with no sound context); lowest se
 6.0, highest 20.6. Process CPU 1,178 to 1,700 ms for each second (486 with no sound context).
 Thermal state `nominal` for the 40 s. Not known from this run: whether the sound was heard from
 the start (the record has no sink counters yet), and its sync with the picture.
+
+## 10. Threads and memory of the iPhone host (2026-12-03; read from the source, memory not yet measured)
+
+Owner question, 2026-12-03: "are we using lean parallel/thread/process support appropriately? (and
+not chewing up ram)".
+
+Answer: the sound uses a Lean thread of its own. All other work of the page runs on the main
+thread of the app, in the display callback. The engine has a mode that runs a page session on its
+own Lean thread, and the iPhone host does not use it. Memory on the phone was not measured before
+build 5.
+
+### 10.1 Where each kind of work runs today
+
+Verified by a search of `tools/ios/BubblePopView.m` and `tools/ios/view-host/src/lib.rs` (commit
+1f1d67491) for `dispatch_async`, `dispatch_queue`, `NSThread`, `pthread_create`, `thread::spawn`
+and `web_session_task`: no match.
+
+1. **Main thread.** The `CADisplayLink` callback (`displayFrame:`) makes each call in sequence: the
+   script turn (`web_session_call`), the render call (`web_session_call_bin`), then the Rust view
+   host (`bpk_view_render`: decode of the packet, GPU buffers, the wait for the drawable, submit).
+   Touch events arrive on the same thread. While one of these calls runs, the app presents no
+   frame and reads no touch.
+2. **Sound.** One dedicated Lean task for each real-time `AudioContext`
+   (`labs/demos/foafnaut/WebAudioRun.lean`, `Task.Priority.dedicated`: a thread of its own,
+   outside the task pool). A decode job is a Lean task of default priority. The output is a
+   RemoteIO audio unit; its render callback (`ca_render` in `formal/lean4/ffi/audio_sink.c`) runs
+   on the audio thread of the operating system and reads the samples that the Lean task wrote.
+3. **GPU.** The threads that Metal makes for wgpu. The host makes none.
+
+The Lean runtime on the device is built with `-DLEAN_MULTI_THREAD` and mimalloc
+(`tools/ios/build_device_lib.py`). The host sets the stack size of new Lean threads to 64 MB
+(`lean_internal_set_thread_stack_size`), because iOS refuses the default of 1 GB.
+
+### 10.2 What the engine has and the iPhone host does not use
+
+`labs/demos/foafnaut/WebSession.lean` exports `web_session_task_start`, `web_session_task_call`,
+`web_session_task_call_bin`, `web_session_task_close` and `web_session_task_cancel`. With them the
+state of one page session stays in one dedicated Lean task. A caller on another thread puts a call
+in the session's inbox and waits on a promise. The desktop host uses this in
+`--engine-mode tasks` (`docs/designissues/2026-11-26-foafnaut-engine-sessions.md`).
+
+The iPhone host calls `web_session_call` on the main thread. Result: a slow call stops the
+picture. Measured cases of 2026-12-03: 1.6 to 2.0 s for one pointer event (8 layouts, section
+9.12), 33 to 59 ms for each presentation turn with a sound context (section 9.12).
+
+Change to make (item for https://github.com/danbri/factoidal-core/issues/1381): the iPhone host
+starts the page session with `web_session_task_start` and makes its calls with
+`web_session_task_call`. The main thread then does only three things in a display callback: it
+takes an answer that is ready, it gives the view host the newest packet, and it presents. When no
+new packet is ready, it presents the last scene again from the GPU buffers (`bpk_view_redraw`,
+which the GPU loop test of section 9.8 already uses). With GPU layers
+(`docs/designissues/2026-12-03-gpu-compositor-layers.md`) the same callback can move and fade the
+kept layers from the animation values, with no engine call.
+
+Measurements for that change, before and after: frames presented while a script turn of more than
+100 ms runs (0 today); the time from a touch to the first frame that shows its effect; process CPU
+for each second; the number of threads; the footprint.
+
+This change does not make a turn shorter. The fixes with a measured cause come first (section
+9.12, changes 1 and 2).
+
+### 10.3 Memory
+
+Not measured on the phone before build 5. The frame path record said "Not tested: memory growth".
+
+From build 5 (host commit 88ab1f561) the one-second record has `footprintMb` (`phys_footprint` of
+`task_info`, the number that iOS compares with the app's memory limit), `footprintPeakMb` when the
+SDK and the kernel supply it, and `threads` (`task_threads`).
+
+What holds memory, from the source: the Lean objects of the page session (DOM, styles, the kept
+layout, the script heap), the GPU buffers of one scene, the sound buffers of each context. GPU
+layers add one texture for each layer; the layers record sets a budget of 64 MB for a page and
+16 MB for one layer.
+
+Numbers from another host, for comparison only: on Linux the desktop browser used 23 MB for each
+extra tab with sessions on Lean tasks, and 109 MB with one library copy for each tab
+(`docs/designissues/2026-11-26-foafnaut-engine-sessions.md`).
+
+After the first phone numbers: a footprint budget for the ident page goes into
+`tools/frame-budget/pages.json`, and a run of the page for 10 minutes gives the growth for each
+minute.

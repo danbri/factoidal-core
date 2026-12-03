@@ -153,7 +153,7 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
 
 Checklist for any change to the frame path, the host frame loop or the device build: [`rendering-performance`](../rendering-performance/SKILL.md) (its "Checklist 3: on a device" is for this host). Tracking: [core issue 1381](https://github.com/danbri/factoidal-core/issues/1381) (frame path, 60 to 90 Hz, frame budget gate).
 
-Read [`docs/designissues/2026-12-03-bubblepopview-frame-path.md`](../../docs/designissues/2026-12-03-bubblepopview-frame-path.md) first: the path of one frame call by call, where the time goes, and the plan in order of measured gain. The engine's share of a frame is measured on Linux with no Xcode:
+Read [`docs/designissues/2026-12-03-bubblepopview-frame-path.md`](../../docs/designissues/2026-12-03-bubblepopview-frame-path.md) first: the path of one frame call by call, where the time goes, and the plan in order of measured gain. Its section 10 says which thread does each kind of work on the phone (page calls on the main thread, sound on a dedicated Lean task), which session-task exports the iPhone host does not use yet, and which memory fields the record has. The engine's share of a frame is measured on Linux with no Xcode:
 
 ```sh
 python3 tools/ios/replay-frame-loop.py --lib LIB --html PAGE --points 402x778 --scale 3 --frames 240 --step 50 --record REC
