@@ -130,6 +130,13 @@ def main():
                          "frame and a summary; the raster set held is carried from frame to frame")
     ap.add_argument("--layer-summary",
                     help="with --layer-count: also write the summary as JSON to this file")
+    ap.add_argument("--layer-dump",
+                    help="with --layer-count: write one JSON line for each dumped frame to this file: every "
+                         "layer (kind, parent, slots) and every op at scale 3 (bounds in the layer's space, "
+                         "total transform, clip in target px, the raster chosen and why); input of "
+                         "tools/ios/layer-rules.py")
+    ap.add_argument("--layer-dump-every", type=int, default=1,
+                    help="with --layer-dump: dump every N-th frame (default every frame)")
     ap.add_argument("--composite", action="store_true",
                     help="send compositeLayers 1 with each render (stage 1 of the layers record, contract "
                          "section 9): count composite, same and fallback frames, rasters made and ops; the "
@@ -191,6 +198,7 @@ def main():
     recorded = []
     plan_key = None
     layer_have, layer_frames, layer_prev = [], [], {}
+    dump_file = open(args.layer_dump, "w") if args.layer_dump else None
     comp = CompositeHost(args.composite_check) if args.composite else None
     for index in range(args.frames):
         frame_start = time.perf_counter()
@@ -297,7 +305,12 @@ def main():
             shown = pic["animated"]
             link = last_native or wake is not None
         if args.layer_count:
-            line = layer_count(lib, session, document, request, width, height, layer_have, layer_prev)
+            dump = None
+            if dump_file is not None and index % max(1, args.layer_dump_every) == 0:
+                dump = {"frame": index, "animationTime": now}
+            line = layer_count(lib, session, document, request, width, height, layer_have, layer_prev, dump)
+            if dump is not None:
+                dump_file.write(json.dumps(dump) + "\n")
             line["frame"], line["animationTime"] = index, now
             layer_have = line.pop("have")
             layer_frames.append(line)
@@ -324,6 +337,8 @@ def main():
           f"presentation turns {sum(1 for f in frames if f['presentationMs'] > 0)}; "
           f"render layouts {(work or {}).get('layouts')}, kept {(work or {}).get('kept')}",
           file=sys.stderr)
+    if dump_file is not None:
+        dump_file.close()
     if comp is not None:
         comp_summary = comp.summary()
         print("composite: " + json.dumps(comp_summary), file=sys.stderr)
@@ -480,11 +495,13 @@ def compare_composite(header, ops, pixels, plain_head, plain_sections, width, he
             "fractionAbove8": round(float((diff > 8).sum()) / n, 6), "missingRasters": missing}
 
 
-def layer_count(lib, session, document, request, width, height, have, prev):
+def layer_count(lib, session, document, request, width, height, have, prev, dump=None):
     """One `layerCount` op for the frame of `request`: the counts at device scales 3 and 2, the
     fallback reasons (the engine's, and "non-slot value changed" when an animated value that is not
     a paint slot differs from the last counted frame), and the raster set held after the frame."""
     lc_request = dict(request, op="layerCount", layerHave=have, layerScales=[3, 2])
+    if dump is not None:
+        lc_request["layerDump"] = True
     value, ms = query(lib, session, document, lc_request, width, height)
     if not value or "layers" not in value:
         raise SystemExit(f"layerCount gave no count: {value}")
@@ -492,8 +509,14 @@ def layer_count(lib, session, document, request, width, height, have, prev):
     if "notSlotHash" in prev and value["notSlotHash"] != prev["notSlotHash"]:
         reasons.append("non-slot value changed")
     new_layout = "serial" in prev and value["serial"] != prev["serial"]
+    if dump is not None:
+        d = value.get("dump") or {}
+        dump.update(serial=value["serial"], notSlotHash=value["notSlotHash"], newLayout=new_layout,
+                    width=width, height=height, layers=d.get("layers", []), notSlots=d.get("notSlots", []),
+                    ops=value["scales"].get("300", {}).get("opDump", []))
     prev["notSlotHash"], prev["serial"] = value["notSlotHash"], value["serial"]
     s3, s2 = value["scales"].get("300", {}), value["scales"].get("200", {})
+    s3 = {k: v for k, v in s3.items() if k != "opDump"}
     return {
         "layerCountMs": round(ms, 3), "serial": value["serial"], "newLayout": new_layout,
         "composited": value.get("composited"),

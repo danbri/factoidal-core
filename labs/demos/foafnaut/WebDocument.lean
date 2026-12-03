@@ -4990,7 +4990,7 @@ def layerCountAnswer (laid : Laid) (request slotRequest : JSON.Json) (slotValues
     requestScale := Float.ofNat (zoomUnit request) / 100, scales := floats, held := heldList,
     notSlots := notSlotItems.map fun (n,p,_) => (n,p),
     notSlotText := String.intercalate ";" (notSlotItems.map fun (n,p,v) => s!"{n},{p},{v}"),
-    marks, maxDim }
+    marks, maxDim, dump := request.field? "layerDump" == some (.bool true) }
   let answer := match answer with
     | .object fields => JSON.Json.object (fields ++ [("composited",JSON.Json.bool composited)])
     | j => j

@@ -128,8 +128,29 @@ structure Input where
   maxDim : Nat := 16384
   layerCap : Nat := 16 * 1024 * 1024
   pageCap : Nat := 64 * 1024 * 1024
+  /-- Also give the per-layer dump (`dump`): one record for each layer and each op. -/
+  dump : Bool := false
 
 /-- One count: the JSON answer and the rasters held after the frame. -/
+def transformJson (m : Transform) : JSON.Json :=
+  .array [numF m.a, numF m.b, numF m.c, numF m.d, numF m.e, numF m.f]
+
+/-- The clip rectangle in target pixels that applies to the ops of `layer`: the viewport
+`(0,0,W,H)` and the bounds of every crossing clip of the layer and its ancestor layers. -/
+def clipOf (lt : LayerTree) (plan : CompositePlan) (W H : Float) (layer : Nat) : Option WebHit.Bounds := Id.run do
+  let mut chain : List Nat := []
+  let mut at_ := layer
+  for _ in [:lt.layers.size] do
+    if at_ == 0 then break
+    chain := at_ :: chain
+    at_ := ((lt.layers[at_]?).map (·.parent)).getD 0
+  let rects := plan.clips.toList.filter (fun c => chain.contains c.layer) |>.map fun c =>
+    WebHit.Bounds.through c.matrix (c.clip.x, c.clip.y, c.clip.x + c.clip.width, c.clip.y + c.clip.height)
+  return rects.foldl (fun (r : Option WebHit.Bounds) b => r.bind (intersect · b)) (some (0,0,W,H))
+
+def formName : Form → String
+  | .root => "root" | .group => "group" | .clipped => "clipped" | .paint => "paint"
+
 def count (input : Input) : JSON.Json := Id.run do
   let ix := index input.plan input.values
   let lt := split (isLayer ix) input.scene.tree
@@ -179,13 +200,34 @@ def count (input : Input) : JSON.Json := Id.run do
     -- or the region (the first 8 of each frame, for diagnosis)
     let mut freshWhy : Std.TreeMap String Nat := {}
     let mut freshList : List JSON.Json := []
+    let mut opDump : Array JSON.Json := #[]
     for op in plan.ops do
-      let some sb := sliceBounds op.start op.count | continue
       let M := scaled f op.matrix
-      let some inv := inverse M | degenerate := degenerate + 1; continue
+      let first := input.dump && ds == input.scales.headD 3
+      let base : List (String × JSON.Json) := [("layer", numN op.layer), ("start", numN op.start),
+        ("count", numN op.count), ("opacity", numF op.opacity), ("matrix", transformJson M),
+        ("clip", match clipOf lt plan W H op.layer with
+          | some (x0,y0,x1,y1) => .array [numF x0, numF y0, numF x1, numF y1]
+          | none => .null),
+        ("bounds", match sliceBounds op.start op.count with
+          | some (x0,y0,x1,y1) => .array [numF x0, numF y0, numF x1, numF y1]
+          | none => .null)]
+      let sbO := sliceBounds op.start op.count
+      let invO := inverse M
+      let skip : Option String := match sbO, invO with
+        | none, _ => some "no bounds"
+        | _, none => some "degenerate"
+        | some sb, some inv => if (intersect sb (WebHit.Bounds.through inv (0,0,W,H))).isNone then some "offscreen" else none
+      if let some why := skip then
+        if why == "degenerate" then degenerate := degenerate + 1
+        if why == "offscreen" then offscreen := offscreen + 1
+        if first then opDump := opDump.push (.object (base ++ [("raster", .string why)]))
+        continue
+      let some sb := sbO | continue
+      let some inv := invO | continue
       let view := WebHit.Bounds.through inv (0,0,W,H)
       let wide := WebHit.Bounds.through inv (-0.25*W,-0.25*H,1.25*W,1.25*H)
-      let some needed := intersect sb view | offscreen := offscreen + 1; continue
+      let some needed := intersect sb view | continue
       -- the root layer does not move: no margin (a margin of 25% made the root raster of the
       -- ident page 25.9 MB at scale 3, above the 16 MB cap)
       let region := if op.layer == 0 then needed else (intersect sb wide).getD needed
@@ -201,10 +243,14 @@ def count (input : Input) : JSON.Json := Id.run do
       if op.layer == 0 then rootBytes := rootBytes + bytes
       largest := max largest (max rw rh)
       if rw > input.maxDim || rh > input.maxDim || rw * rh * 4 > input.layerCap then aboveCap := aboveCap + 1
+      let rasterJson := fun (why : String) => JSON.Json.object [("scale", numF (stepScale ds step)),
+        ("region", .array [numF region.1, numF region.2.1, numF region.2.2.1, numF region.2.2.2]),
+        ("width", numN rw), ("height", numN rh), ("bytes", numN bytes), ("why", .string why)]
       match held with
       | some hd =>
         kept := kept + 1
         newHave := hd :: newHave
+        if first then opDump := opDump.push (.object (base ++ [("raster", rasterJson "kept")]))
       | none =>
         fresh := fresh + 1
         freshPx := freshPx + rw * rh
@@ -216,6 +262,7 @@ def count (input : Input) : JSON.Json := Id.run do
             else if !(scaleValid (stepScale ds hd.step) M) then "scale"
             else "region"
         freshWhy := freshWhy.insert why (freshWhy.getD why 0 + 1)
+        if first then opDump := opDump.push (.object (base ++ [("raster", rasterJson why)]))
         if freshList.length < 8 then
           freshList := freshList ++ [.object [("layer", numN op.layer), ("slice", numN op.start),
             ("why", .string why), ("width", numN rw), ("height", numN rh), ("scale", numF σ)]]
@@ -227,6 +274,7 @@ def count (input : Input) : JSON.Json := Id.run do
       ("kept", numN kept), ("new", numN fresh), ("newPixels", numN freshPx),
       ("offscreen", numN offscreen), ("degenerate", numN degenerate),
       ("newWhy", .object (freshWhy.toList.map fun (k, n) => (k, numN n))),
+      ("opDump", .array opDump.toList),
       ("newList", .array freshList)])]
   let reasons : List String :=
     (if plan.isolations.isEmpty then [] else ["isolation group needed"]) ++
@@ -236,7 +284,21 @@ def count (input : Input) : JSON.Json := Id.run do
   let byProperty := input.notSlots.foldl (fun (acc : Std.TreeMap String Nat) (_, p) => acc.insert p (acc.getD p 0 + 1)) {}
   let targetNodes := input.plan.targets
   let animatedOpacityLayers := input.values.foldl (fun n _ v => if v.2.isSome then n + 1 else n) 0
-  return .object [
+  let layerDump : List JSON.Json := if !input.dump then [] else
+    (List.range lt.layers.size).filterMap fun i => lt.layers[i]?.map fun l =>
+      let v := ix.values.get? l.id.name
+      .object [("index", numN i), ("name", .string l.id.name), ("parent", numN l.parent),
+        ("depth", numN l.depth),
+        ("kind", .string (if i == 0 then "root" else if l.passThrough then "pass-through" else formName l.form)),
+        ("transformSlot", .bool v.isSome), ("opacitySlot", .bool ((v.bind (·.2)).isSome)),
+        ("ownOpacity", numF l.ownOpacity)]
+  let notSlotDump : List JSON.Json := if !input.dump then [] else
+    input.notSlots.map fun (n, p) => .object [("node", numN n), ("property", .string p),
+      ("layerName", match input.plan.targets.get? n with
+        | some t => .string (layerIdOf t).name
+        | none => .null)]
+  return .object ((if input.dump then [("dump", JSON.Json.object [("layers", .array layerDump),
+      ("notSlots", .array notSlotDump)])] else []) ++ [
     ("serial", numN input.serial),
     ("layers", numN layerCount),
     ("passThroughs", numN passThroughs.length),
@@ -261,6 +323,6 @@ def count (input : Input) : JSON.Json := Id.run do
     ("marks", .bool input.marks),
     ("fallback", .array (reasons.map .string)),
     ("scales", .object perScale),
-    ("have", .array (newHave.reverse.map Held.toJson))]
+    ("have", .array (newHave.reverse.map Held.toJson))])
 
 end WebLayerCount
