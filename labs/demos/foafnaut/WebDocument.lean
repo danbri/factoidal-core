@@ -2150,6 +2150,9 @@ structure PlainKey where
   checks : Bool
   tree : Bool
   nativeLinks : Bool
+  /-- The composite fallback reasons (`compositeFallback`, contract 9.7) that the kept answer
+  carries: they are put in the kept answer once, not copied into the head on each frame. -/
+  fallback : List String := []
   deriving BEq
 
 /-- The chrome layer of a layers answer. -/
@@ -5680,26 +5683,30 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     | _ => []
   let plainKey : Option PlainKey :=
     if laid.paint.empty && laid.serial != 0 && marks.isEmpty then
-      some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree,nativeFrame.isSome⟩
+      some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree,nativeFrame.isSome,
+        fallbackReasons⟩
     else none
+  -- the fallback reasons go into the answer when it is made and kept with it: on a page with no
+  -- layer, a kept frame then costs the same with layers asked as without (record section 11.6:
+  -- the copy of the head in each frame was 2.8 M instructions on status.html)
   let answer ← match plainKey,(← get).plainKept with
     | some key,some (k,answer) =>
       if k == key then
         modify fun e => {e with keptWhole := (e.keptWhole.1,e.keptWhole.2+1)}
         pure answer
       else
-        let answer ← plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree
-          scrollContent nativeFrame.isSome
+        let answer := withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
+          holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome)
         modify fun e => {e with plainKept := some (key,answer)}
         pure answer
     | some key,none =>
-      let answer ← plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree
-        scrollContent nativeFrame.isSome
+      let answer := withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
+        holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome)
       modify fun e => {e with plainKept := some (key,answer)}
       pure answer
     | none,_ =>
-      plainArtifact scene marks shell width height holds.addressFont boxes face live form checks tree
-        scrollContent nativeFrame.isSome
+      pure <| withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
+        holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome)
   let answer ← match nativeFrame with
     | none => pure answer
     | some previous =>
@@ -5709,7 +5716,6 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         (nativeLinks.serial, {e with nativeLinks})
       pure (withNativeLinkFrame token answer)
   return withNextZoomUnit request animating compositorNext <|
-    withCompositeFallback fallbackReasons <|
     withNativeAnimation (request.field? "nativeAnimation" == some (.bool true))
       hasAnimations animating <| withCompositorNext compositorNext <|
     withNativeSplash (splashRequest.map (fun nodes => !nodes.isEmpty)) <|
