@@ -93,6 +93,10 @@ measurement task.
 7. **What does one pixel cost on the GPU?** Samples for each pixel, times items listed in the tile, times
    the tests for each item. State it for the worst tile of the worst frame. (16 samples at edges; every
    listed item is tested, the hidden ones too; the grouped shader keeps three arrays of 64 for each sample.)
+   Before a rule that does less work for a pixel with no edge, estimate the share of such pixels from
+   pictures (`tools/frame-budget/edge-share.py`: 0.7 to 1.4% of the pixels of the ident page are next to a
+   colour change), then count it on the engine's own scene, hidden items included, before the shader is
+   changed.
 8. **Is there a count at which behaviour changes?** Name each such limit and test both sides of it. (Above
    65,536 scene rows the samplers take 4 samples at an edge, not 16: a change of scene size changes the
    picture.)
@@ -291,3 +295,8 @@ opacity in each frame): design in
 tracking https://github.com/danbri/factoidal-core/issues/1383 (compositor layers on the GPU). Until it is
 built, a frame of a page with motion pays the whole-scene shader for every pixel: about 44 ns for each pixel
 on the iPhone (125 ms at 1206 by 2334), whatever the scene content (frame path record, section 9.6).
+
+One walk of the item list for a pixel whose four samples agree (the shader walks the list 4 times for each
+pixel today, 16 times at an edge): design in section 9.14 of the frame path record, tracking
+https://github.com/danbri/factoidal-core/issues/1388 (scene shader: one walk for a pixel whose four samples
+agree). Not built; its gain (1.9 to 3.4 times less GPU work) is an estimate from pictures, not a measurement.

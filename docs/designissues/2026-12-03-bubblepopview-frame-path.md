@@ -1202,12 +1202,110 @@ no layout and 50 paint-class render calls (median 21 ms).
    do not pay on this page (about 0.5 GB of rasters for a frame, 1.9 times the pixels of a full
    frame drawn again); new region and scale rules are evaluated on a per-layer dump before more
    host work. Branch `wip/layers-stage0`.
+   Second route for the same item, with no raster kept: one walk of the item list for a pixel
+   whose four samples agree (section 9.14,
+   https://github.com/danbri/factoidal-core/issues/1388); its count comes first.
 4. The first 5 s: a split by turn of the Linux run, then a fix.
 5. Touch: inline `transform` and `opacity` writes as paint changes (change 2 of section 9.12).
 6. Memory: one copy for each audio buffer content
    (https://github.com/danbri/factoidal-core/issues/1387); a memory budget for page
    `ident-sound` in `tools/frame-budget/pages.json`. This goes with item 2 (the same agent, and
    the same load turn sends the copies).
+
+### 9.14 Full resolution: one walk of the item list for a pixel whose four samples agree (design, 2026-12-03; the gain is an estimate, not measured on the engine)
+
+**Purpose.** Item 3 of the order of section 9.13: 60 frames per second at the screen's own
+scale (1206 by 2622). Section 9.8 gave the GPU pass at that scale: at most 33.4 ms with 4
+samples for each pixel, at most 16.7 ms with one. Build 6 at that scale gave 25 to 29 frames
+per second with the GPU as the limit (section 9.13).
+
+**Related work, searched first.** Section 7, item 6 ("one sample in a tile that no edge
+crosses"; "drop items that an opaque item covers in a whole tile"). Section 9.8, point 4 ("a
+shader that walks the item list one time for each pixel and tests the 4 samples inside the
+walk"). GPU layers: `docs/designissues/2026-12-03-gpu-compositor-layers.md`,
+https://github.com/danbri/factoidal-core/issues/1383 (GPU compositor layers). This section makes
+the two candidates of sections 7 and 9.8 one specified step. Tracking:
+https://github.com/danbri/factoidal-core/issues/1388 (scene shader: one walk for a pixel whose
+four samples agree).
+
+**What the shader does today** (`sceneShader`, `labs/demos/foafnaut/SVG.lean`; constants in
+`Graphics.lean`). `fragment` calls `samplePixel` at 4 positions in the pixel
+(`pixelSampleFirstOffsets`), and at 12 more (`pixelSampleRestOffsets`) when two of the four
+values differ by more than 1/64 in a channel. Each call walks the list of the pixel's tile.
+For each item it reads the record, then runs the clip tests, the fill test (for a path:
+`pathWinding`, a loop over the edges of the sample's row band), the stroke pieces of the
+sample's cell, the paint and the group stack. The position of the sample enters a call in two
+ways only: (a) Boolean tests (clip, fill, stroke piece); (b) `paintSample` for a gradient or an
+image (`row.w<0`). A flat paint does not read the position.
+
+**The rule.** A new function walks the list one time for the pixel. For each item it runs each
+Boolean test for the 4 positions (in the winding loop each edge is read one time and compared
+with 4 points). The pixel is *in agreement* when, for each item, each test gives the same
+result at the 4 positions and each paint that is used is flat. For a pixel in agreement the
+function returns `(s+s+s+s)/4`, where `s` is the value of the walk, computed with the same
+operations in the same order as `samplePixel`. For a pixel not in agreement the shader runs
+the present code with no change (4 calls, then 12 more by the present test).
+
+**Why the picture does not change.** For a pixel in agreement, the 4 calls of today do the same
+operations on the same values: each branch is taken the same way, and each paint is a constant.
+So the 4 values are equal to `s`, their spread is 0, the 12 more samples are not taken, and
+today's result is `(s+s+s+s)/4` in binary32. The new path returns the same expression. The
+result is equal bit for bit, not only inside a tolerance. An edge of an item that an opaque
+item covers makes the pixel "not in agreement"; that lowers the gain, not the correctness.
+
+**Theorem proposals** (over the CPU statement, `adaptiveSampleAt` and the fold of
+`Scene.sampleAt`). (1) If `at_` gives one colour `c` at the four first offsets, then
+`adaptiveSampleAt at_ rows px py` is `(c+c+c+c)/4` with the operations of the definition.
+(2) If each test of each listed item gives the same result at two positions, and each paint
+used is flat, the fold gives the same colour at the two positions. Says: the fast path gives
+the pixel that the present shader gives. Does not say: anything about GPU time, or that the
+WGSL text is the CPU statement (the pixel compare below checks that).
+
+**Estimate of the gain.** Pictures of the page from Chromium at 1206 by 2334, at 1.5, 3, 8, 15,
+24 and 32 s (`tools/frame-budget/edge-shots.js`, then `tools/frame-budget/edge-share.py`):
+0.7 to 1.4% of the pixels are next to a colour change. This is not an engine measurement, and
+it sees visible edges only. With `e` the share of pixels not in agreement and
+`w` the cost of the walk with 4 positions (one sample = 1): today 4 + 12e walks for each
+pixel, with the rule w + 16e (the walk, then the 16 samples of today for a pixel not in
+agreement). For e = 0.014: 2.7 times less GPU work at w = 1.3, 3.4 times at w = 1, 1.9 times
+at w = 2. `w` is not known; the GPU reads the records
+and the edges one time in the walk, and that read is expected to be the larger part of a
+sample on a phone GPU.
+
+**A second mechanism, not chosen for the first step.** A flag for each cell of 8 by 8 pixels
+from the tile listing ("no edge, piece or clip boundary of a listed item meets the cell"). It
+needs edge-against-cell tests on the CPU in each listing (the listing is made again in each
+paint-class render call: 2,477 calls in the sound run of section 9.13), new words in the tile
+buffer, and it decides for 64 pixels at a time (2.7 to 4.6% of the cells hold a visible edge
+against 0.7 to 1.4% of the pixels). The same test is needed later for "drop items that an
+opaque item covers in a whole tile", which lowers the cost of each walk; that is a separate
+step with its own count.
+
+**Count first** (rule of `skills/subagent-prompting`: a count before the fix is ordered). For
+the page at 1206 by 2622, at 1.5, 3, 8, 15, 24 and 32 s, from the engine's own scene:
+
+1. the share of pixels in agreement, hidden items included;
+2. the share of pixels where a gradient or image paint is used;
+3. the mean number of items walked for a sample, and the mean number of edges tested;
+4. on lavapipe, the time of the pass today against the `one-sample` variant (this ratio is the
+   upper limit of the gain on that driver; a phone GPU can differ).
+
+The count is a variant of the shader that writes these as the colour of the pixel; the walk
+with 4 positions is the code that the fast path needs. Decision: continue when number 1 is at
+least 90% at each of the six times; else stop and report.
+
+**Checks of the fast path.** Pixel compare with tolerance 0 against the present shader on
+lavapipe, for the six times and for the scenes of `group_depth_gpu_test.ts`; the WGSL of each
+depth step compiles (naga); the first frame time does not rise (the shader text is longer:
+`firstFrameMs` before and after); a number for `tools/frame-budget.py` (share of pixels on the
+fast path for page `ident-sound`). On the phone: a GPU loop run (`-BubblePopGpuLoop`) at scale 3
+in the next phone build; target: pass at most 16.7 ms.
+
+**Relation to layers.** Layers lower the work for pixels that do not change; this rule lowers
+the work of each pixel that is drawn. The gains multiply. This rule keeps no raster (no memory
+cost) and has no rule for which layer is drawn again. If decision number (b) of layers stage 0
+fails (new pixels for each frame above 0.2 of a full frame), this rule is the main route for
+item 3.
 
 ## 10. Threads and memory of the iPhone host (2026-12-03; read from the source; first memory numbers in section 9.13)
 
