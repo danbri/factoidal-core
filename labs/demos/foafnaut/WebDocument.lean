@@ -5149,6 +5149,9 @@ def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Js
       | some (.number n) => n.toNat?
       | _ => none
     | _ => none
+  let flag := fun (key : String) => match request.field? "layerLimits" with
+    | some lim@(.object _) => lim.field? key == some (JSON.Json.bool true)
+    | _ => false
   let refusedIds := match request.field? "compositeRefused" with
     | some (.array xs) => xs.filterMap fun x => match x with
       | .number n => n.toNat?
@@ -5159,7 +5162,9 @@ def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Js
     serial := laid.serial, width := width, height := height,
     deviceScale := Float.ofNat (zoomUnit request) / 100, hostHas := hostHas, shaders := shaders,
     maxDim := maxDim, marks := marks, cpu := request.field? "compositeCpu" == some (.bool true),
-    layerBytes := limit "layerBytes", pageBytes := limit "pageBytes", refusedIds := refusedIds }
+    layerBytes := limit "layerBytes", pageBytes := limit "pageBytes", refusedIds := refusedIds,
+    memoryAvailable := limit "memoryAvailableBytes", memoryWarning := flag "memoryWarning",
+    lowPowerMode := flag "lowPowerMode", thermalState := (limit "thermalState").getD 0 }
   WebLayers.frameOf st input
 
 /-- A fallback frame of a host that asked for composite frames: today's packet with
