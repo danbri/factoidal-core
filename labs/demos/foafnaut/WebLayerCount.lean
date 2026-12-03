@@ -175,6 +175,10 @@ def count (input : Input) : JSON.Json := Id.run do
     let mut kept := 0
     let mut offscreen := 0
     let mut degenerate := 0
+    -- why each new raster is new: no raster held for the slice, a new serial, the scale band,
+    -- or the region (the first 8 of each frame, for diagnosis)
+    let mut freshWhy : Std.TreeMap String Nat := {}
+    let mut freshList : List JSON.Json := []
     for op in plan.ops do
       let some sb := sliceBounds op.start op.count | continue
       let M := scaled f op.matrix
@@ -182,7 +186,9 @@ def count (input : Input) : JSON.Json := Id.run do
       let view := WebHit.Bounds.through inv (0,0,W,H)
       let wide := WebHit.Bounds.through inv (-0.25*W,-0.25*H,1.25*W,1.25*H)
       let some needed := intersect sb view | offscreen := offscreen + 1; continue
-      let region := (intersect sb wide).getD needed
+      -- the root layer does not move: no margin (a margin of 25% made the root raster of the
+      -- ident page 25.9 MB at scale 3, above the 16 MB cap)
+      let region := if op.layer == 0 then needed else (intersect sb wide).getD needed
       let σ := scaleOf M
       let step := scaleStep ds σ
       let held := input.held.find? fun hd => hd.scale == pct && hd.serial == input.serial &&
@@ -202,13 +208,26 @@ def count (input : Input) : JSON.Json := Id.run do
       | none =>
         fresh := fresh + 1
         freshPx := freshPx + rw * rh
+        let same := input.held.find? fun hd => hd.scale == pct && hd.layer == op.layer && hd.slice == op.start
+        let why := match same with
+          | none => "none held"
+          | some hd =>
+            if hd.serial != input.serial then "new serial"
+            else if !(scaleValid (stepScale ds hd.step) M) then "scale"
+            else "region"
+        freshWhy := freshWhy.insert why (freshWhy.getD why 0 + 1)
+        if freshList.length < 8 then
+          freshList := freshList ++ [.object [("layer", numN op.layer), ("slice", numN op.start),
+            ("why", .string why), ("width", numN rw), ("height", numN rh), ("scale", numF σ)]]
         newHave := ⟨pct, input.serial, op.layer, op.start, step, region⟩ :: newHave
     if aboveCap > 0 || total > input.pageCap then aboveCapAny := aboveCapAny || ds == input.scales.headD 3
     perScale := perScale ++ [(toString pct, JSON.Json.object [
       ("rasters", numN rasters), ("bytes", numN total), ("rootBytes", numN rootBytes),
       ("largestDimension", numN largest), ("aboveCap", numN aboveCap), ("overPageCap", .bool (total > input.pageCap)),
       ("kept", numN kept), ("new", numN fresh), ("newPixels", numN freshPx),
-      ("offscreen", numN offscreen), ("degenerate", numN degenerate)])]
+      ("offscreen", numN offscreen), ("degenerate", numN degenerate),
+      ("newWhy", .object (freshWhy.toList.map fun (k, n) => (k, numN n))),
+      ("newList", .array freshList)])]
   let reasons : List String :=
     (if plan.isolations.isEmpty then [] else ["isolation group needed"]) ++
     (if general.isEmpty then [] else ["clip not axis-aligned"]) ++

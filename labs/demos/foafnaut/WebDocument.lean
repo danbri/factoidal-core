@@ -40,6 +40,7 @@ import WebAccept
 import WebConsole
 import WebPaint
 import WebLayerCount
+import WebLayers
 import L4Factoidal.Rendering.FontFaceRule
 import L4Factoidal.Rendering.ImportTree
 import L4Factoidal.Rendering.InitialImagePhase
@@ -4494,6 +4495,9 @@ structure Engine where
   or a session) holds one tab, so this is that tab's page; a frame that starts later with web fonts of its
   own replaces it. -/
   canvasFaces : Array Rendering.SfntProfile.Font := #[]
+  /-- The GPU compositor layers of the last frames (`WebLayers.State`): the layer tree, the
+  rasters sent and not released. Only a request with `compositeLayers: 1` uses it. -/
+  layers : WebLayers.State := {}
   /-- The live regions of the last accessibility tree given (`accessibilityAnswer`); none
   until a host asks for a tree. -/
   axLive : Option (String × List HTML.AccessibleTree.Region) := none
@@ -4992,6 +4996,37 @@ def layerCountAnswer (laid : Laid) (request slotRequest : JSON.Json) (slotValues
     | j => j
   answer.toString
 
+/-- A composite frame of the GPU compositor layers (stage 1 of
+`docs/designissues/2026-12-03-gpu-compositor-layers.md`, contract section 9): the request fields
+`compositeHave`, `compositeShaders` and `layerLimits`, then `WebLayers.frameOf`. -/
+def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Json)
+    (values : Std.TreeMap Nat (Rendering.Transform × Option Float)) (marks : Bool) (width height : Nat) :
+    WebLayers.Outcome × WebLayers.State :=
+  let have := match request.field? "compositeHave" with
+    | some (.array xs) => xs.filterMap fun x => match x with
+      | .number n => n.toNat?
+      | _ => none
+    | _ => []
+  let shaders := match request.field? "compositeShaders" with
+    | some (.number n) => n.toNat?.getD 0
+    | _ => 0
+  let maxDim := match request.field? "layerLimits" with
+    | some lim@(.object _) => match lim.field? "textureDimension" with
+      | some (.number n) => n.toNat?.getD 16384
+      | _ => 16384
+    | _ => 16384
+  WebLayers.frameOf st {scene := laid.scene, plan := laid.paint, values, serial := laid.serial, width, height,
+    deviceScale := Float.ofNat (zoomUnit request) / 100, have, shaders, maxDim, marks,
+    cpu := request.field? "compositeCpu" == some (.bool true)}
+
+/-- A fallback frame of a host that asked for composite frames: today's packet with
+`compositeFallback` (contract 9.7). -/
+def withCompositeFallback (reasons : List String) (answer : String × Array ByteArray) : String × Array ByteArray :=
+  let (text,sections) := answer
+  if reasons.isEmpty || !text.endsWith "}" then answer
+  else ((text.dropEnd 1).toString ++ ",\"compositeFallback\":" ++
+    (JSON.Json.array (reasons.map JSON.Json.string)).toString ++ "}",sections)
+
 /-- A document request, with `laidOut` as the layout of a render. `run` passes the
 kept layout (`Engine.frame`); `runUncached` passes `layOut`, so that tests compare the two. With
 `bytes`, a render answer names its storage floats and tile words as sections
@@ -5273,9 +5308,9 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- `WebLayerCount`): a count only. It draws nothing and changes no paint state.
   if op == "layerCount" then
     return (layerCountAnswer laid request slotRequest slotValues now clicks composited.isSome width height,#[])
-  let (scene,animating) ← if laid.paint.empty then pure (laid.scene,false) else do
+  let (scene,animating,paintValues) ← if laid.paint.empty then pure (laid.scene,false,{}) else do
     let (values,running) := WebPaint.state laid.paint laid.dom slotValues now clicks
-    pure (← modifyGet (·.paint laid values),running)
+    pure (← modifyGet (·.paint laid values),running,values)
   -- A composited frame (`timelineMs`) depends on the time while one of its CSS animations runs
   -- or will start (`Compositor.motion`): the reply says so as for a running SMIL animation, so
   -- that a host keeps drawing frames with no presentation turn (`nativeAnimation`, `animating`).
@@ -5464,6 +5499,22 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   let nativeFrame := match request.field? "nativeLinkFrame" with
     | some (.number token) => token.toNat?
     | _ => none
+  -- A host that draws composite frames (`compositeLayers: 1`, contract section 9 of the layers
+  -- record): the composite answer, or today's answer with the fallback reasons.
+  let compositeAsked := natField request "compositeLayers" == 1 && op == "render" &&
+    (match form with | .sections _ => true | _ => false)
+  let composite ← if compositeAsked then do
+      let (outcome,st) := compositeLayersFrame (← get).layers laid request paintValues
+        (!marks.isEmpty || nativeFrame.isSome) width height
+      modify fun e => {e with layers := st}
+      pure (some outcome)
+    else pure none
+  if let some (.composite answer) := composite then
+    return withNativeAnimation (request.field? "nativeAnimation" == some (.bool true))
+      hasAnimations animating <| withCompositorNext compositorNext <| withWants laid answer
+  let fallbackReasons := match composite with
+    | some (.fallback reasons) => reasons
+    | _ => []
   let plainKey : Option PlainKey :=
     if laid.paint.empty && laid.serial != 0 && marks.isEmpty then
       some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree,nativeFrame.isSome⟩
@@ -5494,7 +5545,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         let nativeLinks := e.nativeLinks.issue previous width height regions
         (nativeLinks.serial, {e with nativeLinks})
       pure (withNativeLinkFrame token answer)
-  return withNativeAnimation (request.field? "nativeAnimation" == some (.bool true))
+  return withCompositeFallback fallbackReasons <| withNativeAnimation (request.field? "nativeAnimation" == some (.bool true))
       hasAnimations animating <| withCompositorNext compositorNext <|
     withNativeSplash (splashRequest.map (fun nodes => !nodes.isEmpty)) <|
     withScrollPosition scroll <| withWants laid <| withDiagnostics request laid answer

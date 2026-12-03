@@ -130,6 +130,16 @@ def main():
                          "frame and a summary; the raster set held is carried from frame to frame")
     ap.add_argument("--layer-summary",
                     help="with --layer-count: also write the summary as JSON to this file")
+    ap.add_argument("--composite", action="store_true",
+                    help="send compositeLayers 1 with each render (stage 1 of the layers record, contract "
+                         "section 9): count composite, same and fallback frames, rasters made and ops; the "
+                         "rasters held are carried from frame to frame (compositeHave, release)")
+    ap.add_argument("--composite-check", type=int, default=0,
+                    help="with --composite: every N-th composite frame (and the first), compose the frame "
+                         "on the CPU from the rasters' CPU pixels (compositeCpu) and compare it with "
+                         "today's CPU frame of the same request (cpu:true, no compositeLayers)")
+    ap.add_argument("--composite-summary",
+                    help="with --composite: also write the summary as JSON to this file")
     args = ap.parse_args()
     if args.compare:
         return compare(*args.compare)
@@ -181,6 +191,7 @@ def main():
     recorded = []
     plan_key = None
     layer_have, layer_frames, layer_prev = [], [], {}
+    comp = CompositeHost(args.composite_check) if args.composite else None
     for index in range(args.frames):
         frame_start = time.perf_counter()
         if args.step is not None:
@@ -253,8 +264,11 @@ def main():
             for k, data in enumerate(raw):
                 with open(f"{args.pixels}/{index:04d}.{k}.bin", "wb") as f:
                     f.write(data)
-        header, sections, render_ms = render(lib, session, document, request, width, height)
-        if first_presented is None and "dataSection" in header:
+        if comp is not None:
+            header, sections, render_ms = comp.frame(lib, session, document, request, width, height, index, now)
+        else:
+            header, sections, render_ms = render(lib, session, document, request, width, height)
+        if first_presented is None and ("dataSection" in header or "compositeAbi" in header):
             first_presented = time.perf_counter()
         data_bytes = sections[header["dataSection"]] if "dataSection" in header else 0
         tile_bytes = sections[header["tilesSection"]] if "tilesSection" in header else 0
@@ -310,6 +324,12 @@ def main():
           f"presentation turns {sum(1 for f in frames if f['presentationMs'] > 0)}; "
           f"render layouts {(work or {}).get('layouts')}, kept {(work or {}).get('kept')}",
           file=sys.stderr)
+    if comp is not None:
+        comp_summary = comp.summary()
+        print("composite: " + json.dumps(comp_summary), file=sys.stderr)
+        if args.composite_summary:
+            with open(args.composite_summary, "w") as f:
+                json.dump(comp_summary, f, indent=1)
     if args.layer_count:
         layer_summary_out = layer_summary(layer_frames)
         print("layer count: " + json.dumps(layer_summary_out), file=sys.stderr)
@@ -322,6 +342,142 @@ def main():
               f"from the last drawn frame {len(missed)}{' ' + str(missed[:10]) if missed else ''}",
               file=sys.stderr)
         return 1 if missed else 0
+
+
+class CompositeHost:
+    """A host of composite frames (contract section 9 of the layers record), with no GPU: it keeps
+    the raster ids that a GPU host would hold, and counts frames by kind. With `check`, it also
+    keeps each raster's CPU pixels and composes some frames on the CPU (`compose`)."""
+
+    def __init__(self, check):
+        self.check = check
+        self.have = set()
+        self.shaders = 0
+        self.pixels = {}
+        self.lines = []
+        self.checks = []
+        self.composites = 0
+
+    def frame(self, lib, session, document, request, width, height, index, now):
+        req = dict(request, compositeLayers=1, compositeHave=sorted(self.have),
+                   compositeShaders=self.shaders, layerLimits={"textureDimension": 8192})
+        want_check = self.check > 0 and (self.composites == 0 or self.composites % self.check == 0)
+        if self.check > 0:
+            req["compositeCpu"] = True
+        header, sections, ms = render_raw(lib, session, document, req, width, height)
+        line = {"frame": index, "animationTime": now, "renderMs": round(ms, 3)}
+        if header.get("compositeAbi") == "lean-composite-v1":
+            if "rasterWgsl" in header:
+                self.shaders = header["shaderVersion"]
+            rasters = header.get("rasters") or []
+            for r in rasters:
+                self.have.add(r["id"])
+                if "pixelsSection" in r:
+                    self.pixels[r["id"]] = (r["width"], r["height"], sections[r["pixelsSection"]])
+            for i in header.get("release") or []:
+                self.have.discard(i)
+                self.pixels.pop(i, None)
+            ops = decode_ops(sections[header["compositeSection"]], header["compositeOps"])
+            line.update(kind="same" if header.get("compositeSame") else "composite",
+                        rasters=len(rasters), rasterPx=sum(r["width"] * r["height"] for r in rasters),
+                        ops=len(ops), textureBytes=sum(4 * w * h for (w, h, _) in self.pixels.values()))
+            if want_check and self.pixels is not None:
+                plain, _, _ = render_raw(lib, session, document, dict(request, cpu=True), width, height)
+                self.checks.append(dict(compare_composite(header, ops, self.pixels, plain[0], plain[1], width, height),
+                                        frame=index))
+            self.composites += 1
+        else:
+            line.update(kind="fallback", reasons=header.get("compositeFallback") or [])
+        self.lines.append(line)
+        print(json.dumps({"composite": line}), flush=True)
+        return header, sections, ms
+
+    def summary(self):
+        lines = self.lines
+        if not lines:
+            return {}
+        reasons = {}
+        for x in lines:
+            for r in x.get("reasons", []):
+                reasons[r] = reasons.get(r, 0) + 1
+        comp = [x for x in lines if x["kind"] != "fallback"]
+        ops = sorted(x["ops"] for x in comp) or [0]
+        seconds = max(1e-3, (lines[-1]["animationTime"] - lines[0]["animationTime"]) / 1000)
+        ms = sorted(x["renderMs"] for x in comp) or [0]
+        fb_ms = sorted(x["renderMs"] for x in lines if x["kind"] == "fallback") or [0]
+        return {
+            "frames": len(lines), "seconds": round(seconds, 3),
+            "compositeFrames": sum(1 for x in lines if x["kind"] == "composite"),
+            "compositeSameFrames": sum(1 for x in lines if x["kind"] == "same"),
+            "compositeFramesNoNewRaster": sum(1 for x in comp if x["rasters"] == 0),
+            "fallbackFrames": sum(1 for x in lines if x["kind"] == "fallback"),
+            "fallbackReasons": reasons,
+            "rastersMade": sum(x.get("rasters", 0) for x in comp),
+            "rasterPxPerSecond": round(sum(x.get("rasterPx", 0) for x in comp) / seconds),
+            "peakTextureBytes": max([x.get("textureBytes", 0) for x in comp] or [0]),
+            "compositeOps": {"min": ops[0], "median": statistics.median(ops), "max": ops[-1]},
+            "renderMsCompositeMedian": statistics.median(ms), "renderMsCompositeMax": ms[-1],
+            "renderMsFallbackMedian": statistics.median(fb_ms),
+            "checks": self.checks,
+        }
+
+
+def decode_ops(section, count):
+    ops = []
+    for i in range(count):
+        w = struct.unpack_from("<2I7f7I", section, 64 * i)
+        ops.append({"kind": w[0], "raster": w[1], "affine": w[2:8], "opacity": w[8], "clip": w[9],
+                    "scissor": w[10:14], "slice": w[14]})
+    return ops
+
+
+def compare_composite(header, ops, pixels, plain_head, plain_sections, width, height):
+    """Compose the frame on the CPU as the contract's composite pass does (premultiplied over
+    white, bilinear with clamp to edge, scissor), and compare with today's CPU frame."""
+    import numpy as np
+    out = np.ones((height, width, 4), dtype=np.float64)
+    ys, xs = np.mgrid[0:height, 0:width]
+    cx, cy = xs + 0.5, ys + 0.5
+    missing = 0
+    for op in ops:
+        if op["raster"] not in pixels:
+            missing += 1
+            continue
+        tw, th, raw = pixels[op["raster"]]
+        tex = np.frombuffer(raw, dtype=np.uint8).reshape(th, tw, 4).astype(np.float64) / 255
+        a, b, c, d, e, f = op["affine"]
+        det = a * d - b * c
+        if abs(det) < 1e-12:
+            continue
+        px, py = cx - e, cy - f
+        u = (d * px - c * py) / det
+        v = (-b * px + a * py) / det
+        inside = (u >= 0) & (u <= tw) & (v >= 0) & (v <= th)
+        if op["clip"] == 1:
+            x0, y0, x1, y1 = op["scissor"]
+            inside &= (xs >= x0) & (xs < x1) & (ys >= y0) & (ys < y1)
+        if not inside.any():
+            continue
+        fx = np.clip(u - 0.5, 0, tw - 1)
+        fy = np.clip(v - 0.5, 0, th - 1)
+        x0i = np.floor(fx).astype(int)
+        y0i = np.floor(fy).astype(int)
+        x1i = np.minimum(x0i + 1, tw - 1)
+        y1i = np.minimum(y0i + 1, th - 1)
+        wx = (fx - x0i)[..., None]
+        wy = (fy - y0i)[..., None]
+        top = tex[y0i, x0i] * (1 - wx) + tex[y0i, x1i] * wx
+        bottom = tex[y1i, x0i] * (1 - wx) + tex[y1i, x1i] * wx
+        src = (top * (1 - wy) + bottom * wy) * op["opacity"]
+        blended = src + out * (1 - src[..., 3:4])
+        out = np.where(inside[..., None], blended, out)
+    mine = np.clip(np.round(out[..., :3] * 255), 0, 255)
+    ref = np.frombuffer(plain_sections[plain_head["pixelsSection"]], dtype=np.uint8).reshape(height, width, 4)[..., :3]
+    diff = np.abs(mine - ref.astype(np.float64)).max(axis=2)
+    n = width * height
+    return {"pixels": n, "maxDiff": int(diff.max()), "above2": int((diff > 2).sum()),
+            "above8": int((diff > 8).sum()), "above64": int((diff > 64).sum()),
+            "fractionAbove8": round(float((diff > 8).sum()) / n, 6), "missingRasters": missing}
 
 
 def layer_count(lib, session, document, request, width, height, have, prev):
