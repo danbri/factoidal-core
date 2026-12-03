@@ -343,35 +343,33 @@ private def pairFirstInput (value : Json) :
 private def twoBlockChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     (value : Json) : Except String Json := do
   if (← (← value.getObjVal? "schemaVersion").getNat?) != 8 then throw "schema"
-  let (parent, anchor, first) ←
-    match pairFirstInput value with
-    | .error why => return pairInputFailure "first" why
-    | .ok input => pure input
-  -- A later transport error cannot conceal an earlier execution refusal.
-  -- Execute only the first block on this path; the normal path executes each once.
-  let second ←
+  match pairFirstInput value with
+  | .error why => return pairInputFailure "first" why
+  | .ok (parent, anchor, first) =>
+    -- A later transport error cannot conceal an earlier execution refusal.
+    -- Execute only the first block on this path; the normal path executes each once.
     match value.getObjVal? "second" >>= replayInput with
-    | .ok input => pure input
     | .error why =>
       match BeaconRootsPrelude.runCancunBlock a c parent anchor first.declared first.raw
           first.accounts first.fuels with
       | .error e =>
         return Json.mkObj [("status", .str "first-refused"), ("failure", ← fullBlockFailure e)]
       | .ok _ => return pairInputFailure "second" why
-  match BeaconRootsPrelude.runTwoBlocks a c parent anchor first.declared first.raw
-      second.declared second.raw first.accounts second.accounts first.fuels second.fuels with
-  | .error (.first e) =>
-    return Json.mkObj [("status", .str "first-refused"), ("failure", ← fullBlockFailure e)]
-  | .error (.second e) =>
-    return Json.mkObj [("status", .str "second-refused"), ("failure", ← fullBlockFailure e)]
-  | .error .continuity =>
-    return Json.mkObj [("status", .str "indeterminate"), ("reason", .str "state-continuity")]
-  | .ok out =>
-    return Json.mkObj [("status", .str "two-block-checked"),
-      ("firstStateRoot", .str (hexBytes out.first.executed.body.block.checked.stateRoot)),
-      ("secondStateRoot", .str (hexBytes out.second.executed.body.block.checked.stateRoot)),
-      ("firstReceipts", toJson out.first.executed.body.block.checked.execution.receipts.length),
-      ("secondReceipts", toJson out.second.executed.body.block.checked.execution.receipts.length)]
+    | .ok second =>
+      match BeaconRootsPrelude.runTwoBlocks a c parent anchor first.declared first.raw
+          second.declared second.raw first.accounts second.accounts first.fuels second.fuels with
+      | .error (.first e) =>
+        return Json.mkObj [("status", .str "first-refused"), ("failure", ← fullBlockFailure e)]
+      | .error (.second e) =>
+        return Json.mkObj [("status", .str "second-refused"), ("failure", ← fullBlockFailure e)]
+      | .error .continuity =>
+        return Json.mkObj [("status", .str "indeterminate"), ("reason", .str "state-continuity")]
+      | .ok out =>
+        return Json.mkObj [("status", .str "two-block-checked"),
+          ("firstStateRoot", .str (hexBytes out.first.executed.body.block.checked.stateRoot)),
+          ("secondStateRoot", .str (hexBytes out.second.executed.body.block.checked.stateRoot)),
+          ("firstReceipts", toJson out.first.executed.body.block.checked.execution.receipts.length),
+          ("secondReceipts", toJson out.second.executed.body.block.checked.execution.receipts.length)]
 
 /-- A row transport failure is not an Ethereum protocol rejection. -/
 private def replayInputFailure (index : Nat) (why : String) : Json :=
