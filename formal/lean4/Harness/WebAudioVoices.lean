@@ -5,7 +5,7 @@ Harness/WebAudioVoices: the cost of the rendering side of one real-time context
 (`L4Factoidal.WebAudio.RenderSide`) with many voices, without the engine, the page or the sink
 (issue https://github.com/danbri/factoidal-core/issues/1169, plan section 13).
 
-`lake exe webaudio-voices MODE VOICES QUANTA`
+`lake exe webaudio-voices MODE VOICES QUANTA [once]` (`once`: no second run with every node computed)
 
 - `plain`: as the page `t-n40plain.html`: a bus `GainNode` into the destination; per voice an
   oscillator (frequency 200 + 20 k Hz) into its own `GainNode` (0.05) into the bus; voice k starts
@@ -127,6 +127,8 @@ def main (args : List String) : IO UInt32 := do
   IO.println s!"mode {mode} voices {voices} messages {msgs.size} nodes {rs.c.state.nodes.size} divergence {rs.divergence}"
   IO.println s!"batch {(t1 - t0) / 1000} us; quanta {quanta}: mean {sum / (max 1 quanta) / 1000} us, max {most / 1000} us (real time: 2667 us)"
   IO.println s!"ended {rs.endedSent.size} checksum {h}"
+  -- a fourth argument `once`: no second run (a profile of the first alone)
+  if args.getD 3 "" == "once" then return 0
   -- the same quanta with every node computed (`Render.Plan.skipIdle` false): same samples
   let (h2, sum2, most2, _) ← runQuanta { rs1 with plan := { rs1.plan with skipIdle := false } } quanta
   IO.println s!"every node computed: mean {sum2 / (max 1 quanta) / 1000} us, max {most2 / 1000} us; checksum {h2} ({if h == h2 then "same" else "DIFFERENT"})"

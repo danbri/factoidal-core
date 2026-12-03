@@ -326,12 +326,16 @@ theorem mkChan_mapIdx (a : FloatArray) (f : Nat → Float → Float) :
       simpa [FloatArray.get!, FloatArray.get, Array.getD, h1, show i < a.data.size from by simpa using h2] using hg
 
 /-- Accumulator over the steps of one quantum. `active`: entry `id` is false when node `id` is not
-actively processing in this quantum (`idleOut`), or has not been processed yet. -/
+actively processing in this quantum (`idleOut`, or an `AudioBufferSourceNode` before its start), or
+has not been processed yet; the output of such a node is one channel of silence (or no output, read
+as that by `srcBlock`). `quiet`: that output, made once per quantum and shared by the nodes that
+`idleOut` answers. -/
 structure Acc where
   nodes : Array Node
   outs : Array (Array Block)
   destIn : Block
   active : Array Bool := #[]
+  quiet : Array Block := #[]
 
 /-- The connections of `es` to input `j` of node `id` are those of the connections to `id` (`es`
 filtered on `dst`) to input `j`: `nodeInputs` reads them from the plan. -/
@@ -370,7 +374,12 @@ def nodeParams (st : State) (pl : Plan) (acc : Acc) (id : Nat) (node : Node) : A
 def nodeInputs (st : State) (pl : Plan) (acc : Acc) (id : Nat) (node : Node) (numInputs : Nat) :
     Array Block :=
   let n := st.quantum
-  let toNode := pl.inEdges.getD id []
+  -- With `skipIdle`, a connection from a node that is not actively processing is left out: its
+  -- output is one channel of silence (`Acc`), which adds no channel to `computedChannels` (its
+  -- base is 1) and adds +0.0 or -0.0 to sums that start at +0.0 and so are never -0.0: the
+  -- mixed blocks are the same, bit for bit. A bus of many voices mixes only the voices that sound.
+  let toNode := if pl.skipIdle then (pl.inEdges.getD id []).filter (fun e => acc.active.getD e.src true)
+    else pl.inEdges.getD id []
   Array.ofFn (n := numInputs) fun j =>
     let conns := (toNode.filter (fun e => e.inp == j.1)).map
       (fun e => srcBlock acc.outs n e.src e.out)
@@ -430,6 +439,14 @@ def inputsActive (pl : Plan) (acc : Acc) (id : Nat) : Bool :=
 def biquadQuiet (s : Filters.BiquadState) : Bool :=
   s.chans.all fun c => c.x1 == 0.0 && c.x2 == 0.0 && c.y1 == 0.0 && c.y2 == 0.0
 
+/-- One channel of `n` frames of silence: `acc.quiet` when it is that (made once per quantum by
+`renderQuantumWith`), else a new one. -/
+def quietOf (acc : Acc) (n : Nat) : Array Block :=
+  match acc.quiet[0]? with
+  | some b => if acc.quiet.size == 1 && b.size == 1 && (b[0]?.map (·.size)) == some n then acc.quiet
+    else #[silence 1 n]
+  | none => #[silence 1 n]
+
 /-- A node that is not actively processing in this quantum: its new state and output, with nothing
 computed; `none` for a node that is computed. Web Audio API 1.1, section 1.5 (the `AudioNode`
 interface, "actively processing"), and step 4 of "Rendering an Audio Graph": "if this AudioNode is
@@ -449,14 +466,14 @@ def idleOut (pl : Plan) (acc : Acc) (n frame id : Nat) (k : Graph.Kind) (ks : KS
   match k, ks with
   | .oscillator, .osc s =>
     if Kernels.activeIn s.startFrame s.stopFrame frame n then none
-    else some (.osc { s with frame := frame + n }, #[silence 1 n])
+    else some (.osc { s with frame := frame + n }, quietOf acc n)
   | .constantSource, .const s =>
     if Kernels.activeIn s.startFrame s.stopFrame frame n then none
-    else some (.const { s with frame := frame + n }, #[silence 1 n])
-  | .gain, _ => if inputsActive pl acc id then none else some (ks, #[silence 1 n])
-  | .stereoPanner, _ => if inputsActive pl acc id then none else some (ks, #[silence 1 n])
+    else some (.const { s with frame := frame + n }, quietOf acc n)
+  | .gain, _ => if inputsActive pl acc id then none else some (ks, quietOf acc n)
+  | .stereoPanner, _ => if inputsActive pl acc id then none else some (ks, quietOf acc n)
   | .biquad, .biquad s =>
-    if inputsActive pl acc id || !biquadQuiet s then none else some (ks, #[silence 1 n])
+    if inputsActive pl acc id || !biquadQuiet s then none else some (ks, quietOf acc n)
   | _, _ => none
 
 /-- Whether a computed node is actively processing after its kernel ran: an
@@ -515,7 +532,8 @@ def renderQuantumWith (st : State) (pl : Plan) : State × Block :=
       Array.replicate (st.graph.kinds.getD i .destination).numOutputs (silence 1 st.quantum)
     else #[]
   let acc := pl.steps.foldl (runStep st pl)
-    { nodes := st.nodes, outs := outs0, destIn := #[], active := Array.replicate st.graph.kinds.size false }
+    { nodes := st.nodes, outs := outs0, destIn := #[], active := Array.replicate st.graph.kinds.size false,
+      quiet := #[silence 1 st.quantum] }
   ({ st with nodes := acc.nodes, frame := st.frame + st.quantum },
    normalize (destChannels st) st.quantum acc.destIn)
 
