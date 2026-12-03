@@ -324,31 +324,68 @@ frames increase, so the event under the cursor only moves forward.
 
 Not proved: this relates `Float` operations, which the kernel does not unfold. The `#guard`s at the
 end of the file compare `fill` and `fillSpec` on every kind of event, the empty list, equal times,
-frames before, inside and after each event, and a sample rate of 0. A list with a curve event uses
-`fillSpec`. -/
+frames before, inside and after each event, and a sample rate of 0, and `Harness/AutomationFillDiff`
+compares them bit for bit on random timelines (curves and `cancelAndHold` included).
+
+A curve (kind 4) keeps its values, its duration, the end of its span (`curveEnd`, from `addTimes`)
+and its cut time when `cancelAndHold` cut it (`fin`), each converted once; `curveValueF` is
+`curveValue` with those numbers. Before this, a parameter with a curve took `fillSpec`, which makes a
+rational of each frame time (`ofDouble`, a GMP gcd) and walks the events with rational compares:
+about 30 microseconds a quantum for each such parameter, so the 13 curves of a glissando on the
+ident page made the render fall behind (issue 1169 of danbri/factoidal-core). -/
 
 /-- An event with its time as a binary64 number. `kind`: 0 setValue, 1 linear ramp, 2 exponential
-ramp, 3 setTarget (time constant in `tc`). -/
+ramp, 3 setTarget (time constant in `tc`), 4 value curve (`curve`, `dur` = its duration,
+`curveEnd` = `addTimes time duration`, `held` when `cancelAndHold` cut it, `fin` = the cut time,
+else `curveEnd`; the end point of `endPoint`). -/
 structure FEvent where
   kind : Nat
   time : Float
   value : Float
   tc : Float
+  curve : Array Float := #[]
+  dur : Float := 0.0
+  curveEnd : Float := 0.0
+  held : Bool := false
+  fin : Float := 0.0
 
-/-- The `FEvent` of an event, or `none` for a curve. -/
+/-- The `FEvent` of an event; every kind has one. The `Option` stays so that a kind without a fast
+form can be added again with `fill` falling back to `fillSpec`. -/
 def FEvent.ofEvent (e : Event) : Option FEvent :=
   match e.kind with
-  | .setValue => some ⟨0, timeToFloat e.time, e.value, 0.0⟩
-  | .linearRamp => some ⟨1, timeToFloat e.time, e.value, 0.0⟩
-  | .exponentialRamp => some ⟨2, timeToFloat e.time, e.value, 0.0⟩
-  | .setTarget tc => some ⟨3, timeToFloat e.time, e.value, tc⟩
-  | .setValueCurve .. => none
+  | .setValue => some ⟨0, timeToFloat e.time, e.value, 0.0, #[], 0.0, 0.0, false, 0.0⟩
+  | .linearRamp => some ⟨1, timeToFloat e.time, e.value, 0.0, #[], 0.0, 0.0, false, 0.0⟩
+  | .exponentialRamp => some ⟨2, timeToFloat e.time, e.value, 0.0, #[], 0.0, 0.0, false, 0.0⟩
+  | .setTarget tc => some ⟨3, timeToFloat e.time, e.value, tc, #[], 0.0, 0.0, false, 0.0⟩
+  | .setValueCurve vs d h =>
+    let ce := addTimes e.time d
+    some ⟨4, timeToFloat e.time, e.value, 0.0, vs, timeToFloat d, timeToFloat ce, h.isSome,
+      timeToFloat (h.getD ce)⟩
+
+/-- `curveValue` with times as binary64 numbers: `e.curveEnd` for `addTimes t0 d`, `e.dur` for
+`timeToFloat d`, `e.time` for `timeToFloat t0`. -/
+def FEvent.curveAt (e : FEvent) (t : Float) : Float :=
+  let vs := e.curve
+  let n := vs.size
+  if e.curveEnd ≤ t then vs.getD (n - 1) 0
+  else
+    let r : Float := ((Float.ofNat (n - 1) / e.dur)) * (t - e.time)
+    if r < 0 then vs.getD 0 0
+    else
+      let kf := Float.floor r
+      let k := kf.toUInt64.toNat
+      let x : Float := r - kf
+      let a := vs.getD k 0
+      let b := vs.getD (k + 1) a
+      a + (b - a) * x
 
 /-- `ownValue` at the time `t` (a binary64 number). -/
 def FEvent.own (e : FEvent) (vBefore t : Float) : Float :=
   if e.kind == 3 then
     if e.tc == 0.0 then e.value
     else e.value + (vBefore - e.value) * Float.exp (-((t - e.time) / e.tc))
+  else if e.kind == 4 then
+    e.curveAt (if e.held then (if t < e.fin then t else e.fin) else t)
   else e.value
 
 /-- `rampValue` with times as binary64 numbers. -/
@@ -381,7 +418,10 @@ def fValueAt (d : Float) (es : Array FEvent) (vb : Array Float) (j : Nat) (t : F
     | none => d
     | some c =>
       let v := vb.getD (j - 1) d
-      let (tp, vp) := if c.kind == 3 then (c.time, v) else (c.time, c.value)
+      let (tp, vp) :=
+        if c.kind == 3 then (c.time, v)
+        else if c.kind == 4 then (c.fin, c.curveAt c.fin)
+        else (c.time, c.value)
       match es[j]? with
       | some n =>
         if (n.kind == 1 || n.kind == 2) && tp ≤ t then fRamp (n.kind == 2) tp vp n.time n.value t
@@ -454,7 +494,8 @@ def fillConst (tl : Timeline) (defaultValue : Float) (startFrame : Nat) (sampleR
     | some es =>
       let t0 := fFrameTime startFrame sampleRate
       match es.getLast? with
-      | some l => if l.kind != 3 && es.all (fun e => e.time ≤ t0) then some l.value else none
+      | some l =>
+        if l.kind != 3 && es.all (fun e => e.kind != 4 && e.time ≤ t0) then some l.value else none
       | none => some defaultValue
 
 /-- a-rate values for frames `startFrame .. startFrame + n - 1`: the same values as `fillSpec`. -/
