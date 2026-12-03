@@ -123,7 +123,22 @@ structure Stats where
   write with a sample that is not zero; 0 before. -/
   firstWriteNs : Nat := 0
   firstSoundNs : Nat := 0
+  /-- Buffer samples the task received (ops 184 and 197, the bytes of their sample fields), the
+  messages that carried them, and the bytes in the first batch (issue 1387). -/
+  sampleBytes : Nat := 0
+  sampleMsgs : Nat := 0
+  firstBatchSampleBytes : Nat := 0
+  /-- Op 184 messages that acquire a buffer by id (mode "3"): one for each `start()` of a buffer
+  source that sent its samples before issue 1387. -/
+  byIdMsgs : Nat := 0
   deriving Inhabited
+
+/-- The bytes of the sample fields of a message: fields 6 on of ops 184 and 197 (`Api.bufferArgs`
+from field 3 of the op's fields after `ctx, node, mode` or `ctx, buffer, version`). -/
+def sampleBytesOf (m : Nat × Array ByteArray) : Nat :=
+  if m.1 == 184 || m.1 == 197 then
+    (m.2.extract 6 m.2.size).foldl (fun n b => n + b.size) 0
+  else 0
 
 /-- What a run's task and the engine share. -/
 structure Shared where
@@ -273,9 +288,15 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
         if stopped then break
         rs ← evalNow fun _ => RenderSide.freshPlan rs
         let tb1 ← IO.monoNanosNow
+        let bytes := msgs.foldl (fun n m => n + sampleBytesOf m) 0
+        let carried := msgs.foldl (fun n m => if sampleBytesOf m > 0 then n + 1 else n) 0
+        let byId := msgs.foldl (fun n m => if m.1 == 184 && m.2.getD 2 ByteArray.empty == "3".toUTF8 then n + 1 else n) 0
         sh.stats.modify fun st =>
           { st with batches := st.batches + 1, batchNs := st.batchNs + (tb1 - tb0),
-                    batchMaxNs := max st.batchMaxNs (tb1 - tb0), batchMaxMsgs := max st.batchMaxMsgs msgs.size }
+                    batchMaxNs := max st.batchMaxNs (tb1 - tb0), batchMaxMsgs := max st.batchMaxMsgs msgs.size,
+                    sampleBytes := st.sampleBytes + bytes, sampleMsgs := st.sampleMsgs + carried,
+                    byIdMsgs := st.byIdMsgs + byId,
+                    firstBatchSampleBytes := if st.batches == 0 then bytes else st.firstBatchSampleBytes }
         if rs.state != was then
           if let some s := sink? then
             match rs.state with
@@ -611,6 +632,8 @@ def runsAnswer (reg : Registry) : BaseIO String := do
       ("state", num st.state), ("eventsOut", num st.eventsOut), ("eventsIn", num st.eventsIn),
       ("batches", num st.batches), ("batchNs", num st.batchNs), ("batchMaxNs", num st.batchMaxNs),
       ("batchMaxMsgs", num st.batchMaxMsgs), ("firstWriteNs", num st.firstWriteNs),
+      ("sampleBytes", num st.sampleBytes), ("sampleMsgs", num st.sampleMsgs),
+      ("firstBatchSampleBytes", num st.firstBatchSampleBytes), ("byIdMsgs", num st.byIdMsgs),
       ("firstSoundNs", num st.firstSoundNs),
       ("finished", .bool (done || st.finished))])
   let device : JSON.Json := match reg.env.bind (·.device) with
