@@ -140,6 +140,12 @@ structure Input where
   pageBytes : Option Nat := none
   /-- `compositeRefused`: raster ids of the last reply that the host could not make. -/
   refusedIds : List Nat := []
+  /-- The host's state for the default policy (record section 8.6): `memoryAvailableBytes`,
+  `memoryWarning`, `lowPowerMode`, `thermalState` (0 to 3). -/
+  memoryAvailable : Option Nat := none
+  memoryWarning : Bool := false
+  lowPowerMode : Bool := false
+  thermalState : Nat := 0
   marks : Bool := false
   /-- `compositeCpu: true` (tests): each new raster also carries its CPU pixels
   (`NativeSVG.Scene.rgbaLayer`, premultiplied RGBA) as `pixelsSection`. -/
@@ -264,6 +270,28 @@ def movesOf (lt : LayerTree) (ix : WebLayerCount.Index) (layer : Nat) : Bool := 
     at_ := l.parent
   return false
 
+/-- The default policy of record section 8.6. -/
+inductive Policy where
+  | full
+  | reduced
+  | plain (reason : String)
+
+def Policy.name : Policy → String
+  | .full => "full"
+  | .reduced => "reduced"
+  | .plain _ => "plain"
+
+/-- Record section 8.6: plain when memory, heat or the texture size do not allow layers; reduced
+under Low Power Mode, a serious thermal state or less than twice the page cap of memory; else
+full. `heldBytes`: the bytes of the rasters the engine holds. -/
+def policy (input : Input) (heldBytes : Nat) : Policy :=
+  let reserve := 128 * 1024 * 1024
+  if input.memoryWarning || input.memoryAvailable.any (· < heldBytes + reserve) then .plain "memory-constrained"
+  else if input.thermalState ≥ 3 then .plain "thermal"
+  else if input.maxDim < max input.width input.height then .plain "texture-constrained"
+  else if input.lowPowerMode || input.thermalState == 2 || input.memoryAvailable.any (· < 2 * pageCap) then .reduced
+  else .full
+
 /-- A layer is hidden when it or a layer above it has an animated opacity of 0: `Layers.frame`
 gives no op for it, and its raster is kept (record section 10, rule 4). -/
 def hiddenOf (lt : LayerTree) (ix : WebLayerCount.Index) (layer : Nat) : Bool := Id.run do
@@ -289,7 +317,16 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
   let keep := st.held.filter fun r => !input.refusedIds.contains r.id
   let st := {st with tree := some (input.serial, lt), lastSerial := some input.serial, refused := refused, held := keep}
   let capLayer := match input.layerBytes with | some b => min b layerCap | none => layerCap
-  let capPage := match input.pageBytes with | some b => min b pageCap | none => pageCap
+  let heldBytes := st.held.foldl (fun n r => n + r.bytes) 0
+  let pol := policy input heldBytes
+  -- plain by policy: a fallback, and the engine forgets its rasters; the host frees its
+  -- textures on these reasons (record section 8.6)
+  if let .plain why := pol then
+    return (.fallback [why], {st with held := #[], lastFrame := none})
+  let reduced := match pol with | .reduced => true | _ => false
+  let capPage0 := match input.pageBytes with | some b => min b pageCap | none => pageCap
+  let capPage := if reduced then (match input.memoryAvailable with | some a => min capPage0 (a / 4) | none => capPage0)
+    else capPage0
   let mut reasons : List String := []
   if lt.layers.size ≤ 1 then reasons := reasons ++ ["no-layers"]
   if input.marks then reasons := reasons ++ ["marks"]
@@ -361,7 +398,8 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
       let lo := σ * 0.7072
       let cands : List (Float × WebHit.Bounds) := if !moves then [(σ, needed)] else
         let s0 := stepScale input.deviceScale step
-        [(s0, snapAt s0), (σ, snapAt σ), (σ, needed), (lo, snapAt lo), (lo, needed)]
+        if reduced then [(σ, needed), (lo, needed)]
+        else [(s0, snapAt s0), (σ, snapAt σ), (σ, needed), (lo, snapAt lo), (lo, needed)]
       let mk := fun ((scale, region) : Float × WebHit.Bounds) =>
         let (rw, rh) := rasterSize (region.2.2.1 - region.1) (region.2.2.2 - region.2.1) scale
         ({ id := nextId, serial := input.serial, layer := op.layer,
@@ -428,7 +466,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
     ",\"clear\":[1,1,1,1],\"rasters\":" ++ (JSON.Json.array rasterJson).toString ++
     ",\"release\":" ++ (JSON.Json.array (release.map fun i => .number (toString i))).toString ++
     ",\"compositeSection\":" ++ num sections.size ++ ",\"compositeOps\":" ++ num planned.size ++
-    ",\"compositeSame\":" ++ toString same ++ ",\"shaderVersion\":" ++ num shaderVersion ++ shaders ++ "}"
+    ",\"compositeSame\":" ++ toString same ++ ",\"compositePolicy\":\"" ++ pol.name ++ "\"" ++ ",\"shaderVersion\":" ++ num shaderVersion ++ shaders ++ "}"
   let st := {st with nextId, held := kept ++ made, lastFrame := some (opsBytes, input.width, input.height)}
   return (.composite (head, sections.push opsBytes), st)
 
