@@ -217,6 +217,28 @@ def textureToTarget (r : Raster) (m : Transform) : Transform :=
   let k := 1 / r.scale
   Math.Affine2.compose .float m ⟨k,0,0,k,x0-k,y0-k⟩
 
+/-- The region of a raster of a layer that does not move, with its origin on whole target pixels
+(record section 11.8): for an op `m` that is a uniform scale and a translation, the corners of
+`r` in target pixels go to `floor` (origin) and `ceil` (far corner), and back to layer content
+units. The raster is made at the scale of `m`, so `textureToTarget` then gives a whole-number
+translation, the host's linear filter samples texel centres, and each edge of the content is on
+the target pixel where the plain path draws it. The region contains `r` (`min`/`max` against the
+rounding of the division). Also gives the raster size in pixels, without the edge pixels.
+`none` for any other `m` (rotation, skew, unequal scales). Until 2026-12-03 the origin was the
+bounds minimum with a fraction: the chips of the ident page were blurred by 0.12 to 0.24 of
+coverage on each edge at scale 2. -/
+def snapRegion (m : Transform) (r : WebHit.Bounds) : Option (WebHit.Bounds × Nat × Nat) :=
+  if m.b == 0 && m.c == 0 && m.a > 0 && (m.d - m.a).abs ≤ 1e-9 * m.a then
+    let (x0,y0,x1,y1) := r
+    let px0 := (m.a*x0 + m.e).floor
+    let py0 := (m.d*y0 + m.f).floor
+    let px1 := max px0 (m.a*x1 + m.e).ceil
+    let py1 := max py0 (m.d*y1 + m.f).ceil
+    some ((min x0 ((px0 - m.e)/m.a), min y0 ((py0 - m.f)/m.d),
+           max x1 ((px1 - m.e)/m.a), max y1 ((py1 - m.f)/m.d)),
+          (px1 - px0).toUInt64.toNat, (py1 - py0).toUInt64.toNat)
+  else none
+
 /-- The scissor of a layer in target pixels: the clips of the layer and of the layers above it
 (`CompositePlan.clips`), each axis-aligned; `none` when no clip applies. -/
 def scissorOf (lt : LayerTree) (plan : CompositePlan) (width height : Nat) (layer : Nat) :
@@ -415,8 +437,17 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
         let s0 := stepScale input.deviceScale step
         if reduced then [(σ, needed), (lo, needed)]
         else [(s0, snapAt s0), (σ, snapAt σ), (σ, needed), (lo, snapAt lo), (lo, needed)]
-      let mk := fun ((scale, region) : Float × WebHit.Bounds) =>
-        let (rw, rh) := rasterSize (region.2.2.1 - region.1) (region.2.2.2 - region.2.1) scale
+      -- a raster at the op's own scale: its origin on whole target pixels (`snapRegion`, record
+      -- section 11.8), so that the op of a layer whose matrix is a translation has a whole-number
+      -- translation. This holds for a layer with an opacity slot only (`movesOf` is true for it:
+      -- every paint target has a value) and for a moving layer at the matrix of the frame that
+      -- made its raster.
+      let mk := fun ((scale, region0) : Float × WebHit.Bounds) =>
+        let snapped := if (scale - σ).abs ≤ 1e-6 * σ then snapRegion op.matrix region0 else none
+        let region := (snapped.map (·.1)).getD region0
+        let (rw, rh) := match snapped with
+          | some (_, w, h) => (w, h)
+          | none => rasterSize (region.2.2.1 - region.1) (region.2.2.2 - region.2.1) scale
         ({ id := nextId, serial := input.serial, layer := op.layer,
            slice := op.start, step := step, scale := scale, exact := !moves, region := region,
            width := rw + 2, height := rh + 2, grouped := false, name := name } : WebLayers.Raster)
@@ -484,5 +515,55 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
     ",\"compositeSame\":" ++ toString same ++ ",\"compositePolicy\":\"" ++ pol.name ++ "\"" ++ ",\"shaderVersion\":" ++ num shaderVersion ++ shaders ++ "}"
   let st := {st with nextId, held := kept ++ made, lastFrame := some (opsBytes, input.width, input.height)}
   return (.composite (head, sections.push opsBytes), st)
+
+/-! ## Checks of `snapRegion` (record section 11.8)
+
+A layer that does not move, at bounds origin (79.5945, 0.3125) in CSS pixels, at scale 2, with a
+translation that has a fraction (0.6, 0.25): the raster origin goes to whole target pixels, the
+raster covers the bounds, the op's translation is a whole number, and an edge of the content lands
+on the target pixel where the plain path draws it. -/
+
+private def snapM : Transform := ⟨2, 0, 0, 2, 0.6, 0.25⟩
+private def snapB : WebHit.Bounds := (79.5945, 0.3125, 120.2, 30.7)
+private def snapR : Raster :=
+  let base : Raster := {
+    id := 0
+    serial := 0
+    layer := 1
+    slice := 0
+    step := 0
+    scale := 2
+    exact := true
+    region := (0, 0, 0, 0)
+    width := 0
+    height := 0
+    grouped := false }
+  match snapRegion snapM snapB with
+  | some (region, w, h) => { base with id := 1, region := region, width := w + 2, height := h + 2 }
+  | none => base
+private def whole (x : Float) : Bool := (x - x.round).abs ≤ 1e-9
+
+-- the origin in target pixels: floor(2 × 79.5945 + 0.6) = 159, floor(2 × 0.3125 + 0.25) = 0
+#guard (snapRegion snapM snapB).any fun ((x0, y0, _, _), _, _) =>
+  (2*x0 + 0.6 - 159).abs ≤ 1e-9 && (2*y0 + 0.25).abs ≤ 1e-9
+-- the size: ceil(2 × 120.2 + 0.6) − 159 = 82, ceil(2 × 30.7 + 0.25) − 0 = 62
+#guard (snapRegion snapM snapB).any fun (_, w, h) => w == 82 && h == 62
+-- the raster covers the bounds
+#guard (snapRegion snapM snapB).any fun (region, _, _) => Rect.contains region snapB
+-- the op of a translate-only layer has a whole-number translation (158 = 159 − 1 edge pixel)
+#guard snapR.id == 1 && whole (textureToTarget snapR snapM).e && whole (textureToTarget snapR snapM).f
+#guard ((textureToTarget snapR snapM).e - 158).abs ≤ 1e-9 && ((textureToTarget snapR snapM).f + 1).abs ≤ 1e-9
+-- the left edge of the content (x = 79.5945) is at target 159.789 through the raster, as on the
+-- plain path (2 × 79.5945 + 0.6)
+#guard
+  let u := (snapB.1 - snapR.region.1) * snapR.scale + 1
+  let t := textureToTarget snapR snapM
+  (t.a * u + t.e - (2 * snapB.1 + 0.6)).abs ≤ 1e-9
+-- a rotation, a skew or unequal scales: no snap (the region is today's)
+#guard (snapRegion ⟨2, 0, 0, 3, 0, 0⟩ snapB).isNone
+#guard (snapRegion ⟨0, 1, -1, 0, 0, 0⟩ snapB).isNone
+-- already on whole pixels: the region does not grow
+#guard (snapRegion ⟨1, 0, 0, 1, 0, 0⟩ (10, 20, 30, 40)).any fun (r, w, h) =>
+  r == (10, 20, 30, 40) && w == 20 && h == 20
 
 end WebLayers

@@ -990,3 +990,59 @@ simulation are gone; a wider margin makes a moving layer's raster reach the laye
 the candidates of 8.1 then fall to a lower scale, which is out of the valid range sooner. The base
 of 8.3 (region miss 213, scale 154 at 5-20 s) was a simulation of the rules before section 8.2;
 the next proposal needs a new count by reason on the engine of a1a046410.
+
+### 11.8 Defect: a raster origin with a fraction blurs every edge of a layer
+
+Found by the host agent with the picture gate on the page that the phone app shows
+(`tools/ios/pages/foafnaut-ident-sound-noconv.html`, build 9 library, scale 2). The composite op of
+the frame at 1.5 s draws raster 48 (the slice with the two HTML chips, `#hint` and `#snd`) with
+the affine [1, 0, 0, 1, 131.189, 0.625]: a translation with a fraction. The host samples the
+raster with a linear filter, so 0.12 to 0.24 of the coverage of each edge pixel moves to its
+neighbour (column 401, rows 1464 and 1465: plain (128,128,174) and (21,18,46), composed
+(112,112,155) and (37,34,64)). The chips do not move; `#hint` has an opacity animation only.
+Picture gate on that page: 3 of 3 samples fail (longest row 359 to 441 px, largest difference 91).
+Two plain runs: 0 pixels differ.
+
+Cost: the default of phone build 9 (layers on) blurs the chip text on the app's own page. The gate
+found it only when it ran on that page; the first gate pages had no layer with a fractional
+position and no transform motion.
+
+Cause: the raster's region started at the slice's bounds minimum (or the margin window cut to the
+bounds), in layer content units, with a fraction in target pixels. `textureToTarget` gives the op a
+translation of σ·x0 + e − 1, which keeps that fraction. Also: `movesOf` is true for every paint
+target, not only for a layer with an animated transform, because `WebPaint.state` gives a value
+for each target; so the chips' layer took the moving-layer rules (scale step, margin, 64 px grid
+in raster pixels), and the grid did not remove the fraction of `e`.
+
+Rule: a raster made at the op's own scale has its origin on whole target pixels. Fix
+(`labs/demos/foafnaut/WebLayers.lean`, branch `wip/layers-origin-snap`): `snapRegion` takes the
+corners of the region in target pixels to `floor` (origin) and `ceil` (far corner) when the op is
+a uniform scale and a translation, and back to content units; the raster size is the snapped size
+(each side grows by less than 1 px at each end). `mk` applies it to each candidate whose scale is
+the op's scale (σ), for a layer that moves and for one that does not. The sub-scene uses the same
+region origin, so each edge of the content lands in the raster where the plain path draws it on
+the screen. `#guard` cases in the module: origin and size at bounds (79.5945, 0.3125) at scale 2
+with translation (0.6, 0.25); the region covers the bounds; the op translation is whole (158, −1);
+the left edge reaches target 159.789 as on the plain path; no snap for rotation, skew or unequal
+scales; a region on whole pixels does not grow.
+
+Not checked without a built library: the picture gate on the two ident pages at scale 2 and 3, and
+the raster count of the cut-paper replay (841 rasters in 2,600 frames at scale 3 and 2 with
+`--host-rule phone --composite`). A snapped origin gives the same sub-scene bytes for the same
+content position, so reuse across a layout (section 8.2) is expected to stay the same or improve
+(estimate, not measured).
+
+Stage B (a settle raster when a transform motion ends at a fraction) is not in this change: stage A
+is not yet checked on a built library. The layer rule does not drop the layer when its animation
+ends: the paint targets of the plan stay layers, and a held raster of another layout serial is used
+again when its sub-scene bytes are equal (section 8.2). A sub-scene of a paint layer is in its
+content units, so the raster of the motion has the same bytes after the `valueEnd:transform`
+layout, and it is used again with a fractional op. So stage B is needed. Proposal: in the search
+for a held raster of another serial (`again`), a raster at the op's scale whose op would be a
+translation with a fraction is not used again; a new raster is made (snapped by stage A) and
+counted with reason `settle`. Inside one layout serial nothing changes, so a moving layer is not
+made again on each frame. A layer whose value stays in the `animated` list at rest (no new
+layout; for example `animation-fill-mode: forwards`, if the compositor keeps reporting it) is not
+covered by that rule; it needs a per-layer rest test (the same op matrix in two frames). Check: a
+replay with the built library that counts, after the end of each animation, the ops with a
+fractional translation.

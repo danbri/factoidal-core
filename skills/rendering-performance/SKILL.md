@@ -373,6 +373,19 @@ older page file with no sound at load, and their frame rates were read as "with 
     each frame, so the host cache was never asked. Now a unit test of the host reads both caps from
     `WebLayers.lean` (`caps_are_equal_to_the_engine_caps`). After a run with a new path, read the count of
     frames that took the path before any other number (item 8a), and search the console for `refused`.
+20. A gate that decides a default runs on the page that the app shows, and on a set of pages of other
+    kinds. The picture compare that made layers the default of phone build 9 ran on
+    `foafnaut-ident-cut-paper.html` (the default page of `layers_run`, `gpu.rs`) and passed 6 of 6 at scale
+    2 and at scale 3. The app bundles `foafnaut-ident-sound-noconv.html` (`DEFAULT_PAGE` in
+    `tools/ios/build_device_lib.py`). The first run of the compare on that page, on the same library, failed
+    3 of 3 samples at scale 2: share 0.42% to 0.49%, longest row 359 to 441 px, largest difference 91
+    levels. `css-finite-animation.html` failed 2 of 3 samples on the row rule (180 px). The cause was not
+    known when this was written (record:
+    `docs/designissues/2026-12-03-foafnaut-ios-browser-foundation.md`, section 3). Cost: the default of
+    build 9 was recorded in CLAUDE.md as checked when it was not checked on the page of the app. Before a
+    gate result decides a default, read the page name of the gate and the page name of the app from their
+    files and compare them. A rule with numbers fitted on one page (the 32 px row) says so, and is run on
+    pages with other shapes (long straight edges, text, boxes) before it is called a pass.
 
 ## Not measured or not built yet
 

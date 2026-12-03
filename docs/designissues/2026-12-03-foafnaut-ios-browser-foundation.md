@@ -191,6 +191,32 @@ animation of `transform` or `opacity` that reaches the paint stage (SVG elements
 pages move by scroll, and the iOS host has no scroll path (section 5, stage 3). The gate gets a
 third outcome, NO LAYERS, reported apart from PASS and FAIL (in work).
 
+**Layers picture gate on fourteen pages (2026-12-03, 22:58 to 23:10 UTC, host work, Linux, lavapipe,
+scale 2, 402x778, the build 9 library; page list `tools/ios/layers-gate-pages.json` of branch
+`wip/ios-host-next`, commit `082cae332`).** 4 pass, 3 fail, 7 make no layer (out of 14).
+
+- Pass: `paint-write-reads` (241 composite frames, share 0.02%, longest row 5 px), `ident-cut-paper`
+  (321 frames, 0.06%, 20 px), `many-svg` (38 frames, 0.19%, 20 px), `click-svg` (22 frames, 0.02%,
+  3 px).
+- Fail: `ident-sound` (`foafnaut-ident-sound-noconv.html`, the page that the phone app shows): all 3
+  samples; share 0.49%, 0.45%, 0.42%; longest row 359, 440, 441 px; largest difference 91 levels.
+  `finite-animation`: the samples at 0.5 s and 1.5 s fail on the row rule (180 px row; share 0.04% and
+  0.07%; largest difference 36 and 55); the sample at 3 s passes. `particle-rex`: no layer, but the
+  cost check failed (engine time 299 ms with layers asked against 215 ms; limit 287 ms; wall time at
+  load 7 to 9, to be repeated as an instruction count).
+- No layer (the render calls are the same with layers asked and not asked): `lettering`, `status`,
+  `timer-transitions`, `svg-gallery`, `search`, `many-html`, `click-html`.
+
+The cause of the two picture failures is not known at the time of this paragraph. Two facts follow
+now. (1) The compare that made layers the default of phone build 9 ran on the cut-paper page; the
+app shows the sound page, on which the compare fails. So that default has no picture check on the
+page of the app (`skills/rendering-performance/SKILL.md`, trap 20; CLAUDE.md, correction of
+2026-12-03). (2) The row rule (32 px) was fitted on the cut-paper page, which has curved edges; the
+finite-animation page has a box with straight edges 180 px long. Whether the rule or the picture is
+wrong on that page is the question of the next run, which writes the pictures and a control compare
+of two plain runs. Tracking: https://github.com/danbri/factoidal-core/issues/1383 (compositor layers
+on the GPU).
+
 **Search for code keyed to the ident page.** Method: a search of `labs/demos/foafnaut/*.lean`,
 `labs/demos/foafnaut/native-desktop/src`, `tools/ios`, `formal/lean4/L4Factoidal/Rendering`,
 `formal/lean4/ffi` and the build 9 branch files for "ident", "cut-paper", `.rip`, the viewport
