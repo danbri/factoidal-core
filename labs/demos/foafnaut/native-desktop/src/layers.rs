@@ -1134,9 +1134,11 @@ pub fn packet(head: &Value, sections: &[Vec<u8>]) -> Vec<u8> {
         out.extend_from_slice(&(section.len() as u32).to_le_bytes());
     }
     out.extend_from_slice(&json);
+    // Each section's own length is padded (not its end offset): the JSON head before the
+    // sections need not be a multiple of 4 bytes, and the readers advance by padded lengths.
     for section in sections {
         out.extend_from_slice(section);
-        out.resize(padded(out.len()), 0);
+        out.resize(out.len() + padded(section.len()) - section.len(), 0);
     }
     assert_eq!(out.len(), total);
     out
