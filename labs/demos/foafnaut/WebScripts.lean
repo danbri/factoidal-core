@@ -473,6 +473,8 @@ structure View where
   nextFrame : Option Nat
   moveWake : Option Nat
   quiet : Bool
+  /-- The page's last user activation (the trusted input state's time); BubblePopJS only. -/
+  activated : Option Nat := none
 
 def View.ofPage (s : Page.Session) : View :=
   { host := s.host, steps := s.steps, jobs := s.jobs, tasks := s.tasks, errors := s.errors,
@@ -481,7 +483,15 @@ def View.ofPage (s : Page.Session) : View :=
 def View.ofLean (s : LeanJS.Session) : View :=
   let e := LeanJS.engine
   { host := s.host, steps := s.steps, jobs := s.jobs, tasks := s.tasks, errors := s.errors,
-    nextFrame := e.nextFrame s, moveWake := e.moveWake s, quiet := e.quiet s && !s.host.web.net.waiting }
+    nextFrame := e.nextFrame s, moveWake := e.moveWake s, quiet := e.quiet s && !s.host.web.net.waiting,
+    activated := s.trusted.activated }
+
+/-- The page's real-time audio contexts for a turn's answer (`audio`), by context id: the state
+of each and the frames its rendering side reported. -/
+def audioJson (a : L4Factoidal.WebAudio.Api.State) : JSON.Json :=
+  .array ((a.realtime.toArray.qsort (fun x y => x.1 < y.1)).toList.map fun (ctx, rt) =>
+    .object [("ctx", num ctx), ("state", .string rt.state.text), ("framesRendered", num rt.framesRendered),
+      ("framesPlayed", num rt.framesPlayed), ("underruns", num rt.underruns)])
 
 /-- The animated values a turn's answer gives (`animated`): those of the session's last
 layout, when that layout is of the page as it is now (no write since, `Reads.version`) and
@@ -533,6 +543,8 @@ def turnAnswerOf (id : Nat) (before : Before) (s : View) (marks : Marks) (full :
     (if changed || full then [("commands",.array (dom.commands.toList.map WebRenderScript.commandJson))] else []) ++ [
     ("logs",.array ((logs.extract marks.logs logs.size).toList.map .string)),
     ("errors",.array ((s.errors.extract marks.errors s.errors.size).toList.map .string)),
+    ("activated",match s.activated with | some t => num t | none => .null),
+    ("audioActivated",.bool s.host.web.audio.activated),("audio",audioJson s.host.web.audio),
     ("timers",num loop.timers.length),
     ("nextTimer",match loop.timers with | t :: _ => num t.due | [] => .null),
     ("frames",num loop.frames.length),
