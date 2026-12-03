@@ -271,6 +271,22 @@ FACTOIDAL_WASM_RUNTIME_CACHE=<cache>/l4wasm-cache/l4wasm-work bash build-web-ren
 - `build-web-render.sh` refuses with less than 3 GiB free, and refuses when its own
   `.build/web-render/lock` exists.
 - Native and Wasm can not share a build tree in parallel because of that lock.
+- Before a full lab build, check the changed lab modules: `python3 tools/lab-precheck.py --hygiene`
+  compiles only the lab modules that changed since the last build, and the lab modules that import
+  them, against a copy of that build's `.olean` files. It writes nothing into the build tree. It
+  does not compile C and it does not link, so a pass is not a build result. Cost of not having it,
+  2026-12-03: three builds stopped on a syntax error in a late module (`WebDocument.lean` two
+  times, `WebScripts.lean` one time), each after 17 to 25 minutes; the same check took 2.5
+  minutes for the 16 modules from `WebScripts` to `RenderPlan`. Test: `bash tools/test_lab_precheck.sh`.
+- A second build of a tree that already has a finished build: `LAB_SKIP=1 bash
+  build-web-render.sh --native`. A lab module is not compiled again when no input of it is newer
+  than its last compile and no module before it in `LAB_MODULES` was compiled in this run; a C
+  object is not compiled again when it is newer than its source and the flags record
+  (`obj-native/flags.txt`) is the same. The rule compares file times, as `make` does. The default
+  is the full build, and a release or CI build never sets `LAB_SKIP`. A build directory made
+  before 2026-12-03 has no flags record, so its first `LAB_SKIP=1` run compiles all C once.
+  Reason: a one-module fix cost 55 minutes in the cloud and 14 on the Mac
+  (https://github.com/danbri/factoidal-core/issues/1390).
 
 After a Wasm build, for direct runs of `run_html.ts` or `sweeps.sh`:
 
