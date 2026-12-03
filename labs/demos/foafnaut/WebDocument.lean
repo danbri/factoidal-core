@@ -5373,11 +5373,38 @@ def freshLayOut {M : Type → Type} [Monad M] (key : LayoutKey) : DocM M Laid :=
   | .ok laid => pure laid
   | .error x => throw x
 
+/-- The work of one answer, from the engine counters before (`b`) and after (`a`) it: layouts
+made, kept layouts used and pointer repaints (`frameWork`), frames painted on a kept layout
+(`paintWork`), and chrome and plain answers given again whole (`keptWhole`). A JSON object of
+numbers; a host adds each number over its record period (BubblePopView, `-BubblePopFrameStats 1`,
+https://github.com/danbri/factoidal-core/issues/1381). A counter that op `frameWork` with `reset`
+set to 0 in the answer gives 0 (subtraction of `Nat`). -/
+def frameClassJson (b a : Engine) : String :=
+  let (l0,k0,r0) := b.frameWork
+  let (l1,k1,r1) := a.frameWork
+  "{\"layout\":" ++ toString (l1-l0) ++ ",\"kept\":" ++ toString (k1-k0) ++
+    ",\"repaint\":" ++ toString (r1-r0) ++ ",\"paint\":" ++ toString (a.paintWork-b.paintWork) ++
+    ",\"keptChrome\":" ++ toString (a.keptWhole.1-b.keptWhole.1) ++
+    ",\"keptFrame\":" ++ toString (a.keptWhole.2-b.keptWhole.2) ++ "}"
+
+/-- The answer with the field `frameClass` (`frameClassJson`) when the request has `"stats": true`
+and the answer is a JSON object; else the answer unchanged. -/
+def withFrameClass (request : JSON.Json) (b a : Engine) (r : Except String (String × Array ByteArray)) :
+    Except String (String × Array ByteArray) :=
+  if request.field? "stats" == some (.bool true) then
+    match r with
+    | .ok (text,sections) =>
+      if text.endsWith "}" && text.length > 2 then
+        .ok ((text.dropEnd 1).toString ++ ",\"frameClass\":" ++ frameClassJson b a ++ "}",sections)
+      else r
+    | .error _ => r
+  else r
+
 /-- A request on the engine `e`: the next state and the answer. -/
 def answerIn {M : Type → Type} [Monad M] [WebWasm.Machine M] (e : Engine) (bytes : Bool) (html : String)
     (request : JSON.Json) (width height : Nat) : M (Engine × Except String (String × Array ByteArray)) := do
-  let (r,e) ← ((answerWith keptFrame bytes html request width height).run).run e
-  return (e,r)
+  let (r,e') ← ((answerWith keptFrame bytes html request width height).run).run e
+  return (e',withFrameClass request e e' r)
 
 /-- `answerIn` in the engine (`BaseIO`), with real-time Web Audio (`WebAudioRun`): before a
 `scriptSession` call the reports of the page's rendering tasks are merged and the callbacks of

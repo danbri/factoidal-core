@@ -33,6 +33,7 @@ typedef struct l4_ring {
   _Atomic uint64_t read;       /* frames read; stored by the reader only */
   _Atomic uint64_t underruns;  /* under-run events; stored by the reader only */
   _Atomic uint64_t silent;     /* frames of silence given; stored by the reader only */
+  _Atomic uint32_t max_ask;    /* the most frames one read asked for; stored by the reader only */
 } l4_ring;
 
 /* 0 on success, -1 when memory is short. */
@@ -44,6 +45,7 @@ static inline int l4_ring_init(l4_ring *r, uint32_t capacity, uint32_t channels)
   atomic_init(&r->read, 0);
   atomic_init(&r->underruns, 0);
   atomic_init(&r->silent, 0);
+  atomic_init(&r->max_ask, 0);
   return r->data == NULL ? -1 : 0;
 }
 
@@ -75,6 +77,8 @@ static inline uint32_t l4_ring_read(l4_ring *r, float *out, uint32_t k) {
   uint64_t rd = atomic_load_explicit(&r->read, memory_order_relaxed);
   uint64_t avail = w - rd;
   uint32_t a = avail < k ? (uint32_t)avail : k;
+  if (k > atomic_load_explicit(&r->max_ask, memory_order_relaxed))
+    atomic_store_explicit(&r->max_ask, k, memory_order_relaxed);
   for (uint32_t j = 0; j < a; j++) {
     const float *slot = r->data + (size_t)((rd + j) % r->capacity) * r->channels;
     memcpy(out + (size_t)j * r->channels, slot, (size_t)r->channels * sizeof(float));
@@ -100,8 +104,11 @@ l4_sink *l4_sink_open(const char *spec, double rate, uint32_t channels, uint32_t
                       char *err, size_t errlen);
 /* Frames taken (n_values / channels), or 0 when the size is not a multiple of the channels. */
 uint32_t l4_sink_write_f64(l4_sink *s, const double *interleaved, size_t n_values);
-/* written, read, underrun events, silent frames, device latency frames, rate, channels, capacity. */
-void l4_sink_counters(l4_sink *s, double out[8]);
+/* written, read, underrun events, silent frames, device latency frames, rate, channels, capacity,
+ * the most frames one consumer read asked for, the QoS class of the writer thread at its last write
+ * (qos_class_t on Apple, 0 elsewhere). */
+#define L4_SINK_COUNTERS 10
+void l4_sink_counters(l4_sink *s, double out[L4_SINK_COUNTERS]);
 void l4_sink_pause(l4_sink *s, int paused);
 void l4_sink_close(l4_sink *s);   /* stops the consumer; safe to call twice */
 void l4_sink_free(l4_sink *s);    /* closes, then frees; the sink is not used afterwards */

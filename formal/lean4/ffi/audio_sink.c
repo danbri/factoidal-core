@@ -52,6 +52,9 @@
 #include <pthread.h>
 #include <time.h>
 #endif
+#if defined(__APPLE__) && !defined(__EMSCRIPTEN__)
+#include <pthread/qos.h>
+#endif
 
 #if defined(__APPLE__) && !defined(L4_AUDIO_NO_DEVICE) && !defined(__EMSCRIPTEN__)
 #include <TargetConditionals.h>
@@ -101,6 +104,7 @@ struct l4_sink {
   _Atomic int stop;
   _Atomic int closed;
   int thread_started;
+  _Atomic int writer_qos;         /* qos_class_self() of the writer at its last write (Apple), else 0 */
 #ifdef L4_HAVE_ALSA
   struct alsa_output alsa;
 #endif
@@ -324,9 +328,9 @@ uint32_t l4_sink_write_f64(l4_sink *s, const double *interleaved, size_t n_value
   (void)s; (void)interleaved; (void)n_values;
   return 0;
 }
-void l4_sink_counters(l4_sink *s, double out[8]) {
+void l4_sink_counters(l4_sink *s, double out[L4_SINK_COUNTERS]) {
   (void)s;
-  memset(out, 0, 8 * sizeof(double));
+  memset(out, 0, L4_SINK_COUNTERS * sizeof(double));
 }
 void l4_sink_pause(l4_sink *s, int paused) { (void)s; (void)paused; }
 void l4_sink_close(l4_sink *s) { (void)s; }
@@ -569,6 +573,7 @@ l4_sink *l4_sink_open(const char *spec, double rate, uint32_t channels, uint32_t
   atomic_init(&s->paused, 0);
   atomic_init(&s->stop, 0);
   atomic_init(&s->closed, 0);
+  atomic_init(&s->writer_qos, 0);
   s->scratch = (float *)malloc((size_t)L4_PERIOD_FRAMES * channels * sizeof(float));
   if (l4_ring_init(&s->ring, capacity, channels) != 0 || s->scratch == NULL) {
     set_err(err, errlen, "out of memory");
@@ -622,13 +627,16 @@ uint32_t l4_sink_write_f64(l4_sink *s, const double *interleaved, size_t n_value
   size_t k = n_values / ch;
   if (k > s->ring.capacity) return 0;
   uint32_t taken = l4_ring_write_f64(&s->ring, interleaved, (uint32_t)k);
+#if defined(__APPLE__) && !defined(__EMSCRIPTEN__)
+  atomic_store_explicit(&s->writer_qos, (int)qos_class_self(), memory_order_relaxed);
+#endif
 #ifdef L4_HAVE_COREAUDIO
   if (taken > 0 && s->kind == SINK_COREAUDIO) ca_start_if_ready(s);
 #endif
   return taken;
 }
 
-void l4_sink_counters(l4_sink *s, double out[8]) {
+void l4_sink_counters(l4_sink *s, double out[L4_SINK_COUNTERS]) {
   out[0] = (double)atomic_load_explicit(&s->ring.written, memory_order_acquire);
   out[1] = (double)atomic_load_explicit(&s->ring.read, memory_order_acquire);
   out[2] = (double)atomic_load_explicit(&s->ring.underruns, memory_order_relaxed);
@@ -640,6 +648,8 @@ void l4_sink_counters(l4_sink *s, double out[8]) {
   out[5] = s->rate;
   out[6] = (double)s->ring.channels;
   out[7] = (double)s->ring.capacity;
+  out[8] = (double)atomic_load_explicit(&s->ring.max_ask, memory_order_relaxed);
+  out[9] = (double)atomic_load_explicit(&s->writer_qos, memory_order_relaxed);
 }
 
 void l4_sink_pause(l4_sink *s, int paused) {
@@ -727,9 +737,9 @@ LEAN_EXPORT uint32_t l4_audio_sink_write(b_lean_obj_arg sink, b_lean_obj_arg fra
 }
 
 LEAN_EXPORT lean_obj_res l4_audio_sink_counters(b_lean_obj_arg sink) {
-  double c[8];
+  double c[L4_SINK_COUNTERS];
   l4_sink_counters(sink_of(sink), c);
-  return float_array(c, 8);
+  return float_array(c, L4_SINK_COUNTERS);
 }
 
 LEAN_EXPORT lean_obj_res l4_audio_sink_pause(b_lean_obj_arg sink, uint8_t paused) {

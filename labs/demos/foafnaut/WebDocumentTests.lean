@@ -873,6 +873,28 @@ private def nativePlainRender : Option Bool := do
 
 #guard nativePlainRender == some true
 
+/-- Request field `"stats": true`: the answer has `frameClass`, an object of numbers (the first
+render makes one layout; the same render again makes none); without the field, no `frameClass`
+(https://github.com/danbri/factoidal-core/issues/1381, BubblePopView `-BubblePopFrameStats 1`). -/
+private def frameClassStats : Option Bool := do
+  let source := "<p style='width:80px'>Stats</p>"
+  let fields : List (String × JSON.Json) := [("op",.string "render"),("url",.string "https://e.test/"),
+    ("checks",.bool false)]
+  let (engine,first) := Id.run (WebDocument.answerIn (M := Id) {} false source
+    (json (("stats",.bool true)::fields)) 320 240)
+  let (engine,second) := Id.run (WebDocument.answerIn (M := Id) engine false source
+    (json (("stats",.bool true)::fields)) 320 240)
+  let (_,plain) := Id.run (WebDocument.answerIn (M := Id) engine false source (json fields) 320 240)
+  let first ← JSON.parseJson? (← first.toOption).1
+  let second ← JSON.parseJson? (← second.toOption).1
+  let plain ← JSON.parseJson? (← plain.toOption).1
+  let c1 ← first.field? "frameClass"
+  let c2 ← second.field? "frameClass"
+  return c1.field? "layout" == some (.number "1") && c2.field? "layout" == some (.number "0") &&
+    plain.field? "frameClass" == none
+
+#guard frameClassStats == some true
+
 -- Other answers have no section.
 #guard (WebDocument.answerUncached true "" (json [("op",.string "shellSubmit"),("address",.string "a")]) 1 1).toOption.map (·.2.size) == some 0
 -- The layout of `packAnswer`.
