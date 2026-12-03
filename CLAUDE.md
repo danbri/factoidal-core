@@ -1439,6 +1439,33 @@ state write \"sound: on\" (or off)."
 - A label that shows a state has the form `name: value` ("Sound: on", "Sound: off"). A label
   without the colon reads as an action. This applies to pages, Settings, the Hub and CLI text.
 
+### Rendering speed: 60 to 90 Hz, a checklist and a frame budget gate (owner, 2026-12-02 and 2026-12-03)
+
+Owner, 2026-12-02, verbatim, on the Foafnaut ident page in BubblePopView on the iPhone: "still we
+shouldn't be sending the full dom. For a simple animiation like this I would expect us to be able
+to serve it at webxr-speeds ie 60-90hz without breaking a sweat."
+
+Owner, 2026-12-03, verbatim: "ALSO please ensure every insight from this work informs our SKILLS
+documentation and tooling, whether ios-specific, svg-related, graphics or rendering in general. We
+do not want to end up with graphics this slow and janky ever again so a checklist and some built-in
+code based tooling would be invaluable here."
+
+- Before a change to the paint path, the scene compile, the tile listing, a shader, animation, a
+  host frame loop or a device build, read
+  [`skills/rendering-performance/SKILL.md`](skills/rendering-performance/SKILL.md): answer its design
+  checklist, and run its checks before the change lands. The gate is `tools/frame-budget.py`, with
+  budgets in the repository. Tracking: https://github.com/danbri/factoidal-core/issues/1381 (frame
+  path: 60 to 90 Hz on the iPhone, frame budget gate). Record:
+  `docs/designissues/2026-12-03-bubblepopview-frame-path.md`.
+- A speed rule in a skill names the command that checks it. Where the check is a count, it is a
+  gate with a budget, not a tool that only lists. Cost of not having this: `skills/lean4-performance`
+  had the rule on `Float.ofNat` since 2026-11-09, with `tools/lean-literal-parse-audit.py`, which
+  listed and was run by no build. `SVGCurves.lean` was written without the import, and on
+  2026-12-03 that conversion was 25% of every render call. The session that found it then wrote it
+  into a design record as a new defect of Lean core, because it had not read the skill.
+- An insight from speed work goes into the skill of its area in the same landing (iron rule 14):
+  `rendering-performance`, `foafnaut-ios`, `foafnaut`, `lean4-performance`, `perceived-performance`.
+
 ### Formal-verification batch approved; claims register first (owner, 2026-11-27)
 
 Owner, 2026-11-27, verbatim: "file them all!", then "Approve, start P1", then "keep working on
@@ -2134,6 +2161,9 @@ session.
   scroll latency, memory, skips, crashes and layout similarity against Chrome; run it locally,
   add a page, read `realpages/trend.csv`. Offline on snapshots vendored in factoidal-builds
   (`third_party/realpages`; the gate) and live (drift); no page is committed to core.
+- [`rendering-performance`](skills/rendering-performance/SKILL.md) — keep one frame inside its budget: the
+  design questions, the checks before a change lands (scene size, invisible primitives, script turns,
+  instructions for each render call, number conversions), the device checks, the traps of 2026-12-03.
 - [`perceived-performance`](skills/perceived-performance/SKILL.md) — how fast Foafnaut feels: graded evidence,
   metrics mapped to perception, targets, and workflows for goals on tails and spread, not means.
 - [`scope-and-sequencing`](skills/scope-and-sequencing/SKILL.md) — nothing is out of scope; deferred areas

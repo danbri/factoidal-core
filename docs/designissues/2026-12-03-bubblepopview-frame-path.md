@@ -135,12 +135,30 @@ an allocation, then 16 multiply and 16 add steps. One render call makes 18,074 s
 `NativeSVGCurves.flattenArcInto` (`Float.ofNat (index+1)/Float.ofNat pieces`). A script turn
 spends 2.3% there; the audio bench 0.4%.
 
-This is a defect in third-party code (Lean 4 core, version 4.33.1). Per the owner's rule of
-2026-11-25 it is recorded here and reported to the owner, and not reported upstream by a
-session. Local workaround: a fast path in `lean_cstr_to_nat` of the runtime that we build
-(`labs/demos/foafnaut/build-leanrt-no-gmp.sh`, `formal/lean4/Wasm/build-wasm.sh`, the iOS
-runtime scripts): a decimal text of at most 18 digits is read as a 64-bit number with no big
-number arithmetic.
+This cost was already known. `skills/lean4-performance/SKILL.md`, section "Integers through
+GMP" (paid for 2026-11-09), has the cause, the upstream issue
+(https://github.com/leanprover/lean4/issues/16007, Nat literal read from text at each call) and
+the repair: a module that imports `L4Factoidal.Prim.FloatOfNat` gets fast twins of the core
+conversions through `csimp` theorems. `SVG.lean` has the import. `SVGCurves.lean` and
+`Graphics.lean` do not, so the arc loop calls the core function. The audit tool finds it in one
+command:
+
+```sh
+python3 tools/lean-literal-parse-audit.py --conversions labs/demos/foafnaut/.build/web-render/ir
+```
+
+On `main` d18300106 it prints 17 calls in 5 files: `Graphics.c` 8, `SVGCurves.c` 5,
+`ImagePNG.c` 2, `GraphicsPrepared.c` 1, `WebSelection.c` 1. The trap came back because the tool
+only lists (its text said "it is not a gate") and no build step ran it. In the first version of
+this record (commit d18300106) this finding was written as a new defect of third-party code;
+that was wrong, and the read of the existing skill would have shown it.
+
+Repair, two parts (branch `wip/cstr-to-nat-fast`): the import in the five modules; and a fast
+path in `lean_cstr_to_nat` of the runtime that we build
+(`labs/demos/foafnaut/build-leanrt-no-gmp.sh`), which reads a decimal text of at most 18 digits
+as a 64-bit number, so that a site that the theorems do not reach costs tens of instructions
+and not 4,900. The gate that keeps the count from rising: `tools/frame-budget.py`
+(https://github.com/danbri/factoidal-core/issues/1381, frame path and frame budget gate).
 
 ### 4.3 The iOS host uses the path that keeps nothing (verified)
 
@@ -177,6 +195,14 @@ Lean core (`Init`, `Std`) is compiled for the phone at `-O1`, the engine C at `-
 runtime at `-O2`. The Linux library uses the toolchain's core at `-O3` and the engine at `-O3`.
 The effect on the phone is not measured yet.
 
+The core build for the phone (`/private/tmp/ios1337-device-core.sh` on the Mac) also has no
+`-fwrapv` and no `-ffp-contract=off`; the engine C has both. On arm64 clang may then join a
+multiply and an add of core `Float` code into one fused operation, which gives a result that
+differs in the last bit from the Linux x86-64 build. No difference has been observed; the
+flags must be the same for all C that Lean generates. These scripts are in a temporary
+directory of one Mac and in no repository
+(https://github.com/danbri/factoidal-core/issues/1381, item 6).
+
 ### 4.6 Smaller items (verified by reading; cost from the profile where given)
 
 - The head JSON carries the WGSL text in every frame (22 KB); the engine quotes it again in
@@ -196,6 +222,10 @@ The effect on the phone is not measured yet.
 
 - "The head JSON is a large cost." It is 24 KB; the parse is small against the other costs.
 - "The data upload is small." It was 2.16 MB in each frame, because of finding 4.1.
+- "`Float.ofNat` is a machine conversion." In Lean 4.33.1 it is a call into Lean core with a
+  text parse (finding 4.2). The repository had this rule since 2026-11-09.
+- "The Nat to Float cost is a new finding." It was in `skills/lean4-performance` with a tool
+  and a repair. A rule in a skill with no check in the build did not stop the next module.
 
 ## 5. Sound (found in the same pass)
 
@@ -247,9 +277,9 @@ not the evaluation of the values.
 
 1. Skip invisible primitives (finding 4.1). Expected: render call 29 ms to 14 ms on Linux,
    data 2.16 MB to 62 KB. Branch `wip/cull-invisible`.
-2. Fast path for `lean_cstr_to_nat` (finding 4.2). Expected: up to 25% of the render call
-   where arcs are flattened; a gain in every Nat to Float conversion of the engine. Branch
-   `wip/cstr-to-nat-fast`.
+2. Number conversions (finding 4.2): import `L4Factoidal.Prim.FloatOfNat` in the five render
+   modules that lack it, and a fast path for `lean_cstr_to_nat` in our runtime. Expected: up
+   to 25% of the render call where arcs are flattened. Branch `wip/cstr-to-nat-fast`.
 3. No script turn for CSS transform and opacity animations (branch `wip/css-compositor`,
    in work). Removes 70 to 89 ms from each frame of this page.
 4. Phone build with these three, with the render time split in the frame record (Lean call,
@@ -265,4 +295,6 @@ not the evaluation of the values.
 7. Script turns away from the main thread; keyframes parsed once for each effect (39% of a
    turn); audio clock as in `docs/designissues/2026-12-02-audio-animation-clock.md`.
 
-Each step reports its number before and after, on Linux and on the phone.
+Each step reports its number before and after, on Linux and on the phone. Tracking:
+https://github.com/danbri/factoidal-core/issues/1381 (frame path and frame budget gate). Checklist
+and tools for later work: [`skills/rendering-performance/SKILL.md`](../../skills/rendering-performance/SKILL.md).

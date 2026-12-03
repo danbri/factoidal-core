@@ -1308,6 +1308,14 @@ Record, method and every number:
 Measured on Linux x86_64, Lean 4.33.1, `leanc -O3`. Three costs with one cause: a number that
 fits a machine word goes through the big number runtime.
 
+This trap came back on 2026-12-03: `labs/demos/foafnaut/SVGCurves.lean` and `Graphics.lean` had no
+`import L4Factoidal.Prim.FloatOfNat`, the arc loop of `flattenArcInto` made 18,074 core conversions
+in each frame, and they were 25% of a render call (with the runtime that has no GMP, one call is
+about 4,900 instructions). The audit below listed the 17 sites in one command; no build ran it.
+Run it with `--count` on the C of every module that you add to a hot path, and see
+[`rendering-performance`](../rendering-performance/SKILL.md) for the gate
+(https://github.com/danbri/factoidal-core/issues/1381, frame budget gate).
+
 - **`Float.ofNat n`, `Float.ofInt i` and `Nat.toFloat n` cost 52 to 55 ns a call; the machine
   conversion costs 10.** In Lean 4.33.1 `Float.ofNat n` is `Float.ofScientific n false 0`
   (`Init/Data/OfScientific.lean`), whose first test is `m < 2 ^ 53`. The compiler writes a `Nat`

@@ -130,6 +130,8 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
 
 ## Speed work
 
+Checklist for any change to the frame path, the host frame loop or the device build: [`rendering-performance`](../rendering-performance/SKILL.md) (its "Checklist 3: on a device" is for this host). Tracking: [core issue 1381](https://github.com/danbri/factoidal-core/issues/1381) (frame path, 60 to 90 Hz, frame budget gate).
+
 Read [`docs/designissues/2026-12-03-bubblepopview-frame-path.md`](../../docs/designissues/2026-12-03-bubblepopview-frame-path.md) first: the path of one frame call by call, where the time goes, and the plan in order of measured gain. The engine's share of a frame is measured on Linux with no Xcode:
 
 ```sh
@@ -139,7 +141,9 @@ python3 tools/ios/perf/scene-stats.py LIB REC 150 210            # primitives, r
 tools/ios/perf/callgrind-render.sh LIB REC 205 215 8 OUTDIR      # instructions of 8 render calls
 ```
 
-Traps of that record: a shape with `opacity:0` or off the canvas was still compiled and sent in every frame (finding 4.1); every Nat to Float conversion of Lean 4.33.1 parses a 16-digit literal (finding 4.2); the phone's "render ms" includes the wait for the drawable.
+Traps of that record: a shape with `opacity:0` or off the canvas was still compiled and sent in every frame (finding 4.1); a render module without `import L4Factoidal.Prim.FloatOfNat` parses a 16-digit literal in every Nat to Float conversion (finding 4.2); the phone's "render ms" includes the wait for the drawable; the phone build had lower optimisation levels than the Linux build that was profiled, and its Lean core had no `-ffp-contract=off` (finding 4.5).
+
+The device build scripts of 2026-12-02 and 2026-12-03 are in `/private/tmp` on the owner's Mac and in no repository (`ios1337-build-device-rt.sh`: runtime, `-O2`, mimalloc; `ios1337-device-core.sh`: `Init` and `Std`, `-O1`; `ios-o2/ios-inc.py`: engine C newer than its object, `-O2 -fwrapv -ffp-contract=off`, heartbeat removed; `ios-o2/main-engine2.sh`: archive, `xcodebuild`, install, 90 s of console). A restart of the Mac deletes them. Moving them to `tools/ios/` with one set of flags is item 6 of core issue 1381.
 
 ## Evidence record
 
