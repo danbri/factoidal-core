@@ -965,3 +965,85 @@ Changes that follow (branch `wip/opacity-slot`, in work):
 Also measured: a `same` call costs as much as a `paint` call. `compositedFrame` is 23.4 M of
 the 72.5 M instructions of a render call, and all big-number work of the render call is in it
 (`Easing.solveGo`, `bezNum`, `Fix.roundDiv`, `Fix.mul`). That is a later change.
+
+### 9.12 Build 4 on the phone: the sound engine; after a tap each frame has a script turn again (measured 2026-12-03)
+
+Build 4 is the engine of integration commit b19abec2a (build 3 merged with `main` 52d916d9a, the
+Web Audio and typed array work) with the test host of section 9.10 (three drawables). Two runs:
+60 s at the screen's own scale (3), 45 s at scale 2. Medians of the one-second records.
+
+Before any touch:
+
+| Run | Frames per second | Frame time | Engine call | Process CPU for each second |
+|---|---|---|---|---|
+| Scale 3 | 36.2 | 21.05 ms | 11.6 ms | 486 ms |
+| Scale 2 (no touch in this run) | 51.3; 60 in the seconds 34.8 to 42.8 | | | |
+
+These are the numbers of section 9.10. The sound engine in the build does not slow the first
+play.
+
+In the scale 3 run the owner touched the screen at 32 s. The record after that:
+
+| Event | Time | Instructions | Notes |
+|---|---|---|---|
+| Touch down | 194.1 ms | 942 | answer `changed: false`, `nextWake: null` |
+| Touch up | 14.6 ms | | the page's click handler calls `play(true)` |
+| Presentation turn, clock 32,255 | 634.4 ms | 652,882 | the page's `score()`; `nextWake` 32,256 |
+| Touch down | 2,011.5 ms | 1,827 | `changed: true` |
+| Touch move | 1,597.9 ms | 1,739 | |
+| Touch move | 1,796.6 ms | 1,139 | |
+| Touch up | 2,037.8 ms | 8,338 | |
+| Presentation turn, clock 40,343 | 221.3 ms | 4,985 | 23 instructions for each ms |
+| Presentation turn, clock 40,742 | 842.0 ms | 659,584 | `score()` again |
+
+No one-second record has a time between 33.2 s and 41.1 s; the next record has 11,292 ms of
+process CPU. From 42 s to the end of the run: 7 to 15 presentation turns each second, one for
+each render call; 47 to 72 ms for each turn; engine call 18 to 229 ms; wait for a drawable 0 ms;
+3 to 13 frames per second; process CPU 1,618 to 1,938 ms for each second. The owner heard the
+sound.
+
+Causes. Parts 1 to 3 are from the source of b19abec2a; a run on Linux that counts the layouts
+of each turn is in work (branch `wip/css-compositor`). Part 4 is from the app bundle.
+
+1. **A running sound context asks for a turn each 25 ms.** `WebScripts.lean`, the `nextWake`
+   field of a turn answer: `if WebAudio.Api.needsTurns s.host.web.audio then some (loop.clock +
+   audioTurnMs)`, with `audioTurnMs = 25`. `needsTurns` (`WebAudio/Api.lean`) is true while a
+   real-time context is `running`. The host runs a presentation turn when its clock reaches
+   `nextWake`. A frame takes longer than 25 ms, so each frame has a turn.
+2. **Each presentation turn computes a layout.** `presentationHost` (`WebScripts.lean`) calls
+   `host.catchUp` when the compositor is on and then `host.measured`. `catchUp` moves the
+   animation time, so the kept layout is not at that time and `measured` computes a new one,
+   although no script ran and the document did not change. The render call computes the
+   animated values itself from `timelineMs`, so it does not use this layout. In the first play
+   there is no turn after 2 s, so this cost did not show.
+3. **A pointer event costs 8 layouts.** After the story (20 s) the page's `pointermove` handler
+   calls `gaze()`: for each of the 8 `.track` elements it reads `getBoundingClientRect()` and
+   then writes `style.transform`. Each read after a write computes a full layout. The host sends
+   a pointer move with each touch phase. 1.6 to 2.0 s for each touch event; the four events of
+   the second touch are the 8 s with no record.
+4. **Sound did not start at load.** The answer of the first touch has `nextWake: null`: no
+   sound context was running before the tap. The app bundle held a page file from a temporary
+   folder of the Mac, older than `tools/ios/pages/foafnaut-ident-sound-noconv.html`, with no
+   `play(false)` call at load. The host sent `dangerouslyPermitAudio` and printed its warning.
+
+The engine call of a frame is also slower after the tap (18 to 229 ms; 11.6 ms before). The
+host sends `"full": true` in each presentation request and replaces its `commands` and
+`animated` values with each answer; whether that makes the render call a layout call is part of
+the Linux run.
+
+Changes that follow:
+
+1. Engine (`wip/css-compositor`): a presentation turn with the compositor on computes no layout
+   when the document did not change since the kept layout. A budget in `tools/frame-budget.py`:
+   0 layouts for each presentation turn while a real-time sound context runs.
+2. Engine (with the opacity slot of section 9.11): a script write of an inline `transform` or
+   `opacity` is a paint change, and `getBoundingClientRect()` after it computes no layout.
+   Budget: at most 1 layout for each pointer event with the `gaze()` pattern.
+3. Host (`wip/ios-frame-loop`): the app bundle takes the page from `tools/ios/pages/` and the
+   host prints the page's SHA-256; `full` only in the first turn; the sound counters and the
+   layouts of a touch in the record.
+4. Later: `needsTurns` asks for a turn only when the rendering side has an event for the page.
+   A turn that costs no layout comes first, because timers of other pages give the same load.
+
+The next phone build has the page of the repository, so its first play has sound. Without
+change 1 that first play would run at the 3 to 13 frames per second measured here.
