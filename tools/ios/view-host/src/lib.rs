@@ -84,6 +84,9 @@ struct ViewHost {
     /// `nextZoomUnit` of the last render reply (the zoom unit the engine gives for the next
     /// frame while the request has `animationZoomUnit`); 0 when the reply had none.
     next_zoom_unit: u32,
+    /// `frameClass` of the last render reply as JSON text (the reply has it when the request has
+    /// `"stats": true`); empty when the reply had none.
+    frame_class: Vec<u8>,
 }
 
 /// The frame latency of the iOS view host. With 1 (two drawables) the engine call and the
@@ -134,6 +137,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         shader_test: None,
         frame_latency: IOS_FRAME_LATENCY,
         next_zoom_unit: 0,
+        frame_class: Vec::new(),
     }))
 }
 
@@ -248,6 +252,10 @@ unsafe fn render_frame(
         }
         view.next_zoom_unit = header["nextZoomUnit"].as_u64()
             .and_then(|unit| u32::try_from(unit).ok()).unwrap_or(0);
+        view.frame_class = match &header["frameClass"] {
+            serde_json::Value::Null => Vec::new(),
+            value => value.to_string().into_bytes(),
+        };
         let scene = scene_from_frame(&header, &sections)?;
         view.timing[1] = ms_since(decode_start);
         let engine = engine::Engine;
@@ -423,6 +431,18 @@ unsafe extern "C" fn bpk_view_set_frame_latency(view: &mut ViewHost, latency: u3
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_next_zoom_unit(view: &ViewHost) -> u32 {
     view.next_zoom_unit
+}
+
+/// `frameClass` of the last `bpk_view_render` reply, as JSON text (UTF-8, no terminating 0),
+/// copied to `out` when it fits in `capacity` bytes. Answers its length in bytes; 0 when the last
+/// reply had no `frameClass`. When the answer is larger than `capacity`, nothing is copied.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_frame_class(view: &ViewHost, out: *mut u8, capacity: usize) -> usize {
+    let text = &view.frame_class;
+    if !out.is_null() && text.len() <= capacity {
+        unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) };
+    }
+    text.len()
 }
 
 /// The frame latency that the next frame uses (1, 2 or 3).

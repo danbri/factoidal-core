@@ -34,6 +34,9 @@ extern uint32_t bpk_view_frame_latency(const ViewHost *);
 // nextZoomUnit of the last render reply (view-host/src/lib.rs): the zoom unit the engine gives for
 // the next frame when the request had animationZoomUnit; 0 when the reply had none.
 extern uint32_t bpk_view_next_zoom_unit(const ViewHost *);
+// frameClass of the last render reply as JSON text, copied when it fits (view-host/src/lib.rs);
+// answers its length, 0 when the reply had none.
+extern size_t bpk_view_frame_class(const ViewHost *, uint8_t *, size_t);
 extern void web_render_free(void *);
 // Lean runtime (src/runtime/thread.cpp): the stack size of each new Lean thread. The default on
 // 64-bit systems is 1 GB, which iOS refuses ("failed to create thread" when the page's
@@ -113,6 +116,12 @@ static NSString *const kFrameLatencyKey = @"BubblePopFrameLatency";
 static NSString *const kAnimationScaleKey = @"BubblePopAnimationScale";
 static const NSInteger kDefaultAnimationScale = 2;
 
+// The launch argument -BubblePopFrameStats 1: each render request has "stats": true, and the
+// one-second record has frameClass, the counts of the reply's frameClass over the period (a reply
+// whose frameClass is a name counts 1 for that name; one whose frameClass is an object of numbers
+// adds each number). Off by default: the engine does more work to count.
+static NSString *const kFrameStatsKey = @"BubblePopFrameStats";
+
 @implementation BubblePopView {
     ViewHost *_host;
     NSString *_document;
@@ -184,6 +193,14 @@ static const NSInteger kDefaultAnimationScale = 2;
     uint32_t _animationZoomUnit;
     uint32_t _nextZoomUnit;
     BOOL _reportedAnimationScale;
+    // A presentation turn with `full` has been answered (takeTurn:full:).
+    BOOL _fullTurnSent;
+    // kFrameStatsKey is 1; the frameClass counts of the open record period.
+    BOOL _frameStats;
+    NSMutableDictionary<NSString *, NSNumber *> *_statFrameClass;
+    // The `audio` field of the last turn answer (the page's real-time audio contexts); nil before
+    // an answer has it.
+    NSArray *_audio;
 }
 
 /// The page's audio goes to the engine's CoreAudio sink (formal/lean4/ffi/audio_sink.c, the
@@ -230,6 +247,8 @@ static void prepareAudio(void) {
         if (_frameLatencyRequested >= 1 && _frameLatencyRequested <= 3)
             bpk_view_set_frame_latency(_host, (uint32_t)_frameLatencyRequested);
         [self readAnimationScale];
+        _frameStats = [NSUserDefaults.standardUserDefaults integerForKey:kFrameStatsKey] == 1;
+        _statFrameClass = [NSMutableDictionary dictionary];
         double loopAfter = [NSUserDefaults.standardUserDefaults doubleForKey:kGpuLoopKey];
         _gpuLoopAfter = isfinite(loopAfter) && loopAfter > 0 ? loopAfter : 0;
         [self updateTestLabel];
@@ -379,13 +398,18 @@ static NSString *jsonString(NSDictionary *request) {
 }
 
 /// The fields of a script turn that the frame loop keeps (an `actions` turn as for a presentation turn).
-- (void)takeTurn:(NSDictionary *)turn {
+/// The page's commands are taken only from a turn that says `changed: true`, or from the one turn
+/// sent with `full` (the first presentation turn): a turn that changed nothing keeps the commands
+/// array of before, so the render request and the idle rule see no change.
+- (void)takeTurn:(NSDictionary *)turn full:(BOOL)full {
     _needsRender = YES;
     if (!turn) return;
     _scriptWake = [turn[@"nextWake"] isKindOfClass:NSNumber.class] ? turn[@"nextWake"] : nil;
     if ([turn[@"clock"] isKindOfClass:NSNumber.class]) _scriptClock = [turn[@"clock"] unsignedLongLongValue];
     if ([turn[@"animated"] isKindOfClass:NSArray.class]) _animated = turn[@"animated"];
-    if ([turn[@"commands"] isKindOfClass:NSArray.class]) _commands = turn[@"commands"];
+    if ([turn[@"audio"] isKindOfClass:NSArray.class]) _audio = turn[@"audio"];
+    BOOL changed = [turn[@"changed"] isKindOfClass:NSNumber.class] && [turn[@"changed"] boolValue];
+    if ((changed || full) && [turn[@"commands"] isKindOfClass:NSArray.class]) _commands = turn[@"commands"];
     NSArray *logs = [turn[@"logs"] isKindOfClass:NSArray.class] ? turn[@"logs"] : nil;
     for (id line in logs)
         if ([line isKindOfClass:NSString.class]) fprintf(stderr, "{\"bubblepopLog\":%s}\n", jsonString(@{@"l": line}).UTF8String);
@@ -417,7 +441,7 @@ static NSString *jsonString(NSDictionary *request) {
             @"parameters": @{@"pointerType": @"touch"}, @"actions": actions}]}
         html:@"" width:width height:height];
     [self reportTouch:phase at:point turn:turn ms:(CACurrentMediaTime() - begin) * 1000.0];
-    [self takeTurn:turn];
+    [self takeTurn:turn full:NO];
     [self setNeedsLayout];
 }
 
@@ -432,7 +456,8 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
 
 /// One line for each touch turn: {"bubblepopTouch":phase,"x":..,"y":..,"ms":turn time,
 /// "keys":[top-level keys of the reply], and the reply's fields that say what the input did:
-/// error, inputError, errors, logs, clickDefault, clickHref, changed, nextWake; instructions and
+/// error, inputError, errors, logs, clickDefault, clickHref, changed, nextWake, layouts (layouts
+/// that the turn made); instructions and
 /// stepsPerMs, the BubblePopJS steps of the turn and their rate}. The reply has
 /// no field for user activation or for the events dispatched (WebScripts.turnAnswerOf).
 - (void)reportTouch:(NSString *)phase at:(CGPoint)point turn:(NSDictionary *)turn ms:(double)ms {
@@ -443,7 +468,7 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
     } else {
         line[@"keys"] = [turn.allKeys sortedArrayUsingSelector:@selector(compare:)];
         for (NSString *key in @[@"error", @"inputError", @"errors", @"logs", @"clickDefault",
-                                @"clickHref", @"changed", @"nextWake"])
+                                @"clickHref", @"changed", @"nextWake", @"layouts"])
             if (turn[key]) line[key] = turn[key];
         addRate(line, turn, ms);
     }
@@ -500,10 +525,15 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
     if (!_scriptSession || (!first && (!_scriptWake || elapsed < _scriptWake.unsignedLongLongValue))) return;
     uint64_t advance = elapsed > _scriptClock ? elapsed - _scriptClock : 0;
     CFTimeInterval begin = CACurrentMediaTime();
+    // `full` only for the first presentation turn: its answer carries all the page's commands.
+    // Later answers carry them only when the page changed (`changed: true`); with `full` on every
+    // turn each answer carried them and replaced _commands, so every turn looked like a change.
+    BOOL full = !_fullTurnSent;
     NSDictionary *turn = [self query:@{@"op": @"scriptSession", @"action": @"presentation",
-        @"session": _scriptSession, @"ms": @(advance), @"full": @YES, @"zoomUnit": @(zoomUnit),
+        @"session": _scriptSession, @"ms": @(advance), @"full": @(full), @"zoomUnit": @(zoomUnit),
         @"compositor": @YES}
         html:@"" width:width height:height];
+    if (turn) _fullTurnSent = YES;
     double ms = (CACurrentMediaTime() - begin) * 1000.0;
     if (ms > kSlowTurnMs) {
         NSMutableDictionary *line = [@{@"bubblepopTurn": @"presentation",
@@ -516,7 +546,7 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
     }
     _statTurns++;
     _turnThisTick = YES;
-    [self takeTurn:turn];
+    [self takeTurn:turn full:full];
 }
 
 /// Reads the launch argument kAnimationScaleKey: 0 (rule off), 1, 2 or 3; absent or another value:
@@ -620,6 +650,7 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
         @"animationTime": @(time), @"checks": @NO, @"zoomUnit": @(zoomUnit)} mutableCopy];
     if (_animated) request[@"animated"] = _animated;
     if (_commands) request[@"commands"] = _commands;
+    if (_frameStats) request[@"stats"] = @YES;
     // The scale rule: the engine answers nextZoomUnit, the scale of the next frame.
     BOOL scaleRule = [self animationScaleRule];
     if (scaleRule) {
@@ -648,6 +679,7 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
     _lastHeight = height;
     _lastAnimated = _animated;
     _lastCommands = _commands;
+    if (_frameStats && result > 0) [self countFrameClass];
     // A reply with no nextZoomUnit (a failed frame, or the rule off) keeps the last one.
     uint32_t nextZoom = scaleRule ? bpk_view_next_zoom_unit(_host) : 0;
     if (nextZoom != 0) _nextZoomUnit = nextZoom;
@@ -672,6 +704,61 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
         _displayLink = nil;
         [self beginIdle];
     }
+}
+
+/// Adds the last render reply's frameClass to the counts of the record period (kFrameStatsKey).
+- (void)countFrameClass {
+    uint8_t buffer[1024];
+    size_t length = bpk_view_frame_class(_host, buffer, sizeof buffer);
+    if (length == 0 || length > sizeof buffer) return;
+    id value = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:buffer length:length]
+        options:NSJSONReadingFragmentsAllowed error:nil];
+    if ([value isKindOfClass:NSString.class]) {
+        _statFrameClass[value] = @(_statFrameClass[value].longLongValue + 1);
+    } else if ([value isKindOfClass:NSDictionary.class]) {
+        for (NSString *key in value)
+            if ([value[key] isKindOfClass:NSNumber.class])
+                _statFrameClass[key] = @(_statFrameClass[key].longLongValue + [value[key] longLongValue]);
+    }
+}
+
+/// The record's sound fields, when the last turn answer had at least one real-time audio context
+/// (else none):
+/// - audioState: the state of the first context ("suspended", "running", "closed"), from the turn
+///   answer's audio field. audioContexts: their number. audioFramesPlayed, audioUnderruns: sums
+///   over the contexts of framesPlayed and underruns, as the rendering side reported them.
+/// - sinkRuns, sinkFramesRead, sinkUnderruns, sinkSilent: the engine op audioRuns (counters of the
+///   audio sink, l4_sink_counters in formal/lean4/ffi/audio_sink.c, as each run's task last read
+///   them): runs, and sums over the runs of read (frames the output took), underruns (under-run
+///   events) and silent (frames of silence that the output played for want of data).
+/// The sink counters have no peak level.
+- (void)addSoundTo:(NSMutableDictionary *)fields width:(uint32_t)width height:(uint32_t)height {
+    // A GPU loop record (kGpuLoopKey) makes no engine call.
+    if (_audio.count == 0 || _gpuLoop) return;
+    long long played = 0, under = 0;
+    for (id item in _audio) {
+        if (![item isKindOfClass:NSDictionary.class]) continue;
+        if (!fields[@"audioState"] && [item[@"state"] isKindOfClass:NSString.class])
+            fields[@"audioState"] = item[@"state"];
+        if ([item[@"framesPlayed"] isKindOfClass:NSNumber.class]) played += [item[@"framesPlayed"] longLongValue];
+        if ([item[@"underruns"] isKindOfClass:NSNumber.class]) under += [item[@"underruns"] longLongValue];
+    }
+    fields[@"audioContexts"] = @(_audio.count);
+    fields[@"audioFramesPlayed"] = @(played);
+    fields[@"audioUnderruns"] = @(under);
+    NSDictionary *runs = [self query:@{@"op": @"audioRuns"} html:@"" width:width height:height];
+    if (![runs[@"items"] isKindOfClass:NSArray.class]) return;
+    long long read = 0, sinkUnder = 0, silent = 0;
+    for (id run in runs[@"items"]) {
+        if (![run isKindOfClass:NSDictionary.class]) continue;
+        read += [run[@"read"] longLongValue];
+        sinkUnder += [run[@"underruns"] longLongValue];
+        silent += [run[@"silent"] longLongValue];
+    }
+    fields[@"sinkRuns"] = @([runs[@"items"] count]);
+    fields[@"sinkFramesRead"] = @(read);
+    fields[@"sinkUnderruns"] = @(sinkUnder);
+    fields[@"sinkSilent"] = @(silent);
 }
 
 static int compareDoubles(const void *a, const void *b) {
@@ -723,6 +810,7 @@ static double median(double *values, int count) {
     _statSkipped = 0;
     for (int i = 0; i < kSplitStages; i++) _statSplitMs[i] = 0;
     _statTickCount = 0;
+    [_statFrameClass removeAllObjects];
 }
 
 /// Adds one render call to the record (its frame time, and the time split from bpk_view_timing),
@@ -804,6 +892,10 @@ static double median(double *values, int count) {
 /// - frameLatency: desired_maximum_frame_latency of the surface (1, 2 or 3; kFrameLatencyKey,
 ///   default 2). With 1 there are two drawables, and a frame whose engine call and wait for the
 ///   drawable (acquireMsMean) add to more than one display interval takes two.
+/// - frameClass: only with kFrameStatsKey, and only when a reply of the period had it: an object,
+///   the counts by class (countFrameClass).
+/// - audioState, audioContexts, audioFramesPlayed, audioUnderruns, sinkRuns, sinkFramesRead,
+///   sinkUnderruns, sinkSilent: only when the page has a real-time audio context (addSoundTo:).
 /// When a period has no frame, the frame fields are 0.
 - (void)flushRecordAt:(CFTimeInterval)now width:(uint32_t)width height:(uint32_t)height {
     [self beginPeriodIfNeededAt:now];
@@ -822,6 +914,13 @@ static double median(double *values, int count) {
     int perRender = _statRenders > 0 ? _statRenders : 1;
     double split[kSplitStages];
     for (int i = 0; i < kSplitStages; i++) split[i] = _statSplitMs[i] / perRender;
+    // The fields that a record has only in some runs, after frameLatency.
+    NSMutableDictionary *more = [NSMutableDictionary dictionary];
+    if (_statFrameClass.count) more[@"frameClass"] = [_statFrameClass copy];
+    [self addSoundTo:more width:width height:height];
+    NSString *moreText = more.count ? jsonString(more) : nil;
+    NSString *tail = moreText.length > 2
+        ? [@"," stringByAppendingString:[moreText substringWithRange:NSMakeRange(1, moreText.length - 2)]] : @"";
     fprintf(stderr, "{\"bubblepopFrames\":%d,\"seconds\":%.3f,\"fps\":%.1f,\"frameMsMedian\":%.1f,"
         "\"frameMsMax\":%.1f,\"presentationMsMean\":%.1f,\"renderMsMean\":%.1f,\"animated\":%lu,"
         "\"width\":%u,\"height\":%u,\"ticks\":%d,\"renders\":%d,\"turns\":%d,\"skipped\":%d,"
@@ -832,7 +931,7 @@ static double median(double *values, int count) {
         "\"gpuPassRejectZero\":%.0f,\"gpuPassRejectMax\":%.0f,\"gpuPassRejectOrder\":%.0f,"
         "\"tickMsMedian\":%.2f,\"displayHz\":%ld,"
         "\"cpuMs\":%.1f,\"cpuShare\":%.2f,\"thermal\":\"%s\",\"lowPower\":%s,\"scale\":%.2f,"
-        "\"shaderTest\":\"%s\",\"gpuLoop\":%s,\"gpuPassOrderMs\":%.3f,\"frameLatency\":%u}\n",
+        "\"shaderTest\":\"%s\",\"gpuLoop\":%s,\"gpuPassOrderMs\":%.3f,\"frameLatency\":%u%s}\n",
         _statCount, seconds, _statCount / seconds, frameMedian, frameMax,
         _statPresentMs / perFrame, _statRenderMs / perFrame, (unsigned long)_animated.count,
         width, height, _statTicks, _statRenders, _statTurns, _statSkipped,
@@ -844,7 +943,8 @@ static double median(double *values, int count) {
         cpuMs, cpuMs / (seconds * 1000.0), thermalName(),
         [NSProcessInfo.processInfo isLowPowerModeEnabled] ? "true" : "false", _lastScale,
         _shaderTestState == 1 ? _shaderTest.UTF8String : "none",
-        _gpuLoop ? "true" : "false", _statGpuPassOrderMs, bpk_view_frame_latency(_host));
+        _gpuLoop ? "true" : "false", _statGpuPassOrderMs, bpk_view_frame_latency(_host),
+        tail.UTF8String);
     [self resetPeriod];
     _statStart = now;
     _statCpuStartMs = cpuNow;

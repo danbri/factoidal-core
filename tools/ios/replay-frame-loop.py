@@ -108,8 +108,10 @@ def main():
     ap.add_argument("--step", type=int, default=None,
                         help="fixed animation time step in ms per frame, instead of the wall clock "
                              "(two engines then get the same times, so --record outputs compare)")
-    ap.add_argument("--full", choices=["yes", "no"], default="yes",
-                    help="the presentation turn's full field (BubblePopView sends yes)")
+    ap.add_argument("--full", choices=["first", "yes", "no"], default="first",
+                    help="the presentation turn's full field: first (BubblePopView: only the first turn; "
+                         "later turns give commands only when the page changed), yes (every turn, the "
+                         "host before 2026-12-03), no")
     ap.add_argument("--pixels",
                     help="also write each frame's CPU pixel sections to this directory (cpu:true; "
                          "compare two runs with --compare)")
@@ -181,6 +183,7 @@ def main():
                 return {"composited": True, "animated": values.get("animated") or []}
         return {"composited": False, "animated": animated or []}
 
+    full_sent = False
     frames = []
     recorded = []
     plan_key = None
@@ -214,15 +217,18 @@ def main():
             advance = max(0, elapsed - clock)
             turn_request = {
                 "op": "scriptSession", "action": "presentation", "session": script_session,
-                "ms": advance, "full": args.full == "yes", "zoomUnit": zoom,
+                "ms": advance, "zoomUnit": zoom,
+                "full": args.full == "yes" or (args.full == "first" and not full_sent),
                 **({"compositor": True} if args.compositor == "yes" else {})}
             turn, presentation_ms = query(lib, session, b"", turn_request, width, height)
+            full_sent = full_sent or turn is not None
             turn = turn or {}
             wake = turn.get("nextWake")
             clock = turn.get("clock", clock)
             if isinstance(turn.get("animated"), list):
                 animated = turn["animated"]
-            if isinstance(turn.get("commands"), list):
+            # the host takes commands only from a turn that changed the page, or from a full one
+            if isinstance(turn.get("commands"), list) and (turn.get("changed") is True or turn_request["full"]):
                 commands = turn["commands"]
         request = {"cpu": False, "nativeAnimation": True, "animationTime": now,
                    "checks": False, "zoomUnit": zoom}

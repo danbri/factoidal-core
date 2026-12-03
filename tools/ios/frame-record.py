@@ -63,6 +63,13 @@ frameLatency. `desired_maximum_frame_latency` of the surface (launch argument
 BubblePopFrameLatency, default 2 from 2026-12-03). A record without the field comes from a
 host that used 1. It is summarised as a number.
 
+Fields after frameLatency that a record has only in some runs (BubblePopView.m, flushRecordAt:):
+`frameClass` (launch argument BubblePopFrameStats 1), an object of counts by class; the summary's
+`frameClasses` adds them over the kept records, and the text output prints them. `audioState`
+(the state of the page's first real-time audio context) is counted like `thermal`; the other sound
+fields (audioContexts, audioFramesPlayed, audioUnderruns, sinkRuns, sinkFramesRead, sinkUnderruns,
+sinkSilent) are numbers. A record of a page with no audio context has none of them.
+
 `--compare OTHER` prints, for each numeric field, the median in FILE, the median in OTHER and
 the ratio OTHER / FILE, and a warning when the records have more than one `scale` (the
 render scale test option, BubblePopRenderScale), more than one `shaderTest`, more than one
@@ -91,7 +98,10 @@ FRAME_FIELDS = (
     "shaderTest", "gpuLoop", "gpuPassOrderMs", "frameLatency",
 )
 # Fields whose values are counted, not summarised as numbers.
-STATE_FIELDS = ("thermal", "lowPower", "shaderTest", "gpuLoop")
+STATE_FIELDS = ("thermal", "lowPower", "shaderTest", "gpuLoop", "audioState")
+# A field whose value is an object of counts: the kept records' counts are added
+# (summary "frameClasses").
+FRAME_CLASS = "frameClass"
 IDLE_KEYS = ("bubblepopIdle", "bubblepopIdleEnded")
 # The limit verdict uses the records that start after this many seconds of the log.
 SETTLE_SECONDS = 3.0
@@ -259,6 +269,13 @@ def summarise(frames, kept, idle, min_frames):
             notes.append("shaderTest: %s: test shader change; not a frame rate of the product" % name)
     gpu_loops = sorted({is_loop(r) for r in kept})
     latencies = sorted({frame_latency(r) for r in kept})
+    classes = {}
+    for r in kept:
+        value = r.get(FRAME_CLASS)
+        if isinstance(value, dict):
+            for name, count in value.items():
+                if is_number(count):
+                    classes[name] = classes.get(name, 0) + count
     loop = any(is_loop(r) for r in frames)
     if loop:
         notes.append(GPU_LOOP)
@@ -279,6 +296,7 @@ def summarise(frames, kept, idle, min_frames):
         "shaderTests": shader_tests,
         "gpuLoops": gpu_loops,
         "frameLatencies": latencies,
+        "frameClasses": dict(sorted(classes.items())),
         "notes": notes,
         "defects": defects,
     }
@@ -305,6 +323,9 @@ def print_summary(name, summary):
                                                number_text(s["max"]), s["count"]))
     for key, counts in summary["states"].items():
         print("%s: %s" % (key, ", ".join("%s %d" % (v, n) for v, n in sorted(counts.items()))))
+    if summary.get("frameClasses"):
+        print("frameClass: %s" % ", ".join("%s %s" % (k, number_text(v))
+                                           for k, v in summary["frameClasses"].items()))
     for line in summary["notes"] + summary["defects"]:
         print(line)
     print("%s (medians of %d records after the first %s s)" % (

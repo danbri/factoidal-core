@@ -66,7 +66,10 @@ def fill(fmt, values):
     names = re.findall(r'"(\w+)":"?%', fmt)
     python = re.sub(r"%l?[ud]|%ld", "%d", fmt)
     args = tuple(values[name] for name in names)
-    return python % args, names
+    # The unnamed %s before the closing brace: the fields that only some records have
+    # (BubblePopView.m, flushRecordAt:), empty here.
+    extra = len(re.findall(r"%(?:\.\d+)?[dfs]", python)) - len(names)
+    return python % (args + ("",) * extra), names
 
 
 def sample(names):
@@ -105,6 +108,10 @@ def main():
     check("the first ten fields are the old record's, in the same order",
           names[:10] == list(json.loads(OLD[0]).keys()), str(names[:10]))
     conversions = re.findall(r"%[.0-9]*l?[dusf]", fmt)
+    check("the format ends with the %s of the fields that only some records have",
+          fmt.endswith('"frameLatency":%u%s}\n'), repr(fmt[-40:]))
+    if fmt.endswith("%s}\n"):
+        conversions = conversions[:-1]
     check("one printf conversion for each field", len(conversions) == len(names),
           "%d conversions, %d fields" % (len(conversions), len(names)))
 
@@ -197,7 +204,13 @@ def main():
                 values = sample(names)
                 values.update(fixed)
                 values.update(row)
-                lines.append(fill(fmt, values)[0].rstrip("\n"))
+                line = fill(fmt, values)[0].rstrip("\n")
+                more = {k: v for k, v in row.items() if k not in names}
+                if more:
+                    record = json.loads(line)
+                    record.update(more)
+                    line = json.dumps(record, separators=(",", ":"))
+                lines.append(line)
             return lines
 
         constant = write(tmp, "constant.log", series(
@@ -380,6 +393,26 @@ def main():
         check("--compare: frameLatency 1 against 2, ratio 2",
               close(rows.get("frameLatency", {}), {"median": 1, "otherMedian": 2, "ratio": 2.0}),
               str(rows.get("frameLatency")))
+
+        # Fields that only some records have: frameClass (counts added), the sound fields.
+        extra = [{"gpuPassSamples": 0, "frameClass": {"layout": 1, "paint": 59}, "audioState": "running",
+                  "audioContexts": 1, "sinkFramesRead": 48000, "sinkUnderruns": 0}] * 3
+        rc, out, err = run([write(tmp, "extra.log", series(extra)), "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        check("frameClass: the counts of the kept records are added",
+              summary.get("frameClasses") == {"layout": 3, "paint": 177}, str(summary.get("frameClasses")))
+        check("audioState is counted as a state; sinkFramesRead is a number",
+              summary.get("states", {}).get("audioState") == {"running": 3}
+              and summary.get("fields", {}).get("sinkFramesRead", {}).get("median") == 48000,
+              str(summary.get("states")))
+        rc, out, err = run([write(tmp, "extra.log", series(extra))])
+        check("frameClass: text output prints the counts",
+              rc == 0 and "frameClass: layout 3, paint 177" in out, out[-500:])
+        rc, out, err = run([lat2, "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        check("a record with no frameClass: frameClasses is empty, no audioState",
+              summary.get("frameClasses") == {} and "audioState" not in summary.get("states", {}),
+              str(summary.get("frameClasses")))
 
         empty = write(tmp, "empty.log", ["no record here", '{"bubblepopTouch":"down"}'])
         rc, out, err = run([empty])
