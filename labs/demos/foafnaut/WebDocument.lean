@@ -3524,8 +3524,9 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   let cascade := if (WebRender.documentElement dom).any (fun id =>
     DOM.Dom.isHtmlElement (dom.get id) "html") then
     made.toOption.map (fun frame => svgOpacitySlots fadeNodes (svgAnimatedCascade dom rules treeScope state width rows frame.2)) else none
-  let paint := {paint with unpaintable := importantOverAnimation dom rules treeScope state cssSlots ++
-    importantOverAnimation dom rules treeScope state fadeSlots "opacity" ++ paint.unpaintable}
+  let unpaintable := importantOverAnimation dom rules treeScope state cssSlots ++
+    importantOverAnimation dom rules treeScope state fadeSlots "opacity" ++ paint.unpaintable
+  let paint := {paint with unpaintable}
   -- with no HTML cascade the reader takes the element's own `opacity`: such a slot is laid out
   -- with its value
   let paint := if cascade.isNone && !fadeNodes.isEmpty then {paint with unpaintable := fadeNodes ++ paint.unpaintable} else paint

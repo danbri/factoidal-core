@@ -1052,8 +1052,8 @@ private def groupSlotPixels (x : Float) : Option Bool := do
   let reader ← read (if x == 1 then "" else s!" opacity='{x}'")
   let plain ← read ""
   let scopePath ← probe.compiled.findSome? fun p => (p.opacityScopes.find? (·.opacity == 0.25)).map (·.path)
-  let plan : Plan := {targets := ({} : Std.TreeMap Nat Target).insert 0
-    {node := 0, group := some "f", path := [], base := "", scope := some scopePath}}
+  let target : Target := {node := 0, group := some "f", path := [], base := "", scope := some scopePath}
+  let plan : Plan := {targets := ({} : Std.TreeMap Nat Target).insert 0 target}
   let patched := patch plan (({} : Std.TreeMap Nat (Transform × Option Float)).insert 0 (identity,some x))
     (WebRenderSVG.fromScene plain)
   let after ← (WebRenderSVG.toScene patched).toOption
