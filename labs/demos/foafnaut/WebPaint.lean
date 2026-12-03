@@ -233,45 +233,6 @@ def clicksOn (dom : DOM.Dom) (clicks : List (Nat × Nat)) (e : Nat) : List Nat :
   clicks.filterMap fun (t,node) =>
     if CSS.inclusiveAncestor dom e (dom.size+1) (some node) then some t else none
 
-/-- What the elements of the plan are at time `now`: their transforms and opacities, and
-whether an animation runs or will begin by the clock (the host then draws the next
-frame). `values` are the script values of `transform` and `opacity` slots. -/
-def state (plan : Plan) (dom : DOM.Dom) (values : Slots) (now : Nat) (clicks : List (Nat × Nat)) :
-    Std.TreeMap Nat (Transform × Option Float) × Bool := Id.run do
-  let mut out : Std.TreeMap Nat (Transform × Option Float) := {}
-  for (id,t) in plan.targets do
-    let opacity := (values.opacities.get? id).map fun v => max 0 (min 1 ((CSS.number v).toOption.getD 1))
-    let m := match values.matrices.get? id with
-      | some m => m
-      | none => (NativeSVG.transformOf ((values.transforms.get? id).getD t.base)).toOption.getD identity
-    out := out.insert id (m,opacity)
-  let mut running := false
-  for a in plan.animations do
-    let clicks := fun (e : Option String) => match e with
-      | none => clicksOn dom clicks a.target
-      | some name => match plan.ids.get? name with
-        | some node => clicksOn dom clicks node
-        | none => []
-    if a.begins.any (fun b => match b with | .offset ms => now < ms | _ => false) then running := true
-    let some start := Smil.beginAt a.begins clicks now | continue
-    let ph := Smil.phase start a.dur a.active a.freeze now
-    if let .active _ _ := ph then running := true
-    let frac : Float := match ph with
-      | .active _ t | .frozen _ t => Float.ofNat t/Float.ofNat a.dur
-      | _ => 0
-    if ph == .before || ph == .removed then continue
-    let some v := Smil.valueAt a.values a.keyTimes a.discrete frac | continue
-    let (m,o) := (out.get? a.target).getD (identity,none)
-    let baseOpacity := ((plan.targets.get? a.target).map (·.baseOpacity)).getD 1
-    match a.kind with
-    | .transform kind =>
-      let some anim := Smil.transformValue kind v | continue
-      out := out.insert a.target (if a.additive then Math.Affine2.compose .float m anim else anim,o)
-    | .opacity =>
-      let x := v.getD 0 1
-      out := out.insert a.target (m,some (max 0 (min 1 (if a.additive then o.getD baseOpacity+x else x))))
-  return (out,running)
-
 /-- The targets whose `transform` can change after this frame (record
 `docs/designissues/2026-12-03-gpu-compositor-layers.md`, section 11.9): a script or compositor
 `transform` value (`values.transforms`, `values.matrices`), or a declarative `transform`
@@ -316,6 +277,45 @@ private def movingPlan (as : List Animation) : Plan := {animations := as.toArray
 -- a script or compositor transform value: the target moves; an opacity value: not
 #guard transformMoving {} default {transforms := ({} : Std.TreeMap Nat String).insert 3 "rotate(5)"} 0 [] == [3]
 #guard transformMoving {} default {opacities := ({} : Std.TreeMap Nat String).insert 3 "0.5"} 0 [] == []
+
+/-- What the elements of the plan are at time `now`: their transforms and opacities, and
+whether an animation runs or will begin by the clock (the host then draws the next
+frame). `values` are the script values of `transform` and `opacity` slots. -/
+def state (plan : Plan) (dom : DOM.Dom) (values : Slots) (now : Nat) (clicks : List (Nat × Nat)) :
+    Std.TreeMap Nat (Transform × Option Float) × Bool := Id.run do
+  let mut out : Std.TreeMap Nat (Transform × Option Float) := {}
+  for (id,t) in plan.targets do
+    let opacity := (values.opacities.get? id).map fun v => max 0 (min 1 ((CSS.number v).toOption.getD 1))
+    let m := match values.matrices.get? id with
+      | some m => m
+      | none => (NativeSVG.transformOf ((values.transforms.get? id).getD t.base)).toOption.getD identity
+    out := out.insert id (m,opacity)
+  let mut running := false
+  for a in plan.animations do
+    let clicks := fun (e : Option String) => match e with
+      | none => clicksOn dom clicks a.target
+      | some name => match plan.ids.get? name with
+        | some node => clicksOn dom clicks node
+        | none => []
+    if a.begins.any (fun b => match b with | .offset ms => now < ms | _ => false) then running := true
+    let some start := Smil.beginAt a.begins clicks now | continue
+    let ph := Smil.phase start a.dur a.active a.freeze now
+    if let .active _ _ := ph then running := true
+    let frac : Float := match ph with
+      | .active _ t | .frozen _ t => Float.ofNat t/Float.ofNat a.dur
+      | _ => 0
+    if ph == .before || ph == .removed then continue
+    let some v := Smil.valueAt a.values a.keyTimes a.discrete frac | continue
+    let (m,o) := (out.get? a.target).getD (identity,none)
+    let baseOpacity := ((plan.targets.get? a.target).map (·.baseOpacity)).getD 1
+    match a.kind with
+    | .transform kind =>
+      let some anim := Smil.transformValue kind v | continue
+      out := out.insert a.target (if a.additive then Math.Affine2.compose .float m anim else anim,o)
+    | .opacity =>
+      let x := v.getD 0 1
+      out := out.insert a.target (m,some (max 0 (min 1 (if a.additive then o.getD baseOpacity+x else x))))
+  return (out,running)
 
 private def patchNodes (groups : Std.TreeMap String (Transform × Option Float))
     (shapeOf : List Nat → Option (Transform × Option Float)) : Nat → Float → List Node → List Node
