@@ -214,6 +214,10 @@ the function is called through Python `ctypes`. Symbols of the lab modules have 
    limit, start the app with the test option `-BubblePopRenderScale 2` (or 1): the page keeps its CSS size and
    the GPU draws fewer pixels. The record has `scale`, and `--compare` warns when two runs differ in scale. A
    speed number from a scaled run is not a number of the release build unless the report says so.
+   When the frame is CPU-limited, the GPU pass time is hidden; the test option `-BubblePopGpuLoop SECONDS`
+   draws one kept scene again on every tick with no turn and no engine call, so the redraw rate shows the
+   larger of the GPU pass and the display interval (`gpuLoop` true; the reader gives a loop verdict, never
+   "CPU"; `skills/foafnaut-ios`, Speed work).
 8. **No work when nothing changes.** With a page that does not animate, the host makes no engine call and
    no GPU submit: count both for 10 s. The iPhone host skips the render call when nothing changed (field
    `skipped`, against `ticks` and `renders`), and writes `bubblepopIdle` when the display link stops and

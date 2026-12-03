@@ -42,9 +42,24 @@ shaderTest. A record with a shaderTest other than "none" comes from the test sha
 (launch argument BubblePopShaderTest). The tool prints the note "shaderTest: NAME: test shader
 change; not a frame rate of the product".
 
+gpuLoop. A record with gpuLoop true comes from the GPU loop (launch argument BubblePopGpuLoop):
+the view draws one kept scene again on every display tick, with no script turn and no engine
+call. When a log has such records, the tool keeps only them (the records before the loop are
+the warm-up) and says so in the filter. It prints the note "gpuLoop: frames are redraws of one
+scene; frame time = GPU pass or display interval; not a frame rate of the product", and the
+frame interval 1000 / fps. The limit verdict of a loop run is never "CPU": the loop has almost
+no CPU work. It is, from the same medians:
+- fps >= 0.9 * displayHz: "limit (GPU loop): display (N fps on a Z Hz display)": the GPU pass is
+  shorter than the display interval.
+- else acquireMsMean > 2 ms: "limit (GPU loop): GPU pass (frame interval N ms; wait for the
+  drawable A ms)".
+- else: "limit (GPU loop): not clear".
+gpuPassOrderMs is begin minus end (ms) of the last timer sample rejected for end before begin.
+
 `--compare OTHER` prints, for each numeric field, the median in FILE, the median in OTHER and
 the ratio OTHER / FILE, and a warning when the records have more than one `scale` (the
-render scale test option, BubblePopRenderScale) or more than one `shaderTest`. `--json` prints
+render scale test option, BubblePopRenderScale), more than one `shaderTest`, or more than one
+`gpuLoop` value (a record without the field counts as false). `--json` prints
 the same as one JSON object.
 
 Exit status: 1 when FILE (or OTHER) has no `bubblepopFrames` record, or has a data defect
@@ -65,10 +80,10 @@ FRAME_FIELDS = (
     "gpuPassChosen", "gpuPassSamples", "gpuPassRejects", "gpuPassMapFailures",
     "gpuPassRejectZero", "gpuPassRejectMax", "gpuPassRejectOrder",
     "tickMsMedian", "displayHz", "cpuMs", "cpuShare", "thermal", "lowPower", "scale",
-    "shaderTest",
+    "shaderTest", "gpuLoop", "gpuPassOrderMs",
 )
 # Fields whose values are counted, not summarised as numbers.
-STATE_FIELDS = ("thermal", "lowPower", "shaderTest")
+STATE_FIELDS = ("thermal", "lowPower", "shaderTest", "gpuLoop")
 IDLE_KEYS = ("bubblepopIdle", "bubblepopIdleEnded")
 # The limit verdict uses the records that start after this many seconds of the log.
 SETTLE_SECONDS = 3.0
@@ -79,6 +94,11 @@ CPU_LIMIT_SHARE = 0.9
 ONE_SAMPLE = "gpuPassMs: one sample only, not valid as a series"
 NO_SAMPLE_COUNT = "gpuPassMs: the record has no gpuPassSamples, so gpuPassMs is left out"
 NO_SAMPLE = "gpuPassMs: no sample"
+GPU_LOOP = ("gpuLoop: frames are redraws of one scene; frame time = GPU pass or display interval; "
+            "not a frame rate of the product")
+# In the GPU loop, a median fps at or above this share of displayHz means that the display sets
+# the rate.
+DISPLAY_SHARE = 0.9
 
 
 def json_lines(text):
@@ -105,15 +125,21 @@ def is_kept(record, min_frames):
             and is_number(record.get("bubblepopFrames")) and record["bubblepopFrames"] >= min_frames)
 
 
+def is_loop(record):
+    return record.get("gpuLoop") is True
+
+
 def read_log(text, min_frames):
-    """The records of one log: all frame records, the kept ones, and the idle lines."""
+    """The records of one log: all frame records, the kept ones, and the idle lines. When the log
+    has gpuLoop records, only they are kept."""
     frames, idle = [], []
     for value in json_lines(text):
         if "bubblepopFrames" in value:
             frames.append(value)
         elif any(key in value for key in IDLE_KEYS):
             idle.append(value)
-    kept = [r for r in frames if is_kept(r, min_frames)]
+    loop = any(is_loop(r) for r in frames)
+    kept = [r for r in frames if is_kept(r, min_frames) and (is_loop(r) or not loop)]
     return frames, kept, idle
 
 
@@ -166,8 +192,26 @@ def after_settle(frames, kept):
     return out
 
 
+def median_of(records, key):
+    values = [r[key] for r in records if is_number(r.get(key))]
+    return statistics.median(values) if values else None
+
+
+def loop_verdict(records):
+    """The limit line of GPU loop records: display, GPU pass or not clear; never CPU."""
+    fps, hz, acquire = (median_of(records, k) for k in ("fps", "displayHz", "acquireMsMean"))
+    if fps and hz and fps >= DISPLAY_SHARE * hz:
+        return "limit (GPU loop): display (%s fps on a %s Hz display)" % (number_text(fps), number_text(hz))
+    if fps and acquire is not None and acquire > ACQUIRE_LIMIT_MS:
+        return "limit (GPU loop): GPU pass (frame interval %s ms; wait for the drawable %s ms)" % (
+            number_text(1000.0 / fps), number_text(acquire))
+    return "limit (GPU loop): not clear"
+
+
 def limit_verdict(records):
     """The limit line, from the medians of `records` (see the module doc string)."""
+    if records and all(is_loop(r) for r in records):
+        return loop_verdict(records)
     acquire = [r["acquireMsMean"] for r in records if is_number(r.get("acquireMsMean"))]
     share = [r["cpuShare"] for r in records if is_number(r.get("cpuShare"))]
     if acquire and statistics.median(acquire) > ACQUIRE_LIMIT_MS:
@@ -203,8 +247,16 @@ def summarise(frames, kept, idle, min_frames):
     for name in shader_tests:
         if name != "none":
             notes.append("shaderTest: %s: test shader change; not a frame rate of the product" % name)
+    gpu_loops = sorted({is_loop(r) for r in kept})
+    loop = any(is_loop(r) for r in frames)
+    if loop:
+        notes.append(GPU_LOOP)
+        fps = median_of(kept, "fps")
+        if fps:
+            notes.append("gpuLoop: frame interval %s ms (1000 / median fps)" % number_text(1000.0 / fps))
     return {
-        "filter": "animated > 0 and bubblepopFrames >= %d" % min_frames,
+        "filter": "animated > 0 and bubblepopFrames >= %d%s" % (
+            min_frames, " and gpuLoop true (the log has GPU loop records)" if loop else ""),
         "records": len(frames),
         "kept": len(kept),
         "fields": numbers,
@@ -214,6 +266,7 @@ def summarise(frames, kept, idle, min_frames):
         "limitRecords": len(settled),
         "scales": scales,
         "shaderTests": shader_tests,
+        "gpuLoops": gpu_loops,
         "notes": notes,
         "defects": defects,
     }
@@ -256,8 +309,8 @@ def compare(a, b):
 
 
 def scale_warning(a, b):
-    """A warning when the kept records of the two files have more than one scale or more than
-    one shaderTest, else None."""
+    """A warning when the kept records of the two files have more than one scale, more than one
+    shaderTest or more than one gpuLoop value, else None."""
     lines = []
     if len(set(a["scales"]) | set(b["scales"])) > 1:
         lines.append("warning: the records differ in scale: %s against %s" % (
@@ -267,6 +320,11 @@ def scale_warning(a, b):
     if len(set(tests_a) | set(tests_b)) > 1:
         lines.append("warning: the records differ in shaderTest: %s against %s" % (
             "/".join(tests_a) or "-", "/".join(tests_b) or "-"))
+    loops_a, loops_b = a.get("gpuLoops", []), b.get("gpuLoops", [])
+    if len(set(loops_a) | set(loops_b)) > 1:
+        text = lambda values: "/".join("true" if v else "false" for v in values) or "-"
+        lines.append("warning: the records differ in gpuLoop: %s against %s; a GPU loop run is "
+                     "not a frame rate of the product" % (text(loops_a), text(loops_b)))
     return "\n".join(lines) or None
 
 
