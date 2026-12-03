@@ -131,6 +131,23 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
    402x778 CSS px. Check the `{"bubblepopView":...}` console line (bounds, insets, scale), and
    the window snapshot that the app writes to `Documents/window.png` (copy it with
    `xcrun devicectl device copy from --domain-type appDataContainer`).
+8. **The page in the app bundle is an input of the build.** Take `FirstPage.html` from the
+   repository at the commit of the build (`tools/ios/pages/`), not from a folder of the Mac, and
+   compare its SHA-256 with the repository file before a run. Cost, 2026-12-03: builds 3 and 4
+   copied the page from a temporary folder of the Mac. That file was older than
+   `tools/ios/pages/foafnaut-ident-sound-noconv.html` and had no call that starts the sound at
+   load. The owner heard no sound until a tap, in two builds, and the first-play frame rates of
+   those builds are for a page with no running sound context (frame path record, section 9.12).
+9. **A frame rate is for one state of the page.** Measure each state: first play, after a tap,
+   with a sound context running, during a touch. On 2026-12-03 the first play ran at 36 frames
+   per second and the replay after a tap at 3 to 13: a running sound context asks the host for a
+   script turn each 25 ms, and each turn computed a layout. Read `turns` and
+   `presentationMsMean` in the one-second record for each state; a state with one turn for each
+   render call is on the slow path. A run with a touch needs a person today; scripted touches on
+   the phone are stage 0 of
+   [core issue 1386](https://github.com/danbri/factoidal-core/issues/1386) (remote debugging and
+   automation for BubblePopView; record
+   [`docs/designissues/2026-12-03-remote-debugging-for-bubblepopview.md`](../../docs/designissues/2026-12-03-remote-debugging-for-bubblepopview.md)).
 
 ## Speed work
 

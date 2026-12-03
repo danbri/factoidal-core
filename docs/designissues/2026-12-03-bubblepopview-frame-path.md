@@ -768,3 +768,292 @@ What this shows:
 Change that follows: the engine sizes the three arrays to the scene's nesting, in steps (2,
 4, 8, 16, 32, 64), branch `wip/shader-group-depth`. Then a phone build. Then the script turn
 is the limit, and the CSS compositor branch removes it.
+
+### 9.8 GPU loop on the phone: the GPU pass time for each shader variant (measured 2026-12-03)
+
+Host of commit 8c32aca28 (launch argument `-BubblePopGpuLoop <seconds>`, test only: after that
+time of the animation the host draws the same scene again on each display tick, with no script
+turn and no engine call; the screen shows the label `TEST: GPU loop`). Engine archives of
+section 9.6, unchanged (no depth steps in the engine: `depth8` is the host's text change of
+section 9.7). Six runs of 26 s, loop from 10 s of the animation, 12:49 to 12:51 UTC, thermal
+state `nominal`, display rate reported 120 Hz. In this mode the frame time is the GPU pass time
+rounded up to a whole number of display intervals. The highest rate seen is 60 frames per
+second. Medians of 13 or 14 records of one second each.
+
+- Normal shader (group arrays of 65, 64 and 64 entries), scale 3: 8.0 frames per second,
+  frame 125.0 ms, CPU 19 ms each second.
+- `depth8` (arrays of 9, 8 and 8), scale 3: 29.9 frames per second, frame 33.4 ms, lowest
+  second 27.0 frames per second, CPU 30 ms each second.
+- `one-sample`, scale 3: 60.0 frames per second, frame 16.7 ms.
+- `tile-only`, scale 3: 60.0 frames per second.
+- `flat`, scale 3: 60.0 frames per second.
+- `depth8`, scale 2 (804 by 1556): 59.7 frames per second, frame 16.75 ms, lowest second 59.2.
+
+What this shows:
+
+1. With the 64-entry arrays the GPU pass is 125 ms for this scene at the screen's own scale.
+   That is the 7 to 8 frames per second of every phone build until now (sections 9.4 to 9.6).
+2. With 8 entries the GPU pass is at most 33.4 ms: 3.7 times less. The GPU then permits
+   30 frames per second at the screen's own scale with 4 samples for each pixel, not 60.
+3. The number of samples is the next GPU factor: with one sample the pass is at most 16.7 ms.
+   At scale 2 with 4 samples it is also at most 16.7 ms (2.25 times fewer pixels).
+4. 60 frames per second at the screen's own scale with 4 samples needs less shader work for
+   each pixel: layers kept as textures
+   (`docs/designissues/2026-12-03-gpu-compositor-layers.md`,
+   https://github.com/danbri/factoidal-core/issues/1383), or a shader that walks the item list
+   one time for each pixel and tests the 4 samples inside the walk.
+5. No value above 60 frames per second was seen with a reported display rate of 120 Hz. The
+   cause is not examined here (the surface has `PresentMode::Fifo`; the app's `Info.plist` has
+   no `CADisableMinimumFrameDurationOnPhone` key). A pass shorter than 16.7 ms is not
+   measurable with this mode until that is changed.
+6. The timer record `gpuPassOrderMs` (begin time less end time of the rejected samples) is 382
+   to 500 ms in all six runs. The cause is not known. The GPU pass timer stays not valid on
+   this phone; the loop mode is the measurement of the pass time.
+
+Not measured here: the pass time with arrays of 3, 2 and 2 entries, which the engine of
+`main` 00ebaa592 sends for this page (nesting 2 in all 240 frames). It is at most the `depth8`
+value.
+
+### 9.9 Build 3 on the phone: depth steps and the CSS compositor give 27 frames per second (measured 2026-12-03)
+
+Integration commit b08a79212 (`main` 1356690b3, the shader group depth steps 9b60c8ec4, the CSS
+compositor 97f5fdf30, the GPU loop host 8c32aca28), branch `wip/ios-next-build-3`. Engine at
+`-O3` (71 of 706 engine objects compiled again), installed 13:13 UTC. Three runs: the screen's
+own scale for 70 s, scale 2 for 45 s, the GPU loop for 26 s. Medians of the one-second records
+between 5 s and 40 s. "Before" is the build of section 9.6.
+
+- Scale 3 (1206 by 2334), before: 7.3 frames per second, frame 126.4 ms, 202 script turns of
+  61.6 ms, engine call 24.5 ms, wait for the drawable 45.2 ms, CPU 693 ms each second.
+- Scale 3, build 3: 27.0 frames per second (30.0 in each second that has no long frame), frame
+  33.2 ms, 0 script turns, engine call 17.8 ms, wait for the drawable 16.6 ms, CPU 563 ms each
+  second. Thermal state `nominal` to 35 s, then `fair`.
+- Scale 2 (804 by 1556), before: 13.3 frames per second, frame 58.2 ms, script turn 50.5 ms,
+  engine call 15.2 ms, wait 0.17 ms, CPU 938 ms each second.
+- Scale 2, build 3: 25.9 frames per second, frame 33.2 ms, 0 script turns, engine call
+  16.6 ms, wait 18.4 ms, CPU 540 ms each second. Thermal state `fair` (this run came second).
+- GPU loop at scale 3 with the engine's arrays of 3, 2 and 2 entries: 26.7 frames per second,
+  frame 37.45 ms, thermal state `fair`. The `depth8` run of section 9.8 had 29.9 at `nominal`.
+  This mode shows no gain from 8 entries to 2.
+
+The whole run at scale 3 has 3 script turns, all in the first 2 seconds (the Linux count of the
+compositor branch is also 3 for 240 frames).
+
+What this shows:
+
+1. The frame rate at the screen's own scale is 3.7 times the rate before. The two causes
+   removed are the 64-entry arrays of the grouped shader (section 9.7) and the script turn of
+   each frame (`docs/designissues/2026-12-03-css-compositor.md`).
+2. The frame time is 33.2 ms at scale 3 and at scale 2: two display intervals of 16.7 ms. At
+   scale 2 the GPU pass alone fits one interval (section 9.8: 59.7 frames per second). The
+   frame loop makes the engine call (14 to 18 ms) and then waits for the drawable (16 to
+   18 ms), in sequence on the main thread, so one frame uses two intervals. A lower resolution
+   gives no gain with this frame loop.
+3. Long frames stay. Between 5 s and 55 s, 15 of 49 seconds at scale 3 have a frame of more
+   than 100 ms (160 to 250 ms), and 18 of 37 at scale 2. In three stretches (near 2 to 4 s, 12
+   to 15 s and 18 to 20 s) the mean engine call of a whole second is 35 to 158 ms and the rate
+   is 6 to 17 frames per second. No script turn runs there, so the time is in the render call.
+   The cause is not measured yet. The compositor record counts 38 frames with a layout in 240,
+   because an animated `opacity` has no paint slot; a check of that against these times is
+   in progress.
+4. From 55 s (the lettering at the end) at scale 3 the frame time is 43 to 67 ms (15 frames
+   per second) and the wait for the drawable is 23 to 47 ms, with the engine call near 20 ms.
+   The GPU pass is the limit there. Not measured at scale 2 (that run stopped at 42 s).
+5. Heat: the thermal state went from `nominal` to `fair` after 35 s of the first run, at
+   563 ms of CPU each second and a GPU that is busy for most of each frame.
+
+A test of the surface setting `desired_maximum_frame_latency` 2 (three drawables; `gpu.rs`
+line 795 has 1) is in section 9.10.
+
+Changes that follow, in the order of their measured effect on what a person sees:
+
+1. No slow render call for an animated `opacity` (or the real cause of item 3, when the check
+   is done).
+2. A frame loop that does not put the engine call and the wait for the drawable in sequence:
+   the result of the test above decides between a surface setting and an engine thread.
+3. Less GPU work for each pixel (section 9.8, item 4).
+
+### 9.10 Test host with three drawables: 36 frames per second at scale 3, 50 at scale 2 (measured 2026-12-03)
+
+Test host, not a commit: the host files of build 3 with one line changed in `gpu.rs`
+(`desired_maximum_frame_latency: 2`, so the surface has three drawables and the call that gets
+the next drawable does not wait for the frame before). Engine archives of build 3, unchanged.
+Installed 13:22 UTC; the first two attempts did not start (the phone was locked); runs at
+13:30 to 13:32 UTC: scale 3 for 45 s, scale 2 for 40 s, GPU loop for 26 s. One-second records
+between 5 s and 38 s (32 or 33 records for each run).
+
+- Scale 3, build 3: median 25.8 frames per second, frame 33.2 ms, engine call 17.8 ms, wait
+  for the drawable 16.6 ms, CPU 563 ms each second.
+- Scale 3, three drawables: median 35.8 frames per second, frame 24.8 ms, engine call
+  14.3 ms, wait 13.0 ms, CPU 529 ms each second.
+- Scale 2, build 3: median 25.8 frames per second, frame 33.2 ms, engine call 16.6 ms, wait
+  18.4 ms, CPU 545 ms each second.
+- Scale 2, three drawables: median 49.8 frames per second, frame 16.5 ms, engine call 9.5 ms,
+  wait 4.8 ms, CPU 521 ms each second. 15 of 33 seconds have 57 frames per second or more.
+- GPU loop at scale 3, three drawables: 28.9 frames per second (26.7 with two; thermal state
+  `fair` in both).
+- Seconds with a frame of more than 100 ms: 15 to 18 of 32 or 33 in all four runs.
+
+What this shows:
+
+1. Item 2 of section 9.9 is confirmed: with two drawables each frame uses two display
+   intervals. With three, the frame time at scale 2 is one interval in the steady seconds.
+2. At scale 3 the GPU pass is the limit (about 28 to 36 frames per second with 4 samples for
+   each pixel). At scale 2 the phone reaches 60 frames per second in the seconds that have no
+   long frame.
+3. The engine call is shorter with no engine change: median 9.5 ms at scale 2 (16.6 before),
+   and 3.5 ms in the seconds in which the wait for the drawable is 0. The cause is not
+   measured.
+4. The long frames (160 to 250 ms) are now the largest defect that a person sees: they are in
+   about half of the seconds, at both scales and with both settings.
+
+Cost of three drawables: one more frame can wait in the queue, so a picture can be one display
+interval later after an input. For an animation with no input that is not visible.
+
+Changes that follow (branch `wip/ios-frame-loop`, in work): the frame latency is a setting of
+the surface, 2 on the iOS view host, with a launch argument and a record field; and a Lean
+rule that gives the render scale of the next frame (not more than 2 while a native animation
+runs, the screen's own scale when nothing animates), so that the 60 frames per second of
+scale 2 are available now, and a still picture stays at full resolution. The rule is a
+stopgap for the GPU pass time at scale 3; the layers of
+https://github.com/danbri/factoidal-core/issues/1383 are the fix for that.
+
+### 9.11 The long frames are layout calls for animated `opacity` (measured on Linux, 2026-12-03)
+
+Method: Linux, engine cd98b5aa1 (`main` 881d37351 with the CSS compositor), ident page at 402 by
+778 CSS pixels, scale 3, the phone's host rule, step 17 ms, 4,118 frames (70 s of animation
+time). For each render call: the engine's own work counts of that call (op `frameWork`) and
+the CPU time of the process. Tool: `tools/ios/replay-frame-loop.py --frame-work` (branch
+`wip/css-compositor`).
+
+Classes of render call:
+
+- `layout` (new layout: cascade, layout, scene, compile): 241 calls, CPU median 231 ms, 95th
+  percentile 346 ms, largest 411 ms.
+- `paint` (kept layout, new scene from `WebPaint.patch`: the compositor path): 2,741 calls,
+  median 11.0 ms, 95th percentile 15.8 ms.
+- `same` (kept layout, the scene of the frame before): 1,133 calls, median 10.8 ms.
+
+The layout calls are 59.0 s of the 103.2 s of CPU of the run. No script turn is in them.
+
+Cause:
+
+- 228 of the 241 layout calls: a value of `opacity` changed. The `transform` of an SVG
+  element is a paint slot (`WebPaint.animatedSlots`); an `opacity` item stays in the layout
+  key, so each new value is a new key and a full layout.
+- 13 of 241: an animated item was added or removed (an animation starts after its delay, or
+  ends with no fill), which changes the set of slot items in the key.
+
+Where, in animation time: 1.6 to 3.1 s (89 calls; the four `.rip` ellipses), 13.4 to 14.0 s
+(34; `g.f3fade`), 17.0 to 17.7 s (10; the `g.drop2` and `g.wx` groups), 18.2 to 18.9 s (32;
+`text.sub`), 22.0 to 23.0 s (60; the HTML paragraph `p.hint`), and single calls at 11 other
+times. These are the stretches of the phone record in section 9.9, item 3. 20 seconds have one
+or more layout calls.
+
+Changes that follow (branch `wip/opacity-slot`, in work):
+
+1. A paint slot for the `opacity` of SVG elements, with the element's own opacity scope, so
+   that group opacity stays exact where children overlap. A scope of opacity 1 must add no GPU
+   work.
+2. For an HTML element the key holds only the class of the value (zero or not zero). CSS
+   `opacity` between 0 and 1 on an HTML element is refused today (`Style.lean`, line 2223):
+   https://github.com/danbri/factoidal-core/issues/1385 (no group compositing for HTML boxes).
+3. One key item for each node that has a `transform` animation, for the life of the
+   animation snapshot.
+4. A reply field `frameClass` behind a request switch `"stats": true`, so that the phone's
+   record counts the layout calls.
+
+Also measured: a `same` call costs as much as a `paint` call. `compositedFrame` is 23.4 M of
+the 72.5 M instructions of a render call, and all big-number work of the render call is in it
+(`Easing.solveGo`, `bezNum`, `Fix.roundDiv`, `Fix.mul`). That is a later change.
+
+### 9.12 Build 4 on the phone: the sound engine; after a tap each frame has a script turn again (measured 2026-12-03)
+
+Build 4 is the engine of integration commit b19abec2a (build 3 merged with `main` 52d916d9a, the
+Web Audio and typed array work) with the test host of section 9.10 (three drawables). Two runs:
+60 s at the screen's own scale (3), 45 s at scale 2. Medians of the one-second records.
+
+Before any touch:
+
+| Run | Frames per second | Frame time | Engine call | Process CPU for each second |
+|---|---|---|---|---|
+| Scale 3 | 36.2 | 21.05 ms | 11.6 ms | 486 ms |
+| Scale 2 (no touch in this run) | 51.3; 60 in the seconds 34.8 to 42.8 | | | |
+
+These are the numbers of section 9.10. The sound engine in the build does not slow the first
+play.
+
+In the scale 3 run the owner touched the screen at 32 s. The record after that:
+
+| Event | Time | Instructions | Notes |
+|---|---|---|---|
+| Touch down | 194.1 ms | 942 | answer `changed: false`, `nextWake: null` |
+| Touch up | 14.6 ms | | the page's click handler calls `play(true)` |
+| Presentation turn, clock 32,255 | 634.4 ms | 652,882 | the page's `score()`; `nextWake` 32,256 |
+| Touch down | 2,011.5 ms | 1,827 | `changed: true` |
+| Touch move | 1,597.9 ms | 1,739 | |
+| Touch move | 1,796.6 ms | 1,139 | |
+| Touch up | 2,037.8 ms | 8,338 | |
+| Presentation turn, clock 40,343 | 221.3 ms | 4,985 | 23 instructions for each ms |
+| Presentation turn, clock 40,742 | 842.0 ms | 659,584 | `score()` again |
+
+No one-second record has a time between 33.2 s and 41.1 s; the next record has 11,292 ms of
+process CPU. From 42 s to the end of the run: 7 to 15 presentation turns each second, one for
+each render call; 47 to 72 ms for each turn; engine call 18 to 229 ms; wait for a drawable 0 ms;
+3 to 13 frames per second; process CPU 1,618 to 1,938 ms for each second. The owner heard the
+sound.
+
+Causes. Parts 1 to 3 are from the source of b19abec2a; a run on Linux that counts the layouts
+of each turn is in work (branch `wip/css-compositor`). Part 4 is from the app bundle.
+
+1. **A running sound context asks for a turn each 25 ms.** `WebScripts.lean`, the `nextWake`
+   field of a turn answer: `if WebAudio.Api.needsTurns s.host.web.audio then some (loop.clock +
+   audioTurnMs)`, with `audioTurnMs = 25`. `needsTurns` (`WebAudio/Api.lean`) is true while a
+   real-time context is `running`. The host runs a presentation turn when its clock reaches
+   `nextWake`. A frame takes longer than 25 ms, so each frame has a turn.
+2. **Each presentation turn computes a layout.** `presentationHost` (`WebScripts.lean`) calls
+   `host.catchUp` when the compositor is on and then `host.measured`. `catchUp` moves the
+   animation time, so the kept layout is not at that time and `measured` computes a new one,
+   although no script ran and the document did not change. The render call computes the
+   animated values itself from `timelineMs`, so it does not use this layout. In the first play
+   there is no turn after 2 s, so this cost did not show.
+3. **A pointer event costs 8 layouts.** After the story (20 s) the page's `pointermove` handler
+   calls `gaze()`: for each of the 8 `.track` elements it reads `getBoundingClientRect()` and
+   then writes `style.transform`. Each read after a write computes a full layout. The host sends
+   a pointer move with each touch phase. 1.6 to 2.0 s for each touch event; the four events of
+   the second touch are the 8 s with no record.
+4. **Sound did not start at load.** The answer of the first touch has `nextWake: null`: no
+   sound context was running before the tap. The app bundle held a page file from a temporary
+   folder of the Mac, older than `tools/ios/pages/foafnaut-ident-sound-noconv.html`, with no
+   `play(false)` call at load. The host sent `dangerouslyPermitAudio` and printed its warning.
+
+The engine call of a frame is also slower after the tap (18 to 229 ms; 11.6 ms before). The
+host sends `"full": true` in each presentation request and replaces its `commands` and
+`animated` values with each answer; whether that makes the render call a layout call is part of
+the Linux run.
+
+Changes that follow:
+
+1. Engine (`wip/css-compositor`): a presentation turn with the compositor on computes no layout
+   when the document did not change since the kept layout. A budget in `tools/frame-budget.py`:
+   0 layouts for each presentation turn while a real-time sound context runs.
+2. Engine (with the opacity slot of section 9.11): a script write of an inline `transform` or
+   `opacity` is a paint change, and `getBoundingClientRect()` after it computes no layout.
+   Budget: at most 1 layout for each pointer event with the `gaze()` pattern.
+3. Host (`wip/ios-frame-loop`): the app bundle takes the page from `tools/ios/pages/` and the
+   host prints the page's SHA-256; `full` only in the first turn; the sound counters and the
+   layouts of a touch in the record.
+4. Later: `needsTurns` asks for a turn only when the rendering side has an event for the page.
+   A turn that costs no layout comes first, because timers of other pages give the same load.
+
+The next phone build has the page of the repository, so its first play has sound. Without
+change 1 that first play would run at the 3 to 13 frames per second measured here.
+
+**Check of causes 1, 2 and 4 on the phone (same day).** The app of build 4 with one change: the
+page file of the repository (SHA-256 23309a0c…, with `play(false)` at load), no touch, one run of
+40 s at scale 3. The engine started the score at load with no tap: a presentation turn at clock
+95 with 652,513 instructions (465 ms). From the first second to the last, each render call has a
+presentation turn (turns = renders in all 37 one-second records). Presentation 33 to 59 ms for
+each turn. Median 12.8 frames per second (36.2 with no sound context); lowest seconds 3.9 to
+6.0, highest 20.6. Process CPU 1,178 to 1,700 ms for each second (486 with no sound context).
+Thermal state `nominal` for the 40 s. Not known from this run: whether the sound was heard from
+the start (the record has no sink counters yet), and its sync with the picture.

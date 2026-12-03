@@ -1576,6 +1576,36 @@ Context for the owner's question "Can chrome/firefox do that remotely??" (coordi
 the owner's words): Chrome DevTools attaches to any Chrome DevTools Protocol server over WebSocket;
 Firefox's remote debugger speaks its own protocol, not Chrome's, and supports WebDriver BiDi.
 
+### Remote debugging applies to the webview case too (owner, 2026-12-03)
+
+Owner, 2026-12-03, verbatim: "Also consider looking at our implementation of remote debugging
+technologies (the chrome devtools protocol or w3c headless thing) for the browser. It ought to be
+applicable to webview usecases too."
+
+- BubblePopView (the iPhone host today, an embedded view later) gets the same Lean protocol layer
+  as the desktop browser (`L4Factoidal/WebDriver`: `Gate`, `Protocol`, `Page`, `BiDi`), not a
+  second one. Stage 0 has no listener: scripted WebDriver actions from a file, and a record for
+  each frame that `trace_to_perfetto.py` reads. Survey, gaps, stages and security rules:
+  `docs/designissues/2026-12-03-remote-debugging-for-bubblepopview.md`; tracking
+  https://github.com/danbri/factoidal-core/issues/1386 (BubblePopView: remote debugging and
+  automation).
+- Owner, 2026-12-03, verbatim, to the two decisions of that record (1. the route from the Mac to
+  the phone: a USB forward to the phone's loopback, or a listener on a network address; 2. accept
+  `Risk.webdriverEndpoint` for the iOS test app behind a launch argument): "2 dangerously
+  webdriver, over wifi not need cable".
+- So: the iOS test app gets a WebDriver endpoint behind a launch argument whose name starts with
+  `-BubblePopDangerously`, and the Mac reaches it over Wi-Fi with no cable. `Gate` gets a network
+  mode with its own risk token (`Risk.webdriverEndpointNetwork`); the loopback mode and its
+  theorems stay.
+- Coordinator's reading, not the owner's words: (a) the decision is for the iOS test app; the
+  desktop browser and an app that embeds BubblePopView keep loopback only until the owner says
+  otherwise. (b) The network mode binds one private address, never the wildcard address, and lets
+  in one client address (the Mac's), with the secret, the `Host` check, the `Origin` refusal and
+  the lock of the loopback mode. (c) HTTP over Wi-Fi sends the secret and the page's answers in
+  clear text: a device on the same network that can read the traffic can control the page while
+  the endpoint is on. Use it only on a network where each device is trusted. This is in the
+  register of open risks; a change to TLS or signed requests is a later decision.
+
 ### Never report upstream (owner, 2026-11-25)
 
 Owner, 2026-11-25, verbatim: "Nothing upstream. Sites are swamped with sloppy llm tickets. Never

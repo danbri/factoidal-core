@@ -18,7 +18,7 @@ through the engine's audio output (`L4Factoidal.WebAudio.Sink`, `formal/lean4/ff
   (`RenderSide.quantum`), except while the output takes nothing yet (after the sink opens, or
   after a `resume()`: the sink stays paused until then), when they go in one write
   (`RenderSide.fill`); collect the sources that ended; publish the report; sleep until about half
-  the target has played (at least 1 ms). While suspended it waits for a message (a promise the
+  the target is left ahead of the output (at least 1 ms, at most half the target's time). While suspended it waits for a message (a promise the
   poster resolves, as `WebSession.serve` waits). The sink is opened by the task with the context's
   rate, the device's channels and a capacity of 4 times the target (at least 8192 frames), paused
   while the context is suspended and closed when it closes.
@@ -113,6 +113,16 @@ structure Stats where
   and those the engine took. -/
   eventsOut : Nat := 0
   eventsIn : Nat := 0
+  /-- Batches of messages applied (one page turn's messages each), their monotonic-clock time in
+  nanoseconds (the sum and the longest), and the most messages in one batch. -/
+  batches : Nat := 0
+  batchNs : Nat := 0
+  batchMaxNs : Nat := 0
+  batchMaxMsgs : Nat := 0
+  /-- Nanoseconds from the start of the task to its first write to the sink, and to its first
+  write with a sample that is not zero; 0 before. -/
+  firstWriteNs : Nat := 0
+  firstSoundNs : Nat := 0
   deriving Inhabited
 
 /-- What a run's task and the engine share. -/
@@ -124,6 +134,9 @@ structure Shared where
   /-- The reports the engine has not taken, merged (`RenderSide.mergeReport`). -/
   report : IO.Ref (Option Api.Report)
   stats : IO.Ref Stats
+  /-- Set by `endRun`: the task stops between two messages of a batch (a batch can hold thousands
+  of messages, and the engine waits for the task before it frees the session). -/
+  stop : IO.Ref Bool
 
 /-- A rendering task: the page session and the context it renders. -/
 structure Run where
@@ -221,6 +234,7 @@ def countersOf (c : FloatArray) : Nat × Nat × Nat × Nat × Nat :=
 fields of the context's first message; the rendering side is made here, so it never crosses
 threads. -/
 def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Unit := do
+  let tStart ← IO.monoNanosNow
   let tid ← IO.getTID
   sh.stats.modify fun st => { st with tid }
   match RenderSide.ofOpen open190 with
@@ -244,10 +258,24 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
     -- from the engine on another thread: an outside event, so a `repeat` loop (CLAUDE.md, "Loops
     -- yes, new partial def no").
     repeat
+      if ← sh.stop.get then break
       let msgs ← take sh
       if !msgs.isEmpty then
         let was := rs.state
-        rs := RenderSide.applyBatch rs msgs sink?.isNone
+        let tb0 ← IO.monoNanosNow
+        -- `RenderSide.applyBatch`, one message at a time, so that `endRun` stops it between two
+        let mut stopped := false
+        for m in msgs do
+          if ← sh.stop.get then
+            stopped := true
+            break
+          rs ← evalNow fun _ => RenderSide.applyMessage sink?.isNone rs m
+        if stopped then break
+        rs ← evalNow fun _ => RenderSide.freshPlan rs
+        let tb1 ← IO.monoNanosNow
+        sh.stats.modify fun st =>
+          { st with batches := st.batches + 1, batchNs := st.batchNs + (tb1 - tb0),
+                    batchMaxNs := max st.batchMaxNs (tb1 - tb0), batchMaxMsgs := max st.batchMaxMsgs msgs.size }
         if rs.state != was then
           if let some s := sink? then
             match rs.state with
@@ -263,6 +291,7 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
           let k := RenderSide.quantaFor rs.target ahead rs.c.state.quantum
           let t0 ← IO.monoNanosNow
           let mut wrote := 0
+          let mut sound := false
           if flowing then
             -- Plan 13.4, step 3: one quantum at a time, rendered and then written, so the output
             -- has the next frames after one quantum's work.
@@ -270,6 +299,7 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
               let (rs', frames) ← evalNow fun _ => RenderSide.quantum rs
               rs := rs'
               if (← Sink.write s frames) > 0 then wrote := wrote + 1
+              if !sound && frames.data.any (· != 0.0) then sound := true
           else
             -- The output takes nothing yet: the quanta up to the target in one write
             -- (`RenderSide.fill`), so that the output starts with the whole target ahead of it
@@ -278,6 +308,7 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
             rs := rs'
             if k > 0 then
               if (← Sink.write s frames) > 0 then wrote := k
+            if frames.data.any (· != 0.0) then sound := true
             Sink.pause s false
             flowing := true
           let t1 ← IO.monoNanosNow
@@ -287,15 +318,28 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
           rs := rs2
           publish sh rep rs.state
           let div := rs.divergence
+          let since := t1 - tStart
           sh.stats.modify fun st =>
             let first := written > 0
-            { st with quanta := st.quanta + wrote, renderNs := st.renderNs + (t1 - t0),
+            { st with firstWriteNs := if st.firstWriteNs == 0 && wrote > 0 then since else st.firstWriteNs,
+                      firstSoundNs := if st.firstSoundNs == 0 && sound then since else st.firstSoundNs,
+                      quanta := st.quanta + wrote, renderNs := st.renderNs + (t1 - t0),
                       aheadMin := if !first then st.aheadMin else if st.looks == 0 then ahead else min st.aheadMin ahead,
                       aheadMax := max st.aheadMax (written' - read'),
                       looks := if first then st.looks + 1 else st.looks,
                       refused := st.refused + (k - wrote),
                       divergence := div, written := written', read := read', underruns := under, silent }
-          IO.sleep sleepMs
+          -- Sleep until about half the target is left ahead of the output: the frames ahead now
+          -- above half the target, as time (at least 1 ms, at most `sleepMs`). A fixed `sleepMs`
+          -- after the render made one loop (render, then sleep) longer than the target's audio
+          -- once the quanta to render took more than about half the target's time: the ident
+          -- page, at 1.5 ms a quantum, rendered 8 quanta (12 ms) and slept 10 ms for 21.3 ms of
+          -- audio, and the output ran dry 10 to 18% of the time.
+          let half := rs.target / 2
+          let aheadNow := written' - read'
+          let waitMs := if aheadNow ≤ half then 1
+            else min sleepMs.toNat (max 1 ((Float.ofNat (aheadNow - half) * 1000.0 / rs.rate).floor.toUInt64.toNat))
+          IO.sleep waitMs.toUInt32
         else
           -- suspended: the events so far, then wait for a message
           let (_, read', under, _, latency) := countersOf (← Sink.counters s)
@@ -333,7 +377,8 @@ def startRun (spec : String) (page ctx : Nat) (open190 : Array ByteArray)
   let wake ← IO.mkRef (none : Option (IO.Promise Unit))
   let report ← IO.mkRef (none : Option Api.Report)
   let stats ← IO.mkRef ({} : Stats)
-  let sh : Shared := { inbox, wake, report, stats }
+  let stop ← IO.mkRef false
+  let sh : Shared := { inbox, wake, report, stats, stop }
   let task ← BaseIO.asTask (serve sh spec open190) Task.Priority.dedicated
   return { page, ctx, shared := sh, task }
 
@@ -345,8 +390,10 @@ def post (r : Run) (ms : Array (Nat × Array ByteArray)) : BaseIO Bool := do
   if let some p ← r.shared.wake.modifyGet (fun w => (w, none)) then p.resolve ()
   return ok
 
-/-- End a run whose page is gone (message 0: closed with no event) and wait for its task. -/
+/-- End a run whose page is gone (message 0: closed with no event) and wait for its task. The stop
+flag ends a batch that the task is applying. -/
 def endRun (r : Run) : BaseIO Unit := do
+  r.shared.stop.set true
   let _ ← post r #[(0, #[])]
   let _ ← IO.wait r.task
 
@@ -562,6 +609,9 @@ def runsAnswer (reg : Registry) : BaseIO String := do
       ("divergence", num st.divergence), ("written", num st.written), ("read", num st.read),
       ("underruns", num st.underruns), ("silent", num st.silent), ("sinkError", .string st.sinkError),
       ("state", num st.state), ("eventsOut", num st.eventsOut), ("eventsIn", num st.eventsIn),
+      ("batches", num st.batches), ("batchNs", num st.batchNs), ("batchMaxNs", num st.batchMaxNs),
+      ("batchMaxMsgs", num st.batchMaxMsgs), ("firstWriteNs", num st.firstWriteNs),
+      ("firstSoundNs", num st.firstSoundNs),
       ("finished", .bool (done || st.finished))])
   let device : JSON.Json := match reg.env.bind (·.device) with
     | some (rate, ch) => .object [("rate", .number (toString rate.toUInt64.toNat)), ("channels", num ch)]

@@ -78,6 +78,32 @@ builds in cloud sessions or in `danbri/factoidal-builds`, not in laptop
 worktrees; remove `formal/lean4/.lake` and `.wasm-work` of a worktree as soon
 as its commits are pushed.
 
+**When the check of a step is a long build, the source is pushed before the
+build starts.** "After each step that passes" leaves the source uncommitted
+for the whole build when the build is the check. Every brief with a build of
+more than a few minutes says: commit the source as a WIP commit (message:
+"WIP, not built"), push it to the `wip/` branch, then start the build; the
+commit after the build says what passed. Cost: on 2026-12-03 the cloud
+container restarted while three worktree agents waited for Lean builds. All
+three had uncommitted source (11 changed files and 5 new files in total: frame
+budget tools, the iOS host turn request, the layer count). The worktrees were
+still on disk after this restart, so the coordinator committed and pushed
+them; a restart that gives a new disk loses that work.
+
+**Cloud container: one heavy build at a time.** The container of a cloud
+session had 4 cores and 15 GB of memory on 2026-12-03. Three agents that each
+run `lake build` or `build-web-render.sh` share them. Briefs for agents that
+build say: run a heavy build as
+`flock -w 5400 /tmp/factoidal-lean-build.lock <command>`. The cause of the
+restart of 2026-12-03 is not known; memory use by parallel Lean and clang
+builds is a possible cause, not a measured one.
+
+**After a container restart:** the agents and their background commands are
+stopped. For each worktree: `git -C <path> status --short`, commit and push
+what is there, then send each agent a message (a message to its id resumes it
+from its transcript) that names the WIP commit, says that the builds are lost
+and that a half-written build output is possible.
+
 The F\*-specific text below is the original form of this rule (2026-07).
 
 The single highest-leverage agent-orchestration discipline, learned over
