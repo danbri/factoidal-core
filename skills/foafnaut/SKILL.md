@@ -278,6 +278,11 @@ FACTOIDAL_WASM_RUNTIME_CACHE=<cache>/l4wasm-cache/l4wasm-work bash build-web-ren
   2026-12-03: three builds stopped on a syntax error in a late module (`WebDocument.lean` two
   times, `WebScripts.lean` one time), each after 17 to 25 minutes; the same check took 2.5
   minutes for the 16 modules from `WebScripts` to `RenderPlan`. Test: `bash tools/test_lab_precheck.sh`.
+- Do not edit a lab module, and do not apply a commit, in a worktree while its lab build runs. The build
+  reads each lab module again in its hygiene pass (`LabHygiene.lean`), after the compile pass, so a build
+  can fail on text that was not there when it started. Wait for the build, or use a second worktree. Cost,
+  2026-12-03: one layers build failed after its compile pass, because a commit with a type error was
+  applied to `WebDocument.lean` during the build; the phone build that waited for it lost that build time.
 - Build caches (`docs/designissues/2026-12-03-lean-build-caching.md`, with the measured split of a full
   build and the trial of 2026-12-03). In an agent worktree, before `lake build` and before the lab build:
   `eval "$(tools/lean-shared-cache.sh)"` turns on Lake's artifact cache, shared by all worktrees (a new
