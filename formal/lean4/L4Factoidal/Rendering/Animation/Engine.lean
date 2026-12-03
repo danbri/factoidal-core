@@ -870,7 +870,13 @@ structure Part where
   player : Player
   timeline : Bool
   transition : Bool
-  props : List PropPart
+  /-- The effect has a property that the engine animates (`animatable`). -/
+  animates : Bool
+  /-- Each animated property's keyframes with their computed values. Made when a time first
+  needs them (`valuesAt` at a time when the effect gives a value), as `overridesWhere` reads
+  the keyframes only of an effect with a progress: a snapshot of a page whose animations
+  have mostly ended or not started costs no more to make than one `overridesWhere`. -/
+  props : Thunk (List PropPart)
   deriving Inhabited
 
 structure Snapshot where
@@ -883,7 +889,8 @@ def snapshot (s : State) (ac : Access) (keep : Nat → Bool := fun _ => true) : 
   { parts := (ordered s (fun t => ac.connected t && keep t)).filterMap fun (_, a) => do
       let eff ← s.effectOf a
       let e ← eff.target
-      let props := (Effect.properties eff.keyframes).filterMap fun property =>
+      let names := Effect.properties eff.keyframes
+      let props := Thunk.mk fun _ => names.filterMap fun property =>
         if !animatable property then none else
         let compute := fun (text : String) =>
           (ac.compute e property text).map fun t => withCurrentColor ac e property (Value.parse t)
@@ -891,7 +898,7 @@ def snapshot (s : State) (ac : Access) (keep : Nat → Bool := fun _ => true) : 
                base := (ac.base e property).map fun t => withCurrentColor ac e property (Value.parse t),
                pks := Effect.propertyKeyframes eff.keyframes eff.composite property compute eff.neutralEasing }
       pure { node := e, timing := eff.timing, player := a.player, timeline := a.timeline,
-             transition := isCssTransition a.origin, props } }
+             transition := isCssTransition a.origin, animates := names.any animatable, props } }
 
 /-- The progress of a part's effect at timeline time `now` (`State.progressOf`). -/
 def Part.progressAt (pt : Part) (now : Int) : Option Int :=
@@ -906,7 +913,7 @@ def valuesAt (snap : Snapshot) (now : Int) : List (Nat × String × Value × Boo
   for pt in snap.parts do
     let some p := pt.progressAt now | continue
     let e := pt.node
-    for pr in pt.props do
+    for pr in pt.props.get do
       let underlying : Value ← match stack[(e, pr.property)]? with
         | some (v, _) => pure v
         | none =>
@@ -940,7 +947,7 @@ below 0 (Web Animations 1 §4.6.5, the phase in the direction of play). Otherwis
 idle, or past the active phase) the part gives the same values at every later time while
 its player stays as in the snapshot. -/
 def Part.moving (pt : Part) (now : Int) : Bool :=
-  if pt.props.isEmpty || !pt.timeline || pt.player.holdTime.isSome || pt.player.startTime.isNone ||
+  if !pt.animates || !pt.timeline || pt.player.holdTime.isSome || pt.player.startTime.isNone ||
       pt.player.rate == 0 then false
   else match pt.timing.phase (pt.player.currentTime (some now)) (pt.player.rate < 0) with
     | .active => true
