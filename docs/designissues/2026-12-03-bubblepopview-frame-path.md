@@ -127,6 +127,36 @@ Rule to add: a primitive whose effective opacity is 0, or which an enclosing opa
 flatten it, make its stroke pieces, write its rows or list it in a tile. The blend of the
 shader with opacity 0 is `rgb = element*0 + rgb*1`, so the picture does not change.
 
+Result (branch `wip/cull-invisible`, 2026-12-03, Linux, engine `-O3`). `WebPaint.paintsNothing`
+skips a primitive whose opacity is 0, which is not visible, which an opacity scope of 0 holds, or
+whose hull (`geometryHull`; arcs by `arcBox`, checked by guards against flattened points) is
+outside the cull box by more than 2 pixels, `minDeviceWidth` and the stroke reach
+(`strokeReachFactor`: the miter limit, at least 1.5 for a square cap). Such a primitive becomes
+`skipRecord`: an empty rectangle of opacity 0, listed in no tile. A primitive with stroke pieces
+from its source, or a hull that is not finite, is not skipped. `Primitive.tileListing` now lists
+a primitive of opacity 0, or a box outside the tile grid, in no tile (guard `offGridScene`).
+Measured on the recording of this page (scale 3, 240 frames):
+
+- Rows at requests 150 and 210: 21,287 to 2,572 and 134,363 to 932. The four ellipses have no
+  stroke piece rows.
+- Render call median (`render-loop.py`, requests 200 to 230): 31.5 to 7.9 ms; data at that frame
+  2,156,768 to 21,872 bytes.
+- Instructions for each render call (`frame-budget.py`, requests 205 to 215): 350.4 M to 94.1 M.
+- Over all 240 frames: data 2,160,352 to 408,576 bytes, rows 135,022 to 25,536. The largest
+  frame is now request 47, where two ripples are visible (opacity 0.2 and 0.03) and are compiled
+  with their stroke pieces (8,203 rows each). The 100 KB target is not met by this change.
+- The rows of opacity 0 and off the canvas that remain at requests 150 and 210 (832 and 330) are
+  the skip records (10 rows each: header, inverse transform, one clip) and 28 to 102 rows of
+  shapes under a singular transform (`scale(1,0)`). A target of 250 rows needs a smaller record or
+  none, which changes the indices that hit testing and the kept compile use.
+- Pages at 1280 by 800 (`tools/ios/perf/page-rows.py`): `status.html` 62,089 to 54,865 rows
+  (3,638 records off the canvas); `showcase-dataviz.html` 23,483 to 22,248 rows (804 off the
+  canvas, 1 for another reason: a scope of opacity 0, or a box the tool does not read).
+- Hit testing reads the scene before the cull (`WebHit.sceneOf` of `Laid.scene`), so a shape of
+  opacity 0 is still a pointer target. The kept compile never moves a skip record
+  (`LeafKey.movedOf_skips`). A scroll inside the band needs no engine call and the band is the
+  cull box, so no row that the host can show holds a skipped primitive.
+
 ### 4.2 Lean core: every Nat to Float conversion parses a 16-digit literal (verified)
 
 `Float.ofScientific` of Lean 4.33.1 (`Init/Data/OfScientific.lean`) starts with the test
