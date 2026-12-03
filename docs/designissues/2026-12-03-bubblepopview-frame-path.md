@@ -1047,3 +1047,13 @@ Changes that follow:
 
 The next phone build has the page of the repository, so its first play has sound. Without
 change 1 that first play would run at the 3 to 13 frames per second measured here.
+
+**Check of causes 1, 2 and 4 on the phone (same day).** The app of build 4 with one change: the
+page file of the repository (SHA-256 23309a0c…, with `play(false)` at load), no touch, one run of
+40 s at scale 3. The engine started the score at load with no tap: a presentation turn at clock
+95 with 652,513 instructions (465 ms). From the first second to the last, each render call has a
+presentation turn (turns = renders in all 37 one-second records). Presentation 33 to 59 ms for
+each turn. Median 12.8 frames per second (36.2 with no sound context); lowest seconds 3.9 to
+6.0, highest 20.6. Process CPU 1,178 to 1,700 ms for each second (486 with no sound context).
+Thermal state `nominal` for the 40 s. Not known from this run: whether the sound was heard from
+the start (the record has no sink counters yet), and its sync with the picture.
