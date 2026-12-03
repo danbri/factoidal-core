@@ -465,6 +465,10 @@ class CompositeHost:
         self.pixels = {}
         self.lines = []
         self.checks = []
+        self.sizes = {}
+        # the sub-scene bytes (data and tiles) of each raster held: the engine keeps the same
+        # bytes for each raster (WebLayers.Raster.data, .tiles; record section 8.2)
+        self.scene = {}
         self.composites = 0
 
     def frame(self, lib, session, document, request, width, height, index, now):
@@ -483,18 +487,23 @@ class CompositeHost:
             rasters = header.get("rasters") or []
             for r in rasters:
                 self.have.add(r["id"])
+                self.sizes[r["id"]] = (r["width"], r["height"])
+                self.scene[r["id"]] = len(sections[r["dataSection"]]) + len(sections[r["tilesSection"]])
                 if "pixelsSection" in r:
                     self.pixels[r["id"]] = (r["width"], r["height"], sections[r["pixelsSection"]])
             for i in header.get("release") or []:
                 self.have.discard(i)
+                self.sizes.pop(i, None)
+                self.scene.pop(i, None)
                 self.pixels.pop(i, None)
             ops = decode_ops(sections[header["compositeSection"]], header["compositeOps"])
             line.update(kind="same" if header.get("compositeSame") else "composite",
                         rasters=len(rasters), rasterPx=sum(r["width"] * r["height"] for r in rasters),
-                        ops=len(ops), textureBytes=sum(4 * w * h for (w, h, _) in self.pixels.values()))
+                        ops=len(ops), textureBytes=sum(4 * w * h for (w, h) in self.sizes.values()),
+                        sceneBytes=sum(self.scene.values()))
             if want_check and self.pixels is not None:
-                plain, _, _ = render_raw(lib, session, document, dict(request, cpu=True), width, height)
-                self.checks.append(dict(compare_composite(header, ops, self.pixels, plain[0], plain[1], width, height),
+                plain_head, plain_sections, _ = render_raw(lib, session, document, dict(request, cpu=True), width, height)
+                self.checks.append(dict(compare_composite(header, ops, self.pixels, plain_head, plain_sections, width, height),
                                         frame=index, animationTime=now))
                 while self.check_at and now >= self.check_at[0]:
                     self.check_at.pop(0)
