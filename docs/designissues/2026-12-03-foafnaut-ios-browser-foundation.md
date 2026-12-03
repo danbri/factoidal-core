@@ -159,6 +159,19 @@ specific to the ident page or the test app.
 | Launch options (`-BubblePop...`) | `BubblePopView.m`, `NSUserDefaults` | S | Test options; they print a console line and a label. |
 | Build flags `-O3` | `build_device_lib.py` line 46 | G | All generated C. |
 
+**Measured after this record was written (2026-12-03, compositor work, Linux, `tools/frame-budget.py`;
+commit `cb709d250` on a branch, not on `main`).** Four new pages, not the ident page:
+
+- 1,000 SVG `rect` elements with CSS animations: 0 layouts; 512 million instructions for each render
+  call (57% animation values, 12% the JSON parse of the request's `animated` list, 7.5% a search in
+  `WebPaint.patch` whose cost grows with the square of the number of slots: a defect, in work).
+- 1,000 HTML `div` elements with CSS animations: one layout in each frame; 3,139 million
+  instructions for each render call. So the path with no layout holds for SVG elements only today.
+  Tracking: https://github.com/danbri/factoidal-core/issues/1391 (animations that still lay out
+  or run a script turn in each frame).
+- A transition that a click starts: no script turn, but 17 layouts during the transition.
+- No WPT test runs on the path with no script turn (the WPT host does not send `compositor: true`).
+
 **Search for code keyed to the ident page.** Method: a search of `labs/demos/foafnaut/*.lean`,
 `labs/demos/foafnaut/native-desktop/src`, `tools/ios`, `formal/lean4/L4Factoidal/Rendering`,
 `formal/lean4/ffi` and the build 9 branch files for "ident", "cut-paper", `.rip`, the viewport
