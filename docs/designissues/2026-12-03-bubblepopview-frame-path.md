@@ -166,6 +166,20 @@ as a 64-bit number, so that a site that the theorems do not reach costs tens of 
 and not 4,900. The gate that keeps the count from rising: `tools/frame-budget.py`
 (https://github.com/danbri/factoidal-core/issues/1381, frame path and frame budget gate).
 
+Result (2026-12-03, Linux x86-64, callgrind, 8 render calls of requests 205 to 215 of the ident
+page, 402 x 778 points at scale 3). Two steps, each measured alone.
+Step 1, runtime fast path (`labs/demos/foafnaut/leanrt_cstr_fast.cpp`; `object.cpp` is compiled with
+`-Dlean_cstr_to_nat=lean_cstr_to_nat_big`; differential test `leanrt_cstr_fast_test.cpp`, 1,021
+texts, run by `build-leanrt-no-gmp.sh`): total 2.80 G to 2.11 G instructions; `lean_cstr_to_nat`
+710 M to 17.1 M (about 120 instructions a call); `lean::mpz::init_str` no longer called from it;
+`l_Float_ofScientific` 23.6 M. Frame packets identical to the old library (60 frames, 0 pixel
+sections differ). Native runtime only; the wasm and iOS runtimes are not changed.
+Step 2, at the source: `import L4Factoidal.Prim.FloatOfNat` in the five modules.
+`--conversions --count`: 17 calls to 0; `--float-literals --count`: 3 core literals to 0. Total
+2.11 G to 2.09 G; `l_Float_ofScientific` 1.07 M; `lean_cstr_to_nat` 0.77 M. Packets identical again.
+The trap was known since 2026-11-09 and came back because `SVGCurves.lean` had no import and no
+gate ran the audit tool.
+
 ### 4.3 The iOS host uses the path that keeps nothing (verified)
 
 The desktop host sends `shell` and `layers:true`; the engine then keeps the compile of each
