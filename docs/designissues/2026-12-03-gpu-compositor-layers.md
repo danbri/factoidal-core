@@ -455,3 +455,84 @@ for each second or run:
 | `compositeErrors` | The rasters that the host could not make (9.4). |
 
 The phone launch option `-BubblePopLayers 1` sends `compositeLayers: 1`.
+
+### 9.9 Render plans of the two new modes
+
+The host asks `web_render_plan` (`NativeRenderPlan.request`, `RenderPlan.lean`) with the same
+arguments as today: mode, format, width, height, floatCount, maxUniformBytes, maxDimension,
+maxStorageBytes, maxBufferBytes. Stage 1 adds the two modes below. Until the engine of stage 1
+is on the host, `web_render_plan` refuses them. A refused plan follows 9.4: the host counts
+`compositeErrors` and sends `compositeLayers: 0`.
+
+The host's first reading was: the plan of `svg-window`, plus checks of the mode, of the format
+`rgba8unorm`, of the layer clear `(0,0,0,0)`, and of 6 vertices for the composite. The plans
+below differ from that reading at these points:
+
+- `svg-layer`: the texture usage has `texture-binding`. The plan has no readback. The commands
+  end at `endPass`, with no `submit` and no `present`: all raster passes and the composite pass
+  of one frame go in one command encoder, with one submit after the composite pass.
+- `composite-window`: the layout is `explicit`. The entry points are `vs_composite` and
+  `fs_composite`. The plan has a blend state, a sampler and 4 bindings. The pass clear is the
+  head's `clear` (white today). `setScissor`, `setBindGroup` and `draw` repeat once for each op
+  (`perOp`). The uniform buffer is 2 slots of 256 bytes for each op.
+
+`svg-layer`, for a raster of `width` by `height` with `floatCount` storage floats (the
+arguments as for `svg-offscreen`; the format argument is ignored, and the format is always
+`rgba8unorm`):
+
+```json
+{"abi":"lean-render-plan-v1","mode":"svg-layer","width":W,"height":H,"format":"rgba8unorm",
+ "uniform":{"floatCount":F,"rowCount":F/4,"bytes":4F,"offset":0,
+            "bindingType":"read-only-storage","usage":["storage","copy-dst"]},
+ "pipeline":{"layout":"auto","vertexEntry":"vertex","fragmentEntry":"fragment",
+             "topology":"triangle-list"},
+ "bindGroup":{"index":0,"layoutIndex":0,"binding":0},
+ "pass":{"clear":[0,0,0,0],"load":"clear","store":"store"},
+ "draw":{"vertexCount":3,"instanceCount":1,"firstVertex":0,"firstInstance":0},
+ "texture":{"usage":["render-attachment","texture-binding"],"depth":1},
+ "commands":["beginPass","setPipeline","setBindGroup","draw","endPass"]}
+```
+
+Checks, as for `svg-offscreen`: 0 < W ≤ maxDimension, 0 < H ≤ maxDimension, 0 < F,
+F a multiple of 4, 4F ≤ maxStorageBytes, 4F ≤ maxBufferBytes, F ≤ `maxSceneFloats`. The tile
+words are binding 1 of the same bind group, as today.
+
+`composite-window`, for a frame of `opCount` ops (the host passes `floatCount = 128 × opCount`,
+which is 2 slots of 256 bytes for each op), on the surface format of the window:
+
+```json
+{"abi":"lean-render-plan-v1","mode":"composite-window","width":W,"height":H,"format":"bgra8unorm",
+ "uniform":{"floatCount":F,"rowCount":F/4,"bytes":4F,"offset":0,"bindingType":"uniform",
+            "usage":["uniform","copy-dst"],"slotBytes":256,"dynamicOffset":true},
+ "pipeline":{"layout":"explicit","vertexEntry":"vs_composite","fragmentEntry":"fs_composite",
+             "topology":"triangle-list",
+             "blend":{"color":{"src":"one","dst":"one-minus-src-alpha","operation":"add"},
+                      "alpha":{"src":"one","dst":"one-minus-src-alpha","operation":"add"}}},
+ "bindGroup":{"index":0,"layoutIndex":0,"binding":0,
+              "entries":[{"binding":0,"type":"texture","sampleType":"float","viewDimension":"2d"},
+                         {"binding":1,"type":"sampler","filter":"linear","address":"clamp-to-edge"},
+                         {"binding":2,"type":"uniform","dynamicOffset":true,"size":64},
+                         {"binding":3,"type":"uniform","dynamicOffset":true,"size":16}]},
+ "pass":{"clear":[1,1,1,1],"load":"clear","store":"store"},
+ "draw":{"vertexCount":6,"instanceCount":1,"firstVertex":0,"firstInstance":0},
+ "surface":{"alphaMode":"opaque","usage":["render-attachment"]},
+ "perOp":["setScissor","setBindGroup","draw"],
+ "commands":["beginPass","setPipeline","perOp","endPass","submit","present"]}
+```
+
+Here `format` is the format argument (`bgra8unorm` or `rgba8unorm`), as for `svg-window`.
+Slot `2i` holds op `i`'s 64 bytes, as they are in the composite section. Slot `2i + 1` holds its
+`(width, height, rasterWidth, rasterHeight)` as four 32-bit floats. For op `i`, binding 2 has
+the dynamic offset `512 i`, and binding 3 has the dynamic offset `512 i + 256`. Checks:
+0 < W ≤ maxDimension, 0 < H ≤ maxDimension, 0 < F, F a multiple of 128, 64 ≤ maxUniformBytes,
+4F ≤ maxBufferBytes. A frame with 0 ops still needs the clear: the host then passes
+`floatCount = 128` and draws no op.
+
+The bind group layout is explicit because the auto layout has no dynamic offsets (the host's
+choice). The bindings and the WGSL of 9.6 do not change.
+
+### 9.10 Return code of a frame on the phone
+
+`bpk_view_render` returns `2` for a reply with `compositeSame: true`: the frame is the same and
+the host made no submit. `BubblePopView` counts it as `compositeSameFrames`, not as a frame
+shown. The codes `1`, `0` and `-1` do not change.
