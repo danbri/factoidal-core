@@ -125,7 +125,7 @@ int main(void) {
     if (got != 128) { printf("FAIL: sink write took %u frames\n", got); fails++; break; }
     frames += 128;
   }
-  double c[8];
+  double c[L4_SINK_COUNTERS];
   for (int spins = 0; spins < 5000; spins++) {
     l4_sink_counters(s, c);
     if (c[1] >= c[0]) break;

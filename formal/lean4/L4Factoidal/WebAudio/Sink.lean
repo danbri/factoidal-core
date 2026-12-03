@@ -23,7 +23,10 @@ imports: an executable that imports it links `ffi/audio_sink.c` (Lake: `libl4aud
   than that, when `samples.size` is not a multiple of the channels, when it is empty, or when the
   sink is closed. Each value is rounded to binary32 (round to nearest, ties to even).
 * `counters s`: `[written, read, underrunEvents, silentFrames, deviceLatencyFrames, rate,
-  channels, capacity]`, as binary64 values. `read` frames were given to the consumer, silence
+  channels, capacity, maxAsk, writerQos]`, as binary64 values. `maxAsk` is the most frames one
+  consumer read has asked for (0 before the first read; 1,024 for an iOS output with
+  IOBufferDuration 0.0213 s at 48 kHz). `writerQos` is the QoS class (`qos_class_t`) of the thread
+  that wrote last, on Apple systems, else 0. `read` frames were given to the consumer, silence
   excluded. Each under-run event is one consumer read that found fewer frames than it asked for
   (`Ring.read_silence`).
 * `pause s true`: the consumer takes nothing and counts no under-run until `pause s false`.
