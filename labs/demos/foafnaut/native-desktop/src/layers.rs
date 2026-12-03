@@ -34,9 +34,12 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 /// The contract version that this host draws (`compositeAbi`).
 pub const COMPOSITE_ABI: &str = "lean-composite-v1";
 /// The byte cap for all textures held (section 3.5 of the record, proposed, not an
-/// owner decision). The engine applies the same cap (`raster-above-cap`); the host
-/// cap is a second check.
-pub const PAGE_BUDGET_BYTES: u64 = 64 << 20;
+/// owner decision). It is equal to the engine's cap, `WebLayers.pageCap`
+/// (`raster-above-cap`); the host cap is a second check, and the test
+/// `caps_are_equal_to_the_engine_caps` holds the two together. Until 2026-12-03 this
+/// was 64 MiB against 256 MiB in the engine: on the phone the first composite frame
+/// was refused (`page-budget`) and the host turned layers off for the session.
+pub const PAGE_BUDGET_BYTES: u64 = 256 << 20;
 /// The byte cap for one raster (section 3.5, proposed).
 pub const LAYER_BUDGET_BYTES: u64 = 16 << 20;
 /// Bytes for each texel of a raster (`rgba8unorm`, open decision 1).
@@ -1183,6 +1186,17 @@ mod cache_tests {
         assert_eq!(cache.admit(2048, 2048), Ok(16 << 20));
         assert_eq!(cache.admit(2048, 2049), Err(Refusal::LayerBudget));
         assert_eq!(cache.admit(1206, 2334), Ok(1206 * 2334 * 4), "the phone screen at scale 3");
+    }
+
+    #[test]
+    fn caps_are_equal_to_the_engine_caps() {
+        // The engine admits a frame with `WebLayers.layerCap` and `WebLayers.pageCap`. A
+        // host cap below the engine's refuses a frame that the engine admitted.
+        let lean = include_str!("../../WebLayers.lean");
+        assert!(lean.contains("def layerCap : Nat := 16 * 1024 * 1024"), "WebLayers.layerCap changed");
+        assert!(lean.contains("def pageCap : Nat := 256 * 1024 * 1024"), "WebLayers.pageCap changed");
+        assert_eq!(LAYER_BUDGET_BYTES, 16 * 1024 * 1024);
+        assert_eq!(PAGE_BUDGET_BYTES, 256 * 1024 * 1024);
     }
 
     #[test]
