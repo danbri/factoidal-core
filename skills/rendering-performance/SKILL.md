@@ -277,6 +277,16 @@ instructions for each render call. Say which numbers are from Linux and which fr
     425M instructions against 344M for one `overridesWhere`, and a presentation turn went from 714M to 769M
     instructions (`instructionsPerPresentationTurn` above its budget). The keyframes are now read per
     animation when a time first needs them.
+14. A frame loop makes the engine call and then waits for the drawable. With two drawables (wgpu
+    `desired_maximum_frame_latency` 1), the two waits are in sequence on the main thread. When their sum is
+    more than one display interval, each frame takes two display intervals, at any resolution. iPhone, ident
+    page, 2026-12-03: at scale 3 and at scale 2 the frame rate was 25.8 frames per second (`frameMsMedian`
+    33.2 ms). At scale 3 the engine call was 17.8 ms and the wait (`acquireMsMean`) 16.6 ms. At scale 2 the
+    engine call was 16.6 ms and the wait 18.4 ms. Fewer pixels gave no gain. With `frameLatency` 2 (three
+    drawables): 35.8 frames per second at scale 3 and 49.8 at scale 2. Read `frameMsMedian`,
+    `acquireMsMean` and `frameLatency` together. When `frameMsMedian` is near two display intervals and the
+    engine call and `acquireMsMean` are each near one, the number of drawables sets the frame rate. Cost of
+    one more drawable: the picture is up to one display interval later after an input.
 
 ## Not measured or not built yet
 

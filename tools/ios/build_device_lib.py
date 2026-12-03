@@ -81,6 +81,7 @@ class Ctx:
         self.print_only = args.print_commands
         self.jobs = args.jobs
         self.audio = args.audio
+        self.page_arg = getattr(args, "page", None)
         self.env = os.environ
         self.simulator = args.sdk == "iphonesimulator"
         self.triple = "arm64-apple-ios%s%s" % (DEPLOYMENT, "-simulator" if self.simulator else "")
@@ -646,17 +647,49 @@ def check_stamps(ctx):
                        "(%s: %d of %d objects, first source: %s)" % (objdir, len(bad), len(units), bad[0]))
 
 
+# The page that the app shows (bundled as FirstPage.html) when no other is given. Until
+# 2026-12-03 the page came from a file in a temporary folder of one Mac; an old copy there had no
+# play(false) call, so sound did not start at load on the phone.
+DEFAULT_PAGE = os.path.join(HERE, "pages", "foafnaut-ident-sound-noconv.html")
+
+
+def first_page(ctx):
+    """(path, how it was chosen) of the first page: --page, else BUBBLEPOP_FIRST_PAGE, else
+    DEFAULT_PAGE (from the repository)."""
+    if ctx.page_arg:
+        return os.path.abspath(ctx.page_arg), "--page"
+    if ctx.env.get("BUBBLEPOP_FIRST_PAGE"):
+        return os.path.abspath(ctx.env["BUBBLEPOP_FIRST_PAGE"]), "BUBBLEPOP_FIRST_PAGE"
+    return DEFAULT_PAGE, "default"
+
+
+def page_record(path, chosen):
+    """The first page as build-info.json records it: path (relative to the repository when it is
+    in it), how it was chosen, byte count and SHA-256 of the file (the app prints the same SHA-256
+    in its bubblepopPage line)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    rel = os.path.relpath(path, REPO)
+    return {"path": rel if not rel.startswith("..") else os.path.basename(path), "chosen": chosen,
+            "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
 def step_inputs(ctx):
     if not ctx.print_only:
         check_stamps(ctx)
     out = ctx.dirs["inputs"]
     lib = ctx.dirs["lib"]
     env = dict(os.environ)
-    first = ctx.env.get("BUBBLEPOP_FIRST_PAGE")
-    if not first and not ctx.print_only:
-        raise Fail("BUBBLEPOP_FIRST_PAGE is not set: give the path of the first page (HTML file)")
+    first, chosen = first_page(ctx)
+    page = None
+    if not ctx.print_only:
+        if not os.path.isfile(first):
+            raise Fail("first page %s (%s) is not a file" % (first, chosen))
+        page = page_record(first, chosen)
+        print("first page: %s (%s), %d bytes, sha256 %s" % (page["path"], chosen, page["bytes"],
+                                                            page["sha256"]), flush=True)
     env.update({
-        "BUBBLEPOP_FIRST_PAGE": first or "$BUBBLEPOP_FIRST_PAGE",
+        "BUBBLEPOP_FIRST_PAGE": first,
         "BUBBLEPOP_RENDERER": lib + "/libweb_render.a",
         "BUBBLEPOP_STD_TIME": lib + "/liblean_time.a",
         "BUBBLEPOP_LEAN_CORE": lib + "/liblean_core.a",
@@ -667,7 +700,7 @@ def step_inputs(ctx):
     cmd = [os.path.join(HERE, "signing", "prepare-inputs.sh"), out]
     if ctx.print_only:
         print("# env: " + " ".join("%s=%s" % (k, shq(env[k])) for k in sorted(env) if k.startswith("BUBBLEPOP_")
-                                   and k in ("BUBBLEPOP_RENDERER", "BUBBLEPOP_STD_TIME", "BUBBLEPOP_LEAN_CORE",
+                                   and k in ("BUBBLEPOP_FIRST_PAGE", "BUBBLEPOP_RENDERER", "BUBBLEPOP_STD_TIME", "BUBBLEPOP_LEAN_CORE",
                                              "BUBBLEPOP_LEAN_RT", "BUBBLEPOP_LIBUV", "BUBBLEPOP_RUST_TARGET")))
         print(fmt(cmd))
         print("# write %s/build-info.json" % out)
@@ -676,8 +709,10 @@ def step_inputs(ctx):
     r = subprocess.run(cmd, env=env)
     if r.returncode:
         raise Fail("prepare-inputs.sh failed (exit %d)" % r.returncode)
+    info = build_info(ctx)
+    info["firstPage"] = page
     with open(os.path.join(out, "build-info.json"), "w") as f:
-        json.dump(build_info(ctx), f, indent=2, sort_keys=True)
+        json.dump(info, f, indent=2, sort_keys=True)
         f.write("\n")
     print("wrote %s/build-info.json" % out)
 
@@ -742,6 +777,9 @@ def main(argv):
     p.add_argument("--audio", default="device", choices=["device", "none"])
     p.add_argument("--compile-commands", default=None)
     p.add_argument("--web-render-dir", default=None)
+    p.add_argument("--page", default=None,
+                   help="the first page for the inputs step (default: tools/ios/pages/"
+                        "foafnaut-ident-sound-noconv.html, or BUBBLEPOP_FIRST_PAGE when set)")
     p.add_argument("steps", nargs="+")
     args = p.parse_args(argv)
     if args.jobs is None:

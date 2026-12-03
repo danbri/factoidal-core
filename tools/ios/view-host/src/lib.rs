@@ -79,7 +79,23 @@ struct ViewHost {
     timing: [f64; TIMING_VALUES],
     /// The test-only shader change set by `bpk_view_set_shader_test`; None for the product.
     shader_test: Option<gpu::ShaderTest>,
+    /// `desired_maximum_frame_latency` of the surface (`bpk_view_set_frame_latency`).
+    frame_latency: u32,
+    /// `nextZoomUnit` of the last render reply (the zoom unit the engine gives for the next
+    /// frame while the request has `animationZoomUnit`); 0 when the reply had none.
+    next_zoom_unit: u32,
+    /// `frameClass` of the last render reply as JSON text (the reply has it when the request has
+    /// `"stats": true`); empty when the reply had none.
+    frame_class: Vec<u8>,
 }
+
+/// The frame latency of the iOS view host. With 1 (two drawables) the engine call and the
+/// wait for the drawable run in sequence on the main thread, and each frame took two display
+/// intervals on the iPhone at scale 3 and at scale 2 (25.8 frames per second, 2026-12-03).
+/// With 2: 35.8 frames per second at scale 3, 49.8 at scale 2. Cost: one more frame can wait
+/// in the queue, so the picture is up to one display interval later after an input
+/// (`gpu::Gpu::set_frame_latency`).
+const IOS_FRAME_LATENCY: u32 = 2;
 
 fn ms_since(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0
@@ -119,6 +135,9 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         last_error: None,
         timing: [0.0; TIMING_VALUES],
         shader_test: None,
+        frame_latency: IOS_FRAME_LATENCY,
+        next_zoom_unit: 0,
+        frame_class: Vec::new(),
     }))
 }
 
@@ -231,11 +250,18 @@ unsafe fn render_frame(
         if let Some(out) = unsafe { animating.as_mut() } {
             *out = u8::from(header["nativeAnimation"].as_bool().unwrap_or(false));
         }
+        view.next_zoom_unit = header["nextZoomUnit"].as_u64()
+            .and_then(|unit| u32::try_from(unit).ok()).unwrap_or(0);
+        view.frame_class = match &header["frameClass"] {
+            serde_json::Value::Null => Vec::new(),
+            value => value.to_string().into_bytes(),
+        };
         let scene = scene_from_frame(&header, &sections)?;
         view.timing[1] = ms_since(decode_start);
         let engine = engine::Engine;
         let gpu = view.gpu.as_mut().ok_or("iOS GPU was not created")?;
         gpu.shader_test = view.shader_test;
+        gpu.set_frame_latency(view.frame_latency);
         let presented = gpu.present(&engine, scene);
         let split = gpu.last_timing;
         set_gpu_timing(&mut view.timing, &split);
@@ -312,6 +338,7 @@ unsafe extern "C" fn bpk_view_redraw(view: &mut ViewHost) -> i32 {
     let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<bool> {
         let gpu = view.gpu.as_mut().ok_or("no scene to redraw")?;
         gpu.shader_test = view.shader_test;
+        gpu.set_frame_latency(view.frame_latency);
         let presented = gpu.redraw();
         let split = gpu.last_timing;
         set_gpu_timing(&mut view.timing, &split);
@@ -378,6 +405,50 @@ unsafe extern "C" fn bpk_view_shader_test(view: &ViewHost, text: *mut c_char, ca
         }
     }
     i32::from(applied)
+}
+
+/// Sets `desired_maximum_frame_latency` of the surface for the frames that follow: 1, 2 or 3
+/// (the default of the iOS view host is 2, `IOS_FRAME_LATENCY`). The next frame configures the
+/// surface again. Returns 1 when `latency` is 1, 2 or 3, and 0 for another value (no change).
+/// Cost of a value above 1: one more frame can wait in the queue, so the picture is up to one
+/// display interval later after an input.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_frame_latency(view: &mut ViewHost, latency: u32) -> i32 {
+    if !(1..=3).contains(&latency) {
+        return 0;
+    }
+    view.frame_latency = latency;
+    if let Some(gpu) = view.gpu.as_mut() {
+        gpu.set_frame_latency(latency);
+    }
+    1
+}
+
+/// `nextZoomUnit` of the last `bpk_view_render` reply: the zoom unit (hundredths of a device pixel
+/// for each CSS pixel) that the engine gives for the next frame (`Zoom.nextZoomUnit` in
+/// `formal/lean4/L4Factoidal/Rendering/Animation/Engine.lean`). 0 when the last reply had none (the
+/// request had no `animationZoomUnit`, or the frame failed before its reply was read).
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_next_zoom_unit(view: &ViewHost) -> u32 {
+    view.next_zoom_unit
+}
+
+/// `frameClass` of the last `bpk_view_render` reply, as JSON text (UTF-8, no terminating 0),
+/// copied to `out` when it fits in `capacity` bytes. Answers its length in bytes; 0 when the last
+/// reply had no `frameClass`. When the answer is larger than `capacity`, nothing is copied.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_frame_class(view: &ViewHost, out: *mut u8, capacity: usize) -> usize {
+    let text = &view.frame_class;
+    if !out.is_null() && text.len() <= capacity {
+        unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) };
+    }
+    text.len()
+}
+
+/// The frame latency that the next frame uses (1, 2 or 3).
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_frame_latency(view: &ViewHost) -> u32 {
+    view.frame_latency
 }
 
 #[unsafe(no_mangle)]

@@ -601,9 +601,43 @@ pub struct Gpu<'window> {
     pub shader_test: Option<ShaderTest>,
     /// The result of `shader_test` on the last shader made: (applied, note or reason).
     pub shader_test_result: Option<(bool, &'static str)>,
+    /// `desired_maximum_frame_latency` of the surface: 1, 2 or 3. Default 1 (the
+    /// desktop host). See `set_frame_latency`.
+    frame_latency: u32,
 }
 
 impl<'window> Gpu<'window> {
+    /// The frame latency that the next surface configuration uses.
+    #[allow(dead_code)] // read by the iOS view host only
+    pub fn frame_latency(&self) -> u32 {
+        self.frame_latency
+    }
+
+    /// Sets `desired_maximum_frame_latency` of the surface to `latency` (1, 2 or 3)
+    /// and makes the next `configure` call configure the surface again. Another
+    /// value changes nothing and gives false.
+    ///
+    /// Cost of a value above 1: one more frame can wait in the queue, so the picture
+    /// on the screen is up to one display interval later after an input. Gain, measured
+    /// on an iPhone on 2026-12-03 (ident page, medians of one-second records): with 1
+    /// (two drawables) the frame took two display intervals (33.2 ms, 25.8 frames per
+    /// second) at scale 3 and at scale 2, because the engine call and the wait for the
+    /// drawable ran in sequence on the main thread (engine 17.8 ms, wait 16.6 ms at
+    /// scale 3). With 2: scale 3 35.8 frames per second (frame 24.8 ms, engine 14.3 ms,
+    /// wait 13.0 ms); scale 2 49.8 frames per second (frame 16.5 ms, engine 9.5 ms,
+    /// wait 4.8 ms). The iOS view host uses 2.
+    #[allow(dead_code)] // called by the iOS view host only
+    pub fn set_frame_latency(&mut self, latency: u32) -> bool {
+        if !(1..=3).contains(&latency) {
+            return false;
+        }
+        if latency != self.frame_latency {
+            self.frame_latency = latency;
+            self.config = None;
+        }
+        true
+    }
+
     pub fn from_surface(
         instance: wgpu::Instance,
         surface: wgpu::Surface<'window>,
@@ -667,6 +701,7 @@ impl<'window> Gpu<'window> {
             timer,
             shader_test: None,
             shader_test_result: None,
+            frame_latency: 1,
         })
     }
 
@@ -778,21 +813,24 @@ impl<'window> Gpu<'window> {
         result
     }
 
-    /// Configures the surface for the size of `plan` when it has no configuration
-    /// or another size.
+    /// Configures the surface for the size of `plan` when it has no configuration,
+    /// another size or another frame latency.
     fn configure(&mut self, plan: &Plan) {
-        if self
-            .config
-            .as_ref()
-            .is_none_or(|c| c.width != plan.width || c.height != plan.height)
-        {
+        let latency = self.frame_latency;
+        if self.config.as_ref().is_none_or(|c| {
+            c.width != plan.width
+                || c.height != plan.height
+                || c.desired_maximum_frame_latency != latency
+        }) {
             let config = wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format: self.format,
                 width: plan.width,
                 height: plan.height,
                 present_mode: wgpu::PresentMode::Fifo,
-                desired_maximum_frame_latency: 1,
+                // 1 by default (desktop); the iOS view host sets 2 (`set_frame_latency`,
+                // which gives the cost and the measured gain).
+                desired_maximum_frame_latency: latency,
                 alpha_mode: wgpu::CompositeAlphaMode::Opaque,
                 view_formats: vec![],
             };

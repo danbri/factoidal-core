@@ -66,7 +66,10 @@ def fill(fmt, values):
     names = re.findall(r'"(\w+)":"?%', fmt)
     python = re.sub(r"%l?[ud]|%ld", "%d", fmt)
     args = tuple(values[name] for name in names)
-    return python % args, names
+    # The unnamed %s before the closing brace: the fields that only some records have
+    # (BubblePopView.m, flushRecordAt:), empty here.
+    extra = len(re.findall(r"%(?:\.\d+)?[dfs]", python)) - len(names)
+    return python % (args + ("",) * extra), names
 
 
 def sample(names):
@@ -75,7 +78,7 @@ def sample(names):
         values[name] = i + 3
     values.update({"seconds": 1.004, "fps": 58.8, "frameMsMedian": 9.5, "cpuShare": 0.41,
                    "thermal": "fair", "lowPower": "false", "animated": 12, "shaderTest": "none",
-                   "gpuLoop": "false", "gpuPassOrderMs": 0.0})
+                   "gpuLoop": "false", "gpuPassOrderMs": 0.0, "frameLatency": 2})
     return values
 
 
@@ -105,6 +108,10 @@ def main():
     check("the first ten fields are the old record's, in the same order",
           names[:10] == list(json.loads(OLD[0]).keys()), str(names[:10]))
     conversions = re.findall(r"%[.0-9]*l?[dusf]", fmt)
+    check("the format ends with the %s of the fields that only some records have",
+          fmt.endswith('"frameLatency":%u%s}\n'), repr(fmt[-40:]))
+    if fmt.endswith("%s}\n"):
+        conversions = conversions[:-1]
     check("one printf conversion for each field", len(conversions) == len(names),
           "%d conversions, %d fields" % (len(conversions), len(names)))
 
@@ -197,7 +204,13 @@ def main():
                 values = sample(names)
                 values.update(fixed)
                 values.update(row)
-                lines.append(fill(fmt, values)[0].rstrip("\n"))
+                line = fill(fmt, values)[0].rstrip("\n")
+                more = {k: v for k, v in row.items() if k not in names}
+                if more:
+                    record = json.loads(line)
+                    record.update(more)
+                    line = json.dumps(record, separators=(",", ":"))
+                lines.append(line)
             return lines
 
         constant = write(tmp, "constant.log", series(
@@ -302,8 +315,8 @@ def main():
                ("gpuPassRejectZero", "gpuPassRejectMax", "gpuPassRejectOrder")] == [1, 7, 1],
               str({k: v for k, v in fields.items() if "Reject" in k}))
 
-        check("gpuLoop and gpuPassOrderMs are the last two fields of the record",
-              names[-2:] == ["gpuLoop", "gpuPassOrderMs"], str(names[-2:]))
+        check("gpuLoop, gpuPassOrderMs and frameLatency are the last three fields of the record",
+              names[-3:] == ["gpuLoop", "gpuPassOrderMs", "frameLatency"], str(names[-3:]))
         rc, out, err = run([write(tmp, "order.log", series([{"gpuPassSamples": 0,
                                                               "gpuPassOrderMs": 2.5}] * 3)), "--json"])
         fields = json.loads(out)["summary"]["fields"] if rc == 0 else {}
@@ -354,6 +367,71 @@ def main():
         rc, out, err = run([gpu_bound, "--compare", gpu_bound])
         check("--compare: no gpuLoop warning for two loop runs",
               rc == 0 and "differ in gpuLoop" not in out, out[:600])
+
+        # frameLatency: summarised as a number; --compare warns when two runs differ.
+        lat1 = write(tmp, "lat1.log", series([{"gpuPassSamples": 0, "frameLatency": 1}] * 3))
+        lat2 = write(tmp, "lat2.log", series([{"gpuPassSamples": 0, "frameLatency": 2}] * 3))
+        rc, out, err = run([lat2, "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        check("frameLatency is summarised as a number and listed",
+              summary.get("fields", {}).get("frameLatency", {}).get("median") == 2
+              and summary.get("frameLatencies") == [2], str(summary.get("fields", {}).get("frameLatency")))
+        rc, out, err = run([lat1, "--compare", lat2])
+        check("--compare warns when the records differ in frameLatency",
+              rc == 0 and "warning: the records differ in frameLatency: 1 against 2" in out, out[:600])
+        rc, out, err = run([lat2, "--compare", lat2])
+        check("--compare: no frameLatency warning for one value",
+              rc == 0 and "differ in frameLatency" not in out, out[:600])
+        rc, out, err = run([old_path, "--compare", lat2])
+        check("--compare: a record without frameLatency counts as 1",
+              rc == 0 and "differ in frameLatency: 1 against 2" in out, out[:600])
+        rc, out, err = run([old_path, "--compare", lat1])
+        check("--compare: no frameLatency warning between a record without the field and 1",
+              rc == 0 and "differ in frameLatency" not in out, out[:600])
+        rc, out, err = run([lat1, "--compare", lat2, "--json"])
+        rows = json.loads(out).get("compare", {}) if rc == 0 else {}
+        check("--compare: frameLatency 1 against 2, ratio 2",
+              close(rows.get("frameLatency", {}), {"median": 1, "otherMedian": 2, "ratio": 2.0}),
+              str(rows.get("frameLatency")))
+
+        # Fields that only some records have: frameClass (counts added), the sound fields.
+        extra = [{"gpuPassSamples": 0, "frameClass": {"layout": 1, "paint": 59}, "audioState": "running",
+                  "audioContexts": 1, "sinkFramesRead": 48000, "sinkUnderruns": 0}] * 3
+        rc, out, err = run([write(tmp, "extra.log", series(extra)), "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        check("frameClass: the counts of the kept records are added",
+              summary.get("frameClasses") == {"layout": 3, "paint": 177}, str(summary.get("frameClasses")))
+        check("audioState is counted as a state; sinkFramesRead is a number",
+              summary.get("states", {}).get("audioState") == {"running": 3}
+              and summary.get("fields", {}).get("sinkFramesRead", {}).get("median") == 48000,
+              str(summary.get("states")))
+        rc, out, err = run([write(tmp, "extra.log", series(extra))])
+        check("frameClass: text output prints the counts",
+              rc == 0 and "frameClass: layout 3, paint 177" in out, out[-500:])
+        # Memory: first, last, max and growth for each minute (seconds 1.004 for each record).
+        mem = [{"gpuPassSamples": 0, "footprintMb": 100.0 + 2 * i, "threads": 12 + (i == 1)}
+               for i in range(4)]
+        rc, out, err = run([write(tmp, "mem.log", series(mem)), "--json"])
+        memory = json.loads(out)["summary"].get("memory", {}) if rc == 0 else {}
+        fp = memory.get("footprintMb", {})
+        check("memory: footprintMb first 100, last 106, max 106, 6 MB in 3.012 s for each minute",
+              fp.get("first") == 100 and fp.get("last") == 106 and fp.get("max") == 106
+              and abs(fp.get("perMinute", 0) - 6 * 60 / 3.012) < 1e-6, str(memory))
+        check("memory: threads max 13, no footprintPeakMb when no record has it",
+              memory.get("threads", {}).get("max") == 13 and "footprintPeakMb" not in memory, str(memory))
+        rc, out, err = run([write(tmp, "mem.log", series(mem))])
+        check("memory: text output prints a line for footprintMb",
+              rc == 0 and "footprintMb: first 100, last 106, max 106, per minute 119.522" in out, out[-600:])
+        one = [{"gpuPassSamples": 0, "footprintMb": 50.0}]
+        rc, out, err = run([write(tmp, "mem1.log", series(one)), "--json"])
+        memory = json.loads(out)["summary"].get("memory", {}) if rc == 0 else {}
+        check("memory: one record gives no growth", memory.get("footprintMb", {}).get("perMinute", 0) is None,
+              str(memory))
+        rc, out, err = run([lat2, "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        check("a record with no frameClass: frameClasses is empty, no audioState",
+              summary.get("frameClasses") == {} and "audioState" not in summary.get("states", {}),
+              str(summary.get("frameClasses")))
 
         empty = write(tmp, "empty.log", ["no record here", '{"bubblepopTouch":"down"}'])
         rc, out, err = run([empty])

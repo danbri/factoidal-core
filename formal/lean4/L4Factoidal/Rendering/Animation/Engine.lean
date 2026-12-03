@@ -1244,4 +1244,76 @@ private def snapF : Compositor.Snapshot := Compositor.snapshot (tick (styleChang
 #guard (Compositor.motion (Compositor.snapshot sX acX) (Fix.ofInt 100000)).1
 #guard Compositor.motion (Compositor.snapshot (tick (styleChange {} acA)) acA) (Fix.ofInt 120000) == (false, none)
 
+/-! ## Zoom unit while an animation runs
+
+A host with a screen of many device pixels for each CSS pixel can draw fewer pixels while the
+page moves, and the full number when the picture is still. The engine decides it: the render
+reply's `nextZoomUnit` (WebDocument.lean, `withNextZoomUnit`), which the host uses for its next
+frame. Measured reason (iPhone, ident page, 2026-12-03): the GPU pass took about 33 ms at 3
+device pixels for each CSS pixel and at most 16.7 ms at 2. -/
+namespace Zoom
+
+/-- Kind: definition (a policy, not a theorem).
+Zoom unit (hundredths of a device pixel for each CSS pixel) for the next frame.
+`screen`: the screen's own zoom unit. `cap`: the highest zoom unit while an animation runs
+(0 = no rule). `moving`: an animation runs now or starts within the hold time (`movingSoon`).
+A cap below 100 counts as 100. -/
+def nextZoomUnit (screen cap : Nat) (moving : Bool) : Nat :=
+  if moving && cap != 0 then min screen (max cap 100) else screen
+
+/-- The hold time (ms of the script clock): an animation that starts within this time counts
+as moving, so the host does not switch to the screen's zoom unit for a short pause. -/
+def holdMs : Int := 1000
+
+/-- Kind: definition. True when `running` (the reply's `nativeAnimation`: a value changes
+after this frame's time), or when the compositor's next start `next` (the reply's
+`compositorNextMs`) is at most `holdMs` after the frame's time `now` (`timelineMs`). -/
+def movingSoon (running : Bool) (next now : Option Int) : Bool :=
+  running || match next, now with
+    | some n, some t => decide (n - t ≤ holdMs)
+    | _, _ => false
+
+/-- Invariant. Says: the next zoom unit is never above the screen's own zoom unit.
+Does not say: that a host must draw at less than the screen's zoom unit, or that a lower zoom
+unit is faster on every device. -/
+theorem nextZoomUnit_le_screen (s c : Nat) (m : Bool) : nextZoomUnit s c m ≤ s := by
+  unfold nextZoomUnit
+  split <;> omega
+
+/-- Invariant. Says: when nothing moves, the next zoom unit is the screen's own, so a still
+picture is drawn at full resolution.
+Does not say: that a host draws a frame when nothing moves (the host's idle rule decides). -/
+theorem nextZoomUnit_still (s c : Nat) : nextZoomUnit s c false = s := by
+  simp [nextZoomUnit]
+
+/-- Invariant. Says: with cap 0 (the rule off) the next zoom unit is the screen's own.
+Does not say: that the rule is off by default; the host chooses the cap. -/
+theorem nextZoomUnit_off (s : Nat) (m : Bool) : nextZoomUnit s 0 m = s := by
+  simp [nextZoomUnit]
+
+/-- Invariant. Says: on a screen of at least one device pixel for each CSS pixel, the next
+zoom unit is at least 100, whatever the cap.
+Does not say: that 100 is a good cap, or anything of a screen below 100. -/
+theorem nextZoomUnit_ge (s c : Nat) (m : Bool) (h : 100 ≤ s) : 100 ≤ nextZoomUnit s c m := by
+  unfold nextZoomUnit
+  split <;> omega
+
+-- the hypothesis of `nextZoomUnit_ge` holds on a phone (rule 10 of the theorem record)
+example : 100 ≤ nextZoomUnit 300 50 true := nextZoomUnit_ge 300 50 true (by decide)
+
+#guard nextZoomUnit 300 200 true == 200
+#guard nextZoomUnit 300 200 false == 300
+#guard nextZoomUnit 300 0 true == 300
+#guard nextZoomUnit 200 300 true == 200
+#guard nextZoomUnit 300 50 true == 100
+#guard nextZoomUnit 300 100 true == 100
+#guard movingSoon true none none
+#guard !movingSoon false none (some 5000)
+#guard movingSoon false (some 6000) (some 5000)
+#guard !movingSoon false (some 6001) (some 5000)
+#guard movingSoon false (some 4000) (some 5000)
+#guard !movingSoon false (some 6000) none
+
+end Zoom
+
 end L4Factoidal.Rendering.Animation

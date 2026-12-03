@@ -4661,6 +4661,56 @@ private def withCompositorNext (next : Option Int) (answer : String × Array Byt
     else answer
   | none => answer
 
+/-- `nextZoomUnit`: the zoom unit the host draws its next frame at, present only when the
+request has `animationZoomUnit` (the iOS view host sends it; other hosts send nothing and get
+nothing new). `Rendering.Animation.Zoom.nextZoomUnit` of the request's `screenZoomUnit` (the
+screen's own zoom unit; absent or 0: this frame's `zoomUnit`), its `animationZoomUnit` (the cap
+while an animation runs; 0: no rule) and `Zoom.movingSoon` of `running` (the reply's
+`nativeAnimation`), `next` (the reply's `compositorNextMs`) and the request's `timelineMs`. -/
+def withNextZoomUnit (request : JSON.Json) (running : Bool) (next : Option Int)
+    (answer : String × Array ByteArray) : String × Array ByteArray :=
+  let (text, sections) := answer
+  match request.field? "animationZoomUnit" with
+  | some (.number c) =>
+    match c.toNat? with
+    | some cap =>
+      if !text.endsWith "}" then answer else
+      let screen := match request.field? "screenZoomUnit" with
+        | some (.number s) => match s.toNat? with
+          | some u => if u = 0 then zoomUnit request else u
+          | none => zoomUnit request
+        | _ => zoomUnit request
+      let now := match request.field? "timelineMs" with
+        | some (.number t) => t.toInt?
+        | _ => none
+      let unit := Rendering.Animation.Zoom.nextZoomUnit screen cap
+        (Rendering.Animation.Zoom.movingSoon running next now)
+      ((text.dropEnd 1).toString ++ ",\"nextZoomUnit\":" ++ toString unit ++ "}", sections)
+    | none => answer
+  | _ => answer
+
+private def zoomRequest (fields : List (String × JSON.Json)) : JSON.Json :=
+  .object ([("zoomUnit", .number "200"), ("timelineMs", .number "5000")] ++ fields)
+-- no `animationZoomUnit`: the reply does not change
+#guard (withNextZoomUnit (zoomRequest []) true none ("{\"a\":1}", #[])).1 == "{\"a\":1}"
+#guard (withNextZoomUnit (zoomRequest [("screenZoomUnit", .number "300")]) true none ("{\"a\":1}", #[])).1 ==
+  "{\"a\":1}"
+-- an animation runs: the cap; nothing moves: the screen's zoom unit
+#guard (withNextZoomUnit (zoomRequest [("screenZoomUnit", .number "300"), ("animationZoomUnit", .number "200")])
+  true none ("{\"a\":1}", #[])).1 == "{\"a\":1,\"nextZoomUnit\":200}"
+#guard (withNextZoomUnit (zoomRequest [("screenZoomUnit", .number "300"), ("animationZoomUnit", .number "200")])
+  false none ("{\"a\":1}", #[])).1 == "{\"a\":1,\"nextZoomUnit\":300}"
+-- an animation starts within 1,000 ms of `timelineMs`: the cap; later: the screen's
+#guard (withNextZoomUnit (zoomRequest [("screenZoomUnit", .number "300"), ("animationZoomUnit", .number "200")])
+  false (some 5900) ("{\"a\":1}", #[])).1 == "{\"a\":1,\"nextZoomUnit\":200}"
+#guard (withNextZoomUnit (zoomRequest [("screenZoomUnit", .number "300"), ("animationZoomUnit", .number "200")])
+  false (some 7000) ("{\"a\":1}", #[])).1 == "{\"a\":1,\"nextZoomUnit\":300}"
+-- the rule off (cap 0), and no `screenZoomUnit` (this frame's zoom unit)
+#guard (withNextZoomUnit (zoomRequest [("screenZoomUnit", .number "300"), ("animationZoomUnit", .number "0")])
+  true none ("{\"a\":1}", #[])).1 == "{\"a\":1,\"nextZoomUnit\":300}"
+#guard (withNextZoomUnit (zoomRequest [("animationZoomUnit", .number "200")])
+  false none ("{\"a\":1}", #[])).1 == "{\"a\":1,\"nextZoomUnit\":200}"
+
 def nativeLinkHit (frames : NativeLinkFrames) (request : JSON.Json) : String :=
   let point := fun key => match request.field? key with
     | some (.number n) => (Rendering.CSS.number n).toOption
@@ -5411,7 +5461,8 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       let (answer,sent) ← result
       if let some page := sent then
         modify fun e => {e with pagesSent := (page :: e.pagesSent.filter (·.1 != page.1)).take pagesSentSlots}
-      return withCompositorNext compositorNext <| withWants laid <| withDiagnostics request laid answer
+      return withNextZoomUnit request animating compositorNext <| withCompositorNext compositorNext <|
+        withWants laid <| withDiagnostics request laid answer
   -- The answer of the last frame when its inputs are these (`PlainKey`): the layout's own
   -- scene (no paint values; a number the engine gave), no marks.
   -- A wheel frame already needed the content height to clamp movement. An untouched
@@ -5450,7 +5501,8 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         let nativeLinks := e.nativeLinks.issue previous width height regions
         (nativeLinks.serial, {e with nativeLinks})
       pure (withNativeLinkFrame token answer)
-  return withNativeAnimation (request.field? "nativeAnimation" == some (.bool true))
+  return withNextZoomUnit request animating compositorNext <|
+    withNativeAnimation (request.field? "nativeAnimation" == some (.bool true))
       hasAnimations animating <| withCompositorNext compositorNext <|
     withNativeSplash (splashRequest.map (fun nodes => !nodes.isEmpty)) <|
     withScrollPosition scroll <| withWants laid <| withDiagnostics request laid answer
