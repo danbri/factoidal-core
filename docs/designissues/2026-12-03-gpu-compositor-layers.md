@@ -315,6 +315,42 @@ Answers for stage 1 and stage 2:
 - (e) For 83 ops the op section is 83 × 64 = 5,312 bytes, and the uniform buffer of the
   composite plan (128 floats for each op, section 9.9) is 83 × 512 = 42,496 bytes.
 
+### 8.1 Stage 1 raster rules (owner, 2026-12-03: "Just ship layers")
+
+Rules in `labs/demos/foafnaut/WebLayers.lean` (`frameOf`), commit b504e2869:
+
+1. A layer that does not move (no transform slot on it or on an ancestor; the root included) is
+   rastered at its own scale σ (`scaleOf` of its matrix), with the region it needs (its bounds
+   cut to the inverse viewport), and no margin. The raster is kept only at that scale
+   (`exact`). Root at scale 3: 1,208 × 2,336, 11.3 MB.
+2. A moving layer takes the first candidate that is under the layer cap (16 MiB) and the
+   texture dimension: (a) the scale step at or above σ with a margin of 256 target px around
+   the viewport, snapped outward to 64 raster px; (b) σ with the margin; (c) σ with no margin;
+   (d) 0.7072·σ with the margin; (e) 0.7072·σ with no margin. 0.7072 is the lowest scale that
+   `scaleValid` accepts at σ. A margin region is always cut to the layer bounds, so content
+   outside the viewport is not rastered.
+3. A raster is kept while the layout serial, the layer and the slice are the same, the host
+   has it, its region covers the needed region, and the scale is valid (exact, or σ in
+   [s/2, s·√2]). A translation inside the margin and a scale change inside that range make no
+   new raster.
+4. The page cap is 256 MB (`pageCap`).
+
+Cause of the stage 0 result and of the first stage 1 library (80eef816f): a moving layer that
+covers the viewport is 31 to 53 MB at its scale step with the margin (layers 1, 7 and 8 of the
+ident page, σ 1.2 and 14.8), so every frame with no new layout gave `raster-above-cap`.
+Measured on 80eef816f, ident page, 2600 frames, scale 3 and scale 2: 0 composite frames.
+
+Estimate for b504e2869 (simulation of rules 1 to 3 over a per-frame dump of the ident page at
+scale 3, `--layer-dump-every 1`; not the engine):
+
+| Window | Frames | New layout (fallback) | Above cap | Frames with no new raster | Textures held, max |
+|---|---|---|---|---|---|
+| 0 to 20 s | 1,250 | 214 | 0 | 766 | 221 MB |
+| 25 to 40 s | 937 | 3 | 0 | 872 | 97 MB |
+
+In 25 to 40 s the new rasters come from region misses only (62 frames): a moving layer leaves
+its margin. The page needs at most 221 MB of textures at scale 3, under the 256 MB cap.
+
 ## 9. Stage 1 wire contract (version `lean-composite-v1`)
 
 Status: this is the contract for stage 1. It was written before the stage 1 engine code, so that
