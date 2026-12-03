@@ -152,8 +152,9 @@ op).
 Bytes of a raster = width × height × 4. Cap for a page 64 MB; cap for a layer 16 MB, and never
 above the device's texture dimension. Above a cap the engine chooses: first a lower scale
 step while the layer moves; then the largest layers are drawn direct (the present shader into
-the frame, over the layer's bounds). Estimate for the ident page at scale 3, not measured: 25
-to 40 MB. Stage 0 gives the count.
+the frame, over the layer's bounds). The earlier estimate for the ident page at scale 3 (25 to
+40 MB) was wrong: stage 0 measured 0.50 to 0.56 GB for all rasters of a frame and 78.0 MB for
+the root (section 8). The root layer gets no margin.
 
 ### 3.6 Zoom (proposed)
 
@@ -244,7 +245,8 @@ Each has a proposed choice. None is an owner decision yet.
 
 ## 7. Not verified
 
-- The layer, slice, byte and raster numbers are estimates until stage 0 runs.
+- The layer, slice, byte and raster numbers of the ident page are measured on Linux (section
+  8); the cause of the 5 new rasters for each frame is not measured yet.
 - The GPU cost of a composite pass on the phone, and the cost for each pixel of a layer raster
   with the shader that has no group stack.
 - Whether the SVG viewport puts a `.clipped` node around all layers of the ident page.
@@ -253,6 +255,65 @@ Each has a proposed choice. None is an owner decision yet.
 - That `nodeAt` gets `timelineMs` from the host.
 - The first frame rasters every layer: an estimate of 300 to 450 ms of GPU time at 44 ns for
   each pixel. Not measured; a later stage can spread the rasters over frames.
+
+## 8. Stage 0 result (measured 2026-12-03, Linux, engine of commit 11d47a7e4)
+
+All numbers in this section are measured, except where a line says "estimate". Engine:
+`build-web-render.sh --native` of commit 11d47a7e4 (the layer counter with a 25% margin on
+every raster, the root included).
+
+Ident page. Command:
+`python3 tools/ios/replay-frame-loop.py --lib labs/demos/foafnaut/.build/web-render/engines/libweb-render.so
+--html tools/ios/pages/foafnaut-ident-sound-noconv.html --points 402x778 --scale 3 --step 16
+--frames 4100 --host-rule phone --compositor yes --layer-count --layer-summary <file>`
+(65.6 s of the timeline, 4,100 render calls).
+
+- Layers 120 to 132; pass-throughs 37 to 49; slices 87; deepest nesting 7; 1 top layer, under
+  one axis-aligned clip; 0 isolation groups; 0 clips that are not axis-aligned.
+- Composite ops for each frame: 83 to 87 (median 83). Count time (`layerCountMs`) median
+  5.6 ms on this machine.
+- Animated values that are not slots: up to 20, all `opacity`. Frames with a new layout: 222
+  of 4,100; frames with the fallback "non-slot value changed": 204.
+- Every frame (4,100 of 4,100) falls back with "raster above the cap". At scale 3: the root
+  raster is 78.0 MB; 8 rasters of a frame are above the 16 MB cap; the largest dimension is
+  7,354 px; all rasters of a frame together are 0.50 to 0.56 GB (peak 1.12 GB).
+- Frames 1,000 to 4,100: 35 rasters kept and 5 new for each frame (median); new pixels
+  5,313,847 for each frame (median). A full frame at scale 3 is 1,206 × 2,334 = 2,814,804 px.
+  So, as counted, the layer plan rasters 1.9 times the pixels of today's full frame on each
+  frame. It removes no raster work on the ident page in this state.
+
+Causes, from the code (estimates, not measured one by one):
+
+1. The root raster. `scaleStep` takes the smallest step at or above the scale, so a raster can
+   be up to 2 times the scale in each axis (4 times the bytes); and the root got the 25%
+   margin (2.25 times the bytes). 78.0 MB / 2.25 = 34.7 MB without the margin (estimate). The
+   root layer does not move, so it gets no margin now (WebLayerCount, after 11d47a7e4). It is
+   still above 16 MB on the ident page until the root raster is made at its own scale, not at
+   a step: a decision for stage 1 (section 6, decision 4: the enlargement rule is for moving
+   layers).
+2. Large layer bounds. Layers whose content is far outside the viewport give regions of up to
+   7,354 px (the 25% margin is in the layer's own units after the inverse transform).
+3. 5 new rasters for each frame. The counter now writes the reason for each new raster
+   (`newWhy`: none held, new serial, scale, region) and the first 8 of a frame (`newList`).
+   The next run gives the cause.
+
+css-finite fixture (`python3 tools/ios/test_layer_count.py`, the same engine): 140 render
+frames, 2 layers, 0 pass-throughs, 4 slices, 2 axis-aligned clips, 0 isolation groups; 51
+frames with a new layout (the opacity animation is not a slot); root raster at scale 3 25.9 MB
+with the margin, 11.5 MB without it (estimate: 25.9 / 2.25). The 3 failures of that test are
+the root cap; the test is unchanged, because its expected values describe the root without
+a margin.
+
+Answers for stage 1 and stage 2:
+
+- (a) Isolation groups are not needed on the ident page (0 in all frames).
+- (b) The one clip is axis-aligned: the scissor of the composite op is enough.
+- (c) The cap decides the result. Without a change to the root scale and to the bounds of
+  layers outside the viewport, stage 1 falls back on every frame of the ident page.
+- (d) Opacity is the only animated value that is not a slot (up to 20 values). Stage 1 leaves
+  it out; the opacity slot is on branch `wip/opacity-slot`.
+- (e) For 83 ops the op section is 83 × 64 = 5,312 bytes, and the uniform buffer of the
+  composite plan (128 floats for each op, section 9.9) is 83 × 512 = 42,496 bytes.
 
 ## 9. Stage 1 wire contract (version `lean-composite-v1`)
 
