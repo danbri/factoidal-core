@@ -1901,6 +1901,10 @@ mod layers_run {
             .map(|s| s.trim().parse::<f64>().map(|x| (x * 1000.0).round() as u64))
             .collect::<std::result::Result<_, _>>()?;
         let out = env("FOAFNAUT_LAYERS_OUT");
+        // FOAFNAUT_LAYERS_DUMP_AT: times in ms (multiples of the step) at which to print the
+        // `layerCount` answer with `layerDump`
+        let dump_at: Vec<u64> = env("FOAFNAUT_LAYERS_DUMP_AT").unwrap_or_default()
+            .split(',').filter(|s| !s.is_empty()).map(str::parse).collect::<std::result::Result<_, _>>()?;
         if let Some(dir) = &out {
             std::fs::create_dir_all(dir)?;
         }
@@ -1960,6 +1964,16 @@ mod layers_run {
                 request["layerLimits"] = json!({"textureDimension": device_limits.texture_dimension});
             } else {
                 request["compositeLayers"] = json!(0);
+            }
+            if dump_at.contains(&t) {
+                // the stage 0 count of the same frame, with its per-layer dump (why a frame falls back)
+                let mut count = layered.request(t, zoom);
+                count["op"] = json!("layerCount");
+                count["layerDump"] = json!(true);
+                count["layerScales"] = json!([f64::from(zoom) / 100.0]);
+                count["layerLimits"] = json!({"textureDimension": device_limits.texture_dimension});
+                let answer = layered.session.call(&html, &count, size)?;
+                println!("{}", json!({"dumpMs": t, "layerCount": answer}));
             }
             let packet = layered.session.call_bin(&html, &request, size)?;
             let (head, sections) = split(&packet)?;
