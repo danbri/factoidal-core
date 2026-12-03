@@ -141,10 +141,28 @@ lab_module_current(){
     [ -e "$LAB/$inc" ] && [ "$olean" -nt "$LAB/$inc" ] || return 1
   done < <(grep -o -E 'include_(str|bytes) "[^"]*"' "$src" | sed -e 's/^[^"]*"//' -e 's/"$//')
   [ "$calls" = "$paths" ] || return 1
+  # The formal tree: when its fingerprint (below) equals that of the last complete pass, no formal
+  # .olean changed its bytes, so file times of the formal tree are not read.
+  [ "$FORMAL_SAME" = 1 ] && return 0
   # .trace too: a module that Lake restores from its artifact cache (tools/lean-shared-cache.sh)
   # is a hard link that keeps the time of its first build, so only its new .trace is newer.
   [ -z "$(find "$PROJECT/.lake/build/lib/lean" \( -name '*.olean' -o -name '*.trace' \) -newer "$olean" -print -quit)" ]
 }
+# The formal tree's fingerprint (formal-fingerprint.py): the SHA-256 of the content hashes that Lake
+# writes beside each .olean (`.olean.hash`). It is recorded after each complete pass of the lab
+# modules (formal-fingerprint.txt). When it is equal at the next LAB_SKIP=1 run, the formal tree has
+# the same .olean bytes as when the lab modules were last compiled, whatever the file times.
+# Reason: on 2026-12-03 the first build with the cache settings in a tree built without them wrote
+# 14 formal .trace files again, and the time rule then compiled every lab module again (1,568 s
+# build). A changed .olean changes the fingerprint, and the time rule then decides, as before
+# (tools/test_lab_formal_fingerprint.sh shows both cases). `none` (an .olean with no .hash): the time rule.
+FORMAL_FP=$(python3 "$LAB/formal-fingerprint.py" "$PROJECT/.lake/build/lib/lean")
+FORMAL_SAME=0
+if [ "$LAB_SKIP" = 1 ] && [ "$FORMAL_FP" != none ] && [ -f "$BUILD/formal-fingerprint.txt" ] && [ "$(cat "$BUILD/formal-fingerprint.txt")" = "$FORMAL_FP" ]; then
+  FORMAL_SAME=1
+fi
+[ "$LAB_SKIP" = 1 ] && echo "LAB_SKIP: formal tree fingerprint ${FORMAL_FP:0:16} $([ "$FORMAL_SAME" = 1 ] && echo 'equal to the last complete pass: formal file times not read' || echo 'not recorded or changed: file-time rule')"
+rm -f "$BUILD/formal-fingerprint.txt"
 LAB_SKIPPED=0
 for module in "${LAB_MODULES[@]}"; do
   if [ "$LAB_SKIP" = 1 ] && [ "$LAB_REBUILD" = 0 ] && lab_module_current "$module"; then
@@ -157,6 +175,8 @@ for module in "${LAB_MODULES[@]}"; do
   printf 'LEAN %s %s\n' "$module" "$(date -u)"
   lean -R "$LAB" -o "$BUILD/olean/$module.olean" -c "$BUILD/ir/$module.c" "$LAB/$module.lean"
 done
+# Every lab module is now compiled against this formal tree (or was, and was not out of date).
+[ "$FORMAL_FP" = none ] || printf '%s\n' "$FORMAL_FP" > "$BUILD/formal-fingerprint.txt"
 # Lean hygiene ratchet (issue 390; docs/designissues/2026-11-11-lean-hygiene-ratchet.md).
 # LabHygiene.lean counts the unsafe, implemented_by, partial def, extern and opaque
 # declarations Lean recorded for these modules and the L4Factoidal modules they import;
