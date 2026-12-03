@@ -626,6 +626,15 @@ uint32_t l4_sink_write_f64(l4_sink *s, const double *interleaved, size_t n_value
   if (n_values == 0 || n_values % ch != 0) return 0;
   size_t k = n_values / ch;
   if (k > s->ring.capacity) return 0;
+#if defined(__APPLE__) && !defined(__EMSCRIPTEN__)
+  /* The writer is the render task (a dedicated Lean task, one thread for each run). On the
+   * iPhone it ran in the default class (writer_qos 21, phone build 7, 2026-12-03), where the
+   * scheduler may put it on an efficiency core: quantum median 1.84 to 2.27 ms at scale 3, 85%
+   * of real time. A device sink raises the writer to the user-interactive class at its first
+   * write; the thread ends with the run. The null and file sinks keep the class they have. */
+  if (s->kind == SINK_COREAUDIO && qos_class_self() != QOS_CLASS_USER_INTERACTIVE)
+    (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
   uint32_t taken = l4_ring_write_f64(&s->ring, interleaved, (uint32_t)k);
 #if defined(__APPLE__) && !defined(__EMSCRIPTEN__)
   atomic_store_explicit(&s->writer_qos, (int)qos_class_self(), memory_order_relaxed);
