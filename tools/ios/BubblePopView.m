@@ -1,6 +1,7 @@
 #import "BubblePopView.h"
 #import "BubblePopStart.h"
 #import "BubblePopTrace.h"
+#import "BubblePopMemory.h"
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/QuartzCore.h>
 #import <Metal/Metal.h>
@@ -206,9 +207,17 @@ static NSString *const kTraceKey = @"BubblePopTrace";
 static NSString *const kSnapshotAtKey = @"BubblePopSnapshotAt";
 
 // The number of values of bpk_view_layer_stats, and their indexes.
-enum { kLayerStats = 11, kLayerComposite = 0, kLayerSame = 1, kLayerFallback = 2, kLayerRasters = 3,
+enum { kLayerStats = 14, kLayerComposite = 0, kLayerSame = 1, kLayerFallback = 2, kLayerRasters = 3,
     kLayerRasterPx = 4, kLayerTextureBytes = 5, kLayerOps = 6, kLayerGpuRaster = 8,
-    kLayerGpuComposite = 9, kLayerErrors = 10 };
+    kLayerGpuComposite = 9, kLayerErrors = 10, kLayerTexturesCreated = 11, kLayerPoolReuses = 12,
+    kLayerPoolBytes = 13 };
+
+// The launch argument -BubblePopMemoryOwners 1: each record gets "memoryOwners", the resident
+// memory of the process by owner (BubblePopMemoryOwners in BubblePopMemory.h: leanHeap, malloc,
+// gpuMapped, coreAnimation, audio, stacks, imageData, other, mappedMb) and "unmappedMb", the part
+// of footprintMb that no region holds (mostly GPU memory). Off by default: the walk reads every
+// region of the task once for each record.
+static NSString *const kMemoryOwnersKey = @"BubblePopMemoryOwners";
 
 @implementation BubblePopView {
     ViewHost *_host;
@@ -279,6 +288,7 @@ enum { kLayerStats = 11, kLayerComposite = 0, kLayerSame = 1, kLayerFallback = 2
     BOOL _reportedView;
     // kTraceKey is 1; the number of the next traced frame; the wall time at init.
     BOOL _trace;
+    BOOL _memoryOwners;
     unsigned long _traceFrame;
     CFTimeInterval _wallStart;
     // The snapshot times (kSnapshotAtKey, or kBubblePopSnapshotDefaultMs), the index of the next,
@@ -742,6 +752,8 @@ static NSArray<NSDictionary *> *parseTouchScript(NSString *spec, NSString **erro
     NSDictionary *args = [NSUserDefaults.standardUserDefaults volatileDomainForName:NSArgumentDomain];
     id trace = args[kTraceKey];
     _trace = [trace respondsToSelector:@selector(integerValue)] && [trace integerValue] == 1;
+    id owners = args[kMemoryOwnersKey];
+    _memoryOwners = [owners respondsToSelector:@selector(integerValue)] && [owners integerValue] == 1;
     if (_trace) fprintf(stderr, "{\"bubblepopTrace\":{\"on\":true}}\n");
     _snapshotTimes = @[@(kBubblePopSnapshotDefaultMs)];
     id spec = args[kSnapshotAtKey];
@@ -1207,7 +1219,8 @@ static double layerDelta(const double *now, const double *base, int index) {
 /// (counts in the period); fallbackReasons (counts by reason in the period, only when there are
 /// some); textureBytes (held at the end of the period) and textureBytesPeak; compositeOpsMean (ops
 /// for each composite frame) and compositeOpsMax; gpuRasterMs and gpuCompositeMs (the last GPU
-/// timer sample, -1 for none).
+/// timer sample, -1 for none); texturesCreated and poolReuses (counts in the period: raster
+/// textures made new, and taken from the texture pool) and poolBytes (held by the pool at the end).
 - (void)addLayersTo:(NSMutableDictionary *)fields {
     if (!_layers) return;
     const double *now = _layerNow, *base = _layerBase;
@@ -1225,6 +1238,9 @@ static double layerDelta(const double *now, const double *base, int index) {
     fields[@"compositeOpsMax"] = @(_layerOpsMax);
     fields[@"gpuRasterMs"] = @(round(now[kLayerGpuRaster] * 1000.0) / 1000.0);
     fields[@"gpuCompositeMs"] = @(round(now[kLayerGpuComposite] * 1000.0) / 1000.0);
+    fields[@"texturesCreated"] = @(layerDelta(now, base, kLayerTexturesCreated));
+    fields[@"poolReuses"] = @(layerDelta(now, base, kLayerPoolReuses));
+    fields[@"poolBytes"] = @(now[kLayerPoolBytes]);
     NSDictionary<NSString *, NSNumber *> *reasons = [self layerReasons];
     NSMutableDictionary *changed = [NSMutableDictionary dictionary];
     for (NSString *reason in reasons) {
@@ -1519,6 +1535,15 @@ static double median(double *values, int count) {
     // The fields that a record has only in some runs, after frameLatency.
     NSMutableDictionary *more = [NSMutableDictionary dictionary];
     addMemory(more);
+    if (_memoryOwners) {
+        NSDictionary<NSString *, NSNumber *> *owners = BubblePopMemoryOwners();
+        if (owners) {
+            more[@"memoryOwners"] = owners;
+            if (more[@"footprintMb"])
+                more[@"unmappedMb"] = @(round(([more[@"footprintMb"] doubleValue] -
+                    owners[@"mappedMb"].doubleValue) * 10.0) / 10.0);
+        }
+    }
     if (_statFrameClass.count) more[@"frameClass"] = [_statFrameClass copy];
     [self addSoundTo:more width:width height:height];
     [self addLayersTo:more];

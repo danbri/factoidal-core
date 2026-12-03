@@ -2,6 +2,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #ifdef BUBBLEPOP_VIEW_PROBE
 #import "BubblePopView.h"
+#import "BubblePopMemory.h"
 #endif
 
 @interface ProbeAppDelegate : UIResponder <UIApplicationDelegate>
@@ -86,6 +87,8 @@
 @end
 
 int main(int argc, char *argv[]) {
+    // Before the engine allocates: mimalloc's regions get their own tag (BubblePopMemory.h).
+    BubblePopTagMimallocMemory();
     @autoreleasepool {
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(ProbeAppDelegate.class));
     }
