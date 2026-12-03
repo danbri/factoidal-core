@@ -58,23 +58,6 @@ its region in raster pixels (record section 8.1). Fitted on one page: the margin
 simulation of the ident page (`tools/ios/pages/foafnaut-ident-sound-noconv.html`, record section
 8.3); no other page has been measured. -/
 def marginPx : Float := 256
-
-/-- The key of an op's viewport window in `State.views`. -/
-def viewKey (name : String) (slice : Nat) : String := name ++ "#" ++ toString slice
-
-/-- Record section 8.3, margin rule: the margin of a moving layer's new raster, in target pixels,
-is `marginPx` or 4 times the motion of the viewport window in the layer since the last composite
-frame (the largest move of a side, in target pixels at scale `σ`), whichever is larger. The
-candidates of section 8.1 then cut a raster above the layer cap.
-Says: a window that moved by `d` target px gets a margin of at least `4 d`. Does not say: that
-the next frames stay inside it (a motion that speeds up can leave it). -/
-def marginOf (prev : Option WebHit.Bounds) (view : WebHit.Bounds) (σ : Float) : Float :=
-  match prev with
-  | none => marginPx
-  | some (a0, b0, a1, b1) =>
-    let (x0, y0, x1, y1) := view
-    let d := max (max (a0 - x0).abs (b0 - y0).abs) (max (a1 - x1).abs (b1 - y1).abs)
-    max marginPx (4 * d * σ)
 def gridPx : Float := 64
 
 /-- The composite shader of contract section 9.6. -/
@@ -142,9 +125,6 @@ structure State where
   lastSerial : Option Nat := none
   /-- The composite section, width and height of the last composite frame. -/
   lastFrame : Option (ByteArray × Nat × Nat) := none
-  /-- The viewport window of the last composite frame in each op's content units, by layer name
-  and slice (`viewKey`): the motion of the window gives the margin of a new raster (section 8.3). -/
-  views : Std.TreeMap String WebHit.Bounds := {}
   /-- The layers whose raster the host refused (`compositeRefused`), with the layout serial;
   cleared by a new serial (record section 8.5). -/
   refused : List (Nat × Nat) := []
@@ -384,7 +364,6 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
   let mut nextId := st.nextId
   let mut planned : Array Planned := #[]
   let mut aboveCap := false
-  let mut views : Std.TreeMap String WebHit.Bounds := {}
   for op in plan.ops do
     let some sb := sliceBounds lt op.start op.count | continue
     let some inv := WebLayerCount.inverse op.matrix | continue
@@ -393,9 +372,6 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
     let scissor := scissorOf lt plan input.width input.height op.layer
     if scissor.any (fun (a,b,c,d) => a ≥ c || b ≥ d) then continue
     let σ := scaleOf op.matrix
-    let key := viewKey (((lt.layers[op.layer]?).map (·.id.name)).getD "") op.start
-    let margin := marginOf (st.views.get? key) view σ
-    views := views.insert key view
     -- a layer with an animated transform (a slot) moves; every other layer, the root included,
     -- keeps its matrix while the layout is the same
     let moves := movesOf lt ix op.layer
@@ -422,7 +398,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
       -- the window it needs; a moving layer at a scale step, with a margin of `marginPx` target
       -- pixels around the viewport, snapped outward to `gridPx` raster pixels, cut to its bounds
       let step := if moves then scaleStep input.deviceScale σ else 0
-      let wide := WebHit.Bounds.through inv (-margin, -margin, W + margin, H + margin)
+      let wide := WebHit.Bounds.through inv (-marginPx, -marginPx, W + marginPx, H + marginPx)
       let wideR := (WebLayerCount.intersect sb wide).getD needed
       let snapAt := fun (scale : Float) =>
         let g := gridPx / scale
@@ -506,7 +482,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
     ",\"release\":" ++ (JSON.Json.array (release.map fun i => .number (toString i))).toString ++
     ",\"compositeSection\":" ++ num sections.size ++ ",\"compositeOps\":" ++ num planned.size ++
     ",\"compositeSame\":" ++ toString same ++ ",\"compositePolicy\":\"" ++ pol.name ++ "\"" ++ ",\"shaderVersion\":" ++ num shaderVersion ++ shaders ++ "}"
-  let st := {st with nextId, held := kept ++ made, lastFrame := some (opsBytes, input.width, input.height), views}
+  let st := {st with nextId, held := kept ++ made, lastFrame := some (opsBytes, input.width, input.height)}
   return (.composite (head, sections.push opsBytes), st)
 
 end WebLayers
