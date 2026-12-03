@@ -1,0 +1,54 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>paint-only writes and geometry reads</title>
+<!-- Fixture of the paint-only reads (Page.Host.paintKept, docs/designissues/2026-12-03-css-compositor.md):
+     a script reads the box of each element and then writes its inline transform and opacity, as the
+     eyes of the ident page do (gaze), and reads the boxes of the written elements, their ancestors
+     and their descendants after the writes. tools/ios/paint-write-reads.py runs it and compares the
+     logged boxes of two engine builds; the boxes must be the same, with fewer layouts. -->
+<style>
+body{margin:0;font:12px sans-serif}
+.box{position:absolute;width:40px;height:30px;background:#c33}
+.track{transition:transform .2s ease-out}
+</style></head>
+<body>
+<div id="a" class="box" style="left:10px;top:10px"></div>
+<div id="b" class="box" style="left:80px;top:10px"><div id="b1" style="width:10px;height:10px;background:#00f"></div></div>
+<div id="c" class="box" style="left:150px;top:10px;color:red"></div>
+<div id="d" style="position:absolute;left:220px;top:10px;width:50px;height:40px;overflow:hidden"><div id="d1" class="box" style="left:0;top:0"></div></div>
+<svg id="s" width="300" height="200" style="position:absolute;left:0;top:100px">
+  <g id="g1" transform="translate(50,50)"><g class="track" id="t1"><circle r="20"/></g></g>
+  <g id="g2" transform="translate(150,50)"><g class="track" id="t2"><circle r="20"/></g></g>
+  <g id="g3" transform="translate(250,50)"><g id="t3"><rect x="-10" y="-10" width="20" height="20"/></g></g>
+</svg>
+<script>
+function r(e) {
+  var b = e.getBoundingClientRect();
+  return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v * 100) / 100; }).join(',');
+}
+var ids = ['a', 'b', 'b1', 'c', 'd', 'd1', 's', 'g1', 't1', 'g2', 't2', 'g3', 't3'];
+function dump(tag) {
+  var o = [];
+  for (var i = 0; i < ids.length; i++) o.push(ids[i] + '=' + r(document.getElementById(ids[i])));
+  o.push('dscroll=' + document.getElementById('d').scrollWidth + 'x' + document.getElementById('d').scrollHeight);
+  console.log(tag + ' ' + o.join(' '));
+}
+// the gaze pattern: the box of each element, then its inline transform and opacity
+function step(k) {
+  var els = ['t1', 't2', 't3', 'a', 'b', 'd1'], out = [];
+  for (var i = 0; i < els.length; i++) {
+    var e = document.getElementById(els[i]);
+    out.push(els[i] + '=' + r(e));
+    e.style.transform = 'translate(' + (k * 3 + i) + 'px,' + (k * 2) + 'px)';
+    e.style.opacity = k % 2 ? '0.5' : '1';
+  }
+  console.log('step' + k + ' ' + out.join(' '));
+  dump('after' + k);
+}
+dump('start');
+for (var k = 1; k <= 3; k++) step(k);
+// writes that are not paint-only, each followed by the reads
+document.getElementById('c').style.color = 'blue'; dump('colour');
+document.getElementById('c').style.left = '170px'; dump('left');
+document.getElementById('a').style.transform = 'none'; document.getElementById('a').style.width = '60px'; dump('width');
+</script>
+</body></html>
