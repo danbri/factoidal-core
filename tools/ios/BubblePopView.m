@@ -137,6 +137,15 @@ static NSString *const kFrameStatsKey = @"BubblePopFrameStats";
 // compositeLayers 1, compositeHave, compositeShaders and layerLimits (the view host adds them), and
 // the one-second record gets the layer fields (addLayersTo:). Without it nothing changes.
 static NSString *const kLayersKey = @"BubblePopLayers";
+
+// The launch argument -BubblePopTaps "X,Y@MS;X1,Y1>X2,Y2@MS+DUR": scripted taps and drags, sent
+// as the touches of touchesBegan/Moved/Ended are sent (pointer:phase:at:), MS after the script
+// session starts. Read from the launch arguments only (NSArgumentDomain), never from stored
+// defaults, so an old run cannot leave taps behind. Grammar, limits and event times: tools/ios/
+// touch_script.py and its tests (test_touch_script.py); parseTouchScript is the same parser.
+static NSString *const kTapsKey = @"BubblePopTaps";
+enum { kTapMs = 80, kMoveMs = 16, kTapsMaxItems = 64 };
+static const long long kTapsMaxCoord = 100000, kTapsMaxAtMs = 3600000, kTapsMaxDragMs = 60000;
 // The number of values of bpk_view_layer_stats, and their indexes.
 enum { kLayerStats = 11, kLayerComposite = 0, kLayerSame = 1, kLayerFallback = 2, kLayerRasters = 3,
     kLayerRasterPx = 4, kLayerTextureBytes = 5, kLayerOps = 6, kLayerGpuRaster = 8,
@@ -198,6 +207,10 @@ enum { kLayerStats = 11, kLayerComposite = 0, kLayerSame = 1, kLayerFallback = 2
     // The touch that is down, as a WebDriver pointer input source of the page (Lean does the hit
     // test and decides user activation: WebScripts.performInput).
     BOOL _pointerDown;
+    // The events of kTapsKey ({ms, phase, x, y}, sorted), nil without the argument or after a
+    // refusal; _scriptedTouch is YES while one of them is sent (reportTouch adds "scripted").
+    NSArray<NSDictionary *> *_touchScript;
+    BOOL _scriptedTouch;
     BOOL _reportedView;
     BOOL _snapshotTaken;
     // The test option kGpuLoopKey in seconds (0: off), and whether the loop has started.
@@ -288,6 +301,7 @@ static void prepareAudio(void) {
             _layerNow[kLayerGpuRaster] = _layerNow[kLayerGpuComposite] = -1;
             _layerReasonsBase = @{};
         }
+        [self readTouchScript];
         double loopAfter = [NSUserDefaults.standardUserDefaults doubleForKey:kGpuLoopKey];
         _gpuLoopAfter = isfinite(loopAfter) && loopAfter > 0 ? loopAfter : 0;
         [self updateTestLabel];
@@ -506,6 +520,7 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
         line[@"reply"] = @"none";
     } else {
         line[@"keys"] = [turn.allKeys sortedArrayUsingSelector:@selector(compare:)];
+        if (_scriptedTouch) line[@"scripted"] = @YES;
         for (NSString *key in @[@"error", @"inputError", @"errors", @"logs", @"clickDefault",
                                 @"clickHref", @"changed", @"nextWake", @"layouts"])
             if (turn[key]) line[key] = turn[key];
@@ -513,6 +528,133 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
     }
     NSString *text = jsonString(line);
     fprintf(stderr, "%s\n", text ? text.UTF8String : "{\"bubblepopTouch\":\"unencodable\"}");
+}
+
+/// An integer without sign of at most 7 ASCII digits, at most `limit`; -1 otherwise.
+static long long tapsNumber(NSString *text, long long limit) {
+    if (text.length == 0 || text.length > 7) return -1;
+    long long value = 0;
+    for (NSUInteger i = 0; i < text.length; i++) {
+        unichar c = [text characterAtIndex:i];
+        if (c < '0' || c > '9') return -1;
+        value = value * 10 + (c - '0');
+    }
+    return value <= limit ? value : -1;
+}
+
+/// "X,Y" as two coordinates; NO when it is not that.
+static BOOL tapsPoint(NSString *text, long long *x, long long *y) {
+    NSArray<NSString *> *parts = [text componentsSeparatedByString:@","];
+    if (parts.count != 2) return NO;
+    *x = tapsNumber(parts[0], kTapsMaxCoord);
+    *y = tapsNumber(parts[1], kTapsMaxCoord);
+    return *x >= 0 && *y >= 0;
+}
+
+static NSDictionary *tapsEvent(long long ms, NSString *phase, long long x, long long y) {
+    return @{@"ms": @(ms), @"phase": phase, @"x": @(x), @"y": @(y)};
+}
+
+/// The events of a kTapsKey text, sorted by time (equal times keep the order of the text), or nil
+/// with *error set and *taps, *drags undefined. The grammar of tools/ios/touch_script.py.
+static NSArray<NSDictionary *> *parseTouchScript(NSString *spec, NSString **error, long *taps,
+                                                 long *drags) {
+    NSArray<NSString *> *items = [spec componentsSeparatedByString:@";"];
+    if (items.count > kTapsMaxItems) { *error = @"more than 64 items"; return nil; }
+    NSMutableArray<NSDictionary *> *events = [NSMutableArray array];
+    *taps = 0; *drags = 0;
+    NSCharacterSet *space = NSCharacterSet.whitespaceCharacterSet;
+    for (NSUInteger index = 0; index < items.count; index++) {
+        NSString *item = [items[index] stringByTrimmingCharactersInSet:space];
+        NSArray<NSString *> *at = [item componentsSeparatedByString:@"@"];
+        NSString *why = nil;
+        if (item.length == 0) why = @"empty item";
+        else if (at.count != 2) why = @"no single '@'";
+        else if ([at[0] containsString:@">"]) {
+            NSArray<NSString *> *ends = [at[0] componentsSeparatedByString:@">"];
+            NSArray<NSString *> *when = [at[1] componentsSeparatedByString:@"+"];
+            long long x1, y1, x2, y2;
+            long long ms = when.count == 2 ? tapsNumber(when[0], kTapsMaxAtMs) : -1;
+            long long dur = when.count == 2 ? tapsNumber(when[1], kTapsMaxDragMs) : -1;
+            if (ends.count != 2 || when.count != 2) why = @"a drag is X1,Y1>X2,Y2@MS+DUR";
+            else if (!tapsPoint(ends[0], &x1, &y1) || !tapsPoint(ends[1], &x2, &y2)) why = @"a point is not X,Y";
+            else if (ms < 0 || dur < 0) why = @"MS or DUR is not an integer without sign under its limit";
+            else if (dur == 0) why = @"DUR is 0";
+            else {
+                [events addObject:tapsEvent(ms, @"down", x1, y1)];
+                for (long long t = kMoveMs; t < dur; t += kMoveMs)
+                    [events addObject:tapsEvent(ms + t, @"move",
+                        x1 + (long long)floor((double)(x2 - x1) * (double)t / (double)dur),
+                        y1 + (long long)floor((double)(y2 - y1) * (double)t / (double)dur))];
+                [events addObject:tapsEvent(ms + dur, @"up", x2, y2)];
+                (*drags)++;
+            }
+        } else {
+            long long x, y;
+            long long ms = [at[1] containsString:@"+"] ? -2 : tapsNumber(at[1], kTapsMaxAtMs);
+            if (ms == -2) why = @"a tap is X,Y@MS";
+            else if (!tapsPoint(at[0], &x, &y)) why = @"a point is not X,Y";
+            else if (ms < 0) why = @"MS is not an integer without sign under its limit";
+            else {
+                [events addObject:tapsEvent(ms, @"down", x, y)];
+                [events addObject:tapsEvent(ms + kTapMs, @"up", x, y)];
+                (*taps)++;
+            }
+        }
+        if (why) {
+            *error = [NSString stringWithFormat:@"item %lu (%@): %@", (unsigned long)(index + 1), item, why];
+            return nil;
+        }
+    }
+    // A stable sort by time: NSSortStable keeps the order of the text for equal times.
+    return [events sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(id a, id b) {
+        return [a[@"ms"] compare:b[@"ms"]];
+    }];
+}
+
+/// Reads kTapsKey from the launch arguments only. A refused text gives one console line and no
+/// event; an accepted one gives the start line {"bubblepopTaps":{"taps","drags","events","lastMs"}}.
+- (void)readTouchScript {
+    id spec = [[NSUserDefaults.standardUserDefaults volatileDomainForName:NSArgumentDomain] objectForKey:kTapsKey];
+    if (!spec) return;
+    NSString *error = nil;
+    long taps = 0, drags = 0;
+    NSArray *events = [spec isKindOfClass:NSString.class]
+        ? parseTouchScript(spec, &error, &taps, &drags) : nil;
+    if (!events) {
+        NSString *line = jsonString(@{@"bubblepopTaps": @{@"refused": error ?: @"not a text",
+            @"spec": [spec isKindOfClass:NSString.class] ? spec : @""}});
+        fprintf(stderr, "%s\n", line ? line.UTF8String : "{\"bubblepopTaps\":{\"refused\":\"unencodable\"}}");
+        fflush(stderr);
+        return;
+    }
+    _touchScript = events;
+    NSString *line = jsonString(@{@"bubblepopTaps": @{@"taps": @(taps), @"drags": @(drags),
+        @"events": @(events.count), @"lastMs": events.lastObject[@"ms"] ?: @0}});
+    if (line) fprintf(stderr, "%s\n", line.UTF8String);
+    fflush(stderr);
+}
+
+/// Schedules the events of kTapsKey on the main queue, MS after now (the script session start).
+- (void)scheduleTouchScript {
+    if (!_touchScript || !_scriptSession) return;
+    NSArray<NSDictionary *> *events = _touchScript;
+    _touchScript = nil;
+    __weak BubblePopView *weakSelf = self;
+    for (NSDictionary *e in events) {
+        dispatch_time_t when = dispatch_time(DISPATCH_TIME_NOW, (int64_t)([e[@"ms"] longLongValue] * NSEC_PER_MSEC));
+        dispatch_after(when, dispatch_get_main_queue(), ^{ [weakSelf scriptedTouch:e]; });
+    }
+}
+
+/// One event of kTapsKey, sent as touchesBegan/Moved/Ended send a touch.
+- (void)scriptedTouch:(NSDictionary *)e {
+    NSString *phase = e[@"phase"];
+    NSArray *steps = [phase isEqualToString:@"down"] ? @[@{@"type": @"pointerDown", @"button": @0}]
+        : [phase isEqualToString:@"up"] ? @[@{@"type": @"pointerUp", @"button": @0}] : @[];
+    _scriptedTouch = YES;
+    [self pointer:steps phase:phase at:CGPointMake([e[@"x"] doubleValue], [e[@"y"] doubleValue])];
+    _scriptedTouch = NO;
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -555,6 +697,7 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
             @"dangerouslyPermitAudio": @YES}
             html:_document width:width height:height];
         if ([start[@"session"] isKindOfClass:NSNumber.class]) _scriptSession = start[@"session"];
+        [self scheduleTouchScript];
         if ([start[@"commands"] isKindOfClass:NSArray.class]) _commands = start[@"commands"];
         if ([start[@"clock"] isKindOfClass:NSNumber.class]) _scriptClock = [start[@"clock"] unsignedLongLongValue];
         _scriptInitialClock = _scriptClock;

@@ -6,7 +6,11 @@ touch source 'touch1'. touchesEnded: pointerMove + pointerUp. Each turn's reply 
 (nextWake, clock, animated, commands, logs). Frames: presentation turn when the clock reaches nextWake,
 then a binary render. Optional --png FRAME writes a CPU render of that frame.
 
-usage: VW=1206 VH=2334 FOAFNAUT_AUDIO_SINK=wav:out.wav touch-replay.py --lib SO --html PAGE [--tap X,Y@MS ...] [--seconds S] [--png-at MS --png OUT]
+usage: VW=1206 VH=2334 FOAFNAUT_AUDIO_SINK=wav:out.wav touch-replay.py --lib SO --html PAGE [--tap X,Y@MS ...]
+       [--drag X1,Y1>X2,Y2@MS+DUR ...] [--taps "TEXT"] [--seconds S] [--png-at MS --png OUT]
+
+--tap, --drag and --taps take the grammar of the launch argument -BubblePopTaps (tools/ios/touch_script.py):
+a tap is down and up 80 ms apart; a drag is down, a pointer move each 16 ms on the line, up at MS+DUR.
 """
 import argparse, ctypes, json, struct, sys, time, importlib.util
 
@@ -16,6 +20,8 @@ r = importlib.util.module_from_spec(spec); spec.loader.exec_module(r)
 ap = argparse.ArgumentParser()
 ap.add_argument('--lib', required=True); ap.add_argument('--html', required=True)
 ap.add_argument('--tap', action='append', default=[], help='X,Y@MS (CSS px, ms after start); down and up 80 ms apart')
+ap.add_argument('--drag', action='append', default=[], help='X1,Y1>X2,Y2@MS+DUR; moves each 16 ms, up at MS+DUR')
+ap.add_argument('--taps', help='a -BubblePopTaps text: items X,Y@MS or X1,Y1>X2,Y2@MS+DUR with ; between')
 ap.add_argument('--seconds', type=float, default=6)
 ap.add_argument('--png-at', type=int, action='append', default=[]); ap.add_argument('--png-prefix')
 ap.add_argument('--verbose', action='store_true')
@@ -49,11 +55,13 @@ def pointer(steps, x, y, label):
     print(json.dumps({"action": label, "x": x, "y": y, "ms": round(ms, 1)}), flush=True)
     take(t, label)
 
-events = []
-for spec_ in a.tap:
-    xy, at = spec_.split('@'); x, y = (int(v) for v in xy.split(',')); at = int(at)
-    events += [(at, 'down', x, y), (at + 80, 'up', x, y)]
-events.sort()
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import touch_script
+items = a.tap + a.drag + ([a.taps] if a.taps else [])
+try:
+    events = [(at, kind, x, y) for at, kind, x, y in touch_script.parse(';'.join(items))[0]] if items else []
+except ValueError as e:
+    sys.exit('touch-replay: refused: %s' % e)
 pngs = sorted(a.png_at)
 
 t0 = time.perf_counter(); index = 0
@@ -63,6 +71,7 @@ while True:
     while events and events[0][0] <= now:
         _, kind, x, y = events.pop(0)
         if kind == 'down': pointer([{"type": "pointerDown", "button": 0}], x, y, 'touchesBegan')
+        elif kind == 'move': pointer([], x, y, 'touchesMoved')
         else: pointer([{"type": "pointerUp", "button": 0}], x, y, 'touchesEnded')
     elapsed = now + init
     if index == 0 or (wake is not None and elapsed >= wake):
