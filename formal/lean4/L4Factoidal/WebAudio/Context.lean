@@ -104,6 +104,60 @@ def Error.ofAutomation : Automation.Error → Error
   | .invalidState m => .invalidState m
   | .type m => .type m
 
+/-- The buffer contents a page has sent to a context once, so that each `AudioBufferSourceNode`
+that acquires one holds the same channel arrays (no copy for each node;
+https://github.com/danbri/factoidal-core/issues/1387). The page's script names a buffer by an id
+and a content version; one version is kept for each id (a new version of an id replaces the old
+one; a node that acquired the old one keeps it). Bound: at most `tableEntries` buffers and
+`tableSamples` samples; when a put goes over a bound, the buffers put first are removed first, but
+never the one just put. The page's script applies the same rule to know what the context has. -/
+structure BufferTable where
+  entries : Std.HashMap Nat (Nat × Buffer.AudioBuffer) := {}
+  /-- The ids in the order they were last put (oldest first). -/
+  order : Array Nat := #[]
+  /-- The samples (channels times length) of the kept buffers. -/
+  samples : Nat := 0
+
+/-- The most buffers a `BufferTable` keeps. -/
+def tableEntries : Nat := 64
+
+/-- The most samples a `BufferTable` keeps (128 MB of binary64). -/
+def tableSamples : Nat := 1 <<< 24
+
+/-- The samples of a buffer. -/
+def bufferSamples (b : Buffer.AudioBuffer) : Nat := b.numberOfChannels * b.length
+
+/-- Remove id `i` from the table. -/
+def BufferTable.erase (t : BufferTable) (i : Nat) : BufferTable :=
+  match t.entries[i]? with
+  | some (_, b) => { entries := t.entries.erase i, order := t.order.filter (· != i),
+                     samples := t.samples - bufferSamples b }
+  | none => t
+
+/-- Remove the oldest ids while the table is over a bound and holds more than one buffer. A loop
+of at most `order.size` steps (fuel), each removing one. -/
+def BufferTable.trim (t : BufferTable) : BufferTable :=
+  go t.order.size t
+where
+  go : Nat → BufferTable → BufferTable
+    | 0, t => t
+    | n + 1, t =>
+      if (t.order.size > tableEntries || t.samples > tableSamples) && t.order.size > 1 then
+        go n (t.erase (t.order.getD 0 0))
+      else t
+
+/-- Put version `v` of buffer `i` (replacing any version of `i`), then `trim`. -/
+def BufferTable.put (t : BufferTable) (i v : Nat) (b : Buffer.AudioBuffer) : BufferTable :=
+  let t := t.erase i
+  BufferTable.trim { entries := t.entries.insert i (v, b), order := t.order.push i,
+                     samples := t.samples + bufferSamples b }
+
+/-- Version `v` of buffer `i`, if the table has that version. -/
+def BufferTable.get? (t : BufferTable) (i v : Nat) : Option Buffer.AudioBuffer :=
+  match t.entries[i]? with
+  | some (w, b) => if w == v then some b else none
+  | none => none
+
 /-- An `OfflineAudioContext`. -/
 structure OfflineContext where
   state : Render.State
@@ -111,6 +165,8 @@ structure OfflineContext where
   length : Nat
   /-- `startRendering` has run: the committed frames are at least `length`. -/
   rendered : Bool := false
+  /-- The buffer contents sent once (op 197), acquired by id (op 184 mode "3"). -/
+  buffers : BufferTable := {}
 
 /-- The node id of `destination`. -/
 def OfflineContext.destination (_ : OfflineContext) : Nat := 0

@@ -6,9 +6,10 @@ design: docs/designissues/2026-11-26-foafnaut-audio-plan.md, section 12).
 ## Op numbers
 
 The plan named ops 170 to 189. Ops 170, 171 and 172 of `WasmVM/Hosts/WebApi.lean` are the
-layout observers (`Rendering.Observe`, `DOM.PiAttributes`), so these ops are **173 to 195**
-(173 to 189: contexts, nodes, rendering; 190 to 195: real-time contexts and decoding, step D2 of
-the plan). Routing: `173 ≤ code < 200` (196 to 199 answer -2).
+layout observers (`Rendering.Observe`, `DOM.PiAttributes`), so these ops are **173 to 195 and
+197** (173 to 189: contexts, nodes, rendering; 190 to 195: real-time contexts and decoding, step D2
+of the plan; 197: buffer contents sent once). Routing: `173 ≤ code < 200` (196, 198 and 199 answer
+-2).
 
 ## Argument and answer conventions
 
@@ -96,11 +97,19 @@ of `WebApi.lean`; -28 to -30 are new.
     content (`start()`, or the setter after `start()`: no error for a second non-null buffer, the
     buffer must have been set). `channels` "" sets null; `data` is `channels * length` binary32
     values, in one argument or in one argument for each channel (joined in order; none with mode
-    "2"). -29 when a non-null buffer was set before; -20 when the byte count does not match;
+    "2"). Mode "3" (`ctx, node, "3", buffer, version`) acquires, as "1" does, the content that op
+    197 put in the context's table (-29 when the table does not have that version, or for a
+    `ConvolverNode`). -29 when a non-null buffer was set before; -20 when the byte count does not match;
     -23 buffer values out of range (`AudioBuffer.create`). For a `ConvolverNode` it is the `buffer`
     setter of that node (`Context.setConvolverBuffer`): `mode` is "", the samples are always sent,
     the content is acquired at once; -23 for a channel count other than 1, 2 or 4 or a sample rate
     other than the context's; a second non-null buffer is allowed.
+  * 197 `bufferData(ctx, buffer, version, channels, length, sampleRate, data...)`: version `version` of
+    the page's buffer `buffer`, its samples as op 184 sends them, kept in the context's table
+    (`Context.BufferTable`: one version for each buffer, at most 64 buffers and 2^24 samples, the
+    buffers put first removed first). Each node that acquires it (op 184 mode "3") holds the same
+    channel arrays: the page sends a buffer once and not at each `start()`
+    (https://github.com/danbri/factoidal-core/issues/1387).
   * 185 `setPeriodicWave(ctx, node, real, imag, disableNormalization)`: `setPeriodicWave` of an
     oscillator; `real` and `imag` are binary32 arrays or "-". -28, -20 as `createPeriodicWave`.
   * 186 `check(kind, args...)`: `kind` "buffer" (`channels`, `length`, `sampleRate`: the
@@ -721,17 +730,65 @@ def bufferArgs (fs : Array ByteArray) (i : Nat) (placeholder : Bool := false) :
     let chans := (Array.range nch).map fun ch => f32sFrom data (4 * ch * len) len
     pure (some { b with length := len, data := chans })
 
+/-- Mode "3" of op 184 (`ctx, node, "3", buffer, version`): acquire the content that op 197 put in
+the context's table under that buffer id and version (`InvalidStateError` when the table does not
+have that version: the page's script sends it first). Only for a buffer source. -/
+def acquireById (c : Context.OfflineContext) (fs : Array ByteArray) (id : Nat) :
+    Except Int Context.OfflineContext := do
+  let bid ← natArg fs 3
+  let ver ← natArg fs 4
+  match c.buffers.get? bid ver with
+  | none => throw errInvalidState
+  | some buf =>
+    match nodeKind? c id with
+    | some .convolver => throw errInvalidState
+    | _ => lift (c.acquireBuffer id buf)
+
+/-- Op 184 with the samples in its fields (modes "", "1", "2"; the reference path). -/
+def withSamples (c : Context.OfflineContext) (fs : Array ByteArray) (id : Nat) :
+    Except Int Context.OfflineContext := do
+  let mode := strArg fs 2
+  let b ← bufferArgs fs 3 (mode == "2")
+  -- mode "1": acquire the content (`Context.acquireBuffer`); the page sends it at `start()`
+  match nodeKind? c id, mode, b with
+  | some .convolver, _, _ => lift (c.setConvolverBuffer id b)
+  | _, "1", some buf => lift (c.acquireBuffer id buf)
+  | _, _, _ => lift (c.setBuffer id b)
+
 def setBufferOp (s : State) (fs : Array ByteArray) : Except Int (State × ByteArray) :=
   withCtx s fs fun c => do
     let id ← natArg fs 1
-    let mode := strArg fs 2
-    let b ← bufferArgs fs 3 (mode == "2")
-    -- mode "1": acquire the content (`Context.acquireBuffer`); the page sends it at `start()`
-    let c' ← match nodeKind? c id, mode, b with
-      | some .convolver, _, _ => lift (c.setConvolverBuffer id b)
-      | _, "1", some buf => lift (c.acquireBuffer id buf)
-      | _, _, _ => lift (c.setBuffer id b)
-    pure (c', ByteArray.empty)
+    if strArg fs 2 == "3" then return (← acquireById c fs id, ByteArray.empty)
+    return (← withSamples c fs id, ByteArray.empty)
+
+/-- Says: acquiring by id (op 184 mode "3") the version that the context's table holds as `b` gives
+the context that acquiring with samples (mode "1") gives, when those samples decode to `b`
+(`bufferArgs`), for a node that is not a `ConvolverNode`. So a page that sends a buffer once (op
+197) and names it at each `start()` gets the same graph state as one that sends the samples at
+each `start()`. Does not say: that op 197 put `b` in the table (the table can remove it, see
+`Context.BufferTable.trim`; then mode "3" answers -29 and the page sends it again). -/
+theorem acquireById_eq_withSamples (c : Context.OfflineContext) (fs fs1 : Array ByteArray)
+    (id bid ver : Nat) (b : Buffer.AudioBuffer)
+    (h3 : natArg fs 3 = .ok bid) (h4 : natArg fs 4 = .ok ver) (hb : c.buffers.get? bid ver = some b)
+    (hm : strArg fs1 2 = "1") (hs : bufferArgs fs1 3 false = .ok (some b))
+    (hk : nodeKind? c id ≠ some .convolver) :
+    acquireById c fs id = withSamples c fs1 id := by
+  unfold acquireById withSamples
+  simp only [h3, h4, hb, hm, bind, Except.bind]
+  have h12 : ("1" == "2") = false := by decide
+  rw [h12]
+  simp only [hs]
+
+/-- Op 197 `bufferData(ctx, buffer, version, channels, length, sampleRate, data...)`: put the
+content of version `version` of the page's buffer `buffer` in the context's table
+(`Context.BufferTable.put`), decoded as op 184 decodes its samples (`bufferArgs`); null is -20. -/
+def bufferDataOp (s : State) (fs : Array ByteArray) : Except Int (State × ByteArray) :=
+  withCtx s fs fun c => do
+    let bid ← natArg fs 1
+    let ver ← natArg fs 2
+    match ← bufferArgs fs 3 with
+    | none => throw errType
+    | some b => pure ({ c with buffers := c.buffers.put bid ver b }, ByteArray.empty)
 
 def waveOf (fs : Array ByteArray) (i : Nat) : Except Int Oscillator.PeriodicWave := do
   let r ← optF32s fs i
@@ -1084,11 +1141,12 @@ def run (s : State) (code : Nat) (fs : Array ByteArray) : Except Int (State × B
   | 192 => timeOp s fs
   | 193 => eventsOp s fs
   | 194 => decodeAudioDataOp s fs
+  | 197 => bufferDataOp s fs
   | _ => .error (-2)
 
 /-- The ops whose success is also sent to the rendering side of a real-time context. -/
 def outboxCode (code : Nat) : Bool :=
-  (176 ≤ code && code ≤ 179) || (181 ≤ code && code ≤ 185)
+  (176 ≤ code && code ≤ 179) || (181 ≤ code && code ≤ 185) || code == 197
 
 /-- Append `(code, fs)` to the outbox of the real-time context named by field 0, if it is not
 closed. -/
@@ -1151,9 +1209,10 @@ theorem op_error_state (s : State) (code : Nat) (fs : Array ByteArray) (e : Int)
   show { (opCore s code fs).1 with autoplay := s.autoplay, activated := s.activated } = s
   rw [h1]
 
-/-- Says: a code outside 173 to 195 answers -2 and leaves the state alone (196, `activate()` until
-2026-11-27, among them). Does not say: anything about the codes inside the range. -/
-theorem op_unknown (s : State) (code : Nat) (fs : Array ByteArray) (h : code < 173 ∨ 195 < code) :
+/-- Says: a code outside 173 to 195 and 197 answers -2 and leaves the state alone (196, `activate()`
+until 2026-11-27, among them). Does not say: anything about the codes inside the range. -/
+theorem op_unknown (s : State) (code : Nat) (fs : Array ByteArray)
+    (h : code < 173 ∨ (195 < code ∧ code ≠ 197)) :
     op s code fs = (s, .error (-2)) := by
   have hr : run s code fs = .error (-2) := by
     unfold run
@@ -1187,13 +1246,13 @@ theorem run_realtime (s s' : State) (code : Nat) (fs : Array ByteArray) (out : B
     (hc : outboxCode code = true) (h : run s code fs = .ok (s', out)) :
     s'.realtime = s.realtime := by
   have hc' : code = 176 ∨ code = 177 ∨ code = 178 ∨ code = 179 ∨ code = 181 ∨ code = 182 ∨
-      code = 183 ∨ code = 184 ∨ code = 185 := by
+      code = 183 ∨ code = 184 ∨ code = 185 ∨ code = 197 := by
     unfold outboxCode at hc; simp at hc; omega
   have key : ∀ f, withCtx s fs f = .ok (s', out) → s'.realtime = s.realtime := by
     intro f hw
     obtain ⟨m, rfl⟩ := withCtx_fields s s' fs out f hw
     rfl
-  rcases hc' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+  rcases hc' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
     first
     | exact key _ h
     | (simp only [run] at h; exact key _ h)
@@ -1465,6 +1524,38 @@ private def bufRender (_ : Unit := ()) : Option State :=
   (fun s => (err s 184 [n 1, n 1, ByteArray.empty, n 1, n 4, d 44100.0, (bufBytes ()).extract 0 8],
              err s 184 [n 1, n 1, ByteArray.empty, n 1, n 4, d 10.0, bufBytes])) == some (errType, errNotSupported)
 #guard err st0 184 [n 1, n 0, ByteArray.empty, n 1, n 4, d 44100.0, bufBytes] == errInvalidState
+
+-- Op 197 and op 184 mode "3" (issue 1387): the buffer sent once and acquired by id renders as the
+-- samples sent at start() (`bufRender`).
+private def byIdRender (_ : Unit := ()) : Option State :=
+  chain st0 [(197, [n 1, n 7, n 0, n 1, n 4, d 44100.0, bufBytes]), (176, [n 1, t "bufferSource"]),
+             (177, [n 1, n 1, n 0, n 0, n 0, n 0]), (184, [n 1, n 1, t "2", n 1, n 4, d 44100.0]),
+             (181, [n 1, n 1]), (184, [n 1, n 1, t "3", n 7, n 0])]
+#guard ((byIdRender ()).bind fun s => (ans s 187 [n 1]).toOption.map fun r =>
+    ((samples r 6).take 6, u32At r (8 + 4000))) == some ([0.5, -0.25, 0.125, 1.0, 0.0, 0.0], 1)
+-- The version rule: a node that acquired version 0 keeps it after version 1 replaces it in the
+-- table; a second node acquires version 1; version 0 can no longer be named; nor an unknown id.
+private def ones (_ : Unit := ()) : ByteArray := f32le 1.0 ++ f32le 1.0 ++ f32le 1.0 ++ f32le 1.0
+private def versionRender (_ : Unit := ()) : Option State :=
+  chain st0 [(197, [n 1, n 7, n 0, n 1, n 4, d 44100.0, bufBytes]),
+             (176, [n 1, t "bufferSource"]), (177, [n 1, n 1, n 0, n 0, n 0, n 0]),
+             (184, [n 1, n 1, t "2", n 1, n 4, d 44100.0]), (181, [n 1, n 1]), (184, [n 1, n 1, t "3", n 7, n 0]),
+             (197, [n 1, n 7, n 1, n 1, n 4, d 44100.0, ones]),
+             (176, [n 1, t "bufferSource"]), (177, [n 1, n 2, n 0, n 0, n 0, n 0]),
+             (184, [n 1, n 2, t "2", n 1, n 4, d 44100.0]), (181, [n 1, n 2]), (184, [n 1, n 2, t "3", n 7, n 1])]
+#guard ((versionRender ()).bind fun s => (ans s 187 [n 1]).toOption.map fun r => (samples r 4).take 4) ==
+  some [1.5, 0.75, 1.125, 2.0]
+#guard ((versionRender ()).map fun s => (err s 184 [n 1, n 2, t "3", n 7, n 0], err s 184 [n 1, n 2, t "3", n 8, n 0])) ==
+  some (errInvalidState, errInvalidState)
+-- The table's bound: 65 buffers put, the first removed; one buffer over the sample bound is kept.
+#guard
+  let b : Buffer.AudioBuffer := { numberOfChannels := 1, length := 1, sampleRate := 44100.0, data := #[⟨#[0.0]⟩] }
+  let tb := (List.range 65).foldl (fun tb i => tb.put i 0 b) ({} : Context.BufferTable)
+  (tb.get? 0 0).isNone && (tb.get? 64 0).isSome && tb.order.size == 64 && tb.samples == 64
+#guard
+  let big : Buffer.AudioBuffer := { numberOfChannels := 2, length := Context.tableSamples, sampleRate := 44100.0, data := #[] }
+  let tb := ({} : Context.BufferTable).put 3 0 big
+  (tb.get? 3 0).isSome && tb.order.size == 1
 #guard (chain st0 [(176, [n 1, t "gain"])]).map
   (fun s => err s 184 [n 1, n 1, ByteArray.empty, n 1, n 4, d 44100.0, bufBytes]) == some errInvalidState
 
@@ -1982,8 +2073,8 @@ private def f32Samples (_ : Unit := ()) : FloatArray :=
   (Array.range 3).map fun i => (Float32.ofBits (u32At (f32sBytes f32Samples) (8 + 4 * i))).toFloat
 #guard (f32s ⟨#[1, 2, 3]⟩).toOption.isNone
 
--- Ops 197 to 199 are not ops.
-#guard err devS 197 [] == -2 && err devS 199 [] == -2
+-- Ops 196, 198 and 199 are not ops.
+#guard err devS 196 [] == -2 && err devS 198 [] == -2 && err devS 199 [] == -2
 
 end Tests
 
