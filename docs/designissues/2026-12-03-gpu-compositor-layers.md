@@ -400,7 +400,7 @@ Short form: at scale 3 frames served each second 18.0 / 32.2 / 45.7 / 60 (0-5, 5
 Texture peak 212 MB; footprint 518 to 641 MB against 354 to 436 MB plain (not explained by the
 textures; open).
 
-### 8.5 Host rule for a refused raster (proposal)
+### 8.5 Host rule for a refused raster (approved by the coordinator 2026-12-03; contract 9.1, 9.7)
 
 Today a raster the host cannot make turns layers off for the session. Proposal, one contract:
 
@@ -411,8 +411,9 @@ Today a raster the host cannot make turns layers off for the session. Proposal, 
 2. When the host still refuses a raster (allocation failure, a limit it did not send), it draws
    the frame from a plain packet: it sends the same render request again without
    `compositeLayers` for that frame, and in the next request it sends `compositeRefused: [id]`.
-   The engine then gives that raster's op the fallback `raster-refused` for that layout serial
-   only. Layers stay on.
+   The engine records the layer of each refused raster with the layout serial, and gives the
+   fallback `raster-refused` for frames of that serial that need that layer. A new layout serial
+   clears the record. Layers stay on.
 3. Counts: the host reports `compositeErrors` (9.8) and the engine's fallback reasons; three
    refusals in one second turn layers off for that second only.
 
@@ -436,7 +437,8 @@ change between ops.
 | `compositeLayers` | number | `1`: the host can draw a composite frame of version `lean-composite-v1`. Absent or `0`: the engine gives only today's packet. |
 | `compositeHave` | array of numbers | The raster ids whose textures the host holds now. The engine uses this list, not its own record of what it sent. Empty or absent: the host holds no texture. |
 | `compositeShaders` | number | The version of `rasterWgsl` and `compositeWgsl` that the host holds. `0` or absent: none. |
-| `layerLimits` | object | `{"textureDimension": n}`: the largest width and height of a 2D texture on the device (wgpu `max_texture_dimension_2d`). |
+| `layerLimits` | object | `{"textureDimension": n, "layerBytes": b, "pageBytes": p}`. `textureDimension`: the largest width and height of a 2D texture on the device (wgpu `max_texture_dimension_2d`). `layerBytes`: the largest raster the host makes (width × height × 4). `pageBytes`: the largest sum of the raster bytes of one frame that the host holds. The engine uses the smaller of each value and its own cap (`layerCap` 16 MiB, `pageCap` 256 MiB); an absent field leaves the engine cap. Section 8.5. |
+| `compositeRefused` | array of numbers | The raster ids of the last composite reply that the host could not make (section 8.5). The engine does not send an op for such a raster's layer in this layout serial: the frame is a fallback with the reason `raster-refused`. Absent or empty: none. |
 | `timelineMs` | number | As on `wip/css-compositor`: the animation time of the frame. |
 
 ### 9.2 Packet
@@ -594,6 +596,7 @@ conditions below is true. The reply then has no `compositeAbi` and has
 | `scale-step` | Reserved; the engine of stage 1 does not send it. A layer whose scale leaves the valid range of its raster (`Layers.valid`) gets a new raster at the new step in the same composite frame, and the old id goes in `release`. Look-ahead and hysteresis are stage 3. |
 | `raster-above-cap` | No candidate of section 8.1 rule 2 is at or below 16 MiB and `textureDimension` for some raster, or the rasters of the frame are above 256 MB (`pageCap`, section 8.1). |
 | `raster-nesting` | The static group opacity in a slice nests deeper than 8. |
+| `raster-refused` | A raster of this layout serial for a layer of the frame is in `compositeRefused` of a request (section 8.5). It ends at the next layout serial. |
 | `marks` | Find marks, a selection, a splash or a link frame is present. |
 | `no-layers` | The page has no layer. |
 
