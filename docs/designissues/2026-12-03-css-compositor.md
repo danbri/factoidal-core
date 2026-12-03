@@ -434,15 +434,124 @@ groups in 2 to 20 s. Read in the code, not yet traced by a probe:
 act waits, the page is not eligible (`compositorEligible`, Engine.lean) and asks a frame; op 67
 asks one more, because the script side takes the acts only after op 67 answers; and the hold
 time that the end sets changes `Compositor.key`, which makes one measure. No script object
-holds these animations, and the frame's script part drops their acts today. A next step (not
-done): drop the acts of CSS animations that no script holds at the catch-up, as A3 does for the
-events. That leaves one measure for each end (the key), not 0.
+holds these animations, and the frame's script part drops their acts today. A4 (below) drops
+the acts of CSS animations that no script holds at the catch-up; A5 (below) takes the end hold
+out of the key.
 
 A2 and A3 do not reduce the layouts of an input: `layoutsPerInputMax` is 9 on v8 and 8 on v7
 (probably the quiet turn before the touch made, on v7, the layout that the first read in
 `gaze()` makes on v8; not traced). The input is the work of `wip/opacity-slot` (fix B: a script
 write of an inline `transform` or `opacity` is a paint change, and a read after it computes no
 layout).
+
+## The reason of each layout
+
+Commit 43f1d9389. Each layout has a reason from a closed list, counted for turns and for render
+calls.
+
+- Turn layouts (`Reads.layoutWhy`, counted at each measure that lays out; the reply field
+  `layoutWhy` of a script turn, `name:count` pairs, cumulative): `firstFrame`, `documentChanged`
+  (a write since the kept layout), `scriptRead` (a script read the layout while the snapshot is
+  valid), the reasons that the compositor is off (`compositorWhy`: `notCompositorHost`, `listens`,
+  `eventWaiting`, `actWaiting`, `heldAnimation`, the reasons of `animWhy`), and the part of the
+  snapshot that is no longer valid (`snapshotWhy`: `scriptAnimationChange`, `keyAnimations`,
+  `keyStartTime`, `keyHoldTime`, `keyRate`, `keyRemoved`, `keyReplaced`), `other`.
+- Render layouts (request field `"stats":true`; reply fields `frameClass` and `layoutWhy`):
+  `firstFrame`, `documentChanged`, `viewport`, `fonts`, `images`, `pointer`, `request:<field>`,
+  and for the field `animated`: `valueStart:<property>`, `valueEnd:<property>`,
+  `nonSlotValue:<property>` (a composited frame where a value that is not a paint slot changed),
+  `value:<property>` (the same, not composited), `valueOrder`; `unpaintableSlot` (a slot's
+  element is not painted alone); when the frame is not composited, why not (`Host.frameWhy`,
+  `noTimeline`, `noScriptSession`, `notComposited`); `other`.
+
+Gate: `tools/frame-budget.py` counts them in the windows of `layoutWindows` of
+`tools/frame-budget/pages.json` (page `ident-sound`: `layoutRenderCallsStart` 0 to 5 s, the
+phone's first 5 s; `layoutRenderCallsStory` 2 to 20 s) and prints the reasons of each window
+(`layoutReasons`). Both are expected failures of
+https://github.com/danbri/factoidal-core/issues/1381 with target 0.
+
+## Animations that a script holds (A4)
+
+Problem: at the end of a CSS animation `Player.updateFinished` queues the finish steps (a
+`notify` act). While an act waits, the page is not eligible (`compositorEligible`), it asks a
+frame, and op 67 asks one more, because the script side takes the acts only after op 67 answers.
+On the ident page each end made turns with a layout ("A turn that changes nothing" above). No
+script object stands for these animations: the frame's script part dropped their acts.
+
+Change (Page.lean, commit 4ea3b8399):
+
+1. `Host.settleUnheld`, at the catch-up (`Host.catchUp`), on a page where no script listens for
+   an animation or transition event and whose host composites (`compositorBlock` false): each CSS
+   animation or transition that no script holds and that has acts or queued finish steps is
+   settled. The finish steps run (`Player.finishNotify`), and the acts are dropped. Theorems:
+   `settleUnheld_events` (no event changes), `settleUnheld_block` (nothing changes on other pages),
+   `settleUnheld_key` (the compositor key does not change), `catchUp_events`.
+2. A script holds an animation when op 66 (`getAnimations()`, `document.getAnimations()`) gave it
+   to the script: `Host.holdAnims` records its index (`Host.heldAnims`; indices only grow). A held
+   animation keeps its acts for the script. A script that gets an animation after it settled gets
+   the acts of its state then (`adoptActs`): a `finished` promise that is already resolved.
+3. A held animation that still waits for a promise (`Host.heldWaits`: a pending task, or running
+   to a finite end) makes the page not eligible: frames run, and the script's promises settle at
+   the time of a frame, as before. Theorems `compositorOn_held`, `wantsFrameOf_free`.
+
+The first form of this change dropped the acts of every animation. Then a script that held an
+animation from `getAnimations()` saw its `finished` promise resolve at the next task, 714 ms,
+not in the frame of the end, 340 ms (library v9). Test:
+`python3 tools/ios/test_held_animation.py --lib LIB`, fixture
+`tools/ios/fixtures/css-held-animation-finished.html`. Case `held`: a script takes an animation
+with `getAnimations()` and waits for `finished`. Case `late`: a script takes an animation after
+it ended and waits for `finished`.
+
+| Library | `held` | `late` |
+|---|---|---|
+| old main (06:08 on 2026-12-03, no compositor) | pass, 340 ms | fail (the promise does not resolve) |
+| v9 (87d489d05, all acts dropped) | fail, 714 ms | pass |
+| v10b (b911215b5, A4) | pass, 340 ms | pass |
+
+`tools/ios/test_delayed_animation_write.py` on v10b: 2 pass, 0 fail (out of 2).
+
+Layouts by reason, page `ident-sound`, `python3 tools/frame-budget.py measure --lib LIB`
+(counts; they do not depend on the load). Library v10a is 5e6c97ceb (before A4, with the layout
+reasons; its gate counts equal those of v9); v10b is b911215b5 (A4).
+
+0 to 5 s (`layoutRenderCallsStart`):
+
+| Reason | Turn layouts v10a | Turn layouts v10b | Layout render calls v10a | Layout render calls v10b |
+|---|---|---|---|---|
+| `actWaiting` | 15 | 0 | 15 | 0 |
+| `documentChanged` | 45 | 6 | 1 | 1 |
+| `firstFrame` | 1 | 1 | 1 | 1 |
+| `keyHoldTime` | 0 | 32 | 0 | 0 |
+| `nonSlotValue:opacity` | 0 | 0 | 45 | 60 |
+| total | 61 | 39 | 62 | 62 |
+
+2 to 20 s (`layoutRenderCallsStory`):
+
+| Reason | Turn layouts v10a | Turn layouts v10b | Layout render calls v10a | Layout render calls v10b |
+|---|---|---|---|---|
+| `actWaiting` | 47 | 0 | 18 | 0 |
+| `documentChanged` | 111 | 0 | 0 | 0 |
+| `keyHoldTime` | 0 | 69 | 0 | 0 |
+| `nonSlotValue:opacity` | 0 | 0 | 71 | 85 |
+| `valueEnd:transform` | 0 | 0 | 0 | 4 |
+| `valueStart:transform` | 0 | 0 | 6 | 6 |
+| total | 158 | 69 | 95 | 95 |
+
+Gate numbers, v10a to v10b: `quietPresentationLayouts` 161 to 70; `presentationTurns` 638 and
+`layoutsPerInputMax` 9, no change.
+
+What this shows:
+
+- A4 removes turn layouts, not layout render calls. The `documentChanged` turn layouts were the
+  version changes of op 67 in the frames that the acts asked for. The `keyHoldTime` turn layouts
+  are the end holds that change `Compositor.key`: the job of A5 (next section).
+- The render calls that were not composited because an act waited (`actWaiting`) are composited
+  now, but an opacity animation runs in the same frames, so they are still layouts, with reason
+  `nonSlotValue:opacity`. In 0 to 5 s, 60 of the 62 layout render calls have this reason: that
+  is the job of the opacity slot (branch `wip/opacity-slot`). The other 2: the first frame, and
+  one `documentChanged` (a script write).
+- `valueEnd:transform` (4): the ends of the `fill: none` hops (`hopC`), which were not
+  composited before. A5 keeps their layout key.
 
 ## Next: evaluation on the GPU
 

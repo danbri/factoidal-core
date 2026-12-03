@@ -647,6 +647,7 @@ UNITS = (("hotShare.", "% of render call"), ("instructions", "instructions"),
          ("Bytes", "bytes"), ("Rows", "rows"), ("rowsMax", "rows"), ("tileItems", "items in a tile"),
          ("presentationTurns", "turns"), ("turnsPerFrame", "turns per frame"),
          ("PresentationTurns", "turns"), ("Layouts", "layouts"), ("layoutsPer", "layouts"),
+         ("layoutRenderCalls", "layout render calls"),
          ("literalParseSites", "sites"), ("coreConversions", "sites"),
          ("floatLiterals", "sites"))
 
