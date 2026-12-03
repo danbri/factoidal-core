@@ -4,7 +4,7 @@
 usage: page-rows.py LIB PAGE WIDTH HEIGHT [OLDLIB]
 One render request (`checks:false`) through `web_session_call_bin`. Prints primitives, rows and
 data bytes, and the records that are a skip record (`WebPaint.skipRecord`: a rectangle of opacity 0
-with empty bounds and no shape rows). With OLDLIB (an engine from before the skip), the same page in
+with no paint, empty before the backend widens it). With OLDLIB (an engine from before the skip), the same page in
 that engine too, and for each skipped index the reason read from the old record: "opacity" (its
 effective opacity is 0: opacity 0 or not visible; the record does not say which), "off" (its screen
 box misses the canvas), else "scope" (an enclosing group of opacity 0, or a box that the record test
@@ -48,7 +48,7 @@ def scene(path, page, w, h):
         tb = base + 5 + shape + 5 * dash
         inverse = data[tb * 4:tb * 4 + 8] if aff else None
         records.append({"tag": tag, "rows": n_rows, "bounds": bounds, "inverse": inverse,
-                        "opacity": data[(base + 4) * 4 + 1]})
+                        "opacity": data[(base + 4) * 4 + 1], "paint": data[(base + 2) * 4:(base + 4) * 4]})
         base += n_rows
     return page_head, rows, len(raw), records
 
@@ -71,7 +71,10 @@ def screen_box(r):
 
 
 def skip(r):
-    return r["tag"] == 1 and r["opacity"] == 0 and all(v == 0 for v in r["bounds"]) and r["rows"] <= 8
+    # The empty rectangle of a skip record is widened to `minDeviceWidth` by the backend
+    # (`widenThinRect`), so its bounds are not 0: test for a rectangle under 1 unit with no paint.
+    return (r["tag"] == 1 and r["opacity"] == 0 and all(v == 0 for v in r["paint"])
+            and abs(r["bounds"][2]) < 1 and abs(r["bounds"][3]) < 1)
 
 
 def main():
