@@ -589,7 +589,7 @@ conditions below is true. The reply then has no `compositeAbi` and has
 |---|---|
 | `isolation` | A layer with child layers has an opacity in (0, 1), or a static opacity scope is around a child layer (section 3.2; stage 2). |
 | `clip-not-axis-aligned` | A clip that crosses a layer boundary is not an axis-aligned rectangle in target pixels. |
-| `non-slot-value-changed` | An animated value that is not a slot changed. It changes the layout. In stage 1 this includes every animated `opacity`. |
+| `non-slot-value-changed` | Not sent from commit f613b6942 (section 8.2): a new layout is drawn as a composite frame, and its rasters are found again by their sub-scene bytes. Before: an animated value that is not a slot changed the layout. |
 | `opacity-layer` | A layer animates `opacity` (until the opacity slot exists). |
 | `scale-step` | Reserved; the engine of stage 1 does not send it. A layer whose scale leaves the valid range of its raster (`Layers.valid`) gets a new raster at the new step in the same composite frame, and the old id goes in `release`. Look-ahead and hysteresis are stage 3. |
 | `raster-above-cap` | No candidate of section 8.1 rule 2 is at or below 16 MiB and `textureDimension` for some raster, or the rasters of the frame are above 256 MB (`pageCap`, section 8.1). |
