@@ -1,0 +1,66 @@
+name: Isolated SVG CSS repair source verification (do not land)
+on:
+  push:
+    branches: [wip/svg-css-repair-source-verification-20261203]
+    paths:
+      - '.github/workflows/verify-svg-css-repair-20261203.yml'
+permissions:
+  contents: read
+jobs:
+  source-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '698a301707c5d9a4ca221e4ad7ed289b769b8dbc'
+      - uses: leanprover/lean-action@v1
+        with:
+          auto-config: false
+          build: false
+          test: false
+          lint: false
+          lake-package-directory: formal/lean4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.4
+      - name: Compile and execute original source-only build lane
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '698a301707c5d9a4ca221e4ad7ed289b769b8dbc'
+          git rev-parse HEAD
+          (cd formal/lean4 && lean --version)
+          deno --version
+          sha256sum labs/demos/foafnaut/{SVG,SVGRaster,SVGCSSIntegrationTests}.lean labs/demos/foafnaut/build-engines.sh
+          bash labs/demos/foafnaut/build-engines.sh --source-only 2>&1 | tee "$RUNNER_TEMP/svg-source.log"
+          grep -F 'PASS SVG CSS cascade, inheritance, type/media/refusal boundaries; unchanged WPT percentage fixture admission' "$RUNNER_TEMP/svg-source.log"
+      - name: Falsification control with original stale test
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin 4c7bd96c1a01ef579fd23480785ff3b5f2801fe2
+          LAB="$PWD/labs/demos/foafnaut"
+          PROJECT="$PWD/formal/lean4"
+          OLD="$LAB/SVGObsoleteCSSIntegrationTests.lean"
+          git show 4c7bd96c1a01ef579fd23480785ff3b5f2801fe2:labs/demos/foafnaut/SVGCSSIntegrationTests.lean > "$OLD"
+          trap 'rm -f "$OLD"' EXIT
+          test "$(git hash-object "$OLD")" = 805367a159c78fbfc5cda2766c30c0232b63aab2
+          export LEAN_PATH="$LAB/.build/olean:$PROJECT/.lake/build/lib/lean"
+          cd "$PROJECT"
+          if lean -R "$LAB" "$OLD" > "$RUNNER_TEMP/svg-obsolete.log" 2>&1; then
+            cat "$RUNNER_TEMP/svg-obsolete.log"
+            echo 'Original obsolete assertion unexpectedly passed' >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/svg-obsolete.log"
+          grep -F 'error: unsupported CSS silently admitted' "$RUNNER_TEMP/svg-obsolete.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: svg-css-source-verification
+          path: |
+            ${{ runner.temp }}/svg-source.log
+            ${{ runner.temp }}/svg-obsolete.log
+          if-no-files-found: warn
+          retention-days: 7
