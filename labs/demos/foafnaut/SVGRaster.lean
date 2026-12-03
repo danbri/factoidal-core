@@ -560,6 +560,35 @@ def _root_.NativeSVG.Scene.rgba (s : Scene) : ByteArray :=
   if s.hasOpacityScopes then rasterGrouped s 0 s.height
   else s.rasterFast 0 s.height
 
+/-- The scene on a transparent backdrop as premultiplied RGBA bytes: the CPU reference of a layer
+raster of the GPU compositor (`rasterWgsl` and `rasterGroupedWgsl`, contract 9.5 of
+`docs/designissues/2026-12-03-gpu-compositor-layers.md`). Each pixel is the mean of all the
+sample offsets (`pixelSampleFirstOffsets` and `pixelSampleRestOffsets`); the GPU takes the rest
+only at an edge, so the two can differ at edge pixels. Outside the viewport a pixel is
+transparent. -/
+def _root_.NativeSVG.Scene.rgbaLayer (s : Scene) : ByteArray := Id.run do
+  let g : Grid := ⟨s.tiles⟩
+  let (all, index) := items s
+  let tiles := groupedTiles s g all index
+  let depth := all.foldl (fun n item => max n item.1.opacityScopes.length) 0
+  let offsets := NativeGraphics.pixelSampleFirstOffsets ++ NativeGraphics.pixelSampleRestOffsets
+  let n := Float.ofNat offsets.length
+  let mut out := ByteArray.emptyWithCapacity (s.width * s.height * 4)
+  for y in [:s.height] do
+    for x in [:s.width] do
+      let tree := tiles[g.tile x y]?.getD []
+      let xf := Float.ofNat x
+      let yf := Float.ofNat y
+      let sum := offsets.foldl (fun (acc : PremultipliedLayer) (dx,dy) =>
+        let px := xf + dx
+        let py := yf + dy
+        let c := if outside s.mapping px py then clearLayer
+          else paintScopes (world s.mapping px py) xf yf (depth+1) tree
+        ⟨acc.r + c.r, acc.g + c.g, acc.b + c.b, acc.alpha + c.alpha⟩) clearLayer
+      out := out.push (channel (sum.r/n)) |>.push (channel (sum.g/n)) |>.push (channel (sum.b/n))
+        |>.push (channel (sum.alpha/n))
+  return out
+
 /-- The normal CPU renderer runs unchanged when no group opacity was admitted. -/
 theorem _root_.NativeSVG.Scene.rgba_without_group_opacity (s : Scene)
     (h : s.hasOpacityScopes = false) : s.rgba = s.rasterFast 0 s.height := by

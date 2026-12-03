@@ -495,6 +495,30 @@ impl Session<'_> {
         };
         self.engine.read_answer(result)
     }
+
+    /// `web_session_call_bin`: the frame packet of a render op (contract 9.2 of the layers
+    /// record: total, JSON length, section count, section lengths, JSON head, sections).
+    /// Used by the composite run of the tests; the window uses `call`.
+    #[cfg(test)]
+    pub fn call_bin(&mut self, html: &str, request: &Value, size: [u32; 2]) -> Result<Vec<u8>> {
+        type CallBin = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, u32, u32, *mut u32) -> *mut u8;
+        let html = CString::new(html)?;
+        let request = CString::new(serde_json::to_vec(request)?)?;
+        let symbol = self.engine.library.symbol(c"web_session_call_bin")?;
+        let mut length = 0u32;
+        // SAFETY: the shim's declared signature; this session is live and exclusively
+        // borrowed; the strings are NUL-terminated and live for the call. The answer is
+        // copied, then freed with web_render_free.
+        let bytes = unsafe {
+            let call = std::mem::transmute::<*mut c_void, CallBin>(symbol.as_ptr());
+            let answer = call(self.handle.as_ptr(), html.as_ptr(), request.as_ptr(), size[0], size[1], &mut length);
+            let answer = NonNull::new(answer).ok_or("the native engine returned no frame packet")?;
+            let bytes = std::slice::from_raw_parts(answer.as_ptr(), length as usize).to_vec();
+            (self.engine.free_answer)(answer.as_ptr().cast());
+            bytes
+        };
+        Ok(bytes)
+    }
 }
 
 impl Session<'_> {

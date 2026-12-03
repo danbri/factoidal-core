@@ -142,5 +142,17 @@
         ]
       }
     ]
+  },
+  {
+    "name": "status-static",
+    "html": "labs/demos/foafnaut/web-render/fixtures/status.html",
+    "points": "402x778",
+    "scale": 3,
+    "frames": 12,
+    "step": 17,
+    "sampleFrames": [],
+    "profileFrames": [6, 7],
+    "animatesOnly": [],
+    "layersAsked": true
   }
 ]

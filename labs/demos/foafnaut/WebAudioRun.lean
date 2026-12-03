@@ -83,6 +83,41 @@ open L4Factoidal
 open L4Factoidal.WebAudio
 open L4Factoidal.WasmVM.Hosts
 
+/-- Measures of one run since the last op `audioRuns` (a host that asks once a second gets them
+for that second; https://github.com/danbri/factoidal-core/issues/1384): what the task waited for
+before it rendered. -/
+structure Window where
+  /-- Quanta rendered and written, and the time of each (render and write), the longest and the
+  first `windowSampleCap` (for the median). -/
+  quanta : Nat := 0
+  quantumMaxNs : Nat := 0
+  quantumSamples : Array Nat := #[]
+  /-- The fewest frames ahead of the output when the task looked, before it rendered (the ring
+  fill as the writer sees it); `none` when it did not look. -/
+  aheadMin : Option Nat := none
+  /-- The longest wait for the inbox (`take`, the reference that the page turn's `post` also
+  changes), in nanoseconds. -/
+  takeMaxNs : Nat := 0
+  /-- Batches of messages applied, and the longest (messages and plan); plans made and their time. -/
+  batches : Nat := 0
+  batchMaxNs : Nat := 0
+  plans : Nat := 0
+  planNs : Nat := 0
+  planMaxNs : Nat := 0
+  /-- The longest sleep beyond the time asked (`IO.sleep`): the delay of the thread's wake. -/
+  sleepOverMaxNs : Nat := 0
+  /-- The longest time between two looks at the sink's counters (one loop of the task). -/
+  loopMaxNs : Nat := 0
+  deriving Inhabited
+
+/-- The most quantum times that `Window.quantumSamples` keeps. -/
+def windowSampleCap : Nat := 1024
+
+/-- The median of the quantum times of the window. -/
+def Window.quantumMedianNs (w : Window) : Nat :=
+  let s := w.quantumSamples.qsort (· < ·)
+  s.getD (s.size / 2) 0
+
 /-- Measures of one run (plan 13.9), kept by its task. -/
 structure Stats where
   /-- The task's thread (`IO.getTID`; on Linux `/proc/self/task/TID`). -/
@@ -123,7 +158,32 @@ structure Stats where
   write with a sample that is not zero; 0 before. -/
   firstWriteNs : Nat := 0
   firstSoundNs : Nat := 0
+  /-- Plans made (`RenderSide.freshPlan` after a batch that changed the graph), the longest in
+  nanoseconds, the first `planSampleCap` times (for the median), and the most nodes and
+  connections (audio and parameter) of the graph after such a batch
+  (https://github.com/danbri/factoidal-core/issues/1384). -/
+  plans : Nat := 0
+  planMaxNs : Nat := 0
+  planSamples : Array Nat := #[]
+  maxNodes : Nat := 0
+  maxEdges : Nat := 0
+  /-- From the sink: the most frames one read of the output asked for, and the QoS class of the
+  task's thread at its last write (`qos_class_t`, Apple only; 0 elsewhere). The frames the task
+  keeps ahead (`RenderSide.effectiveTarget`). -/
+  maxAsk : Nat := 0
+  writerQos : Nat := 0
+  keepAhead : Nat := 0
+  /-- The measures since the last op `audioRuns` (`Window`). -/
+  win : Window := {}
   deriving Inhabited
+
+/-- The most plan times that `Stats.planSamples` keeps. -/
+def planSampleCap : Nat := 4096
+
+/-- The median of the plan times (the element with as many below as above, after a sort). -/
+def Stats.planMedianNs (st : Stats) : Nat :=
+  let s := st.planSamples.qsort (· < ·)
+  s.getD (s.size / 2) 0
 
 /-- What a run's task and the engine share. -/
 structure Shared where
@@ -230,6 +290,18 @@ def countersOf (c : FloatArray) : Nat × Nat × Nat × Nat × Nat :=
   let n := fun (i : Nat) => (c.get! i).toUInt64.toNat
   (n 0, n 1, n 2, n 3, n 4)
 
+/-- The sink's two later counters as whole numbers: the most frames one read asked for, and the
+writer's QoS class (0 when the sink does not give them). -/
+def askQosOf (c : FloatArray) : Nat × Nat :=
+  let n := fun (i : Nat) => if i < c.size then (c.get! i).toUInt64.toNat else 0
+  (n 8, n 9)
+
+/-- Add one quantum time to a window. -/
+@[inline] def Window.noteQuantum (w : Window) (ns : Nat) : Window :=
+  { w with quanta := w.quanta + 1, quantumMaxNs := max w.quantumMaxNs ns,
+           quantumSamples := if w.quantumSamples.size < windowSampleCap
+             then w.quantumSamples.push ns else w.quantumSamples }
+
 /-- The loop of one real-time context (plan 13.4), on its own dedicated task. `open190` holds the
 fields of the context's first message; the rendering side is made here, so it never crosses
 threads. -/
@@ -254,12 +326,17 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
     -- paused. Until then it takes nothing (`Sink`: a consumer starts at the first write), and the
     -- sink stays paused after a `resume` until that write.
     let mut flowing := false
+    -- the monotonic time of the last look at the sink's counters (0: none yet)
+    let mut lastLook := 0
     -- Ends when the context closes: by the page's `close()` or because its page is gone, a message
     -- from the engine on another thread: an outside event, so a `repeat` loop (CLAUDE.md, "Loops
     -- yes, new partial def no").
     repeat
       if ← sh.stop.get then break
+      let tk0 ← IO.monoNanosNow
       let msgs ← take sh
+      let tk1 ← IO.monoNanosNow
+      sh.stats.modify fun st => { st with win := { st.win with takeMaxNs := max st.win.takeMaxNs (tk1 - tk0) } }
       if !msgs.isEmpty then
         let was := rs.state
         let tb0 ← IO.monoNanosNow
@@ -271,11 +348,27 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
             break
           rs ← evalNow fun _ => RenderSide.applyMessage sink?.isNone rs m
         if stopped then break
+        let stale := rs.planStale
+        let tp0 ← IO.monoNanosNow
         rs ← evalNow fun _ => RenderSide.freshPlan rs
         let tb1 ← IO.monoNanosNow
+        let g := rs.c.state.graph
         sh.stats.modify fun st =>
-          { st with batches := st.batches + 1, batchNs := st.batchNs + (tb1 - tb0),
-                    batchMaxNs := max st.batchMaxNs (tb1 - tb0), batchMaxMsgs := max st.batchMaxMsgs msgs.size }
+          let st :=
+            { st with batches := st.batches + 1, batchNs := st.batchNs + (tb1 - tb0),
+                      batchMaxNs := max st.batchMaxNs (tb1 - tb0),
+                      batchMaxMsgs := max st.batchMaxMsgs msgs.size,
+                      win := { st.win with batches := st.win.batches + 1,
+                                           batchMaxNs := max st.win.batchMaxNs (tb1 - tb0) } }
+          if stale then
+            let samples := if st.planSamples.size < planSampleCap
+              then st.planSamples.push (tb1 - tp0) else st.planSamples
+            { st with plans := st.plans + 1, planMaxNs := max st.planMaxNs (tb1 - tp0),
+                      planSamples := samples, maxNodes := max st.maxNodes g.kinds.size,
+                      maxEdges := max st.maxEdges (g.edges.length + g.paramEdges.length),
+                      win := { st.win with plans := st.win.plans + 1, planNs := st.win.planNs + (tb1 - tp0),
+                                           planMaxNs := max st.win.planMaxNs (tb1 - tp0) } }
+          else st
         if rs.state != was then
           if let some s := sink? then
             match rs.state with
@@ -286,19 +379,33 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
       match sink? with
       | some s =>
         if rs.state == .running then
-          let (written, read, _, _, _) := countersOf (← Sink.counters s)
+          let c0 ← Sink.counters s
+          let (written, read, _, _, _) := countersOf c0
+          let (ask, qos) := askQosOf c0
           let ahead := written - read
-          let k := RenderSide.quantaFor rs.target ahead rs.c.state.quantum
+          -- at least two reads of the output ahead (`RenderSide.effectiveTarget`)
+          let keep := RenderSide.effectiveTarget rs.target ask capacity rs.c.state.quantum
+          let k := RenderSide.quantaFor keep ahead rs.c.state.quantum
           let t0 ← IO.monoNanosNow
+          let gap := if lastLook == 0 then 0 else t0 - lastLook
+          lastLook := t0
+          sh.stats.modify fun st =>
+            { st with maxAsk := ask, writerQos := qos, keepAhead := keep,
+                      win := { st.win with loopMaxNs := max st.win.loopMaxNs gap,
+                                           aheadMin := some (match st.win.aheadMin with
+                                             | some m => min m ahead | none => ahead) } }
           let mut wrote := 0
           let mut sound := false
           if flowing then
             -- Plan 13.4, step 3: one quantum at a time, rendered and then written, so the output
             -- has the next frames after one quantum's work.
             for _ in [0:k] do
+              let tq0 ← IO.monoNanosNow
               let (rs', frames) ← evalNow fun _ => RenderSide.quantum rs
               rs := rs'
               if (← Sink.write s frames) > 0 then wrote := wrote + 1
+              let tq1 ← IO.monoNanosNow
+              sh.stats.modify fun st => { st with win := st.win.noteQuantum (tq1 - tq0) }
               if !sound && frames.data.any (· != 0.0) then sound := true
           else
             -- The output takes nothing yet: the quanta up to the target in one write
@@ -335,11 +442,15 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
           -- once the quanta to render took more than about half the target's time: the ident
           -- page, at 1.5 ms a quantum, rendered 8 quanta (12 ms) and slept 10 ms for 21.3 ms of
           -- audio, and the output ran dry 10 to 18% of the time.
-          let half := rs.target / 2
+          let half := keep / 2
           let aheadNow := written' - read'
           let waitMs := if aheadNow ≤ half then 1
             else min sleepMs.toNat (max 1 ((Float.ofNat (aheadNow - half) * 1000.0 / rs.rate).floor.toUInt64.toNat))
+          let ts0 ← IO.monoNanosNow
           IO.sleep waitMs.toUInt32
+          let ts1 ← IO.monoNanosNow
+          let over := (ts1 - ts0) - waitMs * 1000000
+          sh.stats.modify fun st => { st with win := { st.win with sleepOverMaxNs := max st.win.sleepOverMaxNs over } }
         else
           -- suspended: the events so far, then wait for a message
           let (_, read', under, _, latency) := countersOf (← Sink.counters s)
@@ -601,7 +712,7 @@ private def num (n : Nat) : JSON.Json := .number (toString n)
 def runsAnswer (reg : Registry) : BaseIO String := do
   let mut items : Array JSON.Json := #[]
   for r in reg.runs do
-    let st ← r.shared.stats.modifyGet fun s => (s, s)
+    let st ← r.shared.stats.modifyGet fun s => (s, { s with win := {} })
     let done ← IO.hasFinished r.task
     items := items.push (.object [("page", num r.page), ("ctx", num r.ctx), ("tid", num st.tid.toNat),
       ("quanta", num st.quanta), ("renderNs", num st.renderNs), ("aheadMin", num st.aheadMin),
@@ -612,6 +723,16 @@ def runsAnswer (reg : Registry) : BaseIO String := do
       ("batches", num st.batches), ("batchNs", num st.batchNs), ("batchMaxNs", num st.batchMaxNs),
       ("batchMaxMsgs", num st.batchMaxMsgs), ("firstWriteNs", num st.firstWriteNs),
       ("firstSoundNs", num st.firstSoundNs),
+      ("plans", num st.plans), ("planMedianNs", num st.planMedianNs), ("planMaxNs", num st.planMaxNs),
+      ("maxNodes", num st.maxNodes), ("maxEdges", num st.maxEdges),
+      ("maxAsk", num st.maxAsk), ("writerQos", num st.writerQos), ("keepAhead", num st.keepAhead),
+      ("window", .object [("quanta", num st.win.quanta), ("quantumMedianNs", num st.win.quantumMedianNs),
+        ("quantumMaxNs", num st.win.quantumMaxNs),
+        ("aheadMin", match st.win.aheadMin with | some m => num m | none => .null),
+        ("takeMaxNs", num st.win.takeMaxNs), ("batches", num st.win.batches),
+        ("batchMaxNs", num st.win.batchMaxNs), ("plans", num st.win.plans), ("planNs", num st.win.planNs),
+        ("planMaxNs", num st.win.planMaxNs), ("sleepOverMaxNs", num st.win.sleepOverMaxNs),
+        ("loopMaxNs", num st.win.loopMaxNs)]),
       ("finished", .bool (done || st.finished))])
   let device : JSON.Json := match reg.env.bind (·.device) with
     | some (rate, ch) => .object [("rate", .number (toString rate.toUInt64.toNat)), ("channels", num ch)]

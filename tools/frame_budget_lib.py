@@ -237,14 +237,28 @@ def why_counts(text):
     return counts
 
 
+def frame_class_name(value):
+    """The class of a render call from the reply's `frameClass`: `layout`, `paint` or `same`, as
+    `WebDocument.frameClass` names it. The engine of main up to fac0f6b14 gave the name; the engine
+    of the phone branch and later gives an object of counts (`WebDocument.frameClassJson`: layout,
+    kept, repaint, paint, keptChrome, keptFrame), from which the name follows by the same rule."""
+    if isinstance(value, dict):
+        if value.get("layout", 0) > 0:
+            return "layout"
+        if value.get("repaint", 0) > 0 or value.get("paint", 0) > 0:
+            return "paint"
+        return "same"
+    return value
+
+
 def stats_extra(head):
     """The bytes that `"stats": true` adds to a packet's head (`frameClass`, `layoutWhy`), so that
-    the byte metrics are those of a packet without them."""
+    the byte metrics are those of a packet without them. The engine writes JSON with no spaces."""
     extra = 0
     if "frameClass" in head:
-        extra += len(',"frameClass":' + json.dumps(head["frameClass"]))
+        extra += len(',"frameClass":' + json.dumps(head["frameClass"], separators=(",", ":")))
     if "layoutWhy" in head:
-        extra += len(',"layoutWhy":' + json.dumps(head["layoutWhy"]))
+        extra += len(',"layoutWhy":' + json.dumps(head["layoutWhy"], separators=(",", ":")))
     return extra
 
 
@@ -388,7 +402,7 @@ def run_page(lib, page, root=REPO):
             lib.web_session_free(session)
             raise RuntimeError("engine error in frame 0: %s" % head["error"])
         if windows:
-            render_why.append((now, head.get("frameClass"), head.get("layoutWhy")))
+            render_why.append((now, frame_class_name(head.get("frameClass")), head.get("layoutWhy")))
         data_bytes = len(sections[head["dataSection"]]) if "dataSection" in head else 0
         tile_bytes = len(sections[head["tilesSection"]]) if "tilesSection" in head else 0
         frames.append({"dataBytes": data_bytes, "tileBytes": tile_bytes,
@@ -585,6 +599,21 @@ def instruction_metrics(lib_path, recording, page, info, patterns, workdir):
                           str(calls)], workdir / "repeat")
     total, _ = annotate(dump)
     metrics["instructionsPerRepeatedCall"] = total // calls
+    # 2b. Pages with `layersAsked`: the same repeated request with the composite fields of
+    # BubblePopView (compositeLayers 1), as a percentage of 2. A page with no layer must cost the
+    # same with layers asked (record docs/designissues/2026-12-03-gpu-compositor-layers.md,
+    # section 11.6: the fallback field was 316% of layers off on status.html until f563c9f2a).
+    if page.get("layersAsked"):
+        asked = dict(recording, requests=[dict(r, compositeLayers=1, compositeHave=[], compositeShaders=1,
+                                               layerLimits={"textureDimension": 8192})
+                                          for r in recording["requests"]])
+        asked_path = workdir / "recording-layers.json"
+        asked_path.write_text(json.dumps(asked))
+        dump = run_callgrind([sys.executable, str(loop), str(lib_path), str(asked_path), str(first),
+                              str(first + 1), str(calls)], workdir / "repeat-layers")
+        asked_total, _ = annotate(dump)
+        off = metrics["instructionsPerRepeatedCall"]
+        metrics["layersAskedPercent"] = round(100.0 * (asked_total // calls) / off, 1) if off else None
     # 3. Presentation turns.
     if info["scriptSession"] and info.get("turns", 1):
         turns = HERE / "frame-budget" / "callgrind-turns.py"
@@ -649,7 +678,7 @@ UNITS = (("hotShare.", "% of render call"), ("instructions", "instructions"),
          ("PresentationTurns", "turns"), ("Layouts", "layouts"), ("layoutsPer", "layouts"),
          ("layoutRenderCalls", "layout render calls"),
          ("literalParseSites", "sites"), ("coreConversions", "sites"),
-         ("floatLiterals", "sites"))
+         ("floatLiterals", "sites"), ("layersAsked", "% of layers off"))
 
 
 def unit_of(metric):

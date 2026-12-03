@@ -5,6 +5,7 @@ Runs `--print-commands` with a synthetic compile-commands.txt and synthetic sour
 directories, and runs the engine step with a fake compiler for the incremental rule.
 Prints "N pass, M fail (out of T)" and exits 1 on a failure.
 """
+import hashlib
 import importlib.util
 import os
 import re
@@ -179,6 +180,10 @@ def main():
         check("(g) with a device: devicectl install and console are printed, console says it restarts the app",
               rc == 0 and "devicectl device install app --device testphone" in out
               and "restarts the app" in out and "--terminate-existing" in out, out)
+        rc, out, err = run(["--print-commands", "install"],
+                           env_for(root, {"BUBBLEPOP_DEVICE": "testphone", "BUBBLEPOP_APP": "/kept/A.app"}))
+        check("(g) BUBBLEPOP_APP: install takes that .app (phone.sh installs a kept copy)",
+              rc == 0 and "devicectl device install app --device testphone /kept/A.app" in out, out + err)
 
         # cstr fast path, both cases
         fast = os.path.join(root, "fast.cpp")
@@ -226,6 +231,39 @@ def main():
         check("build-info: quickCheck false at -O3, true at -O1, audio recorded",
               i1["quickCheck"] is False and i2["quickCheck"] is True and i1["audio"] == "none")
         check("build-info: flag lists per group", all(g in i1["flags"] for g in ("leanC", "handWrittenC", "runtimeCxx", "heartbeat")))
+
+        # The first page: --page, else BUBBLEPOP_FIRST_PAGE, else the page in the repository.
+        def page_of(page_arg, env_page):
+            saved = dict(os.environ)
+            os.environ.pop("BUBBLEPOP_FIRST_PAGE", None)
+            if env_page:
+                os.environ["BUBBLEPOP_FIRST_PAGE"] = env_page
+            try:
+                ns = type("A", (), dict(sdk="iphoneos", print_commands=True, jobs=1, audio="none",
+                                        compile_commands=None, web_render_dir=None, page=page_arg))
+                return lib.first_page(lib.Ctx(ns))
+            finally:
+                os.environ.clear()
+                os.environ.update(saved)
+        default_page = os.path.join(HERE, "pages", "foafnaut-ident-sound-noconv.html")
+        other = os.path.join(HERE, "pages", "foafnaut-ident-cut-paper.html")
+        check("first page: the repository page by default",
+              page_of(None, None) == (default_page, "default") and os.path.isfile(default_page), str(page_of(None, None)))
+        check("first page: BUBBLEPOP_FIRST_PAGE, then --page, take precedence",
+              page_of(None, other) == (other, "BUBBLEPOP_FIRST_PAGE")
+              and page_of(other, default_page) == (other, "--page"))
+        record = lib.page_record(default_page, "default")
+        with open(default_page, "rb") as handle:
+            want = hashlib.sha256(handle.read()).hexdigest()
+        check("first page: build-info record has the repository path, bytes and SHA-256",
+              record["path"] == "tools/ios/pages/foafnaut-ident-sound-noconv.html" and record["sha256"] == want
+              and record["bytes"] > 0, str(record))
+        with open(default_page, encoding="utf-8") as handle:
+            check("first page: the default page starts its sound at load (play(false))",
+                  "play(false)" in handle.read())
+        with open(os.path.join(HERE, "Probe.m"), encoding="utf-8") as handle:
+            check("first page: the app prints a bubblepopPage line with the SHA-256",
+                  '{\\"bubblepopPage\\":' in handle.read())
 
         # (h) no private values in the files added under tools/ios
         added = ["build-device.sh", "build_device_lib.py", "test_build_device.py"]

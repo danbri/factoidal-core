@@ -213,6 +213,7 @@ The loopback mode's table is in `2026-11-14-input-webdriver.md`. The rows that c
 | A web page in a browser on the same network posting to the port | `Origin` refused; `Host` check | the same: `Origin` refused (`admit_origin`); `Host` must be this address and port; and the page's machine is not the client |
 | Guessing the secret | lock after 16 refusals | the same lock; a refused peer is counted too |
 | The app left running with the endpoint on | ends with the process | ends with the process; the launch argument is needed again at each start; one line on the console at start says that the endpoint is on |
+| A device that is not the client locks the endpoint | not possible from another machine | a device on the network that is not the client can lock the endpoint with 16 connections (each refused peer is counted). The endpoint then refuses all requests until the app starts again. This is the conservative choice: it is a denial of service, not a disclosure |
 
 Not protected in stage 1, stated here so that nobody reads more into the gate: confidentiality
 of the answers, and a network attacker who is on the path. TLS or signed requests are a later
@@ -240,6 +241,11 @@ decision of the owner; the crypto would come from a verified source (`skills/cry
    theorem names of the Lean landing.
 10. Defaults and notice: off; the notice and the warning at start; the option name starts with
     `-BubblePopDangerously`.
+
+Perform Actions, Release Actions and Take Screenshot answer the WebDriver error `unsupported
+operation` on this endpoint until the host gives them its input path and its frame
+(https://github.com/danbri/factoidal-core/issues/1386; expected failures in
+`tools/ios/test_wd_endpoint.py`).
 
 ## 6. Decisions of the owner
 

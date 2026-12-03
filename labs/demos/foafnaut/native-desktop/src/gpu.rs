@@ -9,6 +9,7 @@ use std::time::Instant;
 compile_error!("the lean-svg-v1 scene upload assumes a little-endian target");
 
 use crate::engine::{DeviceLimits, Engine};
+use crate::layers;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -35,8 +36,23 @@ struct Plan {
     bind_group: Binding,
     pass: Pass,
     draw: Draw,
-    surface: Target,
+    /// Absent in `svg-layer` (contract 9.9 of the layers record), which has `texture`.
+    #[serde(default)]
+    surface: Option<Target>,
+    /// `svg-layer` only: the usage of the raster texture.
+    #[serde(default)]
+    texture: Option<TextureUse>,
+    /// `composite-window` only: the steps that repeat once for each op.
+    #[serde(default)]
+    per_op: Option<Vec<String>>,
     commands: Vec<Command>,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct TextureUse {
+    usage: Vec<String>,
+    depth: u32,
 }
 
 #[derive(Clone, Deserialize)]
@@ -47,6 +63,11 @@ struct Params {
     offset: u64,
     binding_type: String,
     usage: Vec<String>,
+    /// `composite-window` only (contract 9.9).
+    #[serde(default)]
+    slot_bytes: Option<u64>,
+    #[serde(default)]
+    dynamic_offset: Option<bool>,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Eq)]
@@ -56,6 +77,9 @@ struct Pipeline {
     vertex_entry: String,
     fragment_entry: String,
     topology: String,
+    /// `composite-window` only (contract 9.9).
+    #[serde(default)]
+    blend: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -64,6 +88,9 @@ struct Binding {
     index: u32,
     layout_index: u32,
     binding: u32,
+    /// `composite-window` only: the explicit layout (contract 9.9).
+    #[serde(default)]
+    entries: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -89,9 +116,11 @@ struct Target {
     usage: Vec<String>,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq, Debug)]
 #[serde(rename_all = "camelCase")]
 enum Command {
+    /// `composite-window` only: the `perOp` steps, once for each op.
+    PerOp,
     BeginPass,
     SetPipeline,
     SetBindGroup,
@@ -388,6 +417,18 @@ impl PassTimer {
         }
     }
 
+    /// The timestamp writes of one pass in a run of passes measured as one span: begin
+    /// at index 0 on the first pass, end at index 1 on the last. None for a pass that is
+    /// neither (compositor layers: the raster passes of a frame).
+    #[allow(dead_code)] // used by the compositor layers of the iOS view host
+    pub fn span_writes(&self, first: bool, last: bool) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+        (first || last).then(|| wgpu::RenderPassTimestampWrites {
+            query_set: &self.queries,
+            beginning_of_pass_write_index: first.then_some(0),
+            end_of_pass_write_index: last.then_some(1),
+        })
+    }
+
     /// Resolves the two timestamps and copies them to `readback`. Encode after
     /// the measured pass ends, in the same command buffer.
     pub fn encode_resolve(&self, encoder: &mut wgpu::CommandEncoder) {
@@ -601,9 +642,159 @@ pub struct Gpu<'window> {
     pub shader_test: Option<ShaderTest>,
     /// The result of `shader_test` on the last shader made: (applied, note or reason).
     pub shader_test_result: Option<(bool, &'static str)>,
+    /// `desired_maximum_frame_latency` of the surface: 1, 2 or 3. Default 1 (the
+    /// desktop host). See `set_frame_latency`.
+    frame_latency: u32,
+    /// Compositor layers (iOS `-BubblePopLayers 1`): made at the first composite frame.
+    pub layers: Option<layers::Compositor>,
+    /// The layer render plans from Lean, by their inputs (`layer_plan`).
+    layer_plans: Vec<(LayerPlanKey, Plan)>,
+}
+
+/// What `Gpu::present_composite` did.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CompositeOutcome {
+    /// The frame was drawn, submitted and presented.
+    Presented,
+    /// The surface gave no drawable; nothing was encoded (as `present` answering false).
+    NoDrawable,
+    /// `compositeSame`: no submit; the shown image stays (contract 9.10, code 2).
+    Same,
+}
+
+/// The inputs of one layer render plan: mode, width, height, floatCount.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct LayerPlanKey {
+    composite: bool,
+    width: u32,
+    height: u32,
+    floats: u32,
+}
+
+/// The plans kept, at most; the oldest goes first.
+const LAYER_PLANS: usize = 32;
+
+/// The uniform slot of the composite pass (contract 9.9): 2 for each op.
+const COMPOSITE_SLOT_FLOATS: u32 = 64;
+
+/// Checks a layer render plan from Lean against contract 9.9 of
+/// `docs/designissues/2026-12-03-gpu-compositor-layers.md`: `svg-layer` (`composite` false)
+/// or `composite-window`, for `size`, `floats` and the requested surface `format` (the
+/// layer format is always `rgba8unorm`). All the plan reading of the two modes is here, so
+/// that a change of fields touches one place.
+fn check_layer_plan(plan: &Plan, composite: bool, format: &str, size: [u32; 2], floats: u32) -> Result<()> {
+    let common = plan.abi == "lean-render-plan-v1"
+        && [plan.width, plan.height] == size
+        && plan.uniform.float_count == floats
+        && plan.uniform.bytes == u64::from(floats) * 4
+        && plan.uniform.offset == 0
+        && plan.pipeline.topology == "triangle-list"
+        && plan.pass.load == "clear"
+        && plan.pass.store == "store"
+        && plan.draw.instance_count == 1
+        && plan.draw.first_vertex == 0
+        && plan.draw.first_instance == 0;
+    let fits = if composite {
+        let over = serde_json::json!({"src": "one", "dst": "one-minus-src-alpha", "operation": "add"});
+        let entries = serde_json::json!([
+            {"binding": 0, "type": "texture", "sampleType": "float", "viewDimension": "2d"},
+            {"binding": 1, "type": "sampler", "filter": "linear", "address": "clamp-to-edge"},
+            {"binding": 2, "type": "uniform", "dynamicOffset": true, "size": 64},
+            {"binding": 3, "type": "uniform", "dynamicOffset": true, "size": 16}
+        ]);
+        plan.mode == "composite-window"
+            && plan.format == format
+            && floats > 0
+            && floats % (2 * COMPOSITE_SLOT_FLOATS) == 0
+            && plan.uniform.binding_type == "uniform"
+            && plan.uniform.usage == ["uniform", "copy-dst"]
+            && plan.uniform.slot_bytes == Some(u64::from(COMPOSITE_SLOT_FLOATS) * 4)
+            && plan.uniform.dynamic_offset == Some(true)
+            && plan.pipeline.layout == "explicit"
+            && plan.pipeline.blend == Some(serde_json::json!({"color": over, "alpha": over}))
+            && plan.bind_group.index == 0
+            && plan.bind_group.entries == Some(entries)
+            && plan.draw.vertex_count == 6
+            && plan.surface.as_ref().is_some_and(|surface| {
+                surface.alpha_mode == "opaque" && surface.usage == ["render-attachment"]
+            })
+            && plan.per_op.as_deref() == Some(&["setScissor".to_owned(), "setBindGroup".to_owned(), "draw".to_owned()][..])
+            && plan.commands
+                == [Command::BeginPass, Command::SetPipeline, Command::PerOp, Command::EndPass, Command::Submit, Command::Present]
+    } else {
+        plan.mode == "svg-layer"
+            && plan.format == "rgba8unorm"
+            && plan.uniform.binding_type == "read-only-storage"
+            && plan.uniform.usage == ["storage", "copy-dst"]
+            && plan.pipeline.layout == "auto"
+            && plan.pass.clear == [0.0; 4]
+            && plan.texture.as_ref().is_some_and(|texture| {
+                texture.usage == ["render-attachment", "texture-binding"] && texture.depth == 1
+            })
+            && plan.surface.is_none()
+            && plan.commands
+                == [Command::BeginPass, Command::SetPipeline, Command::SetBindGroup, Command::Draw, Command::EndPass]
+    };
+    if !(common && fits) {
+        let mode = if composite { "composite-window" } else { "svg-layer" };
+        return Err(format!("unsupported or inconsistent {mode} render plan").into());
+    }
+    Ok(())
+}
+
+impl Plan {
+    fn raster_plan(&self) -> layers::RasterPlan {
+        layers::RasterPlan {
+            group_index: self.bind_group.index,
+            layout_index: self.bind_group.layout_index,
+            binding: self.bind_group.binding,
+            vertex_entry: self.pipeline.vertex_entry.clone(),
+            fragment_entry: self.pipeline.fragment_entry.clone(),
+            vertex_count: self.draw.vertex_count,
+            instance_count: self.draw.instance_count,
+        }
+    }
+
+    fn composite_plan(&self) -> layers::CompositePlan {
+        layers::CompositePlan {
+            vertex_entry: self.pipeline.vertex_entry.clone(),
+            fragment_entry: self.pipeline.fragment_entry.clone(),
+        }
+    }
 }
 
 impl<'window> Gpu<'window> {
+    /// The frame latency that the next surface configuration uses.
+    #[allow(dead_code)] // read by the iOS view host only
+    pub fn frame_latency(&self) -> u32 {
+        self.frame_latency
+    }
+
+    /// Sets `desired_maximum_frame_latency` of the surface to `latency` (1, 2 or 3)
+    /// and makes the next `configure` call configure the surface again. Another
+    /// value changes nothing and gives false.
+    ///
+    /// Cost of a value above 1: one more frame can wait in the queue, so the picture
+    /// on the screen is up to one display interval later after an input. Gain, measured
+    /// on an iPhone on 2026-12-03 (ident page, medians of one-second records): with 1
+    /// (two drawables) the frame took two display intervals (33.2 ms, 25.8 frames per
+    /// second) at scale 3 and at scale 2, because the engine call and the wait for the
+    /// drawable ran in sequence on the main thread (engine 17.8 ms, wait 16.6 ms at
+    /// scale 3). With 2: scale 3 35.8 frames per second (frame 24.8 ms, engine 14.3 ms,
+    /// wait 13.0 ms); scale 2 49.8 frames per second (frame 16.5 ms, engine 9.5 ms,
+    /// wait 4.8 ms). The iOS view host uses 2.
+    #[allow(dead_code)] // called by the iOS view host only
+    pub fn set_frame_latency(&mut self, latency: u32) -> bool {
+        if !(1..=3).contains(&latency) {
+            return false;
+        }
+        if latency != self.frame_latency {
+            self.frame_latency = latency;
+            self.config = None;
+        }
+        true
+    }
+
     pub fn from_surface(
         instance: wgpu::Instance,
         surface: wgpu::Surface<'window>,
@@ -667,6 +858,9 @@ impl<'window> Gpu<'window> {
             timer,
             shader_test: None,
             shader_test_result: None,
+            frame_latency: 1,
+            layers: None,
+            layer_plans: Vec::new(),
         })
     }
 
@@ -741,8 +935,9 @@ impl<'window> Gpu<'window> {
                     || plan.uniform.offset != 0
                     || plan.uniform.binding_type != "read-only-storage"
                     || plan.uniform.usage != ["storage", "copy-dst"]
-                    || plan.surface.usage != ["render-attachment"]
-                    || plan.surface.alpha_mode != "opaque"
+                    || plan.surface.as_ref().is_none_or(|surface| {
+                        surface.usage != ["render-attachment"] || surface.alpha_mode != "opaque"
+                    })
                     || plan.pipeline.layout != "auto"
                     || plan.pipeline.topology != "triangle-list"
                     || plan.pass.load != "clear"
@@ -778,21 +973,24 @@ impl<'window> Gpu<'window> {
         result
     }
 
-    /// Configures the surface for the size of `plan` when it has no configuration
-    /// or another size.
+    /// Configures the surface for the size of `plan` when it has no configuration,
+    /// another size or another frame latency.
     fn configure(&mut self, plan: &Plan) {
-        if self
-            .config
-            .as_ref()
-            .is_none_or(|c| c.width != plan.width || c.height != plan.height)
-        {
+        let latency = self.frame_latency;
+        if self.config.as_ref().is_none_or(|c| {
+            c.width != plan.width
+                || c.height != plan.height
+                || c.desired_maximum_frame_latency != latency
+        }) {
             let config = wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format: self.format,
                 width: plan.width,
                 height: plan.height,
                 present_mode: wgpu::PresentMode::Fifo,
-                desired_maximum_frame_latency: 1,
+                // 1 by default (desktop); the iOS view host sets 2 (`set_frame_latency`,
+                // which gives the cost and the measured gain).
+                desired_maximum_frame_latency: latency,
                 alpha_mode: wgpu::CompositeAlphaMode::Opaque,
                 view_formats: vec![],
             };
@@ -836,6 +1034,160 @@ impl<'window> Gpu<'window> {
         })();
         self.plan = Some((key, plan));
         result
+    }
+
+    fn surface_format_name(&self) -> &'static std::ffi::CStr {
+        if self.format == wgpu::TextureFormat::Bgra8Unorm { c"bgra8unorm" } else { c"rgba8unorm" }
+    }
+
+    fn device_limits(&self) -> DeviceLimits {
+        let limits = self.device.limits();
+        DeviceLimits {
+            uniform_bytes: u32::try_from(limits.max_uniform_buffer_binding_size).unwrap_or(u32::MAX),
+            texture_dimension: limits.max_texture_dimension_2d,
+            storage_bytes: u32::try_from(limits.max_storage_buffer_binding_size).unwrap_or(u32::MAX),
+            buffer_bytes: u32::try_from(limits.max_buffer_size).unwrap_or(u32::MAX),
+        }
+    }
+
+    /// The largest width and height of a 2D texture (`layerLimits.textureDimension`).
+    #[allow(dead_code)] // read by the iOS view host only
+    pub fn texture_dimension(&self) -> u32 {
+        self.device.limits().max_texture_dimension_2d
+    }
+
+    /// The layer render plan for `composite` (`composite-window`, else `svg-layer`), `size`
+    /// and `floats`, from Lean and checked (`check_layer_plan`), or kept from an earlier
+    /// frame (the plan is a pure function of these inputs).
+    fn layer_plan(&mut self, engine: &Engine, composite: bool, size: [u32; 2], floats: u32) -> Result<Plan> {
+        let key = LayerPlanKey { composite, width: size[0], height: size[1], floats };
+        if let Some((_, plan)) = self.layer_plans.iter().find(|(kept, _)| *kept == key) {
+            return Ok(plan.clone());
+        }
+        let format = if composite { self.surface_format_name() } else { c"rgba8unorm" };
+        let mode = if composite { c"composite-window" } else { c"svg-layer" };
+        let plan: Plan = serde_json::from_value(engine.render_plan(mode, format, size, floats, &self.device_limits())?)?;
+        check_layer_plan(&plan, composite, format.to_str()?, size, floats)?;
+        if self.layer_plans.len() >= LAYER_PLANS {
+            self.layer_plans.remove(0);
+        }
+        self.layer_plans.push((key, plan.clone()));
+        Ok(plan)
+    }
+
+    /// Draws a composite frame (contract 9 of the layers record): the frame's rasters,
+    /// then the composite pass into the surface, in one encoder with one submit, then the
+    /// present. An error is a frame that the host refuses (contract 9.4, record 8.5): nothing
+    /// is presented, the compositor forgets the frame's rasters and keeps `compositeRefused`
+    /// for the next request; the caller draws the frame from a plain render call.
+    /// With `compositeSame`, no GPU work is done.
+    ///
+    /// Order: the plans and the drawable are got before any raster is encoded, so that a
+    /// frame with no drawable keeps no texture that was never drawn.
+    #[allow(dead_code)] // called by the iOS view host only
+    pub fn present_composite(&mut self, engine: &Engine, frame: &layers::CompositeFrame) -> Result<CompositeOutcome> {
+        self.last_timing = FrameTiming::default().with_timer(self.timer.as_ref());
+        let plan_start = Instant::now();
+        if self.layers.is_none() {
+            let timers = self.device.features().contains(wgpu::Features::TIMESTAMP_QUERY) && self.timer.is_some();
+            self.layers = Some(layers::Compositor::new(&self.device, &self.queue, timers));
+        }
+        let mut compositor = self.layers.take().expect("compositor made");
+        let result = self.present_composite_with(engine, frame, &mut compositor, plan_start);
+        if let Err(error) = &result {
+            // The frame is refused before its submit: its rasters leave the cache, and the
+            // next request carries compositeRefused (Compositor::refuse_frame). An allocation
+            // error may have lost textures: then the whole cache goes.
+            let lost = matches!(error.downcast_ref::<wgpu::Error>(), Some(wgpu::Error::OutOfMemory { .. }));
+            compositor.refuse_frame(lost);
+        }
+        self.layers = Some(compositor);
+        result
+    }
+
+    fn present_composite_with(
+        &mut self,
+        engine: &Engine,
+        frame: &layers::CompositeFrame,
+        compositor: &mut layers::Compositor,
+        plan_start: Instant,
+    ) -> Result<CompositeOutcome> {
+        let (raster_timed, composite_timed) = compositor.prepare(&self.device, frame)?;
+        if frame.same {
+            compositor.stats.composite_same_frames += 1;
+            self.last_timing.plan_ms = ms_since(plan_start);
+            return Ok(CompositeOutcome::Same);
+        }
+        let size = [frame.width, frame.height];
+        let ops = u32::try_from(frame.ops.len().max(1))?;
+        let floats = ops.checked_mul(2 * COMPOSITE_SLOT_FLOATS).ok_or("composite op count overflow")?;
+        let composite_plan = self.layer_plan(engine, true, size, floats)?;
+        let mut raster_plan: Option<layers::RasterPlan> = None;
+        for raster in &frame.rasters {
+            let floats = u32::try_from(raster.data.len())?;
+            let plan = self.layer_plan(engine, false, [raster.width, raster.height], floats)?.raster_plan();
+            match &raster_plan {
+                Some(first) if *first != plan => return Err("svg-layer plans differ between rasters".into()),
+                Some(_) => {}
+                None => raster_plan = Some(plan),
+            }
+        }
+        self.configure(&composite_plan);
+        self.last_timing.plan_ms = ms_since(plan_start);
+
+        let acquire_start = Instant::now();
+        let acquired = self.surface.get_current_texture();
+        self.last_timing.acquire_ms = ms_since(acquire_start);
+        let texture = match acquired {
+            wgpu::CurrentSurfaceTexture::Success(texture) => texture,
+            wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
+                self.config = None;
+                texture
+            }
+            wgpu::CurrentSurfaceTexture::Outdated => {
+                self.config = None;
+                return Ok(CompositeOutcome::NoDrawable);
+            }
+            wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Timeout => {
+                return Ok(CompositeOutcome::NoDrawable);
+            }
+            status => return Err(format!("native surface acquisition failed: {status:?}").into()),
+        };
+
+        let encode_start = Instant::now();
+        let memory_scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation_scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let encoded = (|| -> Result<()> {
+            if let Some(plan) = &raster_plan {
+                compositor.encode_rasters(&self.device, &self.queue, &mut encoder, plan, frame, raster_timed)?;
+            }
+            compositor.encode_composite(
+                &self.device, &self.queue, &mut encoder, &view, self.format,
+                &composite_plan.composite_plan(), frame, composite_timed,
+            )
+        })();
+        let popped = [
+            pollster::block_on(validation_scope.pop()),
+            pollster::block_on(memory_scope.pop()),
+        ];
+        if let Err(error) = encoded {
+            return Err(error);
+        }
+        if let Some(error) = popped.into_iter().flatten().next() {
+            return Err(error.into());
+        }
+        let finished = encoder.finish();
+        self.last_timing.encode_ms = ms_since(encode_start);
+        let submit_start = Instant::now();
+        self.queue.submit([finished]);
+        self.last_timing.submit_ms = ms_since(submit_start);
+        compositor.after_submit();
+        let present_start = Instant::now();
+        texture.present();
+        self.last_timing.present_ms = ms_since(present_start);
+        Ok(CompositeOutcome::Presented)
     }
 
     fn draw(&mut self, scene: Scene, plan: Plan) -> Result<bool> {
@@ -1308,5 +1660,557 @@ mod shader_test_tests {
         }
         assert_eq!(ShaderTest::from_name("none"), None);
         assert_eq!(ShaderTest::from_name("Flat"), None);
+    }
+}
+
+/// The layer render plans of contract 9.9 (`docs/designissues/2026-12-03-gpu-compositor-layers.md`),
+/// written from the record's JSON, against `check_layer_plan`.
+#[cfg(test)]
+mod layer_plan_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn svg_layer() -> serde_json::Value {
+        json!({"abi":"lean-render-plan-v1","mode":"svg-layer","width":64,"height":32,"format":"rgba8unorm",
+         "uniform":{"floatCount":8,"rowCount":2,"bytes":32,"offset":0,
+                    "bindingType":"read-only-storage","usage":["storage","copy-dst"]},
+         "pipeline":{"layout":"auto","vertexEntry":"vertex","fragmentEntry":"fragment",
+                     "topology":"triangle-list"},
+         "bindGroup":{"index":0,"layoutIndex":0,"binding":0},
+         "pass":{"clear":[0,0,0,0],"load":"clear","store":"store"},
+         "draw":{"vertexCount":3,"instanceCount":1,"firstVertex":0,"firstInstance":0},
+         "texture":{"usage":["render-attachment","texture-binding"],"depth":1},
+         "commands":["beginPass","setPipeline","setBindGroup","draw","endPass"]})
+    }
+
+    fn composite_window() -> serde_json::Value {
+        json!({"abi":"lean-render-plan-v1","mode":"composite-window","width":390,"height":844,"format":"bgra8unorm",
+         "uniform":{"floatCount":384,"rowCount":96,"bytes":1536,"offset":0,"bindingType":"uniform",
+                    "usage":["uniform","copy-dst"],"slotBytes":256,"dynamicOffset":true},
+         "pipeline":{"layout":"explicit","vertexEntry":"vs_composite","fragmentEntry":"fs_composite",
+                     "topology":"triangle-list",
+                     "blend":{"color":{"src":"one","dst":"one-minus-src-alpha","operation":"add"},
+                              "alpha":{"src":"one","dst":"one-minus-src-alpha","operation":"add"}}},
+         "bindGroup":{"index":0,"layoutIndex":0,"binding":0,
+                      "entries":[{"binding":0,"type":"texture","sampleType":"float","viewDimension":"2d"},
+                                 {"binding":1,"type":"sampler","filter":"linear","address":"clamp-to-edge"},
+                                 {"binding":2,"type":"uniform","dynamicOffset":true,"size":64},
+                                 {"binding":3,"type":"uniform","dynamicOffset":true,"size":16}]},
+         "pass":{"clear":[1,1,1,1],"load":"clear","store":"store"},
+         "draw":{"vertexCount":6,"instanceCount":1,"firstVertex":0,"firstInstance":0},
+         "surface":{"alphaMode":"opaque","usage":["render-attachment"]},
+         "perOp":["setScissor","setBindGroup","draw"],
+         "commands":["beginPass","setPipeline","perOp","endPass","submit","present"]})
+    }
+
+    fn check(value: serde_json::Value, composite: bool, format: &str, size: [u32; 2], floats: u32) -> bool {
+        let plan: Plan = serde_json::from_value(value).expect("plan parses");
+        check_layer_plan(&plan, composite, format, size, floats).is_ok()
+    }
+
+    #[test]
+    fn the_contract_plans_pass() {
+        assert!(check(svg_layer(), false, "rgba8unorm", [64, 32], 8));
+        assert!(check(composite_window(), true, "bgra8unorm", [390, 844], 384), "3 ops");
+        let plan: Plan = serde_json::from_value(svg_layer()).unwrap();
+        let raster = plan.raster_plan();
+        assert_eq!((raster.binding, raster.vertex_count, raster.vertex_entry.as_str()), (0, 3, "vertex"));
+        let plan: Plan = serde_json::from_value(composite_window()).unwrap();
+        assert_eq!(plan.composite_plan().fragment_entry, "fs_composite");
+    }
+
+    #[test]
+    fn a_plan_that_differs_is_refused() {
+        assert!(!check(svg_layer(), true, "rgba8unorm", [64, 32], 8), "wrong mode");
+        assert!(!check(svg_layer(), false, "rgba8unorm", [64, 33], 8), "wrong size");
+        assert!(!check(svg_layer(), false, "rgba8unorm", [64, 32], 12), "wrong floatCount");
+        assert!(!check(composite_window(), true, "rgba8unorm", [390, 844], 384), "wrong format");
+        assert!(!check(composite_window(), true, "bgra8unorm", [390, 844], 384 + 4), "not 2 slots for each op");
+        let edits: Vec<(bool, fn(&mut serde_json::Value))> = vec![
+            (false, |v| v["pass"]["clear"] = json!([0, 0, 0, 1])),
+            (false, |v| v["texture"]["usage"] = json!(["render-attachment"])),
+            (false, |v| v["commands"] = json!(["beginPass","setPipeline","setBindGroup","draw","endPass","submit"])),
+            (false, |v| v["surface"] = json!({"alphaMode":"opaque","usage":["render-attachment"]})),
+            (true, |v| v["draw"]["vertexCount"] = json!(3)),
+            (true, |v| v["pipeline"]["blend"]["alpha"]["dst"] = json!("zero")),
+            (true, |v| v["uniform"]["slotBytes"] = json!(128)),
+            (true, |v| v["uniform"]["dynamicOffset"] = json!(false)),
+            (true, |v| v["bindGroup"]["entries"][3]["size"] = json!(32)),
+            (true, |v| v["perOp"] = json!(["setBindGroup","draw"])),
+            (true, |v| v["pipeline"]["layout"] = json!("auto")),
+        ];
+        for (index, (composite, edit)) in edits.into_iter().enumerate() {
+            let mut value = if composite { composite_window() } else { svg_layer() };
+            edit(&mut value);
+            let (format, size, floats) = if composite { ("bgra8unorm", [390, 844], 384) } else { ("rgba8unorm", [64, 32], 8) };
+            assert!(!check(value, composite, format, size, floats), "edit {index} passed");
+        }
+    }
+}
+
+/// A page run through the engine in composite mode (`compositeLayers: 1`) and the host's
+/// compositor on a GPU adapter without a window (lavapipe on Linux): the counts of the
+/// layers record (frames in composite mode, fallback frames by reason, rastersMade,
+/// rasterPx, textureBytes, gpuRasterMs, gpuCompositeMs) and, at the sample times, the
+/// composited image against the engine's plain CPU drawing (`cpu: true`) of a second
+/// session driven with the same turns.
+///
+///     FOAFNAUT_LAYERS_LIB=.../libweb-render.so FOAFNAUT_LAYERS_SCALE=3 \
+///     VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+///     cargo test --locked layers_run -- --ignored --nocapture
+///
+/// Optional: FOAFNAUT_LAYERS_HTML (default the ident page of tools/ios/pages),
+/// FOAFNAUT_LAYERS_POINTS (default 402x778), FOAFNAUT_LAYERS_STEP_MS (default 25),
+/// FOAFNAUT_LAYERS_SAMPLES (seconds, default 1.5,3,8,15,24,32), FOAFNAUT_LAYERS_OUT (a
+/// directory for the RGBA images of both paths at each sample).
+/// One JSON line for each sample and one for the run, on standard output.
+#[cfg(test)]
+mod layers_run {
+    use super::*;
+    use serde_json::{Value, json};
+    use std::collections::BTreeMap;
+
+    fn split(packet: &[u8]) -> Result<(Value, Vec<&[u8]>)> {
+        let word = |at: usize| -> Result<usize> {
+            Ok(u32::from_le_bytes(packet.get(at..at + 4).ok_or("short packet")?.try_into()?) as usize)
+        };
+        if word(0)? != packet.len() {
+            return Err("packet total differs from its length".into());
+        }
+        let (json_len, count) = (word(4)?, word(8)?);
+        let mut cursor = 12 + 4 * count;
+        let head = serde_json::from_slice(packet.get(cursor..cursor + json_len).ok_or("short head")?)?;
+        cursor += json_len;
+        let mut sections = Vec::new();
+        for index in 0..count {
+            let len = word(12 + 4 * index)?;
+            sections.push(packet.get(cursor..cursor + len).ok_or("short section")?);
+            cursor += len + (4 - len % 4) % 4;
+        }
+        Ok((head, sections))
+    }
+
+    fn read(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<u8> {
+        let (width, height) = (texture.width(), texture.height());
+        let row = (width * 4).next_multiple_of(256);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(row * height),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(height) },
+            },
+            texture.size(),
+        );
+        queue.submit([encoder.finish()]);
+        buffer.map_async(wgpu::MapMode::Read, .., |result| result.expect("map"));
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let view = buffer.get_mapped_range(..);
+        let mut out = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            let at = (y * row) as usize;
+            out.extend_from_slice(&view[at..at + (width * 4) as usize]);
+        }
+        out
+    }
+
+    fn plan(engine: &Engine, limits: &DeviceLimits, composite: bool, size: [u32; 2], floats: u32) -> Result<Plan> {
+        let mode = if composite { c"composite-window" } else { c"svg-layer" };
+        let plan: Plan = serde_json::from_value(engine.render_plan(mode, c"rgba8unorm", size, floats, limits)?)?;
+        check_layer_plan(&plan, composite, "rgba8unorm", size, floats)?;
+        Ok(plan)
+    }
+
+    /// Pixels whose largest channel difference is above `t`, and the largest difference.
+    /// The picture gate of a composite frame against the plain frame of the same time: the share
+    /// of pixels whose largest channel difference is above 16 is under `GATE_OVER16_SHARE`, and no
+    /// row has a run of such pixels longer than `GATE_RUN16_PX` (edge anti-aliasing after a
+    /// resampled raster gives short runs; a missing, moved or wrongly coloured shape gives long
+    /// ones). Measured on the ident page at scale 2 (build 8): share at most 0.33%, runs at most
+    /// 17 px.
+    const GATE_OVER16_SHARE: f64 = 0.005;
+    const GATE_RUN16_PX: u64 = 32;
+
+    fn compare(a: &[u8], b: &[u8], width: u32) -> Value {
+        let mut over = [0u64; 3];
+        let mut largest = 0u8;
+        let (mut run, mut longest) = (0u64, 0u64);
+        for (i, (p, q)) in a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate() {
+            if i % width as usize == 0 {
+                run = 0;
+            }
+            let d = (0..4).map(|k| p[k].abs_diff(q[k])).max().unwrap_or(0);
+            largest = largest.max(d);
+            for (i, t) in [2u8, 16, 64].iter().enumerate() {
+                if d > *t {
+                    over[i] += 1;
+                }
+            }
+            run = if d > 16 { run + 1 } else { 0 };
+            longest = longest.max(run);
+        }
+        let pixels = (a.len() / 4) as u64;
+        let share = over[1] as f64 / pixels.max(1) as f64;
+        let pass = share < GATE_OVER16_SHARE && longest <= GATE_RUN16_PX;
+        json!({"pixels": pixels, "over2": over[0], "over16": over[1], "over64": over[2], "maxDiff": largest,
+               "over16Share": share, "longestRun16": longest, "gate": if pass { "pass" } else { "fail" }})
+    }
+
+    struct Driver<'e> {
+        session: crate::engine::Session<'e>,
+        script: Value,
+        commands: Option<Value>,
+        animated: Option<Value>,
+        first: bool,
+    }
+
+    impl<'e> Driver<'e> {
+        fn start(engine: &'e Engine, html: &str, size: [u32; 2], zoom: u32) -> Result<Self> {
+            let mut session = engine.session()?;
+            let start = session.call(html, &json!({"op": "scriptSession", "action": "start", "engine": "bubblepop",
+                "url": "about:blank", "width": size[0], "height": size[1], "zoomUnit": zoom}), size)?;
+            Ok(Self { session, script: start["session"].clone(), commands: start.get("commands").cloned(),
+                      animated: None, first: true })
+        }
+
+        fn turn(&mut self, ms: u32, size: [u32; 2], zoom: u32) -> Result<()> {
+            let full = self.first;
+            self.first = false;
+            let turn = self.session.call("", &json!({"op": "scriptSession", "action": "presentation",
+                "session": self.script, "ms": ms, "zoomUnit": zoom, "full": full, "compositor": true}), size)?;
+            if turn["animated"].is_array() {
+                self.animated = Some(turn["animated"].clone());
+            }
+            if turn["commands"].is_array() && (turn["changed"] == Value::Bool(true) || full) {
+                self.commands = Some(turn["commands"].clone());
+            }
+            Ok(())
+        }
+
+        fn request(&self, t: u64, zoom: u32) -> Value {
+            let mut request = json!({"cpu": false, "nativeAnimation": true, "animationTime": t,
+                                     "checks": false, "zoomUnit": zoom, "timelineMs": t});
+            if let Some(animated) = &self.animated {
+                request["animated"] = animated.clone();
+            }
+            if let Some(commands) = &self.commands {
+                request["commands"] = commands.clone();
+            }
+            request
+        }
+    }
+
+    #[test]
+    #[ignore = "needs FOAFNAUT_LAYERS_LIB (an engine library with compositor layers) and a GPU adapter"]
+    fn layers_run() -> Result<()> {
+        let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+        // Without a library this run has nothing to do; `cargo test layer -- --ignored` (the
+        // lavapipe tests of layers.rs) also selects it.
+        let Some(lib) = env("FOAFNAUT_LAYERS_LIB") else {
+            eprintln!("layers_run: not run (set FOAFNAUT_LAYERS_LIB)");
+            return Ok(());
+        };
+        let html_path = env("FOAFNAUT_LAYERS_HTML").unwrap_or_else(|| {
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../tools/ios/pages/foafnaut-ident-cut-paper.html").into()
+        });
+        let scale: f64 = env("FOAFNAUT_LAYERS_SCALE").unwrap_or_else(|| "3".into()).parse()?;
+        let points = env("FOAFNAUT_LAYERS_POINTS").unwrap_or_else(|| "402x778".into());
+        let step: u32 = env("FOAFNAUT_LAYERS_STEP_MS").unwrap_or_else(|| "25".into()).parse()?;
+        let samples: Vec<u64> = env("FOAFNAUT_LAYERS_SAMPLES")
+            .unwrap_or_else(|| "1.5,3,8,15,24,32".into())
+            .split(',')
+            .map(|s| s.trim().parse::<f64>().map(|x| (x * 1000.0).round() as u64))
+            .collect::<std::result::Result<_, _>>()?;
+        let out = env("FOAFNAUT_LAYERS_OUT");
+        // FOAFNAUT_LAYERS_DUMP_AT: times in ms (multiples of the step) at which to print the
+        // `layerCount` answer with `layerDump`
+        let dump_at: Vec<u64> = env("FOAFNAUT_LAYERS_DUMP_AT").unwrap_or_default()
+            .split(',').filter(|s| !s.is_empty()).map(str::parse).collect::<std::result::Result<_, _>>()?;
+        if let Some(dir) = &out {
+            std::fs::create_dir_all(dir)?;
+        }
+        let (pw, ph) = points.split_once('x').ok_or("points is WxH")?;
+        let (pw, ph): (f64, f64) = (pw.parse()?, ph.parse()?);
+        let size = [(pw * scale).ceil() as u32, (ph * scale).ceil() as u32];
+        let zoom = (scale * 100.0).round() as u32;
+        let html = std::fs::read_to_string(&html_path)?;
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+        let info = adapter.get_info();
+        let timers = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: if timers { wgpu::Features::TIMESTAMP_QUERY } else { wgpu::Features::empty() },
+            required_limits: adapter.limits(),
+            ..Default::default()
+        }))?;
+        let limits = device.limits();
+        let device_limits = DeviceLimits {
+            uniform_bytes: u32::try_from(limits.max_uniform_buffer_binding_size).unwrap_or(u32::MAX),
+            texture_dimension: limits.max_texture_dimension_2d,
+            storage_bytes: u32::try_from(limits.max_storage_buffer_binding_size).unwrap_or(u32::MAX),
+            buffer_bytes: u32::try_from(limits.max_buffer_size).unwrap_or(u32::MAX),
+        };
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("layers run target"),
+            size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let engine = Engine::open(std::path::Path::new(&lib))?;
+        let mut layered = Driver::start(&engine, &html, size, zoom)?;
+        let mut plain = Driver::start(&engine, &html, size, zoom)?;
+        let mut compositor = layers::Compositor::new(&device, &queue, timers);
+        // FOAFNAUT_LAYERS_HOST_PAGE_BYTES: a host texture cap below the engine's (a test of the
+        // refused-raster path, record 8.5: the host refuses rasters that the engine sends; the
+        // request still says pageBytes PAGE_BUDGET_BYTES). FOAFNAUT_LAYERS_EXPECT_REFUSED=1: the
+        // run passes with refused frames when each was drawn from a plain reply and layers stayed on.
+        if let Some(bytes) = env("FOAFNAUT_LAYERS_HOST_PAGE_BYTES") {
+            compositor.cache.set_page_budget(bytes.parse()?);
+        }
+        let expect_refused = env("FOAFNAUT_LAYERS_EXPECT_REFUSED").as_deref() == Some("1");
+        let (mut plain_redraws, mut refused_sent, mut composite_after_refused) = (0u64, 0u64, 0u64);
+        let mut fallback: BTreeMap<String, u64> = BTreeMap::new();
+        let (mut composite_frames, mut errors, mut drawn) = (0u64, Vec::<String>::new(), false);
+        let (mut raster_ms, mut composite_ms): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
+        let last = *samples.iter().max().ok_or("no sample time")?;
+        let mut t = 0u64;
+        let layers_on = true; // a refused frame does not turn layers off (record 8.5)
+        // composite and fallback frames (by reason) in each part of the run, and the peak of the
+        // texture bytes held after a composite frame
+        let part_of = |t: u64| -> &'static str {
+            match t { 0..=5000 => "0-5s", 5001..=20000 => "5-20s", 20001..=25000 => "20-25s", _ => "25s-" }
+        };
+        let mut by_part: BTreeMap<&'static str, BTreeMap<String, u64>> = BTreeMap::new();
+        let mut texture_peak = 0u64;
+        // FOAFNAUT_LAYERS_MEM_AT (ms, default 10000,30000): memory by owner after that frame, and
+        // again after `device.poll(Wait)` (what waits for the GPU before it is freed)
+        let mem_at: Vec<u64> = env("FOAFNAUT_LAYERS_MEM_AT").unwrap_or_else(|| "10000,30000".into())
+            .split(',').filter(|s| !s.is_empty()).map(str::parse).collect::<std::result::Result<_, _>>()?;
+        // the raster sub-scene bytes uploaded (data and tile sections): in all, and the largest frame
+        let (mut scene_bytes_total, mut scene_bytes_frame_max) = (0u64, 0u64);
+        let memory = |compositor: &layers::Compositor| -> Value {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+            let kb = |key: &str| status.lines().find(|l| l.starts_with(key))
+                .and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<u64>().ok());
+            let c = device.get_internal_counters();
+            json!({"rssKb": kb("VmRSS:"), "rssAnonKb": kb("RssAnon:"),
+                   "cacheBytes": compositor.cache.bytes(), "cacheTextures": compositor.cache.have().len(),
+                   "halTextures": c.hal.textures.read(), "halTextureMemory": c.hal.texture_memory.read(),
+                   "halBuffers": c.hal.buffers.read(), "halBufferMemory": c.hal.buffer_memory.read(),
+                   "halBindGroups": c.hal.bind_groups.read(), "halMemoryAllocations": c.hal.memory_allocations.read()})
+        };
+        // a sample time that falls on a fallback frame waits for the next composite frame (at most
+        // 5 s after the last sample time)
+        let mut pending: Option<u64> = None;
+        let mut gate_failures: Vec<u64> = Vec::new();
+        while t <= last || (pending.is_some() && t <= last + 5000) {
+            layered.turn(step, size, zoom)?;
+            plain.turn(step, size, zoom)?;
+            t += u64::from(step);
+            let mut request = layered.request(t, zoom);
+            if layers_on {
+                request["compositeLayers"] = json!(1);
+                request["compositeHave"] = json!(compositor.cache.have());
+                request["compositeShaders"] = json!(compositor.shader_version());
+                request["layerLimits"] = json!({"textureDimension": device_limits.texture_dimension,
+                    "layerBytes": layers::LAYER_BUDGET_BYTES, "pageBytes": layers::PAGE_BUDGET_BYTES});
+                if let Some(ids) = compositor.take_refused() {
+                    request["compositeRefused"] = json!(ids);
+                    refused_sent += 1;
+                }
+            } else {
+                request["compositeLayers"] = json!(0);
+            }
+            if dump_at.contains(&t) {
+                // the stage 0 count of the same frame, with its per-layer dump (why a frame falls back)
+                let mut count = layered.request(t, zoom);
+                count["op"] = json!("layerCount");
+                count["layerDump"] = json!(true);
+                count["layerScales"] = json!([f64::from(zoom) / 100.0]);
+                count["layerLimits"] = json!({"textureDimension": device_limits.texture_dimension});
+                let answer = layered.session.call(&html, &count, size)?;
+                println!("{}", json!({"dumpMs": t, "layerCount": answer}));
+            }
+            let packet = layered.session.call_bin(&html, &request, size)?;
+            let (head, sections) = split(&packet)?;
+            if let Some(message) = head["error"].as_str() {
+                return Err(format!("engine error at {t} ms: {message}").into());
+            }
+            if !layers::is_composite(&head) {
+                let reasons = layers::fallback_reasons(&head).unwrap_or_else(|| vec!["(no compositeFallback field)".into()]);
+                if reasons.iter().any(|r| ["memory-constrained", "thermal", "texture-constrained"].contains(&r.as_str())) {
+                    // the engine forgot all its rasters (record 8.6): free all textures
+                    compositor.cache.clear();
+                }
+                for reason in reasons {
+                    *by_part.entry(part_of(t)).or_default().entry(reason.clone()).or_default() += 1;
+                    *fallback.entry(reason).or_default() += 1;
+                }
+                *by_part.entry(part_of(t)).or_default().entry("fallback".into()).or_default() += 1;
+                drawn = false;
+            } else {
+                let encoded = (|| -> Result<bool> {
+                    let frame = layers::CompositeFrame::decode(&head, &sections)?;
+                    let scene_bytes: u64 = frame.rasters.iter()
+                        .map(|r| (r.data.len() as u64 + r.tiles.len() as u64) * 4).sum();
+                    scene_bytes_total += scene_bytes;
+                    scene_bytes_frame_max = scene_bytes_frame_max.max(scene_bytes);
+                    let (raster_timed, composite_timed) = compositor.prepare(&device, &frame)?;
+                    if frame.same {
+                        compositor.stats.composite_same_frames += 1;
+                        return Ok(drawn);
+                    }
+                    let ops = u32::try_from(frame.ops.len().max(1))?;
+                    let composite_plan = plan(&engine, &device_limits, true, size, ops * 2 * COMPOSITE_SLOT_FLOATS)?;
+                    let mut raster_plan: Option<layers::RasterPlan> = None;
+                    for raster in &frame.rasters {
+                        let p = plan(&engine, &device_limits, false, [raster.width, raster.height],
+                                     u32::try_from(raster.data.len())?)?.raster_plan();
+                        match &raster_plan {
+                            Some(first) if *first != p => return Err("svg-layer plans differ between rasters".into()),
+                            Some(_) => {}
+                            None => raster_plan = Some(p),
+                        }
+                    }
+                    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+                    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                    if let Some(p) = &raster_plan {
+                        compositor.encode_rasters(&device, &queue, &mut encoder, p, &frame, raster_timed)?;
+                    }
+                    compositor.encode_composite(&device, &queue, &mut encoder, &view, wgpu::TextureFormat::Rgba8Unorm,
+                                                &composite_plan.composite_plan(), &frame, composite_timed)?;
+                    if let Some(error) = pollster::block_on(scope.pop()) {
+                        return Err(error.into());
+                    }
+                    queue.submit([encoder.finish()]);
+                    compositor.after_submit();
+                    device.poll(wgpu::PollType::Poll)?;
+                    Ok(true)
+                })();
+                match encoded {
+                    Ok(now_drawn) => {
+                        composite_frames += 1;
+                        if plain_redraws > 0 {
+                            composite_after_refused += 1;
+                        }
+                        *by_part.entry(part_of(t)).or_default().entry("composite".into()).or_default() += 1;
+                        texture_peak = texture_peak.max(compositor.cache.bytes());
+                        drawn = now_drawn;
+                        if compositor.stats.gpu_raster_ms >= 0.0 {
+                            raster_ms.push(compositor.stats.gpu_raster_ms);
+                        }
+                        if compositor.stats.gpu_composite_ms >= 0.0 {
+                            composite_ms.push(compositor.stats.gpu_composite_ms);
+                        }
+                    }
+                    Err(error) => {
+                        // Record 8.5: drop the reply, forget the frame's rasters, draw this frame
+                        // from a plain render call, send compositeRefused once in the next request.
+                        // Layers stay on.
+                        errors.push(format!("{t} ms: {error}"));
+                        compositor.refuse_frame(false);
+                        let mut again = layered.request(t, zoom);
+                        again["compositeLayers"] = json!(0);
+                        let packet = layered.session.call_bin(&html, &again, size)?;
+                        let (plain_head, _) = split(&packet)?;
+                        if layers::is_composite(&plain_head) || !plain_head["dataSection"].is_number() {
+                            return Err(format!("the plain render call at {t} ms gave no plain scene").into());
+                        }
+                        plain_redraws += 1;
+                        drawn = false;
+                    }
+                }
+            }
+            if mem_at.contains(&t) {
+                let before = memory(&compositor);
+                device.poll(wgpu::PollType::wait_indefinitely())?;
+                let after = memory(&compositor);
+                println!("{}", json!({"memMs": t, "scale": scale, "afterFrame": before, "afterWait": after,
+                    "rasterSceneBytesTotal": scene_bytes_total, "rasterSceneBytesFrameMax": scene_bytes_frame_max}));
+            }
+            // a sample time on a fallback frame is compared at the next composite frame
+            if samples.contains(&t) && !drawn && pending.is_none() {
+                pending = Some(t);
+            }
+            if samples.contains(&t) || (drawn && pending.is_some()) {
+                let asked = if drawn { pending.take().unwrap_or(t) } else { t };
+                let cpu = plain.session.call_bin(&html, &dict_cpu(plain.request(t, zoom)), size)?;
+                let (cpu_head, cpu_sections) = split(&cpu)?;
+                let pixels = cpu_head["pixelsSection"].as_u64().and_then(|k| cpu_sections.get(k as usize).copied());
+                let mut line = json!({"sampleMs": asked, "frameMs": t, "scale": scale, "composited": drawn});
+                match pixels {
+                    Some(reference) if drawn => {
+                        let image = read(&device, &queue, &target);
+                        let result = compare(&image, reference, size[0]);
+                        if result["gate"] != "pass" {
+                            gate_failures.push(t);
+                        }
+                        line["compare"] = result;
+                        if let Some(dir) = &out {
+                            std::fs::write(format!("{dir}/composite-{t}.rgba"), &image)?;
+                            std::fs::write(format!("{dir}/plain-{t}.rgba"), reference)?;
+                        }
+                    }
+                    Some(_) => line["compare"] = json!("this frame was not composited (a fallback or an error)"),
+                    None => line["compare"] = json!("the plain reply has no pixelsSection"),
+                }
+                println!("{line}");
+            }
+        }
+        let stats = compositor.stats;
+        let median = |v: &mut Vec<f64>| -> Value {
+            if v.is_empty() {
+                return Value::Null;
+            }
+            v.sort_by(|a, b| a.total_cmp(b));
+            json!({"median": v[v.len() / 2], "max": v[v.len() - 1], "samples": v.len()})
+        };
+        println!("{}", json!({
+            "run": "layers", "adapter": format!("{} ({:?})", info.name, info.device_type), "scale": scale,
+            "size": size, "stepMs": step, "untilMs": t, "frames": t / u64::from(step),
+            "compositeFrames": composite_frames, "compositeSameFrames": stats.composite_same_frames,
+            "fallbackFrames": fallback.values().sum::<u64>(), "fallbackReasons": fallback,
+            "rastersMade": stats.rasters_made, "rasterPx": stats.raster_px, "textureBytes": stats.texture_bytes,
+            "textureBytesHeld": compositor.cache.bytes(), "textureBytesPeak": texture_peak, "byPart": by_part,
+            "evictions": compositor.cache.evictions(),
+            "compositeOps": stats.composite_ops, "compositeOpsMax": stats.composite_ops_max,
+            "gpuRasterMs": median(&mut raster_ms), "gpuCompositeMs": median(&mut composite_ms),
+            "gpuTimers": timers, "compositeErrors": errors, "pictureGateFailures": gate_failures,
+            "pictureGateUnmatched": pending, "plainRedraws": plain_redraws, "refusedSent": refused_sent,
+            "compositeAfterRefused": composite_after_refused, "layersOn": layers_on,
+        }));
+        if expect_refused {
+            // every refused frame drawn plain, compositeRefused sent for it, layers still on and
+            // composite frames after the first refusal
+            if errors.is_empty() || plain_redraws != errors.len() as u64 || !layers_on
+                || refused_sent < plain_redraws.min(1) || composite_after_refused == 0 {
+                return Err(format!("refused-raster path: errors {}, plain redraws {plain_redraws}, refused sent \
+                                    {refused_sent}, composite after {composite_after_refused}", errors.len()).into());
+            }
+            return Ok(());
+        }
+        if !gate_failures.is_empty() || pending.is_some() || !errors.is_empty() {
+            return Err(format!("layers_run gate: picture failures at {gate_failures:?} ms, sample with no composite \
+                                frame {pending:?}, composite errors {}", errors.len()).into());
+        }
+        Ok(())
+    }
+
+    fn dict_cpu(mut request: Value) -> Value {
+        request["cpu"] = json!(true);
+        request
     }
 }

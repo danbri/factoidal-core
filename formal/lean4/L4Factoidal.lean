@@ -1349,6 +1349,7 @@ import L4Factoidal.Rendering.FlexLayoutTests
 import L4Factoidal.Rendering.PositionLayoutTests
 import L4Factoidal.Rendering.GridLayoutTests
 import L4Factoidal.Rendering.Links
+import L4Factoidal.Rendering.Layers
 import L4Factoidal.Rendering.FontDataTests
 import L4Factoidal.Rendering.FontProviderTests
 import L4Factoidal.Rendering.FontPolicy

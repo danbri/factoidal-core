@@ -34,7 +34,7 @@ int main(int argc, char **argv) {
     frames[i * CHANNELS + 1] = -frames[i * CHANNELS];
   }
 
-  double counters[8];
+  double counters[L4_SINK_COUNTERS];
   sleep_ms(20);
   l4_sink_counters(sink, counters);
   assert(counters[0] == 0 && counters[1] == 0 && counters[2] == 0);
