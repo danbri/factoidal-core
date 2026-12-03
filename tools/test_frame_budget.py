@@ -350,6 +350,8 @@ def _():
 def _():
     lines, regs = fb.compare_measures(measure_of(dataBytesMax=1000), measure_of(dataBytesMax=None))
     assert regs == [] and "not compared" in lines[0], lines
+    lines, regs = fb.compare_measures(measure_of(dataBytesMax=None), measure_of(dataBytesMax=None))
+    assert lines == [] and regs == []          # not measured on either side: no line
 
 
 @case("ratchet: max becomes the value plus 5% (rounded up) when that is lower; xfail clears at the target")
