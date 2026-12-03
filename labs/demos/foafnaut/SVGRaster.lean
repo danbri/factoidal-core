@@ -401,7 +401,7 @@ termination_by restDx.size - i
 
 /-- `adaptiveSampleAt (sampleFast m prepared column) rows px py` as loops over unboxed floats:
 the same samples, additions, minima and maxima in the same order, with no closure, list or
-colour made for each sample. A differential test (the `#guard`s below, and the SVG image
+colour made for each sample. A differential test (`SVGRasterChecks.lean`, and the SVG image
 benchmark of the pixel hashes) checks it; no theorem states it. -/
 def pixelFast (m : Mapping) (prepared : Array Prep) (column : Float) (rows : Nat) (px py : Float) : Color :=
   let s := firstFrom m prepared column px py 0 0 0 0 1e9 1e9 1e9 (-1e9) (-1e9) (-1e9)
@@ -565,105 +565,10 @@ theorem _root_.NativeSVG.Scene.rgba_without_group_opacity (s : Scene)
     (h : s.hasOpacityScopes = false) : s.rgba = s.rasterFast 0 s.height := by
   simp [NativeSVG.Scene.rgba, h]
 
-private def overlapGroupOpacity : Bool :=
-  match parse "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><g opacity='0.5'><rect width='4' height='4' fill='red'/><rect width='4' height='4' fill='blue'/></g></svg>" 4 4 with
-  | .error _ => false
-  | .ok s =>
-    let pixels := s.rgba
-    let i := 4 * (1 * 4 + 1)
-    pixels[i]! == 128 && pixels[i+1]! == 128 && pixels[i+2]! == 255 && pixels[i+3]! == 255
-
--- Opaque blue covers red inside the group. Only their already-composed pixel
--- is blended with white. Fading the children separately would leave red behind.
-#guard overlapGroupOpacity
-
-/-- A small scene with each kind of record the fast form treats apart: a rectangle fill
-(prepared as a plain rectangle test), a stroked circle with opacity, an even-odd path, a
-linear gradient and a transform. -/
-private def guardScene (_ : Unit) : Option Scene := (parse ("<svg xmlns='http://www.w3.org/2000/svg' width='40' height='36'>" ++
-  "<defs><linearGradient id='g'><stop offset='0' stop-color='yellow'/><stop offset='1' stop-color='purple'/></linearGradient></defs>" ++
-  "<rect x='1.5' y='2.25' width='30' height='7' fill='url(#g)'/><rect x='3' y='12' width='9.5' height='4.5' fill='red'/>" ++
-  "<circle cx='25' cy='22' r='9' fill='blue' stroke='green' stroke-width='2' opacity='0.5'/>" ++
-  "<path d='M2 34 L18 19 L22 35 Z M8 30 L16 24 L17 32 Z' fill='#808000' fill-rule='evenodd'/>" ++
-  "<g transform='rotate(20 20 18)'><rect x='14' y='6' width='12' height='5' fill='teal' stroke='black'/>" ++
-  "<path d='M30 4 L38 12 L31 14 Z' fill='navy'/></g>" ++
-  "<g transform='translate(0.3 0.7)'><path d='M24 26 C 30 20, 36 30, 38 34 L 26 35 Z' fill='maroon'/></g>" ++
-  "<svg x='2' y='18' width='12' height='12' overflow='hidden'><circle cx='6' cy='6' r='9' fill='orange' stroke='black' stroke-dasharray='2 1'/>" ++
-  "<path d='M0 0 L12 6 L0 12 Z' fill='gray' fill-opacity='0.7'/></svg>" ++
-  "<ellipse cx='30' cy='8' rx='7' ry='4' fill='none' stroke='crimson' stroke-width='1.5' stroke-dasharray='3 2'/>" ++
-  "<path d='M4 4 Q 12 0 18 8' fill='none' stroke='black' stroke-width='1' stroke-linejoin='miter'/></svg>") 40 36).toOption
-
--- The fast form gives the reference bytes on this scene, for the whole target and a band of rows.
--- (With the tile edge lists, `rasterTiles`, against the same reference bytes: see below.)
-#guard ((guardScene ()).map fun s => let r := (s.rasterSpec 0 s.height).data;
-  (s.rasterFast 0 s.height).data == r && (s.rasterTiles 0 s.height).data == r) == some true
-#guard ((guardScene ()).map fun s => (s.rasterFast 9 20).data == (s.rasterSpec 9 20).data) == some true
-#guard ((guardScene ()).map fun s => (s.rgba.size,s.width*s.height*4)) == some (40*36*4,40*36*4)
-
--- A primitive wholly off the grid, on any side, is listed in no tile (the tile index clamps to the
--- edge, so it was listed in the tiles of the edge); one of opacity 0 in none; the tiled raster
--- is the raster of every record at every pixel.
-private def offGridScene (_ : Unit) : Option Scene := (parse ("<svg xmlns='http://www.w3.org/2000/svg' width='40' height='36'>" ++
-  "<circle cx='-100' cy='10' r='5' fill='red'/><circle cx='200' cy='10' r='5' fill='red' stroke='black'/>" ++
-  "<rect x='5' y='-90' width='4' height='4' fill='blue'/><rect x='5' y='300' width='4' height='4' fill='blue'/>" ++
-  "<rect x='2' y='2' width='20' height='20' fill='green' opacity='0'/>" ++
-  "<rect x='2' y='2' width='4' height='4' fill='teal'/></svg>") 40 36).toOption
-#guard ((offGridScene ()).map fun s => s.compiled.map fun p => (p.tileListing s.mapping 2 2).tiles.size) == some [0,0,0,0,0,1]
-#guard ((offGridScene ()).map fun s => (s.rasterSpec 0 s.height).data == (s.rasterAll 0 s.height).data) == some true
-
--- The tile edge lists give the reference bytes on the guard scene (above: paths in a rotation,
--- a translation, a nested svg and even-odd) and on a path zoomed far past its tiles.
-private def zoomScene (k : String) : Option Scene := (parse ("<svg xmlns='http://www.w3.org/2000/svg' width='32' height='28' viewBox='0 0 96 80'>" ++
-  "<g transform='translate(48 40) scale(" ++ k ++ ") translate(-48 -40)'>" ++
-  "<path d='M10 70 Q48 -20 86 70 C70 90 26 90 10 70Z M40 40 C42 36 54 36 56 40 C58 46 50 50 48 50 C46 50 38 46 40 40Z' fill='#204080' fill-rule='evenodd'/>" ++
-  "<path d='M47 37 L49 37 L49.5 39 L46.5 39Z' fill='#d04020' transform='rotate(30 48 38)'/></g></svg>") 32 28).toOption
-#guard ((zoomScene "1").map fun s => (s.rasterTiles 0 s.height).data == (s.rasterSpec 0 s.height).data) == some true
-#guard ((zoomScene "40").map fun s => (s.rasterTiles 0 s.height).data == (s.rasterSpec 0 s.height).data) == some true
--- The tile lists (paint boxes cut to the clips) give the bytes of every record at every
--- pixel: the guard scene's nested svg, and a path zoomed far past its clip.
-private def clippedZoom (_ : Unit) : Option Scene := (parse ("<svg xmlns='http://www.w3.org/2000/svg' width='48' height='26'>" ++
-  "<svg x='4' y='4' width='22' height='22' viewBox='0 0 96 96' overflow='hidden'><g transform='translate(48 48) scale(40) translate(-48 -48)'>" ++
-  "<path d='M10 70 Q48 -20 86 70 C70 90 26 90 10 70Z' fill='#204080'/><circle cx='48' cy='48' r='0.4' fill='#d04020'/>" ++
-  "<path d='M44 44 Q48 40 52 44 T60 44 L56 52 Z' fill='none' stroke='#802020' stroke-width='0.3' stroke-linejoin='round'/></g></svg>" ++
-  "<rect x='36' y='4' width='10' height='18' fill='teal'/></svg>") 48 26).toOption
-#guard ((guardScene ()).map fun s => (s.rasterSpec 0 s.height).data == (s.rasterAll 0 s.height).data) == some true
-#guard ((clippedZoom ()).map fun s => let r := (s.rasterAll 0 s.height).data;
-  (s.rasterSpec 0 s.height).data == r && (s.rasterTiles 0 s.height).data == r) == some true
--- The zoomed path (record row 2), whose own box covers every tile, is listed only in the one
--- tile that its clip meets.
-#guard ((clippedZoom ()).map fun s => let g : Grid := ⟨s.tiles⟩;
-  ((List.range (g.across*g.down)).filter fun t => (g.rows t).contains 2).length) == some 1
--- A stroke across several tiles, with round joins and miter joins: the tiles' piece lists give
--- the reference bytes, and the tiles list different pieces.
-private def strokeScene (_ : Unit) : Option Scene := (parse ("<svg xmlns='http://www.w3.org/2000/svg' width='64' height='24'>" ++
-  "<path d='M4 20 L12 4 L20 22 L28 5 L36 20 L44 4 L58 22' fill='none' stroke='#802020' stroke-width='3' stroke-linejoin='round'/>" ++
-  "<path d='M6 14 Q32 -6 58 14' fill='none' stroke='navy' stroke-width='2' stroke-linejoin='miter'/></svg>") 64 24).toOption
-#guard ((strokeScene ()).map fun s => (s.rasterTiles 0 s.height).data == (s.rasterAll 0 s.height).data) == some true
-#guard ((strokeScene ()).map fun s =>
-  let g : Grid := ⟨s.tiles⟩
-  let sizes := (List.range (g.across*g.down)).filterMap fun t =>
-    if (g.rows t).isEmpty then none
-    else some ((List.range (cellsPerSide*cellsPerSide)).foldl (fun n c => n+((g.pieceList (g.edgeWord t 0) c).map (·.size)).getD 0) 0)
-  decide (sizes.eraseDups.length > 1)) == some true
--- Edge lists are made: the zoomed scene's tile words hold lists shorter than the paths.
-#guard ((zoomScene "40").map fun s =>
-  let g : Grid := ⟨s.tiles⟩
-  (List.range (g.across*g.down)).any fun t => (List.range (g.rows t).length).any fun k =>
-    (List.range cellsPerSide).any fun b => match g.edgeList (g.edgeWord t k) b with | some e => e.size < 8 | none => false) == some true
-
--- The tile words written by counting (`tilesOfListingsRows`) are those of the first form, with
--- a list of pairs for each tile (`tilesOfListingsRef`), on every scene above.
-private def refTiles (s : Scene) : Array Nat :=
-  tilesOfListingsRef s.width s.height s.compiled
-    (s.compiled.toArray.map (Primitive.tileListing s.mapping ((s.width+tileSize-1)/tileSize) ((s.height+tileSize-1)/tileSize)))
-#guard [guardScene (),zoomScene "1",zoomScene "40",clippedZoom (),strokeScene ()].all fun o =>
-  (o.map fun s => refTiles s == s.tiles) == some true
--- Cells list fewer pieces than their tile: on the stroke scene some tile's cells list
--- different numbers of pieces.
-#guard ((strokeScene ()).map fun s =>
-  let g : Grid := ⟨s.tiles⟩
-  (List.range (g.across*g.down)).any fun t => !(g.rows t).isEmpty &&
-    ((List.range (cellsPerSide*cellsPerSide)).map fun c => ((g.pieceList (g.edgeWord t 0) c).map (·.size)).getD 0).eraseDups.length > 1) == some true
+-- The differential checks of this module (the fast forms against `rasterSpec`, the tile and
+-- piece lists, group opacity) are in `SVGRasterChecks.lean`, which the build runs as native code
+-- after the engine is linked. As `#guard` lines here they took 843 s of the 847 s compile of this
+-- module (https://github.com/danbri/factoidal-core/issues/1390).
 
 #print axioms samplePrepared_eq
 #print axioms rasterPrepared_eq

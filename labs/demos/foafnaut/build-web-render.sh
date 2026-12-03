@@ -42,6 +42,14 @@ if [ "$LAB_CCACHE" = 1 ]; then
   export CCACHE_STATSLOG="$BUILD/ccache-stats.log"
   : > "$CCACHE_STATSLOG"
 fi
+# LAB_TESTS=0 skips the test steps: the Lean test files after the lab modules (each a `lean -R`
+# run whose #guard lines the interpreter evaluates) and SVGRasterChecks, the native test program
+# of the CPU raster (https://github.com/danbri/factoidal-core/issues/1390). The engine is built
+# and checked as before (hygiene ratchet, budgets, symbol checks). Default 1: every test runs.
+# For a device build that a full build of the same commit has tested; it replaces the text filter
+# that removed the test lines from a copy of this script.
+LAB_TESTS=${LAB_TESTS:-1}
+case "$LAB_TESTS" in 0|1) ;; *) echo "LAB_TESTS must be 0 or 1, not '$LAB_TESTS'; build refused" >&2; exit 2;; esac
 COMPILE_PIDS=()
 COMPILE_FAILED=0
 # Every compile command, one per line, shell-quoted: CI recompiles a sample without its cache
@@ -185,23 +193,31 @@ for module in "${LAB_MODULES[@]}"; do
   printf 'LEAN %s %s (with hygiene counts)\n' "$module" "$(date -u)"
   lean -R "$LAB" -o "$BUILD/olean/$module.olean" -c "$BUILD/ir/$module.c" "$LAB/$module.lean"
 done
-for check in WebRenderTests WebRenderFontRequestsTests WebRenderScriptTests WebDocumentTests; do
-  lean -R "$LAB" "$LAB/$check.lean"
-done
-lean -R "$LAB" "$LAB/WebRenderCurveTests.lean"
-lean -R "$LAB" "$LAB/SVGForgivingTests.lean"
-lean -R "$LAB" "$LAB/WebHitTests.lean"
-lean -R "$LAB" "$LAB/SVGTextTests.lean"
-lean -R "$LAB" "$LAB/SVGScriptTests.lean"
-# Incremental equals full (issue 513): theorems about the tile edge lists and the retained compile; no runtime code.
-lean -R "$LAB" "$LAB/IncrementalProofs.lean"
-lean -R "$LAB" "$LAB/SVGGradientTests.lean"
-lean -R "$LAB" "$LAB/SVGProfileTests.lean"
-lean -R "$LAB" "$LAB/SVGAnimateTests.lean"
-lean -R "$LAB" "$LAB/ImageTests.lean"
-lean -R "$LAB" "$LAB/ImageGIFTests.lean"
-lean -R "$LAB" "$LAB/SVGImageTests.lean"
-lean -R "$LAB" "$LAB/WebSparqlTests.lean"
+# Test files: each is compiled with no output, so its #guard and #print axioms lines run in the
+# interpreter. One TEST line each, so the build log names the work (these steps took about 310 s
+# with no line of their own; issue 1390). IncrementalProofs: incremental equals full (issue 513),
+# theorems about the tile edge lists and the retained compile; no runtime code.
+LAB_TEST_FILES=(WebRenderTests WebRenderFontRequestsTests WebRenderScriptTests WebDocumentTests WebRenderCurveTests
+  SVGForgivingTests WebHitTests SVGTextTests SVGScriptTests IncrementalProofs SVGGradientTests SVGProfileTests
+  SVGAnimateTests ImageTests ImageGIFTests SVGImageTests WebSparqlTests)
+rm -f "$BUILD/ir/SVGRasterChecks.c"
+if [ "$LAB_TESTS" = 1 ]; then
+  for check in "${LAB_TEST_FILES[@]}"; do
+    printf 'TEST %s %s\n' "$check" "$(date -u)"
+    lean -R "$LAB" "$LAB/$check.lean"
+  done
+  # SVGRasterChecks: native code after the engine's objects are compiled (below). The other modes
+  # link nothing, so the interpreter runs it here.
+  printf 'TEST SVGRasterChecks %s %s\n' "$([ "$MODE" = --native ] && echo '(C; runs after the native link)' || echo '(interpreter)')" "$(date -u)"
+  if [ "$MODE" = --native ]; then
+    lean -R "$LAB" -c "$BUILD/ir/SVGRasterChecks.c" "$LAB/SVGRasterChecks.lean"
+  else
+    lean -R "$LAB" --run "$LAB/SVGRasterChecks.lean"
+  fi
+else
+  echo "LAB_TESTS=0: ${#LAB_TEST_FILES[@]} Lean test files and SVGRasterChecks not run"
+fi
+printf 'LEAN WebRenderCLI %s\n' "$(date -u)"
 lean -R "$LAB" -c "$BUILD/ir/WebRenderCLI.c" "$LAB/WebRenderCLI.lean"
 # Enumerate exactly the project import closure, excluding the unrelated library.
 python3 - "$PROJECT" "$BUILD/core-c-files.txt" "${CORE[@]}" <<'PY'
@@ -328,6 +344,18 @@ if [ "$MODE" = --native ]; then
     compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} "${CC:-cc}" -O3 -DNDEBUG -fPIC -pthread -I "$HACL/include" -I "$TOOLCHAIN/include" -c "$source" -o "$object"
     OBJECTS+=("$object")
   done
+  # The native test program's own object (not in OBJECTS: neither the engine nor the library holds it).
+  CHECKS_OBJECT=
+  if [ "$LAB_TESTS" = 1 ]; then
+    CHECKS_OBJECT="$BUILD/obj-native/SVGRasterChecks.o"
+    printf 'NATIVE SVGRasterChecks %s\n' "$(date -u)"
+    if [ "$NATIVE_LTO" = 1 ]; then
+      # shellcheck disable=SC2046  # leanc's flags are separate words
+      compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} "${CC:-cc}" $(leanc --print-cflags) -Wno-unused-command-line-argument -O3 -DNDEBUG -flto=thin -include "$LAB/lean_no_heartbeat.h" -Dlean_inc_heartbeat=foafnaut_no_heartbeat -c "$BUILD/ir/SVGRasterChecks.c" -o "$CHECKS_OBJECT"
+    else
+      compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} leanc -O3 -DNDEBUG -include "$LAB/lean_no_heartbeat.h" -Dlean_inc_heartbeat=foafnaut_no_heartbeat -c "$BUILD/ir/SVGRasterChecks.c" -o "$CHECKS_OBJECT"
+    fi
+  fi
   compile_wait
   [ "$LAB_SKIP" = 1 ] && echo "LAB_SKIP: $NATIVE_SKIPPED C objects were not compiled again"
   printf '%s\n' "$NATIVE_FLAGS" > "$BUILD/obj-native/flags.txt"
@@ -353,6 +381,25 @@ if [ "$MODE" = --native ]; then
     leanc -O3 -o "$BUILD/web-render-native" "${OBJECTS[@]}"
   fi
   echo "WEB_RENDER_NATIVE=$BUILD/web-render-native"
+  # SVGRasterChecks (issue 1390): the CPU raster's differential checks, compiled code linked as
+  # web-render-native is, with its own main in place of WebRenderCLI's. A failed check stops the build.
+  rm -f "$BUILD/svg-raster-checks"
+  if [ -n "$CHECKS_OBJECT" ]; then
+    CHECKS_OBJECTS=()
+    for object in "${OBJECTS[@]}"; do [ "$(basename "$object")" = WebRenderCLI.o ] || CHECKS_OBJECTS+=("$object"); done
+    CHECKS_OBJECTS+=("$CHECKS_OBJECT")
+    if [ "$(uname -s)" = Darwin ]; then
+      "${CC:-cc}" -O3 ${LTO_LINK[@]+"${LTO_LINK[@]}"} -o "$BUILD/svg-raster-checks" "${CHECKS_OBJECTS[@]}" \
+        "$LEANLIB/libInit.a" "$LEANLIB/libStd.a" "$LEANLIB/libleancpp.a" "$LEANRT" \
+        -L"$TOOLCHAIN/lib" -luv -lc++ ${AUDIO_FRAMEWORKS[@]+"${AUDIO_FRAMEWORKS[@]}"} -Wl,-dead_strip 2>&1 | { grep -v "was built for newer .macOS. version" >&2 || true; }
+    else
+      leanc -O3 -o "$BUILD/svg-raster-checks" "${CHECKS_OBJECTS[@]}"
+    fi
+    printf 'TEST SVGRasterChecks (native) %s\n' "$(date -u)"
+    CHECKS_RC=0
+    "$BUILD/svg-raster-checks" || CHECKS_RC=$?
+    [ "$CHECKS_RC" = 0 ] || { echo "SVGRasterChecks failed (exit $CHECKS_RC; the FAIL lines are above); build refused" >&2; exit 1; }
+  fi
   # The same objects and the Wasm C shim, as a library the desktop app opens through FFI.
   # Native output is the same bytes as Wasm output (native_html_test.ts checks this).
   LIBRARY_OBJECTS=()
@@ -522,4 +569,8 @@ elif [ "$MODE" = --wasm ]; then
   python3 "$ROOT/tools/binary-budget.py" check "web-render.wasm=$BUILD/engines/web-render.wasm"
 fi
 python3 "$LAB/web-render/write-witness.py" "$MODE"
-printf 'WEB_RENDER_BUILD_RC=0 %s\n' "$(date -u)"
+if [ "$LAB_TESTS" = 1 ]; then
+  printf 'WEB_RENDER_BUILD_RC=0 %s\n' "$(date -u)"
+else
+  printf 'WEB_RENDER_BUILD_RC=0 %s (tests not run: LAB_TESTS=0)\n' "$(date -u)"
+fi
