@@ -185,7 +185,8 @@ fi
 # count is checked on the non-LTO archive and by the test below on both systems.
 if [ "$LTO" = 0 ]; then
   for sym in lean_cstr_to_nat lean_cstr_to_nat_big; do
-    N=$(nm -A "$OUT.tmp" 2>/dev/null | grep -c -E " T _?$sym\$" || true)
+    N=0; GREP_RC=0
+    N=$(nm -A "$OUT.tmp" 2>/dev/null | grep -c -E " T _?$sym\$") || GREP_RC=$?   # grep -c exits 1 on a count of 0
     [ "$N" = 1 ] || { echo "$sym is defined $N times in $OUT.tmp, expected once" >&2; exit 1; }
   done
 fi
