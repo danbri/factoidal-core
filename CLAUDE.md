@@ -1571,6 +1571,14 @@ except when memory or gpu constrained".
   picture is not checked on this page", and the phone runs include the plain path for comparison. Rule: a
   gate that decides a default runs on the page that the app shows, and on a page set
   (`skills/rendering-performance/SKILL.md`, trap 20).
+- Cause, found 2026-12-03, 23:35 UTC: an engine defect, not a gate defect. The composite op of the slice
+  that holds the two HTML chips ("Tap to play with sound", "Sound: on") is a translation with a fraction
+  (131.189, 0.625). The host samples the raster with a linear filter, so each edge pixel gives 0.12 to 0.24
+  of its coverage to the adjacent pixel: the chip outline and the text are soft with layers on. Control:
+  two plain runs differ in 0 pixels. Fix, stage A: the engine puts each raster origin on a whole target
+  pixel (`snapRegion`, `labs/demos/foafnaut/WebLayers.lean`, branch `wip/layers-origin-snap`); the picture
+  compare of that fix on the page of the app decides if layers stay the default in the next phone build.
+  Record: section 11.8 of `docs/designissues/2026-12-03-gpu-compositor-layers.md`.
 
 Owner, the same message, verbatim: "Are we doing all the lean build caching that we can? Lake etc tooling i
 mean" and "Are devtools helping us with timings?"
