@@ -120,6 +120,13 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
    tap lands on the HTML element
    ([core issue 1368](https://github.com/danbri/factoidal-core/issues/1368)). Page copies used on
    the phone add `height:100vh`.
+7. **Safe area.** A view that fills the window puts the top 62 points of the page under the
+   status bar and the Dynamic Island, and the bottom 34 points under the home indicator (iPhone,
+   402x874 points). The owner saw "no top". The host pins BubblePopView to the safe-area layout
+   guide (`tools/ios/Probe.m`, branch `wip/ios-audio` 68c88fc6); the engine viewport is then
+   402x778 CSS px. Check the `{"bubblepopView":...}` console line (bounds, insets, scale), and
+   the window snapshot that the app writes to `Documents/window.png` (copy it with
+   `xcrun devicectl device copy from --domain-type appDataContainer`).
 
 ## Evidence record
 
