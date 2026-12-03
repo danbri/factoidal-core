@@ -42,6 +42,8 @@ extern void *lean_internal_set_thread_stack_size(size_t);
     // The touch that is down, as a WebDriver pointer input source of the page (Lean does the hit
     // test and decides user activation: WebScripts.performInput).
     BOOL _pointerDown;
+    BOOL _reportedView;
+    BOOL _snapshotTaken;
 }
 
 /// The page's audio goes to the engine's CoreAudio sink (formal/lean4/ffi/audio_sink.c, the
@@ -144,8 +146,13 @@ static NSString *jsonString(NSDictionary *request) {
 /// CSS pixels (UIKit points are CSS pixels: zoomUnit is the screen scale). The engine's Lean code
 /// hit-tests the point, dispatches pointer and click events and gives the page user activation
 /// (which the page needs to start an AudioContext).
-- (void)pointer:(NSArray *)steps at:(CGPoint)point {
-    if (!_host || !_scriptSession) return;
+- (void)pointer:(NSArray *)steps phase:(NSString *)phase at:(CGPoint)point {
+    if (!_host || !_scriptSession) {
+        fprintf(stderr, "{\"bubblepopTouch\":\"%s\",\"dropped\":\"%s\"}\n", phase.UTF8String,
+            _host ? "no script session" : "no host");
+        return;
+    }
+    CFTimeInterval begin = CACurrentMediaTime();
     CGFloat scale = self.window.screen.nativeScale;
     uint32_t width = (uint32_t)ceil(self.bounds.size.width * scale);
     uint32_t height = (uint32_t)ceil(self.bounds.size.height * scale);
@@ -157,27 +164,47 @@ static NSString *jsonString(NSDictionary *request) {
         @"actions": @[@{@"type": @"pointer", @"id": @"touch1",
             @"parameters": @{@"pointerType": @"touch"}, @"actions": actions}]}
         html:@"" width:width height:height];
+    [self reportTouch:phase at:point turn:turn ms:(CACurrentMediaTime() - begin) * 1000.0];
     [self takeTurn:turn];
     [self setNeedsLayout];
+}
+
+/// One line for each touch turn: {"bubblepopTouch":phase,"x":..,"y":..,"ms":turn time,
+/// "keys":[top-level keys of the reply], and the reply's fields that say what the input did:
+/// error, inputError, errors, logs, clickDefault, clickHref, changed, nextWake}. The reply has
+/// no field for user activation or for the events dispatched (WebScripts.turnAnswerOf).
+- (void)reportTouch:(NSString *)phase at:(CGPoint)point turn:(NSDictionary *)turn ms:(double)ms {
+    NSMutableDictionary *line = [@{@"bubblepopTouch": phase, @"x": @(point.x), @"y": @(point.y),
+        @"ms": @(round(ms * 10.0) / 10.0)} mutableCopy];
+    if (!turn) {
+        line[@"reply"] = @"none";
+    } else {
+        line[@"keys"] = [turn.allKeys sortedArrayUsingSelector:@selector(compare:)];
+        for (NSString *key in @[@"error", @"inputError", @"errors", @"logs", @"clickDefault",
+                                @"clickHref", @"changed", @"nextWake"])
+            if (turn[key]) line[key] = turn[key];
+    }
+    NSString *text = jsonString(line);
+    fprintf(stderr, "%s\n", text ? text.UTF8String : "{\"bubblepopTouch\":\"unencodable\"}");
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
     if (_pointerDown) return;
     _pointerDown = YES;
-    [self pointer:@[@{@"type": @"pointerDown", @"button": @0}] at:[touches.anyObject locationInView:self]];
+    [self pointer:@[@{@"type": @"pointerDown", @"button": @0}] phase:@"down" at:[touches.anyObject locationInView:self]];
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
-    if (_pointerDown) [self pointer:@[] at:[touches.anyObject locationInView:self]];
+    if (_pointerDown) [self pointer:@[] phase:@"move" at:[touches.anyObject locationInView:self]];
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
     if (!_pointerDown) return;
     _pointerDown = NO;
-    [self pointer:@[@{@"type": @"pointerUp", @"button": @0}] at:[touches.anyObject locationInView:self]];
+    [self pointer:@[@{@"type": @"pointerUp", @"button": @0}] phase:@"up" at:[touches.anyObject locationInView:self]];
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -218,6 +245,17 @@ static NSString *jsonString(NSDictionary *request) {
     uint32_t width = (uint32_t)ceil(bounds.width * scale);
     uint32_t height = (uint32_t)ceil(bounds.height * scale);
     uint32_t zoomUnit = (uint32_t)lround(scale * 100.0);
+    if (!_reportedView) {
+        _reportedView = YES;
+        UIEdgeInsets w = self.window.safeAreaInsets;
+        CGRect f = [self convertRect:self.bounds toView:nil];
+        fprintf(stderr, "{\"bubblepopView\":{\"x\":%.1f,\"y\":%.1f,\"width\":%.1f,\"height\":%.1f,"
+            "\"window\":[%.1f,%.1f],\"safeArea\":{\"top\":%.1f,\"left\":%.1f,\"bottom\":%.1f,\"right\":%.1f},"
+            "\"scale\":%.2f,\"userInteraction\":%d}}\n",
+            f.origin.x, f.origin.y, f.size.width, f.size.height,
+            self.window.bounds.size.width, self.window.bounds.size.height,
+            w.top, w.left, w.bottom, w.right, scale, self.userInteractionEnabled);
+    }
     metal.drawableSize = CGSizeMake(width, height);
     uint64_t time = bpk_view_elapsed(_host);
     CFTimeInterval frameStart = CACurrentMediaTime();
@@ -236,6 +274,10 @@ static NSString *jsonString(NSDictionary *request) {
     if (result > 0) {
         _reportedRenderError = nil;
         bpk_view_presented(_host);
+    }
+    if (!_snapshotTaken && time > 3000) {
+        _snapshotTaken = YES;
+        [self writeSnapshot];
     }
     BOOL animating = nativeAnimation || _scriptWake != nil;
     if (animating && !_displayLink) {
@@ -279,6 +321,22 @@ static int compareDoubles(const void *a, const void *b) {
     _statStart = end;
     _statPresentMs = 0;
     _statRenderMs = 0;
+}
+
+/// Diagnostics: one picture of the window, 3 s after start, in Documents/window.png (copied off
+/// the phone with `devicectl device copy from --domain-type appDataContainer`).
+- (void)writeSnapshot {
+    UIWindow *window = self.window;
+    if (!window) return;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:window.bounds];
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        (void)context;
+        [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:NO];
+    }];
+    NSURL *dir = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *file = [dir URLByAppendingPathComponent:@"window.png"];
+    BOOL ok = [UIImagePNGRepresentation(image) writeToURL:file atomically:YES];
+    fprintf(stderr, "{\"bubblepopSnapshot\":\"%s\",\"ok\":%d}\n", file.path.UTF8String, ok);
 }
 
 - (void)displayFrame:(CADisplayLink *)link {
