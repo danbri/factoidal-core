@@ -156,6 +156,12 @@ Measured on the recording of this page (scale 3, 240 frames):
   opacity 0 is still a pointer target. The kept compile never moves a skip record
   (`LeafKey.movedOf_skips`). A scroll inside the band needs no engine call and the band is the
   cull box, so no row that the host can show holds a skipped primitive.
+- Pixels (`replay-frame-loop.py`, recording at scale 1, CPU pixels, old and new engine): 193 of
+  240 frames are the same, requests 32 to 70 (the ripples) included. The 47 frames that differ
+  (191 to 239, up to 1,383 pixels, largest channel difference 58) are all frames where the old
+  scene had more than 65,536 rows (67,799 and more), so the old sampler took 4 samples at edges in
+  place of 16 (`pixelSampleRefineRowLimit`). No frame of 65,536 rows or fewer differs. The new
+  scene has at most 15,288 rows in this recording.
 
 ### 4.2 Lean core: every Nat to Float conversion parses a 16-digit literal (verified)
 
