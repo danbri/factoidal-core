@@ -351,6 +351,71 @@ scale 3, `--layer-dump-every 1`; not the engine):
 In 25 to 40 s the new rasters come from region misses only (62 frames): a moving layer leaves
 its margin. The page needs at most 221 MB of textures at scale 3, under the 256 MB cap.
 
+### 8.2 Rasters across a new layout (commit f613b6942)
+
+Phone build 8 (section 8.4): after each new layout serial the engine gave one fallback frame
+and then made all 40 to 45 rasters again (20 to 34 MPx). The serial was part of the raster key.
+
+Rule now: a raster keeps the scene sections (data, tiles) of its sub-scene and the name of its
+layer (`LayerId.name`). When no raster of this serial fits an op, the engine looks at the held
+rasters of other serials with the same layer name that fit the op (host has it, region covers,
+scale valid). It makes the sub-scene of the new layout at that raster's scale and region; if the
+data and tiles bytes are equal to the stored bytes, the raster is used again with the new serial,
+layer and slice. Equal bytes give equal pixels, so no hash and no collision risk. A new layout
+serial is no longer a fallback (`non-slot-value-changed` is not sent).
+
+Cost: one `toScene` of a sub-scene for each op with no raster of the current serial, in the first
+composite frame of a layout (the same work as making the raster, without the raster pass).
+
+### 8.3 Why rasters are made in motion (estimate, simulation of section 8.1 rules, scale 3)
+
+Reasons for a new raster in paint frames (no new layout), by part:
+
+| Part | region miss | scale out of range | no raster for the layer |
+|---|---|---|---|
+| 0 to 5 s | 55 | 2 | 32 |
+| 5 to 20 s | 213 | 154 | 26 |
+| 20 to 25 s | 21 | 0 | 0 |
+| 25 to 40 s | 62 | 0 | 0 |
+
+In 5 to 20 s the region misses are mostly 3 layers in a zoom (layers 66, 67 and 18 at σ 36 to
+48; their bounds are 3,473 to 16,930 target px, so the viewport window moves across them by more
+than the 256 px margin); the scale misses are 6 small layers (68 to 73) that grow from σ 0.018:
+13 rasters each, one for each scale step.
+
+Proposal for the largest count (region misses): make the margin proportional to the motion of the
+layer. The engine has the layer's matrix of the last frame; the margin in target px becomes
+max(256, 4 × the movement of the viewport window in the layer between the two frames), cut to the
+layer cap by the candidates of 8.1 rule 2. Second proposal (scale): a layer whose raster at the
+largest scale of its transform animation is under 1 MiB is made at that scale once; this needs the
+animation end value from the engine (stage 3 look-ahead).
+
+### 8.4 Phone result of stage 1 (build 8)
+
+Measured by the coordinator on the phone, commit 7ce7e5d4b of `wip/ios-next-build-8` (engine
+b504e2869): see section 9.17 of `docs/designissues/2026-12-03-bubblepopview-frame-path.md`.
+Short form: at scale 3 frames served each second 18.0 / 32.2 / 45.7 / 60 (0-5, 5-20, 20-25,
+25 s on) against 12-14 / 24-25 / 27-28 / 32-37 on the plain path; 81 of 94, 442 of 467 and 120 of
+124 frames composite; all fallback frames were `non-slot-value-changed` (now removed, 8.2).
+Texture peak 212 MB; footprint 518 to 641 MB against 354 to 436 MB plain (not explained by the
+textures; open).
+
+### 8.5 Host rule for a refused raster (proposal)
+
+Today a raster the host cannot make turns layers off for the session. Proposal, one contract:
+
+1. The request carries the host's budget in `layerLimits` (9.1): `textureDimension`,
+   `layerBytes` and `pageBytes`. The engine uses these values in place of `layerCap` and
+   `pageCap` when they are present, and the smaller of the two when both are set. No second
+   constant on the host that must equal the engine's.
+2. When the host still refuses a raster (allocation failure, a limit it did not send), it draws
+   the frame from a plain packet: it sends the same render request again without
+   `compositeLayers` for that frame, and in the next request it sends `compositeRefused: [id]`.
+   The engine then gives that raster's op the fallback `raster-refused` for that layout serial
+   only. Layers stay on.
+3. Counts: the host reports `compositeErrors` (9.8) and the engine's fallback reasons; three
+   refusals in one second turn layers off for that second only.
+
 ## 9. Stage 1 wire contract (version `lean-composite-v1`)
 
 Status: this is the contract for stage 1. It was written before the stage 1 engine code, so that
