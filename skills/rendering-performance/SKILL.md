@@ -251,6 +251,14 @@ the function is called through Python `ctypes`. Symbols of the lab modules have 
    warns when a console file has touch records or a record of more than 3 s: a touch can start the page
    again, and the parts after it are not the parts of a run with no touch (2026-12-03: a touch was in three
    of five runs; ask for the phone to lie on a table during a run).
+8b. **A touch cost comes from a scripted tap, and a new path gets a picture from the device.** The launch
+   option `-BubblePopTaps "X,Y@MS"` (grammar: `tools/ios/touch_script.py`, on `main` with phone build 9) sends a tap at a fixed time; its
+   touch records have `scripted:true`, and `phone-records.py` prints one row for each touch with `scripted`
+   or `finger`. After a run, `tools/ios/perf/pull-window.sh NAME` copies the picture that the app wrote of
+   its window 3 s after start. Look at that picture before you report a frame rate of a new path: a path
+   that draws a wrong picture fast is not a result. The picture is at 3 s of wall time, not at an equal
+   animation time (2026-12-03, section 9.18 of the frame path record: the first scripted tap gave touch down
+   1.7 s with 9 layouts on the two paths, and the first layers run with no finger touch).
 9. Traps of the phone itself (trust, lock, stack size, audio session, safe area):
    [`foafnaut-ios`](../foafnaut-ios/SKILL.md).
 

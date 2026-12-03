@@ -19,6 +19,8 @@
 # A part with no record is not printed. A field that the build does not print shows as "-".
 # It warns when the console has touch records (`bubblepopTouch`) and when one record covers more
 # than 3 s: the parts of the run after such a point are not the parts of a run with no touch.
+# It prints one row for each touch record; a record with `scripted:true` comes from the launch
+# option `-BubblePopTaps`, a record without it from a finger.
 import json
 import statistics
 import sys
@@ -39,7 +41,8 @@ def records(path, touches=None):
                     touch = json.loads(line[line.find("{"):])
                 except ValueError:
                     touch = {}
-                touches.append((t, touch.get("bubblepopTouch"), touch.get("ms"), touch.get("layouts")))
+                touches.append((t, touch.get("bubblepopTouch"), touch.get("ms"), touch.get("layouts"),
+                                bool(touch.get("scripted"))))
             i = line.find('{"bubblepopFrames"')
             if i < 0:
                 continue
@@ -173,13 +176,17 @@ def main():
             continue
         frames_part(rs)
         if touches:
-            ms = [m for _, _, m, _ in touches if isinstance(m, (int, float))]
-            lay = [n for _, _, _, n in touches if isinstance(n, (int, float))]
-            print("  WARNING: %d touch events, the first after the record that ends at t=%.0f s; turn ms"
-                  " max %s, layouts for one event max %s. A touch can start the page again: do not"
-                  " compare the parts after it with a run that has no touch." % (
-                      len(touches), touches[0][0], fmt(max(ms) if ms else None),
-                      max(lay) if lay else "-"))
+            ms = [m for _, _, m, _, _ in touches if isinstance(m, (int, float))]
+            lay = [n for _, _, _, n, _ in touches if isinstance(n, (int, float))]
+            scripted = sum(1 for x in touches if x[4])
+            print("  WARNING: %d touch events (%d from -BubblePopTaps, %d from a finger), the first after"
+                  " the record that ends at t=%.0f s; turn ms max %s, layouts for one event max %s. A touch"
+                  " can start the page again: do not compare the parts after it with a run that has no"
+                  " touch." % (len(touches), scripted, len(touches) - scripted, touches[0][0],
+                               fmt(max(ms) if ms else None), max(lay) if lay else "-"))
+            for t, kind, m, n, scr in touches:
+                print("    touch after t=%.0f s  %-5s %8s ms  layouts %s  %s" % (
+                    t, kind, fmt(m), n if n is not None else "-", "scripted" if scr else "finger"))
         for r in rs:
             if (r.get("seconds") or 0) > 3:
                 print("  WARNING: one record covers %.1f s from t=%.0f s (%s frames): no frame was"

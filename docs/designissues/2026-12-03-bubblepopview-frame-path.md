@@ -1578,6 +1578,69 @@ down on the plain path at scale 3: 2,350 ms with 9 layouts.
    host gives its budget in the request. https://github.com/danbri/factoidal-core/issues/1383.
 3. Touch: inline `transform` and `opacity` writes as paint changes (section 9.12, change 2).
 
+### 9.18 Build 8: a scripted tap and the window picture from the phone (measured 2026-12-03)
+
+Reason: the owner asked if the debugging tools help with timings
+(https://github.com/danbri/factoidal-core/issues/1386, remote debugging and automation). Until
+this point no part of that work had been used on the phone. Two parts of build 8 needed no new
+build: the launch option `-BubblePopTaps` and the picture that the app writes of its window.
+
+**Runs** (commit 7ce7e5d4b, the app of section 9.17): `b13-plain-s3-tap` with
+`-BubblePopAnimationScale 0 -BubblePopTaps "200,400@30000"` for 45 s, and `b13-layers-s3-tap`
+with the same and `-BubblePopLayers 1` for 60 s. After each run the picture was copied with
+`tools/ios/perf/pull-window.sh`.
+
+**The scripted tap works.** Console line
+`{"bubblepopTaps":{"lastMs":30080,"taps":1,"events":2,"drags":0}}`; the two touch records have
+`"scripted":true`. The layers run had no other touch. The plain run had three finger touches
+from 29 s (records with no `scripted` field), so its parts after 29 s are not used.
+
+| Run | Event | Script turn (ms) | Layouts |
+|---|---|---|---|
+| layers, scale 3 | scripted down | 1,736 | 9 |
+| layers, scale 3 | scripted up | 37 | 0 |
+| plain, scale 3 | scripted down | 1,714 | 7 |
+| plain, scale 3 | scripted up (finger touches near it) | 1,996 | 9 |
+
+A touch down costs 1.7 s on the two paths: the cost is in the script turn (7 to 9 layouts for
+one event), not in the frame path. It is item 3 of the list of section 9.17.
+
+**The first layers run at full resolution with no touch for 30 s.** Frames served for each
+second (frames plus `compositeSame` ticks): 0 to 5 s 16.0; 5 to 20 s 30.8; 20 to 25 s 43.0;
+the seconds 26 to 30: 60, 60, 55, 60, 60. This answers the open point of section 9.17 (the
+rate after 25 s at scale 3 with no touch). The plain run in 0 to 25 s: 15.9, 23.9, 30.3.
+
+**Footprint moves with raster batches.** In the seconds 26 to 30 the footprint is 613, 527,
+525, 615, 525 MB and the rasters made are 44, 4, 4, 44, 4; the texture bytes stay at 89 to
+92 MB. About 90 MB goes with a batch of 44 rasters (37 MPx) and comes back. So a part of the
+footprint above the texture bytes is memory of the raster batch, not kept textures. After the
+tap (the page plays again, 2 plans) the footprint is 729 to 834 MB.
+
+**The window pictures** (1206 x 2622, 3 s after start). The picture of the layers run has the
+page background, the bars, the ellipse and the two labels ("SOUND: ON", "TAP TO PLAY WITH
+SOUND") with no black or missing region, as the picture of the plain run has. The bars are
+310 to 395 px higher in the layers picture, and one small ellipse of the plain picture is not
+in it: the two pictures are at different animation times. This check finds a gross error at
+3 s only. It is not the compare at equal animation times (the Linux `layers_run` test).
+
+**Not known.** Why the two pictures, each made 3 s of wall time after start, are at different
+animation times (candidates: the page clock is behind wall time when frames are slow; the
+snapshot reads a frame that is not the last one). A record for each frame with the page clock
+and the wall time gives the answer (stage 0 of the remote debugging record,
+`docs/designissues/2026-12-03-remote-debugging-for-bubblepopview.md`).
+
+**What the tools gave, and what they do not give yet.**
+
+1. In use from this section on: scripted taps (a touch cost that can be repeated, and a run
+   that needs no finger), the window picture, and `phone-records.py`, which now prints one row
+   for each touch with `scripted` or `finger`.
+2. Not built: a record for each frame (no timeline in Perfetto for a phone run), a picture at
+   chosen times, a `takeScreenshot` command. Not used on the phone: the WebDriver endpoint
+   over Wi-Fi.
+3. All frame times, layer counts and sound counts of sections 9.12 to 9.17 came from the app's
+   own one-second records, and on Linux from `tools/frame-budget.py`, callgrind
+   (`tools/ios/perf/render-phases.py`) and the layers replay.
+
 ## 10. Threads and memory of the iPhone host (2026-12-03; read from the source; first memory numbers in section 9.13)
 
 Owner question, 2026-12-03: "are we using lean parallel/thread/process support appropriately? (and
