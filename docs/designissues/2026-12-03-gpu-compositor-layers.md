@@ -490,7 +490,7 @@ conditions below is true. The reply then has no `compositeAbi` and has
 | `clip-not-axis-aligned` | A clip that crosses a layer boundary is not an axis-aligned rectangle in target pixels. |
 | `non-slot-value-changed` | An animated value that is not a slot changed. It changes the layout. In stage 1 this includes every animated `opacity`. |
 | `opacity-layer` | A layer animates `opacity` (until the opacity slot exists). |
-| `scale-step` | The scale of a layer is outside the valid range of its raster (`Layers.valid`; zoom is stage 3). |
+| `scale-step` | Reserved; the engine of stage 1 does not send it. A layer whose scale leaves the valid range of its raster (`Layers.valid`) gets a new raster at the new step in the same composite frame, and the old id goes in `release`. Look-ahead and hysteresis are stage 3. |
 | `raster-above-cap` | A raster is above 16 MB or above `textureDimension`, or the rasters held are above 64 MB (section 3.5). |
 | `raster-nesting` | The static group opacity in a slice nests deeper than 8. |
 | `marks` | Find marks, a selection, a splash or a link frame is present. |
