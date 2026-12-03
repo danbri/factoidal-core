@@ -1032,7 +1032,7 @@ the raster count of the cut-paper replay (841 rasters in 2,600 frames at scale 3
 content position, so reuse across a layout (section 8.2) is expected to stay the same or improve
 (estimate, not measured).
 
-Stage B (a settle raster when a transform motion ends at a fraction) is not in this change: stage A
+Stage B (a settle raster when a transform motion ends at a fraction) is in section 11.10. It was not in this change: stage A
 is not yet checked on a built library. The layer rule does not drop the layer when its animation
 ends: the paint targets of the plan stay layers, and a held raster of another layout serial is used
 again when its sub-scene bytes are equal (section 8.2). A sub-scene of a paint layer is in its
@@ -1090,3 +1090,35 @@ op could have a fraction (section 11.8) and a scale that is not the op's scale. 
 layer at rest is made at its own scale with its region snapped (`exact`), which section 11.8 and
 stage B (section 11.10) need. The counts of rasters and the texture peak with the fix are not
 measured: they need a built library.
+
+### 11.10 Stage B: a `settle` raster when a layer comes to rest at a fraction
+
+Rule: a layer at rest (`movesOf` false, section 11.9) draws from a raster at its op's scale whose
+op is a whole-number translation. Fix (`WebLayers.settles`, `frameOf`): a held raster that fits
+the op (same layout serial, or another serial with equal sub-scene bytes, section 8.2) is not used
+when the layer is at rest, the op is a uniform scale and a translation, the raster is at the op's
+scale, and the translation of its op has a fraction of more than 1e-6 target pixels. The engine
+makes a new raster at the op's scale with its origin snapped (section 11.8). That raster's op is
+whole, so it is used in the next frames. A layer in motion is never refused, so motion makes no
+extra raster. A raster at another scale than the op's (a scale step of the motion) is not refused;
+its op scales the texture, so the picture at rest is not pixel-exact (not covered).
+
+Each raster of a reply now has a `reason` (`WebLayers.rasterReasons`, a closed list): `new` (no
+raster of the layer is held), `host` (a held raster fits; the host does not have it), `region`,
+`scale`, `layout` (another serial, other sub-scene bytes) and `settle`. A host that does not read
+the field ignores it. `tools/ios/replay-frame-loop.py --composite` writes `rasterReasons` on each
+composite line and `rastersByReason` in its summary.
+
+`#guard` cases: one `g` at scale 1 in a 48 × 40 frame. Frame 1 in motion at (10.3, 5.7): one
+raster, `new`, whole op. Frame 2 in motion at (10.55, 5.2): no raster, op with a fraction. Frame 3
+at rest at the same matrix: one raster, `settle`, whole op. Frame 4 at rest: no raster, whole op.
+`settles` is false for a layer in motion, for a raster whose op is already whole, and for a raster
+at another scale.
+
+What a built library must show (not measured: no lab build here). On the 2,600-frame replay of
+both ident pages (`--host-rule phone --composite`, scale 3 and 2): `rastersByReason` with `settle`
+at most once for each layer and each end of a transform animation; the other counts and the
+texture peak within a few rasters of the commit 2 library; at the rest samples of the picture gate
+(1.5, 8, 15, 24, 32 s) no op of a layer at rest with a fractional translation, and the gate rule
+of section 11.8 (share of pixels that differ by more than 16 levels under 0.5%, longest row 32 px
+or less) passed on `foafnaut-ident-sound-noconv.html` and on `foafnaut-ident-cut-paper.html`.
