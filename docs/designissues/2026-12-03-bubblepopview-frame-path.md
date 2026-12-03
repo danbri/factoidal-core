@@ -485,6 +485,25 @@ https://github.com/danbri/factoidal-core/issues/1381 (frame path). Finding 4.5 s
 the effect of the flags on the phone was not measured; this is that measurement. "Render" in
 these records includes the wait for the drawable, so a part of the 44 ms is not engine work.
 
+Two more readings of the same 86 records:
+
+- Rate by second. From 38 s to the end every second has 8.0 frames per second and a frame time of
+  118 to 125 ms. In the first 37 s, 9 seconds have 4.9 to 6.5 frames per second, with single
+  frames of 230 to 290 ms and a render call mean of 83 to 140 ms (at about 3 s, 15 s and 18 to
+  21 s). The owner saw these as jumps, most in parts with a short motion: the eye animation of the
+  page is 0.35 s (`eyein .35s ease-out`), which is 2 or 3 frames at 125 ms. The page has no
+  `steps()` timing.
+- The script turn mean rises from 74 ms (5 s) to 85 ms (88 s) with 140 animated values in every
+  record. A Linux run of 720 frames at a step of 125 ms (CPU time of each call, the minimum of
+  each 60 frames, page `tools/ios/pages/foafnaut-ident-cut-paper.html`) does not show a rise with
+  run time: the turn is 65.5 ms with 140 animated values, 76.3 ms with 152 values at 30 s, and
+  76.0 to 77.0 ms from 37 s to 90 s (one window 80.6 ms). So the engine's work for each turn does
+  not grow with time on Linux. The cause of the rise on the phone is not known; a CPU that slows
+  as the phone warms is a possible cause, and the `thermal` and `cpuMs` fields of the next host
+  (branch `wip/ios-frame-record`) are the check. The render call mean falls in the same records
+  (44 to 37 ms) because it includes the wait for the drawable and the frame time is fixed to a
+  whole number of display intervals.
+
 Not recorded in this run: thermal state, Low Power Mode, CPU time of the process, GPU time
 (Checklist 3, items 7 and 8, of `skills/rendering-performance/SKILL.md`). The host of build 5 does
 not write them.
