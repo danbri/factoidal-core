@@ -125,6 +125,10 @@ def main():
                     help="a JSON list, for each frame, of ms to take from the frame's clock for its "
                          "timelineMs (with --compositor yes): to compare with a recording whose turns "
                          "drew their values at the last animation frame, not at the frame's clock")
+    ap.add_argument("--nesting", action="store_true",
+                    help="give each frame's GPU opacity nesting (the deepest list of opacity scopes of a "
+                         "primitive, read from the opacity words of the tile section) and its shader "
+                         "(plain, or grouped with its depth)")
     ap.add_argument("--frame-work", action="store_true",
                     help="sort each render call into layout, paint or same by the engine's frameWork "
                          "counts of that call, with its CPU time and the properties that changed (see above)")
@@ -254,7 +258,12 @@ def main():
         if args.frame_work:
             query(lib, session, b"", {"op": "frameWork", "reset": True}, width, height)
             cpu_start = time.process_time()
-        header, sections, render_ms = render(lib, session, document, request, width, height)
+        if args.nesting:
+            header, raw, render_ms = render_raw(lib, session, document, request, width, height)
+            sections = [len(r) for r in raw]
+            nesting, shader = gpu_nesting(header, raw)
+        else:
+            header, sections, render_ms = render(lib, session, document, request, width, height)
         if args.frame_work:
             cpu_ms = (time.process_time() - cpu_start) * 1e3
             call_work, _ = query(lib, session, b"", {"op": "frameWork", "reset": True}, width, height)
@@ -289,6 +298,8 @@ def main():
             "nativeAnimation": header.get("nativeAnimation"),
             "compositorNextMs": header.get("compositorNextMs"), "error": header.get("error"),
         }
+        if args.nesting:
+            record.update({"nesting": nesting, "shader": shader})
         if args.frame_work:
             record.update({"class": frame_class(call_work), "cpuMs": round(cpu_ms, 3), "work": call_work,
                            "changed": changed})
@@ -324,12 +335,53 @@ def main():
           file=sys.stderr)
     if args.frame_work:
         frame_work_summary(steady)
+    if args.nesting:
+        drawn = [f for f in frames if f.get("nesting") is not None]
+        if drawn:
+            ns = sorted(f["nesting"] for f in drawn)
+            shaders = {}
+            for f in drawn:
+                shaders[f["shader"]] = shaders.get(f["shader"], 0) + 1
+            print(f"nesting over {len(drawn)} frames: min {ns[0]}, median {statistics.median(ns)}, "
+                  f"max {ns[-1]}, frames above 2: {sum(1 for n in ns if n > 2)}; shaders {shaders}",
+                  file=sys.stderr)
     if phone:
         print(f"host rule phone: ticks {args.frames}, render calls {len(frames)}, skipped ticks "
               f"{ticks_skipped}, ticks with no display link {ticks_stopped}, ticks whose values differ "
               f"from the last drawn frame {len(missed)}{' ' + str(missed[:10]) if missed else ''}",
               file=sys.stderr)
         return 1 if missed else 0
+
+
+def gpu_nesting(header, raw):
+    """(nesting, shader) of a render answer with GPU sections: the shader is `plain`, or
+    `grouped<d>` for the grouped shader of depth d (`SVG.lean` `groupStackShader`); the nesting is
+    the largest count of the opacity stacks (`SVG.lean` `opacityWords`: a lookup word for each
+    storage row, then the stacks `[0, n, (id, bits) x n, ...]`, inserted before the paint table
+    with their size). None when the answer has no tile section."""
+    import re
+    if "tilesSection" not in header or "dataSection" not in header:
+        return None, None
+    m = re.search(r"var ids:array<u32,(\d+)>", header.get("wgsl") or "")
+    if not m:
+        return 0, "plain"
+    tiles = raw[header["tilesSection"]]
+    words = struct.unpack(f"<{len(tiles) // 4}I", tiles)
+    paint_end = len(words) - 1
+    scope_end = paint_end - words[paint_end] - 1
+    size = words[scope_end]
+    w = words[scope_end - size:scope_end]
+    i = len(raw[header["dataSection"]]) // 16
+    if i >= len(w) or w[i] != 0:
+        raise SystemExit(f"opacity words: no stack start at row {i} (size {len(w)})")
+    i += 1
+    deepest = 0
+    while i < len(w):
+        deepest = max(deepest, w[i])
+        i += 1 + 2 * w[i]
+    if i != len(w):
+        raise SystemExit(f"opacity words: stacks end at {i}, not {len(w)}")
+    return deepest, f"grouped{m.group(1)}"
 
 
 def frame_class(work):
