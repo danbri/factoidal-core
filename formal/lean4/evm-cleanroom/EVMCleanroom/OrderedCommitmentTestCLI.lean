@@ -364,6 +364,11 @@ private def replayInput (value : Json) : Except String BeaconRootsPrelude.Replay
            accounts := ← (← arrayField value "accounts" CallTransaction.maxAccounts).mapM account
            fuels := ← fs.toList.mapM decimalJSON }
 
+/-- A row transport failure is not an Ethereum protocol rejection. -/
+private def replayInputFailure (index : Nat) (why : String) : Json :=
+  Json.mkObj [("status", .str "replay-input-refused"), ("index", toJson index),
+    ("failure", Json.mkObj [("status", .str "indeterminate"), ("reason", .str why)])]
+
 private def replayChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     (value : Json) : Except String Json := do
   if (← (← value.getObjVal? "schemaVersion").getNat?) != 9 then throw "schema"
@@ -372,7 +377,20 @@ private def replayChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     return Json.mkObj [("status", .str "indeterminate"), ("reason", .str "replay-resource-limit")]
   let parent ← hexField value "parentHeaderRlp"
   let anchor ← hexField value "expectedParentHash"
-  let inputs ← rows.toList.mapM replayInput
+  -- Decode only the maximal valid prefix. An earlier execution refusal
+  -- must take precedence over a later row transport failure.
+  let mut inputsRev : List BeaconRootsPrelude.ReplayInput := []
+  let mut inputFailure : Option (Nat × String) := none
+  for row in rows do
+    match replayInput row with
+    | .ok input => inputsRev := input :: inputsRev
+    | .error why =>
+      inputFailure := some (inputsRev.length, why)
+      break
+  let inputs := inputsRev.reverse
+  if inputs.isEmpty then
+    if let some (index, why) := inputFailure then
+      return replayInputFailure index why
   match BeaconRootsPrelude.runReplay a c parent anchor inputs with
   | .error .empty =>
     return Json.mkObj [("status", .str "replay-input-refused"), ("reason", .str "empty-replay")]
@@ -385,6 +403,8 @@ private def replayChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     return Json.mkObj [("status", .str "indeterminate"), ("index", toJson index),
       ("reason", .str "state-continuity")]
   | .ok out =>
+    if let some (index, why) := inputFailure then
+      return replayInputFailure index why
     let some stateRoot := out.final.stateRoot | throw "missing replay result"
     return Json.mkObj [("status", .str "replay-checked"), ("blocks", toJson inputs.length),
       ("lastBlockHash", .str (hexBytes out.final.digest)), ("stateRoot", .str (hexBytes stateRoot))]
