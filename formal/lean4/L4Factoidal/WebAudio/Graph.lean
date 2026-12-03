@@ -415,8 +415,23 @@ split does not cut it, and no node step is on it to be muted. Without this case 
 no step before it in any order and `order` would drop it. -/
 def mutedIds (g : Graph) : List NodeId :=
   let se := stepEdges g
+  -- once for the graph, not once for each node (`mutedIds_eq_ref`): the live edges do not
+  -- depend on `i`
+  let live := liveEdges (mutedNodes g) se
+  (List.range g.kinds.size).filter
+    (fun i => onCycle se (Step.node i) || onCycle live (Step.delayRead i))
+
+/-- The definition of `mutedIds` before 2026-12-03, kept as the reference: it made
+`liveEdges (mutedNodes g) se` again for each node, inside the filter
+(https://github.com/danbri/factoidal-core/issues/1384). -/
+def mutedIdsRef (g : Graph) : List NodeId :=
+  let se := stepEdges g
   (List.range g.kinds.size).filter
     (fun i => onCycle se (Step.node i) || onCycle (liveEdges (mutedNodes g) se) (Step.delayRead i))
+
+/-- Says: `mutedIds` lists the same nodes, in the same order, as the reference definition.
+Does not say: anything about the cost. -/
+theorem mutedIds_eq_ref (g : Graph) : mutedIds g = mutedIdsRef g := rfl
 
 /-- The vertices that are not muted nodes. -/
 def liveVerts (M : List NodeId) (vs : List Step) : List Step :=
