@@ -190,6 +190,27 @@ structure Config where
   /-- `none`: loopback mode. `some c`: network mode; only peer `c` is let in. -/
   client : Option String := none
 
+/-- The configuration of an endpoint that `start l` started with `secret`, on `port`: the
+address and the client come from the launch, so the gate admits in the mode that `start`
+checked. Hosts make a `Config` only with this function. -/
+def configOf (l : Launch) (secret : String) (port : Nat) : Config :=
+  { secret, port, address := l.address, client := l.network.map (·.client) }
+
+/-- Says: a launch in the loopback mode gives a configuration with no client, so `admit` is
+`admitLoopback` (`admit_loopback_unchanged`). Does not say: that `start l` succeeded, or
+anything about the secret or the port. -/
+theorem configOf_loopback (l : Launch) (secret : String) (port : Nat) (h : l.network = none) :
+    (configOf l secret port).client = none := by
+  simp [configOf, h]
+
+/-- Says: a launch in the network mode gives a configuration whose client is the launch's
+client and whose address is the launch's address, the two that `start` checked as private IPv4
+addresses. Does not say: that `start l` succeeded, or that the listener bound that address. -/
+theorem configOf_network (l : Launch) (n : Network) (secret : String) (port : Nat)
+    (h : l.network = some n) :
+    (configOf l secret port).client = some n.client ∧ (configOf l secret port).address = l.address := by
+  simp [configOf, h]
+
 /-- What the gate reads of a request: its path, two headers and the peer address. -/
 structure Request where
   path : String

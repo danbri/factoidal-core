@@ -70,8 +70,10 @@ argument for `start`:
   `body` and `contentType`; `target` `_blank` for a new page), once; the embedder loads it.
 - `webdriverStart` (`address`, `port`, `platform`, `dangerouslyEnable`): a WebDriver
   endpoint (`WebDriver.Gate.start`: off unless `dangerouslyEnable`, which only the test
-  runner's `--dangerously-enable-webdriver-endpoint` sends; loopback only); answers its
-  `secret`. `webdriver` (`method`, `path`, `host`, `origin`, `body`): one request of its
+  runner's `--dangerously-enable-webdriver-endpoint` sends; loopback, or with
+  `dangerouslyEnableNetwork` and `client` the network mode: a private IPv4 address and one
+  client); answers its `secret`. `webdriver` (`method`, `path`, `host`, `origin`, `body`,
+  `peer`): one request of its
   listener, answered `{status, body}` (`WebDriver.Protocol.handle`: the gate first).
 - `message` (`data`: JSON text, `origin`): a message of the embedder to the page, as a
   `message` event at the window (a test host answers a page's request this way).
@@ -1959,12 +1961,23 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
     -- `Gate.start` refuses without it, off loopback, or with no entropy.
     let enabled : Option (Risk.Accepted .webdriverEndpoint) :=
       if request.field? "dangerouslyEnable" == some (.bool true) then some (Risk.dangerouslyAccept .webdriverEndpoint) else none
+    -- The network mode (https://github.com/danbri/factoidal-core/issues/1386): only the iOS test
+    -- app sends `dangerouslyEnableNetwork` with `client`, and only with its launch argument
+    -- `-BubblePopDangerouslyEnableWebDriverOverNetwork CLIENT`; this is the one acceptance of
+    -- `Risk.webdriverEndpointNetwork`. `Gate.start` then refuses an address or client that is not
+    -- a private IPv4 address.
+    let network : Option WebDriver.Gate.Network :=
+      match request.field? "dangerouslyEnableNetwork", request.field? "client" with
+      | some (.bool true), some (.string client) =>
+        some { accepted := Risk.dangerouslyAccept .webdriverEndpointNetwork, client }
+      | _, _ => none
     let entropy ← turnBytes
-    let launch : WebDriver.Gate.Launch := { enabled, address := str request "address", entropy }
+    -- One launch: `Gate.start` checks it, and `Gate.configOf` makes the configuration from it.
+    let launch : WebDriver.Gate.Launch := { enabled, address := str request "address", entropy, network }
     match WebDriver.Gate.start launch, natField request "port" with
     | .ok secret, some port =>
       let browser : WebDriver.Protocol.Browser := { platform := (match str request "platform" with | "" => "linux" | p => p) }
-      return ({ held with webdriver := some ({ secret, port }, {}, browser, {}, {}) },
+      return ({ held with webdriver := some (WebDriver.Gate.configOf launch secret port, {}, browser, {}, {}) },
         .ok (JSON.Json.object [("secret", .string secret)]).toString)
     | .ok _, none => return (held, .error "scriptSession: webdriverStart needs a port")
     | .error r, _ => return (held, .error s!"scriptSession: the WebDriver endpoint is refused ({repr r})")
@@ -1977,7 +1990,7 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
         | some (.string o) => some o
         | _ => none
       let entropy ← turnBytes
-      let r : WebDriver.Protocol.Request := { method := str request "method", path := str request "path", host := str request "host", body := str request "body", entropy, origin }
+      let r : WebDriver.Protocol.Request := { method := str request "method", path := str request "path", host := str request "host", body := str request "body", entropy, origin, peer := str request "peer" }
       let (srv, out) := WebDriver.Protocol.handle cfg browser srv r
       let reply := fun (status : Nat) (body : JSON.Json) =>
         (JSON.Json.object [("status", .number (toString status)), ("body", .string body.toString)]).toString
