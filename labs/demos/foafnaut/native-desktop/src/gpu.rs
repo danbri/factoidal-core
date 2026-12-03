@@ -1,5 +1,6 @@
 use serde::Deserialize;
 use std::num::NonZeroU64;
+use std::time::Instant;
 
 // The scene words go to the GPU as raw bytes; the WGSL reads them as little-endian.
 #[cfg(not(target_endian = "little"))]
@@ -129,6 +130,41 @@ struct CompiledPipeline {
     handle: wgpu::RenderPipeline,
 }
 
+/// The time split of the last `Gpu::present` call, in milliseconds, and the
+/// bytes it wrote. A stage that the call did not reach (an early return, for
+/// example an outdated surface) stays 0.
+///
+/// - `plan_ms`: the scene check (`is_finite` over every data word), the plan
+///   lookup or the engine call that makes a new plan, the surface configure and
+///   pipeline creation when they run, and the pop of the validation error scope
+///   at the end (`pollster::block_on`, which waits for the device).
+/// - `upload_ms`: buffer growth (`keep_buffer`), the two `queue.write_buffer`
+///   calls and bind group creation when it runs.
+/// - `acquire_ms`: `surface.get_current_texture()`. On Metal this waits for a
+///   free drawable, so it holds the wait for the display.
+/// - `encode_ms`: the texture view, the command encoder and the plan's commands,
+///   without the time of submit and present.
+/// - `submit_ms`: `queue.submit`.
+/// - `present_ms`: `texture.present()`.
+/// - `data_bytes`, `tile_bytes`: the bytes of the two `write_buffer` calls.
+///
+/// No path skips the upload: both buffers are written on every drawn frame.
+#[derive(Clone, Copy, Default)]
+pub struct FrameTiming {
+    pub plan_ms: f64,
+    pub upload_ms: f64,
+    pub acquire_ms: f64,
+    pub encode_ms: f64,
+    pub submit_ms: f64,
+    pub present_ms: f64,
+    pub data_bytes: f64,
+    pub tile_bytes: f64,
+}
+
+fn ms_since(start: Instant) -> f64 {
+    start.elapsed().as_secs_f64() * 1000.0
+}
+
 pub struct Gpu<'window> {
     surface: wgpu::Surface<'window>,
     device: wgpu::Device,
@@ -144,6 +180,8 @@ pub struct Gpu<'window> {
     tiles: Option<KeptBuffer>,
     group: Option<KeptGroup>,
     trace: bool,
+    /// The time split of the last `present` call.
+    pub last_timing: FrameTiming,
 }
 
 impl<'window> Gpu<'window> {
@@ -197,6 +235,7 @@ impl<'window> Gpu<'window> {
             tiles: None,
             group: None,
             trace,
+            last_timing: FrameTiming::default(),
         })
     }
 
@@ -229,6 +268,8 @@ impl<'window> Gpu<'window> {
     }
 
     pub fn present(&mut self, engine: &Engine, scene: Scene) -> Result<bool> {
+        self.last_timing = FrameTiming::default();
+        let plan_start = Instant::now();
         self.trace("checking frame plan");
         if scene.abi != "lean-svg-v1" || scene.data.iter().any(|x| !x.is_finite()) {
             return Err("invalid native scene payload".into());
@@ -294,15 +335,20 @@ impl<'window> Gpu<'window> {
             return Err("unsupported or inconsistent native render plan".into());
         }
         let error_scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        self.last_timing.plan_ms = ms_since(plan_start);
         let result = self.draw(scene, plan);
         self.trace("checking frame validation");
-        if let Some(error) = pollster::block_on(error_scope.pop()) {
+        let pop_start = Instant::now();
+        let popped = pollster::block_on(error_scope.pop());
+        self.last_timing.plan_ms += ms_since(pop_start);
+        if let Some(error) = popped {
             return Err(error.into());
         }
         result
     }
 
     fn draw(&mut self, scene: Scene, plan: Plan) -> Result<bool> {
+        let setup_start = Instant::now();
         if self
             .config
             .as_ref()
@@ -368,8 +414,12 @@ impl<'window> Gpu<'window> {
                 handle: pipeline,
             });
         }
+        self.last_timing.plan_ms += ms_since(setup_start);
+        let upload_start = Instant::now();
         let data_bytes = plan.uniform.bytes;
         let tile_bytes = u64::try_from(scene.tiles.len())? * 4;
+        self.last_timing.data_bytes = data_bytes as f64;
+        self.last_timing.tile_bytes = tile_bytes as f64;
         let data_grew = Self::keep_buffer(&self.device, &mut self.data, data_bytes)?;
         let tiles_grew = Self::keep_buffer(&self.device, &mut self.tiles, tile_bytes)?;
         let data = &self.data.as_ref().expect("data buffer kept").buffer;
@@ -418,8 +468,12 @@ impl<'window> Gpu<'window> {
             self.group = Some(KeptGroup { data_bytes, tile_bytes, group });
         }
         let group = &self.group.as_ref().expect("bind group kept").group;
+        self.last_timing.upload_ms = ms_since(upload_start);
         self.trace("acquiring surface texture");
-        let mut texture = Some(match self.surface.get_current_texture() {
+        let acquire_start = Instant::now();
+        let acquired = self.surface.get_current_texture();
+        self.last_timing.acquire_ms = ms_since(acquire_start);
+        let mut texture = Some(match acquired {
             wgpu::CurrentSurfaceTexture::Success(texture) => texture,
             wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
                 self.config = None;
@@ -434,6 +488,7 @@ impl<'window> Gpu<'window> {
             }
             status => return Err(format!("native surface acquisition failed: {status:?}").into()),
         });
+        let encode_start = Instant::now();
         let view = texture
             .as_ref()
             .unwrap()
@@ -494,17 +549,26 @@ impl<'window> Gpu<'window> {
                 Command::EndPass => drop(pass.take().ok_or("endPass outside pass")?),
                 Command::Submit if pass.is_none() => {
                     self.trace("submitting frame");
-                    self.queue
-                        .submit([encoder.take().ok_or("duplicate submit")?.finish()]);
+                    let commands = encoder.take().ok_or("duplicate submit")?.finish();
+                    let submit_start = Instant::now();
+                    self.queue.submit([commands]);
+                    self.last_timing.submit_ms += ms_since(submit_start);
                 }
                 Command::Present if encoder.is_none() => {
                     self.trace("presenting frame");
-                    texture.take().ok_or("duplicate present")?.present();
+                    let frame = texture.take().ok_or("duplicate present")?;
+                    let present_start = Instant::now();
+                    frame.present();
+                    self.last_timing.present_ms += ms_since(present_start);
                     self.trace("frame presented");
                 }
                 _ => return Err("out-of-order native GPU command".into()),
             }
         }
+        self.last_timing.encode_ms = (ms_since(encode_start)
+            - self.last_timing.submit_ms
+            - self.last_timing.present_ms)
+            .max(0.0);
         if texture.is_some() {
             return Err("native plan did not present its frame".into());
         }
