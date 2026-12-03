@@ -441,7 +441,9 @@ Rule (`WebLayers.policy`, a pure function of these inputs and of the bytes of th
 1. **Plain**: `memoryWarning` or `memoryAvailableBytes` less than `heldBytes + 128 MiB`
    (reason `memory-constrained`), `thermalState` 3 (reason `thermal`), or `textureDimension`
    less than the larger side of the target (reason `texture-constrained`). The frame is a
-   fallback with that reason; the engine releases all held rasters in that reply.
+   fallback with that reason. The engine forgets its rasters; a fallback reply has no `release`
+   list, so the host frees all its layer textures when it reads one of these three reasons.
+   Code: `WebLayers.policy`, commit bd8808c59.
 2. **Reduced**: `lowPowerMode`, or `thermalState` 2, or `memoryAvailableBytes` less than
    `2 × pageCap`. Moving layers use only the candidates without the margin (8.1 rule 2 (c) and
    (e)); `pageBytes` becomes the smaller of `pageCap` and `memoryAvailableBytes / 4`.
