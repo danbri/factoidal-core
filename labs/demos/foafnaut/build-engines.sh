@@ -126,6 +126,8 @@ done
 "$TOOLCHAIN/bin/lean" -R "$LAB" "$LAB/SVGDashProofs.lean"
 "$TOOLCHAIN/bin/lean" -R "$LAB" "$LAB/SVGSamplingTests.lean"
 "$TOOLCHAIN/bin/lean" -R "$LAB" "$LAB/SVGCSSTests.lean"
+# Compile the CPU rasteriser for the grouped-opacity CSS test only; do not emit engine C.
+"$TOOLCHAIN/bin/lean" -R "$LAB" -o "$BUILD/olean/SVGRaster.olean" "$LAB/SVGRaster.lean"
 "$TOOLCHAIN/bin/lean" -R "$LAB" "$LAB/SVGCSSIntegrationTests.lean"
 "$TOOLCHAIN/bin/lean" -R "$LAB" "$LAB/SVGPathTests.lean"
 "$TOOLCHAIN/bin/lean" -R "$LAB" "$LAB/SVGCapacityTests.lean"
