@@ -119,7 +119,7 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
 5. **Background commands on the Mac stop at 30 minutes.** A full `build-web-render.sh --native`
    plus the iOS compile of all 706 C files (11 minutes at `-O2`, 6 jobs) does not fit. Compile again
    for iOS only the C files newer than their objects of the last device build, and keep the rest
-   (`/private/tmp/ios-o2/ios-inc.py` on 2026-12-03: 60 files in 58 s).
+   (`tools/ios/build-device.sh engine` does this; 60 files took 58 s on 2026-12-03).
 6. **A page with percentage height on `html` and `body`** draws its full-height SVG short, and a
    tap lands on the HTML element
    ([core issue 1368](https://github.com/danbri/factoidal-core/issues/1368)). Page copies used on
@@ -147,7 +147,7 @@ tools/ios/perf/callgrind-render.sh LIB REC 205 215 8 OUTDIR      # instructions 
 
 Traps of that record: a shape with `opacity:0` or off the canvas was still compiled and sent in every frame (finding 4.1); a render module without `import L4Factoidal.Prim.FloatOfNat` parses a 16-digit literal in every Nat to Float conversion (finding 4.2); the phone's "render ms" includes the wait for the drawable; the phone build had lower optimisation levels than the Linux build that was profiled, and its Lean core had no `-ffp-contract=off` (finding 4.5).
 
-The device build scripts of 2026-12-02 and 2026-12-03 are in `/private/tmp` on the owner's Mac and in no repository (`ios1337-build-device-rt.sh`: runtime, `-O2`, mimalloc; `ios1337-device-core.sh`: `Init` and `Std`, `-O1`; `ios-o2/ios-inc.py`: engine C newer than its object, `-O2 -fwrapv -ffp-contract=off`, heartbeat removed; `ios-o2/main-engine2.sh`: archive, `xcodebuild`, install, 90 s of console). A restart of the Mac deletes them. Moving them to `tools/ios/` with one set of flags is item 6 of core issue 1381.
+The device build is one script: `tools/ios/build-device.sh` (helper `tools/ios/build_device_lib.py`, test `python3 tools/ios/test_build_device.py`, which runs on Linux). **Status: written on Linux; not yet run on a Mac.** Do not call it proven until the lead has run it on a Mac. Steps: `fetch core-c runtime libuv core engine inputs app install console`; `all` runs the build steps. Each step can be run again and compiles only the files whose source or command line changed. All C that Lean generates, and the hand-written C of the engine, is compiled with `-O3 -DNDEBUG -fwrapv -ffp-contract=off`; the runtime C++ with `-O3 -DNDEBUG -ffp-contract=off`; the flags are defined in one function (`flag_groups`). `BUBBLEPOP_OPT` lowers the level for a quick-check build only; such a build gives no speed number. `--print-commands` prints every command and runs nothing. How to use it: `tools/ios/signing/README.md`. The six scripts of 2026-12-02 and 2026-12-03 were on one Mac in `/private/tmp` (runtime at `-O2`, Init and Std at `-O1` with no `-fwrapv`); they are replaced by this script (item 6 of https://github.com/danbri/factoidal-core/issues/1381, frame path).
 
 ## Evidence record
 
