@@ -32,6 +32,13 @@ report a distribution; this skill is about where a frame's time goes and how to 
    10.5 s (a zoom).
 5. A change that makes a check pass removes the check's expected failure and lowers its budget in the same
    commit.
+6. A fix whose cause is measured goes on the device, and is measured there, before work starts on a new
+   measuring tool. A tool for the next question (for example a GPU cost proxy on another machine) waits
+   until the known fixes are deployed. Owner, 2026-12-03, verbatim: "Metrics are essential BUT I am worried
+   to see you messing with linux gpu mechanics when the expected fixes we know about are undeployed. Your
+   fine grained metrics will be essential for squeezing out final efficiencies of course." Cost: on
+   2026-12-03 the cull of invisible primitives was measured on Linux at 10:55 (render call 31.5 to 7.9 ms)
+   and was not on the phone two hours later, while a session started a Linux tool to estimate GPU work.
 
 ## The budget
 

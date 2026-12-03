@@ -1466,6 +1466,16 @@ code based tooling would be invaluable here."
 - An insight from speed work goes into the skill of its area in the same landing (iron rule 14):
   `rendering-performance`, `foafnaut-ios`, `foafnaut`, `lean4-performance`, `perceived-performance`.
 
+Owner, 2026-12-03, verbatim, after a session started a GPU measuring tool on Linux while fixes with a
+measured cause were not on the phone: "It seems to me that we have known for many hours the core cause of
+being slow (avoidable repetition in tight loops, underexploited gpu compute/storage capability, etc.), and
+the shape of a solution has been clear. Metrics are essential BUT I am worried to see you messing with linux
+gpu mechanics when the expected fixes we know about are undeployed. Your fine grained metrics will be
+essential for squeezing out final efficiencies of course. Are we on track or losing focus?"
+
+- A fix whose cause is measured goes on the device, and is measured there, before work starts on a new
+  measuring tool. Rule 6 of `skills/rendering-performance/SKILL.md`, with its cost.
+
 Owner, 2026-12-03, verbatim, on the finding that the phone's Lean core was built at `-O1`: "I
 thought we were on -O2 😞 Slower builds for faster perf are generally worth it, unless we are
 making a test build for some specific quick check that isn't for device/graphics perf."
