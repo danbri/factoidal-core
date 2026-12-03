@@ -372,6 +372,12 @@ structure Request where
   origin : Option String := none
   body : String := ""
   entropy : ByteArray := ByteArray.empty
+  /-- The remote address of the connection (`Gate.admit` reads it in network mode). -/
+  peer : String := ""
+
+/-- What the gate reads of a request. -/
+def Request.gate (r : Request) : Gate.Request :=
+  { path := r.path, host := r.host, origin := r.origin, peer := r.peer }
 
 /-- What `handle` answers: a response, or a command for the session's page. -/
 inductive Outcome where
@@ -392,7 +398,7 @@ def parameters (method body : String) : Except Error Json :=
 
 /-- One request. -/
 def handle (cfg : Gate.Config) (b : Browser) (srv : Server) (r : Request) : Server × Outcome :=
-  match Gate.admit cfg srv.gate { path := r.path, host := r.host, origin := r.origin } with
+  match Gate.admit cfg srv.gate r.gate with
   | (gate, .error _) =>
     -- refused: nothing but the gate's count changes, and the answer says nothing
     ({ srv with gate }, .reply 403 (Error.body { code := .unknownError, message := "refused" }))
@@ -463,12 +469,12 @@ theorem route_error (method : String) (segs : List String) (e : Error) (h : rout
   · split at h <;> simp only [Except.error.injEq] at h <;> subst h <;> simp
 
 /-- Refusal changes nothing. Says: a request the gate refuses (no secret, an `Origin`
-header, a foreign `Host`, or a locked gate) leaves the session exactly as it was and is
+header, a foreign `Host`, a peer that is not the client in network mode, or a locked gate) leaves the session exactly as it was and is
 never handed to the page; only the gate's count of refusals may change. Does not say:
 that the refusal is logged (host plumbing). -/
 theorem handle_refused (cfg : Gate.Config) (b : Browser) (srv : Server) (r : Request)
     (gate : Gate.State) (why : Gate.Refusal)
-    (h : Gate.admit cfg srv.gate { path := r.path, host := r.host, origin := r.origin } = (gate, .error why)) :
+    (h : Gate.admit cfg srv.gate r.gate = (gate, .error why)) :
     (handle cfg b srv r).1.session = srv.session ∧
       (handle cfg b srv r).2 matches .reply 403 _ := by
   simp [handle, h]
@@ -480,7 +486,7 @@ record cites. -/
 theorem handle_no_secret (cfg : Gate.Config) (b : Browser) (srv : Server) (r : Request)
     (h : (Gate.splitPath r.path).1 ≠ cfg.secret) :
     (handle cfg b srv r).1.session = srv.session ∧ (handle cfg b srv r).2 matches .reply 403 _ := by
-  obtain ⟨gate, why, hadmit⟩ := Gate.admit_no_secret cfg srv.gate { path := r.path, host := r.host, origin := r.origin } h
+  obtain ⟨gate, why, hadmit⟩ := Gate.admit_no_secret cfg srv.gate r.gate h
   exact handle_refused cfg b srv r gate why hadmit
 
 /-- No session. Says: when no session exists, a request that is let in for a command
@@ -489,7 +495,7 @@ with an error. Does not say: the same for a wrong session id while a session exi
 definition's next branch; tested). -/
 theorem handle_no_session (cfg : Gate.Config) (b : Browser) (srv : Server) (r : Request)
     (gate : Gate.State) (segs : List String) (routed : Routed) (params : Json)
-    (ha : Gate.admit cfg srv.gate { path := r.path, host := r.host, origin := r.origin } = (gate, .ok segs))
+    (ha : Gate.admit cfg srv.gate r.gate = (gate, .ok segs))
     (hr : route r.method segs = .ok routed) (hp : parameters r.method r.body = .ok params)
     (h1 : routed.command ≠ .status) (h2 : routed.command ≠ .newSession) (hs : srv.session = none) :
     (handle cfg b srv r).1.session = none ∧

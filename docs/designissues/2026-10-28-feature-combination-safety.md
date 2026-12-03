@@ -896,3 +896,19 @@ that names it.
   only on a TLS or loopback stream; PLAIN in `xmpp-serve` still open), I13
   (`plan_pending_per_sender`, `tick_no_late`). Defaults: each limit is on;
   `--dangerously-disable-ratelimits` prints a start warning.
+- 2026-12-03, WebDriver endpoint on a network address (iOS test app;
+  https://github.com/danbri/factoidal-core/issues/1386, section 5 of
+  `docs/designissues/2026-12-03-remote-debugging-for-bubblepopview.md`).
+  Listener not built yet: only the Lean gate exists
+  (`formal/lean4/L4Factoidal/WebDriver/Gate.lean`, network mode, token
+  `Risk.webdriverEndpointNetwork`). Invariants: I2 (one failure count for the
+  endpoint; a refused peer is counted: `admit_peer`, `admit_refused_counts`,
+  `admit_locked`), I4 (the secret travels in clear text over HTTP: not met,
+  accepted risk `Risk.webdriverEndpointNetwork`; bind and client are private
+  IPv4 only: `start_network_private`, `isPrivateIPv4_parts`,
+  `isPrivateIPv4_not_loopback`, `isPrivateIPv4_not_wildcard`), I7 (no
+  `Origin`, `Host` is the bound address and port: `admit_origin`,
+  `admit_origin_refusal`, `admit_ok`, `admit_ok_network`), I13 (the lock
+  after 16 refusals: `admit_locked`, `admit_failures_mono`). The loopback
+  mode is unchanged: `start_loopback_mode_unchanged`,
+  `admit_loopback_unchanged`.
