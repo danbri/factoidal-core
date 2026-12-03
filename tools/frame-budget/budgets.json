@@ -198,6 +198,14 @@
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "9.12"
       }
+    },
+    "status-static": {
+      "layersAskedPercent": {
+        "max": 110,
+        "target": 100,
+        "xfail": null,
+        "finding": "layers record 11.6"
+      }
     }
   },
   "engine": {

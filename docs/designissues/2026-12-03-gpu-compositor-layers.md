@@ -786,3 +786,207 @@ one. The rules below are what the engine and the host need for it.
    is the same where the scope holds one layer; where a static `g` opacity is around a layer and
    other content, the result differs from group opacity. Fix with the opacity slot's
    `svgRootOf` (branch `wip/opacity-slot`).
+
+## 11. Build 9 engine result and generality (measured 2026-12-03, Linux)
+
+Engine of commit a1a046410 (in the build 9 candidate 7f0cbd270, merged to `main` as cd75490e8).
+Owner, 2026-12-03, verbatim: "I hope all this work generalises to other web content on same
+engine/browser". Times are at load 4 to 7 on a 4-vCPU VM; counts of layouts, render calls and
+rasters do not depend on the load.
+
+### 11.1 Ident page: rasters across a new layout (section 8.2)
+
+Command: `python3 tools/ios/replay-frame-loop.py --lib LIB --html
+tools/ios/pages/foafnaut-ident-sound-noconv.html --points 402x778 --scale S --step 16 --frames 2600
+--host-rule phone --compositor yes --composite`, summary by part with a local script.
+
+| Part (s) | 0-5 | 5-20 | 20-25 | 25-40 |
+|---|---|---|---|---|
+| Fallback frames, scale 3 (b504e2869 before) | 0 (120) | 0 (94) | 0 (5) | 0 (3) |
+| Rasters made, scale 3 (before) | 166 (112) | 592 (1,254) | 21 (220) | 62 (182) |
+| Rasters made, scale 2 (before) | 86 (72) | 420 (1,098) | 14 (213) | 42 (162) |
+| Texture peak MB, scale 3 | 114 | 221 | 97 | 97 |
+| Texture peak MB, scale 2 | 98 | 194 | 84 | 84 |
+
+`tools/ios/test_layers_content_key.py`: 9 pass, 0 fail (out of 9); on lib 80eef816f, 4 pass, 5 fail.
+`tools/frame-budget.py gate`: 35 checks, 12 pass, 0 fail, 14 expected failures, 9 not run.
+
+### 11.2 Slow composite frames: all are layouts
+
+Command as in 11.1 with `--frame-work --stats` (`--stats`, added in ca40554e5, writes
+`layoutWhy`, `WebDocument.renderWhy`, of each render call).
+
+| Part (s) | 0-5 | 5-20 | 20-25 | 25-40 |
+|---|---|---|---|---|
+| Render calls (composite, no fallback) | 313 | 937 | 313 | 937 |
+| Calls that lay out (scale 3 and 2, the same) | 121 | 88 | 5 | 3 |
+| `layoutWhy` `nonSlotValue:opacity` | 120 | 82 | 0 | 0 |
+| `layoutWhy` `valueStart:transform` | 0 | 6 | 5 | 3 |
+| `layoutWhy` `firstFrame` | 1 | 0 | 0 | 0 |
+| Scale 3: frames above 16.7 / 33 / 100 ms | 135 / 121 / 121 | 113 / 88 / 88 | 6 / 5 / 5 | 3 / 3 / 3 |
+| Scale 2: frames above 16.7 / 33 / 100 ms | 123 / 121 / 121 | 96 / 91 / 89 | 9 / 5 / 5 | 5 / 3 / 3 |
+
+Every frame above 100 ms is a frame that lays out (scale 2, 5-20 s: 3 frames of 33 to 100 ms keep
+the layout). Median render ms at scale 3 (frame-work run): a layout with no raster made 275 to
+519; a layout with rasters made 353 to 395; a kept layout with rasters made 3.6 to 4.6; a kept
+layout with no raster made 3.3 to 4.3. So raster work is a small part; the layout is the cost.
+The reply has no field that splits the layout time from the compare of sub-scene bytes
+(section 8.2): that split is not measured.
+
+The 202 layouts of `nonSlotValue:opacity` come from animated `opacity` values, which are not paint
+slots today. Branch `wip/opacity-slot` (compositor agent) makes `opacity` a paint value: the
+replay data expect it to remove 202 of the 217 layout frames, all of them in 0 to 20 s. The 14
+layouts of `valueStart:transform` (an animated transform that starts) and the first frame stay.
+
+### 11.3 Audit: rules fitted to one page (item a)
+
+Method: every number and every rule in `labs/demos/foafnaut/WebLayers.lean`, in the layer fields of
+`WebDocument.compositeLayersFrame` and in `formal/lean4/L4Factoidal/Rendering/Layers.lean` was read,
+and its source was looked up in this record. No page name, element id or class appears in the code.
+Commit ecc2d2c3c on `wip/layers-next`.
+
+| Place | Rule | Class |
+|---|---|---|
+| `Layers.scaleValid` | raster scale valid for σ in [s/2, s·√2] | general (section 3.3) |
+| `Layers.scaleStep`, `stepScale` | steps of 2^k × device scale | general |
+| `WebLayers` candidate list, `0.7072` | 1/√2 rounded up, the lowest scale `scaleValid` takes | general |
+| `WebLayers.groupedDepth` 8 | group stack of the grouped raster shader | general (shader limit) |
+| `WebLayers.layerCap` 16 MiB | one raster | general, fitted on one page: ident (section 8.1). Comment added. |
+| `WebLayers.pageCap` 256 MiB | all rasters of a frame | general, fitted on one page: ident at scale 3. Comment added. |
+| `WebLayers.marginPx` 256, `gridPx` 64 | region of a moving layer | general, fitted on one page: ident simulation (section 8.3). Comment added. |
+| `WebLayers.policy` 128 MiB reserve, 512 MiB reduced | default policy (section 8.6) | general, not measured on any page |
+| `WebLayers.leafBounds` pad | 2 stroke widths for every stroke | defect: right only for `stroke-miterlimit` 4. A miter reaches `miterLimit/2` stroke widths. Fixed: `max 2 (miterLimit/2)`. |
+| `Input.maxDim`, `compositeLayersFrame` default | 16384 when the host does not send `layerLimits.textureDimension` | defect: 16384 is the iPhone's Metal value; WebGPU guarantees 8192. Fixed: `defaultTextureDimension` 8192. |
+| `WebLayerCount.Input.maxDim` 16384 | the count op (diagnostic) | general; the request value replaces it (`WebDocument` passes the same default) |
+
+The fixed defects change no frame of the ident page: its strokes have the initial miter limit, and
+the replay host and both device hosts send `textureDimension`.
+
+### 11.4 Pages with no layer (item b)
+
+The host agent ran the picture gate of section 4 on six pages (record of that run:
+https://github.com/danbri/factoidal-core/issues/1337#issuecomment-7394044198). On five pages every
+frame is the fallback `no-layers`. The cause in the engine, for each page:
+
+| Page | Why no element is a layer | Correct? |
+|---|---|---|
+| `web-render/fixtures/status.html` (static text) | no animation element and no animated slot: `WebPaint.prepare` returns the empty plan (`animated.isEmpty && slots.isEmpty`) | yes |
+| `pages/solving-showcase.html` (long page) | same: no animation; its one `svg` is static | yes |
+| `pages/showcase-tables-svg.html` (SVG) | same: two static `svg` elements | yes |
+| `pages/particle-rex.html` | the game draws with script on a canvas each frame; no CSS or SMIL animation. (The first run stopped on the engine error "stylesheet resource missing or duplicated for node 12": the Google Fonts `link` with no subresource from the harness, `validateResources`.) | yes |
+| `css-transitions.html` (host agent's page: `transform` and `opacity` transitions on three `div`) | the transitions give `transform` slots (`WebPaint.animatedSlots`), but `WebPaint.paintable` (WebPaint.lean, line 126) is false for every element outside the SVG namespace, so the slot goes to `Plan.unpaintable` and the frame lays out (https://github.com/danbri/factoidal-core/issues/1391, item 1). `background-color` is not a slot at all. | no: a gap |
+
+So the layer rule takes CSS and SMIL animations of `transform` and `opacity` on SVG shapes and
+groups only. An HTML element becomes a layer when the paint stage gives it a paint slot. What the
+layer rule needs from that fix (sent to the compositor agent through the coordinator):
+
+1. Plan target: each HTML element with a `transform` or `opacity` paint slot is a `WebPaint.Plan`
+   target with `group := some (WebPaint.reservedId node)`.
+2. Scene node: the HTML paint emits one `.group (some (reservedId node)) base children` node that
+   holds all primitives of the element and of its descendants, adjacent in paint order (the
+   stacking context that a transform or an opacity below 1 makes). `WebLayerCount.isLayer` finds
+   it through `Index.groups`.
+3. Value form: `base` and each frame value are a full 2D affine `Transform` in scene units, with
+   `transform-origin` applied (translate(o) · M · translate(−o), o in the border box).
+4. Values come by DOM node as `Std.TreeMap Nat (Transform × Option Float)` (as `WebPaint.state`
+   gives for SVG), opacity clamped to [0, 1]. A change of only these values keeps `Laid.serial`
+   and makes no layout.
+5. An `overflow` clip of an ancestor is a `.clipped` node outside the group, axis-aligned in scene
+   units (else `clip-not-axis-aligned`). Rule 5 of section 10 (`isolation`) stays.
+
+### 11.5 Scroll with the same rasters and ops (design, no code)
+
+Scroll is the most common motion of ordinary pages; the iOS host has no scroll path
+(`docs/designissues/2026-12-03-foafnaut-ios-browser-foundation.md`, stage 3).
+
+What exists:
+
+- `layers:true` (Deno desktop host and the Hub): `pageArtifact`, a band of the page around the
+  scroll position, and `chromeArtifact`; the host scrolls inside the band with no engine call and
+  asks for the next band ahead (`docs/designissues/2026-11-25-foafnaut-display-list.md` section 1).
+  The band answer is kept (`keptPageRef`) and patched by the retained compile
+  (`WebPaint.retainedAnswer`). The Rust desktop host and the iOS host do not send `layers:true`.
+- https://github.com/danbri/factoidal-core/issues/1124 (retained display list): stages A and B kept
+  the scene bytes and binary sections; stage C, a display list with a dirty set where a scroll-band
+  change patches ranges, is open. Measured cost of a new band on `index.html`: 598 M instructions.
+- https://github.com/danbri/factoidal-core/issues/398 (scene state on the GPU), item 2: "a scroll
+  ... moves an existing texture rather than redrawing it". That item is this design.
+
+Design:
+
+1. The page content that does not move with an animation is the root layer (layer 0). A page with
+   a scroll range gets its root rasters by band: horizontal bands of fixed height in CSS pixels
+   (for example one viewport height, snapped to the 64 px grid of section 8.1), each a raster of
+   the root layer with its own `region`. A band is a raster of section 9.4 with `exact` true; no new
+   raster kind.
+2. The scroll offset is the translation of the root op's matrix: op `e`, `f` of section 9.6 get
+   −scrollX, −scrollY times the scale. A scroll inside the held bands is a frame with new op
+   matrices and no new raster: the `compositeSame` rule of section 9.3 does not apply (the ops
+   change), but no layout and no raster work run.
+3. The engine sends the bands that the viewport needs plus one band before and one after in the
+   scroll direction (prefetch), and releases bands two bands away (`release`, section 9.3). The
+   page cap and the default policy limit the count of bands held.
+4. A `position: fixed` element is its own layer whose op matrix does not take the scroll
+   translation. A `position: sticky` element is its own layer whose op translation is the
+   sticky offset of CSS Positioned Layout Level 3 (sticky positioning), computed in Lean from the scroll offset. Both need
+   the scene group of item 2 of section 11.4; they are the same interface as an animated HTML
+   element, with a value that comes from the scroll offset and not from an animation.
+5. Scroll input stays a decision in Lean (gesture to offset); the host sends the offset in the
+   request, as `nativeScroll` does on the desktop.
+6. Relation to issue 1124: the band rasters need the sub-scene bytes of a band (as `subScene`
+   gives for a layer). The kept display list of stage C gives these bytes without a new scene when
+   only the band changes; until stage C, a new band costs a scene of that band (as on the desktop
+   today). Relation to issue 398: this is item 2 of 398 with the raster textures of stage 1 as the
+   kept textures; items 1, 3 and 4 of 398 stay separate.
+
+Order: after the HTML paint slots of section 11.4 (fixed and sticky need the same scene group), and
+after the iOS host has a scroll input path. Tracking: https://github.com/danbri/factoidal-core/issues/1383.
+
+### 11.6 A page with no layer costs the same with layers asked (item c)
+
+Rule: a page with no layer must cost no more with `compositeLayers: 1` than without. Measured with
+`tools/ios/perf/callgrind-render.sh` (10 kept render calls after 3 warm-up calls; recordings of
+`replay-frame-loop.py --record` at scale 3, 402x778, with the composite fields added for the
+second run). Millions of instructions per call:
+
+| Page | layers off | layers on, a1a046410 | layers on, f563c9f2a |
+|---|---|---|---|
+| `web-render/fixtures/status.html` | 1.33 | 4.21 | 1.41 |
+| `pages/solving-showcase.html` (long page) | 1.14 | 1.46 | 1.21 |
+
+Cause of the 2.9 M: `WebDocument.withCompositeFallback` copied the whole answer head of the kept
+plain frame on every frame to add `compositeFallback` (`String.Slice.toString`, `utf8_strlen`:
+2.8 M per call on `status.html`). Fix f563c9f2a: the reasons are part of `PlainKey` and go into the
+kept answer once. The rest (0.07 M) is the parse of the composite request fields and
+`WebLayers.frameOf` up to the `no-layers` decision.
+
+Render calls: the same with layers on and off. With the phone rule of the replay host, a page
+that does not change gets 4 render calls in 120 ticks; wheel input makes no render call because the
+iOS host has no scroll path (section 11.5). CPU time per call is not given: it depends on the load
+(4 to 7), and the instruction counts above do not.
+
+A gate keeps this: page `status-static` of `tools/frame-budget/pages.json` (`"layersAsked": true`)
+gives `layersAskedPercent`, the repeated kept request with `compositeLayers: 1` as a percentage of
+the same request without (`tools/frame-budget.py gate --instructions`). Budget 110%. Measured:
+105.5% on the engine of 557f02256 (PASS), 309.6% on a1a046410 (FAIL). Commit 5fcaf7579, which also
+lets `tools/ios/perf/callgrind-render.sh` take a relative output directory and exit 0 after a good
+run (it exited 2).
+
+### 11.7 Margin rule of section 8.3: tried and reverted
+
+Rule tried (557f02256): the margin of a new raster of a moving layer is max(256, 4 × the motion of
+the viewport window in the layer since the last composite frame), in target pixels. Replay as in
+11.1, rasters made by part (0-5 / 5-20 / 20-25 / 25-40 s):
+
+| | scale 3 | scale 2 |
+|---|---|---|
+| Before (a1a046410) | 166 / 592 / 21 / 62 | 86 / 420 / 14 / 42 |
+| With the rule | 167 / 602 / 21 / 62 | 86 / 432 / 21 / 62 |
+| Texture peak MB, before / with | 221 / 220 | 194 / 169 |
+
+The rule makes more rasters, not fewer, so it is reverted (ca111098e). Reading of the counts (not
+measured): with rasters kept across a new layout (section 8.2), most region misses of the 8.3
+simulation are gone; a wider margin makes a moving layer's raster reach the layer cap sooner, and
+the candidates of 8.1 then fall to a lower scale, which is out of the valid range sooner. The base
+of 8.3 (region miss 213, scale 154 at 5-20 s) was a simulation of the rules before section 8.2;
+the next proposal needs a new count by reason on the engine of a1a046410.

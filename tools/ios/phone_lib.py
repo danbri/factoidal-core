@@ -48,6 +48,8 @@ REPO_OF_SCRIPT = os.path.dirname(os.path.dirname(HERE))
 BUNDLE_ID_DEFAULT = "org.factoidal.foafnaut.ios-view-probe"
 PAGE_DEFAULT = "tools/ios/pages/foafnaut-ident-sound-noconv.html"
 DEPLOYMENT = "18.0"
+# A restart of the Mac deletes this directory. Set BUBBLEPOP_PHONE_WORK to keep the outputs.
+DEFAULT_WORK = "/private/tmp/bubblepop-phone"
 APPLY_PATHS = ["formal/lean4", "labs/demos/foafnaut", "tools"]
 # Files that `apply` never writes: they instruct agents or control git.
 APPLY_SKIP = [".claude*", "*/.claude*", "*CLAUDE.md", "*AGENTS.md", "*.gitmodules",
@@ -150,7 +152,7 @@ class Config:
             self.envfile = envfile
         self.env = env
         g = lambda k, d: os.path.abspath(env.get(k) or d)
-        self.work = g("BUBBLEPOP_PHONE_WORK", "/private/tmp/bubblepop-phone")
+        self.work = g("BUBBLEPOP_PHONE_WORK", DEFAULT_WORK)
         self.repo = g("BUBBLEPOP_PHONE_REPO", os.path.join(self.work, "repo"))
         self.tree = g("BUBBLEPOP_PHONE_TREE", os.path.join(self.work, "tree"))
         self.out = g("BUBBLEPOP_PHONE_OUT", os.path.join(self.work, "out"))

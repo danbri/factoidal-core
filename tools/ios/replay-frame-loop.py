@@ -182,6 +182,9 @@ def main():
                     help="give each frame's GPU opacity nesting (the deepest list of opacity scopes of a "
                          "primitive, read from the opacity words of the tile section) and its shader "
                          "(plain, or grouped with its depth)")
+    ap.add_argument("--stats", action="store_true",
+                    help="send stats:true with each render call and write the answer's frameClass and "
+                         "layoutWhy (WebDocument.renderWhy: why the call laid out) in the frame line")
     ap.add_argument("--frame-work", action="store_true",
                     help="sort each render call into layout, paint or same by the engine's frameWork "
                          "counts of that call, with its CPU time and the properties that changed (see above)")
@@ -359,6 +362,8 @@ def main():
         if args.frame_work:
             query(lib, session, b"", {"op": "frameWork", "reset": True}, width, height)
             cpu_start = time.process_time()
+        if args.stats:
+            request = dict(request, stats=True)
         if args.nesting:
             header, raw, render_ms = render_raw(lib, session, document, request, width, height)
             sections = [len(r) for r in raw]
@@ -402,6 +407,8 @@ def main():
             "compositorNextMs": header.get("compositorNextMs"), "error": header.get("error"),
             "zoomUnit": zoom, "nextZoomUnit": header.get("nextZoomUnit"),
         }
+        if args.stats:
+            record.update({"frameClass": header.get("frameClass"), "layoutWhy": header.get("layoutWhy")})
         if args.nesting:
             record.update({"nesting": nesting, "shader": shader})
         if turn_line is not None:

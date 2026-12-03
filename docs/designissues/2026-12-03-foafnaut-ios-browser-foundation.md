@@ -172,6 +172,25 @@ commit `cb709d250` on a branch, not on `main`).** Four new pages, not the ident 
 - A transition that a click starts: no script turn, but 17 layouts during the transition.
 - No WPT test runs on the path with no script turn (the WPT host does not send `compositor: true`).
 
+**Layers picture gate on six pages (2026-12-03, host work, Linux, lavapipe, scale 2, 402x778; the
+build 9 candidate `7f0cbd270`, now on `main` as merge `cd75490e8`).** One page has layers and
+passes; on five pages the engine makes no layer, so every frame is the plain frame:
+
+- `tools/ios/fixtures/css-svg-animation.html` (CSS keyframes on SVG): 321 composite frames, 0
+  fallback; share of pixels above 16 levels 0.152%, longest row 8 px. Pass.
+- `web-render/fixtures/status.html` (static text), `pages/solving-showcase.html` (long page),
+  `pages/showcase-tables-svg.html` (SVG, no animation), `pages/particle-rex.html` (script draws;
+  its external stylesheet link stopped the first run): no layer in any frame. Correct for a page
+  with no CSS animation.
+- A page with a `transform` transition on an HTML element (written for this run): no layer in any
+  frame. This is the gap of issue 1391: the animated value of an HTML element does not reach the
+  paint stage, so the layer rule does not see it.
+
+So the layers path is general code, but it changes the frame cost only on pages with a CSS
+animation of `transform` or `opacity` that reaches the paint stage (SVG elements today). Ordinary
+pages move by scroll, and the iOS host has no scroll path (section 5, stage 3). The gate gets a
+third outcome, NO LAYERS, reported apart from PASS and FAIL (in work).
+
 **Search for code keyed to the ident page.** Method: a search of `labs/demos/foafnaut/*.lean`,
 `labs/demos/foafnaut/native-desktop/src`, `tools/ios`, `formal/lean4/L4Factoidal/Rendering`,
 `formal/lean4/ffi` and the build 9 branch files for "ident", "cut-paper", `.rip`, the viewport
