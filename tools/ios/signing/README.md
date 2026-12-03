@@ -97,8 +97,22 @@ Mode. When the display link stops it writes `bubblepopIdle`, and
 `bubblepopIdleEnded` when work starts again. Save the console output to a file
 and read it with `python3 tools/ios/frame-record.py FILE` (add `--compare OTHER`
 for a run before and after a change). The fields and their units are in the
-comment above `flushRecordAt:` in `tools/ios/BubblePopView.m`. Status on
-2026-12-03: written on Linux, not compiled or run on a Mac yet.
+comment above `flushRecordAt:` in `tools/ios/BubblePopView.m`. The reader
+prints a limit line: GPU or display, CPU, or not clear. Status: the host
+compiled on a Mac against the iPhoneOS 27.3 SDK with no warning and ran on the
+phone on 2026-12-03.
+
+Test option, for an A/B test of the GPU limit only: the launch argument
+`-BubblePopRenderScale 1`, `2` or `3` sets the scale of the drawable in place of
+the screen scale:
+
+```sh
+xcrun devicectl device process launch --device "$BUBBLEPOP_DEVICE" BUNDLE_ID -- -BubblePopRenderScale 2
+```
+
+The page keeps its CSS size; the GPU draws fewer pixels. Each record has
+`scale`. A speed number from a scaled run is not a number of the release build
+unless the report says so.
 
 ## Open the project in Xcode
 
