@@ -11,6 +11,6 @@ cp -c -- "${BUBBLEPOP_LEAN_CORE:?}" "$out/liblean_core.a"
 cp -c -- "${BUBBLEPOP_LEAN_RT:?}" "$out/libleanrt.a"
 cp -c -- "${BUBBLEPOP_LIBUV:?}" "$out/libuv.a"
 cargo build --release --manifest-path "$source_dir/view-host/Cargo.toml" \
-  --target aarch64-apple-ios --target-dir "$out/cargo-target"
-cp -- "$out/cargo-target/aarch64-apple-ios/release/libbubblepop_ios_view_host.a" \
+  --target "${BUBBLEPOP_RUST_TARGET:-aarch64-apple-ios}" --target-dir "$out/cargo-target"
+cp -- "$out/cargo-target/${BUBBLEPOP_RUST_TARGET:-aarch64-apple-ios}/release/libbubblepop_ios_view_host.a" \
   "$out/libview_host.a"

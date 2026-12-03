@@ -110,8 +110,14 @@ screen and have opacity 0.
 - The engine has a cull (`WebPaint.cull`), but it only replaces an off-canvas quadratic or
   cubic segment by a line. It does not handle arcs, a primitive that is wholly off the canvas,
   or a primitive with opacity 0.
-- An off-canvas primitive is also listed in the tiles at the edge of the grid
-  (`Primitive.tileListing` clamps the tile index), so the shader tests it there.
+- Tile listing of an off-canvas primitive. `Primitive.tileListing` does not test the canvas: it
+  clamps the tile index, so a primitive with no clip that is off the canvas would be listed in
+  the tiles at the edge. On this page that does not happen: at requests 0, 150 and 210 the
+  off-canvas primitives (53, 31 and 40 of 90) are listed in no tile, because a clip cuts their
+  paint box to nothing (measured by the frame budget tool, 2026-12-03). The first version of
+  this record said that the shader tests them at the edge; that came from the read of
+  `tileIndex` alone and was wrong for this page. Their cost is the compile and the scene rows,
+  not the shader.
 - With more than 65,536 rows the shader takes 4 samples on edge pixels in place of 16
   (`pixelSampleRefineRowLimit`). So the invisible ellipses also lower the edge quality of the
   zoom frames.
@@ -135,12 +141,30 @@ an allocation, then 16 multiply and 16 add steps. One render call makes 18,074 s
 `NativeSVGCurves.flattenArcInto` (`Float.ofNat (index+1)/Float.ofNat pieces`). A script turn
 spends 2.3% there; the audio bench 0.4%.
 
-This is a defect in third-party code (Lean 4 core, version 4.33.1). Per the owner's rule of
-2026-11-25 it is recorded here and reported to the owner, and not reported upstream by a
-session. Local workaround: a fast path in `lean_cstr_to_nat` of the runtime that we build
-(`labs/demos/foafnaut/build-leanrt-no-gmp.sh`, `formal/lean4/Wasm/build-wasm.sh`, the iOS
-runtime scripts): a decimal text of at most 18 digits is read as a 64-bit number with no big
-number arithmetic.
+This cost was already known. `skills/lean4-performance/SKILL.md`, section "Integers through
+GMP" (paid for 2026-11-09), has the cause, the upstream issue
+(https://github.com/leanprover/lean4/issues/16007, Nat literal read from text at each call) and
+the repair: a module that imports `L4Factoidal.Prim.FloatOfNat` gets fast twins of the core
+conversions through `csimp` theorems. `SVG.lean` has the import. `SVGCurves.lean` and
+`Graphics.lean` do not, so the arc loop calls the core function. The audit tool finds it in one
+command:
+
+```sh
+python3 tools/lean-literal-parse-audit.py --conversions labs/demos/foafnaut/.build/web-render/ir
+```
+
+On `main` d18300106 it prints 17 calls in 5 files: `Graphics.c` 8, `SVGCurves.c` 5,
+`ImagePNG.c` 2, `GraphicsPrepared.c` 1, `WebSelection.c` 1. The trap came back because the tool
+only lists (its text said "it is not a gate") and no build step ran it. In the first version of
+this record (commit d18300106) this finding was written as a new defect of third-party code;
+that was wrong, and the read of the existing skill would have shown it.
+
+Repair, two parts (branch `wip/cstr-to-nat-fast`): the import in the five modules; and a fast
+path in `lean_cstr_to_nat` of the runtime that we build
+(`labs/demos/foafnaut/build-leanrt-no-gmp.sh`), which reads a decimal text of at most 18 digits
+as a 64-bit number, so that a site that the theorems do not reach costs tens of instructions
+and not 4,900. The gate that keeps the count from rising: `tools/frame-budget.py`
+(https://github.com/danbri/factoidal-core/issues/1381, frame path and frame budget gate).
 
 ### 4.3 The iOS host uses the path that keeps nothing (verified)
 
@@ -175,7 +199,16 @@ Lean call returns a kept answer then, so the GPU pass (or the wait for it) takes
 
 Lean core (`Init`, `Std`) is compiled for the phone at `-O1`, the engine C at `-O2`, the
 runtime at `-O2`. The Linux library uses the toolchain's core at `-O3` and the engine at `-O3`.
-The effect on the phone is not measured yet.
+The effect on the phone was measured later the same day (section 9.4): the same engine source at
+`-O3` for all of them gives no gain in frame rate on this page.
+
+The core build for the phone (`/private/tmp/ios1337-device-core.sh` on the Mac) also has no
+`-fwrapv` and no `-ffp-contract=off`; the engine C has both. On arm64 clang may then join a
+multiply and an add of core `Float` code into one fused operation, which gives a result that
+differs in the last bit from the Linux x86-64 build. No difference has been observed; the
+flags must be the same for all C that Lean generates. These scripts are in a temporary
+directory of one Mac and in no repository
+(https://github.com/danbri/factoidal-core/issues/1381, item 6).
 
 ### 4.6 Smaller items (verified by reading; cost from the profile where given)
 
@@ -196,6 +229,10 @@ The effect on the phone is not measured yet.
 
 - "The head JSON is a large cost." It is 24 KB; the parse is small against the other costs.
 - "The data upload is small." It was 2.16 MB in each frame, because of finding 4.1.
+- "`Float.ofNat` is a machine conversion." In Lean 4.33.1 it is a call into Lean core with a
+  text parse (finding 4.2). The repository had this rule since 2026-11-09.
+- "The Nat to Float cost is a new finding." It was in `skills/lean4-performance` with a tool
+  and a repair. A rule in a skill with no check in the build did not stop the next module.
 
 ## 5. Sound (found in the same pass)
 
@@ -247,9 +284,9 @@ not the evaluation of the values.
 
 1. Skip invisible primitives (finding 4.1). Expected: render call 29 ms to 14 ms on Linux,
    data 2.16 MB to 62 KB. Branch `wip/cull-invisible`.
-2. Fast path for `lean_cstr_to_nat` (finding 4.2). Expected: up to 25% of the render call
-   where arcs are flattened; a gain in every Nat to Float conversion of the engine. Branch
-   `wip/cstr-to-nat-fast`.
+2. Number conversions (finding 4.2): import `L4Factoidal.Prim.FloatOfNat` in the five render
+   modules that lack it, and a fast path for `lean_cstr_to_nat` in our runtime. Expected: up
+   to 25% of the render call where arcs are flattened. Branch `wip/cstr-to-nat-fast`.
 3. No script turn for CSS transform and opacity animations (branch `wip/css-compositor`,
    in work). Removes 70 to 89 ms from each frame of this page.
 4. Phone build with these three, with the render time split in the frame record (Lean call,
@@ -265,4 +302,189 @@ not the evaluation of the values.
 7. Script turns away from the main thread; keyframes parsed once for each effect (39% of a
    turn); audio clock as in `docs/designissues/2026-12-02-audio-animation-clock.md`.
 
-Each step reports its number before and after, on Linux and on the phone.
+Each step reports its number before and after, on Linux and on the phone. Tracking:
+https://github.com/danbri/factoidal-core/issues/1381 (frame path and frame budget gate). Checklist
+and tools for later work: [`skills/rendering-performance/SKILL.md`](../../skills/rendering-performance/SKILL.md).
+
+## 8. Related work, and how general each finding is (added 2026-12-03, after the owner's questions)
+
+### 8.1 Earlier work that this joins
+
+- https://github.com/danbri/factoidal-core/issues/398 (BubblePopKit: keep scene state on the GPU;
+  2026-11-10): primitives kept in GPU buffers with only changes uploaded, a group transform as one
+  matrix write, layer textures kept for scroll and zoom in a tolerance, a glyph atlas, binning in
+  compute, group opacity. Its comment of 2026-11-15 has the `GpuKernel` modules (kernels from a
+  Lean IR with theorems; `Resident.lean`: `plan_noReupload`, `plan_steady`), which are on `main`.
+  Section 6 of this record (animated transforms on the GPU) is step 1 of that issue, not a new
+  direction.
+- https://github.com/danbri/factoidal-core/issues/1124 (kept display list and binary answer;
+  2026-11-25 and 26): stage A keeps the last answer for equal inputs (`PlainKey`, `ChromeKey`);
+  stage B sends layout as binary sections; stage C lets the host say which page answer it holds
+  (`have`) and get `{"kept":id}` or byte patches. Its stage A report says of the path with no
+  layers: "which neither host uses". The iPhone host was written a week later on that path.
+- https://github.com/danbri/factoidal-core/issues/1363 (group opacity in the GPU scene path; on
+  `main`): the grouped shader of finding 4.4.
+- https://github.com/danbri/factoidal-core/issues/1365 (iOS cut-paper preview, handoff): asks for
+  frame pacing on the device and a split of Lean and GPU cost. Sections 3 and 4 give the Lean
+  part; the GPU part is still open.
+- https://github.com/danbri/factoidal-core/issues/495 (animation frames fixed at 16 ms slots):
+  a page's `requestAnimationFrame` cannot run at 90 or 120 Hz in any host. CSS animations
+  computed in the render call do not need it; script-driven animation at those rates does.
+- https://github.com/danbri/factoidal-core/issues/1309 (native host: startup, scroll, input and
+  frame parity) and https://github.com/danbri/factoidal-core/issues/1233 (desktop host with no
+  Deno): the Rust desktop host.
+
+### 8.2 Which host sends which request (verified by a search of each host's source)
+
+| Host | Sends | Engine path |
+|---|---|---|
+| Deno desktop host (`native_html_engine.ts`, `run_html.ts`) | `layers:true`, `have` | `layersJSON`, `pageArtifact`: kept page layer, kept compile (`WebPaint.retainedAnswer`), byte patches; a scroll in the band makes no engine call |
+| Hub (`docs/web/hub/foafnaut/browser-worker.mjs`, `layers.mjs`) | `layers:true`; no `have` | `layersJSON`, `pageArtifact`: kept page layer and kept compile; whole sections sent |
+| Rust desktop host (`labs/demos/foafnaut/native-desktop/src/main.rs`) | `shell`, `nativeScroll`, `nativeAnimation`; no `layers`, no `have` | `plainArtifact` |
+| iPhone host (`tools/ios/view-host/src/lib.rs`) | `nativeAnimation`; no `shell`, no `layers` | `plainArtifact` |
+
+`plainArtifact` gives the kept answer only when the key is equal and `laid.paint` is empty
+(`WebDocument.lean`, `plainKey`), so a frame with an animation value is built whole. The work of
+issues 398 and 1124 is therefore not reached by the two Rust hosts. Proposed for item 7 of the
+plan (not decided): both Rust hosts use one shared Rust module for the GPU side and the request
+contract of the first row, and the reuse rule of section 6 is added to the kept compile, in
+place of a third variant on the plain path.
+
+### 8.3 How general each finding is (measured on `main` d18300106, Linux)
+
+- Finding 4.1 (invisible primitives). For HTML the scene already holds only a band near the
+  viewport: `web-render/fixtures/status.html` at width 1280 gives 6,264 primitives at height
+  400, 8,879 at 800, 14,625 at 1,600 and 14,693 at 3,200. So an ordinary page gains only for
+  content with opacity 0 or hidden, and for large shapes and zoomed content. It does not make
+  every page faster. The count on real pages is not measured yet.
+- Finding 4.2 (number conversion). On the first render of `status.html` (1280x800; 476 M
+  instructions in the process, 354 M in the engine call) `Float.ofScientific` is below the
+  profile's print threshold. The cost is in arcs (SVG) and in `Graphics`.
+- Keyframe values parsed again (section 3). Every page with a CSS animation pays it in each
+  script turn. On the first render of `status.html` the grammar match (`CssValues.matchG`) is
+  10 M instructions, 2%: no gain for a page with no animation.
+- Costs that every page pays in every render call that builds a scene, from the same profile:
+  the scene written as bytes (`Scene.jsonWith` 104 M, 22%; of it `float32BytesFast` 70 M),
+  the scene build (`WebRenderSVG.toScene` 86 M, 18%), the compile (`Scene.make` 78 M, 16%), the
+  tile listing (29 M, 6%), and the release of memory (`lean_dec_ref_cold` 108 M and `mi_free`
+  47 M, 33% together, counted inside the other figures). The scene is a list of boxed numbers
+  that is turned into bytes and then released. Writing the numbers into a byte array when a
+  primitive is compiled is the change that would help every page on every host; it is item 11
+  of https://github.com/danbri/factoidal-core/issues/1381.
+- Finding 4.3 (nothing kept): every animated or changing frame on both Rust hosts.
+- Finding 4.4 (shader): every pixel of every page; HTML is drawn through the same scene and
+  shader as SVG.
+- Finding 4.5 (build flags): all engine work on the phone; measured effect on this page: none on
+  the frame rate (section 9.4).
+
+
+## 9. Phone builds so far, and the estimate for the next build (2026-12-03)
+
+Owner question, 2026-12-03: "So given all the issues you identified is the next build going to be
+much better? Can you summarize the perf improvements we have already shipped since the first
+version ran on phone?"
+
+### 9.1 Builds on the phone
+
+The app prints one frame record each second (commit e9689ebbc). The numbers below are medians
+over the seconds of a run that had animation and at least 3 frames. Source: the console files of
+each run, `/private/tmp/ios-o2/console-*.txt` on the owner's Mac (in no repository).
+
+1. First version (2026-12-02). `Layout`, `WebRender` and `WebDocument` compiled at `-O0`, the
+   other engine files at `-O1`. No frame record. The owner reported jank.
+2. Every engine file at `-O2` (2026-12-02 22:15). No frame record. Owner: "Yeah i think that is
+   improved".
+3. GPU scene buffers and the render plan kept between frames (commit e78260399), with the frame
+   record (2026-12-02 22:32, 31 s): 3.9 frames per second, frame 251 ms, script turn 63 ms,
+   render 188 ms.
+4. CSS transform animations applied at the paint stage, with no new layout in each frame (commit
+   788a981a1; runs of 2026-12-03 07:18 and 07:47, 42 s and 50 s): 6.3 to 6.5 frames per second,
+   frame 139 to 143 ms, script turn 73 to 74 ms, render 76 to 79 ms.
+5. The view inside the safe area (1206 by 2334 pixels, 11% fewer than 1206 by 2622; run of
+   2026-12-03 08:12, 50 s): 7.7 frames per second, frame 122 ms, script turn 74 ms, render 48 ms.
+   This change was for the hidden top of the page, not for speed.
+
+Measured gain: 3.9 to 7.7 frames per second. The gain from build 1 to build 3 was not measured.
+"Render" in these records includes the wait for the drawable (finding 4.5 and section 4.7).
+
+### 9.2 Estimate for the next build (not measured)
+
+The next build has the fixes of plan items 1 to 3 (section 7) and the build flags of finding 4.5.
+None of them had its final measurement when this was written.
+
+- The script turn leaves the frame (plan item 3): about 74 ms less.
+- The render call does less work (plan item 1). Expected on Linux: 29 ms to about 14 ms. The
+  number conversion fix (plan item 2) overlaps with it, because most conversions are in the curves
+  of the invisible ellipses. `-O3` for Lean core, runtime and engine adds no gain in frame rate (measured, section 9.4).
+- Sum: about 30 to 40 ms for each frame, so about 25 to 30 frames per second, 3 to 4 times the
+  rate of build 5.
+- Limit: with an unchanged scene and no script turn the phone showed 30 frames per second, so
+  the GPU pass or the wait for the display takes more than one 60 Hz refresh. 60 Hz needs the GPU
+  time measured and reduced, and kept frames in the Rust hosts (items 7 and 8 of
+  https://github.com/danbri/factoidal-core/issues/1381, frame path).
+- CPU work for each frame on Linux: about 1,060 M instructions today (714 M script turn, 350 M
+  render call); about 150 M expected. At 30 frames per second that is about half of today's CPU
+  work for each second. Heat and energy on the phone are not measured yet (Checklist 3, items 7
+  and 8, of `skills/rendering-performance/SKILL.md`).
+
+Replace this section's estimate with measurements when the build exists: Linux gate values
+(`tools/frame-budget.py`), then the phone frame record.
+
+### 9.3 Device build script
+
+`tools/ios/build-device.sh` (2026-12-03) replaces the scripts of finding 4.5 that were in
+`/private/tmp` on one Mac. It has one definition of the flags (`flag_groups` in
+`tools/ios/build_device_lib.py`): `-O3 -DNDEBUG -fwrapv -ffp-contract=off` for all C that Lean
+generates and for the hand-written C, `-O3 -DNDEBUG -ffp-contract=off` for the runtime C++. State
+on 2026-12-03: its Linux test passes (`python3 tools/ios/test_build_device.py`: 53 pass, 0 fail,
+out of 53); on the Mac, for `--sdk iphoneos`, these steps passed: `runtime` (35 files), `libuv`, `core-c` and
+`core` (907 files: 862 of Lean core and 45 of Std.Time, about 4 minutes), and `engine` (706 files:
+625 of the engine's Lean core list, 60 of the engine, 21 hand-written; about 12 minutes with 6
+jobs). All five archives are arm64. `liblean_core.a` and `liblean_time.a` have no symbol in common.
+`libweb_render.a` defines `web_session_new` once and has no `main`. The steps `fetch`, `inputs`,
+`app`, `install` and `console` are not yet run on a Mac.
+
+The Mac tree of that run was the engine source of phone build 5 (commit b5d4cb60). Its
+`audio_sink.c` was the macOS-only sink, and the `engine` step stopped at that file
+(`'CoreAudio/CoreAudio.h' file not found`) after 705 of 706 files. The iOS sink is on `main` from
+commit ef0582406.
+
+### 9.4 Flags-only build on the phone: no gain in frame rate (measured 2026-12-03)
+
+An app with the five `-O3` archives of section 9.3, and with the host and page of build 5, ran on
+the iPhone on 2026-12-03. Engine source (commit b5d4cb60), host and page are those of build 5. Only
+the compiler flags differ: build 5 had engine and runtime at `-O2` and Lean core at `-O1` with no
+`-fwrapv`; this build has all of them at `-O3 -DNDEBUG -fwrapv -ffp-contract=off`.
+
+Method: `devicectl device process launch --console` for 90 seconds; 86 frame records (one for each
+second, all with 140 animated elements, 1206 x 2334 pixels); the median of each field over the
+records. The medians of build 5 were computed the same way.
+
+- Frames per second: 7.7 (build 5), 8.0 (this build).
+- Frame time: 122 ms, 124.5 ms.
+- Script turn (`presentationMsMean`): 74 ms, 76.6 ms.
+- Render call (`renderMsMean`): 48 ms, 44.2 ms.
+
+Result: the render call is 8% shorter, the script turn is 3% longer, and the frame time does not
+change. These differences are not larger than the spread between the records of one run (render
+call 34 to 140 ms, script turn 55 to 85 ms). The frame time is 7 or 8 refresh intervals of 60 Hz in
+both builds.
+
+Cause, from the Linux measurement of section 4: the watched functions with the largest share of a
+frame are in the Lean runtime (`lean_cstr_to_nat` 25%, `Float.ofScientific` 26%,
+`lean_byte_array_push` 12%), which build 5 already compiled at `-O2`, and their cost is the work
+they do (a text-to-number conversion with memory allocation for each call), not the optimisation
+level of the caller. The phone times agree with the Linux instruction counts: 714 million
+instructions in 76.6 ms and 350 million in 44.2 ms are 8 to 9 thousand million instructions for
+each second.
+
+Consequence: the full flags stay (owner decision of 2026-12-03, and one flag set for every build
+that gives a speed number), but no frame rate gain comes from them on this page. The gain must come
+from less work for each frame: items 1 to 4 of
+https://github.com/danbri/factoidal-core/issues/1381 (frame path). Finding 4.5 said that
+the effect of the flags on the phone was not measured; this is that measurement. "Render" in
+these records includes the wait for the drawable, so a part of the 44 ms is not engine work.
+
+Not recorded in this run: thermal state, Low Power Mode, CPU time of the process, GPU time
+(Checklist 3, items 7 and 8, of `skills/rendering-performance/SKILL.md`). The host of build 5 does
+not write them.

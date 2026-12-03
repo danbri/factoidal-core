@@ -1439,6 +1439,100 @@ state write \"sound: on\" (or off)."
 - A label that shows a state has the form `name: value` ("Sound: on", "Sound: off"). A label
   without the colon reads as an action. This applies to pages, Settings, the Hub and CLI text.
 
+### Rendering speed: 60 to 90 Hz, a checklist and a frame budget gate (owner, 2026-12-02 and 2026-12-03)
+
+Owner, 2026-12-02, verbatim, on the Foafnaut ident page in BubblePopView on the iPhone: "still we
+shouldn't be sending the full dom. For a simple animiation like this I would expect us to be able
+to serve it at webxr-speeds ie 60-90hz without breaking a sweat."
+
+Owner, 2026-12-03, verbatim: "ALSO please ensure every insight from this work informs our SKILLS
+documentation and tooling, whether ios-specific, svg-related, graphics or rendering in general. We
+do not want to end up with graphics this slow and janky ever again so a checklist and some built-in
+code based tooling would be invaluable here."
+
+- Before a change to the paint path, the scene compile, the tile listing, a shader, animation, a
+  host frame loop or a device build, read
+  [`skills/rendering-performance/SKILL.md`](skills/rendering-performance/SKILL.md): answer its design
+  checklist, and run its checks before the change lands. The gate is `tools/frame-budget.py`, with
+  budgets in the repository. Tracking: https://github.com/danbri/factoidal-core/issues/1381 (frame
+  path: 60 to 90 Hz on the iPhone, frame budget gate). Record:
+  `docs/designissues/2026-12-03-bubblepopview-frame-path.md`.
+- A speed rule in a skill names the command that checks it. Where the check is a count, it is a
+  gate with a budget, not a tool that only lists. Cost of not having this: `skills/lean4-performance`
+  had the rule on `Float.ofNat` since 2026-11-09, with `tools/lean-literal-parse-audit.py`, which
+  listed and was run by no build. `SVGCurves.lean` was written without the import, and on
+  2026-12-03 that conversion was 25% of every render call. The session that found it then wrote it
+  into a design record as a new defect of Lean core, because it had not read the skill.
+- An insight from speed work goes into the skill of its area in the same landing (iron rule 14):
+  `rendering-performance`, `foafnaut-ios`, `foafnaut`, `lean4-performance`, `perceived-performance`.
+
+Owner, 2026-12-03, verbatim, on the finding that the phone's Lean core was built at `-O1`: "I
+thought we were on -O2 😞 Slower builds for faster perf are generally worth it, unless we are
+making a test build for some specific quick check that isn't for device/graphics perf."
+
+- A build that goes on a device, or that gives a graphics or speed number, uses the full
+  optimisation of the reference build for all C that Lean generates (Lean core, runtime, engine):
+  the same level (`-O3` on Linux today) and the same flags (`-fwrapv`, `-ffp-contract=off`,
+  `-DNDEBUG`, heartbeat removed). A longer build is accepted. A quick-check build may use less;
+  its report says so, and no speed number comes from it. State on 2026-12-03: phone engine and
+  runtime `-O2`, Lean core `-O1`.
+
+Owner, 2026-12-03, verbatim, on the finding that the iPhone host uses the engine path that keeps
+nothing between frames: "this is a big screwup and maybe my fault from building this up from a toy
+demo instead of starting with clear instructions to make our entire browser work in iOS. We have
+had other investigations into doing more with GPU. I hope these enquiries are joined up with our
+treatment of this issue - please search Issues list."
+
+- Before a design for the frame path, a host frame loop or GPU work, search the issues and
+  `docs/designissues` and name the related work in the design record. The related work on
+  2026-12-03: https://github.com/danbri/factoidal-core/issues/398 (scene state kept on the GPU),
+  https://github.com/danbri/factoidal-core/issues/1124 (kept display list, `have` and byte
+  patches), https://github.com/danbri/factoidal-core/issues/495 (animation frames fixed at 16 ms),
+  https://github.com/danbri/factoidal-core/issues/1309 (native host frame parity). Cost of not
+  doing it: the kept-frame work of November is reached only with the request field `layers:true`,
+  which the Deno host and the Hub send. The Rust desktop host and the iPhone host, both written
+  later, do not send it, and no session compared the request fields.
+- Coordinator's reading, not the owner's words: a new host asks the engine for frames with the
+  same request contract as the desktop browser, not with a smaller one of its own. The owner
+  answered the question about the whole browser on iOS the same day: see the next section.
+
+### Foafnaut on iOS and iPadOS is a major goal; mobile needs fluid motion (owner, 2026-12-03)
+
+Owner, 2026-12-03, verbatim, to the question whether the whole Foafnaut browser on iOS (tabs,
+navigation, network) is now the goal:
+
+> "Aside: YES, entire Foafnaut browser running on iOS and iPadOS is (and was) always a MAJOR GOAL.
+> This particular first experimental iOS demo app (the animation) serves to shake out issues:
+> * bureacracy and busywork around Apple's developer tooling and program
+> * get ios builds into our regular routine"
+
+Owner, a few minutes later, verbatim:
+
+> "... and also we want to be able to post a "this was rendered on an iphone by a
+> WPT-93%-capable codebase that Apple makes difficult to ship to appstore" promotional animation at
+> some point. Also when we move to having mobile builds we want to start to bring a bit of
+> character to the browser, otherwise it seems little improved over generic webviews. So it's a
+> step towards more character, befitting the mobile, touch-first world rather than treating mobile
+> as inherently a reduction of desktop capabilities. For this we need fluidity - jank is never
+> great but it really kills the mobile experience. Nobody will sit through animations if they seem
+> to be slowing down the phone, making it run hot, use up their batteries etc etc."
+
+- The whole Foafnaut browser on iOS and iPadOS is a major goal. The ident animation app is the
+  first experimental app. It has two purposes: to find the problems of Apple's developer tools and
+  developer program, and to make iOS builds part of the regular routine.
+- Mobile is touch-first. Do not design the mobile browser as the desktop browser with functions
+  removed. Mobile builds are where the browser starts to get its own character.
+- Fluid motion is a requirement on mobile. A frame path or animation result for a phone reports
+  heat and energy with the frame times: CPU time of the process, thermal state, Low Power Mode,
+  and no work when nothing changes. Checks: `skills/rendering-performance/SKILL.md`, Checklist 3.
+- Coordinator's reading, not the owner's words: (a) "regular routine" means that
+  `danbri/factoidal-builds` builds the iOS engine and app from scripts in `tools/ios/` (on
+  2026-12-03 the scripts are in `/private/tmp` on one Mac); tracking
+  https://github.com/danbri/factoidal-core/issues/1337 (iOS host and BubblePopView) and item 6 of
+  https://github.com/danbri/factoidal-core/issues/1381 (frame path). (b) "WPT-93%" is the wording
+  of a possible later post, not a measured score; a published text gives the measured score of its
+  date (`skills/wpt-runs`). (c) "Character" has no design yet; it is the owner's to define.
+
 ### Formal-verification batch approved; claims register first (owner, 2026-11-27)
 
 Owner, 2026-11-27, verbatim: "file them all!", then "Approve, start P1", then "keep working on
@@ -2134,6 +2228,9 @@ session.
   scroll latency, memory, skips, crashes and layout similarity against Chrome; run it locally,
   add a page, read `realpages/trend.csv`. Offline on snapshots vendored in factoidal-builds
   (`third_party/realpages`; the gate) and live (drift); no page is committed to core.
+- [`rendering-performance`](skills/rendering-performance/SKILL.md) — keep one frame inside its budget: the
+  design questions, the checks before a change lands (scene size, invisible primitives, script turns,
+  instructions for each render call, number conversions), the device checks, the traps of 2026-12-03.
 - [`perceived-performance`](skills/perceived-performance/SKILL.md) — how fast Foafnaut feels: graded evidence,
   metrics mapped to perception, targets, and workflows for goals on tails and spread, not means.
 - [`scope-and-sequencing`](skills/scope-and-sequencing/SKILL.md) — nothing is out of scope; deferred areas
