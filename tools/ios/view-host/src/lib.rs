@@ -68,7 +68,7 @@ impl Engine {
 }
 
 /// The number of values that `bpk_view_timing` can write.
-const TIMING_VALUES: usize = 11;
+const TIMING_VALUES: usize = 15;
 
 struct ViewHost {
     session: *mut c_void,
@@ -76,7 +76,7 @@ struct ViewHost {
     gpu: Option<gpu::Gpu<'static>>,
     last_error: Option<String>,
     /// The time split of the last `bpk_view_render` call, in the order of `bpk_view_timing`.
-    timing: [f64; 12],
+    timing: [f64; TIMING_VALUES],
 }
 
 fn ms_since(start: Instant) -> f64 {
@@ -115,7 +115,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         first_presentation: None,
         gpu: None,
         last_error: None,
-        timing: [0.0; 12],
+        timing: [0.0; TIMING_VALUES],
     }))
 }
 
@@ -203,7 +203,7 @@ unsafe fn render_frame(
     height: u32,
     animating: *mut u8,
 ) -> Result<bool> {
-    view.timing = [0.0; 12];
+    view.timing = [0.0; TIMING_VALUES];
     if layer.is_null() || html.is_null() || request.is_null() || width == 0 || height == 0 {
         return Err("invalid iOS frame arguments".into());
     }
@@ -234,11 +234,15 @@ unsafe fn render_frame(
         let gpu = view.gpu.as_mut().ok_or("iOS GPU was not created")?;
         let presented = gpu.present(&engine, scene);
         let split = gpu.last_timing;
-        view.timing[2..TIMING_VALUES].copy_from_slice(&[
+        // The array type has TIMING_VALUES entries, so a missing or extra value is a
+        // compile error, not a short copy.
+        let stages: [f64; TIMING_VALUES - 2] = [
             split.plan_ms, split.upload_ms, split.acquire_ms, split.encode_ms,
             split.submit_ms, split.present_ms, split.data_bytes, split.tile_bytes,
-            split.gpu_pass_ms,
-        ]);
+            split.gpu_pass_ms, split.gpu_pass_chosen, split.gpu_pass_samples,
+            split.gpu_pass_rejects, split.gpu_pass_map_failures,
+        ];
+        view.timing[2..].copy_from_slice(&stages);
         presented
     })();
     unsafe { web_render_free(packet_pointer.cast()) };
@@ -279,10 +283,12 @@ unsafe extern "C" fn bpk_view_render(
 }
 
 /// Writes the time split of the last bpk_view_render call, in milliseconds, in this order:
-/// engine, decode, plan, upload, acquire, encode, submit, present, dataBytes, tileBytes, gpuPass.
+/// engine, decode, plan, upload, acquire, encode, submit, present, dataBytes, tileBytes, gpuPass,
+/// gpuPassChosen, gpuPassSamples, gpuPassRejects, gpuPassMapFailures.
 /// dataBytes and tileBytes are byte counts, not milliseconds. A stage that the call did not reach
-/// is 0. gpuPass is the GPU time of the render pass of the last frame that was measured, or -1
-/// (`gpu::FrameTiming::gpu_pass_ms`).
+/// is 0. gpuPass is the GPU time of the render pass of the last valid sample, or -1
+/// (`gpu::FrameTiming::gpu_pass_ms`). The last four are counts since start
+/// (`gpu::PassTimerCounts`).
 /// The stages are defined on `gpu::FrameTiming`; engine is `web_session_call_bin`, decode is
 /// `decode_packet` and `scene_from_frame`. Returns the number of values written: the smaller of
 /// `count` and the number of values this library has, or 0 when `out` is null.

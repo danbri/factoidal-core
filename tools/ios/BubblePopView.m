@@ -44,8 +44,16 @@ static const float kDisplayMaximumHz = 120;
 static const float kDisplayPreferredHz = 60;
 
 // bpk_view_timing gives kSplitStages stage times in milliseconds, then two byte counts, then the
-// GPU time of the render pass.
-enum { kSplitStages = 8, kSplitValues = 12 };
+// GPU time of the render pass, then four counts of the GPU pass timer. kSplitValues is the size of
+// the buffer; it is larger than the 15 values of today.
+enum { kSplitStages = 8, kSplitValues = 16 };
+enum { kSplitGpuPass = kSplitStages + 2, kSplitGpuCounts = kSplitStages + 3, kGpuCounts = 4 };
+
+// Test option: the launch argument -BubblePopRenderScale 1, 2 or 3 (read through NSUserDefaults)
+// sets the scale of the drawable in place of the screen's own scale. The page keeps its CSS size
+// and gets a smaller device pixel ratio, so the GPU has fewer pixels to draw. It is for an A/B test
+// of the GPU limit; a speed number from a scaled run is not a number of the release build.
+static NSString *const kRenderScaleKey = @"BubblePopRenderScale";
 
 @implementation BubblePopView {
     ViewHost *_host;
@@ -75,6 +83,10 @@ enum { kSplitStages = 8, kSplitValues = 12 };
     double _statDataBytes;
     double _statTileBytes;
     double _statGpuPassMs;
+    double _statGpuCounts[kGpuCounts];
+    // The scale of the drawable (renderScale) at the last drawFrame.
+    CGFloat _lastScale;
+    BOOL _reportedScale;
     double _statTickMs[512];
     int _statTickCount;
     CFTimeInterval _lastTickTimestamp;
@@ -207,7 +219,7 @@ static NSString *jsonString(NSDictionary *request) {
         return;
     }
     CFTimeInterval begin = CACurrentMediaTime();
-    CGFloat scale = self.window.screen.nativeScale;
+    CGFloat scale = [self renderScale];
     uint32_t width = (uint32_t)ceil(self.bounds.size.width * scale);
     uint32_t height = (uint32_t)ceil(self.bounds.size.height * scale);
     NSMutableArray *actions = [NSMutableArray arrayWithObject:@{@"type": @"pointerMove",
@@ -320,10 +332,28 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
     [self takeTurn:turn];
 }
 
+/// The scale of the drawable in pixels per point: the launch argument BubblePopRenderScale when it
+/// is 1, 2 or 3, else the screen's nativeScale. The first call with a window prints one line
+/// {"bubblepopRenderScale":{"requested":r,"screen":s,"used":u}} (with "ignored":true when the
+/// argument has another value than 0, 1, 2 or 3).
+- (CGFloat)renderScale {
+    CGFloat screen = self.window.screen.nativeScale;
+    double requested = [NSUserDefaults.standardUserDefaults doubleForKey:kRenderScaleKey];
+    BOOL valid = requested == 1 || requested == 2 || requested == 3;
+    CGFloat used = valid ? (CGFloat)requested : screen;
+    if (!_reportedScale && self.window) {
+        _reportedScale = YES;
+        fprintf(stderr, "{\"bubblepopRenderScale\":{\"requested\":%.2f,\"screen\":%.2f,\"used\":%.2f%s}}\n",
+            requested, screen, used, (!valid && requested != 0) ? ",\"ignored\":true" : "");
+    }
+    return used;
+}
+
 - (void)drawFrame {
     CGSize bounds = self.bounds.size;
     if (!_host || !self.window || bounds.width < 1 || bounds.height < 1) return;
-    CGFloat scale = self.window.screen.nativeScale;
+    CGFloat scale = [self renderScale];
+    _lastScale = scale;
     self.contentScaleFactor = scale;
     CAMetalLayer *metal = (CAMetalLayer *)self.layer;
     metal.contentsScale = scale;
@@ -466,7 +496,9 @@ static double median(double *values, int count) {
         _statDataBytes = split[kSplitStages];
         _statTileBytes = split[kSplitStages + 1];
     }
-    _statGpuPassMs = written >= kSplitStages + 3 ? split[kSplitStages + 2] : -1;
+    _statGpuPassMs = written > kSplitGpuPass ? split[kSplitGpuPass] : -1;
+    for (uint32_t i = 0; i < kGpuCounts; i++)
+        _statGpuCounts[i] = written > kSplitGpuCounts + i ? split[kSplitGpuCounts + i] : 0;
     _statRenders++;
     [self flushRecordAt:end width:width height:height];
 }
@@ -477,7 +509,8 @@ static double median(double *values, int count) {
 ///  "ticks":t,"renders":c,"turns":u,"skipped":k,
 ///  "engineMsMean":..,"decodeMsMean":..,"planMsMean":..,"uploadMsMean":..,"acquireMsMean":..,
 ///  "encodeMsMean":..,"submitMsMean":..,"presentMsMean":..,"dataBytes":d,"tileBytes":b,
-///  "gpuPassMs":g,"tickMsMedian":i,"displayHz":z,"cpuMs":c,"cpuShare":q,"thermal":"..","lowPower":l}.
+///  "gpuPassMs":g,"gpuPassChosen":..,"gpuPassSamples":..,"gpuPassRejects":..,"gpuPassMapFailures":..,
+///  "tickMsMedian":i,"displayHz":z,"cpuMs":c,"cpuShare":q,"thermal":"..","lowPower":l,"scale":x}.
 /// - bubblepopFrames: render calls with a frame time in the period (at most 512). seconds: length
 ///   of the period. fps: bubblepopFrames / seconds.
 /// - frameMsMedian, frameMsMax (ms): frame time, as in recordFrameFrom:. presentationMsMean (ms):
@@ -490,14 +523,19 @@ static double median(double *values, int count) {
 ///   gpu::FrameTiming). A failed render counts with 0 for the stages that it did not reach.
 ///   acquireMsMean holds the wait for a free drawable.
 /// - dataBytes, tileBytes (bytes): the scene buffers written by the last render.
-/// - gpuPassMs (ms): GPU time of the render pass of the last frame that the view host measured
-///   (timestamp queries, one frame in 60, read back with no wait); -1 when not available.
+/// - gpuPassMs (ms): GPU time of the render pass of the last valid sample of the view host
+///   (timestamp queries, at most one frame each 500 ms, read back with no wait); -1 when there is
+///   none. gpuPassChosen, gpuPassSamples, gpuPassRejects, gpuPassMapFailures: counts since start
+///   (gpu::PassTimerCounts): frames measured, valid samples read, samples not valid (a word 0 or
+///   all bits set, or end before begin), map failures. gpuPassMs is new only in a record where
+///   gpuPassSamples went up.
 /// - tickMsMedian (ms): median interval between successive display link timestamps.
 ///   displayHz: maximumFramesPerSecond of the screen.
 /// - cpuMs (ms): CPU time of the process in the period (getrusage, user plus system).
 ///   cpuShare: cpuMs / (seconds * 1000); above 1 when more than one core works.
 /// - thermal: NSProcessInfo thermalState (nominal, fair, serious, critical). lowPower: Low Power
 ///   Mode, true or false. Both are read at the end of the period.
+/// - scale: pixels per point of the drawable (renderScale; a test option can lower it).
 /// When a period has no frame, the frame fields are 0.
 - (void)flushRecordAt:(CFTimeInterval)now width:(uint32_t)width height:(uint32_t)height {
     [self beginPeriodIfNeededAt:now];
@@ -521,17 +559,19 @@ static double median(double *values, int count) {
         "\"width\":%u,\"height\":%u,\"ticks\":%d,\"renders\":%d,\"turns\":%d,\"skipped\":%d,"
         "\"engineMsMean\":%.2f,\"decodeMsMean\":%.2f,\"planMsMean\":%.2f,\"uploadMsMean\":%.2f,"
         "\"acquireMsMean\":%.2f,\"encodeMsMean\":%.2f,\"submitMsMean\":%.2f,\"presentMsMean\":%.2f,"
-        "\"dataBytes\":%.0f,\"tileBytes\":%.0f,\"gpuPassMs\":%.3f,\"tickMsMedian\":%.2f,"
-        "\"displayHz\":%ld,"
-        "\"cpuMs\":%.1f,\"cpuShare\":%.2f,\"thermal\":\"%s\",\"lowPower\":%s}\n",
+        "\"dataBytes\":%.0f,\"tileBytes\":%.0f,\"gpuPassMs\":%.3f,\"gpuPassChosen\":%.0f,"
+        "\"gpuPassSamples\":%.0f,\"gpuPassRejects\":%.0f,\"gpuPassMapFailures\":%.0f,"
+        "\"tickMsMedian\":%.2f,\"displayHz\":%ld,"
+        "\"cpuMs\":%.1f,\"cpuShare\":%.2f,\"thermal\":\"%s\",\"lowPower\":%s,\"scale\":%.2f}\n",
         _statCount, seconds, _statCount / seconds, frameMedian, frameMax,
         _statPresentMs / perFrame, _statRenderMs / perFrame, (unsigned long)_animated.count,
         width, height, _statTicks, _statRenders, _statTurns, _statSkipped,
         split[0], split[1], split[2], split[3], split[4], split[5], split[6], split[7],
-        _statDataBytes, _statTileBytes, _statGpuPassMs, tickMedian,
+        _statDataBytes, _statTileBytes, _statGpuPassMs, _statGpuCounts[0], _statGpuCounts[1],
+        _statGpuCounts[2], _statGpuCounts[3], tickMedian,
         (long)self.window.screen.maximumFramesPerSecond,
         cpuMs, cpuMs / (seconds * 1000.0), thermalName(),
-        [NSProcessInfo.processInfo isLowPowerModeEnabled] ? "true" : "false");
+        [NSProcessInfo.processInfo isLowPowerModeEnabled] ? "true" : "false", _lastScale);
     [self resetPeriod];
     _statStart = now;
     _statCpuStartMs = cpuNow;

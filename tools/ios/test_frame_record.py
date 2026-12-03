@@ -138,12 +138,13 @@ def main():
         new_lines = []
         for i, (thermal, low) in enumerate([("nominal", "false"), ("fair", "false"), ("fair", "true")]):
             values = sample(names)
-            values.update({"cpuMs": 400.0 + 100 * i, "thermal": thermal, "lowPower": low})
+            values.update({"cpuMs": 400.0 + 100 * i, "thermal": thermal, "lowPower": low,
+                           "gpuPassSamples": i + 1, "gpuPassMs": 10.0 * (i + 1)})
             new_lines.append(fill(fmt, values)[0].rstrip("\n"))
         small = sample(names)
-        small["bubblepopFrames"] = 2
+        small.update({"bubblepopFrames": 2, "gpuPassSamples": 4})
         still = sample(names)
-        still["animated"] = 0
+        still.update({"animated": 0, "gpuPassSamples": 5})
         new_lines.append(fill(fmt, small)[0].rstrip("\n"))
         new_lines.append(fill(fmt, still)[0].rstrip("\n"))
         new_lines.append('{"bubblepopIdle":{"seconds":0.512,"cpuMs":31.0,"thermal":"nominal"}}')
@@ -186,6 +187,93 @@ def main():
         rc, out, err = run([old_path, "--compare", new_path])
         check("--compare text output has a ratio column", rc == 0 and "ratio" in out and "9.333" in out,
               out[-300:])
+
+        # gpuPassMs as a series: only from records where gpuPassSamples went up.
+        def series(rows, **fixed):
+            lines = []
+            for row in rows:
+                values = sample(names)
+                values.update(fixed)
+                values.update(row)
+                lines.append(fill(fmt, values)[0].rstrip("\n"))
+            return lines
+
+        constant = write(tmp, "constant.log", series(
+            [{"gpuPassSamples": 1, "gpuPassMs": 107.743} for _ in range(6)]))
+        rc, out, err = run([constant, "--json"])
+        summary = json.loads(out)["summary"] if out else {}
+        check("constant gpuPassMs with one sample: exit 1 (data defect)", rc == 1, "rc %d" % rc)
+        check("constant gpuPassMs: the defect is named",
+              summary.get("defects") == ["gpuPassMs: one sample only, not valid as a series"]
+              and "one sample only" in err, str(summary.get("defects")) + err)
+        check("constant gpuPassMs: only the record with the new sample counts",
+              summary.get("fields", {}).get("gpuPassMs", {}).get("count") == 1,
+              str(summary.get("fields", {}).get("gpuPassMs")))
+        rc, out, err = run([constant])
+        check("constant gpuPassMs: text output prints the defect line",
+              rc == 1 and "gpuPassMs: one sample only, not valid as a series" in out, out[-300:])
+
+        rising = write(tmp, "rising.log", series(
+            [{"gpuPassSamples": n, "gpuPassMs": ms}
+             for n, ms in [(1, 100.0), (1, 100.0), (3, 90.0), (3, 90.0), (5, 80.0)]]))
+        rc, out, err = run([rising, "--json"])
+        gpu = json.loads(out)["summary"]["fields"].get("gpuPassMs", {}) if rc == 0 else {}
+        check("rising samples: exit 0, gpuPassMs from the 3 records with a new sample, median 90",
+              rc == 0 and gpu.get("count") == 3 and gpu.get("median") == 90.0, "rc %d %s" % (rc, gpu))
+
+        nosamples = write(tmp, "zero.log", series([{"gpuPassSamples": 0, "gpuPassMs": -1}] * 3))
+        rc, out, err = run([nosamples, "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        check("no GPU sample: exit 0, note, no gpuPassMs field",
+              rc == 0 and summary.get("notes") == ["gpuPassMs: no sample"]
+              and "gpuPassMs" not in summary.get("fields", {}), str(summary.get("notes")))
+
+        # The record of commit d5747adae: gpuPassMs and no gpuPassSamples.
+        early = json.loads(OLD[0])
+        early.update({"acquireMsMean": 25.0, "cpuShare": 0.85, "gpuPassMs": 107.743})
+        early_path = write(tmp, "early.log", [json.dumps(early)] * 3)
+        rc, out, err = run([early_path, "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        check("record with gpuPassMs and no gpuPassSamples: exit 0, gpuPassMs left out with a note",
+              rc == 0 and "gpuPassMs" not in summary.get("fields", {})
+              and summary.get("notes") == ["gpuPassMs: the record has no gpuPassSamples, so gpuPassMs is left out"],
+              str(summary.get("notes")))
+
+        # Limit verdict: medians of the records after the first 3 s (seconds 1.004 each, so the
+        # first 3 records are left out).
+        def verdict(rows):
+            path = write(tmp, "verdict.log", series(rows, gpuPassSamples=0))
+            code, text, _ = run([path, "--json"])
+            return json.loads(text)["summary"] if code == 0 else {}
+
+        warm = [{"acquireMsMean": 0.02, "cpuShare": 0.99}] * 3
+        summary = verdict(warm + [{"acquireMsMean": a, "cpuShare": 0.8} for a in (20.0, 37.0, 30.0)])
+        check("verdict: GPU or display when the median wait for the drawable is above 2 ms",
+              summary.get("limit") == "limit: GPU or display (wait for the drawable 30 ms)"
+              and summary.get("limitRecords") == 3, str(summary.get("limit")))
+        summary = verdict([{"acquireMsMean": 40.0, "cpuShare": 0.5}] * 3 +
+                          [{"acquireMsMean": 0.5, "cpuShare": c} for c in (0.95, 0.92, 0.97)])
+        check("verdict: CPU when the wait is short and cpuShare >= 0.9",
+              summary.get("limit") == "limit: CPU (main thread)", str(summary.get("limit")))
+        summary = verdict([{"acquireMsMean": 0.5, "cpuShare": 0.5}] * 6)
+        check("verdict: not clear otherwise", summary.get("limit") == "limit: not clear",
+              str(summary.get("limit")))
+        summary = verdict(warm + [{"acquireMsMean": 0.5, "cpuShare": 0.5}] * 3)
+        check("verdict: the first 3 s are left out (a long wait there does not count)",
+              summary.get("limit") == "limit: not clear", str(summary.get("limit")))
+        check("old record: the verdict is not clear (no acquireMsMean)",
+              run([old_path, "--json"])[1].count('"limit": "limit: not clear"') == 1)
+
+        # Scale: shown, and --compare warns when the records differ.
+        scale2 = write(tmp, "scale2.log", series([{"gpuPassSamples": 0}] * 3, scale=2.0))
+        scale3 = write(tmp, "scale3.log", series([{"gpuPassSamples": 0}] * 3, scale=3.0))
+        rc, out, err = run([scale2, "--compare", scale3])
+        check("--compare warns when the records differ in scale",
+              rc == 0 and "warning: the records differ in scale: 2 against 3" in out, out[:400])
+        rc, out, err = run([scale3, "--compare", scale3])
+        check("--compare gives no scale warning for one scale", rc == 0 and "warning" not in out, out[:200])
+        rc, out, err = run([scale2])
+        check("the scale is shown", rc == 0 and "\nscale " in out, out[-600:])
 
         empty = write(tmp, "empty.log", ["no record here", '{"bubblepopTouch":"down"}'])
         rc, out, err = run([empty])
