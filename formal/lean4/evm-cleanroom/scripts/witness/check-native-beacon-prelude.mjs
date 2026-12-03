@@ -5,18 +5,19 @@ import {writeFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {bytes,hex,nat,keccak,RLP,digest,checkSources} from './oracle.mjs';
+import {bytes,hex,nat,keccak,RLP,digest,checkSources,bytesToBigInt,ecrecover,publicToAddress,fixed,verifyProofBag,MerklePatriciaTrie} from './oracle.mjs';
 const binary=process.argv[2]; assert(binary); checkSources();
 const dir=mkdtempSync(join(tmpdir(),'beacon-prelude-'));
 const path=join(dir,'request.json');
 const generator=fileURLToPath(new URL('./beacon-prelude-request.py',import.meta.url));
 const statefulGenerator=fileURLToPath(new URL('./stateful-replay-request.py',import.meta.url));
+const signedGenerator=fileURLToPath(new URL('./signed-replay-request.py',import.meta.url));
 const oracle=fileURLToPath(new URL('./keccak-stdin.mjs',import.meta.url));
 const mode='--beacon-prelude-joint';
 const addr=BigInt('0x000f3df6d732807ef1319fb7b8bb8522d0beac02').toString();
 const fixtures={};
 function fixture(kind) {
-  const generated=spawnSync('python3',[kind==='stateful'?statefulGenerator:generator,kind],{env:{...process.env,ETHEREUM_TEST_KECCAK_NODE:oracle},encoding:'utf8',timeout:180000,maxBuffer:1048576});
+  const generated=spawnSync('python3',[kind==='stateful'?statefulGenerator:kind==='signed'?signedGenerator:generator,kind],{env:{...process.env,ETHEREUM_TEST_KECCAK_NODE:oracle},encoding:'utf8',timeout:180000,maxBuffer:1048576});
   assert.equal(generated.status,0,generated.stderr||String(generated.error));
   fixtures[kind]=digest(generated.stdout);
   return JSON.parse(generated.stdout);
@@ -463,6 +464,82 @@ try {
     transportControls++;
   }
   assert.equal(transportControls,5);
+  // A second signed transaction uses the sender's authenticated updated nonce.
+  const signedChain=fixture('signed');
+  assert.deepEqual(signedChain.first,replacement);
+  const signer='7e5f4552091a69125d5dfcb7b8c2659029395bdf';
+  const signerNumber=BigInt('0x'+signer).toString();
+  const signedSecond=signedChain.second;
+  assert.equal(signedSecond.parentHeader[3],signedChain.first.childHeader[3]);
+  assert.equal(signedSecond.expectedParentHash,signedChain.first.blockHash);
+  const senderWitness=signedSecond.accounts.find(a=>a.address===signerNumber);
+  assert(senderWitness);
+  const senderLeaf=await verifyProofBag(bytes(signer),senderWitness.accountProof.map(bytes),
+    {root:bytes(signedSecond.parentHeader[3]),useKeyHashing:true});
+  assert(senderLeaf);
+  assert.equal(bytesToBigInt(RLP.decode(senderLeaf)[0]),8n);
+  let signedSuccessorSignatures=0;
+  for(const [raw,nonce] of [[signedSecond.transactions[0].rawHex,8n],[signedChain.wrongNonceRaw,7n]]) {
+    const fields=RLP.decode(bytes(raw));
+    assert.equal(fields.length,9);
+    assert.equal(hex(RLP.encode(fields)),raw);
+    assert.equal(bytesToBigInt(fields[0]),nonce);
+    assert.equal(bytesToBigInt(fields[1]),5n);
+    assert.equal(bytesToBigInt(fields[2]),21000n);
+    assert.equal(hex(fields[3]),'2b5ad5c4795c026514f8317c7a215e218dccd6cf');
+    assert.equal(bytesToBigInt(fields[4]),17n);
+    assert.equal(fields[5].length,0);
+    const v=bytesToBigInt(fields[6]);
+    assert(v===37n||v===38n);
+    const signing=keccak(RLP.encode([...fields.slice(0,6),nat(1),nat(0),nat(0)]));
+    assert.equal(hex(publicToAddress(ecrecover(signing,v-10n,
+      fixed(bytesToBigInt(fields[7]),32),fixed(bytesToBigInt(fields[8]),32)))),signer);
+    signedSuccessorSignatures++;
+  }
+  const signedRequests=[signedChain.first,signedSecond].map(q=>fullRequest(q));
+  const signedRequest=blocks=>({schemaVersion:9,parentHeaderRlp:signedRequests[0].parentHeaderRlp,
+    expectedParentHash:signedRequests[0].expectedParentHash,blocks});
+  let signedSuccessorStandalone=0,signedSuccessorReplay=0,signedSuccessorControls=0;
+  for(let i=0;i<2;i++) {
+    const expected=i===0?signedChain.first:signedSecond;
+    const actual=run(fullMode,signedRequests[i]);
+    assert.equal(actual.status,'beacon-prelude-withdrawals-bound-checked',JSON.stringify(actual));
+    assert.equal(actual.receipts,1);
+    for(const [name,index] of fields)
+      assert.equal(hex(bytes(actual[name])),expected.childHeader[index],name);
+    signedSuccessorStandalone++;
+    assert.deepEqual(run(replayMode,signedRequest(signedRequests.slice(0,i+1))),{
+      status:'replay-checked',blocks:i+1,lastBlockHash:expected.blockHash,stateRoot:expected.childHeader[3]});
+    signedSuccessorReplay++;
+  }
+  function refuseSignedSuccessor(second,status,reason) {
+    const result=run(replayMode,signedRequest([signedRequests[0],second]));
+    assert.equal(result.status,'replay-refused',JSON.stringify(result));
+    assert.equal(result.index,1,JSON.stringify(result));
+    assert.equal(result.failure.status,status,JSON.stringify(result));
+    if(reason) {
+      assert.equal(result.failure.reason,reason,JSON.stringify(result));
+      assert.equal(result.failure.index,0,JSON.stringify(result));
+    }
+    assert(!Object.hasOwn(result,'stateRoot'));
+    assert(!Object.hasOwn(result,'lastBlockHash'));
+    signedSuccessorControls++;
+  }
+  const wrongNonce=structuredClone(signedSecond);
+  wrongNonce.transactions[0].rawHex=signedChain.wrongNonceRaw;
+  const wrongTrie=new MerklePatriciaTrie({useKeyHashing:false});
+  await wrongTrie.put(RLP.encode(nat(0)),bytes(signedChain.wrongNonceRaw));
+  wrongNonce.childHeader[4]=hex(wrongTrie.root());
+  wrongNonce.blockHash=hex(keccak(RLP.encode(wrongNonce.childHeader.map(bytes))));
+  refuseSignedSuccessor(fullRequest(wrongNonce),'rejected','invalid-sender-nonce');
+  const staleSender=structuredClone(signedRequests[1]);
+  staleSender.accounts.find(a=>a.address===signerNumber).accountProof=
+    signedChain.first.accounts.find(a=>a.address===signerNumber).accountProof;
+  refuseSignedSuccessor(staleSender,'indeterminate');
+  assert.equal(signedSuccessorSignatures,2);
+  assert.equal(signedSuccessorStandalone,2);
+  assert.equal(signedSuccessorReplay,2);
+  assert.equal(signedSuccessorControls,2);
   assert.equal(controls,5);
-  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,transportControls,fixtures}));
+  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,transportControls,signedSuccessorSignatures,signedSuccessorStandalone,signedSuccessorReplay,signedSuccessorControls,fixtures}));
 } finally {rmSync(dir,{recursive:true,force:true});}
