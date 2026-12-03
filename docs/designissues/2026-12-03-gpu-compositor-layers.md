@@ -299,13 +299,14 @@ A reply is a composite frame if and only if its JSON head has
 | `compositeAbi` | string | `"lean-composite-v1"`. |
 | `width`, `height` | numbers | The size of the target (the window or drawable) in pixels. |
 | `clear` | array of 4 numbers | The clear colour of the target, premultiplied RGBA in 0 to 1. Today it is `[1,1,1,1]` (opaque white, the start value of `samplePixel`). |
-| `rasters` | array | The rasters to make in this frame, before the composite pass, in list order. Each: `{"id", "serial", "width", "height", "dataSection", "tilesSection"}`. |
+| `rasters` | array | The rasters to make in this frame, before the composite pass, in list order. Each: `{"id", "serial", "width", "height", "dataSection", "tilesSection", "grouped"}`. |
 | `release` | array of numbers | The raster ids that the engine will not use again. The host deletes those textures. |
 | `compositeSection` | number | The index of the section that holds the composite ops. |
 | `compositeOps` | number | The number of ops in that section. |
 | `compositeSame` | boolean | `true`: the ops, the rasters used and the target size are the same as in the last composite frame, and `rasters` is empty. The host makes no GPU submit and keeps the shown image. |
 | `shaderVersion` | number | The version of the two shaders below. |
 | `rasterWgsl` | string | Present only when the request's `compositeShaders` is not equal to `shaderVersion`. The scene shader in its transparent form (9.5). |
+| `rasterGroupedWgsl` | string | Present under the same rule. The grouped scene shader (group stack of 8) in its transparent form (9.5). |
 | `compositeWgsl` | string | Present under the same rule. The composite shader (9.6). |
 | `nativeAnimation`, `compositorNextMs` | | As on `wip/css-compositor`. |
 
@@ -324,7 +325,7 @@ A reply is a composite frame if and only if its JSON head has
 - The host makes a raster with these settings:
   - The render plan mode `svg-layer` (`RenderPlan.lean`). The engine op `web_render_plan` gives
     the pipeline, as it does for `svg-offscreen` today.
-  - The WGSL `rasterWgsl`.
+  - The WGSL `rasterGroupedWgsl` when the raster's `grouped` is `true`, else `rasterWgsl`.
   - The texture as the colour target.
   - Load op clear to `(0,0,0,0)`.
   - No blending.
@@ -345,8 +346,13 @@ A reply is a composite frame if and only if its JSON head has
 - A sample starts from transparent `(0,0,0,0)`, not from white.
 - The fragment output is premultiplied.
 
-It has the same bindings and entry points as today's `wgsl`. Thus the host binds a raster scene
-in the same way that it binds a frame scene today.
+`rasterGroupedWgsl` is the grouped scene shader (the form that today's packet sends when the
+scene has static group opacity) with a group stack of 8 and the same two changes. A raster has
+`grouped: true` when its slice has static group opacity inside the layer. A raster whose
+groups nest deeper than 8 is a fallback (`raster-nesting`, 9.7).
+
+Both have the same bindings and entry points as today's `wgsl`. Thus the host binds a raster
+scene in the same way that it binds a frame scene today.
 
 ### 9.6 Composite ops
 
@@ -425,6 +431,7 @@ conditions below is true. The reply then has no `compositeAbi` and has
 | `opacity-layer` | A layer animates `opacity` (until the opacity slot exists). |
 | `scale-step` | The scale of a layer is outside the valid range of its raster (`Layers.valid`; zoom is stage 3). |
 | `raster-above-cap` | A raster is above 16 MB or above `textureDimension`, or the rasters held are above 64 MB (section 3.5). |
+| `raster-nesting` | The static group opacity in a slice nests deeper than 8. |
 | `marks` | Find marks, a selection, a splash or a link frame is present. |
 | `no-layers` | The page has no layer. |
 
