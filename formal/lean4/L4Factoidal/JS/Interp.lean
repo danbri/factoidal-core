@@ -352,9 +352,12 @@ def indexesReceiver (id : Native) (thisV : Value) : Bool :=
       | .stringCharAt | .stringCharCodeAt | .stringAt | .stringCodePointAt | .stringSlice
       | .stringSubstring | .stringSubstr | .stringStartsWith | .stringEndsWith => true
       | _ => false
-  -- an Array's push, pop and at change or read one end in place (`updateObj`)
+  -- an Array's push, pop and at change or read one end in place (`updateObj`); a typed array's
+  -- `buffer`, `byteLength`, `byteOffset` and `length` read its record. A loop
+  -- `for (i = 0; i < a.length; i++)` over a 96,000-element Float32Array took 23 steps an element
+  -- for `a.length` alone (one for each 4,096 elements), so the loop's steps grew as its length squared.
   | .obj _ => match id with
-    | .arrayPush | .arrayPop | .arrayAt => true
+    | .arrayPush | .arrayPop | .arrayAt | .x (.typedGetter _) => true
     | _ => false
   | _ => false
 
@@ -823,8 +826,8 @@ theorem leBytes4 (v : Nat) :
   rw [r, List.map_toArray, List.map_cons, List.map_cons, List.map_cons, List.map_cons, List.map_nil,
     p0, p1, p2, p3, Nat.div_one]
 
-/-- Direct reads for the unsigned one-byte types and the integer types of two and four bytes
-(Int8 keeps the reference path). -/
+/-- Direct reads for the unsigned one-byte types, the integer types of two and four bytes, Float32
+and Float16 (Int8, Float64 and the BigInt types keep the reference path). -/
 def typedReadByteFast (ty : Nat) (bytes : ByteArray) (at_ : Nat) : Value :=
   match ty with
   | 1 | 2 => .num (Float.ofNat (bytes.get! at_).toNat)
@@ -838,6 +841,12 @@ def typedReadByteFast (ty : Nat) (bytes : ByteArray) (at_ : Nat) : Value :=
     .num (Float.ofInt (if x ≥ 2147483648 then (x : Int) - 4294967296 else x))
   | 6 => .num (Float.ofNat ((bytes.get! at_).toNat + (bytes.get! (at_ + 1)).toNat * 256
       + (bytes.get! (at_ + 2)).toNat * 65536 + (bytes.get! (at_ + 3)).toNat * 16777216))
+  -- Float32: the reference made four big-number powers for each element read (a Web Audio
+  -- buffer copy of 96,000 values spent most of its time in `lean_nat_pow`)
+  | 7 => .num (Float32.ofBits ((bytes.get! at_).toNat + (bytes.get! (at_ + 1)).toNat * 256
+      + (bytes.get! (at_ + 2)).toNat * 65536 + (bytes.get! (at_ + 3)).toNat * 16777216).toUInt32).toFloat
+  | 11 => .num (L4Factoidal.Prim.Float16.toFloat
+      ((bytes.get! at_).toNat + (bytes.get! (at_ + 1)).toNat * 256).toUInt16)
   | _ => typedRead ty bytes at_
 
 /-- **Kind: refinement.** Says the direct read preserves every result of
@@ -846,7 +855,9 @@ implements all of ECMA-262 or that this is faster. -/
 @[csimp] theorem typedRead_eq_byteFast : typedRead = typedReadByteFast := by
   funext ty bytes at_
   match ty with
-  | 0 | _ + 7 => rfl
+  | 0 | 8 | 9 | 10 | _ + 12 => rfl
+  | 7 => simp only [typedRead, typedReadByteFast, leSum4, Nat.add_zero]
+  | 11 => simp only [typedRead, typedReadByteFast, leSum2, Nat.add_zero]
   | 1 | 2 =>
     simp only [typedRead, typedReadByteFast, List.range_one, List.foldl_cons,
       List.foldl_nil, Nat.mul_zero, Nat.pow_zero, Nat.mul_one, Nat.zero_add, Nat.add_zero]
@@ -6005,6 +6016,13 @@ def extraNative (core : CoreFn H) (id : Native) (thisV : Value) (args : Array Va
           let slen ← liveLen sty sb soff slen
           -- §23.2.5.1.2 InitializeTypedArrayFromTypedArray: BigInts and Numbers do not mix
           if typedIsBig sty != typedIsBig ty then throwErr .type "Content types of the typed arrays differ"
+          -- step 10 (elementType is srcType): CloneArrayBuffer, the bytes as they are. Element by
+          -- element (the other branch) a Float32Array copy of 96,000 values took about 0.1 s here.
+          if sty == ty then
+            let buf ← newBuffer (bytes.extract soff (soff + slen * es))
+            let .obj bid := buf | pure buf
+            newTyped ty bid 0 slen
+          else
           fromList ((List.range slen).toArray.map fun i => typedRead sty bytes (soff + i * elemSize sty))
         | _ =>
           let itf ← core.getV a0 (symKey symIterator)
