@@ -1861,6 +1861,54 @@ mod layers_run {
     const GATE_OVER16_SHARE: f64 = 0.005;
     const GATE_RUN16_PX: u64 = 32;
 
+    /// The rule of a sample in the page set (a sample is a number, rule `exact`, or
+    /// `{"at": S, "rule": "edges"}`): `exact` is the gate above on every pixel. `edges` is for a
+    /// sample at which a layer is in motion (a fractional offset is the motion, and resampling it
+    /// is expected): a pixel whose largest
+    /// channel difference is above 16 is excused when, for every channel, the composite value
+    /// lies within the range of the plain picture's 3 x 3 neighbourhood widened by 16 (what a
+    /// linear filter at an offset under 1 px can give); the gate above then applies to the
+    /// pixels that are not excused. Fitted on `css-finite-animation.html` (a box whose
+    /// transform animates, sampled at 0.5 and 1.5 s, 2026-12-03); the unit tests
+    /// `edge_rule_*` show that it fails a layer drawn 2 px off and a layer not drawn. It passes
+    /// a layer drawn 1 px off (each pixel is then inside the 3 x 3 range), so a sample at which
+    /// nothing moves must use `exact` (test `exact_rule_fails_a_box_at_rest_drawn_1_px_off`).
+    fn compare_edges(composite: &[u8], plain: &[u8], width: u32) -> Value {
+        let w = width as usize;
+        let h = plain.len() / 4 / w.max(1);
+        let mut kept = composite.to_vec();
+        let mut excused = 0u64;
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) * 4;
+                let d = (0..4).map(|k| composite[i + k].abs_diff(plain[i + k])).max().unwrap_or(0);
+                if d <= 16 {
+                    continue;
+                }
+                let inside = (0..4).all(|k| {
+                    let (mut lo, mut hi) = (255u8, 0u8);
+                    for yy in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                        for xx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                            let v = plain[(yy * w + xx) * 4 + k];
+                            lo = lo.min(v);
+                            hi = hi.max(v);
+                        }
+                    }
+                    let c = composite[i + k];
+                    c.saturating_add(16) >= lo && c <= hi.saturating_add(16)
+                });
+                if inside {
+                    // an excused pixel counts as equal to the plain one
+                    kept[i..i + 4].copy_from_slice(&plain[i..i + 4]);
+                    excused += 1;
+                }
+            }
+        }
+        let mut result = compare(&kept, plain, width);
+        result["excused"] = json!(excused);
+        result
+    }
+
     fn compare(a: &[u8], b: &[u8], width: u32) -> Value {
         let mut over = [0u64; 3];
         let mut largest = 0u8;
@@ -1964,6 +2012,9 @@ mod layers_run {
         /// Fields added to every render request, for example what a host sends when a
         /// stylesheet fetch failed (`liberal`, `resources`, `resourceFailures`).
         render: Value,
+        /// The sample times (ms) whose picture rule is `edges` (`compare_edges`); the other
+        /// samples use `exact`.
+        edges: Vec<u64>,
     }
 
     fn seconds(list: &str) -> Result<Vec<u64>> {
@@ -1982,9 +2033,20 @@ mod layers_run {
             let text = |key: &str| -> Result<String> {
                 Ok(entry[key].as_str().ok_or_else(|| format!("page entry without {key}: {entry}"))?.to_string())
             };
-            let samples = entry["samples"].as_array().ok_or("page entry without samples")?
-                .iter().map(|x| x.as_f64().map(|s| (s * 1000.0).round() as u64).ok_or("sample is a number"))
-                .collect::<std::result::Result<Vec<u64>, _>>()?;
+            let (mut samples, mut edges) = (Vec::new(), Vec::new());
+            for x in entry["samples"].as_array().ok_or("page entry without samples")? {
+                let (at, rule) = match x {
+                    Value::Object(o) => (o.get("at").and_then(Value::as_f64), o.get("rule").and_then(Value::as_str)),
+                    _ => (x.as_f64(), None),
+                };
+                let ms = (at.ok_or_else(|| format!("sample without a time: {x}"))? * 1000.0).round() as u64;
+                match rule {
+                    None | Some("exact") => {}
+                    Some("edges") => edges.push(ms),
+                    Some(other) => return Err(format!("sample {x}: unknown rule {other}").into()),
+                }
+                samples.push(ms);
+            }
             let mut actions = Vec::new();
             for item in entry["actions"].as_array().into_iter().flatten() {
                 actions.push((item["atMs"].as_u64().ok_or("action without atMs")?, item["actions"].clone()));
@@ -1996,6 +2058,7 @@ mod layers_run {
                 samples,
                 actions,
                 render: entry.get("render").cloned().unwrap_or_else(|| json!({})),
+                edges,
             });
         }
         if pages.is_empty() {
@@ -2043,6 +2106,7 @@ mod layers_run {
                 samples: seconds(&env("FOAFNAUT_LAYERS_SAMPLES").unwrap_or_else(|| "1.5,3,8,15,24,32".into()))?,
                 actions: Vec::new(),
                 render: json!({}),
+                edges: Vec::new(),
             }],
         };
         // Three outcomes, counted apart: pass, fail, no-layers (not a pass, not a failure).
@@ -2145,6 +2209,7 @@ mod layers_run {
             compositor.set_pool_budget(mib.parse::<u64>()? << 20);
         }
         let poll_every = env("FOAFNAUT_LAYERS_POLL_EVERY").as_deref() == Some("1");
+        let control = env("FOAFNAUT_LAYERS_CONTROL").as_deref() == Some("1");
         let mut pooled_peak = 0u64;
         let (mut plain_redraws, mut refused_sent, mut composite_after_refused) = (0u64, 0u64, 0u64);
         let mut fallback: BTreeMap<String, u64> = BTreeMap::new();
@@ -2249,6 +2314,14 @@ mod layers_run {
             } else {
                 let encoded = (|| -> Result<bool> {
                     let frame = layers::CompositeFrame::decode(&head, &sections)?;
+                    if dump_at.contains(&t) {
+                        // the ops of the frame (raster, affine texture-to-target, opacity, scissor)
+                        let ops: Vec<Value> = frame.ops.iter().map(|op| json!({"raster": op.raster,
+                            "affine": op.affine, "opacity": op.opacity, "scissor": op.scissor})).collect();
+                        let rasters: Vec<Value> = frame.rasters.iter().map(|r| json!({"id": r.id,
+                            "size": [r.width, r.height]})).collect();
+                        println!("{}", json!({"opsMs": t, "ops": ops, "rasters": rasters}));
+                    }
                     let scene_bytes: u64 = frame.rasters.iter()
                         .map(|r| (r.data.len() as u64 + r.tiles.len() as u64) * 4).sum();
                     scene_bytes_total += scene_bytes;
@@ -2341,16 +2414,37 @@ mod layers_run {
                 let (cpu_head, cpu_sections) = split(&cpu)?;
                 let pixels = cpu_head["pixelsSection"].as_u64().and_then(|k| cpu_sections.get(k as usize).copied());
                 let mut line = json!({"sampleMs": asked, "frameMs": t, "scale": scale, "composited": drawn});
+                if control {
+                    // FOAFNAUT_LAYERS_CONTROL=1: the plain CPU picture of the layered session
+                    // against that of the plain session (plain against plain). The two sessions
+                    // get the same turns and timeline; a difference here is page state that
+                    // does not come from the timeline, and the layers compare is not valid then.
+                    let second = layered.session.call_bin(&html, &dict_cpu(layered.request(t, zoom)), size)?;
+                    let (second_head, second_sections) = split(&second)?;
+                    let second_pixels = second_head["pixelsSection"].as_u64()
+                        .and_then(|k| second_sections.get(k as usize).copied());
+                    if let (Some(a), Some(b)) = (second_pixels, pixels) {
+                        line["control"] = compare(a, b, size[0]);
+                        if let Some(dir) = &out {
+                            std::fs::write(format!("{dir}/control-{t}.rgba"), a)?;
+                        }
+                    }
+                }
                 match pixels {
                     Some(reference) if drawn => {
                         let image = read(&device, &queue, &target);
-                        let result = compare(&image, reference, size[0]);
+                        let exact = compare(&image, reference, size[0]);
+                        let edges = compare_edges(&image, reference, size[0]);
+                        let moving = page.edges.contains(&t);
+                        let result = if moving { &edges } else { &exact };
                         max_share = max_share.max(result["over16Share"].as_f64().unwrap_or(0.0));
                         max_run = max_run.max(result["longestRun16"].as_u64().unwrap_or(0));
                         if result["gate"] != "pass" {
                             gate_failures.push(t);
                         }
-                        line["compare"] = result;
+                        line["rule"] = json!(if moving { "edges" } else { "exact" });
+                        line["compare"] = exact;
+                        line["compareEdges"] = edges;
                         if let Some(dir) = &out {
                             std::fs::write(format!("{dir}/composite-{t}.rgba"), &image)?;
                             std::fs::write(format!("{dir}/plain-{t}.rgba"), reference)?;
@@ -2431,5 +2525,143 @@ mod layers_run {
     fn dict_cpu(mut request: Value) -> Value {
         request["cpu"] = json!(true);
         request
+    }
+
+    /// A picture of `w x h` with a box from `x0` to `x1` (fractional, columns) over all rows
+    /// `y0..y1` (whole), drawn with exact coverage: colour (40,30,60) on (240,230,210).
+    fn boxed(w: usize, h: usize, x0: f64, x1: f64, y0: usize, y1: usize) -> Vec<u8> {
+        let (fg, bg) = ([40.0, 30.0, 60.0], [240.0, 230.0, 210.0]);
+        let mut out = vec![255u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let cover = if y >= y0 && y < y1 {
+                    ((x as f64 + 1.0).min(x1) - (x as f64).max(x0)).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                for k in 0..3 {
+                    out[(y * w + x) * 4 + k] = (fg[k] * cover + bg[k] * (1.0 - cover)).round() as u8;
+                }
+            }
+        }
+        out
+    }
+
+    /// `src` sampled with a linear filter at `x - t` (a raster drawn `t` px to the right).
+    fn shifted(src: &[u8], w: usize, t: f64) -> Vec<u8> {
+        let mut out = src.to_vec();
+        for (i, px) in out.chunks_exact_mut(4).enumerate() {
+            let (x, y) = ((i % w) as f64, i / w);
+            let u = x - t;
+            let (u0, f) = (u.floor(), u - u.floor());
+            let at = |c: f64| -> usize { (y * w + (c.clamp(0.0, (w - 1) as f64) as usize)) * 4 };
+            for k in 0..3 {
+                px[k] = (src[at(u0) + k] as f64 * (1.0 - f) + src[at(u0 + 1.0) + k] as f64 * f).round() as u8;
+            }
+        }
+        out
+    }
+
+    // A box 20 px wide and 200 rows tall on a 64 x 240 picture: its two vertical edges give
+    // about 400 pixels of difference when it is resampled (2.6% of the picture, above the 0.5%
+    // of the exact rule), so the tests show what the edge rule excuses and what it does not.
+    const EW: usize = 64;
+    const EH: usize = 240;
+
+    #[test]
+    fn edge_rule_passes_a_moving_box_drawn_at_a_fractional_offset() {
+        // the raster has the box at 10.3..30.3; the op moves it 0.5 px: the plain picture has
+        // it at 10.8..30.8
+        let raster = boxed(EW, EH, 10.3, 30.3, 20, 220);
+        let plain = boxed(EW, EH, 10.8, 30.8, 20, 220);
+        let composite = shifted(&raster, EW, 0.5);
+        let edges = compare_edges(&composite, &plain, EW as u32);
+        assert_eq!(edges["gate"], "pass", "{edges}");
+        assert!(edges["excused"].as_u64().unwrap() > 0, "{edges}");
+    }
+
+    #[test]
+    fn edge_rule_fails_a_layer_drawn_2_px_off() {
+        let raster = boxed(EW, EH, 10.3, 30.3, 20, 220);
+        let plain = boxed(EW, EH, 10.8, 30.8, 20, 220);
+        let composite = shifted(&raster, EW, 2.5);
+        let edges = compare_edges(&composite, &plain, EW as u32);
+        assert_eq!(edges["gate"], "fail", "{edges}");
+        assert_eq!(compare(&composite, &plain, EW as u32)["gate"], "fail");
+    }
+
+    #[test]
+    fn edge_rule_fails_a_layer_that_is_not_drawn() {
+        let plain = boxed(EW, EH, 10.8, 30.8, 20, 220);
+        let composite = boxed(EW, EH, 0.0, 0.0, 0, 0);
+        let edges = compare_edges(&composite, &plain, EW as u32);
+        assert_eq!(edges["gate"], "fail", "{edges}");
+        assert_eq!(compare(&composite, &plain, EW as u32)["gate"], "fail");
+    }
+
+    /// A box at rest drawn 1 px off fails the exact rule. The edge rule passes it (each pixel
+    /// of a 1 px shift lies inside the 3 x 3 range of the plain picture), and that is why the
+    /// edge rule is for samples at which a layer is in motion only.
+    #[test]
+    fn exact_rule_fails_a_box_at_rest_drawn_1_px_off() {
+        let plain = boxed(EW, EH, 10.0, 30.0, 20, 220);
+        let composite = boxed(EW, EH, 11.0, 31.0, 20, 220);
+        assert_eq!(compare(&composite, &plain, EW as u32)["gate"], "fail");
+        assert_eq!(compare_edges(&composite, &plain, EW as u32)["gate"], "pass");
+    }
+
+    #[test]
+    fn exact_rule_passes_the_same_picture_and_edge_rule_excuses_nothing_then() {
+        let plain = boxed(EW, EH, 10.8, 30.8, 20, 220);
+        assert_eq!(compare(&plain, &plain, EW as u32)["gate"], "pass");
+        assert_eq!(compare_edges(&plain, &plain, EW as u32)["excused"], 0);
+    }
+
+    /// The rules on saved pictures of a layers run (FOAFNAUT_LAYERS_OUT), with
+    /// FOAFNAUT_LAYERS_RULE_DIR=DIR and FOAFNAUT_LAYERS_RULE_WIDTH=W: prints both rules for each
+    /// composite-T.rgba, and for two mutations of it (its box region moved 2 px to the right,
+    /// and the pixels that differ from the plain picture by more than 16 set to the plain
+    /// picture's background, which removes a layer).
+    #[test]
+    #[ignore = "needs FOAFNAUT_LAYERS_RULE_DIR (pictures of a layers run)"]
+    fn rules_on_saved_pictures() -> Result<()> {
+        let dir = std::env::var("FOAFNAUT_LAYERS_RULE_DIR")?;
+        let w: usize = std::env::var("FOAFNAUT_LAYERS_RULE_WIDTH")?.parse()?;
+        let mut names: Vec<_> = std::fs::read_dir(&dir)?.filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with("composite-") && n.ends_with(".rgba")).collect();
+        names.sort();
+        for name in names {
+            let t = &name["composite-".len()..name.len() - ".rgba".len()];
+            let composite = std::fs::read(format!("{dir}/{name}"))?;
+            let plain = std::fs::read(format!("{dir}/plain-{t}.rgba"))?;
+            // shift: every pixel takes the value 2 px to its left (the whole picture moves)
+            let mut moved = composite.clone();
+            for (i, px) in moved.chunks_exact_mut(4).enumerate() {
+                if i % w >= 2 {
+                    px.copy_from_slice(&composite[(i - 2) * 4..(i - 2) * 4 + 4]);
+                }
+            }
+            // hide: the top-left pixel colour (the page background) wherever the plain picture
+            // differs from it by more than 16 inside the middle third of the picture (a layer
+            // of content is not drawn there)
+            let bg = [plain[0], plain[1], plain[2], plain[3]];
+            let h = plain.len() / 4 / w;
+            let mut hidden = composite.clone();
+            for (i, px) in hidden.chunks_exact_mut(4).enumerate() {
+                let (x, y) = (i % w, i / w);
+                let p = &plain[i * 4..i * 4 + 4];
+                if x > w / 3 && x < 2 * w / 3 && y > h / 3 && y < 2 * h / 3
+                    && (0..4).any(|k| p[k].abs_diff(bg[k]) > 16) {
+                    px.copy_from_slice(&bg);
+                }
+            }
+            for (what, image) in [("as drawn", &composite), ("moved 2 px", &moved), ("layer hidden", &hidden)] {
+                let exact = compare(image, &plain, w as u32);
+                let edges = compare_edges(image, &plain, w as u32);
+                println!("{}", json!({"picture": name, "case": what, "exact": exact, "edges": edges}));
+            }
+        }
+        Ok(())
     }
 }
