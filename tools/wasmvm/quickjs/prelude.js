@@ -5788,6 +5788,9 @@
     // buffers and 2^24 samples, the buffers put first removed first, never the one just put
     // (Context.BufferTable in Lean); cs.bufTable applies the same rule, so it knows what the context has.
     // Op 184 with the samples (mode "1") stays in Lean as the reference path.
+    // Invariant that makes `touched` enough: touched is false => the page holds no array of this buffer that
+    // was handed out after the last detachData. getChannelData() and copyToChannel() set touched; engine code
+    // that writes b.data of a buffer the page holds does so before that buffer's first send, or sets touched.
     let nextBufferId = 1;
     const TABLE_ENTRIES = 64, TABLE_SAMPLES = 16777216;
     const ensureSent = (cs, b) => {
@@ -5808,11 +5811,21 @@
       }
       detachData(b);
     };
+    // cs.bufTable is a hint: when op 184 mode "3" answers -29 (the context's table does not have this
+    // version), the page drops its entry, sends the samples again (op 197) and asks one more time; a second
+    // error is thrown. So a difference between the mirror and Context.BufferTable.trim cannot lose sound.
     const acquireContent = st => {
       const b = st.buffer;
       if (b === null) return;
       ensureSent(st.cs, b);
-      ask(184, [st.cs.id, st.id, '3', b.bid, b.ver], 'AudioBufferSourceNode.buffer');
+      const args = [st.cs.id, st.id, '3', b.bid, b.ver];
+      const r = apiCall(184, args.map(String), 0, false);
+      if (typeof r !== 'number') return;
+      if (r !== -29) throw errOf(r, 'AudioBufferSourceNode.buffer');
+      const t = st.cs.bufTable, have = t.map.get(b.bid);
+      if (have !== undefined) { t.map.delete(b.bid); t.samples -= have.n; }
+      ensureSent(st.cs, b);
+      ask(184, args, 'AudioBufferSourceNode.buffer');
     };
     const setBufferOf = (st, b) => {
       if (b === null) ask(184, [st.cs.id, st.id, '', ''], 'AudioBufferSourceNode.buffer');
