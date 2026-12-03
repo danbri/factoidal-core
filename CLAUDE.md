@@ -1517,6 +1517,26 @@ treatment of this issue - please search Issues list."
   same request contract as the desktop browser, not with a smaller one of its own. The owner
   answered the question about the whole browser on iOS the same day: see the next section.
 
+Owner, 2026-12-03, verbatim: "We discussed buffering animation data on gpu for rapid access. Happening?"
+Then, while the coordinator wrote the record of the answer: "Just ship layers" and "Also the device and
+laptop are on same network now".
+
+- GPU compositor layers stage 1 goes to the phone in the next build, behind `-BubblePopLayers 1`
+  (https://github.com/danbri/factoidal-core/issues/1383, compositor layers on the GPU). The stage 0 rule
+  table no longer decides whether stage 1 is built: the raster rules are chosen from one dump, and the phone
+  result decides the next change. Checks before the phone: the engine builds, and the composed picture
+  agrees with the plain picture on Linux. Layers builds use `tools/buildslot.sh -p 1`; other speed wins use
+  `-p 2`.
+- A design step that is agreed in chat gets an issue and a place in the order of open speed wins in the same
+  landing as its record. Cost of not having this: step 4 of section 6 of the frame path record (animation
+  values kept on the GPU) had no issue, no stage and no agent, and the owner had to ask. It is now
+  https://github.com/danbri/factoidal-core/issues/1389 (steady frame: data kept between frames and on the
+  GPU), with the measured split in section 9.15 of that record.
+- Coordinator's reading, not the owner's words: (a) "ship" means on the phone behind the launch option; the
+  app's default stays the plain path until a phone run shows that layers are better, then the default
+  changes. (b) "On the same network" means that the Mac can reach the phone for installs, runs and the
+  WebDriver endpoint over Wi-Fi.
+
 ### Foafnaut on iOS and iPadOS is a major goal; mobile needs fluid motion (owner, 2026-12-03)
 
 Owner, 2026-12-03, verbatim, to the question whether the whole Foafnaut browser on iOS (tabs,
