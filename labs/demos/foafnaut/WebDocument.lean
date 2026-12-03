@@ -5150,7 +5150,7 @@ def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Js
       | _ => none
     | _ => none
   let flag := fun (key : String) => match request.field? "layerLimits" with
-    | some lim@(.object _) => lim.field? key == some (.bool true)
+    | some lim@(.object _) => lim.field? key == some (JSON.Json.bool true)
     | _ => false
   let refusedIds := match request.field? "compositeRefused" with
     | some (.array xs) => xs.filterMap fun x => match x with
