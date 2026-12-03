@@ -42,6 +42,9 @@ The time of `lake build` for the formal tree from nothing was not measured on th
 2. **`LAB_SKIP=1` in `build-web-render.sh`** (from 2026-12-03). A lab module and a C object are
    not compiled again when the output is newer than the source. The rule is file time, not
    content. A change in the formal tree compiles all lab modules again.
+   Measured 2026-12-03 (commit 7ce7e5d4b on the build directory of 2296c1e57, load 6 to 7):
+   8 min 32 s from the build slot to the link, with 55 lab modules and 681 C objects skipped,
+   against 67 minutes for the full build of section 1.
 3. **`tools/lab-precheck.py`.** Compiles only the changed lab modules against a copy of the
    last build's `.olean` files. It is a check before a build, not a build.
 4. **The device build on the Mac** keeps its objects between builds (`lean-source-skip.sh`).

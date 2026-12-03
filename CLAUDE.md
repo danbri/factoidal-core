@@ -1558,6 +1558,11 @@ except when memory or gpu constrained".
   memory warning, largest texture, Low Power Mode, thermal state). A refused raster gives one plain frame;
   it never turns layers off for the session. (c) `-BubblePopLayers 0` keeps the plain path for comparison
   runs. Tracking: https://github.com/danbri/factoidal-core/issues/1383 (compositor layers on the GPU).
+- Result of the picture compare, 2026-12-03 (Linux, `layers_run`, the composed picture against the plain
+  picture at 1.5, 8, 15, 24 and 32 s, at scale 2 and at scale 3): pass. Share of pixels that differ by
+  more than 16 levels: 0.03% to 0.33%; longest row of such pixels: 7 to 22 px (edges of shapes only). The
+  rule is a gate in the test: share under 0.5% and longest row 32 px or less. So phone build 9 has layers
+  on by default.
 
 Owner, the same message, verbatim: "Are we doing all the lean build caching that we can? Lake etc tooling i
 mean" and "Are devtools helping us with timings?"
