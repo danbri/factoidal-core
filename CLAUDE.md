@@ -1493,9 +1493,45 @@ treatment of this issue - please search Issues list."
   which the Deno host and the Hub send. The Rust desktop host and the iPhone host, both written
   later, do not send it, and no session compared the request fields.
 - Coordinator's reading, not the owner's words: a new host asks the engine for frames with the
-  same request contract as the desktop browser, not with a smaller one of its own. Whether the
-  whole Foafnaut browser on iOS (tabs, navigation, network) is now the goal is the owner's to say;
-  it is not recorded as decided.
+  same request contract as the desktop browser, not with a smaller one of its own. The owner
+  answered the question about the whole browser on iOS the same day: see the next section.
+
+### Foafnaut on iOS and iPadOS is a major goal; mobile needs fluid motion (owner, 2026-12-03)
+
+Owner, 2026-12-03, verbatim, to the question whether the whole Foafnaut browser on iOS (tabs,
+navigation, network) is now the goal:
+
+> "Aside: YES, entire Foafnaut browser running on iOS and iPadOS is (and was) always a MAJOR GOAL.
+> This particular first experimental iOS demo app (the animation) serves to shake out issues:
+> * bureacracy and busywork around Apple's developer tooling and program
+> * get ios builds into our regular routine"
+
+Owner, a few minutes later, verbatim:
+
+> "... and also we want to be able to post a "this was rendered on an iphone by a
+> WPT-93%-capable codebase that Apple makes difficult to ship to appstore" promotional animation at
+> some point. Also when we move to having mobile builds we want to start to bring a bit of
+> character to the browser, otherwise it seems little improved over generic webviews. So it's a
+> step towards more character, befitting the mobile, touch-first world rather than treating mobile
+> as inherently a reduction of desktop capabilities. For this we need fluidity - jank is never
+> great but it really kills the mobile experience. Nobody will sit through animations if they seem
+> to be slowing down the phone, making it run hot, use up their batteries etc etc."
+
+- The whole Foafnaut browser on iOS and iPadOS is a major goal. The ident animation app is the
+  first experimental app. It has two purposes: to find the problems of Apple's developer tools and
+  developer program, and to make iOS builds part of the regular routine.
+- Mobile is touch-first. Do not design the mobile browser as the desktop browser with functions
+  removed. Mobile builds are where the browser starts to get its own character.
+- Fluid motion is a requirement on mobile. A frame path or animation result for a phone reports
+  heat and energy with the frame times: CPU time of the process, thermal state, Low Power Mode,
+  and no work when nothing changes. Checks: `skills/rendering-performance/SKILL.md`, Checklist 3.
+- Coordinator's reading, not the owner's words: (a) "regular routine" means that
+  `danbri/factoidal-builds` builds the iOS engine and app from scripts in `tools/ios/` (on
+  2026-12-03 the scripts are in `/private/tmp` on one Mac); tracking
+  https://github.com/danbri/factoidal-core/issues/1337 (iOS host and BubblePopView) and item 6 of
+  https://github.com/danbri/factoidal-core/issues/1381 (frame path). (b) "WPT-93%" is the wording
+  of a possible later post, not a measured score; a published text gives the measured score of its
+  date (`skills/wpt-runs`). (c) "Character" has no design yet; it is the owner's to define.
 
 ### Formal-verification batch approved; claims register first (owner, 2026-11-27)
 

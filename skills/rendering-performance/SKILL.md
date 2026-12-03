@@ -128,8 +128,9 @@ tracks it; when the value reaches its target the line is `STALE` and the gate fa
 removes the entry and lowers `max` (rule 5). A check that could not run is `NOT RUN`, never a pass;
 `--require-all` makes that a failure. Gated: scene bytes and rows at the worst frame, rows of primitives that
 paint nothing (opacity 0) or are off the canvas, items in a tile, script turns in a frame, instructions for
-each render call, for the same request sent again, and for a script turn, and the count of conversion and
-literal sites in the generated C. Shown, not gated: the share of each watched runtime function, and times.
+each render call, for the same request sent again, and for a script turn, the share of each watched runtime
+function in a render call, and the count of conversion and literal sites in the generated C. Shown, not
+gated: times.
 `python3 tools/foafnaut-ab.py frames BASE BRANCH` compares two commits; `gate` there runs it after `pages`.
 
 State on `main`, 2026-12-03 (ident page, library of `main` d18300106): 23 checks, 6 pass, 17 expected
@@ -166,7 +167,17 @@ the function is called through Python `ctypes`. Symbols of the lab modules have 
    ([`docs/designissues/2026-12-02-audio-animation-clock.md`](../../docs/designissues/2026-12-02-audio-animation-clock.md)).
 6. **The device build is in the repository.** The scripts that built the phone engine on 2026-12-02 and
    2026-12-03 are in `/private/tmp` on one Mac; a restart deletes them (issue 1381, item 6).
-7. Traps of the phone itself (trust, lock, stack size, audio session, safe area):
+7. **Heat and energy are part of the result.** Owner, 2026-12-03: "jank is never great but it really kills
+   the mobile experience. Nobody will sit through animations if they seem to be slowing down the phone,
+   making it run hot, use up their batteries". A frame that meets 16.7 ms and uses a full core still makes
+   the phone hot. The frame record has, for each second: CPU time of the process (`getrusage`), the thermal
+   state (`ProcessInfo.thermalState`: nominal, fair, serious, critical) and Low Power Mode
+   (`isLowPowerModeEnabled`). Report CPU time for each second of wall time and the thermal state at the end
+   of a run of 5 minutes. Proposed budget (a session's, not the owner's): the state stays `nominal` or
+   `fair`. Not in the host yet (issue 1381, item 6).
+8. **No work when nothing changes.** With a page that does not animate, the host makes no engine call and
+   no GPU submit: count both for 10 s. Not measured on the iPhone host yet (issue 1381, item 6).
+9. Traps of the phone itself (trust, lock, stack size, audio session, safe area):
    [`foafnaut-ios`](../foafnaut-ios/SKILL.md).
 
 ## How to report a frame-rate result

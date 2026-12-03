@@ -9,6 +9,10 @@ Tracking: [core issue 1337](https://github.com/danbri/factoidal-core/issues/1337
 
 Read [`skills/foafnaut/AGENT-BRIEF.md`](../foafnaut/AGENT-BRIEF.md), [`skills/foafnaut/SKILL.md`](../foafnaut/SKILL.md), and [`skills/local-lean-rules/SKILL.md`](../local-lean-rules/SKILL.md) first. Follow the repository's shared-Mac build lock and disk rules. Never run a Lake command outside `formal/lean4/`.
 
+## Goal (owner, 2026-12-03)
+
+The whole Foafnaut browser on iOS and iPadOS is a major goal. Owner, verbatim: "YES, entire Foafnaut browser running on iOS and iPadOS is (and was) always a MAJOR GOAL." The ident animation app (BubblePopView with one bundled page) is the first experimental app. Its purposes: to find the problems of Apple's developer tools and developer program, and to make iOS builds part of the regular routine. Mobile is touch-first and is not the desktop browser with functions removed. Motion must be fluid, and a result for a phone reports heat and energy with the frame times. Both owner statements in full: `CLAUDE.md`, "Foafnaut on iOS and iPadOS is a major goal".
+
 ## Boundary
 
 BubblePopKit decides how web content is parsed, routed, laid out, hit-tested and executed. BubblePopJS and BubblePopWASM execute page code. UIKit owns the application and view lifecycle, forwards user input, supplies the viewport and presents output from the engine. The host must not add browser policy or draw page content itself.
@@ -147,4 +151,4 @@ The device build scripts of 2026-12-02 and 2026-12-03 are in `/private/tmp` on t
 
 ## Evidence record
 
-See [`docs/20261201-ios-bubblepopview.md`](../../docs/20261201-ios-bubblepopview.md) for the dated build record and limits. It is linked to [core issue 1337](https://github.com/danbri/factoidal-core/issues/1337). No browser rendering, touch handling, network request or physical-device browser session has been verified yet.
+See [`docs/20261201-ios-bubblepopview.md`](../../docs/20261201-ios-bubblepopview.md) for the dated build record and limits. It is linked to [core issue 1337](https://github.com/danbri/factoidal-core/issues/1337). State on 2026-12-03: BubblePopView draws the bundled ident page (CSS and SVG animation) on a physical iPhone, at a frame rate far below the display rate ([core issue 1381](https://github.com/danbri/factoidal-core/issues/1381)). Not verified on a device: sound, touch input, scrolling, link activation, a network request, tabs.
