@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '698a301707c5d9a4ca221e4ad7ed289b769b8dbc'
+          ref: '1afe1918b5eb0c61eb2ba3db9e39a6fb53f3fdfd'
       - uses: leanprover/lean-action@v1
         with:
           auto-config: false
@@ -28,7 +28,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '698a301707c5d9a4ca221e4ad7ed289b769b8dbc'
+          test "$(git rev-parse HEAD)" = '1afe1918b5eb0c61eb2ba3db9e39a6fb53f3fdfd'
           git rev-parse HEAD
           (cd formal/lean4 && lean --version)
           deno --version
