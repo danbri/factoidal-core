@@ -5015,9 +5015,11 @@ def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Js
       | some (.number n) => n.toNat?.getD 16384
       | _ => 16384
     | _ => 16384
-  WebLayers.frameOf st {scene := laid.scene, plan := laid.paint, values, serial := laid.serial, width, height,
-    deviceScale := Float.ofNat (zoomUnit request) / 100, hostHas, shaders, maxDim, marks,
-    cpu := request.field? "compositeCpu" == some (.bool true)}
+  let input : WebLayers.Input := { scene := laid.scene, plan := laid.paint, values := values,
+    serial := laid.serial, width := width, height := height,
+    deviceScale := Float.ofNat (zoomUnit request) / 100, hostHas := hostHas, shaders := shaders,
+    maxDim := maxDim, marks := marks, cpu := request.field? "compositeCpu" == some (.bool true) }
+  WebLayers.frameOf st input
 
 /-- A fallback frame of a host that asked for composite frames: today's packet with
 `compositeFallback` (contract 9.7). -/
