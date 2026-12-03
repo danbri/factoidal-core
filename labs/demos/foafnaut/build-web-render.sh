@@ -90,7 +90,44 @@ ENGINE_DIRTY=false
 ENGINE_RELEASE=false
 if [ "$ENGINE_DIRTY" = false ] && [ -n "$ENGINE_VERSION" ] && git -C "$ROOT" tag --points-at HEAD 2>/dev/null | grep -qx "v$ENGINE_VERSION"; then ENGINE_RELEASE=true; fi
 printf 'version=%s\ncommit=%s\nbuiltAt=%s\ndirty=%s\nrelease=%s\n' "$ENGINE_VERSION" "$ENGINE_COMMIT" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ENGINE_DIRTY" "$ENGINE_RELEASE" > "$BUILD/engine-build.txt"
+# Skip rule, only with LAB_SKIP=1 (https://github.com/danbri/factoidal-core/issues/1390). Without
+# it, each build compiles every lab module (SVGRaster alone: 6 to 12 minutes) and every C file,
+# also when one late module changed: on 2026-12-03 a one-module fix of the GPU layers cost 55
+# minutes in the cloud and 14 on the Mac. With LAB_SKIP=1 a module is not compiled again when all
+# of these hold (file times, as `make` does):
+#   - no module before it in LAB_MODULES was compiled in this run (the list is in import order);
+#   - its .olean and .c are newer than its source and than each file it names with include_str or
+#     include_bytes (a module with such a call that this rule cannot read is always compiled);
+#   - its .olean is not older than the .olean of a module before it (a build that stopped after
+#     it compiled an earlier module leaves the later ones stale);
+#   - no .olean of formal/lean4 is newer than its .olean (the `lake build` above ran first).
+# WebBuild is always compiled: engine-build.txt above is new in each run. The default (LAB_SKIP
+# not set) is the full build; CI and release builds do not set it.
+LAB_SKIP=${LAB_SKIP:-0}
+LAB_REBUILD=0
+LAB_NEWEST=
+lab_module_current(){
+  local olean="$BUILD/olean/$1.olean" c="$BUILD/ir/$1.c" src="$LAB/$1.lean" inc calls=0 paths=0
+  [ -s "$olean" ] && [ -s "$c" ] && [ "$olean" -nt "$src" ] && [ "$c" -nt "$src" ] || return 1
+  [ -z "$LAB_NEWEST" ] || ! [ "$LAB_NEWEST" -nt "$olean" ] || return 1
+  calls=$(grep -c -E 'include_(str|bytes)' "$src")
+  while IFS= read -r inc; do
+    [ -n "$inc" ] || continue
+    paths=$((paths + 1))
+    [ -e "$LAB/$inc" ] && [ "$olean" -nt "$LAB/$inc" ] || return 1
+  done < <(grep -o -E 'include_(str|bytes) "[^"]*"' "$src" | sed -e 's/^[^"]*"//' -e 's/"$//')
+  [ "$calls" = "$paths" ] || return 1
+  [ -z "$(find "$PROJECT/.lake/build/lib/lean" -name '*.olean' -newer "$olean" -print -quit)" ]
+}
+LAB_SKIPPED=0
 for module in "${LAB_MODULES[@]}"; do
+  if [ "$LAB_SKIP" = 1 ] && [ "$LAB_REBUILD" = 0 ] && lab_module_current "$module"; then
+    LAB_NEWEST="$BUILD/olean/$module.olean"
+    LAB_SKIPPED=$((LAB_SKIPPED + 1))
+    continue
+  fi
+  [ "$LAB_SKIP" = 1 ] && [ "$LAB_REBUILD" = 0 ] && printf 'LAB_SKIP: %s modules before %s were not compiled again\n' "$LAB_SKIPPED" "$module"
+  LAB_REBUILD=1
   printf 'LEAN %s %s\n' "$module" "$(date -u)"
   lean -R "$LAB" -o "$BUILD/olean/$module.olean" -c "$BUILD/ir/$module.c" "$LAB/$module.lean"
 done
@@ -227,11 +264,25 @@ if [ "$MODE" = --native ]; then
   [ "$NATIVE_LTO" = 1 ] && LTO_LINK=(-flto=thin)
   echo "NATIVE_LTO=$NATIVE_LTO"
   OBJECTS=()
+  # C skip rule, only with LAB_SKIP=1 (issue 1390): an object is not compiled again when it is
+  # newer than its C source and than lean_no_heartbeat.h, and the flags record of the last
+  # complete compile (obj-native/flags.txt) is the same as now. The record is written after all
+  # compiles of a run passed, by every build; with no record, every file is compiled.
+  NATIVE_FLAGS="lto=$NATIVE_LTO cc=${CC:-cc} toolchain=$TOOLCHAIN flags=-O3,-DNDEBUG,no-heartbeat"
+  NATIVE_FLAGS_SAME=0
+  [ "$LAB_SKIP" = 1 ] && [ -f "$BUILD/obj-native/flags.txt" ] && [ "$(cat "$BUILD/obj-native/flags.txt")" = "$NATIVE_FLAGS" ] && NATIVE_FLAGS_SAME=1
+  rm -f "$BUILD/obj-native/flags.txt"
+  NATIVE_SKIPPED=0
   for source in "${SOURCES[@]}" "$BUILD/ir/WebRenderCLI.c"; do
     name=$(basename "$source" .c)
     # Prefix project paths to avoid names colliding with lab modules.
     case "$source" in *'/.lake/'*) name="Core_$(echo "$source" | sed 's|.*/ir/||;s|/|_|g;s|\.c$||')";; esac
     object="$BUILD/obj-native/$name.o"
+    if [ "$NATIVE_FLAGS_SAME" = 1 ] && [ -s "$object" ] && [ "$object" -nt "$source" ] && [ "$object" -nt "$LAB/lean_no_heartbeat.h" ]; then
+      NATIVE_SKIPPED=$((NATIVE_SKIPPED + 1))
+      OBJECTS+=("$object")
+      continue
+    fi
     printf 'NATIVE %s %s\n' "$name" "$(date -u)"
     # -O3 -DNDEBUG as Lake compiles Lean's C. Without NDEBUG every inline function of
     # lean.h that reads an object (lean_ctor_get, lean_array_get_core, ...) runs its
@@ -257,6 +308,8 @@ if [ "$MODE" = --native ]; then
     OBJECTS+=("$object")
   done
   compile_wait
+  [ "$LAB_SKIP" = 1 ] && echo "LAB_SKIP: $NATIVE_SKIPPED C objects were not compiled again"
+  printf '%s\n' "$NATIVE_FLAGS" > "$BUILD/obj-native/flags.txt"
   # The audio sink's `coreaudio` consumer (audio_sink.c, built here without L4_AUDIO_NO_DEVICE)
   # calls AudioToolbox (the default output unit) and CoreAudio (the device's rate and latency).
   AUDIO_FRAMEWORKS=()
