@@ -1,4 +1,5 @@
 #import "BubblePopView.h"
+#import "BubblePopStart.h"
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/QuartzCore.h>
 #import <Metal/Metal.h>
@@ -566,7 +567,7 @@ static NSString *jsonString(NSDictionary *request) {
 /// CSS pixels (UIKit points are CSS pixels: zoomUnit is the screen scale). The engine's Lean code
 /// hit-tests the point, dispatches pointer and click events and gives the page user activation
 /// (which a page needs to start an AudioContext, unless the start request has
-/// dangerouslyPermitAudio).
+/// dangerouslyPermitAudio: permitAudioWithoutActivation).
 - (void)pointer:(NSArray *)steps phase:(NSString *)phase at:(CGPoint)point {
     // The GPU loop (kGpuLoopKey) runs no script turn, touch turns included.
     if (_gpuLoop) return;
@@ -889,16 +890,12 @@ static void printLine(NSDictionary *fields) {
     BOOL first = !_started;
     if (first) {
         _started = YES;
-        // dangerouslyPermitAudio (Risk.audioWithoutActivation): a real-time AudioContext starts
-        // with no user activation. Owner, 2026-12-03, verbatim: "we are in an app not a browser
-        // showing untrusted web content and it is our browser engine, so we can suspend the rule
-        // about needing a touch or click before audio engages." The app shows only its own bundled
-        // page. The risk rule asks for a warning when the permit is on.
-        fprintf(stderr, "{\"bubblepopAudio\":\"permit\",\"warning\":\"pages start real-time audio with no user activation\"}\n");
-        NSDictionary *start = [self query:@{@"op": @"scriptSession", @"action": @"start",
-            @"engine": @"bubblepop", @"url": @"about:blank", @"width": @(width), @"height": @(height),
-            @"zoomUnit": @(zoomUnit), @"instructionsPerMs": @(kBubblePopStepsPerMs),
-            @"dangerouslyPermitAudio": @YES}
+        // permitAudioWithoutActivation (BubblePopStart.h): the app sets it for its own bundled page
+        // only. The risk rule asks for a warning when the permit is on.
+        if (self.permitAudioWithoutActivation)
+            fprintf(stderr, "{\"bubblepopAudio\":\"permit\",\"warning\":\"pages start real-time audio with no user activation\"}\n");
+        NSDictionary *start = [self query:BubblePopStartRequest(@"about:blank", width, height, zoomUnit,
+                kBubblePopStepsPerMs, self.permitAudioWithoutActivation)
             html:_document width:width height:height];
         if ([start[@"session"] isKindOfClass:NSNumber.class]) _scriptSession = start[@"session"];
         [self scheduleTouchScript];
