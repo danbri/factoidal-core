@@ -1545,6 +1545,32 @@ laptop are on same network now".
   before the Linux picture compare when its report says that the picture is not checked; the app default
   does not change before the compare passes.
 
+Owner, 2026-12-03, verbatim, after that result: "Seems like layers or some successor should be default
+except when memory or gpu constrained".
+
+- Compositor layers, or the path that replaces them, are the default frame path of BubblePopView. The plain
+  path is for a device that is short of memory or whose GPU refuses the work. This replaces "the default
+  stays the plain path" of the result above.
+- Coordinator's reading, not the owner's words: (a) the default changes in phone build 9, after the picture
+  compare on Linux passes: a wrong picture is a defect, not a memory or GPU limit. The footprint that is
+  not explained no longer holds the default; it stays an open item with a budget. (b) "Constrained" is
+  decided in Lean from limits that the host gives in the request (memory available to the process, a
+  memory warning, largest texture, Low Power Mode, thermal state). A refused raster gives one plain frame;
+  it never turns layers off for the session. (c) `-BubblePopLayers 0` keeps the plain path for comparison
+  runs. Tracking: https://github.com/danbri/factoidal-core/issues/1383 (compositor layers on the GPU).
+
+Owner, the same message, verbatim: "Are we doing all the lean build caching that we can? Lake etc tooling i
+mean" and "Are devtools helping us with timings?"
+
+- Build caches: the answer was "no". What is in use, what is not, the measured split of a full build and
+  the CI check that needs a compile: `docs/designissues/2026-12-03-lean-build-caching.md`; tracking
+  https://github.com/danbri/factoidal-core/issues/1390 (lab build compiles all lab modules each build).
+- Debugging tools: the answer was "partly". Until that message every phone number came from the app's own
+  one-second records. The first uses of the remote debugging work on the phone (a scripted tap, the window
+  picture copied from the phone) are in section 9.18 of the frame path record. A timeline for each frame on
+  the phone is not built: https://github.com/danbri/factoidal-core/issues/1386 (BubblePopView: remote
+  debugging and automation), stage 0.
+
 ### Foafnaut on iOS and iPadOS is a major goal; mobile needs fluid motion (owner, 2026-12-03)
 
 Owner, 2026-12-03, verbatim, to the question whether the whole Foafnaut browser on iOS (tabs,
