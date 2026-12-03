@@ -1,0 +1,268 @@
+# BubblePopView frame path: read of every call, measurements, and plan
+
+Status: review and measurements, 2026-12-03. Fixes are tracked in section 7.
+Owner request, 2026-12-03, verbatim: "Reread every call and the entire drawing and gpu code
+path, with a view to perf and optimisation and to verify assumptions, check suspicions etc."
+Goal (owner, earlier): "webxr-speeds ie 60-90hz without breaking a sweat" for the Foafnaut
+ident page on the iPhone, with our own engine.
+
+Tracking: https://github.com/danbri/factoidal-core/issues/1337 (iOS host and BubblePopView).
+
+## 1. The path of one frame
+
+All of this runs on the main thread of the app, once for each display refresh.
+
+1. `CADisplayLink` calls `drawFrame` (`tools/ios/BubblePopView.m`).
+2. `updatePresentationAt`: when the clock reaches `nextWake`, a script turn
+   (`scriptSession`, action `presentation`). The reply gives the `animated` list (CSS values
+   as text) and the `commands` list.
+3. `bpk_view_render` (`tools/ios/view-host/src/lib.rs`): the request is written as JSON
+   (6.3 KB for the ident page) and given to the engine with the full document text (38 KB).
+4. `web_session_call_bin` (C, `labs/demos/foafnaut/web_render_shim.c`), then
+   `WebDocument.answerWith` (Lean, `labs/demos/foafnaut/WebDocument.lean`):
+   - JSON parse of the request; lookup of the layout by `LayoutKey` (compares the document
+     text and the request);
+   - `WebPaint.slotKey`: the animated values are taken out of the layout key;
+   - `WebPaint.state` and `Engine.paint` (`WebPaint.patch`): the values are put on the kept
+     layout's scene;
+   - the host sends no `shell` and no `layers`, so the engine uses `plainArtifact`:
+     `WebPaint.cull`, `WebRenderSVG.toScene`, `NativeSVG.Scene.make` (lower the tree, then
+     `compilePrimitive` for each primitive: curve flatten, stroke pieces),
+     `Scene.jsonWith` (data bytes, tile lists, head JSON).
+5. The answer packet: a head JSON (24 KB, of which the WGSL text is 22 KB), the scene rows
+   (binary32) and the tile words.
+6. `decode_packet` (serde_json), `scene_from_frame` (two copies), then `gpu.present`
+   (`labs/demos/foafnaut/native-desktop/src/gpu.rs`): a scan of every float, a plan lookup,
+   an error scope, two `queue.write_buffer` calls with the full data, one draw of a
+   full-screen triangle, `PresentMode::Fifo`.
+7. The fragment shader (`sceneShader` in `labs/demos/foafnaut/SVG.lean`): for each pixel, 4
+   samples; for each sample, a loop over every primitive that the pixel's 32 px tile lists,
+   in paint order. A pixel whose 4 samples differ takes 12 more samples when the scene has at
+   most 65,536 rows.
+
+## 2. Method
+
+Machine: Linux cloud VM, 4 vCPU. Engine: `libweb-render.so` of `main` 87878179. Page:
+`tools/ios/pages/foafnaut-ident-cut-paper.html`. Size: 1206 x 2334 pixels (402 x 778 points at
+scale 3, the iPhone view inside the safe area).
+
+- `python3 tools/ios/replay-frame-loop.py --lib LIB --html PAGE --points 402x778 --scale 3
+  --frames 240 --step 50 --record REC` gives the time of each call and the scene sizes.
+- A render-only loop sends the recorded requests again with no script turn.
+- `valgrind --tool=callgrind --instr-atstart=no`, with instrumentation turned on by
+  `callgrind_control -i on` after the warm-up, counts the instructions of 8 calls.
+- A reader of the packet counts the primitives, the rows of each kind and the items in each
+  tile.
+
+The phone numbers are from the build of 2026-12-03 05:22 (console frame records).
+
+## 3. Measurements
+
+Linux, per frame of the story:
+
+- Script turn (`presentation`): median 89 ms, 716 M instructions.
+- Render call: median 27 to 31 ms in the render-only loop (42 ms in the full loop), 350 M
+  instructions. Layout changes give single calls of 200 to 425 ms.
+- The same request sent again and again still costs 29 ms: the plain path keeps no answer
+  when paint values are present.
+- Scene: 90 primitives (58 paths, 22 circles, 10 rectangles). Data 0.3 to 2.16 MB, tiles
+  0.4 to 1.3 MB. Items in a tile: mean 5 to 10, 90th percentile 10 to 18, most 25.
+
+Phone: script turn 70 to 78 ms, render call 57 to 62 ms (this includes the wait for the
+drawable), 7 frames per second. With an empty animation list and no script turn the app showed
+30 frames per second.
+
+Where the 350 M instructions of one render call go (inclusive shares; they overlap where
+one row contains another):
+
+- `compilePrimitive` 34.5%: curve flatten 26.5%, stroke pieces (`NativeSVGStroke.retain`) 7.9%.
+- `Scene.jsonWith` 24.8%: data bytes (`float32BytesFast`) 12.7%, tile words and the rest 12%.
+- Tile listing on the task threads (`Primitive.tileListing`) 21%: `edgeBands` 16%.
+- `WebPaint.slotKey` 9.9%: each animated transform is parsed from text in every frame; the
+  matrix is then written as text (`toTextPrecise` 3.9%) and parsed again by the SVG reader
+  (`transformList` 3.3%).
+- `WebPaint.state` 3.3 to 7%, `WebPaint.cull` 5.6%, `DisplayNode.lowerTR` 4.9%.
+- Memory: `lean_dec_ref_cold` 6.9%, `mi_free` 5%, `lean_byte_array_push` 11.8% (one call for
+  each byte of the data).
+- Request JSON parse 1.8%; quoting of the WGSL text for the head 1.5%.
+
+Where the 716 M instructions of one script turn go: `Animation.Effect.propertyKeyframes`
+39% and `CSS.restyleWith` 49% (they overlap). Each turn matches every keyframe value against
+the CSS value grammar again (`CssValues.matchG`), and computes the style of each animated
+element again.
+
+## 4. Findings
+
+Each finding says what was verified and how.
+
+### 4.1 Four invisible ellipses are most of each frame's data (verified)
+
+The four ripple ellipses of the page (`.rip`: no fill, stroke width 3, `opacity:0` outside
+their 2 s animation) are compiled in every frame. Each becomes a path of arcs with stroke
+pieces. During the zoom of the story ("the view dives through its eye", scale about 166) each
+one is flattened into 2,049 edges and 6,144 stroke pieces, 32,779 rows. They are then off the
+screen and have opacity 0.
+
+- At 7.5 s the four ellipses are 16,428 of 21,287 rows (77%). At 10.5 s they are 131,116 of
+  134,363 rows (97%), and the data is 2.16 MB.
+- Test: the same page without the four elements. Render call 13.6 to 14.8 ms (from 27 to 31).
+  Data 62 KB (from 2.16 MB). Tiles 326 KB (from 850 KB).
+- The engine has a cull (`WebPaint.cull`), but it only replaces an off-canvas quadratic or
+  cubic segment by a line. It does not handle arcs, a primitive that is wholly off the canvas,
+  or a primitive with opacity 0.
+- An off-canvas primitive is also listed in the tiles at the edge of the grid
+  (`Primitive.tileListing` clamps the tile index), so the shader tests it there.
+- With more than 65,536 rows the shader takes 4 samples on edge pixels in place of 16
+  (`pixelSampleRefineRowLimit`). So the invisible ellipses also lower the edge quality of the
+  zoom frames.
+
+Rule to add: a primitive whose effective opacity is 0, or which an enclosing opacity scope of
+0 hides, or whose paint box does not meet the canvas, paints no pixel. The engine must not
+flatten it, make its stroke pieces, write its rows or list it in a tile. The blend of the
+shader with opacity 0 is `rgb = element*0 + rgb*1`, so the picture does not change.
+
+### 4.2 Lean core: every Nat to Float conversion parses a 16-digit literal (verified)
+
+`Float.ofScientific` of Lean 4.33.1 (`Init/Data/OfScientific.lean`) starts with the test
+`m < 2 ^ 53`. The compiled code of the toolchain's `libInit.a` makes the number 2^53 by a call
+of `lean_cstr_to_nat("9007199254740992")` in every call (disassembly of `l_Float_ofScientific`:
+`lea` of the string, then `call lean_cstr_to_nat`, at offsets +15 and +22). `Float.ofNat`,
+`Nat.toFloat` and `Float.ofInt` all go through it.
+
+With the big-number code of our runtime (no GMP) one call costs about 4,900 instructions:
+an allocation, then 16 multiply and 16 add steps. One render call makes 18,074 such calls:
+88 M instructions, 25.3% of the call. Most come from the arc loop of
+`NativeSVGCurves.flattenArcInto` (`Float.ofNat (index+1)/Float.ofNat pieces`). A script turn
+spends 2.3% there; the audio bench 0.4%.
+
+This is a defect in third-party code (Lean 4 core, version 4.33.1). Per the owner's rule of
+2026-11-25 it is recorded here and reported to the owner, and not reported upstream by a
+session. Local workaround: a fast path in `lean_cstr_to_nat` of the runtime that we build
+(`labs/demos/foafnaut/build-leanrt-no-gmp.sh`, `formal/lean4/Wasm/build-wasm.sh`, the iOS
+runtime scripts): a decimal text of at most 18 digits is read as a 64-bit number with no big
+number arithmetic.
+
+### 4.3 The iOS host uses the path that keeps nothing (verified)
+
+The desktop host sends `shell` and `layers:true`; the engine then keeps the compile of each
+primitive between frames (`NativeSVG.compileRetained`, `WebPaint.retainedAnswer`). The iOS host
+sends neither, so `plainArtifact` compiles every primitive in every frame. The retained path
+needs a `shell` value (the browser chrome), which a page view does not have.
+
+The retained path keeps a moved primitive's flattened curves only when the linear part of
+its transform is the same (`LeafKey.movedOf`): a translation. A rotation or a scale compiles
+the primitive again. The shader already applies an affine for each record, so the flattened
+geometry is valid under any transform that keeps the flatness bound.
+
+### 4.4 The shader tests every listed item for every sample (verified by reading)
+
+- No skip of items hidden by an opaque item above them, and no early exit.
+- 4 samples for each device pixel at scale 3 (2.8 M pixels), 16 on edge pixels.
+- The ident page uses group opacity, so it gets the grouped shader. That shader declares
+  arrays of 65 `vec4f`, 64 `u32` and 64 `f32` in each sample call (`gpuOpacityDepth` = 64).
+  The page's nesting depth is small.
+- The curve flatness tolerance is 1/64 device pixel (`NativeSVGCurves.flatten`, default
+  0.015625), measured after the full transform. The test is also 2 times stricter than the
+  true deviation of a quadratic. At 460 pixels per inch this gives many edges and stroke
+  pieces for each curve.
+
+The GPU time on the phone is not measured apart from the Lean time. One observation bounds
+it: with an unchanged scene and no script turn the phone showed 30 frames per second. The
+Lean call returns a kept answer then, so the GPU pass (or the wait for it) takes more than one
+60 Hz refresh. This must be measured directly before any shader change is chosen.
+
+### 4.5 Build flags of the phone engine (verified in the build scripts)
+
+Lean core (`Init`, `Std`) is compiled for the phone at `-O1`, the engine C at `-O2`, the
+runtime at `-O2`. The Linux library uses the toolchain's core at `-O3` and the engine at `-O3`.
+The effect on the phone is not measured yet.
+
+### 4.6 Smaller items (verified by reading; cost from the profile where given)
+
+- The head JSON carries the WGSL text in every frame (22 KB); the engine quotes it again in
+  every frame (1.5%); the host parses it and compares it with the kept text.
+- `Engine.paint` keys its cache by a text of all values (`paintKey`); it never hits while
+  values change.
+- `WebPaint.patch` finds each shape with a linear search (`shapes.find?`).
+- `LayoutKey` compares the document text and the request JSON in every frame.
+- `gpu.present` scans every float for `is_finite`, and pushes and pops an error scope with
+  `pollster::block_on` in every frame.
+- The `CADisplayLink` has no `preferredFrameRateRange`, and the app's Info.plist has no
+  `CADisableMinimumFrameDurationOnPhone`: the app cannot go above 60 Hz.
+- Script turn, render and GPU calls all run on the main thread. A touch turn takes 170 to
+  230 ms on the phone.
+
+### 4.7 Assumptions that were wrong
+
+- "The head JSON is a large cost." It is 24 KB; the parse is small against the other costs.
+- "The data upload is small." It was 2.16 MB in each frame, because of finding 4.1.
+
+## 5. Sound (found in the same pass)
+
+The causes of no sound on the phone are in the engine, not in the page or the touch path:
+
+1. `ConvolverNode` is not on `main`; `createConvolver` throws inside a promise callback, and
+   the engine does not report an unhandled rejection in the turn's `errors`.
+2. The audio render thread computes the whole render plan again for each graph operation
+   (`RenderSide.applyOp`), and `mutedIds` computes `mutedNodes` again for each node. Time from
+   the batch to the first sound: 35 nodes 0.16 s, 67 nodes 1.56 s, 83 nodes 3.41 s. The ident
+   score has 769 nodes.
+3. The script clock charges 500 steps per millisecond; the measured rate is about 7,300 to
+   8,000. The turn that builds the score (5.3 M steps) moves the page clock by about 10 s.
+
+The owner decided on 2026-12-03 that our own app starts audio with no tap (CLAUDE.md, "Our
+own app: audio with no tap").
+
+## 6. Design: animated transforms on the GPU
+
+Question from the owner, 2026-12-03: can animation values be computed ahead and kept in GPU
+buffers, with compute shaders where useful?
+
+What the code allows:
+
+- Each record already has an affine and an opacity that the shader reads. A changed transform
+  needs new values in 2 rows and 1 opacity field of that record. The edges and stroke pieces
+  are in the primitive's own space.
+- The tile lists depend on the transform (which tiles a primitive touches, and which edges
+  meet each row band of a tile in the primitive's own space).
+
+Steps, each measured before the next:
+
+1. The render computes compositor values (transform, opacity) from the timeline time, with
+   no script turn (branch `wip/css-compositor`).
+2. Keep the compiled geometry of a primitive under any affine that keeps the flatness bound.
+   For flattening at screen map L with tolerance t, the result holds for a screen map L' when
+   `norm(L' * inverse(L)) * t` is within the tolerance allowed. This is a statement over the
+   reals that Lean can prove once; the float code keeps its padding and a differential test.
+3. For a primitive whose transform is animated, list it in the tiles of the box that it
+   sweeps in a time window, computed away from the main thread. In each frame write only the
+   affine and opacity rows.
+4. Then evaluate the keyframe values in a compute shader from a buffer of keyframes, so that
+   a frame needs only the time value from the CPU.
+
+Step 4 is of use only after steps 1 to 3: today the cost is the compile and the tile lists,
+not the evaluation of the values.
+
+## 7. Plan, in order of measured gain
+
+1. Skip invisible primitives (finding 4.1). Expected: render call 29 ms to 14 ms on Linux,
+   data 2.16 MB to 62 KB. Branch `wip/cull-invisible`.
+2. Fast path for `lean_cstr_to_nat` (finding 4.2). Expected: up to 25% of the render call
+   where arcs are flattened; a gain in every Nat to Float conversion of the engine. Branch
+   `wip/cstr-to-nat-fast`.
+3. No script turn for CSS transform and opacity animations (branch `wip/css-compositor`,
+   in work). Removes 70 to 89 ms from each frame of this page.
+4. Phone build with these three, with the render time split in the frame record (Lean call,
+   decode and upload, wait for the drawable, submit) and the GPU time, with Lean core and the
+   engine at `-O3`, and with `preferredFrameRateRange` and the Info.plist key.
+5. Keep the compile between frames on the plain path (finding 4.3), with reuse under any
+   affine within the flatness bound (section 6, step 2), and write animated values as numbers,
+   not text (the 9.9% of `slotKey`).
+6. GPU work, chosen from the phone's GPU time: group stack depth from the scene's real
+   nesting; drop items that an opaque item covers in a whole tile; one sample in a tile that
+   no edge crosses; render scale and sample count as a setting for dense screens; flatness
+   tolerance.
+7. Script turns away from the main thread; keyframes parsed once for each effect (39% of a
+   turn); audio clock as in `docs/designissues/2026-12-02-audio-animation-clock.md`.
+
+Each step reports its number before and after, on Linux and on the phone.

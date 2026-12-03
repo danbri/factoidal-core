@@ -128,6 +128,19 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
    the window snapshot that the app writes to `Documents/window.png` (copy it with
    `xcrun devicectl device copy from --domain-type appDataContainer`).
 
+## Speed work
+
+Read [`docs/designissues/2026-12-03-bubblepopview-frame-path.md`](../../docs/designissues/2026-12-03-bubblepopview-frame-path.md) first: the path of one frame call by call, where the time goes, and the plan in order of measured gain. The engine's share of a frame is measured on Linux with no Xcode:
+
+```sh
+python3 tools/ios/replay-frame-loop.py --lib LIB --html PAGE --points 402x778 --scale 3 --frames 240 --step 50 --record REC
+python3 tools/ios/perf/render-loop.py LIB REC 200 230 8          # time of a render call, packet sizes
+python3 tools/ios/perf/scene-stats.py LIB REC 150 210            # primitives, rows by kind, items in a tile
+tools/ios/perf/callgrind-render.sh LIB REC 205 215 8 OUTDIR      # instructions of 8 render calls
+```
+
+Traps of that record: a shape with `opacity:0` or off the canvas was still compiled and sent in every frame (finding 4.1); every Nat to Float conversion of Lean 4.33.1 parses a 16-digit literal (finding 4.2); the phone's "render ms" includes the wait for the drawable.
+
 ## Evidence record
 
 See [`docs/20261201-ios-bubblepopview.md`](../../docs/20261201-ios-bubblepopview.md) for the dated build record and limits. It is linked to [core issue 1337](https://github.com/danbri/factoidal-core/issues/1337). No browser rendering, touch handling, network request or physical-device browser session has been verified yet.
