@@ -31,6 +31,15 @@ ran in the tick, or `animated` or `commands` changed (the idle rule of branch
 (`compositorValues`). The summary counts render calls, skipped ticks, ticks with no display link,
 and the ticks whose values differ from those of the last drawn frame (a change the host would not
 show); the exit code is 1 when there is one.
+
+`--frame-work` sorts each render call into a class by the engine's own counts of that call (op
+`frameWork`, reset before and after the call): `layout` (a new layout: cascade, layout, scene and
+compile), `paint` (a kept layout and a new scene from `WebPaint.patch`: the compositor's path), or
+`same` (a kept layout and the scene of the frame before). Each frame line gets `class`, `work` (the
+counts), `cpuMs` (process CPU time of the call, engine threads included) and `changed` (the animated
+properties whose value differs from the last drawn frame, with the count of elements; an item that
+is new counts as changed, an item that is gone does not). The summary gives the calls, CPU median
+and p95 of each class, and the calls above 3 times the median CPU with the properties that changed.
 """
 import argparse
 import ctypes
@@ -116,6 +125,9 @@ def main():
                     help="a JSON list, for each frame, of ms to take from the frame's clock for its "
                          "timelineMs (with --compositor yes): to compare with a recording whose turns "
                          "drew their values at the last animation frame, not at the frame's clock")
+    ap.add_argument("--frame-work", action="store_true",
+                    help="sort each render call into layout, paint or same by the engine's frameWork "
+                         "counts of that call, with its CPU time and the properties that changed (see above)")
     args = ap.parse_args()
     if args.compare:
         return compare(*args.compare)
@@ -165,6 +177,7 @@ def main():
 
     frames = []
     recorded = []
+    drawn_values = {}
     plan_key = None
     for index in range(args.frames):
         frame_start = time.perf_counter()
@@ -238,7 +251,21 @@ def main():
             for k, data in enumerate(raw):
                 with open(f"{args.pixels}/{index:04d}.{k}.bin", "wb") as f:
                     f.write(data)
+        if args.frame_work:
+            query(lib, session, b"", {"op": "frameWork", "reset": True}, width, height)
+            cpu_start = time.process_time()
         header, sections, render_ms = render(lib, session, document, request, width, height)
+        if args.frame_work:
+            cpu_ms = (time.process_time() - cpu_start) * 1e3
+            call_work, _ = query(lib, session, b"", {"op": "frameWork", "reset": True}, width, height)
+            values = composited["animated"] if composited is not None and "animated" in composited \
+                else (animated or [])
+            now_values = {(v[0], v[1]): v[2] for v in values}
+            changed = {}
+            for k, v in now_values.items():
+                if drawn_values.get(k) != v:
+                    changed[k[1]] = changed.get(k[1], 0) + 1
+            drawn_values = now_values
         if first_presented is None and "dataSection" in header:
             first_presented = time.perf_counter()
         data_bytes = sections[header["dataSection"]] if "dataSection" in header else 0
@@ -262,6 +289,9 @@ def main():
             "nativeAnimation": header.get("nativeAnimation"),
             "compositorNextMs": header.get("compositorNextMs"), "error": header.get("error"),
         }
+        if args.frame_work:
+            record.update({"class": frame_class(call_work), "cpuMs": round(cpu_ms, 3), "work": call_work,
+                           "changed": changed})
         if phone:
             last_native = header.get("nativeAnimation") is True
             last_inputs = inputs
@@ -272,8 +302,11 @@ def main():
         if header.get("error") and index == 0:
             break
 
-    # the render's layouts and kept layouts over the run (op `frameWork`)
+    # the render's layouts and kept layouts over the run (op `frameWork`; with --frame-work the
+    # counts were reset at each call, so the sums of the frames' counts)
     work, _ = query(lib, session, b"", {"op": "frameWork"}, width, height)
+    if args.frame_work:
+        work = {k: sum((f.get("work") or {}).get(k, 0) for f in frames) for k in ("layouts", "kept")}
     lib.web_session_free(session)
     if args.record:
         with open(args.record, "w") as f:
@@ -289,12 +322,53 @@ def main():
           f"presentation turns {sum(1 for f in frames if f['presentationMs'] > 0)}; "
           f"render layouts {(work or {}).get('layouts')}, kept {(work or {}).get('kept')}",
           file=sys.stderr)
+    if args.frame_work:
+        frame_work_summary(steady)
     if phone:
         print(f"host rule phone: ticks {args.frames}, render calls {len(frames)}, skipped ticks "
               f"{ticks_skipped}, ticks with no display link {ticks_stopped}, ticks whose values differ "
               f"from the last drawn frame {len(missed)}{' ' + str(missed[:10]) if missed else ''}",
               file=sys.stderr)
         return 1 if missed else 0
+
+
+def frame_class(work):
+    """The class of one render call from its `frameWork` counts (see the module doc)."""
+    work = work or {}
+    if work.get("layouts", 0) > 0:
+        return "layout"
+    if work.get("paintOnly", 0) > 0:
+        return "paint"
+    if work.get("kept", 0) > 0:
+        return "same"
+    return "other"
+
+
+def frame_work_summary(frames):
+    """Standard error: for each class, the calls and the CPU median and p95; then the calls above
+    3 times the median CPU of all calls, with their classes and the properties that changed."""
+    if not frames:
+        return
+    by = {}
+    for f in frames:
+        by.setdefault(f["class"], []).append(f)
+    for name in ("layout", "paint", "same", "other"):
+        fs = by.get(name)
+        if not fs:
+            continue
+        cpu = sorted(f["cpuMs"] for f in fs)
+        print(f"class {name}: {len(fs)} calls, cpu median {statistics.median(cpu):.1f} ms, "
+              f"p95 {cpu[int(0.95 * (len(cpu) - 1))]:.1f} ms, max {cpu[-1]:.1f} ms", file=sys.stderr)
+    limit = 3 * statistics.median(f["cpuMs"] for f in frames)
+    slow = [f for f in frames if f["cpuMs"] > limit]
+    causes, classes = {}, {}
+    for f in slow:
+        key = "+".join(sorted(f["changed"])) or "none"
+        causes[key] = causes.get(key, 0) + 1
+        classes[f["class"]] = classes.get(f["class"], 0) + 1
+    print(f"calls above 3 x median cpu ({limit:.1f} ms): {len(slow)}; classes {classes}; "
+          f"properties changed {causes}; animation times (ms) {[f['animationTime'] for f in slow[:40]]}"
+          f"{' ...' if len(slow) > 40 else ''}", file=sys.stderr)
 
 
 def render_raw(lib, session, html, request, w, h):
