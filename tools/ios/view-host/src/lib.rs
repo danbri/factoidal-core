@@ -67,11 +67,22 @@ impl Engine {
 }
 }
 
+/// The number of values that `bpk_view_timing` can write.
+const TIMING_VALUES: usize = 19;
+
 struct ViewHost {
     session: *mut c_void,
     first_presentation: Option<Instant>,
     gpu: Option<gpu::Gpu<'static>>,
     last_error: Option<String>,
+    /// The time split of the last `bpk_view_render` call, in the order of `bpk_view_timing`.
+    timing: [f64; TIMING_VALUES],
+    /// The test-only shader change set by `bpk_view_set_shader_test`; None for the product.
+    shader_test: Option<gpu::ShaderTest>,
+}
+
+fn ms_since(start: Instant) -> f64 {
+    start.elapsed().as_secs_f64() * 1000.0
 }
 
 unsafe extern "C" {
@@ -106,6 +117,8 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         first_presentation: None,
         gpu: None,
         last_error: None,
+        timing: [0.0; TIMING_VALUES],
+        shader_test: None,
     }))
 }
 
@@ -193,6 +206,7 @@ unsafe fn render_frame(
     height: u32,
     animating: *mut u8,
 ) -> Result<bool> {
+    view.timing = [0.0; TIMING_VALUES];
     if layer.is_null() || html.is_null() || request.is_null() || width == 0 || height == 0 {
         return Err("invalid iOS frame arguments".into());
     }
@@ -205,36 +219,51 @@ unsafe fn render_frame(
     }
 
     let mut length = 0u32;
+    let engine_start = Instant::now();
     let pointer = unsafe { web_session_call_bin(view.session, html, request, width, height, &mut length) };
+    view.timing[0] = ms_since(engine_start);
     let packet = NonNull::new(pointer).ok_or("Lean returned no frame packet")?;
     let packet_pointer = packet.as_ptr();
     let packet = unsafe { std::slice::from_raw_parts(packet_pointer, length as usize) };
     let result = (|| {
+        let decode_start = Instant::now();
         let (header, sections) = decode_packet(packet)?;
         if let Some(out) = unsafe { animating.as_mut() } {
             *out = u8::from(header["nativeAnimation"].as_bool().unwrap_or(false));
         }
         let scene = scene_from_frame(&header, &sections)?;
+        view.timing[1] = ms_since(decode_start);
         let engine = engine::Engine;
-        view.gpu.as_mut().ok_or("iOS GPU was not created")?.present(&engine, scene)
+        let gpu = view.gpu.as_mut().ok_or("iOS GPU was not created")?;
+        gpu.shader_test = view.shader_test;
+        let presented = gpu.present(&engine, scene);
+        let split = gpu.last_timing;
+        set_gpu_timing(&mut view.timing, &split);
+        presented
     })();
     unsafe { web_render_free(packet_pointer.cast()) };
     result
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn bpk_view_render(
-    view: &mut ViewHost,
-    layer: *mut c_void,
-    html: *const c_char,
-    request: *const c_char,
-    width: u32,
-    height: u32,
-    animating: *mut u8,
-) -> i32 {
-    match catch_unwind(AssertUnwindSafe(|| unsafe {
-        render_frame(view, layer, html, request, width, height, animating)
-    })) {
+/// Writes the GPU stages of `split` to `timing[2..]` (all but engine and decode).
+fn set_gpu_timing(timing: &mut [f64; TIMING_VALUES], split: &gpu::FrameTiming) {
+    // The array type has TIMING_VALUES entries, so a missing or extra value is a
+    // compile error, not a short copy.
+    let stages: [f64; TIMING_VALUES - 2] = [
+        split.plan_ms, split.upload_ms, split.acquire_ms, split.encode_ms,
+        split.submit_ms, split.present_ms, split.data_bytes, split.tile_bytes,
+        split.gpu_pass_ms, split.gpu_pass_chosen, split.gpu_pass_samples,
+        split.gpu_pass_rejects, split.gpu_pass_map_failures,
+        split.gpu_pass_reject_zero, split.gpu_pass_reject_max, split.gpu_pass_reject_order,
+        split.gpu_pass_order_ms,
+    ];
+    timing[2..].copy_from_slice(&stages);
+}
+
+/// Reports a frame result once per distinct message (`last_error`) and maps it to the
+/// return value of `bpk_view_render` and `bpk_view_redraw`.
+fn frame_status(view: &mut ViewHost, outcome: std::thread::Result<Result<bool>>) -> i32 {
+    match outcome {
         Ok(Ok(true)) => { view.last_error = None; 1 },
         Ok(Ok(false)) => { view.last_error = None; 0 },
         Ok(Err(error)) => {
@@ -253,6 +282,102 @@ unsafe extern "C" fn bpk_view_render(
             -1
         },
     }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_render(
+    view: &mut ViewHost,
+    layer: *mut c_void,
+    html: *const c_char,
+    request: *const c_char,
+    width: u32,
+    height: u32,
+    animating: *mut u8,
+) -> i32 {
+    let outcome = catch_unwind(AssertUnwindSafe(|| unsafe {
+        render_frame(view, layer, html, request, width, height, animating)
+    }));
+    frame_status(view, outcome)
+}
+
+/// Test only (`-BubblePopGpuLoop`): draws the last scene of `bpk_view_render` again from
+/// the GPU buffers, pipeline and bind group that the host holds, and presents it
+/// (`gpu::Gpu::redraw`). No engine call and no upload. Returns 1 when a frame was presented,
+/// 0 when the surface gave no drawable (outdated, occluded, timeout), -1 on an error (no
+/// scene drawn yet included). `bpk_view_timing` then gives engine 0, decode 0, upload 0 and
+/// the measured plan (error scope only), acquire, encode, submit and present times.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_redraw(view: &mut ViewHost) -> i32 {
+    view.timing = [0.0; TIMING_VALUES];
+    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<bool> {
+        let gpu = view.gpu.as_mut().ok_or("no scene to redraw")?;
+        gpu.shader_test = view.shader_test;
+        let presented = gpu.redraw();
+        let split = gpu.last_timing;
+        set_gpu_timing(&mut view.timing, &split);
+        presented
+    }));
+    frame_status(view, outcome)
+}
+
+/// Writes the time split of the last bpk_view_render or bpk_view_redraw call, in milliseconds,
+/// in this order:
+/// engine, decode, plan, upload, acquire, encode, submit, present, dataBytes, tileBytes, gpuPass,
+/// gpuPassChosen, gpuPassSamples, gpuPassRejects, gpuPassMapFailures, gpuPassRejectZero,
+/// gpuPassRejectMax, gpuPassRejectOrder, gpuPassOrderMs.
+/// dataBytes and tileBytes are byte counts, not milliseconds. A stage that the call did not reach
+/// is 0. gpuPassOrderMs is begin minus end (ms) of the last sample rejected for end before begin,
+/// or 0 (`gpu::order_ms`). gpuPass is the GPU time of the render pass of the last valid sample, or -1
+/// (`gpu::FrameTiming::gpu_pass_ms`). gpuPassChosen to gpuPassRejectOrder are counts since start
+/// (`gpu::PassTimerCounts`); gpuPassRejects is the sum of
+/// gpuPassRejectZero, gpuPassRejectMax and gpuPassRejectOrder.
+/// The stages are defined on `gpu::FrameTiming`; engine is `web_session_call_bin`, decode is
+/// `decode_packet` and `scene_from_frame`. Returns the number of values written: the smaller of
+/// `count` and the number of values this library has, or 0 when `out` is null.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_timing(view: &ViewHost, out: *mut f64, count: u32) -> u32 {
+    if out.is_null() {
+        return 0;
+    }
+    let written = (count as usize).min(TIMING_VALUES);
+    // SAFETY: the caller gives `count` writable f64 values at `out`; `written <= count`.
+    unsafe { std::ptr::copy_nonoverlapping(view.timing.as_ptr(), out, written) };
+    written as u32
+}
+
+/// Test only: sets the shader change `name` (`gpu::ShaderTest`: flat, tile-only, arrays-only,
+/// depth8, one-sample) for the frames that follow. Returns 1 when the name is known, 0 when it
+/// is not known or not UTF-8 (no change is set), and -1 when `name` is null. Call it before the
+/// first frame: the shader is changed when the pipeline is made.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_shader_test(view: &mut ViewHost, name: *const c_char) -> i32 {
+    if name.is_null() {
+        return -1;
+    }
+    let name = unsafe { std::ffi::CStr::from_ptr(name) };
+    view.shader_test = name.to_str().ok().and_then(gpu::ShaderTest::from_name);
+    i32::from(view.shader_test.is_some())
+}
+
+/// Test only: the result of the shader change on the last shader made. Returns 1 when the change
+/// was applied, 0 when the text was not found (the normal shader runs), and -1 when no change is
+/// set or no shader is made yet. Writes the note (applied) or the reason (not applied) as a
+/// NUL-terminated string of at most `capacity` bytes to `text`, when `text` is not null and
+/// `capacity` is not 0.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_shader_test(view: &ViewHost, text: *mut c_char, capacity: u32) -> i32 {
+    let Some((applied, note)) = view.gpu.as_ref().and_then(|gpu| gpu.shader_test_result) else {
+        return -1;
+    };
+    if !text.is_null() && capacity > 0 {
+        let length = note.len().min(capacity as usize - 1);
+        // SAFETY: the caller gives `capacity` writable bytes at `text`; `length + 1 <= capacity`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(note.as_ptr().cast::<c_char>(), text, length);
+            *text.add(length) = 0;
+        }
+    }
+    i32::from(applied)
 }
 
 #[unsafe(no_mangle)]

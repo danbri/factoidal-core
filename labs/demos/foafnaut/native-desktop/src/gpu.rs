@@ -1,5 +1,8 @@
 use serde::Deserialize;
 use std::num::NonZeroU64;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::Instant;
 
 // The scene words go to the GPU as raw bytes; the WGSL reads them as little-endian.
 #[cfg(not(target_endian = "little"))]
@@ -129,6 +132,453 @@ struct CompiledPipeline {
     handle: wgpu::RenderPipeline,
 }
 
+/// The time split of the last `Gpu::present` call, in milliseconds, and the
+/// bytes it wrote. A stage that the call did not reach (an early return, for
+/// example an outdated surface) stays 0.
+///
+/// - `plan_ms`: the scene check (`is_finite` over every data word), the plan
+///   lookup or the engine call that makes a new plan, the surface configure and
+///   pipeline creation when they run, and the pop of the validation error scope
+///   at the end (`pollster::block_on`, which waits for the device).
+/// - `upload_ms`: buffer growth (`keep_buffer`), the two `queue.write_buffer`
+///   calls and bind group creation when it runs.
+/// - `acquire_ms`: `surface.get_current_texture()`. On Metal this waits for a
+///   free drawable, so it holds the wait for the display.
+/// - `encode_ms`: the texture view, the command encoder and the plan's commands,
+///   without the time of submit and present.
+/// - `submit_ms`: `queue.submit`.
+/// - `present_ms`: `texture.present()`.
+/// - `data_bytes`, `tile_bytes`: the bytes of the two `write_buffer` calls.
+/// - `gpu_pass_ms`: GPU time of the render pass, from two timestamp queries, of the
+///   last valid sample (at most one frame each `PASS_TIMER_PERIOD`, read back
+///   without a wait some frames later); -1 when the device has no timestamp
+///   queries, the timer is off, or no valid sample has been read yet.
+/// - `gpu_pass_chosen`, `gpu_pass_samples`, `gpu_pass_rejects`,
+///   `gpu_pass_map_failures`, `gpu_pass_reject_zero`, `gpu_pass_reject_max`,
+///   `gpu_pass_reject_order`: the `PassTimerCounts` since the timer was made
+///   (0 when there is no timer).
+/// - `gpu_pass_order_ms`: begin minus end, in ms, of the last pair rejected with
+///   `PassReject::Order` (`PassTimer::last_order_ms`); 0 when there is none.
+///
+/// No path skips the upload: both buffers are written on every drawn frame.
+#[derive(Clone, Copy, Default)]
+pub struct FrameTiming {
+    pub plan_ms: f64,
+    pub upload_ms: f64,
+    pub acquire_ms: f64,
+    pub encode_ms: f64,
+    pub submit_ms: f64,
+    pub present_ms: f64,
+    pub data_bytes: f64,
+    pub tile_bytes: f64,
+    pub gpu_pass_ms: f64,
+    pub gpu_pass_chosen: f64,
+    pub gpu_pass_samples: f64,
+    pub gpu_pass_rejects: f64,
+    pub gpu_pass_map_failures: f64,
+    pub gpu_pass_reject_zero: f64,
+    pub gpu_pass_reject_max: f64,
+    pub gpu_pass_reject_order: f64,
+    pub gpu_pass_order_ms: f64,
+}
+
+impl FrameTiming {
+    fn with_timer(mut self, timer: Option<&PassTimer>) -> Self {
+        self.gpu_pass_ms = timer.map_or(-1.0, |timer| timer.last_ms);
+        let counts = timer.map(|timer| timer.counts).unwrap_or_default();
+        self.gpu_pass_chosen = counts.chosen as f64;
+        self.gpu_pass_samples = counts.samples as f64;
+        self.gpu_pass_rejects = counts.rejects as f64;
+        self.gpu_pass_map_failures = counts.map_failures as f64;
+        self.gpu_pass_reject_zero = counts.reject_zero as f64;
+        self.gpu_pass_reject_max = counts.reject_max as f64;
+        self.gpu_pass_reject_order = counts.reject_order as f64;
+        self.gpu_pass_order_ms = timer.map_or(0.0, |timer| timer.last_order_ms);
+        self
+    }
+}
+
+fn ms_since(start: Instant) -> f64 {
+    start.elapsed().as_secs_f64() * 1000.0
+}
+
+/// At most one frame in this wall time has its render pass timed on the GPU.
+/// A time, not a frame count: at 8 frames per second a count of 60 gave one
+/// sample in 7.5 s.
+const PASS_TIMER_PERIOD: std::time::Duration = std::time::Duration::from_millis(500);
+const READBACK_IDLE: u8 = 0;
+const READBACK_WAITING: u8 = 1;
+const READBACK_READY: u8 = 2;
+const READBACK_FAILED: u8 = 3;
+
+/// The counts of a `PassTimer` since it was made.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct PassTimerCounts {
+    /// Frames chosen for measurement (their pass had timestamp writes).
+    pub chosen: u64,
+    /// Readbacks that gave a valid pair of timestamps; each one set `last_ms`.
+    pub samples: u64,
+    /// Readbacks with a pair that is not valid: a word is 0 or `u64::MAX`
+    /// (Metal writes `MTLCounterErrorValue`, all bits set, for a sample that
+    /// the GPU did not take), or end < begin. `last_ms` does not change.
+    /// `rejects = reject_zero + reject_max + reject_order`.
+    pub rejects: u64,
+    /// `map_async` callbacks with an error.
+    pub map_failures: u64,
+    /// Rejects with `PassReject::Zero`.
+    pub reject_zero: u64,
+    /// Rejects with `PassReject::Max`.
+    pub reject_max: u64,
+    /// Rejects with `PassReject::Order`.
+    pub reject_order: u64,
+}
+
+/// The reason a resolved pair of timestamps is not valid.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PassReject {
+    /// A word is `u64::MAX` (Metal's `MTLCounterErrorValue`). Checked first.
+    Max,
+    /// A word is 0 and no word is `u64::MAX`.
+    Zero,
+    /// Both words are valid and end < begin.
+    Order,
+}
+
+/// GPU time of the render pass from two timestamp queries (`Features::TIMESTAMP_QUERY`).
+/// The timestamps of a measured frame are resolved and copied to `readback` in the
+/// frame's own command buffer; `readback` is mapped after the submit and read at the
+/// start of a later frame, with `PollType::Poll`, which does not wait. A frame is
+/// measured only when no readback is outstanding, so `readback` is never mapped while
+/// a submit uses it. Made only on iOS, or when `FOAFNAUT_NATIVE_GPU_PASS_TIME` is set.
+/// `counts.chosen - samples - rejects - map_failures` is the number of readbacks
+/// still outstanding (0 or 1); when `chosen` stops while frames are drawn, the
+/// map callback has not run.
+pub struct PassTimer {
+    queries: wgpu::QuerySet,
+    resolve: wgpu::Buffer,
+    readback: wgpu::Buffer,
+    /// Nanoseconds for one timestamp tick (`Queue::get_timestamp_period`).
+    period_ns: f64,
+    last_chosen: Option<Instant>,
+    state: Arc<AtomicU8>,
+    /// The GPU time of the last valid sample, in ms; -1 before the first one.
+    pub last_ms: f64,
+    /// Begin minus end, in ms, of the last pair rejected with `PassReject::Order`;
+    /// 0 before the first one. It shows whether such rejects are a fixed offset.
+    pub last_order_ms: f64,
+    pub counts: PassTimerCounts,
+}
+
+/// The pass time in ms of one resolved pair, or the reason the pair is not valid
+/// (see `PassTimerCounts::rejects`).
+pub fn pass_sample(begin: u64, end: u64, period_ns: f64) -> std::result::Result<f64, PassReject> {
+    if begin == u64::MAX || end == u64::MAX {
+        return Err(PassReject::Max);
+    }
+    if begin == 0 || end == 0 {
+        return Err(PassReject::Zero);
+    }
+    if end < begin {
+        return Err(PassReject::Order);
+    }
+    Ok((end - begin) as f64 * period_ns / 1.0e6)
+}
+
+/// Begin minus end in ms of a pair with end < begin (`PassReject::Order`); 0 otherwise.
+pub fn order_ms(begin: u64, end: u64, period_ns: f64) -> f64 {
+    begin.saturating_sub(end) as f64 * period_ns / 1.0e6
+}
+
+/// `pass_sample` without the reason (tests).
+#[cfg(test)]
+pub fn pass_ms(begin: u64, end: u64, period_ns: f64) -> Option<f64> {
+    pass_sample(begin, end, period_ns).ok()
+}
+
+impl PassTimer {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let bytes = 2 * wgpu::QUERY_SIZE as u64;
+        PassTimer {
+            queries: device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: None,
+                ty: wgpu::QueryType::Timestamp,
+                count: 2,
+            }),
+            resolve: device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: bytes,
+                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            }),
+            readback: device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: bytes,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            period_ns: f64::from(queue.get_timestamp_period()),
+            last_chosen: None,
+            state: Arc::new(AtomicU8::new(READBACK_IDLE)),
+            last_ms: -1.0,
+            last_order_ms: 0.0,
+            counts: PassTimerCounts::default(),
+        }
+    }
+
+    /// Reads a finished readback, if there is one, with no wait. True when the
+    /// frame drawn at `now` is to be measured.
+    pub fn collect_and_choose(&mut self, device: &wgpu::Device, now: Instant) -> bool {
+        if self.state.load(Ordering::Acquire) == READBACK_WAITING {
+            // A poll error leaves the readback waiting; the next frame polls again.
+            let _ = device.poll(wgpu::PollType::Poll);
+        }
+        match self.state.load(Ordering::Acquire) {
+            READBACK_READY => {
+                let (begin, end) = {
+                    let view = self.readback.get_mapped_range(..);
+                    let word = |at: usize| {
+                        let mut bytes = [0u8; 8];
+                        bytes.copy_from_slice(&view[at..at + 8]);
+                        u64::from_le_bytes(bytes)
+                    };
+                    (word(0), word(8))
+                };
+                self.readback.unmap();
+                match pass_sample(begin, end, self.period_ns) {
+                    Ok(ms) => {
+                        self.last_ms = ms;
+                        self.counts.samples += 1;
+                    }
+                    Err(reason) => {
+                        self.counts.rejects += 1;
+                        match reason {
+                            PassReject::Zero => self.counts.reject_zero += 1,
+                            PassReject::Max => self.counts.reject_max += 1,
+                            PassReject::Order => {
+                                self.counts.reject_order += 1;
+                                self.last_order_ms = order_ms(begin, end, self.period_ns);
+                            }
+                        }
+                    }
+                }
+                self.state.store(READBACK_IDLE, Ordering::Release);
+            }
+            READBACK_FAILED => {
+                self.counts.map_failures += 1;
+                self.state.store(READBACK_IDLE, Ordering::Release);
+            }
+            _ => {}
+        }
+        if self.state.load(Ordering::Acquire) != READBACK_IDLE
+            || self.last_chosen.is_some_and(|at| now.duration_since(at) < PASS_TIMER_PERIOD)
+        {
+            return false;
+        }
+        self.last_chosen = Some(now);
+        self.counts.chosen += 1;
+        true
+    }
+
+    /// The timestamp writes of a measured pass: begin at index 0, end at index 1.
+    pub fn timestamp_writes(&self) -> wgpu::RenderPassTimestampWrites<'_> {
+        wgpu::RenderPassTimestampWrites {
+            query_set: &self.queries,
+            beginning_of_pass_write_index: Some(0),
+            end_of_pass_write_index: Some(1),
+        }
+    }
+
+    /// Resolves the two timestamps and copies them to `readback`. Encode after
+    /// the measured pass ends, in the same command buffer.
+    pub fn encode_resolve(&self, encoder: &mut wgpu::CommandEncoder) {
+        encoder.resolve_query_set(&self.queries, 0..2, &self.resolve, 0);
+        encoder.copy_buffer_to_buffer(
+            &self.resolve, 0, &self.readback, 0, Some(2 * wgpu::QUERY_SIZE as u64),
+        );
+    }
+
+    /// Asks for the readback of a measured frame. Call after the submit.
+    pub fn request_readback(&self) {
+        self.state.store(READBACK_WAITING, Ordering::Release);
+        let state = Arc::clone(&self.state);
+        self.readback.map_async(wgpu::MapMode::Read, .., move |result| {
+            let next = if result.is_ok() { READBACK_READY } else { READBACK_FAILED };
+            state.store(next, Ordering::Release);
+        });
+    }
+}
+
+/// A test-only change of the engine's scene shader (iOS launch argument
+/// `-BubblePopShaderTest <name>`). Each variant removes part of the fragment work,
+/// so that one install on a device can split the GPU time of a frame. A frame
+/// drawn with a variant is not a correct picture, and its frame rate is not a
+/// frame rate of the product.
+///
+/// The change is a text substitution on the WGSL from Lean (`sceneShader` in
+/// `labs/demos/foafnaut/SVG.lean`). It finds fixed text; when a text is not
+/// found, `apply` gives the reason and the host uses the shader unchanged.
+/// Every variant keeps a use of both bindings (`params` and `tiles`), because the
+/// pipeline layout is derived from the shader (`layout: None`).
+// Only the iOS view host sets a shader test; the desktop host has no option for it.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ShaderTest {
+    /// The fragment returns a constant colour and calls no `samplePixel`.
+    Flat,
+    /// `samplePixel` returns the background after the tile, band, cell and list
+    /// bounds, before the group arrays and the item loop.
+    TileOnly,
+    /// `samplePixel` declares the group arrays, writes and reads them with an
+    /// index from `tiles`, and returns with no item loop. Grouped shader only.
+    ArraysOnly,
+    /// The group arrays have 9, 8 and 8 entries in place of 65, 64 and 64.
+    /// Grouped shader only. A scene with more than 8 nested opacity groups draws
+    /// wrong.
+    Depth8,
+    /// The fragment returns its first sample `s0`: one `samplePixel` call for
+    /// each pixel in place of 4 or 16.
+    OneSample,
+}
+
+const SHADER_FRAGMENT_HEAD: &str =
+    "@fragment fn fragment(@builtin(position) pixel:vec4f)->@location(0) vec4f {";
+const SHADER_SAMPLE_HEAD: &str = "fn samplePixel(pixel:vec4f)->vec4f {";
+const SHADER_BOUNDS_END: &str = "let refBase=listBase+tiles[3u+across*down];";
+const SHADER_GROUP_ARRAYS: &str =
+    "var groups:array<vec4f,65>;var ids:array<u32,64>;var alphas:array<f32,64>;";
+const SHADER_GROUP_ARRAYS_8: &str =
+    "var groups:array<vec4f,9>;var ids:array<u32,8>;var alphas:array<f32,8>;";
+const SHADER_GROUP_START: &str = "groups[0]=vec4f(1.0);";
+
+/// The byte offset of the only occurrence of `pattern` in `text`.
+fn shader_find_once(text: &str, pattern: &str) -> Option<usize> {
+    let first = text.find(pattern)?;
+    text[first + pattern.len()..].find(pattern).is_none().then_some(first)
+}
+
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+impl ShaderTest {
+    pub const ALL: [ShaderTest; 5] = [
+        ShaderTest::Flat,
+        ShaderTest::TileOnly,
+        ShaderTest::ArraysOnly,
+        ShaderTest::Depth8,
+        ShaderTest::OneSample,
+    ];
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|test| test.name() == name)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ShaderTest::Flat => "flat",
+            ShaderTest::TileOnly => "tile-only",
+            ShaderTest::ArraysOnly => "arrays-only",
+            ShaderTest::Depth8 => "depth8",
+            ShaderTest::OneSample => "one-sample",
+        }
+    }
+
+    /// What the changed shader does, for the console line of the host.
+    pub fn note(self) -> &'static str {
+        match self {
+            ShaderTest::Flat => "fragment returns a constant colour; no samplePixel call",
+            ShaderTest::TileOnly => {
+                "samplePixel returns the background after the tile and list bounds"
+            }
+            ShaderTest::ArraysOnly => "samplePixel uses the group arrays and returns; no item loop",
+            ShaderTest::Depth8 => {
+                "group arrays 9/8/8; a scene with more than 8 nested opacity groups draws wrong"
+            }
+            ShaderTest::OneSample => "fragment returns s0; one samplePixel call for each pixel",
+        }
+    }
+
+    /// The changed shader, or the reason that `wgsl` was not changed.
+    pub fn apply(self, wgsl: &str) -> std::result::Result<String, &'static str> {
+        let fragment = shader_find_once(wgsl, SHADER_FRAGMENT_HEAD)
+            .ok_or("fragment function text not found")?;
+        let fragment_body = fragment + SHADER_FRAGMENT_HEAD.len();
+        if wgsl[fragment_body..].contains("fn ") || !wgsl.trim_end().ends_with('}') {
+            return Err("fragment function is not the last function");
+        }
+        let sample = shader_find_once(wgsl, SHADER_SAMPLE_HEAD)
+            .ok_or("samplePixel function text not found")?;
+        if sample > fragment
+            || wgsl[sample + SHADER_SAMPLE_HEAD.len()..fragment].contains("fn ")
+            || !wgsl[..fragment].trim_end().ends_with('}')
+        {
+            return Err("samplePixel is not the function before the fragment function");
+        }
+        // Cuts samplePixel after `at` (an offset inside it): `tail` is its last statement.
+        let cut_sample = |at: usize, tail: &str| -> String {
+            format!("{}{tail}}}\n{}", &wgsl[..at], &wgsl[fragment..])
+        };
+        let within_sample = |at: usize| sample < at && at < fragment;
+        match self {
+            ShaderTest::Flat => Ok(format!(
+                "{}{SHADER_FRAGMENT_HEAD}return select(vec4f(0.5,0.5,0.5,1.0),vec4f(0.0),\
+                 arrayLength(&params.rows)==0u&&arrayLength(&tiles)==0u);}}\n",
+                &wgsl[..fragment]
+            )),
+            ShaderTest::OneSample => {
+                let body = &wgsl[fragment_body..];
+                if !body.starts_with("let s0=") {
+                    return Err("fragment does not start with let s0=");
+                }
+                let end = body.find(';').ok_or("let s0= has no end")?;
+                Ok(format!(
+                    "{}{SHADER_FRAGMENT_HEAD}{}return s0;}}\n",
+                    &wgsl[..fragment],
+                    &body[..=end]
+                ))
+            }
+            ShaderTest::TileOnly => {
+                let at = shader_find_once(wgsl, SHADER_BOUNDS_END)
+                    .ok_or("tile and list bounds text not found")?
+                    + SHADER_BOUNDS_END.len();
+                if !within_sample(at) {
+                    return Err("tile and list bounds are not in samplePixel");
+                }
+                // The condition reads the bounds, so that the compiler keeps their loads;
+                // it is false for every scene.
+                Ok(cut_sample(
+                    at,
+                    "return select(vec4f(rgb,1.0),vec4f(0.0),\
+                     (listEnd^refBase^cell^tiles[3u+tile])==0xffffffffu);",
+                ))
+            }
+            ShaderTest::ArraysOnly => {
+                let arrays = format!("{SHADER_GROUP_ARRAYS}{SHADER_GROUP_START}");
+                let at = shader_find_once(wgsl, &arrays)
+                    .ok_or("group arrays not found (shader without opacity groups)")?
+                    + arrays.len();
+                if !within_sample(at) {
+                    return Err("group arrays are not in samplePixel");
+                }
+                // The index comes from the tile list, so the arrays are kept in memory.
+                // alphas holds 0 or 1, so the factor is 1 and the colour is the background.
+                Ok(cut_sample(
+                    at,
+                    "let probe=min(tiles[3u+tile],64u);ids[probe%64u]=listEnd;\
+                     alphas[probe%64u]=1.0;\
+                     groups[probe]=groups[0]*max(alphas[ids[probe%64u]%64u],1.0);\
+                     return groups[probe];",
+                ))
+            }
+            ShaderTest::Depth8 => {
+                let at = shader_find_once(wgsl, SHADER_GROUP_ARRAYS)
+                    .ok_or("group arrays not found (shader without opacity groups)")?;
+                if !within_sample(at) {
+                    return Err("group arrays are not in samplePixel");
+                }
+                Ok(wgsl.replacen(SHADER_GROUP_ARRAYS, SHADER_GROUP_ARRAYS_8, 1))
+            }
+        }
+    }
+}
+
 pub struct Gpu<'window> {
     surface: wgpu::Surface<'window>,
     device: wgpu::Device,
@@ -144,6 +594,13 @@ pub struct Gpu<'window> {
     tiles: Option<KeptBuffer>,
     group: Option<KeptGroup>,
     trace: bool,
+    /// The time split of the last `present` call.
+    pub last_timing: FrameTiming,
+    timer: Option<PassTimer>,
+    /// A test-only shader change (`ShaderTest`); None for the product.
+    pub shader_test: Option<ShaderTest>,
+    /// The result of `shader_test` on the last shader made: (applied, note or reason).
+    pub shader_test_result: Option<(bool, &'static str)>,
 }
 
 impl<'window> Gpu<'window> {
@@ -180,11 +637,20 @@ impl<'window> Gpu<'window> {
         if !caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
             return Err("native surface cannot present opaque frames".into());
         }
+        let want_timer = cfg!(target_os = "ios")
+            || std::env::var_os("FOAFNAUT_NATIVE_GPU_PASS_TIME").is_some();
+        let timer_features = if want_timer {
+            adapter.features() & wgpu::Features::TIMESTAMP_QUERY
+        } else {
+            wgpu::Features::empty()
+        };
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                required_features: timer_features,
                 required_limits: adapter.limits(),
                 ..Default::default()
             }))?;
+        let timer = (!timer_features.is_empty()).then(|| PassTimer::new(&device, &queue));
         Ok(Self {
             surface,
             device,
@@ -197,6 +663,10 @@ impl<'window> Gpu<'window> {
             tiles: None,
             group: None,
             trace,
+            last_timing: FrameTiming::default(),
+            timer,
+            shader_test: None,
+            shader_test_result: None,
         })
     }
 
@@ -229,6 +699,8 @@ impl<'window> Gpu<'window> {
     }
 
     pub fn present(&mut self, engine: &Engine, scene: Scene) -> Result<bool> {
+        self.last_timing = FrameTiming::default().with_timer(self.timer.as_ref());
+        let plan_start = Instant::now();
         self.trace("checking frame plan");
         if scene.abi != "lean-svg-v1" || scene.data.iter().any(|x| !x.is_finite()) {
             return Err("invalid native scene payload".into());
@@ -294,15 +766,21 @@ impl<'window> Gpu<'window> {
             return Err("unsupported or inconsistent native render plan".into());
         }
         let error_scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        self.last_timing.plan_ms = ms_since(plan_start);
         let result = self.draw(scene, plan);
         self.trace("checking frame validation");
-        if let Some(error) = pollster::block_on(error_scope.pop()) {
+        let pop_start = Instant::now();
+        let popped = pollster::block_on(error_scope.pop());
+        self.last_timing.plan_ms += ms_since(pop_start);
+        if let Some(error) = popped {
             return Err(error.into());
         }
         result
     }
 
-    fn draw(&mut self, scene: Scene, plan: Plan) -> Result<bool> {
+    /// Configures the surface for the size of `plan` when it has no configuration
+    /// or another size.
+    fn configure(&mut self, plan: &Plan) {
         if self
             .config
             .as_ref()
@@ -322,6 +800,47 @@ impl<'window> Gpu<'window> {
             self.surface.configure(&self.device, &config);
             self.config = Some(config);
         }
+    }
+
+    /// Test only (iOS launch argument `-BubblePopGpuLoop`): draws the last scene
+    /// again from the buffers, pipeline and bind group that this `Gpu` holds, and
+    /// presents it. No engine call, no plan request, no upload: `upload_ms` is 0
+    /// and `data_bytes`, `tile_bytes` give the bound lengths of the kept scene.
+    /// The surface configuration is the one `present` uses. An error when no
+    /// scene was drawn yet.
+    #[allow(dead_code)] // called by the iOS view host only
+    pub fn redraw(&mut self) -> Result<bool> {
+        self.last_timing = FrameTiming::default().with_timer(self.timer.as_ref());
+        let plan_start = Instant::now();
+        let Some((key, plan)) = self.plan.take() else {
+            return Err("no scene to redraw".into());
+        };
+        let result = (|| {
+            let kept = self.group.as_ref().ok_or("no scene to redraw")?;
+            if self.pipeline.is_none() {
+                return Err("no scene to redraw".into());
+            }
+            self.last_timing.data_bytes = kept.data_bytes as f64;
+            self.last_timing.tile_bytes = kept.tile_bytes as f64;
+            self.configure(&plan);
+            let error_scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            self.last_timing.plan_ms = ms_since(plan_start);
+            let result = self.encode_and_present(&plan);
+            let pop_start = Instant::now();
+            let popped = pollster::block_on(error_scope.pop());
+            self.last_timing.plan_ms += ms_since(pop_start);
+            if let Some(error) = popped {
+                return Err(error.into());
+            }
+            result
+        })();
+        self.plan = Some((key, plan));
+        result
+    }
+
+    fn draw(&mut self, scene: Scene, plan: Plan) -> Result<bool> {
+        let setup_start = Instant::now();
+        self.configure(&plan);
 
         // Reuse only the exact shader and descriptor supplied by the engine.
         // The surface format and device are fixed for this window.
@@ -331,11 +850,22 @@ impl<'window> Gpu<'window> {
             .is_none_or(|cached| cached.descriptor != plan.pipeline || cached.wgsl != scene.wgsl)
         {
             self.trace("creating frame pipeline");
+            // The cache compares the text from Lean; a test change is made again with it.
+            let changed = self.shader_test.map(|test| (test, test.apply(&scene.wgsl)));
+            self.shader_test_result = match &changed {
+                None => None,
+                Some((test, Ok(_))) => Some((true, test.note())),
+                Some((_, Err(reason))) => Some((false, *reason)),
+            };
+            let source = match &changed {
+                Some((_, Ok(text))) => text.as_str(),
+                _ => scene.wgsl.as_str(),
+            };
             let shader = self
                 .device
                 .create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: None,
-                    source: wgpu::ShaderSource::Wgsl(scene.wgsl.as_str().into()),
+                    source: wgpu::ShaderSource::Wgsl(source.into()),
                 });
             let pipeline = self
                 .device
@@ -363,13 +893,17 @@ impl<'window> Gpu<'window> {
             // A bind group belongs to the layout of the pipeline that made it.
             self.group = None;
             self.pipeline = Some(CompiledPipeline {
-                descriptor: plan.pipeline,
+                descriptor: plan.pipeline.clone(),
                 wgsl: scene.wgsl,
                 handle: pipeline,
             });
         }
+        self.last_timing.plan_ms += ms_since(setup_start);
+        let upload_start = Instant::now();
         let data_bytes = plan.uniform.bytes;
         let tile_bytes = u64::try_from(scene.tiles.len())? * 4;
+        self.last_timing.data_bytes = data_bytes as f64;
+        self.last_timing.tile_bytes = tile_bytes as f64;
         let data_grew = Self::keep_buffer(&self.device, &mut self.data, data_bytes)?;
         let tiles_grew = Self::keep_buffer(&self.device, &mut self.tiles, tile_bytes)?;
         let data = &self.data.as_ref().expect("data buffer kept").buffer;
@@ -417,9 +951,21 @@ impl<'window> Gpu<'window> {
             });
             self.group = Some(KeptGroup { data_bytes, tile_bytes, group });
         }
-        let group = &self.group.as_ref().expect("bind group kept").group;
+        self.last_timing.upload_ms = ms_since(upload_start);
+        self.encode_and_present(&plan)
+    }
+
+    /// Acquires a drawable, encodes the commands of `plan` with the kept pipeline
+    /// and bind group, submits and presents. Sets the acquire, encode, submit and
+    /// present times of `last_timing`.
+    fn encode_and_present(&mut self, plan: &Plan) -> Result<bool> {
+        let pipeline = &self.pipeline.as_ref().ok_or("pipeline not initialised")?.handle;
+        let group = &self.group.as_ref().ok_or("bind group not kept")?.group;
         self.trace("acquiring surface texture");
-        let mut texture = Some(match self.surface.get_current_texture() {
+        let acquire_start = Instant::now();
+        let acquired = self.surface.get_current_texture();
+        self.last_timing.acquire_ms = ms_since(acquire_start);
+        let mut texture = Some(match acquired {
             wgpu::CurrentSurfaceTexture::Success(texture) => texture,
             wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
                 self.config = None;
@@ -434,6 +980,18 @@ impl<'window> Gpu<'window> {
             }
             status => return Err(format!("native surface acquisition failed: {status:?}").into()),
         });
+        let encode_start = Instant::now();
+        let measure = match self.timer.as_mut() {
+            Some(timer) => timer.collect_and_choose(&self.device, Instant::now()),
+            None => false,
+        };
+        self.last_timing = self.last_timing.with_timer(self.timer.as_ref());
+        let timestamp_writes = self
+            .timer
+            .as_ref()
+            .filter(|_| measure)
+            .map(PassTimer::timestamp_writes);
+        let mut resolved = false;
         let view = texture
             .as_ref()
             .unwrap()
@@ -444,7 +1002,7 @@ impl<'window> Gpu<'window> {
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
         let mut pass: Option<wgpu::RenderPass<'static>> = None;
-        for command in plan.commands {
+        for command in &plan.commands {
             match command {
                 Command::BeginPass if pass.is_none() => {
                     let [r, g, b, a] = plan.pass.clear;
@@ -463,6 +1021,7 @@ impl<'window> Gpu<'window> {
                             .ok_or("beginPass after submit")?
                             .begin_render_pass(&wgpu::RenderPassDescriptor {
                                 color_attachments: &[attachment],
+                                timestamp_writes: timestamp_writes.clone(),
                                 ..Default::default()
                             })
                             .forget_lifetime(),
@@ -494,20 +1053,260 @@ impl<'window> Gpu<'window> {
                 Command::EndPass => drop(pass.take().ok_or("endPass outside pass")?),
                 Command::Submit if pass.is_none() => {
                     self.trace("submitting frame");
-                    self.queue
-                        .submit([encoder.take().ok_or("duplicate submit")?.finish()]);
+                    let mut finished = encoder.take().ok_or("duplicate submit")?;
+                    if let (Some(timer), true, false) = (self.timer.as_ref(), measure, resolved) {
+                        timer.encode_resolve(&mut finished);
+                        resolved = true;
+                    }
+                    let commands = finished.finish();
+                    let submit_start = Instant::now();
+                    self.queue.submit([commands]);
+                    self.last_timing.submit_ms += ms_since(submit_start);
                 }
                 Command::Present if encoder.is_none() => {
                     self.trace("presenting frame");
-                    texture.take().ok_or("duplicate present")?.present();
+                    let frame = texture.take().ok_or("duplicate present")?;
+                    let present_start = Instant::now();
+                    frame.present();
+                    self.last_timing.present_ms += ms_since(present_start);
                     self.trace("frame presented");
                 }
                 _ => return Err("out-of-order native GPU command".into()),
             }
         }
+        if resolved {
+            if let Some(timer) = self.timer.as_ref() {
+                timer.request_readback();
+            }
+        }
+        self.last_timing.encode_ms = (ms_since(encode_start)
+            - self.last_timing.submit_ms
+            - self.last_timing.present_ms)
+            .max(0.0);
         if texture.is_some() {
             return Err("native plan did not present its frame".into());
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod pass_timer_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn pass_ms_accepts_a_valid_pair_and_rejects_the_rest() {
+        assert_eq!(pass_ms(1_000, 108_743_000 + 1_000, 1.0), Some(108.743));
+        assert_eq!(pass_ms(5, 5, 1.0), Some(0.0));
+        assert_eq!(pass_ms(10, 9, 1.0), None, "end < begin");
+        assert_eq!(pass_ms(0, 9, 1.0), None, "begin 0");
+        assert_eq!(pass_ms(9, 0, 1.0), None, "end 0");
+        assert_eq!(pass_ms(u64::MAX, 9, 1.0), None, "begin MTLCounterErrorValue");
+        assert_eq!(pass_ms(9, u64::MAX, 1.0), None, "end MTLCounterErrorValue");
+        assert_eq!(pass_sample(10, 9, 1.0), Err(PassReject::Order));
+        assert_eq!(pass_sample(0, 9, 1.0), Err(PassReject::Zero));
+        assert_eq!(pass_sample(9, 0, 1.0), Err(PassReject::Zero));
+        assert_eq!(pass_sample(u64::MAX, 9, 1.0), Err(PassReject::Max));
+        assert_eq!(pass_sample(0, u64::MAX, 1.0), Err(PassReject::Max), "Max is checked first");
+        assert_eq!(order_ms(3_000_010, 10, 1.0), 3.0, "begin minus end, in ms");
+        assert_eq!(order_ms(10, 20, 1.0), 0.0, "no offset when end is after begin");
+    }
+
+    /// Runs the timer on a real device with no surface: 40 frames 100 ms apart on
+    /// the timer's clock. With PASS_TIMER_PERIOD 500 ms, 8 frames are chosen.
+    /// Linux: `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json` (lavapipe).
+    /// `wait`: the test waits for the GPU after each frame. Without it, only the
+    /// timer's own `PollType::Poll` runs, as in the hosts.
+    fn run_frames(wait: bool) -> (PassTimerCounts, f64) {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .expect("no adapter");
+        let info = adapter.get_info();
+        eprintln!("pass timer test adapter: {} ({:?})", info.name, info.backend);
+        assert!(
+            adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY),
+            "adapter has no TIMESTAMP_QUERY"
+        );
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: wgpu::Features::TIMESTAMP_QUERY,
+            ..Default::default()
+        }))
+        .expect("no device");
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut timer = PassTimer::new(&device, &queue);
+        let start = Instant::now();
+        let mut seen = Vec::new();
+        for frame in 0..40u64 {
+            let measure = timer.collect_and_choose(&device, start + Duration::from_millis(100 * frame));
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            {
+                let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    timestamp_writes: if measure { Some(timer.timestamp_writes()) } else { None },
+                    ..Default::default()
+                });
+            }
+            if measure {
+                timer.encode_resolve(&mut encoder);
+            }
+            queue.submit([encoder.finish()]);
+            if measure {
+                timer.request_readback();
+            }
+            if wait {
+                device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+            } else {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            seen.push(timer.counts.samples);
+        }
+        let counts = timer.counts;
+        eprintln!("pass timer (wait {wait}) counts: {counts:?}, last_ms {}, samples by frame {seen:?}", timer.last_ms);
+        (counts, timer.last_ms)
+    }
+
+    #[test]
+    #[ignore = "needs a GPU adapter with TIMESTAMP_QUERY, for example lavapipe"]
+    fn pass_timer_samples_rise_frame_after_frame() {
+        let (counts, last_ms) = run_frames(true);
+        assert_eq!(counts.chosen, 8, "one frame each 500 ms of 4 s");
+        assert_eq!(counts.map_failures, 0);
+        assert_eq!(counts.samples + counts.rejects, 8, "every chosen frame was read back");
+        assert!(counts.samples >= 7, "valid samples: {counts:?}");
+        assert!(last_ms >= 0.0);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU adapter with TIMESTAMP_QUERY, for example lavapipe"]
+    fn pass_timer_samples_rise_with_no_wait() {
+        let (counts, last_ms) = run_frames(false);
+        assert!(counts.chosen >= 6, "chosen: {counts:?}");
+        assert_eq!(counts.map_failures, 0);
+        assert!(counts.samples + counts.rejects + 1 >= counts.chosen, "readbacks arrive: {counts:?}");
+        assert!(counts.samples >= 5, "valid samples: {counts:?}");
+        assert!(last_ms >= 0.0);
+    }
+}
+
+/// Checks each `ShaderTest` variant on the real shader text from the engine, in both
+/// forms (`tests/fixtures/scene-plain.wgsl`, `scene-grouped.wgsl`; made again with
+/// `tools/ios/make-shader-fixtures.py`). Each changed text must pass naga's WGSL front
+/// end and validator, and its fragment entry point must still use both bindings,
+/// because the pipeline layout is derived from the shader.
+#[cfg(test)]
+mod shader_test_tests {
+    use super::ShaderTest;
+
+    const PLAIN: &str = include_str!("../tests/fixtures/scene-plain.wgsl");
+    const GROUPED: &str = include_str!("../tests/fixtures/scene-grouped.wgsl");
+
+    fn validate(text: &str, what: &str) {
+        let module = naga::front::wgsl::parse_str(text)
+            .unwrap_or_else(|error| panic!("{what}: WGSL front end: {}", error.emit_to_string(text)));
+        let info = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::default(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|error| panic!("{what}: validator: {}", error.emit_to_string(text)));
+        let (index, _) = module
+            .entry_points
+            .iter()
+            .enumerate()
+            .find(|(_, entry)| entry.stage == naga::ShaderStage::Fragment)
+            .unwrap_or_else(|| panic!("{what}: no fragment entry point"));
+        let uses = info.get_entry_point(index);
+        for (handle, global) in module.global_variables.iter() {
+            let name = global.name.as_deref().unwrap_or("?");
+            assert!(!uses[handle].is_empty(), "{what}: fragment does not use binding {name}");
+        }
+        assert_eq!(module.global_variables.len(), 2, "{what}: params and tiles");
+    }
+
+    #[test]
+    fn fixtures_are_the_two_forms() {
+        assert!(!PLAIN.contains("var groups:"));
+        assert!(GROUPED.contains("var groups:array<vec4f,65>;"));
+        validate(PLAIN, "plain");
+        validate(GROUPED, "grouped");
+    }
+
+    #[test]
+    fn every_variant_validates_or_says_why() {
+        for (form, text) in [("plain", PLAIN), ("grouped", GROUPED)] {
+            for test in ShaderTest::ALL {
+                let what = format!("{form} {}", test.name());
+                let grouped_only = matches!(test, ShaderTest::ArraysOnly | ShaderTest::Depth8);
+                match test.apply(text) {
+                    Ok(changed) => {
+                        assert!(!(grouped_only && form == "plain"), "{what}: applied");
+                        assert_ne!(changed, text, "{what}: no change");
+                        validate(&changed, &what);
+                    }
+                    Err(reason) => {
+                        assert!(grouped_only && form == "plain", "{what}: not applied: {reason}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn variants_remove_the_work_they_name() {
+        let flat = ShaderTest::Flat.apply(GROUPED).unwrap();
+        let fragment = &flat[flat.find("@fragment").unwrap()..];
+        assert!(!fragment.contains("samplePixel"));
+        let one = ShaderTest::OneSample.apply(GROUPED).unwrap();
+        let fragment = &one[one.find("@fragment").unwrap()..];
+        assert_eq!(fragment.matches("samplePixel(").count(), 1);
+        for test in [ShaderTest::TileOnly, ShaderTest::ArraysOnly] {
+            let text = test.apply(GROUPED).unwrap();
+            let sample = &text[text.find("fn samplePixel").unwrap()..text.find("@fragment").unwrap()];
+            assert!(!sample.contains("for(var item="), "{}: item loop", test.name());
+            assert_eq!(sample.contains("var groups:"), test == ShaderTest::ArraysOnly);
+        }
+        let deep = ShaderTest::Depth8.apply(GROUPED).unwrap();
+        assert!(deep.contains(
+            "var groups:array<vec4f,9>;var ids:array<u32,8>;var alphas:array<f32,8>;"
+        ));
+        assert!(!deep.contains("array<vec4f,65>"));
+    }
+
+    /// The binding check sees a fragment that drops a binding (the layout would lose it).
+    #[test]
+    #[should_panic(expected = "fragment does not use binding")]
+    fn binding_check_sees_a_dropped_binding() {
+        let at = GROUPED.find("@fragment").unwrap();
+        let head = "@fragment fn fragment(@builtin(position) pixel:vec4f)->@location(0) vec4f {";
+        validate(&format!("{}{head}return vec4f(1.0);}}\n", &GROUPED[..at]), "constant");
+    }
+
+    #[test]
+    fn names_and_unknown_text() {
+        for test in ShaderTest::ALL {
+            assert_eq!(ShaderTest::from_name(test.name()), Some(test));
+            assert!(test.apply("fn other()->f32 {return 1.0;}").is_err());
+        }
+        assert_eq!(ShaderTest::from_name("none"), None);
+        assert_eq!(ShaderTest::from_name("Flat"), None);
     }
 }

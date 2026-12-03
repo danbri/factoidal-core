@@ -165,7 +165,19 @@ the function is called through Python `ctypes`. Symbols of the lab modules have 
    engine time for a day.
 3. **GPU time is measured, not inferred.** Metal gives it for each command buffer (`GPUStartTime`,
    `GPUEndTime`); the Metal performance HUD (`MetalHudEnabled` in Info.plist) shows frame rate and GPU time
-   with no code. Neither is in the host yet (issue 1381, item 6).
+   with no code. The iPhone host's record has `gpuPassMs`: the render pass time from wgpu timestamp queries
+   (`Features::TIMESTAMP_QUERY`), at most one frame each 500 ms, read back with no wait; -1 when there is no
+   valid sample. A sample stays in the records until a new one comes, so use `gpuPassMs` only from a record
+   where `gpuPassSamples` went up; `frame-record.py` does this, and a run with one sample is a data defect
+   (exit 1). Cost: on 2026-12-03 the phone gave `gpuPassMs` 107.743 in all 84 records. It was one sample,
+   read once and repeated; the host of that run had no count. `gpuPassRejects` counts pairs that are not
+   valid (a word 0 or all bits set, which is Metal's `MTLCounterErrorValue`, or end before begin);
+   `gpuPassRejectZero`, `gpuPassRejectMax` and `gpuPassRejectOrder` split it by reason (the phone run of
+   2026-12-03 had 78 rejects of 91 chosen frames, with no reason recorded). `gpuPassMapFailures` counts
+   failed readbacks. To split the GPU time of the pass, the test option `-BubblePopShaderTest NAME` removes
+   part of the fragment work (`foafnaut-ios`, Speed work); a number from it is never a frame rate of the
+   product. Status: the counts are written on Linux and tested on
+   lavapipe (Vulkan), not yet run on the phone (issue 1381, item 6).
 4. **Display rate.** A `CADisplayLink` on a ProMotion iPhone calls back at 60 Hz unless the app's Info.plist
    has `CADisableMinimumFrameDurationOnPhone` and the link has a `preferredFrameRateRange`. Low Power Mode
    holds the display at 60 Hz. Record the rate that the link reports.
@@ -187,9 +199,31 @@ the function is called through Python `ctypes`. Symbols of the lab modules have 
    state (`ProcessInfo.thermalState`: nominal, fair, serious, critical) and Low Power Mode
    (`isLowPowerModeEnabled`). Report CPU time for each second of wall time and the thermal state at the end
    of a run of 5 minutes. Proposed budget (a session's, not the owner's): the state stays `nominal` or
-   `fair`. Not in the host yet (issue 1381, item 6).
+   `fair`. Fields of the iPhone host's `bubblepopFrames` record: `cpuMs`, `cpuShare`, `thermal`, `lowPower`;
+   the time split of item 2 is `engineMsMean` to `presentMsMean`. Reader:
+   `python3 tools/ios/frame-record.py FILE [--compare OTHER]`. Status: The host compiled on a Mac against the iPhoneOS 27.3 SDK with no warning and ran on the phone on 2026-12-03 (commit d5747adae, 84 records) (issue 1381,
+   item 6).
+7a. **Find the limit before a fix.** `frame-record.py` prints one line from the medians of the records
+   after the first 3 seconds. If `acquireMsMean` > 2 ms: "limit: GPU or display". Else if `cpuShare` >= 0.9:
+   "limit: CPU (main thread)". Else "limit: not clear". Reason: the surface has 2 drawables (wgpu
+   `desired_maximum_frame_latency` 1). The CPU waits in `get_current_texture` when both are in use, and a
+   drawable is free again only when the picture before it is on the display. A long wait shows that the GPU
+   or the display sets the frame rate. Cost: on 2026-12-03 the phone run (drawable 1206 x 2334, about 8 frames
+   per second) had `acquireMsMean` 20 to 37 ms when the CPU work was short and a GPU pass of about 108 ms. In
+   that state, the flags-only build and any CPU fix give no gain in frame rate. For an A/B test of the GPU
+   limit, start the app with the test option `-BubblePopRenderScale 2` (or 1): the page keeps its CSS size and
+   the GPU draws fewer pixels. The record has `scale`, and `--compare` warns when two runs differ in scale. A
+   speed number from a scaled run is not a number of the release build unless the report says so.
+   When the frame is CPU-limited, the GPU pass time is hidden; the test option `-BubblePopGpuLoop SECONDS`
+   draws one kept scene again on every tick with no turn and no engine call, so the redraw rate shows the
+   larger of the GPU pass and the display interval (`gpuLoop` true; the reader gives a loop verdict, never
+   "CPU"; `skills/foafnaut-ios`, Speed work).
 8. **No work when nothing changes.** With a page that does not animate, the host makes no engine call and
-   no GPU submit: count both for 10 s. Not measured on the iPhone host yet (issue 1381, item 6).
+   no GPU submit: count both for 10 s. The iPhone host skips the render call when nothing changed (field
+   `skipped`, against `ticks` and `renders`), and writes `bubblepopIdle` when the display link stops and
+   `bubblepopIdleEnded` with the CPU time of the idle period (`cpuMs` near 0) when it starts again. Status:
+   compiled on a Mac and run on the phone on 2026-12-03 with an animated page; the idle lines are not yet
+   checked with a page that stops (issue 1381, item 6).
 9. Traps of the phone itself (trust, lock, stack size, audio session, safe area):
    [`foafnaut-ios`](../foafnaut-ios/SKILL.md).
 
@@ -226,14 +260,19 @@ instructions for each render call. Say which numbers are from Linux and which fr
 10. Audio in the same page: the audio render plan was made again for each graph operation (cost about
     N^3.6 in the number of nodes), and the script got 500 instructions for each millisecond, so the score
     started 10 s late or not at all. A frame-path review covers the audio thread too.
-11. The CSS compositor first gave no `nativeAnimation` in the render reply of a composited frame. The frame
+11. A fixed-size local array in a fragment shader, sized for the worst case and indexed inside a loop, cost
+    the GPU limit on the phone. The grouped shader kept three arrays of 64 (65) entries for each sample and
+    indexed them in the item loop: 7.3 frames per second on the ident page, 48.7 ms of each 126.5 ms frame
+    waiting for the drawable. With 8 entries: 12.3 frames per second, no wait. Size such an array to the
+    scene (`gpuDepthSteps` in `SVG.lean`; record finding 4.4). The cause inside the GPU compiler is not known.
+12. The CSS compositor first gave no `nativeAnimation` in the render reply of a composited frame. The frame
     replay made a render call for every tick, so its frames moved; the iPhone host keeps its display link
     only while `nativeAnimation` is true or a `nextWake` is set, and would have drawn 3 frames of 60 (found by
     reading the code). `tools/ios/replay-frame-loop.py --host-rule phone` draws by the host's rule and exits
     1 when a tick it did not draw would show other values. Run it for any change to what stops or starts a
     host's frame loop ([`docs/designissues/2026-12-03-css-compositor.md`](../../docs/designissues/2026-12-03-css-compositor.md),
     "Host contract").
-12. A cache that a later call reuses must not cost more to make than the work it saves on the first call.
+13. A cache that a later call reuses must not cost more to make than the work it saves on the first call.
     The compositor snapshot first read the keyframes of every animation; on the ident page at 10 s it cost
     425M instructions against 344M for one `overridesWhere`, and a presentation turn went from 714M to 769M
     instructions (`instructionsPerPresentationTurn` above its budget). The keyframes are now read per
@@ -244,3 +283,10 @@ instructions for each render call. Say which numbers are from Linux and which fr
 GPU time on the phone; heat and energy on the phone; the engine's own phase times in the render reply
 (`"stats": true`); a gate in the build of `danbri/factoidal-builds`. All are items of
 https://github.com/danbri/factoidal-core/issues/1381.
+
+Compositor layers (each animated subtree drawn one time into a texture, then composed with a matrix and an
+opacity in each frame): design in
+[`docs/designissues/2026-12-03-gpu-compositor-layers.md`](../../docs/designissues/2026-12-03-gpu-compositor-layers.md),
+tracking https://github.com/danbri/factoidal-core/issues/1383 (compositor layers on the GPU). Until it is
+built, a frame of a page with motion pays the whole-scene shader for every pixel: about 44 ns for each pixel
+on the iPhone (125 ms at 1206 by 2334), whatever the scene content (frame path record, section 9.6).

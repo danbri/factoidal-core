@@ -127,6 +127,42 @@ Rule to add: a primitive whose effective opacity is 0, or which an enclosing opa
 flatten it, make its stroke pieces, write its rows or list it in a tile. The blend of the
 shader with opacity 0 is `rgb = element*0 + rgb*1`, so the picture does not change.
 
+Result (branch `wip/cull-invisible`, 2026-12-03, Linux, engine `-O3`). `WebPaint.paintsNothing`
+skips a primitive whose opacity is 0, which is not visible, which an opacity scope of 0 holds, or
+whose hull (`geometryHull`; arcs by `arcBox`, checked by guards against flattened points) is
+outside the cull box by more than 2 pixels, `minDeviceWidth` and the stroke reach
+(`strokeReachFactor`: the miter limit, at least 1.5 for a square cap). Such a primitive becomes
+`skipRecord`: an empty rectangle of opacity 0, listed in no tile. A primitive with stroke pieces
+from its source, or a hull that is not finite, is not skipped. `Primitive.tileListing` now lists
+a primitive of opacity 0, or a box outside the tile grid, in no tile (guard `offGridScene`).
+Measured on the recording of this page (scale 3, 240 frames):
+
+- Rows at requests 150 and 210: 21,287 to 2,572 and 134,363 to 932. The four ellipses have no
+  stroke piece rows.
+- Render call median (`render-loop.py`, requests 200 to 230): 31.5 to 7.9 ms; data at that frame
+  2,156,768 to 21,872 bytes.
+- Instructions for each render call (`frame-budget.py`, requests 205 to 215): 350.4 M to 94.1 M.
+- Over all 240 frames: data 2,160,352 to 408,576 bytes, rows 135,022 to 25,536. The largest
+  frame is now request 47, where two ripples are visible (opacity 0.2 and 0.03) and are compiled
+  with their stroke pieces (8,203 rows each). The 100 KB target is not met by this change.
+- The rows of opacity 0 and off the canvas that remain at requests 150 and 210 (832 and 330) are
+  the skip records (10 rows each: header, inverse transform, one clip) and 28 to 102 rows of
+  shapes under a singular transform (`scale(1,0)`). A target of 250 rows needs a smaller record or
+  none, which changes the indices that hit testing and the kept compile use.
+- Pages at 1280 by 800 (`tools/ios/perf/page-rows.py`): `status.html` 62,089 to 54,865 rows
+  (3,638 records off the canvas); `showcase-dataviz.html` 23,483 to 22,248 rows (804 off the
+  canvas, 1 for another reason: a scope of opacity 0, or a box the tool does not read).
+- Hit testing reads the scene before the cull (`WebHit.sceneOf` of `Laid.scene`), so a shape of
+  opacity 0 is still a pointer target. The kept compile never moves a skip record
+  (`LeafKey.movedOf_skips`). A scroll inside the band needs no engine call and the band is the
+  cull box, so no row that the host can show holds a skipped primitive.
+- Pixels (`replay-frame-loop.py`, recording at scale 1, CPU pixels, old and new engine): 193 of
+  240 frames are the same, requests 32 to 70 (the ripples) included. The 47 frames that differ
+  (191 to 239, up to 1,383 pixels, largest channel difference 58) are all frames where the old
+  scene had more than 65,536 rows (67,799 and more), so the old sampler took 4 samples at edges in
+  place of 16 (`pixelSampleRefineRowLimit`). No frame of 65,536 rows or fewer differs. The new
+  scene has at most 15,288 rows in this recording.
+
 ### 4.2 Lean core: every Nat to Float conversion parses a 16-digit literal (verified)
 
 `Float.ofScientific` of Lean 4.33.1 (`Init/Data/OfScientific.lean`) starts with the test
@@ -216,6 +252,30 @@ it: with an unchanged scene and no script turn the phone showed 30 frames per se
 Lean call returns a kept answer then, so the GPU pass (or the wait for it) takes more than one
 60 Hz refresh. This must be measured directly before any shader change is chosen.
 
+Result (measured on the phone, 2026-12-03 12:15 UTC; ident page, scale 3 = 1206x2334, medians
+of 4 s to 30 s):
+
+- Normal shader: 7.3 frames per second, frame 126.5 ms, wait for the drawable 48.7 ms (the GPU
+  limits the frame).
+- The three arrays `groups`, `ids`, `alphas` at 9, 8, 8 entries in place of 65, 64, 64: 12.3
+  frames per second, frame 62.1 ms, wait 0.01 ms (the CPU limits the frame). The picture looked
+  right on the phone.
+- One sample for each pixel: 15.0 frames per second, wait 0.01 ms. Constant colour: 14.0 frames
+  per second. Arrays of 64 with no item loop: wait 0.01 ms.
+
+So the arrays of 64, used inside the item loop, cause the GPU limit on this page. The cause
+inside the GPU compiler is not known.
+
+Change (branch `wip/shader-group-depth`): `SVG.lean` makes the grouped shader for each size of
+`gpuDepthSteps` = 2, 4, 8, 16, 32, 64, once for the process (`groupedShaderJSONs`, a module
+constant; the C code calls `sceneShader` only from module initialisers). A frame takes the text of
+`gpuDepthFor nesting`, where the nesting is the largest `opacityScopes.length` of the scene; a
+nesting above 64 is refused as before. The plain shader and the grouped text at 64 are byte for
+byte the texts of before (`#guard`). The ident page has nesting 2 in all 240 frames of the frame
+budget run, so it gets step 2 in every frame, and no state holds the step.
+Test: `labs/demos/foafnaut/group_depth_gpu_test.ts` (WGSL compile of the six grouped texts and
+the plain text; a scene of nesting 3 drawn on lavapipe at step 4 and step 64, pixels equal).
+
 ### 4.5 Build flags of the phone engine (verified in the build scripts)
 
 Lean core (`Init`, `Std`) is compiled for the phone at `-O1`, the engine C at `-O2`, the
@@ -300,6 +360,14 @@ Steps, each measured before the next:
 
 Step 4 is of use only after steps 1 to 3: today the cost is the compile and the tile lists,
 not the evaluation of the values.
+
+**Changed by the phone result of section 9.6 (2026-12-03).** Steps 2 and 3 keep the present
+shader, and its cost for each pixel is the measured limit at the screen's own scale (about 125
+ms for a frame, whatever the scene content). They are replaced by compositor layers: each
+animated subtree is drawn one time into a texture, and a frame draws the textures with a new
+matrix and opacity. Design: `docs/designissues/2026-12-03-gpu-compositor-layers.md`; tracking
+https://github.com/danbri/factoidal-core/issues/1383 (compositor layers on the GPU). Step 1
+stays and is a condition for it.
 
 ## 7. Plan, in order of measured gain
 
@@ -603,3 +671,145 @@ not known. Not tested: CPU frequency control that the thermal state does not sho
 **Rule for the skill** (`skills/rendering-performance/SKILL.md`, Checklist 3): read the wait for
 the drawable before any CPU work. A wait above 2 ms means that the GPU or the display is the
 limit, and a CPU fix will show no gain in frame rate.
+
+### 9.6 Build with the cull and the fast number conversion: no gain at the screen's own scale; the scale test (measured 2026-12-03)
+
+Build: integration commit 141f96503 (`main` 0e17aec2c with the number conversion fix of finding
+4.2, `wip/cull-invisible` 739145585 for finding 4.1, phone host of `wip/ios-frame-record`
+ef5e8aaa0). Installed 11:52 UTC. Three runs from one install, 11:53 to 11:57 UTC, thermal state
+`nominal` in every record, `displayHz` 120. The values are medians of the records whose start is
+between 5 s and 40 s of the run (the same part of the animation in each run; a median over a
+whole run is not comparable, because the runs have different lengths). "Before" is the record of
+section 9.5 in the same window.
+
+- **Scale 3, the screen's own (1206 by 2334). Before:** 7.2 frames per second, frame 122.4 ms,
+  script turn 73.3 ms, engine call 34.3 ms, wait for the drawable 23.6 ms, data 2,189,680 bytes,
+  tiles 1,040,168 bytes, CPU 830 ms each second (share 0.81).
+- **Scale 3, new build:** 7.3 frames per second, frame 126.4 ms, script turn 61.6 ms, engine
+  call 24.5 ms, wait for the drawable 45.2 ms, data 78,352 bytes, tiles 254,096 bytes, CPU 693 ms
+  each second (share 0.63). In the window 40 s to 90 s: 7.8 frames per second, frame 122.5 ms,
+  engine call 7.8 ms (before 24.1 ms), wait 44.8 ms, CPU 644 ms each second.
+- **Scale 2 (804 by 1556), new build, `-BubblePopRenderScale 2`:** 13.3 frames per second, frame
+  58.2 ms, script turn 50.5 ms, engine call 15.2 ms, wait for the drawable 0.17 ms, CPU 938 ms
+  each second (share 0.90).
+- **Scale 1 (402 by 778), new build, `-BubblePopRenderScale 1`:** 15.0 frames per second, frame
+  53.8 ms, script turn 48.6 ms, engine call 5.1 ms, wait 0.01 ms, CPU 934 ms each second (share
+  0.90).
+
+What this shows:
+
+1. At the screen's own scale the frame is 122 to 126 ms before and after the change. The CPU
+   time that the change saved (engine call 34 to 25 ms in the busy window, 24 to 8 ms later;
+   137 to 290 ms of CPU each second) became wait for the drawable (24 to 45 ms). The limit is
+   the GPU or the display path.
+2. The GPU cost at scale 3 does not depend on the scene content: the tile words fell from
+   1.04 MB to 0.25 MB and the frame did not change. So the invisible ellipses were not the GPU
+   cost (consequence 3 of section 9.5 was wrong: the shader tested them only in the few tiles
+   that they cover).
+3. With 4/9 of the pixels the wait is gone and the frame rate is 1.8 times higher. Then the
+   limit is the main thread: script turn 50 ms and engine call 15 ms for each frame. The CSS
+   compositor (branch `wip/css-compositor`) removes the script turn.
+4. A cost in proportion to the pixel count fits the three runs: 125 ms at scale 3 is 44 ns for
+   each pixel; the same rate gives 56 ms at scale 2 (below the 66 ms of CPU work in a frame, so
+   no wait) and 14 ms at scale 1. Not shown: which part of the pass costs it (the pass itself,
+   the per-sample setup, the three group arrays of 64 entries that `samplePixel` declares for
+   each of 4 samples, the item loop, or the sample count).
+5. GPU pass timer: 91 samples chosen, 12 accepted, 78 rejected in the scale 3 run (scale 2: 78,
+   9, 69; scale 1: 73, 5, 68). Accepted values at scale 3: 14.0 to 455.1 ms, three of them
+   124.9 to 125.6 ms. At 86% rejects the timer does not decide anything yet.
+6. The script turn is 61.6 ms when the GPU limits the frame and 48.6 to 50.5 ms when it does
+   not. Cause not known (not tested: CPU frequency control while the main thread waits).
+
+Next step on the phone (test only, no engine change): a launch argument
+`-BubblePopShaderTest <name>` in the host that swaps the fragment shader for a cut-down variant
+(`flat`, `tile-only`, `arrays-only`, `depth8`, `one-sample`). One install then splits the 125 ms.
+`flat` is the control: if the frame is still 125 ms with a constant-colour shader, the limit is
+not the fragment shader. The shader change is chosen from that result.
+
+### 9.7 Shader test on the phone: the 64-entry group arrays are the GPU limit (measured 2026-12-03)
+
+Host of commit 60be98ec8 (launch argument `-BubblePopShaderTest <name>`, test only: the host
+changes the WGSL text that the engine sends; `skills/foafnaut-ios/SKILL.md` says what each name
+does). Engine archives of section 9.6, unchanged. One install, six runs of 35 s at scale 3
+(1206 by 2334), 12:14 to 12:18 UTC, thermal state `nominal`. Medians of the records between
+4 s and 30 s. A number from a variant is not a frame rate of the product.
+
+- Normal shader: 7.3 frames per second, frame 126.5 ms, wait for the drawable 48.7 ms, script
+  turn 61.1 ms, engine call 25.2 ms, CPU 645 ms each second.
+- `flat` (constant colour, no shader work): 14.0 frames per second, frame 51.9 ms, wait
+  0.01 ms, script turn 45.1 ms, engine call 15.9 ms, CPU 1,005 ms each second.
+- `tile-only` (tile lookup, no group arrays, no item loop): 13.2 frames per second, wait
+  0.01 ms. The owner closed the app during this run (14 records).
+- `arrays-only` (group arrays of 64 entries written and read, no item loop): wait 0.01 ms. The
+  CPU numbers of this run are not usable (the owner touched the screen: the page was white).
+- `depth8` (the normal shader with the three group arrays at 9, 8 and 8 entries, not 65, 64
+  and 64): 12.3 frames per second, frame 62.1 ms, wait 0.01 ms, script turn 53.6 ms, engine
+  call 19.9 ms, CPU 968 ms each second. The picture looked right.
+- `one-sample` (one sample for each pixel, not 4): 15.0 frames per second, frame 53.0 ms, wait
+  0.01 ms.
+
+What this shows:
+
+1. The fragment shader is the GPU limit: with a constant colour the wait is gone.
+2. The cause is the size of the three local arrays of the grouped shader
+   (`groupStackShader`, `gpuOpacityDepth` = 64), used inside the item loop. With 8 entries the
+   same shader, with every item and 4 samples, has no wait for the drawable at the screen's
+   own scale. The mechanism in the GPU compiler is not known and is not stated here.
+3. With 8 entries the limit at scale 3 is the main thread (script turn and engine call, CPU
+   share 0.93), as at scale 2 and 1 in section 9.6. The GPU pass time with 8 entries is below
+   the frame time of 62 ms; its value is not known (see 4).
+4. The GPU pass timer is not valid on this phone: every rejected sample (53 to 61 of 60 to
+   62 chosen) has its end time before its begin time (`gpuPassRejectOrder`; zero and
+   all-bits-set values: 0). The few accepted values are not used.
+5. The owner saw 2 or 3 runs with a white page: those are the variants that draw only the
+   background. A test variant needs a label on the screen, or the owner is told before the
+   run.
+
+Change that follows: the engine sizes the three arrays to the scene's nesting, in steps (2,
+4, 8, 16, 32, 64), branch `wip/shader-group-depth`. Then a phone build. Then the script turn
+is the limit, and the CSS compositor branch removes it.
+
+### 9.8 GPU loop on the phone: the GPU pass time for each shader variant (measured 2026-12-03)
+
+Host of commit 8c32aca28 (launch argument `-BubblePopGpuLoop <seconds>`, test only: after that
+time of the animation the host draws the same scene again on each display tick, with no script
+turn and no engine call; the screen shows the label `TEST: GPU loop`). Engine archives of
+section 9.6, unchanged (no depth steps in the engine: `depth8` is the host's text change of
+section 9.7). Six runs of 26 s, loop from 10 s of the animation, 12:49 to 12:51 UTC, thermal
+state `nominal`, display rate reported 120 Hz. In this mode the frame time is the GPU pass time
+rounded up to a whole number of display intervals. The highest rate seen is 60 frames per
+second. Medians of 13 or 14 records of one second each.
+
+- Normal shader (group arrays of 65, 64 and 64 entries), scale 3: 8.0 frames per second,
+  frame 125.0 ms, CPU 19 ms each second.
+- `depth8` (arrays of 9, 8 and 8), scale 3: 29.9 frames per second, frame 33.4 ms, lowest
+  second 27.0 frames per second, CPU 30 ms each second.
+- `one-sample`, scale 3: 60.0 frames per second, frame 16.7 ms.
+- `tile-only`, scale 3: 60.0 frames per second.
+- `flat`, scale 3: 60.0 frames per second.
+- `depth8`, scale 2 (804 by 1556): 59.7 frames per second, frame 16.75 ms, lowest second 59.2.
+
+What this shows:
+
+1. With the 64-entry arrays the GPU pass is 125 ms for this scene at the screen's own scale.
+   That is the 7 to 8 frames per second of every phone build until now (sections 9.4 to 9.6).
+2. With 8 entries the GPU pass is at most 33.4 ms: 3.7 times less. The GPU then permits
+   30 frames per second at the screen's own scale with 4 samples for each pixel, not 60.
+3. The number of samples is the next GPU factor: with one sample the pass is at most 16.7 ms.
+   At scale 2 with 4 samples it is also at most 16.7 ms (2.25 times fewer pixels).
+4. 60 frames per second at the screen's own scale with 4 samples needs less shader work for
+   each pixel: layers kept as textures
+   (`docs/designissues/2026-12-03-gpu-compositor-layers.md`,
+   https://github.com/danbri/factoidal-core/issues/1383), or a shader that walks the item list
+   one time for each pixel and tests the 4 samples inside the walk.
+5. No value above 60 frames per second was seen with a reported display rate of 120 Hz. The
+   cause is not examined here (the surface has `PresentMode::Fifo`; the app's `Info.plist` has
+   no `CADisableMinimumFrameDurationOnPhone` key). A pass shorter than 16.7 ms is not
+   measurable with this mode until that is changed.
+6. The timer record `gpuPassOrderMs` (begin time less end time of the rejected samples) is 382
+   to 500 ms in all six runs. The cause is not known. The GPU pass timer stays not valid on
+   this phone; the loop mode is the measurement of the pass time.
+
+Not measured here: the pass time with arrays of 3, 2 and 2 entries, which the engine of
+`main` 00ebaa592 sends for this page (nesting 2 in all 240 frames). It is at most the `depth8`
+value.
