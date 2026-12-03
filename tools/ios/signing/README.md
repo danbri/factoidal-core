@@ -67,6 +67,14 @@ Environment variables:
   The script prints "quick-check build: no speed number comes from it" and
   `build-info.json` has `"quickCheck": true`.
 - `BUBBLEPOP_LEAN_PREFIX`: the Lean toolchain directory. Default: `lean --print-prefix`.
+- `BUBBLEPOP_VIEW_HOST_MANIFEST`: the `Cargo.toml` of the view host crate that the `inputs`
+  step builds (`prepare-inputs.sh`). Default: `tools/ios/view-host/Cargo.toml` of this checkout.
+- `CARGO_TARGET_DIR`: cargo target directory of the `inputs` step. Default: `cargo-target` in
+  the inputs directory. The build uses `cargo build --locked`.
+- `BUBBLEPOP_SOURCE_COMMIT`: the commit id that `build-info.json` records, for a build tree
+  that is not a git checkout. Default: `git rev-parse HEAD`.
+- `BUBBLEPOP_APP`: the `.app` that the `install` step installs. Default: the app in the
+  derived data directory.
 
 Test-only hooks: `BUBBLEPOP_CC_OVERRIDE` (a compiler command in place of the
 `xcrun ... clang` prefix, with `ar` for archives), `BUBBLEPOP_SDKPATH_OVERRIDE`,
@@ -141,6 +149,38 @@ after it have `gpuLoop` true. The redraw rate is set by the larger of the GPU
 pass time and the display interval. A number from the loop is never a frame
 rate of the product. With a test option set, the view shows a small `TEST:`
 label at the top left (meanings: `skills/foafnaut-ios/SKILL.md`, Speed work).
+
+## Phone build routine
+
+`tools/ios/phone.sh` runs the whole routine on the Mac, from a fetched branch to runs on the
+phone: `review`, `apply`, `source`, `host`, `engine`, `app` (`build` is host, engine and app),
+`install`, `lockstate`, `run`, `runs`, `wait-for`. The steps, and what to read and say
+between them: `skills/foafnaut-ios/SKILL.md`, section "Phone build routine". Every
+subcommand takes `--print-commands`, writes a log under `OUT/logs/` and ends with the line
+`PHONE_<STEP>_DONE rc=N`. Test on Linux: `python3 tools/ios/test_phone.py`. Status
+2026-12-03: tested on Linux only; not yet run on a Mac.
+
+Environment variables (defaults under `BUBBLEPOP_PHONE_WORK`):
+
+- `BUBBLEPOP_PHONE_WORK`: work directory. Default `/private/tmp/bubblepop-phone`.
+- `BUBBLEPOP_PHONE_ENV`: optional file of `KEY=VALUE` lines (`BUBBLEPOP_*` and
+  `CARGO_TARGET_DIR` only) outside the repository. A variable of the environment wins over
+  the file. Put the device id here or in the environment, never in the repository.
+- `BUBBLEPOP_PHONE_REPO` (default `WORK/repo`): a clone used only for `git fetch`,
+  `git diff` and `git cat-file`. The script never checks out, merges, pulls or rebases.
+- `BUBBLEPOP_PHONE_TREE` (default `WORK/tree`): the build tree, a plain directory that
+  `apply` writes. `source`, `engine`, `app` and `install` run its `build-web-render.sh` and
+  `build-device.sh`.
+- `BUBBLEPOP_PHONE_OUT` (default `WORK/out`): logs, review diffs, console files, kept apps.
+- `BUBBLEPOP_PHONE_HOST_TREE` (default `WORK/host-tree`): the host files of one commit.
+- `BUBBLEPOP_WORK` (default `WORK/iphoneos`): the device build output of `build-device.sh`
+  (`lib/*.a`; the app's input directory is `inputs/` and the Xcode derived data is `derived/`
+  under it).
+- `CARGO_TARGET_DIR` (default `WORK/cargo-target`).
+- `BUBBLEPOP_LEAN_LOCK`: a program that takes `DIR COMMAND...` and runs the command in DIR
+  under the machine's Lean build lock. Not set: `source` runs without it.
+- `BUBBLEPOP_JOBS` (default 6), `BUBBLEPOP_BUNDLE_ID` (default the view probe),
+  `BUBBLEPOP_DEVICE`, and the `BUBBLEPOP_*` source variables of `build-device.sh` above.
 
 ## Open the project in Xcode
 
