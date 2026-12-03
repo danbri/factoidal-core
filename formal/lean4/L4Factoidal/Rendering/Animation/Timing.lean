@@ -281,5 +281,71 @@ private def t100 : Timing := { duration := some (.fin (ms 100000)), fill := .for
 #guard ({} : Timing).progress (some 0) false == none
 #guard ({ duration := some .inf, fill := .both } : Timing).progress (some (ms 5)) false == some 0
 
+/-! ## After the end
+
+The progress of an effect played forwards does not change after its end time, when its end
+delay is 0 or more. The compositor uses this to keep, for an animation past its end, the progress
+of the end and no call of `progress` in each frame (`Compositor.Settle`). -/
+
+/-- Kind: property. Says: the progress of an effect at a local time depends only on its phase and
+its active time there: two local times with the same phase and the same active time give the same
+progress (Web Animations 1 §4.8 to §4.10). Does not say: when two local times have them. -/
+theorem progress_of_phase_activeTime (t : Timing) (l1 l2 : Option Int) (b : Bool)
+    (hp : t.phase l1 b = t.phase l2 b) (ha : t.activeTime l1 b = t.activeTime l2 b) :
+    t.progress l1 b = t.progress l2 b := by
+  unfold progress directedProgress forwardsNow currentIteration simpleProgress overallProgress
+  rw [hp, ha]
+
+/-- Kind: property (the values after the end do not depend on the time). Says: an effect with an
+end delay of 0 or more and a finite end time `e`, played forwards, is in its after phase at every
+local time at or after `e`, with the active time it has at `e`. Does not say: anything of an end
+delay below 0 (the after phase then starts before the end time, at a smaller active time). -/
+theorem after_end (t : Timing) (e l : Int) (he : t.endTime = .fin e) (hd : 0 ≤ t.endDelay) (hl : e ≤ l) :
+    t.phase (some l) false = .after ∧ t.activeTime (some l) false = t.activeTime (some e) false := by
+  cases h : t.activeDuration with
+  | inf => simp [endTime, h, Ext.add, Ext.maxInt] at he
+  | fin d =>
+    have hde : d + t.delay ≤ e ∧ 0 ≤ e := by
+      have h' := he
+      simp only [endTime, h, Ext.add, Ext.maxInt, Ext.fin.injEq] at h'
+      omega
+    have hb : t.beforeActive = max (min t.delay e) 0 := by
+      simp only [beforeActive, he, Ext.minInt]
+    have ha : t.activeAfter = .fin (max 0 (min (d + t.delay) e)) := by
+      simp only [activeAfter, he, h, Ext.add, Ext.min, Ext.maxInt]
+    have hp : ∀ x, e ≤ x → t.phase (some x) false = .after := by
+      intro x hx
+      simp only [phase, hb, ha]
+      split
+      · rename_i h1
+        simp at h1
+        omega
+      · split
+        · rfl
+        · rename_i h2
+          simp at h2
+          omega
+    refine ⟨hp l hl, ?_⟩
+    have m1 : min (l - t.delay) d = d := by omega
+    have m2 : min (e - t.delay) d = d := by omega
+    simp only [activeTime, hp l hl, hp e (Int.le_refl e), h, Ext.minInt, m1, m2]
+
+/-- Kind: property. Says: under the conditions of `after_end`, the effect is in its after phase at
+every local time at or after the end time. Does not say: anything before the end time. -/
+theorem phase_after_end (t : Timing) (e l : Int) (he : t.endTime = .fin e) (hd : 0 ≤ t.endDelay) (hl : e ≤ l) :
+    t.phase (some l) false = .after := (after_end t e l he hd hl).1
+
+/-- Kind: property. Says: under the conditions of `after_end`, the progress at every local time at
+or after the end time is the progress at the end time. Does not say: what that progress is (none
+with a fill of `none` or `backwards`). -/
+theorem progress_after_end (t : Timing) (e l : Int) (he : t.endTime = .fin e) (hd : 0 ≤ t.endDelay) (hl : e ≤ l) :
+    t.progress (some l) false = t.progress (some e) false := by
+  have ⟨p1, a1⟩ := after_end t e l he hd hl
+  have ⟨p2, _⟩ := after_end t e e he hd (Int.le_refl e)
+  exact progress_of_phase_activeTime t _ _ false (p1.trans p2.symm) a1
+
+#guard t100.progress (some (ms 100000)) false == t100.progress (some (ms 250000)) false
+#guard ({ t100 with fill := .none }).progress (some (ms 250000)) false == none
+
 end Timing
 end L4Factoidal.Rendering.Animation

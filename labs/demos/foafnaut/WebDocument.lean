@@ -3912,7 +3912,9 @@ structure CompositedFrame where
 /-- A render request's animated values from the compositor: when the request gives
 `timelineMs` (the script clock of the frame, in ms) and the page's script session holds a
 snapshot that is of the page as it is (`Page.Host.compositorSnapshot`), the values at that
-time (`Compositor.valuesAt`) in place of the request's field `animated`. A `transform` value
+time (`Compositor.stackAt`) in place of the request's field `animated`. An animation past its
+end with no fill (`fill: none`) whose underlying `transform` is a slot value keeps its item, with
+that value (a rest value): the end is painted on the kept layout. A `transform` value
 that is a paint slot goes from the keyframes to the paint as a matrix of numbers: no CSS text
 is made or read for it (until 2026-12-03 each was printed, `Value.toTextPrecise`, and read
 again twice, `WebPaint.animatedTransformMatrix` and `NativeSVG.transformOf`, in each frame).
@@ -3922,7 +3924,13 @@ def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option Comp
   | some (.number n), some (_, s, _) =>
     match n.toInt?, s.host.compositorSnapshot with
     | some t, some snap =>
-      let values := Rendering.Animation.Compositor.valuesAt snap (Rendering.Animation.Fix.ofInt t)
+      -- (with the rest values of animations past their end: those that are paint slots keep the
+      -- layout key of the run, `Compositor.stackAt`; the others are left out, as before)
+      let stack := Rendering.Animation.Compositor.stackAt snap (Rendering.Animation.Fix.ofInt t) true
+      let values := stack.filterMap fun (node, p, v, tr, rest) =>
+        if !rest || (p == "transform" && (WebPaint.animatedTransformAffine v).isSome) then some (node, p, v, tr)
+        else none
+      let given := stack.filterMap fun (node, p, v, tr, rest) => if rest then none else some (node, p, v, tr)
       let (moving, next) := Rendering.Animation.Compositor.motion snap (Rendering.Animation.Fix.ofInt t)
       let scale := Rendering.Animation.Fix.scale
       let matrices : Std.TreeMap Nat Rendering.Transform := values.foldl (fun m (node, p, v, _) =>
@@ -3942,7 +3950,7 @@ def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option Comp
         if p == "transform" && matrices.contains node then item node p WebPaint.slotMark t
         else item node p (Rendering.Animation.overrideText p v) t
       some { keyed := withItems keyed, matrices,
-             full := Thunk.mk fun _ => withItems (values.map fun (node, p, v, t) =>
+             full := Thunk.mk fun _ => withItems (given.map fun (node, p, v, t) =>
                item node p (Rendering.Animation.overrideText p v) t),
              moving, nextMs := next.map fun n => (n + scale - 1) / scale }
     | _, _ => none

@@ -1692,7 +1692,8 @@ def startLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (h
 `opacity`, and no script listens for their events), the last layout is of the page as it is
 (no write since it: `Reads.version`), and the compositor snapshot of that layout is still of
 the page (`CompositorKept.validFor`: the same version, the same script changes of animations,
-the same `Compositor.key`; an animation that ends or starts changes the key). The render then
+the same `Compositor.key`; an animation that starts changes the key, one that ends at rate 1
+with an end delay of 0 or more does not: `Compositor.keyPlayer`). The render then
 takes the animated values from the timeline time and that snapshot
 (`WebDocument.compositedFrame`). The snapshot's thunk is not forced here. -/
 def presentationKeeps (host : Page.Host) : Bool :=

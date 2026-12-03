@@ -837,12 +837,13 @@ def settled (anim : L4Factoidal.Rendering.Animation.State) (a : L4Factoidal.Rend
   { a with player := { p with out := [] } }
 
 /-- Kind: property (the compositor key does not change). Says: `settled` keeps the start time, the
-hold time, the rate, the removal and the replace state of the animation: the parts that
-`Compositor.key` reads. Does not say: anything of its promises (`finishedResolved` can change). -/
+hold time, the rate, the pending task and the pending rate of the player: with the effect, the
+timeline, the removal and the replace state (which `settled` does not touch), the parts that
+`Compositor.keyOf` reads. Does not say: anything of its promises (`finishedResolved` can change). -/
 theorem settled_key (anim : L4Factoidal.Rendering.Animation.State) (a : L4Factoidal.Rendering.Animation.AnimRec) :
     ((settled anim a).player.startTime, (settled anim a).player.holdTime, (settled anim a).player.rate,
-      (settled anim a).dead, (settled anim a).replace) =
-    (a.player.startTime, a.player.holdTime, a.player.rate, a.dead, a.replace) := by
+      (settled anim a).player.pending, (settled anim a).player.pendingRate) =
+    (a.player.startTime, a.player.holdTime, a.player.rate, a.player.pending, a.player.pendingRate) := by
   unfold settled
   dsimp only
   split
@@ -881,7 +882,7 @@ theorem Host.settleUnheld_block (h : Host) (anim : L4Factoidal.Rendering.Animati
 /-- Kind: cost (a settled end changes no snapshot). Says: settling leaves `Compositor.key` as it
 was, so the compositor snapshot of the last measure stays valid (`CompositorKept.validFor`) and the
 presentation needs no layout for it. Does not say: that the key did not change in the `tick`
-before it (an end sets a hold time: section A5 of the record). -/
+before it (an end hold is not in the key, `Compositor.keyPlayer`; other changes are). -/
 theorem Host.settleUnheld_key (h : Host) (anim : L4Factoidal.Rendering.Animation.State) :
     L4Factoidal.Rendering.Animation.Compositor.key (h.settleUnheld anim) =
       L4Factoidal.Rendering.Animation.Compositor.key anim := by
@@ -894,8 +895,11 @@ theorem Host.settleUnheld_key (h : Host) (anim : L4Factoidal.Rendering.Animation
     · intro i h1 h2
       simp only [Array.getElem_map, Array.getElem_mapIdx]
       split
-      · exact settled_key anim _
-      · rfl
+      · exact L4Factoidal.Rendering.Animation.Compositor.keyOf_congr _ _ _ _ rfl rfl rfl
+          (congrArg (fun p => p.1) (settled_key anim _)) (congrArg (fun p => p.2.1) (settled_key anim _))
+          (congrArg (fun p => p.2.2.1) (settled_key anim _)) (congrArg (fun p => p.2.2.2.1) (settled_key anim _))
+          (congrArg (fun p => p.2.2.2.2) (settled_key anim _)) rfl rfl
+      · exact L4Factoidal.Rendering.Animation.Compositor.keyOf_congr _ _ _ _ rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
 
 /-- The acts that a new script object of an animation needs, from the animation's state. The object
 starts with a resolved ready promise and a pending finished promise (tools/wasmvm/quickjs/prelude.js,
