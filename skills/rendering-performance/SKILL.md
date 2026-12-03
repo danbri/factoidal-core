@@ -180,9 +180,15 @@ the function is called through Python `ctypes`. Symbols of the lab modules have 
    state (`ProcessInfo.thermalState`: nominal, fair, serious, critical) and Low Power Mode
    (`isLowPowerModeEnabled`). Report CPU time for each second of wall time and the thermal state at the end
    of a run of 5 minutes. Proposed budget (a session's, not the owner's): the state stays `nominal` or
-   `fair`. Not in the host yet (issue 1381, item 6).
+   `fair`. Fields of the iPhone host's `bubblepopFrames` record: `cpuMs`, `cpuShare`, `thermal`, `lowPower`;
+   the time split of item 2 is `engineMsMean` to `presentMsMean`. Reader:
+   `python3 tools/ios/frame-record.py FILE [--compare OTHER]`. Status: written on Linux, not compiled or run on
+   a Mac yet (issue 1381, item 6).
 8. **No work when nothing changes.** With a page that does not animate, the host makes no engine call and
-   no GPU submit: count both for 10 s. Not measured on the iPhone host yet (issue 1381, item 6).
+   no GPU submit: count both for 10 s. The iPhone host skips the render call when nothing changed (field
+   `skipped`, against `ticks` and `renders`), and writes `bubblepopIdle` when the display link stops and
+   `bubblepopIdleEnded` with the CPU time of the idle period (`cpuMs` near 0) when it starts again. Status:
+   written on Linux, not compiled or run on a Mac yet (issue 1381, item 6).
 9. Traps of the phone itself (trust, lock, stack size, audio session, safe area):
    [`foafnaut-ios`](../foafnaut-ios/SKILL.md).
 

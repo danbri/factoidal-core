@@ -90,6 +90,16 @@ BUBBLEPOP_DEVICE=name-of-your-iphone tools/ios/build-device.sh install console 9
 The Mac stops a background command after 30 minutes. Each step can be run
 again and continues where it stopped.
 
+The app writes one `bubblepopFrames` line each second on standard error: frame
+times, the time split of a render call (engine, decode, plan, upload, acquire,
+encode, submit, present), CPU time of the process, thermal state and Low Power
+Mode. When the display link stops it writes `bubblepopIdle`, and
+`bubblepopIdleEnded` when work starts again. Save the console output to a file
+and read it with `python3 tools/ios/frame-record.py FILE` (add `--compare OTHER`
+for a run before and after a change). The fields and their units are in the
+comment above `flushRecordAt:` in `tools/ios/BubblePopView.m`. Status on
+2026-12-03: written on Linux, not compiled or run on a Mac yet.
+
 ## Open the project in Xcode
 
 After the `inputs` step, open the project:
