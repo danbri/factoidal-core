@@ -26,6 +26,21 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.9.4
+      - name: Install repository-pinned WABT and verify artifact digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          archive="$RUNNER_TEMP/wabt-1.0.42-linux-x64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 --output "$archive" https://github.com/WebAssembly/wabt/releases/download/1.0.42/wabt-1.0.42-linux-x64.tar.gz
+          printf '%s  %s\n' 84895407a6bbb80e918f33b16b2fb2206021c150b6bc9ff6f761263a745ab131 "$archive" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/wabt-pinned"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/wabt-pinned"
+          mapfile -t bins < <(find "$RUNNER_TEMP/wabt-pinned" -type f -name wat2wasm)
+          test "${#bins[@]}" -eq 1
+          test -x "${bins[0]}"
+          test "$("${bins[0]}" --version)" = 1.0.42
+          dirname "${bins[0]}" >> "$GITHUB_PATH"
       - name: Execute unmodified exact-head default premerge
         shell: bash
         env:
@@ -40,6 +55,9 @@ jobs:
           cc --version
           df -h .
           test "$(df -Pk . | awk 'NR==2 {print $4}')" -ge 4194304
+          test "$(wat2wasm --version)" = 1.0.42
+          bash labs/demos/foafnaut/wasm/build.sh --check 2>&1 | tee "$RUNNER_TEMP/wasm-check.log"
+          grep -F 'foaf-check: checked-in bytes match wat2wasm 1.0.42 output' "$RUNNER_TEMP/wasm-check.log"
           bash tools/premerge.sh 2>&1 | tee "$RUNNER_TEMP/premerge.log"
           grep -E '^premerge summary: 6 checks, 0 failed,' "$RUNNER_TEMP/premerge.log"
           test "$(grep -c '^  ok ' "$RUNNER_TEMP/premerge.log")" -eq 6
@@ -51,6 +69,8 @@ jobs:
         if: always()
         with:
           name: premerge-${{ matrix.candidate }}
-          path: ${{ runner.temp }}/premerge.log
+          path: |
+            ${{ runner.temp }}/premerge.log
+            ${{ runner.temp }}/wasm-check.log
           if-no-files-found: error
           retention-days: 7
