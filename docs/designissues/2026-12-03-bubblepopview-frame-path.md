@@ -916,3 +916,52 @@ runs, the screen's own scale when nothing animates), so that the 60 frames per s
 scale 2 are available now, and a still picture stays at full resolution. The rule is a
 stopgap for the GPU pass time at scale 3; the layers of
 https://github.com/danbri/factoidal-core/issues/1383 are the fix for that.
+
+### 9.11 The long frames are layout calls for animated `opacity` (measured on Linux, 2026-12-03)
+
+Method: Linux, engine cd98b5aa1 (`main` 881d37351 with the CSS compositor), ident page at 402 by
+778 CSS pixels, scale 3, the phone's host rule, step 17 ms, 4,118 frames (70 s of animation
+time). For each render call: the engine's own work counts of that call (op `frameWork`) and
+the CPU time of the process. Tool: `tools/ios/replay-frame-loop.py --frame-work` (branch
+`wip/css-compositor`).
+
+Classes of render call:
+
+- `layout` (new layout: cascade, layout, scene, compile): 241 calls, CPU median 231 ms, 95th
+  percentile 346 ms, largest 411 ms.
+- `paint` (kept layout, new scene from `WebPaint.patch`: the compositor path): 2,741 calls,
+  median 11.0 ms, 95th percentile 15.8 ms.
+- `same` (kept layout, the scene of the frame before): 1,133 calls, median 10.8 ms.
+
+The layout calls are 59.0 s of the 103.2 s of CPU of the run. No script turn is in them.
+
+Cause:
+
+- 228 of the 241 layout calls: a value of `opacity` changed. The `transform` of an SVG
+  element is a paint slot (`WebPaint.animatedSlots`); an `opacity` item stays in the layout
+  key, so each new value is a new key and a full layout.
+- 13 of 241: an animated item was added or removed (an animation starts after its delay, or
+  ends with no fill), which changes the set of slot items in the key.
+
+Where, in animation time: 1.6 to 3.1 s (89 calls; the four `.rip` ellipses), 13.4 to 14.0 s
+(34; `g.f3fade`), 17.0 to 17.7 s (10; the `g.drop2` and `g.wx` groups), 18.2 to 18.9 s (32;
+`text.sub`), 22.0 to 23.0 s (60; the HTML paragraph `p.hint`), and single calls at 11 other
+times. These are the stretches of the phone record in section 9.9, item 3. 20 seconds have one
+or more layout calls.
+
+Changes that follow (branch `wip/opacity-slot`, in work):
+
+1. A paint slot for the `opacity` of SVG elements, with the element's own opacity scope, so
+   that group opacity stays exact where children overlap. A scope of opacity 1 must add no GPU
+   work.
+2. For an HTML element the key holds only the class of the value (zero or not zero). CSS
+   `opacity` between 0 and 1 on an HTML element is refused today (`Style.lean`, line 2223):
+   https://github.com/danbri/factoidal-core/issues/1385 (no group compositing for HTML boxes).
+3. One key item for each node that has a `transform` animation, for the life of the
+   animation snapshot.
+4. A reply field `frameClass` behind a request switch `"stats": true`, so that the phone's
+   record counts the layout calls.
+
+Also measured: a `same` call costs as much as a `paint` call. `compositedFrame` is 23.4 M of
+the 72.5 M instructions of a render call, and all big-number work of the render call is in it
+(`Easing.solveGo`, `bezNum`, `Fix.roundDiv`, `Fix.mul`). That is a later change.
