@@ -8,8 +8,8 @@ https://github.com/danbri/factoidal-core/issues/1169, plan section 14). Run by `
 first difference with its event list and exits 1.
 
 Each case: a timeline built with `Automation.insert` (so it is valid) from 0 to 9 operations of
-any kind (including curves, which take the `fillSpec` route, and `cancelScheduledValues` and
-`cancelAndHold`); times drawn on frame times of the sample rate, one ulp above or below them,
+any kind (including curves of 2 to 65 values and five kinds of duration, and
+`cancelScheduledValues` and `cancelAndHold`); times drawn on frame times of the sample rate, one ulp above or below them,
 multiples of 1/8000, and random doubles; a random start frame, a quantum of 1 (k-rate), 32, 64,
 128, 256 or 500; the sample rate 44,100 or 48,000 (rarely 8,000 or 0).
 -/
@@ -80,6 +80,12 @@ def step (tl : Timeline) (r : Rng) (sr : Float) : Timeline × Rng :=
   let (tc, r) := r.below 4
   let tcF := [0.0, 0.0005, 0.002, 0.01].getD tc 0.0
   let (nv, r) := r.below 4
+  let (dk, r) := r.below 5
+  let (du, r) := r.unit
+  -- curve duration: 4 ms, about one quantum, one frame, a random time, or a non-dyadic 1/3 s
+  let durF := [0.004, 128.0 / 48000.0, 1.0 / 44100.0, du * 0.05 + 1e-6, 1.0 / 3.0].getD dk 0.004
+  let (big, r) := r.below 3
+  let nvals := if big == 0 then nv + 2 + 60 else nv + 2
   let ins (k : Kind) : Timeline :=
     match ofDouble t with
     | none => tl
@@ -93,8 +99,8 @@ def step (tl : Timeline) (r : Rng) (sr : Float) : Timeline × Rng :=
   | 6 | 7 => (ins .exponentialRamp, r)
   | 8 | 9 | 10 => (ins (.setTarget tcF), r)
   | 11 =>
-    (ins (.setValueCurve ((Array.range (nv + 2)).map (fun i => v * i.toFloat))
-      ((ofDouble 0.004).getD 0) none), r)
+    (ins (.setValueCurve ((Array.range nvals).map (fun i => v * (i.toFloat - 0.5 * nv.toFloat)))
+      ((ofDouble durF).getD 0) none), r)
   | 12 => (match ofDouble t with | some q => cancelScheduledValues tl q | none => tl, r)
   | _ => (match ofDouble t with | some q => cancelAndHold tl q 1.0 | none => tl, r)
 
