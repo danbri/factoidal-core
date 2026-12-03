@@ -87,6 +87,9 @@ def main():
     ap.add_argument("--replay")
     ap.add_argument("--out")
     ap.add_argument("--compare", nargs=2)
+    ap.add_argument("--step", type=int, default=None,
+                        help="fixed animation time step in ms per frame, instead of the wall clock "
+                             "(two engines then get the same times, so --record outputs compare)")
     ap.add_argument("--full", choices=["yes", "no"], default="yes",
                     help="the presentation turn's full field (BubblePopView sends yes)")
     args = ap.parse_args()
@@ -124,7 +127,10 @@ def main():
     plan_key = None
     for index in range(args.frames):
         frame_start = time.perf_counter()
-        now = 0 if first_presented is None else int((time.perf_counter() - first_presented) * 1e3)
+        if args.step is not None:
+            now = index * args.step
+        else:
+            now = 0 if first_presented is None else int((time.perf_counter() - first_presented) * 1e3)
         elapsed = now + initial_clock
         presentation_ms = 0.0
         if script_session is not None and (index == 0 or (wake is not None and elapsed >= wake)):
