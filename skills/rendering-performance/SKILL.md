@@ -226,6 +226,18 @@ instructions for each render call. Say which numbers are from Linux and which fr
 10. Audio in the same page: the audio render plan was made again for each graph operation (cost about
     N^3.6 in the number of nodes), and the script got 500 instructions for each millisecond, so the score
     started 10 s late or not at all. A frame-path review covers the audio thread too.
+11. The CSS compositor first gave no `nativeAnimation` in the render reply of a composited frame. The frame
+    replay made a render call for every tick, so its frames moved; the iPhone host keeps its display link
+    only while `nativeAnimation` is true or a `nextWake` is set, and would have drawn 3 frames of 60 (found by
+    reading the code). `tools/ios/replay-frame-loop.py --host-rule phone` draws by the host's rule and exits
+    1 when a tick it did not draw would show other values. Run it for any change to what stops or starts a
+    host's frame loop ([`docs/designissues/2026-12-03-css-compositor.md`](../../docs/designissues/2026-12-03-css-compositor.md),
+    "Host contract").
+12. A cache that a later call reuses must not cost more to make than the work it saves on the first call.
+    The compositor snapshot first read the keyframes of every animation; on the ident page at 10 s it cost
+    425M instructions against 344M for one `overridesWhere`, and a presentation turn went from 714M to 769M
+    instructions (`instructionsPerPresentationTurn` above its budget). The keyframes are now read per
+    animation when a time first needs them.
 
 ## Not measured or not built yet
 
