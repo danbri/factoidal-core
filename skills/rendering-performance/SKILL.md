@@ -334,6 +334,14 @@ older page file with no sound at load, and their frame rates were read as "with 
     stayed at 62: the 15 frames that an act made not composited are composited now, but an opacity
     animation runs in them, so their reason went from `actWaiting` to `nonSlotValue:opacity` (60 of 62).
     A fix is judged on the count of its own reason, and the gate is the count of the window.
+18. A value that can no longer change must cost nothing in a frame. At 25 s of the ident page, about 124
+    of 144 CSS animations had ended, and each frame still computed the progress of each one
+    (`Timing.progress`, `Timing.phase`, `Fix.mul` on big integers: 12.0 M of 72.7 M instructions of a
+    render call). And the hold time that an end sets was in the compositor key, so each end made a turn
+    layout. Now each part carries its settled progress (`Compositor.Settle`, made once with the
+    snapshot), and the end hold is not in the key (`Compositor.keyPlayer`): 2.65 M, and 0 quiet turn
+    layouts (record, "Ended animations as segments (A5)"). Measure a page late in its run, when most of
+    its animations have ended, as well as at its start.
 
 ## Not measured or not built yet
 

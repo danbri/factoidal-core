@@ -553,6 +553,120 @@ What this shows:
 - `valueEnd:transform` (4): the ends of the `fill: none` hops (`hopC`), which were not
   composited before. A5 keeps their layout key.
 
+## Ended animations as segments (A5)
+
+Problem: at the end of a forwards run, `Player.updateFinished` sets a hold time (the end time,
+or the last current time when that is later). `Compositor.key` read the hold time, so each end
+changed the key: the kept snapshot was no longer valid, the next turn measured again (a turn
+layout, reason `keyHoldTime`) and the next render laid out. The values after the end do not
+change: with an end delay of 0 or more, the progress at every time at or after the end time is
+the progress at the end time (`Timing.progress_after_end`). And each frame computed the progress
+of every animation of the snapshot, the ended ones too: `Compositor.valuesAt` was 12.0 M of the
+72.7 M instructions of a paint-class render call at 25 s (scale 2; table below), of which
+`Timing.progress` 9.0 M.
+
+Change (Engine.lean, Timing.lean, Page.lean, WebDocument.lean; commit ddce8f74b):
+
+1. **The end hold is not in the key.** `Compositor.endHeld`: a hold at or after the effect's end
+   time `e`, a start time, rate 1, the timeline, an end delay of 0 or more, no pending task or
+   rate. `Compositor.keyPlayer` takes such a hold away, and `key` (by `keyOf`) and `snapshot` read
+   that player. This is exact for the values: a `tick` at a time before the end takes the hold
+   away again (`updateFinished` with no seek works from the start time), and at or after the end
+   the progress is that of the hold (`Timing.progress_after_end`). Theorem `keyOf_congr` (what
+   the key reads); Page.lean `settleUnheld_key` with it. Test: `laterSame` from a state before
+   the end of a `fill: both` animation over 5 frames across its end (Engine.lean).
+2. **A part past its end costs no `Timing.progress`.** `Compositor.Settle`, made once with each
+   part (`Part.settle`, with the proof field `settle_eq`): `always p` for a held player or one
+   with no timeline, `after t p` for a forwards run at rate 1 with a finite end (`t` = start time
+   plus end time, `p` the progress at the end), `never` otherwise. `stackAt` and `motion` read it
+   before they compute: `Part.progressAt_settled` (the settled progress is `progressAt`),
+   `Part.progressNow_eq`, `Part.moving_eq` (a settled part does not move).
+3. **`fill: none` ends keep the layout key.** After its end such an animation gives no value, so
+   the property's item left the render's layout key (`valueEnd:transform`: a layout). With
+   `Compositor.stackAt … (rests := true)`, a part past its end that gives no value puts the
+   underlying value at its place in the order. `WebDocument.compositedFrame` keeps that item
+   when the value is a paint slot (a `transform` that `WebPaint.animatedTransformAffine` reads),
+   and leaves it out otherwise (then the end is still a layout, `valueEnd:<property>`). The value
+   is the underlying value, so the pixels are those with no item. `overridesAt` (the measure, and
+   so `getComputedStyle`) takes no rest value.
+
+What a script observes does not change: `getAnimations()` and the players are those of the
+state (the snapshot only is changed), `animationend` comes from `tick` as before, and
+`getComputedStyle` reads the measure, whose values from a reused snapshot equal those of
+`overrides` (`laterSame`).
+
+Why `Fix.mul` and `Fix.roundDiv` leave the small-number path. `Fix` keeps a time or a progress
+as an `Int` with a scale of 10^9 for each ms (`Fix.scale`), and `Fix.mul a b = roundDiv (a*b)
+scale` with `roundDiv n d = (2*n+d)/(2*d)`. A Lean `Int` is a scalar only inside the range of a
+C `int` on a 64-bit target (`LEAN_MAX_SMALL_INT` is `INT_MAX`, lean.h line 1685), that is up to
+2,147,483,647, which is 2.147 ms at this scale. Every time after 2.2 ms, every rate (1 is
+10^9), and every product of two such numbers is a big number: `lean_int_big_mul`,
+`lean_int_big_ediv` and `mpz_to_int` of the runtime's own `lean::mpz` (no GMP), with an object
+allocated for each result. A5 removes the calls for the parts past their end; it does not change
+the representation. A way out, not done: `Int64` with a scale of 10^6 for each ms (a product of
+two values below 3 × 10^9, 50 minutes, fits in 63 bits), item K2 of
+https://github.com/danbri/factoidal-core/issues/1389.
+
+Measurements. Library v10b is A4 (b911215b5), v10c is A5 (192305823: ddce8f74b with main).
+
+Instructions for each paint-class render call (callgrind, 8 calls from 24.9 s of page
+`ident-sound` at a step of 100 ms, `tools/ios/perf/render-phases.py`; inclusive counts of the
+named functions; counts do not depend on the load):
+
+| Function | v10b scale 2 | v10c scale 2 | v10b scale 3 | v10c scale 3 |
+|---|---|---|---|---|
+| whole render call | 72.7 M | 61.5 M | 100.9 M | 89.7 M |
+| `WebDocument.compositedFrame` | 18.19 M | 6.73 M | 18.20 M | 6.73 M |
+| `Compositor.valuesAt` (v10b), `Compositor.stackAt` (v10c) | 11.99 M | 2.65 M | 12.00 M | 2.65 M |
+| `Compositor.motion` | 2.53 M | 0.26 M | 2.53 M | 0.26 M |
+| `Timing.progress` | 9.03 M | 0.15 M | 9.03 M | 0.15 M |
+| `Timing.phase` | 8.66 M | 0.06 M | 8.66 M | 0.06 M |
+| `Fix.mul` | 7.75 M | 0.49 M | 7.76 M | 0.49 M |
+| `Fix.roundDiv` | 6.71 M | 0.75 M | 6.71 M | 0.76 M |
+| `Effect.valueOfPks` | 2.13 M | 2.13 M | 2.13 M | 2.13 M |
+| big-integer runtime (`lean::mpz`, `lean_int_big_*`, self) | 4.41 M | 0.45 M | | |
+
+`Effect.valueOfPks` does not change: a settled part still computes its value from the settled
+progress in each frame. A value table for settled parts is item K2 of
+https://github.com/danbri/factoidal-core/issues/1389.
+
+Layouts by reason, page `ident-sound` (`python3 tools/frame-budget.py measure --lib LIB`):
+
+| Window, reason | Turn layouts v10b | Turn layouts v10c | Layout render calls v10b | Layout render calls v10c |
+|---|---|---|---|---|
+| 0 to 5 s, `keyHoldTime` | 32 | 0 | 0 | 0 |
+| 0 to 5 s, `documentChanged` | 6 | 6 | 1 | 1 |
+| 0 to 5 s, `firstFrame` | 1 | 1 | 1 | 1 |
+| 0 to 5 s, `nonSlotValue:opacity` | 0 | 0 | 60 | 60 |
+| 0 to 5 s, total | 39 | 7 | 62 | 62 |
+| 2 to 20 s, `keyHoldTime` | 69 | 0 | 0 | 0 |
+| 2 to 20 s, `nonSlotValue:opacity` | 0 | 0 | 85 | 85 |
+| 2 to 20 s, `valueEnd:transform` | 0 | 0 | 4 | 0 |
+| 2 to 20 s, `valueStart:transform` | 0 | 0 | 6 | 6 |
+| 2 to 20 s, total | 69 | 0 | 95 | 91 |
+
+Gate numbers, v10b to v10c: `quietPresentationLayouts` 70 to 0 (the target; the expected
+failure is removed and `max` is 0); `ident-cut-paper` `instructionsPerRenderCall` 72,496,838
+to 67,861,969. `presentationTurns` 638 and `layoutsPerInputMax` 9: no change. The shares
+`hotShare.WebPaint_slotKey` (1.14% to 1.23%) and `hotShare.lean_byte_array_push` (2.40% to
+2.56%) rose because the total fell; their instructions did not change (0.83 M and 1.74 M), and
+their `max` is raised to the new share plus 5%.
+
+The `fill: none` ends: the six hops (`hopA`, `hopB`, four `hopC`) end with a base `transform`
+that is a paint slot, so each end keeps its item with the base value (a rest value); in 2 to 20
+s no layout has the reason `valueEnd:transform` now. A `fill: none` end of a property that is
+not a slot (no case on this page) is still a layout, with reason `valueEnd:<property>`.
+
+Checks on v10c: CPU pixels of 200 frames from 0 to 20 s at a step of 100 ms (the hop ends at
+8.7, 15.0 and 19.1 to 19.5 s), v10b against v10c: 0 pixel sections differ
+(`tools/ios/replay-frame-loop.py --compare`). `tools/ios/test_held_animation.py` 2 pass and
+`tools/ios/test_delayed_animation_write.py` 2 pass (out of 2 each). Values and pixels against
+main as on v10b.
+
+What remains in the phone's first 5 s: 62 layout render calls, 60 of them
+`nonSlotValue:opacity` (the opacity slot, next), the first frame, and one `documentChanged`
+(a script write); turn layouts 7 (6 `documentChanged`, the first frame).
+
 ## Next: evaluation on the GPU
 
 Not implemented. Owner question, 2026-12-03, verbatim: "Re animation is there anything you
