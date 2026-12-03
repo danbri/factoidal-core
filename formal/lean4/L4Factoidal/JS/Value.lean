@@ -724,6 +724,11 @@ structure ColdHeap (H : Type) where
   jobHead : Nat := 0
   /-- Jobs run in total (a host counts its microtasks with it). -/
   jobsRun : Nat := 0
+  /-- HTML's "about-to-be-notified rejected promises list" (HostPromiseRejectionTracker, ECMA-262
+  §27.2.1.9; HTML §8.1.5.7): the promises rejected while they had no reaction (operation
+  "reject", `settlePromise`), less those that got one since (operation "handle", `performThen`).
+  A host takes it after a microtask checkpoint (`takeRejected`). At most `maxRejected` entries. -/
+  rejected : Array Nat := #[]
   /-- The most objects, and the most environment records, a heap may hold (`HeapOf.full`):
   past it a script is stopped (`Abrupt.halt`), as at the end of its step budget. The heap has
   no collector, so a page that makes objects for ever (a timer that polls through promises)

@@ -20551,6 +20551,19 @@
     report(e) { report(e); },
     // an exception of a script with muted errors (another origin): "Script error." only
     reportMuted() { reportMuted(); },
+    // HTML "notify about rejected promises" (section 8.1.5.7): a promise rejected with no
+    // handler gets `unhandledrejection` at the window (cancelable). The answer is the reason's
+    // string form for the host's error list, or null when a listener canceled the event.
+    rejection(promise, reason) {
+      let notCanceled = true;
+      try {
+        const event = new PromiseRejectionEvent('unhandledrejection', { cancelable: true, promise, reason });
+        state(event).trusted = true;
+        notCanceled = dispatch(window, event);
+      } catch (_) {}
+      if (!notCanceled) return null;
+      try { return String(reason); } catch (_) { return 'unhandled rejection'; }
+    },
     // A page starts: the content event handler attributes of its elements. The host may
     // run the prelude once on an empty document and copy that state for each page.
     start() { if (ttStart !== null) ttStart(); scanHandlers(0, false); flushViolations(); imgStart(); noteEmptyScripts(); },

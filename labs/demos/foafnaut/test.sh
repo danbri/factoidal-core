@@ -107,6 +107,14 @@ if [ -n "$SESSION_LIB" ]; then
 else
   echo 'NOT RUN: engine_sessions_test.ts needs the native library (build-web-render.sh --native)'
 fi
+# Unhandled promise rejections (HTML "notify about rejected promises"): `unhandledrejection` at the
+# window, then the reason in the turn answer's errors; the answer's activation and audio fields.
+if [ -n "$SESSION_LIB" ]; then
+  check "promise_rejection_test.ts" env WEB_RENDER_LIB="$SESSION_LIB" deno test --no-check --no-config --no-npm --node-modules-dir=none \
+    --unstable-ffi --allow-read --allow-write --allow-ffi --allow-env "$LAB/promise_rejection_test.ts"
+else
+  echo 'NOT RUN: promise_rejection_test.ts needs the native library (build-web-render.sh --native)'
+fi
 # Real-time Web Audio (docs/designissues/2026-11-26-foafnaut-audio-plan.md, section 13; issue 1169): a
 # page's AudioContext plays through the native library's wav sink, as an OfflineAudioContext renders
 # it, with no under-run. Linux (it reads /proc/self/task for the rendering thread).

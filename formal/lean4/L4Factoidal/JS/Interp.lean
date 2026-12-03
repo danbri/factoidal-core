@@ -1172,6 +1172,21 @@ def newPromise : M Nat := do
 def enqueue (f : Value) (args : Array Value) : M Unit :=
   modify fun h => { h with jobs := h.jobs.push (f, args) }
 
+/-- The most promises the about-to-be-notified rejected promises list holds (`ColdHeap.rejected`).
+A page that rejects more promises with no handler between two checkpoints has the rest not
+reported; the bound keeps `trackHandled` (a search of the list) and the host's reports bounded. -/
+def maxRejected : Nat := 1024
+
+/-- HostPromiseRejectionTracker(promise, "reject") (ECMA-262 §27.2.1.9, HTML §8.1.5.7): promise
+`pid` was rejected while it had no reaction. -/
+def trackRejected (pid : Nat) : M Unit :=
+  modify fun h => if h.rejected.size < maxRejected then { h with rejected := h.rejected.push pid } else h
+
+/-- HostPromiseRejectionTracker(promise, "handle"): a reaction was added to the rejected promise
+`pid`, so it is no longer about to be notified. Nothing to do when the list is empty. -/
+def trackHandled (pid : Nat) : M Unit :=
+  modify fun h => if h.rejected.isEmpty then h else { h with rejected := h.rejected.erase pid }
+
 /-- Append `undefined` to an internal list kept as an array (the values of `Promise.all` and the
 others, §27.2.4.1.2 step 8.e "Append undefined to values"): an own element made directly, so no
 setter of `Array.prototype` runs. -/
@@ -11316,6 +11331,8 @@ def settlePromise : Nat → Nat → Nat → Value → M Unit
     match (← getObj pid).kind with
     | .promise 0 _ reactions _ =>
       modifyObj pid fun o => { o with kind := .promise st v #[] true }
+      -- RejectPromise step 7: with no reaction, [[PromiseIsHandled]] is false
+      if st == 2 && reactions.isEmpty then trackRejected pid
       let job ← nativeFn .promiseReactionJob
       for (onF, onR, derived) in reactions do
         enqueue job #[if st == 1 then onF else onR, derived, v, .bool (st == 2)]
@@ -11329,6 +11346,8 @@ def performThen : Nat → Nat → Value → Value → Value → M Unit
     match (← getObj pid).kind with
     | .promise 0 v rs l => modifyObj pid fun o => { o with kind := .promise 0 v (rs.push (onF, onR, derived)) l }
     | .promise st v _ _ =>
+      -- PerformPromiseThen step 11.b: a rejected promise that gets a handler
+      if st == 2 then trackHandled pid
       enqueue (← nativeFn .promiseReactionJob) #[if st == 1 then onF else onR, derived, v, .bool (st == 2)]
     | _ => pure ()
 termination_by structural n _ _ _ _ => n
@@ -14081,6 +14100,19 @@ def checkpoint [Mode] (h : HeapOf H) : (Outcome × Nat) × HeapOf H :=
   | .ok _ h' => ((.ok, h'.jobsRun - before), h')
   | .error (.throw v) h' => ((.threw v (describeThrown h' v), h'.jobsRun - before), h')
   | .error (.halt w) h' => ((.halted w, h'.jobsRun - before), h')
+
+/-- HTML "notify about rejected promises" (§8.1.5.7), the engine's part: the about-to-be-notified
+rejected promises list (`ColdHeap.rejected`) is taken out of the heap (the list is empty after),
+as the pairs (promise, reason) of the promises on it that are rejected. A host fires
+`unhandledrejection` for each and reports the reasons that no listener canceled. -/
+def takeRejected (h : HeapOf H) : Array (Nat × Value) × HeapOf H :=
+  if h.rejected.isEmpty then (#[], h) else
+  let list := h.rejected
+  let h := { h with rejected := #[] }
+  (list.filterMap fun pid =>
+    match (h.obj pid).kind with
+    | .promise 2 reason _ _ => some (pid, reason)
+    | _ => none, h)
 
 /-- Run a script in a fresh realm; the printed lines and the outcome. -/
 def run (src : String) : Outcome × Array String :=
