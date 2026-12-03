@@ -160,14 +160,6 @@ static OSStatus ca_render(void *refcon, AudioUnitRenderActionFlags *flags, const
   return noErr;
 }
 
-static OSStatus ca_get(AudioObjectID obj, AudioObjectPropertySelector sel, AudioObjectPropertyScope scope,
-                       void *out, UInt32 size) {
-  /* Element 0 is kAudioObjectPropertyElementMain (macOS 12; ElementMaster before it). */
-  AudioObjectPropertyAddress a = { sel, scope, 0 };
-  UInt32 n = size;
-  return AudioObjectGetPropertyData(obj, &a, 0, NULL, &n, out);
-}
-
 #ifdef L4_COREAUDIO_IOS
 /* The rate is FOAFNAUT_AUDIO_RATE (l4_audio_device_info_c reads it), so 0 here. */
 static double ca_device_rate(void) { return 0; }
@@ -186,6 +178,14 @@ static double ca_latency_frames_of(AudioComponentInstance u, double rate) {
   return lat > 0 && lat < 2.0 ? lat * rate : 0;
 }
 #else
+static OSStatus ca_get(AudioObjectID obj, AudioObjectPropertySelector sel, AudioObjectPropertyScope scope,
+                       void *out, UInt32 size) {
+  /* Element 0 is kAudioObjectPropertyElementMain (macOS 12; ElementMaster before it). */
+  AudioObjectPropertyAddress a = { sel, scope, 0 };
+  UInt32 n = size;
+  return AudioObjectGetPropertyData(obj, &a, 0, NULL, &n, out);
+}
+
 static AudioObjectID ca_default_device(void) {
   AudioObjectID dev = kAudioObjectUnknown;
   if (ca_get(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultOutputDevice,
