@@ -417,6 +417,45 @@ Today a raster the host cannot make turns layers off for the session. Proposal, 
 3. Counts: the host reports `compositeErrors` (9.8) and the engine's fallback reasons; three
    refusals in one second turn layers off for that second only.
 
+### 8.6 Default policy (owner, 2026-12-03)
+
+Owner, verbatim: "Seems like layers or some successor should be default except when memory or
+gpu constrained". So from phone build 9 the composite path is the default frame path of
+BubblePopView; `-BubblePopLayers 0` keeps the plain path for comparison runs. Lean decides
+"constrained"; the host only reports what it measures.
+
+Inputs, in `layerLimits` of every request (one contract with 9.1; absent field: no limit from it):
+
+| Field | Type | Source on iOS | Source on Linux and macOS desktop |
+|---|---|---|---|
+| `textureDimension` | number | wgpu `max_texture_dimension_2d` | the same |
+| `layerBytes`, `pageBytes` | number | the host's texture budget (8.5) | the same |
+| `availableBytes` | number | `os_proc_available_memory()` | absent |
+| `memoryWarning` | boolean | a `UIApplicationDidReceiveMemoryWarningNotification` since the last request | absent |
+| `lowPower` | boolean | `NSProcessInfo.lowPowerModeEnabled` | absent |
+| `thermal` | string | `NSProcessInfo.thermalState`: `nominal`, `fair`, `serious`, `critical` | absent |
+
+Rule (`WebLayers.policy`, a pure function of these inputs and of the bytes of the rasters held,
+`heldBytes`):
+
+1. **Plain**: `memoryWarning`, or `thermal` is `critical`, or `availableBytes` is less than
+   `heldBytes + 128 MiB`, or `textureDimension` is less than the larger side of the target.
+   The frame is a fallback with the reason `constrained` and the policy result; the engine
+   releases all held rasters in that reply.
+2. **Reduced**: `lowPower`, or `thermal` is `serious`, or `availableBytes` is less than
+   `2 × pageCap`. Moving layers use only the candidates without the margin (8.1 rule 2 (c) and
+   (e)); `pageBytes` becomes the smaller of `pageCap` and `availableBytes / 4`.
+3. **Full**: otherwise; the rules of 8.1.
+
+The result goes in the reply head as `compositePolicy` (`full`, `reduced`, `plain`), so that the
+host frame record shows it. A refused raster or a composite error never turns the policy to
+plain for the session: the host draws one plain frame and sends `compositeRefused` (8.5).
+
+Open: the 128 MiB reserve and the factor 2 are proposals, not measured. The phone footprint is
+100 to 420 MB above the plain path while textures are at most 212 MB; part of it goes with a
+batch of new rasters (about 90 MB for 44 rasters, 37 MPx, coordinator's run b13-layers-s3-tap).
+When that cost is known, it goes into rule 1 as the expected bytes of the next raster batch.
+
 ## 9. Stage 1 wire contract (version `lean-composite-v1`)
 
 Status: this is the contract for stage 1. It was written before the stage 1 engine code, so that
