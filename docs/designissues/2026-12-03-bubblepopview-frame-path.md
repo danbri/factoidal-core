@@ -1155,7 +1155,18 @@ reaches such a graph is not yet measured.
 **Memory and threads.** First numbers on the phone: footprint 386 to 472 MB at animation scale
 2, up to 654 MB in build 5 (with changes of about 100 MB between seconds), 615 MB at scale 3,
 with a step of 218 MB at 5.5 s of that run. Peak field 500 MB (build 6), 696 MB (build 5).
-12 to 25 threads. What holds this memory is not investigated.
+12 to 25 threads.
+
+Cause of about 300 MB of it, measured on Linux the same day
+(https://github.com/danbri/factoidal-core/issues/1387, audio buffer copies): each
+`AudioBufferSourceNode` gets its own copy of the samples of its `AudioBuffer` (op 184 of
+`WebAudio/Api.lean`, at each `start()`), and the page starts some hundreds of noise bursts from
+one buffer of 2 s. Anonymous resident memory of the replay process (engine of 39ef03fce, 24
+frames, `RssAnon`): 379 MB with sound at scale 3, 380 MB at scale 2, 357 MB at scale 1; 83 MB
+with no sound; 161 MB with sound when the page's noise buffer is 0.2 s long. In a run of 1,800
+frames the level is 386 MB at frame 12 and 425 MB at frame 1,123 (a growth of about 40 MB that is
+not explained). The phone's 386 MB agrees with the Linux number. The step of 218 MB in the scale
+3 run and the changes of about 100 MB between seconds in build 5 are not explained.
 
 **Defects found by these runs and by the Linux work of the same hours.**
 
@@ -1168,7 +1179,16 @@ with a step of 218 MB at 5.5 s of that run. Peak field 500 MB (build 6), 696 MB 
 **Not known:** what the owner saw and heard in the four runs, and so whether the picture of A3
 was correct on the phone (A3 had its first run on any machine in `b8-default`; a Linux run after
 it found no tick whose values differ from the last drawn frame); why the GPU pass sample differs
-between builds 5 and 6; the cause of the underruns at scale 3; what holds the memory.
+between builds 5 and 6; the cause of the underruns at scale 3; what holds the 83 MB of the page
+with no sound.
+
+**The first 5 s have the cause of the story part** (Linux, same run, split by second): 39 CSS
+animations end between 1.3 and 3.7 s (30 `fall`, 4 `rip`, 2 `landfall`, 2 `absorb`, `hint`).
+Turn layouts: 7, 19, 35, 21, 0 in the seconds 0 to 5. Layout-class render calls: 2, 41, 59, 18,
+0, at a CPU median of about 600 ms each on Linux; 57 of them have no turn layout in the same
+frame (the frame is not composited while an end waits, so the render call computes the layout).
+The render calls cost about 69 s of CPU in 1 to 4 s, the turns about 14 s. In 4 to 5 s there is
+no layout and 50 paint-class render calls (median 21 ms).
 
 **Order of the open speed work after these runs** (by expected gain on the phone):
 
@@ -1184,7 +1204,10 @@ between builds 5 and 6; the cause of the underruns at scale 3; what holds the me
    host work. Branch `wip/layers-stage0`.
 4. The first 5 s: a split by turn of the Linux run, then a fix.
 5. Touch: inline `transform` and `opacity` writes as paint changes (change 2 of section 9.12).
-6. Memory: find what holds 386 MB; a footprint budget in `tools/frame-budget/pages.json`.
+6. Memory: one copy for each audio buffer content
+   (https://github.com/danbri/factoidal-core/issues/1387); a memory budget for page
+   `ident-sound` in `tools/frame-budget/pages.json`. This goes with item 2 (the same agent, and
+   the same load turn sends the copies).
 
 ## 10. Threads and memory of the iPhone host (2026-12-03; read from the source; first memory numbers in section 9.13)
 
@@ -1251,7 +1274,9 @@ This change does not make a turn shorter. The fixes with a measured cause come f
 Not measured on the phone before build 5. The frame path record said "Not tested: memory growth".
 
 First numbers (builds 5 and 6, section 9.13): footprint 386 to 654 MB for the ident page, 12 to
-25 threads. That is far above the layer budgets below; the cause is not investigated.
+25 threads. About 300 MB of it are copies of one audio buffer
+(https://github.com/danbri/factoidal-core/issues/1387); the page with no sound holds 83 MB on
+Linux.
 
 From build 5 (host commit 88ab1f561) the one-second record has `footprintMb` (`phys_footprint` of
 `task_info`, the number that iOS compares with the app's memory limit), `footprintPeakMb` when the
