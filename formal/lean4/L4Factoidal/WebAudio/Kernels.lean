@@ -161,6 +161,33 @@ theorem active_between (s : Nat) (stop : Option Nat) (f : Nat) (h1 : s ≤ f)
   | none => simp [active, h1]
   | some e => simp [active, h1, h2 e rfl]
 
+/-- Whether a scheduled source is `active` at some frame of the block of `n` frames from `frame`:
+the block and the frames from the start frame to the stop frame meet. -/
+def activeIn (startFrame stopFrame : Option Nat) (frame n : Nat) : Bool :=
+  match startFrame with
+  | none => false
+  | some s => decide (s < frame + n) && (match stopFrame with
+      | none => true
+      | some e => decide (frame < e) && decide (s < e))
+
+/-- Says: when `activeIn` is false the source is silent at every frame of the block. Does not
+say: the converse (a source active at no frame of the block can have `activeIn` true only if it
+is not; see the definition). -/
+theorem active_of_activeIn {st sp : Option Nat} {f n i : Nat} (h : activeIn st sp f n = false)
+    (hi : i < n) : active st sp (f + i) = false := by
+  cases st with
+  | none => rfl
+  | some s =>
+    cases sp with
+    | none =>
+      simp only [activeIn, Bool.and_true, decide_eq_false_iff_not] at h
+      simp only [active, Bool.and_true, decide_eq_false_iff_not]
+      omega
+    | some e =>
+      simp only [activeIn, Bool.and_eq_false_iff, decide_eq_false_iff_not] at h
+      simp only [active, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+      omega
+
 /-- Says: a source on which `start` was never called is silent. -/
 theorem active_not_started (stop : Option Nat) (f : Nat) : active none stop f = false := by
   simp [active]

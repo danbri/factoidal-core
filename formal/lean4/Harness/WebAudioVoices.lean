@@ -95,17 +95,10 @@ def sampleHash (h : UInt64) (f : FloatArray) : UInt64 := Id.run do
 /-- `f ()`, evaluated when this action runs. -/
 @[noinline] def evalNow {α : Type} (f : Unit → α) : IO α := pure (f ())
 
-def main (args : List String) : IO UInt32 := do
-  let mode := args.getD 0 "plain"
-  let voices := (args.getD 1 "40").toNat!
-  let quanta := (args.getD 2 "1125").toNat!
-  let msgs := if mode == "ident" then ident voices else plain voices
-  let some rs0 := RenderSide.ofOpen #[n 1, d 48000.0, n 2, n 1024, n 1]
-    | IO.eprintln "open failed"; return 1
-  let t0 ← IO.monoNanosNow
-  let rs1 ← evalNow fun _ => RenderSide.applyBatch rs0 msgs
-  let t1 ← IO.monoNanosNow
-  let mut rs := rs1
+/-- `quanta` quanta from `rs`, one at a time as `WebAudioRun.serve` renders them: the checksum of the
+samples, the sum and the largest of the times (ns), and the state after. -/
+def runQuanta (rs0 : RenderSide.State) (quanta : Nat) : IO (UInt64 × Nat × Nat × RenderSide.State) := do
+  let mut rs := rs0
   let mut h : UInt64 := 14695981039346656037
   let mut most := 0
   let mut sum := 0
@@ -118,7 +111,23 @@ def main (args : List String) : IO UInt32 := do
     sum := sum + (b - a)
     most := max most (b - a)
     h := sampleHash h frames
+  return (h, sum, most, rs)
+
+def main (args : List String) : IO UInt32 := do
+  let mode := args.getD 0 "plain"
+  let voices := (args.getD 1 "40").toNat!
+  let quanta := (args.getD 2 "1125").toNat!
+  let msgs := if mode == "ident" then ident voices else plain voices
+  let some rs0 := RenderSide.ofOpen #[n 1, d 48000.0, n 2, n 1024, n 1]
+    | IO.eprintln "open failed"; return 1
+  let t0 ← IO.monoNanosNow
+  let rs1 ← evalNow fun _ => RenderSide.applyBatch rs0 msgs
+  let t1 ← IO.monoNanosNow
+  let (h, sum, most, rs) ← runQuanta rs1 quanta
   IO.println s!"mode {mode} voices {voices} messages {msgs.size} nodes {rs.c.state.nodes.size} divergence {rs.divergence}"
   IO.println s!"batch {(t1 - t0) / 1000} us; quanta {quanta}: mean {sum / (max 1 quanta) / 1000} us, max {most / 1000} us (real time: 2667 us)"
   IO.println s!"ended {rs.endedSent.size} checksum {h}"
-  return 0
+  -- the same quanta with every node computed (`Render.Plan.skipIdle` false): same samples
+  let (h2, sum2, most2, _) ← runQuanta { rs1 with plan := { rs1.plan with skipIdle := false } } quanta
+  IO.println s!"every node computed: mean {sum2 / (max 1 quanta) / 1000} us, max {most2 / 1000} us; checksum {h2} ({if h == h2 then "same" else "DIFFERENT"})"
+  return (if h == h2 then 0 else 2)
