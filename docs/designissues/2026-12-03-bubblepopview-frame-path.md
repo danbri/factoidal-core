@@ -1641,6 +1641,76 @@ and the wall time gives the answer (stage 0 of the remote debugging record,
    own one-second records, and on Linux from `tools/frame-budget.py`, callgrind
    (`tools/ios/perf/render-phases.py`) and the layers replay.
 
+### 9.19 Audio buffers sent once: memory and checks on Linux (measured 2026-12-03)
+
+**Change.** https://github.com/danbri/factoidal-core/issues/1387 (each `AudioBufferSourceNode`
+kept its own copy of its `AudioBuffer`). The script side sends the samples of an `AudioBuffer`
+one time for each content version (op 184, mode "1"). After that, a source node acquires the
+content by id (mode "3"). The engine keeps each version one time in a bounded table
+(`Context.BufferTable`: 64 entries, 2^24 samples).
+
+**Build that was measured.** Commit da9c76da1 of `wip/ios-build-10` (the build 9 candidate plus
+the fix), lab build on Linux, `-p 2`. Cache settings: shared Lake cache, `LAB_SKIP=1`,
+`LAB_CCACHE=1`. ccache had 105 hits of 711 compiles. Times: formal build 257 s, precheck
+about 18 min, lab build about 71 min. The engine without the fix is the library of
+7f0cbd270 (the build 9 candidate).
+
+**Memory gate.** Page `ident-sound-memory` in `tools/frame-budget/pages.json`
+(`tools/ios/pages/foafnaut-ident-sound-noconv.html`, 402x778 points, scale 3, 24 frames of
+17 ms). The tool runs the page two times, as two child processes, with
+`FOAFNAUT_AUDIO_SINK=null`: one time with sound and one time with no sound. `audioAnonMb` is
+the peak `RssAnon` with sound minus the peak with no sound.
+
+| | Without the fix (7f0cbd270) | With the fix (da9c76da1) |
+|---|---|---|
+| Peak `RssAnon`, sound | 344.2 MB | 129.9 MB |
+| Peak `RssAnon`, no sound | 89.5 MB | 86.6 MB |
+| `audioAnonMb` (budget max 60) | 254.8 MB, FAIL | 43.3 MB, PASS |
+| `audioSampleBytesSent` (budget max 384,000) | NOT RUN (no `sampleBytes` field before 1387) | 384,000, PASS |
+| Acquires by id (`byIdMsgs`) | none | 99 |
+| Underruns in the run | 178 | 75 |
+
+The load average was about 5.5 during these runs, so the underrun counts are weak evidence.
+An earlier run by the coordinator gave 271.1 MB before the fix, and 48.3 MB and 44.7 MB after.
+The sample bytes are equal to the budget: the page sends its noise buffer of 96,000 samples
+one time (384,000 bytes of binary32). A second send of the same content makes the gate fail.
+
+**Output equality.** `tools/ios/test_audio_buffer_share_output.py` renders two pages in child
+processes and compares the binary32 output exactly. With `--reference-lib` it compares against
+the engine without the fix. Otherwise it compares sha256 values against the values stored in
+`tools/ios/audio_buffer_share_expected.json`.
+
+- Page "many": 24 sources and one late source from one stereo buffer, with writes between the
+  starts. 12,000 samples.
+- Page "bursts": 40 bursts from one mono buffer. 8,000 samples (7,457 of them are not zero).
+- Result on da9c76da1: 6 pass, 0 fail (out of 6). 20,000 samples compared.
+
+**Theorems.** `formal/lean4/L4Factoidal/WebAudio/BufferTableTheorems.lean`: 12 theorems
+and 2 definitions (`LastOnly`, `Wf`), 0 open. They show that the table keeps its well-formedness under `put`, `erase` and `trim`,
+that `get?` after `put` gives the value that was put, and that an acquire by id equals an
+acquire with the same samples (`acquireById_eq_acquire`, `withSamples_eq_acquire`).
+`#print axioms` shows only `propext`, `Classical.choice` and `Quot.sound`. These theorems were
+checked with `lake env lean` on the module only. The lab build does not build the WebAudio
+root.
+
+**Other checks on da9c76da1.**
+
+- `tools/test_frame_budget.py`: 29 pass, 0 fail (out of 29).
+- WPT `webaudio/` subset (310 files) on the library with the fix: 2,997 subtests pass (out of
+  3,491 reported). The library without the fix: 2,997 pass (out of 3,490 reported). No file
+  changes its pass count.
+- `tools/lean-hygiene-audit.py`: clean, `partial def` 163 (baseline 163).
+- `tests/audio/run.sh`: not run. It tests the ring, the sink and automation, which this change
+  does not touch.
+
+**Not built yet.** `wip/ios-build-10` was then merged with `main` (217a1d7ba),
+`wip/ios-host-audio-url`, `wip/ios-host-next` (raster origin, `snapRegion`) and
+`wip/opacity-slot` (CSS opacity as a paint slot). No lab build has run on that merged tree.
+So the numbers above are for da9c76da1 only. The checks on the merged library are, in this
+order: the picture gate at scale 2 and 3 on both ident pages, the 14-page layers set, the
+opacity replay, the sound gate, the output equality test, `tools/frame-budget.py` on all pages,
+the tool tests, and `lab-precheck --hygiene`.
+
 ## 10. Threads and memory of the iPhone host (2026-12-03; read from the source; first memory numbers in section 9.13)
 
 Owner question, 2026-12-03: "are we using lean parallel/thread/process support appropriately? (and
