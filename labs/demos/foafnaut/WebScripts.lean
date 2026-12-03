@@ -617,9 +617,16 @@ def gpuGive (h : Page.Host) (request : JSON.Json) : Page.Host := Id.run do
 /-- What Canvas 2D draws with and the layout reads, given anew before each action: the
 fonts and images the engine holds may have changed since the page started (`fontLoad`,
 `imageLoad`, `imageDrop`), and a read lays the page out with those held at the read, as
-the frame does. A layout already made for the DOM's version is kept (`Reads.kept`). -/
+the frame does. A layout already made for the DOM's version is kept (`Reads.kept`).
+
+The last style measure (`Reads.styleKept`) and the elements written since it
+(`Reads.styleWrites`) are kept too: the cascade reads the DOM, its style sheets and the
+viewport, not the held fonts or images, and `Host.measureNow` styles the whole document again
+when any of those changed (viewport, `version`, sheet signature). Until 2026-12-03 both were
+cleared here, so every action, the presentation turn of each animation frame included,
+styled the whole document (`wholeWhy` "first"). -/
 def setReads (held : Held) (env : PageCanvas.Env) (measure : Option Page.Measure) : Held :=
-  let page := fun (h : Page.Host) => { h with reads := { h.reads with canvasEnv := env, measure, styleKept := none, styleWrites := none } }
+  let page := fun (h : Page.Host) => { h with reads := { h.reads with canvasEnv := env, measure } }
   { held with
     session := held.session.map fun (id, s, m) => (id, { s with host := page s.host }, m),
     leanSession := held.leanSession.map fun (id, s, m) => (id, s.setHost (page s.host), m) }
