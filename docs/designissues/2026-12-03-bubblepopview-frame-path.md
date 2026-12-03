@@ -916,3 +916,225 @@ runs, the screen's own scale when nothing animates), so that the 60 frames per s
 scale 2 are available now, and a still picture stays at full resolution. The rule is a
 stopgap for the GPU pass time at scale 3; the layers of
 https://github.com/danbri/factoidal-core/issues/1383 are the fix for that.
+
+### 9.11 The long frames are layout calls for animated `opacity` (measured on Linux, 2026-12-03)
+
+Method: Linux, engine cd98b5aa1 (`main` 881d37351 with the CSS compositor), ident page at 402 by
+778 CSS pixels, scale 3, the phone's host rule, step 17 ms, 4,118 frames (70 s of animation
+time). For each render call: the engine's own work counts of that call (op `frameWork`) and
+the CPU time of the process. Tool: `tools/ios/replay-frame-loop.py --frame-work` (branch
+`wip/css-compositor`).
+
+Classes of render call:
+
+- `layout` (new layout: cascade, layout, scene, compile): 241 calls, CPU median 231 ms, 95th
+  percentile 346 ms, largest 411 ms.
+- `paint` (kept layout, new scene from `WebPaint.patch`: the compositor path): 2,741 calls,
+  median 11.0 ms, 95th percentile 15.8 ms.
+- `same` (kept layout, the scene of the frame before): 1,133 calls, median 10.8 ms.
+
+The layout calls are 59.0 s of the 103.2 s of CPU of the run. No script turn is in them.
+
+Cause:
+
+- 228 of the 241 layout calls: a value of `opacity` changed. The `transform` of an SVG
+  element is a paint slot (`WebPaint.animatedSlots`); an `opacity` item stays in the layout
+  key, so each new value is a new key and a full layout.
+- 13 of 241: an animated item was added or removed (an animation starts after its delay, or
+  ends with no fill), which changes the set of slot items in the key.
+
+Where, in animation time: 1.6 to 3.1 s (89 calls; the four `.rip` ellipses), 13.4 to 14.0 s
+(34; `g.f3fade`), 17.0 to 17.7 s (10; the `g.drop2` and `g.wx` groups), 18.2 to 18.9 s (32;
+`text.sub`), 22.0 to 23.0 s (60; the HTML paragraph `p.hint`), and single calls at 11 other
+times. These are the stretches of the phone record in section 9.9, item 3. 20 seconds have one
+or more layout calls.
+
+Changes that follow (branch `wip/opacity-slot`, in work):
+
+1. A paint slot for the `opacity` of SVG elements, with the element's own opacity scope, so
+   that group opacity stays exact where children overlap. A scope of opacity 1 must add no GPU
+   work.
+2. For an HTML element the key holds only the class of the value (zero or not zero). CSS
+   `opacity` between 0 and 1 on an HTML element is refused today (`Style.lean`, line 2223):
+   https://github.com/danbri/factoidal-core/issues/1385 (no group compositing for HTML boxes).
+3. One key item for each node that has a `transform` animation, for the life of the
+   animation snapshot.
+4. A reply field `frameClass` behind a request switch `"stats": true`, so that the phone's
+   record counts the layout calls.
+
+Also measured: a `same` call costs as much as a `paint` call. `compositedFrame` is 23.4 M of
+the 72.5 M instructions of a render call, and all big-number work of the render call is in it
+(`Easing.solveGo`, `bezNum`, `Fix.roundDiv`, `Fix.mul`). That is a later change.
+
+### 9.12 Build 4 on the phone: the sound engine; after a tap each frame has a script turn again (measured 2026-12-03)
+
+Build 4 is the engine of integration commit b19abec2a (build 3 merged with `main` 52d916d9a, the
+Web Audio and typed array work) with the test host of section 9.10 (three drawables). Two runs:
+60 s at the screen's own scale (3), 45 s at scale 2. Medians of the one-second records.
+
+Before any touch:
+
+| Run | Frames per second | Frame time | Engine call | Process CPU for each second |
+|---|---|---|---|---|
+| Scale 3 | 36.2 | 21.05 ms | 11.6 ms | 486 ms |
+| Scale 2 (no touch in this run) | 51.3; 60 in the seconds 34.8 to 42.8 | | | |
+
+These are the numbers of section 9.10. The sound engine in the build does not slow the first
+play.
+
+In the scale 3 run the owner touched the screen at 32 s. The record after that:
+
+| Event | Time | Instructions | Notes |
+|---|---|---|---|
+| Touch down | 194.1 ms | 942 | answer `changed: false`, `nextWake: null` |
+| Touch up | 14.6 ms | | the page's click handler calls `play(true)` |
+| Presentation turn, clock 32,255 | 634.4 ms | 652,882 | the page's `score()`; `nextWake` 32,256 |
+| Touch down | 2,011.5 ms | 1,827 | `changed: true` |
+| Touch move | 1,597.9 ms | 1,739 | |
+| Touch move | 1,796.6 ms | 1,139 | |
+| Touch up | 2,037.8 ms | 8,338 | |
+| Presentation turn, clock 40,343 | 221.3 ms | 4,985 | 23 instructions for each ms |
+| Presentation turn, clock 40,742 | 842.0 ms | 659,584 | `score()` again |
+
+No one-second record has a time between 33.2 s and 41.1 s; the next record has 11,292 ms of
+process CPU. From 42 s to the end of the run: 7 to 15 presentation turns each second, one for
+each render call; 47 to 72 ms for each turn; engine call 18 to 229 ms; wait for a drawable 0 ms;
+3 to 13 frames per second; process CPU 1,618 to 1,938 ms for each second. The owner heard the
+sound.
+
+Causes. Parts 1 to 3 are from the source of b19abec2a; a run on Linux that counts the layouts
+of each turn is in work (branch `wip/css-compositor`). Part 4 is from the app bundle.
+
+1. **A running sound context asks for a turn each 25 ms.** `WebScripts.lean`, the `nextWake`
+   field of a turn answer: `if WebAudio.Api.needsTurns s.host.web.audio then some (loop.clock +
+   audioTurnMs)`, with `audioTurnMs = 25`. `needsTurns` (`WebAudio/Api.lean`) is true while a
+   real-time context is `running`. The host runs a presentation turn when its clock reaches
+   `nextWake`. A frame takes longer than 25 ms, so each frame has a turn.
+2. **Each presentation turn computes a layout.** `presentationHost` (`WebScripts.lean`) calls
+   `host.catchUp` when the compositor is on and then `host.measured`. `catchUp` moves the
+   animation time, so the kept layout is not at that time and `measured` computes a new one,
+   although no script ran and the document did not change. The render call computes the
+   animated values itself from `timelineMs`, so it does not use this layout. In the first play
+   there is no turn after 2 s, so this cost did not show.
+3. **A pointer event costs 8 layouts.** After the story (20 s) the page's `pointermove` handler
+   calls `gaze()`: for each of the 8 `.track` elements it reads `getBoundingClientRect()` and
+   then writes `style.transform`. Each read after a write computes a full layout. The host sends
+   a pointer move with each touch phase. 1.6 to 2.0 s for each touch event; the four events of
+   the second touch are the 8 s with no record.
+4. **Sound did not start at load.** The answer of the first touch has `nextWake: null`: no
+   sound context was running before the tap. The app bundle held a page file from a temporary
+   folder of the Mac, older than `tools/ios/pages/foafnaut-ident-sound-noconv.html`, with no
+   `play(false)` call at load. The host sent `dangerouslyPermitAudio` and printed its warning.
+
+The engine call of a frame is also slower after the tap (18 to 229 ms; 11.6 ms before). The
+host sends `"full": true` in each presentation request and replaces its `commands` and
+`animated` values with each answer; whether that makes the render call a layout call is part of
+the Linux run.
+
+Changes that follow:
+
+1. Engine (`wip/css-compositor`): a presentation turn with the compositor on computes no layout
+   when the document did not change since the kept layout. A budget in `tools/frame-budget.py`:
+   0 layouts for each presentation turn while a real-time sound context runs.
+2. Engine (with the opacity slot of section 9.11): a script write of an inline `transform` or
+   `opacity` is a paint change, and `getBoundingClientRect()` after it computes no layout.
+   Budget: at most 1 layout for each pointer event with the `gaze()` pattern.
+3. Host (`wip/ios-frame-loop`): the app bundle takes the page from `tools/ios/pages/` and the
+   host prints the page's SHA-256; `full` only in the first turn; the sound counters and the
+   layouts of a touch in the record.
+4. Later: `needsTurns` asks for a turn only when the rendering side has an event for the page.
+   A turn that costs no layout comes first, because timers of other pages give the same load.
+
+The next phone build has the page of the repository, so its first play has sound. Without
+change 1 that first play would run at the 3 to 13 frames per second measured here.
+
+**Check of causes 1, 2 and 4 on the phone (same day).** The app of build 4 with one change: the
+page file of the repository (SHA-256 23309a0c…, with `play(false)` at load), no touch, one run of
+40 s at scale 3. The engine started the score at load with no tap: a presentation turn at clock
+95 with 652,513 instructions (465 ms). From the first second to the last, each render call has a
+presentation turn (turns = renders in all 37 one-second records). Presentation 33 to 59 ms for
+each turn. Median 12.8 frames per second (36.2 with no sound context); lowest seconds 3.9 to
+6.0, highest 20.6. Process CPU 1,178 to 1,700 ms for each second (486 with no sound context).
+Thermal state `nominal` for the 40 s. Not known from this run: whether the sound was heard from
+the start (the record has no sink counters yet), and its sync with the picture.
+
+## 10. Threads and memory of the iPhone host (2026-12-03; read from the source, memory not yet measured)
+
+Owner question, 2026-12-03: "are we using lean parallel/thread/process support appropriately? (and
+not chewing up ram)".
+
+Answer: the sound uses a Lean thread of its own. All other work of the page runs on the main
+thread of the app, in the display callback. The engine has a mode that runs a page session on its
+own Lean thread, and the iPhone host does not use it. Memory on the phone was not measured before
+build 5.
+
+### 10.1 Where each kind of work runs today
+
+Verified by a search of `tools/ios/BubblePopView.m` and `tools/ios/view-host/src/lib.rs` (commit
+1f1d67491) for `dispatch_async`, `dispatch_queue`, `NSThread`, `pthread_create`, `thread::spawn`
+and `web_session_task`: no match.
+
+1. **Main thread.** The `CADisplayLink` callback (`displayFrame:`) makes each call in sequence: the
+   script turn (`web_session_call`), the render call (`web_session_call_bin`), then the Rust view
+   host (`bpk_view_render`: decode of the packet, GPU buffers, the wait for the drawable, submit).
+   Touch events arrive on the same thread. While one of these calls runs, the app presents no
+   frame and reads no touch.
+2. **Sound.** One dedicated Lean task for each real-time `AudioContext`
+   (`labs/demos/foafnaut/WebAudioRun.lean`, `Task.Priority.dedicated`: a thread of its own,
+   outside the task pool). A decode job is a Lean task of default priority. The output is a
+   RemoteIO audio unit; its render callback (`ca_render` in `formal/lean4/ffi/audio_sink.c`) runs
+   on the audio thread of the operating system and reads the samples that the Lean task wrote.
+3. **GPU.** The threads that Metal makes for wgpu. The host makes none.
+
+The Lean runtime on the device is built with `-DLEAN_MULTI_THREAD` and mimalloc
+(`tools/ios/build_device_lib.py`). The host sets the stack size of new Lean threads to 64 MB
+(`lean_internal_set_thread_stack_size`), because iOS refuses the default of 1 GB.
+
+### 10.2 What the engine has and the iPhone host does not use
+
+`labs/demos/foafnaut/WebSession.lean` exports `web_session_task_start`, `web_session_task_call`,
+`web_session_task_call_bin`, `web_session_task_close` and `web_session_task_cancel`. With them the
+state of one page session stays in one dedicated Lean task. A caller on another thread puts a call
+in the session's inbox and waits on a promise. The desktop host uses this in
+`--engine-mode tasks` (`docs/designissues/2026-11-26-foafnaut-engine-sessions.md`).
+
+The iPhone host calls `web_session_call` on the main thread. Result: a slow call stops the
+picture. Measured cases of 2026-12-03: 1.6 to 2.0 s for one pointer event (8 layouts, section
+9.12), 33 to 59 ms for each presentation turn with a sound context (section 9.12).
+
+Change to make (item for https://github.com/danbri/factoidal-core/issues/1381): the iPhone host
+starts the page session with `web_session_task_start` and makes its calls with
+`web_session_task_call`. The main thread then does only three things in a display callback: it
+takes an answer that is ready, it gives the view host the newest packet, and it presents. When no
+new packet is ready, it presents the last scene again from the GPU buffers (`bpk_view_redraw`,
+which the GPU loop test of section 9.8 already uses). With GPU layers
+(`docs/designissues/2026-12-03-gpu-compositor-layers.md`) the same callback can move and fade the
+kept layers from the animation values, with no engine call.
+
+Measurements for that change, before and after: frames presented while a script turn of more than
+100 ms runs (0 today); the time from a touch to the first frame that shows its effect; process CPU
+for each second; the number of threads; the footprint.
+
+This change does not make a turn shorter. The fixes with a measured cause come first (section
+9.12, changes 1 and 2).
+
+### 10.3 Memory
+
+Not measured on the phone before build 5. The frame path record said "Not tested: memory growth".
+
+From build 5 (host commit 88ab1f561) the one-second record has `footprintMb` (`phys_footprint` of
+`task_info`, the number that iOS compares with the app's memory limit), `footprintPeakMb` when the
+SDK and the kernel supply it, and `threads` (`task_threads`).
+
+What holds memory, from the source: the Lean objects of the page session (DOM, styles, the kept
+layout, the script heap), the GPU buffers of one scene, the sound buffers of each context. GPU
+layers add one texture for each layer; the layers record sets a budget of 64 MB for a page and
+16 MB for one layer.
+
+Numbers from another host, for comparison only: on Linux the desktop browser used 23 MB for each
+extra tab with sessions on Lean tasks, and 109 MB with one library copy for each tab
+(`docs/designissues/2026-11-26-foafnaut-engine-sessions.md`).
+
+After the first phone numbers: a footprint budget for the ident page goes into
+`tools/frame-budget/pages.json`, and a run of the page for 10 minutes gives the growth for each
+minute.
