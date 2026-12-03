@@ -299,20 +299,35 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
       -- the window it needs; a moving layer at a scale step, with a margin of `marginPx` target
       -- pixels around the viewport, snapped outward to `gridPx` raster pixels, cut to its bounds
       let step := if moves then scaleStep input.deviceScale σ else 0
-      let scale := if moves then stepScale input.deviceScale step else σ
-      let region := if !moves then needed else
-        let wide := WebHit.Bounds.through inv (-marginPx, -marginPx, W + marginPx, H + marginPx)
-        let r := (WebLayerCount.intersect sb wide).getD needed
+      let wide := WebHit.Bounds.through inv (-marginPx, -marginPx, W + marginPx, H + marginPx)
+      let wideR := (WebLayerCount.intersect sb wide).getD needed
+      let snapAt := fun (scale : Float) =>
         let g := gridPx / scale
-        let snapped : WebHit.Bounds := ((r.1 / g).floor * g, (r.2.1 / g).floor * g,
-          (r.2.2.1 / g).ceil * g, (r.2.2.2 / g).ceil * g)
+        let snapped : WebHit.Bounds := ((wideR.1 / g).floor * g, (wideR.2.1 / g).floor * g,
+          (wideR.2.2.1 / g).ceil * g, (wideR.2.2.2 / g).ceil * g)
         (WebLayerCount.intersect sb snapped).getD needed
-      let (rw, rh) := rasterSize (region.2.2.1 - region.1) (region.2.2.2 - region.2.1) scale
-      let r : WebLayers.Raster := { id := nextId, serial := input.serial, layer := op.layer,
-                                    slice := op.start, step := step, scale := scale, exact := !moves, region := region,
-                                    width := rw + 2, height := rh + 2, grouped := false }
+      -- candidates in order; the first that fits the layer cap and the texture dimension is
+      -- used. A moving layer prefers its scale step with the margin; when that is above the cap,
+      -- its own scale with the margin, then without; then 1/√2 of its own scale (the lowest
+      -- scale that `scaleValid` accepts at σ), with and without the margin.
+      -- 0.7072 is just above 1/√2, so that `scaleValid lo` holds at σ after rounding
+      let lo := σ * 0.7072
+      let cands : List (Float × WebHit.Bounds) := if !moves then [(σ, needed)] else
+        let s0 := stepScale input.deviceScale step
+        [(s0, snapAt s0), (σ, snapAt σ), (σ, needed), (lo, snapAt lo), (lo, needed)]
+      let mk := fun ((scale, region) : Float × WebHit.Bounds) =>
+        let (rw, rh) := rasterSize (region.2.2.1 - region.1) (region.2.2.2 - region.2.1) scale
+        ({ id := nextId, serial := input.serial, layer := op.layer,
+           slice := op.start, step := step, scale := scale, exact := !moves, region := region,
+           width := rw + 2, height := rh + 2, grouped := false } : WebLayers.Raster)
+      let fits := fun (r : WebLayers.Raster) =>
+        r.width ≤ input.maxDim && r.height ≤ input.maxDim && r.bytes ≤ layerCap
+      let all := cands.map mk
+      let r := match all.find? fits with
+        | some r => r
+        | none => all.headD (mk (σ, needed))
       nextId := nextId + 1
-      if r.width > input.maxDim || r.height > input.maxDim || r.bytes > layerCap then aboveCap := true
+      if !fits r then aboveCap := true
       planned := planned.push ⟨r, true, textureToTarget r op.matrix, op.opacity, scissor⟩
   let used := planned.toList.map (·.raster)
   let usedIds := used.map (·.id)
