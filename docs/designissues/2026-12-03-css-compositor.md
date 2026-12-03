@@ -82,6 +82,44 @@ Measured on `main` 4c7bd96c, Linux, native library, `tools/ios/replay-frame-loop
    `tools/ios/replay-frame-loop.py --compositor yes|no` (default yes) does the same. The
    engine op `compositorValues` (with `timelineMs`) answers the list a frame would take, for
    measurement.
+10. **The reply says when the picture moves.** With no animation frame asked, `nextWake` is
+   absent after the first two turns of an eligible page. Until 2026-12-03 (commit 703ef9fb9)
+   the render reply had no `nativeAnimation` field on such a page either (it was written only
+   for paint animations, `laid.paint.animations`), so the iPhone host, which keeps its display
+   link only while `nativeAnimation || nextWake`, would draw frame 2 and stop (found by the
+   coordinator from the code; the replay drew every tick, so it did not show it). Now a
+   composited frame sets `nativeAnimation` (and, on the layers path, `animating` and
+   `animations`) from `Compositor.motion`: true while an animation runs or will start at
+   `timelineMs`, false when every one is held, idle or past its end. When every animation that
+   will move is before its start, the reply also gives `compositorNextMs`, the script clock of
+   the first start.
+
+## Host contract
+
+What a host sends and reads to draw the CSS animations of a page with no script turn per
+frame (the iPhone host does this; the Rust desktop host does not yet):
+
+1. Presentation turn: send `compositor: true`. Run a turn at the start and then only when the
+   script clock reaches the last turn's `nextWake`, or after an input.
+2. Render, each display tick while the loop runs: `nativeAnimation: true`, `timelineMs` (the
+   script clock at which the frame is shown: view time plus the session's initial clock), and
+   the last turn's `animated` and `commands` (the engine uses them when it holds no snapshot of
+   the page as it is).
+3. Read `nativeAnimation` in the reply (present when the request had `nativeAnimation: true`
+   and the frame had paint animations or was composited). `true`: the next tick's picture can
+   differ; keep the loop. `false` or absent: the picture stays until `nextWake`, an input or a
+   size change; the loop may stop.
+4. Optional: `compositorNextMs` (present only when every animation that will move is before
+   its start): no frame before that script clock differs from this one.
+5. Keep the display loop while `nativeAnimation` is true or `nextWake` is set.
+6. Layers hosts (`layers: true`): the head fields `animating` and `animations` carry the same.
+
+Test: `tools/ios/replay-frame-loop.py --host-rule phone` draws only by this rule (and the idle
+rule of branch `wip/ios-frame-record`: no render call when the last reply said
+`nativeAnimation` false, no turn ran and `animated`, `commands` are the same) and asks the
+engine at each tick which values a frame would show; it exits 1 when a tick it did not draw
+would show other values than the last drawn frame. `tools/ios/fixtures/css-finite-animation.html`
+has only animations that end, one after a delay.
 
 ## What is proved, what is tested
 

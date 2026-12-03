@@ -22,6 +22,15 @@ turn (`turn` of that frame), so that `tools/ios/perf/callgrind-loop.py` can run 
 `--replay FILE --out DIR` sends those requests again, with `cpu:true`, and writes each
 frame's CPU pixel sections to DIR. `--compare DIR1 DIR2` compares two such directories, for
 example the replay of one recording through an engine before and after a change.
+
+`--host-rule phone` follows the iPhone host's rule for when to draw: the display link runs only
+while the last render reply said `nativeAnimation: true` or a presentation turn is due
+(`nextWake`); a tick makes a render call only when that reply said `nativeAnimation: true`, a turn
+ran in the tick, or `animated` or `commands` changed (the idle rule of branch
+`wip/ios-frame-record`). Each tick also asks the engine which values a frame would show
+(`compositorValues`). The summary counts render calls, skipped ticks, ticks with no display link,
+and the ticks whose values differ from those of the last drawn frame (a change the host would not
+show); the exit code is 1 when there is one.
 """
 import argparse
 import ctypes
@@ -100,6 +109,9 @@ def main():
     ap.add_argument("--compositor", choices=["yes", "no"], default="yes",
                     help="send the presentation turn's compositor field and the render's timelineMs "
                          "(BubblePopView sends both); no: the engine's animation frames as before")
+    ap.add_argument("--host-rule", choices=["every", "phone"], default="every",
+                    help="every: a render call for each tick; phone: only while the last reply said "
+                         "nativeAnimation true, a turn ran, or animated/commands changed (see above)")
     ap.add_argument("--behind",
                     help="a JSON list, for each frame, of ms to take from the frame's clock for its "
                          "timelineMs (with --compositor yes): to compare with a recording whose turns "
@@ -137,6 +149,20 @@ def main():
                       "clock": clock, "error": start.get("error")}), flush=True)
 
     first_presented = None
+    phone = args.host_rule == "phone"
+    link, last_native, last_inputs, shown = True, False, None, None
+    ticks_skipped, ticks_stopped, missed = 0, 0, []
+
+    def picture(timeline):
+        """What a frame drawn at this tick would show of the animations: the compositor's values
+        when the engine composites the frame, otherwise the request's `animated` list."""
+        if args.compositor == "yes" and script_session is not None:
+            values, _ = query(lib, session, b"", {"op": "compositorValues", "timelineMs": timeline},
+                              width, height)
+            if values and values.get("composited"):
+                return {"composited": True, "animated": values.get("animated") or []}
+        return {"composited": False, "animated": animated or []}
+
     frames = []
     recorded = []
     plan_key = None
@@ -147,6 +173,18 @@ def main():
         else:
             now = 0 if first_presented is None else int((time.perf_counter() - first_presented) * 1e3)
         elapsed = now + initial_clock
+        timeline = elapsed
+        if args.behind:
+            timeline = elapsed - json.load(open(args.behind))[index]
+        if phone and not link:
+            # no display link: no turn and no render until an input (none here)
+            ticks_stopped += 1
+            pic = picture(timeline)
+            if pic["animated"] != shown:
+                missed.append(index)
+            recorded.append({"animationTime": now, "timelineMs": timeline, "rendered": False, "composited": pic})
+            print(json.dumps({"frame": index, "animationTime": now, "tick": "no display link"}), flush=True)
+            continue
         presentation_ms = 0.0
         turn_request = None
         if script_session is not None and (index == 0 or (wake is not None and elapsed >= wake)):
@@ -169,13 +207,21 @@ def main():
             request["animated"] = animated
         if commands is not None:
             request["commands"] = commands
-        timeline = elapsed
-        if args.behind:
-            timeline = elapsed - json.load(open(args.behind))[index]
         if args.compositor == "yes" and script_session is not None:
             request["timelineMs"] = timeline
         composited = None
-        if args.compositor == "yes" and args.record and script_session is not None:
+        if phone:
+            pic = picture(timeline)
+            inputs = json.dumps([animated, commands])
+            if not (index == 0 or turn_request is not None or last_native or inputs != last_inputs):
+                ticks_skipped += 1
+                if pic["animated"] != shown:
+                    missed.append(index)
+                recorded.append(dict(request, rendered=False, composited=pic))
+                print(json.dumps({"frame": index, "animationTime": now, "tick": "skipped"}), flush=True)
+                continue
+            composited = pic
+        elif args.compositor == "yes" and args.record and script_session is not None:
             # the values this frame takes from the engine's compositor (none: the request's)
             values, _ = query(lib, session, b"", {"op": "compositorValues", "timelineMs": timeline}, width, height)
             composited = values
@@ -213,8 +259,14 @@ def main():
             "frameMs": round((time.perf_counter() - frame_start) * 1e3, 3),
             "animated": len(animated or []), "nextWake": wake,
             "dataBytes": data_bytes, "tileBytes": tile_bytes,
-            "nativeAnimation": header.get("nativeAnimation"), "error": header.get("error"),
+            "nativeAnimation": header.get("nativeAnimation"),
+            "compositorNextMs": header.get("compositorNextMs"), "error": header.get("error"),
         }
+        if phone:
+            last_native = header.get("nativeAnimation") is True
+            last_inputs = inputs
+            shown = pic["animated"]
+            link = last_native or wake is not None
         frames.append(record)
         print(json.dumps(record), flush=True)
         if header.get("error") and index == 0:
@@ -237,6 +289,12 @@ def main():
           f"presentation turns {sum(1 for f in frames if f['presentationMs'] > 0)}; "
           f"render layouts {(work or {}).get('layouts')}, kept {(work or {}).get('kept')}",
           file=sys.stderr)
+    if phone:
+        print(f"host rule phone: ticks {args.frames}, render calls {len(frames)}, skipped ticks "
+              f"{ticks_skipped}, ticks with no display link {ticks_stopped}, ticks whose values differ "
+              f"from the last drawn frame {len(missed)}{' ' + str(missed[:10]) if missed else ''}",
+              file=sys.stderr)
+        return 1 if missed else 0
 
 
 def render_raw(lib, session, html, request, w, h):
@@ -268,7 +326,9 @@ def replay(args):
     os.makedirs(args.out, exist_ok=True)
     times = []
     for index, request in enumerate(rec["requests"]):
-        request = {k: v for k, v in request.items() if k not in ("turn", "composited")}
+        if request.get("rendered") is False:
+            continue    # a tick that a --host-rule phone run did not draw
+        request = {k: v for k, v in request.items() if k not in ("turn", "composited", "rendered")}
         request = dict(request, cpu=True)
         header, sections, ms = render_raw(lib, session, document, request, rec["width"], rec["height"])
         times.append(ms)
