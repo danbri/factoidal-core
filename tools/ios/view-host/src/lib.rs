@@ -81,6 +81,9 @@ struct ViewHost {
     shader_test: Option<gpu::ShaderTest>,
     /// `desired_maximum_frame_latency` of the surface (`bpk_view_set_frame_latency`).
     frame_latency: u32,
+    /// `nextZoomUnit` of the last render reply (the zoom unit the engine gives for the next
+    /// frame while the request has `animationZoomUnit`); 0 when the reply had none.
+    next_zoom_unit: u32,
 }
 
 /// The frame latency of the iOS view host. With 1 (two drawables) the engine call and the
@@ -130,6 +133,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         timing: [0.0; TIMING_VALUES],
         shader_test: None,
         frame_latency: IOS_FRAME_LATENCY,
+        next_zoom_unit: 0,
     }))
 }
 
@@ -242,6 +246,8 @@ unsafe fn render_frame(
         if let Some(out) = unsafe { animating.as_mut() } {
             *out = u8::from(header["nativeAnimation"].as_bool().unwrap_or(false));
         }
+        view.next_zoom_unit = header["nextZoomUnit"].as_u64()
+            .and_then(|unit| u32::try_from(unit).ok()).unwrap_or(0);
         let scene = scene_from_frame(&header, &sections)?;
         view.timing[1] = ms_since(decode_start);
         let engine = engine::Engine;
@@ -408,6 +414,15 @@ unsafe extern "C" fn bpk_view_set_frame_latency(view: &mut ViewHost, latency: u3
         gpu.set_frame_latency(latency);
     }
     1
+}
+
+/// `nextZoomUnit` of the last `bpk_view_render` reply: the zoom unit (hundredths of a device pixel
+/// for each CSS pixel) that the engine gives for the next frame (`Zoom.nextZoomUnit` in
+/// `formal/lean4/L4Factoidal/Rendering/Animation/Engine.lean`). 0 when the last reply had none (the
+/// request had no `animationZoomUnit`, or the frame failed before its reply was read).
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_next_zoom_unit(view: &ViewHost) -> u32 {
+    view.next_zoom_unit
 }
 
 /// The frame latency that the next frame uses (1, 2 or 3).

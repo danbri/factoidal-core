@@ -31,6 +31,9 @@ extern int32_t bpk_view_redraw(ViewHost *);
 // is 2.
 extern int32_t bpk_view_set_frame_latency(ViewHost *, uint32_t);
 extern uint32_t bpk_view_frame_latency(const ViewHost *);
+// nextZoomUnit of the last render reply (view-host/src/lib.rs): the zoom unit the engine gives for
+// the next frame when the request had animationZoomUnit; 0 when the reply had none.
+extern uint32_t bpk_view_next_zoom_unit(const ViewHost *);
 extern void web_render_free(void *);
 // Lean runtime (src/runtime/thread.cpp): the stack size of each new Lean thread. The default on
 // 64-bit systems is 1 GB, which iOS refuses ("failed to create thread" when the page's
@@ -96,6 +99,19 @@ static NSString *const kGpuLoopKey = @"BubblePopGpuLoop";
 // queue, so the picture is up to one display interval later after an input. Console line at the
 // first frame: {"bubblepopFrameLatency":{"requested":N,"used":N}} (requested 0: no argument).
 static NSString *const kFrameLatencyKey = @"BubblePopFrameLatency";
+
+// The scale rule while an animation runs. The launch argument -BubblePopAnimationScale 0, 1, 2 or 3
+// (read through NSUserDefaults; default kDefaultAnimationScale; 0 turns the rule off). While the rule
+// is on and no fixed scale (kRenderScaleKey) is set, each render request has screenZoomUnit (the
+// screen's nativeScale * 100) and animationZoomUnit (this value * 100), and the reply's nextZoomUnit
+// (decided in Lean: Zoom.nextZoomUnit in formal/lean4/L4Factoidal/Rendering/Animation/Engine.lean)
+// gives the scale of the next frame: at most this value while an animation runs or starts within
+// 1,000 ms, the screen's own scale when nothing moves. Reason (iPhone, ident page, 2026-12-03): the
+// GPU pass took about 33 ms at scale 3 and at most 16.7 ms at scale 2. Console line at the first
+// frame: {"bubblepopAnimationScale":{"requested":r,"used":u}} (u 0: the rule is off; with
+// "ignored":true when the argument has another value).
+static NSString *const kAnimationScaleKey = @"BubblePopAnimationScale";
+static const NSInteger kDefaultAnimationScale = 2;
 
 @implementation BubblePopView {
     ViewHost *_host;
@@ -163,6 +179,11 @@ static NSString *const kFrameLatencyKey = @"BubblePopFrameLatency";
     // The launch argument kFrameLatencyKey as given (0: none), and whether its line was printed.
     NSInteger _frameLatencyRequested;
     BOOL _reportedFrameLatency;
+    // The scale rule (kAnimationScaleKey): the cap as a zoom unit (0: the rule is off), and the
+    // last reply's nextZoomUnit (0: none yet).
+    uint32_t _animationZoomUnit;
+    uint32_t _nextZoomUnit;
+    BOOL _reportedAnimationScale;
 }
 
 /// The page's audio goes to the engine's CoreAudio sink (formal/lean4/ffi/audio_sink.c, the
@@ -208,6 +229,7 @@ static void prepareAudio(void) {
         _frameLatencyRequested = [NSUserDefaults.standardUserDefaults integerForKey:kFrameLatencyKey];
         if (_frameLatencyRequested >= 1 && _frameLatencyRequested <= 3)
             bpk_view_set_frame_latency(_host, (uint32_t)_frameLatencyRequested);
+        [self readAnimationScale];
         double loopAfter = [NSUserDefaults.standardUserDefaults doubleForKey:kGpuLoopKey];
         _gpuLoopAfter = isfinite(loopAfter) && loopAfter > 0 ? loopAfter : 0;
         [self updateTestLabel];
@@ -497,19 +519,50 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
     [self takeTurn:turn];
 }
 
-/// The scale of the drawable in pixels per point: the launch argument BubblePopRenderScale when it
-/// is 1, 2 or 3, else the screen's nativeScale. The first call with a window prints one line
+/// Reads the launch argument kAnimationScaleKey: 0 (rule off), 1, 2 or 3; absent or another value:
+/// kDefaultAnimationScale. Sets _animationZoomUnit.
+- (void)readAnimationScale {
+    id value = [NSUserDefaults.standardUserDefaults objectForKey:kAnimationScaleKey];
+    NSInteger requested = value ? [NSUserDefaults.standardUserDefaults integerForKey:kAnimationScaleKey]
+                                : kDefaultAnimationScale;
+    BOOL valid = requested >= 0 && requested <= 3;
+    NSInteger used = valid ? requested : kDefaultAnimationScale;
+    _animationZoomUnit = (uint32_t)(used * 100);
+    if (!_reportedAnimationScale) {
+        _reportedAnimationScale = YES;
+        fprintf(stderr, "{\"bubblepopAnimationScale\":{\"requested\":%ld,\"used\":%ld%s}}\n",
+            (long)requested, (long)used, valid ? "" : ",\"ignored\":true");
+    }
+}
+
+/// The launch argument BubblePopRenderScale when it is 1, 2 or 3 (a fixed test scale), else 0.
+- (CGFloat)fixedScale {
+    double requested = [NSUserDefaults.standardUserDefaults doubleForKey:kRenderScaleKey];
+    return (requested == 1 || requested == 2 || requested == 3) ? (CGFloat)requested : 0;
+}
+
+/// True when the render requests carry the scale rule: kAnimationScaleKey is not 0 and no fixed
+/// scale is set.
+- (BOOL)animationScaleRule {
+    return _animationZoomUnit != 0 && [self fixedScale] == 0;
+}
+
+/// The scale of the drawable in pixels per point, in this order: the launch argument
+/// BubblePopRenderScale when it is 1, 2 or 3 (a fixed test scale); else, while the scale rule is on
+/// (animationScaleRule), the last render reply's nextZoomUnit / 100; else the screen's nativeScale.
+/// The first call with a window prints one line
 /// {"bubblepopRenderScale":{"requested":r,"screen":s,"used":u}} (with "ignored":true when the
 /// argument has another value than 0, 1, 2 or 3).
 - (CGFloat)renderScale {
     CGFloat screen = self.window.screen.nativeScale;
     double requested = [NSUserDefaults.standardUserDefaults doubleForKey:kRenderScaleKey];
-    BOOL valid = requested == 1 || requested == 2 || requested == 3;
-    CGFloat used = valid ? (CGFloat)requested : screen;
+    CGFloat fixed = [self fixedScale];
+    CGFloat used = fixed != 0 ? fixed
+        : ([self animationScaleRule] && _nextZoomUnit != 0 ? (CGFloat)_nextZoomUnit / 100.0 : screen);
     if (!_reportedScale && self.window) {
         _reportedScale = YES;
         fprintf(stderr, "{\"bubblepopRenderScale\":{\"requested\":%.2f,\"screen\":%.2f,\"used\":%.2f%s}}\n",
-            requested, screen, used, (!valid && requested != 0) ? ",\"ignored\":true" : "");
+            requested, screen, used, (fixed == 0 && requested != 0) ? ",\"ignored\":true" : "");
     }
     return used;
 }
@@ -567,6 +620,12 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
         @"animationTime": @(time), @"checks": @NO, @"zoomUnit": @(zoomUnit)} mutableCopy];
     if (_animated) request[@"animated"] = _animated;
     if (_commands) request[@"commands"] = _commands;
+    // The scale rule: the engine answers nextZoomUnit, the scale of the next frame.
+    BOOL scaleRule = [self animationScaleRule];
+    if (scaleRule) {
+        request[@"screenZoomUnit"] = @((uint32_t)lround(self.window.screen.nativeScale * 100.0));
+        request[@"animationZoomUnit"] = @(_animationZoomUnit);
+    }
     // The script clock of this frame: the engine computes the values of CSS animations of
     // transform and opacity at this time itself, with no presentation turn
     // (docs/designissues/2026-12-03-css-compositor.md).
@@ -589,11 +648,18 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
     _lastHeight = height;
     _lastAnimated = _animated;
     _lastCommands = _commands;
+    // A reply with no nextZoomUnit (a failed frame, or the rule off) keeps the last one.
+    uint32_t nextZoom = scaleRule ? bpk_view_next_zoom_unit(_host) : 0;
+    if (nextZoom != 0) _nextZoomUnit = nextZoom;
+    // The engine asks for another zoom unit (an animation started, or ended): one more frame at
+    // that scale, even when nothing animates. That frame has another drawable size, so the rule
+    // "no work when nothing changes" above does not skip it; after it the loop stops as before.
+    BOOL rescale = scaleRule && _nextZoomUnit != 0 && _nextZoomUnit != zoomUnit;
     if (!_snapshotTaken && time > 3000) {
         _snapshotTaken = YES;
         [self writeSnapshot];
     }
-    BOOL animating = nativeAnimation || _scriptWake != nil;
+    BOOL animating = nativeAnimation || _scriptWake != nil || rescale;
     if (animating && !_displayLink) {
         [self endIdle];
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayFrame:)];
@@ -724,7 +790,8 @@ static double median(double *values, int count) {
 ///   cpuShare: cpuMs / (seconds * 1000); above 1 when more than one core works.
 /// - thermal: NSProcessInfo thermalState (nominal, fair, serious, critical). lowPower: Low Power
 ///   Mode, true or false. Both are read at the end of the period.
-/// - scale: pixels per point of the drawable (renderScale; a test option can lower it).
+/// - scale: pixels per point of the drawable at the last frame of the period (renderScale; a test
+///   option can lower it, and the scale rule kAnimationScaleKey lowers it while an animation runs).
 /// - shaderTest: the name of the test shader change that the GPU runs (kShaderTestKey), or "none"
 ///   when there is no option or the change was not applied. A record with a name is not a record
 ///   of the product.
