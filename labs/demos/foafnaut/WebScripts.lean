@@ -2102,8 +2102,8 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
           -- frame; this endpoint does not have them yet (expected failures in
           -- tools/ios/test_wd_endpoint.py).
           | .actions _ | .release | .screenshot =>
-            return answer held (.error { code := .unsupportedOperation,
-              message := "not supported by this endpoint yet: https://github.com/danbri/factoidal-core/issues/1386" })
+            let msg := "not supported by this endpoint yet: https://github.com/danbri/factoidal-core/issues/1386"
+            return answer held (.error { code := .unsupportedOperation, message := msg })
   | "close" => return ({ held with session := none, turn := none, leanSession := none, startTodo := none, leanWorkers := {}, frames := #[], leanFrames := #[], frameScan := 0 }, .ok "{\"closed\":true}")
   | _ =>
   if held.turn.isSome then return (held, .error "scriptSession: a turn waits for the host")
