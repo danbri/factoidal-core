@@ -1959,6 +1959,23 @@ mod layers_run {
         };
         let mut by_part: BTreeMap<&'static str, BTreeMap<String, u64>> = BTreeMap::new();
         let mut texture_peak = 0u64;
+        // FOAFNAUT_LAYERS_MEM_AT (ms, default 10000,30000): memory by owner after that frame, and
+        // again after `device.poll(Wait)` (what waits for the GPU before it is freed)
+        let mem_at: Vec<u64> = env("FOAFNAUT_LAYERS_MEM_AT").unwrap_or_else(|| "10000,30000".into())
+            .split(',').filter(|s| !s.is_empty()).map(str::parse).collect::<std::result::Result<_, _>>()?;
+        // the raster sub-scene bytes uploaded (data and tile sections): in all, and the largest frame
+        let (mut scene_bytes_total, mut scene_bytes_frame_max) = (0u64, 0u64);
+        let memory = |compositor: &layers::Compositor| -> Value {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+            let kb = |key: &str| status.lines().find(|l| l.starts_with(key))
+                .and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<u64>().ok());
+            let c = device.get_internal_counters();
+            json!({"rssKb": kb("VmRSS:"), "rssAnonKb": kb("RssAnon:"),
+                   "cacheBytes": compositor.cache.bytes(), "cacheTextures": compositor.cache.have().len(),
+                   "halTextures": c.hal.textures.read(), "halTextureMemory": c.hal.texture_memory.read(),
+                   "halBuffers": c.hal.buffers.read(), "halBufferMemory": c.hal.buffer_memory.read(),
+                   "halBindGroups": c.hal.bind_groups.read(), "halMemoryAllocations": c.hal.memory_allocations.read()})
+        };
         while t <= last {
             layered.turn(step, size, zoom)?;
             plain.turn(step, size, zoom)?;
@@ -1997,6 +2014,10 @@ mod layers_run {
             } else {
                 let encoded = (|| -> Result<bool> {
                     let frame = layers::CompositeFrame::decode(&head, &sections)?;
+                    let scene_bytes: u64 = frame.rasters.iter()
+                        .map(|r| (r.data.len() as u64 + r.tiles.len() as u64) * 4).sum();
+                    scene_bytes_total += scene_bytes;
+                    scene_bytes_frame_max = scene_bytes_frame_max.max(scene_bytes);
                     let (raster_timed, composite_timed) = compositor.prepare(&device, &frame)?;
                     if frame.same {
                         compositor.stats.composite_same_frames += 1;
@@ -2050,6 +2071,13 @@ mod layers_run {
                         drawn = false;
                     }
                 }
+            }
+            if mem_at.contains(&t) {
+                let before = memory(&compositor);
+                device.poll(wgpu::PollType::wait_indefinitely())?;
+                let after = memory(&compositor);
+                println!("{}", json!({"memMs": t, "scale": scale, "afterFrame": before, "afterWait": after,
+                    "rasterSceneBytesTotal": scene_bytes_total, "rasterSceneBytesFrameMax": scene_bytes_frame_max}));
             }
             if samples.contains(&t) {
                 let cpu = plain.session.call_bin(&html, &dict_cpu(plain.request(t, zoom)), size)?;
