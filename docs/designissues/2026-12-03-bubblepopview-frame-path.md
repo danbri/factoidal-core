@@ -173,7 +173,14 @@ Step 1, runtime fast path (`labs/demos/foafnaut/leanrt_cstr_fast.cpp`; `object.c
 texts, run by `build-leanrt-no-gmp.sh`): total 2.80 G to 2.11 G instructions; `lean_cstr_to_nat`
 710 M to 17.1 M (about 120 instructions a call); `lean::mpz::init_str` no longer called from it;
 `l_Float_ofScientific` 23.6 M. Frame packets identical to the old library (60 frames, 0 pixel
-sections differ). Native runtime only; the wasm and iOS runtimes are not changed.
+sections differ). Landed on `main` in commit `8cd27e839`. Targets: the native runtime of
+`build-leanrt-no-gmp.sh` (run on macOS arm64 on 2026-12-03 with `LEANRT_LTO=0` and `LEANRT_LTO=1`:
+1,021 texts, 0 mismatches in both) and the iOS runtime of `tools/ios/build-device.sh`
+(`tools/ios/build_device_lib.py` compiles the fast file when the checkout has it; not yet run on a
+Mac with it). Not changed: the wasm runtime (`formal/lean4/Wasm/build-wasm.sh`) and
+`labs/demos/foafnaut/leanrt-lto.sh`; the import of step 2 applies to every target, so these two
+keep the slow function only for sites that the import does not reach (item in
+https://github.com/danbri/factoidal-core/issues/1381, frame path).
 Step 2, at the source: `import L4Factoidal.Prim.FloatOfNat` in the five modules.
 `--conversions --count`: 17 calls to 0; `--float-literals --count`: 3 core literals to 0. Total
 2.11 G to 2.09 G; `l_Float_ofScientific` 1.07 M; `lean_cstr_to_nat` 0.77 M. Packets identical again.

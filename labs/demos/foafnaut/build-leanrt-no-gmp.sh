@@ -33,7 +33,8 @@
 # object.cpp is compiled with -Dlean_cstr_to_nat=lean_cstr_to_nat_big, and leanrt_cstr_fast.cpp
 # defines lean_cstr_to_nat (64-bit read of 1 to 18 digits, the original function for any other
 # text). After the archive is made, leanrt_cstr_fast_test.cpp compares both on a table and on
-# 1,000 pseudo-random texts; the script fails if they differ. Not run on macOS by its author.
+# 1,000 pseudo-random texts; the script fails if they differ. Run on macOS arm64 on 2026-12-03 with
+# LEANRT_LTO=0 and LEANRT_LTO=1 (Lean 4.33.1): 1,021 texts, 0 mismatches in both.
 set -euo pipefail
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 FAST_SRC="$SELF_DIR/leanrt_cstr_fast.cpp"
