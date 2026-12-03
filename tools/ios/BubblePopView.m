@@ -7,6 +7,7 @@
 #import <stdio.h>
 #import <stdlib.h>
 #import <sys/resource.h>
+#import <mach/mach.h>
 
 typedef struct ViewHost ViewHost;
 extern ViewHost *bpk_view_create(void);
@@ -722,19 +723,21 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
     }
 }
 
-/// The record's sound fields, when the last turn answer had at least one real-time audio context
-/// (else none):
-/// - audioState: the state of the first context ("suspended", "running", "closed"), from the turn
-///   answer's audio field. audioContexts: their number. audioFramesPlayed, audioUnderruns: sums
-///   over the contexts of framesPlayed and underruns, as the rendering side reported them.
-/// - sinkRuns, sinkFramesRead, sinkUnderruns, sinkSilent: the engine op audioRuns (counters of the
-///   audio sink, l4_sink_counters in formal/lean4/ffi/audio_sink.c, as each run's task last read
-///   them): runs, and sums over the runs of read (frames the output took), underruns (under-run
-///   events) and silent (frames of silence that the output played for want of data).
-/// The sink counters have no peak level.
+/// The record's sound fields. A page with no sound context gives none of them.
+/// - audioState, audioContexts, audioFramesPlayed, audioUnderruns: only when the last turn answer's
+///   audio field (WebScripts.audioJson; engines from main 52d916d9a on) has a context. audioState:
+///   the state of the first context ("suspended", "running", "closed"); audioContexts: their
+///   number; the other two: sums over the contexts of framesPlayed and underruns, as the rendering
+///   side reported them.
+/// - sinkRuns, sinkFramesRead, sinkUnderruns, sinkSilent: only when the engine op audioRuns gives at
+///   least one run (a context that renders to the audio sink). The counters of the sink
+///   (l4_sink_counters in formal/lean4/ffi/audio_sink.c), as each run's task last read them: runs,
+///   and sums over the runs of read (frames the output took), underruns (under-run events) and
+///   silent (frames of silence that the output played for want of data).
+/// The sink counters have no peak level, so the record has none.
 - (void)addSoundTo:(NSMutableDictionary *)fields width:(uint32_t)width height:(uint32_t)height {
     // A GPU loop record (kGpuLoopKey) makes no engine call.
-    if (_audio.count == 0 || _gpuLoop) return;
+    if (_gpuLoop) return;
     long long played = 0, under = 0;
     for (id item in _audio) {
         if (![item isKindOfClass:NSDictionary.class]) continue;
@@ -743,17 +746,21 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
         if ([item[@"framesPlayed"] isKindOfClass:NSNumber.class]) played += [item[@"framesPlayed"] longLongValue];
         if ([item[@"underruns"] isKindOfClass:NSNumber.class]) under += [item[@"underruns"] longLongValue];
     }
-    fields[@"audioContexts"] = @(_audio.count);
-    fields[@"audioFramesPlayed"] = @(played);
-    fields[@"audioUnderruns"] = @(under);
+    if (_audio.count > 0) {
+        fields[@"audioContexts"] = @(_audio.count);
+        fields[@"audioFramesPlayed"] = @(played);
+        fields[@"audioUnderruns"] = @(under);
+    }
+    // No script session: no page, so no audio run (the op needs no page, but saves a call).
+    if (!_scriptSession) return;
     NSDictionary *runs = [self query:@{@"op": @"audioRuns"} html:@"" width:width height:height];
-    if (![runs[@"items"] isKindOfClass:NSArray.class]) return;
+    if (![runs[@"items"] isKindOfClass:NSArray.class] || [runs[@"items"] count] == 0) return;
     long long read = 0, sinkUnder = 0, silent = 0;
     for (id run in runs[@"items"]) {
         if (![run isKindOfClass:NSDictionary.class]) continue;
-        read += [run[@"read"] longLongValue];
-        sinkUnder += [run[@"underruns"] longLongValue];
-        silent += [run[@"silent"] longLongValue];
+        if ([run[@"read"] isKindOfClass:NSNumber.class]) read += [run[@"read"] longLongValue];
+        if ([run[@"underruns"] isKindOfClass:NSNumber.class]) sinkUnder += [run[@"underruns"] longLongValue];
+        if ([run[@"silent"] isKindOfClass:NSNumber.class]) silent += [run[@"silent"] longLongValue];
     }
     fields[@"sinkRuns"] = @([runs[@"items"] count]);
     fields[@"sinkFramesRead"] = @(read);
@@ -772,6 +779,30 @@ static double processCpuMs(void) {
     if (getrusage(RUSAGE_SELF, &usage) != 0) return 0;
     return (double)(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) * 1000.0 +
         (double)(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1000.0;
+}
+
+/// Memory and threads of the process, read once for each record (not for each frame):
+/// footprintMb, the phys_footprint of task_info TASK_VM_INFO in MB (the number that iOS compares
+/// with the app's memory limit); footprintPeakMb, ledger_phys_footprint_peak when the SDK's struct
+/// has it and the kernel filled it (else no field); threads, the count from task_threads.
+static void addMemory(NSMutableDictionary *fields) {
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) == KERN_SUCCESS) {
+        if (count >= TASK_VM_INFO_REV1_COUNT)
+            fields[@"footprintMb"] = @(round((double)info.phys_footprint / 104857.6) / 10.0);
+#ifdef TASK_VM_INFO_REV3_COUNT
+        if (count >= TASK_VM_INFO_REV3_COUNT)
+            fields[@"footprintPeakMb"] = @(round((double)info.ledger_phys_footprint_peak / 104857.6) / 10.0);
+#endif
+    }
+    thread_act_array_t list = NULL;
+    mach_msg_type_number_t threads = 0;
+    if (task_threads(mach_task_self(), &list, &threads) == KERN_SUCCESS) {
+        fields[@"threads"] = @(threads);
+        for (mach_msg_type_number_t i = 0; i < threads; i++) mach_port_deallocate(mach_task_self(), list[i]);
+        vm_deallocate(mach_task_self(), (vm_address_t)list, sizeof(thread_t) * threads);
+    }
 }
 
 static const char *thermalName(void) {
@@ -892,10 +923,12 @@ static double median(double *values, int count) {
 /// - frameLatency: desired_maximum_frame_latency of the surface (1, 2 or 3; kFrameLatencyKey,
 ///   default 2). With 1 there are two drawables, and a frame whose engine call and wait for the
 ///   drawable (acquireMsMean) add to more than one display interval takes two.
+/// - footprintMb, footprintPeakMb, threads: memory and threads of the process at the end of the
+///   period (addMemory); footprintPeakMb only when the SDK and the kernel give it.
 /// - frameClass: only with kFrameStatsKey, and only when a reply of the period had it: an object,
 ///   the counts by class (countFrameClass).
 /// - audioState, audioContexts, audioFramesPlayed, audioUnderruns, sinkRuns, sinkFramesRead,
-///   sinkUnderruns, sinkSilent: only when the page has a real-time audio context (addSoundTo:).
+///   sinkUnderruns, sinkSilent: only when the page has a sound context (addSoundTo:).
 /// When a period has no frame, the frame fields are 0.
 - (void)flushRecordAt:(CFTimeInterval)now width:(uint32_t)width height:(uint32_t)height {
     [self beginPeriodIfNeededAt:now];
@@ -916,6 +949,7 @@ static double median(double *values, int count) {
     for (int i = 0; i < kSplitStages; i++) split[i] = _statSplitMs[i] / perRender;
     // The fields that a record has only in some runs, after frameLatency.
     NSMutableDictionary *more = [NSMutableDictionary dictionary];
+    addMemory(more);
     if (_statFrameClass.count) more[@"frameClass"] = [_statFrameClass copy];
     [self addSoundTo:more width:width height:height];
     NSString *moreText = more.count ? jsonString(more) : nil;

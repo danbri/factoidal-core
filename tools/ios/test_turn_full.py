@@ -20,6 +20,7 @@ import importlib.util
 import json
 import os
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RESULTS = []
@@ -42,6 +43,13 @@ def frame_class(work):
     return "other"
 
 
+def progress(*parts):
+    print("# %.1f s " % (time.perf_counter() - T0) + " ".join(str(p) for p in parts), file=sys.stderr, flush=True)
+
+
+T0 = time.perf_counter()
+
+
 def run(replay, lib, document, ticks, step, every_full, zoom, points=(402, 778)):
     width, height = points[0] * zoom // 100, points[1] * zoom // 100
     session = lib.web_session_new()
@@ -50,11 +58,13 @@ def run(replay, lib, document, ticks, step, every_full, zoom, points=(402, 778))
         "width": width, "height": height, "zoomUnit": zoom, "instructionsPerMs": 7000,
         "dangerouslyPermitAudio": True}, width, height)
     start = start or {}
+    progress("start", sorted(start.keys())[:12])
     script = start.get("session")
     commands = start.get("commands")
     clock = start.get("clock", 0) or 0
     initial = clock
-    wake, animated, full_sent = None, None, False
+    wake, animated, full_sent, last_audio = None, None, False, None
+    taken, answer_bytes = 0, 0
     rows = []
     for index in range(ticks):
         elapsed = index * step + initial
@@ -70,10 +80,15 @@ def run(replay, lib, document, ticks, step, every_full, zoom, points=(402, 778))
             wake = turn.get("nextWake")
             clock = turn.get("clock", clock)
             turn_changed = turn.get("changed") is True
+            if isinstance(turn.get("audio"), list):
+                last_audio = turn["audio"]
             if isinstance(turn.get("animated"), list):
                 animated = turn["animated"]
+            if isinstance(turn.get("commands"), list):
+                answer_bytes += len(json.dumps(turn["commands"]))
             if isinstance(turn.get("commands"), list) and (every_full or turn_changed or full):
                 commands = turn["commands"]
+                taken += 1
         request = {"cpu": False, "nativeAnimation": True, "animationTime": index * step, "checks": False,
                    "zoomUnit": zoom, "timelineMs": elapsed}
         if animated is not None:
@@ -83,15 +98,24 @@ def run(replay, lib, document, ticks, step, every_full, zoom, points=(402, 778))
         replay.query(lib, session, b"", {"op": "frameWork", "reset": True}, width, height)
         replay.render(lib, session, document, request, width, height)
         work, _ = replay.query(lib, session, b"", {"op": "frameWork", "reset": True}, width, height)
+        progress("tick", index, frame_class(work), "turn changed", turn_changed)
         rows.append({"tick": index, "turnChanged": turn_changed, "class": frame_class(work)})
-    lib.web_session_free(session)
-    return rows
+    # The sound fields of the host's record: the last turn's `audio`, and op `audioRuns` (the sink
+    # counters). The session is not freed: on 2026-12-03 (Linux, FOAFNAUT_AUDIO_SINK=null) op
+    # `audioEnd` and web_session_free of a session with a running audio task did not return, so the
+    # test leaves its sessions and ends with os._exit.
+    runs, _ = replay.query(lib, session, b"", {"op": "audioRuns"}, width, height)
+    rows.append({"commandsTaken": taken, "commandBytes": answer_bytes})
+    return rows, {"audio": last_audio, "audioRuns": runs}
 
 
 def summary(rows):
     out = {}
     for r in rows:
-        key = "after unchanged turn" if r["turnChanged"] is False else (
+        if "commandsTaken" in r:
+            out["turn answers"] = {"commands taken": r["commandsTaken"], "commands JSON bytes": r["commandBytes"]}
+            continue
+        key = "first call" if r["tick"] == 0 else "after unchanged turn" if r["turnChanged"] is False else (
             "after changed turn" if r["turnChanged"] else "no turn")
         out.setdefault(key, {}).setdefault(r["class"], 0)
         out[key][r["class"]] += 1
@@ -111,18 +135,28 @@ def main():
     spec.loader.exec_module(replay)
     lib = replay.load(args.lib)
     document = open(args.html, "rb").read()
-    old = run(replay, lib, document, args.ticks, args.step, True, args.zoom)
-    new = run(replay, lib, document, args.ticks, args.step, False, args.zoom)
+    old, _ = run(replay, lib, document, args.ticks, args.step, True, args.zoom)
+    new, sound = run(replay, lib, document, args.ticks, args.step, False, args.zoom)
     print("full on every turn: " + json.dumps(summary(old), sort_keys=True))
     print("full on the first turn: " + json.dumps(summary(new), sort_keys=True))
+    print("sound: " + json.dumps(sound, sort_keys=True))
+    check("op audioRuns answers at least one run with the sink counters read, underruns, silent",
+          any(all(k in item for k in ("read", "underruns", "silent"))
+              for item in (sound["audioRuns"] or {}).get("items", [])), json.dumps(sound)[:400])
+    print("note: the turn answers %s an `audio` field (WebScripts.audioJson is on main from 52d916d9a)"
+          % ("have" if isinstance(sound["audio"], list) else "do not have"))
+    new = [r for r in new if "tick" in r]
     unchanged = [r for r in new if r["turnChanged"] is False]
     check("the run has turns that changed nothing", len(unchanged) > 0, str(summary(new)))
-    bad = [r["tick"] for r in unchanged if r["class"] == "layout"]
-    check("full on the first turn: no render call after a turn that changed nothing is a layout call",
+    # The first render call of a session has no layout to keep: it is a layout call in any case.
+    bad = [r["tick"] for r in unchanged if r["class"] == "layout" and r["tick"] > 0]
+    check("full on the first turn: no render call after a turn that changed nothing (but the first) is a layout call",
           not bad, "ticks %s" % bad[:20])
     n_fail = RESULTS.count(False)
     print("%d pass, %d fail (out of %d)" % (RESULTS.count(True), n_fail, len(RESULTS)))
-    sys.exit(1 if n_fail else 0)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(1 if n_fail else 0)
 
 
 if __name__ == "__main__":

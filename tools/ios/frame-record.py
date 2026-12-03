@@ -69,6 +69,10 @@ Fields after frameLatency that a record has only in some runs (BubblePopView.m, 
 (the state of the page's first real-time audio context) is counted like `thermal`; the other sound
 fields (audioContexts, audioFramesPlayed, audioUnderruns, sinkRuns, sinkFramesRead, sinkUnderruns,
 sinkSilent) are numbers. A record of a page with no audio context has none of them.
+`footprintMb` (phys_footprint), `footprintPeakMb` (ledger_phys_footprint_peak, when the SDK has it)
+and `threads`: the summary's `memory` gives for each the first, last and largest value over all
+records of the file, and the growth for each minute (`perMinute`; none with less than 1 s between
+the first and the last record that has the field).
 
 `--compare OTHER` prints, for each numeric field, the median in FILE, the median in OTHER and
 the ratio OTHER / FILE, and a warning when the records have more than one `scale` (the
@@ -102,6 +106,10 @@ STATE_FIELDS = ("thermal", "lowPower", "shaderTest", "gpuLoop", "audioState")
 # A field whose value is an object of counts: the kept records' counts are added
 # (summary "frameClasses").
 FRAME_CLASS = "frameClass"
+# Memory and thread fields (read once for each record): the summary's "memory" gives, over all
+# records of the file in log order, the first, last and largest value and the growth for each
+# minute (last minus first, divided by the minutes between them, from the records' seconds).
+MEMORY_FIELDS = ("footprintMb", "footprintPeakMb", "threads")
 IDLE_KEYS = ("bubblepopIdle", "bubblepopIdleEnded")
 # The limit verdict uses the records that start after this many seconds of the log.
 SETTLE_SECONDS = 3.0
@@ -297,9 +305,29 @@ def summarise(frames, kept, idle, min_frames):
         "gpuLoops": gpu_loops,
         "frameLatencies": latencies,
         "frameClasses": dict(sorted(classes.items())),
+        "memory": memory_summary(frames),
         "notes": notes,
         "defects": defects,
     }
+
+
+def memory_summary(frames):
+    """For each field of MEMORY_FIELDS that a record of `frames` has: first, last, max, perMinute."""
+    out = {}
+    for key in MEMORY_FIELDS:
+        points, clock = [], 0.0
+        for r in frames:
+            if is_number(r.get("seconds")):
+                clock += r["seconds"]
+            if is_number(r.get(key)):
+                points.append((clock, r[key]))
+        if not points:
+            continue
+        span = points[-1][0] - points[0][0]
+        growth = (points[-1][1] - points[0][1]) * 60.0 / span if span >= 1.0 else None
+        out[key] = {"first": points[0][1], "last": points[-1][1],
+                    "max": max(v for _, v in points), "perMinute": growth}
+    return out
 
 
 def frame_latency(record):
@@ -323,6 +351,10 @@ def print_summary(name, summary):
                                                number_text(s["max"]), s["count"]))
     for key, counts in summary["states"].items():
         print("%s: %s" % (key, ", ".join("%s %d" % (v, n) for v, n in sorted(counts.items()))))
+    for key, m in summary.get("memory", {}).items():
+        print("%s: first %s, last %s, max %s, per minute %s" % (
+            key, number_text(m["first"]), number_text(m["last"]), number_text(m["max"]),
+            "none" if m["perMinute"] is None else number_text(m["perMinute"])))
     if summary.get("frameClasses"):
         print("frameClass: %s" % ", ".join("%s %s" % (k, number_text(v))
                                            for k, v in summary["frameClasses"].items()))

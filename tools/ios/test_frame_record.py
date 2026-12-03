@@ -408,6 +408,25 @@ def main():
         rc, out, err = run([write(tmp, "extra.log", series(extra))])
         check("frameClass: text output prints the counts",
               rc == 0 and "frameClass: layout 3, paint 177" in out, out[-500:])
+        # Memory: first, last, max and growth for each minute (seconds 1.004 for each record).
+        mem = [{"gpuPassSamples": 0, "footprintMb": 100.0 + 2 * i, "threads": 12 + (i == 1)}
+               for i in range(4)]
+        rc, out, err = run([write(tmp, "mem.log", series(mem)), "--json"])
+        memory = json.loads(out)["summary"].get("memory", {}) if rc == 0 else {}
+        fp = memory.get("footprintMb", {})
+        check("memory: footprintMb first 100, last 106, max 106, 6 MB in 3.012 s for each minute",
+              fp.get("first") == 100 and fp.get("last") == 106 and fp.get("max") == 106
+              and abs(fp.get("perMinute", 0) - 6 * 60 / 3.012) < 1e-6, str(memory))
+        check("memory: threads max 13, no footprintPeakMb when no record has it",
+              memory.get("threads", {}).get("max") == 13 and "footprintPeakMb" not in memory, str(memory))
+        rc, out, err = run([write(tmp, "mem.log", series(mem))])
+        check("memory: text output prints a line for footprintMb",
+              rc == 0 and "footprintMb: first 100, last 106, max 106, per minute 119.522" in out, out[-600:])
+        one = [{"gpuPassSamples": 0, "footprintMb": 50.0}]
+        rc, out, err = run([write(tmp, "mem1.log", series(one)), "--json"])
+        memory = json.loads(out)["summary"].get("memory", {}) if rc == 0 else {}
+        check("memory: one record gives no growth", memory.get("footprintMb", {}).get("perMinute", 0) is None,
+              str(memory))
         rc, out, err = run([lat2, "--json"])
         summary = json.loads(out)["summary"] if rc == 0 else {}
         check("a record with no frameClass: frameClasses is empty, no audioState",
