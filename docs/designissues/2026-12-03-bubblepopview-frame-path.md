@@ -1398,6 +1398,71 @@ CSS animations, with the same agent. K3 and K4 are decided after the phone resul
 with layers in use, the kept data is the layer textures, and K4 is a table for the composite
 ops.
 
+### 9.16 Build 7 on the phone: the sound breaks at full resolution fall from 638 to 21 (measured 2026-12-03)
+
+Build 7 is build 6 with three sound commits: c5fecf5d0 (one plan for each batch, plan time in
+the run record), 4d85200dc (the render task keeps two output reads ahead: 2,048 frames; window
+counters) and c8f7aaa72 (the one-second record prints the run measures). Integration commit
+6881f8728 on `wip/ios-next-build-7`. Three runs, as for build 6: `b9-default` (60 s, 57
+records), `b9-stats` (`-BubblePopFrameStats 1`, 47 records), `b9-scale3`
+(`-BubblePopAnimationScale 0`, 45 records). Thermal state nominal in all. Summary tool:
+`/private/tmp/next-build/rec7.py` on the Mac (not in the repository yet).
+
+| Run | Sink underruns, build 6 | Build 7 | When (build 7) | Silent frames |
+|---|---|---|---|---|
+| default (scale 2 during motion) | 25 | 6 | all in the first second | 6,144 |
+| stats | 39 | 31 | 4 at the start, 27 between 24 and 30 s | 14,592 |
+| scale 3 | 638 | 21 | 12 in the first 2 s, 18 at 10 s, 19 at 40 s | 14,592 (build 6: 160,768) |
+
+Sound start: first sound at 845, 896 and 1,877 ms. The load turn sends one batch of 3,873
+messages; the render task applies it in 158.8, 122.1 and 275.9 ms before its first quantum.
+One plan in each run (770 nodes, 752 edges): 22.9, 20.4 and 47.5 ms.
+
+Time of one render quantum (128 frames, 2.67 ms of sound), median of each one-second window:
+
+| Time of the run | Default scale | Scale 3 |
+|---|---|---|
+| 1 to 5 s | 0.42 to 0.82 ms | 0.85 to 0.88 ms |
+| 8 to 20 s | 0.57 to 1.08 ms | 1.65 to 1.87 ms |
+| 25 s to the end | 0.78 to 1.17 ms | 1.84 to 2.27 ms |
+
+The frames ahead of the output did not go below 1,024 in 56 of 57, 43 of 47 and 40 of 45
+windows. The longest loop period of a window was 171 ms, 135 ms and 287 ms (the start); the
+writer thread has QoS class 21 (default).
+
+Frames (frames divided by seconds for each part; not the medians of section 9.13):
+
+| Run | 0 to 5 s | 5 to 20 s | 20 to 25 s | 25 s to the end | Engine call, 25 s on | CPU for each second, 25 s on |
+|---|---|---|---|---|---|---|
+| default | 16.0 | 31.7 | 46.1 | 59.0 | 5.4 ms | 844 ms |
+| stats | 16.4 | 30.4 | 35.4 | 56.5 | 6.0 ms | 940 ms |
+| scale 3 | 4.4 | 12.9 | 16.0 | 27.2 | 14.4 ms | 1,411 ms |
+
+Footprint at the end: 392, 392 and 408 MB (highest 493, 475 and 462 MB). At scale 3 build 6
+ended at 615 MB; the reason for the difference is not known.
+
+**What it shows.**
+
+1. Two output reads ahead remove the underruns that continued to the end of the run at scale
+   3. The cause read from the code (section 9.13: the output reads 1,024 frames at a time and
+   the target was 1,024) agrees with the count.
+2. The underruns that stay are at the start (the batch of 3,873 messages) and in single long
+   delays of the render loop.
+3. At scale 3 a quantum costs 2 times its cost at the default scale, with the same graph, and
+   reaches 85% of real time. The render task has the default QoS class and shares the cores
+   with the tile-list worker tasks. Next step: the render task at the user-interactive class
+   (or in the audio work group of the output), then the same run.
+4. The quantum cost grows in the run at the default scale too (0.42 ms to 1.17 ms). On Linux
+   gdb samples give the biquad filter share 28% early and 38% late (weak evidence, 40 samples
+   each); tracking https://github.com/danbri/factoidal-core/issues/1384.
+5. The frame rates are those of build 6. The engine call of a steady frame is 5.4 ms (build 6:
+   4.3 to 4.5 ms) and the CPU 844 ms for each second (build 6: about 700). Not explained; an
+   instruction count of the render call of the two libraries on Linux decides if the code or
+   the phone's load is the cause.
+
+Not in this build: compositor layers (build 8, `wip/ios-next-build-8`), the change for the ends
+of CSS animations (the first 20 s), the audio buffer change of issue 1387.
+
 ## 10. Threads and memory of the iPhone host (2026-12-03; read from the source; first memory numbers in section 9.13)
 
 Owner question, 2026-12-03: "are we using lean parallel/thread/process support appropriately? (and
