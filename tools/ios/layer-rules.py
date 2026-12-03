@@ -134,7 +134,12 @@ def simulate(frames, rules, margin=128.0, ratio=2.0, window=(1000, 4100), device
     lines = []
     above_keys = set()
     prev_hash = None
+    recent_layout = []
     for fr in frames:
+        # a layout-class frame: a new layout in this frame or in one of the 2 frames before (the
+        # ends of CSS animations come in groups of 3 turns); else a paint-class frame
+        recent_layout = (recent_layout + [bool(fr.get("newLayout"))])[-3:]
+        frame_class = "layout" if any(recent_layout) else "paint"
         W, H = float(fr["width"]), float(fr["height"])
         view = (0.0, 0.0, W, H)
         used, new, new_px, why = {}, 0, 0, {}
@@ -211,7 +216,7 @@ def simulate(frames, rules, margin=128.0, ratio=2.0, window=(1000, 4100), device
             reasons.append("page above the cap")
         if nonslot and not r["R3"]:
             reasons.append("non-slot value changed")
-        lines.append({"frame": fr["frame"], "bytes": frame_bytes, "largest": largest, "above": above,
+        lines.append({"frame": fr["frame"], "class": frame_class, "bytes": frame_bytes, "largest": largest, "above": above,
                       "new": new, "newPx": new_px, "why": why, "fallback": reasons})
     return summarize(lines, window, above_keys)
 
@@ -225,10 +230,12 @@ def pct(xs, q):
 
 def summarize(lines, window, above_keys):
     win = [x for x in lines if window[0] <= x["frame"] <= window[1]]
-    why = {}
+    why, why_class = {}, {"layout": {}, "paint": {}}
     for x in win:
         for k, n in x["why"].items():
             why[k] = why.get(k, 0) + n
+            c = why_class[x.get("class", "paint")]
+            c[k] = c.get(k, 0) + n
     over = [x["bytes"] - PAGE_CAP for x in lines if x["bytes"] > PAGE_CAP]
     return {
         "frames": len(lines), "windowFrames": len(win),
@@ -242,6 +249,10 @@ def summarize(lines, window, above_keys):
         "newPxMedian": statistics.median([x["newPx"] for x in win]) if win else 0,
         "newPxP95": pct([x["newPx"] for x in win], 0.95),
         "newWhy": why,
+        "newWhyByFrameClass": why_class,
+        "layoutClassFrames": sum(1 for x in win if x.get("class") == "layout"),
+        "newPxMedianPaintClass": statistics.median([x["newPx"] for x in win if x.get("class") == "paint"] or [0]),
+        "newPxP95PaintClass": pct([x["newPx"] for x in win if x.get("class") == "paint"], 0.95),
         "fallbackFrames": sum(1 for x in lines if x["fallback"]),
         "fallbackWindowFrames": sum(1 for x in win if x["fallback"]),
     }
