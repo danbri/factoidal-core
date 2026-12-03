@@ -5109,9 +5109,9 @@ def layerCountAnswer (laid : Laid) (request slotRequest : JSON.Json) (slotValues
     | _ => []
   let maxDim := match request.field? "layerLimits" with
     | some lim@(.object _) => match lim.field? "textureDimension" with
-      | some (.number n) => n.toNat?.getD 16384
-      | _ => 16384
-    | _ => 16384
+      | some (.number n) => n.toNat?.getD WebLayers.defaultTextureDimension
+      | _ => WebLayers.defaultTextureDimension
+    | _ => WebLayers.defaultTextureDimension
   let marks := (request.field? "selection").isSome || (request.field? "find").isSome ||
     (request.field? "splash").isSome
   let answer := WebLayerCount.count {
@@ -5141,9 +5141,9 @@ def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Js
     | _ => 0
   let maxDim := match request.field? "layerLimits" with
     | some lim@(.object _) => match lim.field? "textureDimension" with
-      | some (.number n) => n.toNat?.getD 16384
-      | _ => 16384
-    | _ => 16384
+      | some (.number n) => n.toNat?.getD WebLayers.defaultTextureDimension
+      | _ => WebLayers.defaultTextureDimension
+    | _ => WebLayers.defaultTextureDimension
   let limit := fun (key : String) => match request.field? "layerLimits" with
     | some lim@(.object _) => match lim.field? key with
       | some (.number n) => n.toNat?
