@@ -239,6 +239,13 @@ the function is called through Python `ctypes`. Symbols of the lab modules have 
    `bubblepopIdleEnded` with the CPU time of the idle period (`cpuMs` near 0) when it starts again. Status:
    compiled on a Mac and run on the phone on 2026-12-03 with an animated page; the idle lines are not yet
    checked with a page that stops (issue 1381, item 6).
+8a. **One summary for each phone run.** `python3 tools/ios/perf/phone-records.py CONSOLE_FILE [...]` reads the
+   one-second records of a run and prints, by part of the ident page (0 to 5 s, 5 to 20 s, 20 to 25 s, 25 s
+   on): frame rate, largest frame time, engine call, wait for the drawable, GPU pass, CPU time for each second;
+   the sound output counts and the quantum time of chosen seconds (`sinkRun.window`); and, for a run with
+   `-BubblePopLayers 1`, frames in composite mode against fallback frames with the fallback reasons, rasters
+   made, raster pixels, texture bytes, composite ops, GPU raster and composite time. A report of a layers run
+   gives the fallback share of each part: a run where most frames fell back measures the plain path.
 9. Traps of the phone itself (trust, lock, stack size, audio session, safe area):
    [`foafnaut-ios`](../foafnaut-ios/SKILL.md).
 
