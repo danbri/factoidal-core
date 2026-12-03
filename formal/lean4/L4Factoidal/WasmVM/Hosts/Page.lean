@@ -1491,13 +1491,16 @@ def Host.tickTimeline (h : Host) : Host :=
 /-- The timeline's catch-up on a page whose animations the render composites: no animation
 frame runs there, so a task (or a presentation) moves the timeline to the clock and makes
 the frame's update of the animations (`Animation.tick`: pending tasks, finished states,
-events). The events are sent to no listener there, that is, dropped (`Host.unheard`). When
-that leaves something for a frame (an act), a frame is asked for, as on any page. -/
+events). The events are sent to no listener there, that is, dropped (`Host.unheard`), and the
+animations that no script holds are settled (`Host.settleUnheld`: their acts are for nobody). When
+that leaves something for a frame (an act of a held animation), a frame is asked for, as on any
+page. -/
 def Host.catchUp (h : Host) : Host :=
   let t := L4Factoidal.Rendering.Animation.Fix.ofInt (Int.ofNat h.loop.clock)
   if h.anim.now == t then h else
   let dom := h.dom.dom
-  let anim := h.unheard (L4Factoidal.Rendering.Animation.tick { h.anim with now := t } (fun n => n < dom.size && dom.connected n))
+  let anim := h.settleUnheld
+    (h.unheard (L4Factoidal.Rendering.Animation.tick { h.anim with now := t } (fun n => n < dom.size && dom.connected n)))
   let h : Host := { h with anim }
   if h.wantsFrameOf anim then h.askAnimationFrame else h
 
@@ -1514,8 +1517,8 @@ theorem Host.catchUp_events (h : Host) (hb : h.compositorBlock = false) :
   · refine .inr ?_
     split
     · simp only [Host.askAnimationFrame]
-      split <;> simp [Host.unheard_events h _ hb]
-    · simp [Host.unheard_events h _ hb]
+      split <;> simp [Host.settleUnheld_events, Host.unheard_events h _ hb]
+    · simp [Host.settleUnheld_events, Host.unheard_events h _ hb]
 
 /-- The compositor snapshot for a render, when it is of the page as it is: made by a
 measure of the current document version, with the same script changes of animations and
@@ -1664,7 +1667,9 @@ def animOp (h : Host) (node op : Nat) (q : String) : Host × Except Int String :
       return false
     let wanted := fun (t : Nat) =>
       t < dom.size && dom.connected t && (if subtree then node == 0 || under t else t == node)
-    (h, .ok (L4Factoidal.Rendering.Animation.Api.listAnimations h.anim wanted))
+    let r := L4Factoidal.Rendering.Animation.Api.listAnimations h.anim wanted
+    -- (the animations given are held from now on: `Host.holdAnims`)
+    (h.holdAnims (idsOf r), .ok r)
   | 67 =>
     if q == "ask" then (h.askAnimationFrame, .ok "{}")
     else
