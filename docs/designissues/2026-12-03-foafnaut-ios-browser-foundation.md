@@ -147,7 +147,7 @@ specific to the ident page or the test app.
 | Frame budget gate | `tools/frame-budget.py`, `tools/frame-budget/pages.json`, `budgets.json` | S | `pages.json` and `budgets.json` have two pages, both the ident page. The engine counts (`literalParseSites` and others) are static and general. |
 | Scene shader: group stack depth from nesting | `SVG.lean` `gpuDepthFor` (line 4100), theorem `gpuDepthFor_covers` | G | Chosen from the scene's real nesting. The comment names the ident page as the cause only. |
 | Skip of primitives that paint no pixel | merge `aca4478f6` (`wip/cull-invisible`) | G1 | For ordinary HTML the gain is small: the scene already holds only a band near the viewport (frame path record 8.3). |
-| Audio buffer shared, not copied (https://github.com/danbri/factoidal-core/issues/1387, about 300 MB on the ident page) | branch `wip/1387-audio-buffer-share` only (`29d6a9759`, `6f46aed6b`) | G1 | Not on `main`, not on the build 9 branch. |
+| Audio buffer shared, not copied (https://github.com/danbri/factoidal-core/issues/1387, about 300 MB on the ident page) | branch `wip/1387-audio-buffer-share` only (`29d6a9759`, `6f46aed6b`) | G1 | Not on `main`, not on the build 9 branch. Measured on Linux after this record was written (same tool, 24 frames): memory with sound less memory without sound, 271.1 MB before and 48.3 MB after. Planned for phone build 10 (branch `wip/ios-build-10`). |
 | Audio device writer at user-interactive priority | branch build 9 (`e4ebabef1`) | G | Not on `main`. |
 | Audio sleep rule | `WebAudioRun.lean` lines 330 to 341 | G | General rule; the comment uses the ident page as the measured case. |
 | Host: frame latency option | branch build 9, `kFrameLatencyKey` | G1 | Default 2 was chosen from ident page runs. |
@@ -417,6 +417,9 @@ A page with external subresources (fonts, images) is not in the set until stage 
 - If BubblePopWASM runs on the phone.
 - Apple's rules on JIT, on own browser engines, on network stacks and on distribution: all to
   confirm with Apple's current documents.
-- Whether the composed layers picture is correct on the phone (record 9.17: not run before the
-  phone runs).
+- Whether the composed layers picture is correct on the phone for the whole run. On Linux the
+  picture compare of the ident page passed at scale 2 and at scale 3 (`CLAUDE.md`, result of
+  2026-12-03). From the phone there is one window picture at 3 s (frame path record 9.18): it has
+  no black or missing region, and its animation time differs from the plain picture's (cause not
+  known). No other page has run through the compare.
 - The constant reserve of 128 MiB in `WebLayers.policy`: no measured source.
