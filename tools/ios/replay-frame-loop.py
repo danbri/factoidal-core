@@ -154,6 +154,9 @@ def main():
                     help="with --composite: every N-th composite frame (and the first), compose the frame "
                          "on the CPU from the rasters' CPU pixels (compositeCpu) and compare it with "
                          "today's CPU frame of the same request (cpu:true, no compositeLayers)")
+    ap.add_argument("--composite-check-at", type=float, nargs="*", default=[],
+                    help="with --composite: also check the first composite frame at or after each of "
+                         "these animation times (ms)")
     ap.add_argument("--composite-summary",
                     help="with --composite: also write the summary as JSON to this file")
     ap.add_argument("--start-extra",
@@ -227,7 +230,7 @@ def main():
     plan_key = None
     layer_have, layer_frames, layer_prev = [], [], {}
     dump_file = open(args.layer_dump, "w") if args.layer_dump else None
-    comp = CompositeHost(args.composite_check) if args.composite else None
+    comp = CompositeHost(args.composite_check, args.composite_check_at) if args.composite else None
     for index in range(args.frames):
         frame_start = time.perf_counter()
         if args.step is not None:
@@ -454,8 +457,9 @@ class CompositeHost:
     the raster ids that a GPU host would hold, and counts frames by kind. With `check`, it also
     keeps each raster's CPU pixels and composes some frames on the CPU (`compose`)."""
 
-    def __init__(self, check):
+    def __init__(self, check, check_at=()):
         self.check = check
+        self.check_at = sorted(check_at)
         self.have = set()
         self.shaders = 0
         self.pixels = {}
@@ -467,7 +471,9 @@ class CompositeHost:
         req = dict(request, compositeLayers=1, compositeHave=sorted(self.have),
                    compositeShaders=self.shaders, layerLimits={"textureDimension": 8192})
         want_check = self.check > 0 and (self.composites == 0 or self.composites % self.check == 0)
-        if self.check > 0:
+        if self.check_at and now >= self.check_at[0]:
+            want_check = True
+        if self.check > 0 or self.check_at:
             req["compositeCpu"] = True
         header, sections, ms = render_raw(lib, session, document, req, width, height)
         line = {"frame": index, "animationTime": now, "renderMs": round(ms, 3)}
@@ -489,13 +495,15 @@ class CompositeHost:
             if want_check and self.pixels is not None:
                 plain, _, _ = render_raw(lib, session, document, dict(request, cpu=True), width, height)
                 self.checks.append(dict(compare_composite(header, ops, self.pixels, plain[0], plain[1], width, height),
-                                        frame=index))
+                                        frame=index, animationTime=now))
+                while self.check_at and now >= self.check_at[0]:
+                    self.check_at.pop(0)
             self.composites += 1
         else:
             line.update(kind="fallback", reasons=header.get("compositeFallback") or [])
         self.lines.append(line)
         print(json.dumps({"composite": line}), flush=True)
-        return header, sections, ms
+        return header, [len(x) for x in sections], ms
 
     def summary(self):
         lines = self.lines
