@@ -20,6 +20,16 @@ extern void web_render_free(void *);
 // this; a library must call the function itself.
 extern void *lean_internal_set_thread_stack_size(size_t);
 
+// BubblePopJS steps that the engine counts as 1 ms of page clock in a script turn (the start
+// request's "instructionsPerMs"; the engine default is LeanJS.stepsPerMs, 500). At 500, the turn of
+// the ident page that builds its score (5.3 M steps) moves the page clock 10 s, so the picture
+// jumps. Measured on Linux x86-64 with the same engine: 7,972 to 8,007 steps per ms on an idle
+// machine. The touch lines below give the rate of each turn on the phone.
+static const NSUInteger kBubblePopStepsPerMs = 7000;
+
+// A presentation turn that takes longer than this gets one line on standard error.
+static const double kSlowTurnMs = 100.0;
+
 @implementation BubblePopView {
     ViewHost *_host;
     NSString *_document;
@@ -145,7 +155,8 @@ static NSString *jsonString(NSDictionary *request) {
 /// One touch step as WebDriver Perform Actions on the page's touch input source, at the point in
 /// CSS pixels (UIKit points are CSS pixels: zoomUnit is the screen scale). The engine's Lean code
 /// hit-tests the point, dispatches pointer and click events and gives the page user activation
-/// (which the page needs to start an AudioContext).
+/// (which a page needs to start an AudioContext, unless the start request has
+/// dangerouslyPermitAudio).
 - (void)pointer:(NSArray *)steps phase:(NSString *)phase at:(CGPoint)point {
     if (!_host || !_scriptSession) {
         fprintf(stderr, "{\"bubblepopTouch\":\"%s\",\"dropped\":\"%s\"}\n", phase.UTF8String,
@@ -169,9 +180,19 @@ static NSString *jsonString(NSDictionary *request) {
     [self setNeedsLayout];
 }
 
+/// The BubblePopJS steps of a turn ("instructions" of the reply) and their rate in steps per ms of
+/// the turn's wall time, when the reply has that field.
+static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
+    NSNumber *steps = [turn[@"instructions"] isKindOfClass:NSNumber.class] ? turn[@"instructions"] : nil;
+    if (!steps) return;
+    line[@"instructions"] = steps;
+    if (ms > 0) line[@"stepsPerMs"] = @(lround(steps.doubleValue / ms));
+}
+
 /// One line for each touch turn: {"bubblepopTouch":phase,"x":..,"y":..,"ms":turn time,
 /// "keys":[top-level keys of the reply], and the reply's fields that say what the input did:
-/// error, inputError, errors, logs, clickDefault, clickHref, changed, nextWake}. The reply has
+/// error, inputError, errors, logs, clickDefault, clickHref, changed, nextWake; instructions and
+/// stepsPerMs, the BubblePopJS steps of the turn and their rate}. The reply has
 /// no field for user activation or for the events dispatched (WebScripts.turnAnswerOf).
 - (void)reportTouch:(NSString *)phase at:(CGPoint)point turn:(NSDictionary *)turn ms:(double)ms {
     NSMutableDictionary *line = [@{@"bubblepopTouch": phase, @"x": @(point.x), @"y": @(point.y),
@@ -183,6 +204,7 @@ static NSString *jsonString(NSDictionary *request) {
         for (NSString *key in @[@"error", @"inputError", @"errors", @"logs", @"clickDefault",
                                 @"clickHref", @"changed", @"nextWake"])
             if (turn[key]) line[key] = turn[key];
+        addRate(line, turn, ms);
     }
     NSString *text = jsonString(line);
     fprintf(stderr, "%s\n", text ? text.UTF8String : "{\"bubblepopTouch\":\"unencodable\"}");
@@ -216,9 +238,16 @@ static NSString *jsonString(NSDictionary *request) {
     BOOL first = !_started;
     if (first) {
         _started = YES;
+        // dangerouslyPermitAudio (Risk.audioWithoutActivation): a real-time AudioContext starts
+        // with no user activation. Owner, 2026-12-03, verbatim: "we are in an app not a browser
+        // showing untrusted web content and it is our browser engine, so we can suspend the rule
+        // about needing a touch or click before audio engages." The app shows only its own bundled
+        // page. The risk rule asks for a warning when the permit is on.
+        fprintf(stderr, "{\"bubblepopAudio\":\"permit\",\"warning\":\"pages start real-time audio with no user activation\"}\n");
         NSDictionary *start = [self query:@{@"op": @"scriptSession", @"action": @"start",
             @"engine": @"bubblepop", @"url": @"about:blank", @"width": @(width), @"height": @(height),
-            @"zoomUnit": @(zoomUnit)}
+            @"zoomUnit": @(zoomUnit), @"instructionsPerMs": @(kBubblePopStepsPerMs),
+            @"dangerouslyPermitAudio": @YES}
             html:_document width:width height:height];
         if ([start[@"session"] isKindOfClass:NSNumber.class]) _scriptSession = start[@"session"];
         if ([start[@"commands"] isKindOfClass:NSArray.class]) _commands = start[@"commands"];
@@ -229,9 +258,20 @@ static NSString *jsonString(NSDictionary *request) {
         ? UINT64_MAX : time + _scriptInitialClock;
     if (!_scriptSession || (!first && (!_scriptWake || elapsed < _scriptWake.unsignedLongLongValue))) return;
     uint64_t advance = elapsed > _scriptClock ? elapsed - _scriptClock : 0;
+    CFTimeInterval begin = CACurrentMediaTime();
     NSDictionary *turn = [self query:@{@"op": @"scriptSession", @"action": @"presentation",
         @"session": _scriptSession, @"ms": @(advance), @"full": @YES, @"zoomUnit": @(zoomUnit)}
         html:@"" width:width height:height];
+    double ms = (CACurrentMediaTime() - begin) * 1000.0;
+    if (ms > kSlowTurnMs) {
+        NSMutableDictionary *line = [@{@"bubblepopTurn": @"presentation",
+            @"ms": @(round(ms * 10.0) / 10.0)} mutableCopy];
+        addRate(line, turn, ms);
+        for (NSString *key in @[@"error", @"errors", @"clock", @"nextWake"])
+            if (turn[key]) line[key] = turn[key];
+        NSString *text = jsonString(line);
+        if (text) fprintf(stderr, "%s\n", text.UTF8String);
+    }
     [self takeTurn:turn];
 }
 
