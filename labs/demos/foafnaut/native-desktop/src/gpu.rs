@@ -1739,3 +1739,332 @@ mod layer_plan_tests {
         }
     }
 }
+
+/// A page run through the engine in composite mode (`compositeLayers: 1`) and the host's
+/// compositor on a GPU adapter without a window (lavapipe on Linux): the counts of the
+/// layers record (frames in composite mode, fallback frames by reason, rastersMade,
+/// rasterPx, textureBytes, gpuRasterMs, gpuCompositeMs) and, at the sample times, the
+/// composited image against the engine's plain CPU drawing (`cpu: true`) of a second
+/// session driven with the same turns.
+///
+///     FOAFNAUT_LAYERS_LIB=.../libweb-render.so FOAFNAUT_LAYERS_SCALE=3 \
+///     VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+///     cargo test --locked layers_run -- --ignored --nocapture
+///
+/// Optional: FOAFNAUT_LAYERS_HTML (default the ident page of tools/ios/pages),
+/// FOAFNAUT_LAYERS_POINTS (default 402x778), FOAFNAUT_LAYERS_STEP_MS (default 25),
+/// FOAFNAUT_LAYERS_SAMPLES (seconds, default 1.5,3,8,15,24,32), FOAFNAUT_LAYERS_OUT (a
+/// directory for the RGBA images of both paths at each sample).
+/// One JSON line for each sample and one for the run, on standard output.
+#[cfg(test)]
+mod layers_run {
+    use super::*;
+    use serde_json::{Value, json};
+    use std::collections::BTreeMap;
+
+    fn split(packet: &[u8]) -> Result<(Value, Vec<&[u8]>)> {
+        let word = |at: usize| -> Result<usize> {
+            Ok(u32::from_le_bytes(packet.get(at..at + 4).ok_or("short packet")?.try_into()?) as usize)
+        };
+        if word(0)? != packet.len() {
+            return Err("packet total differs from its length".into());
+        }
+        let (json_len, count) = (word(4)?, word(8)?);
+        let mut cursor = 12 + 4 * count;
+        let head = serde_json::from_slice(packet.get(cursor..cursor + json_len).ok_or("short head")?)?;
+        cursor += json_len;
+        let mut sections = Vec::new();
+        for index in 0..count {
+            let len = word(12 + 4 * index)?;
+            sections.push(packet.get(cursor..cursor + len).ok_or("short section")?);
+            cursor += len + (4 - len % 4) % 4;
+        }
+        Ok((head, sections))
+    }
+
+    fn read(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<u8> {
+        let (width, height) = (texture.width(), texture.height());
+        let row = (width * 4).next_multiple_of(256);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(row * height),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(height) },
+            },
+            texture.size(),
+        );
+        queue.submit([encoder.finish()]);
+        buffer.map_async(wgpu::MapMode::Read, .., |result| result.expect("map"));
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let view = buffer.get_mapped_range(..);
+        let mut out = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            let at = (y * row) as usize;
+            out.extend_from_slice(&view[at..at + (width * 4) as usize]);
+        }
+        out
+    }
+
+    fn plan(engine: &Engine, limits: &DeviceLimits, composite: bool, size: [u32; 2], floats: u32) -> Result<Plan> {
+        let mode = if composite { c"composite-window" } else { c"svg-layer" };
+        let plan: Plan = serde_json::from_value(engine.render_plan(mode, c"rgba8unorm", size, floats, limits)?)?;
+        check_layer_plan(&plan, composite, "rgba8unorm", size, floats)?;
+        Ok(plan)
+    }
+
+    /// Pixels whose largest channel difference is above `t`, and the largest difference.
+    fn compare(a: &[u8], b: &[u8]) -> Value {
+        let mut over = [0u64; 3];
+        let mut largest = 0u8;
+        for (p, q) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+            let d = (0..4).map(|k| p[k].abs_diff(q[k])).max().unwrap_or(0);
+            largest = largest.max(d);
+            for (i, t) in [2u8, 16, 64].iter().enumerate() {
+                if d > *t {
+                    over[i] += 1;
+                }
+            }
+        }
+        json!({"pixels": a.len() / 4, "over2": over[0], "over16": over[1], "over64": over[2], "maxDiff": largest})
+    }
+
+    struct Driver<'e> {
+        session: crate::engine::Session<'e>,
+        script: Value,
+        commands: Option<Value>,
+        animated: Option<Value>,
+        first: bool,
+    }
+
+    impl<'e> Driver<'e> {
+        fn start(engine: &'e Engine, html: &str, size: [u32; 2], zoom: u32) -> Result<Self> {
+            let mut session = engine.session()?;
+            let start = session.call(html, &json!({"op": "scriptSession", "action": "start", "engine": "bubblepop",
+                "url": "about:blank", "width": size[0], "height": size[1], "zoomUnit": zoom}), size)?;
+            Ok(Self { session, script: start["session"].clone(), commands: start.get("commands").cloned(),
+                      animated: None, first: true })
+        }
+
+        fn turn(&mut self, ms: u32, size: [u32; 2], zoom: u32) -> Result<()> {
+            let full = self.first;
+            self.first = false;
+            let turn = self.session.call("", &json!({"op": "scriptSession", "action": "presentation",
+                "session": self.script, "ms": ms, "zoomUnit": zoom, "full": full, "compositor": true}), size)?;
+            if turn["animated"].is_array() {
+                self.animated = Some(turn["animated"].clone());
+            }
+            if turn["commands"].is_array() && (turn["changed"] == Value::Bool(true) || full) {
+                self.commands = Some(turn["commands"].clone());
+            }
+            Ok(())
+        }
+
+        fn request(&self, t: u64, zoom: u32) -> Value {
+            let mut request = json!({"cpu": false, "nativeAnimation": true, "animationTime": t,
+                                     "checks": false, "zoomUnit": zoom, "timelineMs": t});
+            if let Some(animated) = &self.animated {
+                request["animated"] = animated.clone();
+            }
+            if let Some(commands) = &self.commands {
+                request["commands"] = commands.clone();
+            }
+            request
+        }
+    }
+
+    #[test]
+    #[ignore = "needs FOAFNAUT_LAYERS_LIB (an engine library with compositor layers) and a GPU adapter"]
+    fn layers_run() -> Result<()> {
+        let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+        let lib = env("FOAFNAUT_LAYERS_LIB").ok_or("set FOAFNAUT_LAYERS_LIB")?;
+        let html_path = env("FOAFNAUT_LAYERS_HTML").unwrap_or_else(|| {
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../tools/ios/pages/foafnaut-ident-cut-paper.html").into()
+        });
+        let scale: f64 = env("FOAFNAUT_LAYERS_SCALE").unwrap_or_else(|| "3".into()).parse()?;
+        let points = env("FOAFNAUT_LAYERS_POINTS").unwrap_or_else(|| "402x778".into());
+        let step: u32 = env("FOAFNAUT_LAYERS_STEP_MS").unwrap_or_else(|| "25".into()).parse()?;
+        let samples: Vec<u64> = env("FOAFNAUT_LAYERS_SAMPLES")
+            .unwrap_or_else(|| "1.5,3,8,15,24,32".into())
+            .split(',')
+            .map(|s| s.trim().parse::<f64>().map(|x| (x * 1000.0).round() as u64))
+            .collect::<std::result::Result<_, _>>()?;
+        let out = env("FOAFNAUT_LAYERS_OUT");
+        if let Some(dir) = &out {
+            std::fs::create_dir_all(dir)?;
+        }
+        let (pw, ph) = points.split_once('x').ok_or("points is WxH")?;
+        let (pw, ph): (f64, f64) = (pw.parse()?, ph.parse()?);
+        let size = [(pw * scale).ceil() as u32, (ph * scale).ceil() as u32];
+        let zoom = (scale * 100.0).round() as u32;
+        let html = std::fs::read_to_string(&html_path)?;
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+        let info = adapter.get_info();
+        let timers = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: if timers { wgpu::Features::TIMESTAMP_QUERY } else { wgpu::Features::empty() },
+            required_limits: adapter.limits(),
+            ..Default::default()
+        }))?;
+        let limits = device.limits();
+        let device_limits = DeviceLimits {
+            uniform_bytes: u32::try_from(limits.max_uniform_buffer_binding_size).unwrap_or(u32::MAX),
+            texture_dimension: limits.max_texture_dimension_2d,
+            storage_bytes: u32::try_from(limits.max_storage_buffer_binding_size).unwrap_or(u32::MAX),
+            buffer_bytes: u32::try_from(limits.max_buffer_size).unwrap_or(u32::MAX),
+        };
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("layers run target"),
+            size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let engine = Engine::open(std::path::Path::new(&lib))?;
+        let mut layered = Driver::start(&engine, &html, size, zoom)?;
+        let mut plain = Driver::start(&engine, &html, size, zoom)?;
+        let mut compositor = layers::Compositor::new(&device, &queue, timers);
+        let mut fallback: BTreeMap<String, u64> = BTreeMap::new();
+        let (mut composite_frames, mut errors, mut drawn) = (0u64, Vec::<String>::new(), false);
+        let (mut raster_ms, mut composite_ms): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
+        let last = *samples.iter().max().ok_or("no sample time")?;
+        let mut t = 0u64;
+        let mut layers_on = true;
+        while t <= last {
+            layered.turn(step, size, zoom)?;
+            plain.turn(step, size, zoom)?;
+            t += u64::from(step);
+            let mut request = layered.request(t, zoom);
+            if layers_on {
+                request["compositeLayers"] = json!(1);
+                request["compositeHave"] = json!(compositor.cache.have());
+                request["compositeShaders"] = json!(compositor.shader_version());
+                request["layerLimits"] = json!({"textureDimension": device_limits.texture_dimension});
+            } else {
+                request["compositeLayers"] = json!(0);
+            }
+            let packet = layered.session.call_bin(&html, &request, size)?;
+            let (head, sections) = split(&packet)?;
+            if let Some(message) = head["error"].as_str() {
+                return Err(format!("engine error at {t} ms: {message}").into());
+            }
+            if !layers::is_composite(&head) {
+                for reason in layers::fallback_reasons(&head).unwrap_or_else(|| vec!["(no compositeFallback field)".into()]) {
+                    *fallback.entry(reason).or_default() += 1;
+                }
+                drawn = false;
+            } else {
+                let encoded = (|| -> Result<bool> {
+                    let frame = layers::CompositeFrame::decode(&head, &sections)?;
+                    let (raster_timed, composite_timed) = compositor.prepare(&device, &frame)?;
+                    if frame.same {
+                        compositor.stats.composite_same_frames += 1;
+                        return Ok(drawn);
+                    }
+                    let ops = u32::try_from(frame.ops.len().max(1))?;
+                    let composite_plan = plan(&engine, &device_limits, true, size, ops * 2 * COMPOSITE_SLOT_FLOATS)?;
+                    let mut raster_plan: Option<layers::RasterPlan> = None;
+                    for raster in &frame.rasters {
+                        let p = plan(&engine, &device_limits, false, [raster.width, raster.height],
+                                     u32::try_from(raster.data.len())?)?.raster_plan();
+                        match &raster_plan {
+                            Some(first) if *first != p => return Err("svg-layer plans differ between rasters".into()),
+                            Some(_) => {}
+                            None => raster_plan = Some(p),
+                        }
+                    }
+                    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+                    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                    if let Some(p) = &raster_plan {
+                        compositor.encode_rasters(&device, &queue, &mut encoder, p, &frame, raster_timed)?;
+                    }
+                    compositor.encode_composite(&device, &queue, &mut encoder, &view, wgpu::TextureFormat::Rgba8Unorm,
+                                                &composite_plan.composite_plan(), &frame, composite_timed)?;
+                    if let Some(error) = pollster::block_on(scope.pop()) {
+                        return Err(error.into());
+                    }
+                    queue.submit([encoder.finish()]);
+                    compositor.after_submit();
+                    device.poll(wgpu::PollType::Poll)?;
+                    Ok(true)
+                })();
+                match encoded {
+                    Ok(now_drawn) => {
+                        composite_frames += 1;
+                        drawn = now_drawn;
+                        if compositor.stats.gpu_raster_ms >= 0.0 {
+                            raster_ms.push(compositor.stats.gpu_raster_ms);
+                        }
+                        if compositor.stats.gpu_composite_ms >= 0.0 {
+                            composite_ms.push(compositor.stats.gpu_composite_ms);
+                        }
+                    }
+                    Err(error) => {
+                        // Contract 9.4: refuse, count, layers off for the rest of the session.
+                        errors.push(format!("{t} ms: {error}"));
+                        compositor.cache.clear();
+                        layers_on = false;
+                        drawn = false;
+                    }
+                }
+            }
+            if samples.contains(&t) {
+                let cpu = plain.session.call_bin(&html, &dict_cpu(plain.request(t, zoom)), size)?;
+                let (cpu_head, cpu_sections) = split(&cpu)?;
+                let pixels = cpu_head["pixelsSection"].as_u64().and_then(|k| cpu_sections.get(k as usize).copied());
+                let mut line = json!({"sampleMs": t, "scale": scale, "composited": drawn});
+                match pixels {
+                    Some(reference) if drawn => {
+                        let image = read(&device, &queue, &target);
+                        line["compare"] = compare(&image, reference);
+                        if let Some(dir) = &out {
+                            std::fs::write(format!("{dir}/composite-{t}.rgba"), &image)?;
+                            std::fs::write(format!("{dir}/plain-{t}.rgba"), reference)?;
+                        }
+                    }
+                    Some(_) => line["compare"] = json!("this frame was not composited (a fallback or an error)"),
+                    None => line["compare"] = json!("the plain reply has no pixelsSection"),
+                }
+                println!("{line}");
+            }
+        }
+        let stats = compositor.stats;
+        let median = |v: &mut Vec<f64>| -> Value {
+            if v.is_empty() {
+                return Value::Null;
+            }
+            v.sort_by(|a, b| a.total_cmp(b));
+            json!({"median": v[v.len() / 2], "max": v[v.len() - 1], "samples": v.len()})
+        };
+        println!("{}", json!({
+            "run": "layers", "adapter": format!("{} ({:?})", info.name, info.device_type), "scale": scale,
+            "size": size, "stepMs": step, "untilMs": t, "frames": t / u64::from(step),
+            "compositeFrames": composite_frames, "compositeSameFrames": stats.composite_same_frames,
+            "fallbackFrames": fallback.values().sum::<u64>(), "fallbackReasons": fallback,
+            "rastersMade": stats.rasters_made, "rasterPx": stats.raster_px, "textureBytes": stats.texture_bytes,
+            "textureBytesHeld": compositor.cache.bytes(), "evictions": compositor.cache.evictions(),
+            "compositeOps": stats.composite_ops, "compositeOpsMax": stats.composite_ops_max,
+            "gpuRasterMs": median(&mut raster_ms), "gpuCompositeMs": median(&mut composite_ms),
+            "gpuTimers": timers, "compositeErrors": errors,
+        }));
+        Ok(())
+    }
+
+    fn dict_cpu(mut request: Value) -> Value {
+        request["cpu"] = json!(true);
+        request
+    }
+}
