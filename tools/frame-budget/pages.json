@@ -1,0 +1,13 @@
+[
+  {
+    "name": "ident-cut-paper",
+    "html": "tools/ios/pages/foafnaut-ident-cut-paper.html",
+    "points": "402x778",
+    "scale": 3,
+    "frames": 240,
+    "step": 50,
+    "sampleFrames": [150, 210],
+    "profileFrames": [205, 215],
+    "animatesOnly": ["transform", "opacity"]
+  }
+]

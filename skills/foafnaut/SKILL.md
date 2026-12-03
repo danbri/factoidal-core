@@ -540,6 +540,13 @@ Several sessions work on the owner's laptop at once.
 
 ## Traps, each with its cost
 
+- Before a change to the paint path, the scene compile, the tile listing, a shader, animation or a
+  host frame loop: [`rendering-performance`](../rendering-performance/SKILL.md) (design questions,
+  checks, traps). Cost of not having it: on 2026-12-03 the ident page ran at about 7 frames in a
+  second on the iPhone; four shapes with `opacity:0` were up to 97% of the scene, a script turn of
+  89 ms ran for every frame of a CSS animation, and 25% of the render call was a number conversion
+  that a rule of 2026-11-09 already named
+  (`docs/designissues/2026-12-03-bubblepopview-frame-path.md`).
 - Do not `git pull`, `git rebase` or `git stash pop` in the checkout while `build-web-render.sh`
   runs there. The build reads the sources over 45 minutes; a pull in that time gives an engine of
   no single commit, and a before/after comparison with it is not valid. Commit and push from a
@@ -764,6 +771,10 @@ https://github.com/danbri/factoidal-core/issues/1038).
   outside engineer: design rules, numbers, why WPT is high and pages are slow, where help pays off.
 - [Frame pipeline](../../docs/designissues/2026-11-07-foafnaut-frame-pipeline.md), the design
   and measurements of frames, scroll and press.
+- [BubblePopView frame path](../../docs/designissues/2026-12-03-bubblepopview-frame-path.md)
+  (2026-12-03): the path of one frame call by call, the profile of a render call and a script
+  turn, findings, the design for animated transforms on the GPU, the plan
+  (https://github.com/danbri/factoidal-core/issues/1381, frame path and frame budget gate).
 - [Kept answers, layout sections, page patches](../../docs/designissues/2026-11-25-foafnaut-display-list.md)
   (issue 1124): the chrome and no-layers answers kept by key, `layoutSections`, `have` with
   `{"kept":id}` and byte patches, `--document-bin-seq` and `--document-bin-check`, the band change

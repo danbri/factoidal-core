@@ -1,0 +1,221 @@
+---
+name: rendering-performance
+description: Checklist and tools that keep one frame of Foafnaut, BubblePopKit or BubblePopView inside its time budget. Covers the frame budget at 60, 90 and 120 Hz, the design questions to answer before code is written, the checks to run before a change lands (scene size, rows of invisible primitives, script turns in a frame, instructions for each render call, watched runtime functions, number conversions through Lean core), the checks on a device (build flags, time split of a frame, display rate), and the traps of 2026-12-03 with their cost. Use before any change to the paint path, scene compile, tile listing, shader, animation, host frame loop or device build; before you report a frame rate; and when a page is slow or its motion is not smooth.
+---
+
+# Rendering performance: frame budget, checklist, tools
+
+Owner, 2026-12-03, verbatim: "We do not want to end up with graphics this slow and janky ever again so a
+checklist and some built-in code based tooling would be invaluable here."
+
+Why this skill exists: on 2026-12-03 the Foafnaut ident page ran at about 7 frames in a second on an iPhone.
+A read of the whole frame path found the causes in one day
+([`docs/designissues/2026-12-03-bubblepopview-frame-path.md`](../../docs/designissues/2026-12-03-bubblepopview-frame-path.md)).
+None was hard to find. Each had been in the tree for weeks, because no check looked for it. One of them was
+already a written rule of [`lean4-performance`](../lean4-performance/SKILL.md) with a tool; the tool only
+listed, and no build ran it. So: a speed rule in this skill has a command, and where it can, a gate.
+
+Tracking: https://github.com/danbri/factoidal-core/issues/1381 (frame path: 60 to 90 Hz on the iPhone, frame
+budget gate). Targets for frames, hitches and jitter, with their evidence:
+[`perceived-performance`](../perceived-performance/SKILL.md), section "Targets". Read that skill for how to
+report a distribution; this skill is about where a frame's time goes and how to stop it from growing.
+
+## Rules
+
+1. A frame has a budget, and every stage reports its share: script, engine render call, decode and upload,
+   wait for the drawable, GPU pass. Without the split, a slow frame does not say which stage to change.
+2. A claim about cost names its measurement. Three "obvious" statements were wrong on 2026-12-03 (section
+   "Traps", item 9).
+3. Gate on counts (bytes, rows, primitives, calls, instructions): they repeat exactly on any machine. Report
+   wall times with the machine load: on a shared machine they do not repeat.
+4. Measure the worst frames, not a typical one. The ident page was 21,287 rows at 7.5 s and 134,363 rows at
+   10.5 s (a zoom).
+5. A change that makes a check pass removes the check's expected failure and lowers its budget in the same
+   commit.
+
+## The budget
+
+| Display rate | Period | Notes |
+|---|---|---|
+| 60 Hz | 16.7 ms | every iPhone; the limit in Low Power Mode |
+| 90 Hz | 11.1 ms | head-mounted displays (WebXR) |
+| 120 Hz | 8.3 ms | ProMotion iPhones and iPads; needs the Info.plist key of the device checklist |
+
+The whole frame must fit in one period: all main-thread work between two display callbacks, and the GPU pass.
+A frame that takes 17 ms at 60 Hz is shown for 33 ms. Work that does not have to be in the frame (script
+turns for timers, layout of content off the screen, audio graph changes) runs on another thread or between
+frames.
+
+A time measured on the Linux VM does not give the time on the phone. On 2026-12-03 a script turn was 89 ms on the 4-vCPU cloud VM and 70 to
+78 ms on the iPhone; no ratio for the render call is known, because the phone's "render ms" included the wait
+for the drawable. Use Linux for counts and for before/after of the engine; use the device for the budget.
+
+## Checklist 1: design, before code
+
+Answer each question in the design record or the pull request. "Not known" is an answer; it becomes a
+measurement task.
+
+0. **What exists already?** Search the issues and `docs/designissues` for the stage that you change, and
+   name the related work in your record. On 2026-12-03 the kept-frame protocol of November (issues
+   [398](https://github.com/danbri/factoidal-core/issues/398) and
+   [1124](https://github.com/danbri/factoidal-core/issues/1124)) was found to be reached only with
+   `layers:true`; two hosts written later never sent it.
+1. **What changes between two frames?** Only work that depends on a changed input may run in a frame. Test:
+   send the same request twice; the second call must cost a small part of the first. (Finding 4.3: on the
+   path that the iPhone host uses, the same request cost 29 ms each time.)
+2. **What can paint no pixel?** Opacity 0, `visibility:hidden`, a transform with determinant 0, a shape off
+   the canvas or cut away by a clip, a group with opacity 0. Each must cost a constant, not its geometry.
+   (Finding 4.1: four ellipses with `opacity:0` were 77% to 97% of the scene rows.)
+3. **Does the cost follow the screen or the document?** Curves are flattened to 1/64 device pixel after the
+   full transform, so a shape under a zoom of 166 gets 166 times the segments, on the screen or not. Work
+   must be bounded by what meets the canvas.
+4. **In which form does a value cross a boundary?** Numbers stay numbers from the script or the animation to
+   the scene. Text is parsed once, when the value is made. (A transform printed as text by the script turn
+   and parsed again by the render call: `slotKey` 9.9%, `toTextPrecise` 3.9%, `transformList` 3.3% of a
+   render call; each keyframe value matched against the CSS grammar again in every turn: 39% of a turn.)
+5. **Which thread, and does a frame wait for a script?** An animation that is a function of time
+   (`transform`, `opacity`) is computed in the render call; it needs no script turn. Input never waits for
+   page scripts (owner, 2026-11-25, `CLAUDE.md`).
+6. **Which path does each host use?** Name the request fields that each host sends (`layers`, `have`,
+   `shell`, `layoutSections`, `nativeAnimation`). A host that does not send the field does not get the fast
+   path. State on 2026-12-03, by a search of each host's source: the Deno host sends `layers:true` and
+   `have` (kept page layer, kept compile, byte patches, scroll in the band with no engine call); the Hub
+   sends `layers:true` with no `have`; the Rust desktop host (`labs/demos/foafnaut/native-desktop`) sends `shell` with no `layers`; the
+   iPhone host (`tools/ios/view-host`) sends neither. The last two get `WebDocument.plainArtifact`, which
+   keeps an answer only when the whole request is the same and no animation value is present.
+7. **What does one pixel cost on the GPU?** Samples for each pixel, times items listed in the tile, times
+   the tests for each item. State it for the worst tile of the worst frame. (16 samples at edges; every
+   listed item is tested, the hidden ones too; the grouped shader keeps three arrays of 64 for each sample.)
+8. **Is there a count at which behaviour changes?** Name each such limit and test both sides of it. (Above
+   65,536 scene rows the samplers take 4 samples at an edge, not 16: a change of scene size changes the
+   picture.)
+9. **How will the phone report this stage?** Each stage writes its time and sizes to the frame record
+   (owner, 2026-11-05: "we must eng for observability, perf, debugging and automatic ai optimization from
+   beginning").
+
+## Checklist 2: before a change lands
+
+Commands run from the repository root on Linux, with the native engine library (`build-web-render.sh
+--native`, [`foafnaut`](../foafnaut/SKILL.md) section "Build"). Record once, then measure:
+
+```sh
+python3 tools/ios/replay-frame-loop.py --lib LIB --html PAGE --points 402x778 --scale 3 --frames 240 --step 50 --record REC
+```
+
+| Check | Command | Catches |
+|---|---|---|
+| Scene size and the largest primitives | `python3 tools/ios/perf/scene-stats.py LIB REC 150 210` | a primitive that holds most rows; items in a tile; grouped shader in use |
+| Time of a render call, packet sizes | `python3 tools/ios/perf/render-loop.py LIB REC 200 230 8` (add `--no-change` for the same request each time) | data that grows with zoom; no reuse between equal frames |
+| Instructions of 8 render calls | `tools/ios/perf/callgrind-render.sh LIB REC 205 215 8 OUTDIR`, then `callgrind_annotate --inclusive=yes OUTDIR/callgrind.out.1` | which function holds the cost; read the first 30 lines every time |
+| Runtime functions in the profile | in that output: `lean_cstr_to_nat`, `lean::mpz`, `l_Float_ofScientific`, `lean_byte_array_push`, `lean_dec_ref_cold`, `toTextPrecise` | number conversions through the big-number code, bytes pushed one at a time, text round trips; each above 1% to 2% is a finding |
+| Number conversions and literals through Lean core | `python3 tools/lean-literal-parse-audit.py --conversions --count labs/demos/foafnaut/.build/web-render/ir` (also with no mode, and `--float-literals`) | a render module without `import L4Factoidal.Prim.FloatOfNat`; a `Float` literal parsed in a loop. The target for frame-path modules is 0 |
+| Same pixels before and after | `replay-frame-loop.py --replay REC --out DIR` with both libraries, then `--compare DIR1 DIR2` | a speed change that changes the picture |
+| Tests and pages | `python3 tools/foafnaut-ab.py gate BASE BRANCH` ([`foafnaut`](../foafnaut/SKILL.md), "A/B gate") | lost reftests, changed real pages |
+
+The gate runs these checks against budgets kept in the repository (`tools/frame-budget/budgets.json`, pages
+in `tools/frame-budget/pages.json`):
+
+```sh
+python3 tools/frame-budget.py gate --lib LIB --ir labs/demos/foafnaut/.build/web-render/ir                  # counts: about 1 minute
+python3 tools/frame-budget.py gate --lib LIB --ir labs/demos/foafnaut/.build/web-render/ir --instructions   # with callgrind: about 4 minutes
+python3 tools/frame-budget.py measure --lib LIB --instructions --out A.json    # then: compare A.json B.json
+python3 tools/frame-budget.py ratchet --lib LIB --instructions --ir DIR        # after a fix: new budgets (add --write)
+python3 tools/test_frame_budget.py                                            # the tool's own tests, no engine
+```
+
+Each line is `PASS`, `FAIL`, `XFAIL`, `STALE` or `NOT RUN`. A known shortfall is `XFAIL` with the issue that
+tracks it; when the value reaches its target the line is `STALE` and the gate fails until `ratchet --write`
+removes the entry and lowers `max` (rule 5). A check that could not run is `NOT RUN`, never a pass;
+`--require-all` makes that a failure. Gated: scene bytes and rows at the worst frame, rows of primitives that
+paint nothing (opacity 0) or are off the canvas, items in a tile, script turns in a frame, instructions for
+each render call, for the same request sent again, and for a script turn, the share of each watched runtime
+function in a render call, and the count of conversion and literal sites in the generated C. Shown, not
+gated: times.
+`python3 tools/foafnaut-ab.py frames BASE BRANCH` compares two commits; `gate` there runs it after `pages`.
+
+State on `main`, 2026-12-03 (ident page, library of `main` d18300106): 23 checks, 6 pass, 17 expected
+failures that name https://github.com/danbri/factoidal-core/issues/1381. Add a page to `pages.json` when a
+new kind of content matters (text page, canvas page, scroll). Not done: no build of
+`danbri/factoidal-builds` runs the gate yet, and the `foafnaut-ab.py gate` path with it has not been run end
+to end (issue 1381, item 13).
+
+Profile method that works here: callgrind with `--instr-atstart=no`, warm-up calls, then `callgrind_control
+-i on PID`, the measured calls, `callgrind_control -d PID`. `--toggle-collect=FUNCTION` collects nothing when
+the function is called through Python `ctypes`. Symbols of the lab modules have no `L4Factoidal_` prefix
+(`NativeSVG`, `NativeGraphics`, `WebPaint`, `WebDocument`).
+
+## Checklist 3: on a device
+
+1. **Full optimisation, and the same flags as the reference build, for all C that Lean generates** (Lean
+   core, runtime, engine): `-O3` today, `-fwrapv`, `-ffp-contract=off`, `-DNDEBUG`, the heartbeat removal.
+   Owner, 2026-12-03: "Slower builds for faster perf are generally worth it, unless we are making a test
+   build for some specific quick check that isn't for device/graphics perf." A quick-check build gives no
+   speed number. State the flags in the report. On 2026-12-03 the phone
+   had Lean core at `-O1` without the two float and overflow flags, the engine at `-O2`, and Linux had both
+   at `-O3` (finding 4.5).
+2. **The frame record has the split**: engine call, decode and upload, wait for the drawable, submit, GPU
+   time. The iPhone host's "render ms" of 57 to 62 ms included the wait for the drawable; it was read as
+   engine time for a day.
+3. **GPU time is measured, not inferred.** Metal gives it for each command buffer (`GPUStartTime`,
+   `GPUEndTime`); the Metal performance HUD (`MetalHudEnabled` in Info.plist) shows frame rate and GPU time
+   with no code. Neither is in the host yet (issue 1381, item 6).
+4. **Display rate.** A `CADisplayLink` on a ProMotion iPhone calls back at 60 Hz unless the app's Info.plist
+   has `CADisableMinimumFrameDurationOnPhone` and the link has a `preferredFrameRateRange`. Low Power Mode
+   holds the display at 60 Hz. Record the rate that the link reports.
+5. **Draw for the time of display.** The frame's animation time is the display link's `targetTimestamp`, not
+   the time at which the callback runs
+   ([`docs/designissues/2026-12-02-audio-animation-clock.md`](../../docs/designissues/2026-12-02-audio-animation-clock.md)).
+6. **The device build is in the repository.** Build the phone engine only with `tools/ios/build-device.sh`:
+   one set of flags, `-O3 -DNDEBUG -fwrapv -ffp-contract=off` for all C that Lean generates. A build with
+   `BUBBLEPOP_OPT` lower than `-O3` is a quick-check build; no speed number comes from it. Status: the `runtime` and `libuv`
+   steps ran on a Mac on 2026-12-03; the other steps are not yet run on a Mac (item 6 of https://github.com/danbri/factoidal-core/issues/1381, frame path). Check: `python3 tools/ios/test_build_device.py`.
+7. **Heat and energy are part of the result.** Owner, 2026-12-03: "jank is never great but it really kills
+   the mobile experience. Nobody will sit through animations if they seem to be slowing down the phone,
+   making it run hot, use up their batteries". A frame that meets 16.7 ms and uses a full core still makes
+   the phone hot. The frame record has, for each second: CPU time of the process (`getrusage`), the thermal
+   state (`ProcessInfo.thermalState`: nominal, fair, serious, critical) and Low Power Mode
+   (`isLowPowerModeEnabled`). Report CPU time for each second of wall time and the thermal state at the end
+   of a run of 5 minutes. Proposed budget (a session's, not the owner's): the state stays `nominal` or
+   `fair`. Not in the host yet (issue 1381, item 6).
+8. **No work when nothing changes.** With a page that does not animate, the host makes no engine call and
+   no GPU submit: count both for 10 s. Not measured on the iPhone host yet (issue 1381, item 6).
+9. Traps of the phone itself (trust, lock, stack size, audio session, safe area):
+   [`foafnaut-ios`](../foafnaut-ios/SKILL.md).
+
+## How to report a frame-rate result
+
+Page, viewport and scale, commit, machine, load, number of frames. Then p50, p95, max of the frame time and
+the share of frames over 16.7 ms and over 8.3 ms ([`perceived-performance`](../perceived-performance/SKILL.md)
+rules 1 to 4), with the counts beside them: data bytes at the worst frame, rows, script turns in a frame,
+instructions for each render call. Say which numbers are from Linux and which from the device.
+
+## Traps, each with its cost (2026-12-03)
+
+1. A shape that paints nothing was compiled, sent and listed in every frame: 2.16 MB of scene data for a
+   frame whose visible content needs 62 KB; the render call 29 ms where 14 ms was enough.
+2. `Float.ofNat`, `Nat.toFloat` and `Float.ofInt` of Lean 4.33.1 read a 16-digit literal from text in each
+   call: 18,074 calls and 25% of a render call, from one loop in `SVGCurves.lean`. Known since 2026-11-09
+   ([`lean4-performance`](../lean4-performance/SKILL.md), "Integers through GMP"); the module lacked one
+   import.
+3. The script ran a turn for every frame of a CSS animation: 89 ms for each frame, of which 39% matched
+   keyframe text against the CSS grammar again.
+4. The phone host did not ask for the kept compile, so each frame compiled the whole scene.
+5. A claim from the read of one function was wrong: "`Primitive.tileListing` clamps tile indices, so the
+   shader tests an off-canvas primitive in the edge tiles". Measured: 0 of the 53, 31 and 40 off-canvas
+   primitives of three frames were in any tile; a clip had cut their box to nothing. The clamp exists; the
+   case did not occur. A count from the decoded packet settled it in a minute.
+6. The phone's "render ms" was the engine call plus the wait for the drawable.
+7. The phone build used lower optimisation levels than the build that was profiled.
+8. A profile with `--toggle-collect` through `ctypes` reported 0 instructions; a count from a small debugger
+   sample was wrong. Use the method above.
+9. Wrong before measurement: "the head JSON is a large cost" (24 KB); "the data upload is small" (2.16 MB);
+   "`Float.ofNat` is a machine conversion"; "the conversion cost is a new finding".
+10. Audio in the same page: the audio render plan was made again for each graph operation (cost about
+    N^3.6 in the number of nodes), and the script got 500 instructions for each millisecond, so the score
+    started 10 s late or not at all. A frame-path review covers the audio thread too.
+
+## Not measured or not built yet
+
+GPU time on the phone; the effect of `-O3` on the phone; the engine's own phase times in the render reply
+(`"stats": true`); a gate in the build of `danbri/factoidal-builds`. All are items of
+https://github.com/danbri/factoidal-core/issues/1381.

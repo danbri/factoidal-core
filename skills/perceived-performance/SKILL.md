@@ -14,6 +14,9 @@ Related skills: [`perf-benchmarking`](../perf-benchmarking/SKILL.md) (how to tak
 [`realpages-survey`](../realpages-survey/SKILL.md) (the real-page runs and their trend),
 [`foafnaut`](../foafnaut/SKILL.md) (code map), [`wpt-runs`](../wpt-runs/SKILL.md).
 
+Where a frame's time goes, and the checks that keep it from growing (scene size, invisible primitives, script
+turns in a frame, instructions for each render call): [`rendering-performance`](../rendering-performance/SKILL.md).
+
 ## Rules
 
 1. Report a distribution, never only a mean or a median: count, p50, p95, p99 (when the count is 100 or more), max.
