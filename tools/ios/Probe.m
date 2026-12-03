@@ -55,6 +55,8 @@
     // is our browser engine, so we can suspend the rule about needing a touch or click before
     // audio engages." A host that shows other web content leaves this NO.
     view.permitAudioWithoutActivation = YES;
+    // The bundled page is inline text with no URL of its own.
+    view.documentURL = @"about:blank";
     controller.view.backgroundColor = UIColor.blackColor;
     controller.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     view.translatesAutoresizingMaskIntoConstraints = NO;

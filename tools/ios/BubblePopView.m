@@ -894,7 +894,7 @@ static void printLine(NSDictionary *fields) {
         // only. The risk rule asks for a warning when the permit is on.
         if (self.permitAudioWithoutActivation)
             fprintf(stderr, "{\"bubblepopAudio\":\"permit\",\"warning\":\"pages start real-time audio with no user activation\"}\n");
-        NSDictionary *start = [self query:BubblePopStartRequest(@"about:blank", width, height, zoomUnit,
+        NSDictionary *start = [self query:BubblePopStartRequest(self.documentURL, width, height, zoomUnit,
                 kBubblePopStepsPerMs, self.permitAudioWithoutActivation)
             html:_document width:width height:height];
         if ([start[@"session"] isKindOfClass:NSNumber.class]) _scriptSession = start[@"session"];

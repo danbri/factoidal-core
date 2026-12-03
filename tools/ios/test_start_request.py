@@ -2,7 +2,7 @@
 """Checks of the script session start request of BubblePopView.
 
 On any machine: the view builds the start request only with BubblePopStartRequest
-(BubblePopStart.h), passes permitAudioWithoutActivation to it, and has no literal
+(BubblePopStart.h), passes permitAudioWithoutActivation and documentURL to it, and has no literal
 dangerouslyPermitAudio; the test app (Probe.m) sets the permit for its bundled page.
 On a Mac (clang with Foundation): compiles and runs test_start_request.m, which checks the
 request with the permit off and on, and the document URL.
@@ -28,6 +28,8 @@ probe = open(os.path.join(HERE, "Probe.m"), encoding="utf-8").read()
 check("the view builds the start request with BubblePopStartRequest", "BubblePopStartRequest(" in view)
 check("the view passes permitAudioWithoutActivation", "self.permitAudioWithoutActivation)" in view)
 check("the view has no literal dangerouslyPermitAudio value", '@"dangerouslyPermitAudio"' not in view)
+check("the view sends its documentURL", "BubblePopStartRequest(self.documentURL," in view)
+check("the view has no fixed start URL", 'BubblePopStartRequest(@"about:blank"' not in view)
 check("the test app sets the permit for its bundled page",
       "view.permitAudioWithoutActivation = YES;" in probe)
 
