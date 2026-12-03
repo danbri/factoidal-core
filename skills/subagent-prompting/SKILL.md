@@ -94,12 +94,24 @@ them; a restart that gives a new disk loses that work.
 The container of a cloud session had 4 cores and 15 GB of memory on
 2026-12-03. Three agents that each run `lake build` or `build-web-render.sh`
 share them. Briefs for agents that build say: run a heavy build as
-`tools/buildslot.sh [-w SECONDS] <command>`. It holds one of two lock files
+`tools/buildslot.sh [-w SECONDS] [-p N] <command>`. It holds one of two lock files
 while the command runs, gives the command `COMPILE_JOBS=2` and
 `CARGO_BUILD_JOBS=2` unless they are set, and exits with the command's code
 (75 when no slot was free in time). Slot 1 is
 `/tmp/factoidal-lean-build.lock`, so a build started with
 `flock -w 5400 /tmp/factoidal-lean-build.lock <command>` counts as slot 1.
+
+**A build has a priority: `tools/buildslot.sh -p N`.** A waiting build does
+not take a free slot while a waiter with a lower number is registered. The
+brief gives the number: 1 for the build of an open speed win on the device,
+5 (the default) for other engine work, 8 for a tool, a record or a new
+surface. Owner, 2026-12-03: work on a tool, a record or a new surface never
+takes the build of the largest open speed win (CLAUDE.md). Cost of not having
+it: at 17:35 UTC on 2026-12-03 four builds waited for two slots with no
+order, and the build of the WebDriver endpoint could take a slot before the
+build that decides the GPU layers work. Test: `bash tools/test_buildslot.sh`.
+Do not write over a script that a running shell executes (bash reads a script
+by position): replace a shared copy with `mv`, not `cp`.
 
 Cost of the first rule (one build at a time, written the same day with no
 measurement): at 17:10 UTC four builds of 25 to 45 minutes waited in one
