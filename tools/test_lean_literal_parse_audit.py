@@ -241,6 +241,24 @@ def _():
         t.close()
 
 
+@case("--max N: exit 1 when the count of the chosen mode is above N, 0 at N (needs no Lean toolchain)")
+def _():
+    t = Tree({"A.c": SYNTHETIC_C})
+    try:
+        for mode in ([], ["--conversions"], ["--float-literals"]):
+            # each mode counts 2 on SYNTHETIC_C (sites; conversion calls; parse plus slow case)
+            rc, out, err = run(mode + ["--max", "2", "--count", t.dir])
+            assert rc == 0 and err == "", (mode, rc, err)
+            rc, out, err = run(mode + ["--max", "1", "--count", t.dir])
+            assert rc == 1 and "FAIL: 2 " in err and "above the limit of 1" in err, (mode, rc, err)
+            rc, out, err = run(mode + ["--max", "0", t.dir])        # also without --count
+            assert rc == 1, (mode, rc, err)
+        rc, out, err = run(["--max", "x", t.dir])
+        assert rc == 2 and "--max needs a whole number" in err, (rc, err)
+    finally:
+        t.close()
+
+
 @case("the cost of a literal: the bounds of the fast case of Float.ofScientific in Lean 4.33.1 and of the twin")
 def _():
     assert tool.literal_text(2 ** 53 - 1, 0, 22) == ("%de22" % (2 ** 53 - 1), "parse")

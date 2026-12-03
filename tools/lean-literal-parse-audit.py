@@ -49,8 +49,15 @@ made once when the module starts), or test a bound below 2^32 first.
         ?           an argument is not a literal in the same function
       `lean_cstr_to_nat` does not appear for `1e300`, so the default mode does not list it.
 
-Exit status: 0; 2 when a path does not exist or holds no C file (an empty walk is an error, not
-a clean result). The tool lists; it is not a gate.
+  lean-literal-parse-audit.py --max N [--conversions | --float-literals] [DIR ...]
+      the gate form: exit 1 when the count of the chosen mode is above N, and print one line
+      that says so. The count is the number of sites (default mode), of conversion calls
+      (`--conversions`), or of Float literals that cost something at each call, the `parse` plus
+      the `slow case` lines (`--float-literals`). Without `--max` the tool lists and exits 0.
+      tools/frame-budget.py reads the three counts (`--count`) and holds each to a budget.
+
+Exit status: 0; 1 when `--max N` is given and the count is above N; 2 when a path does not exist
+or holds no C file (an empty walk is an error, not a clean result).
 
 What it cannot see: a literal that the C compiler folds or that Lean's compiler writes in
 another form after a toolchain change. `python3 tools/test_lean_literal_parse_audit.py` compiles
@@ -157,9 +164,26 @@ def short(fn):
     return re.sub(r'^lp_\w+?_(?=L4Factoidal_|[A-Z])', '', re.sub(r'^l_', '', fn))
 
 
+def over_limit(count, limit, what):
+    """Exit status for `--max N`: 1 (with a line on standard error) when COUNT is above LIMIT."""
+    if limit is not None and count > limit:
+        print('FAIL: %d %s, above the limit of %d' % (count, what, limit), file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     count = '--count' in args
+    limit = None
+    if '--max' in args:
+        i = args.index('--max')
+        try:
+            limit = int(args[i + 1])
+        except (IndexError, ValueError):
+            print('--max needs a whole number', file=sys.stderr)
+            return 2
+        del args[i:i + 2]
     under = None
     if '--under' in args:
         under = args[args.index('--under') + 1]
@@ -194,7 +218,7 @@ def main(argv=None):
                 print('%5d  %s  (%s%s)' % (len(found), f.replace(base, ''), ', '.join(fns[:3]), ', ...' if len(fns) > 3 else ''))
         print('%d calls of Float.ofNat or Float.ofInt outside init code, in %d files (%d C files read)'
               % (total, len(per_file), len(files)))
-        return 0
+        return over_limit(total, limit, 'calls of Float.ofNat or Float.ofInt')
     if '--float-literals' in args:
         base = str(DEFAULT) + '/'
         total = core = 0
@@ -213,7 +237,7 @@ def main(argv=None):
               '%d no parse, %d not known; in %d files (%d C files read)'
               % (total, core, total - core, cases['slow case'], cases['parse'], cases['no parse'], cases['?'],
                  len(with_calls), len(files)))
-        return 0
+        return over_limit(cases['parse'] + cases['slow case'], limit, 'Float literals that parse or take the slow case')
     rows = []
     for f in files:
         for fn, lit, line, is_float in sites(f):
@@ -221,13 +245,13 @@ def main(argv=None):
     if count:
         print('%d sites in %d functions of %d files (%d C files read)'
               % (len(rows), len({(r[0], r[1]) for r in rows}), len({r[0] for r in rows}), len(files)))
-        return 0
+        return over_limit(len(rows), limit, 'sites')
     base = str(DEFAULT) + '/'
     for f, fn, lit, line, is_float in rows:
         print('%s:%d  %s  %s%s' % (f.replace(base, ''), line, fn, lit, '  (Float literal)' if is_float else ''))
     print('%d sites in %d functions of %d files (%d C files read)'
           % (len(rows), len({(r[0], r[1]) for r in rows}), len({r[0] for r in rows}), len(files)))
-    return 0
+    return over_limit(len(rows), limit, 'sites')
 
 
 if __name__ == '__main__':
