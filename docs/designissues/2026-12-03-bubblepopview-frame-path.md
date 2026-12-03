@@ -199,7 +199,8 @@ Lean call returns a kept answer then, so the GPU pass (or the wait for it) takes
 
 Lean core (`Init`, `Std`) is compiled for the phone at `-O1`, the engine C at `-O2`, the
 runtime at `-O2`. The Linux library uses the toolchain's core at `-O3` and the engine at `-O3`.
-The effect on the phone is not measured yet.
+The effect on the phone was measured later the same day (section 9.4): the same engine source at
+`-O3` for all of them gives no gain in frame rate on this page.
 
 The core build for the phone (`/private/tmp/ios1337-device-core.sh` on the Mac) also has no
 `-fwrapv` and no `-ffp-contract=off`; the engine C has both. On arm64 clang may then join a
@@ -373,7 +374,8 @@ place of a third variant on the plain path.
 - Finding 4.3 (nothing kept): every animated or changing frame on both Rust hosts.
 - Finding 4.4 (shader): every pixel of every page; HTML is drawn through the same scene and
   shader as SVG.
-- Finding 4.5 (build flags): all engine work on the phone.
+- Finding 4.5 (build flags): all engine work on the phone; measured effect on this page: none on
+  the frame rate (section 9.4).
 
 
 ## 9. Phone builds so far, and the estimate for the next build (2026-12-03)
@@ -413,7 +415,7 @@ None of them had its final measurement when this was written.
 - The script turn leaves the frame (plan item 3): about 74 ms less.
 - The render call does less work (plan item 1). Expected on Linux: 29 ms to about 14 ms. The
   number conversion fix (plan item 2) overlaps with it, because most conversions are in the curves
-  of the invisible ellipses. `-O3` for Lean core, runtime and engine adds an unmeasured gain.
+  of the invisible ellipses. `-O3` for Lean core, runtime and engine adds no gain in frame rate (measured, section 9.4).
 - Sum: about 30 to 40 ms for each frame, so about 25 to 30 frames per second, 3 to 4 times the
   rate of build 5.
 - Limit: with an unchanged scene and no script turn the phone showed 30 frames per second, so
@@ -447,11 +449,42 @@ The Mac tree of that run was the engine source of phone build 5 (commit b5d4cb60
 (`'CoreAudio/CoreAudio.h' file not found`) after 705 of 706 files. The iOS sink is on `main` from
 commit ef0582406.
 
-### 9.4 Flags-only build on the phone (not measured yet)
+### 9.4 Flags-only build on the phone: no gain in frame rate (measured 2026-12-03)
 
-An app with the five `-O3` archives, and with the host and page of build 5, was built and installed
-on the iPhone on 2026-12-03. Engine source, host and page are those of build 5; only the compiler
-flags differ (build 5: engine and runtime `-O2`, Lean core `-O1` with no `-fwrapv`). The launch
-with the console failed because the phone was locked, so there is no frame record. When the record
-exists, put its medians here beside those of build 5 (7.7 frames per second, frame 122 ms, script
-turn 74 ms, render call 48 ms).
+An app with the five `-O3` archives of section 9.3, and with the host and page of build 5, ran on
+the iPhone on 2026-12-03. Engine source (commit b5d4cb60), host and page are those of build 5. Only
+the compiler flags differ: build 5 had engine and runtime at `-O2` and Lean core at `-O1` with no
+`-fwrapv`; this build has all of them at `-O3 -DNDEBUG -fwrapv -ffp-contract=off`.
+
+Method: `devicectl device process launch --console` for 90 seconds; 86 frame records (one for each
+second, all with 140 animated elements, 1206 x 2334 pixels); the median of each field over the
+records. The medians of build 5 were computed the same way.
+
+- Frames per second: 7.7 (build 5), 8.0 (this build).
+- Frame time: 122 ms, 124.5 ms.
+- Script turn (`presentationMsMean`): 74 ms, 76.6 ms.
+- Render call (`renderMsMean`): 48 ms, 44.2 ms.
+
+Result: the render call is 8% shorter, the script turn is 3% longer, and the frame time does not
+change. These differences are not larger than the spread between the records of one run (render
+call 34 to 140 ms, script turn 55 to 85 ms). The frame time is 7 or 8 refresh intervals of 60 Hz in
+both builds.
+
+Cause, from the Linux measurement of section 4: the watched functions with the largest share of a
+frame are in the Lean runtime (`lean_cstr_to_nat` 25%, `Float.ofScientific` 26%,
+`lean_byte_array_push` 12%), which build 5 already compiled at `-O2`, and their cost is the work
+they do (a text-to-number conversion with memory allocation for each call), not the optimisation
+level of the caller. The phone times agree with the Linux instruction counts: 714 million
+instructions in 76.6 ms and 350 million in 44.2 ms are 8 to 9 thousand million instructions for
+each second.
+
+Consequence: the full flags stay (owner decision of 2026-12-03, and one flag set for every build
+that gives a speed number), but no frame rate gain comes from them on this page. The gain must come
+from less work for each frame: items 1 to 4 of
+https://github.com/danbri/factoidal-core/issues/1381 (frame path). Finding 4.5 said that
+the effect of the flags on the phone was not measured; this is that measurement. "Render" in
+these records includes the wait for the drawable, so a part of the 44 ms is not engine work.
+
+Not recorded in this run: thermal state, Low Power Mode, CPU time of the process, GPU time
+(Checklist 3, items 7 and 8, of `skills/rendering-performance/SKILL.md`). The host of build 5 does
+not write them.

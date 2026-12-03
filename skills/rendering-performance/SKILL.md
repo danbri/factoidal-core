@@ -167,7 +167,10 @@ the function is called through Python `ctypes`. Symbols of the lab modules have 
    ([`docs/designissues/2026-12-02-audio-animation-clock.md`](../../docs/designissues/2026-12-02-audio-animation-clock.md)).
 6. **The device build is in the repository.** Build the phone engine only with `tools/ios/build-device.sh`:
    one set of flags, `-O3 -DNDEBUG -fwrapv -ffp-contract=off` for all C that Lean generates. A build with
-   `BUBBLEPOP_OPT` lower than `-O3` is a quick-check build; no speed number comes from it. Status on 2026-12-03: the steps `runtime`, `libuv`,
+   `BUBBLEPOP_OPT` lower than `-O3` is a quick-check build; no speed number comes from it. The full flags are a
+   condition for a speed number, not a repair: on 2026-12-03 the same engine source at `-O3` in place of `-O2` and `-O1`
+   gave 8.0 against 7.7 frames per second on the phone (record section 9.4), because the cost was work done in each
+   frame, most of it in runtime functions that were already at `-O2`. Do not expect a frame rate gain from flags; measure the work. Status on 2026-12-03: the steps `runtime`, `libuv`,
    `core-c`, `core` and `engine` ran on a Mac (runtime 35, core 907 and engine 706 files at `-O3`); the steps `fetch`, `inputs`, `app`, `install` and `console` are not
    yet run on a Mac (item 6 of https://github.com/danbri/factoidal-core/issues/1381, frame path). Check: `python3 tools/ios/test_build_device.py`.
 7. **Heat and energy are part of the result.** Owner, 2026-12-03: "jank is never great but it really kills
@@ -206,7 +209,9 @@ instructions for each render call. Say which numbers are from Linux and which fr
    primitives of three frames were in any tile; a clip had cut their box to nothing. The clamp exists; the
    case did not occur. A count from the decoded packet settled it in a minute.
 6. The phone's "render ms" was the engine call plus the wait for the drawable.
-7. The phone build used lower optimisation levels than the build that was profiled.
+7. The phone build used lower optimisation levels than the build that was profiled. Measured cost on the
+   phone: none on the frame rate of the ident page (8.0 against 7.7 frames per second with the same source at
+   `-O3`; record section 9.4). The session expected a gain from the flags before it measured one.
 8. A profile with `--toggle-collect` through `ctypes` reported 0 instructions; a count from a small debugger
    sample was wrong. Use the method above.
 9. Wrong before measurement: "the head JSON is a large cost" (24 KB); "the data upload is small" (2.16 MB);
@@ -217,6 +222,6 @@ instructions for each render call. Say which numbers are from Linux and which fr
 
 ## Not measured or not built yet
 
-GPU time on the phone; the effect of `-O3` on the phone; the engine's own phase times in the render reply
+GPU time on the phone; heat and energy on the phone; the engine's own phase times in the render reply
 (`"stats": true`); a gate in the build of `danbri/factoidal-builds`. All are items of
 https://github.com/danbri/factoidal-core/issues/1381.
