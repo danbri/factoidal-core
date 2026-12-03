@@ -206,6 +206,110 @@
         "xfail": null,
         "finding": "layers record 11.6"
       }
+    },
+    "many-svg": {
+      "layoutsSteady": {
+        "max": 0,
+        "target": 0,
+        "xfail": null,
+        "finding": "generality"
+      },
+      "turnsPerFrame": {
+        "max": 0.06,
+        "target": null,
+        "xfail": null,
+        "finding": "generality"
+      }
+    },
+    "many-html": {
+      "layoutsSteady": {
+        "max": 51,
+        "target": 0,
+        "xfail": "https://github.com/danbri/factoidal-core/issues/1391",
+        "finding": "generality"
+      },
+      "turnsPerFrame": {
+        "max": 0.06,
+        "target": null,
+        "xfail": null,
+        "finding": "generality"
+      }
+    },
+    "click-svg": {
+      "layoutsBeforeClick": {
+        "max": 0,
+        "target": 0,
+        "xfail": null,
+        "finding": "generality"
+      },
+      "layoutsTransition": {
+        "max": 20,
+        "target": 1,
+        "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
+        "finding": "generality"
+      },
+      "layoutsAfter": {
+        "max": 0,
+        "target": 0,
+        "xfail": null,
+        "finding": "generality"
+      },
+      "turnsPerFrame": {
+        "max": 0.04,
+        "target": null,
+        "xfail": null,
+        "finding": "generality"
+      },
+      "layoutsPerInputMax": {
+        "max": 0,
+        "target": 0,
+        "xfail": null,
+        "finding": "generality"
+      },
+      "instructionsPerRenderCall": {
+        "max": 10816700,
+        "target": null,
+        "xfail": null,
+        "finding": "generality"
+      }
+    },
+    "click-html": {
+      "layoutsBeforeClick": {
+        "max": 0,
+        "target": 0,
+        "xfail": null,
+        "finding": "generality"
+      },
+      "layoutsTransition": {
+        "max": 20,
+        "target": 1,
+        "xfail": "https://github.com/danbri/factoidal-core/issues/1391",
+        "finding": "generality"
+      },
+      "layoutsAfter": {
+        "max": 0,
+        "target": 0,
+        "xfail": null,
+        "finding": "generality"
+      },
+      "turnsPerFrame": {
+        "max": 0.04,
+        "target": null,
+        "xfail": null,
+        "finding": "generality"
+      },
+      "layoutsPerInputMax": {
+        "max": 0,
+        "target": 0,
+        "xfail": null,
+        "finding": "generality"
+      },
+      "instructionsPerRenderCall": {
+        "max": 20135793,
+        "target": null,
+        "xfail": null,
+        "finding": "generality"
+      }
     }
   },
   "engine": {

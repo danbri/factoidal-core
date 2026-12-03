@@ -25,6 +25,11 @@ How (issue 1268, `FrameCost.paint_never_layouts`):
   page clock (`animationTime`, ms) with the clicks of the page (`animationClicks`):
   `Smil` gives each animation's value at the time, and `paint` puts it on the scene
   in the same way. No script runs.
+* An `opacity` value (a script's, an animation's, or a CSS animation's from the compositor,
+  `WebDocument.compositedFrame`) is painted as the SVG reader draws it: on each primitive of a
+  shape or of a `text` (whose glyphs are its paths), and as the opacity scope of a `g`
+  (`OpacityScope`: the group's pixels are composited, then faded once), so that overlapping
+  children do not show through each other. A value of 1 adds no scope (`placeScope_one`).
 
 An element is painted this way when it is a `g`, `text` or a shape or `image`, its
 SVG ancestors are `svg`, `g` or `a`, and neither it nor an ancestor is named by an
@@ -50,6 +55,10 @@ structure Target where
   /-- The `transform` attribute of the element in the page as parsed. -/
   base : String
   baseOpacity : Float := 1
+  /-- For a `g`: the path of its opacity scope in the placed scene (`OpacityScope.path`): the id
+  of its `svg` root, then its source path (`WebRender.placeSVG`, `WebRenderSVG.scopeOpacity`).
+  None for a `text`, a shape or an image: the SVG reader puts their opacity on each primitive. -/
+  scope : Option (List Nat) := none
   deriving Inhabited
 
 inductive Kind where
@@ -92,9 +101,13 @@ structure Slots where
   transforms : Std.TreeMap Nat String := {}
   opacities : Std.TreeMap Nat String := {}
   matrices : Std.TreeMap Nat Transform := {}
+  /-- The `opacity` values of CSS animations and transitions that the compositor gives as
+  numbers (`animatedOpacity`, `WebDocument.compositedFrame`); above `opacities`. -/
+  alphas : Std.TreeMap Nat Float := {}
   deriving Inhabited
 
-def Slots.isEmpty (s : Slots) : Bool := s.transforms.isEmpty && s.opacities.isEmpty && s.matrices.isEmpty
+def Slots.isEmpty (s : Slots) : Bool :=
+  s.transforms.isEmpty && s.opacities.isEmpty && s.matrices.isEmpty && s.alphas.isEmpty
 
 private def attr (n : DOM.Node) (key : String) : Option String :=
   (n.attrs.find? fun a => a.ns.isNone && a.lname == key).map (·.value)
@@ -134,6 +147,17 @@ def paintable (dom : DOM.Dom) (referenced : Std.TreeMap String Unit) (id : Nat) 
     if (attr m "id").any referenced.contains then return false
     at_ := m.parent
   return false
+
+/-- The `svg` root of SVG element `id`: the topmost element of its run of SVG ancestors (itself
+when its parent is not an SVG element). The placed scene of an `svg` root prefixes the paths of
+its opacity scopes with this id (`WebRender.placeSVG`). -/
+def svgRootOf (dom : DOM.Dom) (id : Nat) : Option Nat := Id.run do
+  let mut at_ := id
+  for _ in [:dom.size+1] do
+    match (dom.get at_).parent with
+    | some k => if svgElement (dom.get k) then at_ := k else return some at_
+    | none => return some at_
+  return none
 
 /-- An id that no page can hold: it starts with U+0001, which CSS can not select and
 an `href` of the page does not name (the layout's copy of the arena only). -/
@@ -205,7 +229,8 @@ def prepare (dom : DOM.Dom) (slots : List Nat) : DOM.Dom × Plan := Id.run do
         | none => ({out with nodes := out.nodes.set! id (setAttr n "id" (reservedId id))},some (reservedId id))
       else (out,none)
     if groupTags.contains n.lname && group.isNone then return none
-    return some (out,{plan with targets := plan.targets.insert id {node := id, group, path, base, baseOpacity := opacity}})
+    let scope := if n.lname == "g" then (svgRootOf dom id).map (· :: path) else none
+    return some (out,{plan with targets := plan.targets.insert id {node := id, group, path, base, baseOpacity := opacity, scope}})
   for id in slots do
     match target out plan id with
     | some (o,p) => out := o; plan := p
@@ -240,7 +265,9 @@ def state (plan : Plan) (dom : DOM.Dom) (values : Slots) (now : Nat) (clicks : L
     Std.TreeMap Nat (Transform × Option Float) × Bool := Id.run do
   let mut out : Std.TreeMap Nat (Transform × Option Float) := {}
   for (id,t) in plan.targets do
-    let opacity := (values.opacities.get? id).map fun v => max 0 (min 1 ((CSS.number v).toOption.getD 1))
+    let opacity := match values.alphas.get? id with
+      | some a => some a
+      | none => (values.opacities.get? id).map fun v => max 0 (min 1 ((CSS.number v).toOption.getD 1))
     let m := match values.matrices.get? id with
       | some m => m
       | none => (NativeSVG.transformOf ((values.transforms.get? id).getD t.base)).toOption.getD identity
@@ -272,40 +299,122 @@ def state (plan : Plan) (dom : DOM.Dom) (values : Slots) (now : Nat) (clicks : L
       out := out.insert a.target (m,some (max 0 (min 1 (if a.additive then o.getD baseOpacity+x else x))))
   return (out,running)
 
-private def patchNodes (groups : Std.TreeMap String (Transform × Option Float))
-    (shapeOf : List Nat → Option (Transform × Option Float)) : Nat → Float → List Node → List Node
-  | 0, _, nodes => nodes
-  | fuel+1, fade, nodes => nodes.map fun
+/-- The opacity scopes of a primitive with the scope of the element at `path` at opacity `o`.
+A scope with that path is taken out. For an opacity other than 1 the scope is put after the
+scopes of the element's ancestors (their paths are prefixes of `path`) and before the others,
+the scopes of its descendants: the SVG reader's order, outermost first
+(`DisplayNode.withOpacityScope`). An opacity of 1 adds no scope: source-over of a group drawn
+at opacity 1 is the source-over of its children (Compositing and Blending 1 §3.2), and the SVG
+reader makes no scope for it. -/
+def placeScope (path : List Nat) (o : Float) (scopes : List OpacityScope) : List OpacityScope :=
+  let rest := scopes.filter (fun s => s.path != path)
+  if o == 1 then rest else
+  let k := (rest.takeWhile (fun s => s.path.isPrefixOf path)).length
+  rest.take k ++ {path, opacity := o} :: rest.drop k
+
+/-- The scopes with each `(path, opacity)` of `slots` set by `placeScope`, outermost first. -/
+def placeScopes (slots : List (List Nat × Float)) (scopes : List OpacityScope) : List OpacityScope :=
+  slots.foldl (fun acc (path,o) => placeScope path o acc) scopes
+
+/-- Says: an opacity of 1 on the element at `path` leaves a primitive with the scopes it has
+without the element's own scope; when it has none (the layout of an opacity slot makes none), it
+keeps its scopes as they are. So a `g` at opacity 1 adds nothing to the opacity words of the
+scene and does not raise its nesting (`Scene.gpuTiles`, `gpuDepthFor`).
+Does not say: anything of an opacity other than 1, nor of the pixels. -/
+theorem placeScope_one (path : List Nat) (o : Float) (scopes : List OpacityScope) (h : (o == 1) = true) :
+    placeScope path o scopes = scopes.filter (fun s => s.path != path) := by
+  simp only [placeScope, h, if_true]
+
+/-- Says: when no scope of the primitive has the element's path, an opacity of 1 leaves its
+scopes as they are (`placeScope_one`).
+Does not say: that the element's scope is not on the primitive (that is the hypothesis). -/
+theorem placeScope_one_none (path : List Nat) (o : Float) (scopes : List OpacityScope) (h : (o == 1) = true)
+    (none : ∀ s ∈ scopes, s.path ≠ path) : placeScope path o scopes = scopes := by
+  rw [placeScope_one path o scopes h, List.filter_eq_self]
+  intro s hs
+  simpa using none s hs
+
+/-- Says: the scopes of the primitive with other paths than `path` are the same, in the same
+order, before and after `placeScope`: a slot changes only the scope of its own element.
+Does not say: where the element's scope is put, nor that the order puts the ancestors first
+(that rests on the source paths of the scene, checked by the pixel tests). -/
+theorem placeScope_others (path : List Nat) (o : Float) (scopes : List OpacityScope) :
+    (placeScope path o scopes).filter (fun s => s.path != path) = scopes.filter (fun s => s.path != path) := by
+  simp only [placeScope]
+  split
+  · rw [List.filter_filter]; simp
+  · rw [List.filter_append, List.filter_cons]
+    simp only [bne_self_eq_false, Bool.false_eq_true, if_false]
+    rw [← List.filter_append, List.take_append_drop, List.filter_filter]
+    simp
+
+/-- Says: a slot adds at most one scope to a primitive, so the nesting of a scene rises by at
+most the number of its group slots whose value is not 1.
+Does not say: anything of a value of 1 (`placeScope_one`: no scope). -/
+theorem placeScope_length (path : List Nat) (o : Float) (scopes : List OpacityScope) :
+    (placeScope path o scopes).length ≤ scopes.length + 1 := by
+  simp only [placeScope]
+  have hf : (scopes.filter (fun s => s.path != path)).length ≤ scopes.length := List.length_filter_le _ _
+  split
+  · omega
+  · rw [List.length_append, List.length_cons, ← Nat.add_assoc, ← List.length_append, List.take_append_drop]
+    omega
+
+/-- The fade and the scopes below a group target with transform and opacity `o`: a `g` with a
+scope path gets its scope at `o` (`placeScope`); a `text` fades each of its primitives, as the
+SVG reader puts a `text`'s opacity on each glyph path. -/
+private def enterGroup (fade : Float) (slots : List (List Nat × Float)) (o : Option Float) (scope : Option (List Nat)) :
+    Float × List (List Nat × Float) :=
+  match o, scope with
+  | some x, some path => (fade,slots ++ [(path,x)])
+  | _, _ => (fade*o.getD 1,slots)
+
+private def patchNodes (groups : Std.TreeMap String (Transform × Option Float × Option (List Nat)))
+    (shapeOf : List Nat → Option (Transform × Option Float)) : Nat → Float → List (List Nat × Float) → List Node → List Node
+  | 0, _, _, nodes => nodes
+  | fuel+1, fade, slots, nodes => nodes.map fun
     | .group (some g) t children =>
-      let (m,o) := (groups.get? g).getD (t,none)
-      .group (some g) m (patchNodes groups shapeOf fuel (fade*o.getD 1) children)
-    | .group none t children => .group none t (patchNodes groups shapeOf fuel fade children)
+      match groups.get? g with
+      | some (m,o,scope) =>
+        let (fade,slots) := enterGroup fade slots o scope
+        .group (some g) m (patchNodes groups shapeOf fuel fade slots children)
+      | none => .group (some g) t (patchNodes groups shapeOf fuel fade slots children)
+    | .group none t children => .group none t (patchNodes groups shapeOf fuel fade slots children)
     | .clipped (some g) t clip children =>
       match groups.get? g with
-      | some (m,o) => .clipped (some g) m {clip with transform := m} (patchNodes groups shapeOf fuel (fade*o.getD 1) children)
-      | none => .clipped (some g) t clip (patchNodes groups shapeOf fuel fade children)
-    | .clipped none t clip children => .clipped none t clip (patchNodes groups shapeOf fuel fade children)
+      | some (m,o,scope) =>
+        let (fade,slots) := enterGroup fade slots o scope
+        .clipped (some g) m {clip with transform := m} (patchNodes groups shapeOf fuel fade slots children)
+      | none => .clipped (some g) t clip (patchNodes groups shapeOf fuel fade slots children)
+    | .clipped none t clip children => .clipped none t clip (patchNodes groups shapeOf fuel fade slots children)
     | .paint item =>
       let shape := if item.primitive.element.isEmpty then none else shapeOf item.primitive.element
+      let scopes := if slots.isEmpty then item.primitive.opacityScopes else placeScopes slots item.primitive.opacityScopes
+      -- the item itself when nothing changes, so that the retained compile finds it by address
+      let rescoped := !slots.isEmpty && !(scopes == item.primitive.opacityScopes)
+      if fade == 1 && shape.isNone && !rescoped then .paint item else
       let p := match shape with
         | some (m,o) => {item.primitive with transform := m, opacity := o.getD item.primitive.opacity}
         | none => item.primitive
-      if fade == 1 && shape.isNone then .paint item else .paint {item with primitive := {p with opacity := p.opacity*fade}}
+      .paint {item with primitive := {p with opacity := p.opacity*fade, opacityScopes := scopes}}
 
 /-- The scene with the transforms and opacities of `values` (by node) put on the nodes
-of their elements. The opacity of a group (a `text`, whose glyphs are its paths) fades
-each of its primitives: the same as the group's opacity where they do not overlap. The
-depth is that of the SVG reader's groups (at most 64 here). -/
+of their elements. The opacity of a `g` is its opacity scope (`placeScope`), as the SVG reader
+draws it; the opacity of a `text` (whose glyphs are its paths) fades each of its primitives, as
+the SVG reader draws it too. The depth is that of the SVG reader's groups (at most 64 here).
+The shapes are found by source path in a hash map: a search of a list for each primitive cost
+38 M instructions (7.5% of a render call) on a page of 1,000 animated SVG `rect` (generality check
+of 2026-12-03, `docs/designissues/2026-12-03-css-compositor.md`). -/
 def patch (plan : Plan) (values : Std.TreeMap Nat (Transform × Option Float)) (scene : Scene) : Scene := Id.run do
-  let mut groups : Std.TreeMap String (Transform × Option Float) := {}
-  let mut shapes : List (List Nat × Transform × Option Float) := []
+  let mut groups : Std.TreeMap String (Transform × Option Float × Option (List Nat)) := {}
+  let mut shapes : Std.HashMap (List Nat) (Transform × Option Float) := {}
   for (id,t) in plan.targets do
     let some (m,o) := values.get? id | continue
     match t.group with
-    | some g => groups := groups.insert g (m,o)
-    | none => shapes := (t.path,m,o) :: shapes
-  let shapeOf := fun (p : List Nat) => (shapes.find? (·.1 == p)).map (·.2)
-  return {scene with tree := patchNodes groups shapeOf 64 1 scene.tree}
+    | some g => groups := groups.insert g (m,o,t.scope)
+    | none => shapes := shapes.insert t.path (m,o)
+  let shapeOf := fun (p : List Nat) => if shapes.isEmpty then none else shapes.get? p
+  return {scene with tree := patchNodes groups shapeOf 64 1 [] scene.tree}
 
 /-! ### `transform` slots of the script commands -/
 
@@ -477,23 +586,52 @@ def slotKey (request : JSON.Json) : JSON.Json × Slots :=
     | _ => (.object fields,values)
   | _ => (request,{})
 
-/-- The request of a layout with its `animated` slots (`slotMark`) taken out, and the
-slots' nodes with their transition flags. -/
-def unmarkAnimated (request : JSON.Json) : JSON.Json × List (Nat × Bool) :=
+private def animatedItemOf (property : String) (j : JSON.Json) : Option (Nat × String × Bool) := match j with
+  | .array [.number n, .string p, .string v, .bool t] => if p == property then n.toNat?.map (·,v,t) else none
+  | _ => none
+
+/-- The request of a layout with its `animated` items of `property` whose value is `mark`
+taken out, and those items' nodes with their transition flags. -/
+def unmarkItems (property mark : String) (request : JSON.Json) : JSON.Json × List (Nat × Bool) :=
   match request with
   | .object fields =>
     match fields.find? (·.1 == "animated") with
     | some (_,.array items) =>
-      let marked := items.filterMap fun j => match animatedTransformItem j with
-        | some (n,v,t) => if v == slotMark then some (n,t) else none
+      let marked := items.filterMap fun j => match animatedItemOf property j with
+        | some (n,v,t) => if v == mark then some (n,t) else none
         | none => none
       if marked.isEmpty then (request,[]) else
-      let rest := items.filter fun j => match animatedTransformItem j with
-        | some (_,v,_) => v != slotMark
+      let rest := items.filter fun j => match animatedItemOf property j with
+        | some (_,v,_) => v != mark
         | none => true
       (.object (fields.map fun (k,x) => if k == "animated" then (k,.array rest) else (k,x)),marked.eraseDups)
     | _ => (request,[])
   | _ => (request,[])
+
+/-- The request of a layout with its `animated` slots (`slotMark`) taken out, and the
+slots' nodes with their transition flags. -/
+def unmarkAnimated (request : JSON.Json) : JSON.Json × List (Nat × Bool) :=
+  unmarkItems "transform" slotMark request
+
+/-- The request of a layout with its `animated` `opacity` slots (`opacityMark`, which the
+compositor puts for an SVG element, `WebDocument.compositedFrame`) taken out, and the slots'
+nodes with their transition flags. -/
+def unmarkOpacity (request : JSON.Json) : JSON.Json × List (Nat × Bool) :=
+  unmarkItems "opacity" opacityMark request
+
+/-- The elements whose CSS `opacity` the compositor gives to the paint as a number: SVG
+elements that `paintable` can take (a `g`, a `text`, a shape or an image). The layout makes
+the others `Plan.unpaintable`. -/
+def fadeTag (n : DOM.Node) : Bool :=
+  svgElement n && (groupTags.contains n.lname || shapeTags.contains n.lname)
+
+/-- The opacity that the SVG reader draws for the text `text` of an `opacity` value: the
+number as `NativeSVG.number` reads it, between 0 and 1 (the reader's clamp). None for text that
+is not a number. -/
+def animatedOpacity (text : String) : Option Float :=
+  match NativeSVG.number text with
+  | .ok x => if x.isFinite then some (max 0 (min 1 x)) else none
+  | .error _ => none
 
 #guard animatedTransformMatrix "translate(0px, 340px)" == some "matrix(1, 0, 0, 1, 0, 340)"
 #guard animatedTransformMatrix "none" == some "none"
@@ -525,6 +663,9 @@ private def nearText (value : String) : Bool :=
     .array [.number "3", .string "transform", .string "translate(0px, 6px)", .bool true]]).2.isEmpty
 #guard (unmarkAnimated (slotKey (.object [("animated", .array [.array [.number "3", .string "transform",
     .string "translate(0px, 5px)", .bool false]])])).1).2 == [(3,false)]
+#guard (unmarkOpacity (.object [("animated", .array [.array [.number "4", .string "opacity", .string opacityMark, .bool false],
+    .array [.number "5", .string "opacity", .string "0.5", .bool false]])])).2 == [(4,false)]
+#guard animatedOpacity "0.25" == some 0.25 && animatedOpacity "1.5" == some 1 && animatedOpacity "a" == none
 
 /-- The arena of a layout with slots: each `transform` that holds `slotMark` is made
 empty (the identity), each `opacity` that holds `opacityMark` is taken out (opacity 1),
@@ -901,6 +1042,27 @@ private def svgHead : String := "<svg xmlns='http://www.w3.org/2000/svg' width='
 #guard cullPixels (svgHead ++ "<path d='M10 20 A14 8 0 1 0 38 20 A14 8 0 1 0 10 20 Z' fill='none' stroke='red' stroke-width='3'/>" ++
   "<rect x='59.9' y='19.9' width='0.2' height='0.2' fill='maroon'/></svg>") false (some ⟨166,0,0,166,24-60*166,20-20*166⟩) ==
   some (2,1,true,true)
+
+/-- The pixels of `xml` with `g#f` drawn at opacity `x` by the SVG reader, and those of `xml`
+with `g#f` at no opacity put on by `patch` at `x` (the slot of a `g`): equal, for a `g#f` with
+overlapping children inside a group of opacity 0.5. The scope path is the one the reader gives
+`g#f` (read from its scene at 0.25). -/
+private def groupSlotPixels (x : Float) : Option Bool := do
+  let body := fun (o : String) => svgHead ++ "<g opacity='0.5'><rect x='0' y='0' width='30' height='30' fill='gray'/>" ++
+    "<g id='f'" ++ o ++ "><circle cx='18' cy='20' r='12' fill='red'/><circle cx='28' cy='20' r='12' fill='blue'/></g></g></svg>"
+  let probe ← (NativeSVG.parse (body " opacity='0.25'") 48 40).toOption
+  let read := fun (o : String) => (NativeSVG.parse (body o) 48 40).toOption
+  let reader ← read (if x == 1 then "" else s!" opacity='{x}'")
+  let plain ← read ""
+  let scopePath ← probe.compiled.findSome? fun p => (p.opacityScopes.find? (·.opacity == 0.25)).map (·.path)
+  let target : Target := {node := 0, group := some "f", path := [], base := "", scope := some scopePath}
+  let plan : Plan := {targets := ({} : Std.TreeMap Nat Target).insert 0 target}
+  let patched := patch plan (({} : Std.TreeMap Nat (Transform × Option Float)).insert 0 (identity,some x))
+    (WebRenderSVG.fromScene plain)
+  let after ← (WebRenderSVG.toScene patched).toOption
+  return after.rgba.data == reader.rgba.data &&
+    after.compiled.map (·.opacityScopes) == reader.compiled.map (·.opacityScopes)
+#guard [0, 0.25, 0.5, 1].all fun x => groupSlotPixels x == some true
 
 -- A group of opacity 0 (its scope): its shapes are skipped, and the grouped raster is the same.
 #guard ((NativeSVG.parse (svgHead ++ "<rect x='2' y='3' width='20' height='10' fill='teal'/>" ++

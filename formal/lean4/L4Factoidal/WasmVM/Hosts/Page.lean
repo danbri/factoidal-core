@@ -331,6 +331,14 @@ writes (issue https://github.com/danbri/factoidal-core/issues/871). -/
   as a rendering update does, so that an animation or a transition starts, and its
   events come, with no layout read by a script. -/
   animEvents : Bool := false
+  /-- The elements whose `style` attribute a script wrote since the kept layout (`kept`) with
+  only their `transform` and `opacity` declarations changed (`paintOnlyStyle`), with the version
+  of that layout: a geometry read of a node that is neither in nor above the subtree of one of
+  them takes the kept layout's answer (`Host.paintKept`). Exact while `paintVersion` is
+  `version` (`Reads.notePaint`); any other write leaves `paintVersion` behind
+  (`Reads.wrote_paint`). -/
+  paintWrites : Option (Nat × List Nat) := none
+  paintVersion : Nat := 0
   /-- The fonts, SVG path parser and images Canvas 2D draws with (the engine's). -/
   canvasEnv : L4Factoidal.PageCanvas.Env := {}
   deriving Inhabited
@@ -390,6 +398,18 @@ theorem Reads.wrote_keeps_subtree (r : Reads) (style : Option Nat) (neutral subt
 version, and the version one higher. -/
 theorem Reads.wrote_version (r : Reads) (style : Option Nat) (neutral subtree : Bool) :
     (r.wrote style neutral subtree).styleVersion = (r.wrote style neutral subtree).version ∧
+    (r.wrote style neutral subtree).version = r.version + 1 := by
+  simp [Reads.wrote]
+
+/-- Kind: safety of the paint-only reads. Says: a write leaves the paint-only writes and their
+version as they were and raises `version` by one: after a write that `Reads.notePaint` does not
+note, `paintVersion` is behind `version` (it is never ahead: it is only ever set to a version),
+and no read takes the kept layout (`Host.paintKept_inexact`). Does not say: that every write of
+the engine goes through `wrote` (one that only raised `version` would leave `paintVersion`
+behind in the same way). -/
+theorem Reads.wrote_paint (r : Reads) (style : Option Nat) (neutral subtree : Bool) :
+    (r.wrote style neutral subtree).paintWrites = r.paintWrites ∧
+    (r.wrote style neutral subtree).paintVersion = r.paintVersion ∧
     (r.wrote style neutral subtree).version = r.version + 1 := by
   simp [Reads.wrote]
 
@@ -1776,6 +1796,141 @@ def postToFrame (h : Host) (node : Nat) (q : String) : Host × Except Int String
         ({ h with outbox := h.outbox.push { frame := el, toParent := up, data, origin := src.serialize } }, .ok "1")
   | [] => (h, .error (-2))
 
+/-- The inline style `new` differs from `old` only in its `transform` and `opacity`
+declarations: the other declarations, in order, with their values and priorities, are the same
+(`CSS.declarations`). Neither property changes the layout of a box: a transform moves the
+element's own boxes and those of its subtree (CSS Transforms 1 §1, "transforms do not affect
+the CSS box model"), and `opacity` moves nothing (CSS Color 4 §15.1). -/
+def paintOnlyStyle (old new : String) : Bool :=
+  let rest := fun (s : String) => match L4Factoidal.Rendering.CSS.declarations s with
+    | .ok ds => some ((ds.filter fun (d : L4Factoidal.Rendering.CSS.Declaration) =>
+          d.property != "transform" && d.property != "opacity").map
+        fun (d : L4Factoidal.Rendering.CSS.Declaration) => (d.property, d.value, d.important))
+    | .error _ => none
+  match rest old, rest new with
+  | some a, some b => a == b
+  | _, _ => false
+
+#guard paintOnlyStyle "" "transform: translate(1px,2px)"
+#guard paintOnlyStyle "left: 3px; transform: none" "left: 3px; transform: rotate(4deg); opacity: 0.5"
+#guard !paintOnlyStyle "left: 3px" "left: 4px; transform: none"
+#guard !paintOnlyStyle "transform: none" "transform: none; width: 2px"
+
+/-- The layout reads that a paint-only write leaves as they were for a node that is neither in
+nor above a written subtree: 17 (the border and client boxes, `getBoundingClientRect`), 18 (an
+SVG element's bounding box), 21 (the used content size) and 38 (the scroll size). The hit test
+(35) and the style reads are not among them. -/
+def paintKeptOps : List Nat := [17, 18, 21, 38]
+
+/-- The inclusive ancestors of node `n` by parents, and whether the climb stopped where the
+parents do not tell the tree: at a shadow root (its host is not its parent), at a node outside
+the arena, or at the end of its steps (the arena's size). -/
+def inclusiveAncestors (dom : Arena) (n : Nat) : List Nat × Bool := Id.run do
+  let mut out : List Nat := []
+  let mut cur := some n
+  for _ in [0:dom.size + 1] do
+    match cur with
+    | none => return (out, false)
+    | some c =>
+      if c >= dom.size || dom.isShadowRoot c then return (out, true)
+      out := c :: out
+      cur := (dom.get c).parent
+  return (out, true)
+
+/-- Whether a paint-only write of one of `ws` may change a layout read of node `n`: `n` is one
+of them or under one (its boxes move with the transform), or one of them is under `n` (an SVG
+element's box holds its descendants', an element's scroll size the boxes inside it). A climb
+that stops where the parents do not tell the tree (`inclusiveAncestors`) says it may. -/
+def paintRelated (dom : Arena) (ws : List Nat) (n : Nat) : Bool :=
+  let (an, sn) := inclusiveAncestors dom n
+  sn || ws.any (an.contains ·) || ws.any fun w =>
+    let (aw, sw) := inclusiveAncestors dom w
+    sw || aw.contains n
+
+/-- The reads after a write (`after`, which `Reads.wrote` made from `before`) with the write's
+paint-only element (`paint`: an element whose `style` the write set with only `transform` and
+`opacity` changed, `paintOnlyStyle`): the element joins the paint-only writes over the kept
+layout when those were exact before the write, or when the kept layout was of the version before
+it. With `none`, or past 32 elements, the reads are those of `Reads.wrote`, whose
+`paintVersion` is behind. -/
+def Reads.notePaint (before after : Reads) (paint : Option Nat) : Reads :=
+  match paint, before.kept with
+  | some n, some (v, _) =>
+    let ws : Option (List Nat) :=
+      match before.paintWrites with
+      | some (b, ws) => if b == v && before.paintVersion == before.version then some ws
+                        else if v == before.version then some [] else none
+      | none => if v == before.version then some [] else none
+    match ws with
+    | some ws =>
+      if ws.length ≥ 32 then after
+      else { after with paintWrites := some (v, if ws.contains n then ws else n :: ws), paintVersion := after.version }
+    | none => after
+  | _, _ => after
+
+/-- Kind: safety of the paint-only reads. Says: a write that is not paint-only leaves the reads
+of `Reads.wrote` as they are. -/
+theorem Reads.notePaint_none (before after : Reads) : Reads.notePaint before after none = after := by
+  simp [Reads.notePaint]
+
+/-- Kind: bookkeeping. Says: noting a paint-only write changes no version of the document. -/
+theorem Reads.notePaint_version (before after : Reads) (paint : Option Nat) :
+    (Reads.notePaint before after paint).version = after.version := by
+  unfold Reads.notePaint
+  split
+  · dsimp only
+    split
+    · split <;> rfl
+    · rfl
+  · rfl
+
+/-- The kept layout's answers for a read of op `op` on node `node` after paint-only writes
+(`Reads.paintWrites`): when those writes are exact (`paintVersion` is `version`), are over the
+kept layout, the layout is of the timeline's time now (or no animation runs), `op` is one of
+`paintKeptOps` and `node` is neither in nor above a written subtree (`paintRelated`). None
+otherwise: the read makes a layout (`Host.measured`). A page that moves its elements' inline
+transforms, each after reading its box (the eyes of the Foafnaut ident page, `gaze()`), made a
+layout for each element: 8 for each pointer move on the iPhone, 1.6 to 2.0 s, on 2026-12-03. -/
+def Host.paintKept (h : Host) (node op : Nat) : Option Answers :=
+  if h.reads.paintVersion != h.reads.version || !paintKeptOps.contains op then none else
+  match h.reads.kept, h.reads.paintWrites with
+  | some (v, f), some (b, ws) =>
+    if b == v && (h.anim.idle || h.reads.keptNow == h.anim.now) && !paintRelated h.dom.dom ws node then some f else none
+  | _, _ => none
+
+/-- Kind: safety of the paint-only reads. Says: when a write since the paint-only writes was
+not noted as one (`paintVersion` is not `version`, `Reads.wrote_paint`), no read takes the kept
+layout. Does not say: that the kept answers equal a new layout's (that rests on
+`paintOnlyStyle` and on CSS Transforms 1; the engine's layout is not proved to follow it, and
+`tools/ios/fixtures/paint-write-reads.html` compares the answers with those of a new layout). -/
+theorem Host.paintKept_inexact (h : Host) (node op : Nat) (hv : h.reads.paintVersion ≠ h.reads.version) :
+    h.paintKept node op = none := by
+  simp [Host.paintKept, hv]
+
+/-- Kind: safety of the paint-only reads. Says: a read of a node in or above a written subtree
+(`paintRelated`) never takes the kept layout. Does not say: that `paintRelated` finds every node
+a transform moves (it follows parents; a shadow root, whose host is not its parent, makes it
+say yes). -/
+theorem Host.paintKept_related (h : Host) (node op b : Nat) (ws : List Nat)
+    (hp : h.reads.paintWrites = some (b, ws)) (hr : paintRelated h.dom.dom ws node = true) :
+    h.paintKept node op = none := by
+  unfold Host.paintKept
+  split
+  · rfl
+  · rw [hp]
+    split
+    · rename_i heq
+      simp only [Option.some.injEq, Prod.mk.injEq] at heq
+      obtain ⟨rfl, rfl⟩ := heq
+      simp [hr]
+    · rfl
+
+/-- Kind: safety of the paint-only reads. Says: a read of an op outside `paintKeptOps` (the hit
+test, a style read) never takes the kept layout after a write. -/
+theorem Host.paintKept_op (h : Host) (node op : Nat) (ho : paintKeptOps.contains op = false) :
+    h.paintKept node op = none := by
+  simp only [Host.paintKept, ho, Bool.not_false, Bool.or_true, ↓reduceIte]
+
 /-- One read of op `op` counted (`Reads.queries`, `Reads.queryOps`). The ops from 200 up (one
 for each property, `pageQuery`) are counted as 200: the table has at most 201 rows, whatever
 a page asks. -/
@@ -1816,12 +1971,17 @@ def pageQuery (h : Host) (node op : Nat) (q : String := "") : Host × Except Int
     let now := d.slotAssignments roots
     ({ h with slots := now }, .ok (" ".intercalate ((L4Factoidal.DOM.Dom.slotChanges h.slots now).toList.map toString)))
   | _ =>
-    let (h, f) := h.measured
-    match f with
-    -- `q` reaches the measure (getComputedStyle in a frame's document brings its container's
-    -- margins in it: `WebDocument.measure`)
+    -- a geometry read after paint-only writes, of a node that they do not move: the kept
+    -- layout (`Host.paintKept`)
+    match h.paintKept node op with
     | some f => (h, match f node op q with | some r => .ok r | none => .error (-1))
-    | none => (h, .error (-2))
+    | none =>
+      let (h, f) := h.measured
+      match f with
+      -- `q` reaches the measure (getComputedStyle in a frame's document brings its container's
+      -- margins in it: `WebDocument.measure`)
+      | some f => (h, match f node op q with | some r => .ok r | none => .error (-1))
+      | none => (h, .error (-2))
 
 /-- The rules of the page's style sheets for an editing command: the text of the sheets
 comes from the layout reads (measure op 40, no layout); the index of the last text is kept. -/
@@ -2123,6 +2283,20 @@ def serveExtra (mem : Nat) (mo nm : String) (args : Array Value) (h : Host) (st 
           | none => false
     let reads := if readOnlyImports.contains nm then h.reads
       else h.reads.wrote (styleOf.map (·.1)) neutral (styleOf.any (·.2))
+    -- a `style` write that changes only `transform` and `opacity` (`paintOnlyStyle`): a later
+    -- geometry read of a node outside the element's subtree, and not above it, takes the kept
+    -- layout (`Reads.notePaint`, `Host.paintKept`)
+    let paint : Option Nat :=
+      if nm != "set_attribute" || a 0 >= d.size then none else
+      match styleOf with
+      | some (n, false) =>
+        match Hosts.Dom.readStr mem st (a 3) (a 4) 4096 with
+        | .ok new =>
+          let old := (((d.get n).attrs.find? fun x => x.ns.isNone && x.lname == "style").map (·.value)).getD ""
+          if paintOnlyStyle old new then some n else none
+        | .error _ => none
+      | _ => none
+    let reads := if readOnlyImports.contains nm then reads else Reads.notePaint h.reads reads paint
     let reads := if readOnlyImports.contains nm || neutral then reads
       else { reads with hasSafe := reads.hasSafe && hasOk }
     let reads := if readOnlyImports.contains nm || neutral || reads.sheetsBefore.isSome then reads

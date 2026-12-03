@@ -171,5 +171,9 @@
       "audioAnonMb": {"max": 60, "issue": "https://github.com/danbri/factoidal-core/issues/1387"},
       "audioSampleBytesSent": {"max": 384000, "issue": "https://github.com/danbri/factoidal-core/issues/1387"}
     }
-  }
+  },
+  {"name": "many-svg", "html": "tools/ios/fixtures/css-many-svg-animations.html", "points": "402x778", "scale": 3, "frames": 60, "step": 17, "sampleFrames": [30], "profileFrames": null, "animatesOnly": ["transform", "opacity"], "layoutWindows": {"layoutsSteady": [200, 1020]}},
+  {"name": "many-html", "html": "tools/ios/fixtures/css-many-html-animations.html", "points": "402x778", "scale": 3, "frames": 60, "step": 17, "sampleFrames": [30], "profileFrames": null, "animatesOnly": ["transform", "opacity"], "layoutWindows": {"layoutsSteady": [200, 1020]}},
+  {"name": "click-svg", "html": "tools/ios/fixtures/css-click-transition-svg.html", "points": "402x778", "scale": 3, "frames": 120, "step": 17, "sampleFrames": [66], "profileFrames": [62, 70], "animatesOnly": ["transform", "opacity"], "quietFrom": 200, "layoutWindows": {"layoutsBeforeClick": [200, 1000], "layoutsTransition": [1000, 1400], "layoutsAfter": [1400, 2040]}, "actions": [{"atMs": 1000, "actions": [{"type": "pointer", "id": "mouse1", "parameters": {"pointerType": "mouse"}, "actions": [{"type": "pointerMove", "x": 80, "y": 150, "origin": "viewport"}, {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}]}]}]},
+  {"name": "click-html", "html": "tools/ios/fixtures/css-click-transition-html.html", "points": "402x778", "scale": 3, "frames": 120, "step": 17, "sampleFrames": [66], "profileFrames": [62, 70], "animatesOnly": ["transform", "opacity"], "quietFrom": 200, "layoutWindows": {"layoutsBeforeClick": [200, 1000], "layoutsTransition": [1000, 1400], "layoutsAfter": [1400, 2040]}, "actions": [{"atMs": 1000, "actions": [{"type": "pointer", "id": "mouse1", "parameters": {"pointerType": "mouse"}, "actions": [{"type": "pointerMove", "x": 80, "y": 150, "origin": "viewport"}, {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}]}]}]}
 ]

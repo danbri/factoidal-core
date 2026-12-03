@@ -3430,14 +3430,22 @@ private def svgAnimatedCascade (dom : DOM.Dom) (rules : List Rendering.CSS.Rule)
       styles.modify id fun style => {style with svgAuthor := ("transform", value) :: style.svgAuthor}
     else styles) styles
 
-/-- The CSS `transform` slots (`WebPaint.unmarkAnimated`) whose value an `!important`
-declaration of the element could override (CSS Cascade 4 §6.1: an animation loses to an
-important declaration; a transition does not). Such an element is laid out with its
-values (`Plan.unpaintable`). The `style` attribute is not read here: an element whose
-`style` attribute names `transform` is counted too. -/
+/-- The cascade for the SVG reader with the `opacity` of each CSS opacity slot
+(`WebPaint.unmarkOpacity`) at 1: the frame paints the value (`WebPaint.patch`), so the layout of
+any value is the layout of opacity 1, and an author or base `opacity` of the element is not
+drawn under it. -/
+private def svgOpacitySlots (nodes : List Nat) (styles : Array Rendering.CSS.Computed) : Array Rendering.CSS.Computed :=
+  nodes.foldl (fun styles id => styles.modify id fun style =>
+    {style with svgAuthor := style.svgAuthor.filter (·.1 != "opacity") ++ [("opacity","1")]}) styles
+
+/-- The CSS slots of `property` (`transform`: `WebPaint.unmarkAnimated`; `opacity`:
+`WebPaint.unmarkOpacity`) whose value an `!important` declaration of the element could override
+(CSS Cascade 4 §6.1: an animation loses to an important declaration; a transition does not).
+Such an element is laid out with its values (`Plan.unpaintable`). The `style` attribute is not
+read here: an element whose `style` attribute names the property is counted too. -/
 private def importantOverAnimation (dom : DOM.Dom) (rules : List Rendering.CSS.Rule)
     (scope : Option Rendering.CSS.TreeScope) (state : Rendering.CSS.ElementState)
-    (slots : List (Nat × Bool)) : List Nat :=
+    (slots : List (Nat × Bool)) (property : String := "transform") : List Nat :=
   let candidates := (slots.filter (!·.2)).map (·.1)
   if candidates.isEmpty then [] else
   let matchesOf := match scope with
@@ -3451,9 +3459,9 @@ private def importantOverAnimation (dom : DOM.Dom) (rules : List Rendering.CSS.R
       fun id => index.matched (keys.get dom) dom id state
   candidates.filter fun id =>
     id >= dom.size ||
-    ((attr (dom.get id) "style").splitOn "transform").length > 1 ||
+    ((attr (dom.get id) "style").splitOn property).length > 1 ||
     (matchesOf id).any fun (_,rule,_) =>
-      rule.declarations.any fun d => d.property == "transform" && d.important
+      rule.declarations.any fun d => d.property == property && d.important
 
 /-- `layOutDOM` in mode `m`, with its skip points. A liberal run is made only after a strict
 run refused (`WebAccept.accept`), so it puts `partialNote` on the page. -/
@@ -3465,8 +3473,12 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   -- `transform` slots (`WebPaint.animatedSlots`) are out of the cascade here; an element
   -- with a script slot and a CSS slot is laid out with its values.
   let (request,cssSlots) := WebPaint.unmarkAnimated request
+  -- CSS `opacity` slots of SVG elements (`WebPaint.unmarkOpacity`): drawn at opacity 1 here
+  -- (`svgOpacitySlots`); the frame paints the value.
+  let (request,fadeSlots) := WebPaint.unmarkOpacity request
+  let fadeNodes := (fadeSlots.map (·.1)).eraseDups
   let (dom,slots) := WebPaint.unmark dom
-  let cssNodes := (cssSlots.map (·.1)).eraseDups
+  let cssNodes := ((cssSlots ++ fadeSlots).map (·.1)).eraseDups
   let (dom,paint) := WebPaint.prepare dom (slots ++ cssNodes.filter (!slots.contains ·))
   let paint := {paint with unpaintable := cssNodes.filter slots.contains ++ paint.unpaintable}
   validateResources dom request
@@ -3516,8 +3528,13 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   let made := Rendering.Generated.styled treeScope dom rules textScale state
   let cascade := if (WebRender.documentElement dom).any (fun id =>
     DOM.Dom.isHtmlElement (dom.get id) "html") then
-    made.toOption.map (fun frame => svgAnimatedCascade dom rules treeScope state width rows frame.2) else none
-  let paint := {paint with unpaintable := importantOverAnimation dom rules treeScope state cssSlots ++ paint.unpaintable}
+    made.toOption.map (fun frame => svgOpacitySlots fadeNodes (svgAnimatedCascade dom rules treeScope state width rows frame.2)) else none
+  let unpaintable := importantOverAnimation dom rules treeScope state cssSlots ++
+    importantOverAnimation dom rules treeScope state fadeSlots "opacity" ++ paint.unpaintable
+  let paint := {paint with unpaintable}
+  -- with no HTML cascade the reader takes the element's own `opacity`: such a slot is laid out
+  -- with its value
+  let paint := if cascade.isNone && !fadeNodes.isEmpty then {paint with unpaintable := fadeNodes ++ paint.unpaintable} else paint
   let (embedding,pictures,dom,d0,madeStore,madeWords) ← match graph with
     | some g => pure (WebGraph.embedding g,Rendering.Layout.noPictures,dom,([] : List WebAccept.Diagnostic),none,({} : NativeSVGText.Words))
     | none => match m with
@@ -3904,6 +3921,10 @@ structure CompositedFrame where
   keyed : JSON.Json
   /-- The slots' matrices, by node (`WebPaint.Slots.matrices`). -/
   matrices : Std.TreeMap Nat Rendering.Transform
+  /-- The `opacity` slots' values, by node (`WebPaint.Slots.alphas`): the SVG elements of an
+  HTML page that `WebPaint.fadeTag` takes, with the value the SVG reader would draw for the
+  value's text (`WebPaint.animatedOpacity`). -/
+  opacities : Std.TreeMap Nat Float := {}
   /-- The request with every value as text (`Compositor.overridesAt`): for a layout that
   takes the values (an element that is not painted alone), and for measurement. -/
   full : Thunk JSON.Json
@@ -3944,6 +3965,20 @@ def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option Comp
           | some a => m.insert node a
           | none => m
         else m) {}
+      -- `opacity` of an SVG `g`, `text`, shape or image of an HTML page: a paint slot (the
+      -- reader of an SVG document takes the element's own `opacity`). Not for an element whose
+      -- `transform` value is laid out (not a slot): the paint would put its `transform`
+      -- attribute in place of the laid out value (`WebPaint.state`).
+      let page := s.host.dom.dom
+      let html := (WebRender.documentElement page).any fun id => DOM.Dom.isHtmlElement (page.get id) "html"
+      let laidTransform := values.filterMap fun (node, p, _, _) =>
+        if p == "transform" && !matrices.contains node then some node else none
+      let opacities : Std.TreeMap Nat Float := if !html then {} else values.foldl (fun m (node, p, v, _) =>
+        if p == "opacity" && node < page.size && WebPaint.fadeTag (page.get node) && !laidTransform.contains node then
+          match WebPaint.animatedOpacity (Rendering.Animation.overrideText p v) with
+          | some a => m.insert node a
+          | none => m
+        else m) {}
       let item := fun (node : Nat) (p value : String) (t : Bool) =>
         JSON.Json.array [.number (toString node), .string p, .string value, .bool t]
       let withItems := fun (items : List JSON.Json) => match request with
@@ -3953,8 +3988,9 @@ def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option Comp
         | j => j
       let keyed := values.map fun (node, p, v, t) =>
         if p == "transform" && matrices.contains node then item node p WebPaint.slotMark t
+        else if p == "opacity" && opacities.contains node then item node p WebPaint.opacityMark t
         else item node p (Rendering.Animation.overrideText p v) t
-      some { keyed := withItems keyed, matrices,
+      some { keyed := withItems keyed, matrices, opacities,
              full := Thunk.mk fun _ => withItems (given.map fun (node, p, v, t) =>
                item node p (Rendering.Animation.overrideText p v) t),
              moving, nextMs := next.map fun n => (n + scale - 1) / scale }
@@ -5428,7 +5464,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   let (slotRequest,slotValues) := WebPaint.slotKey (layoutRequest request)
   -- (the compositor's `transform` slots are marked in `request` already, their matrices here)
   let slotValues := match composited with
-    | some c => {slotValues with matrices := c.matrices}
+    | some c => {slotValues with matrices := c.matrices, alphas := c.opacities}
     | none => slotValues
   let key : LayoutKey := ⟨html,slotRequest,width,height,layoutTop shell width,fonts,
     heldNamed holds (← namedImages request),requestPointer request⟩
