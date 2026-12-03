@@ -813,3 +813,62 @@ What this shows:
 Not measured here: the pass time with arrays of 3, 2 and 2 entries, which the engine of
 `main` 00ebaa592 sends for this page (nesting 2 in all 240 frames). It is at most the `depth8`
 value.
+
+### 9.9 Build 3 on the phone: depth steps and the CSS compositor give 27 frames per second (measured 2026-12-03)
+
+Integration commit b08a79212 (`main` 1356690b3, the shader group depth steps 9b60c8ec4, the CSS
+compositor 97f5fdf30, the GPU loop host 8c32aca28), branch `wip/ios-next-build-3`. Engine at
+`-O3` (71 of 706 engine objects compiled again), installed 13:13 UTC. Three runs: the screen's
+own scale for 70 s, scale 2 for 45 s, the GPU loop for 26 s. Medians of the one-second records
+between 5 s and 40 s. "Before" is the build of section 9.6.
+
+- Scale 3 (1206 by 2334), before: 7.3 frames per second, frame 126.4 ms, 202 script turns of
+  61.6 ms, engine call 24.5 ms, wait for the drawable 45.2 ms, CPU 693 ms each second.
+- Scale 3, build 3: 27.0 frames per second (30.0 in each second that has no long frame), frame
+  33.2 ms, 0 script turns, engine call 17.8 ms, wait for the drawable 16.6 ms, CPU 563 ms each
+  second. Thermal state `nominal` to 35 s, then `fair`.
+- Scale 2 (804 by 1556), before: 13.3 frames per second, frame 58.2 ms, script turn 50.5 ms,
+  engine call 15.2 ms, wait 0.17 ms, CPU 938 ms each second.
+- Scale 2, build 3: 25.9 frames per second, frame 33.2 ms, 0 script turns, engine call
+  16.6 ms, wait 18.4 ms, CPU 540 ms each second. Thermal state `fair` (this run came second).
+- GPU loop at scale 3 with the engine's arrays of 3, 2 and 2 entries: 26.7 frames per second,
+  frame 37.45 ms, thermal state `fair`. The `depth8` run of section 9.8 had 29.9 at `nominal`.
+  This mode shows no gain from 8 entries to 2.
+
+The whole run at scale 3 has 3 script turns, all in the first 2 seconds (the Linux count of the
+compositor branch is also 3 for 240 frames).
+
+What this shows:
+
+1. The frame rate at the screen's own scale is 3.7 times the rate before. The two causes
+   removed are the 64-entry arrays of the grouped shader (section 9.7) and the script turn of
+   each frame (`docs/designissues/2026-12-03-css-compositor.md`).
+2. The frame time is 33.2 ms at scale 3 and at scale 2: two display intervals of 16.7 ms. At
+   scale 2 the GPU pass alone fits one interval (section 9.8: 59.7 frames per second). The
+   frame loop makes the engine call (14 to 18 ms) and then waits for the drawable (16 to
+   18 ms), in sequence on the main thread, so one frame uses two intervals. A lower resolution
+   gives no gain with this frame loop.
+3. Long frames stay. Between 5 s and 55 s, 15 of 49 seconds at scale 3 have a frame of more
+   than 100 ms (160 to 250 ms), and 18 of 37 at scale 2. In three stretches (near 2 to 4 s, 12
+   to 15 s and 18 to 20 s) the mean engine call of a whole second is 35 to 158 ms and the rate
+   is 6 to 17 frames per second. No script turn runs there, so the time is in the render call.
+   The cause is not measured yet. The compositor record counts 38 frames with a layout in 240,
+   because an animated `opacity` has no paint slot; a check of that against these times is
+   in progress.
+4. From 55 s (the lettering at the end) at scale 3 the frame time is 43 to 67 ms (15 frames
+   per second) and the wait for the drawable is 23 to 47 ms, with the engine call near 20 ms.
+   The GPU pass is the limit there. Not measured at scale 2 (that run stopped at 42 s).
+5. Heat: the thermal state went from `nominal` to `fair` after 35 s of the first run, at
+   563 ms of CPU each second and a GPU that is busy for most of each frame.
+
+A test of the surface setting `desired_maximum_frame_latency` 2 (three drawables; `gpu.rs`
+line 795 has 1) is built and installed as a test host, not a commit. Its three runs did not
+start: the phone was locked at 13:22 and at 13:28 UTC.
+
+Changes that follow, in the order of their measured effect on what a person sees:
+
+1. No slow render call for an animated `opacity` (or the real cause of item 3, when the check
+   is done).
+2. A frame loop that does not put the engine call and the wait for the drawable in sequence:
+   the result of the test above decides between a surface setting and an engine thread.
+3. Less GPU work for each pixel (section 9.8, item 4).
