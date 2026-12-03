@@ -172,7 +172,11 @@ the function is called through Python `ctypes`. Symbols of the lab modules have 
    (exit 1). Cost: on 2026-12-03 the phone gave `gpuPassMs` 107.743 in all 84 records. It was one sample,
    read once and repeated; the host of that run had no count. `gpuPassRejects` counts pairs that are not
    valid (a word 0 or all bits set, which is Metal's `MTLCounterErrorValue`, or end before begin);
-   `gpuPassMapFailures` counts failed readbacks. Status: the counts are written on Linux and tested on
+   `gpuPassRejectZero`, `gpuPassRejectMax` and `gpuPassRejectOrder` split it by reason (the phone run of
+   2026-12-03 had 78 rejects of 91 chosen frames, with no reason recorded). `gpuPassMapFailures` counts
+   failed readbacks. To split the GPU time of the pass, the test option `-BubblePopShaderTest NAME` removes
+   part of the fragment work (`foafnaut-ios`, Speed work); a number from it is never a frame rate of the
+   product. Status: the counts are written on Linux and tested on
    lavapipe (Vulkan), not yet run on the phone (issue 1381, item 6).
 4. **Display rate.** A `CADisplayLink` on a ProMotion iPhone calls back at 60 Hz unless the app's Info.plist
    has `CADisableMinimumFrameDurationOnPhone` and the link has a `preferredFrameRateRange`. Low Power Mode

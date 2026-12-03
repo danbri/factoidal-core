@@ -308,6 +308,7 @@ dependencies = [
  "base64",
  "bytemuck",
  "libc",
+ "naga",
  "pollster",
  "raw-window-handle",
  "rcgen",

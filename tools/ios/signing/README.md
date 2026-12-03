@@ -114,6 +114,19 @@ The page keeps its CSS size; the GPU draws fewer pixels. Each record has
 `scale`. A speed number from a scaled run is not a number of the release build
 unless the report says so.
 
+Test option, to split the GPU time of a frame only: the launch argument
+`-BubblePopShaderTest NAME` changes the scene shader. NAME is `flat`,
+`tile-only`, `arrays-only`, `depth8` or `one-sample` (meanings:
+`skills/foafnaut-ios/SKILL.md`, Speed work):
+
+```sh
+xcrun devicectl device process launch --device "$BUBBLEPOP_DEVICE" BUNDLE_ID -- -BubblePopShaderTest flat
+```
+
+The app prints one `bubblepopShaderTest` line with `applied` and `reason`, and
+each record has `shaderTest`. The picture is not correct. A number from such a
+run is never a frame rate of the product.
+
 ## Open the project in Xcode
 
 After the `inputs` step, open the project:

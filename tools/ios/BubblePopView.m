@@ -16,9 +16,13 @@ extern uint64_t bpk_view_elapsed(const ViewHost *);
 extern int32_t bpk_view_render(ViewHost *, void *, const char *, const char *, uint32_t, uint32_t, uint8_t *);
 extern char *bpk_view_query(const ViewHost *, const char *, const char *, uint32_t, uint32_t);
 // The time split of the last bpk_view_render call (view-host/src/lib.rs): engine, decode, plan,
-// upload, acquire, encode, submit, present (ms), dataBytes, tileBytes, gpuPass (ms, or -1).
-// Returns the count written.
+// upload, acquire, encode, submit, present (ms), dataBytes, tileBytes, gpuPass (ms, or -1), then
+// the seven counts of the GPU pass timer. Returns the count written.
 extern uint32_t bpk_view_timing(const ViewHost *, double *, uint32_t);
+// Test only (view-host/src/lib.rs): set a shader change by name (1 known, 0 not known), and read
+// its result on the last shader made (1 applied, 0 not applied, -1 none yet) with its note.
+extern int32_t bpk_view_set_shader_test(ViewHost *, const char *);
+extern int32_t bpk_view_shader_test(const ViewHost *, char *, uint32_t);
 extern void web_render_free(void *);
 // Lean runtime (src/runtime/thread.cpp): the stack size of each new Lean thread. The default on
 // 64-bit systems is 1 GB, which iOS refuses ("failed to create thread" when the page's
@@ -44,16 +48,24 @@ static const float kDisplayMaximumHz = 120;
 static const float kDisplayPreferredHz = 60;
 
 // bpk_view_timing gives kSplitStages stage times in milliseconds, then two byte counts, then the
-// GPU time of the render pass, then four counts of the GPU pass timer. kSplitValues is the size of
-// the buffer; it is larger than the 15 values of today.
-enum { kSplitStages = 8, kSplitValues = 16 };
+// GPU time of the render pass, then four counts of the GPU pass timer, then the three reasons of
+// its rejects. kSplitValues is the size of the buffer; it is larger than the 18 values of today.
+enum { kSplitStages = 8, kSplitValues = 20 };
 enum { kSplitGpuPass = kSplitStages + 2, kSplitGpuCounts = kSplitStages + 3, kGpuCounts = 4 };
+enum { kSplitGpuRejects = kSplitGpuCounts + kGpuCounts, kGpuRejectKinds = 3 };
 
 // Test option: the launch argument -BubblePopRenderScale 1, 2 or 3 (read through NSUserDefaults)
 // sets the scale of the drawable in place of the screen's own scale. The page keeps its CSS size
 // and gets a smaller device pixel ratio, so the GPU has fewer pixels to draw. It is for an A/B test
 // of the GPU limit; a speed number from a scaled run is not a number of the release build.
 static NSString *const kRenderScaleKey = @"BubblePopRenderScale";
+
+// Test option: the launch argument -BubblePopShaderTest NAME (flat, tile-only, arrays-only, depth8,
+// one-sample) changes the engine's scene shader (gpu::ShaderTest in native-desktop/src/gpu.rs) to
+// split the GPU time of a frame. The picture is not correct, and a frame rate from such a run is
+// never a frame rate of the product. Console line on each new result:
+// {"bubblepopShaderTest":"NAME","applied":true|false,"reason":"..."}.
+static NSString *const kShaderTestKey = @"BubblePopShaderTest";
 
 @implementation BubblePopView {
     ViewHost *_host;
@@ -84,6 +96,11 @@ static NSString *const kRenderScaleKey = @"BubblePopRenderScale";
     double _statTileBytes;
     double _statGpuPassMs;
     double _statGpuCounts[kGpuCounts];
+    double _statGpuRejects[kGpuRejectKinds];
+    // The shader test option (kShaderTestKey) when its name is known, and the last result printed:
+    // 1 applied, 0 not applied, -1 none yet.
+    NSString *_shaderTest;
+    int32_t _shaderTestState;
     // The scale of the drawable (renderScale) at the last drawFrame.
     CGFloat _lastScale;
     BOOL _reportedScale;
@@ -147,6 +164,8 @@ static void prepareAudio(void) {
         self.multipleTouchEnabled = NO;
         _host = bpk_view_create();
         if (!_host) return nil;
+        _shaderTestState = -1;
+        [self setShaderTest];
         _document = [document copy];
         CAMetalLayer *metal = (CAMetalLayer *)self.layer;
         metal.pixelFormat = MTLPixelFormatBGRA8Unorm;
@@ -154,6 +173,33 @@ static void prepareAudio(void) {
         metal.opaque = YES;
     }
     return self;
+}
+
+/// Reads the test option kShaderTestKey and gives it to the view host. A name that the host does
+/// not know prints the console line with "applied":false at once.
+- (void)setShaderTest {
+    NSString *name = [NSUserDefaults.standardUserDefaults stringForKey:kShaderTestKey];
+    if (name.length == 0) return;
+    if (bpk_view_set_shader_test(_host, name.UTF8String) == 1) {
+        _shaderTest = [name copy];
+        return;
+    }
+    NSString *line = jsonString(@{@"bubblepopShaderTest": name, @"applied": @NO,
+        @"reason": @"name not known; known: flat, tile-only, arrays-only, depth8, one-sample"});
+    fprintf(stderr, "%s\n", line ? line.UTF8String : "{\"bubblepopShaderTest\":\"unencodable\"}");
+}
+
+/// Prints the console line of the shader test when its result changes (the first shader made, or
+/// a new shader from the engine with another result).
+- (void)reportShaderTest {
+    if (!_shaderTest) return;
+    char note[160] = {0};
+    int32_t state = bpk_view_shader_test(_host, note, sizeof note);
+    if (state < 0 || state == _shaderTestState) return;
+    _shaderTestState = state;
+    NSString *line = jsonString(@{@"bubblepopShaderTest": _shaderTest, @"applied": @(state == 1),
+        @"reason": [NSString stringWithUTF8String:note] ?: @""});
+    fprintf(stderr, "%s\n", line ? line.UTF8String : "{\"bubblepopShaderTest\":\"unencodable\"}");
 }
 
 - (void)dealloc {
@@ -499,6 +545,9 @@ static double median(double *values, int count) {
     _statGpuPassMs = written > kSplitGpuPass ? split[kSplitGpuPass] : -1;
     for (uint32_t i = 0; i < kGpuCounts; i++)
         _statGpuCounts[i] = written > kSplitGpuCounts + i ? split[kSplitGpuCounts + i] : 0;
+    for (uint32_t i = 0; i < kGpuRejectKinds; i++)
+        _statGpuRejects[i] = written > kSplitGpuRejects + i ? split[kSplitGpuRejects + i] : 0;
+    [self reportShaderTest];
     _statRenders++;
     [self flushRecordAt:end width:width height:height];
 }
@@ -510,7 +559,9 @@ static double median(double *values, int count) {
 ///  "engineMsMean":..,"decodeMsMean":..,"planMsMean":..,"uploadMsMean":..,"acquireMsMean":..,
 ///  "encodeMsMean":..,"submitMsMean":..,"presentMsMean":..,"dataBytes":d,"tileBytes":b,
 ///  "gpuPassMs":g,"gpuPassChosen":..,"gpuPassSamples":..,"gpuPassRejects":..,"gpuPassMapFailures":..,
-///  "tickMsMedian":i,"displayHz":z,"cpuMs":c,"cpuShare":q,"thermal":"..","lowPower":l,"scale":x}.
+///  "gpuPassRejectZero":..,"gpuPassRejectMax":..,"gpuPassRejectOrder":..,
+///  "tickMsMedian":i,"displayHz":z,"cpuMs":c,"cpuShare":q,"thermal":"..","lowPower":l,"scale":x,
+///  "shaderTest":".."}.
 /// - bubblepopFrames: render calls with a frame time in the period (at most 512). seconds: length
 ///   of the period. fps: bubblepopFrames / seconds.
 /// - frameMsMedian, frameMsMax (ms): frame time, as in recordFrameFrom:. presentationMsMean (ms):
@@ -528,7 +579,9 @@ static double median(double *values, int count) {
 ///   none. gpuPassChosen, gpuPassSamples, gpuPassRejects, gpuPassMapFailures: counts since start
 ///   (gpu::PassTimerCounts): frames measured, valid samples read, samples not valid (a word 0 or
 ///   all bits set, or end before begin), map failures. gpuPassMs is new only in a record where
-///   gpuPassSamples went up.
+///   gpuPassSamples went up. gpuPassRejectZero, gpuPassRejectMax, gpuPassRejectOrder: the rejects
+///   by reason (gpu::PassReject): a word all bits set (MTLCounterErrorValue; checked first), a
+///   word 0, end before begin. Their sum is gpuPassRejects.
 /// - tickMsMedian (ms): median interval between successive display link timestamps.
 ///   displayHz: maximumFramesPerSecond of the screen.
 /// - cpuMs (ms): CPU time of the process in the period (getrusage, user plus system).
@@ -536,6 +589,9 @@ static double median(double *values, int count) {
 /// - thermal: NSProcessInfo thermalState (nominal, fair, serious, critical). lowPower: Low Power
 ///   Mode, true or false. Both are read at the end of the period.
 /// - scale: pixels per point of the drawable (renderScale; a test option can lower it).
+/// - shaderTest: the name of the test shader change that the GPU runs (kShaderTestKey), or "none"
+///   when there is no option or the change was not applied. A record with a name is not a record
+///   of the product.
 /// When a period has no frame, the frame fields are 0.
 - (void)flushRecordAt:(CFTimeInterval)now width:(uint32_t)width height:(uint32_t)height {
     [self beginPeriodIfNeededAt:now];
@@ -561,17 +617,21 @@ static double median(double *values, int count) {
         "\"acquireMsMean\":%.2f,\"encodeMsMean\":%.2f,\"submitMsMean\":%.2f,\"presentMsMean\":%.2f,"
         "\"dataBytes\":%.0f,\"tileBytes\":%.0f,\"gpuPassMs\":%.3f,\"gpuPassChosen\":%.0f,"
         "\"gpuPassSamples\":%.0f,\"gpuPassRejects\":%.0f,\"gpuPassMapFailures\":%.0f,"
+        "\"gpuPassRejectZero\":%.0f,\"gpuPassRejectMax\":%.0f,\"gpuPassRejectOrder\":%.0f,"
         "\"tickMsMedian\":%.2f,\"displayHz\":%ld,"
-        "\"cpuMs\":%.1f,\"cpuShare\":%.2f,\"thermal\":\"%s\",\"lowPower\":%s,\"scale\":%.2f}\n",
+        "\"cpuMs\":%.1f,\"cpuShare\":%.2f,\"thermal\":\"%s\",\"lowPower\":%s,\"scale\":%.2f,"
+        "\"shaderTest\":\"%s\"}\n",
         _statCount, seconds, _statCount / seconds, frameMedian, frameMax,
         _statPresentMs / perFrame, _statRenderMs / perFrame, (unsigned long)_animated.count,
         width, height, _statTicks, _statRenders, _statTurns, _statSkipped,
         split[0], split[1], split[2], split[3], split[4], split[5], split[6], split[7],
         _statDataBytes, _statTileBytes, _statGpuPassMs, _statGpuCounts[0], _statGpuCounts[1],
-        _statGpuCounts[2], _statGpuCounts[3], tickMedian,
+        _statGpuCounts[2], _statGpuCounts[3], _statGpuRejects[0], _statGpuRejects[1],
+        _statGpuRejects[2], tickMedian,
         (long)self.window.screen.maximumFramesPerSecond,
         cpuMs, cpuMs / (seconds * 1000.0), thermalName(),
-        [NSProcessInfo.processInfo isLowPowerModeEnabled] ? "true" : "false", _lastScale);
+        [NSProcessInfo.processInfo isLowPowerModeEnabled] ? "true" : "false", _lastScale,
+        _shaderTestState == 1 ? _shaderTest.UTF8String : "none");
     [self resetPeriod];
     _statStart = now;
     _statCpuStartMs = cpuNow;
