@@ -401,16 +401,19 @@ private def patchNodes (groups : Std.TreeMap String (Transform × Option Float �
 /-- The scene with the transforms and opacities of `values` (by node) put on the nodes
 of their elements. The opacity of a `g` is its opacity scope (`placeScope`), as the SVG reader
 draws it; the opacity of a `text` (whose glyphs are its paths) fades each of its primitives, as
-the SVG reader draws it too. The depth is that of the SVG reader's groups (at most 64 here). -/
+the SVG reader draws it too. The depth is that of the SVG reader's groups (at most 64 here).
+The shapes are found by source path in a hash map: a search of a list for each primitive cost
+38 M instructions (7.5% of a render call) on a page of 1,000 animated SVG `rect` (generality check
+of 2026-12-03, `docs/designissues/2026-12-03-css-compositor.md`). -/
 def patch (plan : Plan) (values : Std.TreeMap Nat (Transform × Option Float)) (scene : Scene) : Scene := Id.run do
   let mut groups : Std.TreeMap String (Transform × Option Float × Option (List Nat)) := {}
-  let mut shapes : List (List Nat × Transform × Option Float) := []
+  let mut shapes : Std.HashMap (List Nat) (Transform × Option Float) := {}
   for (id,t) in plan.targets do
     let some (m,o) := values.get? id | continue
     match t.group with
     | some g => groups := groups.insert g (m,o,t.scope)
-    | none => shapes := (t.path,m,o) :: shapes
-  let shapeOf := fun (p : List Nat) => (shapes.find? (·.1 == p)).map (·.2)
+    | none => shapes := shapes.insert t.path (m,o)
+  let shapeOf := fun (p : List Nat) => if shapes.isEmpty then none else shapes.get? p
   return {scene with tree := patchNodes groups shapeOf 64 1 [] scene.tree}
 
 /-! ### `transform` slots of the script commands -/

@@ -1412,6 +1412,32 @@ private def sX : State := tick (styleChange {} acX)
 #guard !compositorEligible { taken sX with anims := (taken sX).anims.push {} } false
 #guard needsFrame (taken sX) && !wantsFrame (taken sX) false && wantsFrame (taken sX) true
 
+-- More timing cases on the snapshot path (generality check of 2026-12-03, record
+-- `docs/designissues/2026-12-03-css-compositor.md`): `animation-composition` add and accumulate,
+-- a paused animation, directions reverse and alternate-reverse, a fractional iteration count,
+-- a `linear()` easing, `steps(3, jump-none)` with fill backwards, a negative delay with fill both.
+-- Each: the snapshot gives `overridesWhere` at 15 times, and a value at 777 ms.
+private def times15 : List Int := [0, 1, 250, 499, 500, 777, 1000, 1499, 1500, 1501, 2000, 2345, 3999, 4000, 7777]
+private def acM (extra : List (String × String)) (sheet : String)
+    (base : List (String × String) := [("transform", "none"), ("opacity", "1")]) : Access :=
+  acOf [(4, base)] [(4, [("animation-name", "m"), ("animation-duration", "1s")] ++ extra)] sheet
+private def slideM := "@keyframes m {from {transform: translateX(0px)} to {transform: translateX(100px)}}"
+private def fadeM := "@keyframes m {from {opacity: 0.2} to {opacity: 0.9}}"
+private def sameAndValue (ac : Access) : Bool :=
+  let s := tick (styleChange {} ac)
+  sameOver s ac times15 && !(Compositor.overridesAt (Compositor.snapshot s ac) (Fix.ofInt 777)).isEmpty
+#guard sameAndValue (acM [("animation-composition", "add")] slideM [("transform", "translateY(5px)"), ("opacity", "1")])
+#guard sameAndValue (acM [("animation-composition", "accumulate")] slideM [("transform", "translateX(5px)"), ("opacity", "1")])
+#guard sameAndValue (acM [("animation-composition", "add")] fadeM [("transform", "none"), ("opacity", "0.5")])
+#guard sameAndValue (acM [("animation-play-state", "paused"), ("animation-delay", "-300ms")] slideM)
+#guard sameAndValue (acM [("animation-direction", "reverse"), ("animation-iteration-count", "2")] slideM)
+#guard sameAndValue (acM [("animation-direction", "alternate-reverse"), ("animation-iteration-count", "3")] slideM)
+#guard sameAndValue (acM [("animation-iteration-count", "1.5"), ("animation-fill-mode", "forwards")] slideM)
+#guard sameAndValue (acM [("animation-timing-function", "linear(0, 0.25 75%, 1)")] fadeM)
+#guard sameAndValue (acM [("animation-timing-function", "steps(3, jump-none)"), ("animation-fill-mode", "backwards"),
+  ("animation-delay", "200ms")] fadeM)
+#guard sameAndValue (acM [("animation-delay", "-500ms"), ("animation-fill-mode", "both")] slideM)
+
 /-- A snapshot of `s` used at later states: frames at `times` (each a `tick` of the state
 before). Where `Compositor.key` is that of `s`, `overridesAt` at the frame's time must be
 `overrides` of the frame's state. The answer is the count of such frames (none: a frame
