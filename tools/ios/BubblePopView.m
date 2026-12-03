@@ -1,5 +1,6 @@
 #import "BubblePopView.h"
 #import "BubblePopStart.h"
+#import "BubblePopTrace.h"
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/QuartzCore.h>
 #import <Metal/Metal.h>
@@ -191,6 +192,19 @@ static const char *const kReviewNotice = "EXPERIMENTAL UNDER-REVIEWED CODE - USE
     "PUBLIC SERVICES USING THIS WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW.";
 enum { kTapMs = 80, kMoveMs = 16, kTapsMaxItems = 64 };
 static const long long kTapsMaxCoord = 100000, kTapsMaxAtMs = 3600000, kTapsMaxDragMs = 60000;
+// The launch argument -BubblePopTrace 1: one record for each frame on standard error, in the form
+// that labs/demos/foafnaut/tools/trace_to_perfetto.py reads ({"type":"native-html-frame",...},
+// BubblePopFrameTraceRecord in BubblePopTrace.h), and one for each presentation turn
+// ({"type":"native-html-script","leanMs":...}). Off by default: a line for each frame costs time.
+// -BubblePopSnapshotAt "MS,MS,...": pictures of the window at the first frame at or after each
+// view time MS (BubblePopSnapshotTimes), files Documents/window-MS.png, each with a console line
+// that gives the view time, the wall time, the page clock of the frame and of the frame shown
+// before it (the picture is of what is on the screen, which can be an earlier frame). Without it:
+// one picture, Documents/window.png, after 3,000 ms of view time, as before. Both are read from the
+// launch arguments only (NSArgumentDomain). Tracking: https://github.com/danbri/factoidal-core/issues/1386.
+static NSString *const kTraceKey = @"BubblePopTrace";
+static NSString *const kSnapshotAtKey = @"BubblePopSnapshotAt";
+
 // The number of values of bpk_view_layer_stats, and their indexes.
 enum { kLayerStats = 11, kLayerComposite = 0, kLayerSame = 1, kLayerFallback = 2, kLayerRasters = 3,
     kLayerRasterPx = 4, kLayerTextureBytes = 5, kLayerOps = 6, kLayerGpuRaster = 8,
@@ -263,7 +277,18 @@ enum { kLayerStats = 11, kLayerComposite = 0, kLayerSame = 1, kLayerFallback = 2
     NSString *_webdriverMode;
     NSTimer *_webdriverTimer;
     BOOL _reportedView;
-    BOOL _snapshotTaken;
+    // kTraceKey is 1; the number of the next traced frame; the wall time at init.
+    BOOL _trace;
+    unsigned long _traceFrame;
+    CFTimeInterval _wallStart;
+    // The snapshot times (kSnapshotAtKey, or kBubblePopSnapshotDefaultMs), the index of the next,
+    // whether the option was given (file names window-MS.png), and the view time and page clock of
+    // the last frame presented.
+    NSArray<NSNumber *> *_snapshotTimes;
+    NSUInteger _snapshotNext;
+    BOOL _snapshotNamed;
+    uint64_t _shownViewMs;
+    uint64_t _shownPageClockMs;
     // The test option kGpuLoopKey in seconds (0: off), and whether the loop has started.
     double _gpuLoopAfter;
     BOOL _gpuLoop;
@@ -352,6 +377,8 @@ static void prepareAudio(void) {
         _statFrameClass = [NSMutableDictionary dictionary];
         [self readTouchScript];
         [self readWebDriver];
+        _wallStart = CACurrentMediaTime();
+        [self readTraceOptions];
         double loopAfter = [NSUserDefaults.standardUserDefaults doubleForKey:kGpuLoopKey];
         _gpuLoopAfter = isfinite(loopAfter) && loopAfter > 0 ? loopAfter : 0;
         [self updateTestLabel];
@@ -709,6 +736,29 @@ static NSArray<NSDictionary *> *parseTouchScript(NSString *spec, NSString **erro
 
 /// Reads kTapsKey from the launch arguments only. A refused text gives one console line and no
 /// event; an accepted one gives the start line {"bubblepopTaps":{"taps","drags","events","lastMs"}}.
+/// Reads kTraceKey and kSnapshotAtKey from the launch arguments. A refused snapshot list prints
+/// {"bubblepopSnapshotAt":{"refused":..}} and keeps the default picture.
+- (void)readTraceOptions {
+    NSDictionary *args = [NSUserDefaults.standardUserDefaults volatileDomainForName:NSArgumentDomain];
+    id trace = args[kTraceKey];
+    _trace = [trace respondsToSelector:@selector(integerValue)] && [trace integerValue] == 1;
+    if (_trace) fprintf(stderr, "{\"bubblepopTrace\":{\"on\":true}}\n");
+    _snapshotTimes = @[@(kBubblePopSnapshotDefaultMs)];
+    id spec = args[kSnapshotAtKey];
+    if (!spec) return;
+    NSString *error = nil;
+    NSArray<NSNumber *> *times = [spec isKindOfClass:NSString.class] ? BubblePopSnapshotTimes(spec, &error)
+        : ([spec isKindOfClass:NSNumber.class] ? BubblePopSnapshotTimes([spec stringValue], &error) : nil);
+    NSString *line = jsonString(times
+        ? @{@"bubblepopSnapshotAt": @{@"times": times}}
+        : @{@"bubblepopSnapshotAt": @{@"refused": error ?: @"not a text", @"defaultMs": @(kBubblePopSnapshotDefaultMs)}});
+    if (line) fprintf(stderr, "%s\n", line.UTF8String);
+    if (times) {
+        _snapshotTimes = times;
+        _snapshotNamed = YES;
+    }
+}
+
 - (void)readTouchScript {
     id spec = [[NSUserDefaults.standardUserDefaults volatileDomainForName:NSArgumentDomain] objectForKey:kTapsKey];
     if (!spec) return;
@@ -930,6 +980,12 @@ static void printLine(NSDictionary *fields) {
     }
     _statTurns++;
     _turnThisTick = YES;
+    if (_trace) {
+        NSString *line = jsonString(@{@"type": @"native-html-script", @"cause": @"presentation",
+            @"t": @(round((CACurrentMediaTime() - _wallStart) * 100000.0) / 100.0),
+            @"leanMs": @(round(ms * 100.0) / 100.0), @"advanceMs": @(advance)});
+        if (line) fprintf(stderr, "%s\n", line.UTF8String);
+    }
     [self takeTurn:turn full:full];
 }
 
@@ -1047,14 +1103,16 @@ static void printLine(NSDictionary *fields) {
     // The script clock of this frame: the engine computes the values of CSS animations of
     // transform and opacity at this time itself, with no presentation turn
     // (docs/designissues/2026-12-03-css-compositor.md).
-    if (_scriptSession) request[@"timelineMs"] = @(time > UINT64_MAX - _scriptInitialClock
-        ? UINT64_MAX : time + _scriptInitialClock);
+    uint64_t pageClock = time > UINT64_MAX - _scriptInitialClock ? UINT64_MAX : time + _scriptInitialClock;
+    if (_scriptSession) request[@"timelineMs"] = @(pageClock);
     NSString *encoded = jsonString(request);
     if (!encoded) return;
     [self sendDeviceState];
     uint8_t nativeAnimation = 0;
+    CFTimeInterval renderStart = CACurrentMediaTime();
     int32_t result = bpk_view_render(_host, (__bridge void *)metal, _document.UTF8String,
         encoded.UTF8String, width, height, &nativeAnimation);
+    double renderMs = (CACurrentMediaTime() - renderStart) * 1000.0;
     // 1: presented. 2: compositeSame, no submit, the shown image stays (a render call that shows
     // no new frame: it is not in the frame times; the record counts it as compositeSameFrames).
     BOOL shown = result == 1;
@@ -1067,6 +1125,13 @@ static void printLine(NSDictionary *fields) {
     }
     if (rendered) _reportedRenderError = nil;
     if (shown) bpk_view_presented(_host);
+    if (_trace) {
+        CFTimeInterval end = CACurrentMediaTime();
+        NSString *line = jsonString(BubblePopFrameTraceRecord((end - _wallStart) * 1000.0, _traceFrame++,
+            (end - frameStart) * 1000.0, renderMs, (presented - frameStart) * 1000.0,
+            _scriptSession ? pageClock : 0, result, scale));
+        if (line) fprintf(stderr, "%s\n", line.UTF8String);
+    }
     _needsRender = NO;
     _lastRenderOK = rendered;
     _lastNativeAnimation = nativeAnimation;
@@ -1082,9 +1147,16 @@ static void printLine(NSDictionary *fields) {
     // that scale, even when nothing animates. That frame has another drawable size, so the rule
     // "no work when nothing changes" above does not skip it; after it the loop stops as before.
     BOOL rescale = scaleRule && _nextZoomUnit != 0 && _nextZoomUnit != zoomUnit;
-    if (!_snapshotTaken && time > 3000) {
-        _snapshotTaken = YES;
-        [self writeSnapshot];
+    if (_snapshotNext < _snapshotTimes.count && time >= _snapshotTimes[_snapshotNext].unsignedLongLongValue) {
+        // One picture for the earliest time due; later times already passed are skipped.
+        uint64_t asked = _snapshotTimes[_snapshotNext].unsignedLongLongValue;
+        while (_snapshotNext < _snapshotTimes.count && time >= _snapshotTimes[_snapshotNext].unsignedLongLongValue)
+            _snapshotNext++;
+        [self writeSnapshotAsked:asked viewMs:time pageClock:(_scriptSession ? pageClock : 0) shown:shown];
+    }
+    if (shown) {
+        _shownViewMs = time;
+        _shownPageClockMs = _scriptSession ? pageClock : 0;
     }
     BOOL animating = nativeAnimation || _scriptWake != nil || rescale;
     if (animating && !_displayLink) {
@@ -1512,7 +1584,11 @@ static double median(double *values, int count) {
 
 /// Diagnostics: one picture of the window, 3 s after start, in Documents/window.png (copied off
 /// the phone with `devicectl device copy from --domain-type appDataContainer`).
-- (void)writeSnapshot {
+/// A picture of the window. `asked`: the snapshot time; `viewMs` and `pageClock`: the view time
+/// and page clock of this frame; `shown`: this frame was presented. The picture is of what is on
+/// the screen, which can be the frame before (the console line gives both page clocks).
+- (void)writeSnapshotAsked:(uint64_t)asked viewMs:(uint64_t)viewMs pageClock:(uint64_t)pageClock
+                     shown:(BOOL)shown {
     UIWindow *window = self.window;
     if (!window) return;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:window.bounds];
@@ -1521,9 +1597,16 @@ static double median(double *values, int count) {
         [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:NO];
     }];
     NSURL *dir = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
-    NSURL *file = [dir URLByAppendingPathComponent:@"window.png"];
+    NSString *name = _snapshotNamed ? [NSString stringWithFormat:@"window-%llu.png", asked] : @"window.png";
+    NSURL *file = [dir URLByAppendingPathComponent:name];
     BOOL ok = [UIImagePNGRepresentation(image) writeToURL:file atomically:YES];
-    fprintf(stderr, "{\"bubblepopSnapshot\":\"%s\",\"ok\":%d}\n", file.path.UTF8String, ok);
+    NSString *line = jsonString(@{@"bubblepopSnapshot": file.path ?: @"", @"ok": @(ok ? 1 : 0),
+        @"atMs": @(asked), @"viewMs": @(viewMs),
+        @"wallMs": @(round((CACurrentMediaTime() - _wallStart) * 100000.0) / 100.0),
+        @"pageClockMs": @(pageClock), @"scriptClockMs": @(_scriptClock),
+        @"framePresented": @(shown), @"previousShownViewMs": @(_shownViewMs),
+        @"previousShownPageClockMs": @(_shownPageClockMs), @"scale": @(_lastScale)});
+    if (line) fprintf(stderr, "%s\n", line.UTF8String);
 }
 
 - (void)displayFrame:(CADisplayLink *)link {
