@@ -737,6 +737,39 @@ def animationAccess (dom : Arena) (base : Answers) (prev : Option Answers) (cand
 animations themselves: a script listens for their events, or the host does not composite. -/
 def Host.compositorBlock (h : Host) : Bool := h.reads.animEvents || !h.compositorHost
 
+/-- The animations as the compositor checks see them: on a page whose host composites
+(`compositorHost`) and where no script listens for one of `animationEventTypes`
+(`Reads.animEvents`), without the events of CSS animations and transitions that wait to be
+sent (`Animation.State.events`). Sent, those events reach no listener (event handler
+attributes for these events are not supported: docs/designissues/2026-12-03-css-compositor.md,
+"What it does not do"), so they need no animation frame and do not stop the render from
+compositing (`Animation.compositorEligible` asks for no waiting event). The catch-up, which is
+the page's "update animations and send events" step, drops them (`Host.catchUp`). Elsewhere they
+are kept: a script that adds a listener before that step asks a frame (`Host.afterWrite`), and the
+frame sends them.
+
+Until 2026-12-03 each iteration of an infinite CSS animation queued an `animationiteration` event,
+the page was then not eligible, and two turns made a layout each (the catch-up's presentation, then
+the frame that sent the event to no listener): about 6 times a second on the ident page, 150 ms of
+CPU for each such turn on Linux (record, "A turn that changes nothing"). -/
+def Host.unheard (h : Host) (anim : L4Factoidal.Rendering.Animation.State) :
+    L4Factoidal.Rendering.Animation.State :=
+  if h.compositorBlock then anim else { anim with events := #[] }
+
+/-- Kind: property (behaviour unchanged where it does not apply). Says: on a page with a listener
+for an animation or transition event, or whose host does not composite, the animations are as
+they are. Does not say: anything of a page without such a listener. -/
+theorem Host.unheard_block (h : Host) (anim : L4Factoidal.Rendering.Animation.State)
+    (hb : h.compositorBlock = true) : h.unheard anim = anim := by
+  simp [Host.unheard, hb]
+
+/-- Kind: property. Says: on a page whose host composites and where no script listens for an
+animation or transition event, no event is left. Does not say: that the other parts of the
+animations are changed (they are not: only `events` is set). -/
+theorem Host.unheard_events (h : Host) (anim : L4Factoidal.Rendering.Animation.State)
+    (hb : h.compositorBlock = false) : (h.unheard anim).events = #[] := by
+  simp [Host.unheard, hb]
+
 /-- Ask for an animation frame for the page's animations, once (`Animation.frameHandle`:
 the page's script objects answer it with op 67). It is the first callback of its frame:
 "update animations and send events" comes before the animation frame callbacks of the
@@ -973,14 +1006,15 @@ def Host.measureNow (h : Host) : Host × Option Answers :=
         (reuse : Option (Thunk L4Factoidal.Rendering.Animation.Compositor.Snapshot)) =>
       -- the events and the pending tasks of what the style change started need a frame; a
       -- page the render composites needs none for its animations (`Animation.wantsFrame`)
-      let eligible := L4Factoidal.Rendering.Animation.compositorEligible anim h.compositorBlock
+      -- (events that no script can hear neither stop it nor ask a frame: `Host.unheard`)
+      let eligible := L4Factoidal.Rendering.Animation.compositorEligible (h.unheard anim) h.compositorBlock
       -- (the snapshot of the last measure when it is still of the page: `reuse`)
       let snap : Thunk L4Factoidal.Rendering.Animation.Compositor.Snapshot := reuse.getD
         (Thunk.mk fun _ => L4Factoidal.Rendering.Animation.Compositor.snapshot anim ac)
       let kept : CompositorKept :=
         ⟨h.reads.version, h.reads.animEpoch, L4Factoidal.Rendering.Animation.Compositor.key anim, eligible, snap⟩
       let h : Host := { h with anim := L4Factoidal.Rendering.Animation.noteAnimated anim ovs, compositor := some kept }
-      let h := if L4Factoidal.Rendering.Animation.wantsFrame anim h.compositorBlock then h.askAnimationFrame else h
+      let h := if L4Factoidal.Rendering.Animation.wantsFrame (h.unheard anim) h.compositorBlock then h.askAnimationFrame else h
       let baseCarry := baseLeft.get
       let (final, finalLeft) :=
         if ovs.isEmpty then (base, baseLeft)
@@ -1150,22 +1184,38 @@ def Host.tickTimeline (h : Host) : Host :=
 
 /-- The render composites the page's animations (`Animation.compositorEligible`): every
 one is a CSS animation or transition of `transform` or `opacity`, and no script listens for
-their events. -/
+their events (an event that waits for no listener does not count: `Host.unheard`). -/
 def Host.compositorOn (h : Host) : Bool :=
-  L4Factoidal.Rendering.Animation.compositorEligible h.anim h.compositorBlock
+  L4Factoidal.Rendering.Animation.compositorEligible (h.unheard h.anim) h.compositorBlock
 
 /-- The timeline's catch-up on a page whose animations the render composites: no animation
 frame runs there, so a task (or a presentation) moves the timeline to the clock and makes
 the frame's update of the animations (`Animation.tick`: pending tasks, finished states,
-events). When that leaves something for a frame (an event, an act), a frame is asked for,
-as on any page. -/
+events). The events are sent to no listener there, that is, dropped (`Host.unheard`). When
+that leaves something for a frame (an act), a frame is asked for, as on any page. -/
 def Host.catchUp (h : Host) : Host :=
   let t := L4Factoidal.Rendering.Animation.Fix.ofInt (Int.ofNat h.loop.clock)
   if h.anim.now == t then h else
   let dom := h.dom.dom
-  let anim := L4Factoidal.Rendering.Animation.tick { h.anim with now := t } (fun n => n < dom.size && dom.connected n)
+  let anim := h.unheard (L4Factoidal.Rendering.Animation.tick { h.anim with now := t } (fun n => n < dom.size && dom.connected n))
   let h : Host := { h with anim }
   if L4Factoidal.Rendering.Animation.wantsFrame anim h.compositorBlock then h.askAnimationFrame else h
+
+/-- Kind: property. Says: on a page whose host composites and where no script listens for an
+animation or transition event, a catch-up that moves the timeline leaves no event to send (so
+none stops the compositor or asks a frame). Does not say: what the catch-up does to the
+animations' players (`Animation.tick`). -/
+theorem Host.catchUp_events (h : Host) (hb : h.compositorBlock = false) :
+    h.catchUp = h ∨ h.catchUp.anim.events = #[] := by
+  unfold Host.catchUp
+  dsimp only
+  split
+  · exact .inl rfl
+  · refine .inr ?_
+    split
+    · simp only [Host.askAnimationFrame]
+      split <;> simp [Host.unheard_events h _ hb]
+    · simp [Host.unheard_events h _ hb]
 
 /-- The compositor snapshot for a render, when it is of the page as it is: made by a
 measure of the current document version, with the same script changes of animations and
