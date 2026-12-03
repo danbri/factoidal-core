@@ -192,7 +192,84 @@ has only animations that end, one after a delay.
 
 ## Measurements
 
-(Filled in from the runs of this branch: see the section below.)
+Linux, 4-vCPU cloud VM shared with the builds of other sessions (load average 2 to 3 in
+the timed runs; compare times only inside one table). Instruction counts (callgrind) do not
+depend on the load. Libraries: **main** = 87878179c (the same tree as 038f8a014), with
+`--compositor no`; **text** = 325659e26 (this branch, values as text); **eager** =
+703ef9fb9 (numbers, snapshot of all parts at once); **branch** = 2e7aaf7c1 (numbers, lazy
+keyframes, `Compositor.motion`, the reply fields). Commands: section "How to measure";
+scripts of the session: `measure2.sh`, `run240.sh`, `phone.sh` (frame replay), and
+`tools/ios/perf/callgrind-render.sh LIB REC 205 215 8 OUT`.
+
+Values and pixels (`--behind`: each frame at the time main showed it; pixels at 201x437,
+scale 1; 60 frames, step 50 ms):
+
+| Page | Values equal to main | Pixels equal to main |
+|---|---|---|
+| ident (cut paper) | 60 of 60 (frame 0 not composited) | 60 of 60 |
+| `tools/ios/fixtures/css-svg-animation.html` | 60 of 60 (frame 0 not composited) | 55 of 60 |
+
+The 5 fixture frames differ in 1 pixel each, by at most 10 of 255 in one channel. The text
+library had 60 of 60. Cause: main and the text library print each transform argument with
+six significant digits and read it back; the branch builds the matrix from the
+interpolated numbers (`nearText` in `WebPaint.lean`: entries within 0.001). A 16-sample
+edge pixel changes by one sample. Kept as numbers: the change asked for numbers, not text.
+
+Script turns and render time:
+
+| Run | main | branch |
+|---|---|---|
+| ident, 60 frames: presentation turns | 60 | 3 |
+| ident, 60 frames: render median | 33.2 ms | 22.7 ms |
+| fixture, 60 frames: presentation turns | 60 | 3 |
+| fixture, 60 frames: render median | 34.4 ms | 25.5 ms |
+| ident at 402x778, scale 3, 240 frames: presentation turns | 240 (median 78 ms each) | 3 |
+| same: render median | 44.0 ms | 32.4 ms |
+| same: render layouts, kept | | 38, 202 |
+
+The three turns on ident: the first (clock 22, `nextWake` 32), one at clock 72 that runs a
+task and asks a frame (`nextWake` 80), and one at clock 122 that runs a task and asks none.
+The gate's target of 2 turns is not met by this third turn (not investigated). The 38
+layouts are the frames in which an `opacity` value changes (section "What it does not do").
+
+Instructions of 8 render calls, frames 205 to 215 of the 240-frame ident recording:
+
+| | main | branch |
+|---|---|---|
+| per render call | 350,370,644 | 327,872,188 |
+| `WebPaint.slotKey` | 9.93% | 0.25% |
+| `Value.toTextPrecise` | 3.91% | not called |
+| `NativeSVG.transformList` | 3.29% | not called |
+| `WebDocument.compositedFrame` | | 7.74% (`valuesAt` 5.04%, `Easing.solveT` 2.39%, `motion` 1.04%) |
+| `WebPaint.animatedTransformAffine` | | 1.35% |
+
+Presentation turns forced every 50 ms from frame 205 with no render between them (the
+`instructionsPerPresentationTurn` method of `tools/frame-budget.py`; a host on an eligible
+page does not send them): main 714.1M per turn, eager 768.9M, branch 717.8M.
+
+Pages that are not eligible (`listener.html`: an `animationiteration` listener;
+`width.html`: an animation of `width`): 60 turns in 60 frames and a `nextWake` in each, as
+on main; values equal to main in 60 of 60; no frame composited.
+
+Host rule (`replay-frame-loop.py --host-rule phone`, step 50 ms):
+
+| Page, ticks | Library | Render calls | Ticks with no display link | Ticks that would show other values |
+|---|---|---|---|---|
+| ident, 60 | eager | 3 | 57 | 57 (exit 1) |
+| ident, 60 | branch | 60 | 0 | 0 |
+| ident at 402x778, scale 3, 240 | branch | 240 | 0 | 0 |
+| `css-finite-animation.html`, 60 | branch | 46 (60 with `--host-rule every`) | 14 | 0 |
+
+On the finite fixture the reply says `nativeAnimation: false` at frame 45 (2,250 ms), after
+the last animation ends, and the loop stops. `compositorNextMs` is 1648 in the two frames
+between the end of `slide` and the start of `late`.
+
+Foafnaut tests that cover animations (`labs/demos/foafnaut`): `spinal_perf_check.ts` (the
+Spinal Tap page, 600 animation ticks, budgets) and `script_turn_cost_test.ts`, both pass with
+the branch library. Under the same load, main failed one time budget in one of two runs
+(`tick.engine_ms.max` 255.5 against 250) and the eager library one in one of two
+(`tick.late_over_early` 1.57 against 1.5); the counts (2 layouts, 2 whole-page ticks, 481
+paint-only ticks) are equal in all runs.
 
 ## Next: evaluation on the GPU
 
