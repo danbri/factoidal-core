@@ -109,3 +109,42 @@ Deno.test({name:"a relayout keeps the primitives it did not change",ignore:noLib
   sameBytes(frame.page.data,plain.page.data,"relayout data");
   sameBytes(frame.page.tiles as ArrayLike<number>,plain.page.tiles as ArrayLike<number>,"relayout tiles");
 }});
+
+// Primitives that paint nothing (WebPaint.paintsNothing, finding 4.1 of
+// docs/designissues/2026-12-03-bubblepopview-frame-path.md): a shape and a group whose opacity
+// goes 0, 0.5, 0, and a shape that moves from off the canvas onto it and off again. The kept
+// compile must not keep the empty record of a skipped frame for a visible one (LeafKey.movedOf),
+// nor a visible record for a skipped one: each frame's bytes are those of the plain compile.
+Deno.test({name:"skipped primitives through the kept compile",ignore:noLibrary,sanitizeResources:false,sanitizeOps:false,fn:async()=>{
+  const engine=await loadHTML(library);
+  await loadFontFile(engine,new URL("../../../third_party/fonts/noto-sans/NotoSans-Regular.ttf",import.meta.url).pathname,"Noto Sans");
+  const ring=(cx:number,cy:number)=>`M${cx-60} ${cy} A60 30 0 1 0 ${cx+60} ${cy} A60 30 0 1 0 ${cx-60} ${cy} Z`;
+  const html=`<!doctype html><body style="margin:0"><svg width="800" height="600" viewBox="0 0 800 600">
+<rect x="0" y="0" width="800" height="600" fill="#eeeeee"/>
+<path id="fade" d="${ring(200,150)}" fill="none" stroke="#c03030" stroke-width="3"/>
+<g id="groupfade"><path d="${ring(500,150)}" fill="#3060c0" stroke="#203040" stroke-width="3"/><circle cx="500" cy="150" r="20" fill="#30c060"/></g>
+<path id="enter" d="${ring(200,400)}" fill="#a0a030" stroke="#000000" stroke-width="3"/>
+</svg></body>`;
+  const doc=await prepareHTML(engine as never,url,undefined,html);
+  const nodes=(engine.inspect(doc.source,{url}) as unknown as {nodes:{id:number;attributes:Record<string,string>}[]}).nodes;
+  const id=(name:string)=>nodes.find(x=>x.attributes.id===name)!.id;
+  const base=doc.request(800,600).options;
+  const steps:[string,string,string][]=[["0","0","translate(-2000 0)"],["0.5","0.5","translate(-2000 0)"],["0","0","translate(0 0)"],
+    ["0.5","0","translate(30 0)"],["0","0.5","translate(-2000 0)"],["0","0","translate(0 0)"],["0.5","0.5","translate(5 0)"]];
+  const at=([o,g,t]:[string,string,string],extra:Record<string,unknown>={})=>({...base,shell,checks:false,commands:[
+    {op:"setAttribute",nodeId:id("fade"),name:"opacity",value:o},
+    {op:"setAttribute",nodeId:id("groupfade"),name:"opacity",value:g},
+    {op:"setAttribute",nodeId:id("enter"),name:"transform",value:t}],...extra});
+  engine.frameWork(true);
+  const kept=steps.map(s=>engine.compileLayers(doc.source,800,600,at(s)));
+  const work=engine.frameWork(true)!;
+  steps.forEach((s,i)=>{
+    const plain=engine.compileLayers(doc.source,800,600,at(s,{retained:false}));
+    assert.equal(kept[i].page.primitiveCount,plain.page.primitiveCount,`step ${i} primitives`);
+    sameBytes(kept[i].page.data,plain.page.data,`step ${i} ${JSON.stringify(s)} data`);
+    sameBytes(kept[i].page.tiles as ArrayLike<number>,plain.page.tiles as ArrayLike<number>,`step ${i} ${JSON.stringify(s)} tiles`);
+  });
+  // The frames were kept compiles (not one layout each), and a skipped frame is smaller.
+  assert(work.reused!>0,`the kept compile served: ${JSON.stringify(work)}`);
+  assert(kept[0].page.data.length<kept[1].page.data.length,`skipped records are small: ${kept[0].page.data.length} vs ${kept[1].page.data.length}`);
+}});
