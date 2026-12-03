@@ -76,7 +76,10 @@ theorem swap_size (a : FloatArray) (i j : Nat) : (swap a i j).size = a.size := b
 def permute (p : Plan) (re im : FloatArray) : FloatArray × FloatArray :=
   iter (fun i (a : FloatArray × FloatArray) =>
     let j := p.rev.getD i 0
-    if i < j then (swap a.1 i j, swap a.2 i j) else a) p.size 0 (re, im)
+    -- the pair is taken apart first, so that each array is unique when `swap` writes it (a
+    -- projection `a.1` with `a` still alive copies the array at each write)
+    match a with
+    | (ar, ai) => if i < j then (swap ar i j, swap ai i j) else (ar, ai)) p.size 0 (re, im)
 
 /-- One stage of butterflies on blocks of `2 * half` values: for each block and each `k < half`,
 `(u, v) ↦ (u + w v, u - w v)` with `w = e^(sign 2 pi i k / (2 half))`, `w` read from the table at
@@ -91,8 +94,8 @@ def stage (p : Plan) (sign : Float) (half : Nat) (a : FloatArray × FloatArray) 
     let j := i + half
     let wr := getF p.cosT (k * stride)
     let wi := sign * getF p.sinT (k * stride)
-    let re := a.1
-    let im := a.2
+    match a with
+    | (re, im) =>
     let xr := getF re j * wr - getF im j * wi
     let xi := getF re j * wi + getF im j * wr
     let ur := getF re i

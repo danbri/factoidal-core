@@ -106,6 +106,14 @@ ends well within a page's budget (5 M steps). -/
   ["4800000"]
 #guard outWith 5000000 "var s = 'ab'.repeat(50000), t = 0; for (var i = 0; i < s.length; i++) t += s.at(i) === s.slice(i, i + 1) ? 1 : 0; print(t)" ==
   ["100000"]
+/-! A typed array's `length` reads its record (`indexesReceiver`): a loop of 200 000 elements
+bounded by `a.length` ends within a page's budget (with a step for each 4,096 elements at each
+`a.length`, it took 9.8 M). A copy to the same element type is the source's bytes
+(§23.2.5.1.2 step 10); to another type it converts each element. -/
+#guard outWith 5000000 "var a = new Float32Array(200000), t = 0; for (var i = 0; i < a.length; i++) { a[i] = i % 3; t += a[i] } print(t, new Float32Array(a)[199999], a.byteLength)" ==
+  ["199999 1 800000"]
+#guard out "var f = new Float32Array([1.5, -0.25, 3e38]), g = new Float32Array(f); f[0] = 7; print(g.join(), new Int8Array(new Float32Array([1.7, -1.7, 300])).join(), new Float16Array([1.5, -2, 65504]).join())" ==
+  ["1.5,-0.25,3.0000000054977558e+38 1,-1,44 1.5,-2,65504"]
 
 /-! Strings are UTF-16 code units (§6.1.4; `JS/Str.lean`). -/
 #guard out "var s = 'a\\u{1F600}b'; print(s.length, s.charCodeAt(1), s.charCodeAt(2), s.codePointAt(1), [...s].length)" ==
