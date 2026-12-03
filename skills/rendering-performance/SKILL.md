@@ -152,7 +152,11 @@ paint nothing (opacity 0) or are off the canvas, items in a tile, script turns i
 each render call, for the same request sent again, and for a script turn, the share of each watched runtime
 function in a render call, the count of conversion and literal sites in the generated C, and (page
 `ident-sound`, with `quietFrom` and `actions`) the layouts of quiet presentation turns and of each input
-(trap 15). Shown, not gated: times.
+(trap 15), and (page `ident-sound-memory`, `"sound": true`: two runs in child processes, with and without
+sound, null audio sink) the anonymous resident memory that sound adds (`audioAnonMb`, max 60 MB) and the
+buffer sample bytes that the page sends to the sound engine (`audioSampleBytesSent`, max 384,000: the noise
+buffer once). The engine before https://github.com/danbri/factoidal-core/issues/1387 (a copy of the buffer for
+each `AudioBufferSourceNode`) fails it with 255 MB. Shown, not gated: times.
 `python3 tools/foafnaut-ab.py frames BASE BRANCH` compares two commits; `gate` there runs it after `pages`.
 
 State on `main`, 2026-12-03 (ident page, library of `main` d18300106): 23 checks, 6 pass, 17 expected
@@ -299,7 +303,9 @@ older page file with no sound at load, and their frame rates were read as "with 
    "`Float.ofNat` is a machine conversion"; "the conversion cost is a new finding".
 10. Audio in the same page: the audio render plan was made again for each graph operation (cost about
     N^3.6 in the number of nodes), and the script got 500 instructions for each millisecond, so the score
-    started 10 s late or not at all. A frame-path review covers the audio thread too.
+    started 10 s late or not at all. A frame-path review covers the audio thread too. Memory of the audio
+    thread counts in the footprint: each `start()` of a buffer source sent its buffer again and the engine
+    kept a copy for each node (271 MB on the ident page, issue 1387). Gate: page `ident-sound-memory`.
 11. A fixed-size local array in a fragment shader, sized for the worst case and indexed inside a loop, cost
     the GPU limit on the phone. The grouped shader kept three arrays of 64 (65) entries for each sample and
     indexed them in the item loop: 7.3 frames per second on the ident page, 48.7 ms of each 126.5 ms frame
