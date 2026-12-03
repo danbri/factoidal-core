@@ -1952,6 +1952,13 @@ mod layers_run {
         let last = *samples.iter().max().ok_or("no sample time")?;
         let mut t = 0u64;
         let mut layers_on = true;
+        // composite and fallback frames (by reason) in each part of the run, and the peak of the
+        // texture bytes held after a composite frame
+        let part_of = |t: u64| -> &'static str {
+            match t { 0..=5000 => "0-5s", 5001..=20000 => "5-20s", 20001..=25000 => "20-25s", _ => "25s-" }
+        };
+        let mut by_part: BTreeMap<&'static str, BTreeMap<String, u64>> = BTreeMap::new();
+        let mut texture_peak = 0u64;
         while t <= last {
             layered.turn(step, size, zoom)?;
             plain.turn(step, size, zoom)?;
@@ -1982,8 +1989,10 @@ mod layers_run {
             }
             if !layers::is_composite(&head) {
                 for reason in layers::fallback_reasons(&head).unwrap_or_else(|| vec!["(no compositeFallback field)".into()]) {
+                    *by_part.entry(part_of(t)).or_default().entry(reason.clone()).or_default() += 1;
                     *fallback.entry(reason).or_default() += 1;
                 }
+                *by_part.entry(part_of(t)).or_default().entry("fallback".into()).or_default() += 1;
                 drawn = false;
             } else {
                 let encoded = (|| -> Result<bool> {
@@ -2023,6 +2032,8 @@ mod layers_run {
                 match encoded {
                     Ok(now_drawn) => {
                         composite_frames += 1;
+                        *by_part.entry(part_of(t)).or_default().entry("composite".into()).or_default() += 1;
+                        texture_peak = texture_peak.max(compositor.cache.bytes());
                         drawn = now_drawn;
                         if compositor.stats.gpu_raster_ms >= 0.0 {
                             raster_ms.push(compositor.stats.gpu_raster_ms);
@@ -2074,7 +2085,8 @@ mod layers_run {
             "compositeFrames": composite_frames, "compositeSameFrames": stats.composite_same_frames,
             "fallbackFrames": fallback.values().sum::<u64>(), "fallbackReasons": fallback,
             "rastersMade": stats.rasters_made, "rasterPx": stats.raster_px, "textureBytes": stats.texture_bytes,
-            "textureBytesHeld": compositor.cache.bytes(), "evictions": compositor.cache.evictions(),
+            "textureBytesHeld": compositor.cache.bytes(), "textureBytesPeak": texture_peak, "byPart": by_part,
+            "evictions": compositor.cache.evictions(),
             "compositeOps": stats.composite_ops, "compositeOpsMax": stats.composite_ops_max,
             "gpuRasterMs": median(&mut raster_ms), "gpuCompositeMs": median(&mut composite_ms),
             "gpuTimers": timers, "compositeErrors": errors,
