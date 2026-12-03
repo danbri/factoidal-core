@@ -676,10 +676,16 @@ def geometryHull : Geometry → Option (List Point)
         current := segmentEnd seg
       return out
 
+/-- How far a stroke reaches from its path, in stroke widths, along one axis: a miter join at most
+the miter limit times half the width; a square cap on a diagonal path half the width times
+`|cos|+|sin|`, at most `sqrt 2` (1.5 covers it); a butt cap or a round join or cap half the
+width. -/
+def strokeReachFactor (p : Primitive) : Float := max 1.5 p.style.miterLimit
+
 /-- All of the primitive, in canvas pixels by `t`, lies outside `[x0,x1]×[y0,y1]` widened by
 a margin: 2 pixels of anti-aliasing reach, `minDeviceWidth` (the backend widens a thin
-rectangle to it, `widenThinRect`), and half the stroke width times the miter limit (a miter
-join reaches at most that far; a cap or a round join less), where the stroke width is at least
+rectangle to it, `widenThinRect`), and half the stroke width times `strokeReachFactor` (a miter
+join or a square cap reaches at most that far), where the stroke width is at least
 `minDeviceWidth/scale` (`widenThinStroke`). A local offset of length `r` moves a canvas
 coordinate by at most `r` times the larger row sum of `t`. False when a point or the margin is
 not finite, and for a primitive with stroke pieces given in its source (their reach is not
@@ -696,7 +702,7 @@ def offCanvas (x0 y0 x1 y1 : Float) (t : Transform) (p : Primitive) : Bool :=
       | _ =>
         let w := p.style.strokeWidth.abs
         if scale > 0 then max w (NativeGraphics.minDeviceWidth/scale) else w
-    let m := 2+NativeGraphics.minDeviceWidth+width*norm*(max 1 p.style.miterLimit)/2
+    let m := 2+NativeGraphics.minDeviceWidth+width*norm*strokeReachFactor p/2
     m.isFinite && !points.isEmpty &&
       points.all (fun q => let r := apply t q; r.x.isFinite && r.y.isFinite) &&
       outside t (x0-m) (y0-m) (x1+m) (y1+m) points
@@ -723,7 +729,7 @@ private def cullPrimitive (x0 y0 x1 y1 : Float) (t : Transform) (p : Primitive) 
     let norm := max (t.a.abs+t.c.abs) (t.b.abs+t.d.abs)
     let stroke := match p.style.stroke with
       | .none => 0
-      | _ => p.style.strokeWidth*norm*(max 1 p.style.miterLimit)/2
+      | _ => p.style.strokeWidth*norm*strokeReachFactor p/2
     let m := 2+stroke
     if !m.isFinite then p else
     {p with geometry := .path (contours.map (cullContour t (x0-m) (y0-m) (x1+m) (y1+m)))}
@@ -844,6 +850,10 @@ private def svgHead : String := "<svg xmlns='http://www.w3.org/2000/svg' width='
 #guard cullPixels (svgHead ++ "<path d='M-6 5 L-6 30' stroke='black' stroke-width='14' fill='none'/>" ++
   "<path d='M-10 10 L-3 20 L-10 30' stroke='green' stroke-width='6' fill='none' stroke-miterlimit='10'/></svg>") ==
   some (2,0,true,true)
+-- A wide square-capped diagonal stroke, miter limit 1, that reaches the canvas only with the
+-- corner of its cap (28.3 pixels past its end along x, more than half its width): not skipped.
+#guard cullPixels (svgHead ++ "<path d='M-46 -10 L-26 10' stroke='purple' stroke-width='40' fill='none' " ++
+  "stroke-linecap='square' stroke-miterlimit='1'/></svg>") == some (1,0,true,true)
 -- A zoom of 166 that puts a stroked ring of arcs far off the canvas: skipped; the rectangle kept.
 #guard cullPixels (svgHead ++ "<path d='M10 20 A14 8 0 1 0 38 20 A14 8 0 1 0 10 20 Z' fill='none' stroke='red' stroke-width='3'/>" ++
   "<rect x='59.9' y='19.9' width='0.2' height='0.2' fill='maroon'/></svg>") false (some ⟨166,0,0,166,24-60*166,20-20*166⟩) ==
@@ -1028,7 +1038,7 @@ private def cullFree (k : LeafKey) : Bool :=
     let norm := max (t.a.abs+t.c.abs) (t.b.abs+t.d.abs)
     let stroke := match p.style.stroke with
       | .none => 0
-      | _ => p.style.strokeWidth*norm*(max 1 p.style.miterLimit)/2
+      | _ => p.style.strokeWidth*norm*strokeReachFactor p/2
     let m := 2+stroke
     if !m.isFinite then true else
     let (x0,y0,x1,y1) := (k.cull.1-m,k.cull.2.1-m,k.cull.2.2.1+m,k.cull.2.2.2+m)
