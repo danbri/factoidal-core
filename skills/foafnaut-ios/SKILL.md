@@ -13,6 +13,8 @@ Read [`skills/foafnaut/AGENT-BRIEF.md`](../foafnaut/AGENT-BRIEF.md), [`skills/fo
 
 The whole Foafnaut browser on iOS and iPadOS is a major goal. Owner, verbatim: "YES, entire Foafnaut browser running on iOS and iPadOS is (and was) always a MAJOR GOAL." The ident animation app (BubblePopView with one bundled page) is the first experimental app. Its purposes: to find the problems of Apple's developer tools and developer program, and to make iOS builds part of the regular routine. Mobile is touch-first and is not the desktop browser with functions removed. Motion must be fluid, and a result for a phone reports heat and energy with the frame times. Both owner statements in full: `CLAUDE.md`, "Foafnaut on iOS and iPadOS is a major goal".
 
+The gap from the test app to the browser, the request fields of the two Rust hosts side by side, which speed work holds for all pages, and the proposed stages: [`docs/designissues/2026-12-03-foafnaut-ios-browser-foundation.md`](../../docs/designissues/2026-12-03-foafnaut-ios-browser-foundation.md).
+
 ## Boundary
 
 BubblePopKit decides how web content is parsed, routed, laid out, hit-tested and executed. BubblePopJS and BubblePopWASM execute page code. UIKit owns the application and view lifecycle, forwards user input, supplies the viewport and presents output from the engine. The host must not add browser policy or draw page content itself.
