@@ -562,6 +562,8 @@ def turnAnswerOf (id : Nat) (before : Before) (s : View) (marks : Marks) (full :
     ("tasks",num (s.tasks - before.tasks)),("layouts",num (s.host.reads.layouts - before.layouts)),
     ("wholeStyles",num (s.host.reads.wholeStyles - before.wholeStyles)),("partStyles",num (s.host.reads.partStyles - before.partStyles)),
     ("wholeWhy",.string (" ".intercalate (s.host.reads.wholeWhy.toList.map fun (k, n) => k ++ ":" ++ toString n))),
+    -- (why each layout was made, counted since the session started: `Page.Host.layoutWhy`)
+    ("layoutWhy",.string (" ".intercalate (s.host.reads.layoutWhy.toList.map fun (k, n) => k ++ ":" ++ toString n))),
     ("reads",num (s.host.reads.queries - before.queries)),("readOps",.string (readOpsSince before.queryOps s.host.reads.queryOps)),
     ("ns",num ns)] ++
     (match animatedOf s.host.reads s.host.anim.now with
@@ -1692,7 +1694,8 @@ def startLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (h
 `opacity`, and no script listens for their events), the last layout is of the page as it is
 (no write since it: `Reads.version`), and the compositor snapshot of that layout is still of
 the page (`CompositorKept.validFor`: the same version, the same script changes of animations,
-the same `Compositor.key`; an animation that ends or starts changes the key). The render then
+the same `Compositor.key`; an animation that starts changes the key, one that ends at rate 1
+with an end delay of 0 or more does not: `Compositor.keyPlayer`). The render then
 takes the animated values from the timeline time and that snapshot
 (`WebDocument.compositedFrame`). The snapshot's thunk is not forced here. -/
 def presentationKeeps (host : Page.Host) : Bool :=

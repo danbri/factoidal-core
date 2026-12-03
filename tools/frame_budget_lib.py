@@ -5,6 +5,7 @@ it catches.
 
 Nothing here builds Lean or the engine. The engine is a library that the caller built.
 """
+import collections
 import ctypes
 import importlib.util
 import json
@@ -225,6 +226,42 @@ def percentile(values, q):
     return ordered[min(len(ordered) - 1, int(len(ordered) * q))]
 
 
+def why_counts(text):
+    """The counts of a turn answer's `layoutWhy` (`reason:count` items, separated by spaces;
+    a reason may contain `:`)."""
+    counts = collections.Counter()
+    for item in (text or "").split():
+        reason, _, n = item.rpartition(":")
+        if reason and n.isdigit():
+            counts[reason] += int(n)
+    return counts
+
+
+def frame_class_name(value):
+    """The class of a render call from the reply's `frameClass`: `layout`, `paint` or `same`, as
+    `WebDocument.frameClass` names it. The engine of main up to fac0f6b14 gave the name; the engine
+    of the phone branch and later gives an object of counts (`WebDocument.frameClassJson`: layout,
+    kept, repaint, paint, keptChrome, keptFrame), from which the name follows by the same rule."""
+    if isinstance(value, dict):
+        if value.get("layout", 0) > 0:
+            return "layout"
+        if value.get("repaint", 0) > 0 or value.get("paint", 0) > 0:
+            return "paint"
+        return "same"
+    return value
+
+
+def stats_extra(head):
+    """The bytes that `"stats": true` adds to a packet's head (`frameClass`, `layoutWhy`), so that
+    the byte metrics are those of a packet without them. The engine writes JSON with no spaces."""
+    extra = 0
+    if "frameClass" in head:
+        extra += len(',"frameClass":' + json.dumps(head["frameClass"], separators=(",", ":")))
+    if "layoutWhy" in head:
+        extra += len(',"layoutWhy":' + json.dumps(head["layoutWhy"], separators=(",", ":")))
+    return extra
+
+
 def run_page(lib, page, root=REPO):
     """Run the frame loop of one page: the same calls in the same order as
     tools/ios/replay-frame-loop.py with a fixed `step` (script session start, a presentation turn
@@ -244,7 +281,14 @@ def run_page(lib, page, root=REPO):
     turn of the first frame at or after `atMs`, as a touch reaches the engine on the phone). Then
     two metrics count the layouts that turns make (the turn answer's `layouts`):
     `quietPresentationLayouts`, those of the presentation turns from `quietFrom` ms to the first
-    input, and `layoutsPerInputMax`, the most of one input call."""
+    input, and `layoutsPerInputMax`, the most of one input call.
+
+    A page may give `layoutWindows` ({metric: [from ms, to ms]}). Then each render request has
+    `"stats": true` (not in the recording; the bytes it adds to the head are not counted), and each
+    metric is the number of render calls in its window whose work is a layout (`frameClass`). The
+    reasons of those layouts (`layoutWhy` of the render answer) and of the layouts of the turns in
+    the window (the turn answer's `layoutWhy`, counted since the session start) are in
+    `info["layoutReasons"]`."""
     replay = replay_module()
     html_path = (Path(root) / page["html"]).resolve()
     document = html_path.read_bytes()
@@ -269,6 +313,12 @@ def run_page(lib, page, root=REPO):
     input_frame_layouts = []
     start, _ = replay.query(lib, session, document, start_request, width, height)
     start = start or {}
+    windows = page.get("layoutWindows") or {}
+    # (frame time, frameClass, layoutWhy) of each render call; (frame time, counts) of each turn
+    render_why, turn_why = [], []
+    why_before = why_counts(start.get("layoutWhy"))
+    if why_before:
+        turn_why.append((0, why_before))
     script_session = start.get("session")
     commands = start.get("commands")
     clock = start.get("clock", 0) or 0
@@ -299,6 +349,10 @@ def run_page(lib, page, root=REPO):
             input_layouts.append(reply.get("layouts") or 0)
             frame_layouts += reply.get("layouts") or 0
             input_instructions.append(reply.get("instructions") or 0)
+            why_now = why_counts(reply.get("layoutWhy"))
+            if why_now - why_before:
+                turn_why.append((now, why_now - why_before))
+            why_before = why_now
             wake = reply.get("nextWake")
             clock = reply.get("clock", clock)
             if isinstance(reply.get("animated"), list):
@@ -318,6 +372,10 @@ def run_page(lib, page, root=REPO):
                 quiet_turns += 1
                 quiet_layouts += turn.get("layouts") or 0
             frame_layouts += turn.get("layouts") or 0
+            why_now = why_counts(turn.get("layoutWhy"))
+            if why_now - why_before:
+                turn_why.append((now, why_now - why_before))
+            why_before = why_now
             wake = turn.get("nextWake")
             clock = turn.get("clock", clock)
             if isinstance(turn.get("animated"), list):
@@ -337,14 +395,18 @@ def run_page(lib, page, root=REPO):
             entry["inputs"] = inputs_now
             input_frame_layouts.append(frame_layouts)
         recorded.append(entry)
-        packet, render_ms = render_packet(lib, session, document, request, width, height)
+        live = dict(request, stats=True) if windows else request
+        packet, render_ms = render_packet(lib, session, document, live, width, height)
         head, sections = split_packet(packet)
         if head.get("error") and index == 0:
             lib.web_session_free(session)
             raise RuntimeError("engine error in frame 0: %s" % head["error"])
+        if windows:
+            render_why.append((now, frame_class_name(head.get("frameClass")), head.get("layoutWhy")))
         data_bytes = len(sections[head["dataSection"]]) if "dataSection" in head else 0
         tile_bytes = len(sections[head["tilesSection"]]) if "tilesSection" in head else 0
-        frames.append({"dataBytes": data_bytes, "tileBytes": tile_bytes, "packetBytes": len(packet),
+        frames.append({"dataBytes": data_bytes, "tileBytes": tile_bytes,
+                       "packetBytes": len(packet) - (stats_extra(head) if windows else 0),
                        "renderMs": render_ms, "presentationMs": presentation_ms})
         if index in samples and "dataSection" in head:
             stats = scene_stats(sections[head["dataSection"]], sections[head["tilesSection"]],
@@ -372,6 +434,17 @@ def run_page(lib, page, root=REPO):
             metrics["inputInstructionsMax"] = max(input_instructions)
         else:
             notrun["layoutsPerInputMax"] = "no input was due within the frames"
+    reasons = {}
+    for name, (lo, hi) in windows.items():
+        laid = [(t, why) for t, c, why in render_why if c == "layout" and lo <= t < hi]
+        metrics[name] = len(laid)
+        turns_in = collections.Counter()
+        for t, counts in turn_why:
+            if lo <= t < hi:
+                turns_in.update(counts)
+        reasons[name] = {"window": [lo, hi], "renderLayoutCalls": len(laid),
+                         "render": dict(collections.Counter(why or "none" for _, why in laid).most_common()),
+                         "turnLayouts": sum(turns_in.values()), "turn": dict(turns_in.most_common())}
     if sampled:
         metrics["invisibleRowsMax"] = max(s["invisibleRows"] for s in sampled)
         metrics["offCanvasRowsMax"] = max(s["offCanvasRows"] for s in sampled)
@@ -395,7 +468,7 @@ def run_page(lib, page, root=REPO):
                  "requests": recorded}
     info = {"scriptSession": script_session is not None, "width": width, "height": height,
             "zoom": zoom, "sampled": sampled, "initialClock": initial_clock, "frames": len(frames),
-            "turns": turns}
+            "turns": turns, "layoutReasons": reasons}
     return metrics, reported, notrun, recording, info
 
 
@@ -588,6 +661,7 @@ UNITS = (("hotShare.", "% of render call"), ("instructions", "instructions"),
          ("Bytes", "bytes"), ("Rows", "rows"), ("rowsMax", "rows"), ("tileItems", "items in a tile"),
          ("presentationTurns", "turns"), ("turnsPerFrame", "turns per frame"),
          ("PresentationTurns", "turns"), ("Layouts", "layouts"), ("layoutsPer", "layouts"),
+         ("layoutRenderCalls", "layout render calls"),
          ("literalParseSites", "sites"), ("coreConversions", "sites"),
          ("floatLiterals", "sites"))
 

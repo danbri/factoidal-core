@@ -162,6 +162,15 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
     diffs, the apply, the build and the runs in one sitting, and say before each run what it
     shows. When an approval times out, stop Mac calls, do the cloud work, and tell the owner
     which call did not run.
+13. **A touch during a run changes the run.** A tap starts the page again (a second sound graph,
+    the animation from its start), and one touch event costs 0.2 to 2.3 s of script turn. On
+    2026-12-03 three of five runs had a touch and their later parts were not usable. Ask for the
+    phone to lie on a table, and read the touch warning of `tools/ios/perf/phone-records.py`
+    before you use a run.
+14. **A new path behind a launch option can turn itself off.** The host turned compositor layers
+    off for the session after one refused texture, with one console line
+    (`composite frame refused, layers off for this session`). Search the console for `refused`
+    and `failed`, and read the count of frames that took the new path, before the frame rate.
 
 ## Speed work
 

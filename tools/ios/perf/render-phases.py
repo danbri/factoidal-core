@@ -26,7 +26,8 @@ main = get("web_document_compile_bin", True)
 workers = get(r"task_manager::run_task")
 answer = get(r"^l_WebDocument_answerWith")
 comp = get(r"^l_WebDocument_compositedFrame$")
-values = get(r"Compositor_valuesAt$")
+# (`Compositor.stackAt` since A5, 2026-12-03; `valuesAt` before)
+values = max(get(r"Compositor_valuesAt$"), get(r"Compositor_stackAt$"))
 patch = get(r"WebPaint_patchNodes")
 plain = get(r"^l_WebDocument_plainArtifact$")
 toScene = get(r"^l_WebRenderSVG_toScene$")
@@ -38,7 +39,7 @@ bands = get(r"^l_NativeSVG_Primitive_edgeBands$")
 parse = get(r"JSON_parseValueR")
 total = main + workers
 rows = [
-    ("animation values (Compositor.valuesAt)", values),
+    ("animation values (Compositor.stackAt, valuesAt before A5)", values),
     ("values put into the display tree, rest of compositedFrame", comp - values),
     ("tile lists on worker tasks (tileListing; edgeBands %.1f M)" % (bands / 1e6 / calls), workers),
     ("tile table (tilesOf)", tilesOf),

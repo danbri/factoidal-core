@@ -28,6 +28,10 @@
       "dangerouslyPermitAudio": true
     },
     "quietFrom": 2000,
+    "layoutWindows": {
+      "layoutRenderCallsStart": [0, 5000],
+      "layoutRenderCallsStory": [2000, 20000]
+    },
     "actions": [
       {
         "atMs": 21000,

@@ -34,8 +34,9 @@ STEP, END = 34, 1500
 WIDTH, HEIGHT, ZOOM = 1206, 2334, 300
 
 
-def run(lib_path):
-    """The presentation turns of the page: a list of (animation ms, layouts, logs)."""
+def run(lib_path, page=PAGE, end=END):
+    """The presentation turns of `page` up to `end` ms: a list of (animation ms, layouts, logs).
+    tools/ios/test_held_animation.py uses it too."""
     replay = fbl.replay_module()
     lib = replay.load(lib_path)
     session = lib.web_session_new()
@@ -43,7 +44,7 @@ def run(lib_path):
         raise RuntimeError("engine did not start")
     start = {"op": "scriptSession", "action": "start", "engine": "bubblepop", "url": "about:blank",
              "width": WIDTH, "height": HEIGHT, "zoomUnit": ZOOM}
-    reply, _ = replay.query(lib, session, PAGE.read_bytes(), start, WIDTH, HEIGHT)
+    reply, _ = replay.query(lib, session, page.read_bytes(), start, WIDTH, HEIGHT)
     reply = reply or {}
     if reply.get("error"):
         lib.web_session_free(session)
@@ -51,7 +52,7 @@ def run(lib_path):
     sid = reply["session"]
     clock = reply.get("clock", 0) or 0
     initial, wake, turns = clock, None, []
-    for index in range(END // STEP + 1):
+    for index in range(end // STEP + 1):
         now = index * STEP
         elapsed = now + initial
         if index == 0 or (wake is not None and elapsed >= wake):

@@ -286,6 +286,10 @@ writes (issue https://github.com/danbri/factoidal-core/issues/871). -/
   `first`, `viewport`, `version`, `has`, `big`, or `write:<import>` with the last write that
   forgot the noted elements (`forgetBy`). A diagnostic of issue 871; at most 64 reasons. -/
   wholeWhy : Array (String × Nat) := #[]
+  /-- Why each layout (`layouts`) was made, counted by reason (`Host.measureNow`, `Host.layoutWhy`):
+  a diagnostic of issue https://github.com/danbri/factoidal-core/issues/1381 (a turn that changes
+  nothing should make no layout); at most 64 reasons. -/
+  layoutWhy : Array (String × Nat) := #[]
   /-- The import of the last write that was neither of a `style` or `class` attribute nor
   neutral (with `set_attribute`: the attribute's name). -/
   forgetBy : String := ""
@@ -441,6 +445,10 @@ structure Host where
   (`WebDocument`, render field `timelineMs`; script session request field `compositor`).
   False: the page's animations get a frame each display frame, as before. -/
   compositorHost : Bool := false
+  /-- The CSS animations and transitions that a script object stands for: op 66
+  (`getAnimations()`) gave them to a script (`Host.holdAnims`). The others have no script
+  object, so their acts are for nobody (`Host.settleUnheld`). -/
+  heldAnims : List Nat := []
   deriving Inhabited
 
 /-- Budgets of one session. -/
@@ -770,6 +778,264 @@ theorem Host.unheard_events (h : Host) (anim : L4Factoidal.Rendering.Animation.S
     (hb : h.compositorBlock = false) : (h.unheard anim).events = #[] := by
   simp [Host.unheard, hb]
 
+/-- Whether a script holds the object of a CSS animation or transition that is still to settle a
+promise or to send a playback event: one of `heldAnims` (op 66 gave it to a script) that a play or
+pause task waits for, or that runs towards an end (Web Animations 1 §4.4.14: its finished promise
+resolves, and its `finish` event is sent, in the frame of that end). Such a page is not composited
+(`Host.compositorOn`): its frames run, as on a page that the render does not composite.
+
+Until 2026-12-03 a held animation did not stop the render from compositing: no frame ran on the
+page, and the finished promise resolved at the page's next task. In the fixture
+`tools/ios/fixtures/css-held-animation-finished.html` an animation ends at 300 ms and its promise
+resolved at 714 ms (a timer's task); before the compositor, at 340 ms. -/
+def Host.heldWaits (h : Host) (anim : L4Factoidal.Rendering.Animation.State) : Bool :=
+  h.heldAnims.any fun i =>
+    match anim.anims[i]? with
+    | some a =>
+      !a.dead && (a.player.pending != .none ||
+        (a.player.playState (anim.tl a) (anim.effEnd a) == .running &&
+          (match anim.effEnd a with
+           | .fin _ => true
+           | .inf => a.player.rate < 0)))
+    | none => false
+
+/-- The render composites the page's animations (`Animation.compositorEligible`): every one is a
+CSS animation or transition of `transform` or `opacity`, no script listens for their events (an
+event that waits for no listener does not count: `Host.unheard`), and no script holds one that is
+still to settle a promise (`Host.heldWaits`). -/
+def Host.compositorOn (h : Host) : Bool :=
+  L4Factoidal.Rendering.Animation.compositorEligible (h.unheard h.anim) h.compositorBlock && !h.heldWaits h.anim
+
+/-- Kind: property. Says: a page where a script holds an animation that is still to settle a
+promise is not composited, so its animation frames run (`Host.wantsFrameOf`). Does not say: that
+the promise resolves in the frame of the end (the frame's `Animation.tick` does that). -/
+theorem Host.compositorOn_held (h : Host) (hw : h.heldWaits h.anim = true) : h.compositorOn = false := by
+  simp [Host.compositorOn, hw]
+
+/-- Whether the page needs an animation frame for `anim`: `Animation.wantsFrame` (none for a page
+the render composites), where a page with a held animation that is still to settle a promise
+(`Host.heldWaits`) is not composited. -/
+def Host.wantsFrameOf (h : Host) (anim : L4Factoidal.Rendering.Animation.State) : Bool :=
+  L4Factoidal.Rendering.Animation.needsFrame (h.unheard anim) &&
+    !(L4Factoidal.Rendering.Animation.compositorEligible (h.unheard anim) h.compositorBlock && !h.heldWaits anim)
+
+/-- Kind: property (behaviour unchanged where no script holds a waiting animation). Says: then
+`wantsFrameOf` is `Animation.wantsFrame` of the animations without the events that no script
+hears. Does not say: anything of a page where a script holds one. -/
+theorem Host.wantsFrameOf_free (h : Host) (anim : L4Factoidal.Rendering.Animation.State)
+    (hw : h.heldWaits anim = false) :
+    h.wantsFrameOf anim = L4Factoidal.Rendering.Animation.wantsFrame (h.unheard anim) h.compositorBlock := by
+  simp [Host.wantsFrameOf, L4Factoidal.Rendering.Animation.wantsFrame, hw]
+
+/-- An animation that no script object stands for, after its acts: the finish notification steps
+(Web Animations 1 §4.4.14) run if they are queued, and the acts are dropped. The acts are for a
+script object (a promise to settle, a playback event of the `Animation` object), and there is
+none. A script that gets the animation later gets the acts of its state then (`adoptActs`). -/
+def settled (anim : L4Factoidal.Rendering.Animation.State) (a : L4Factoidal.Rendering.Animation.AnimRec) :
+    L4Factoidal.Rendering.Animation.AnimRec :=
+  let p := if a.player.notifyQueued then a.player.finishNotify (anim.tl a) (anim.effEnd a) else a.player
+  { a with player := { p with out := [] } }
+
+/-- Kind: property (the compositor key does not change). Says: `settled` keeps the start time, the
+hold time, the rate, the pending task and the pending rate of the player: with the effect, the
+timeline, the removal and the replace state (which `settled` does not touch), the parts that
+`Compositor.keyOf` reads. Does not say: anything of its promises (`finishedResolved` can change). -/
+theorem settled_key (anim : L4Factoidal.Rendering.Animation.State) (a : L4Factoidal.Rendering.Animation.AnimRec) :
+    ((settled anim a).player.startTime, (settled anim a).player.holdTime, (settled anim a).player.rate,
+      (settled anim a).player.pending, (settled anim a).player.pendingRate) =
+    (a.player.startTime, a.player.holdTime, a.player.rate, a.player.pending, a.player.pendingRate) := by
+  unfold settled
+  dsimp only
+  split
+  · simp only [L4Factoidal.Rendering.Animation.Player.finishNotify]
+    split <;> simp [L4Factoidal.Rendering.Animation.Player.emit]
+  · rfl
+
+/-- At a catch-up of a page where no script listens for an animation or transition event
+(`compositorBlock` false), each CSS animation or transition that no script holds (`heldAnims`) and
+that has acts or queued finish steps is `settled`. Until 2026-12-03 their acts waited for a frame:
+the page was then not eligible (`Animation.compositorEligible` asks for no act), a frame ran, the
+prelude took the acts with op 65 and dropped them, and the end of each animation made two turns
+with a layout on the ident page (docs/designissues/2026-12-03-css-compositor.md, "A turn that
+changes nothing"). -/
+def Host.settleUnheld (h : Host) (anim : L4Factoidal.Rendering.Animation.State) :
+    L4Factoidal.Rendering.Animation.State :=
+  if h.compositorBlock then anim else
+  { anim with anims := anim.anims.mapIdx fun i a =>
+      if a.origin != .script && (!a.player.out.isEmpty || a.player.notifyQueued) && !h.heldAnims.contains i
+      then settled anim a else a }
+
+/-- Kind: property. Says: settling changes no event of CSS animations and transitions. Does not
+say: anything of the players. -/
+theorem Host.settleUnheld_events (h : Host) (anim : L4Factoidal.Rendering.Animation.State) :
+    (h.settleUnheld anim).events = anim.events := by
+  unfold Host.settleUnheld
+  split <;> rfl
+
+/-- Kind: property (behaviour unchanged where it does not apply). Says: on a page with a listener
+for an animation or transition event, or whose host does not composite, settling changes nothing.
+Does not say: anything of other pages. -/
+theorem Host.settleUnheld_block (h : Host) (anim : L4Factoidal.Rendering.Animation.State)
+    (hb : h.compositorBlock = true) : h.settleUnheld anim = anim := by
+  simp [Host.settleUnheld, hb]
+
+/-- Kind: cost (a settled end changes no snapshot). Says: settling leaves `Compositor.key` as it
+was, so the compositor snapshot of the last measure stays valid (`CompositorKept.validFor`) and the
+presentation needs no layout for it. Does not say: that the key did not change in the `tick`
+before it (an end hold is not in the key, `Compositor.keyPlayer`; other changes are). -/
+theorem Host.settleUnheld_key (h : Host) (anim : L4Factoidal.Rendering.Animation.State) :
+    L4Factoidal.Rendering.Animation.Compositor.key (h.settleUnheld anim) =
+      L4Factoidal.Rendering.Animation.Compositor.key anim := by
+  unfold Host.settleUnheld
+  split
+  · rfl
+  · simp only [L4Factoidal.Rendering.Animation.Compositor.key]
+    apply Array.ext
+    · simp
+    · intro i h1 h2
+      simp only [Array.getElem_map, Array.getElem_mapIdx]
+      split
+      · exact L4Factoidal.Rendering.Animation.Compositor.keyOf_congr _ _ _ _ rfl rfl rfl
+          (congrArg (fun p => p.1) (settled_key anim _)) (congrArg (fun p => p.2.1) (settled_key anim _))
+          (congrArg (fun p => p.2.2.1) (settled_key anim _)) (congrArg (fun p => p.2.2.2.1) (settled_key anim _))
+          (congrArg (fun p => p.2.2.2.2) (settled_key anim _)) rfl rfl
+      · exact L4Factoidal.Rendering.Animation.Compositor.keyOf_congr _ _ _ _ rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+
+/-- The acts that a new script object of an animation needs, from the animation's state. The object
+starts with a resolved ready promise and a pending finished promise (tools/wasmvm/quickjs/prelude.js,
+`animOf`), so a pending ready promise, a resolved finished promise and queued finish notification
+steps are given as acts. -/
+def adoptActs (p : L4Factoidal.Rendering.Animation.Player) : List L4Factoidal.Rendering.Animation.Act :=
+  (if p.readyPending then [L4Factoidal.Rendering.Animation.Act.readyNew] else []) ++
+  (if p.finishedResolved then [L4Factoidal.Rendering.Animation.Act.finishedResolve] else []) ++
+  (if p.notifyQueued then [L4Factoidal.Rendering.Animation.Act.notify] else [])
+
+/-- The numbers of a JSON array of numbers (the answer of op 66). -/
+def idsOf (r : String) : List Nat :=
+  ((String.ofList (r.toList.filter fun c => c.isDigit || c == ',')).splitOn ",").filterMap String.toNat?
+
+#guard idsOf "[3,12,7]" == [3, 12, 7]
+#guard idsOf "[]" == []
+
+/-- The CSS animations and transitions of `ids` (op 66 gave them to a script) are held from now on
+(`heldAnims`). One that was not held gets the acts of its state (`adoptActs`) in place of those it
+had, which were for no object. Animations that a script made keep their acts. -/
+def Host.holdAnims (h : Host) (ids : List Nat) : Host :=
+  let fresh := ids.filter fun i => !h.heldAnims.contains i && (h.anim.anims[i]?).any (·.origin != .script)
+  if fresh.isEmpty then h else
+  { h with heldAnims := h.heldAnims ++ fresh,
+           anim := { h.anim with anims := fresh.foldl (fun as i => as.modify i fun a =>
+             { a with player := { a.player with out := adoptActs a.player } }) h.anim.anims } }
+
+/-- A reason, or `other` when it is empty. -/
+def orOther (r : String) : String := if r == "" then "other" else r
+
+theorem orOther_ne (r : String) : (orOther r == "") = false := by
+  unfold orOther
+  split <;> simp_all
+
+/-- Why one CSS animation or transition keeps the render from compositing, or none, in the order
+of the conditions of `Animation.compositorEligible`: `removedEvents` (removed, its events not yet
+looked for), `scriptAnimation`, `pending` (a play or pause task waits), `other`, or
+`nonCompositorValue:<property>` (it animates a property that is neither `transform` nor
+`opacity`). -/
+def animWhy (s : L4Factoidal.Rendering.Animation.State) (a : L4Factoidal.Rendering.Animation.AnimRec) : Option String :=
+  let bad := fun (p : String) => L4Factoidal.Rendering.Animation.animatable p &&
+    !L4Factoidal.Rendering.Animation.compositorProperties.contains p
+  if a.dead then (if a.phase == .idle then none else some "removedEvents")
+  else if a.origin == .script then some "scriptAnimation"
+  else if a.player.pending != .none then some "pending"
+  else if a.phase == .idle && (a.player.currentTime (s.tl a)).isSome then some "other"
+  else
+    let own : Option String := match a.origin with
+      | .cssTransition p => if bad p then some p else none
+      | _ => none
+    let keyed : Option String := match s.effectOf a with
+      | some eff => (L4Factoidal.Rendering.Animation.Effect.properties eff.keyframes).find? bad
+      | none => none
+    (own.orElse fun _ => keyed).map ("nonCompositorValue:" ++ ·)
+
+/-- The reason of `Host.compositorWhy`, without the check that the page is composited. -/
+def Host.offWhy (h : Host) : String :=
+  let s := h.unheard h.anim
+  if !h.compositorHost then "notCompositorHost"
+  else if h.reads.animEvents then "listens"
+  else if !s.events.isEmpty then "eventWaiting"
+  else if s.anims.any (fun a => !a.player.out.isEmpty) then "actWaiting"
+  else match s.anims.toList.findSome? (animWhy s) with
+    | some w => w
+    | none => if h.heldWaits h.anim then "heldAnimation" else "other"
+
+/-- Why the render does not composite the page's animations now, from a closed list; empty when it
+does (`Host.compositorOn`): `notCompositorHost`, `listens` (a script listens for an animation or
+transition event), `eventWaiting`, `actWaiting` (an animation has acts for a script object),
+`heldAnimation` (`Host.heldWaits`), the reasons of `animWhy`, and `other`. -/
+def Host.compositorWhy (h : Host) : String :=
+  if h.compositorOn then "" else orOther h.offWhy
+
+/-- Kind: definition check. Says: `compositorWhy` is empty exactly when the render composites the
+page. Does not say: that the reason it names is the only one. -/
+theorem Host.compositorWhy_empty (h : Host) : (h.compositorWhy == "") = h.compositorOn := by
+  unfold Host.compositorWhy
+  cases h.compositorOn <;> simp [orOther_ne]
+
+/-- The first part of `Compositor.key` that differs between two keys: `keyAnimations` (an
+animation more or fewer), `keyStartTime`, `keyHoldTime`, `keyRate`, `keyRemoved`, `keyReplaced`;
+empty when the keys are equal. -/
+def keyWhy (a b : Array (Option Int × Option Int × Int × Bool × Nat)) : String :=
+  if a.size != b.size then "keyAnimations" else
+  match (List.range a.size).find? (fun i => a[i]? != b[i]?) with
+  | some i =>
+    match a[i]?, b[i]? with
+    | some (s1, h1, r1, d1, _), some (s2, h2, r2, d2, _) =>
+      if s1 != s2 then "keyStartTime" else if h1 != h2 then "keyHoldTime" else if r1 != r2 then "keyRate"
+      else if d1 != d2 then "keyRemoved" else "keyReplaced"
+    | _, _ => "keyAnimations"
+  | none => ""
+
+#guard keyWhy #[(some 0, none, 1, false, 0)] #[(some 0, some 300, 1, false, 0)] == "keyHoldTime"
+#guard keyWhy #[(some 0, none, 1, false, 0)] #[(some 0, none, 1, false, 0), (none, none, 1, false, 0)] == "keyAnimations"
+#guard keyWhy #[(some 0, none, 1, false, 0)] #[(some 0, none, 1, false, 0)] == ""
+
+/-- Why the kept compositor snapshot is not of the page as it is, from a closed list; empty when it
+is (`CompositorKept.validFor`): `firstFrame` (none kept), `documentChanged` (a write since it),
+`scriptAnimationChange` (a script changed an animation: `Reads.animEpoch`), or the part of
+`Compositor.key` that changed (`keyWhy`). -/
+def Host.snapshotWhy (h : Host) : String :=
+  match h.compositor with
+  | none => "firstFrame"
+  | some c =>
+    if c.validFor h.reads.version h.reads.animEpoch h.anim then "" else
+    orOther (if c.version != h.reads.version then "documentChanged"
+      else if c.epoch != h.reads.animEpoch then "scriptAnimationChange"
+      else keyWhy c.key (L4Factoidal.Rendering.Animation.Compositor.key h.anim))
+
+/-- Kind: definition check. Says: `snapshotWhy` is empty exactly when a snapshot is kept and it is
+of the page as it is. Does not say: that the page is composited (`Host.compositorOn`). -/
+theorem Host.snapshotWhy_empty (h : Host) :
+    (h.snapshotWhy == "") = h.compositor.any (·.validFor h.reads.version h.reads.animEpoch h.anim) := by
+  unfold Host.snapshotWhy
+  cases h.compositor with
+  | none => simp
+  | some c =>
+    cases hv : c.validFor h.reads.version h.reads.animEpoch h.anim <;> simp [hv, orOther_ne]
+
+/-- Why a layout is made now (`Host.measureNow` counts it in `Reads.layoutWhy`), from a closed list:
+`firstFrame` (no layout kept), `documentChanged` (a write since the kept layout), `other` (no
+animation runs), the reason the render does not composite (`Host.compositorWhy`), the reason the
+compositor snapshot is not of the page (`Host.snapshotWhy`), or `scriptRead` (the page is
+composited and its snapshot is of it: a script read the layout at a new time). -/
+def Host.layoutWhy (h : Host) : String :=
+  match h.reads.kept with
+  | none => "firstFrame"
+  | some (v, _) =>
+    if v != h.reads.version then "documentChanged"
+    else if h.anim.idle then "other"
+    else if !h.compositorOn then h.compositorWhy
+    else
+      let s := h.snapshotWhy
+      if s == "" then "scriptRead" else s
+
 /-- Ask for an animation frame for the page's animations, once (`Animation.frameHandle`:
 the page's script objects answer it with op 67). It is the first callback of its frame:
 "update animations and send events" comes before the animation frame callbacks of the
@@ -991,6 +1257,8 @@ def Host.measureNow (h : Host) : Host × Option Answers :=
   match h.reads.measure with
   | none => (h, none)
   | some m =>
+    -- (why this layout is made, before the style change: `Reads.layoutWhy`)
+    let lwhy := h.layoutWhy
     let dom := h.dom.dom
     let w := h.reads.width
     let ht := h.reads.height
@@ -1030,6 +1298,7 @@ def Host.measureNow (h : Host) : Host × Option Answers :=
     let reads := h.reads
     let reads := if last.isNone then { reads with wholeStyles := reads.wholeStyles + 1, wholeWhy := countWhy reads.wholeWhy why }
       else { reads with partStyles := reads.partStyles + 1 }
+    let reads := { reads with layoutWhy := countWhy reads.layoutWhy lwhy }
     -- (the list of animated properties at the current time, for the style change: `noteNow`)
     let h := ({ h with reads := reads } : Host).noteNow
     let (base, baseLeft) := m dom w ht [] (last.bind fun (k, nodes, _) => k.base.map fun c => (c, nodes))
@@ -1045,14 +1314,17 @@ def Host.measureNow (h : Host) : Host × Option Answers :=
       -- the events and the pending tasks of what the style change started need a frame; a
       -- page the render composites needs none for its animations (`Animation.wantsFrame`)
       -- (events that no script can hear neither stop it nor ask a frame: `Host.unheard`)
-      let eligible := L4Factoidal.Rendering.Animation.compositorEligible (h.unheard anim) h.compositorBlock
+      -- (nor does a page where a script holds an animation that is still to settle a promise:
+      -- `Host.heldWaits`)
+      let eligible := L4Factoidal.Rendering.Animation.compositorEligible (h.unheard anim) h.compositorBlock &&
+        !h.heldWaits anim
       -- (the snapshot of the last measure when it is still of the page: `reuse`)
       let snap : Thunk L4Factoidal.Rendering.Animation.Compositor.Snapshot := reuse.getD
         (Thunk.mk fun _ => L4Factoidal.Rendering.Animation.Compositor.snapshot anim ac)
       let kept : CompositorKept :=
         ⟨h.reads.version, h.reads.animEpoch, L4Factoidal.Rendering.Animation.Compositor.key anim, eligible, snap⟩
       let h : Host := { h with anim := L4Factoidal.Rendering.Animation.noteAnimated anim ovs, compositor := some kept }
-      let h := if L4Factoidal.Rendering.Animation.wantsFrame (h.unheard anim) h.compositorBlock then h.askAnimationFrame else h
+      let h := if h.wantsFrameOf anim then h.askAnimationFrame else h
       let baseCarry := baseLeft.get
       let (final, finalLeft) :=
         if ovs.isEmpty then (base, baseLeft)
@@ -1220,24 +1492,21 @@ def Host.tickTimeline (h : Host) : Host :=
   let t := L4Factoidal.Rendering.Animation.Fix.ofInt (Int.ofNat h.loop.clock)
   if h.anim.now == t then h else { h with anim := { h.anim with now := t } }
 
-/-- The render composites the page's animations (`Animation.compositorEligible`): every
-one is a CSS animation or transition of `transform` or `opacity`, and no script listens for
-their events (an event that waits for no listener does not count: `Host.unheard`). -/
-def Host.compositorOn (h : Host) : Bool :=
-  L4Factoidal.Rendering.Animation.compositorEligible (h.unheard h.anim) h.compositorBlock
-
 /-- The timeline's catch-up on a page whose animations the render composites: no animation
 frame runs there, so a task (or a presentation) moves the timeline to the clock and makes
 the frame's update of the animations (`Animation.tick`: pending tasks, finished states,
-events). The events are sent to no listener there, that is, dropped (`Host.unheard`). When
-that leaves something for a frame (an act), a frame is asked for, as on any page. -/
+events). The events are sent to no listener there, that is, dropped (`Host.unheard`), and the
+animations that no script holds are settled (`Host.settleUnheld`: their acts are for nobody). When
+that leaves something for a frame (an act of a held animation), a frame is asked for, as on any
+page. -/
 def Host.catchUp (h : Host) : Host :=
   let t := L4Factoidal.Rendering.Animation.Fix.ofInt (Int.ofNat h.loop.clock)
   if h.anim.now == t then h else
   let dom := h.dom.dom
-  let anim := h.unheard (L4Factoidal.Rendering.Animation.tick { h.anim with now := t } (fun n => n < dom.size && dom.connected n))
+  let anim := h.settleUnheld
+    (h.unheard (L4Factoidal.Rendering.Animation.tick { h.anim with now := t } (fun n => n < dom.size && dom.connected n)))
   let h : Host := { h with anim }
-  if L4Factoidal.Rendering.Animation.wantsFrame anim h.compositorBlock then h.askAnimationFrame else h
+  if h.wantsFrameOf anim then h.askAnimationFrame else h
 
 /-- Kind: property. Says: on a page whose host composites and where no script listens for an
 animation or transition event, a catch-up that moves the timeline leaves no event to send (so
@@ -1252,8 +1521,8 @@ theorem Host.catchUp_events (h : Host) (hb : h.compositorBlock = false) :
   · refine .inr ?_
     split
     · simp only [Host.askAnimationFrame]
-      split <;> simp [Host.unheard_events h _ hb]
-    · simp [Host.unheard_events h _ hb]
+      split <;> simp [Host.settleUnheld_events, Host.unheard_events h _ hb]
+    · simp [Host.settleUnheld_events, Host.unheard_events h _ hb]
 
 /-- The compositor snapshot for a render, when it is of the page as it is: made by a
 measure of the current document version, with the same script changes of animations and
@@ -1265,6 +1534,28 @@ def Host.compositorSnapshot (h : Host) : Option L4Factoidal.Rendering.Animation.
   | some c =>
     if h.compositorOn && c.validFor h.reads.version h.reads.animEpoch h.anim then some c.snap.get else none
   | none => none
+
+/-- Why the render has no compositor snapshot for the page now (`Host.compositorSnapshot`), from the
+closed lists of `Host.compositorWhy` and `Host.snapshotWhy`; empty when it has one. The render
+names it when it lays out (`WebDocument.renderWhy`). -/
+def Host.frameWhy (h : Host) : String :=
+  if h.compositorOn then h.snapshotWhy else h.compositorWhy
+
+/-- Kind: definition check. Says: `frameWhy` is empty exactly when the render has a compositor
+snapshot of the page. Does not say: that a render with the snapshot makes no layout (a value that is
+not a paint slot changes the layout key: `WebDocument.renderWhy`). -/
+theorem Host.frameWhy_empty (h : Host) : (h.frameWhy == "") = h.compositorSnapshot.isSome := by
+  have hc := Host.compositorWhy_empty h
+  have hs := Host.snapshotWhy_empty h
+  unfold Host.frameWhy Host.compositorSnapshot
+  cases hon : h.compositorOn
+  · simp only [hon] at hc
+    cases h.compositor <;> simp [hc]
+  · simp only [if_true]
+    rw [hs]
+    cases h.compositor with
+    | none => simp
+    | some c => cases hv : c.validFor h.reads.version h.reads.animEpoch h.anim <;> simp [hv]
 
 /-- The timeline when a task starts: it moves with the clock only while no animation or
 transition runs. While one runs, the page has an animation frame asked for at each frame
@@ -1380,7 +1671,9 @@ def animOp (h : Host) (node op : Nat) (q : String) : Host × Except Int String :
       return false
     let wanted := fun (t : Nat) =>
       t < dom.size && dom.connected t && (if subtree then node == 0 || under t else t == node)
-    (h, .ok (L4Factoidal.Rendering.Animation.Api.listAnimations h.anim wanted))
+    let r := L4Factoidal.Rendering.Animation.Api.listAnimations h.anim wanted
+    -- (the animations given are held from now on: `Host.holdAnims`)
+    (h.holdAnims (idsOf r), .ok r)
   | 67 =>
     if q == "ask" then (h.askAnimationFrame, .ok "{}")
     else
@@ -1393,7 +1686,7 @@ def animOp (h : Host) (node op : Nat) (q : String) : Host × Except Int String :
         (ticked.anims[i]?).map (·.player) == (h.anim.anims[i]?).map (·.player)
       let (anim, r) := L4Factoidal.Rendering.Animation.Api.frameAnswer ticked
       let h := if same then { h with anim } else bump h anim
-      let h := if L4Factoidal.Rendering.Animation.wantsFrame anim h.compositorBlock then h.askAnimationFrame else h
+      let h := if h.wantsFrameOf anim then h.askAnimationFrame else h
       (h, .ok r)
   | 68 => (h, .ok (L4Factoidal.Rendering.Animation.Fix.format h.anim.now))
   | 69 => (h, .ok (L4Factoidal.Rendering.Animation.Api.animatableNames supports q))
