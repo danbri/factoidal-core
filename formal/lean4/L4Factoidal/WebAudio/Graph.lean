@@ -1326,12 +1326,342 @@ theorem path_rank {r : Array Nat} {es : List (NodeId × NodeId)} (h : rankedBy r
   | edge hm => exact he _ hm
   | step hm _ ih => exact Nat.lt_trans (he _ hm) ih
 
-/-- `order g`, with less work when the ranks of `depRanks` show that `g` has no cycle. -/
+/-! ## Cycle tests in one pass, for a graph with cycles (`onCycleFn`, `orderCyc`)
+
+`onCycle es v` is a search from `v` over lists, so a test of every vertex is one search for each
+vertex; and `mutedIds` made `mutedNodes` again for each node. For a graph with a cycle (a
+`DelayNode` in a feedback loop) `order` was the path of `orderFast`, and its cost grows faster than
+the square of the number of nodes.
+
+`onCycleFn es` gives the same answers as `onCycle es` (`onCycleFn_eq`) after one pass over the
+edges. That pass finds the strongly connected components (Kosaraju's algorithm over arrays,
+`sccPass`, not proved) and its result is checked:
+
+* ranks and marks (`rankCert`): every edge goes up in rank, or keeps its rank between two marked
+  vertices. Then a vertex that is not marked is on no cycle (`unmarked_no_cycle`).
+* for a marked vertex, a walk along edges to the root of its component and a walk back from the
+  root (`walks`, `walksBack`), with each edge looked up in a hash set of the edges. Then the
+  vertex is on a cycle (`walks_path`, `walksBack_path`).
+
+A marked vertex whose walks fail, and every vertex when the ranks fail the check, takes `onCycle`.
+`orderCyc` is `order` with these tests, the muted nodes found once (not once for each node) and
+Kahn's loop of `kahnSet`; `orderCyc_eq` proves it equal to `order`. -/
+
+section CycleCert
+
+variable {α : Type} [DecidableEq α] [Hashable α]
+
+/-- Every edge of `es` goes up in rank `r`, or keeps its rank and joins two vertices marked by
+`m`. -/
+def rankCert (r : α → Nat) (m : α → Bool) (es : List (α × α)) : Bool :=
+  es.all (fun e => decide (r e.1 < r e.2) || (m e.1 && m e.2 && decide (r e.1 ≤ r e.2)))
+
+omit [DecidableEq α] [Hashable α] in
+/-- Says: along a path, the rank of a `rankCert` does not go down. Does not say: that the ranks
+come from the components. -/
+theorem rankCert_path {r : α → Nat} {m : α → Bool} {es : List (α × α)}
+    (h : rankCert r m es = true) {a b : α} (p : Path es a b) : r a ≤ r b := by
+  have he : ∀ e ∈ es, r e.1 ≤ r e.2 := by
+    intro e he
+    have := List.all_eq_true.mp h e he
+    simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at this
+    rcases this with h1 | ⟨_, h1⟩ <;> omega
+  induction p with
+  | edge hm => exact he _ hm
+  | step hm _ ih => exact Nat.le_trans (he _ hm) ih
+
+omit [DecidableEq α] [Hashable α] in
+/-- Says: when the ranks and marks pass `rankCert`, a vertex that is not marked is on no cycle.
+Does not say: that a marked vertex is on a cycle. -/
+theorem unmarked_no_cycle {r : α → Nat} {m : α → Bool} {es : List (α × α)}
+    (h : rankCert r m es = true) {v : α} (hv : m v = false) : ¬ Path es v v := by
+  have hstrict : ∀ b, (v, b) ∈ es → r v < r b := by
+    intro b hb
+    have := List.all_eq_true.mp h _ hb
+    simpa [hv] using this
+  intro p
+  cases p with
+  | edge hm => exact Nat.lt_irrefl _ (hstrict _ hm)
+  | step hm p2 => exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (hstrict _ hm) (rankCert_path h p2))
+
+/-- From `a`, the steps to `nx a`, `nx (nx a)`, ..., at most `f` of them and at least one, each an
+edge for which `mem` answers true, reach `b`. -/
+def walks (mem : α × α → Bool) (nx : α → α) (b : α) : Nat → α → Bool
+  | 0, _ => false
+  | f + 1, a => mem (a, nx a) && (nx a == b || walks mem nx b f (nx a))
+
+/-- Back from `a`, the steps to `pv a`, `pv (pv a)`, ..., at most `f` of them and at least one,
+each from an edge for which `mem` answers true, reach `b`. -/
+def walksBack (mem : α × α → Bool) (pv : α → α) (b : α) : Nat → α → Bool
+  | 0, _ => false
+  | f + 1, a => mem (pv a, a) && (pv a == b || walksBack mem pv b f (pv a))
+
+omit [Hashable α] in
+/-- Says: a walk that `walks` accepts is a path of `es` from `a` to `b`, when every pair that `mem`
+accepts is an edge of `es`. -/
+theorem walks_path {mem : α × α → Bool} {es : List (α × α)} (hm : ∀ e, mem e = true → e ∈ es)
+    {nx : α → α} {b : α} : ∀ (f : Nat) (a : α), walks mem nx b f a = true → Path es a b := by
+  intro f
+  induction f with
+  | zero => intro a h; simp [walks] at h
+  | succ f ih =>
+    intro a h
+    simp only [walks, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+    obtain ⟨h1, h2⟩ := h
+    rcases h2 with h2 | h2
+    · rw [← h2]; exact Path.edge (hm _ h1)
+    · exact Path.step (hm _ h1) (ih _ h2)
+
+omit [Hashable α] in
+/-- Says: a walk back that `walksBack` accepts is a path of `es` from `b` to `a`, when every pair
+that `mem` accepts is an edge of `es`. -/
+theorem walksBack_path {mem : α × α → Bool} {es : List (α × α)} (hm : ∀ e, mem e = true → e ∈ es)
+    {pv : α → α} {b : α} : ∀ (f : Nat) (a : α), walksBack mem pv b f a = true → Path es b a := by
+  intro f
+  induction f with
+  | zero => intro a h; simp [walksBack] at h
+  | succ f ih =>
+    intro a h
+    simp only [walksBack, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+    obtain ⟨h1, h2⟩ := h
+    rcases h2 with h2 | h2
+    · rw [← h2]; exact Path.edge (hm _ h1)
+    · exact Path.trans (ih _ h2) (Path.edge (hm _ h1))
+
+/-- The strongly connected components of the graph on the vertices `0` to `n - 1` with successor
+lists `outs` and predecessor lists `ins` (Kosaraju's algorithm): a depth-first pass (a stack, not
+recursion) gives the finishing order; a breadth-first pass over the predecessors, from the
+vertices in the reverse of that order, gives the components in a topological order. For each
+vertex: its component, the first vertex found of its component (its root), and the vertex from
+which the second pass found it (the next vertex on a path to the root). Not proved: the result is
+checked (`rankCert`, `walks`) before it is used. -/
+def sccPass (n : Nat) (outs ins : Array (Array Nat)) : Array Nat × Array Nat × Array Nat := Id.run do
+  let total := outs.foldl (fun s a => s + a.size) 0
+  let mut visited : Array Bool := Array.replicate n false
+  let mut pos : Array Nat := Array.replicate n 0
+  let mut fin : Array Nat := Array.mkEmpty n
+  for s in [0:n] do
+    if !visited.getD s true then
+      visited := visited.set! s true
+      let mut stack : Array Nat := #[s]
+      -- each round takes one edge or finishes one vertex
+      for _ in [0:total + 2 * n + 1] do
+        match stack.back? with
+        | none => break
+        | some v =>
+          let os := outs.getD v #[]
+          let i := pos.getD v 0
+          if i < os.size then
+            pos := pos.set! v (i + 1)
+            let w := os.getD i 0
+            if !visited.getD w true then
+              visited := visited.set! w true
+              stack := stack.push w
+          else
+            fin := fin.push v
+            stack := stack.pop
+  let mut comp : Array Nat := Array.replicate n n
+  let mut root : Array Nat := Array.replicate n 0
+  let mut next : Array Nat := Array.replicate n 0
+  let mut c := 0
+  for k in [0:fin.size] do
+    let s := fin.getD (fin.size - 1 - k) 0
+    if comp.getD s 0 == n then
+      comp := comp.set! s c
+      root := root.set! s s
+      next := next.set! s s
+      let mut q : Array Nat := #[s]
+      let mut h := 0
+      for _ in [0:n + 1] do
+        if h < q.size then
+          let v := q.getD h 0
+          h := h + 1
+          for u in ins.getD v #[] do
+            if comp.getD u 0 == n then
+              comp := comp.set! u c
+              root := root.set! u s
+              next := next.set! u v
+              q := q.push u
+        else break
+      c := c + 1
+  return (comp, root, next)
+
+/-- The vertices of `es` by index (in order of first appearance) and the index of each. -/
+def vertexIndex (es : List (α × α)) : Std.HashMap α Nat × Array α :=
+  let add := fun (acc : Std.HashMap α Nat × Array α) (x : α) =>
+    if acc.1.contains x then acc else (acc.1.insert x acc.2.size, acc.2.push x)
+  es.foldl (fun acc e => add (add acc e.1) e.2) ({}, #[])
+
+/-- What the components of `es` claim, as functions on the vertices: rank (the component), mark
+(on a component of two or more vertices, or with an edge to itself), root of the component, the
+next vertex towards the root, and the vertex before on a path from the root. A vertex that is not
+in `es` has rank 0, no mark, and is its own root, next and previous vertex. -/
+structure CycleData (α : Type) where
+  r : α → Nat
+  m : α → Bool
+  rt : α → α
+  nx : α → α
+  pv : α → α
+
+/-- The components of `es` (`sccPass`) and, for each marked component, a breadth-first tree of
+successors from its root (`pv`); the root's `nx` is a successor in its component. Not proved. -/
+def cycleData (es : List (α × α)) : CycleData α := Id.run do
+  let (idx, verts) := vertexIndex es
+  let n := verts.size
+  let mut outs : Array (Array Nat) := Array.replicate n #[]
+  let mut ins : Array (Array Nat) := Array.replicate n #[]
+  let mut selfLoop : Array Bool := Array.replicate n false
+  for e in es do
+    let a := idx.getD e.1 0
+    let b := idx.getD e.2 0
+    outs := outs.modify a (·.push b)
+    ins := ins.modify b (·.push a)
+    if a == b then selfLoop := selfLoop.set! a true
+  let (comp, root, next0) := sccPass n outs ins
+  let mut size : Array Nat := Array.replicate (n + 1) 0
+  for i in [0:n] do
+    size := size.modify (comp.getD i n) (· + 1)
+  let mark : Array Bool := (Array.range n).map fun i =>
+    decide (2 ≤ size.getD (comp.getD i n) 0) || selfLoop.getD i false
+  let mut next := next0
+  let mut prev : Array Nat := Array.replicate n 0
+  let mut seen : Array Bool := Array.replicate n false
+  for s in [0:n] do
+    if root.getD s 0 == s && mark.getD s false then
+      let cs := comp.getD s n
+      if let some w := (outs.getD s #[]).find? (fun w => comp.getD w n == cs) then
+        next := next.set! s w
+      seen := seen.set! s true
+      let mut q : Array Nat := #[s]
+      let mut h := 0
+      for _ in [0:n + 1] do
+        if h < q.size then
+          let v := q.getD h 0
+          h := h + 1
+          for w in outs.getD v #[] do
+            if comp.getD w n == cs && !seen.getD w true then
+              seen := seen.set! w true
+              prev := prev.set! w v
+              q := q.push w
+        else break
+  let vertOf := fun (arr : Array Nat) (x : α) =>
+    match idx[x]? with
+    | some i => verts.getD (arr.getD i i) x
+    | none => x
+  return {
+    r := fun x => match idx[x]? with | some i => comp.getD i 0 | none => 0
+    m := fun x => match idx[x]? with | some i => mark.getD i false | none => false
+    rt := vertOf root
+    nx := vertOf next
+    pv := vertOf prev }
+
+omit [DecidableEq α] in
+theorem contains_ofList_mem [BEq α] [LawfulBEq α] {es : List (α × α)} {e : α × α}
+    (h : (Std.HashSet.ofList es).contains e = true) : e ∈ es := by
+  rw [Std.HashSet.contains_ofList] at h
+  exact List.contains_iff_mem.mp h
+
+/-- `onCycle es`, computed after one pass over the edges (see above). The pass is made once for
+`onCycleFn es`, so `let t := onCycleFn es` and then `t v` for each vertex `v`. -/
+def onCycleFn (es : List (α × α)) : α → Bool :=
+  let d := cycleData es
+  if rankCert d.r d.m es then
+    let hs : Std.HashSet (α × α) := Std.HashSet.ofList es
+    let fuel := es.length + 1
+    fun v =>
+      if d.m v then
+        if walks (fun e => hs.contains e) d.nx (d.rt v) fuel v &&
+            (v == d.rt v || walksBack (fun e => hs.contains e) d.pv (d.rt v) fuel v) then true
+        else onCycle es v
+      else false
+  else onCycle es
+
+/-- Says: `onCycleFn es` answers as `onCycle es` for every vertex. Does not say: when it is
+faster (only when the components pass the checks). -/
+theorem onCycleFn_eq (es : List (α × α)) : onCycleFn es = onCycle es := by
+  funext v
+  have hmem : ∀ e, (Std.HashSet.ofList es).contains e = true → e ∈ es :=
+    fun e h => contains_ofList_mem h
+  unfold onCycleFn
+  dsimp only
+  split
+  · rename_i hc
+    dsimp only
+    split
+    · rename_i _
+      split
+      · rename_i hw
+        symm
+        apply onCycle_iff.mpr
+        simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hw
+        obtain ⟨h1, h2⟩ := hw
+        have p1 := walks_path hmem _ _ h1
+        rcases h2 with h2 | h2
+        · rw [← h2] at p1
+          exact p1
+        · exact Path.trans p1 (walksBack_path hmem _ _ h2)
+      · rfl
+    · rename_i hm
+      symm
+      cases hoc : onCycle es v
+      · rfl
+      · exact absurd (onCycle_iff.mp hoc) (unmarked_no_cycle hc (by simpa using hm))
+  · rfl
+
+theorem onCycleFn_apply (es : List (α × α)) (v : α) : onCycleFn es v = onCycle es v := by
+  rw [onCycleFn_eq]
+
+end CycleCert
+
+/-- `stepEdges g` with the test for a cycle breaker given (`stepEdgesBy_eq`). -/
+def stepEdgesBy (g : Graph) (cd : NodeId → Bool) : List (Step × Step) :=
+  g.edges.map (fun e => (if cd e.src then .delayRead e.src else .node e.src,
+                         if cd e.dst then .delayWrite e.dst else .node e.dst)) ++
+  g.paramEdges.map (fun e => (if cd e.src then .delayRead e.src else .node e.src,
+                              if cd e.dst then .delayRead e.dst else .node e.dst))
+
+theorem stepEdgesBy_eq (g : Graph) : stepEdgesBy g (isCycleDelay g) = stepEdges g := by
+  simp [stepEdgesBy, stepEdges, srcStep, dstStep, paramDstStep]
+
+/-- `nodeSteps g` with the test for a cycle breaker given (`nodeStepsBy_eq`). -/
+def nodeStepsBy (g : Graph) (cd : NodeId → Bool) : List Step :=
+  (List.range g.kinds.size).flatMap
+    (fun i => if cd i then [Step.delayWrite i, Step.delayRead i] else [Step.node i])
+
+theorem nodeStepsBy_eq (g : Graph) : nodeStepsBy g (isCycleDelay g) = nodeSteps g := rfl
+
+/-- `order g` with the cycle tests of `onCycleFn`, each made once: for the cycle breakers, for the
+steps, and for the steps that are not muted. -/
+def orderCyc (g : Graph) : Order :=
+  let ocd := onCycleFn (depEdges g)
+  let cd := fun n => decide (g.kinds[n]? = some Kind.delay) && ocd n
+  let se := stepEdgesBy g cd
+  let ocs := onCycleFn se
+  let mn := (List.range g.kinds.size).filter (fun i => ocs (Step.node i))
+  let ocl := onCycleFn (liveEdges mn se)
+  let M := (List.range g.kinds.size).filter (fun i => ocs (Step.node i) || ocl (Step.delayRead i))
+  let es := liveEdges M se
+  let vs := liveVerts M (nodeStepsBy g cd)
+  { steps := kahnSet (predsOf es) vs.length vs [] {}, muted := M }
+
+/-- Says: `orderCyc g` is `order g`. Does not say: anything about the cost. -/
+theorem orderCyc_eq (g : Graph) : orderCyc g = order g := by
+  have hcd : (fun n => decide (g.kinds[n]? = some Kind.delay) && onCycle (depEdges g) n) =
+      isCycleDelay g := by
+    funext n; rfl
+  simp only [orderCyc, onCycleFn_eq, hcd, stepEdgesBy_eq, nodeStepsBy_eq]
+  simp only [order, mutedIds, mutedNodes]
+  rw [kahnSet_eq]
+  intro x
+  simp
+
+/-- `order g`, with less work: when the ranks of `depRanks` show that `g` has no cycle, no node is
+muted and the steps are Kahn's; otherwise `orderCyc`. -/
 def orderFast (g : Graph) : Order :=
   if rankedBy (depRanks g.kinds.size (depEdges g)) (depEdges g) then
     let vs := nodeSteps g
     { steps := kahnSet (predsOf (stepEdges g)) vs.length vs [] {}, muted := [] }
-  else order g
+  else orderCyc g
 
 /-- Says: `orderFast g` is `order g`. Does not say: when it is faster (only when the check of the
 ranks passes). -/
@@ -1352,7 +1682,7 @@ theorem orderFast_eq (g : Graph) : orderFast g = order g := by
     rw [kahnSet_eq]
     intro x
     simp
-  · rfl
+  · exact orderCyc_eq g
 
 /-! ## Tests -/
 
@@ -1590,6 +1920,44 @@ open Step Kind
   let es := (1,0,0,0) :: (List.range 40).flatMap (fun k => [(2 + 2 * k, 0, 3 + 2 * k, 0), (3 + 2 * k, 0, 1, 0)])
   let g := mk ks es
   orderFast g == order g && (orderFast g).steps.length == 82
+
+-- 32. `onCycleFn` answers as `onCycle` (the proof is `onCycleFn_eq`; these check that the
+-- certificate is accepted, so that the fast answers are the ones used): a cycle of three, a self
+-- loop, two components joined by one edge, a vertex outside the edges.
+def certAccepted (es : List (Nat × Nat)) : Bool :=
+  let d := cycleData es
+  rankCert d.r d.m es
+#guard [[(0, 1), (1, 2), (2, 0), (2, 3)], [(4, 4), (4, 5)], [(0, 1), (1, 0), (1, 2), (2, 3), (3, 2)],
+        [], [(0, 1), (1, 2)]].all fun es =>
+  certAccepted es && (List.range 7).all (fun v => onCycleFn es v == onCycle es v)
+-- the walks are accepted for every marked vertex: no answer comes from `onCycle`
+#guard
+  let es := [(0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (4, 3), (5, 5)]
+  let d := cycleData es
+  let hs : Std.HashSet (Nat × Nat) := Std.HashSet.ofList es
+  let ok := fun v => walks (fun e => hs.contains e) d.nx (d.rt v) (es.length + 1) v &&
+    (v == d.rt v || walksBack (fun e => hs.contains e) d.pv (d.rt v) (es.length + 1) v)
+  [0, 1, 2, 3, 4, 5].all (fun v => d.m v && ok v) && !d.m 6
+-- 33. `orderCyc` gives `order`'s value on graphs with cycles: a delay in a feedback loop, a cycle
+-- with no delay, a delay whose `delayTime` is fed from its own output, two delays feeding each
+-- other's `delayTime`.
+#guard [mk [gain, delay, destination, oscillator] [(3,0,0,0), (0,0,1,0), (1,0,0,0), (0,0,2,0)],
+        mk [gain, gain, destination, oscillator] [(3,0,0,0), (0,0,1,0), (1,0,0,0), (1,0,2,0)],
+        mk [gain, gain, gain, destination, oscillator]
+          [(0,0,1,0), (1,0,0,0), (1,0,2,0), (4,0,2,0), (2,0,3,0)],
+        mk [delay, gain, destination] [(0,0,1,0), (1,0,2,0)] [(1,0,0,0)],
+        mk [delay, delay, destination] [(0,0,2,0), (1,0,2,0)] [(0,0,1,0), (1,0,0,0)]].all
+  fun g => orderCyc g == order g && orderFast g == order g
+-- 34. A feedback echo for each of 20 voices (oscillator, gain, delay, feedback gain back to the
+-- delay) into a bus: 81 nodes, 20 cycles, nothing muted.
+#guard
+  let ks := [destination, gain] ++ (List.range 20).flatMap (fun _ => [oscillator, gain, delay, gain])
+  let es := (1,0,0,0) :: (List.range 20).flatMap (fun k =>
+    let b := 2 + 4 * k
+    [(b, 0, b + 1, 0), (b + 1, 0, b + 2, 0), (b + 2, 0, b + 3, 0), (b + 3, 0, b + 2, 0), (b + 2, 0, 1, 0)])
+  let g := mk ks es
+  let o := orderFast g
+  o == order g && o.muted == [] && o.steps.length == 102
 
 end Tests
 
