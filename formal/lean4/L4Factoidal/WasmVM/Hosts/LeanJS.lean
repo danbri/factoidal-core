@@ -613,8 +613,8 @@ chain 10,000 to 15,000 tests that way; the largest took 13 M steps (2026-11-13),
 still stops: after `checkpointRuns` budgets. -/
 def checkpointRuns : Nat := 8
 
-/-- The microtask checkpoint, with `checkpointRuns` budgets. -/
-def Session.runJobs (s : Session) : Session :=
+/-- The jobs of a microtask checkpoint, with `checkpointRuns` budgets. -/
+def Session.drainJobs (s : Session) : Session :=
   let budget := (s.heap.host.getD default).budget
   let s := s.setBudget (checkpointRuns * budget)
   let (s, o, v) := s.run fun h => let ((o, n), h) := JS.checkpoint h; ((o, .num (Float.ofNat n)), h)
@@ -624,6 +624,35 @@ def Session.runJobs (s : Session) : Session :=
   match failure o with
   | some m => s.fail m
   | none => s
+
+/-- The most unhandled rejections reported to the embedder (`errors`) at one checkpoint; the
+others still get their `unhandledrejection` event. -/
+def maxRejectionReports : Nat := 64
+
+/-- One promise of `notifyRejected`: its `unhandledrejection` event, and its report when no
+listener canceled it (at most `maxRejectionReports` at one checkpoint). -/
+def Session.rejectionStep (acc : Session × Nat) (x : Nat × JS.Value) : Session × Nat :=
+  let r := acc.1.api? "rejection" #[.obj x.1, x.2]
+  match r.2 with
+  | .str t => if acc.2 < maxRejectionReports then (r.1.fail (JS.Str.toHost t), acc.2 + 1) else (r.1, acc.2)
+  | _ => (r.1, acc.2)
+
+/-- HTML "notify about rejected promises" (section 8.1.5.7), after a checkpoint: for each promise
+rejected with no handler (`JS.takeRejected`), `unhandledrejection` at the window (the prelude's
+`rejection`); when no listener canceled it, the reason's string form goes in `errors`, as a
+browser reports it in its console. The listeners' jobs run in one more checkpoint; a promise they
+reject is reported after the next checkpoint. Not done: `rejectionhandled` (a handler added
+later) and the "outstanding rejected promises weak set". -/
+def Session.notifyRejected (s : Session) : Session :=
+  if s.heap.rejected.isEmpty then s else
+  let r := JS.takeRejected s.heap
+  let s := { s with heap := r.2 }
+  if r.1.isEmpty then s else (r.1.foldl Session.rejectionStep (s, 0)).1.drainJobs
+
+/-- The microtask checkpoint (HTML "perform a microtask checkpoint"): the jobs, then the
+notification about rejected promises. -/
+def Session.runJobs (s : Session) : Session :=
+  s.drainJobs.notifyRejected
 
 /-- Report a new error at the window: a SyntaxError (`isSyntax`) or a TypeError with `msg`
 (HTML "report an exception" of a module script's error to rethrow). -/
@@ -750,10 +779,36 @@ theorem Session.callbackOnly_trusted (s : Session) (cb : Nat) (target : Int) (ar
 
 /-- Isolation (microtasks). Says: the microtask checkpoint (every promise job of the
 page) leaves the trusted input state unchanged. Does not say: more than that. -/
-theorem Session.runJobs_trusted (s : Session) : s.runJobs.trusted = s.trusted := by
-  simp only [Session.runJobs]
+theorem Session.drainJobs_trusted (s : Session) : s.drainJobs.trusted = s.trusted := by
+  simp only [Session.drainJobs]
   repeat' split
   all_goals simp [Session.fail_trusted, Session.setBudget_trusted, Session.run_trusted]
+
+theorem Session.rejectionStep_trusted (acc : Session × Nat) (x : Nat × JS.Value) :
+    (Session.rejectionStep acc x).1.trusted = acc.1.trusted := by
+  unfold Session.rejectionStep
+  dsimp only
+  split
+  · split <;> simp [Session.fail_trusted, Session.api?_trusted]
+  · simp [Session.api?_trusted]
+
+theorem Session.notifyRejected_trusted (s : Session) : s.notifyRejected.trusted = s.trusted := by
+  have hf : ∀ (l : List (Nat × JS.Value)) (acc : Session × Nat),
+      (l.foldl Session.rejectionStep acc).1.trusted = acc.1.trusted := by
+    intro l
+    induction l with
+    | nil => intro acc; rfl
+    | cons x l ih => intro acc; rw [List.foldl_cons, ih, Session.rejectionStep_trusted]
+  unfold Session.notifyRejected
+  split
+  · rfl
+  · dsimp only
+    split
+    · rfl
+    · rw [Session.drainJobs_trusted, ← Array.foldl_toList, hf]
+
+theorem Session.runJobs_trusted (s : Session) : s.runJobs.trusted = s.trusted := by
+  simp only [Session.runJobs, Session.notifyRejected_trusted, Session.drainJobs_trusted]
 
 /-- Only the setter. Says: `setTrusted` gives exactly the state it is given, and changes
 nothing a script can read: the host, and so the DOM and the event loop, stay as they
@@ -823,7 +878,8 @@ def prepareSource (lim : Page.Limits := {}) : Except String Session := do
   if let some m := failure o then throw s!"prelude: {m}"
   let ((o, api), heap) := JS.callFunction heap f .undef #[nobj]
   if let some m := failure o then throw s!"prelude: {m}"
-  return { heap := { heap with jobs := #[], jobHead := 0 }, api, limits := lim }
+  -- a promise the prelude rejected is the prelude's, not the page's (`JS.takeRejected`)
+  return { heap := { heap with jobs := #[], jobHead := 0, rejected := #[] }, api, limits := lim }
 
 /-- The mark of the prelude a snapshot was made from (its text's hash). -/
 def preludeMark : String := toString (hash prelude)
@@ -845,7 +901,7 @@ def prepareWith (data : String) (lim : Page.Limits := {}) : Except String Sessio
   match extra with
   | #[api, .str mark] =>
     if mark != preludeMark then throw "snapshot: made from another prelude"
-    return { heap := { heap with steps := runBudget.toUInt64, jobs := #[], jobHead := 0 }, api, limits := lim }
+    return { heap := { heap with steps := runBudget.toUInt64, jobs := #[], jobHead := 0, rejected := #[] }, api, limits := lim }
   | _ => throw "snapshot: no prelude object"
 
 /-- The deepest nesting of JavaScript calls (`Heap.maxDepth`; deeper is a `RangeError`, as in

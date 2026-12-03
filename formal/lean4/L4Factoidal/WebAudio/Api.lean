@@ -54,7 +54,7 @@ of `WebApi.lean`; -28 to -30 are new.
     `OfflineContext.new`; answers the new context's id. An empty `length` is a context of length
     `null`: the length is `maxSamples / numberOfChannels` frames, which the page does not show. -23 for what the constructor refuses, and
     for `numberOfChannels * length` above 2^25 (a bound of this engine).
-  * 176 `createNode(ctx, kind, [option])`: `kind` is `gain`, `constantSource`, `stereoPanner`,
+  * 176 `createNode(ctx, kind, [option])`: `kind` is `gain`, `constantSource`, `stereoPanner`, `convolver`,
     `oscillator`, `biquadFilter`, `bufferSource`, `delay` (option: `maxDelayTime`, real),
     `channelSplitter` (option: `numberOfOutputs`), `channelMerger` (option: `numberOfInputs`).
     Answers `"ID NUMINPUTS NUMOUTPUTS NUMPARAMS"`. -23 `maxDelayTime` out of range; -28 splitter
@@ -88,7 +88,8 @@ of `WebApi.lean`; -28 to -30 are new.
     `channelInterpretation`. Channel rules: a count of 0 or above 32 is -23; a `ChannelMergerNode`,
     a `ChannelSplitterNode` and the offline destination refuse a change of count, mode or
     interpretation (-29, except where the value is the one it has); a `StereoPanner` count above
-    2 and the mode `max` are -23. An unknown name or enum value is -20.
+    2 and the mode `max` are -23, and so are they for a `ConvolverNode`. `normalize` ("0" or "1") of
+    a `ConvolverNode` takes effect at the next `buffer` set. An unknown name or enum value is -20.
   * 184 `setBuffer(ctx, node, mode, channels, length, sampleRate, data...)`: the `buffer` setter of
     an `AudioBufferSourceNode`. `mode` "" sets the buffer; "2" sets one of the given dimensions with
     no samples (the setter before `start()`: the samples come at `start()`); "1" acquires the
@@ -96,7 +97,10 @@ of `WebApi.lean`; -28 to -30 are new.
     buffer must have been set). `channels` "" sets null; `data` is `channels * length` binary32
     values, in one argument or in one argument for each channel (joined in order; none with mode
     "2"). -29 when a non-null buffer was set before; -20 when the byte count does not match;
-    -23 buffer values out of range (`AudioBuffer.create`).
+    -23 buffer values out of range (`AudioBuffer.create`). For a `ConvolverNode` it is the `buffer`
+    setter of that node (`Context.setConvolverBuffer`): `mode` is "", the samples are always sent,
+    the content is acquired at once; -23 for a channel count other than 1, 2 or 4 or a sample rate
+    other than the context's; a second non-null buffer is allowed.
   * 185 `setPeriodicWave(ctx, node, real, imag, disableNormalization)`: `setPeriodicWave` of an
     oscillator; `real` and `imag` are binary32 arrays or "-". -28, -20 as `createPeriodicWave`.
   * 186 `check(kind, args...)`: `kind` "buffer" (`channels`, `length`, `sampleRate`: the
@@ -493,6 +497,7 @@ def createNodeOp (s : State) (fs : Array ByteArray) : Except Int (State × ByteA
       | "gain" => lift c.createGain
       | "constantSource" => lift c.createConstantSource
       | "stereoPanner" => lift c.createStereoPanner
+      | "convolver" => lift c.createConvolver
       | "oscillator" => lift c.createOscillator
       | "biquadFilter" => lift c.createBiquadFilter
       | "bufferSource" => lift c.createBufferSource
@@ -655,12 +660,12 @@ def setChannelAttr (c : Context.OfflineContext) (id : Nat) (name : String) (v : 
     let n ← match v.toNat? with | some n => pure n | none => throw errType
     if fixed then (if n == nd.chan.count then pure c else throw errInvalidState)
     else if n == 0 || n > 32 then throw errNotSupported
-    else if k == .stereoPanner && n > 2 then throw errNotSupported
+    else if (k == .stereoPanner || k == .convolver) && n > 2 then throw errNotSupported
     else pure (withChan c id fun ch => { ch with count := n })
   | "channelCountMode" =>
     let m ← match modeOf v with | some m => pure m | none => throw errType
     if fixed then (if m == nd.chan.mode then pure c else throw errInvalidState)
-    else if k == .stereoPanner && m == .max then throw errNotSupported
+    else if (k == .stereoPanner || k == .convolver) && m == .max then throw errNotSupported
     else pure (withChan c id fun ch => { ch with mode := m })
   | _ =>
     let i ← match interpOf v with | some i => pure i | none => throw errType
@@ -685,6 +690,7 @@ def setAttrOp (s : State) (fs : Array ByteArray) : Except Int (State × ByteArra
           | none => throw errType
         | _ => throw errInvalidState
       | "loop" => lift (c.setLoop id (strArg fs 3 == "1"))
+      | "normalize" => lift (c.setConvolverNormalize id (strArg fs 3 == "1"))
       | "loopStart" => do lift (c.setLoopStart id (← f64Arg fs 3))
       | "loopEnd" => do lift (c.setLoopEnd id (← f64Arg fs 3))
       | "channelCount" | "channelCountMode" | "channelInterpretation" =>
@@ -721,9 +727,10 @@ def setBufferOp (s : State) (fs : Array ByteArray) : Except Int (State × ByteAr
     let mode := strArg fs 2
     let b ← bufferArgs fs 3 (mode == "2")
     -- mode "1": acquire the content (`Context.acquireBuffer`); the page sends it at `start()`
-    let c' ← match mode, b with
-      | "1", some buf => lift (c.acquireBuffer id buf)
-      | _, _ => lift (c.setBuffer id b)
+    let c' ← match nodeKind? c id, mode, b with
+      | some .convolver, _, _ => lift (c.setConvolverBuffer id b)
+      | _, "1", some buf => lift (c.acquireBuffer id buf)
+      | _, _, _ => lift (c.setBuffer id b)
     pure (c', ByteArray.empty)
 
 def waveOf (fs : Array ByteArray) (i : Nat) : Except Int Oscillator.PeriodicWave := do
@@ -1461,6 +1468,33 @@ private def bufRender (_ : Unit := ()) : Option State :=
 #guard (chain st0 [(176, [n 1, t "gain"])]).map
   (fun s => err s 184 [n 1, n 1, ByteArray.empty, n 1, n 4, d 44100.0, bufBytes]) == some errInvalidState
 
+-- A ConvolverNode: one input, one output, no parameter. The buffer source above into a convolver
+-- with the IR [1, 0.5] (normalize "0"): the convolution [0.5, 0, 0, 1.0625, 0.5] and then 0.
+#guard (ans st0 176 [n 1, t "convolver"]).toOption == some (t "1 1 1 0")
+private def convRender (_ : Unit := ()) : Option State :=
+  chain st0 [(176, [n 1, t "bufferSource"]), (176, [n 1, t "convolver"]),
+             (177, [n 1, n 1, n 0, n 2, n 0, n 0]), (177, [n 1, n 2, n 0, n 0, n 0, n 0]),
+             (183, [n 1, n 2, t "normalize", t "0"]),
+             (184, [n 1, n 2, ByteArray.empty, n 1, n 2, d 44100.0, f32le 1.0 ++ f32le 0.5]),
+             (184, [n 1, n 1, ByteArray.empty, n 1, n 4, d 44100.0, bufBytes]), (181, [n 1, n 1])]
+#guard ((convRender ()).bind fun s => (ans s 187 [n 1]).toOption.map fun r =>
+  (List.zip (samples r 6) [0.5, 0.0, 0.0, 1.0625, 0.5, 0.0]).all fun (x, y) => (x - y).abs < 1e-7) == some true
+-- The channel constraints: count 1 and 2, not 3; `clamped-max` and `explicit`, not `max`.
+#guard (chain st0 [(176, [n 1, t "convolver"])]).map
+  (fun s => (err s 183 [n 1, n 1, t "channelCount", t "1"], err s 183 [n 1, n 1, t "channelCount", t "3"],
+             err s 183 [n 1, n 1, t "channelCountMode", t "explicit"],
+             err s 183 [n 1, n 1, t "channelCountMode", t "max"])) == some (0, errNotSupported, 0, errNotSupported)
+-- The buffer: 3 channels and another sample rate are NotSupportedError; 4 channels, a second
+-- buffer and null are accepted.
+#guard (chain st0 [(176, [n 1, t "convolver"])]).map
+  (fun s => (err s 184 [n 1, n 1, ByteArray.empty, n 3, n 1, d 44100.0, f32le 1.0 ++ f32le 1.0 ++ f32le 1.0],
+             err s 184 [n 1, n 1, ByteArray.empty, n 1, n 1, d 48000.0, f32le 1.0],
+             err s 184 [n 1, n 1, ByteArray.empty, n 4, n 1, d 44100.0, f32le 1.0 ++ f32le 1.0 ++ f32le 1.0 ++ f32le 1.0])) ==
+  some (errNotSupported, errNotSupported, 0)
+#guard ((convRender ()).map fun s =>
+  (err s 184 [n 1, n 2, ByteArray.empty, n 1, n 1, d 44100.0, f32le 1.0], err s 184 [n 1, n 2, ByteArray.empty, ByteArray.empty])) ==
+  some (0, 0)
+
 -- Connect and disconnect.
 #guard (chain st0 [(176, [n 1, t "gain"])]).map
   (fun s => (err s 177 [n 1, n 1, n 1, n 0, n 0, n 0],      -- output 1 of a gain does not exist
@@ -1567,10 +1601,10 @@ private def sn (_ : Unit := ()) : ByteArray := f32le 0.0 ++ f32le 1.0
 #guard err st0 176 [n 1, t "delay", d 0.0] == errNotSupported
 #guard err st0 176 [n 1, t "delay", d 180.0] == errNotSupported
 #guard (ans st0 176 [n 1, t "delay", d 2.0]).toOption == some (t "1 1 1 1")
-#guard err st0 176 [n 1, t "convolver"] == errType
+#guard err st0 176 [n 1, t "waveShaper"] == errType
 
 -- A failed op leaves the state alone.
-#guard (op st0 176 #[n 1, t "convolver"]).1.contexts.size == 1
+#guard (op st0 176 #[n 1, t "waveShaper"]).1.contexts.size == 1
 #guard (op st0 175 #[n 2, n 10, d 44100.0]).1.next == 3
 #guard (op st0 175 #[n 0, n 10, d 44100.0]).1.next == 2
 
@@ -1702,7 +1736,7 @@ private def rtGraph (_ : Unit := ()) : Option State :=
 #guard ((rtGraph ()).map fun s => ((rtOf s 2).outbox.toList.map (·.1), s.realtime.contains 1)) ==
   some ([190, 176, 177, 181, 179], false)
 -- A failed op adds nothing; a query adds nothing; 186 and 189 are not sent.
-#guard ((rtGraph ()).map fun s => (op s 176 #[n 2, t "convolver"]).1.realtime[2]?.map (·.outbox.size)) ==
+#guard ((rtGraph ()).map fun s => (op s 176 #[n 2, t "waveShaper"]).1.realtime[2]?.map (·.outbox.size)) ==
   some (some 5)
 #guard ((rtGraph ()).map fun s => (op s 189 #[n 2]).1.realtime[2]?.map (·.outbox.size)) == some (some 5)
 #guard ((rtGraph ()).map fun s => (op s 180 #[n 2, n 1, n 0]).1.realtime[2]?.map (·.outbox.size)) ==
