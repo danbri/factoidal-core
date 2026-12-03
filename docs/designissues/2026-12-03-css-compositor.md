@@ -271,6 +271,29 @@ the branch library. Under the same load, main failed one time budget in one of t
 (`tick.late_over_early` 1.57 against 1.5); the counts (2 layouts, 2 whole-page ticks, 481
 paint-only ticks) are equal in all runs.
 
+Frame budget gate (`tools/frame-budget.py gate --instructions`, ident at 402x778, scale 3,
+240 frames), library of b5637a341 (this branch merged with `main` c02cd7651, which has the
+fast number conversion). Before: the same library with no compositor fields in the
+requests (as a host that does not composite):
+
+| Metric | Before | After |
+|---|---|---|
+| `presentationTurns` | 240 | 3 (target 2: expected failure kept) |
+| `turnsPerFrame` | 1.0 | 0.0125 (target 0.01: expected failure kept) |
+| `instructionsPerRenderCall` | 261,259,234 | 240,786,964 |
+| `instructionsPerPresentationTurn` | 697,842,432 | 702,119,904 |
+| `hotShare.toTextPrecise` | 5.24% | 0% (expected failure removed) |
+| `hotShare.WebPaint_slotKey` | 11.8% | 0.34% (expected failure removed) |
+| `hotShare.lean_byte_array_push` | 15.86% | 17.21% (same count, 41.44M; smaller total) |
+| `hotShare.lean::mpz::` | 1.12% | 1.51% (2.93M to 3.64M: the timing functions moved from the turn to the render) |
+
+`instructionsPerPresentationTurn` counts turns forced every 50 ms, which a host on an
+eligible page does not send. The ratchet (`ratchet --write`) lowered 6 limits and removed 2
+expected failures; the limits of the last two shares were raised to the measured values, as
+`main` did in 7696a11e3 when the render call became smaller. After that the gate gives 23
+checks: 11 pass, 0 fail, 12 expected failures, 0 stale. The same library gave the same values,
+pixels, host-rule results and Foafnaut test results as the branch library above.
+
 ## Next: evaluation on the GPU
 
 Not implemented. Owner question, 2026-12-03, verbatim: "Re animation is there anything you
@@ -341,4 +364,16 @@ python3 tools/ios/replay-frame-loop.py --lib MAIN.so --html PAGE --frames 60 --s
 ```
 
 The summary line on standard error gives frame, render and presentation medians; each
-frame's JSON line gives `presentationMs` (0 when no turn ran) and `nextWake`.
+frame's JSON line gives `presentationMs` (0 when no turn ran), `nextWake`,
+`nativeAnimation` and `compositorNextMs`.
+
+```sh
+# values at main's frame times: record main's per-frame lag, then replay behind it
+python3 tools/ios/replay-frame-loop.py --lib $L --html PAGE --frames 60 --step 50 --behind LAG.json --record new.json
+# pixels: add --points 201x437 --scale 1 --pixels DIR to both runs, then
+python3 tools/ios/replay-frame-loop.py --compare MAIN_DIR NEW_DIR
+# the host's drawing rule; exit 1 when a tick it does not draw would show other values
+python3 tools/ios/replay-frame-loop.py --lib $L --html tools/ios/fixtures/css-finite-animation.html --frames 60 --step 50 --host-rule phone
+# budgets
+python3 tools/frame-budget.py gate --lib $L --ir labs/demos/foafnaut/.build/web-render/ir --instructions
+```
