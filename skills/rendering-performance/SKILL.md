@@ -167,8 +167,8 @@ the function is called through Python `ctypes`. Symbols of the lab modules have 
    ([`docs/designissues/2026-12-02-audio-animation-clock.md`](../../docs/designissues/2026-12-02-audio-animation-clock.md)).
 6. **The device build is in the repository.** Build the phone engine only with `tools/ios/build-device.sh`:
    one set of flags, `-O3 -DNDEBUG -fwrapv -ffp-contract=off` for all C that Lean generates. A build with
-   `BUBBLEPOP_OPT` lower than `-O3` is a quick-check build; no speed number comes from it. Status: written on
-   Linux; not yet run on a Mac (item 6 of https://github.com/danbri/factoidal-core/issues/1381, frame path). Check: `python3 tools/ios/test_build_device.py`.
+   `BUBBLEPOP_OPT` lower than `-O3` is a quick-check build; no speed number comes from it. Status: the `runtime` and `libuv`
+   steps ran on a Mac on 2026-12-03; the other steps are not yet run on a Mac (item 6 of https://github.com/danbri/factoidal-core/issues/1381, frame path). Check: `python3 tools/ios/test_build_device.py`.
 7. **Heat and energy are part of the result.** Owner, 2026-12-03: "jank is never great but it really kills
    the mobile experience. Nobody will sit through animations if they seem to be slowing down the phone,
    making it run hot, use up their batteries". A frame that meets 16.7 ms and uses a full core still makes

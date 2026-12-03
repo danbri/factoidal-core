@@ -185,6 +185,14 @@ for unit in Hacl_Hash_SHA1 Hacl_Hash_SHA2 Hacl_Hash_SHA3 Hacl_HMAC Hacl_Hash_Bla
   HACL_SOURCES+=("$HACL/src/$unit.c")
 done
 for module in "${LAB_MODULES[@]}"; do SOURCES+=("$BUILD/ir/$module.c"); done
+# The C files that the native build compiles besides core-c-files.txt and ir/*.c, listed on EVERY run
+# (compile-commands.txt holds only the files that this run compiled): tools/ios/build-device.sh
+# reads it. One line each: kind, file, then -I words. kind `lean` is Lean C, `hand` is hand-written C.
+EXTRA_LIST="$BUILD/native-extra-c-files.txt"
+: > "$EXTRA_LIST"
+for module in "${NATIVE_HTTP_MODULES[@]}"; do printf 'lean\t%s\n' "$PROJECT/.lake/build/ir/${module//.//}.c" >> "$EXTRA_LIST"; done
+for source in "${HACL_SOURCES[@]}"; do printf 'hand\t%s\t-I\t%s\n' "$source" "$HACL/include" >> "$EXTRA_LIST"; done
+printf 'hand\t%s\n' "$LAB/web_http1_shim.c" "$LAB/web_render_shim.c" >> "$EXTRA_LIST"
 if [ "$MODE" = --source-only ]; then echo 'WEB_RENDER_SOURCE_RC=0'; exit 0; fi
 TOOLCHAIN=$(lean --print-prefix)
 # Public C entry points of web_render_shim.c, with the linker's leading underscores.

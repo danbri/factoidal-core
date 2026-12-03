@@ -7,7 +7,8 @@ available through `../build-probe.sh`.
 ## Build with one script
 
 `tools/ios/build-device.sh` builds every archive of the app from one set of
-compiler flags. Status: written on Linux; not yet run on a Mac. The Linux test
+compiler flags. Status: the `runtime` and `libuv` steps ran on a Mac on 2026-12-03.
+The other steps are written on Linux and not yet run on a Mac. The Linux test
 `python3 tools/ios/test_build_device.py` checks the flags and the incremental
 rule only. Tracking: https://github.com/danbri/factoidal-core/issues/1381
 (item 6) and https://github.com/danbri/factoidal-core/issues/1337.
@@ -29,14 +30,23 @@ newer than its source and the command line is the same as before):
   versions, for each variable below that is not set.
 - `core-c`: make the C of Init, Std and Std.Time from the toolchain sources.
 - `runtime`: compile the Lean runtime and mimalloc into `libleanrt.a`.
-- `libuv`: CMake cross build of `libuv.a` (not yet run on a Mac).
+- `libuv`: CMake cross build of `libuv.a`.
 - `core`: compile `liblean_core.a` and `liblean_time.a`.
-- `engine`: compile the engine C into `libweb_render.a`. It needs
-  `labs/demos/foafnaut/.build/web-render/compile-commands.txt` from
-  `labs/demos/foafnaut/build-web-render.sh --native` in the same checkout, or
-  a file given with `--compile-commands`.
-- `inputs`: run `prepare-inputs.sh` and write `build-info.json` (source commit,
-  toolchain, SDK, target, the flag list of each group, date, audio mode).
+- `engine`: compile the engine C into `libweb_render.a`. The source lists come from
+  files that `labs/demos/foafnaut/build-web-render.sh --native` writes in
+  `labs/demos/foafnaut/.build/web-render/` on every run: `core-c-files.txt` (Lean C of
+  the library), `ir/*.c` (Lean C of the lab; `WebRenderCLI.c` is left out because it
+  holds `main`) and `native-extra-c-files.txt` (hand-written C with its `-I` words, and
+  the HTTP Lean C). Use `--web-render-dir DIR` for another directory. The step prints
+  the three counts and fails when a listed file does not exist. `--compile-commands FILE`
+  is optional: it only adds `-I` and `-D` words to the hand-written C. Do not use
+  `compile-commands.txt` as the list: it holds only the files that the last native
+  build compiled.
+- `inputs`: fail when an object directory has a stamp that differs from the current
+  flags ("objects were built with other flags: run the steps again"). Then run
+  `prepare-inputs.sh` and write `build-info.json` (source commit, toolchain, SDK,
+  target, the flag list of each group, the flags in the stamps of the objects, date,
+  audio mode).
 - `app`: run `xcodebuild`. The signing team stays in your local Xcode settings.
 - `install`: `xcrun devicectl device install app` to the device in `BUBBLEPOP_DEVICE`.
 - `console SECONDS`: restart the app on the device and record its output. The

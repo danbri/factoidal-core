@@ -62,7 +62,7 @@ def is_cxx(w):
 def is_lean_c(w):
     """Lean-generated C: core-c, time-c, and engine files named Core_* in the synthetic list."""
     s = src_of(w)
-    return (not is_cxx(w)) and ("/core-c/" in s or "/time-c/" in s or os.path.basename(s).startswith("Core_"))
+    return (not is_cxx(w)) and ("/core-c/" in s or "/time-c/" in s or "/ir/" in s)
 
 
 def levels(w):
@@ -84,7 +84,7 @@ def bad_wrapv(cmds):
 
 
 def bad_heartbeat(cmds):
-    return [src_of(w) for w in cmds if os.path.basename(src_of(w)).startswith("Core_")
+    return [src_of(w) for w in cmds if "/ir/" in src_of(w)
             and not ("-include" in w and "-Dlean_inc_heartbeat=foafnaut_no_heartbeat" in w)]
 
 
@@ -93,20 +93,27 @@ def mutate_drop(cmds, word):
 
 
 def make_tree(root):
+    """Synthetic sources and the three lists that build-web-render.sh writes. Returns the list directory."""
     d = lambda *p: os.path.join(root, *p)
-    for sub in ("work/core-c", "work/time-c", "leansrc/runtime", "mi/src", "uv/include"):
+    for sub in ("work/core-c", "work/time-c", "leansrc/runtime", "mi/src", "uv/include",
+                "wr/ir", "proj/.lake/build/ir/L4Factoidal/A", "proj/.lake/build/ir/L4Factoidal/B",
+                "proj/.lake/build/ir/L4Factoidal/HTTP", "hand"):
         os.makedirs(d(sub), exist_ok=True)
-    for f in ("work/core-c/Init_A.c", "work/core-c/Std_Data_B.c", "work/time-c/Std_Time_C.c"):
+    files = ["work/core-c/Init_A.c", "work/core-c/Std_Data_B.c", "work/time-c/Std_Time_C.c",
+             "proj/.lake/build/ir/L4Factoidal/A/Foo.c", "proj/.lake/build/ir/L4Factoidal/B/Foo.c",
+             "proj/.lake/build/ir/L4Factoidal/HTTP/ClientH1.c",
+             "wr/ir/LabOne.c", "wr/ir/LabTwo.c", "wr/ir/WebRenderCLI.c",
+             "hand/Hacl_P256.c", "hand/audio_sink.c", "hand/web_render_shim.c"]
+    for f in files:
         open(d(f), "w").write("int x;\n")
-    cc = d("compile-commands.txt")
-    with open(cc, "w") as f:
-        f.write("leanc -O3 -DNDEBUG -include /other/lean_no_heartbeat.h "
-                "-Dlean_inc_heartbeat=foafnaut_no_heartbeat -c /src/ir/Core_Foo.c -o /o/Core_Foo.o\n")
-        f.write("leanc -O3 -DNDEBUG -fPIC -c /src/ir/Core_Bar.c -o /o/Core_Bar.o\n")
-        f.write("cc -O3 -DNDEBUG -fPIC -pthread -I /h/include -c /src/hacl/Hacl_P256.c -o /o/hacl_Hacl_P256.o\n")
-        f.write("cc -O3 -DNDEBUG -fPIC -pthread -c /src/ffi/audio_sink.c -o /o/hacl_audio_sink.o\n")
-        f.write("cc -O3 -DNDEBUG -fPIC -c /src/lab/web_render_shim.c -o /o/web_render_shim.o\n")
-    return cc
+    with open(d("wr/core-c-files.txt"), "w") as f:
+        f.write(d("proj/.lake/build/ir/L4Factoidal/A/Foo.c") + "\n" + d("proj/.lake/build/ir/L4Factoidal/B/Foo.c") + "\n")
+    with open(d("wr/native-extra-c-files.txt"), "w") as f:
+        f.write("lean\t%s\n" % d("proj/.lake/build/ir/L4Factoidal/HTTP/ClientH1.c"))
+        f.write("hand\t%s\t-I\t/hacl/include\n" % d("hand/Hacl_P256.c"))
+        f.write("hand\t%s\t-I\t/hacl/include\n" % d("hand/audio_sink.c"))
+        f.write("hand\t%s\n" % d("hand/web_render_shim.c"))
+    return d("wr")
 
 
 def env_for(root, extra=None):
@@ -120,11 +127,12 @@ def env_for(root, extra=None):
 
 def main():
     with tempfile.TemporaryDirectory() as root:
-        cc = make_tree(root)
+        wr = make_tree(root)
+        cc = ["--web-render-dir", wr]
         steps = ["runtime", "libuv", "core", "engine"]
         outs = {}
         for sdk in ("iphoneos", "iphonesimulator"):
-            rc, out, err = run(["--sdk", sdk, "--print-commands", "--compile-commands", cc] + steps,
+            rc, out, err = run(["--sdk", sdk, "--print-commands"] + cc + steps,
                                env_for(root))
             check("print-commands %s exits 0" % sdk, rc == 0, err)
             outs[sdk] = out
@@ -140,24 +148,24 @@ def main():
             check("(d) %s: target triple %s in every compile" % (sdk, want), not wrong, str(wrong))
             # heartbeat flags only on Lean C of the engine, not on hand-written C or the runtime
             extra = [src_of(w) for w in cmds if "-Dlean_inc_heartbeat=foafnaut_no_heartbeat" in w
-                     and not os.path.basename(src_of(w)).startswith("Core_")]
+                     and "/ir/" not in src_of(w)]
             check("(c) %s: no heartbeat flags outside the engine's Lean C" % sdk, not extra, str(extra))
 
         # (e) audio
         for mode in ("device", "none"):
-            rc, out, err = run(["--print-commands", "--compile-commands", cc, "--audio", mode, "engine"], env_for(root))
+            rc, out, err = run(["--print-commands"] + cc + ["--audio", mode, "engine"], env_for(root))
             with_def = [os.path.basename(src_of(w)) for w in compile_commands(out) if "-DL4_AUDIO_NO_DEVICE" in w]
             ok = with_def == (["audio_sink.c"] if mode == "none" else [])
             check("(e) --audio %s: -DL4_AUDIO_NO_DEVICE on %s" % (mode, with_def or "no file"), ok)
 
         # (f) quick check
-        rc, out, err = run(["--print-commands", "--compile-commands", cc, "runtime", "core", "engine"],
+        rc, out, err = run(["--print-commands"] + cc + ["runtime", "core", "engine"],
                            env_for(root, {"BUBBLEPOP_OPT": "-O1"}))
         cmds = compile_commands(out)
         check("(f) BUBBLEPOP_OPT=-O1: level -O1 and no -O3", not bad_opt(cmds, "-O1") and cmds, str(bad_opt(cmds, "-O1")))
         check("(f) quick-check line printed",
               "quick-check build: no speed number comes from it" in out + err)
-        rc, out, err = run(["--print-commands", "--compile-commands", cc, "core"], env_for(root))
+        rc, out, err = run(["--print-commands"] + cc + ["core"], env_for(root))
         check("(f) default build prints no quick-check line", "quick-check" not in out + err)
         rc, out, err = run(["--print-commands", "core"], env_for(root, {"BUBBLEPOP_OPT": "-O9"}))
         check("(f) a bad BUBBLEPOP_OPT is refused", rc != 0)
@@ -205,7 +213,7 @@ def main():
             os.environ.update(env_for(root, {"BUBBLEPOP_CC_OVERRIDE": "true", "BUBBLEPOP_LEAN_PREFIX": "/leanprefix"}))
             os.environ.update(extra)
             try:
-                ns = type("A", (), dict(sdk="iphoneos", print_commands=False, jobs=1, audio="none", compile_commands=None))
+                ns = type("A", (), dict(sdk="iphoneos", print_commands=False, jobs=1, audio="none", compile_commands=None, web_render_dir=None))
                 return lib.build_info(lib.Ctx(ns))
             finally:
                 os.environ.clear()
@@ -239,15 +247,9 @@ def main():
             f.write('#!/bin/sh\nout=""; src=""\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; -c) src="$2"; shift;; esac; shift; done\n'
                     'echo "$src" >> "%s"\necho object > "$out"\n' % log)
         os.chmod(fake, os.stat(fake).st_mode | stat.S_IXUSR)
-        srcdir = os.path.join(root, "csrc")
-        os.makedirs(srcdir)
-        names = ["Core_Foo.c", "Core_Bar.c", "web_render_shim.c"]
-        with open(os.path.join(root, "cc2.txt"), "w") as f:
-            for n in names:
-                open(os.path.join(srcdir, n), "w").write("int v;\n" * 3)
-                f.write("leanc -O3 -DNDEBUG -c %s -o /o/%s.o\n" % (os.path.join(srcdir, n), n[:-2]))
         inc_env = env_for(root, {"BUBBLEPOP_CC_OVERRIDE": fake, "BUBBLEPOP_LEAN_PREFIX": os.path.join(root, "leanprefix"),
                                  "BUBBLEPOP_WORK": os.path.join(root, "work2")})
+        srcdir = os.path.join(root, "hand")
 
         def compiled():
             try:
@@ -259,23 +261,99 @@ def main():
             before = compiled()
             e = dict(inc_env)
             e.update(extra or {})
-            rc, out, err = run(["--compile-commands", os.path.join(root, "cc2.txt"), "--jobs", "2", "engine"], e)
+            rc, out, err = run(cc + ["--jobs", "2", "engine"], e)
             return rc, compiled() - before, out + err
         rc, n1, o = engine()
-        check("(i) first run compiles all 3 files", rc == 0 and n1 == 3, "rc=%d n=%d %s" % (rc, n1, o))
+        check("(i) first run compiles all 8 files", rc == 0 and n1 == 8, "rc=%d n=%d %s" % (rc, n1, o))
         rc, n2, o = engine()
         check("(i) second run compiles 0 files", rc == 0 and n2 == 0, "rc=%d n=%d %s" % (rc, n2, o))
         later = time.time() + 30
-        os.utime(os.path.join(srcdir, "Core_Bar.c"), (later, later))
+        os.utime(os.path.join(srcdir, "audio_sink.c"), (later, later))
         rc, n3, o = engine()
         check("(i) a touched source compiles 1 file", rc == 0 and n3 == 1, "rc=%d n=%d %s" % (rc, n3, o))
         rc, n4, o = engine({"BUBBLEPOP_OPT": "-O1"})
-        check("(i) a changed flag set compiles all 3 files", rc == 0 and n4 == 3, "rc=%d n=%d %s" % (rc, n4, o))
+        check("(i) a changed flag set compiles all 8 files", rc == 0 and n4 == 8, "rc=%d n=%d %s" % (rc, n4, o))
         old = time.time() - 1000   # sources older than their objects again
-        for n in names:
+        for n in os.listdir(srcdir):
             os.utime(os.path.join(srcdir, n), (old, old))
+        for dirpath, _d, fs in os.walk(root):
+            for n in fs:
+                if n.endswith(".c"):
+                    os.utime(os.path.join(dirpath, n), (old, old))
         rc, n5, o = engine({"BUBBLEPOP_OPT": "-O1"})
         check("(i) then 0 again", rc == 0 and n5 == 0, "rc=%d n=%d" % (rc, n5))
+
+        # Engine source lists
+        rc, out, err = run(["--print-commands"] + cc + ["engine"], env_for(root))
+        cmds = compile_commands(out)
+        srcs = [src_of(w) for w in cmds]
+        objs = [w[w.index("-o") + 1] for w in cmds]
+        check("engine: counts printed (3 library, 2 lab, 3 hand-written)",
+              "engine sources: 3 Lean C of the library, 2 Lean C of the lab, 3 hand-written C" in out, out[:300])
+        check("engine: WebRenderCLI.c is left out", not any(x.endswith("WebRenderCLI.c") for x in srcs))
+        check("engine: modules with equal last names have different objects",
+              len(set(objs)) == len(objs) == 8 and any("Core_L4Factoidal_A_Foo.o" in o for o in objs)
+              and any("Core_L4Factoidal_B_Foo.o" in o for o in objs), str(objs))
+        check("engine: the -I words of the list reach the hand-written commands",
+              any(os.path.basename(src_of(w)) == "Hacl_P256.c" and "/hacl/include" in w for w in cmds))
+        # a native log with fewer lines than sources must not shrink the list
+        short = os.path.join(root, "short-log.txt")
+        open(short, "w").write("leanc -O3 -c /elsewhere/Core_X.c -o /o/Core_X.o\n")
+        rc, out2, err = run(["--print-commands"] + cc + ["--compile-commands", short, "engine"], env_for(root))
+        check("engine: a one-line native log does not shrink the source list",
+              rc == 0 and [src_of(w) for w in compile_commands(out2)] == srcs, err)
+        # a listed source that does not exist
+        os.rename(os.path.join(root, "wr", "ir", "LabTwo.c"), os.path.join(root, "wr", "ir", "LabTwo.c.off"))
+        with open(os.path.join(root, "wr", "core-c-files.txt"), "a") as f:
+            f.write(os.path.join(root, "proj", "gone.c") + "\n")
+        rc, out3, err = run(["--print-commands"] + cc + ["engine"], env_for(root))
+        check("engine: a listed source that does not exist fails with a message",
+              rc != 0 and "do not exist" in err and "gone.c" in err, err)
+        os.rename(os.path.join(root, "wr", "ir", "LabTwo.c.off"), os.path.join(root, "wr", "ir", "LabTwo.c"))
+        lines = open(os.path.join(root, "wr", "core-c-files.txt")).read().splitlines()[:-1]
+        open(os.path.join(root, "wr", "core-c-files.txt"), "w").write("\n".join(lines) + "\n")
+        os.rename(os.path.join(root, "wr", "native-extra-c-files.txt"), os.path.join(root, "wr", "x.txt"))
+        rc, out4, err = run(["--print-commands"] + cc + ["engine"], env_for(root))
+        check("engine: a missing list file fails with a message", rc != 0 and "native-extra-c-files.txt" in err, err)
+        os.rename(os.path.join(root, "wr", "x.txt"), os.path.join(root, "wr", "native-extra-c-files.txt"))
+
+        # stamps: the inputs check, in process, on the engine objects built in (i) with -O1
+        spec2 = importlib.util.spec_from_file_location("bdl2", os.path.join(HERE, "build_device_lib.py"))
+        lib2 = importlib.util.module_from_spec(spec2)
+        spec2.loader.exec_module(lib2)
+        saved = dict(os.environ)
+        try:
+            for k in list(os.environ):
+                if k.startswith("BUBBLEPOP_"):
+                    del os.environ[k]
+            os.environ.update(inc_env)
+            os.environ["BUBBLEPOP_OPT"] = "-O1"
+            ns = type("A", (), dict(sdk="iphoneos", print_commands=False, jobs=1, audio="device",
+                                    compile_commands=None, web_render_dir=wr))
+            ctx2 = lib2.Ctx(ns)
+            lib2.all_object_sets = lambda c, g: [(c.dirs["engine_obj"], lib2.engine_units(c, g))]
+            try:
+                lib2.check_stamps(ctx2)
+                same = True
+            except lib2.Fail as e:
+                same = str(e)
+            check("inputs check: objects built with the current flags pass", same is True, str(same))
+            os.environ["BUBBLEPOP_OPT"] = "-O3"
+            try:
+                lib2.check_stamps(lib2.Ctx(ns))
+                msg = ""
+            except lib2.Fail as e:
+                msg = str(e)
+            check("inputs check: objects built with other flags fail with the message",
+                  "objects were built with other flags: run the steps again" in msg, msg)
+            os.environ["BUBBLEPOP_OPT"] = "-O1"
+            info = lib2.build_info(lib2.Ctx(ns))
+            check("build-info: objectFlags read from the stamps (engine -O1)",
+                  "-O1" in info["objectFlags"]["engine"].get("leanC", []) and "-O3" not in info["objectFlags"]["engine"]["leanC"],
+                  str(info["objectFlags"]["engine"])[:200])
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
 
         # Mutations: each check must see the failure it looks for.
         cmds = compile_commands(outs["iphoneos"])

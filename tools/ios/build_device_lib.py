@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the Foafnaut engine for an iPhone (device or Simulator) from one set of flags.
 
-Run it through tools/ios/build-device.sh. Written on Linux; not yet run on a Mac.
+Run it through tools/ios/build-device.sh. The runtime and libuv steps ran on a Mac on 2026-12-03; the others are not yet run on a Mac.
 
 Every compiler flag of every step is defined in the function `flag_groups` below, and
 nowhere else. Every step is restartable and incremental: a C or C++ file is compiled again
@@ -19,7 +19,7 @@ Flags that the reference build adds to leanc: -O3 -DNDEBUG (taken; level may be 
 BUBBLEPOP_OPT), the heartbeat removal (taken for the engine's Lean C), -fwrapv (taken; leanc
 does not set it, Lake does not, but Lean's C relies on wrapping signed arithmetic, and the
 2026-12-02 device build without it was a defect).
-Flags left from the compile-commands of the native build: -pthread (part of libSystem on
+Flags left (for the words of an optional compile-commands.txt): -pthread (part of libSystem on
 Apple), -flto* (the link of the app does not use bitcode), -include and
 -Dlean_inc_heartbeat (replaced by the canonical pair below), -O*, -target, -isysroot.
 Flags of the runtime C++ are those of the 2026-12-02 reference script, with the level of
@@ -91,8 +91,8 @@ class Ctx:
         tmp = self.env.get("TMPDIR") or "/tmp"
         self.work = os.path.abspath(self.env.get("BUBBLEPOP_WORK") or
                                     os.path.join(tmp, "bubblepop-ios-build", self.sdk))
-        self.compile_commands = args.compile_commands or os.path.join(
-            LAB, ".build", "web-render", "compile-commands.txt")
+        self.web_render_dir = os.path.abspath(args.web_render_dir or os.path.join(LAB, ".build", "web-render"))
+        self.compile_commands = args.compile_commands   # optional: extra -I/-D words only
         self.override = self.env.get("BUBBLEPOP_CC_OVERRIDE")   # test-only hook
         d = lambda *p: os.path.join(self.work, *p)
         self.dirs = dict(src=d("src"), core_c=d("core-c"), time_c=d("time-c"),
@@ -205,22 +205,30 @@ def mtime(path):
     return os.stat(path).st_mtime
 
 
-def load_stamp(objdir):
+def read_stamp_file(objdir):
+    """The whole stamp: {"flags": flag groups of the last run, "objects": {object: digest}}."""
     try:
-        return json.load(open(os.path.join(objdir, "flags-stamp.json")))
+        data = json.load(open(os.path.join(objdir, "flags-stamp.json")))
+        if isinstance(data, dict) and isinstance(data.get("objects"), dict):
+            return data
     except (OSError, ValueError):
-        return {}
+        pass
+    return {"flags": {}, "objects": {}}
 
 
-def save_stamp(objdir, stamp):
+def load_stamp(objdir):
+    return read_stamp_file(objdir)["objects"]
+
+
+def save_stamp(objdir, stamp, flags):
     os.makedirs(objdir, exist_ok=True)
     tmp = os.path.join(objdir, "flags-stamp.json.tmp")
     with open(tmp, "w") as f:
-        json.dump(stamp, f, indent=0, sort_keys=True)
+        json.dump({"flags": flags, "objects": stamp}, f, indent=0, sort_keys=True)
     os.replace(tmp, os.path.join(objdir, "flags-stamp.json"))
 
 
-def compile_units(ctx, units, objdir, label):
+def compile_units(ctx, units, objdir, label, flags=None):
     """Compile the units that are out of date, largest source first. Return the object list."""
     if ctx.print_only:
         for u in units:
@@ -258,7 +266,7 @@ def compile_units(ctx, units, objdir, label):
     for k in list(stamp):
         if k not in names:
             del stamp[k]
-    save_stamp(objdir, stamp)
+    save_stamp(objdir, stamp, flags if flags is not None else flag_groups(ctx))
     if failed:
         raise Fail("%s: %d compile(s) failed: %s" % (label, len(failed), ", ".join(failed[:5])))
     return [u.obj for u in units]
@@ -450,7 +458,7 @@ def step_libuv(ctx):
     if ctx.env.get("BUBBLEPOP_LIBUV"):
         print("libuv: BUBBLEPOP_LIBUV is set (%s); step skipped" % ctx.env["BUBBLEPOP_LIBUV"])
         return
-    print("# libuv: NOT YET RUN ON A MAC (standard CMake cross build for iOS, written on Linux)")
+    print("# libuv: standard CMake cross build for iOS")
     b = ctx.dirs["uv_build"]
     cfl = "%s -DNDEBUG -ffp-contract=off" % ctx.opt
     run_cmd(ctx, ["cmake", "-S", ctx.libuv_src(), "-B", b, "-DCMAKE_SYSTEM_NAME=iOS",
@@ -482,47 +490,96 @@ def step_core(ctx):
         archive(ctx, objs, os.path.join(ctx.dirs["lib"], lib))
 
 
-def engine_units(ctx, groups):
-    if not os.path.exists(ctx.compile_commands):
-        raise Fail("%s not found: run labs/demos/foafnaut/build-web-render.sh --native in this checkout "
-                   "(or pass --compile-commands FILE)" % ctx.compile_commands)
-    units = []
-    seen = set()
-    drop_pairs = ("-c", "-o", "-include", "-target", "-isysroot")
-    drop_single = ("-pthread", "-fstack-clash-protection")
-    for line in open(ctx.compile_commands):
+def read_list(path, what):
+    if not os.path.isfile(path):
+        raise Fail("%s not found (%s): run labs/demos/foafnaut/build-web-render.sh --native "
+                   "in this checkout (it writes the list on every run), or give --web-render-dir" % (what, path))
+    return [l.rstrip("\n") for l in open(path) if l.strip()]
+
+
+def ir_object_name(path):
+    """Core_<path under .lake/build/ir with / as _>.o, so that equal last names do not clash."""
+    rel = path.split("/ir/", 1)[1] if "/ir/" in path else os.path.basename(path)
+    return "Core_" + rel.replace("/", "_")[:-2] + ".o"
+
+
+def extra_words(compile_commands):
+    """Optional: -I/-D words per source file from a native compile-commands.txt."""
+    out = {}
+    if not compile_commands or not os.path.exists(compile_commands):
+        return out
+    for line in open(compile_commands):
         words = shlex.split(line)
-        if not words:
+        if not words or "-c" not in words:
             continue
-        src = words[words.index("-c") + 1]
-        obj = os.path.join(ctx.dirs["engine_obj"], os.path.basename(words[words.index("-o") + 1]))
-        lean_c = (os.path.basename(words[0]) == "leanc"
-                  or any(w.startswith("-Dlean_inc_heartbeat=") for w in words))
         keep, skip = [], False
         for w in words[1:]:
             if skip:
                 skip = False
-            elif w in drop_pairs:
+            elif w in ("-c", "-o", "-include", "-target", "-isysroot"):
                 skip = True
-            elif (w.startswith("-O") or w.startswith("-flto") or w in drop_single
+            elif (w.startswith("-O") or w.startswith("-flto") or w in ("-pthread", "-fstack-clash-protection")
                   or w.startswith("-Dlean_inc_heartbeat=")):
                 continue
             else:
                 keep.append(w)
-        cmd = ctx.cc() + groups["leanC" if lean_c else "handWrittenC"]
-        if lean_c:
-            cmd += groups["heartbeat"]
+        out[os.path.basename(words[words.index("-c") + 1])] = keep
+    return out
+
+
+def engine_sources(ctx):
+    """The three source lists of the engine, from files that build-web-render.sh writes on every run.
+
+    Returns (lean_library, lean_lab, hand_written); each item is (source, object name, words).
+    """
+    wr = ctx.web_render_dir
+    lib = []
+    for path in read_list(os.path.join(wr, "core-c-files.txt"), "list of the library's C files"):
+        lib.append((path, ir_object_name(path), []))
+    lab = []
+    irdir = os.path.join(wr, "ir")
+    if not os.path.isdir(irdir):
+        raise Fail("%s not found: run labs/demos/foafnaut/build-web-render.sh --native" % irdir)
+    for n in sorted(os.listdir(irdir)):
+        if n.endswith(".c") and n != "WebRenderCLI.c":   # WebRenderCLI.c holds main
+            lab.append((os.path.join(irdir, n), n[:-2] + ".o", []))
+    hand = []
+    for line in read_list(os.path.join(wr, "native-extra-c-files.txt"), "list of the hand-written C files"):
+        f = line.split("\t")
+        if f[0] == "lean":
+            lib.append((f[1], ir_object_name(f[1]), []))
+        elif f[0] == "hand":
+            hand.append((f[1], "hacl_" + os.path.basename(f[1])[:-2] + ".o", f[2:]))
+        else:
+            raise Fail("native-extra-c-files.txt: unknown kind %r" % f[0])
+    missing = [x[0] for x in lib + lab + hand if not os.path.isfile(x[0])]
+    if missing:
+        raise Fail("%d listed source file(s) do not exist, first: %s (build the sources again with "
+                   "build-web-render.sh --native)" % (len(missing), missing[0]))
+    names = [x[1] for x in lib + lab + hand]
+    dup = sorted(set(n for n in names if names.count(n) > 1))
+    if dup:
+        raise Fail("object name used twice: %s" % dup[0])
+    return lib, lab, hand
+
+
+def engine_units(ctx, groups):
+    lib, lab, hand = engine_sources(ctx)
+    print("engine sources: %d Lean C of the library, %d Lean C of the lab, %d hand-written C"
+          % (len(lib), len(lab), len(hand)))
+    extra = extra_words(ctx.compile_commands)
+    od = ctx.dirs["engine_obj"]
+    units = []
+    for src, name, _ in lib + lab:
+        obj = os.path.join(od, name)
+        units.append(Unit(src, obj, ctx.cc() + groups["leanC"] + groups["heartbeat"] + ["-c", src, "-o", obj]))
+    for src, name, words in hand:
+        obj = os.path.join(od, name)
+        cmd = ctx.cc() + groups["handWrittenC"]
         if os.path.basename(src) == "audio_sink.c" and ctx.audio == "none":
             cmd += groups["audioNoDevice"]
-        cmd += keep + ["-c", src, "-o", obj]
-        seen.add(os.path.basename(src))
+        cmd += words + extra.get(os.path.basename(src), []) + ["-c", src, "-o", obj]
         units.append(Unit(src, obj, cmd))
-    # The C entry points of the engine (web_session_new and others) are in this shim; the
-    # compile log of the native build does not list it.
-    shim = os.path.join(LAB, "web_render_shim.c")
-    if "web_render_shim.c" not in seen:
-        obj = os.path.join(ctx.dirs["engine_obj"], "web_render_shim.o")
-        units.append(Unit(shim, obj, ctx.cc() + groups["handWrittenC"] + ["-c", shim, "-o", obj]))
     return units
 
 
@@ -561,12 +618,36 @@ def build_info(ctx):
         "cstrToNatFast": ctx.cstr_fast,
         "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "flags": {k: v for k, v in groups.items()},
-        "note": "Flags of the engine C are the listed groups plus the include and define words "
-                "of each command of the native build's compile-commands.txt.",
+        # What the objects were built with, read from the stamps beside the objects.
+        "objectFlags": {name: read_stamp_file(ctx.dirs[key])["flags"]
+                        for name, key in (("runtime", "rt_obj"), ("core", "core_obj"),
+                                          ("time", "time_obj"), ("engine", "engine_obj"))},
+        "note": "Engine hand-written C also has the -I words of native-extra-c-files.txt.",
     }
 
 
+def all_object_sets(ctx, groups):
+    """(object directory, units) of every compile step, as the steps would run them now."""
+    sets = [(ctx.dirs["rt_obj"], runtime_units(ctx, groups))]
+    for cdir, odir in (("core_c", "core_obj"), ("time_c", "time_obj")):
+        sets.append((ctx.dirs[odir], c_units(ctx, list_c(ctx, ctx.dirs[cdir]), ctx.dirs[odir], groups)))
+    sets.append((ctx.dirs["engine_obj"], engine_units(ctx, groups)))
+    return sets
+
+
+def check_stamps(ctx):
+    """Fail when an object directory holds an object built with other flags than the current ones."""
+    for objdir, units in all_object_sets(ctx, flag_groups(ctx)):
+        stamp = load_stamp(objdir)
+        bad = [u.src for u in units if stamp.get(os.path.basename(u.obj)) != u.digest()]
+        if bad:
+            raise Fail("objects were built with other flags: run the steps again "
+                       "(%s: %d of %d objects, first source: %s)" % (objdir, len(bad), len(units), bad[0]))
+
+
 def step_inputs(ctx):
+    if not ctx.print_only:
+        check_stamps(ctx)
     out = ctx.dirs["inputs"]
     lib = ctx.dirs["lib"]
     env = dict(os.environ)
@@ -659,6 +740,7 @@ def main(argv):
     p.add_argument("--jobs", type=int, default=None)
     p.add_argument("--audio", default="device", choices=["device", "none"])
     p.add_argument("--compile-commands", default=None)
+    p.add_argument("--web-render-dir", default=None)
     p.add_argument("steps", nargs="+")
     args = p.parse_args(argv)
     if args.jobs is None:

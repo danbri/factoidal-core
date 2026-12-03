@@ -10,7 +10,7 @@
 # the command line is the same as the recorded one.
 #
 # This file only starts tools/ios/build_device_lib.py, which holds every flag (function
-# `flag_groups`) and every step. Python 3 is /usr/bin/python3 on macOS. Written on Linux; not
+# `flag_groups`) and every step. Python 3 is /usr/bin/python3 on macOS. Steps runtime and libuv ran on a Mac; the others are not
 # yet run on a Mac. Environment variables: see tools/ios/signing/README.md.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
