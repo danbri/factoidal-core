@@ -1420,6 +1420,25 @@ mechanisms for page trust."
   audio output?" (`labs/demos/foafnaut/LabHygiene.lean`: formal `extern` 32 to 38 and `opaque` 1
   to 2, the six C functions of `formal/lean4/ffi/audio_sink.c` and its handle type).
 
+### Our own app: audio with no tap; state labels use a colon (owner, 2026-12-03)
+
+Owner, 2026-12-03, verbatim, on the iPhone app that shows the Foafnaut ident page in
+BubblePopView: "we are in an app not a browser showing untrusted web content and it is our browser
+engine, so we can suspend the rule about needing a touch or click before audio engages."
+
+- An app of ours that shows our own bundled page (not web content from another origin) sends
+  `dangerouslyPermitAudio: true` on the script session start (`Risk.audioWithoutActivation`), and
+  prints the warning at start. The page starts its `AudioContext` at load. A host that shows web
+  content keeps the autoplay rule of 2026-11-26.
+- Coordinator's reading, not the owner's words: the decision is for bundled pages of our own apps.
+  A BubblePopView that loads a page from the network keeps the rule until the owner says otherwise.
+
+Owner, same day, verbatim: "never write \"sound on\" (ambiguous wrt state vs action); when a
+state write \"sound: on\" (or off)."
+
+- A label that shows a state has the form `name: value` ("Sound: on", "Sound: off"). A label
+  without the colon reads as an action. This applies to pages, Settings, the Hub and CLI text.
+
 ### Formal-verification batch approved; claims register first (owner, 2026-11-27)
 
 Owner, 2026-11-27, verbatim: "file them all!", then "Approve, start P1", then "keep working on
