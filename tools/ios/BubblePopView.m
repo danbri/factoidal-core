@@ -1,10 +1,12 @@
 #import "BubblePopView.h"
 #import <QuartzCore/CAMetalLayer.h>
+#import <QuartzCore/QuartzCore.h>
 #import <Metal/Metal.h>
 #import <AVFoundation/AVFoundation.h>
 #import <math.h>
 #import <stdio.h>
 #import <stdlib.h>
+#import <sys/resource.h>
 
 typedef struct ViewHost ViewHost;
 extern ViewHost *bpk_view_create(void);
@@ -13,6 +15,10 @@ extern void bpk_view_presented(ViewHost *);
 extern uint64_t bpk_view_elapsed(const ViewHost *);
 extern int32_t bpk_view_render(ViewHost *, void *, const char *, const char *, uint32_t, uint32_t, uint8_t *);
 extern char *bpk_view_query(const ViewHost *, const char *, const char *, uint32_t, uint32_t);
+// The time split of the last bpk_view_render call (view-host/src/lib.rs): engine, decode, plan,
+// upload, acquire, encode, submit, present (ms), dataBytes, tileBytes, gpuPass (ms, or -1).
+// Returns the count written.
+extern uint32_t bpk_view_timing(const ViewHost *, double *, uint32_t);
 extern void web_render_free(void *);
 // Lean runtime (src/runtime/thread.cpp): the stack size of each new Lean thread. The default on
 // 64-bit systems is 1 GB, which iOS refuses ("failed to create thread" when the page's
@@ -29,6 +35,25 @@ static const NSUInteger kBubblePopStepsPerMs = 7000;
 
 // A presentation turn that takes longer than this gets one line on standard error.
 static const double kSlowTurnMs = 100.0;
+
+// Display rate of the frame loop (CADisplayLink preferredFrameRateRange, in Hz). The owner's target
+// is 60 to 90 Hz, and heat and battery matter, so the preferred rate is 60. A rate above 60 on a
+// ProMotion iPhone also needs CADisableMinimumFrameDurationOnPhone in Info.plist.
+static const float kDisplayMinimumHz = 30;
+static const float kDisplayMaximumHz = 120;
+static const float kDisplayPreferredHz = 60;
+
+// bpk_view_timing gives kSplitStages stage times in milliseconds, then two byte counts, then the
+// GPU time of the render pass, then four counts of the GPU pass timer. kSplitValues is the size of
+// the buffer; it is larger than the 15 values of today.
+enum { kSplitStages = 8, kSplitValues = 16 };
+enum { kSplitGpuPass = kSplitStages + 2, kSplitGpuCounts = kSplitStages + 3, kGpuCounts = 4 };
+
+// Test option: the launch argument -BubblePopRenderScale 1, 2 or 3 (read through NSUserDefaults)
+// sets the scale of the drawable in place of the screen's own scale. The page keeps its CSS size
+// and gets a smaller device pixel ratio, so the GPU has fewer pixels to draw. It is for an A/B test
+// of the GPU limit; a speed number from a scaled run is not a number of the release build.
+static NSString *const kRenderScaleKey = @"BubblePopRenderScale";
 
 @implementation BubblePopView {
     ViewHost *_host;
@@ -49,6 +74,34 @@ static const double kSlowTurnMs = 100.0;
     int _statCount;
     double _statPresentMs;
     double _statRenderMs;
+    double _statCpuStartMs;
+    int _statTicks;
+    int _statRenders;
+    int _statTurns;
+    int _statSkipped;
+    double _statSplitMs[kSplitStages];
+    double _statDataBytes;
+    double _statTileBytes;
+    double _statGpuPassMs;
+    double _statGpuCounts[kGpuCounts];
+    // The scale of the drawable (renderScale) at the last drawFrame.
+    CGFloat _lastScale;
+    BOOL _reportedScale;
+    double _statTickMs[512];
+    int _statTickCount;
+    CFTimeInterval _lastTickTimestamp;
+    // Idle time: the frame loop has no display link. 0 while the loop runs.
+    CFTimeInterval _idleStart;
+    double _idleCpuStartMs;
+    // Inputs of the last render call, for the rule "no work when nothing changes" (drawFrame).
+    BOOL _needsRender;
+    BOOL _turnThisTick;
+    BOOL _lastRenderOK;
+    uint8_t _lastNativeAnimation;
+    uint32_t _lastWidth;
+    uint32_t _lastHeight;
+    NSArray *_lastAnimated;
+    NSArray *_lastCommands;
     // The touch that is down, as a WebDriver pointer input source of the page (Lean does the hit
     // test and decides user activation: WebScripts.performInput).
     BOOL _pointerDown;
@@ -120,6 +173,7 @@ static void prepareAudio(void) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    _needsRender = YES;
     [self drawFrame];
 }
 
@@ -142,6 +196,7 @@ static NSString *jsonString(NSDictionary *request) {
 
 /// The fields of a script turn that the frame loop keeps (an `actions` turn as for a presentation turn).
 - (void)takeTurn:(NSDictionary *)turn {
+    _needsRender = YES;
     if (!turn) return;
     _scriptWake = [turn[@"nextWake"] isKindOfClass:NSNumber.class] ? turn[@"nextWake"] : nil;
     if ([turn[@"clock"] isKindOfClass:NSNumber.class]) _scriptClock = [turn[@"clock"] unsignedLongLongValue];
@@ -164,7 +219,7 @@ static NSString *jsonString(NSDictionary *request) {
         return;
     }
     CFTimeInterval begin = CACurrentMediaTime();
-    CGFloat scale = self.window.screen.nativeScale;
+    CGFloat scale = [self renderScale];
     uint32_t width = (uint32_t)ceil(self.bounds.size.width * scale);
     uint32_t height = (uint32_t)ceil(self.bounds.size.height * scale);
     NSMutableArray *actions = [NSMutableArray arrayWithObject:@{@"type": @"pointerMove",
@@ -272,13 +327,33 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
         NSString *text = jsonString(line);
         if (text) fprintf(stderr, "%s\n", text.UTF8String);
     }
+    _statTurns++;
+    _turnThisTick = YES;
     [self takeTurn:turn];
+}
+
+/// The scale of the drawable in pixels per point: the launch argument BubblePopRenderScale when it
+/// is 1, 2 or 3, else the screen's nativeScale. The first call with a window prints one line
+/// {"bubblepopRenderScale":{"requested":r,"screen":s,"used":u}} (with "ignored":true when the
+/// argument has another value than 0, 1, 2 or 3).
+- (CGFloat)renderScale {
+    CGFloat screen = self.window.screen.nativeScale;
+    double requested = [NSUserDefaults.standardUserDefaults doubleForKey:kRenderScaleKey];
+    BOOL valid = requested == 1 || requested == 2 || requested == 3;
+    CGFloat used = valid ? (CGFloat)requested : screen;
+    if (!_reportedScale && self.window) {
+        _reportedScale = YES;
+        fprintf(stderr, "{\"bubblepopRenderScale\":{\"requested\":%.2f,\"screen\":%.2f,\"used\":%.2f%s}}\n",
+            requested, screen, used, (!valid && requested != 0) ? ",\"ignored\":true" : "");
+    }
+    return used;
 }
 
 - (void)drawFrame {
     CGSize bounds = self.bounds.size;
     if (!_host || !self.window || bounds.width < 1 || bounds.height < 1) return;
-    CGFloat scale = self.window.screen.nativeScale;
+    CGFloat scale = [self renderScale];
+    _lastScale = scale;
     self.contentScaleFactor = scale;
     CAMetalLayer *metal = (CAMetalLayer *)self.layer;
     metal.contentsScale = scale;
@@ -297,10 +372,21 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
             w.top, w.left, w.bottom, w.right, scale, self.userInteractionEnabled);
     }
     metal.drawableSize = CGSizeMake(width, height);
+    _turnThisTick = NO;
     uint64_t time = bpk_view_elapsed(_host);
     CFTimeInterval frameStart = CACurrentMediaTime();
     [self updatePresentationAt:time width:width height:height zoomUnit:zoomUnit];
     CFTimeInterval presented = CACurrentMediaTime();
+    // No work when nothing changes: the last render call presented its frame and said that nothing
+    // animates natively, and no turn, touch, layout or size change has come since. The tick makes
+    // no engine call and no GPU submit.
+    if (!_needsRender && !_turnThisTick && _lastRenderOK && !_lastNativeAnimation &&
+        _lastWidth == width && _lastHeight == height &&
+        _lastAnimated == _animated && _lastCommands == _commands) {
+        _statSkipped++;
+        [self flushRecordAt:presented width:width height:height];
+        return;
+    }
     NSMutableDictionary *request = [@{@"cpu": @NO, @"nativeAnimation": @YES,
         @"animationTime": @(time), @"checks": @NO, @"zoomUnit": @(zoomUnit)} mutableCopy];
     if (_animated) request[@"animated"] = _animated;
@@ -315,17 +401,29 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
         _reportedRenderError = nil;
         bpk_view_presented(_host);
     }
+    _needsRender = NO;
+    _lastRenderOK = result > 0;
+    _lastNativeAnimation = nativeAnimation;
+    _lastWidth = width;
+    _lastHeight = height;
+    _lastAnimated = _animated;
+    _lastCommands = _commands;
     if (!_snapshotTaken && time > 3000) {
         _snapshotTaken = YES;
         [self writeSnapshot];
     }
     BOOL animating = nativeAnimation || _scriptWake != nil;
     if (animating && !_displayLink) {
+        [self endIdle];
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayFrame:)];
+        _displayLink.preferredFrameRateRange =
+            CAFrameRateRangeMake(kDisplayMinimumHz, kDisplayMaximumHz, kDisplayPreferredHz);
+        _lastTickTimestamp = 0;
         [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     } else if (!animating) {
         [_displayLink invalidate];
         _displayLink = nil;
+        [self beginIdle];
     }
 }
 
@@ -334,33 +432,176 @@ static int compareDoubles(const void *a, const void *b) {
     return x < y ? -1 : x > y;
 }
 
-/// Adds one frame to the record and prints the record once a second:
-/// {"bubblepopFrames":n,"seconds":s,"fps":f,"frameMsMedian":m,"frameMsMax":x,
-///  "presentationMsMean":p,"renderMsMean":r,"animated":a,"width":w,"height":h}.
-/// frameMs is the engine and GPU work of drawFrame, from the presentation turn to
-/// the end of the render call; it does not include the wait for the next display tick.
+/// CPU time of the process (user plus system), in milliseconds.
+static double processCpuMs(void) {
+    struct rusage usage;
+    if (getrusage(RUSAGE_SELF, &usage) != 0) return 0;
+    return (double)(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) * 1000.0 +
+        (double)(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1000.0;
+}
+
+static const char *thermalName(void) {
+    switch (NSProcessInfo.processInfo.thermalState) {
+        case NSProcessInfoThermalStateNominal: return "nominal";
+        case NSProcessInfoThermalStateFair: return "fair";
+        case NSProcessInfoThermalStateSerious: return "serious";
+        case NSProcessInfoThermalStateCritical: return "critical";
+    }
+    return "unknown";
+}
+
+/// Sorts `values` and gives the middle one; 0 when there is none.
+static double median(double *values, int count) {
+    if (count <= 0) return 0;
+    qsort(values, (size_t)count, sizeof(double), compareDoubles);
+    return values[count / 2];
+}
+
+/// Opens a record period at `now` when none is open.
+- (void)beginPeriodIfNeededAt:(CFTimeInterval)now {
+    if (_statStart != 0) return;
+    _statStart = now;
+    _statCpuStartMs = processCpuMs();
+}
+
+/// Clears the counters of the record period. The next tick or frame opens a new period.
+- (void)resetPeriod {
+    _statStart = 0;
+    _statCount = 0;
+    _statPresentMs = 0;
+    _statRenderMs = 0;
+    _statTicks = 0;
+    _statRenders = 0;
+    _statTurns = 0;
+    _statSkipped = 0;
+    for (int i = 0; i < kSplitStages; i++) _statSplitMs[i] = 0;
+    _statTickCount = 0;
+}
+
+/// Adds one render call to the record (its frame time, and the time split from bpk_view_timing),
+/// then prints the record when its period is 1 s or longer. frameMs is the engine and GPU work of
+/// drawFrame, from the presentation turn to the end of the render call; it does not include the
+/// wait for the next display tick.
 - (void)recordFrameFrom:(CFTimeInterval)start presented:(CFTimeInterval)presented
                   width:(uint32_t)width height:(uint32_t)height {
     CFTimeInterval end = CACurrentMediaTime();
-    if (_statCount == 0 && _statStart == 0) _statStart = start;
+    [self beginPeriodIfNeededAt:start];
     if (_statCount < 512) _statFrameMs[_statCount++] = (end - start) * 1000.0;
     _statPresentMs += (presented - start) * 1000.0;
     _statRenderMs += (end - presented) * 1000.0;
-    double seconds = end - _statStart;
-    if (seconds < 1.0 || _statCount == 0) return;
-    double sorted[512];
-    memcpy(sorted, _statFrameMs, sizeof(double) * (size_t)_statCount);
-    qsort(sorted, (size_t)_statCount, sizeof(double), compareDoubles);
+    double split[kSplitValues] = {0};
+    uint32_t written = bpk_view_timing(_host, split, kSplitValues);
+    for (uint32_t i = 0; i < written && i < kSplitStages; i++) _statSplitMs[i] += split[i];
+    if (written >= kSplitStages + 2) {
+        _statDataBytes = split[kSplitStages];
+        _statTileBytes = split[kSplitStages + 1];
+    }
+    _statGpuPassMs = written > kSplitGpuPass ? split[kSplitGpuPass] : -1;
+    for (uint32_t i = 0; i < kGpuCounts; i++)
+        _statGpuCounts[i] = written > kSplitGpuCounts + i ? split[kSplitGpuCounts + i] : 0;
+    _statRenders++;
+    [self flushRecordAt:end width:width height:height];
+}
+
+/// Prints the frame record once its period is 1 s or longer, then opens the next period. One line:
+/// {"bubblepopFrames":n,"seconds":s,"fps":f,"frameMsMedian":m,"frameMsMax":x,
+///  "presentationMsMean":p,"renderMsMean":r,"animated":a,"width":w,"height":h,
+///  "ticks":t,"renders":c,"turns":u,"skipped":k,
+///  "engineMsMean":..,"decodeMsMean":..,"planMsMean":..,"uploadMsMean":..,"acquireMsMean":..,
+///  "encodeMsMean":..,"submitMsMean":..,"presentMsMean":..,"dataBytes":d,"tileBytes":b,
+///  "gpuPassMs":g,"gpuPassChosen":..,"gpuPassSamples":..,"gpuPassRejects":..,"gpuPassMapFailures":..,
+///  "tickMsMedian":i,"displayHz":z,"cpuMs":c,"cpuShare":q,"thermal":"..","lowPower":l,"scale":x}.
+/// - bubblepopFrames: render calls with a frame time in the period (at most 512). seconds: length
+///   of the period. fps: bubblepopFrames / seconds.
+/// - frameMsMedian, frameMsMax (ms): frame time, as in recordFrameFrom:. presentationMsMean (ms):
+///   its presentation turn part. renderMsMean (ms): its bpk_view_render part. Means over frames.
+/// - animated: entries of the page's animated list. width, height: drawable size in pixels.
+/// - ticks: CADisplayLink callbacks. renders: bpk_view_render calls. turns: presentation turns
+///   that ran. skipped: drawFrame calls that made no render call (the rule in drawFrame).
+/// - engineMsMean to presentMsMean (ms): means over the renders of the period of the stage times
+///   from bpk_view_timing (defined at bpk_view_timing in view-host/src/lib.rs and at
+///   gpu::FrameTiming). A failed render counts with 0 for the stages that it did not reach.
+///   acquireMsMean holds the wait for a free drawable.
+/// - dataBytes, tileBytes (bytes): the scene buffers written by the last render.
+/// - gpuPassMs (ms): GPU time of the render pass of the last valid sample of the view host
+///   (timestamp queries, at most one frame each 500 ms, read back with no wait); -1 when there is
+///   none. gpuPassChosen, gpuPassSamples, gpuPassRejects, gpuPassMapFailures: counts since start
+///   (gpu::PassTimerCounts): frames measured, valid samples read, samples not valid (a word 0 or
+///   all bits set, or end before begin), map failures. gpuPassMs is new only in a record where
+///   gpuPassSamples went up.
+/// - tickMsMedian (ms): median interval between successive display link timestamps.
+///   displayHz: maximumFramesPerSecond of the screen.
+/// - cpuMs (ms): CPU time of the process in the period (getrusage, user plus system).
+///   cpuShare: cpuMs / (seconds * 1000); above 1 when more than one core works.
+/// - thermal: NSProcessInfo thermalState (nominal, fair, serious, critical). lowPower: Low Power
+///   Mode, true or false. Both are read at the end of the period.
+/// - scale: pixels per point of the drawable (renderScale; a test option can lower it).
+/// When a period has no frame, the frame fields are 0.
+- (void)flushRecordAt:(CFTimeInterval)now width:(uint32_t)width height:(uint32_t)height {
+    [self beginPeriodIfNeededAt:now];
+    double seconds = now - _statStart;
+    if (seconds < 1.0) return;
+    double cpuNow = processCpuMs();
+    double cpuMs = cpuNow - _statCpuStartMs;
+    double frames[512];
+    memcpy(frames, _statFrameMs, sizeof(double) * (size_t)_statCount);
+    double frameMedian = median(frames, _statCount);
+    double frameMax = _statCount > 0 ? frames[_statCount - 1] : 0;
+    double ticks[512];
+    memcpy(ticks, _statTickMs, sizeof(double) * (size_t)_statTickCount);
+    double tickMedian = median(ticks, _statTickCount);
+    int perFrame = _statCount > 0 ? _statCount : 1;
+    int perRender = _statRenders > 0 ? _statRenders : 1;
+    double split[kSplitStages];
+    for (int i = 0; i < kSplitStages; i++) split[i] = _statSplitMs[i] / perRender;
     fprintf(stderr, "{\"bubblepopFrames\":%d,\"seconds\":%.3f,\"fps\":%.1f,\"frameMsMedian\":%.1f,"
         "\"frameMsMax\":%.1f,\"presentationMsMean\":%.1f,\"renderMsMean\":%.1f,\"animated\":%lu,"
-        "\"width\":%u,\"height\":%u}\n",
-        _statCount, seconds, _statCount / seconds, sorted[_statCount / 2], sorted[_statCount - 1],
-        _statPresentMs / _statCount, _statRenderMs / _statCount, (unsigned long)_animated.count,
-        width, height);
-    _statCount = 0;
-    _statStart = end;
-    _statPresentMs = 0;
-    _statRenderMs = 0;
+        "\"width\":%u,\"height\":%u,\"ticks\":%d,\"renders\":%d,\"turns\":%d,\"skipped\":%d,"
+        "\"engineMsMean\":%.2f,\"decodeMsMean\":%.2f,\"planMsMean\":%.2f,\"uploadMsMean\":%.2f,"
+        "\"acquireMsMean\":%.2f,\"encodeMsMean\":%.2f,\"submitMsMean\":%.2f,\"presentMsMean\":%.2f,"
+        "\"dataBytes\":%.0f,\"tileBytes\":%.0f,\"gpuPassMs\":%.3f,\"gpuPassChosen\":%.0f,"
+        "\"gpuPassSamples\":%.0f,\"gpuPassRejects\":%.0f,\"gpuPassMapFailures\":%.0f,"
+        "\"tickMsMedian\":%.2f,\"displayHz\":%ld,"
+        "\"cpuMs\":%.1f,\"cpuShare\":%.2f,\"thermal\":\"%s\",\"lowPower\":%s,\"scale\":%.2f}\n",
+        _statCount, seconds, _statCount / seconds, frameMedian, frameMax,
+        _statPresentMs / perFrame, _statRenderMs / perFrame, (unsigned long)_animated.count,
+        width, height, _statTicks, _statRenders, _statTurns, _statSkipped,
+        split[0], split[1], split[2], split[3], split[4], split[5], split[6], split[7],
+        _statDataBytes, _statTileBytes, _statGpuPassMs, _statGpuCounts[0], _statGpuCounts[1],
+        _statGpuCounts[2], _statGpuCounts[3], tickMedian,
+        (long)self.window.screen.maximumFramesPerSecond,
+        cpuMs, cpuMs / (seconds * 1000.0), thermalName(),
+        [NSProcessInfo.processInfo isLowPowerModeEnabled] ? "true" : "false", _lastScale);
+    [self resetPeriod];
+    _statStart = now;
+    _statCpuStartMs = cpuNow;
+}
+
+/// The display link was removed: prints {"bubblepopIdle":{"seconds":S,"cpuMs":C,"thermal":".."}}
+/// for the open record period (S in seconds, C in ms of process CPU time) and starts the idle
+/// time. No timer runs while idle.
+- (void)beginIdle {
+    if (_idleStart != 0) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    double cpuNow = processCpuMs();
+    double seconds = _statStart != 0 ? now - _statStart : 0;
+    double cpuMs = _statStart != 0 ? cpuNow - _statCpuStartMs : 0;
+    fprintf(stderr, "{\"bubblepopIdle\":{\"seconds\":%.3f,\"cpuMs\":%.1f,\"thermal\":\"%s\"}}\n",
+        seconds, cpuMs, thermalName());
+    [self resetPeriod];
+    _idleStart = now;
+    _idleCpuStartMs = cpuNow;
+}
+
+/// Work starts again: prints {"bubblepopIdleEnded":{"seconds":S,"cpuMs":C}}, the length of the
+/// idle time and the process CPU time used in it (near 0 when the view did no work).
+- (void)endIdle {
+    if (_idleStart == 0) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    fprintf(stderr, "{\"bubblepopIdleEnded\":{\"seconds\":%.3f,\"cpuMs\":%.1f}}\n",
+        now - _idleStart, processCpuMs() - _idleCpuStartMs);
+    _idleStart = 0;
+    [self resetPeriod];
 }
 
 /// Diagnostics: one picture of the window, 3 s after start, in Documents/window.png (copied off
@@ -380,7 +621,11 @@ static int compareDoubles(const void *a, const void *b) {
 }
 
 - (void)displayFrame:(CADisplayLink *)link {
-    (void)link;
+    [self beginPeriodIfNeededAt:CACurrentMediaTime()];
+    _statTicks++;
+    if (_lastTickTimestamp > 0 && _statTickCount < 512)
+        _statTickMs[_statTickCount++] = (link.timestamp - _lastTickTimestamp) * 1000.0;
+    _lastTickTimestamp = link.timestamp;
     [self drawFrame];
 }
 @end

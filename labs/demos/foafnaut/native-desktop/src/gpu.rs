@@ -1,5 +1,8 @@
 use serde::Deserialize;
 use std::num::NonZeroU64;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::Instant;
 
 // The scene words go to the GPU as raw bytes; the WGSL reads them as little-endian.
 #[cfg(not(target_endian = "little"))]
@@ -129,6 +132,223 @@ struct CompiledPipeline {
     handle: wgpu::RenderPipeline,
 }
 
+/// The time split of the last `Gpu::present` call, in milliseconds, and the
+/// bytes it wrote. A stage that the call did not reach (an early return, for
+/// example an outdated surface) stays 0.
+///
+/// - `plan_ms`: the scene check (`is_finite` over every data word), the plan
+///   lookup or the engine call that makes a new plan, the surface configure and
+///   pipeline creation when they run, and the pop of the validation error scope
+///   at the end (`pollster::block_on`, which waits for the device).
+/// - `upload_ms`: buffer growth (`keep_buffer`), the two `queue.write_buffer`
+///   calls and bind group creation when it runs.
+/// - `acquire_ms`: `surface.get_current_texture()`. On Metal this waits for a
+///   free drawable, so it holds the wait for the display.
+/// - `encode_ms`: the texture view, the command encoder and the plan's commands,
+///   without the time of submit and present.
+/// - `submit_ms`: `queue.submit`.
+/// - `present_ms`: `texture.present()`.
+/// - `data_bytes`, `tile_bytes`: the bytes of the two `write_buffer` calls.
+/// - `gpu_pass_ms`: GPU time of the render pass, from two timestamp queries, of the
+///   last valid sample (at most one frame each `PASS_TIMER_PERIOD`, read back
+///   without a wait some frames later); -1 when the device has no timestamp
+///   queries, the timer is off, or no valid sample has been read yet.
+/// - `gpu_pass_chosen`, `gpu_pass_samples`, `gpu_pass_rejects`,
+///   `gpu_pass_map_failures`: the `PassTimerCounts` since the timer was made
+///   (0 when there is no timer).
+///
+/// No path skips the upload: both buffers are written on every drawn frame.
+#[derive(Clone, Copy, Default)]
+pub struct FrameTiming {
+    pub plan_ms: f64,
+    pub upload_ms: f64,
+    pub acquire_ms: f64,
+    pub encode_ms: f64,
+    pub submit_ms: f64,
+    pub present_ms: f64,
+    pub data_bytes: f64,
+    pub tile_bytes: f64,
+    pub gpu_pass_ms: f64,
+    pub gpu_pass_chosen: f64,
+    pub gpu_pass_samples: f64,
+    pub gpu_pass_rejects: f64,
+    pub gpu_pass_map_failures: f64,
+}
+
+impl FrameTiming {
+    fn with_timer(mut self, timer: Option<&PassTimer>) -> Self {
+        self.gpu_pass_ms = timer.map_or(-1.0, |timer| timer.last_ms);
+        let counts = timer.map(|timer| timer.counts).unwrap_or_default();
+        self.gpu_pass_chosen = counts.chosen as f64;
+        self.gpu_pass_samples = counts.samples as f64;
+        self.gpu_pass_rejects = counts.rejects as f64;
+        self.gpu_pass_map_failures = counts.map_failures as f64;
+        self
+    }
+}
+
+fn ms_since(start: Instant) -> f64 {
+    start.elapsed().as_secs_f64() * 1000.0
+}
+
+/// At most one frame in this wall time has its render pass timed on the GPU.
+/// A time, not a frame count: at 8 frames per second a count of 60 gave one
+/// sample in 7.5 s.
+const PASS_TIMER_PERIOD: std::time::Duration = std::time::Duration::from_millis(500);
+const READBACK_IDLE: u8 = 0;
+const READBACK_WAITING: u8 = 1;
+const READBACK_READY: u8 = 2;
+const READBACK_FAILED: u8 = 3;
+
+/// The counts of a `PassTimer` since it was made.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct PassTimerCounts {
+    /// Frames chosen for measurement (their pass had timestamp writes).
+    pub chosen: u64,
+    /// Readbacks that gave a valid pair of timestamps; each one set `last_ms`.
+    pub samples: u64,
+    /// Readbacks with a pair that is not valid: a word is 0 or `u64::MAX`
+    /// (Metal writes `MTLCounterErrorValue`, all bits set, for a sample that
+    /// the GPU did not take), or end < begin. `last_ms` does not change.
+    pub rejects: u64,
+    /// `map_async` callbacks with an error.
+    pub map_failures: u64,
+}
+
+/// GPU time of the render pass from two timestamp queries (`Features::TIMESTAMP_QUERY`).
+/// The timestamps of a measured frame are resolved and copied to `readback` in the
+/// frame's own command buffer; `readback` is mapped after the submit and read at the
+/// start of a later frame, with `PollType::Poll`, which does not wait. A frame is
+/// measured only when no readback is outstanding, so `readback` is never mapped while
+/// a submit uses it. Made only on iOS, or when `FOAFNAUT_NATIVE_GPU_PASS_TIME` is set.
+/// `counts.chosen - samples - rejects - map_failures` is the number of readbacks
+/// still outstanding (0 or 1); when `chosen` stops while frames are drawn, the
+/// map callback has not run.
+pub struct PassTimer {
+    queries: wgpu::QuerySet,
+    resolve: wgpu::Buffer,
+    readback: wgpu::Buffer,
+    /// Nanoseconds for one timestamp tick (`Queue::get_timestamp_period`).
+    period_ns: f64,
+    last_chosen: Option<Instant>,
+    state: Arc<AtomicU8>,
+    /// The GPU time of the last valid sample, in ms; -1 before the first one.
+    pub last_ms: f64,
+    pub counts: PassTimerCounts,
+}
+
+/// The pass time in ms of one resolved pair, or None when the pair is not valid
+/// (see `PassTimerCounts::rejects`).
+pub fn pass_ms(begin: u64, end: u64, period_ns: f64) -> Option<f64> {
+    let invalid = |word: u64| word == 0 || word == u64::MAX;
+    if invalid(begin) || invalid(end) || end < begin {
+        return None;
+    }
+    Some((end - begin) as f64 * period_ns / 1.0e6)
+}
+
+impl PassTimer {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let bytes = 2 * wgpu::QUERY_SIZE as u64;
+        PassTimer {
+            queries: device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: None,
+                ty: wgpu::QueryType::Timestamp,
+                count: 2,
+            }),
+            resolve: device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: bytes,
+                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            }),
+            readback: device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: bytes,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            period_ns: f64::from(queue.get_timestamp_period()),
+            last_chosen: None,
+            state: Arc::new(AtomicU8::new(READBACK_IDLE)),
+            last_ms: -1.0,
+            counts: PassTimerCounts::default(),
+        }
+    }
+
+    /// Reads a finished readback, if there is one, with no wait. True when the
+    /// frame drawn at `now` is to be measured.
+    pub fn collect_and_choose(&mut self, device: &wgpu::Device, now: Instant) -> bool {
+        if self.state.load(Ordering::Acquire) == READBACK_WAITING {
+            // A poll error leaves the readback waiting; the next frame polls again.
+            let _ = device.poll(wgpu::PollType::Poll);
+        }
+        match self.state.load(Ordering::Acquire) {
+            READBACK_READY => {
+                let (begin, end) = {
+                    let view = self.readback.get_mapped_range(..);
+                    let word = |at: usize| {
+                        let mut bytes = [0u8; 8];
+                        bytes.copy_from_slice(&view[at..at + 8]);
+                        u64::from_le_bytes(bytes)
+                    };
+                    (word(0), word(8))
+                };
+                self.readback.unmap();
+                match pass_ms(begin, end, self.period_ns) {
+                    Some(ms) => {
+                        self.last_ms = ms;
+                        self.counts.samples += 1;
+                    }
+                    None => self.counts.rejects += 1,
+                }
+                self.state.store(READBACK_IDLE, Ordering::Release);
+            }
+            READBACK_FAILED => {
+                self.counts.map_failures += 1;
+                self.state.store(READBACK_IDLE, Ordering::Release);
+            }
+            _ => {}
+        }
+        if self.state.load(Ordering::Acquire) != READBACK_IDLE
+            || self.last_chosen.is_some_and(|at| now.duration_since(at) < PASS_TIMER_PERIOD)
+        {
+            return false;
+        }
+        self.last_chosen = Some(now);
+        self.counts.chosen += 1;
+        true
+    }
+
+    /// The timestamp writes of a measured pass: begin at index 0, end at index 1.
+    pub fn timestamp_writes(&self) -> wgpu::RenderPassTimestampWrites<'_> {
+        wgpu::RenderPassTimestampWrites {
+            query_set: &self.queries,
+            beginning_of_pass_write_index: Some(0),
+            end_of_pass_write_index: Some(1),
+        }
+    }
+
+    /// Resolves the two timestamps and copies them to `readback`. Encode after
+    /// the measured pass ends, in the same command buffer.
+    pub fn encode_resolve(&self, encoder: &mut wgpu::CommandEncoder) {
+        encoder.resolve_query_set(&self.queries, 0..2, &self.resolve, 0);
+        encoder.copy_buffer_to_buffer(
+            &self.resolve, 0, &self.readback, 0, Some(2 * wgpu::QUERY_SIZE as u64),
+        );
+    }
+
+    /// Asks for the readback of a measured frame. Call after the submit.
+    pub fn request_readback(&self) {
+        self.state.store(READBACK_WAITING, Ordering::Release);
+        let state = Arc::clone(&self.state);
+        self.readback.map_async(wgpu::MapMode::Read, .., move |result| {
+            let next = if result.is_ok() { READBACK_READY } else { READBACK_FAILED };
+            state.store(next, Ordering::Release);
+        });
+    }
+}
+
 pub struct Gpu<'window> {
     surface: wgpu::Surface<'window>,
     device: wgpu::Device,
@@ -144,6 +364,9 @@ pub struct Gpu<'window> {
     tiles: Option<KeptBuffer>,
     group: Option<KeptGroup>,
     trace: bool,
+    /// The time split of the last `present` call.
+    pub last_timing: FrameTiming,
+    timer: Option<PassTimer>,
 }
 
 impl<'window> Gpu<'window> {
@@ -180,11 +403,20 @@ impl<'window> Gpu<'window> {
         if !caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
             return Err("native surface cannot present opaque frames".into());
         }
+        let want_timer = cfg!(target_os = "ios")
+            || std::env::var_os("FOAFNAUT_NATIVE_GPU_PASS_TIME").is_some();
+        let timer_features = if want_timer {
+            adapter.features() & wgpu::Features::TIMESTAMP_QUERY
+        } else {
+            wgpu::Features::empty()
+        };
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                required_features: timer_features,
                 required_limits: adapter.limits(),
                 ..Default::default()
             }))?;
+        let timer = (!timer_features.is_empty()).then(|| PassTimer::new(&device, &queue));
         Ok(Self {
             surface,
             device,
@@ -197,6 +429,8 @@ impl<'window> Gpu<'window> {
             tiles: None,
             group: None,
             trace,
+            last_timing: FrameTiming::default(),
+            timer,
         })
     }
 
@@ -229,6 +463,8 @@ impl<'window> Gpu<'window> {
     }
 
     pub fn present(&mut self, engine: &Engine, scene: Scene) -> Result<bool> {
+        self.last_timing = FrameTiming::default().with_timer(self.timer.as_ref());
+        let plan_start = Instant::now();
         self.trace("checking frame plan");
         if scene.abi != "lean-svg-v1" || scene.data.iter().any(|x| !x.is_finite()) {
             return Err("invalid native scene payload".into());
@@ -294,15 +530,20 @@ impl<'window> Gpu<'window> {
             return Err("unsupported or inconsistent native render plan".into());
         }
         let error_scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        self.last_timing.plan_ms = ms_since(plan_start);
         let result = self.draw(scene, plan);
         self.trace("checking frame validation");
-        if let Some(error) = pollster::block_on(error_scope.pop()) {
+        let pop_start = Instant::now();
+        let popped = pollster::block_on(error_scope.pop());
+        self.last_timing.plan_ms += ms_since(pop_start);
+        if let Some(error) = popped {
             return Err(error.into());
         }
         result
     }
 
     fn draw(&mut self, scene: Scene, plan: Plan) -> Result<bool> {
+        let setup_start = Instant::now();
         if self
             .config
             .as_ref()
@@ -368,8 +609,12 @@ impl<'window> Gpu<'window> {
                 handle: pipeline,
             });
         }
+        self.last_timing.plan_ms += ms_since(setup_start);
+        let upload_start = Instant::now();
         let data_bytes = plan.uniform.bytes;
         let tile_bytes = u64::try_from(scene.tiles.len())? * 4;
+        self.last_timing.data_bytes = data_bytes as f64;
+        self.last_timing.tile_bytes = tile_bytes as f64;
         let data_grew = Self::keep_buffer(&self.device, &mut self.data, data_bytes)?;
         let tiles_grew = Self::keep_buffer(&self.device, &mut self.tiles, tile_bytes)?;
         let data = &self.data.as_ref().expect("data buffer kept").buffer;
@@ -418,8 +663,12 @@ impl<'window> Gpu<'window> {
             self.group = Some(KeptGroup { data_bytes, tile_bytes, group });
         }
         let group = &self.group.as_ref().expect("bind group kept").group;
+        self.last_timing.upload_ms = ms_since(upload_start);
         self.trace("acquiring surface texture");
-        let mut texture = Some(match self.surface.get_current_texture() {
+        let acquire_start = Instant::now();
+        let acquired = self.surface.get_current_texture();
+        self.last_timing.acquire_ms = ms_since(acquire_start);
+        let mut texture = Some(match acquired {
             wgpu::CurrentSurfaceTexture::Success(texture) => texture,
             wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
                 self.config = None;
@@ -434,6 +683,18 @@ impl<'window> Gpu<'window> {
             }
             status => return Err(format!("native surface acquisition failed: {status:?}").into()),
         });
+        let encode_start = Instant::now();
+        let measure = match self.timer.as_mut() {
+            Some(timer) => timer.collect_and_choose(&self.device, Instant::now()),
+            None => false,
+        };
+        self.last_timing = self.last_timing.with_timer(self.timer.as_ref());
+        let timestamp_writes = self
+            .timer
+            .as_ref()
+            .filter(|_| measure)
+            .map(PassTimer::timestamp_writes);
+        let mut resolved = false;
         let view = texture
             .as_ref()
             .unwrap()
@@ -463,6 +724,7 @@ impl<'window> Gpu<'window> {
                             .ok_or("beginPass after submit")?
                             .begin_render_pass(&wgpu::RenderPassDescriptor {
                                 color_attachments: &[attachment],
+                                timestamp_writes: timestamp_writes.clone(),
                                 ..Default::default()
                             })
                             .forget_lifetime(),
@@ -494,20 +756,149 @@ impl<'window> Gpu<'window> {
                 Command::EndPass => drop(pass.take().ok_or("endPass outside pass")?),
                 Command::Submit if pass.is_none() => {
                     self.trace("submitting frame");
-                    self.queue
-                        .submit([encoder.take().ok_or("duplicate submit")?.finish()]);
+                    let mut finished = encoder.take().ok_or("duplicate submit")?;
+                    if let (Some(timer), true, false) = (self.timer.as_ref(), measure, resolved) {
+                        timer.encode_resolve(&mut finished);
+                        resolved = true;
+                    }
+                    let commands = finished.finish();
+                    let submit_start = Instant::now();
+                    self.queue.submit([commands]);
+                    self.last_timing.submit_ms += ms_since(submit_start);
                 }
                 Command::Present if encoder.is_none() => {
                     self.trace("presenting frame");
-                    texture.take().ok_or("duplicate present")?.present();
+                    let frame = texture.take().ok_or("duplicate present")?;
+                    let present_start = Instant::now();
+                    frame.present();
+                    self.last_timing.present_ms += ms_since(present_start);
                     self.trace("frame presented");
                 }
                 _ => return Err("out-of-order native GPU command".into()),
             }
         }
+        if resolved {
+            if let Some(timer) = self.timer.as_ref() {
+                timer.request_readback();
+            }
+        }
+        self.last_timing.encode_ms = (ms_since(encode_start)
+            - self.last_timing.submit_ms
+            - self.last_timing.present_ms)
+            .max(0.0);
         if texture.is_some() {
             return Err("native plan did not present its frame".into());
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod pass_timer_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn pass_ms_accepts_a_valid_pair_and_rejects_the_rest() {
+        assert_eq!(pass_ms(1_000, 108_743_000 + 1_000, 1.0), Some(108.743));
+        assert_eq!(pass_ms(5, 5, 1.0), Some(0.0));
+        assert_eq!(pass_ms(10, 9, 1.0), None, "end < begin");
+        assert_eq!(pass_ms(0, 9, 1.0), None, "begin 0");
+        assert_eq!(pass_ms(9, 0, 1.0), None, "end 0");
+        assert_eq!(pass_ms(u64::MAX, 9, 1.0), None, "begin MTLCounterErrorValue");
+        assert_eq!(pass_ms(9, u64::MAX, 1.0), None, "end MTLCounterErrorValue");
+    }
+
+    /// Runs the timer on a real device with no surface: 40 frames 100 ms apart on
+    /// the timer's clock. With PASS_TIMER_PERIOD 500 ms, 8 frames are chosen.
+    /// Linux: `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json` (lavapipe).
+    /// `wait`: the test waits for the GPU after each frame. Without it, only the
+    /// timer's own `PollType::Poll` runs, as in the hosts.
+    fn run_frames(wait: bool) -> (PassTimerCounts, f64) {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .expect("no adapter");
+        let info = adapter.get_info();
+        eprintln!("pass timer test adapter: {} ({:?})", info.name, info.backend);
+        assert!(
+            adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY),
+            "adapter has no TIMESTAMP_QUERY"
+        );
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: wgpu::Features::TIMESTAMP_QUERY,
+            ..Default::default()
+        }))
+        .expect("no device");
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut timer = PassTimer::new(&device, &queue);
+        let start = Instant::now();
+        let mut seen = Vec::new();
+        for frame in 0..40u64 {
+            let measure = timer.collect_and_choose(&device, start + Duration::from_millis(100 * frame));
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            {
+                let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    timestamp_writes: if measure { Some(timer.timestamp_writes()) } else { None },
+                    ..Default::default()
+                });
+            }
+            if measure {
+                timer.encode_resolve(&mut encoder);
+            }
+            queue.submit([encoder.finish()]);
+            if measure {
+                timer.request_readback();
+            }
+            if wait {
+                device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+            } else {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            seen.push(timer.counts.samples);
+        }
+        let counts = timer.counts;
+        eprintln!("pass timer (wait {wait}) counts: {counts:?}, last_ms {}, samples by frame {seen:?}", timer.last_ms);
+        (counts, timer.last_ms)
+    }
+
+    #[test]
+    #[ignore = "needs a GPU adapter with TIMESTAMP_QUERY, for example lavapipe"]
+    fn pass_timer_samples_rise_frame_after_frame() {
+        let (counts, last_ms) = run_frames(true);
+        assert_eq!(counts.chosen, 8, "one frame each 500 ms of 4 s");
+        assert_eq!(counts.map_failures, 0);
+        assert_eq!(counts.samples + counts.rejects, 8, "every chosen frame was read back");
+        assert!(counts.samples >= 7, "valid samples: {counts:?}");
+        assert!(last_ms >= 0.0);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU adapter with TIMESTAMP_QUERY, for example lavapipe"]
+    fn pass_timer_samples_rise_with_no_wait() {
+        let (counts, last_ms) = run_frames(false);
+        assert!(counts.chosen >= 6, "chosen: {counts:?}");
+        assert_eq!(counts.map_failures, 0);
+        assert!(counts.samples + counts.rejects + 1 >= counts.chosen, "readbacks arrive: {counts:?}");
+        assert!(counts.samples >= 5, "valid samples: {counts:?}");
+        assert!(last_ms >= 0.0);
     }
 }
