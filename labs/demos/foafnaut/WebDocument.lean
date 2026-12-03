@@ -39,6 +39,7 @@ import WebHit
 import WebAccept
 import WebConsole
 import WebPaint
+import WebLayerCount
 import L4Factoidal.Rendering.FontFaceRule
 import L4Factoidal.Rendering.ImportTree
 import L4Factoidal.Rendering.InitialImagePhase
@@ -4952,6 +4953,45 @@ theorem nativeEpubLimit_requires_file (url : String)
 #guard nativeEpubLimit "file:///tmp/My%20Book.EPUB" == some Epub.maxArchiveBytes
 #print axioms nativeEpubLimit_requires_file
 
+/-- The engine op `layerCount` (stage 0 of `docs/designissues/2026-12-03-gpu-compositor-layers.md`):
+what the compositor layers of this frame would cost (`WebLayerCount.count`). A count only: it draws
+nothing and changes no paint state. `slotRequest` is the layout request with the slot values out
+(`WebPaint.slotKey`): its `animated` items that are not `slotMark` are the values in the layout key. -/
+def layerCountAnswer (laid : Laid) (request slotRequest : JSON.Json) (slotValues : WebPaint.Slots) (now : Nat)
+    (clicks : List (Nat × Nat)) (composited : Bool) (width height : Nat) : String :=
+  let values := if laid.paint.empty then {} else (WebPaint.state laid.paint laid.dom slotValues now clicks).1
+  let notSlotItems : List (Nat × String × String) := match slotRequest.field? "animated" with
+    | some (.array items) => items.filterMap fun j => match j with
+      | .array (.number n :: .string p :: .string v :: _) =>
+        if v == WebPaint.slotMark || v == WebPaint.opacityMark then none else n.toNat?.map (·,p,v)
+      | _ => none
+    | _ => []
+  let floats : List Float := match request.field? "layerScales" with
+    | some (.array xs) => xs.filterMap fun x => match x with
+      | .number n => (Rendering.CSS.number n).toOption
+      | _ => none
+    | _ => [3, 2]
+  let heldList := match request.field? "layerHave" with
+    | some (.array xs) => xs.filterMap WebLayerCount.Held.ofJson
+    | _ => []
+  let maxDim := match request.field? "layerLimits" with
+    | some lim@(.object _) => match lim.field? "textureDimension" with
+      | some (.number n) => n.toNat?.getD 16384
+      | _ => 16384
+    | _ => 16384
+  let marks := (request.field? "selection").isSome || (request.field? "find").isSome ||
+    (request.field? "splash").isSome
+  let answer := WebLayerCount.count {
+    scene := laid.scene, plan := laid.paint, values, serial := laid.serial, width, height,
+    requestScale := Float.ofNat (zoomUnit request) / 100, scales := floats, held := heldList,
+    notSlots := notSlotItems.map fun (n,p,_) => (n,p),
+    notSlotText := String.intercalate ";" (notSlotItems.map fun (n,p,v) => s!"{n},{p},{v}"),
+    marks, maxDim }
+  let answer := match answer with
+    | .object fields => JSON.Json.object (fields ++ [("composited",JSON.Json.bool composited)])
+    | j => j
+  answer.toString
+
 /-- A document request, with `laidOut` as the layout of a render. `run` passes the
 kept layout (`Engine.frame`); `runUncached` passes `layOut`, so that tests compare the two. With
 `bytes`, a render answer names its storage floats and tile words as sections
@@ -5129,7 +5169,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     let holds := (← get).holds
     return (bundledFontAnswer (WebBundledFonts.standardRequests holds.font.isNone false false []),#[])
   if op != "render" && op != "selectedText" && op != "findInPage" && op != "printLayout" && op != "nodeAt" &&
-      op != "accessibilityTree" then
+      op != "accessibilityTree" && op != "layerCount" then
     let dom ← stepState fun e => match prepareDOMIn e.kept html request with
       | .ok (dom,made) => ({e with kept := e.kept.add made},.ok dom)
       | .error x => (e,.error x)
@@ -5229,6 +5269,10 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         some (t,node)
       | _ => none
     | _ => []
+  -- What the compositor layers of this frame would cost (stage 0 of the layers record,
+  -- `WebLayerCount`): a count only. It draws nothing and changes no paint state.
+  if op == "layerCount" then
+    return (layerCountAnswer laid request slotRequest slotValues now clicks composited.isSome width height,#[])
   let (scene,animating) ← if laid.paint.empty then pure (laid.scene,false) else do
     let (values,running) := WebPaint.state laid.paint laid.dom slotValues now clicks
     pure (← modifyGet (·.paint laid values),running)

@@ -435,6 +435,187 @@ def rasterDims (width height scale : Float) (maxDim : Nat) : Nat × Nat :=
 /-- Bytes of an `rgba8unorm` raster. -/
 def rasterBytes (dims : Nat × Nat) : Nat := dims.1 * dims.2 * 4
 
+/-! ## Theorems (record section 4) -/
+
+
+def pendingLower (pending : List Frame) : List PaintItem :=
+  pending.flatMap fun f => (Node.lowerList f.parent f.groupsRev.reverse f.nodes).map (withClips f.clipsRev.reverse)
+
+theorem withClips_addClip (clips : List ClipRect) (clip : ClipRect) (item : PaintItem) :
+    withClips clips (item.addClip clip) = withClips (clips ++ [clip]) item := by
+  simp [withClips, PaintItem.addClip, Primitive.addClip, List.append_assoc]
+
+theorem withClips_nil : withClips [] = id := by
+  funext item
+  cases item with
+  | mk source primitive => cases primitive; rfl
+
+/-- The loop invariant of `split_reassemble`: the leaves made so far, then the pending frames. -/
+theorem splitLoop_leaves (isLayer : Node → Option LayerId) (pending : List Frame) (layers : Array Layer)
+    (acc : List Leaf) (n : Nat) :
+    (splitLoop isLayer pending layers acc n).leaves.toList.map Leaf.lower =
+      acc.reverse.map Leaf.lower ++ pendingLower pending := by
+  induction pending, layers, acc, n using splitLoop.induct isLayer
+  all_goals
+    rw [splitLoop]
+    simp_all (config := {zetaDelta := true}) [pendingLower, Node.lowerList, Node.lower, List.map_append, List.append_assoc,
+      List.map_map, Function.comp_def, withClips_addClip, Leaf.lower]
+
+/-- Says: the leaves of the split, each lowered with the frame in which the walk met it
+(`Leaf.lower`), in the order of `LayerTree.leaves`, are exactly the paint items that
+`Node.lowerList` gives for the tree under the identity: no leaf is lost, repeated or moved, and each
+keeps its transform, groups and clips (the same Float operations in the same order).
+Does not say: that the layers' `parts` give the leaves in this order (`frame_order` is not proved;
+the `#guard`s check it on small trees), nor anything of a frame with values other than the base
+transforms. Pixel equality of a composited frame rests on tests (record section 4). -/
+theorem split_reassemble (isLayer : Node → Option LayerId) (tree : List Node) :
+    (split isLayer tree).leaves.toList.map Leaf.lower = Node.lowerList identity [] tree := by
+  simp [split, splitLoop_leaves, pendingLower, withClips_nil]
+
+/-- Layer `i` exists and its own opacity in this frame is above 0. -/
+def Shown (lt : LayerTree) (values : Values) (i : Nat) : Prop :=
+  ∃ l, lt.layers[i]? = some l ∧ ownShown values l = true
+
+/-- `enter` adds no composite op. -/
+theorem enter_ops (lt : LayerTree) (values : Values) (plan : CompositePlan) (c : Nat) (m : Transform) (o : Float) :
+    (enter lt values plan c m o).1.ops = plan.ops := by
+  unfold enter
+  split
+  · rfl
+  · simp only []
+    split <;> rfl
+
+/-- A visit that `enter` gives is of a layer that is shown. -/
+theorem enter_shown (lt : LayerTree) (values : Values) (plan : CompositePlan) (c : Nat) (m : Transform) (o : Float)
+    (w : Visit) (h : (enter lt values plan c m o).2 = some w) : Shown lt values w.layer := by
+  unfold enter at h
+  split at h
+  · simp at h
+  · rename_i l hl
+    simp only [] at h
+    split at h
+    · rename_i hs
+      simp at h
+      subst h
+      exact ⟨l, hl, by simp_all⟩
+    · simp at h
+
+/-- The invariant of `frame_shown`: every op and every visit on the stack is of a shown layer. -/
+theorem frameLoop_shown (lt : LayerTree) (values : Values) :
+    ∀ (fuel : Nat) (stack : List Visit) (plan : CompositePlan),
+    (∀ op ∈ plan.ops.toList, Shown lt values op.layer) → (∀ v ∈ stack, Shown lt values v.layer) →
+    ∀ op ∈ (frameLoop lt values fuel stack plan).ops.toList, Shown lt values op.layer := by
+  intro fuel
+  induction fuel with
+  | zero => intro stack plan hp _; simpa [frameLoop] using hp
+  | succ fuel ih =>
+    intro stack plan hp hs
+    cases stack with
+    | nil => simpa [frameLoop] using hp
+    | cons v rest =>
+      have hv := hs v (List.mem_cons_self ..)
+      have hr : ∀ x ∈ rest, Shown lt values x.layer := fun x m => hs x (List.mem_cons_of_mem _ m)
+      simp only [frameLoop]
+      split
+      · exact ih rest plan hp hr
+      · apply ih
+        · intro op m
+          simp at m
+          rcases m with m | m
+          · exact hp op (by simpa using m)
+          · subst m; exact hv
+        · intro x m
+          simp at m
+          rcases m with m | m
+          · subst m; exact hv
+          · exact hr x m
+      · rename_i c _
+        split
+        · rename_i plan' w he
+          apply ih
+          · intro op m
+            have := enter_ops lt values plan c v.matrix v.opacity
+            rw [he] at this
+            simp at this
+            rw [this] at m
+            exact hp op m
+          · intro x m
+            simp at m
+            rcases m with m | m | m
+            · subst m
+              have := enter_shown lt values plan c v.matrix v.opacity _ (by rw [he])
+              exact this
+            · subst m; exact hv
+            · exact hr x m
+        · rename_i plan' he
+          apply ih
+          · intro op m
+            have := enter_ops lt values plan c v.matrix v.opacity
+            rw [he] at this
+            simp at this
+            rw [this] at m
+            exact hp op m
+          · intro x m
+            simp at m
+            rcases m with m | m
+            · subst m; exact hv
+            · exact hr x m
+
+/-- Says: every composite op of a frame is of a layer that exists and whose own opacity in the
+frame (`ownOpacityAt`: the frame's value, else the static one) is above 0.
+Does not say: that every shown layer gives an op, nor anything of the op's matrix or opacity. -/
+theorem frame_shown (lt : LayerTree) (values : Values) (vp : Viewport) :
+    ∀ op ∈ (frame lt values vp).ops.toList, Shown lt values op.layer := by
+  unfold frame
+  split
+  · simp
+  · rename_i root hroot
+    split
+    · rename_i hs
+      apply frameLoop_shown
+      · simp
+      · intro x m
+        simp at m
+        subst m
+        exact ⟨root, hroot, hs⟩
+    · simp
+
+/-- Says: when the frame gives layer `c` an opacity that is not above 0 (0, a negative number, or
+NaN), no composite op of the frame is of layer `c`.
+Does not say: that the layer's descendants give no op (`frame` does not visit them, but this theorem
+does not state it), nor that the pixels equal those of the present path, where `WebPaint.patch`
+fades each primitive. -/
+theorem frame_opacity_zero (lt : LayerTree) (values : Values) (vp : Viewport) (c : Nat) (l : Layer)
+    (m : Transform) (o : Float) (hl : lt.layers[c]? = some l) (hv : values l.id = some (m, some o))
+    (ho : ¬ o > 0) : ∀ op ∈ (frame lt values vp).ops.toList, op.layer ≠ c := by
+  intro op hop heq
+  obtain ⟨l', hl', hs⟩ := frame_shown lt values vp op hop
+  rw [heq, hl] at hl'
+  cases hl'
+  simp [ownShown, ownOpacityAt, hv] at hs
+  exact ho hs
+
+/-- Says: for a raster that covers its whole slice (`full`), validity does not depend on the
+translation part of the frame's matrix, nor on the region that the frame needs: a translation
+keeps such a texture valid (record section 3.3).
+Does not say: that a raster cut to the viewport (`full` false) stays valid under a translation (it
+does not when the needed region leaves the rastered region), nor anything of the pixels. -/
+theorem valid_translation (r : Raster) (m : Transform) (e f : Float) (needed needed' : Rect)
+    (hfull : r.full = true) :
+    valid r {m with e := e, f := f} needed = valid r m needed' := by
+  simp only [valid, hfull]
+  rfl
+
+/-- Says: a raster with each side at most the texture dimension `maxDim` (`rasterDims`) has at most
+`maxDim * maxDim * 4` bytes.
+Does not say: that a page's rasters fit the page budget of record section 3.5 (the budget
+assignment of stage 3 is not written yet), nor that `maxDim` is the device's limit. -/
+theorem rasterBytes_le (width height scale : Float) (maxDim : Nat) :
+    rasterBytes (rasterDims width height scale maxDim) ≤ maxDim * maxDim * 4 := by
+  unfold rasterBytes rasterDims
+  exact Nat.mul_le_mul_right 4 (Nat.mul_le_mul (Nat.min_le_right _ _) (Nat.min_le_right _ _))
+
+
 /-! ## Guards on small trees -/
 
 private def sq (x : Float) : Primitive := {geometry := .rect x 0 10 10}
@@ -522,5 +703,10 @@ private def rot : Transform := ⟨0.8,0.6,-0.6,0.8,0,0⟩
 #guard rasterDims 100.2 50 3 4096 == (301, 150)
 #guard rasterDims 2000 50 3 4096 == (4096, 150)
 #guard rasterBytes (rasterDims 10 10 2 4096) == 1600
+
+#print axioms split_reassemble
+#print axioms frame_opacity_zero
+#print axioms valid_translation
+#print axioms rasterBytes_le
 
 end L4Factoidal.Rendering.Layers

@@ -69,6 +69,7 @@ import WebRepaint
 import WebAccept
 import WebConsole
 import WebPaint
+import WebLayerCount
 import WebBuild
 import WebAbout
 import WebHostContract

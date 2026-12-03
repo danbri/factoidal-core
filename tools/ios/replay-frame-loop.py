@@ -31,6 +31,13 @@ ran in the tick, or `animated` or `commands` changed (the idle rule of branch
 (`compositorValues`). The summary counts render calls, skipped ticks, ticks with no display link,
 and the ticks whose values differ from those of the last drawn frame (a change the host would not
 show); the exit code is 1 when there is one.
+
+`--layer-count` (stage 0 of `docs/designissues/2026-12-03-gpu-compositor-layers.md`) asks the
+engine, after each render call, what the compositor layers of that frame would cost (op
+`layerCount`): layers, pass-throughs, slices, isolation groups, clips that cross a layer, raster
+bytes at device scales 3 and 2, new rasters against the raster set held after the last frame, and
+the reasons why the frame would fall back to the present path. One `{"layerCount": ...}` line for
+each frame; the summary goes to standard error (and to `--layer-summary FILE`).
 """
 import argparse
 import ctypes
@@ -116,6 +123,13 @@ def main():
                     help="a JSON list, for each frame, of ms to take from the frame's clock for its "
                          "timelineMs (with --compositor yes): to compare with a recording whose turns "
                          "drew their values at the last animation frame, not at the frame's clock")
+    ap.add_argument("--layer-count", action="store_true",
+                    help="after each render call, ask the engine what the compositor layers of the frame "
+                         "would cost (op layerCount, stage 0 of "
+                         "docs/designissues/2026-12-03-gpu-compositor-layers.md): one JSON line for each "
+                         "frame and a summary; the raster set held is carried from frame to frame")
+    ap.add_argument("--layer-summary",
+                    help="with --layer-count: also write the summary as JSON to this file")
     args = ap.parse_args()
     if args.compare:
         return compare(*args.compare)
@@ -166,6 +180,7 @@ def main():
     frames = []
     recorded = []
     plan_key = None
+    layer_have, layer_frames, layer_prev = [], [], {}
     for index in range(args.frames):
         frame_start = time.perf_counter()
         if args.step is not None:
@@ -267,6 +282,12 @@ def main():
             last_inputs = inputs
             shown = pic["animated"]
             link = last_native or wake is not None
+        if args.layer_count:
+            line = layer_count(lib, session, document, request, width, height, layer_have, layer_prev)
+            line["frame"], line["animationTime"] = index, now
+            layer_have = line.pop("have")
+            layer_frames.append(line)
+            print(json.dumps({"layerCount": line}), flush=True)
         frames.append(record)
         print(json.dumps(record), flush=True)
         if header.get("error") and index == 0:
@@ -289,12 +310,92 @@ def main():
           f"presentation turns {sum(1 for f in frames if f['presentationMs'] > 0)}; "
           f"render layouts {(work or {}).get('layouts')}, kept {(work or {}).get('kept')}",
           file=sys.stderr)
+    if args.layer_count:
+        layer_summary_out = layer_summary(layer_frames)
+        print("layer count: " + json.dumps(layer_summary_out), file=sys.stderr)
+        if args.layer_summary:
+            with open(args.layer_summary, "w") as f:
+                json.dump(layer_summary_out, f, indent=1)
     if phone:
         print(f"host rule phone: ticks {args.frames}, render calls {len(frames)}, skipped ticks "
               f"{ticks_skipped}, ticks with no display link {ticks_stopped}, ticks whose values differ "
               f"from the last drawn frame {len(missed)}{' ' + str(missed[:10]) if missed else ''}",
               file=sys.stderr)
         return 1 if missed else 0
+
+
+def layer_count(lib, session, document, request, width, height, have, prev):
+    """One `layerCount` op for the frame of `request`: the counts at device scales 3 and 2, the
+    fallback reasons (the engine's, and "non-slot value changed" when an animated value that is not
+    a paint slot differs from the last counted frame), and the raster set held after the frame."""
+    lc_request = dict(request, op="layerCount", layerHave=have, layerScales=[3, 2])
+    value, ms = query(lib, session, document, lc_request, width, height)
+    if not value or "layers" not in value:
+        raise SystemExit(f"layerCount gave no count: {value}")
+    reasons = list(value.get("fallback") or [])
+    if "notSlotHash" in prev and value["notSlotHash"] != prev["notSlotHash"]:
+        reasons.append("non-slot value changed")
+    new_layout = "serial" in prev and value["serial"] != prev["serial"]
+    prev["notSlotHash"], prev["serial"] = value["notSlotHash"], value["serial"]
+    s3, s2 = value["scales"].get("300", {}), value["scales"].get("200", {})
+    return {
+        "layerCountMs": round(ms, 3), "serial": value["serial"], "newLayout": new_layout,
+        "composited": value.get("composited"),
+        **{k: value[k] for k in ("layers", "passThroughs", "slices", "rootSlices", "leaves", "maxDepth",
+                                 "topLayers", "topLayersUnderClip", "ops", "removed", "isolations",
+                                 "isolationScopes", "clipsAxisAligned", "clipsGeneral",
+                                 "animatedOpacityLayers", "notSlots", "notSlotsByProperty",
+                                 "notSlotNodesThatAreLayers")},
+        "passThroughNames": value.get("passThroughNames"),
+        "fallback": reasons, "scale3": s3, "scale2": s2, "have": value.get("have") or [],
+    }
+
+
+def layer_summary(lines):
+    """The summary of a --layer-count run (record section 5, stage 0)."""
+    if not lines:
+        return {}
+    reasons = {}
+    for line in lines:
+        for r in line["fallback"]:
+            reasons[r] = reasons.get(r, 0) + 1
+    clean = [x for x in lines if not x["fallback"]]
+    seconds = max(1e-3, (lines[-1]["animationTime"] - lines[0]["animationTime"]) / 1000)
+    ops = sorted(x["ops"] for x in lines)
+    def peak(scale, key):
+        return max(x[scale].get(key, 0) for x in lines)
+    return {
+        "frames": len(lines),
+        "seconds": round(seconds, 3),
+        "framesCompositeNoNewRaster": sum(1 for x in clean if x["scale3"].get("new", 0) == 0),
+        "framesCompositeWithNewRasters": sum(1 for x in clean if x["scale3"].get("new", 0) > 0),
+        "fallbackFrames": len(lines) - len(clean),
+        "fallbackFramesByReason": reasons,
+        "framesWithNewLayout": sum(1 for x in lines if x["newLayout"]),
+        "layers": {"min": min(x["layers"] for x in lines), "max": max(x["layers"] for x in lines)},
+        "passThroughs": {"min": min(x["passThroughs"] for x in lines), "max": max(x["passThroughs"] for x in lines)},
+        "slices": {"min": min(x["slices"] for x in lines), "max": max(x["slices"] for x in lines)},
+        "maxDepth": max(x["maxDepth"] for x in lines),
+        "isolationsMax": max(x["isolations"] for x in lines),
+        "clipsAxisAlignedMax": max(x["clipsAxisAligned"] for x in lines),
+        "clipsGeneralMax": max(x["clipsGeneral"] for x in lines),
+        "topLayers": lines[-1]["topLayers"], "topLayersUnderClip": lines[-1]["topLayersUnderClip"],
+        "notSlotsMax": max(x["notSlots"] for x in lines),
+        "notSlotsByPropertyLast": lines[-1]["notSlotsByProperty"],
+        "animatedOpacityLayersMax": max(x["animatedOpacityLayers"] for x in lines),
+        "peakTextureBytes": {"3": peak("scale3", "bytes"), "2": peak("scale2", "bytes")},
+        "peakRootBytes": {"3": peak("scale3", "rootBytes"), "2": peak("scale2", "rootBytes")},
+        "largestDimension": {"3": peak("scale3", "largestDimension"), "2": peak("scale2", "largestDimension")},
+        "framesAboveCap": {"3": sum(1 for x in lines if x["scale3"].get("aboveCap", 0) or x["scale3"].get("overPageCap")),
+                           "2": sum(1 for x in lines if x["scale2"].get("aboveCap", 0) or x["scale2"].get("overPageCap"))},
+        "rasterPixelsPerSecond": {
+            "3": round(sum(x["scale3"].get("newPixels", 0) for x in lines) / seconds),
+            "2": round(sum(x["scale2"].get("newPixels", 0) for x in lines) / seconds)},
+        "newRasters": {"3": sum(x["scale3"].get("new", 0) for x in lines),
+                       "2": sum(x["scale2"].get("new", 0) for x in lines)},
+        "compositeOps": {"min": ops[0], "median": statistics.median(ops), "max": ops[-1]},
+        "layerCountMsMedian": round(statistics.median(x["layerCountMs"] for x in lines), 3),
+    }
 
 
 def render_raw(lib, session, html, request, w, h):
