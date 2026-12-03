@@ -24,8 +24,16 @@ One full build of the engine library on the cloud machine (4 cores), commit 2296
 | C compile | 2,587 s | 708 objects (the lab's C and the formal tree's C as `Core_L4Factoidal_*`) |
 | Link and the rest | about 90 s | |
 
-- Two lab modules are 70% of the Lean time: `SVGRaster` 638 s and `RenderPlan` 310 s. Then
-  `WebPaint` 98 s, `WebRender` 51 s, `WebDocument` 51 s, `SVG` 32 s, `WebShell` 28 s.
+- One lab module is 47% of the Lean time: `SVGRaster` 638 s. Then `WebPaint` 98 s,
+  `WebRender` 51 s, `WebDocument` 51 s, `SVG` 32 s, `WebShell` 28 s.
+- Correction, 2026-12-03 (the coordinator's error): this record first gave `RenderPlan` 310 s.
+  That number is the time from the last `LEAN RenderPlan` line of the log (19:44:40, the pass
+  "with hygiene counts") to the first C compile line (19:49:50). `RenderPlan` compiles in 3 s
+  (log) and 2.1 s (profile, section 6.C2). The step that takes those 310 s has no line in the
+  log and is not identified yet. Method that gave the wrong number: the time between two log
+  lines was given to the module of the first line, with no check that the next line was the
+  next module. Section 6.C2 has the cause of the `SVGRaster` time: 843 s of 847 s are `#guard`
+  tests run by the Lean interpreter.
 - The longest chain of imports in the lab is 884 s. A compile in import order on 4 cores has
   this as its lower limit; the serial order takes 1,344 s.
 - Three C files are large: `Style.c` 10.0 MB, `Layout.c` 5.6 MB, `BoxPosition.c` 1.5 MB.
@@ -87,9 +95,9 @@ The time of `lake build` for the formal tree from nothing was not measured on th
    Lake's cache. As a Lake library they get all three. Open points: the `include_str` files
    (Lake must know them as inputs), the module order that the script also uses for the C
    objects, and the hygiene module.
-5. **The two slow modules.** `SVGRaster` and `RenderPlan` are 948 s of each lab compile that
-   touches them. This is not a cache item. A profile of their compile (`lean --profile`) is
-   the first step; the cause is not known.
+5. **The slow module.** `SVGRaster` is 638 s of each lab compile that touches it. This is not
+   a cache item. Cause (section 6.C2): its 16 `#guard` tests run in the Lean interpreter. The
+   change: the tests go into a test program that runs as native code.
 
 ## 4. Where a cache must not go
 
