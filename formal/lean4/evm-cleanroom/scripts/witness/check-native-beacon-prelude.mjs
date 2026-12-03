@@ -429,6 +429,40 @@ try {
   refuseStateful([statefulRequests[0],statefulRequests[1],fullRequest(skippedPrelude)],2,
     'commitment-refused','stateRootMismatch');
   assert.equal(statefulStandalone,3); assert.equal(statefulReplay,3); assert.equal(statefulControls,4);
+  // Row transport errors must not hide an earlier checked execution refusal.
+  let transportControls=0;
+  function refuseTransport(blocks,index,reason) {
+    const result=run(replayMode,statefulRequest(blocks));
+    assert.equal(result.status,'replay-input-refused',JSON.stringify(result));
+    assert.equal(result.index,index,JSON.stringify(result));
+    assert.equal(result.failure.status,'indeterminate',JSON.stringify(result));
+    assert.equal(typeof result.failure.reason,'string');
+    if(reason) assert.equal(result.failure.reason,reason,JSON.stringify(result));
+    assert(!Object.hasOwn(result,'stateRoot'));
+    assert(!Object.hasOwn(result,'lastBlockHash'));
+    transportControls++;
+  }
+  const malformedRow=structuredClone(statefulRequests[1]);
+  delete malformedRow.blockRlp;
+  const overBudgetRow=structuredClone(statefulRequests[1]);
+  overBudgetRow.transactionFuels=Array.from({length:257},()=> '1');
+  const badPrefix=structuredClone(statefulRequests[0]);
+  badPrefix.blockHash='00'.repeat(32);
+  refuseTransport([statefulRequests[0],malformedRow],1);
+  refuseTransport([malformedRow,badPrefix],0);
+  refuseTransport([statefulRequests[0],overBudgetRow],1,'transaction-list-resource-limit');
+  const earlier=run(replayMode,statefulRequest([badPrefix]));
+  assert.equal(earlier.status,'replay-refused');
+  assert.equal(earlier.index,0);
+  assert.equal(earlier.failure.reason,'hashMismatch');
+  for(const row of [malformedRow,overBudgetRow]) {
+    const result=run(replayMode,statefulRequest([badPrefix,row]));
+    assert.deepEqual(result,earlier);
+    assert(!Object.hasOwn(result,'stateRoot'));
+    assert(!Object.hasOwn(result,'lastBlockHash'));
+    transportControls++;
+  }
+  assert.equal(transportControls,5);
   assert.equal(controls,5);
-  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,fixtures}));
+  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,transportControls,fixtures}));
 } finally {rmSync(dir,{recursive:true,force:true});}
