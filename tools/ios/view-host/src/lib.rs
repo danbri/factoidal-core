@@ -2,6 +2,7 @@ use std::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::NonNull;
 use std::time::Instant;
+use bubblepop_wd_listener as wd;
 
 use serde_json::Value;
 
@@ -98,6 +99,24 @@ struct ViewHost {
     fallback_reasons: std::collections::BTreeMap<String, u64>,
     /// Composite frames that the host refused (contract 9.4).
     composite_errors: u64,
+    /// The WebDriver endpoint of the test app (`bpk_view_webdriver_start`), when it runs.
+    webdriver: Option<WebDriverEndpoint>,
+}
+
+/// The WebDriver endpoint (https://github.com/danbri/factoidal-core/issues/1386): the listener
+/// thread and the script session whose `webdriver` action answers its requests. Every decision
+/// (secret, Host, Origin, peer, lock after 16 refusals, the commands) is the engine's Lean gate
+/// and protocol (`WebDriver.Gate`, `WebDriver.Protocol`); the host only carries bytes.
+struct WebDriverEndpoint {
+    listener: wd::Listener,
+    session: u64,
+    /// "loopback" or "network".
+    mode: &'static str,
+    /// Requests answered from the engine, refused before the engine (a body that is not
+    /// UTF-8), and answers with `navigate` (not followed by this host yet).
+    served: u64,
+    refused: u64,
+    navigations: u64,
 }
 
 /// The frame latency of the iOS view host. With 1 (two drawables) the engine call and the
@@ -153,6 +172,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         fallback_frames: 0,
         fallback_reasons: std::collections::BTreeMap::new(),
         composite_errors: 0,
+        webdriver: None,
     }))
 }
 
@@ -622,10 +642,178 @@ unsafe extern "C" fn bpk_view_layer_fallback_reasons(view: &ViewHost, out: *mut 
     text.len()
 }
 
+/// Copies `text` to `out` when it fits in `capacity` bytes; answers its length.
+fn copy_out(text: &[u8], out: *mut u8, capacity: usize) -> usize {
+    if !out.is_null() && text.len() <= capacity {
+        // SAFETY: the caller gives `capacity` writable bytes at `out`.
+        unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) };
+    }
+    text.len()
+}
+
+/// One engine op (`web_session_call`) with the JSON text `request`; the reply as JSON, or the
+/// reason there is none.
+fn engine_op(view: &ViewHost, request: &str, width: u32, height: u32) -> std::result::Result<Value, String> {
+    let request = std::ffi::CString::new(request).map_err(|_| "the request has a 0 byte".to_owned())?;
+    let reply = unsafe { web_session_call(view.session, c"".as_ptr(), request.as_ptr(), width, height) };
+    if reply.is_null() {
+        return Err("the engine gave no reply".to_owned());
+    }
+    // SAFETY: the engine answers a 0-terminated text that the caller frees with web_render_free.
+    let value = serde_json::from_slice::<Value>(unsafe { std::ffi::CStr::from_ptr(reply) }.to_bytes());
+    unsafe { web_render_free(reply.cast()) };
+    value.map_err(|e| format!("the engine reply is not JSON: {e}"))
+}
+
+/// The HTTP answer of one engine reply of action `webdriver`: `{status, body}` (body: the JSON
+/// text of the WebDriver answer), maybe with `navigate`; an `error` reply or one with no status
+/// gives 500.
+fn webdriver_answer(reply: &Value) -> (wd::Answer, bool) {
+    if let Some(message) = reply["error"].as_str() {
+        return (wd::engine_failed(message), false);
+    }
+    match (reply["status"].as_u64(), reply["body"].as_str()) {
+        (Some(status), Some(body)) if (100..600).contains(&status) => {
+            (wd::Answer::json(status as u16, body.as_bytes().to_vec()), reply["navigate"].is_string())
+        }
+        _ => (wd::engine_failed("the engine reply has no status and body"), false),
+    }
+}
+
+fn c_text(p: *const c_char) -> Option<String> {
+    if p.is_null() {
+        None
+    } else {
+        // SAFETY: the caller gives a 0-terminated text.
+        unsafe { std::ffi::CStr::from_ptr(p) }.to_str().ok().map(str::to_owned)
+    }
+}
+
+/// One TCP connection attempt to `client` port 9 (discard), on its own thread, at most 1 s, and
+/// nothing sent. Reason: iOS asks the person for local network access
+/// (`NSLocalNetworkUsageDescription` in `tools/ios/signing/Info.plist`) at the app's first
+/// connection to the local network; a listener alone may not ask, and until access is given its
+/// answers do not reach the Mac. The result is not used.
+fn local_network_probe(client: &str) {
+    let Ok(ip) = client.parse::<std::net::Ipv4Addr>() else { return };
+    let address = std::net::SocketAddr::from((ip, 9));
+    let _ = std::thread::Builder::new().name("bubblepop-local-network".into()).spawn(move || {
+        let _ = std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(1));
+    });
+}
+
+/// Starts the WebDriver endpoint of the test app (launch argument
+/// `-BubblePopDangerouslyEnableWebDriverOverNetwork CLIENT`, or loopback with no client):
+/// first the engine's gate (action `webdriverStart` of script session `session`, which makes
+/// the secret and refuses an address, port or client that its mode does not allow), then the
+/// listener on `address`:`port` (it never binds 0.0.0.0). `client` null: the loopback mode.
+/// Writes a JSON text to `out` when it fits in `capacity` bytes and answers its length:
+/// `{"ok":true,"mode","address","port","secret"}` or `{"ok":false,"error"}`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_webdriver_start(
+    view: &mut ViewHost,
+    session: u64,
+    address: *const c_char,
+    port: u32,
+    client: *const c_char,
+    out: *mut u8,
+    capacity: usize,
+) -> usize {
+    let answer = (|| -> std::result::Result<Value, String> {
+        if view.webdriver.is_some() {
+            return Err("the WebDriver endpoint already runs".to_owned());
+        }
+        let address = c_text(address).ok_or("no address")?;
+        let client = if client.is_null() { None } else { Some(c_text(client).ok_or("the client is not UTF-8")?) };
+        let port = u16::try_from(port).ok().filter(|p| *p != 0).ok_or("the port is not 1 to 65535")?;
+        let ip: std::net::Ipv4Addr = address.parse().map_err(|_| "the address is not an IPv4 address".to_owned())?;
+        let reply = engine_op(view, &wd::start_request(session, &address, port, client.as_deref()), 0, 0)?;
+        if let Some(message) = reply["error"].as_str() {
+            return Err(message.to_owned());
+        }
+        let secret = reply["secret"].as_str().ok_or("the engine gave no secret")?.to_owned();
+        let listener = wd::start(std::net::SocketAddrV4::new(ip, port), wd::Limits::default())
+            .map_err(|e| format!("the listener did not start: {e}"))?;
+        if let Some(client) = client.as_deref() {
+            local_network_probe(client);
+        }
+        let mode = if client.is_some() { "network" } else { "loopback" };
+        view.webdriver = Some(WebDriverEndpoint { listener, session, mode, served: 0, refused: 0, navigations: 0 });
+        Ok(serde_json::json!({"ok": true, "mode": mode, "address": address, "port": port, "secret": secret}))
+    })();
+    let value = answer.unwrap_or_else(|e| serde_json::json!({"ok": false, "error": e}));
+    copy_out(&serde_json::to_vec(&value).unwrap_or_default(), out, capacity)
+}
+
+/// Answers the requests that wait at the WebDriver listener, at most 8 in one call, each by
+/// one engine op (action `webdriver`; `width` and `height` as for other ops). Call it from the
+/// main thread, where the other engine calls are made. Answers the number of requests
+/// answered, or -1 when no endpoint runs.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_webdriver_poll(view: &mut ViewHost, width: u32, height: u32) -> i32 {
+    let Some(endpoint) = view.webdriver.as_ref() else { return -1 };
+    let session = endpoint.session;
+    let mut pending = Vec::new();
+    while pending.len() < 8 {
+        match endpoint.listener.try_next() {
+            Some(p) => pending.push(p),
+            None => break,
+        }
+    }
+    let (mut served, mut refused, mut navigations) = (0u64, 0u64, 0u64);
+    let count = pending.len() as i32;
+    for p in pending {
+        let answer = match wd::engine_request(session, &p.request) {
+            None => {
+                refused += 1;
+                wd::not_utf8()
+            }
+            Some(request) => {
+                served += 1;
+                match engine_op(view, &request, width, height) {
+                    Ok(reply) => {
+                        let (answer, navigate) = webdriver_answer(&reply);
+                        navigations += u64::from(navigate);
+                        answer
+                    }
+                    Err(e) => wd::engine_failed(&e),
+                }
+            }
+        };
+        p.answer(answer);
+    }
+    if let Some(endpoint) = view.webdriver.as_mut() {
+        endpoint.served += served;
+        endpoint.refused += refused;
+        endpoint.navigations += navigations;
+    }
+    count
+}
+
+/// The endpoint's counts as a JSON text, copied to `out` when it fits: `{"mode","port",
+/// "served","refused","navigations"}`, or `{}` when no endpoint runs. Answers its length.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_webdriver_stats(view: &ViewHost, out: *mut u8, capacity: usize) -> usize {
+    let value = match &view.webdriver {
+        Some(e) => serde_json::json!({"mode": e.mode, "port": e.listener.address().port(),
+            "served": e.served, "refused": e.refused, "navigations": e.navigations}),
+        None => serde_json::json!({}),
+    };
+    copy_out(&serde_json::to_vec(&value).unwrap_or_default(), out, capacity)
+}
+
+/// Stops the WebDriver listener (its thread ends; a request that waits gets 503).
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_webdriver_stop(view: &mut ViewHost) {
+    drop(view.webdriver.take());
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_destroy(view: *mut ViewHost) {
     if !view.is_null() {
         let mut view = unsafe { Box::from_raw(view) };
+        // The listener thread first: no request reaches the engine after this.
+        drop(view.webdriver.take());
         drop(view.gpu.take());
         unsafe { web_session_free(view.session) };
     }

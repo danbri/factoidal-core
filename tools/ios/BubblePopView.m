@@ -8,6 +8,9 @@
 #import <stdlib.h>
 #import <sys/resource.h>
 #import <mach/mach.h>
+#import <ifaddrs.h>
+#import <arpa/inet.h>
+#import <net/if.h>
 
 typedef struct ViewHost ViewHost;
 extern ViewHost *bpk_view_create(void);
@@ -48,6 +51,16 @@ extern size_t bpk_view_frame_class(const ViewHost *, uint8_t *, size_t);
 extern int32_t bpk_view_set_layers(ViewHost *, uint32_t);
 extern uint32_t bpk_view_layer_stats(const ViewHost *, double *, uint32_t);
 extern size_t bpk_view_layer_fallback_reasons(const ViewHost *, uint8_t *, size_t);
+// The WebDriver endpoint (view-host/src/lib.rs; https://github.com/danbri/factoidal-core/issues/1386).
+// start: the engine's gate, then the listener; writes {"ok":true,"mode","address","port","secret"}
+// or {"ok":false,"error"} and answers its length. client NULL: loopback mode. poll: answers the
+// waiting requests (at most 8), -1 with no endpoint. stats: {"mode","port","served","refused",
+// "navigations"}.
+extern size_t bpk_view_webdriver_start(ViewHost *, uint64_t session, const char *address, uint32_t port,
+    const char *client, uint8_t *out, size_t capacity);
+extern int32_t bpk_view_webdriver_poll(ViewHost *, uint32_t width, uint32_t height);
+extern size_t bpk_view_webdriver_stats(const ViewHost *, uint8_t *, size_t);
+extern void bpk_view_webdriver_stop(ViewHost *);
 extern void web_render_free(void *);
 // Lean runtime (src/runtime/thread.cpp): the stack size of each new Lean thread. The default on
 // 64-bit systems is 1 GB, which iOS refuses ("failed to create thread" when the page's
@@ -144,6 +157,20 @@ static NSString *const kLayersKey = @"BubblePopLayers";
 // defaults, so an old run cannot leave taps behind. Grammar, limits and event times: tools/ios/
 // touch_script.py and its tests (test_touch_script.py); parseTouchScript is the same parser.
 static NSString *const kTapsKey = @"BubblePopTaps";
+
+// The launch argument -BubblePopDangerouslyEnableWebDriverOverNetwork CLIENT (test app only):
+// a WebDriver endpoint on the phone's Wi-Fi address that lets in the one client address CLIENT
+// (the Mac). Owner, 2026-12-03, verbatim: "2 dangerously webdriver, over wifi not need cable".
+// The engine's Lean gate decides (Risk.webdriverEndpointNetwork: a private IPv4 bind address,
+// one client, the secret, Host, no Origin, a lock after 16 refused requests). HTTP over Wi-Fi:
+// the secret and the page's answers are clear text, so use it only on a network where each
+// device is trusted. -BubblePopWebDriverPort N: the port (default kWebDriverDefaultPort). Both
+// are read from the launch arguments only (NSArgumentDomain).
+static NSString *const kWebDriverNetworkKey = @"BubblePopDangerouslyEnableWebDriverOverNetwork";
+static NSString *const kWebDriverPortKey = @"BubblePopWebDriverPort";
+enum { kWebDriverDefaultPort = 4444 };
+static const char *const kReviewNotice = "EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NOT CREATE "
+    "PUBLIC SERVICES USING THIS WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW.";
 enum { kTapMs = 80, kMoveMs = 16, kTapsMaxItems = 64 };
 static const long long kTapsMaxCoord = 100000, kTapsMaxAtMs = 3600000, kTapsMaxDragMs = 60000;
 // The number of values of bpk_view_layer_stats, and their indexes.
@@ -211,6 +238,12 @@ enum { kLayerStats = 11, kLayerComposite = 0, kLayerSame = 1, kLayerFallback = 2
     // refusal; _scriptedTouch is YES while one of them is sent (reportTouch adds "scripted").
     NSArray<NSDictionary *> *_touchScript;
     BOOL _scriptedTouch;
+    // kWebDriverNetworkKey: the client address and the port asked for; _webdriverMode is the mode
+    // of the running endpoint ("network"), nil when none runs. The timer answers its requests.
+    NSString *_webdriverClient;
+    long _webdriverPort;
+    NSString *_webdriverMode;
+    NSTimer *_webdriverTimer;
     BOOL _reportedView;
     BOOL _snapshotTaken;
     // The test option kGpuLoopKey in seconds (0: off), and whether the loop has started.
@@ -302,6 +335,7 @@ static void prepareAudio(void) {
             _layerReasonsBase = @{};
         }
         [self readTouchScript];
+        [self readWebDriver];
         double loopAfter = [NSUserDefaults.standardUserDefaults doubleForKey:kGpuLoopKey];
         _gpuLoopAfter = isfinite(loopAfter) && loopAfter > 0 ? loopAfter : 0;
         [self updateTestLabel];
@@ -343,6 +377,7 @@ static void prepareAudio(void) {
 
 - (void)dealloc {
     [_displayLink invalidate];
+    [_webdriverTimer invalidate];
     bpk_view_destroy(_host);
 }
 
@@ -657,6 +692,116 @@ static NSArray<NSDictionary *> *parseTouchScript(NSString *spec, NSString **erro
     _scriptedTouch = NO;
 }
 
+/// The IPv4 address of the Wi-Fi interface (en0), or nil.
+static NSString *wifiAddress(void) {
+    struct ifaddrs *list = NULL;
+    if (getifaddrs(&list) != 0) return nil;
+    NSString *found = nil;
+    for (struct ifaddrs *a = list; a && !found; a = a->ifa_next) {
+        if (!a->ifa_addr || a->ifa_addr->sa_family != AF_INET || !(a->ifa_flags & IFF_UP)) continue;
+        if (strcmp(a->ifa_name, "en0") != 0) continue;
+        char text[INET_ADDRSTRLEN];
+        const struct sockaddr_in *in = (const struct sockaddr_in *)a->ifa_addr;
+        if (inet_ntop(AF_INET, &in->sin_addr, text, sizeof text)) found = @(text);
+    }
+    freeifaddrs(list);
+    return found;
+}
+
+/// One console line on standard output, flushed (the WebDriver lines: the Mac reads them).
+static void printLine(NSDictionary *fields) {
+    NSString *line = jsonString(fields);
+    printf("%s\n", line ? line.UTF8String : "{\"bubblepopWebDriver\":{\"refused\":\"unencodable\"}}");
+    fflush(stdout);
+}
+
+/// Reads kWebDriverNetworkKey and kWebDriverPortKey from the launch arguments only. A port that
+/// is not 1 to 65535 refuses the endpoint (one line); the client is checked by the Lean gate.
+- (void)readWebDriver {
+    NSDictionary *arguments = [NSUserDefaults.standardUserDefaults volatileDomainForName:NSArgumentDomain];
+    id client = [arguments objectForKey:kWebDriverNetworkKey];
+    if (!client) return;
+    id port = [arguments objectForKey:kWebDriverPortKey];
+    long value = kWebDriverDefaultPort;
+    if (port) {
+        value = [port isKindOfClass:NSString.class] ? tapsNumber(port, 65535) : -1;
+        if (value < 1) {
+            printLine(@{@"bubblepopWebDriver": @{@"refused": @"-BubblePopWebDriverPort is not 1 to 65535"}});
+            return;
+        }
+    }
+    if (![client isKindOfClass:NSString.class] || [client length] == 0) {
+        printLine(@{@"bubblepopWebDriver": @{@"refused": @"-BubblePopDangerouslyEnableWebDriverOverNetwork needs the client address"}});
+        return;
+    }
+    _webdriverClient = client;
+    _webdriverPort = value;
+}
+
+/// Starts the endpoint after the script session starts (kWebDriverNetworkKey): the notice and the
+/// warning, the gate and the listener (bpk_view_webdriver_start), then one line
+/// {"bubblepopWebDriver":{"mode","address","port","client","secret"}} and a timer that answers
+/// the requests every 50 ms (the display link stops when nothing changes).
+- (void)startWebDriver {
+    if (!_webdriverClient || !_scriptSession || _webdriverMode) return;
+    NSString *client = _webdriverClient;
+    _webdriverClient = nil;
+    printf("%s\n", kReviewNotice);
+    printLine(@{@"bubblepopWebDriver": @{@"warning": @"WebDriver endpoint on the network "
+        "(Risk.webdriverEndpointNetwork): the secret and the page's answers go over Wi-Fi in clear "
+        "text, and a device that can read the traffic can control the page while the endpoint is on. "
+        "Use it only on a network where each device is trusted."}});
+    NSString *address = wifiAddress();
+    if (!address) {
+        printLine(@{@"bubblepopWebDriver": @{@"refused": @"no IPv4 address on the Wi-Fi interface"}});
+        return;
+    }
+    uint8_t buffer[1024];
+    size_t length = bpk_view_webdriver_start(_host, _scriptSession.unsignedLongLongValue, address.UTF8String,
+        (uint32_t)_webdriverPort, client.UTF8String, buffer, sizeof buffer);
+    NSDictionary *answer = length > 0 && length <= sizeof buffer
+        ? [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:buffer length:length] options:0 error:nil] : nil;
+    if (![answer isKindOfClass:NSDictionary.class] || ![answer[@"ok"] boolValue]) {
+        id why = [answer isKindOfClass:NSDictionary.class] ? answer[@"error"] : nil;
+        printLine(@{@"bubblepopWebDriver": @{@"refused": why ?: @"no answer from the view host"}});
+        return;
+    }
+    _webdriverMode = answer[@"mode"];
+    printLine(@{@"bubblepopWebDriver": @{@"mode": _webdriverMode ?: @"", @"address": answer[@"address"] ?: @"",
+        @"port": answer[@"port"] ?: @0, @"client": client, @"secret": answer[@"secret"] ?: @""}});
+    __weak BubblePopView *weakSelf = self;
+    _webdriverTimer = [NSTimer timerWithTimeInterval:0.05 repeats:YES block:^(NSTimer *timer) {
+        (void)timer;
+        [weakSelf pollWebDriver];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:_webdriverTimer forMode:NSRunLoopCommonModes];
+}
+
+/// Answers the requests that wait (bpk_view_webdriver_poll), then draws a frame when there were
+/// some: a command may have changed the page.
+- (void)pollWebDriver {
+    if (!_host || !_webdriverMode) return;
+    CGFloat scale = [self renderScale];
+    uint32_t width = (uint32_t)ceil(self.bounds.size.width * scale);
+    uint32_t height = (uint32_t)ceil(self.bounds.size.height * scale);
+    if (bpk_view_webdriver_poll(_host, width, height) > 0) {
+        _needsRender = YES;
+        [self setNeedsLayout];
+    }
+}
+
+/// Adds "webdriver" (the mode) and "webdriverServed" (requests answered from the engine since
+/// start) to the record, while an endpoint runs.
+- (void)addWebDriverTo:(NSMutableDictionary *)fields {
+    if (!_webdriverMode) return;
+    fields[@"webdriver"] = _webdriverMode;
+    uint8_t buffer[512];
+    size_t length = bpk_view_webdriver_stats(_host, buffer, sizeof buffer);
+    NSDictionary *stats = length > 0 && length <= sizeof buffer
+        ? [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:buffer length:length] options:0 error:nil] : nil;
+    if ([stats isKindOfClass:NSDictionary.class] && stats[@"served"]) fields[@"webdriverServed"] = stats[@"served"];
+}
+
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
     if (_pointerDown) return;
@@ -698,6 +843,7 @@ static NSArray<NSDictionary *> *parseTouchScript(NSString *spec, NSString **erro
             html:_document width:width height:height];
         if ([start[@"session"] isKindOfClass:NSNumber.class]) _scriptSession = start[@"session"];
         [self scheduleTouchScript];
+        [self startWebDriver];
         if ([start[@"commands"] isKindOfClass:NSArray.class]) _commands = start[@"commands"];
         if ([start[@"clock"] isKindOfClass:NSNumber.class]) _scriptClock = [start[@"clock"] unsignedLongLongValue];
         _scriptInitialClock = _scriptClock;
@@ -1212,6 +1358,7 @@ static double median(double *values, int count) {
     if (_statFrameClass.count) more[@"frameClass"] = [_statFrameClass copy];
     [self addSoundTo:more width:width height:height];
     [self addLayersTo:more];
+    [self addWebDriverTo:more];
     NSString *moreText = more.count ? jsonString(more) : nil;
     NSString *tail = moreText.length > 2
         ? [@"," stringByAppendingString:[moreText substringWithRange:NSMakeRange(1, moreText.length - 2)]] : @"";
