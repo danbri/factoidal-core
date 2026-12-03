@@ -594,7 +594,116 @@ def cullContour (t : Transform) (x0 y0 x1 y1 : Float) : Contour → Contour
       current := segmentEnd seg
     return .path start out.toList closed
 
+/-! ### Primitives that paint no pixel (frame path finding 4.1)
+
+A primitive paints no pixel when its effective opacity is 0 (opacity 0 or not visible), when
+an enclosing opacity scope has opacity 0, or when all of its geometry, widened by what its
+stroke and the backend's widening can add, lies outside the cull box. The shader blends a
+record as `rgb = element.rgb*opacity + rgb*(1 - element.a*opacity)`, and a group's result is
+multiplied by its scope's opacity (`NativeSVG` scene shader, `closeGroupShader`): with a
+finite colour, opacity 0 leaves the pixel as it was. Such a primitive is compiled as
+`skipRecord`: an empty rectangle with no paint and no stroke pieces, at its place in the list
+(the retained compile is by index), with its opacity scopes (the group ids of the records
+after it stay the same); `NativeSVG.Primitive.tileListing` lists it in no tile. No curve is
+flattened, no stroke piece is made, no geometry row is written for it. -/
+
+private def pi : Float := 3.141592653589793
+
+/-- A box in the primitive's own space that holds every point of the elliptical arc from
+`start` to `endPoint` that `NativeSVGCurves.flatten` makes, or `none` (no bound: the caller
+does not skip). The radii are corrected as `flattenArc` corrects them (SVG 2 §9.5.3, the same
+Float operations): with `R` the larger corrected radius, the arc lies on an ellipse through
+`start` whose points are at most `R` from its centre, so at most `2R` from `start`. The box
+is that square, widened by a millionth, and holds the chord too. A zero radius is the line
+to the end point. -/
+def arcBox (start endPoint : Point) (rx0 ry0 rotation : Float) : Option (Float × Float × Float × Float) :=
+  let chord := (min start.x endPoint.x,min start.y endPoint.y,max start.x endPoint.x,max start.y endPoint.y)
+  let rx := rx0.abs
+  let ry := ry0.abs
+  if start.x == endPoint.x && start.y == endPoint.y then some chord
+  else if rx == 0 || ry == 0 then some chord
+  else
+    let angle := (rotation-(rotation/360).floor*360)*pi/180
+    let cos := angle.cos; let sin := angle.sin
+    let dx := (start.x-endPoint.x)/2; let dy := (start.y-endPoint.y)/2
+    let x := cos*dx+sin*dy; let y := -sin*dx+cos*dy
+    let scale := x*x/(rx*rx)+y*y/(ry*ry)
+    let factor := if scale > 1 then scale.sqrt else 1
+    let r := max rx ry*factor
+    let reach := 2*r*1.000001+1e-9*(1+max start.x.abs start.y.abs)
+    if !scale.isFinite || !reach.isFinite then none else
+    some (min chord.1 (start.x-reach),min chord.2.1 (start.y-reach),
+      max chord.2.2.1 (start.x+reach),max chord.2.2.2 (start.y+reach))
+
+/-- Points in the primitive's own space whose hull holds all of its geometry: the corners
+of a rectangle, circle or ellipse box, the points of a line or polygon, and for a path each
+start, end and control point, with the corners of `arcBox` for an arc. `none` when an arc has
+no bound. -/
+def geometryHull : Geometry → Option (List Point)
+  | .rect x y w h => some [⟨x,y⟩,⟨x+w,y⟩,⟨x,y+h⟩,⟨x+w,y+h⟩]
+  | .circle cx cy r => let r := r.abs; some [⟨cx-r,cy-r⟩,⟨cx+r,cy+r⟩,⟨cx-r,cy+r⟩,⟨cx+r,cy-r⟩]
+  | .ellipse cx cy rx ry =>
+    let rx := rx.abs; let ry := ry.abs
+    some [⟨cx-rx,cy-ry⟩,⟨cx+rx,cy+ry⟩,⟨cx-rx,cy+ry⟩,⟨cx+rx,cy-ry⟩]
+  | .line a b c d => some [⟨a,b⟩,⟨c,d⟩]
+  | .polygon points => some points
+  | .path contours => contours.foldlM (init := []) fun acc contour =>
+    match contour with
+    | .empty _ => some acc
+    | .path start segments _ => do
+      let mut out := start :: acc
+      let mut current := start
+      for seg in segments do
+        match seg with
+        | .line p => out := p :: out
+        | .quadratic c p => out := c :: p :: out
+        | .cubic a b p => out := a :: b :: p :: out
+        | .arc rx ry rotation _ _ p =>
+          let (a0,b0,a1,b1) ← arcBox current p rx ry rotation
+          out := ⟨a0,b0⟩ :: ⟨a1,b1⟩ :: ⟨a0,b1⟩ :: ⟨a1,b0⟩ :: p :: out
+        current := segmentEnd seg
+      return out
+
+/-- All of the primitive, in canvas pixels by `t`, lies outside `[x0,x1]×[y0,y1]` widened by
+a margin: 2 pixels of anti-aliasing reach, `minDeviceWidth` (the backend widens a thin
+rectangle to it, `widenThinRect`), and half the stroke width times the miter limit (a miter
+join reaches at most that far; a cap or a round join less), where the stroke width is at least
+`minDeviceWidth/scale` (`widenThinStroke`). A local offset of length `r` moves a canvas
+coordinate by at most `r` times the larger row sum of `t`. False when a point or the margin is
+not finite, and for a primitive with stroke pieces given in its source (their reach is not
+the stroke's). -/
+def offCanvas (x0 y0 x1 y1 : Float) (t : Transform) (p : Primitive) : Bool :=
+  if p.dashParts.isSome then false else
+  match geometryHull p.geometry with
+  | none => false
+  | some points =>
+    let norm := max (t.a.abs+t.c.abs) (t.b.abs+t.d.abs)
+    let scale := Float.sqrt (t.a*t.d-t.b*t.c).abs
+    let width := match p.style.stroke with
+      | .none => 0
+      | _ =>
+        let w := p.style.strokeWidth.abs
+        if scale > 0 then max w (NativeGraphics.minDeviceWidth/scale) else w
+    let m := 2+NativeGraphics.minDeviceWidth+width*norm*(max 1 p.style.miterLimit)/2
+    m.isFinite && !points.isEmpty &&
+      points.all (fun q => let r := apply t q; r.x.isFinite && r.y.isFinite) &&
+      outside t (x0-m) (y0-m) (x1+m) (y1+m) points
+
+/-- The primitive paints no pixel inside the cull box `[x0,x1]×[y0,y1]` under the canvas
+transform `t` (see above). -/
+def paintsNothing (x0 y0 x1 y1 : Float) (t : Transform) (p : Primitive) : Bool :=
+  !p.style.visible || p.opacity == 0 || p.opacityScopes.any (·.opacity == 0) ||
+    offCanvas x0 y0 x1 y1 t p
+
+/-- The record of a primitive that paints nothing: an empty rectangle with no fill, no
+stroke, no stroke pieces and opacity 0, not visible, with the primitive's opacity scopes,
+group path and source element. -/
+def skipRecord (p : Primitive) : Primitive :=
+  {geometry := .rect 0 0 0 0, style := {fill := .none, stroke := .none, visible := false},
+   opacity := 0, groupPath := p.groupPath, element := p.element, opacityScopes := p.opacityScopes}
+
 private def cullPrimitive (x0 y0 x1 y1 : Float) (t : Transform) (p : Primitive) : Primitive :=
+  if paintsNothing x0 y0 x1 y1 t p then skipRecord p else
   if p.dashParts.isSome || p.pathLength.isSome || !p.style.dashArray.isEmpty ||
       !solidPaint p.style.fill || !solidPaint p.style.stroke then p else
   match p.geometry with
@@ -634,6 +743,102 @@ def cull (scene : Scene) : Scene :=
   let m := scene.mapping
   let root : Transform := ⟨m.sx,0,0,m.sy,m.tx-m.minX*m.sx,m.ty-m.minY*m.sy⟩
   {scene with tree := cullNodes 64 0 0 (Float.ofNat scene.width) (Float.ofNat scene.height) root scene.tree}
+
+/-- Definition theorem. Says: a primitive that `paintsNothing` in its cull box is compiled from
+`skipRecord`: an empty rectangle with no fill, no stroke, no stroke pieces, opacity 0, not
+visible. So no curve of it is flattened and no stroke piece of it is made.
+Does not say: that it paints no pixel (that rests on Float arithmetic, see the guards below),
+nor anything of a primitive that does not skip. -/
+theorem cullPrimitive_skip {x0 y0 x1 y1 : Float} {t : Transform} {p : Primitive}
+    (h : paintsNothing x0 y0 x1 y1 t p = true) : cullPrimitive x0 y0 x1 y1 t p = skipRecord p := by
+  simp [cullPrimitive, h]
+
+/-- Says: opacity 0, or an enclosing scope of opacity 0, makes a primitive skip whatever its
+geometry and cull box. Does not say: that opacity near 0 does. -/
+theorem paintsNothing_of_opacity {x0 y0 x1 y1 : Float} {t : Transform} {p : Primitive}
+    (h : (p.opacity == 0 || p.opacityScopes.any (·.opacity == 0)) = true) :
+    paintsNothing x0 y0 x1 y1 t p = true := by
+  simp only [paintsNothing, Bool.or_eq_true] at h ⊢
+  rcases h with h | h <;> simp [h]
+
+/-! Tests (`#guard`, not proofs). `arcBox` holds every point that `NativeSVGCurves.flatten`
+makes of an arc, radii that need the correction included; the reference sampler with every
+record at every pixel (`rasterAll`, no tile lists) gives the same bytes with and without
+`cull`, for shapes of opacity 0, in a group of opacity 0, wholly and partly off the canvas;
+and the tiled reference (`rasterSpec`) gives those bytes too. -/
+
+private def arcHolds (start endPoint : Point) (rx ry rotation : Float) (large sweep : Bool) : Bool :=
+  match arcBox start endPoint rx ry rotation,
+      NativeSVGCurves.flatten identity [.path start [.arc rx ry rotation large sweep endPoint] false] with
+  | some (a0,b0,a1,b1),.ok contours =>
+    let points := contours.flatMap (·.points)
+    points.length ≥ 2 && points.all fun q => a0 ≤ q.x && q.x ≤ a1 && b0 ≤ q.y && q.y ≤ b1
+  | _,_ => false
+
+-- Half circles and quarter arcs, no correction.
+#guard arcHolds ⟨0,0⟩ ⟨10,0⟩ 5 5 0 false true && arcHolds ⟨0,0⟩ ⟨10,0⟩ 5 5 0 false false
+#guard arcHolds ⟨3,4⟩ ⟨13,-2⟩ 20 9 30 true true && arcHolds ⟨3,4⟩ ⟨13,-2⟩ 20 9 30 false true
+#guard arcHolds ⟨-5,7⟩ ⟨5,7⟩ 3 7 200 true false && arcHolds ⟨1,1⟩ ⟨2,9⟩ 4 2 (-45) true true
+-- Radii too small for the chord: corrected (scaled up) as `flattenArc` does.
+#guard arcHolds ⟨0,0⟩ ⟨10,0⟩ 1 1 0 false true && arcHolds ⟨0,0⟩ ⟨10,0⟩ 1 1 0 true false
+#guard arcHolds ⟨0,0⟩ ⟨0,2⟩ 1000 1 0 false true && arcHolds ⟨0,0⟩ ⟨0,2⟩ 1000 1 0 true true
+#guard arcHolds ⟨0,0⟩ ⟨3,4⟩ 0.5 0.01 75 true false && arcHolds ⟨100,-50⟩ ⟨-20,30⟩ 2 30 120 false false
+-- A zero radius is the line to the end point.
+#guard arcHolds ⟨0,0⟩ ⟨10,5⟩ 0 4 0 false true
+-- The corrected radius is in the bound: an arc of radii 1000 and 1 through a chord of 2 across
+-- its short axis reaches about 1000 from its ends.
+#guard (arcBox ⟨0,0⟩ ⟨0,2⟩ 1000 1 0).map (fun (a0,_,a1,_) => a1-a0 > 3000) == some true
+
+private def leafCount : Nat → List Node → Nat × Nat
+  | 0, _ => (0,0)
+  | fuel+1, nodes => nodes.foldl (fun (n,k) node => match node with
+    | .paint item => (n+1,if item.primitive.opacity == 0 && !item.primitive.style.visible then k+1 else k)
+    | .group _ _ children | .clipped _ _ _ children =>
+      let (a,b) := leafCount fuel children
+      (n+a,k+b)) (0,0)
+
+/-- The scene of `xml` at 48 x 40, before and after `cull`: the counts of leaves and of
+skipped leaves after `cull`, whether `rasterAll` (every record at every pixel) is the same
+before and after, and whether the tiled `rasterSpec` gives those bytes after and before. -/
+private def cullPixels (xml : String) : Option (Nat × Nat × Bool × Bool) := do
+  let native ← (NativeSVG.parse xml 48 40).toOption
+  let scene := WebRenderSVG.fromScene native
+  let before ← (WebRenderSVG.toScene scene).toOption
+  let after ← (WebRenderSVG.toScene (cull scene)).toOption
+  let all := (before.rasterAll 0 40).data
+  let (n,k) := leafCount 64 (cull scene).tree
+  return (n,k,(after.rasterAll 0 40).data == all,
+    (after.rasterSpec 0 40).data == all && (before.rasterSpec 0 40).data == all)
+
+private def svgHead : String := "<svg xmlns='http://www.w3.org/2000/svg' width='48' height='40'>"
+
+-- Opacity 0 (a stroked path of arcs, a filled circle), hidden, and a stroked ellipse of arcs
+-- wholly off the canvas: four skipped; one visible rectangle and one partly visible path kept.
+#guard cullPixels (svgHead ++ "<rect x='2' y='3' width='20' height='10' fill='teal'/>" ++
+  "<path d='M10 20 A14 8 0 1 0 38 20 A14 8 0 1 0 10 20 Z' fill='none' stroke='red' stroke-width='3' opacity='0'/>" ++
+  "<circle cx='30' cy='12' r='9' fill='navy' opacity='0'/>" ++
+  "<rect x='4' y='20' width='9' height='9' fill='orange' visibility='hidden'/>" ++
+  "<path d='M70 20 A14 8 0 1 0 98 20 A14 8 0 1 0 70 20 Z' fill='none' stroke='red' stroke-width='3'/>" ++
+  "<path d='M40 30 A14 8 0 1 0 68 30 A14 8 0 1 0 40 30 Z' fill='none' stroke='purple' stroke-width='3'/></svg>") ==
+  some (6,4,true,true)
+-- A stroke that reaches the canvas only by its width, and one past the left edge by less than its
+-- miter: neither is skipped.
+#guard cullPixels (svgHead ++ "<path d='M-6 5 L-6 30' stroke='black' stroke-width='14' fill='none'/>" ++
+  "<path d='M-10 10 L-3 20 L-10 30' stroke='green' stroke-width='6' fill='none' stroke-miterlimit='10'/></svg>") ==
+  some (2,0,true,true)
+-- A zoom that puts the shapes far off the canvas.
+#guard cullPixels (svgHead ++ "<g transform='translate(24 20) scale(166) translate(-60 -20)'>" ++
+  "<path d='M10 20 A14 8 0 1 0 38 20 A14 8 0 1 0 10 20 Z' fill='none' stroke='red' stroke-width='3'/>" ++
+  "<rect x='59.9' y='19.9' width='0.2' height='0.2' fill='maroon'/></g></svg>") == some (2,1,true,true)
+
+-- A group of opacity 0 (its scope): its shapes are skipped, and the grouped raster is the same.
+#guard ((NativeSVG.parse (svgHead ++ "<rect x='2' y='3' width='20' height='10' fill='teal'/>" ++
+    "<g opacity='0'><rect x='0' y='0' width='48' height='40' fill='red'/><circle cx='20' cy='20' r='9' fill='blue'/></g>" ++
+    "<g opacity='0.5'><rect x='10' y='10' width='20' height='20' fill='green'/></g></svg>") 48 40).toOption.bind fun native =>
+  let scene := WebRenderSVG.fromScene native
+  match WebRenderSVG.toScene scene,WebRenderSVG.toScene (cull scene) with
+  | .ok before,.ok after => some ((leafCount 64 (cull scene).tree).2,after.rgba.data == before.rgba.data)
+  | _,_ => none) == some (2,true)
 
 /-! ### Retained compile of a layer (`NativeSVG.Retained`)
 
@@ -829,15 +1034,23 @@ private def cullFree (k : LeafKey) : Bool :=
         return true
   | _ => true
 
+/-- The leaf is compiled as `skipRecord` (`paintsNothing`, with the arithmetic of `leavesGo`):
+its record has no geometry, so it is never kept under a new transform or opacity. -/
+def LeafKey.skips (k : LeafKey) : Bool :=
+  paintsNothing k.cull.1 k.cull.2.1 k.cull.2.2.1 k.cull.2.2.2 (Math.Affine2.compose .float k.t k.primitive.transform) k.primitive
+
 /-- Same geometry and style objects (the caller compares their addresses; this is the rest):
 the record of `a` serves `b` with `b`'s transform when both have no clips of their own, no
 dashes kept in the source, the same clips around and cull box, the same linear part of the
 screen transform (so `flatten` and the stroke widening do the same), and `cull` changes
-neither. -/
+neither. A leaf that `skips` (opacity 0, a scope of opacity 0, off the cull box) in either
+frame is `different`: last frame's empty record must not serve a visible primitive, nor a
+visible record a skipped one (finding 4.1 of `docs/designissues/2026-12-03-bubblepopview-frame-path.md`). -/
 def LeafKey.movedOf (a b : LeafKey) : NativeSVG.Reuse :=
   let ta := Math.Affine2.compose .float a.t a.primitive.transform
   let tb := Math.Affine2.compose .float b.t b.primitive.transform
   let linear := sameFloat ta.a tb.a && sameFloat ta.b tb.b && sameFloat ta.c tb.c && sameFloat ta.d tb.d
+  if a.skips || b.skips then .different else
   if linear && decide (a.primitive.opacityScopes = b.primitive.opacityScopes) &&
       a.primitive.clips.isEmpty && b.primitive.clips.isEmpty &&
       a.primitive.dashParts.isNone && b.primitive.dashParts.isNone &&
@@ -847,6 +1060,16 @@ def LeafKey.movedOf (a b : LeafKey) : NativeSVG.Reuse :=
       cullFree a && cullFree b then
     .moved (Math.Affine2.compose .float b.parent b.primitive.transform) b.primitive.opacity
   else .different
+
+/-- Cost and soundness theorem of the retained compile. Says: when the leaf skips in either
+frame (`LeafKey.skips`: compiled as `skipRecord`), `movedOf` answers `different`, so the record
+is compiled again from this frame's primitive: an empty record never serves a visible primitive,
+and a visible record never serves one that skips. Does not say: anything of `Reuse.same`, which
+needs equal keys (`reuseByValue_eq`), and so an equal skip decision. -/
+theorem LeafKey.movedOf_skips {a b : LeafKey} (h : (a.skips || b.skips) = true) :
+    a.movedOf b = .different := by
+  simp only [LeafKey.movedOf]
+  rw [if_pos h]
 
 /-- The leaves of `nodes` in paint order, from the same arguments as `cullNodes` and
 `lowerList`: the cull box and transform, the transform from the root, the clips around. -/
