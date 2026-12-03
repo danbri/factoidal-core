@@ -862,8 +862,7 @@ What this shows:
    563 ms of CPU each second and a GPU that is busy for most of each frame.
 
 A test of the surface setting `desired_maximum_frame_latency` 2 (three drawables; `gpu.rs`
-line 795 has 1) is built and installed as a test host, not a commit. Its three runs did not
-start: the phone was locked at 13:22 and at 13:28 UTC.
+line 795 has 1) is in section 9.10.
 
 Changes that follow, in the order of their measured effect on what a person sees:
 
@@ -872,3 +871,48 @@ Changes that follow, in the order of their measured effect on what a person sees
 2. A frame loop that does not put the engine call and the wait for the drawable in sequence:
    the result of the test above decides between a surface setting and an engine thread.
 3. Less GPU work for each pixel (section 9.8, item 4).
+
+### 9.10 Test host with three drawables: 36 frames per second at scale 3, 50 at scale 2 (measured 2026-12-03)
+
+Test host, not a commit: the host files of build 3 with one line changed in `gpu.rs`
+(`desired_maximum_frame_latency: 2`, so the surface has three drawables and the call that gets
+the next drawable does not wait for the frame before). Engine archives of build 3, unchanged.
+Installed 13:22 UTC; the first two attempts did not start (the phone was locked); runs at
+13:30 to 13:32 UTC: scale 3 for 45 s, scale 2 for 40 s, GPU loop for 26 s. One-second records
+between 5 s and 38 s (32 or 33 records for each run).
+
+- Scale 3, build 3: median 25.8 frames per second, frame 33.2 ms, engine call 17.8 ms, wait
+  for the drawable 16.6 ms, CPU 563 ms each second.
+- Scale 3, three drawables: median 35.8 frames per second, frame 24.8 ms, engine call
+  14.3 ms, wait 13.0 ms, CPU 529 ms each second.
+- Scale 2, build 3: median 25.8 frames per second, frame 33.2 ms, engine call 16.6 ms, wait
+  18.4 ms, CPU 545 ms each second.
+- Scale 2, three drawables: median 49.8 frames per second, frame 16.5 ms, engine call 9.5 ms,
+  wait 4.8 ms, CPU 521 ms each second. 15 of 33 seconds have 57 frames per second or more.
+- GPU loop at scale 3, three drawables: 28.9 frames per second (26.7 with two; thermal state
+  `fair` in both).
+- Seconds with a frame of more than 100 ms: 15 to 18 of 32 or 33 in all four runs.
+
+What this shows:
+
+1. Item 2 of section 9.9 is confirmed: with two drawables each frame uses two display
+   intervals. With three, the frame time at scale 2 is one interval in the steady seconds.
+2. At scale 3 the GPU pass is the limit (about 28 to 36 frames per second with 4 samples for
+   each pixel). At scale 2 the phone reaches 60 frames per second in the seconds that have no
+   long frame.
+3. The engine call is shorter with no engine change: median 9.5 ms at scale 2 (16.6 before),
+   and 3.5 ms in the seconds in which the wait for the drawable is 0. The cause is not
+   measured.
+4. The long frames (160 to 250 ms) are now the largest defect that a person sees: they are in
+   about half of the seconds, at both scales and with both settings.
+
+Cost of three drawables: one more frame can wait in the queue, so a picture can be one display
+interval later after an input. For an animation with no input that is not visible.
+
+Changes that follow (branch `wip/ios-frame-loop`, in work): the frame latency is a setting of
+the surface, 2 on the iOS view host, with a launch argument and a record field; and a Lean
+rule that gives the render scale of the next frame (not more than 2 while a native animation
+runs, the screen's own scale when nothing animates), so that the 60 frames per second of
+scale 2 are available now, and a still picture stays at full resolution. The rule is a
+stopgap for the GPU pass time at scale 3; the layers of
+https://github.com/danbri/factoidal-core/issues/1383 are the fix for that.
