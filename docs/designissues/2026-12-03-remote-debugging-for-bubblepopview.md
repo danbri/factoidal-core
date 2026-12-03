@@ -242,6 +242,11 @@ decision of the owner; the crypto would come from a verified source (`skills/cry
 10. Defaults and notice: off; the notice and the warning at start; the option name starts with
     `-BubblePopDangerously`.
 
+Perform Actions, Release Actions and Take Screenshot answer the WebDriver error `unsupported
+operation` on this endpoint until the host gives them its input path and its frame
+(https://github.com/danbri/factoidal-core/issues/1386; expected failures in
+`tools/ios/test_wd_endpoint.py`).
+
 ## 6. Decisions of the owner
 
 The two questions were: (1) the route from the Mac to the phone: a USB forward to the phone's

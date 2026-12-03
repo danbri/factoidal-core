@@ -126,6 +126,34 @@ def engine_cases(lib_path):
     check("a wrong secret is refused", wrong.get("status") not in (None, 200), json.dumps(wrong)[:300])
     check("the client still gets 200 after 4 refusals", get(s, secret, "status").get("status") == 200)
 
+    # Perform Actions, Release Actions and Take Screenshot answer "unsupported operation" (issue 1386):
+    # the endpoint does not yet give them the host's input path and frame. Each passes when it answers 200.
+    s = lib.web_session_new()
+    secret = start(s, PHONE, MAC).get("secret", "")
+
+    def call(method, path, body=""):
+        request = {"op": "scriptSession", "action": "webdriver", "session": 1, "method": method,
+                   "path": "/%s/%s" % (secret, path), "host": "%s:%d" % (PHONE, PORT), "peer": MAC, "body": body}
+        return op(s, request)
+
+    made = call("POST", "session", json.dumps({"capabilities": {}}))
+    try:
+        sid = json.loads(made.get("body", "{}")).get("value", {}).get("sessionId")
+    except ValueError:
+        sid = None
+    check("a WebDriver session starts (POST /session)", made.get("status") == 200 and bool(sid), json.dumps(made)[:300])
+    if sid:
+        for name, method, path, body in [
+                ("Perform Actions", "POST", "session/%s/actions" % sid,
+                 json.dumps({"actions": [{"type": "none", "id": "n", "actions": [{"type": "pause", "duration": 0}]}]})),
+                ("Release Actions", "DELETE", "session/%s/actions" % sid, ""),
+                ("Take Screenshot", "GET", "session/%s/screenshot" % sid, "")]:
+            got = call(method, path, body)
+            detail = json.dumps(got)[:300]
+            expected_failure(name + " answers 200", got.get("status") == 200, detail)
+            check(name + " answers the error 'unsupported operation' while it is not done",
+                  got.get("status") == 200 or "unsupported operation" in str(got.get("body", "")), detail)
+
     s = lib.web_session_new()
     secret = start(s, PHONE, MAC).get("secret", "")
     for _ in range(16):
