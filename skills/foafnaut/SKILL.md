@@ -301,6 +301,17 @@ FACTOIDAL_WASM_RUNTIME_CACHE=<cache>/l4wasm-cache/l4wasm-work bash build-web-ren
   before 2026-12-03 has no flags record, so its first `LAB_SKIP=1` run compiles all C once.
   Reason: a one-module fix cost 55 minutes in the cloud and 14 on the Mac
   (https://github.com/danbri/factoidal-core/issues/1390).
+  When the formal tree's content fingerprint (`formal-fingerprint.py`, from Lake's `.olean.hash`
+  files, recorded as `formal-fingerprint.txt` after each lab pass) is equal to the recorded one, the
+  lab rule does not read formal file times, so a `.trace` that Lake writes again with the same
+  content does not compile the lab modules (test: `tools/test_lab_formal_fingerprint.sh`).
+- Settings for agent lab builds from now on: `eval "$(tools/lean-shared-cache.sh)"`, then
+  `LAB_SKIP=1` through `tools/buildslot.sh`; add `LAB_TESTS=0` only for a commit that a full build
+  has tested. Keep the same settings in one tree. One-time cost: the first `LAB_SKIP=1` build in a
+  tree with no recorded fingerprint, or the first build after the tree changes settings, uses the
+  time rule and can compile all 60 lab modules again (979 s and 1,568 s measured, 26 minutes in the
+  worst case). Turn the settings on at a point where one full lab build is acceptable. Then a
+  build with no formal change took 277 s (record section 6, C6).
 - Test steps and `LAB_TESTS`. After the lab modules, the script runs the Lean test files (one `TEST`
   line each in the log; `WebDocumentTests` is most of their time) and `SVGRasterChecks`, the native
   test program of the CPU raster. With `--native`, `SVGRasterChecks.lean` is compiled to C, linked

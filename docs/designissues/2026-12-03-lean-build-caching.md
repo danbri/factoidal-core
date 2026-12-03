@@ -128,6 +128,15 @@ By minutes saved for each build of an agent, and by risk:
 
 A trial of items 1 and 2 started on 2026-12-03; its numbers go into section 6.
 
+State after the trial (2026-12-03): item 2 is in use in agent worktrees (Part A, C1). Item 3 is done
+for `SVGRaster` (C2, C3: its checks are a native test program, compile 638 s to 3 s). New items, in
+order:
+
+6. The `#guard`s of `WebDocumentTests.lean` (199 s to 299 s of each full build, C5) go into a native
+   test program, as in C3.
+7. A profile of the `#guard` time of `WebPaint`, `WebRender`, `WebDocument` and `SVG` (C4).
+8. The C skip rule of `LAB_SKIP` compares `.trace` times; give it the fingerprint of C6 too.
+
 ## 6. Trial results
 
 Cloud machine, 4 cores, 2026-12-03, Lean 4.33.1 (Lake 5.0.0), ccache 4.9.1. Three other agents
@@ -384,7 +393,159 @@ The tests still have to run. As native code they would take much less time than 
 interpreter, but this trial did not measure how much. A second option is smaller scenes in the
 guards; the saving depends on the size.
 
+### C3: the SVGRaster checks as a native test program
+
+Result: `SVGRaster` compiles in 3 s, against 638 to 854 s before. Its 16 checks run as native code
+in 36.5 s and pass: 16 pass, 0 fail (out of 16). Branch `wip/1390-svgraster-guards`.
+
+What changed. The 16 `#guard` lines of `SVGRaster.lean`, with their five scenes, are now
+`SVGRasterChecks.lean`: one named check for each, with the same expression and the same expected
+value. No check stayed as a `#guard`; the 7 checks that took less than 200 ms in the interpreter
+(C2) also take less than 25 ms as native code, and one list keeps them together.
+`build-web-render.sh --native` compiles the file to C after the test files, compiles it with the
+engine's flags, links it with the engine's objects (its own `main` in place of `WebRenderCLI`'s,
+4 s for the compile and the link), and runs it after the native link. A failed check stops the
+build (exit code read, message `SVGRasterChecks failed`). `--wasm` and `--source-only` have no
+native link: they run the file with `lean --run` (interpreter), at the old cost. The file sets
+`compiler.extract_closed false`; without it the compiler could make each check a constant that is
+computed when the program starts, and the time of each check would read 0. Hygiene: no
+`partial def`, no `extern`, no `sorry`, no `native_decide`.
+
+Measured (cloud machine, 4 cores, load 7 to 10 from other builds, Lake cache on, no ccache):
+
+| | Before | After | Source |
+|---|---|---|---|
+| `SVGRaster` compile | 638 s (19:27:22 to 19:38:00) | 3 s (22:12:12 to 22:12:15) | build logs, time between `LEAN` lines |
+| Same, two other builds of the day | 676 s, 854 s | | logs of 17:33 and 20:09 |
+| Lab module pass (`LEAN Graphics` to `LEAN LabHygiene`) | 1,029 s | 379 s | same logs |
+| `SVGRasterChecks`, native | (843 s in the interpreter, C2) | 36.5 s | its own lines; slowest: `rasterSpec = rasterAll` on the guard scene, 14.0 s |
+| Full build, slot to `WEB_RENDER_BUILD_RC` | 4,008 s (commit 2296c1e57, `lab-build-b8`) | 4,164 s | the C phase was 43 min and 48 min |
+
+The full build did not get shorter on this machine: the C phase (no ccache, 708 objects, load 7 to
+10) varied by more than the 650 s that the Lean pass saved. With ccache warm (B4) or `LAB_SKIP=1`,
+the Lean pass is most of a build, and there the saving is the 635 to 850 s of `SVGRaster`.
+
+Before: log `lab-build-b8.log` (2296c1e57). After: log of commit 8e8b38be1 (`build-full.log` in the
+session scratch). Each number is the time between two log lines.
+
+### C4: `#guard` time of the other slow modules
+
+Not measured. The four modules have `#guard` lines and no `#eval`: `WebPaint` 24, `WebRender` 30,
+`WebDocument` 48, `SVG` 34 (counted with `grep`). A profile of each module with
+`-Dprofiler=true` against a built tree was not run: the build slots were in use by the builds of
+C6, and a profile run outside a slot would compete with them. Command for the next session, from a
+tree whose lab build is complete, through `tools/buildslot.sh`:
+`LEAN_NUM_THREADS=1 LEAN_PATH=<lab olean dir>:formal/lean4/.lake/build/lib/lean lean -Dprofiler=true
+-Dprofiler.threshold=200 labs/demos/foafnaut/WebPaint.lean`. The rule of C3 applies where one module
+has more than 20 s of `#guard` time.
+
+### C5: the 310 s with no log line
+
+Result: the 310 s of section 1 is the test step: 17 Lean test files that the script compiles with
+no output after the second pass of the lab modules, so the interpreter runs their `#guard`s.
+`WebDocumentTests.lean` is most of it.
+
+Method. The script between the last `LEAN RenderPlan ... (with hygiene counts)` line and the
+first `NATIVE` line runs: the 17 test files (`lean -R "$LAB" "$LAB/X.lean"`, no `-o`), then
+`lean -c` of `WebRenderCLI`, then a Python walk of the import closure (less than 1 s). None of them
+printed a line. Each step now prints `TEST <file> <time>` or `LEAN WebRenderCLI <time>`. Two
+measurements:
+
+- Each command alone, against the built tree of an idle worktree (load 6 to 7): 253 s in all;
+  `WebDocumentTests` 199.7 s, `WebRenderFontRequestsTests` 17.0 s, `WebRenderCLI` 9.0 s, every other
+  file less than 7 s.
+- In the full build of C3 (load 7 to 10): 349 s for the test files; `WebDocumentTests` 299 s,
+  `WebRenderFontRequestsTests` 19 s, `ImageTests` 5 s, the others 1 to 4 s; `WebRenderCLI` 8 s.
+
+Must it run on every build? The test files are tests, so they run in a full build. An up-to-date
+check cannot skip them today: `WebDocumentTests` imports `WebDocument`, which is after `WebBuild`
+in `LAB_MODULES`, and the script compiles `WebBuild` and every module after it again in each run
+(the build facts and the hygiene counts are new each time). So the inputs of the slow file are new
+in each build. What makes it shorter:
+
+1. `LAB_TESTS=0` (this branch) skips all test steps for a build whose commit a full build has
+   tested: 349 s and the 37 s of `SVGRasterChecks` in the build of C3.
+2. The slow `#guard`s of `WebDocumentTests.lean` go into a native test program, as in C3. Not done:
+   its guards were not profiled one by one.
+
+### C6: the first build with the cache settings in a tree built without them
+
+Finding (coordinator, 2026-12-03, from the compositor agent's build): 1,568 s at priority 1, load
+4 to 10. Lake compiled 0 modules and replayed 166; ccache had 87 hits and 22 misses; `LAB_SKIP` did
+not compile 602 C objects again; but every lab module was compiled again (`LAB_SKIP: 0`).
+
+What the tree shows (worktree `agent-a988b0b1f2effe64d`, read only). At 21:37:56 Lake wrote the
+`.trace` and `.olean.hash` files of 14 formal modules (`JS/Modules`, `JS/Snapshot`, the
+`WasmVM/Hosts/LeanJS*`, `Page`, `PageAot`, `PageEvents` modules, three `WasmVM/Tests/LeanJS*`
+modules, `Rendering/Animation/Api`). Each of these `.trace` files is `"synthetic": true` with no
+inputs, and each `.olean` is a hard link (5 links, mode 0444, time 16:44:26) to a cache file that
+another worktree had made. The merge just before (at 21:37) changed no file under `formal/lean4` or
+`tools/wasmvm`. `lab_module_current` compared `.trace` times, so every lab module was older than a
+formal `.trace` and was compiled again. Whether the 14 `.olean` files changed their bytes is not
+known: the files of the earlier build were replaced.
+
+Reproduction on small trees (Lean 4.33.1, Lake 5.0.0; scripts `c6/run.sh`, `run2.sh`, `run3.sh` in
+the session scratch). Three cases, each `lake build` without the variables, then with them:
+one library; a library that `needs` a text `input_file` (as `LeanJSHost` needs `prelude.js`) and a
+module of another library that imports it; and the second tree with the cache first filled by a
+copy of the tree at another path. In all three, the first build with the variables wrote no
+`.trace` and no `.olean` again: `.olean` bytes, times and `.trace` text were equal; only the
+`.hash` files got a new time (first case) or the `.olean` files a second hard link (cache entry). So
+the real case is not reproduced; its trigger is not known. The cost is real all the same.
+
+Fix (branch `wip/1390-svgraster-guards`, commit 834c2387e). `formal-fingerprint.py` gives the
+SHA-256 of the sorted lines `<path> <content hash>` of the formal tree's `.olean` files, from the
+`.olean.hash` files that Lake writes (the same values as in the `.trace` outputs). The build records
+it after each complete pass of the lab modules (`formal-fingerprint.txt`). At the next
+`LAB_SKIP=1` run, when it is equal, `lab_module_current` does not read formal file times; when it
+differs, is not recorded, or a `.hash` is missing (`none`), the time rule decides as before. So a
+formal `.olean` whose bytes changed still compiles every lab module after it. Test:
+`tools/test_lab_formal_fingerprint.sh` (a Lake project; 5 pass, 0 fail (out of 5)): new `.trace`
+and `.hash` times with equal bytes keep the fingerprint (the old rule would compile again: 3 newer
+`.trace` files); a changed source changes the fingerprint; a missing `.hash` gives `none`. The C
+skip rule still compares `.trace` times, so the 14 modules' C files are compiled again (ccache hits
+when it is on). One-time cost: a tree's first build with this script has no recorded fingerprint,
+so it uses the time rule once.
+
+A second trigger, found in this trial and reproducible. `build-web-render.sh --native` ran
+`lake build` of `HTTP.ClientH1` and `HTTP.ClientH1Wire` after the lab pass. In the full build of
+C3, Lake restored the two from the shared cache at 22:17:09, with synthetic `.trace` files newer
+than every lab `.olean`. The next `LAB_SKIP=1` run (A below, time rule, no fingerprint recorded
+yet) compiled all lab modules again. Fix (commit 645a13c3e): that `lake build` runs before the
+lab pass.
+
+Two builds after the full build of C3 (load 8.5 to 9.6, Lake cache on, no ccache):
+
+| Build | Settings and state | Lab modules compiled | C objects not compiled again | Time |
+|---|---|---|---|---|
+| A | `LAB_SKIP=1`, no source change; no fingerprint recorded; the two HTTP `.trace` files newer | all 60 (418 s) | 625 | 979 s |
+| B | `LAB_SKIP=1 LAB_TESTS=0`; the `.trace` and `.olean.hash` files of the 14 modules of the finding written again (new time, same text) | 6 (`WebBuild` and after, compiled in each run), 54 skipped | 669 | 277 s |
+
+B is the case of the finding: the fingerprint was equal, so the 14 newer `.trace` files did not
+compile the lab modules. With the old rule, B would have compiled all 60 (A shows the cost).
+
+`LAB_TESTS=0`, from A: the 17 test files took 223 s (23:22:01 to 23:25:44) and `SVGRasterChecks`
+37 s to run plus its compile and link; B ran none of them.
+
 ### Recommendation for agent worktrees
+
+Settings for every agent lab build from 2026-12-03 (branch `wip/1390-svgraster-guards` and later):
+
+```
+eval "$(tools/lean-shared-cache.sh)"
+LAB_SKIP=1 tools/buildslot.sh -p 2 bash labs/demos/foafnaut/build-web-render.sh --native
+```
+
+Add `LAB_TESTS=0` only for a commit whose tests a full build has already run. Do not turn the
+settings on and off in one tree: each change of settings can cost a build that compiles all lab
+modules again.
+
+One-time cost. The first `LAB_SKIP=1` build in a tree with no recorded fingerprint
+(`formal-fingerprint.txt`), and the first build after the tree changes settings (Lake cache on or
+off), use the time rule once and can compile all 60 lab modules: 979 s measured (A of C6), 1,568 s
+in the finding of C6. Turn the settings on at a point where one full lab build is acceptable. After
+that build, a build with no change to formal sources skips the lab modules before `WebBuild` (B of
+C6: 277 s with `LAB_TESTS=0`).
 
 - Lake cache: `eval "$(tools/lean-shared-cache.sh)"` before `lake build` in every agent
   worktree (not in CI). The first agent that runs a build with it fills the cache; a tree
