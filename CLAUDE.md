@@ -1476,6 +1476,17 @@ essential for squeezing out final efficiencies of course. Are we on track or los
 - A fix whose cause is measured goes on the device, and is measured there, before work starts on a new
   measuring tool. Rule 6 of `skills/rendering-performance/SKILL.md`, with its cost.
 
+Owner, the same day, verbatim, after the coordinator paused the GPU layers work to give its agent slot to
+the WebDriver gate: "When is next stage of this to happen? Why PAUSED? this is biggest win."
+
+- When agent slots or the build lock are short, the order is by expected gain on the device. Work on a
+  tool, a record or a new surface never takes the slot or the build of the largest open speed win. A
+  status report gives the order of the open speed wins and says which agent has each one.
+- Order on 2026-12-03: the fix for the sound path, GPU layers stage 0 and stage 1
+  (`docs/designissues/2026-12-03-gpu-compositor-layers.md`), the opacity paint value with the touch fix,
+  then the WebDriver listener. Cost of the wrong order: the layers build was stopped two times and the
+  layers agent was paused for about 25 minutes while a Lean gate for a tool was written.
+
 Owner, 2026-12-03, verbatim, on the finding that the phone's Lean core was built at `-O1`: "I
 thought we were on -O2 😞 Slower builds for faster perf are generally worth it, unless we are
 making a test build for some specific quick check that isn't for device/graphics perf."
