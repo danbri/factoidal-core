@@ -16,7 +16,9 @@ Usage (from the repository root, after `labs/demos/foafnaut/build-web-render.sh 
 Default size: iPhone 17 Pro portrait, 402 x 874 points at scale 3 (1206 x 2622 pixels).
 One JSON line per frame goes to standard output; a summary goes to standard error.
 
-`--record FILE` also writes each frame's request (time, `animated`, `commands`) to FILE.
+`--record FILE` also writes each frame's request (time, `animated`, `commands`) to FILE, with
+the session's start request (`start`) and the presentation request of each frame that had a
+turn (`turn` of that frame), so that `tools/ios/perf/callgrind-loop.py` can run the session.
 `--replay FILE --out DIR` sends those requests again, with `cpu:true`, and writes each
 frame's CPU pixel sections to DIR. `--compare DIR1 DIR2` compares two such directories, for
 example the replay of one recording through an engine before and after a change.
@@ -78,8 +80,8 @@ def render(lib, session, html, request, w, h):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--lib", required=True)
-    ap.add_argument("--html", required=True)
+    ap.add_argument("--lib")
+    ap.add_argument("--html")
     ap.add_argument("--frames", type=int, default=60)
     ap.add_argument("--points", default="402x874")
     ap.add_argument("--scale", type=float, default=3.0)
@@ -98,11 +100,17 @@ def main():
     ap.add_argument("--compositor", choices=["yes", "no"], default="yes",
                     help="send the presentation turn's compositor field and the render's timelineMs "
                          "(BubblePopView sends both); no: the engine's animation frames as before")
+    ap.add_argument("--behind",
+                    help="a JSON list, for each frame, of ms to take from the frame's clock for its "
+                         "timelineMs (with --compositor yes): to compare with a recording whose turns "
+                         "drew their values at the last animation frame, not at the frame's clock")
     args = ap.parse_args()
     if args.compare:
         return compare(*args.compare)
     if args.replay:
         return replay(args)
+    if not args.lib or not args.html:
+        ap.error("--lib and --html are required")
 
     lib = load(args.lib)
     session = lib.web_session_new()
@@ -114,9 +122,10 @@ def main():
     zoom = int(round(args.scale * 100))
 
     # updatePresentationAt, first call: start the script session.
-    start, start_ms = query(lib, session, document, {
+    start_request = {
         "op": "scriptSession", "action": "start", "engine": "bubblepop", "url": "about:blank",
-        "width": width, "height": height, "zoomUnit": zoom}, width, height)
+        "width": width, "height": height, "zoomUnit": zoom}
+    start, start_ms = query(lib, session, document, start_request, width, height)
     start = start or {}
     script_session = start.get("session")
     commands = start.get("commands")
@@ -139,12 +148,14 @@ def main():
             now = 0 if first_presented is None else int((time.perf_counter() - first_presented) * 1e3)
         elapsed = now + initial_clock
         presentation_ms = 0.0
+        turn_request = None
         if script_session is not None and (index == 0 or (wake is not None and elapsed >= wake)):
             advance = max(0, elapsed - clock)
-            turn, presentation_ms = query(lib, session, b"", {
+            turn_request = {
                 "op": "scriptSession", "action": "presentation", "session": script_session,
                 "ms": advance, "full": args.full == "yes", "zoomUnit": zoom,
-                **({"compositor": True} if args.compositor == "yes" else {})}, width, height)
+                **({"compositor": True} if args.compositor == "yes" else {})}
+            turn, presentation_ms = query(lib, session, b"", turn_request, width, height)
             turn = turn or {}
             wake = turn.get("nextWake")
             clock = turn.get("clock", clock)
@@ -158,14 +169,20 @@ def main():
             request["animated"] = animated
         if commands is not None:
             request["commands"] = commands
+        timeline = elapsed
+        if args.behind:
+            timeline = elapsed - json.load(open(args.behind))[index]
         if args.compositor == "yes" and script_session is not None:
-            request["timelineMs"] = elapsed
+            request["timelineMs"] = timeline
         composited = None
         if args.compositor == "yes" and args.record and script_session is not None:
             # the values this frame takes from the engine's compositor (none: the request's)
-            values, _ = query(lib, session, b"", {"op": "compositorValues", "timelineMs": elapsed}, width, height)
+            values, _ = query(lib, session, b"", {"op": "compositorValues", "timelineMs": timeline}, width, height)
             composited = values
-        recorded.append(dict(request, composited=composited) if composited is not None else request)
+        entry = dict(request, composited=composited) if composited is not None else dict(request)
+        if turn_request is not None:
+            entry["turn"] = turn_request
+        recorded.append(entry)
         if args.pixels:
             import os
             os.makedirs(args.pixels, exist_ok=True)
@@ -203,17 +220,22 @@ def main():
         if header.get("error") and index == 0:
             break
 
+    # the render's layouts and kept layouts over the run (op `frameWork`)
+    work, _ = query(lib, session, b"", {"op": "frameWork"}, width, height)
     lib.web_session_free(session)
     if args.record:
         with open(args.record, "w") as f:
-            json.dump({"html": args.html, "width": width, "height": height, "requests": recorded}, f)
+            json.dump({"html": args.html, "width": width, "height": height, "start": start_request,
+                       "requests": recorded}, f)
     steady = frames[3:] or frames
     def summary(field):
         values = [f[field] for f in steady]
         return f"median {statistics.median(values):.1f} ms, max {max(values):.1f} ms"
     print(f"frames {len(frames)} (summary skips the first 3): frame {summary('frameMs')}; "
           f"render {summary('renderMs')}; presentation {summary('presentationMs')}; "
-          f"scene {steady[-1]['dataBytes']} data bytes, {steady[-1]['tileBytes']} tile bytes",
+          f"scene {steady[-1]['dataBytes']} data bytes, {steady[-1]['tileBytes']} tile bytes; "
+          f"presentation turns {sum(1 for f in frames if f['presentationMs'] > 0)}; "
+          f"render layouts {(work or {}).get('layouts')}, kept {(work or {}).get('kept')}",
           file=sys.stderr)
 
 
@@ -246,6 +268,7 @@ def replay(args):
     os.makedirs(args.out, exist_ok=True)
     times = []
     for index, request in enumerate(rec["requests"]):
+        request = {k: v for k, v in request.items() if k not in ("turn", "composited")}
         request = dict(request, cpu=True)
         header, sections, ms = render_raw(lib, session, document, request, rec["width"], rec["height"])
         times.append(ms)

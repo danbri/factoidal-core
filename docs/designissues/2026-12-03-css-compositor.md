@@ -50,17 +50,34 @@ Measured on `main` 4c7bd96c, Linux, native library, `tools/ios/replay-frame-loop
    event or an act, the page is no longer eligible and a frame is asked for as on any page;
    after that frame it is eligible again.
 5. **Kept in the engine, not resent.** The measure keeps the snapshot as a thunk in the page
-   host (`Host.compositor`: document version, script-change count of animations, players).
-   It is made only when a render asks for it. Nothing is added to the turn's JSON.
-6. **Render.** A render request with `timelineMs` (the script clock of the frame: view time
-   plus the session's initial clock) takes its `animated` field from
-   `overridesAt snap timelineMs` when the session's host holds a snapshot of the page as it
-   is (`Host.compositorSnapshot`: same version, same count, same players, still eligible);
-   otherwise the request's own list (`WebDocument.compositedRequest`).
-7. **Writes.** A write that may change a style on a page with a snapshot asks a frame
+   host (`Host.compositor`: document version, script-change count of animations, and
+   `Compositor.key`: each animation's start time, hold time, rate, removal and replace
+   state). It is made only when a render or a later measure asks for it. Nothing is added to
+   the turn's JSON. The key leaves out what a frame changes and the values do not read (the
+   previous current time, pending tasks, acts): with the players in the key, as first
+   written, a timer task's catch-up made the snapshot invalid until the next measure.
+6. **Render, numbers to the paint.** A render request with `timelineMs` (the script clock of
+   the frame: view time plus the session's initial clock) takes its animated values from
+   `Compositor.valuesAt snap timelineMs` when the session's host holds a snapshot of the page
+   as it is (`Host.compositorSnapshot`: same version, same count, same key, still eligible);
+   otherwise the request's own list (`WebDocument.compositedFrame`). A `transform` value of a
+   paint slot goes from the keyframe interpolation to the paint as a matrix of numbers
+   (`WebPaint.animatedTransformAffine`, `Slots.matrices`); the layout key gets
+   `WebPaint.slotMark` for it directly. No text is made or read for it. Before, each value
+   was printed (`Value.toTextPrecise`), read and printed again
+   (`WebPaint.animatedTransformMatrix`, from `WebPaint.slotKey`) and read a third time
+   (`NativeSVG.transformOf`) in every frame. Values that are not paint slots (`opacity`, a
+   `transform` with `%`, `em` or 3D functions) stay text in the key, as before.
+7. **The keyframes are read once.** A measure in which the time moved, nothing was written
+   and the animations have the same key takes the values from the kept snapshot
+   (`Compositor.overridesAt`) in place of `Animation.overrides`, on every page with
+   animations, eligible or not. `Effect.propertyKeyframes` (the computed CSS text of every
+   keyframe) then runs once for each document version and set of animations, not once for
+   each frame.
+8. **Writes.** A write that may change a style on a page with an eligible snapshot asks a frame
    (`Host.afterWrite`), so that the host comes back (`nextWake`) and the next measure makes
    the snapshot again.
-8. **Hosts.** `tools/ios/BubblePopView.m` sends `compositor: true` in `presentation` and
+9. **Hosts.** `tools/ios/BubblePopView.m` sends `compositor: true` in `presentation` and
    `timelineMs` in each render; it still calls `presentation` only at `nextWake`.
    `tools/ios/replay-frame-loop.py --compositor yes|no` (default yes) does the same. The
    engine op `compositorValues` (with `timelineMs`) answers the list a frame would take, for
@@ -73,6 +90,12 @@ Measured on `main` 4c7bd96c, Linux, native library, `tools/ios/replay-frame-loop
   neutral keyframes, discrete steps, a transition past its end, and a two-animation
   transform plus opacity stack with an infinite alternate animation, steps(), a delay and
   fill both) at 5 to 15 times each, and by the frame replay below.
+- Not proved: that a snapshot used at a later state with the same key gives that state's
+  `overrides`. Checked by `laterSame` in `Engine.lean` (four states, frames made by `tick`,
+  across the end of an animation and of a transition).
+- Not proved: that `animatedTransformAffine v` is the matrix of the text path. Checked by
+  `nearText` in `WebPaint.lean` (eleven values; entries within 0.001 of the text path's,
+  which rounds to six significant digits).
 - Proved: `compositorEligible_listens` (a page that listens for animation events is never
   composited), `wantsFrame_not_eligible` (other pages ask frames as before). The theorems
   `Host.tickTask_running`, `Host.afterWrite_quiet` and `presentationHost_fresh` take one
@@ -82,9 +105,11 @@ Measured on `main` 4c7bd96c, Linux, native library, `tools/ios/replay-frame-loop
 
 - `opacity` values still go through the layout of the render (the layout key holds the
   `animated` list): only `transform` of SVG elements is applied at the paint stage
-  (`WebPaint.animatedSlots`, commit 788a981a). A paint path for `opacity` needs a pixel check
-  of group opacity (WebPaint fades each primitive of a group; the layout path may composite
-  the group) and is not in this change.
+  (`WebPaint.animatedSlots`, commit 788a981a). A paint path for `opacity` is not in this
+  change: the layout path draws the opacity of a group through an opacity scope (a group
+  surface, `SVG.lean` `opacityScopes`), while `WebPaint.patch` fades each primitive of a
+  group, which differs where the primitives overlap. The paint path needs to set the
+  scope's opacity in the kept scene, with a pixel check against the layout path.
 - No page with `requestAnimationFrame`, script animations (`Element.animate`), animation
   event listeners or other animated properties is composited.
 - Event handler attributes (`onanimationend` and others) are not seen by the listener

@@ -85,13 +85,16 @@ def Plan.empty (p : Plan) : Bool := p.targets.isEmpty
 /-- The attributes a script sets that a frame paints with no layout. -/
 def slotAttributes : List String := ["transform","opacity"]
 
-/-- The values of a script's slots, by node: `transform` and `opacity`. -/
+/-- The values of a script's slots, by node: `transform` and `opacity`. `matrices` are the
+`transform` values of CSS animations and transitions that the compositor gives as numbers
+(`animatedTransformAffine`, `WebDocument.compositedFrame`); they are above `transforms`. -/
 structure Slots where
   transforms : Std.TreeMap Nat String := {}
   opacities : Std.TreeMap Nat String := {}
+  matrices : Std.TreeMap Nat Transform := {}
   deriving Inhabited
 
-def Slots.isEmpty (s : Slots) : Bool := s.transforms.isEmpty && s.opacities.isEmpty
+def Slots.isEmpty (s : Slots) : Bool := s.transforms.isEmpty && s.opacities.isEmpty && s.matrices.isEmpty
 
 private def attr (n : DOM.Node) (key : String) : Option String :=
   (n.attrs.find? fun a => a.ns.isNone && a.lname == key).map (·.value)
@@ -237,9 +240,11 @@ def state (plan : Plan) (dom : DOM.Dom) (values : Slots) (now : Nat) (clicks : L
     Std.TreeMap Nat (Transform × Option Float) × Bool := Id.run do
   let mut out : Std.TreeMap Nat (Transform × Option Float) := {}
   for (id,t) in plan.targets do
-    let base := (values.transforms.get? id).getD t.base
     let opacity := (values.opacities.get? id).map fun v => max 0 (min 1 ((CSS.number v).toOption.getD 1))
-    out := out.insert id ((NativeSVG.transformOf base).toOption.getD identity,opacity)
+    let m := match values.matrices.get? id with
+      | some m => m
+      | none => (NativeSVG.transformOf ((values.transforms.get? id).getD t.base)).toOption.getD identity
+    out := out.insert id (m,opacity)
   let mut running := false
   for a in plan.animations do
     let clicks := fun (e : Option String) => match e with
@@ -382,20 +387,44 @@ def cssTransformFunctions : List String :=
 /-- The units whose computed value is the specified value. -/
 def absoluteUnits : List String := ["px","deg","rad","grad","turn"]
 
+/-- The tokens of a `transform` value whose computed value is the value as written: transform
+functions of `cssTransformFunctions` with numbers and `absoluteUnits` only. -/
+def plainTransform (v : Animation.Value) : Bool :=
+  v.all fun t => match t with
+    | .num _ | .close | .comma => true
+    | .dim _ u => absoluteUnits.contains u
+    | .op name => cssTransformFunctions.contains name
+    | _ => false
+
 /-- The matrix text that the layout would give a CSS `transform` value on an SVG element
 (`resolvedTransformText`), when the value's computed value is the value as written; `none`
 for `none`. -/
 def animatedTransformMatrix (value : String) : Option String :=
   let v := value.trimAscii.toString
   if v == "none" then some "none" else
-  let plain := (Animation.Value.parse v).all fun t => match t with
-    | .num _ | .close | .comma => true
-    | .dim _ u => absoluteUnits.contains u
-    | .op name => cssTransformFunctions.contains name
-    | _ => false
-  if !plain then none else
+  if v == slotMark || !plainTransform (Animation.Value.parse v) then none else
   let m := Animation.Value.resolvedTransformText v
   if m.startsWith "matrix(" then some m else none
+
+/-- The matrix of a CSS `transform` value of an SVG element from its tokens, as numbers: the
+value that `animatedTransformMatrix` gives as text, with no text made and none read again
+(the compositor's frames, `WebDocument.compositedFrame`). The identity for `none`; none for a
+value that is not a slot. The text path rounds each entry to six significant digits
+(`Value.toTextPrecise`); this does not, so the two can differ in the last bits of a
+coordinate (`tools/ios/replay-frame-loop.py --compare` counts the pixels). -/
+def animatedTransformAffine (v : Animation.Value) : Option Transform :=
+  if Animation.Value.isNone v then some identity else
+  if v.isEmpty || !plainTransform v then none else
+  match Animation.Value.readTransforms v with
+  | none => none
+  | some fs =>
+    match Animation.Value.listMatrix none fs with
+    | none => none
+    | some m =>
+      if !Animation.Matrix.is2D m then none else
+      let t : Transform := ⟨m.at 0 0, m.at 0 1, m.at 1 0, m.at 1 1, m.at 3 0, m.at 3 1⟩
+      if t.a.isFinite && t.b.isFinite && t.c.isFinite && t.d.isFinite && t.e.isFinite && t.f.isFinite
+      then some t else none
 
 private def animatedTransformItem (j : JSON.Json) : Option (Nat × String × Bool) := match j with
   | .array [.number n, .string "transform", .string v, .bool t] => n.toNat?.map (·,v,t)
@@ -471,6 +500,20 @@ def unmarkAnimated (request : JSON.Json) : JSON.Json × List (Nat × Bool) :=
 #guard animatedTransformMatrix "translate(10%, 0px)" == none
 #guard animatedTransformMatrix "translate(var(--x), 0px)" == none
 #guard animatedTransformMatrix "translate(2em, 0px)" == none
+-- the numbers agree with the text path's matrix (to its six significant digits)
+private def nearText (value : String) : Bool :=
+  match animatedTransformAffine (Animation.Value.parse value), animatedTransformMatrix value with
+  | some t, some m =>
+    match NativeSVG.transformOf (if m == "none" then "" else m) with
+    | .ok u => [t.a-u.a,t.b-u.b,t.c-u.c,t.d-u.d,t.e-u.e,t.f-u.f].all fun d => d.abs < 0.001
+    | .error _ => false
+  | none, none => true
+  | _, _ => false
+#guard ["translate(0px, 340px)", "none", "translate(10%, 0px)", "translate(2em, 0px)",
+  "translate(0px, -523.123456px) rotate(-10.5deg)", "scale(3.4)", "translatex(520px)",
+  "matrix(0.98, 0.17, -0.17, 0.98, 12.5, -3)", "rotate(33deg) skewx(10deg) scale(1.2, 0.8)",
+  "translate3d(1px, 2px, 3px)", "rotate(1turn)"].all nearText
+#guard (animatedTransformAffine (Animation.Value.parse "translate(10%, 0px)")).isNone
 #guard (animatedSlots [.array [.number "3", .string "transform", .string "translate(0px, 5px)", .bool false],
     .array [.number "4", .string "opacity", .string "0.5", .bool false]]).2.toList
   == [(3, "matrix(1, 0, 0, 1, 0, 5)")]

@@ -3821,25 +3821,54 @@ def withAnimated (request : JSON.Json) (overrides : List Rendering.Animation.Ove
   | .object fields => .object (fields.filter (·.1 != "animated") ++ [("animated", field)])
   | j => j
 
-/-- A render request's animated values from the compositor (`Animation.Compositor`): when the
-request gives `timelineMs` (the script clock of the frame, in ms) and the page's script
-session holds a snapshot that is of the page as it is (`Page.Host.compositorSnapshot`), the
-field `animated` is the values at that time (`Compositor.overridesAt`), in place of the
-request's (none: no field). Otherwise the request as it is. No script runs and no CSS text is
-read for it. -/
-def compositedRequest (held : WebScripts.Held) (request : JSON.Json) : JSON.Json :=
+/-- A frame's animated values from the compositor (`Animation.Compositor`), as numbers where
+the paint takes numbers. -/
+structure CompositedFrame where
+  /-- The request with the field `animated` of the layout key: each `transform` that is a
+  paint slot (`WebPaint.animatedTransformAffine`) holds `WebPaint.slotMark`, as
+  `WebPaint.slotKey` would make it from the text; every other value is its computed text. -/
+  keyed : JSON.Json
+  /-- The slots' matrices, by node (`WebPaint.Slots.matrices`). -/
+  matrices : Std.TreeMap Nat Rendering.Transform
+  /-- The request with every value as text (`Compositor.overridesAt`): for a layout that
+  takes the values (an element that is not painted alone), and for measurement. -/
+  full : Thunk JSON.Json
+
+/-- A render request's animated values from the compositor: when the request gives
+`timelineMs` (the script clock of the frame, in ms) and the page's script session holds a
+snapshot that is of the page as it is (`Page.Host.compositorSnapshot`), the values at that
+time (`Compositor.valuesAt`) in place of the request's field `animated`. A `transform` value
+that is a paint slot goes from the keyframes to the paint as a matrix of numbers: no CSS text
+is made or read for it (until 2026-12-03 each was printed, `Value.toTextPrecise`, and read
+again twice, `WebPaint.animatedTransformMatrix` and `NativeSVG.transformOf`, in each frame).
+None otherwise: the request as it is. No script runs for it. -/
+def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option CompositedFrame :=
   match request.field? "timelineMs", held.leanSession with
   | some (.number n), some (_, s, _) =>
     match n.toInt?, s.host.compositorSnapshot with
     | some t, some snap =>
-      let ovs := Rendering.Animation.Compositor.overridesAt snap (Rendering.Animation.Fix.ofInt t)
-      match request with
-      | .object fields =>
-        let rest := fields.filter (·.1 != "animated")
-        if ovs.isEmpty then .object rest else withAnimated (.object rest) ovs
-      | j => j
-    | _, _ => request
-  | _, _ => request
+      let values := Rendering.Animation.Compositor.valuesAt snap (Rendering.Animation.Fix.ofInt t)
+      let matrices : Std.TreeMap Nat Rendering.Transform := values.foldl (fun m (node, p, v, _) =>
+        if p == "transform" then
+          match WebPaint.animatedTransformAffine v with
+          | some a => m.insert node a
+          | none => m
+        else m) {}
+      let item := fun (node : Nat) (p value : String) (t : Bool) =>
+        JSON.Json.array [.number (toString node), .string p, .string value, .bool t]
+      let withItems := fun (items : List JSON.Json) => match request with
+        | .object fields =>
+          let rest := fields.filter (·.1 != "animated")
+          if items.isEmpty then JSON.Json.object rest else .object (rest ++ [("animated", .array items)])
+        | j => j
+      let keyed := values.map fun (node, p, v, t) =>
+        if p == "transform" && matrices.contains node then item node p WebPaint.slotMark t
+        else item node p (Rendering.Animation.overrideText p v) t
+      some { keyed := withItems keyed, matrices,
+             full := Thunk.mk fun _ => withItems (values.map fun (node, p, v, t) =>
+               item node p (Rendering.Animation.overrideText p v) t) }
+    | _, _ => none
+  | _, _ => none
 
 /-- The image store of the page whose script session starts with `request`, made ahead of
 its first layout (`WebRender.storeAhead`, for the tree and the images of the session's
@@ -5065,14 +5094,15 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     | .error x => throw x
   -- a frame of a page whose animations the render composites: the values at its time
   let scriptsNow := (← get).scripts
-  let request := if (request.field? "timelineMs").isSome then compositedRequest scriptsNow request else request
-  -- the values a frame at `timelineMs` takes, for measurement (`tools/ios/replay-frame-loop.py`):
-  -- `composited` false when the engine holds no snapshot of the page as it is
+  let composited := if (request.field? "timelineMs").isSome then compositedFrame scriptsNow request else none
+  -- the values a frame at `timelineMs` takes, as text, for measurement
+  -- (`tools/ios/replay-frame-loop.py`): `composited` false when the engine holds no snapshot of
+  -- the page as it is
   if str request "op" == "compositorValues" then
-    let held := (← get).scripts
-    let snap := held.leanSession.bind fun (_, s, _) => s.host.compositorSnapshot
-    return ((JSON.Json.object [("composited",.bool snap.isSome),
-      ("animated",(request.field? "animated").getD (.array []))]).toString,#[])
+    let full := (composited.map (·.full.get)).getD request
+    return ((JSON.Json.object [("composited",.bool composited.isSome),
+      ("animated",(full.field? "animated").getD (.array []))]).toString,#[])
+  let request := (composited.map (·.keyed)).getD request
   let op := str request "op" "render"
   if op == "bundledFonts" && str request "purpose" == "session" then
     let holds := (← get).holds
@@ -5149,6 +5179,10 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- paints them on the kept layout. When a slot's element can not be painted alone,
   -- the layout takes the values (the key with them).
   let (slotRequest,slotValues) := WebPaint.slotKey (layoutRequest request)
+  -- (the compositor's `transform` slots are marked in `request` already, their matrices here)
+  let slotValues := match composited with
+    | some c => {slotValues with matrices := c.matrices}
+    | none => slotValues
   let key : LayoutKey := ⟨html,slotRequest,width,height,layoutTop shell width,fonts,
     heldNamed holds (← namedImages request),requestPointer request⟩
   -- A canceled call (an engine session that the host stopped, `WebSession.cancel`) stops here,
@@ -5156,7 +5190,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   if ← WebWasm.Machine.canceled then throw "engine call canceled"
   let laid ← laidOut key
   let (laid,slotValues) ← if laid.paint.unpaintable.isEmpty || slotValues.isEmpty then pure (laid,slotValues)
-    else do pure (← laidOut {key with request := layoutRequest request},{})
+    else do pure (← laidOut {key with request := layoutRequest ((composited.map (·.full.get)).getD request)},{})
   if ← WebWasm.Machine.canceled then throw "engine call canceled"
   -- Paint-only values: slots and animations at the page clock (`animationTime`, ms),
   -- with the clicks of the page (`animationClicks`: [[ms, pageX, pageY], ...]).

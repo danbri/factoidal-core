@@ -897,9 +897,10 @@ def snapshot (s : State) (ac : Access) (keep : Nat → Bool := fun _ => true) : 
 def Part.progressAt (pt : Part) (now : Int) : Option Int :=
   pt.timing.progress (pt.player.currentTime (if pt.timeline then some now else none)) (pt.player.rate < 0)
 
-/-- The effect stacks at timeline time `now`, as `overridesWhere` gives them at a state
-whose time is `now` (checked by the tests below and by the frame replay; not proved). -/
-def overridesAt (snap : Snapshot) (now : Int) : List Override := Id.run do
+/-- The values of the effect stacks at timeline time `now`: for each element and property,
+in the order `overridesWhere` lists them, the top value (a `Value`, not text) and whether a
+transition gives it. -/
+def valuesAt (snap : Snapshot) (now : Int) : List (Nat × String × Value × Bool) := Id.run do
   let mut stack : Std.HashMap (Nat × String) (Value × Bool) := {}
   let mut keys : Array (Nat × String) := #[]
   for pt in snap.parts do
@@ -916,8 +917,21 @@ def overridesAt (snap : Snapshot) (now : Int) : List Override := Id.run do
         if !stack.contains (e, pr.property) then keys := keys.push (e, pr.property)
         stack := stack.insert (e, pr.property) (v, pt.transition)
       | none => pure ()
-  return keys.toList.filterMap fun k =>
-    (stack[k]?).map fun (v, t) => { node := k.1, property := k.2, transition := t, value := overrideText k.2 v }
+  return keys.toList.filterMap fun k => (stack[k]?).map fun (v, t) => (k.1, k.2, v, t)
+
+/-- The effect stacks at timeline time `now`, as `overridesWhere` gives them at a state
+whose time is `now` (checked by the tests below and by the frame replay; not proved). -/
+def overridesAt (snap : Snapshot) (now : Int) : List Override :=
+  (valuesAt snap now).map fun (node, property, v, transition) =>
+    { node, property, transition, value := overrideText property v }
+
+/-- What `snapshot` reads of each animation that a frame (`tick`) or a script can change:
+the player's start time, hold time and rate (`Player.currentTime`), whether the animation
+is removed, and its replace state. Two states with the same `now`, the same effects, the
+same `key` and the same `Access` give the same snapshot. The rest of a player (the
+previous current time, the pending tasks, the acts) changes in frames and is not read. -/
+def key (s : State) : Array (Option Int × Option Int × Int × Bool × Nat) :=
+  s.anims.map fun a => (a.player.startTime, a.player.holdTime, a.player.rate, a.dead, a.replace)
 
 end Compositor
 
@@ -1146,5 +1160,25 @@ private def sX : State := tick (styleChange {} acX)
 #guard !compositorEligible (taken (tick (styleChange {} acA))) false
 #guard !compositorEligible { taken sX with anims := (taken sX).anims.push {} } false
 #guard needsFrame (taken sX) && !wantsFrame (taken sX) false && wantsFrame (taken sX) true
+
+/-- A snapshot of `s` used at later states: frames at `times` (each a `tick` of the state
+before). Where `Compositor.key` is that of `s`, `overridesAt` at the frame's time must be
+`overrides` of the frame's state. The answer is the count of such frames (none: a frame
+differs), so that a test can ask that the snapshot was used at all. -/
+private def laterSame (s : State) (ac : Access) (times : List Int) : Option Nat := Id.run do
+  let snap := Compositor.snapshot s ac
+  let mut st := s
+  let mut n := 0
+  for t in times do
+    st := tick { st with now := Fix.ofInt t }
+    if Compositor.key st == Compositor.key s then
+      if Compositor.overridesAt snap st.now != overrides st ac then return none
+      n := n + 1
+  return some n
+
+#guard (laterSame sX acX [100, 600, 1200, 2600, 5000, 9000]).any (· ≥ 3)
+#guard (laterSame (tick (styleChange {} acA)) acA [1000, 20000, 49999, 50000, 120000]).any (· ≥ 3)
+#guard (laterSame (tick (styleChange {} acT)) acT [10000, 49000, 51000, 200000]).any (· ≥ 1)
+#guard (laterSame sTwo acTwo [1000, 25000, 99999, 150000]).isSome
 
 end L4Factoidal.Rendering.Animation
