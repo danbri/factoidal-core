@@ -659,6 +659,8 @@ def compare_measures(a, b):
     for key in sorted(set(va) | set(vb), key=lambda k: (k[0] == "engine", k)):
         x, y = va.get(key, (None, None))[0], vb.get(key, (None, None))[0]
         group, metric = key
+        if x is None and y is None:
+            continue                       # not measured on either side (no --instructions, no --ir)
         if x is None or y is None:
             lines.append("%s  %s  A %s  B %s  (not compared)" % (group, metric, fmt(metric, x), fmt(metric, y)))
             continue
