@@ -59,70 +59,132 @@
         "finding": "4.4"
       },
       "presentationTurns": {
-        "max": 252,
+        "max": 4,
         "target": 2,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "3 and 7.3"
       },
       "turnsPerFrame": {
-        "max": 1.05,
+        "max": 0.02,
         "target": 0.01,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "3 and 7.3"
       },
       "instructionsPerRenderCall": {
-        "max": 94647711,
+        "max": 76146854,
         "target": 120000000,
         "xfail": null,
         "finding": "3 and 4.1"
       },
       "instructionsPerRepeatedCall": {
-        "max": 95151582,
+        "max": 76316462,
         "target": 17500000,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "4.3"
       },
       "instructionsPerPresentationTurn": {
-        "max": 733253610,
+        "max": 15777915,
         "target": null,
         "xfail": null,
         "finding": "3"
       },
       "hotShare.lean_cstr_to_nat": {
-        "max": 0.12,
+        "max": 0.08,
         "target": 1,
         "xfail": null,
         "finding": "4.2"
       },
       "hotShare.lean::mpz::": {
-        "max": 3.43,
+        "max": 5.28,
         "target": 1,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "4.2"
       },
       "hotShare.l_Float_ofScientific": {
-        "max": 0.16,
+        "max": 0.1,
         "target": 2,
         "xfail": null,
         "finding": "4.2"
       },
       "hotShare.toTextPrecise": {
-        "max": 15.98,
+        "max": 0.0,
         "target": 2,
-        "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
+        "xfail": null,
         "finding": "3 and 7.5"
       },
       "hotShare.WebPaint_slotKey": {
-        "max": 35.91,
+        "max": 1.2,
         "target": 2,
-        "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
+        "xfail": null,
         "finding": "3 and 7.5"
       },
       "hotShare.lean_byte_array_push": {
-        "max": 2.03,
+        "max": 2.52,
         "target": 2,
         "xfail": null,
         "finding": "3"
+      }
+    },
+    "ident-sound": {
+      "dataBytesMax": {
+        "max": 447065,
+        "target": 100000,
+        "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
+        "finding": "4.1"
+      },
+      "tileBytesMax": {
+        "max": 672152,
+        "target": null,
+        "xfail": null,
+        "finding": "4.1"
+      },
+      "packetBytesMax": {
+        "max": 1145878,
+        "target": null,
+        "xfail": null,
+        "finding": "4.1"
+      },
+      "rowsMax": {
+        "max": 27942,
+        "target": 6250,
+        "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
+        "finding": "4.1"
+      },
+      "presentationTurns": {
+        "max": 670,
+        "target": null,
+        "xfail": null,
+        "finding": "9.12"
+      },
+      "turnsPerFrame": {
+        "max": 1.05,
+        "target": null,
+        "xfail": null,
+        "finding": "9.12"
+      },
+      "quietPresentationLayouts": {
+        "max": 170,
+        "target": 0,
+        "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
+        "finding": "9.12"
+      },
+      "layoutsPerInputMax": {
+        "max": 10,
+        "target": 1,
+        "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
+        "finding": "9.12"
+      },
+      "layoutsPerInputFrameMax": {
+        "max": 11,
+        "target": 1,
+        "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
+        "finding": "9.12"
+      },
+      "inputInstructionsMax": {
+        "max": 7160,
+        "target": null,
+        "xfail": null,
+        "finding": "9.12"
       }
     }
   },

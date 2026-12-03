@@ -389,6 +389,23 @@ theorem Reads.wrote_version (r : Reads) (style : Option Nat) (neutral subtree : 
     (r.wrote style neutral subtree).version = r.version + 1 := by
   simp [Reads.wrote]
 
+/-- A compositor snapshot (`Animation.Compositor.snapshot`) made by a measure, with what it
+was made of: the document version, the count of script changes of animations and what of
+the animations a frame can change (`Compositor.key`). It is made only when a render or a
+later measure asks for it (a thunk), and kept while those three stay the same. `eligible`:
+the page's animations were eligible for the compositor at that measure. -/
+structure CompositorKept where
+  version : Nat
+  epoch : Nat
+  key : Array (Option Int × Option Int × Int × Bool × Nat)
+  eligible : Bool
+  snap : Thunk L4Factoidal.Rendering.Animation.Compositor.Snapshot
+
+/-- The kept snapshot, when it is of `version`, `epoch` and the animations of `anim`. -/
+def CompositorKept.validFor (c : CompositorKept) (version epoch : Nat)
+    (anim : L4Factoidal.Rendering.Animation.State) : Bool :=
+  c.version == version && c.epoch == epoch && c.key == L4Factoidal.Rendering.Animation.Compositor.key anim
+
 /-- Everything the imports change, except the store. -/
 structure Host where
   dom : DomHost
@@ -417,6 +434,13 @@ structure Host where
   /-- The page's animations (`Rendering.Animation.Engine`): empty, and never read by a
   layout, on a page that animates nothing. -/
   anim : L4Factoidal.Rendering.Animation.State := {}
+  /-- The compositor snapshot of the last measure of a page with animations (`eligible`
+  when they were eligible then: `Animation.compositorEligible`; `Host.compositorSnapshot`). -/
+  compositor : Option CompositorKept := none
+  /-- The host computes the animated values of each frame from the timeline time
+  (`WebDocument`, render field `timelineMs`; script session request field `compositor`).
+  False: the page's animations get a frame each display frame, as before. -/
+  compositorHost : Bool := false
   deriving Inhabited
 
 /-- Budgets of one session. -/
@@ -709,6 +733,43 @@ def animationAccess (dom : Arena) (base : Answers) (prev : Option Answers) (cand
     sheet := fun _ => (base 0 25 "").getD ""
     longhands := L4Factoidal.Rendering.Animation.Css.longhandsOf }
 
+/-- What keeps the render from compositing the page's animations, apart from the
+animations themselves: a script listens for their events, or the host does not composite. -/
+def Host.compositorBlock (h : Host) : Bool := h.reads.animEvents || !h.compositorHost
+
+/-- The animations as the compositor checks see them: on a page whose host composites
+(`compositorHost`) and where no script listens for one of `animationEventTypes`
+(`Reads.animEvents`), without the events of CSS animations and transitions that wait to be
+sent (`Animation.State.events`). Sent, those events reach no listener (event handler
+attributes for these events are not supported: docs/designissues/2026-12-03-css-compositor.md,
+"What it does not do"), so they need no animation frame and do not stop the render from
+compositing (`Animation.compositorEligible` asks for no waiting event). The catch-up, which is
+the page's "update animations and send events" step, drops them (`Host.catchUp`). Elsewhere they
+are kept: a script that adds a listener before that step asks a frame (`Host.afterWrite`), and the
+frame sends them.
+
+Until 2026-12-03 each iteration of an infinite CSS animation queued an `animationiteration` event,
+the page was then not eligible, and two turns made a layout each (the catch-up's presentation, then
+the frame that sent the event to no listener): about 6 times a second on the ident page, 150 ms of
+CPU for each such turn on Linux (record, "A turn that changes nothing"). -/
+def Host.unheard (h : Host) (anim : L4Factoidal.Rendering.Animation.State) :
+    L4Factoidal.Rendering.Animation.State :=
+  if h.compositorBlock then anim else { anim with events := #[] }
+
+/-- Kind: property (behaviour unchanged where it does not apply). Says: on a page with a listener
+for an animation or transition event, or whose host does not composite, the animations are as
+they are. Does not say: anything of a page without such a listener. -/
+theorem Host.unheard_block (h : Host) (anim : L4Factoidal.Rendering.Animation.State)
+    (hb : h.compositorBlock = true) : h.unheard anim = anim := by
+  simp [Host.unheard, hb]
+
+/-- Kind: property. Says: on a page whose host composites and where no script listens for an
+animation or transition event, no event is left. Does not say: that the other parts of the
+animations are changed (they are not: only `events` is set). -/
+theorem Host.unheard_events (h : Host) (anim : L4Factoidal.Rendering.Animation.State)
+    (hb : h.compositorBlock = false) : (h.unheard anim).events = #[] := by
+  simp [Host.unheard, hb]
+
 /-- Ask for an animation frame for the page's animations, once (`Animation.frameHandle`:
 the page's script objects answer it with op 67). It is the first callback of its frame:
 "update animations and send events" comes before the animation frame callbacks of the
@@ -872,6 +933,43 @@ def countWhy (ws : Array (String × Nat)) (why : String) : Array (String × Nat)
   | some i => ws.modify i fun (k, n) => (k, n + 1)
   | none => if ws.size < 64 then ws.push (why, 1) else ws
 
+/-- The list of animated properties (`Animation.State.lastAnimated`) at the current time, for
+the style change of a measure: CSS Transitions 1 §3 takes the before-change style with the
+animations "updated to the current time", and a property that an animation gives a value then
+starts no transition. A measure notes the list (`Animation.noteAnimated`), so on a page with
+an animation frame for each display frame the list is at most one frame old. On a page that
+the render composites no frame measures, and the list was that of the last measure, many
+seconds before: an animation that began to give a value after its delay was not on it, and a
+script write of that property started a transition (fixture
+`tools/ios/fixtures/css-delayed-animation-write.html`: 2 animations, 1 is correct). Here the
+list is taken again from the last measure's snapshot at the current time
+(`Compositor.overridesAt`), when that measure found the page eligible (the render forces the
+same snapshot; on another page the frames measure, and the snapshot is not made only for
+this) and the animations are still those of that snapshot: no script
+changed one (`animEpoch`) and the same start times, hold times, rates and removals
+(`Compositor.key`). Otherwise the list stays as it is (a change of the key asks the next
+presentation for a measure: `presentationKeeps` in WebScripts.lean). -/
+def Host.noteNow (h : Host) : Host :=
+  match h.compositor with
+  | some c =>
+    if c.eligible && c.epoch == h.reads.animEpoch && c.key == L4Factoidal.Rendering.Animation.Compositor.key h.anim then
+      let ovs := L4Factoidal.Rendering.Animation.Compositor.overridesAt c.snap.get h.anim.now
+      { h with anim := L4Factoidal.Rendering.Animation.noteAnimated h.anim ovs }
+    else h
+  | none => h
+
+/-- Kind: bookkeeping. Says: `Host.noteNow` changes only the animations' list of animated
+properties: the layout reads, the players and the compositor snapshot are as they were. Does
+not say: that the list equals the one `Animation.overrides` gives at that time (a test, not
+a proof: `laterSame` in `Animation.Engine`). -/
+theorem Host.noteNow_reads (h : Host) :
+    h.noteNow.reads = h.reads ∧ h.noteNow.compositor = h.compositor ∧
+      h.noteNow.anim.anims = h.anim.anims := by
+  unfold Host.noteNow
+  split
+  · split <;> simp [L4Factoidal.Rendering.Animation.noteAnimated]
+  · simp
+
 /-- A layout of the current arena and viewport for reads, counted. A page with an
 animation, or with an animation or transition declaration (measure op 28), has a style
 change first (`Animation.styleChange`), and its layout takes the animated values
@@ -932,7 +1030,8 @@ def Host.measureNow (h : Host) : Host × Option Answers :=
     let reads := h.reads
     let reads := if last.isNone then { reads with wholeStyles := reads.wholeStyles + 1, wholeWhy := countWhy reads.wholeWhy why }
       else { reads with partStyles := reads.partStyles + 1 }
-    let h := { h with reads := reads }
+    -- (the list of animated properties at the current time, for the style change: `noteNow`)
+    let h := ({ h with reads := reads } : Host).noteNow
     let (base, baseLeft) := m dom w ht [] (last.bind fun (k, nodes, _) => k.base.map fun c => (c, nodes))
     let keep := fun (h : Host) (f : Answers) (kept : Option StyleKept) =>
       ({ h with reads := { h.reads with
@@ -940,11 +1039,20 @@ def Host.measureNow (h : Host) : Host × Option Answers :=
           styleKept := kept, styleWrites := kept.map fun _ => [], styleSubtrees := false, hasSafe := true, sheetsBefore := none,
           styleVersion := h.reads.version } }, some f)
     -- with the style change made and the animated values known: the layout with them
-    let finish := fun (h : Host) (anim : L4Factoidal.Rendering.Animation.State)
-        (ovs : List L4Factoidal.Rendering.Animation.Override) (candidates : List Nat) (fromFinal : Option (Carry × List Nat)) =>
-      -- the events and the pending tasks of what the style change started need a frame
-      let h : Host := { h with anim := L4Factoidal.Rendering.Animation.noteAnimated anim ovs }
-      let h := if L4Factoidal.Rendering.Animation.needsFrame anim then h.askAnimationFrame else h
+    let finish := fun (h : Host) (anim : L4Factoidal.Rendering.Animation.State) (ac : L4Factoidal.Rendering.Animation.Access)
+        (ovs : List L4Factoidal.Rendering.Animation.Override) (candidates : List Nat) (fromFinal : Option (Carry × List Nat))
+        (reuse : Option (Thunk L4Factoidal.Rendering.Animation.Compositor.Snapshot)) =>
+      -- the events and the pending tasks of what the style change started need a frame; a
+      -- page the render composites needs none for its animations (`Animation.wantsFrame`)
+      -- (events that no script can hear neither stop it nor ask a frame: `Host.unheard`)
+      let eligible := L4Factoidal.Rendering.Animation.compositorEligible (h.unheard anim) h.compositorBlock
+      -- (the snapshot of the last measure when it is still of the page: `reuse`)
+      let snap : Thunk L4Factoidal.Rendering.Animation.Compositor.Snapshot := reuse.getD
+        (Thunk.mk fun _ => L4Factoidal.Rendering.Animation.Compositor.snapshot anim ac)
+      let kept : CompositorKept :=
+        ⟨h.reads.version, h.reads.animEpoch, L4Factoidal.Rendering.Animation.Compositor.key anim, eligible, snap⟩
+      let h : Host := { h with anim := L4Factoidal.Rendering.Animation.noteAnimated anim ovs, compositor := some kept }
+      let h := if L4Factoidal.Rendering.Animation.wantsFrame (h.unheard anim) h.compositorBlock then h.askAnimationFrame else h
       let baseCarry := baseLeft.get
       let (final, finalLeft) :=
         if ovs.isEmpty then (base, baseLeft)
@@ -960,6 +1068,7 @@ def Host.measureNow (h : Host) : Host × Option Answers :=
       -- a page with no animation keeps its styles too, so the reads after `style` and
       -- `class` writes style only what was written (issue 871)
       if h.anim.idle && candidates.isEmpty then
+        let h : Host := { h with compositor := none }
         keep h base (some { width := w, height := ht, base := baseLeft.get, final := baseLeft.get, overrides := [],
                             candidates := [], now := h.anim.now, epoch := h.reads.animEpoch })
       else
@@ -970,7 +1079,7 @@ def Host.measureNow (h : Host) : Host × Option Answers :=
           | some (v, _), some k => h.reads.styleWriteAt ≤ v && k.width == w && k.height == ht
           | _, _ => false
         let anim := if same then h.anim else L4Factoidal.Rendering.Animation.styleChange h.anim ac
-        finish h anim (L4Factoidal.Rendering.Animation.overrides anim ac) candidates none
+        finish h anim ac (L4Factoidal.Rendering.Animation.overrides anim ac) candidates none none
     | some (k, nodes, under) =>
       let ac := animationAccess dom base (h.reads.kept.map (·.2)) (some k.candidates)
       -- of the elements whose declarations may differ (the written ones; with a `class`
@@ -992,7 +1101,7 @@ def Host.measureNow (h : Host) : Host × Option Answers :=
         -- the page's state (it was dropped here, and the animation went on as if still declared:
         -- no cancel event, no rejected promise), its acts and events wait for a frame, and
         -- the page keeps its styles for the next measure
-        let h : Host := { h with anim := L4Factoidal.Rendering.Animation.noteAnimated anim [] }
+        let h : Host := { h with anim := L4Factoidal.Rendering.Animation.noteAnimated anim [], compositor := none }
         let h := if L4Factoidal.Rendering.Animation.needsFrame anim then h.askAnimationFrame else h
         keep h base (some { width := w, height := ht, base := baseLeft.get, final := baseLeft.get, overrides := [],
                             candidates := [], now := h.anim.now, epoch := h.reads.animEpoch })
@@ -1000,10 +1109,20 @@ def Host.measureNow (h : Host) : Host × Option Answers :=
         -- the same time and the same animations: the effect stacks of the written elements
         let ovs := k.overrides.filter (fun o => !dirty o.node) ++
           L4Factoidal.Rendering.Animation.overridesWhere anim ac dirty
-        finish h anim ovs candidates (k.final.map fun c => (c, nodes))
+        finish h anim ac ovs candidates (k.final.map fun c => (c, nodes)) none
       else
-        -- the time moved or a script changed an animation: the effect stacks of every element
-        finish h anim (L4Factoidal.Rendering.Animation.overrides anim ac) candidates none
+        -- the time moved or a script changed an animation: the effect stacks of every element.
+        -- With nothing written and the animations as at the last measure (`Compositor.key`),
+        -- from that measure's snapshot: the keyframes are not read again (a test, not a
+        -- proof, that the values are those of `overrides`: `laterSame` in `Animation.Engine`)
+        let reuse : Option (Thunk L4Factoidal.Rendering.Animation.Compositor.Snapshot) :=
+          if !nodes.isEmpty then none else h.compositor.bind fun c =>
+            if c.validFor h.reads.version h.reads.animEpoch anim then some c.snap else none
+        match reuse with
+        | some snap =>
+          finish h anim ac (L4Factoidal.Rendering.Animation.Compositor.overridesAt snap.get anim.now) candidates none (some snap)
+        | none =>
+          finish h anim ac (L4Factoidal.Rendering.Animation.overrides anim ac) candidates none none
 
 /-- The answers of the layout of the current arena and viewport: kept until a write or a
 new viewport, so reads after no write share one layout, and a read after writes makes
@@ -1033,6 +1152,9 @@ def animationEventTypes : List String :=
    "transitionrun", "transitionstart", "transitionend", "transitioncancel",
    "webkitAnimationStart", "webkitAnimationEnd", "webkitAnimationIteration", "webkitTransitionEnd"]
 
+/-- The last measure kept a snapshot of animations that were eligible for the compositor. -/
+def Host.compositing (h : Host) : Bool := h.compositor.any (·.eligible)
+
 /-- After a write of a page: `listens` says the write is a new listener for one of
 `animationEventTypes`, `neutral` that it changes nothing a style reads. A page with such
 a listener gets an animation frame after each write that may change a style (and after
@@ -1041,7 +1163,10 @@ the listener itself): the frame makes the style change (`Host.frameStyles`). HTM
 can see the difference without reading a style or a layout, which is by these events. -/
 def Host.afterWrite (h : Host) (listens neutral : Bool) : Host :=
   let h := if listens then { h with reads := { h.reads with animEvents := true } } else h
-  if h.reads.animEvents && (listens || !neutral) then h.askAnimationFrame else h
+  -- (a page whose animations the render composites asks no frame for them: a write that may
+  -- change a style asks one, so that the host comes back and the next measure makes the
+  -- snapshot again)
+  if (h.reads.animEvents && (listens || !neutral)) || (!neutral && h.compositing) then h.askAnimationFrame else h
 
 theorem Host.askAnimationFrame_reads (h : Host) : h.askAnimationFrame.reads = h.reads := by
   unfold Host.askAnimationFrame
@@ -1051,9 +1176,10 @@ theorem Host.askAnimationFrame_reads (h : Host) : h.askAnimationFrame.reads = h.
 no listener for an animation or transition event, a write that adds none leaves the host
 as it is: no frame is asked for, nothing is measured. Does not say: what such a page pays
 when a script reads a layout (`Host.measureNow`). -/
-theorem Host.afterWrite_quiet (h : Host) (neutral : Bool) (hq : h.reads.animEvents = false) :
+theorem Host.afterWrite_quiet (h : Host) (neutral : Bool) (hq : h.reads.animEvents = false)
+    (hc : h.compositing = false) :
     h.afterWrite false neutral = h := by
-  simp [Host.afterWrite, hq]
+  simp [Host.afterWrite, hq, hc]
 
 /-- Kind: liveness of the events. Says: after a new listener for one of the event types
 the page is marked, whatever it was. -/
@@ -1094,6 +1220,52 @@ def Host.tickTimeline (h : Host) : Host :=
   let t := L4Factoidal.Rendering.Animation.Fix.ofInt (Int.ofNat h.loop.clock)
   if h.anim.now == t then h else { h with anim := { h.anim with now := t } }
 
+/-- The render composites the page's animations (`Animation.compositorEligible`): every
+one is a CSS animation or transition of `transform` or `opacity`, and no script listens for
+their events (an event that waits for no listener does not count: `Host.unheard`). -/
+def Host.compositorOn (h : Host) : Bool :=
+  L4Factoidal.Rendering.Animation.compositorEligible (h.unheard h.anim) h.compositorBlock
+
+/-- The timeline's catch-up on a page whose animations the render composites: no animation
+frame runs there, so a task (or a presentation) moves the timeline to the clock and makes
+the frame's update of the animations (`Animation.tick`: pending tasks, finished states,
+events). The events are sent to no listener there, that is, dropped (`Host.unheard`). When
+that leaves something for a frame (an act), a frame is asked for, as on any page. -/
+def Host.catchUp (h : Host) : Host :=
+  let t := L4Factoidal.Rendering.Animation.Fix.ofInt (Int.ofNat h.loop.clock)
+  if h.anim.now == t then h else
+  let dom := h.dom.dom
+  let anim := h.unheard (L4Factoidal.Rendering.Animation.tick { h.anim with now := t } (fun n => n < dom.size && dom.connected n))
+  let h : Host := { h with anim }
+  if L4Factoidal.Rendering.Animation.wantsFrame anim h.compositorBlock then h.askAnimationFrame else h
+
+/-- Kind: property. Says: on a page whose host composites and where no script listens for an
+animation or transition event, a catch-up that moves the timeline leaves no event to send (so
+none stops the compositor or asks a frame). Does not say: what the catch-up does to the
+animations' players (`Animation.tick`). -/
+theorem Host.catchUp_events (h : Host) (hb : h.compositorBlock = false) :
+    h.catchUp = h ∨ h.catchUp.anim.events = #[] := by
+  unfold Host.catchUp
+  dsimp only
+  split
+  · exact .inl rfl
+  · refine .inr ?_
+    split
+    · simp only [Host.askAnimationFrame]
+      split <;> simp [Host.unheard_events h _ hb]
+    · simp [Host.unheard_events h _ hb]
+
+/-- The compositor snapshot for a render, when it is of the page as it is: made by a
+measure of the current document version, with the same script changes of animations and
+the same start times, hold times, rates and removals (`Compositor.key`: a task's catch-up
+changes none of them on a running animation), and the page still eligible. None otherwise
+(the render then takes the values its request gives). -/
+def Host.compositorSnapshot (h : Host) : Option L4Factoidal.Rendering.Animation.Compositor.Snapshot :=
+  match h.compositor with
+  | some c =>
+    if h.compositorOn && c.validFor h.reads.version h.reads.animEpoch h.anim then some c.snap.get else none
+  | none => none
+
 /-- The timeline when a task starts: it moves with the clock only while no animation or
 transition runs. While one runs, the page has an animation frame asked for at each frame
 (`Animation.needsFrame`), and the timeline moves at those frames ("update animations and
@@ -1102,13 +1274,15 @@ With the script clock at BubblePopJS's own rate (`LeanJS.stepsPerMs`) the clock 
 during a long start; moved at each task, it made each layout read of an animated page a
 new layout (a news page laid itself out again for each of its timer tasks). -/
 def Host.tickTask (h : Host) : Host :=
-  if h.anim.idle then h.tickTimeline else h
+  if h.anim.idle then h.tickTimeline else if h.compositorOn then h.catchUp else h
 
-/-- Kind: cost (a layout read between frames is kept). Says: while an animation runs, a
-task leaves the timeline time, so a layout kept at that time still answers
-(`Host.measured_kept`). -/
-theorem Host.tickTask_running (h : Host) (hr : h.anim.idle = false) : h.tickTask = h := by
-  simp [Host.tickTask, hr]
+/-- Kind: cost (a layout read between frames is kept). Says: while an animation runs on a
+page that the render does not composite, a task leaves the timeline time, so a layout kept
+at that time still answers (`Host.measured_kept`). Does not say: anything of a composited
+page, whose timeline moves at each task (`Host.catchUp`). -/
+theorem Host.tickTask_running (h : Host) (hr : h.anim.idle = false) (hc : h.compositorOn = false) :
+    h.tickTask = h := by
+  simp [Host.tickTask, hr, hc]
 
 /-- `node_query` ops 60 to 69, the Web Animations interfaces (`Rendering.Animation.Api`;
 requests and answers are JSON): 60 a new effect on element `node` (a node that is not an
@@ -1219,7 +1393,7 @@ def animOp (h : Host) (node op : Nat) (q : String) : Host × Except Int String :
         (ticked.anims[i]?).map (·.player) == (h.anim.anims[i]?).map (·.player)
       let (anim, r) := L4Factoidal.Rendering.Animation.Api.frameAnswer ticked
       let h := if same then { h with anim } else bump h anim
-      let h := if L4Factoidal.Rendering.Animation.needsFrame anim then h.askAnimationFrame else h
+      let h := if L4Factoidal.Rendering.Animation.wantsFrame anim h.compositorBlock then h.askAnimationFrame else h
       (h, .ok r)
   | 68 => (h, .ok (L4Factoidal.Rendering.Animation.Fix.format h.anim.now))
   | 69 => (h, .ok (L4Factoidal.Rendering.Animation.Api.animatableNames supports q))

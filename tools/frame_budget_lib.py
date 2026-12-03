@@ -229,7 +229,22 @@ def run_page(lib, page, root=REPO):
     """Run the frame loop of one page: the same calls in the same order as
     tools/ios/replay-frame-loop.py with a fixed `step` (script session start, a presentation turn
     when the clock reaches `nextWake`, one binary render request for each frame). Returns
-    (metrics, reported, recording). `recording` is the document `callgrind-loop.py` reads."""
+    (metrics, reported, recording). `recording` is the document `callgrind-loop.py` reads.
+
+    As the hosts do (tools/ios/BubblePopView.m), each presentation turn has `compositor: true`
+    and each render request `timelineMs` (the script clock of the frame): on a page whose
+    animations the engine composites (CSS animations of `transform` and `opacity` only), the
+    render computes the animated values from the timeline and `nextWake` asks no turn for them
+    (docs/designissues/2026-12-03-css-compositor.md). The recording keeps the session start and
+    each frame's turn, so that callgrind-loop.py can rebuild the session before its window.
+
+    A page may give `start` (fields added to the session start, as the iOS host adds
+    `instructionsPerMs` and `dangerouslyPermitAudio`) and `actions` (a list of `{atMs, actions}`:
+    WebDriver input sources, each sent as a script session `actions` call before the presentation
+    turn of the first frame at or after `atMs`, as a touch reaches the engine on the phone). Then
+    two metrics count the layouts that turns make (the turn answer's `layouts`):
+    `quietPresentationLayouts`, those of the presentation turns from `quietFrom` ms to the first
+    input, and `layoutsPerInputMax`, the most of one input call."""
     replay = replay_module()
     html_path = (Path(root) / page["html"]).resolve()
     document = html_path.read_bytes()
@@ -243,9 +258,16 @@ def run_page(lib, page, root=REPO):
     session = lib.web_session_new()
     if not session:
         raise RuntimeError("engine did not start")
-    start, _ = replay.query(lib, session, document, {
-        "op": "scriptSession", "action": "start", "engine": "bubblepop", "url": "about:blank",
-        "width": width, "height": height, "zoomUnit": zoom}, width, height)
+    start_request = {"op": "scriptSession", "action": "start", "engine": "bubblepop", "url": "about:blank",
+                     "width": width, "height": height, "zoomUnit": zoom}
+    start_request.update(page.get("start", {}))
+    pending = sorted(page.get("actions", []), key=lambda x: x["atMs"])
+    first_input = pending[0]["atMs"] if pending else None
+    quiet_from = page.get("quietFrom")
+    quiet_layouts, quiet_turns, input_layouts, input_instructions = 0, 0, [], []
+    # for each frame with input: the layouts of its input calls and of its presentation turn
+    input_frame_layouts = []
+    start, _ = replay.query(lib, session, document, start_request, width, height)
     start = start or {}
     script_session = start.get("session")
     commands = start.get("commands")
@@ -254,19 +276,48 @@ def run_page(lib, page, root=REPO):
     wake = None
     animated = None
     turns = 0
-    requests, frames = [], []
+    recorded, frames = [], []
     sampled = []
     for index in range(frames_n):
         now = index * step
         elapsed = now + initial_clock
         presentation_ms = 0.0
+        turn_request = None
+        inputs_now = []
+        frame_layouts = 0
+        while pending and script_session is not None and pending[0]["atMs"] <= now:
+            act = pending.pop(0)
+            input_request = {"op": "scriptSession", "action": "actions", "session": script_session,
+                             "zoomUnit": zoom, "actions": act["actions"]}
+            reply, input_ms = replay.query(lib, session, b"", input_request, width, height)
+            reply = reply or {}
+            if reply.get("error"):
+                lib.web_session_free(session)
+                raise RuntimeError("engine error in the input at %s ms: %s" % (act["atMs"], reply["error"]))
+            inputs_now.append(input_request)
+            presentation_ms += input_ms
+            input_layouts.append(reply.get("layouts") or 0)
+            frame_layouts += reply.get("layouts") or 0
+            input_instructions.append(reply.get("instructions") or 0)
+            wake = reply.get("nextWake")
+            clock = reply.get("clock", clock)
+            if isinstance(reply.get("animated"), list):
+                animated = reply["animated"]
+            if isinstance(reply.get("commands"), list):
+                commands = reply["commands"]
         if script_session is not None and (index == 0 or (wake is not None and elapsed >= wake)):
             advance = max(0, elapsed - clock)
-            turn, presentation_ms = replay.query(lib, session, b"", {
-                "op": "scriptSession", "action": "presentation", "session": script_session,
-                "ms": advance, "full": True, "zoomUnit": zoom}, width, height)
+            turn_request = {"op": "scriptSession", "action": "presentation", "session": script_session,
+                            "ms": advance, "full": True, "zoomUnit": zoom, "compositor": True}
+            turn, turn_ms = replay.query(lib, session, b"", turn_request, width, height)
+            presentation_ms += turn_ms
             turn = turn or {}
             turns += 1
+            if (quiet_from is not None and now >= quiet_from and not inputs_now and
+                    (first_input is None or now < first_input)):
+                quiet_turns += 1
+                quiet_layouts += turn.get("layouts") or 0
+            frame_layouts += turn.get("layouts") or 0
             wake = turn.get("nextWake")
             clock = turn.get("clock", clock)
             if isinstance(turn.get("animated"), list):
@@ -279,7 +330,13 @@ def run_page(lib, page, root=REPO):
             request["animated"] = animated
         if commands is not None:
             request["commands"] = commands
-        requests.append(request)
+        if script_session is not None:
+            request["timelineMs"] = elapsed
+        entry = dict(request, turn=turn_request) if turn_request is not None else dict(request)
+        if inputs_now:
+            entry["inputs"] = inputs_now
+            input_frame_layouts.append(frame_layouts)
+        recorded.append(entry)
         packet, render_ms = render_packet(lib, session, document, request, width, height)
         head, sections = split_packet(packet)
         if head.get("error") and index == 0:
@@ -305,6 +362,16 @@ def run_page(lib, page, root=REPO):
         "turnsPerFrame": round(turns / len(frames), 4),
     }
     notrun = {}
+    if quiet_from is not None:
+        metrics["quietPresentationLayouts"] = quiet_layouts
+        metrics["quietPresentationTurns"] = quiet_turns
+    if page.get("actions"):
+        if input_layouts:
+            metrics["layoutsPerInputMax"] = max(input_layouts)
+            metrics["layoutsPerInputFrameMax"] = max(input_frame_layouts)
+            metrics["inputInstructionsMax"] = max(input_instructions)
+        else:
+            notrun["layoutsPerInputMax"] = "no input was due within the frames"
     if sampled:
         metrics["invisibleRowsMax"] = max(s["invisibleRows"] for s in sampled)
         metrics["offCanvasRowsMax"] = max(s["offCanvasRows"] for s in sampled)
@@ -324,7 +391,8 @@ def run_page(lib, page, root=REPO):
     }
     for limit in ENGINE_FRAMES:
         reported["framesAbove%sMs" % str(limit).replace(".", "_")] = sum(1 for t in engine if t > limit)
-    recording = {"html": str(html_path), "width": width, "height": height, "requests": requests}
+    recording = {"html": str(html_path), "width": width, "height": height, "start": start_request,
+                 "requests": recorded}
     info = {"scriptSession": script_session is not None, "width": width, "height": height,
             "zoom": zoom, "sampled": sampled, "initialClock": initial_clock, "frames": len(frames),
             "turns": turns}
@@ -519,6 +587,7 @@ def static_counts(ir_dir):
 UNITS = (("hotShare.", "% of render call"), ("instructions", "instructions"),
          ("Bytes", "bytes"), ("Rows", "rows"), ("rowsMax", "rows"), ("tileItems", "items in a tile"),
          ("presentationTurns", "turns"), ("turnsPerFrame", "turns per frame"),
+         ("PresentationTurns", "turns"), ("Layouts", "layouts"), ("layoutsPer", "layouts"),
          ("literalParseSites", "sites"), ("coreConversions", "sites"),
          ("floatLiterals", "sites"))
 
