@@ -548,6 +548,16 @@ What `LAB_SKIP=1` does with files that a stopped build can leave truncated, from
   takes as current. The C skip rule then compiles it again (the `.c` is newer than its object) and the
   compile fails with an error; it does not give a wrong engine.
 
+The phone build chain on the Mac (read from `tools/ios/phone_lib.py` and `build_device_lib.py`).
+`phone.sh source` runs a copy of `build-web-render.sh` in the phone tree with `LAB_SKIP=1
+--source-only`, so the lab skip rule, the fingerprint and `lab-compiling.txt` apply there. It now also
+passes `LAB_TESTS=0`: the copy removed the test lines by text match, and the test steps of this
+branch broke that match (`tools/ios/test_phone.py` found it; fixed, 78 pass, 0 fail (out of 78)). It
+does not run `tools/lean-shared-cache.sh`, so the Lake cache is on only when the caller sets it.
+`build_device_lib.py` compiles the iOS C with its own rule: an object is current when it is not older
+than its `.c` and the stamp of its compile command is equal; stamps are written after a compile
+succeeds. It does not read the fingerprint, and it uses no ccache.
+
 ### Recommendation for agent worktrees
 
 Settings for every agent lab build from 2026-12-03 (branch `wip/1390-svgraster-guards` and later):
