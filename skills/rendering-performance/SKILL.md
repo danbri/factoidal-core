@@ -256,6 +256,11 @@ instructions for each render call. Say which numbers are from Linux and which fr
 10. Audio in the same page: the audio render plan was made again for each graph operation (cost about
     N^3.6 in the number of nodes), and the script got 500 instructions for each millisecond, so the score
     started 10 s late or not at all. A frame-path review covers the audio thread too.
+11. A fixed-size local array in a fragment shader, sized for the worst case and indexed inside a loop, cost
+    the GPU limit on the phone. The grouped shader kept three arrays of 64 (65) entries for each sample and
+    indexed them in the item loop: 7.3 frames per second on the ident page, 48.7 ms of each 126.5 ms frame
+    waiting for the drawable. With 8 entries: 12.3 frames per second, no wait. Size such an array to the
+    scene (`gpuDepthSteps` in `SVG.lean`; record finding 4.4). The cause inside the GPU compiler is not known.
 
 ## Not measured or not built yet
 

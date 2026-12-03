@@ -4089,6 +4089,23 @@ def Scene.hasOpacityScopes (s : Scene) : Bool :=
 
 private def gpuOpacityDepth : Nat := 64
 
+/-- The sizes of the group stack that the grouped shader is made for. The shader keeps three
+arrays of this size for each sample and indexes them inside the item loop; on the iPhone, arrays
+of 64 on the ident page made the frame wait for the GPU (frame path record, finding 4.4). Each
+size is one shader text, made once for the process. -/
+private def gpuDepthSteps : List Nat := [2, 4, 8, 16, 32, 64]
+
+/-- The smallest step that holds `nesting` group scopes; the largest step (`gpuOpacityDepth`)
+when none does. A nesting above `gpuOpacityDepth` is refused where the shader is chosen. -/
+def gpuDepthFor (nesting : Nat) : Nat := (gpuDepthSteps.find? (· ≥ nesting)).getD gpuOpacityDepth
+
+/-- Says: for each nesting up to `gpuOpacityDepth`, the chosen step is one of `gpuDepthSteps`
+and is at least the nesting, so the group stack of the shader has a place for every scope.
+Does not say: that the shader draws correctly at that size (that rests on pixel tests), nor
+anything for a larger nesting. -/
+theorem gpuDepthFor_covers : ∀ n, n < 65 → n ≤ gpuDepthFor n ∧ gpuDepthFor n ∈ gpuDepthSteps := by
+  decide
+
 /-- Each primitive row points to its active group stack. IDs distinguish
 consecutive group instances even if intervening leaves are culled from a tile. -/
 private def opacityWords (compiled : List BackendPrimitive) (rows : Nat) : Array Nat := Id.run do
@@ -4131,10 +4148,10 @@ private theorem Scene.gpuTiles_flat (s : Scene) (tiles : Array Nat)
     (h : s.hasOpacityScopes = false) : s.gpuTiles tiles = tiles := by
   simp [Scene.gpuTiles, h]
 
-private def groupStackShader : String :=
+private def groupStackShader (depth : Nat) : String :=
   "let paintEnd=arrayLength(&tiles)-1u;let scopeEnd=paintEnd-tiles[paintEnd]-1u;" ++
   "let scopes=scopeEnd-tiles[scopeEnd];var depth=0u;" ++
-  s!"var groups:array<vec4f,{gpuOpacityDepth+1}>;var ids:array<u32,{gpuOpacityDepth}>;var alphas:array<f32,{gpuOpacityDepth}>;" ++
+  s!"var groups:array<vec4f,{depth+1}>;var ids:array<u32,{depth}>;var alphas:array<f32,{depth}>;" ++
   "groups[0]=vec4f(1.0);"
 
 private def closeGroupShader : String :=
@@ -4149,8 +4166,9 @@ private def enterGroupsShader : String :=
 private def sampleCall (x y : Float) : String :=
   "samplePixel(vec4f(pixel.xy+vec2f(" ++ toString (x-0.5) ++ "," ++ toString (y-0.5) ++ "),0.0,1.0))"
 
-/-- The shader does not depend on the scene: all scene values are storage data. -/
-private def sceneShader (grouped : Bool := false) : String :=
+/-- The shader does not depend on the scene: all scene values are storage data. A grouped
+shader depends only on the size `depth` of its group stack (`gpuDepthSteps`). -/
+private def sceneShader (grouped : Bool := false) (depth : Nat := gpuOpacityDepth) : String :=
   "struct Params {rows:array<vec4f>};\n" ++
   "@group(0) @binding(0) var<storage,read> params:Params;\n" ++
   "@group(0) @binding(1) var<storage,read> tiles:array<u32>;\n" ++
@@ -4213,7 +4231,7 @@ private def sceneShader (grouped : Bool := false) : String :=
   "let band=min((u32(pixel.y)-tileY*tiles[0])/" ++ toString cellSize ++ "u," ++ toString (cellsPerSide-1) ++ "u);" ++
   "let cell=band*" ++ toString cellsPerSide ++ "u+min((u32(pixel.x)-tileX*tiles[0])/" ++ toString cellSize ++ "u," ++ toString (cellsPerSide-1) ++ "u);" ++
   "let listBase=4u+across*down;let listEnd=tiles[4u+tile];let refBase=listBase+tiles[3u+across*down];\n" ++
-  (if grouped then groupStackShader else "") ++
+  (if grouped then groupStackShader depth else "") ++
   "for(var item=tiles[3u+tile];item<listEnd;item++)" ++ "{var base=tiles[listBase+item];let edgeList=tiles[refBase+item];" ++
   (if grouped then enterGroupsShader else "") ++
   "let remaining=rowLimit-base;if(remaining<5u){break;}let header=vec4u(params.rows[base+1u]);let tag=header.x;let count=header.y;" ++
@@ -4264,7 +4282,23 @@ private def sceneShader (grouped : Bool := false) : String :=
 private def Scene.wgsl (_s : Scene) : String := sceneShader false
 /-- JSON text of the shader, made once for the process. -/
 private def sceneShaderJSON : String := quote (sceneShader false)
-private def groupedShaderJSON : String := quote (sceneShader true)
+/-- JSON text of the grouped shader for each of `gpuDepthSteps`, made once for the process. -/
+private def groupedShaderJSONs : Array String := gpuDepthSteps.toArray.map fun d => quote (sceneShader true d)
+/-- The grouped shader for scopes nested `nesting` deep: the text of `gpuDepthFor nesting`. -/
+private def groupedShaderJSON (nesting : Nat) : String :=
+  match gpuDepthSteps.findIdx? (· ≥ nesting) with
+  | some i => groupedShaderJSONs[i]!
+  | none => groupedShaderJSONs.back!
+
+-- Only the three array sizes change with the step: each text, with the sizes of 64 put back,
+-- is the default grouped text (the text before the step existed).
+#guard gpuDepthSteps.all fun d =>
+  (sceneShader true d).replace
+      s!"array<vec4f,{d+1}>;var ids:array<u32,{d}>;var alphas:array<f32,{d}>;"
+      "array<vec4f,65>;var ids:array<u32,64>;var alphas:array<f32,64>;" ==
+    sceneShader true
+#guard (List.range 65).all fun n => groupedShaderJSON n == quote (sceneShader true (gpuDepthFor n))
+#guard groupedShaderJSONs.size == gpuDepthSteps.length
 
 
 /-- The clip rectangles of a record, from its first clip row: every one must hold the
@@ -5205,10 +5239,11 @@ private def Scene.jsonWith (s : Scene) (live : Bool) (form : DataForm) (checks t
   let grouped := match form with
     | .sectionsCpu _ => false
     | _ => s.hasOpacityScopes
-  if grouped && s.compiled.any (fun p => p.opacityScopes.length > gpuOpacityDepth) then
+  let nesting := if grouped then s.compiled.foldl (fun n p => max n p.opacityScopes.length) 0 else 0
+  if nesting > gpuOpacityDepth then
     throw s!"GPU opacity nesting exceeds {gpuOpacityDepth}"
   let tiles := if grouped then s.gpuTiles tiles else tiles
-  let shader := if grouped then groupedShaderJSON else sceneShaderJSON
+  let shader := if grouped then groupedShaderJSON nesting else sceneShaderJSON
   let checks := if checks && !s.hasOpacityScopes then s.checks s.data live else []
   let tree := if tree && DisplayNode.listNodeCount s.tree <= maxInspectorNodes
     then DisplayNode.listJSON s.tree else "null"
@@ -5460,14 +5495,15 @@ def Retained.tileWords {κ : Type} (r : Retained κ) : Array Nat :=
 `Scene.artifactWith` gives it, and its sections. -/
 def Retained.json {κ : Type} (r : Retained κ) (first : Nat) (tiles : Array Nat) :
     Except String (String × Array ByteArray) := do
-  let grouped := r.items.any (fun item => !item.compiled.opacityScopes.isEmpty)
-  if grouped && r.items.any (fun item => item.compiled.opacityScopes.length > gpuOpacityDepth) then
+  let nesting := r.items.foldl (fun n item => max n item.compiled.opacityScopes.length) 0
+  let grouped := nesting > 0
+  if nesting > gpuOpacityDepth then
     throw s!"GPU opacity nesting exceeds {gpuOpacityDepth}"
   let tiles := if grouped then
     insertOpacityWords tiles (opacityWords (r.items.toList.map (·.compiled))
       (r.items.foldl (fun n item => n + item.rows) 2))
     else tiles
-  let shader := if grouped then groupedShaderJSON else sceneShaderJSON
+  let shader := if grouped then groupedShaderJSON nesting else sceneShaderJSON
   return ("{\"abi\":\"lean-svg-v1\",\"profile\":\"painted-primitives-experiment\",\"binding\":\"read-only-storage\",\"width\":" ++ toString r.width ++
     ",\"height\":" ++ toString r.height ++ ",\"primitiveCount\":" ++ toString r.items.size ++
     ",\"tree\":null,\"dataSection\":" ++ toString first ++ ",\"tilesSection\":" ++ toString (first+1) ++
