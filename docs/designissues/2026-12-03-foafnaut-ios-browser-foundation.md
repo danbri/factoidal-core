@@ -1,0 +1,425 @@
+# Foafnaut on iOS and iPadOS: from the test app to the browser (2026-12-03)
+
+Tracking: https://github.com/danbri/factoidal-core/issues/1337 (Build Foafnaut for iOS and define
+BubblePopView). Status: a record of the code as it is, and a proposal. The owner approves the
+stages (section 6) and the decisions (section 8).
+
+Base of this record: `main` at `0f41ad4d6`. Where a part is only on a branch, the record names the
+branch. The branch of phone build 9 is `wip/ios-build-9-candidate` (head `7f0cbd270`, 91 commits
+not on `main`).
+
+**Result.**
+
+1. Most of the engine work of this week is general engine code. But it was measured on the ident
+   page only, and most of the phone host work is not on `main`.
+2. The two Rust hosts send different requests. The iOS host does not reach the scroll, link, find
+   and kept-chrome paths of the desktop host. The desktop host does not reach the CSS compositor
+   path (`timelineMs`) of the iOS host. One shared host core removes this difference. It is the
+   first change to make (section 4).
+3. The largest gaps to a browser: no navigation or network on iOS, no scroll or gestures, and all
+   engine calls on the main thread, so input waits for page scripts (section 5).
+
+## 1. The owner's words and the scope
+
+Owner, 2026-12-03, verbatim:
+
+> "YES, entire Foafnaut browser running on iOS and iPadOS is (and was) always a MAJOR GOAL. This
+> particular first experimental iOS demo app (the animation) serves to shake out issues:
+> bureacracy and busywork around Apple's developer tooling and program; get ios builds into our
+> regular routine"
+
+> "we don't want ... treating mobile as inherently a reduction of desktop capabilities. For this
+> we need fluidity"
+
+> "I hope all this work generalises to other web content on same engine/browser"
+
+> "You should be laying a foundation for the ios build of complete foafnaut browser..."
+
+The full quotes are in `CLAUDE.md`, sections "Foafnaut on iOS and iPadOS is a major goal" and "The
+phone work must hold for all web content, and it is the foundation of the browser on iOS".
+
+Scope of this record:
+
+- What exists on iOS today (section 2).
+- Which parts of this week's speed work hold for all web content (section 3).
+- The request contract of the two Rust hosts, and a shared host core (section 4).
+- The gap from the test app to the complete browser, stages, checks, decisions (sections 5 to 8).
+
+Out of scope: the "character" of the mobile browser. The owner defines it. This record does not
+propose a design for it.
+
+Rules that apply (from `CLAUDE.md`): browser decisions are in Lean; page JavaScript runs on
+BubblePopJS only, page WebAssembly on BubblePopWASM only ("No V8, no engine of another browser");
+the native build is the product ("Foafnaut is native first"); no Deno on a device path ("One host
+runtime" does not apply to the phone, because a JIT host is not used there: not checked against
+Apple's rules).
+
+## 2. What exists on iOS today
+
+Result: one test app shows one bundled page. It draws, plays sound and takes one finger. It has no
+navigation, no scroll, no text input and no lifecycle handling.
+
+**App and page.** `tools/ios/Probe.m` (`ProbeSceneDelegate`, scene delegate) reads
+`FirstPage.html` from the app bundle and makes one `BubblePopView` inside the safe area. The page
+is a copy of `tools/ios/pages/foafnaut-ident-cut-paper.html` or
+`foafnaut-ident-sound-noconv.html`, chosen at build time by `BUBBLEPOP_FIRST_PAGE`
+(`tools/ios/signing/prepare-inputs.sh`, line 7). The app sets dark mode and a black background
+(`Probe.m`, `overrideUserInterfaceStyle`). `Info.plist`: portrait only on iPhone, four
+orientations on iPad, `CADisableMinimumFrameDurationOnPhone` true, `UIApplicationSupportsMultipleScenes`
+false.
+
+**View.** `tools/ios/BubblePopView.m` (808 lines on `main`; 1,461 on the build 9 branch).
+`BubblePopView.h` has one method: `initWithDocument:`. The view layer is a `CAMetalLayer`
+(`layerClass`, line 173).
+
+**Engine ABI calls.** Through the Rust view host `tools/ios/view-host/src/lib.rs`:
+
+| C function | Engine call | Use |
+|---|---|---|
+| `bpk_view_create` (line 110) | `web_session_new` | one session for each view |
+| `bpk_view_query` (line 384) | `web_session_call` (JSON) | script turns: `start`, `presentation`, `actions` |
+| `bpk_view_render` (line 288) | `web_session_call_bin` (binary packet) | one frame; decode (`decode_packet`, line 141), GPU (`gpu::Gpu::present`) |
+| `render_plan` (lines 29 to 66) | `web_render_plan` | the WebGPU plan for the shader |
+| `bpk_view_redraw` (line 310) | none | test only: draw the last scene again |
+
+`tools/ios/view_host.rs` (84 lines) is an older copy of the same glue with no GPU. Not checked
+whether a build still uses it.
+
+**Input.** One touch at a time (`multipleTouchEnabled = NO`, line 185). `touchesBegan`, `Moved`,
+`Ended` and `Cancelled` (lines 411 to 432) send WebDriver pointer actions with `pointerType: touch`
+in a script turn (`pointer:phase:at:`, line 356). Lean does the hit test and decides user
+activation (`WebScripts.performInput`). No scroll, pinch, long press, keyboard or text input. The
+build 9 branch adds scripted taps (`-BubblePopTaps`) and a WebDriver endpoint behind
+`-BubblePopDangerouslyEnableWebDriverOverNetwork` (`tools/ios/wd-listener/`).
+
+**Sound.** `prepareAudio` (line 154): `AVAudioSessionCategoryPlayback`, session active, rate and
+output latency to the engine in `FOAFNAUT_AUDIO_RATE` and `FOAFNAUT_AUDIO_LATENCY`. The engine's
+sink is `formal/lean4/ffi/audio_sink.c` (RemoteIO). The start request has
+`dangerouslyPermitAudio: true` for every document the view gets (line 448). No handler for audio
+interruptions (a search for `Interruption` in both host versions finds nothing).
+
+**Safe area.** The view fills the safe area (`Probe.m`); the test label uses `safeAreaInsets`
+(line 270). The engine gets the safe-area size as its viewport.
+
+**Lifecycle.** On `main`: the display link stops when the view leaves its window
+(`didMoveToWindow`, line 234). No handler for background, foreground, memory warning or loss of
+the GPU surface. On the build 9 branch: a memory warning observer
+(`UIApplicationDidReceiveMemoryWarningNotification`) that goes to `layerLimits.memoryWarning`;
+still no background or foreground handler.
+
+**Threads.** All engine calls run on the main thread in the display link callback. The sound uses
+its own Lean task. Source: frame path record, section 10.1.
+
+**Output.** One JSON line each second on standard error (`bubblepopFrames`, fields at line 665),
+with frame times, the time split, GPU pass time, CPU time, thermal state and Low Power Mode. Also
+`bubblepopTouch`, `bubblepopIdle`, `bubblepopAudio`, `bubblepopRenderScale` and a window picture
+at 3 s (`writeSnapshot`, line 786). Tools: `tools/ios/perf/phone-records.py`,
+`tools/ios/perf/pull-window.sh`.
+
+**Build.** `tools/ios/build-device.sh` starts `tools/ios/build_device_lib.py` (default `-O3`, line
+46). Steps `runtime`, `libuv`, `core-c`, `core` and `engine` ran on a Mac; `fetch`, `inputs`,
+`app`, `install` and `console` are written but not yet run on a Mac (comment in
+`build-device.sh`). The Xcode project is `tools/ios/signing/BubblePopView.xcodeproj`. Signing
+identity and team stay outside the repository (`tools/ios/signing/README.md`). There is no build
+job in `danbri/factoidal-builds` (not checked in that repository; no issue says one exists).
+
+**Host contract.** `formal/lean4/L4Factoidal/HostContract/Model.lean` (lines 263 to 268) still
+says targets `ios` and `ipados` have no shell and build only Wasm. That is now wrong.
+
+## 3. Does the speed work hold for all content?
+
+Result: the engine parts are general code, but each was measured on the ident page and a few small
+fixtures only. Two host parts are a defect for a general browser: the audio permit is fixed in the
+view, and the frame budget gate has only the ident page. Most host parts are only on branches.
+
+Classes: **G** general for any page; **G1** general code, measured on one page only; **S**
+specific to the ident page or the test app.
+
+| Work | Where | Class | Evidence and limits |
+|---|---|---|---|
+| CSS animations without a script turn; held animations (A4); ended animations as segments (A5) | `WebDocument.compositedFrame` (line 3922), `Compositor.stackAt`; on `main` | G1 | Only `transform` of SVG elements goes to the paint stage; no page with `requestAnimationFrame` or `Element.animate` is composited (CSS compositor record, "What it does not do"). Measured on the ident page and `tools/ios/fixtures/css-*.html`. Only the iOS host sends `timelineMs`. |
+| Animated `opacity` as a paint value | not done | n/a | `opacity` still goes through layout (CSS compositor record). Item 1 of "Next" in frame path record 9.17. |
+| Compositor layers: which element gets a layer | branch `wip/ios-build-9-candidate`: `L4Factoidal/Rendering/Layers.lean`, `WebLayerCount.isLayer` | G | A layer is a group or paint target with an animated `transform` or `opacity` (layers record 3.1). No page name in the rule. |
+| Layers: raster reuse | branch: `WebLayers.frameOf` | G1 | A raster is keyed by the layout serial: after a layout frame all 40 rasters are made again (record 9.17, point 5). |
+| Layers: caps | branch: `WebLayers.layerCap` 16 MiB, `pageCap` 256 MiB (lines 44, 47) | G1 | The comment of `pageCap` says it is "what the ident page needs at scale 3". The fit is written, as `CLAUDE.md` asks. |
+| Layers: refused raster | branch: `WebLayers.frameOf` line 421 (`raster-above-cap`), line 435 (`raster-nesting`, `groupedDepth` 8) | G | A refused raster gives a plain frame; the layers stay on (build 9 host). A page with a group nesting above 8 always falls back: not measured on any page. |
+| Layers: policy from device state | branch: `WebLayers.policy` (line 287) | G | Memory, thermal state, Low Power Mode, texture size. Reserve 128 MiB is a constant with no measured source. |
+| Frame budget gate | `tools/frame-budget.py`, `tools/frame-budget/pages.json`, `budgets.json` | S | `pages.json` and `budgets.json` have two pages, both the ident page. The engine counts (`literalParseSites` and others) are static and general. |
+| Scene shader: group stack depth from nesting | `SVG.lean` `gpuDepthFor` (line 4100), theorem `gpuDepthFor_covers` | G | Chosen from the scene's real nesting. The comment names the ident page as the cause only. |
+| Skip of primitives that paint no pixel | merge `aca4478f6` (`wip/cull-invisible`) | G1 | For ordinary HTML the gain is small: the scene already holds only a band near the viewport (frame path record 8.3). |
+| Audio buffer shared, not copied (https://github.com/danbri/factoidal-core/issues/1387, about 300 MB on the ident page) | branch `wip/1387-audio-buffer-share` only (`29d6a9759`, `6f46aed6b`) | G1 | Not on `main`, not on the build 9 branch. Measured on Linux after this record was written (same tool, 24 frames): memory with sound less memory without sound, 271.1 MB before and 48.3 MB after. Planned for phone build 10 (branch `wip/ios-build-10`). |
+| Audio device writer at user-interactive priority | branch build 9 (`e4ebabef1`) | G | Not on `main`. |
+| Audio sleep rule | `WebAudioRun.lean` lines 330 to 341 | G | General rule; the comment uses the ident page as the measured case. |
+| Host: frame latency option | branch build 9, `kFrameLatencyKey` | G1 | Default 2 was chosen from ident page runs. |
+| Host: animation scale rule | branch build 9, `kDefaultAnimationScale` 2, Lean `Zoom.nextZoomUnit` | G1 | The comment says "Reason (iPhone, ident page, 2026-12-03)". Default 0 with layers. |
+| Host: idle rule (no work when nothing changes) | `BubblePopView.m` lines 530 to 539 | G | Uses only reply fields; no page name. The desktop host has its own rule (section 4). |
+| `dangerouslyPermitAudio` for our own page | `BubblePopView.m` line 448 (also on the branch) | S, defect for a browser | The view sends it for every document. The owner's permit is for our own bundled page. The app, not the view, must choose it. |
+| Script clock rate `instructionsPerMs` 7000 | `BubblePopView.m` line 41 | G1 | Measured on Linux x86-64, not on the phone. Same value in `pages.json` (`ident-sound`). |
+| Start URL `about:blank` | `BubblePopView.m` line 446 | S | Correct for an inline test page only. A browser sends the document URL. |
+| Launch options (`-BubblePop...`) | `BubblePopView.m`, `NSUserDefaults` | S | Test options; they print a console line and a label. |
+| Build flags `-O3` | `build_device_lib.py` line 46 | G | All generated C. |
+
+**Search for code keyed to the ident page.** Method: a search of `labs/demos/foafnaut/*.lean`,
+`labs/demos/foafnaut/native-desktop/src`, `tools/ios`, `formal/lean4/L4Factoidal/Rendering`,
+`formal/lean4/ffi` and the build 9 branch files for "ident", "cut-paper", `.rip`, the viewport
+`402x778`, and constants with comments that name the page. The search cannot find a constant
+that was fitted to the page with no comment. Hits (10):
+
+1. `SVG.lean` line 4094: comment only. Not a defect.
+2. `WebAudioRun.lean` line 335: comment only. Not a defect.
+3. `BubblePopView.m` line 41, `kBubblePopStepsPerMs = 7000`: fitted on Linux for the ident page's
+   long turn. Not page-keyed, but a phone measurement is missing. Minor defect.
+4. `BubblePopView.m` line 448, `dangerouslyPermitAudio`: fixed for all documents. Defect for any
+   use outside the test app.
+5. `BubblePopView.m` line 446, `url: about:blank`: test app only. Defect for a browser.
+6. `tools/frame-budget/pages.json`: only ident pages. Defect against the owner's rule (gates on a
+   set of pages).
+7. Branch `WebLayers.lean` line 45, `pageCap` fitted on the ident page; written. Not a defect.
+8. Branch `WebLayerCount.lean` line 232: comment with the ident page size. Not a defect.
+9. Branch `BubblePopView.m` `kDefaultAnimationScale` 2: fitted; written. Not a defect.
+10. Branch `gpu.rs` `layers_run` test (line 1911): default page is the ident page at 402x778
+    points; `FOAFNAUT_LAYERS_HTML` selects another page. Not a defect; no other page has run.
+
+No element id, class name or page name is used in a decision of the engine.
+
+## 4. Request contract: desktop host against iOS host
+
+Result: the two Rust hosts share only `gpu.rs` (and `layers.rs` on the branch). Each builds its
+own requests, its own script turn schedule, its own frame clock and its own engine binding. So a
+fix in one host does not reach the other. On 2026-12-03 this hid the kept-frame path from the iOS
+host, and it hides the CSS compositor path from the desktop host today.
+
+Hosts compared: the Rust desktop host `labs/demos/foafnaut/native-desktop/src/` (no Deno) on
+`main`, the iOS host on `main`, and the iOS host on the build 9 branch. The Deno desktop host and
+the Hub are in frame path record 8.2.
+
+**Frame request** (desktop: `frame_with_shell`, `main.rs` lines 757 to 815; iOS: `drawFrame`,
+`BubblePopView.m` lines 540 to 548):
+
+| Field | Desktop | iOS `main` | iOS branch | Effect of the difference |
+|---|---|---|---|---|
+| ABI call | `web_session_call`, scene as JSON numbers (`serde` into `gpu::Scene`, `main.rs` line 2195) | `web_session_call_bin`, binary packet | same as `main` | Desktop parses floats from text in each frame (cost not measured). Two decoders. |
+| `html` argument | whole document each call (`document.rs` `request`) | whole document each call (line 552) | same | Same on both. Cost of the copy not measured. |
+| `url` | yes | no | no | iOS frames have no document URL. |
+| `commands`, `checks:false`, `nativeAnimation` | yes | yes | yes | Same. |
+| `animationTime` | `PageAnimation::sample` | view time (`bpk_view_elapsed`) | same | Two clocks for one field. |
+| `animationClicks` | yes | no | no | Not checked. |
+| `timelineMs` | no | yes | yes | Only iOS gets the CSS compositor path (`WebDocument.lean` line 5197). |
+| `animated` | no | yes | yes | From the iOS presentation turn. |
+| `cpu:false` | no | yes | yes | Not checked. |
+| `zoomUnit` | only when the backing scale is not 1 (`main.rs` lines 70 to 80) | always | always | Same meaning. |
+| `textScalePercent` | yes, equal to `zoomUnit` | no | no | Text zoom on iOS may differ. Not checked. |
+| `shell`, `nativeScroll`, `nativeScrollCommand`, `wheelMotion` | yes | no | no | iOS has no scroll path and no chrome. |
+| `layers:true` | no | no | no | Needs `shell` (`WebDocument.lean` line 5455). Neither Rust host reaches the kept page and chrome layers. |
+| `compositeLayers`, `compositeHave`, `compositeShaders`, `layerLimits` | no (test `layers_run` only) | no | yes (view host adds them, `lib.rs` branch line 299) | GPU layers reach only the iOS branch. |
+| `screenZoomUnit`, `animationZoomUnit`, `stats` | no | no | yes | Scale rule only on the iOS branch. |
+| `find`, selection fields, `diagnostics`, `nativeLinkFrame`, `splash` | yes | no | no | Find, selection, links, console are desktop only. |
+| `resources`, `liberal`, `heldImages`, `imported`, `webFonts`, `imageViewport` | yes for network documents (`document.rs` lines 746 to 766) | no | no | iOS shows only an inline page with no subresources. |
+
+**Script turns.**
+
+| Turn | Desktop | iOS |
+|---|---|---|
+| Start | `scriptPlan`, then `start` with `resources`, `network`, `nativeWorkerScripts`, `tabTitleHint`, `layout` (`main.rs` lines 125 to 161) | `start` with `engine: bubblepop`, `url: about:blank`, `instructionsPerMs`, `dangerouslyPermitAudio` (line 445) |
+| Time | `advance` when due, `net` for network replies (`main.rs` lines 376 to 395) | `presentation` with `compositor:true`, `full` (line 460) |
+| Input | `nativeKey` (`main.rs` line 192), engine pointer ops, `nativeLinkHit` (`engine.rs` line 456) | `actions` (WebDriver pointer actions, line 371) |
+
+So the two hosts use two different routes for input and for time. Lean decides in both, but
+through different operations, so a gesture rule written for one route does not apply to the other.
+
+**Reply fields read.** Desktop: `scrollPosition`, `nativeLinkFrame`, `nativeAnimation`,
+`nativeSplash`, the scene. iOS: `nativeAnimation` (packet head), `nextWake`, `clock`, `animated`,
+`commands`, `logs`; on the branch also the composite head.
+
+**Shared today.** `tools/ios/view-host/src/lib.rs` line 8 includes
+`labs/demos/foafnaut/native-desktop/src/gpu.rs` by path. The build 9 branch also includes
+`layers.rs` (branch `lib.rs` line 11). `gpu.rs` has one `#[cfg(target_os = "ios")]` block (line
+620).
+
+**Written two times.**
+
+1. Engine binding: desktop `engine.rs` opens the library with `Library::open` and finds symbols
+   (lines 126 to 141); iOS links statically and has its own `mod engine` with `render_plan`
+   (`lib.rs` lines 13 to 68).
+2. Request building: section 4 tables.
+3. Script turn schedule and page clock: desktop `PageAnimation` and the `advance` clock
+   (`main.rs` around line 360); iOS `updatePresentationAt` and `drawFrame` in Objective-C.
+4. Idle rule: desktop `PageAnimation::presented` (`main.rs` line 1494); iOS `drawFrame` lines 530
+   to 582.
+5. Frame record: desktop `FOAFNAUT_NATIVE_PERF` records; iOS `bubblepopFrames`. Different field
+   names (not compared in detail).
+6. Packet decode: iOS only (`decode_packet`); desktop uses JSON.
+
+**One shared host core (proposal).** One Rust crate, used by the desktop host and by the iOS
+view host. It contains:
+
+- The engine binding as one interface, with two forms: a static link (iOS) and a loaded library
+  (desktop).
+- One request builder for the contract of the desktop browser: frame, script turns, input,
+  layers, device state. A table test lists each field and its source.
+- The packet decoder (binary answer for both hosts), `gpu.rs` and `layers.rs`.
+- The frame scheduler: page clock, `nextWake`, the idle rule, the scale and latency settings. It
+  starts the session on a Lean task (`web_session_task_start` and the other exports in
+  `labs/demos/foafnaut/WebSession.lean`, lines 164 to 235), so the main thread only takes ready
+  answers and presents (frame path record 10.2).
+- Network: `network.rs`, `socket_http1.rs`, `http1.rs`, `tls.rs`, `script_network.rs`. They use
+  `std` sockets and rustls; `rustls-native-certs` on iOS is not checked.
+- Profile and cookie store (`profile.rs`, cookie code in `engine.rs`) with the directory given by
+  the shell (today `discover`, `profile.rs` line 28, knows macOS and Linux paths only).
+- The JSON line writer of the frame record, with one field set.
+
+The platform shells keep only what the platform owns: the UIKit shell (view, `CAMetalLayer`,
+display link, touches, `UITextInput`, audio session, scene lifecycle, accessibility bridge), the
+AppKit shell (`window.rs` with `native_window.m`; 28 `cfg(target_os)` blocks), and a Linux or
+winit shell. Browser decisions stay in Lean. Condition: https://github.com/danbri/factoidal-core/issues/1338
+(BubbleWrap migration handover) says further Rust glue needs explicit owner approval (decision 1).
+
+## 5. Gap table: from the test app to the browser
+
+States: **E** exists, **P** partly, **N** not started. "Two" means written two times today.
+
+| Area | Desktop browser has it | iOS state | Shared or two | Stage |
+|---|---|---|---|---|
+| Navigation, URL load, address | `navigation.rs` (`Browser::begin_navigation`, `finish_navigation`), Lean decides | N (inline page only) | shared after core | 4 |
+| Network | `network.rs`, `socket_http1.rs`, `http1.rs` (Lean codec), `tls.rs` (rustls) | N | shared after core | 4 |
+| Tabs, engine per tab | `main.rs` `Tab` (line 1510), one session each | N | shell part two | 6 |
+| History | `navigation.rs` `History` | N | shared | 4 |
+| Scroll, pan, fling | `nativeScroll`, `wheelMotion`, `trackpad.rs` | N | gesture decision in Lean; shell two | 3 |
+| Pinch zoom, long press, edge swipe | none for touch | N | Lean new; shell iOS | 3 |
+| Input never waits for page scripts | desktop: not checked | N: touch runs a script turn on the main thread; a touch down cost 1.7 s (record 9.18) | core scheduler | 2 |
+| Text input, software keyboard (`UITextInput`) | `nativeKey` (`main.rs` line 192) | N | Lean shared; shell iOS | 5 |
+| Selection, clipboard | `selection.rs`, `navigation.rs` `Clipboard` | N | shell two | 5 |
+| Links, context menus | `nativeLinkHit`, `context_menu.rs` | P (tap reaches page `click`; `clickHref` only printed, line 402) | Lean shared | 4 |
+| Forms | engine form state; `formInput` start | N (no keyboard) | Lean shared | 5 |
+| Fonts | `engine.rs` font directory (`fonts`, `Resources/fonts`), pinned OFL set | P: no font files copied into the app (`prepare-inputs.sh`); built-in fonts of the engine not checked on iOS | shared | 5 |
+| Page JavaScript | BubblePopJS | E (BubblePopJS, `engine: bubblepop`) | shared | 0 |
+| Page WebAssembly | BubblePopWASM | not checked on iOS | shared | 4 |
+| Audio | CoreAudio sink, autoplay rule | P: plays; no interruption handler; permit fixed in the view | sink shared | 2 |
+| Video | none (audio first, owner 2026-11-26) | N | later | after 6 |
+| Storage: cookies, local storage, cache | `profile.rs`, cookie jar in `engine.rs` | N | shared; path from shell | 6 |
+| Downloads, share sheet | `download.rs`, `save_page.rs` | N | shell iOS | 6 |
+| Settings, Console | `settings.rs`, `console.rs` (engine pages) | N | Lean pages shared | 6 |
+| Accessibility (VoiceOver, Dynamic Type) | `AccessibilityView` (`main.rs` line 817) | N | engine tree shared; bridge iOS | 5 |
+| Internationalisation (keyboards, bidi) | engine shaping and bidi | engine E; keyboard N | shared | 5 |
+| Security: experimental code notice | in CLI and servers | P: branch prints `kReviewNotice` for WebDriver only | shell | 1 |
+| Tor | macOS desktop only (owner 2026-11-26) | no Tor on iOS | n/a | none |
+| App lifecycle (background, memory warning, footprint, state restore) | n/a | N on `main`; memory warning on branch | shell iOS, Lean policy | 6 |
+| iPadOS: several windows, pointer, hardware keyboard, split view | window, pointer, keys | N (`UIApplicationSupportsMultipleScenes` false) | shell iOS | 6 |
+| Energy and heat report | `everyFrame` CPU probes | E (CPU, thermal, Low Power Mode, idle record) | record field set two | 1 |
+| Remote debugging, WebDriver | Lean `WebDriver` modules | P: branch, scripted taps and network endpoint | Lean shared | 1 |
+| WPT on Simulator and device | Linux and Mac runs (`skills/wpt-runs`) | N | runner shared | 6 |
+| Build routine | `factoidal-builds` desktop jobs | P: scripts in `tools/ios`; four steps not run on a Mac; no CI job | scripts | 1 |
+| Distribution (TestFlight, App Store) | n/a | N; Personal Team install only (issue 1337 comment of 2026-12-02) | n/a | 6; rules to confirm with Apple's current documents |
+
+## 6. Stages
+
+Proposal: the owner approves stages. Each stage gives something that runs on a phone.
+
+**Stage 0 (exists).** Test app, one bundled page, plain path on `main`; layers, scale rule and
+WebDriver on the build 9 branch. Check: the one-second record of section 2.
+
+**Stage 1: build 9 work on `main`, routine build, gates on a page set.**
+Land the build 9 branch and the 1387 branch. `factoidal-builds` builds the engine and the app from
+`tools/ios` for each core commit. The view gets the audio permit from the app. `HostContract`
+names the iOS shell.
+Exit: `tools/frame-budget.py` exits 0 on the 8 pages of section 7; `layers_run` picture compare
+passes on the same pages; one CI run URL with an app build.
+
+**Stage 2: shared host core; engine off the main thread.**
+The crate of section 4. iOS calls `web_session_task_*`; the main thread presents only.
+Exit: a field table test shows one request builder in both hosts; on the phone, frames presented
+while a script turn of more than 100 ms runs is above 0; touch-to-frame time is in the record.
+
+**Stage 3: scroll, zoom, gestures.**
+Pan, fling, pinch, long press decided in Lean; an input lane before script turns.
+Exit: on the phone, `queuedToActionMs` p95 of a pan below 16.7 ms on the long page of section 7
+while `particle-rex.html` runs scripts in the same session; no frame of more than 33 ms in a pan.
+
+**Stage 4: navigation and network.**
+URL load through the shared network code, links, history, address field, subresources.
+Exit: the offline fixture set and 10 `realpages` snapshots (`skills/realpages-survey`) load on the
+phone with a verdict for each; a navigation trace passes the `HostContract/Trace.lean` checker.
+
+**Stage 5: text, forms, accessibility.**
+`UITextInput` to the engine's text input, selection, clipboard, fonts, VoiceOver from the engine's
+accessibility tree.
+Exit: `pages/search.html` submits text typed on the software keyboard; VoiceOver reads the same
+element count as the engine tree for `web-render/fixtures/status.html`.
+
+**Stage 6: tabs, lifecycle, storage, iPadOS, WPT.**
+Engine per tab on Lean tasks, background and memory warning rules, cookies and storage in the app
+container, several windows on iPad, WPT on the Simulator.
+Exit: 20 tabs on an iPad with footprint per tab in the record; a memory warning releases rasters
+(record shows bytes before and after); a WPT run on the Simulator in `runs.csv`.
+
+## 7. Checks that keep work general
+
+Rule: a frame path change runs its gates on this page set before it becomes a default for pages
+other than the bundled page. Each page is in the tree today.
+
+| Kind | Page |
+|---|---|
+| Static text and fonts | `labs/demos/foafnaut/pages/showcase-lettering.html` |
+| Long scroll | `labs/demos/foafnaut/web-render/fixtures/status.html` (14,693 primitives at 1280x3200, record 8.3) |
+| CSS transition | `tools/ios/fixtures/paint-write-reads.html` (`transition: transform`) |
+| CSS animations | `tools/ios/fixtures/css-finite-animation.html` |
+| SVG | `labs/demos/foafnaut/pages/svg-gallery.html` |
+| Script animation, canvas | `labs/demos/foafnaut/pages/particle-rex.html` (`requestAnimationFrame`) |
+| Form | `labs/demos/foafnaut/pages/search.html` |
+| Ident page | `tools/ios/pages/foafnaut-ident-cut-paper.html` and `foafnaut-ident-sound-noconv.html` |
+
+Tools that take any page:
+
+- `tools/frame-budget.py measure --pages FILE`: add one entry for each page to
+  `tools/frame-budget/pages.json`, and one budget for each to `budgets.json`, each with the run it
+  was fitted on.
+- `layers_run` (branch `gpu.rs` line 1911): `FOAFNAUT_LAYERS_HTML`, `FOAFNAUT_LAYERS_POINTS`.
+- `tools/ios/replay-frame-loop.py --html PAGE --host-rule phone`: exits 1 when a tick that the
+  host does not draw would show other values.
+- On the phone: the app gets its first page from `BUBBLEPOP_FIRST_PAGE` at build time. Each page of
+  the set needs its own build until stage 4. A launch option that selects a bundled page would
+  remove that (not written).
+
+A page with external subresources (fonts, images) is not in the set until stage 4.
+
+## 8. Decisions for the owner
+
+1. **Shared Rust host core** (section 4): more Rust glue, which issue 1338 says needs approval.
+   Options: shared crate; keep two hosts. Recommendation: shared crate, limited to I/O, GPU and
+   byte transfer; decisions stay in Lean.
+2. **Shell language on iOS.** Options: Objective-C (today); Swift. Recommendation: Objective-C
+   until stage 5, then decide with the embedding API of `2026-12-01-bubblepopkit-view.md`.
+3. **Network stack on iOS.** Options: the desktop host's Rust code (rustls, sockets, Lean HTTP
+   codec); Apple's URL loading APIs. Recommendation: the Rust code, so that both hosts send the
+   same bytes; the App Store position is to confirm with Apple's current documents.
+4. **Minimum iOS version, and iPad timing.** The app sets 18.0 today (issue 1337).
+   Recommendation: keep 18.0; iPhone first, iPad at stage 6.
+5. **Distribution.** Options: Personal Team installs; TestFlight; App Store; other routes. Each
+   rule is to confirm with Apple's current documents. Recommendation: TestFlight after stage 4.
+6. **Engine per tab on iOS.** Options: Lean tasks in one library; other. Recommendation: Lean
+   tasks (`--engine-mode tasks` measured 23 MB against 109 MB for each extra tab on Linux, engine
+   sessions record). Whether iOS allows one loaded library copy for each tab is not checked.
+7. **Layers default for pages other than the bundled page.** Recommendation: only after the stage
+   1 gates pass on the section 7 set.
+8. **The browser's character on mobile.** The owner's to define. Question: at which stage to ask
+   for it. Recommendation: before stage 3, because gestures are part of it.
+
+## 9. Not known or not checked
+
+- If any build still uses `tools/ios/view_host.rs`.
+- If `factoidal-builds` has an iOS job (that repository was not read).
+- If the iOS app has the engine's built-in fonts and the pinned OFL set at run time.
+- The effect of the missing `textScalePercent` on iOS text size.
+- The cost of sending the whole HTML document with each call, on both hosts.
+- The cost of the desktop host's JSON scene numbers against the binary packet.
+- If the desktop host runs input before script turns (rule of 2026-11-25).
+- If `rustls-native-certs` finds trust anchors on iOS.
+- If BubblePopWASM runs on the phone.
+- Apple's rules on JIT, on own browser engines, on network stacks and on distribution: all to
+  confirm with Apple's current documents.
+- Whether the composed layers picture is correct on the phone for the whole run. On Linux the
+  picture compare of the ident page passed at scale 2 and at scale 3 (`CLAUDE.md`, result of
+  2026-12-03). From the phone there is one window picture at 3 s (frame path record 9.18): it has
+  no black or missing region, and its animation time differs from the plain picture's (cause not
+  known). No other page has run through the compare.
+- The constant reserve of 128 MiB in `WebLayers.policy`: no measured source.

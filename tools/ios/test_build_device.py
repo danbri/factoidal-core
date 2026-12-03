@@ -180,6 +180,10 @@ def main():
         check("(g) with a device: devicectl install and console are printed, console says it restarts the app",
               rc == 0 and "devicectl device install app --device testphone" in out
               and "restarts the app" in out and "--terminate-existing" in out, out)
+        rc, out, err = run(["--print-commands", "install"],
+                           env_for(root, {"BUBBLEPOP_DEVICE": "testphone", "BUBBLEPOP_APP": "/kept/A.app"}))
+        check("(g) BUBBLEPOP_APP: install takes that .app (phone.sh installs a kept copy)",
+              rc == 0 and "devicectl device install app --device testphone /kept/A.app" in out, out + err)
 
         # cstr fast path, both cases
         fast = os.path.join(root, "fast.cpp")
