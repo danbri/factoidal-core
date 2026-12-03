@@ -136,6 +136,9 @@ structure Input where
   scene : Scene
   plan : WebPaint.Plan
   values : Std.TreeMap Nat (Transform × Option Float)
+  /-- The plan targets whose transform can change after this frame (`WebPaint.transformMoving`).
+  A layer moves only when it or a layer above it is one of them (`movesOf`). -/
+  transformMoving : List Nat := []
   serial : Nat
   width : Nat
   height : Nat
@@ -296,16 +299,23 @@ inductive Outcome where
   | fallback (reasons : List String)
   | composite (answer : String × Array ByteArray)
 
-/-- A layer moves when it or a layer above it has an animated transform (a slot); its matrix can
-then change in a frame with the same layout. The root does not move. -/
-def movesOf (lt : LayerTree) (ix : WebLayerCount.Index) (layer : Nat) : Bool := Id.run do
+/-- A layer moves when it or a layer above it is in `moving` (the layer names of the targets whose
+transform can change, `WebPaint.transformMoving`); its matrix can then change in a frame with the
+same layout. The root does not move. Until 2026-12-03 the test was "has a value", which every paint
+target has (`WebPaint.state`), so a layer with an opacity animation only took the moving-layer
+rules (record section 11.9). -/
+def movesOf (lt : LayerTree) (moving : List String) (layer : Nat) : Bool := Id.run do
   let mut at_ := layer
   for _ in [:lt.layers.size] do
     if at_ == 0 then return false
     let some l := lt.layers[at_]? | return false
-    if (ix.values.get? l.id.name).isSome then return true
+    if moving.contains l.id.name then return true
     at_ := l.parent
   return false
+
+/-- The layer names of the targets in `nodes`. -/
+def movingNames (plan : WebPaint.Plan) (nodes : List Nat) : List String :=
+  nodes.filterMap fun n => (plan.targets.get? n).map fun t => (WebLayerCount.layerIdOf t).name
 
 /-- The default policy of record section 8.6. -/
 inductive Policy where
@@ -383,6 +393,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
   if !reasons.isEmpty then return (.fallback reasons, st)
   -- the rasters of the frame
   let hostHas := input.hostHas
+  let moving := movingNames input.plan input.transformMoving
   let mut nextId := st.nextId
   let mut planned : Array Planned := #[]
   let mut aboveCap := false
@@ -396,7 +407,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
     let σ := scaleOf op.matrix
     -- a layer with an animated transform (a slot) moves; every other layer, the root included,
     -- keeps its matrix while the layout is the same
-    let moves := movesOf lt ix op.layer
+    let moves := movesOf lt moving op.layer
     let fitsOp := fun (r : Raster) => hostHas.contains r.id && Rect.contains r.region needed &&
       (if r.exact then (r.scale - σ).abs ≤ 1e-6 * σ else scaleValid r.scale op.matrix)
     let held := st.held.find? fun r => r.serial == input.serial && r.layer == op.layer && r.slice == op.start &&
@@ -565,5 +576,24 @@ private def whole (x : Float) : Bool := (x - x.round).abs ≤ 1e-9
 -- already on whole pixels: the region does not grow
 #guard (snapRegion ⟨1, 0, 0, 1, 0, 0⟩ (10, 20, 30, 40)).any fun (r, w, h) =>
   r == (10, 20, 30, 40) && w == 20 && h == 20
+
+/-! ## Checks of `movesOf` (record section 11.9)
+
+The root, layer 1 (`chip`, an opacity animation only) and layer 2 (`card`, a transform animation),
+with layer 3 (`label`) below `card`. `moving` is what `movingNames` gives for
+`WebPaint.transformMoving`: the names of the targets whose transform can change. -/
+
+private def movesTree : LayerTree :=
+  { layers := #[{id := {name := "root"}}, {id := {name := "chip"}}, {id := {name := "card"}},
+                {id := {name := "label"}, parent := 2}], leaves := #[] }
+
+-- an opacity animation only: not in `moving`, so the layer does not move
+#guard !movesOf movesTree ["card"] 1
+-- a transform animation in progress: the layer and the layers below it move
+#guard movesOf movesTree ["card"] 2 && movesOf movesTree ["card"] 3
+-- after the end of the transform animation (`transformMoving` gives no target): nothing moves
+#guard !movesOf movesTree [] 2 && !movesOf movesTree [] 3
+-- the root never moves
+#guard !movesOf movesTree ["root"] 0
 
 end WebLayers

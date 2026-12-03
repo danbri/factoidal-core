@@ -5132,7 +5132,8 @@ def layerCountAnswer (laid : Laid) (request slotRequest : JSON.Json) (slotValues
 `docs/designissues/2026-12-03-gpu-compositor-layers.md`, contract section 9): the request fields
 `compositeHave`, `compositeShaders` and `layerLimits`, then `WebLayers.frameOf`. -/
 def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Json)
-    (values : Std.TreeMap Nat (Rendering.Transform × Option Float)) (marks : Bool) (width height : Nat) :
+    (values : Std.TreeMap Nat (Rendering.Transform × Option Float)) (marks : Bool) (width height : Nat)
+    (transformMoving : List Nat := []) :
     WebLayers.Outcome × WebLayers.State :=
   let hostHas := match request.field? "compositeHave" with
     | some (.array xs) => xs.filterMap fun x => match x with
@@ -5161,7 +5162,7 @@ def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Js
       | _ => none
     | _ => []
   let input : WebLayers.Input := {
-    scene := laid.scene, plan := laid.paint, values := values,
+    scene := laid.scene, plan := laid.paint, values := values, transformMoving := transformMoving,
     serial := laid.serial, width := width, height := height,
     deviceScale := Float.ofNat (zoomUnit request) / 100, hostHas := hostHas, shaders := shaders,
     maxDim := maxDim, marks := marks, cpu := request.field? "compositeCpu" == some (.bool true),
@@ -5670,8 +5671,11 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   let compositeAsked := natField request "compositeLayers" == 1 && op == "render" &&
     (match form with | .sections _ => true | _ => false)
   let composite ← if compositeAsked then do
+      -- the targets whose transform can change (record section 11.9 of the layers record)
+      let moving := if laid.paint.empty then [] else
+        WebPaint.transformMoving laid.paint laid.dom slotValues now clicks
       let (outcome,st) := compositeLayersFrame (← get).layers laid request paintValues
-        (!marks.isEmpty || nativeFrame.isSome) width height
+        (!marks.isEmpty || nativeFrame.isSome) width height moving
       modify fun e => {e with layers := st}
       pure (some outcome)
     else pure none
