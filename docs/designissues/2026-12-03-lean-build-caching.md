@@ -527,6 +527,27 @@ compile the lab modules. With the old rule, B would have compiled all 60 (A show
 `LAB_TESTS=0`, from A: the 17 test files took 223 s (23:22:01 to 23:25:44) and `SVGRasterChecks`
 37 s to run plus its compile and link; B ran none of them.
 
+A build that does not end (container restart of 2026-12-03, about 23:39 UTC; a kill; a Lean error).
+What `LAB_SKIP=1` does with files that a stopped build can leave truncated, from the code and one
+`strace` of `lean -o X.olean -c X.c X.lean` (Lean 4.33.1):
+
+- Lab `.olean`: Lean writes `X.olean.tmp.<pid>` and renames it, so an `.olean` is complete or old.
+- Lab `.c`: Lean writes it in place, after the `.olean`. A kill in that write left a new complete
+  `.olean` and a truncated `.c` that the time rule took as current (non-empty, newer than the
+  source). Fix (this branch): the script writes the module name to `lab-compiling.txt` before each
+  lab compile and removes the file when the compile ends with success. When the file is present at
+  the next run, that module and every module after it compile again. An empty `.olean` or `.c` was
+  already compiled again (`-s`). Test: `tools/test_lab_skip_rule.sh` reads `lab_module_current` from
+  the script and runs it on a file fixture: 7 pass, 0 fail (out of 7).
+- Fingerprint: `formal-fingerprint.txt` is removed before the lab pass and written after it, so a
+  stopped pass leaves no record and the next run uses the time rule. The fingerprint is computed after
+  the script's `lake build`, so it describes a formal tree that Lake took as up to date.
+- C objects: `obj-native/flags.txt` is removed before the C phase and written after all compiles
+  passed, so a stopped C phase compiles every object again at the next run.
+- Not covered: a formal `.c` that a stopped Lake compile left truncated, with a `.trace` that Lake
+  takes as current. The C skip rule then compiles it again (the `.c` is newer than its object) and the
+  compile fails with an error; it does not give a wrong engine.
+
 ### Recommendation for agent worktrees
 
 Settings for every agent lab build from 2026-12-03 (branch `wip/1390-svgraster-guards` and later):

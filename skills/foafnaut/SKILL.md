@@ -305,6 +305,9 @@ FACTOIDAL_WASM_RUNTIME_CACHE=<cache>/l4wasm-cache/l4wasm-work bash build-web-ren
   files, recorded as `formal-fingerprint.txt` after each lab pass) is equal to the recorded one, the
   lab rule does not read formal file times, so a `.trace` that Lake writes again with the same
   content does not compile the lab modules (test: `tools/test_lab_formal_fingerprint.sh`).
+  A lab compile that did not end (kill, restart, Lean error) leaves its name in `lab-compiling.txt`;
+  the next run compiles that module and all after it again, because Lean writes the `.c` in place
+  and a kill can truncate it (test: `tools/test_lab_skip_rule.sh`; record section 6, C6).
 - Settings for agent lab builds from now on: `eval "$(tools/lean-shared-cache.sh)"`, then
   `LAB_SKIP=1` through `tools/buildslot.sh`; add `LAB_TESTS=0` only for a commit that a full build
   has tested. Keep the same settings in one tree. One-time cost: the first `LAB_SKIP=1` build in a

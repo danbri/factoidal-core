@@ -138,6 +138,9 @@ LAB_REBUILD=0
 LAB_NEWEST=
 lab_module_current(){
   local olean="$BUILD/olean/$1.olean" c="$BUILD/ir/$1.c" src="$LAB/$1.lean" inc calls=0 paths=0
+  # A compile of this module that did not end (killed, or failed) can leave a truncated .c: Lean
+  # writes the .olean through a temporary file and a rename, but writes the .c in place.
+  [ "$1" != "$LAB_INTERRUPTED" ] || return 1
   [ -s "$olean" ] && [ -s "$c" ] && [ "$olean" -nt "$src" ] && [ "$c" -nt "$src" ] || return 1
   [ -z "$LAB_NEWEST" ] || ! [ "$LAB_NEWEST" -nt "$olean" ] || return 1
   calls=$(grep -c -E 'include_(str|bytes)' "$src")
@@ -169,6 +172,11 @@ if [ "$LAB_SKIP" = 1 ] && [ "$FORMAL_FP" != none ] && [ -f "$BUILD/formal-finger
 fi
 [ "$LAB_SKIP" = 1 ] && echo "LAB_SKIP: formal tree fingerprint ${FORMAL_FP:0:16} $([ "$FORMAL_SAME" = 1 ] && echo 'equal to the last complete pass: formal file times not read' || echo 'not recorded or changed: file-time rule')"
 rm -f "$BUILD/formal-fingerprint.txt"
+# lab-compiling.txt names the module whose compile is running; it is removed when that compile
+# ends with success. If it is present now, that compile did not end (container restart of
+# 2026-12-03 23:39, a kill, a Lean error): that module and every module after it compile again.
+LAB_INTERRUPTED=$(cat "$BUILD/lab-compiling.txt" 2>/dev/null || printf '')
+[ -z "$LAB_INTERRUPTED" ] || echo "LAB_SKIP: the compile of $LAB_INTERRUPTED did not end in the last run: it and the modules after it compile again"
 LAB_SKIPPED=0
 for module in "${LAB_MODULES[@]}"; do
   if [ "$LAB_SKIP" = 1 ] && [ "$LAB_REBUILD" = 0 ] && lab_module_current "$module"; then
@@ -179,7 +187,9 @@ for module in "${LAB_MODULES[@]}"; do
   [ "$LAB_SKIP" = 1 ] && [ "$LAB_REBUILD" = 0 ] && printf 'LAB_SKIP: %s modules before %s were not compiled again\n' "$LAB_SKIPPED" "$module"
   LAB_REBUILD=1
   printf 'LEAN %s %s\n' "$module" "$(date -u)"
+  printf '%s\n' "$module" > "$BUILD/lab-compiling.txt"
   lean -R "$LAB" -o "$BUILD/olean/$module.olean" -c "$BUILD/ir/$module.c" "$LAB/$module.lean"
+  rm -f "$BUILD/lab-compiling.txt"
 done
 # Every lab module is now compiled against this formal tree (or was, and was not out of date).
 [ "$FORMAL_FP" = none ] || printf '%s\n' "$FORMAL_FP" > "$BUILD/formal-fingerprint.txt"
