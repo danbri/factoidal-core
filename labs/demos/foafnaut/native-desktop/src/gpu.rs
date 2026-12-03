@@ -1077,8 +1077,9 @@ impl<'window> Gpu<'window> {
 
     /// Draws a composite frame (contract 9 of the layers record): the frame's rasters,
     /// then the composite pass into the surface, in one encoder with one submit, then the
-    /// present. An error is a frame that the host refuses with the steps of contract 9.4
-    /// (the caller counts `compositeErrors` and turns layers off); nothing is presented.
+    /// present. An error is a frame that the host refuses (contract 9.4, record 8.5): nothing
+    /// is presented, the compositor forgets the frame's rasters and keeps `compositeRefused`
+    /// for the next request; the caller draws the frame from a plain render call.
     /// With `compositeSame`, no GPU work is done.
     ///
     /// Order: the plans and the drawable are got before any raster is encoded, so that a
@@ -1093,6 +1094,13 @@ impl<'window> Gpu<'window> {
         }
         let mut compositor = self.layers.take().expect("compositor made");
         let result = self.present_composite_with(engine, frame, &mut compositor, plan_start);
+        if let Err(error) = &result {
+            // The frame is refused before its submit: its rasters leave the cache, and the
+            // next request carries compositeRefused (Compositor::refuse_frame). An allocation
+            // error may have lost textures: then the whole cache goes.
+            let lost = matches!(error.downcast_ref::<wgpu::Error>(), Some(wgpu::Error::OutOfMemory { .. }));
+            compositor.refuse_frame(lost);
+        }
         self.layers = Some(compositor);
         result
     }
@@ -1820,10 +1828,23 @@ mod layers_run {
     }
 
     /// Pixels whose largest channel difference is above `t`, and the largest difference.
-    fn compare(a: &[u8], b: &[u8]) -> Value {
+    /// The picture gate of a composite frame against the plain frame of the same time: the share
+    /// of pixels whose largest channel difference is above 16 is under `GATE_OVER16_SHARE`, and no
+    /// row has a run of such pixels longer than `GATE_RUN16_PX` (edge anti-aliasing after a
+    /// resampled raster gives short runs; a missing, moved or wrongly coloured shape gives long
+    /// ones). Measured on the ident page at scale 2 (build 8): share at most 0.33%, runs at most
+    /// 17 px.
+    const GATE_OVER16_SHARE: f64 = 0.005;
+    const GATE_RUN16_PX: u64 = 32;
+
+    fn compare(a: &[u8], b: &[u8], width: u32) -> Value {
         let mut over = [0u64; 3];
         let mut largest = 0u8;
-        for (p, q) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+        let (mut run, mut longest) = (0u64, 0u64);
+        for (i, (p, q)) in a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate() {
+            if i % width as usize == 0 {
+                run = 0;
+            }
             let d = (0..4).map(|k| p[k].abs_diff(q[k])).max().unwrap_or(0);
             largest = largest.max(d);
             for (i, t) in [2u8, 16, 64].iter().enumerate() {
@@ -1831,8 +1852,14 @@ mod layers_run {
                     over[i] += 1;
                 }
             }
+            run = if d > 16 { run + 1 } else { 0 };
+            longest = longest.max(run);
         }
-        json!({"pixels": a.len() / 4, "over2": over[0], "over16": over[1], "over64": over[2], "maxDiff": largest})
+        let pixels = (a.len() / 4) as u64;
+        let share = over[1] as f64 / pixels.max(1) as f64;
+        let pass = share < GATE_OVER16_SHARE && longest <= GATE_RUN16_PX;
+        json!({"pixels": pixels, "over2": over[0], "over16": over[1], "over64": over[2], "maxDiff": largest,
+               "over16Share": share, "longestRun16": longest, "gate": if pass { "pass" } else { "fail" }})
     }
 
     struct Driver<'e> {
@@ -1946,13 +1973,50 @@ mod layers_run {
         let mut layered = Driver::start(&engine, &html, size, zoom)?;
         let mut plain = Driver::start(&engine, &html, size, zoom)?;
         let mut compositor = layers::Compositor::new(&device, &queue, timers);
+        // FOAFNAUT_LAYERS_HOST_PAGE_BYTES: a host texture cap below the engine's (a test of the
+        // refused-raster path, record 8.5: the host refuses rasters that the engine sends; the
+        // request still says pageBytes PAGE_BUDGET_BYTES). FOAFNAUT_LAYERS_EXPECT_REFUSED=1: the
+        // run passes with refused frames when each was drawn from a plain reply and layers stayed on.
+        if let Some(bytes) = env("FOAFNAUT_LAYERS_HOST_PAGE_BYTES") {
+            compositor.cache.set_page_budget(bytes.parse()?);
+        }
+        let expect_refused = env("FOAFNAUT_LAYERS_EXPECT_REFUSED").as_deref() == Some("1");
+        let (mut plain_redraws, mut refused_sent, mut composite_after_refused) = (0u64, 0u64, 0u64);
         let mut fallback: BTreeMap<String, u64> = BTreeMap::new();
         let (mut composite_frames, mut errors, mut drawn) = (0u64, Vec::<String>::new(), false);
         let (mut raster_ms, mut composite_ms): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
         let last = *samples.iter().max().ok_or("no sample time")?;
         let mut t = 0u64;
-        let mut layers_on = true;
-        while t <= last {
+        let layers_on = true; // a refused frame does not turn layers off (record 8.5)
+        // composite and fallback frames (by reason) in each part of the run, and the peak of the
+        // texture bytes held after a composite frame
+        let part_of = |t: u64| -> &'static str {
+            match t { 0..=5000 => "0-5s", 5001..=20000 => "5-20s", 20001..=25000 => "20-25s", _ => "25s-" }
+        };
+        let mut by_part: BTreeMap<&'static str, BTreeMap<String, u64>> = BTreeMap::new();
+        let mut texture_peak = 0u64;
+        // FOAFNAUT_LAYERS_MEM_AT (ms, default 10000,30000): memory by owner after that frame, and
+        // again after `device.poll(Wait)` (what waits for the GPU before it is freed)
+        let mem_at: Vec<u64> = env("FOAFNAUT_LAYERS_MEM_AT").unwrap_or_else(|| "10000,30000".into())
+            .split(',').filter(|s| !s.is_empty()).map(str::parse).collect::<std::result::Result<_, _>>()?;
+        // the raster sub-scene bytes uploaded (data and tile sections): in all, and the largest frame
+        let (mut scene_bytes_total, mut scene_bytes_frame_max) = (0u64, 0u64);
+        let memory = |compositor: &layers::Compositor| -> Value {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+            let kb = |key: &str| status.lines().find(|l| l.starts_with(key))
+                .and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<u64>().ok());
+            let c = device.get_internal_counters();
+            json!({"rssKb": kb("VmRSS:"), "rssAnonKb": kb("RssAnon:"),
+                   "cacheBytes": compositor.cache.bytes(), "cacheTextures": compositor.cache.have().len(),
+                   "halTextures": c.hal.textures.read(), "halTextureMemory": c.hal.texture_memory.read(),
+                   "halBuffers": c.hal.buffers.read(), "halBufferMemory": c.hal.buffer_memory.read(),
+                   "halBindGroups": c.hal.bind_groups.read(), "halMemoryAllocations": c.hal.memory_allocations.read()})
+        };
+        // a sample time that falls on a fallback frame waits for the next composite frame (at most
+        // 5 s after the last sample time)
+        let mut pending: Option<u64> = None;
+        let mut gate_failures: Vec<u64> = Vec::new();
+        while t <= last || (pending.is_some() && t <= last + 5000) {
             layered.turn(step, size, zoom)?;
             plain.turn(step, size, zoom)?;
             t += u64::from(step);
@@ -1961,7 +2025,12 @@ mod layers_run {
                 request["compositeLayers"] = json!(1);
                 request["compositeHave"] = json!(compositor.cache.have());
                 request["compositeShaders"] = json!(compositor.shader_version());
-                request["layerLimits"] = json!({"textureDimension": device_limits.texture_dimension});
+                request["layerLimits"] = json!({"textureDimension": device_limits.texture_dimension,
+                    "layerBytes": layers::LAYER_BUDGET_BYTES, "pageBytes": layers::PAGE_BUDGET_BYTES});
+                if let Some(ids) = compositor.take_refused() {
+                    request["compositeRefused"] = json!(ids);
+                    refused_sent += 1;
+                }
             } else {
                 request["compositeLayers"] = json!(0);
             }
@@ -1981,13 +2050,24 @@ mod layers_run {
                 return Err(format!("engine error at {t} ms: {message}").into());
             }
             if !layers::is_composite(&head) {
-                for reason in layers::fallback_reasons(&head).unwrap_or_else(|| vec!["(no compositeFallback field)".into()]) {
+                let reasons = layers::fallback_reasons(&head).unwrap_or_else(|| vec!["(no compositeFallback field)".into()]);
+                if reasons.iter().any(|r| ["memory-constrained", "thermal", "texture-constrained"].contains(&r.as_str())) {
+                    // the engine forgot all its rasters (record 8.6): free all textures
+                    compositor.cache.clear();
+                }
+                for reason in reasons {
+                    *by_part.entry(part_of(t)).or_default().entry(reason.clone()).or_default() += 1;
                     *fallback.entry(reason).or_default() += 1;
                 }
+                *by_part.entry(part_of(t)).or_default().entry("fallback".into()).or_default() += 1;
                 drawn = false;
             } else {
                 let encoded = (|| -> Result<bool> {
                     let frame = layers::CompositeFrame::decode(&head, &sections)?;
+                    let scene_bytes: u64 = frame.rasters.iter()
+                        .map(|r| (r.data.len() as u64 + r.tiles.len() as u64) * 4).sum();
+                    scene_bytes_total += scene_bytes;
+                    scene_bytes_frame_max = scene_bytes_frame_max.max(scene_bytes);
                     let (raster_timed, composite_timed) = compositor.prepare(&device, &frame)?;
                     if frame.same {
                         compositor.stats.composite_same_frames += 1;
@@ -2023,6 +2103,11 @@ mod layers_run {
                 match encoded {
                     Ok(now_drawn) => {
                         composite_frames += 1;
+                        if plain_redraws > 0 {
+                            composite_after_refused += 1;
+                        }
+                        *by_part.entry(part_of(t)).or_default().entry("composite".into()).or_default() += 1;
+                        texture_peak = texture_peak.max(compositor.cache.bytes());
                         drawn = now_drawn;
                         if compositor.stats.gpu_raster_ms >= 0.0 {
                             raster_ms.push(compositor.stats.gpu_raster_ms);
@@ -2032,23 +2117,48 @@ mod layers_run {
                         }
                     }
                     Err(error) => {
-                        // Contract 9.4: refuse, count, layers off for the rest of the session.
+                        // Record 8.5: drop the reply, forget the frame's rasters, draw this frame
+                        // from a plain render call, send compositeRefused once in the next request.
+                        // Layers stay on.
                         errors.push(format!("{t} ms: {error}"));
-                        compositor.cache.clear();
-                        layers_on = false;
+                        compositor.refuse_frame(false);
+                        let mut again = layered.request(t, zoom);
+                        again["compositeLayers"] = json!(0);
+                        let packet = layered.session.call_bin(&html, &again, size)?;
+                        let (plain_head, _) = split(&packet)?;
+                        if layers::is_composite(&plain_head) || !plain_head["dataSection"].is_number() {
+                            return Err(format!("the plain render call at {t} ms gave no plain scene").into());
+                        }
+                        plain_redraws += 1;
                         drawn = false;
                     }
                 }
             }
-            if samples.contains(&t) {
+            if mem_at.contains(&t) {
+                let before = memory(&compositor);
+                device.poll(wgpu::PollType::wait_indefinitely())?;
+                let after = memory(&compositor);
+                println!("{}", json!({"memMs": t, "scale": scale, "afterFrame": before, "afterWait": after,
+                    "rasterSceneBytesTotal": scene_bytes_total, "rasterSceneBytesFrameMax": scene_bytes_frame_max}));
+            }
+            // a sample time on a fallback frame is compared at the next composite frame
+            if samples.contains(&t) && !drawn && pending.is_none() {
+                pending = Some(t);
+            }
+            if samples.contains(&t) || (drawn && pending.is_some()) {
+                let asked = if drawn { pending.take().unwrap_or(t) } else { t };
                 let cpu = plain.session.call_bin(&html, &dict_cpu(plain.request(t, zoom)), size)?;
                 let (cpu_head, cpu_sections) = split(&cpu)?;
                 let pixels = cpu_head["pixelsSection"].as_u64().and_then(|k| cpu_sections.get(k as usize).copied());
-                let mut line = json!({"sampleMs": t, "scale": scale, "composited": drawn});
+                let mut line = json!({"sampleMs": asked, "frameMs": t, "scale": scale, "composited": drawn});
                 match pixels {
                     Some(reference) if drawn => {
                         let image = read(&device, &queue, &target);
-                        line["compare"] = compare(&image, reference);
+                        let result = compare(&image, reference, size[0]);
+                        if result["gate"] != "pass" {
+                            gate_failures.push(t);
+                        }
+                        line["compare"] = result;
                         if let Some(dir) = &out {
                             std::fs::write(format!("{dir}/composite-{t}.rgba"), &image)?;
                             std::fs::write(format!("{dir}/plain-{t}.rgba"), reference)?;
@@ -2074,11 +2184,28 @@ mod layers_run {
             "compositeFrames": composite_frames, "compositeSameFrames": stats.composite_same_frames,
             "fallbackFrames": fallback.values().sum::<u64>(), "fallbackReasons": fallback,
             "rastersMade": stats.rasters_made, "rasterPx": stats.raster_px, "textureBytes": stats.texture_bytes,
-            "textureBytesHeld": compositor.cache.bytes(), "evictions": compositor.cache.evictions(),
+            "textureBytesHeld": compositor.cache.bytes(), "textureBytesPeak": texture_peak, "byPart": by_part,
+            "evictions": compositor.cache.evictions(),
             "compositeOps": stats.composite_ops, "compositeOpsMax": stats.composite_ops_max,
             "gpuRasterMs": median(&mut raster_ms), "gpuCompositeMs": median(&mut composite_ms),
-            "gpuTimers": timers, "compositeErrors": errors,
+            "gpuTimers": timers, "compositeErrors": errors, "pictureGateFailures": gate_failures,
+            "pictureGateUnmatched": pending, "plainRedraws": plain_redraws, "refusedSent": refused_sent,
+            "compositeAfterRefused": composite_after_refused, "layersOn": layers_on,
         }));
+        if expect_refused {
+            // every refused frame drawn plain, compositeRefused sent for it, layers still on and
+            // composite frames after the first refusal
+            if errors.is_empty() || plain_redraws != errors.len() as u64 || !layers_on
+                || refused_sent < plain_redraws.min(1) || composite_after_refused == 0 {
+                return Err(format!("refused-raster path: errors {}, plain redraws {plain_redraws}, refused sent \
+                                    {refused_sent}, composite after {composite_after_refused}", errors.len()).into());
+            }
+            return Ok(());
+        }
+        if !gate_failures.is_empty() || pending.is_some() || !errors.is_empty() {
+            return Err(format!("layers_run gate: picture failures at {gate_failures:?} ms, sample with no composite \
+                                frame {pending:?}, composite errors {}", errors.len()).into());
+        }
         Ok(())
     }
 

@@ -1251,8 +1251,7 @@ private def inlineDisposition := ("content-disposition","inline")
       some (json [("action",.string "show")])
 
 -- `"stats":true`: the first render lays out (`firstFrame`), the same render again keeps the layout
--- and the scene, another document lays out (`documentChanged`). `frameClass` is the object of
--- counts (`frameClassJson`); `layoutWhy` is beside it only when the call laid out.
+-- and the scene, another document lays out (`documentChanged`)
 private def statsPage := "<p>a</p>"
 private def statsRequest := "{\"op\":\"render\",\"url\":\"https://e.test/p/\",\"stats\":true}"
 #guard
@@ -1261,12 +1260,13 @@ private def statsRequest := "{\"op\":\"render\",\"url\":\"https://e.test/p/\",\"
   let other := WebDocument.runIn second.1 "<p>b</p>" ((JSON.parseJson? statsRequest).getD .null) 40 40
   let plain := WebDocument.runIn first.1 statsPage ((JSON.parseJson? "{\"op\":\"render\",\"url\":\"https://e.test/p/\"}").getD .null) 40 40
   let field := fun (a : String) (f : String) => (JSON.parseJson? a).bind (·.field? f)
-  let layouts := fun (a : String) => (field a "frameClass").bind (·.field? "layout")
   match first.2, second.2, other.2, plain.2 with
   | .ok a, .ok b, .ok d, .ok c =>
-    layouts a == some (.number "1") && field a "layoutWhy" == some (.string "firstFrame") &&
-    layouts b == some (.number "0") && field b "layoutWhy" == none &&
-    (layouts d).isSome && layouts d != some (.number "0") && field d "layoutWhy" == some (.string "documentChanged") &&
+    -- `frameClass` is the object of counts of `frameClassJson`
+    let count := fun (x : String) (k : String) => ((field x "frameClass").bind (·.field? k)).map (·.toString)
+    count a "layout" == some "1" && field a "layoutWhy" == some (.string "firstFrame") &&
+    count b "layout" == some "0" && count b "kept" == some "1" && field b "layoutWhy" == none &&
+    count d "layout" == some "1" && field d "layoutWhy" == some (.string "documentChanged") &&
     field c "frameClass" == none
   | _, _, _, _ => false
 

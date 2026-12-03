@@ -11,6 +11,7 @@
 #import <ifaddrs.h>
 #import <arpa/inet.h>
 #import <net/if.h>
+#import <os/proc.h>
 
 typedef struct ViewHost ViewHost;
 extern ViewHost *bpk_view_create(void);
@@ -42,8 +43,8 @@ extern uint32_t bpk_view_next_zoom_unit(const ViewHost *);
 // answers its length, 0 when the reply had none.
 extern size_t bpk_view_frame_class(const ViewHost *, uint8_t *, size_t);
 // Compositor layers (view-host/src/lib.rs; contract section 9 of
-// docs/designissues/2026-12-03-gpu-compositor-layers.md). set_layers: 1 on, 0 off (answers 0 when
-// a refused composite frame turned layers off for the session). layer_stats: counts since start,
+// docs/designissues/2026-12-03-gpu-compositor-layers.md). set_layers: 1 on, 0 off (answers 1; a
+// refused composite frame is drawn from a plain render call, layers stay on). layer_stats: counts since start,
 // in this order: compositeFrames, compositeSameFrames, fallbackFrames, rastersMade, rasterPx,
 // textureBytes (held now), compositeOps (sum), compositeOpsMax, gpuRasterMs, gpuCompositeMs (-1 for
 // none), compositeErrors. layer_fallback_reasons: the reason counts as a JSON object text.
@@ -51,6 +52,11 @@ extern size_t bpk_view_frame_class(const ViewHost *, uint8_t *, size_t);
 extern int32_t bpk_view_set_layers(ViewHost *, uint32_t);
 extern uint32_t bpk_view_layer_stats(const ViewHost *, double *, uint32_t);
 extern size_t bpk_view_layer_fallback_reasons(const ViewHost *, uint8_t *, size_t);
+// The device state of layerLimits (record 8.6 of the layers record): os_proc_available_memory(), a
+// memory warning since the last call (1/0), lowPowerModeEnabled (1/0), thermalState (0 to 3).
+extern void bpk_view_set_device_state(ViewHost *, uint64_t, uint32_t, uint32_t, uint32_t);
+// {"policy","plainRedraws","forgotAll"} as JSON text, copied when it fits; answers its length.
+extern size_t bpk_view_layer_policy(const ViewHost *, uint8_t *, size_t);
 // The WebDriver endpoint (view-host/src/lib.rs; https://github.com/danbri/factoidal-core/issues/1386).
 // start: the engine's gate, then the listener; writes {"ok":true,"mode","address","port","secret"}
 // or {"ok":false,"error"} and answers its length. client NULL: loopback mode. poll: answers the
@@ -128,7 +134,8 @@ static NSString *const kGpuLoopKey = @"BubblePopGpuLoop";
 static NSString *const kFrameLatencyKey = @"BubblePopFrameLatency";
 
 // The scale rule while an animation runs. The launch argument -BubblePopAnimationScale 0, 1, 2 or 3
-// (read through NSUserDefaults; default kDefaultAnimationScale; 0 turns the rule off). While the rule
+// (read through NSUserDefaults; default kDefaultAnimationScale, or kDefaultAnimationScaleWithLayers
+// (0) with layers; 0 turns the rule off). While the rule
 // is on and no fixed scale (kRenderScaleKey) is set, each render request has screenZoomUnit (the
 // screen's nativeScale * 100) and animationZoomUnit (this value * 100), and the reply's nextZoomUnit
 // (decided in Lean: Zoom.nextZoomUnit in formal/lean4/L4Factoidal/Rendering/Animation/Engine.lean)
@@ -146,10 +153,20 @@ static const NSInteger kDefaultAnimationScale = 2;
 // adds each number). Off by default: the engine does more work to count.
 static NSString *const kFrameStatsKey = @"BubblePopFrameStats";
 
-// The launch argument -BubblePopLayers 1: compositor layers, stage 1. Every op request gets
-// compositeLayers 1, compositeHave, compositeShaders and layerLimits (the view host adds them), and
-// the one-second record gets the layer fields (addLayersTo:). Without it nothing changes.
+// Compositor layers, stage 1: on by default (owner, 2026-12-03: "Seems like layers or some
+// successor should be default except when memory or gpu constrained"). The launch argument
+// -BubblePopLayers 0 selects the plain path; 1 or no argument: layers. With layers every op request
+// gets compositeLayers 1, compositeHave, compositeShaders and layerLimits (the view host adds them,
+// with the device state of each frame), and the one-second record gets the layer fields
+// (addLayersTo:). The engine decides the policy (compositePolicy: full, reduced, or a plain
+// fallback when memory or the GPU is constrained). A refused composite frame is drawn from a plain
+// render call; layers stay on. Console line at start:
+// {"bubblepopLayers":{"requested":r,"used":u,"path":"layers"|"plain","why":...}}.
 static NSString *const kLayersKey = @"BubblePopLayers";
+// The scale rule default with layers: 0 (off), so frames are drawn at the screen's own scale (full
+// resolution, 3 on the iPhone). Phone runs of build 8: layers at full resolution serve as many
+// frames as the plain path at scale 2. Without layers the default stays kDefaultAnimationScale.
+static const NSInteger kDefaultAnimationScaleWithLayers = 0;
 
 // The launch argument -BubblePopTaps "X,Y@MS;X1,Y1>X2,Y2@MS+DUR": scripted taps and drags, sent
 // as the touches of touchesBegan/Moved/Ended are sent (pointer:phase:at:), MS after the script
@@ -267,8 +284,14 @@ enum { kLayerStats = 11, kLayerComposite = 0, kLayerSame = 1, kLayerFallback = 2
     // The `audio` field of the last turn answer (the page's real-time audio contexts); nil before
     // an answer has it.
     NSArray *_audio;
-    // kLayersKey is 1 (layers were asked for; the view host may turn them off after a refusal).
+    // Layers are on (kLayersKey absent or 1).
     BOOL _layers;
+    // A memory warning came since the last render call (layerLimits.memoryWarning).
+    BOOL _memoryWarning;
+    id _memoryObserver;
+    // bpk_view_layer_policy at the start of the record period (plainRedraws, forgotAll).
+    double _layerPlainBase;
+    double _layerForgotBase;
     // bpk_view_layer_stats after the last render, and at the start of the record period.
     double _layerNow[kLayerStats];
     double _layerBase[kLayerStats];
@@ -322,18 +345,10 @@ static void prepareAudio(void) {
         _frameLatencyRequested = [NSUserDefaults.standardUserDefaults integerForKey:kFrameLatencyKey];
         if (_frameLatencyRequested >= 1 && _frameLatencyRequested <= 3)
             bpk_view_set_frame_latency(_host, (uint32_t)_frameLatencyRequested);
+        [self readLayers];
         [self readAnimationScale];
         _frameStats = [NSUserDefaults.standardUserDefaults integerForKey:kFrameStatsKey] == 1;
         _statFrameClass = [NSMutableDictionary dictionary];
-        if ([NSUserDefaults.standardUserDefaults integerForKey:kLayersKey] == 1) {
-            _layers = YES;
-            int32_t used = bpk_view_set_layers(_host, 1);
-            fprintf(stderr, "{\"bubblepopLayers\":{\"requested\":1,\"used\":%d}}\n", used);
-            fflush(stderr);
-            for (int i = 0; i < kLayerStats; i++) _layerNow[i] = _layerBase[i] = 0;
-            _layerNow[kLayerGpuRaster] = _layerNow[kLayerGpuComposite] = -1;
-            _layerReasonsBase = @{};
-        }
         [self readTouchScript];
         [self readWebDriver];
         double loopAfter = [NSUserDefaults.standardUserDefaults doubleForKey:kGpuLoopKey];
@@ -375,7 +390,51 @@ static void prepareAudio(void) {
     fprintf(stderr, "%s\n", line ? line.UTF8String : "{\"bubblepopShaderTest\":\"unencodable\"}");
 }
 
+/// Reads kLayersKey: absent → layers (the default), 0 → the plain path, 1 → layers, another
+/// value → the default. Prints {"bubblepopLayers":{"requested","used","path","why"}}.
+- (void)readLayers {
+    id value = [NSUserDefaults.standardUserDefaults objectForKey:kLayersKey];
+    NSInteger requested = value ? [NSUserDefaults.standardUserDefaults integerForKey:kLayersKey] : -1;
+    const char *why;
+    if (requested == 0) {
+        _layers = NO;
+        why = "launch argument -BubblePopLayers 0";
+    } else if (requested == 1) {
+        _layers = YES;
+        why = "launch argument -BubblePopLayers 1";
+    } else {
+        _layers = YES;
+        why = value ? "default (launch argument not 0 or 1, ignored)" : "default";
+    }
+    int32_t used = bpk_view_set_layers(_host, _layers ? 1 : 0);
+    fprintf(stderr, "{\"bubblepopLayers\":{\"requested\":%ld,\"used\":%d,\"path\":\"%s\",\"why\":\"%s\"}}\n",
+        (long)requested, _layers && used == 1 ? 1 : 0, _layers ? "layers" : "plain", why);
+    fflush(stderr);
+    if (!_layers) return;
+    for (int i = 0; i < kLayerStats; i++) _layerNow[i] = _layerBase[i] = 0;
+    _layerNow[kLayerGpuRaster] = _layerNow[kLayerGpuComposite] = -1;
+    _layerReasonsBase = @{};
+    __weak BubblePopView *weakSelf = self;
+    _memoryObserver = [NSNotificationCenter.defaultCenter
+        addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil
+        queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            BubblePopView *view = weakSelf;
+            if (view) view->_memoryWarning = YES;
+        }];
+}
+
+/// The device state of the next request's layerLimits (record 8.6), with layers only: available
+/// memory, a memory warning since the last call, Low Power Mode and the thermal state.
+- (void)sendDeviceState {
+    if (!_layers) return;
+    NSProcessInfo *info = NSProcessInfo.processInfo;
+    bpk_view_set_device_state(_host, (uint64_t)os_proc_available_memory(), _memoryWarning ? 1 : 0,
+        info.lowPowerModeEnabled ? 1 : 0, (uint32_t)info.thermalState);
+    _memoryWarning = NO;
+}
+
 - (void)dealloc {
+    if (_memoryObserver) [NSNotificationCenter.defaultCenter removeObserver:_memoryObserver];
     [_displayLink invalidate];
     [_webdriverTimer invalidate];
     bpk_view_destroy(_host);
@@ -878,18 +937,21 @@ static void printLine(NSDictionary *fields) {
 }
 
 /// Reads the launch argument kAnimationScaleKey: 0 (rule off), 1, 2 or 3; absent or another value:
+/// kDefaultAnimationScaleWithLayers with layers (readLayers runs first), else
 /// kDefaultAnimationScale. Sets _animationZoomUnit.
 - (void)readAnimationScale {
     id value = [NSUserDefaults.standardUserDefaults objectForKey:kAnimationScaleKey];
+    NSInteger fallback = _layers ? kDefaultAnimationScaleWithLayers : kDefaultAnimationScale;
     NSInteger requested = value ? [NSUserDefaults.standardUserDefaults integerForKey:kAnimationScaleKey]
-                                : kDefaultAnimationScale;
+                                : fallback;
     BOOL valid = requested >= 0 && requested <= 3;
-    NSInteger used = valid ? requested : kDefaultAnimationScale;
+    NSInteger used = valid ? requested : fallback;
     _animationZoomUnit = (uint32_t)(used * 100);
     if (!_reportedAnimationScale) {
         _reportedAnimationScale = YES;
-        fprintf(stderr, "{\"bubblepopAnimationScale\":{\"requested\":%ld,\"used\":%ld%s}}\n",
-            (long)requested, (long)used, valid ? "" : ",\"ignored\":true");
+        fprintf(stderr, "{\"bubblepopAnimationScale\":{\"requested\":%ld,\"used\":%ld%s%s}}\n",
+            (long)requested, (long)used, valid ? "" : ",\"ignored\":true",
+            value ? "" : (_layers ? ",\"why\":\"default with layers: full resolution\"" : ",\"why\":\"default\""));
     }
 }
 
@@ -992,6 +1054,7 @@ static void printLine(NSDictionary *fields) {
         ? UINT64_MAX : time + _scriptInitialClock);
     NSString *encoded = jsonString(request);
     if (!encoded) return;
+    [self sendDeviceState];
     uint8_t nativeAnimation = 0;
     int32_t result = bpk_view_render(_host, (__bridge void *)metal, _document.UTF8String,
         encoded.UTF8String, width, height, &nativeAnimation);
@@ -1100,6 +1163,22 @@ static double layerDelta(const double *now, const double *base, int index) {
         if (count > 0) changed[reason] = @(count);
     }
     if (changed.count) fields[@"fallbackReasons"] = changed;
+    NSDictionary *policy = [self layerPolicy];
+    if (policy) {
+        fields[@"compositePolicy"] = policy[@"policy"] ?: @"";
+        fields[@"plainRedraws"] = @([policy[@"plainRedraws"] doubleValue] - _layerPlainBase);
+        fields[@"forgotAll"] = @([policy[@"forgotAll"] doubleValue] - _layerForgotBase);
+    }
+}
+
+/// bpk_view_layer_policy as a dictionary, nil when it does not decode.
+- (NSDictionary *)layerPolicy {
+    uint8_t buffer[512];
+    size_t length = bpk_view_layer_policy(_host, buffer, sizeof buffer);
+    if (length == 0 || length > sizeof buffer) return nil;
+    id value = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:buffer length:length]
+        options:0 error:nil];
+    return [value isKindOfClass:NSDictionary.class] ? value : nil;
 }
 
 /// Adds the last render reply's frameClass to the counts of the record period (kFrameStatsKey).
@@ -1255,6 +1334,9 @@ static double median(double *values, int count) {
         _layerOpsMax = 0;
         _layerTexturePeak = _layerNow[kLayerTextureBytes];
         _layerReasonsBase = [self layerReasons];
+        NSDictionary *policy = [self layerPolicy];
+        _layerPlainBase = [policy[@"plainRedraws"] doubleValue];
+        _layerForgotBase = [policy[@"forgotAll"] doubleValue];
     }
 }
 

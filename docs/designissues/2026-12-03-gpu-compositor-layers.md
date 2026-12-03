@@ -315,6 +315,149 @@ Answers for stage 1 and stage 2:
 - (e) For 83 ops the op section is 83 × 64 = 5,312 bytes, and the uniform buffer of the
   composite plan (128 floats for each op, section 9.9) is 83 × 512 = 42,496 bytes.
 
+### 8.1 Stage 1 raster rules (owner, 2026-12-03: "Just ship layers")
+
+Rules in `labs/demos/foafnaut/WebLayers.lean` (`frameOf`), commit b504e2869:
+
+1. A layer that does not move (no transform slot on it or on an ancestor; the root included) is
+   rastered at its own scale σ (`scaleOf` of its matrix), with the region it needs (its bounds
+   cut to the inverse viewport), and no margin. The raster is kept only at that scale
+   (`exact`). Root at scale 3: 1,208 × 2,336, 11.3 MB.
+2. A moving layer takes the first candidate that is under the layer cap (16 MiB) and the
+   texture dimension: (a) the scale step at or above σ with a margin of 256 target px around
+   the viewport, snapped outward to 64 raster px; (b) σ with the margin; (c) σ with no margin;
+   (d) 0.7072·σ with the margin; (e) 0.7072·σ with no margin. 0.7072 is the lowest scale that
+   `scaleValid` accepts at σ. A margin region is always cut to the layer bounds, so content
+   outside the viewport is not rastered.
+3. A raster is kept while the layout serial, the layer and the slice are the same, the host
+   has it, its region covers the needed region, and the scale is valid (exact, or σ in
+   [s/2, s·√2]). A translation inside the margin and a scale change inside that range make no
+   new raster.
+4. The page cap is 256 MB (`pageCap`).
+
+Cause of the stage 0 result and of the first stage 1 library (80eef816f): a moving layer that
+covers the viewport is 31 to 53 MB at its scale step with the margin (layers 1, 7 and 8 of the
+ident page, σ 1.2 and 14.8), so every frame with no new layout gave `raster-above-cap`.
+Measured on 80eef816f, ident page, 2600 frames, scale 3 and scale 2: 0 composite frames.
+
+Estimate for b504e2869 (simulation of rules 1 to 3 over a per-frame dump of the ident page at
+scale 3, `--layer-dump-every 1`; not the engine):
+
+| Window | Frames | New layout (fallback) | Above cap | Frames with no new raster | Textures held, max |
+|---|---|---|---|---|---|
+| 0 to 20 s | 1,250 | 214 | 0 | 766 | 221 MB |
+| 25 to 40 s | 937 | 3 | 0 | 872 | 97 MB |
+
+In 25 to 40 s the new rasters come from region misses only (62 frames): a moving layer leaves
+its margin. The page needs at most 221 MB of textures at scale 3, under the 256 MB cap.
+
+### 8.2 Rasters across a new layout (commit f613b6942)
+
+Phone build 8 (section 8.4): after each new layout serial the engine gave one fallback frame
+and then made all 40 to 45 rasters again (20 to 34 MPx). The serial was part of the raster key.
+
+Rule now: a raster keeps the scene sections (data, tiles) of its sub-scene and the name of its
+layer (`LayerId.name`). When no raster of this serial fits an op, the engine looks at the held
+rasters of other serials with the same layer name that fit the op (host has it, region covers,
+scale valid). It makes the sub-scene of the new layout at that raster's scale and region; if the
+data and tiles bytes are equal to the stored bytes, the raster is used again with the new serial,
+layer and slice. Equal bytes give equal pixels, so no hash and no collision risk. A new layout
+serial is no longer a fallback (`non-slot-value-changed` is not sent).
+
+Cost: one `toScene` of a sub-scene for each op with no raster of the current serial, in the first
+composite frame of a layout (the same work as making the raster, without the raster pass).
+
+### 8.3 Why rasters are made in motion (estimate, simulation of section 8.1 rules, scale 3)
+
+Reasons for a new raster in paint frames (no new layout), by part:
+
+| Part | region miss | scale out of range | no raster for the layer |
+|---|---|---|---|
+| 0 to 5 s | 55 | 2 | 32 |
+| 5 to 20 s | 213 | 154 | 26 |
+| 20 to 25 s | 21 | 0 | 0 |
+| 25 to 40 s | 62 | 0 | 0 |
+
+In 5 to 20 s the region misses are mostly 3 layers in a zoom (layers 66, 67 and 18 at σ 36 to
+48; their bounds are 3,473 to 16,930 target px, so the viewport window moves across them by more
+than the 256 px margin); the scale misses are 6 small layers (68 to 73) that grow from σ 0.018:
+13 rasters each, one for each scale step.
+
+Proposal for the largest count (region misses): make the margin proportional to the motion of the
+layer. The engine has the layer's matrix of the last frame; the margin in target px becomes
+max(256, 4 × the movement of the viewport window in the layer between the two frames), cut to the
+layer cap by the candidates of 8.1 rule 2. Second proposal (scale): a layer whose raster at the
+largest scale of its transform animation is under 1 MiB is made at that scale once; this needs the
+animation end value from the engine (stage 3 look-ahead).
+
+### 8.4 Phone result of stage 1 (build 8)
+
+Measured by the coordinator on the phone, commit 7ce7e5d4b of `wip/ios-next-build-8` (engine
+b504e2869): see section 9.17 of `docs/designissues/2026-12-03-bubblepopview-frame-path.md`.
+Short form: at scale 3 frames served each second 18.0 / 32.2 / 45.7 / 60 (0-5, 5-20, 20-25,
+25 s on) against 12-14 / 24-25 / 27-28 / 32-37 on the plain path; 81 of 94, 442 of 467 and 120 of
+124 frames composite; all fallback frames were `non-slot-value-changed` (now removed, 8.2).
+Texture peak 212 MB; footprint 518 to 641 MB against 354 to 436 MB plain (not explained by the
+textures; open).
+
+### 8.5 Host rule for a refused raster (approved by the coordinator 2026-12-03; contract 9.1, 9.7)
+
+Today a raster the host cannot make turns layers off for the session. Proposal, one contract:
+
+1. The request carries the host's budget in `layerLimits` (9.1): `textureDimension`,
+   `layerBytes` and `pageBytes`. The engine uses these values in place of `layerCap` and
+   `pageCap` when they are present, and the smaller of the two when both are set. No second
+   constant on the host that must equal the engine's.
+2. When the host still refuses a raster (allocation failure, a limit it did not send), it draws
+   the frame from a plain packet: it sends the same render request again without
+   `compositeLayers` for that frame, and in the next request it sends `compositeRefused: [id]`.
+   The engine records the layer of each refused raster with the layout serial, and gives the
+   fallback `raster-refused` for frames of that serial that need that layer. A new layout serial
+   clears the record. Layers stay on.
+3. Counts: the host reports `compositeErrors` (9.8) and the engine's fallback reasons; three
+   refusals in one second turn layers off for that second only.
+
+### 8.6 Default policy (owner, 2026-12-03)
+
+Owner, verbatim: "Seems like layers or some successor should be default except when memory or
+gpu constrained". So from phone build 9 the composite path is the default frame path of
+BubblePopView; `-BubblePopLayers 0` keeps the plain path for comparison runs. Lean decides
+"constrained"; the host only reports what it measures.
+
+Inputs, in `layerLimits` of every request (one contract with 9.1; absent field: no limit from it):
+
+| Field | Type | Source on iOS | Source on Linux and macOS desktop |
+|---|---|---|---|
+| `textureDimension` | number | wgpu `max_texture_dimension_2d` | the same |
+| `layerBytes`, `pageBytes` | number | the host's texture budget (8.5) | the same |
+| `memoryAvailableBytes` | number | `os_proc_available_memory()` at the request | absent |
+| `memoryWarning` | boolean | a `UIApplicationDidReceiveMemoryWarningNotification` since the last request | absent |
+| `lowPowerMode` | boolean | `NSProcessInfo.lowPowerModeEnabled` | absent |
+| `thermalState` | number | `NSProcessInfo.thermalState`: 0 nominal, 1 fair, 2 serious, 3 critical | absent |
+
+Rule (`WebLayers.policy`, a pure function of these inputs and of the bytes of the rasters held,
+`heldBytes`):
+
+1. **Plain**: `memoryWarning` or `memoryAvailableBytes` less than `heldBytes + 128 MiB`
+   (reason `memory-constrained`), `thermalState` 3 (reason `thermal`), or `textureDimension`
+   less than the larger side of the target (reason `texture-constrained`). The frame is a
+   fallback with that reason. The engine forgets its rasters; a fallback reply has no `release`
+   list, so the host frees all its layer textures when it reads one of these three reasons.
+   Code: `WebLayers.policy`, commit bd8808c59.
+2. **Reduced**: `lowPowerMode`, or `thermalState` 2, or `memoryAvailableBytes` less than
+   `2 × pageCap`. Moving layers use only the candidates without the margin (8.1 rule 2 (c) and
+   (e)); `pageBytes` becomes the smaller of `pageCap` and `memoryAvailableBytes / 4`.
+3. **Full**: otherwise; the rules of 8.1.
+
+The result goes in the reply head as `compositePolicy` (`full`, `reduced`, `plain`), so that the
+host frame record shows it. A refused raster or a composite error never turns the policy to
+plain for the session: the host draws one plain frame and sends `compositeRefused` (8.5).
+
+Open: the 128 MiB reserve and the factor 2 are proposals, not measured. The phone footprint is
+100 to 420 MB above the plain path while textures are at most 212 MB; part of it goes with a
+batch of new rasters (about 90 MB for 44 rasters, 37 MPx, coordinator's run b13-layers-s3-tap).
+When that cost is known, it goes into rule 1 as the expected bytes of the next raster batch.
+
 ## 9. Stage 1 wire contract (version `lean-composite-v1`)
 
 Status: this is the contract for stage 1. It was written before the stage 1 engine code, so that
@@ -335,7 +478,8 @@ change between ops.
 | `compositeLayers` | number | `1`: the host can draw a composite frame of version `lean-composite-v1`. Absent or `0`: the engine gives only today's packet. |
 | `compositeHave` | array of numbers | The raster ids whose textures the host holds now. The engine uses this list, not its own record of what it sent. Empty or absent: the host holds no texture. |
 | `compositeShaders` | number | The version of `rasterWgsl` and `compositeWgsl` that the host holds. `0` or absent: none. |
-| `layerLimits` | object | `{"textureDimension": n}`: the largest width and height of a 2D texture on the device (wgpu `max_texture_dimension_2d`). |
+| `layerLimits` | object | `{"textureDimension": n, "layerBytes": b, "pageBytes": p}`. `textureDimension`: the largest width and height of a 2D texture on the device (wgpu `max_texture_dimension_2d`). `layerBytes`: the largest raster the host makes (width × height × 4). `pageBytes`: the largest sum of the raster bytes of one frame that the host holds. The engine uses the smaller of each value and its own cap (`layerCap` 16 MiB, `pageCap` 256 MiB); an absent field leaves the engine cap. Section 8.5. |
+| `compositeRefused` | array of numbers | The raster ids of the last composite reply that the host could not make (section 8.5). The engine does not send an op for such a raster's layer in this layout serial: the frame is a fallback with the reason `raster-refused`. Absent or empty: none. |
 | `timelineMs` | number | As on `wip/css-compositor`: the animation time of the frame. |
 
 ### 9.2 Packet
@@ -488,11 +632,12 @@ conditions below is true. The reply then has no `compositeAbi` and has
 |---|---|
 | `isolation` | A layer with child layers has an opacity in (0, 1), or a static opacity scope is around a child layer (section 3.2; stage 2). |
 | `clip-not-axis-aligned` | A clip that crosses a layer boundary is not an axis-aligned rectangle in target pixels. |
-| `non-slot-value-changed` | An animated value that is not a slot changed. It changes the layout. In stage 1 this includes every animated `opacity`. |
-| `opacity-layer` | A layer animates `opacity` (until the opacity slot exists). |
+| `non-slot-value-changed` | Not sent from commit f613b6942 (section 8.2): a new layout is drawn as a composite frame, and its rasters are found again by their sub-scene bytes. Before: an animated value that is not a slot changed the layout. |
+| `opacity-layer` | Not sent from the commit after 4d08acdd0 on `wip/layers-stage0`: an opacity slot is word 8 of the op (section 10). A layer with child layers and an opacity in (0, 1) gives `isolation`. |
 | `scale-step` | Reserved; the engine of stage 1 does not send it. A layer whose scale leaves the valid range of its raster (`Layers.valid`) gets a new raster at the new step in the same composite frame, and the old id goes in `release`. Look-ahead and hysteresis are stage 3. |
-| `raster-above-cap` | A raster is above 16 MB or above `textureDimension`, or the rasters held are above 64 MB (section 3.5). |
+| `raster-above-cap` | No candidate of section 8.1 rule 2 is at or below 16 MiB and `textureDimension` for some raster, or the rasters of the frame are above 256 MB (`pageCap`, section 8.1). |
 | `raster-nesting` | The static group opacity in a slice nests deeper than 8. |
+| `raster-refused` | A raster of this layout serial for a layer of the frame is in `compositeRefused` of a request (section 8.5). It ends at the next layout serial. |
 | `marks` | Find marks, a selection, a splash or a link frame is present. |
 | `no-layers` | The page has no layer. |
 
@@ -626,7 +771,18 @@ one. The rules below are what the engine and the host need for it.
    (reserved in 9.6) is for it: proposed `2` = begin group (words 10 to 13: the group's target
    rectangle), `3` = end group (word 8: opacity). Until the host has kinds 2 and 3, the engine
    gives `isolation` for such a frame.
-6. **Fallback table.** When rules 1 to 4 are in the engine, `opacity-layer` is given only for
-   rule 5 cases, and section 9.7 changes in the same landing.
+6. **Fallback table.** Rules 1 to 3 are in the opacity slot of the compositor agent
+   (`wip/opacity-slot`: `WebPaint.fadeTag`, `Slots.alphas`; the layout draws the element at
+   opacity 1). Rule 4 is in `WebLayers.frameOf` (`hiddenOf`: a held raster of this serial whose
+   layer or an ancestor has opacity 0 stays held). `opacity-layer` is no longer sent; rule 5
+   cases give `isolation` (`plan.isolations`).
 7. **Check.** The CPU compare of section 9 (`replay-frame-loop.py --composite-check-at`) runs on
    a page whose fade has an opacity slot, at times inside the fade.
+8. **Open: static opacity scopes on HTML pages.** Finding of the compositor agent (2026-12-03):
+   on an HTML page the placed opacity scope paths have the inline `svg` root's node id as prefix
+   (`WebRender.placeSVG`, `WebRenderSVG.scopeOpacity`: `root :: scope.path`), but `LayerId.path`
+   is the source path with no prefix. `Layers.noteScopes` (`s.path == l.id.path`, `isPrefixOf`)
+   then never matches, and every static scope stays inside each raster's sub-scene. The picture
+   is the same where the scope holds one layer; where a static `g` opacity is around a layer and
+   other content, the result differs from group opacity. Fix with the opacity slot's
+   `svgRootOf` (branch `wip/opacity-slot`).

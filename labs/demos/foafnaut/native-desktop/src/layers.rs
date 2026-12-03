@@ -243,6 +243,12 @@ impl<T> TextureCache<T> {
         }
     }
 
+    /// Sets the page cap (a test of the refused-raster path, `FOAFNAUT_LAYERS_HOST_PAGE_BYTES`).
+    /// Held textures stay; the cap applies to the next insert.
+    pub fn set_page_budget(&mut self, bytes: u64) {
+        self.page_budget = bytes;
+    }
+
     /// Removes every texture (a memory warning, a lost device, layers turned off).
     pub fn clear(&mut self) {
         self.entries.clear();
@@ -639,6 +645,13 @@ pub struct Compositor {
     composite_timer: Option<PassTimer>,
     raster_resolved: bool,
     composite_resolved: bool,
+    /// The raster ids made in this frame (their textures are in the cache, but the frame may
+    /// not be submitted), and the raster id that `encode_rasters` was making when it failed.
+    frame_made: Vec<u32>,
+    failed_raster: Option<u32>,
+    /// `compositeRefused` for the next render request (contract 9.4 as agreed in 8.5 of the
+    /// layers record): set by `refuse_frame`, taken once by `take_refused`.
+    refused: Option<Vec<u32>>,
 }
 
 impl Compositor {
@@ -712,7 +725,37 @@ impl Compositor {
             composite_timer: timers.then(|| PassTimer::new(device, queue)),
             raster_resolved: false,
             composite_resolved: false,
+            frame_made: Vec::new(),
+            failed_raster: None,
+            refused: None,
         }
+    }
+
+    /// The host refuses the frame that `prepare` started (an error before its submit). Its
+    /// rasters were never submitted, so their textures leave the cache, and so does the raster
+    /// that failed: the next `compositeHave` is the real set and the engine sends them again.
+    /// With `lost` (a device or allocation error), every texture leaves the cache. Sets the
+    /// next `compositeRefused`: the failed raster id, or [] for an error with no raster id.
+    /// Layers stay on: the host draws this frame from a plain render call.
+    pub fn refuse_frame(&mut self, lost: bool) -> Vec<u32> {
+        let refused: Vec<u32> = self.failed_raster.take().into_iter().collect();
+        if lost {
+            self.cache.clear();
+        } else {
+            for id in self.frame_made.drain(..).chain(refused.iter().copied()) {
+                self.cache.release(id);
+            }
+        }
+        self.frame_made.clear();
+        self.stats.texture_bytes = self.cache.bytes();
+        self.refused = Some(refused.clone());
+        refused
+    }
+
+    /// `compositeRefused` for the next render request, once (None when no frame was refused
+    /// since the last call).
+    pub fn take_refused(&mut self) -> Option<Vec<u32>> {
+        self.refused.take()
     }
 
     /// `compositeShaders` for the next request: the version of the texts held, or 0.
@@ -729,6 +772,8 @@ impl Compositor {
         device: &wgpu::Device,
         frame: &CompositeFrame,
     ) -> std::result::Result<(bool, bool), FrameRefusal> {
+        self.frame_made.clear();
+        self.failed_raster = None;
         if let Some(shaders) = &frame.shaders {
             if self.shaders.as_ref() != Some(shaders) {
                 self.shaders = Some(shaders.clone());
@@ -877,6 +922,8 @@ impl Compositor {
         let limits = device.limits();
         let count = frame.rasters.len();
         for (index, raster) in frame.rasters.iter().enumerate() {
+            // Any error below returns with this id: the raster that the host refuses.
+            self.failed_raster = Some(raster.id);
             self.cache.admit(raster.width, raster.height)?;
             let data_bytes = u64::try_from(raster.data.len())? * 4;
             let tile_bytes = u64::try_from(raster.tiles.len())? * 4;
@@ -963,6 +1010,8 @@ impl Compositor {
             }
             let layer = LayerTexture { texture, view, width: raster.width, height: raster.height, group: None };
             self.cache.insert(raster.id, raster.serial, raster.width, raster.height, layer)?;
+            self.frame_made.push(raster.id);
+            self.failed_raster = None;
             self.stats.rasters_made += 1;
             self.stats.raster_px += u64::from(raster.width) * u64::from(raster.height);
         }
@@ -1591,6 +1640,36 @@ struct Params { rows: array<f32> };
         again.shaders = None;
         compositor.prepare(&device, &again).unwrap();
         (pixels, compositor)
+    }
+
+    /// Record 8.5: a raster that the cache refuses fails the frame; `refuse_frame` forgets the
+    /// rasters made in that frame (never submitted) and names the refused id once.
+    #[test]
+    #[ignore = "needs a GPU adapter, for example lavapipe"]
+    fn a_refused_raster_is_named_once_and_the_frame_rasters_are_forgotten() {
+        let (device, queue, timers) = device();
+        let mut compositor = Compositor::new(&device, &queue, timers);
+        let mut frame = frame_with(op_record(5, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 1.0, None, 0));
+        let mut second = frame.rasters[0].clone();
+        second.id = 6;
+        frame.rasters.push(second);
+        // One 8 x 8 texture (256 bytes) fits; both do not, and neither can be evicted.
+        compositor.cache.set_page_budget(300);
+        let (raster_timed, _) = compositor.prepare(&device, &frame).unwrap();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let error = compositor
+            .encode_rasters(&device, &queue, &mut encoder, &raster_plan(), &frame, raster_timed)
+            .expect_err("the second raster is above the page cap");
+        assert!(error.to_string().contains("page-budget"), "{error}");
+        assert_eq!(compositor.cache.have(), vec![5], "the first raster was made before the error");
+        assert_eq!(compositor.refuse_frame(false), vec![6]);
+        assert!(compositor.cache.have().is_empty(), "the frame was not submitted: its rasters leave the cache");
+        assert_eq!(compositor.take_refused(), Some(vec![6]));
+        assert_eq!(compositor.take_refused(), None, "compositeRefused is sent once");
+        // An error with no raster id (here: none made yet) names no id.
+        compositor.prepare(&device, &frame).unwrap();
+        assert_eq!(compositor.refuse_frame(false), Vec::<u32>::new());
+        assert_eq!(compositor.take_refused(), Some(vec![]));
     }
 
     const WHITE: [u8; 4] = [255, 255, 255, 255];

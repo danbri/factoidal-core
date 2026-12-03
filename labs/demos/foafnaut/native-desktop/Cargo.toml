@@ -22,3 +22,5 @@ rustls-native-certs = "0.8.5"
 [dev-dependencies]
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 naga = { version = "29.0.4", features = ["wgsl-in"] }
+# tests only: wgpu's internal counters (buffer and texture memory) for the layers_run memory lines
+wgpu = { version = "29.0.4", default-features = false, features = ["std", "metal", "vulkan", "wgsl", "counters"] }

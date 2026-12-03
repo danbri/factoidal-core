@@ -94,7 +94,13 @@ structure Raster where
   width : Nat
   height : Nat
   grouped : Bool
-  deriving Repr
+  /-- The name of the layer (`LayerId.name`); a raster of a new layout is looked for only among
+  the rasters of a layer with the same name. -/
+  name : String := ""
+  /-- The scene sections of the raster's sub-scene (data, tiles), as sent. A raster of another
+  layout serial is used again only when the sub-scene of the new layout gives the same bytes. -/
+  data : ByteArray := .empty
+  tiles : ByteArray := .empty
 
 def Raster.bytes (r : Raster) : Nat := r.width * r.height * 4
 
@@ -109,6 +115,9 @@ structure State where
   lastSerial : Option Nat := none
   /-- The composite section, width and height of the last composite frame. -/
   lastFrame : Option (ByteArray × Nat × Nat) := none
+  /-- The layers whose raster the host refused (`compositeRefused`), with the layout serial;
+  cleared by a new serial (record section 8.5). -/
+  refused : List (Nat × Nat) := []
 
 instance : Inhabited State := ⟨{}⟩
 
@@ -125,6 +134,18 @@ structure Input where
   hostHas : List Nat := []
   shaders : Nat := 0
   maxDim : Nat := 16384
+  /-- The host's budgets (`layerLimits.layerBytes`, `.pageBytes`); the engine uses the smaller of
+  each and its own cap. -/
+  layerBytes : Option Nat := none
+  pageBytes : Option Nat := none
+  /-- `compositeRefused`: raster ids of the last reply that the host could not make. -/
+  refusedIds : List Nat := []
+  /-- The host's state for the default policy (record section 8.6): `memoryAvailableBytes`,
+  `memoryWarning`, `lowPowerMode`, `thermalState` (0 to 3). -/
+  memoryAvailable : Option Nat := none
+  memoryWarning : Bool := false
+  lowPowerMode : Bool := false
+  thermalState : Nat := 0
   marks : Bool := false
   /-- `compositeCpu: true` (tests): each new raster also carries its CPU pixels
   (`NativeSVG.Scene.rgbaLayer`, premultiplied RGBA) as `pixelsSection`. -/
@@ -249,6 +270,40 @@ def movesOf (lt : LayerTree) (ix : WebLayerCount.Index) (layer : Nat) : Bool := 
     at_ := l.parent
   return false
 
+/-- The default policy of record section 8.6. -/
+inductive Policy where
+  | full
+  | reduced
+  | plain (reason : String)
+
+def Policy.name : Policy → String
+  | .full => "full"
+  | .reduced => "reduced"
+  | .plain _ => "plain"
+
+/-- Record section 8.6: plain when memory, heat or the texture size do not allow layers; reduced
+under Low Power Mode, a serious thermal state or less than twice the page cap of memory; else
+full. `heldBytes`: the bytes of the rasters the engine holds. -/
+def policy (input : Input) (heldBytes : Nat) : Policy :=
+  let reserve := 128 * 1024 * 1024
+  if input.memoryWarning || input.memoryAvailable.any (· < heldBytes + reserve) then .plain "memory-constrained"
+  else if input.thermalState ≥ 3 then .plain "thermal"
+  else if input.maxDim < max input.width input.height then .plain "texture-constrained"
+  else if input.lowPowerMode || input.thermalState == 2 || input.memoryAvailable.any (· < 2 * pageCap) then .reduced
+  else .full
+
+/-- A layer is hidden when it or a layer above it has an animated opacity of 0: `Layers.frame`
+gives no op for it, and its raster is kept (record section 10, rule 4). -/
+def hiddenOf (lt : LayerTree) (ix : WebLayerCount.Index) (layer : Nat) : Bool := Id.run do
+  let mut at_ := layer
+  for _ in [:lt.layers.size] do
+    if at_ == 0 then return false
+    let some l := lt.layers[at_]? | return false
+    if let some (_, some o) := ix.values.get? l.id.name then
+      if o ≤ 0 then return true
+    at_ := l.parent
+  return false
+
 /-- One frame (see the module doc). The state changes also on a fallback (the layout serial
 and the layer tree). -/
 def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
@@ -256,14 +311,29 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
   let lt := match st.tree with
     | some (s, t) => if s == input.serial then t else split (WebLayerCount.isLayer ix) input.scene.tree
     | none => split (WebLayerCount.isLayer ix) input.scene.tree
-  let newSerial := st.lastSerial.any (· != input.serial)
-  let st := {st with tree := some (input.serial, lt), lastSerial := some input.serial}
+  -- refused rasters (record section 8.5): record their layers for this serial, forget them
+  let refusedNow := (st.held.toList.filter fun r => input.refusedIds.contains r.id).map fun r => (r.serial, r.layer)
+  let refused := (st.refused ++ refusedNow).filter (·.1 == input.serial)
+  let keep := st.held.filter fun r => !input.refusedIds.contains r.id
+  let st := {st with tree := some (input.serial, lt), lastSerial := some input.serial, refused := refused, held := keep}
+  let capLayer := match input.layerBytes with | some b => min b layerCap | none => layerCap
+  let heldBytes := st.held.foldl (fun n r => n + r.bytes) 0
+  let pol := policy input heldBytes
+  -- plain by policy: a fallback, and the engine forgets its rasters; the host frees its
+  -- textures on these reasons (record section 8.6)
+  if let .plain why := pol then
+    return (.fallback [why], {st with held := #[], lastFrame := none})
+  let reduced := match pol with | .reduced => true | _ => false
+  let capPage0 := match input.pageBytes with | some b => min b pageCap | none => pageCap
+  let capPage := if reduced then (match input.memoryAvailable with | some a => min capPage0 (a / 4) | none => capPage0)
+    else capPage0
   let mut reasons : List String := []
   if lt.layers.size ≤ 1 then reasons := reasons ++ ["no-layers"]
   if input.marks then reasons := reasons ++ ["marks"]
-  if newSerial then reasons := reasons ++ ["non-slot-value-changed"]
-  if ix.values.any fun _ v => match v.2 with | some o => o < 1 | none => false then
-    reasons := reasons ++ ["opacity-layer"]
+  -- a new layout serial is not a fallback (record section 8.2): its rasters are found again by
+  -- the bytes of their sub-scenes
+  -- an opacity slot is word 8 of the op (record section 10); a layer with child layers and an
+  -- opacity in (0, 1) gives `isolation` below
   let m := input.scene.mapping
   let root : Transform := ⟨m.sx,0,0,m.sy,m.tx-m.minX*m.sx,m.ty-m.minY*m.sy⟩
   let W := Float.ofNat input.width
@@ -272,6 +342,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
   let plan := frame lt values {width := W, height := H, root}
   if !plan.isolations.isEmpty then reasons := reasons ++ ["isolation"]
   if plan.clips.any (·.kind == .general) then reasons := reasons ++ ["clip-not-axis-aligned"]
+  if plan.ops.any (fun op => refused.any (·.2 == op.layer)) then reasons := reasons ++ ["raster-refused"]
   if !reasons.isEmpty then return (.fallback reasons, st)
   -- the rasters of the frame
   let hostHas := input.hostHas
@@ -289,10 +360,23 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
     -- a layer with an animated transform (a slot) moves; every other layer, the root included,
     -- keeps its matrix while the layout is the same
     let moves := movesOf lt ix op.layer
-    let held := st.held.find? fun r => r.serial == input.serial && r.layer == op.layer && r.slice == op.start &&
-      hostHas.contains r.id && Rect.contains r.region needed &&
+    let fitsOp := fun (r : Raster) => hostHas.contains r.id && Rect.contains r.region needed &&
       (if r.exact then (r.scale - σ).abs ≤ 1e-6 * σ else scaleValid r.scale op.matrix)
-    match held with
+    let held := st.held.find? fun r => r.serial == input.serial && r.layer == op.layer && r.slice == op.start &&
+      fitsOp r
+    -- a raster of another layout serial, for a layer of the same name, whose sub-scene in the
+    -- new layout gives the same scene bytes
+    let name := ((lt.layers[op.layer]?).map (·.id.name)).getD ""
+    let again := if held.isSome then none else
+      st.held.find? fun r => r.serial != input.serial && r.name == name && fitsOp r &&
+        !(planned.any (·.raster.id == r.id)) &&
+        (let moved := {r with serial := input.serial, layer := op.layer, slice := op.start}
+         match WebRenderSVG.toScene (WebPaint.cull (subScene lt moved)) with
+         | .ok n => match n.layerSections with
+           | .ok (data, tiles, _) => data == r.data && tiles == r.tiles
+           | .error _ => false
+         | .error _ => false)
+    match held.orElse fun _ => again.map fun r => {r with serial := input.serial, layer := op.layer, slice := op.start} with
     | some r => planned := planned.push ⟨r, false, textureToTarget r op.matrix, op.opacity, scissor⟩
     | none =>
       -- rules of record section 8.1: a layer that does not move is rastered at its own scale with
@@ -314,14 +398,15 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
       let lo := σ * 0.7072
       let cands : List (Float × WebHit.Bounds) := if !moves then [(σ, needed)] else
         let s0 := stepScale input.deviceScale step
-        [(s0, snapAt s0), (σ, snapAt σ), (σ, needed), (lo, snapAt lo), (lo, needed)]
+        if reduced then [(σ, needed), (lo, needed)]
+        else [(s0, snapAt s0), (σ, snapAt σ), (σ, needed), (lo, snapAt lo), (lo, needed)]
       let mk := fun ((scale, region) : Float × WebHit.Bounds) =>
         let (rw, rh) := rasterSize (region.2.2.1 - region.1) (region.2.2.2 - region.2.1) scale
         ({ id := nextId, serial := input.serial, layer := op.layer,
            slice := op.start, step := step, scale := scale, exact := !moves, region := region,
-           width := rw + 2, height := rh + 2, grouped := false } : WebLayers.Raster)
+           width := rw + 2, height := rh + 2, grouped := false, name := name } : WebLayers.Raster)
       let fits := fun (r : WebLayers.Raster) =>
-        r.width ≤ input.maxDim && r.height ≤ input.maxDim && r.bytes ≤ layerCap
+        r.width ≤ input.maxDim && r.height ≤ input.maxDim && r.bytes ≤ capLayer
       let all := cands.map mk
       let r := match all.find? fits with
         | some r => r
@@ -333,7 +418,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
   let usedIds := used.map (·.id)
   let total := (used.foldl (fun (acc : List Nat × Nat) r =>
     if acc.1.contains r.id then acc else (r.id :: acc.1, acc.2 + r.bytes)) ([], 0)).2
-  if aboveCap || total > pageCap then return (.fallback ["raster-above-cap"], st)
+  if aboveCap || total > capPage then return (.fallback ["raster-above-cap"], st)
   -- the sub-scenes of the new rasters
   let mut sections : Array ByteArray := #[]
   let mut rasterJson : List JSON.Json := []
@@ -348,7 +433,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
     | .error x => return (.fallback ["raster-error: " ++ x], st)
     | .ok (n, data, tiles, nesting) =>
       if nesting > groupedDepth then return (.fallback ["raster-nesting"], st)
-      let r := {p.raster with grouped := nesting > 0}
+      let r := {p.raster with grouped := nesting > 0, data := data, tiles := tiles}
       let k := sections.size
       sections := (sections.push data).push tiles
       let mut cpuField : List (String × JSON.Json) := []
@@ -362,8 +447,14 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
         ("grouped", .bool r.grouped)] ++ cpuField)]
   let opsBytes := planned.foldl (fun b p =>
     opRecord b p.raster.id p.matrix p.opacity p.scissor p.raster.slice) (ByteArray.emptyWithCapacity (planned.size * 64))
-  let release := st.held.toList.filter (fun r => !usedIds.contains r.id) |>.map (·.id)
-  let kept := st.held.filter (fun r => usedIds.contains r.id)
+  -- rasters of a hidden layer of this serial stay held (rule 4 of record section 10)
+  let hidden := st.held.filter fun r => r.serial == input.serial && !usedIds.contains r.id &&
+    hiddenOf lt ix r.layer
+  let release := st.held.toList.filter (fun r => !usedIds.contains r.id && !hidden.any (·.id == r.id))
+    |>.map (·.id)
+  -- the rasters used again, with the serial, layer and slice of this frame
+  let kept := planned.foldl (fun (acc : Array Raster) p =>
+    if p.fresh || acc.any (·.id == p.raster.id) then acc else acc.push p.raster) hidden
   let same := made.isEmpty && release.isEmpty && st.lastFrame.any fun (b, w, h) =>
     b == opsBytes && w == input.width && h == input.height
   let shaders := if input.shaders == shaderVersion then "" else
@@ -375,7 +466,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
     ",\"clear\":[1,1,1,1],\"rasters\":" ++ (JSON.Json.array rasterJson).toString ++
     ",\"release\":" ++ (JSON.Json.array (release.map fun i => .number (toString i))).toString ++
     ",\"compositeSection\":" ++ num sections.size ++ ",\"compositeOps\":" ++ num planned.size ++
-    ",\"compositeSame\":" ++ toString same ++ ",\"shaderVersion\":" ++ num shaderVersion ++ shaders ++ "}"
+    ",\"compositeSame\":" ++ toString same ++ ",\"compositePolicy\":\"" ++ pol.name ++ "\"" ++ ",\"shaderVersion\":" ++ num shaderVersion ++ shaders ++ "}"
   let st := {st with nextId, held := kept ++ made, lastFrame := some (opsBytes, input.width, input.height)}
   return (.composite (head, sections.push opsBytes), st)
 
