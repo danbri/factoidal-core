@@ -690,6 +690,37 @@ def outVm (vm : Bool) (src : String) : List String :=
 -- which matches on `block`)
 #guard out "var c = 1; var log = []; async function f() { log.push('f') } async function h() { for (let i = 0; i < 2; i++) { if (c) { await f(); log.push(i) } } { await null; log.push('b') } } h().then(() => print(log.join()))" == ["f,0,f,1,b"]
 
+/-! ## Unhandled promise rejections (HostPromiseRejectionTracker, ECMA-262 §27.2.1.9)
+
+A promise rejected while it has no handler goes on the heap's about-to-be-notified rejected
+promises list (`ColdHeap.rejected`); a handler added later in the same checkpoint takes it off
+(`trackHandled`). `takeRejected` gives what is left after the checkpoint; a page host fires
+`unhandledrejection` for each and reports the reason (`WasmVM.Hosts.LeanJS.Session.notifyRejected`).
+Before 2026-12-03 nothing was kept: a page whose `resume().then(go)` threw in `go` showed no error. -/
+
+/-- The reasons, as strings, of the promises a script leaves rejected with no handler. -/
+private def unhandled (src : String) : List String :=
+  let (_, h) := runScript freshHeap src
+  let (list, h) := takeRejected h
+  list.toList.map fun (_, v) => describeThrown h v
+
+#guard unhandled "Promise.reject(new TypeError('a'))" == ["TypeError: a"]
+#guard unhandled "Promise.reject(1).catch(function () {})" == []
+#guard unhandled "var p = Promise.reject(2); p.then(null, function () {})" == []
+-- a handler that throws rejects the derived promise of `then`, which has no handler
+#guard unhandled "Promise.resolve().then(function () { throw new RangeError('in go') })" == ["RangeError: in go"]
+-- a handler added by a later job of the same checkpoint
+#guard unhandled "var q = Promise.reject(3); Promise.resolve().then(function () { q.catch(function () {}) })" == []
+-- an async function that throws, with no handler; one whose rejection is awaited and caught
+#guard unhandled "async function f() { throw 'x' } f()" == ["x"]
+#guard unhandled "async function f() { throw 'x' } (async function () { try { await f() } catch (e) {} })()" == []
+-- a rejection that already has a handler when it happens
+#guard unhandled "var later; new Promise(function (res, rej) { later = rej }).catch(function () {}); later(5)" == []
+-- the list is empty after `takeRejected`
+#guard (let (_, h) := runScript freshHeap "Promise.reject(4); Promise.reject(5)"
+  let (l, h) := takeRejected h
+  l.size == 2 && h.rejected.isEmpty)
+
 /-! ## Iterators that never end (Test262 CRASH runs of 2026-11-15)
 
 The collection constructors (AddEntriesFromIterable, §24.1.1.2) and the Promise combinators

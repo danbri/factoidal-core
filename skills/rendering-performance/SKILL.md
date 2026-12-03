@@ -93,12 +93,24 @@ measurement task.
 7. **What does one pixel cost on the GPU?** Samples for each pixel, times items listed in the tile, times
    the tests for each item. State it for the worst tile of the worst frame. (16 samples at edges; every
    listed item is tested, the hidden ones too; the grouped shader keeps three arrays of 64 for each sample.)
+   Before a rule that does less work for a pixel with no edge, estimate the share of such pixels from
+   pictures (`tools/frame-budget/edge-share.py`: 0.7 to 1.4% of the pixels of the ident page are next to a
+   colour change), then count it on the engine's own scene, hidden items included, before the shader is
+   changed.
 8. **Is there a count at which behaviour changes?** Name each such limit and test both sides of it. (Above
    65,536 scene rows the samplers take 4 samples at an edge, not 16: a change of scene size changes the
    picture.)
 9. **How will the phone report this stage?** Each stage writes its time and sizes to the frame record
    (owner, 2026-11-05: "we must eng for observability, perf, debugging and automatic ai optimization from
    beginning").
+10. **Which states does the page have, and what does a frame cost in each?** List them: first play, replay
+    by script, a timer that runs, a sound context that runs, a pointer that moves. For each state name
+    what asks the host for a script turn and how often, and what a turn costs when it changes nothing
+    (target: no layout). A turn that changes nothing must cost less than 1 ms. (2026-12-03, phone: the
+    first play had no turns and ran at 36 frames per second; with a running sound context the engine
+    asked for a turn each 25 ms and each turn computed a layout of 47 to 72 ms: 3 to 13 frames per
+    second. Each touch event cost 8 layouts, 1.6 to 2.0 s, because the page read a box after each
+    write of an inline `transform`. Frame path record, section 9.12.)
 
 ## Checklist 2: before a change lands
 
@@ -114,10 +126,12 @@ python3 tools/ios/replay-frame-loop.py --lib LIB --html PAGE --points 402x778 --
 | Scene size and the largest primitives | `python3 tools/ios/perf/scene-stats.py LIB REC 150 210` | a primitive that holds most rows; items in a tile; grouped shader in use |
 | Time of a render call, packet sizes | `python3 tools/ios/perf/render-loop.py LIB REC 200 230 8` (add `--no-change` for the same request each time) | data that grows with zoom; no reuse between equal frames |
 | Instructions of 8 render calls | `tools/ios/perf/callgrind-render.sh LIB REC 205 215 8 OUTDIR`, then `callgrind_annotate --inclusive=yes OUTDIR/callgrind.out.1` | which function holds the cost; read the first 30 lines every time |
+| Phases of a render call | `python3 tools/ios/perf/render-phases.py OUTDIR/callgrind.out.1 8` (after the row above) | which phase holds the cost: animation values, values into the display tree, scene from the tree, tile lists, scene write, request and reply. The rows add up to the total; a row of 0 means a function was renamed |
 | Runtime functions in the profile | in that output: `lean_cstr_to_nat`, `lean::mpz`, `l_Float_ofScientific`, `lean_byte_array_push`, `lean_dec_ref_cold`, `toTextPrecise` | number conversions through the big-number code, bytes pushed one at a time, text round trips; each above 1% to 2% is a finding |
 | Number conversions and literals through Lean core | `python3 tools/lean-literal-parse-audit.py --conversions --count labs/demos/foafnaut/.build/web-render/ir` (also with no mode, and `--float-literals`) | a render module without `import L4Factoidal.Prim.FloatOfNat`; a `Float` literal parsed in a loop. The target for frame-path modules is 0 |
 | Same pixels before and after | `replay-frame-loop.py --replay REC --out DIR` with both libraries, then `--compare DIR1 DIR2` | a speed change that changes the picture |
 | Tests and pages | `python3 tools/foafnaut-ab.py gate BASE BRANCH` ([`foafnaut`](../foafnaut/SKILL.md), "A/B gate") | lost reftests, changed real pages |
+| A composited page still answers as an animated one | `python3 tools/ios/test_delayed_animation_write.py --lib LIB`; `tools/ios/replay-frame-loop.py --host-rule phone` (trap 12) | state that only a measure kept up to date (trap 15); frames the host does not draw |
 
 The gate runs these checks against budgets kept in the repository (`tools/frame-budget/budgets.json`, pages
 in `tools/frame-budget/pages.json`):
@@ -136,8 +150,9 @@ removes the entry and lowers `max` (rule 5). A check that could not run is `NOT 
 `--require-all` makes that a failure. Gated: scene bytes and rows at the worst frame, rows of primitives that
 paint nothing (opacity 0) or are off the canvas, items in a tile, script turns in a frame, instructions for
 each render call, for the same request sent again, and for a script turn, the share of each watched runtime
-function in a render call, and the count of conversion and literal sites in the generated C. Shown, not
-gated: times.
+function in a render call, the count of conversion and literal sites in the generated C, and (page
+`ident-sound`, with `quietFrom` and `actions`) the layouts of quiet presentation turns and of each input
+(trap 14). Shown, not gated: times.
 `python3 tools/foafnaut-ab.py frames BASE BRANCH` compares two commits; `gate` there runs it after `pages`.
 
 State on `main`, 2026-12-03 (ident page, library of `main` d18300106): 23 checks, 6 pass, 17 expected
@@ -234,6 +249,11 @@ the share of frames over 16.7 ms and over 8.3 ms ([`perceived-performance`](../p
 rules 1 to 4), with the counts beside them: data bytes at the worst frame, rows, script turns in a frame,
 instructions for each render call. Say which numbers are from Linux and which from the device.
 
+Name the state of the page for each number (first play, replay, sound on or off, touch or no touch), and
+give `turns` for each second beside the frame rate. A frame rate with no state named is for the state the
+run happened to be in. The page file is an input: give its SHA-256 (2026-12-03: two phone builds ran an
+older page file with no sound at load, and their frame rates were read as "with sound").
+
 ## Traps, each with its cost (2026-12-03)
 
 1. A shape that paints nothing was compiled, sent and listed in every frame: 2.16 MB of scene data for a
@@ -277,6 +297,21 @@ instructions for each render call. Say which numbers are from Linux and which fr
     425M instructions against 344M for one `overridesWhere`, and a presentation turn went from 714M to 769M
     instructions (`instructionsPerPresentationTurn` above its budget). The keyframes are now read per
     animation when a time first needs them.
+14. A turn that changes nothing must cost no layout. On the iPhone the sound page has a turn every 25 ms
+    (its `AudioContext`), and each presentation turn made a layout with nothing written: 33 to 72 ms for
+    each turn (frame path record section 9.12). Two causes: the presentation measured whenever the
+    timeline time had moved, and animation events that no script hears stopped the compositor. Gate:
+    `quietPresentationLayouts` of page `ident-sound` in `tools/frame-budget.py` (budget 0; 344 layouts
+    in 559 quiet turns before A3, 161 after;
+    [`docs/designissues/2026-12-03-css-compositor.md`](../../docs/designissues/2026-12-03-css-compositor.md),
+    "A turn that changes nothing"). Each task in the 2 to 20 s story writes nothing to the document; the
+    remaining layouts come at the ends of CSS animations. Check a turn's writes before you
+    blame its task: a copy of the page with a `MutationObserver` that logs each write shows them.
+15. A state that a measure notes goes old when measures stop. The style change reads the animated
+    properties that the last measure noted (CSS Transitions 1 §3), and on a composited page no frame
+    measures, so a delayed animation was not on the list and a script write started a wrong transition
+    (`tools/ios/test_delayed_animation_write.py`; fixed by `Host.noteNow`). When you remove a measure
+    from a path, list what the measure also noted, and who reads it later.
 
 ## Not measured or not built yet
 
@@ -290,3 +325,17 @@ opacity in each frame): design in
 tracking https://github.com/danbri/factoidal-core/issues/1383 (compositor layers on the GPU). Until it is
 built, a frame of a page with motion pays the whole-scene shader for every pixel: about 44 ns for each pixel
 on the iPhone (125 ms at 1206 by 2334), whatever the scene content (frame path record, section 9.6).
+
+One walk of the item list for a pixel whose four samples agree (the shader walks the list 4 times for each
+pixel today, 16 times at an edge): design in section 9.14 of the frame path record, tracking
+https://github.com/danbri/factoidal-core/issues/1388 (scene shader: one walk for a pixel whose four samples
+agree). Not built; its gain (1.9 to 3.4 times less GPU work) is an estimate from pictures, not a measurement.
+
+Data kept between frames and on the GPU: in a steady frame of the ident page 2 to 5 transforms change and the
+engine makes the whole scene again (72.7 M instructions at scale 2, 100.9 M at scale 3; tile lists 33 to 46%,
+animation values 12 to 17%; frame path record, section 9.15). Stages K1 to K4 (kept compile and tile lists,
+values, patches, a value table for a time window on the GPU):
+https://github.com/danbri/factoidal-core/issues/1389 (steady frame: data kept between frames and on the
+GPU). Not built. Design question 7 applies: before you say which phase is the cost, run the phase split; a
+sentence in a design record said "the cost is not the evaluation of the values" with no measurement, and
+the measurement gave 1/6 of the call.

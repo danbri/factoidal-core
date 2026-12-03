@@ -47,8 +47,11 @@ structure State where
   ctx : Nat
   /-- The rendering side's own copy of the graph state. -/
   c : Context.OfflineContext
-  /-- The processing order of `c`'s graph (`Render.Plan.of`), made again when the graph changes. -/
+  /-- The processing order of `c`'s graph (`Render.Plan.of`), made again at the end of a batch
+  (`applyBatch`) that changed the graph. -/
   plan : Render.Plan
+  /-- `plan` is not the plan of `c`'s graph: an op of the batch being applied changed the graph. -/
+  planStale : Bool := false
   /-- The `[[rendering thread state]]`. -/
   state : Api.RtState
   rate : Float
@@ -121,8 +124,7 @@ def applyOp (rs : State) (code : Nat) (fs : Array ByteArray) : State :=
   | (api, .ok _) =>
     match api.contexts[rs.ctx]? with
     | some c =>
-      let plan := if code == 176 || code == 177 || code == 178 then Render.Plan.of c.state.graph else rs.plan
-      { rs with c, plan }
+      { rs with c, planStale := rs.planStale || code == 176 || code == 177 || code == 178 }
     | none => { rs with divergence := rs.divergence + 1 }
   | (_, .error _) => { rs with divergence := rs.divergence + 1 }
 
@@ -166,9 +168,24 @@ def applyMessage (noOutput : Bool) (rs : State) (m : Nat × Array ByteArray) : S
   else if Api.outboxCode m.1 && rs.state != .closed then applyOp rs m.1 m.2
   else rs
 
-/-- The messages of one batch, in order. -/
+/-- The plan of the graph, made again when an op changed the graph. -/
+def freshPlan (rs : State) : State :=
+  if rs.planStale then { rs with plan := Render.Plan.of rs.c.state.graph, planStale := false } else rs
+
+/-- The messages of one batch, in order; then the plan, once, if an op of the batch changed the
+graph (`Render.Plan.of` costs more than an op: once for each op, the messages of a page turn that
+made 40 voices took seconds). No quantum is rendered inside a batch, so the plan is used only
+after it. -/
 def applyBatch (rs : State) (msgs : Array (Nat × Array ByteArray)) (noOutput : Bool := false) : State :=
-  msgs.foldl (applyMessage noOutput) rs
+  freshPlan (msgs.foldl (applyMessage noOutput) rs)
+
+/-- Says: after a batch the plan is not marked stale, so the quanta rendered after it use a plan
+made after the last op that changed the graph. Does not say: that the plan is right (that is
+`Render.Plan.of` of the graph, made by `freshPlan`). -/
+theorem applyBatch_plan (rs : State) (msgs : Array (Nat × Array ByteArray)) (noOutput : Bool) :
+    (applyBatch rs msgs noOutput).planStale = false := by
+  unfold applyBatch freshPlan
+  split <;> simp_all
 
 /-- Says: once a batch has closed the context, it stays closed through the rest of the batch.
 Does not say: when a batch closes it. -/
@@ -182,6 +199,10 @@ theorem applyMessage_closed (noOutput : Bool) (rs : State) (m : Nat × Array Byt
     · split
       · rename_i hc; simp [h] at hc
       · exact h
+
+/-- Says: making the plan does not change the context's state. -/
+theorem freshPlan_state (rs : State) : (freshPlan rs).state = rs.state := by
+  unfold freshPlan; split <;> rfl
 
 theorem applyBatch_closed (noOutput : Bool) (msgs : List (Nat × Array ByteArray)) :
     ∀ rs : State, rs.state = .closed → (msgs.foldl (applyMessage noOutput) rs).state = .closed := by

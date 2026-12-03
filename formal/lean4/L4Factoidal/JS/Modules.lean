@@ -366,6 +366,8 @@ def runGraphM (n : Nat) (g : ModGraph) (root : Nat) (lives : ModLives) : M (ModL
         match (← getObj pid).kind with
         | .promise 1 _ _ _ => lives := lives.set! m (some { live with state := 1 })
         | .promise 2 reason _ _ =>
+          -- the module script reports the reason (HTML "run a module script"): handled
+          trackHandled pid
           lives := lives.set! m (some { live with state := 2, error := reason })
           return (lives, some reason)
         | _ => return (lives, none)
@@ -383,7 +385,9 @@ def runGraphM (n : Nat) (g : ModGraph) (root : Nat) (lives : ModLives) : M (ModL
             match p with
             | .obj pid =>
               match (← getObj pid).kind with
-              | .promise 2 reason _ _ => throw (.throw reason)
+              | .promise 2 reason _ _ =>
+                trackHandled pid
+                throw (.throw reason)
               | .promise 1 _ _ _ => pure (Except.ok none)
               | _ => pure (Except.ok (some p))
             | _ => pure (Except.ok none)

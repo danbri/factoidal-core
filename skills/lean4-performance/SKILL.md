@@ -402,6 +402,18 @@ Two more costs are not in an algorithm, and one hazard follows from the repairs:
   a `csimp` twin, grep for every other call of the scanning pieces it replaces
   (here `step`, `stepConclusions`) and time each production entry that calls
   them, not only the one the twin was written for.
+- **A `csimp` twin that covers some cases leaves the others on the slow
+  reference.** `typedReadByteFast` (`JS/Interp.lean`) read the integer element
+  types directly, but its last case sent Float32 back to `typedRead`, which
+  sums the bytes with `2 ^ (8 * k)` over `Nat`: four `lean_nat_pow` calls, each
+  with a big-number allocation, for each element. The write side had a
+  Float32 case since issue 1098. On 2026-12-03 the Web Audio prelude copied a
+  96,000-sample `Float32Array` at each `AudioBufferSourceNode.start()`; 32
+  starts made the start turn of the Foafnaut ident page take 4.7 s (gdb stack
+  samples: most in `lean_nat_pow` under `typedRead`). Rule: when a twin
+  falls back to the reference for some cases, name those cases in its doc
+  comment, and check with gdb samples or callgrind that no hot path reaches
+  them.
 
 - **A faster loop keeps the readable loop's ORDER when it drops only what
   the deduplication drops.** The OWL 2 RL closure's output order is the

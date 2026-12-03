@@ -473,6 +473,8 @@ structure View where
   nextFrame : Option Nat
   moveWake : Option Nat
   quiet : Bool
+  /-- The page's last user activation (the trusted input state's time); BubblePopJS only. -/
+  activated : Option Nat := none
 
 def View.ofPage (s : Page.Session) : View :=
   { host := s.host, steps := s.steps, jobs := s.jobs, tasks := s.tasks, errors := s.errors,
@@ -481,7 +483,15 @@ def View.ofPage (s : Page.Session) : View :=
 def View.ofLean (s : LeanJS.Session) : View :=
   let e := LeanJS.engine
   { host := s.host, steps := s.steps, jobs := s.jobs, tasks := s.tasks, errors := s.errors,
-    nextFrame := e.nextFrame s, moveWake := e.moveWake s, quiet := e.quiet s && !s.host.web.net.waiting }
+    nextFrame := e.nextFrame s, moveWake := e.moveWake s, quiet := e.quiet s && !s.host.web.net.waiting,
+    activated := s.trusted.activated }
+
+/-- The page's real-time audio contexts for a turn's answer (`audio`), by context id: the state
+of each and the frames its rendering side reported. -/
+def audioJson (a : L4Factoidal.WebAudio.Api.State) : JSON.Json :=
+  .array ((a.realtime.toArray.qsort (fun x y => x.1 < y.1)).toList.map fun (ctx, rt) =>
+    .object [("ctx", num ctx), ("state", .string rt.state.text), ("framesRendered", num rt.framesRendered),
+      ("framesPlayed", num rt.framesPlayed), ("underruns", num rt.underruns)])
 
 /-- The animated values a turn's answer gives (`animated`): those of the session's last
 layout, when that layout is of the page as it is now (no write since, `Reads.version`) and
@@ -533,6 +543,8 @@ def turnAnswerOf (id : Nat) (before : Before) (s : View) (marks : Marks) (full :
     (if changed || full then [("commands",.array (dom.commands.toList.map WebRenderScript.commandJson))] else []) ++ [
     ("logs",.array ((logs.extract marks.logs logs.size).toList.map .string)),
     ("errors",.array ((s.errors.extract marks.errors s.errors.size).toList.map .string)),
+    ("activated",match s.activated with | some t => num t | none => .null),
+    ("audioActivated",.bool s.host.web.audio.activated),("audio",audioJson s.host.web.audio),
     ("timers",num loop.timers.length),
     ("nextTimer",match loop.timers with | t :: _ => num t.due | [] => .null),
     ("frames",num loop.frames.length),
@@ -1673,13 +1685,35 @@ def startLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (h
         else Sum.inl (finish (LeanJS.startScripts begin scripts.toList))
       return startEnd held html request id base ent memo mods missing b r (ns0 + ns)
 
+/-- A presentation of the page needs no layout: the render composites the page's animations
+(`Page.Host.compositorOn`: each one is a CSS animation or transition of `transform` or
+`opacity`, and no script listens for their events), the last layout is of the page as it is
+(no write since it: `Reads.version`), and the compositor snapshot of that layout is still of
+the page (`CompositorKept.validFor`: the same version, the same script changes of animations,
+the same `Compositor.key`; an animation that ends or starts changes the key). The render then
+takes the animated values from the timeline time and that snapshot
+(`WebDocument.compositedFrame`). The snapshot's thunk is not forced here. -/
+def presentationKeeps (host : Page.Host) : Bool :=
+  host.compositorOn && host.reads.kept.any (·.1 == host.reads.version) &&
+    host.compositor.any (·.validFor host.reads.version host.reads.animEpoch host.anim)
+
 /-- The same layout and animation sample that page reads get, requested for
-presentation even when no script read the layout. -/
+presentation even when no script read the layout. A page whose animations the render
+composites has no animation frames: the presentation is its rendering update
+(`Host.catchUp`), and it makes a layout only when `presentationKeeps` is false after the
+catch-up. A script that reads the layout later makes its own (`Host.measured`, of its time).
+
+Until 2026-12-03 every presentation of such a page made a layout (`Host.measured` after the
+catch-up, whose time had moved, so `keptNow` was old): a page with a running real-time
+AudioContext, which asks a turn every 25 ms (`audioTurnMs`), laid itself out in every
+presentation turn on the iPhone, 33 to 72 ms a turn
+(docs/designissues/2026-12-03-bubblepopview-frame-path.md section 9.12;
+docs/designissues/2026-12-03-css-compositor.md, "A turn that changes nothing"). -/
 def presentationHost (host : Page.Host) : Page.Host :=
-  -- a page whose animations the render composites has no animation frames: the
-  -- presentation is its rendering update (`Host.catchUp`)
-  let host := if host.compositorOn then host.catchUp else host
-  host.measured.1
+  if host.compositorOn then
+    let host := host.catchUp
+    if presentationKeeps host then host else host.measured.1
+  else host.measured.1
 
 /-- A fresh layout wins over a second request at the same animation time. -/
 theorem presentationHost_fresh (host : Page.Host) (answers : Page.Answers)
@@ -1688,6 +1722,53 @@ theorem presentationHost_fresh (host : Page.Host) (answers : Page.Answers)
     presentationHost host = host := by
   simp only [presentationHost, hc]
   exact congrArg Prod.fst (Page.Host.measured_kept host answers kept (.inr time))
+
+/-- Kind: bookkeeping. Says: the timeline's catch-up of a composited page leaves the layout
+reads as they were (it moves the animations, and may ask a frame). Does not say: that the
+kept layout is of the new time. -/
+theorem catchUp_reads (host : Page.Host) : host.catchUp.reads = host.reads := by
+  unfold Page.Host.catchUp
+  dsimp only
+  split
+  · rfl
+  · split <;> simp [Page.Host.askAnimationFrame_reads]
+
+/-- Kind: cost (a presentation of a composited page makes no layout). Says: on a page whose
+animations the render composites, when `presentationKeeps` holds after the catch-up, the
+presentation is the catch-up alone. Does not say: that a script read after it makes no
+layout (it makes one, of its time: `Host.measured`), nor that the frame's render is cheap. -/
+theorem presentationHost_composited (host : Page.Host) (hc : host.compositorOn = true)
+    (hk : presentationKeeps host.catchUp = true) :
+    presentationHost host = host.catchUp := by
+  simp only [presentationHost, hc, hk, ↓reduceIte]
+
+/-- Kind: cost. Says: in the case of `presentationHost_composited` the presentation leaves the
+layout reads as they were: no layout and no style is counted (`Reads.layouts`,
+`Reads.wholeStyles`, `Reads.partStyles`), and the kept layout and its time are those of before.
+Does not say: what the render of the frame costs. -/
+theorem presentationHost_composited_reads (host : Page.Host) (hc : host.compositorOn = true)
+    (hk : presentationKeeps host.catchUp = true) :
+    (presentationHost host).reads = host.reads := by
+  rw [presentationHost_composited host hc hk, catchUp_reads]
+
+/-- Kind: property (the case of before 2026-12-03). Says: on a composited page that was
+written since its last layout (or that has none), the presentation is the catch-up and then
+the layout of the page as it is, as before the change. Does not say: that the layout is a
+whole one (`Host.measureNow` styles only what was written when it can). -/
+theorem presentationHost_written (host : Page.Host) (hc : host.compositorOn = true)
+    (hv : host.reads.kept.any (·.1 == host.reads.version) = false) :
+    presentationHost host = host.catchUp.measured.1 := by
+  have hk : presentationKeeps host.catchUp = false := by
+    simp [presentationKeeps, catchUp_reads, hv]
+  simp only [presentationHost, hc, hk, Bool.false_eq_true, ↓reduceIte]
+
+/-- Kind: property (the case of before 2026-12-03). Says: on a page whose animations the
+render does not composite (one of them changes layout, a script listens for their events, or
+the host does not composite), the presentation is the layout of the page and the time, as
+before the change. Does not say: that this layout is new (`presentationHost_fresh`). -/
+theorem presentationHost_plain (host : Page.Host) (hc : host.compositorOn = false) :
+    presentationHost host = host.measured.1 := by
+  simp only [presentationHost, hc, Bool.false_eq_true, ↓reduceIte]
 
 /-- The host's `compositor` flag of a presentation request (`Page.Host.compositorHost`): a
 host that computes each frame's animated values from the time (render field `timelineMs`)

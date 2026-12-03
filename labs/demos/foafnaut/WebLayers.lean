@@ -20,9 +20,13 @@ For one frame the engine:
    `WebRenderSVG.toScene`, with the transparent shaders;
 5. writes the composite section: one record of 16 words for each op.
 
-A raster's region is the slice's bounds (approximate, `leafBounds`) inside the inverse of the
-target widened by 25% on each side, with one transparent pixel on each edge. Its scale is the
-step of record section 3.3 (`scaleStep`) for the device scale of the request.
+A raster's region and scale follow record section 8.1. A layer that does not move (the root,
+and every layer with no animated transform) is rastered at the op's own scale with the window
+that the frame needs: the slice's bounds (approximate, `leafBounds`) inside the inverse of the
+viewport. A moving layer is rastered at the scale step of record section 3.3 (`scaleStep`), with
+the viewport widened by `marginPx` target pixels and the region snapped outward to `gridPx`
+raster pixels, cut to the bounds. A held raster is kept while its region contains the window the
+frame needs and its scale is valid. Each raster has one transparent pixel on each edge.
 
 The layer's own opacity and the static opacity scopes at or above the layer are in the op's
 opacity (or in an isolation group, which is a fallback in stage 1); the sub-scene keeps only the
@@ -38,7 +42,13 @@ def shaderVersion : Nat := 1
 def groupedDepth : Nat := 8
 
 def layerCap : Nat := 16 * 1024 * 1024
-def pageCap : Nat := 64 * 1024 * 1024
+/-- Stage 1: the bytes of all rasters of a frame (record section 8.1: what the ident page needs at
+scale 3, at most 256 MB). -/
+def pageCap : Nat := 256 * 1024 * 1024
+/-- The margin around the viewport of a moving layer's region, in target pixels, and the grid of
+its region in raster pixels (record section 8.1). -/
+def marginPx : Float := 256
+def gridPx : Float := 64
 
 /-- The composite shader of contract section 9.6. -/
 def compositeWgsl : String :=
@@ -78,6 +88,8 @@ structure Raster where
   slice : Nat
   step : Int
   scale : Float
+  /-- Made at the op's own scale (a layer that does not move): kept only at that scale. -/
+  exact : Bool := false
   region : Rect
   width : Nat
   height : Nat
@@ -226,6 +238,17 @@ inductive Outcome where
   | fallback (reasons : List String)
   | composite (answer : String × Array ByteArray)
 
+/-- A layer moves when it or a layer above it has an animated transform (a slot); its matrix can
+then change in a frame with the same layout. The root does not move. -/
+def movesOf (lt : LayerTree) (ix : WebLayerCount.Index) (layer : Nat) : Bool := Id.run do
+  let mut at_ := layer
+  for _ in [:lt.layers.size] do
+    if at_ == 0 then return false
+    let some l := lt.layers[at_]? | return false
+    if (ix.values.get? l.id.name).isSome then return true
+    at_ := l.parent
+  return false
+
 /-- One frame (see the module doc). The state changes also on a fallback (the layout serial
 and the layer tree). -/
 def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
@@ -259,21 +282,34 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
     let some sb := sliceBounds lt op.start op.count | continue
     let some inv := WebLayerCount.inverse op.matrix | continue
     let view := WebHit.Bounds.through inv (0,0,W,H)
-    let wide := WebHit.Bounds.through inv (-0.25*W,-0.25*H,1.25*W,1.25*H)
     let some needed := WebLayerCount.intersect sb view | continue
     let scissor := scissorOf lt plan input.width input.height op.layer
     if scissor.any (fun (a,b,c,d) => a ≥ c || b ≥ d) then continue
+    let σ := scaleOf op.matrix
+    -- a layer with an animated transform (a slot) moves; every other layer, the root included,
+    -- keeps its matrix while the layout is the same
+    let moves := movesOf lt ix op.layer
     let held := st.held.find? fun r => r.serial == input.serial && r.layer == op.layer && r.slice == op.start &&
-      hostHas.contains r.id && valid {key := default, scale := r.scale, full := false, region := r.region} op.matrix needed
+      hostHas.contains r.id && Rect.contains r.region needed &&
+      (if r.exact then (r.scale - σ).abs ≤ 1e-6 * σ else scaleValid r.scale op.matrix)
     match held with
     | some r => planned := planned.push ⟨r, false, textureToTarget r op.matrix, op.opacity, scissor⟩
     | none =>
-      let region := if op.layer == 0 then needed else (WebLayerCount.intersect sb wide).getD needed
-      let step := scaleStep input.deviceScale (scaleOf op.matrix)
-      let scale := stepScale input.deviceScale step
+      -- rules of record section 8.1: a layer that does not move is rastered at its own scale with
+      -- the window it needs; a moving layer at a scale step, with a margin of `marginPx` target
+      -- pixels around the viewport, snapped outward to `gridPx` raster pixels, cut to its bounds
+      let step := if moves then scaleStep input.deviceScale σ else 0
+      let scale := if moves then stepScale input.deviceScale step else σ
+      let region := if !moves then needed else
+        let wide := WebHit.Bounds.through inv (-marginPx, -marginPx, W + marginPx, H + marginPx)
+        let r := (WebLayerCount.intersect sb wide).getD needed
+        let g := gridPx / scale
+        let snapped : WebHit.Bounds := ((r.1 / g).floor * g, (r.2.1 / g).floor * g,
+          (r.2.2.1 / g).ceil * g, (r.2.2.2 / g).ceil * g)
+        (WebLayerCount.intersect sb snapped).getD needed
       let (rw, rh) := rasterSize (region.2.2.1 - region.1) (region.2.2.2 - region.2.1) scale
       let r : WebLayers.Raster := { id := nextId, serial := input.serial, layer := op.layer,
-                                    slice := op.start, step := step, scale := scale, region := region,
+                                    slice := op.start, step := step, scale := scale, exact := !moves, region := region,
                                     width := rw + 2, height := rh + 2, grouped := false }
       nextId := nextId + 1
       if r.width > input.maxDim || r.height > input.maxDim || r.bytes > layerCap then aboveCap := true

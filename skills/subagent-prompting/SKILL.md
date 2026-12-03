@@ -78,6 +78,70 @@ builds in cloud sessions or in `danbri/factoidal-builds`, not in laptop
 worktrees; remove `formal/lean4/.lake` and `.wasm-work` of a worktree as soon
 as its commits are pushed.
 
+**When the check of a step is a long build, the source is pushed before the
+build starts.** "After each step that passes" leaves the source uncommitted
+for the whole build when the build is the check. Every brief with a build of
+more than a few minutes says: commit the source as a WIP commit (message:
+"WIP, not built"), push it to the `wip/` branch, then start the build; the
+commit after the build says what passed. Cost: on 2026-12-03 the cloud
+container restarted while three worktree agents waited for Lean builds. All
+three had uncommitted source (11 changed files and 5 new files in total: frame
+budget tools, the iOS host turn request, the layer count). The worktrees were
+still on disk after this restart, so the coordinator committed and pushed
+them; a restart that gives a new disk loses that work.
+
+**Cloud container: two heavy builds at a time, through `tools/buildslot.sh`.**
+The container of a cloud session had 4 cores and 15 GB of memory on
+2026-12-03. Three agents that each run `lake build` or `build-web-render.sh`
+share them. Briefs for agents that build say: run a heavy build as
+`tools/buildslot.sh [-w SECONDS] [-p N] <command>`. It holds one of two lock files
+while the command runs, gives the command `COMPILE_JOBS=2` and
+`CARGO_BUILD_JOBS=2` unless they are set, and exits with the command's code
+(75 when no slot was free in time). Slot 1 is
+`/tmp/factoidal-lean-build.lock`, so a build started with
+`flock -w 5400 /tmp/factoidal-lean-build.lock <command>` counts as slot 1.
+
+**A build has a priority: `tools/buildslot.sh -p N`.** A waiting build does
+not take a free slot while a waiter with a lower number is registered. The
+brief gives the number: 1 for the build of an open speed win on the device,
+5 (the default) for other engine work, 8 for a tool, a record or a new
+surface. Owner, 2026-12-03: work on a tool, a record or a new surface never
+takes the build of the largest open speed win (CLAUDE.md). Cost of not having
+it: at 17:35 UTC on 2026-12-03 four builds waited for two slots with no
+order, and the build of the WebDriver endpoint could take a slot before the
+build that decides the GPU layers work. Test: `bash tools/test_buildslot.sh`.
+Do not write over a script that a running shell executes (bash reads a script
+by position): replace a shared copy with `mv`, not `cp`.
+
+Cost of the first rule (one build at a time, written the same day with no
+measurement): at 17:10 UTC four builds of 25 to 45 minutes waited in one
+queue, the layers build among them, while 3 of the 4 cores were idle. The
+measurement that the rule needed: the Lean part of a lab build is one `lean`
+process at 99% of one core with 0.7 GB resident, and 14 GB were available.
+Measure the resource before you write a rule that limits it. The cause of the
+restart of 2026-12-03 is still not known.
+
+A build that runs changes the time of a measurement run on the same machine.
+A time that goes into a record is measured at a load under 2 (`uptime`), or
+the record gives the load. Counts (layouts, instructions, render calls,
+pixels) do not depend on the load.
+
+**A design assumption about the cause of a slow part is checked by a count
+before the fix is ordered.** On 2026-12-03 the coordinator told the owner two
+times that the slow story part of the ident page came from "animated opacity
+and script writes" and ordered the opacity paint slot with the touch fix as
+the next step. A `MutationObserver` count on Linux then showed that the
+page's scripts write nothing after the load: the layouts were ends of CSS
+animations. The count took one run of an existing build. Briefs for a speed
+fix name the count that shows the cause, and the agent makes that count
+first.
+
+**After a container restart:** the agents and their background commands are
+stopped. For each worktree: `git -C <path> status --short`, commit and push
+what is there, then send each agent a message (a message to its id resumes it
+from its transcript) that names the WIP commit, says that the builds are lost
+and that a half-written build output is possible.
+
 The F\*-specific text below is the original form of this rule (2026-07).
 
 The single highest-leverage agent-orchestration discipline, learned over

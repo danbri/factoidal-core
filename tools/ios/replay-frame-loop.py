@@ -38,6 +38,15 @@ engine, after each render call, what the compositor layers of that frame would c
 bytes at device scales 3 and 2, new rasters against the raster set held after the last frame, and
 the reasons why the frame would fall back to the present path. One `{"layerCount": ...}` line for
 each frame; the summary goes to standard error (and to `--layer-summary FILE`).
+
+`--frame-work` sorts each render call into a class by the engine's own counts of that call (op
+`frameWork`, reset before and after the call): `layout` (a new layout: cascade, layout, scene and
+compile), `paint` (a kept layout and a new scene from `WebPaint.patch`: the compositor's path), or
+`same` (a kept layout and the scene of the frame before). Each frame line gets `class`, `work` (the
+counts), `cpuMs` (process CPU time of the call, engine threads included) and `changed` (the animated
+properties whose value differs from the last drawn frame, with the count of elements; an item that
+is new counts as changed, an item that is gone does not). The summary gives the calls, CPU median
+and p95 of each class, and the calls above 3 times the median CPU with the properties that changed.
 """
 import argparse
 import ctypes
@@ -147,6 +156,21 @@ def main():
                          "today's CPU frame of the same request (cpu:true, no compositeLayers)")
     ap.add_argument("--composite-summary",
                     help="with --composite: also write the summary as JSON to this file")
+    ap.add_argument("--start-extra",
+                    help="a JSON object of more fields for the script session start (the iOS host "
+                         "sends {\"instructionsPerMs\":7000,\"dangerouslyPermitAudio\":true})")
+    ap.add_argument("--actions",
+                    help="a JSON file: a list of {\"atMs\": T, \"actions\": [...]} (WebDriver input "
+                         "sources, as the iOS host sends touches): each is an `actions` turn at the "
+                         "first frame whose animation time is at or after T, before its presentation "
+                         "turn; its line gives its layouts, instructions and CPU time")
+    ap.add_argument("--nesting", action="store_true",
+                    help="give each frame's GPU opacity nesting (the deepest list of opacity scopes of a "
+                         "primitive, read from the opacity words of the tile section) and its shader "
+                         "(plain, or grouped with its depth)")
+    ap.add_argument("--frame-work", action="store_true",
+                    help="sort each render call into layout, paint or same by the engine's frameWork "
+                         "counts of that call, with its CPU time and the properties that changed (see above)")
     args = ap.parse_args()
     if args.compare:
         return compare(*args.compare)
@@ -168,6 +192,9 @@ def main():
     start_request = {
         "op": "scriptSession", "action": "start", "engine": "bubblepop", "url": "about:blank",
         "width": width, "height": height, "zoomUnit": zoom}
+    if args.start_extra:
+        start_request.update(json.loads(args.start_extra))
+    pending_inputs = sorted(json.load(open(args.actions)), key=lambda x: x["atMs"]) if args.actions else []
     start, start_ms = query(lib, session, document, start_request, width, height)
     start = start or {}
     script_session = start.get("session")
@@ -196,6 +223,7 @@ def main():
 
     frames = []
     recorded = []
+    drawn_values = {}
     plan_key = None
     layer_have, layer_frames, layer_prev = [], [], {}
     dump_file = open(args.layer_dump, "w") if args.layer_dump else None
@@ -210,8 +238,9 @@ def main():
         timeline = elapsed
         if args.behind:
             timeline = elapsed - json.load(open(args.behind))[index]
-        if phone and not link:
-            # no display link: no turn and no render until an input (none here)
+        if phone and not link and not (pending_inputs and pending_inputs[0]["atMs"] <= now):
+            # no display link: no turn and no render until an input (a due `--actions` entry
+            # wakes the link, as a touch does on the phone)
             ticks_stopped += 1
             pic = picture(timeline)
             if pic["animated"] != shown:
@@ -221,14 +250,33 @@ def main():
             continue
         presentation_ms = 0.0
         turn_request = None
+        input_lines = []
+        while pending_inputs and script_session is not None and pending_inputs[0]["atMs"] <= now:
+            act = pending_inputs.pop(0)
+            cpu0 = time.process_time()
+            reply, act_ms = query(lib, session, b"", {
+                "op": "scriptSession", "action": "actions", "session": script_session, "zoomUnit": zoom,
+                "actions": act["actions"]}, width, height)
+            reply = reply or {}
+            input_lines.append(dict(turn_fields(reply), atMs=act["atMs"], ms=round(act_ms, 3),
+                                    cpuMs=round((time.process_time() - cpu0) * 1e3, 3)))
+            wake = reply.get("nextWake")
+            clock = reply.get("clock", clock)
+            if isinstance(reply.get("animated"), list):
+                animated = reply["animated"]
+            if isinstance(reply.get("commands"), list):
+                commands = reply["commands"]
+        turn_line = None
         if script_session is not None and (index == 0 or (wake is not None and elapsed >= wake)):
             advance = max(0, elapsed - clock)
             turn_request = {
                 "op": "scriptSession", "action": "presentation", "session": script_session,
                 "ms": advance, "full": args.full == "yes", "zoomUnit": zoom,
                 **({"compositor": True} if args.compositor == "yes" else {})}
+            cpu0 = time.process_time()
             turn, presentation_ms = query(lib, session, b"", turn_request, width, height)
             turn = turn or {}
+            turn_line = dict(turn_fields(turn), cpuMs=round((time.process_time() - cpu0) * 1e3, 3))
             wake = turn.get("nextWake")
             clock = turn.get("clock", clock)
             if isinstance(turn.get("animated"), list):
@@ -247,7 +295,7 @@ def main():
         if phone:
             pic = picture(timeline)
             inputs = json.dumps([animated, commands])
-            if not (index == 0 or turn_request is not None or last_native or inputs != last_inputs):
+            if not (index == 0 or turn_request is not None or input_lines or last_native or inputs != last_inputs):
                 ticks_skipped += 1
                 if pic["animated"] != shown:
                     missed.append(index)
@@ -272,10 +320,28 @@ def main():
             for k, data in enumerate(raw):
                 with open(f"{args.pixels}/{index:04d}.{k}.bin", "wb") as f:
                     f.write(data)
-        if comp is not None:
+        if args.frame_work:
+            query(lib, session, b"", {"op": "frameWork", "reset": True}, width, height)
+            cpu_start = time.process_time()
+        if args.nesting:
+            header, raw, render_ms = render_raw(lib, session, document, request, width, height)
+            sections = [len(r) for r in raw]
+            nesting, shader = gpu_nesting(header, raw)
+        elif comp is not None:
             header, sections, render_ms = comp.frame(lib, session, document, request, width, height, index, now)
         else:
             header, sections, render_ms = render(lib, session, document, request, width, height)
+        if args.frame_work:
+            cpu_ms = (time.process_time() - cpu_start) * 1e3
+            call_work, _ = query(lib, session, b"", {"op": "frameWork", "reset": True}, width, height)
+            values = composited["animated"] if composited is not None and "animated" in composited \
+                else (animated or [])
+            now_values = {(v[0], v[1]): v[2] for v in values}
+            changed = {}
+            for k, v in now_values.items():
+                if drawn_values.get(k) != v:
+                    changed[k[1]] = changed.get(k[1], 0) + 1
+            drawn_values = now_values
         if first_presented is None and ("dataSection" in header or "compositeAbi" in header):
             first_presented = time.perf_counter()
         data_bytes = sections[header["dataSection"]] if "dataSection" in header else 0
@@ -299,6 +365,15 @@ def main():
             "nativeAnimation": header.get("nativeAnimation"),
             "compositorNextMs": header.get("compositorNextMs"), "error": header.get("error"),
         }
+        if args.nesting:
+            record.update({"nesting": nesting, "shader": shader})
+        if turn_line is not None:
+            record["turn"] = turn_line
+        if input_lines:
+            record["inputs"] = input_lines
+        if args.frame_work:
+            record.update({"class": frame_class(call_work), "cpuMs": round(cpu_ms, 3), "work": call_work,
+                           "changed": changed})
         if phone:
             last_native = header.get("nativeAnimation") is True
             last_inputs = inputs
@@ -320,8 +395,11 @@ def main():
         if header.get("error") and index == 0:
             break
 
-    # the render's layouts and kept layouts over the run (op `frameWork`)
+    # the render's layouts and kept layouts over the run (op `frameWork`; with --frame-work the
+    # counts were reset at each call, so the sums of the frames' counts)
     work, _ = query(lib, session, b"", {"op": "frameWork"}, width, height)
+    if args.frame_work:
+        work = {k: sum((f.get("work") or {}).get(k, 0) for f in frames) for k in ("layouts", "kept")}
     lib.web_session_free(session)
     if args.record:
         with open(args.record, "w") as f:
@@ -351,6 +429,18 @@ def main():
         if args.layer_summary:
             with open(args.layer_summary, "w") as f:
                 json.dump(layer_summary_out, f, indent=1)
+    if args.frame_work:
+        frame_work_summary(steady)
+    if args.nesting:
+        drawn = [f for f in frames if f.get("nesting") is not None]
+        if drawn:
+            ns = sorted(f["nesting"] for f in drawn)
+            shaders = {}
+            for f in drawn:
+                shaders[f["shader"]] = shaders.get(f["shader"], 0) + 1
+            print(f"nesting over {len(drawn)} frames: min {ns[0]}, median {statistics.median(ns)}, "
+                  f"max {ns[-1]}, frames above 2: {sum(1 for n in ns if n > 2)}; shaders {shaders}",
+                  file=sys.stderr)
     if phone:
         print(f"host rule phone: ticks {args.frames}, render calls {len(frames)}, skipped ticks "
               f"{ticks_skipped}, ticks with no display link {ticks_stopped}, ticks whose values differ "
@@ -575,6 +665,83 @@ def layer_summary(lines):
         "compositeOps": {"min": ops[0], "median": statistics.median(ops), "max": ops[-1]},
         "layerCountMsMedian": round(statistics.median(x["layerCountMs"] for x in lines), 3),
     }
+
+
+def turn_fields(reply):
+    """The work of one script turn from its answer: layouts, style passes, instructions, tasks,
+    the reasons of whole-page style passes, `changed`, `nextWake`."""
+    return {k: reply.get(k) for k in ("layouts", "wholeStyles", "partStyles", "wholeWhy", "instructions",
+                                       "tasks", "changed", "nextWake", "error")}
+
+
+def gpu_nesting(header, raw):
+    """(nesting, shader) of a render answer with GPU sections: the shader is `plain`, or
+    `grouped<d>` for the grouped shader of depth d (`SVG.lean` `groupStackShader`); the nesting is
+    the largest count of the opacity stacks (`SVG.lean` `opacityWords`: a lookup word for each
+    storage row, then the stacks `[0, n, (id, bits) x n, ...]`, inserted before the paint table
+    with their size). None when the answer has no tile section."""
+    import re
+    if "tilesSection" not in header or "dataSection" not in header:
+        return None, None
+    m = re.search(r"var ids:array<u32,(\d+)>", header.get("wgsl") or "")
+    if not m:
+        return 0, "plain"
+    tiles = raw[header["tilesSection"]]
+    words = struct.unpack(f"<{len(tiles) // 4}I", tiles)
+    paint_end = len(words) - 1
+    scope_end = paint_end - words[paint_end] - 1
+    size = words[scope_end]
+    w = words[scope_end - size:scope_end]
+    i = len(raw[header["dataSection"]]) // 16
+    if i >= len(w) or w[i] != 0:
+        raise SystemExit(f"opacity words: no stack start at row {i} (size {len(w)})")
+    i += 1
+    deepest = 0
+    while i < len(w):
+        deepest = max(deepest, w[i])
+        i += 1 + 2 * w[i]
+    if i != len(w):
+        raise SystemExit(f"opacity words: stacks end at {i}, not {len(w)}")
+    return deepest, f"grouped{m.group(1)}"
+
+
+def frame_class(work):
+    """The class of one render call from its `frameWork` counts (see the module doc)."""
+    work = work or {}
+    if work.get("layouts", 0) > 0:
+        return "layout"
+    if work.get("paintOnly", 0) > 0:
+        return "paint"
+    if work.get("kept", 0) > 0:
+        return "same"
+    return "other"
+
+
+def frame_work_summary(frames):
+    """Standard error: for each class, the calls and the CPU median and p95; then the calls above
+    3 times the median CPU of all calls, with their classes and the properties that changed."""
+    if not frames:
+        return
+    by = {}
+    for f in frames:
+        by.setdefault(f["class"], []).append(f)
+    for name in ("layout", "paint", "same", "other"):
+        fs = by.get(name)
+        if not fs:
+            continue
+        cpu = sorted(f["cpuMs"] for f in fs)
+        print(f"class {name}: {len(fs)} calls, cpu median {statistics.median(cpu):.1f} ms, "
+              f"p95 {cpu[int(0.95 * (len(cpu) - 1))]:.1f} ms, max {cpu[-1]:.1f} ms", file=sys.stderr)
+    limit = 3 * statistics.median(f["cpuMs"] for f in frames)
+    slow = [f for f in frames if f["cpuMs"] > limit]
+    causes, classes = {}, {}
+    for f in slow:
+        key = "+".join(sorted(f["changed"])) or "none"
+        causes[key] = causes.get(key, 0) + 1
+        classes[f["class"]] = classes.get(f["class"], 0) + 1
+    print(f"calls above 3 x median cpu ({limit:.1f} ms): {len(slow)}; classes {classes}; "
+          f"properties changed {causes}; animation times (ms) {[f['animationTime'] for f in slow[:40]]}"
+          f"{' ...' if len(slow) > 40 else ''}", file=sys.stderr)
 
 
 def render_raw(lib, session, html, request, w, h):

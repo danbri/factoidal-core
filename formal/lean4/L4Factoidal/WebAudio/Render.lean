@@ -40,7 +40,8 @@ them (a source that is on a cycle with the reader is muted and contributes silen
 ## Node types with their own kernel file
 
 `Oscillator.lean` (`oscProcess`, `OscState`), `Filters.lean` (`biquadProcess`, `BiquadState`) and
-`Buffer.lean` (`Buffer.process`, `SourceConfig`, `SourceState`) are called by `runKernel` without
+`Buffer.lean` (`Buffer.process`, `SourceConfig`, `SourceState`) and `Convolver.lean`
+(`Convolver.process`, `Convolver.State`; no `AudioParam`, channel count 2, `clamped-max`) are called by `runKernel` without
 change. Their `AudioParam`s are the rows of `paramSpecs`: OscillatorNode `frequency` (default 440,
 -Nyquist to Nyquist) and `detune` (default 0, plus or minus 1200 log2 of the largest binary32
 value), both a-rate; BiquadFilterNode `frequency` (350, 0 to Nyquist), `detune`, `Q` (1, plus or
@@ -70,6 +71,7 @@ import L4Factoidal.WebAudio.Graph
 import L4Factoidal.WebAudio.Oscillator
 import L4Factoidal.WebAudio.Filters
 import L4Factoidal.WebAudio.Buffer
+import L4Factoidal.WebAudio.Convolver
 
 namespace L4Factoidal.WebAudio.Render
 
@@ -90,6 +92,7 @@ structure ChannelSettings where
 def chanDefaults (destChannels : Nat) : Graph.Kind → ChannelSettings
   | .destination => ⟨destChannels, .explicit, .speakers⟩
   | .stereoPanner => ⟨2, .clampedMax, .speakers⟩
+  | .convolver => ⟨2, .clampedMax, .speakers⟩
   | .splitter n => ⟨n, .explicit, .discrete⟩
   | .merger _ => ⟨1, .explicit, .speakers⟩
   | _ => ⟨2, .max, .speakers⟩
@@ -166,6 +169,8 @@ inductive KState where
   and whether `buffer` was set to a non-null value (a second non-null value is
   `InvalidStateError`). -/
   | buf (cfg : Buffer.SourceConfig) (s : Buffer.SourceState) (bufferSet : Bool)
+  /-- ConvolverNode (`Convolver.lean`): the prepared impulse response and the delay lines. -/
+  | conv (s : Convolver.State)
 
 /-- One node: channel settings, `AudioParam`s, kernel state. -/
 structure Node where
@@ -184,6 +189,7 @@ def Node.new (k : Graph.Kind) (destChannels : Nat) (sampleRate : Float)
       | .oscillator => .osc { sampleRate, type := .sine, wave := sineWave () }
       | .bufferSource => .buf {} { sampleRate } false
       | .biquad => .biquad { type := .lowpass, sampleRate }
+      | .convolver => .conv {}
       | _ => .none }
 
 /-! ## State of one context -/
@@ -216,17 +222,52 @@ def destChannels (st : State) : Nat := (st.nodes[st.dest]?.map (·.chan.count)).
 
 /-! ## The plan: the order of the steps, computed once per graph -/
 
-/-- The ordered steps, the muted nodes, and which nodes are delays in a cycle. -/
+/-- The ordered steps, the muted nodes, which nodes are delays in a cycle, and for each node the
+connections to it (in the graph's order), so that a quantum does not search all the connections
+of the graph for each node. -/
 structure Plan where
   steps : List Graph.Step
   muted : List Nat
   cycleDelay : Array Bool
+  /-- Entry `id`: the audio connections whose `dst` is `id` (`inEdgesOf`). -/
+  inEdges : Array (List Graph.Edge) := #[]
+  /-- Entry `id`: the parameter connections whose `dst` is `id` (`inParamEdgesOf`). -/
+  inParamEdges : Array (List Graph.ParamEdge) := #[]
+  /-- A node that is not actively processing is not computed (`idleOut`). False only to compare
+  with the computation of every node (tests and `webaudio-voices`). -/
+  skipIdle : Bool := true
 
-/-- The plan of a graph (`Graph.order`). -/
+/-- The audio connections to each node `0 .. n - 1`, in the order of `es`. -/
+def inEdgesOf (n : Nat) (es : List Graph.Edge) : Array (List Graph.Edge) :=
+  (Array.range n).map fun id => es.filter (fun e => e.dst == id)
+
+/-- The parameter connections to each node `0 .. n - 1`, in the order of `es`. -/
+def inParamEdgesOf (n : Nat) (es : List Graph.ParamEdge) : Array (List Graph.ParamEdge) :=
+  (Array.range n).map fun id => es.filter (fun e => e.dst == id)
+
+/-- The plan of a graph (`Graph.order`, computed by `Graph.orderFast`, which gives the same
+value: `Plan.of_order`). -/
 def Plan.of (g : Graph.Graph) : Plan :=
-  let o := Graph.order g
+  let o := Graph.orderFast g
+  -- `Graph.isCycleDelay g`, with the cycle test made once (`Graph.onCycleFn_eq`)
+  let ocd := Graph.onCycleFn (Graph.depEdges g)
   { steps := o.steps, muted := o.muted
-    cycleDelay := (Array.range g.kinds.size).map (fun i => Graph.isCycleDelay g i) }
+    cycleDelay := (Array.range g.kinds.size).map (fun i =>
+      decide (g.kinds[i]? = some Graph.Kind.delay) && ocd i)
+    inEdges := inEdgesOf g.kinds.size g.edges
+    inParamEdges := inParamEdgesOf g.kinds.size g.paramEdges }
+
+/-- Says: the steps and the muted nodes of the plan are those of `Graph.order`. Does not say:
+anything about the cost of computing them. -/
+theorem Plan.of_order (g : Graph.Graph) :
+    (Plan.of g).steps = (Graph.order g).steps ∧ (Plan.of g).muted = (Graph.order g).muted := by
+  simp [Plan.of, Graph.orderFast_eq]
+
+/-- Says: entry `i` of the plan's `cycleDelay` is `Graph.isCycleDelay g i`. Does not say: anything
+about the cost. -/
+theorem Plan.of_cycleDelay (g : Graph.Graph) :
+    (Plan.of g).cycleDelay = (Array.range g.kinds.size).map (fun i => Graph.isCycleDelay g i) := by
+  simp [Plan.of, Graph.onCycleFn_apply, Graph.isCycleDelay]
 
 /-! ## Values of one quantum -/
 
@@ -256,20 +297,73 @@ def paramValues (n : Nat) (sampleRate : Float) (frame : Nat) (p : ParamState)
   -- array as constant over the block, `Kernels.paramAt`), not `cnt` equal ones
   | some v => ⟨#[finalValue p.spec (v + Kernels.zeroF)]⟩
   | none =>
-    let intr := Automation.fill p.timeline p.spec.defaultValue frame cnt sampleRate
-    ⟨intr.mapIdx fun i v => finalValue p.spec (v + getF inputSum i)⟩
+    -- unboxed (`Automation.fillF`), and made in one pass (`mkChan_mapIdx`): the values of
+    -- `⟨(Automation.fill ..).mapIdx fun i v => finalValue p.spec (v + getF inputSum i)⟩`
+    let intr := Automation.fillF p.timeline p.spec.defaultValue frame cnt sampleRate
+    mkChan intr.size fun i => finalValue p.spec (getF intr i + getF inputSum i)
 
-/-- Accumulator over the steps of one quantum. -/
+/-- Says: a channel made from the values of `a` (`getF a i` at frame `i`) holds the values of
+`a.data.mapIdx`. So `paramValues` gives the values of `Automation.fill` mapped by `finalValue`
+(`Automation.fillF_data`). Does not say: anything about the values of `f`. -/
+theorem mkChan_mapIdx (a : FloatArray) (f : Nat → Float → Float) :
+    mkChan a.size (fun i => f i (getF a i)) = ⟨a.data.mapIdx f⟩ := by
+  have hs : (mkChan a.size (fun i => f i (getF a i))).data.size = a.data.size := by
+    have := Kernels.mkChan_size a.size (fun i => f i (getF a i))
+    simpa [FloatArray.size] using this
+  cases hm : mkChan a.size (fun i => f i (getF a i)) with
+  | mk d =>
+    congr 1
+    rw [hm] at hs
+    apply Array.ext
+    · simpa using hs
+    · intro i h1 h2
+      have hg := Buffer.getF_mkChan a.size (fun i => f i (getF a i)) i
+      rw [hm] at hg
+      have hi : i < a.size := by simpa [FloatArray.size] using h2
+      simp only [hi, if_true] at hg
+      simp only [getF, FloatArray.size, show i < d.size from h1, if_true, show i < a.data.size from by simpa using h2] at hg
+      simp only [Array.getElem_mapIdx]
+      simpa [FloatArray.get!, FloatArray.get, Array.getD, h1, show i < a.data.size from by simpa using h2] using hg
+
+/-- Accumulator over the steps of one quantum. `active`: entry `id` is false when node `id` is not
+actively processing in this quantum (`idleOut`, or an `AudioBufferSourceNode` before its start), or
+has not been processed yet; the output of such a node is one channel of silence (or no output, read
+as that by `srcBlock`). `quiet`: that output, made once per quantum and shared by the nodes that
+`idleOut` answers. -/
 structure Acc where
   nodes : Array Node
   outs : Array (Array Block)
   destIn : Block
+  active : Array Bool := #[]
+  quiet : Array Block := #[]
+
+/-- The connections of `es` to input `j` of node `id` are those of the connections to `id` (`es`
+filtered on `dst`) to input `j`: `nodeInputs` reads them from the plan. -/
+theorem filter_dst_inp (es : List Graph.Edge) (id j : Nat) :
+    (es.filter (fun e => e.dst == id)).filter (fun e => e.inp == j) =
+      es.filter (fun e => e.dst == id && e.inp == j) := by
+  rw [List.filter_filter]; congr 1; funext e; exact Bool.and_comm _ _
+
+theorem filter_dst_param (es : List Graph.ParamEdge) (id j : Nat) :
+    (es.filter (fun e => e.dst == id)).filter (fun e => e.param == j) =
+      es.filter (fun e => e.dst == id && e.param == j) := by
+  rw [List.filter_filter]; congr 1; funext e; exact Bool.and_comm _ _
+
+/-- Says: for a node of the graph, the plan's connections to it are those of the graph. So
+`nodeInputs` and `nodeParams` with the plan of `Plan.of` read the connections that a search of
+the graph finds (`filter_dst_inp`, `filter_dst_param`). Does not say: anything for a plan of
+another graph. -/
+theorem Plan.of_inEdges (g : Graph.Graph) (id : Nat) (h : id < g.kinds.size) :
+    (Plan.of g).inEdges.getD id [] = g.edges.filter (fun e => e.dst == id) ∧
+    (Plan.of g).inParamEdges.getD id [] = g.paramEdges.filter (fun e => e.dst == id) := by
+  simp [Plan.of, inEdgesOf, inParamEdgesOf, Array.getD, h]
 
 /-- The values of the parameters of node `id` at this point of the quantum. -/
-def nodeParams (st : State) (acc : Acc) (id : Nat) (node : Node) : Array FloatArray :=
+def nodeParams (st : State) (pl : Plan) (acc : Acc) (id : Nat) (node : Node) : Array FloatArray :=
   let n := st.quantum
+  let toNode := pl.inParamEdges.getD id []
   node.params.mapIdx fun j p =>
-    let conns := (st.graph.paramEdges.filter (fun e => e.dst == id && e.param == j)).map
+    let conns := (toNode.filter (fun e => e.param == j)).map
       (fun e => srcBlock acc.outs n e.src e.out)
     let sum : FloatArray :=
       if conns.isEmpty then ⟨#[]⟩ else (Mix.mixInput .speakers 1 conns n).getD 0 ⟨#[]⟩
@@ -277,11 +371,17 @@ def nodeParams (st : State) (acc : Acc) (id : Nat) (node : Node) : Array FloatAr
 
 /-- The mixed input blocks of node `id`: one block per input, each mixed to the node's
 `computedNumberOfChannels`. -/
-def nodeInputs (st : State) (acc : Acc) (id : Nat) (node : Node) (numInputs : Nat) :
+def nodeInputs (st : State) (pl : Plan) (acc : Acc) (id : Nat) (node : Node) (numInputs : Nat) :
     Array Block :=
   let n := st.quantum
+  -- With `skipIdle`, a connection from a node that is not actively processing is left out: its
+  -- output is one channel of silence (`Acc`), which adds no channel to `computedChannels` (its
+  -- base is 1) and adds +0.0 or -0.0 to sums that start at +0.0 and so are never -0.0: the
+  -- mixed blocks are the same, bit for bit. A bus of many voices mixes only the voices that sound.
+  let toNode := if pl.skipIdle then (pl.inEdges.getD id []).filter (fun e => acc.active.getD e.src true)
+    else pl.inEdges.getD id []
   Array.ofFn (n := numInputs) fun j =>
-    let conns := (st.graph.edges.filter (fun e => e.dst == id && e.inp == j.1)).map
+    let conns := (toNode.filter (fun e => e.inp == j.1)).map
       (fun e => srcBlock acc.outs n e.src e.out)
     let toCh := Mix.computedChannels node.chan.mode node.chan.count (conns.map (·.size))
     Mix.mixInput node.chan.interp toCh conns n
@@ -300,6 +400,9 @@ def runKernel (n frame : Nat) (k : Graph.Kind) (cyc : Bool) (interp : Mix.Interp
     let r := Kernels.delayProcess n { s with minFrames := if cyc then n else 0, interp } inputs params
     (.delay r.1 md, r.2)
   | .stereoPanner, _ => (ks, (Kernels.panProcess n () inputs params).2)
+  | .convolver, .conv s =>
+    let r := Convolver.process n s inputs
+    (.conv r.1, r.2)
   | .splitter m, _ => (ks, (Kernels.splitProcess n m inputs params).2)
   | .merger m, _ => (ks, (Kernels.mergeProcess n m inputs params).2)
   | .destination, _ => (ks, #[])
@@ -324,18 +427,79 @@ outputs meet), as in a single-precision engine. The kernels compute in binary64.
 def roundOut (bs : Array Block) : Array Block :=
   bs.map fun b => b.map fun c => mkChan c.size fun i => (getF c i).toFloat32.toFloat
 
+/-- Whether some audio connection into node `id` comes from a node that is actively processing in
+this quantum. The entries of `acc.active` start false (`renderQuantumWith`); in the step order every
+source of a connection into a gain, panner or biquad is processed before it, except a node muted in
+a cycle with no delay, whose output is silence (`Plan.muted`), and a delay in a cycle, whose
+`delayRead` step comes first and sets its entry. -/
+def inputsActive (pl : Plan) (acc : Acc) (id : Nat) : Bool :=
+  (pl.inEdges.getD id []).any fun e => acc.active.getD e.src true
+
+/-- The biquad's state holds no past input or output (every channel's `x1`, `x2`, `y1`, `y2` is 0). -/
+def biquadQuiet (s : Filters.BiquadState) : Bool :=
+  s.chans.all fun c => c.x1 == 0.0 && c.x2 == 0.0 && c.y1 == 0.0 && c.y2 == 0.0
+
+/-- One channel of `n` frames of silence: `acc.quiet` when it is that (made once per quantum by
+`renderQuantumWith`), else a new one. -/
+def quietOf (acc : Acc) (n : Nat) : Array Block :=
+  match acc.quiet[0]? with
+  | some b => if acc.quiet.size == 1 && b.size == 1 && (b[0]?.map (·.size)) == some n then acc.quiet
+    else #[silence 1 n]
+  | none => #[silence 1 n]
+
+/-- A node that is not actively processing in this quantum: its new state and output, with nothing
+computed; `none` for a node that is computed. Web Audio API 1.1, section 1.5 (the `AudioNode`
+interface, "actively processing"), and step 4 of "Rendering an Audio Graph": "if this AudioNode is
+not actively processing ... output a single channel of silence".
+* An `OscillatorNode` or a `ConstantSourceNode` that plays at no frame of the quantum
+  (`Kernels.activeIn`): the state and output that its kernel gives then (frame counter moved by
+  `n`, phase unchanged, one channel of zeros; `Kernels.active_of_activeIn`).
+* A `GainNode` or a `StereoPannerNode` with no input from a node that is actively processing, and a
+  `BiquadFilterNode` with none and no past values in its state (no tail): one channel of silence,
+  the state unchanged. The specification's rule; computed, such a node would give zeros (or NaN for
+  a non-finite gain) in as many channels as its input mixing gives (2 for a panner).
+Every other node is computed. Cost: a quantum of a graph of many scheduled notes computes only the
+notes that sound, and the nodes they feed. -/
+def idleOut (pl : Plan) (acc : Acc) (n frame id : Nat) (k : Graph.Kind) (ks : KState) :
+    Option (KState × Array Block) :=
+  if !pl.skipIdle then none else
+  match k, ks with
+  | .oscillator, .osc s =>
+    if Kernels.activeIn s.startFrame s.stopFrame frame n then none
+    else some (.osc { s with frame := frame + n }, quietOf acc n)
+  | .constantSource, .const s =>
+    if Kernels.activeIn s.startFrame s.stopFrame frame n then none
+    else some (.const { s with frame := frame + n }, quietOf acc n)
+  | .gain, _ => if inputsActive pl acc id then none else some (ks, quietOf acc n)
+  | .stereoPanner, _ => if inputsActive pl acc id then none else some (ks, quietOf acc n)
+  | .biquad, .biquad s =>
+    if inputsActive pl acc id || !biquadQuiet s then none else some (ks, quietOf acc n)
+  | _, _ => none
+
+/-- Whether a computed node is actively processing after its kernel ran: an
+`AudioBufferSourceNode` once it has started (before, it gives one channel of silence); every other
+computed node. -/
+def activeAfter : KState → Bool
+  | .buf _ s _ => s.started
+  | _ => true
+
 /-- Process one step of the ordered list. -/
 def runStep (st : State) (pl : Plan) (acc : Acc) : Graph.Step → Acc
   | .node id =>
     match acc.nodes[id]?, st.graph.kinds[id]? with
     | some node, some k =>
-      let inputs := nodeInputs st acc id node k.numInputs
-      let params := nodeParams st acc id node
-      let cyc := pl.cycleDelay.getD id false
-      let r := runKernel st.quantum st.frame k cyc node.chan.interp node.ks inputs params
-      let acc' := if id == st.dest then { acc with destIn := inputs.getD 0 #[] } else acc
-      { acc' with nodes := acc'.nodes.set! id { node with ks := r.1 }
-                  outs := acc'.outs.set! id (roundOut r.2) }
+      match idleOut pl acc st.quantum st.frame id k node.ks with
+      | some (ks, outs) =>
+        { acc with nodes := acc.nodes.set! id { node with ks }, outs := acc.outs.set! id outs }
+      | none =>
+        let inputs := nodeInputs st pl acc id node k.numInputs
+        let params := nodeParams st pl acc id node
+        let cyc := pl.cycleDelay.getD id false
+        let r := runKernel st.quantum st.frame k cyc node.chan.interp node.ks inputs params
+        let acc' := if id == st.dest then { acc with destIn := inputs.getD 0 #[] } else acc
+        { acc' with nodes := acc'.nodes.set! id { node with ks := r.1 }
+                    outs := acc'.outs.set! id (roundOut r.2)
+                    active := acc'.active.set! id (activeAfter r.1) }
     | _, _ => acc
   | .delayRead id =>
     match acc.nodes[id]?, st.graph.kinds[id]? with
@@ -343,15 +507,15 @@ def runStep (st : State) (pl : Plan) (acc : Acc) : Graph.Step → Acc
       match node.ks with
       | .delay s _ =>
         let silent : Array Block := #[silence s.bufs.size st.quantum]
-        let r := runKernel st.quantum st.frame k true node.chan.interp node.ks silent (nodeParams st acc id node)
-        { acc with outs := acc.outs.set! id (roundOut r.2) }
+        let r := runKernel st.quantum st.frame k true node.chan.interp node.ks silent (nodeParams st pl acc id node)
+        { acc with outs := acc.outs.set! id (roundOut r.2), active := acc.active.set! id true }
       | _ => acc
     | _, _ => acc
   | .delayWrite id =>
     match acc.nodes[id]?, st.graph.kinds[id]? with
     | some node, some k =>
-      let inputs := nodeInputs st acc id node k.numInputs
-      let r := runKernel st.quantum st.frame k true node.chan.interp node.ks inputs (nodeParams st acc id node)
+      let inputs := nodeInputs st pl acc id node k.numInputs
+      let r := runKernel st.quantum st.frame k true node.chan.interp node.ks inputs (nodeParams st pl acc id node)
       { acc with nodes := acc.nodes.set! id { node with ks := r.1 } }
     | _, _ => acc
 
@@ -367,7 +531,9 @@ def renderQuantumWith (st : State) (pl : Plan) : State × Block :=
     if pl.muted.contains i then
       Array.replicate (st.graph.kinds.getD i .destination).numOutputs (silence 1 st.quantum)
     else #[]
-  let acc := pl.steps.foldl (runStep st pl) { nodes := st.nodes, outs := outs0, destIn := #[] }
+  let acc := pl.steps.foldl (runStep st pl)
+    { nodes := st.nodes, outs := outs0, destIn := #[], active := Array.replicate st.graph.kinds.size false,
+      quiet := #[silence 1 st.quantum] }
   ({ st with nodes := acc.nodes, frame := st.frame + st.quantum },
    normalize (destChannels st) st.quantum acc.destIn)
 
@@ -407,8 +573,10 @@ theorem runStep_nodes_size (st : State) (pl : Plan) (acc : Acc) (s : Graph.Step)
   | node id =>
     simp only [runStep]
     split
-    · simp only []
-      split <;> simp [Array.set!]
+    · split
+      · simp [Array.set!]
+      · simp only []
+        split <;> simp [Array.set!]
     · rfl
   | delayRead id =>
     simp only [runStep]
@@ -464,6 +632,38 @@ private def cs1 : State :=
 -- Not started: silence.
 #guard approxB (renderQuantum { cs1 with nodes := cs1.nodes.modify 1 fun nd => { nd with ks := .const {} } }).2
   [[0, 0, 0, 0]]
+
+-- `idleOut`: an oscillator that plays from frame 8 to frame 16, through a gain, a panner and a
+-- low-pass biquad, and a constant source that never starts through a gain, into a stereo
+-- destination; quantum 4. The 12 quanta computed with and without `idleOut` are equal (before the
+-- start, while it plays, and in the biquad's tail after it stops).
+private def idleSt : State :=
+  let st := State.init 48000.0 2 4
+  let (st, o) := st.addNode .oscillator
+  let (st, g) := st.addNode .gain
+  let (st, p) := st.addNode .stereoPanner
+  let (st, b) := st.addNode .biquad
+  let (st, c) := st.addNode .constantSource
+  let (st, g2) := st.addNode .gain
+  let st := conn (conn (conn (conn (conn (conn st o 0 g 0) g 0 p 0) p 0 b 0) b 0 0 0) c 0 g2 0) g2 0 0 0
+  { st with nodes := st.nodes.modify o fun nd => match nd.ks with
+      | .osc s => { nd with ks := .osc { s with startFrame := some 8, stopFrame := some 16 } }
+      | _ => nd }
+
+private def runQ (skip : Bool) : Nat → State → List Block → List Block
+  | 0, _, acc => acc.reverse
+  | k + 1, st, acc =>
+    let (st', out) := renderQuantumWith st { Plan.of st.graph with skipIdle := skip }
+    runQ skip k st' (out :: acc)
+
+#guard
+  let a := runQ true 12 idleSt []
+  let b := runQ false 12 idleSt []
+  a.length == 12 && (List.zip a b).all (fun (x, y) => x.size == y.size &&
+    (List.zip x.toList y.toList).all fun (c, d) => L c == L d) &&
+  -- sound while it plays and in the tail; silence before the start
+  (a.getD 0 #[]).all (fun c => (L c).all (· == 0.0)) &&
+  (a.getD 3 #[]).any (fun c => (L c).any (· != 0.0)) && (a.getD 5 #[]).any (fun c => (L c).any (· != 0.0))
 
 end Tests
 

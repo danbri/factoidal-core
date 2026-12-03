@@ -1,0 +1,23 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>CSS opacity of SVG groups</title>
+<!-- Group opacity of a fading `g` (overlapping children, a group inside a group of opacity 0.5),
+an ellipse with fill and stroke, and a `text`. `.steps` holds each of 0, 0.25, 0.5 and 1 for
+one second; `.fade` passes through the values between. Compared with the layout path by
+`tools/ios/replay-frame-loop.py --pixels` and `--compare` (css-compositor record). -->
+<style>
+html,body{margin:0;background:#fff}
+svg{display:block;width:100%;height:auto}
+@keyframes steps{0%{opacity:0}25%{opacity:.25}50%{opacity:.5}75%{opacity:1}100%{opacity:1}}
+.steps{animation:steps 4s step-end both}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.fade{animation:fade 3s linear 0.5s both}
+.half{opacity:.5}
+</style></head><body>
+<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="200" height="200" fill="#f4efe6"/>
+<g class="steps"><circle cx="45" cy="45" r="32" fill="#d22"/><circle cx="70" cy="45" r="32" fill="#22d"/><circle cx="57" cy="62" r="20" fill="#0a0" stroke="#000" stroke-width="5"/></g>
+<g class="half"><g class="steps"><rect x="110" y="15" width="50" height="50" fill="#0a0"/><rect x="130" y="35" width="50" height="50" fill="#a0a" stroke="#000" stroke-width="6"/></g></g>
+<g class="fade" transform="translate(0,100)"><circle cx="45" cy="45" r="32" fill="#d22"/><circle cx="70" cy="45" r="32" fill="#22d"/></g>
+<ellipse class="steps" cx="150" cy="130" rx="35" ry="18" fill="#fc0" stroke="#333" stroke-width="8"/>
+<text class="fade" x="110" y="185" font-size="26" fill="#036">Aa</text>
+</svg></body></html>

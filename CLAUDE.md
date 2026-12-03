@@ -1476,6 +1476,17 @@ essential for squeezing out final efficiencies of course. Are we on track or los
 - A fix whose cause is measured goes on the device, and is measured there, before work starts on a new
   measuring tool. Rule 6 of `skills/rendering-performance/SKILL.md`, with its cost.
 
+Owner, the same day, verbatim, after the coordinator paused the GPU layers work to give its agent slot to
+the WebDriver gate: "When is next stage of this to happen? Why PAUSED? this is biggest win."
+
+- When agent slots or the build lock are short, the order is by expected gain on the device. Work on a
+  tool, a record or a new surface never takes the slot or the build of the largest open speed win. A
+  status report gives the order of the open speed wins and says which agent has each one.
+- Order on 2026-12-03: the fix for the sound path, GPU layers stage 0 and stage 1
+  (`docs/designissues/2026-12-03-gpu-compositor-layers.md`), the opacity paint value with the touch fix,
+  then the WebDriver listener. Cost of the wrong order: the layers build was stopped two times and the
+  layers agent was paused for about 25 minutes while a Lean gate for a tool was written.
+
 Owner, 2026-12-03, verbatim, on the finding that the phone's Lean core was built at `-O1`: "I
 thought we were on -O2 😞 Slower builds for faster perf are generally worth it, unless we are
 making a test build for some specific quick check that isn't for device/graphics perf."
@@ -1505,6 +1516,26 @@ treatment of this issue - please search Issues list."
 - Coordinator's reading, not the owner's words: a new host asks the engine for frames with the
   same request contract as the desktop browser, not with a smaller one of its own. The owner
   answered the question about the whole browser on iOS the same day: see the next section.
+
+Owner, 2026-12-03, verbatim: "We discussed buffering animation data on gpu for rapid access. Happening?"
+Then, while the coordinator wrote the record of the answer: "Just ship layers" and "Also the device and
+laptop are on same network now".
+
+- GPU compositor layers stage 1 goes to the phone in the next build, behind `-BubblePopLayers 1`
+  (https://github.com/danbri/factoidal-core/issues/1383, compositor layers on the GPU). The stage 0 rule
+  table no longer decides whether stage 1 is built: the raster rules are chosen from one dump, and the phone
+  result decides the next change. Checks before the phone: the engine builds, and the composed picture
+  agrees with the plain picture on Linux. Layers builds use `tools/buildslot.sh -p 1`; other speed wins use
+  `-p 2`.
+- A design step that is agreed in chat gets an issue and a place in the order of open speed wins in the same
+  landing as its record. Cost of not having this: step 4 of section 6 of the frame path record (animation
+  values kept on the GPU) had no issue, no stage and no agent, and the owner had to ask. It is now
+  https://github.com/danbri/factoidal-core/issues/1389 (steady frame: data kept between frames and on the
+  GPU), with the measured split in section 9.15 of that record.
+- Coordinator's reading, not the owner's words: (a) "ship" means on the phone behind the launch option; the
+  app's default stays the plain path until a phone run shows that layers are better, then the default
+  changes. (b) "On the same network" means that the Mac can reach the phone for installs, runs and the
+  WebDriver endpoint over Wi-Fi.
 
 ### Foafnaut on iOS and iPadOS is a major goal; mobile needs fluid motion (owner, 2026-12-03)
 
@@ -1575,6 +1606,36 @@ Owner, 2026-11-27, verbatim: "Do items 1 and 2" and "Yes to a and b", to these p
 Context for the owner's question "Can chrome/firefox do that remotely??" (coordinator's answer, not
 the owner's words): Chrome DevTools attaches to any Chrome DevTools Protocol server over WebSocket;
 Firefox's remote debugger speaks its own protocol, not Chrome's, and supports WebDriver BiDi.
+
+### Remote debugging applies to the webview case too (owner, 2026-12-03)
+
+Owner, 2026-12-03, verbatim: "Also consider looking at our implementation of remote debugging
+technologies (the chrome devtools protocol or w3c headless thing) for the browser. It ought to be
+applicable to webview usecases too."
+
+- BubblePopView (the iPhone host today, an embedded view later) gets the same Lean protocol layer
+  as the desktop browser (`L4Factoidal/WebDriver`: `Gate`, `Protocol`, `Page`, `BiDi`), not a
+  second one. Stage 0 has no listener: scripted WebDriver actions from a file, and a record for
+  each frame that `trace_to_perfetto.py` reads. Survey, gaps, stages and security rules:
+  `docs/designissues/2026-12-03-remote-debugging-for-bubblepopview.md`; tracking
+  https://github.com/danbri/factoidal-core/issues/1386 (BubblePopView: remote debugging and
+  automation).
+- Owner, 2026-12-03, verbatim, to the two decisions of that record (1. the route from the Mac to
+  the phone: a USB forward to the phone's loopback, or a listener on a network address; 2. accept
+  `Risk.webdriverEndpoint` for the iOS test app behind a launch argument): "2 dangerously
+  webdriver, over wifi not need cable".
+- So: the iOS test app gets a WebDriver endpoint behind a launch argument whose name starts with
+  `-BubblePopDangerously`, and the Mac reaches it over Wi-Fi with no cable. `Gate` gets a network
+  mode with its own risk token (`Risk.webdriverEndpointNetwork`); the loopback mode and its
+  theorems stay.
+- Coordinator's reading, not the owner's words: (a) the decision is for the iOS test app; the
+  desktop browser and an app that embeds BubblePopView keep loopback only until the owner says
+  otherwise. (b) The network mode binds one private address, never the wildcard address, and lets
+  in one client address (the Mac's), with the secret, the `Host` check, the `Origin` refusal and
+  the lock of the loopback mode. (c) HTTP over Wi-Fi sends the secret and the page's answers in
+  clear text: a device on the same network that can read the traffic can control the page while
+  the endpoint is on. Use it only on a network where each device is trusted. This is in the
+  register of open risks; a change to TLS or signed requests is a later decision.
 
 ### Never report upstream (owner, 2026-11-25)
 
