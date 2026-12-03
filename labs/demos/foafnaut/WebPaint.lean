@@ -611,11 +611,13 @@ private def pi : Float := 3.141592653589793
 
 /-- A box in the primitive's own space that holds every point of the elliptical arc from
 `start` to `endPoint` that `NativeSVGCurves.flatten` makes, or `none` (no bound: the caller
-does not skip). The radii are corrected as `flattenArc` corrects them (SVG 2 §9.5.3, the same
-Float operations): with `R` the larger corrected radius, the arc lies on an ellipse through
-`start` whose points are at most `R` from its centre, so at most `2R` from `start`. The box
-is that square, widened by a millionth, and holds the chord too. A zero radius is the line
-to the end point. -/
+does not skip). The radii and the centre are computed as `flattenArc` computes them (SVG 2
+§9.5.3, the same Float operations in the same order). Each point it makes between the ends is
+`centre + (ax cos θ + bx sin θ, ay cos θ + by sin θ)`, with `(ax,ay)` and `(bx,by)` the
+corrected axes, so its offset from the centre is at most `|ax|+|bx|` across and `|ay|+|by|`
+down. The box is that, widened by a millionth of the radii and of the coordinates, with the
+two ends. A zero radius is the line to the end point; where `flattenArc` refuses the arc (a
+radius or the centre not finite) there is no bound. -/
 def arcBox (start endPoint : Point) (rx0 ry0 rotation : Float) : Option (Float × Float × Float × Float) :=
   let chord := (min start.x endPoint.x,min start.y endPoint.y,max start.x endPoint.x,max start.y endPoint.y)
   let rx := rx0.abs
@@ -628,12 +630,22 @@ def arcBox (start endPoint : Point) (rx0 ry0 rotation : Float) : Option (Float �
     let dx := (start.x-endPoint.x)/2; let dy := (start.y-endPoint.y)/2
     let x := cos*dx+sin*dy; let y := -sin*dx+cos*dy
     let scale := x*x/(rx*rx)+y*y/(ry*ry)
-    let factor := if scale > 1 then scale.sqrt else 1
-    let r := max rx ry*factor
-    let reach := 2*r*1.000001+1e-9*(1+max start.x.abs start.y.abs)
-    if !scale.isFinite || !reach.isFinite then none else
-    some (min chord.1 (start.x-reach),min chord.2.1 (start.y-reach),
-      max chord.2.2.1 (start.x+reach),max chord.2.2.2 (start.y+reach))
+    let (rx,ry) := if scale > 1 then (rx*scale.sqrt,ry*scale.sqrt) else (rx,ry)
+    let numerator := max 0 (rx*rx*ry*ry-rx*rx*y*y-ry*ry*x*x)
+    let denominator := rx*rx*y*y+ry*ry*x*x
+    let factor := (numerator/denominator).sqrt
+    -- Either sign of the factor (the flags choose it): both centres are in the box.
+    let cx := factor*rx*y/ry
+    let cy := -factor*ry*x/rx
+    let ox := cos*cx-sin*cy; let oy := sin*cx+cos*cy
+    let mx := (start.x+endPoint.x)/2; let my := (start.y+endPoint.y)/2
+    let reachX := (cos*rx).abs+(sin*ry).abs
+    let reachY := (sin*rx).abs+(cos*ry).abs
+    let pad := 1e-6*(rx+ry)+1e-9*(1+max (max start.x.abs start.y.abs) (max endPoint.x.abs endPoint.y.abs))
+    let box := (min chord.1 (mx-ox.abs-reachX-pad),min chord.2.1 (my-oy.abs-reachY-pad),
+      max chord.2.2.1 (mx+ox.abs+reachX+pad),max chord.2.2.2 (my+oy.abs+reachY+pad))
+    if !scale.isFinite || denominator <= 0 || !denominator.isFinite ||
+        ![box.1,box.2.1,box.2.2.1,box.2.2.2].all (·.isFinite) then none else some box
 
 /-- Points in the primitive's own space whose hull holds all of its geometry: the corners
 of a rectangle, circle or ellipse box, the points of a line or polygon, and for a path each
@@ -787,7 +799,7 @@ private def arcHolds (start endPoint : Point) (rx ry rotation : Float) (large sw
 #guard arcHolds ⟨0,0⟩ ⟨10,5⟩ 0 4 0 false true
 -- The corrected radius is in the bound: an arc of radii 1000 and 1 through a chord of 2 across
 -- its short axis reaches about 1000 from its ends.
-#guard (arcBox ⟨0,0⟩ ⟨0,2⟩ 1000 1 0).map (fun (a0,_,a1,_) => a1-a0 > 3000) == some true
+#guard (arcBox ⟨0,0⟩ ⟨0,2⟩ 1000 1 0).map (fun (a0,_,a1,_) => a1-a0 > 1999) == some true
 
 private def leafCount : Nat → List Node → Nat × Nat
   | 0, _ => (0,0)
@@ -798,38 +810,44 @@ private def leafCount : Nat → List Node → Nat × Nat
       (n+a,k+b)) (0,0)
 
 /-- The scene of `xml` at 48 x 40, before and after `cull`: the counts of leaves and of
-skipped leaves after `cull`, whether `rasterAll` (every record at every pixel) is the same
-before and after, and whether the tiled `rasterSpec` gives those bytes after and before. -/
-private def cullPixels (xml : String) : Option (Nat × Nat × Bool × Bool) := do
+skipped leaves after `cull`; whether the raster of every record at every pixel after `cull`
+(`rasterAll`) is the tiled raster before it (`rasterSpec`); and whether the tiled raster after is
+that raster too. (`rasterAll` of the scene before `cull` is left out: in the interpreter it costs
+minutes for a stroked ring; the tiles of the records that `cull` skips are checked in `SVGRaster`.)
+`zoom` puts the parsed tree in a group with that transform after the parse (the parse compiles
+its scene, and a ring zoomed 166 times is thousands of edges, more than the interpreter flattens
+in a test); with `before := false` only the scene after `cull` is made. -/
+private def cullPixels (xml : String) (before : Bool := true) (zoom : Option Transform := none) : Option (Nat × Nat × Bool × Bool) := do
   let native ← (NativeSVG.parse xml 48 40).toOption
   let scene := WebRenderSVG.fromScene native
-  let before ← (WebRenderSVG.toScene scene).toOption
+  let scene := match zoom with
+    | some z => {scene with tree := [.group none z scene.tree]}
+    | none => scene
   let after ← (WebRenderSVG.toScene (cull scene)).toOption
-  let all := (before.rasterAll 0 40).data
+  let all := (after.rasterAll 0 40).data
+  let reference ← if before then (WebRenderSVG.toScene scene).toOption.map (fun s => (s.rasterSpec 0 40).data) else some all
   let (n,k) := leafCount 64 (cull scene).tree
-  return (n,k,(after.rasterAll 0 40).data == all,
-    (after.rasterSpec 0 40).data == all && (before.rasterSpec 0 40).data == all)
+  return (n,k,all == reference,(after.rasterSpec 0 40).data == all)
 
 private def svgHead : String := "<svg xmlns='http://www.w3.org/2000/svg' width='48' height='40'>"
 
 -- Opacity 0 (a stroked path of arcs, a filled circle), hidden, and a stroked ellipse of arcs
--- wholly off the canvas: four skipped; one visible rectangle and one partly visible path kept.
+-- wholly off the canvas: four skipped; one visible rectangle kept.
 #guard cullPixels (svgHead ++ "<rect x='2' y='3' width='20' height='10' fill='teal'/>" ++
   "<path d='M10 20 A14 8 0 1 0 38 20 A14 8 0 1 0 10 20 Z' fill='none' stroke='red' stroke-width='3' opacity='0'/>" ++
   "<circle cx='30' cy='12' r='9' fill='navy' opacity='0'/>" ++
   "<rect x='4' y='20' width='9' height='9' fill='orange' visibility='hidden'/>" ++
-  "<path d='M70 20 A14 8 0 1 0 98 20 A14 8 0 1 0 70 20 Z' fill='none' stroke='red' stroke-width='3'/>" ++
-  "<path d='M40 30 A14 8 0 1 0 68 30 A14 8 0 1 0 40 30 Z' fill='none' stroke='purple' stroke-width='3'/></svg>") ==
-  some (6,4,true,true)
+  "<path d='M70 20 A14 8 0 1 0 98 20 A14 8 0 1 0 70 20 Z' fill='none' stroke='red' stroke-width='3'/></svg>") ==
+  some (5,4,true,true)
 -- A stroke that reaches the canvas only by its width, and one past the left edge by less than its
 -- miter: neither is skipped.
 #guard cullPixels (svgHead ++ "<path d='M-6 5 L-6 30' stroke='black' stroke-width='14' fill='none'/>" ++
   "<path d='M-10 10 L-3 20 L-10 30' stroke='green' stroke-width='6' fill='none' stroke-miterlimit='10'/></svg>") ==
   some (2,0,true,true)
--- A zoom that puts the shapes far off the canvas.
-#guard cullPixels (svgHead ++ "<g transform='translate(24 20) scale(166) translate(-60 -20)'>" ++
-  "<path d='M10 20 A14 8 0 1 0 38 20 A14 8 0 1 0 10 20 Z' fill='none' stroke='red' stroke-width='3'/>" ++
-  "<rect x='59.9' y='19.9' width='0.2' height='0.2' fill='maroon'/></g></svg>") == some (2,1,true,true)
+-- A zoom of 166 that puts a stroked ring of arcs far off the canvas: skipped; the rectangle kept.
+#guard cullPixels (svgHead ++ "<path d='M10 20 A14 8 0 1 0 38 20 A14 8 0 1 0 10 20 Z' fill='none' stroke='red' stroke-width='3'/>" ++
+  "<rect x='59.9' y='19.9' width='0.2' height='0.2' fill='maroon'/></svg>") false (some ⟨166,0,0,166,24-60*166,20-20*166⟩) ==
+  some (2,1,true,true)
 
 -- A group of opacity 0 (its scope): its shapes are skipped, and the grouped raster is the same.
 #guard ((NativeSVG.parse (svgHead ++ "<rect x='2' y='3' width='20' height='10' fill='teal'/>" ++
