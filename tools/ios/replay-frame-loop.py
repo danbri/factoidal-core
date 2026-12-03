@@ -125,6 +125,14 @@ def main():
                     help="a JSON list, for each frame, of ms to take from the frame's clock for its "
                          "timelineMs (with --compositor yes): to compare with a recording whose turns "
                          "drew their values at the last animation frame, not at the frame's clock")
+    ap.add_argument("--start-extra",
+                    help="a JSON object of more fields for the script session start (the iOS host "
+                         "sends {\"instructionsPerMs\":7000,\"dangerouslyPermitAudio\":true})")
+    ap.add_argument("--actions",
+                    help="a JSON file: a list of {\"atMs\": T, \"actions\": [...]} (WebDriver input "
+                         "sources, as the iOS host sends touches): each is an `actions` turn at the "
+                         "first frame whose animation time is at or after T, before its presentation "
+                         "turn; its line gives its layouts, instructions and CPU time")
     ap.add_argument("--nesting", action="store_true",
                     help="give each frame's GPU opacity nesting (the deepest list of opacity scopes of a "
                          "primitive, read from the opacity words of the tile section) and its shader "
@@ -153,6 +161,9 @@ def main():
     start_request = {
         "op": "scriptSession", "action": "start", "engine": "bubblepop", "url": "about:blank",
         "width": width, "height": height, "zoomUnit": zoom}
+    if args.start_extra:
+        start_request.update(json.loads(args.start_extra))
+    pending_inputs = sorted(json.load(open(args.actions)), key=lambda x: x["atMs"]) if args.actions else []
     start, start_ms = query(lib, session, document, start_request, width, height)
     start = start or {}
     script_session = start.get("session")
@@ -193,8 +204,9 @@ def main():
         timeline = elapsed
         if args.behind:
             timeline = elapsed - json.load(open(args.behind))[index]
-        if phone and not link:
-            # no display link: no turn and no render until an input (none here)
+        if phone and not link and not (pending_inputs and pending_inputs[0]["atMs"] <= now):
+            # no display link: no turn and no render until an input (a due `--actions` entry
+            # wakes the link, as a touch does on the phone)
             ticks_stopped += 1
             pic = picture(timeline)
             if pic["animated"] != shown:
@@ -204,14 +216,33 @@ def main():
             continue
         presentation_ms = 0.0
         turn_request = None
+        input_lines = []
+        while pending_inputs and script_session is not None and pending_inputs[0]["atMs"] <= now:
+            act = pending_inputs.pop(0)
+            cpu0 = time.process_time()
+            reply, act_ms = query(lib, session, b"", {
+                "op": "scriptSession", "action": "actions", "session": script_session, "zoomUnit": zoom,
+                "actions": act["actions"]}, width, height)
+            reply = reply or {}
+            input_lines.append(dict(turn_fields(reply), atMs=act["atMs"], ms=round(act_ms, 3),
+                                    cpuMs=round((time.process_time() - cpu0) * 1e3, 3)))
+            wake = reply.get("nextWake")
+            clock = reply.get("clock", clock)
+            if isinstance(reply.get("animated"), list):
+                animated = reply["animated"]
+            if isinstance(reply.get("commands"), list):
+                commands = reply["commands"]
+        turn_line = None
         if script_session is not None and (index == 0 or (wake is not None and elapsed >= wake)):
             advance = max(0, elapsed - clock)
             turn_request = {
                 "op": "scriptSession", "action": "presentation", "session": script_session,
                 "ms": advance, "full": args.full == "yes", "zoomUnit": zoom,
                 **({"compositor": True} if args.compositor == "yes" else {})}
+            cpu0 = time.process_time()
             turn, presentation_ms = query(lib, session, b"", turn_request, width, height)
             turn = turn or {}
+            turn_line = dict(turn_fields(turn), cpuMs=round((time.process_time() - cpu0) * 1e3, 3))
             wake = turn.get("nextWake")
             clock = turn.get("clock", clock)
             if isinstance(turn.get("animated"), list):
@@ -230,7 +261,7 @@ def main():
         if phone:
             pic = picture(timeline)
             inputs = json.dumps([animated, commands])
-            if not (index == 0 or turn_request is not None or last_native or inputs != last_inputs):
+            if not (index == 0 or turn_request is not None or input_lines or last_native or inputs != last_inputs):
                 ticks_skipped += 1
                 if pic["animated"] != shown:
                     missed.append(index)
@@ -300,6 +331,10 @@ def main():
         }
         if args.nesting:
             record.update({"nesting": nesting, "shader": shader})
+        if turn_line is not None:
+            record["turn"] = turn_line
+        if input_lines:
+            record["inputs"] = input_lines
         if args.frame_work:
             record.update({"class": frame_class(call_work), "cpuMs": round(cpu_ms, 3), "work": call_work,
                            "changed": changed})
@@ -351,6 +386,13 @@ def main():
               f"from the last drawn frame {len(missed)}{' ' + str(missed[:10]) if missed else ''}",
               file=sys.stderr)
         return 1 if missed else 0
+
+
+def turn_fields(reply):
+    """The work of one script turn from its answer: layouts, style passes, instructions, tasks,
+    the reasons of whole-page style passes, `changed`, `nextWake`."""
+    return {k: reply.get(k) for k in ("layouts", "wholeStyles", "partStyles", "wholeWhy", "instructions",
+                                       "tasks", "changed", "nextWake", "error")}
 
 
 def gpu_nesting(header, raw):

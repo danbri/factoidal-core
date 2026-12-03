@@ -294,6 +294,52 @@ expected failures; the limits of the last two shares were raised to the measured
 checks: 11 pass, 0 fail, 12 expected failures, 0 stale. The same library gave the same values,
 pixels, host-rule results and Foafnaut test results as the branch library above.
 
+### Render calls by class over the whole ident animation
+
+Method: Linux, engine of cd98b5aa1 (`main` 881d37351 with this branch), ident page at 402x778,
+scale 3, `--host-rule phone`, `--step 17`, 4,118 frames (70 s of animation time),
+`replay-frame-loop.py --frame-work`. For each render call: the engine's own `frameWork` counts of
+that call (op `frameWork`, reset before and after the call) and the process CPU time of the call.
+
+| Class | Calls | CPU median | CPU p95 | CPU max |
+|---|---|---|---|---|
+| `layout` (cascade, layout, scene and compile) | 241 | 231 ms | 346 ms | 411 ms |
+| `paint` (kept layout, new scene from `WebPaint.patch`) | 2,741 | 11.0 ms | 15.8 ms | |
+| `same` (kept layout, the scene of the frame before) | 1,133 | 10.8 ms | 15.2 ms | |
+
+Frames 3 onward. No pointer repaints; no class for a style-only change (the cascade is part of
+the layout). Calls above 3 times the median CPU (33 ms): 243, that is the 241 layout calls and 2
+paint calls (35 ms). The layout calls are 59.0 s of the 103.2 s of CPU of the run. No
+presentation turn ran in any of them (3 turns, all at the start).
+
+Cause of the layout calls:
+
+- 228 of 241: an `opacity` value changed (211 together with `transform` values, 17 `opacity`
+  only). A `transform` of an SVG element is a paint slot (`WebPaint.animatedSlots`); an `opacity`
+  item stays in the layout key, so each new value is a new key and a full layout.
+- 13 of 241: no `opacity` change. An animated item was added or removed (an animation starts
+  after its delay, or ends with no fill), which changes the set of items in the key (read with op
+  `compositorValues` at the frame and at the frame before).
+
+Stretches of layout calls (animation time), by element:
+
+| Time | Layout calls | Element |
+|---|---|---|
+| 1.6 to 3.1 s | 89 | the four `.rip` ellipses (nodes 40, 43, 46, 49; `rip .8s`) |
+| 13.4 to 14.0 s | 34 | node 223, `g.f3fade` (opacity 1 to 0 after 67% of 20 s) |
+| 17.0 to 17.7 s | 10 | `g.drop2` and `g.wx` groups (nodes 339, 343, 365, 369), opacity steps |
+| 18.2 to 18.9 s | 32 | node 373, `text.sub` (`fadein .5s ease-out 18.2s`) |
+| 18.75 to 19.5 s | 5 | items added or removed |
+| 22.0 to 23.0 s | 60 | node 407, `p.hint`, an HTML paragraph (`hint 1s ease 22s`, opacity 0 to 0.4) |
+| single calls | 11 | at 6.9, 7.1, 8.1, 9.8, 14.4, 15.6, 21.2, 23.9, 27.0, 31.0 and 36.0 s |
+
+These match the slow seconds of the phone record (2 to 4 s, 12 to 15 s, 18 to 20 s). The
+`same` class costs as much as `paint` (10.8 against 11.0 ms median): `compositedFrame` and the
+retained compile run in both. The work that follows from this: an opacity paint slot for SVG
+elements (branch `wip/opacity-slot`), the class of an HTML element's opacity in the key
+(https://github.com/danbri/factoidal-core/issues/1385), and one key item for each node with a
+transform animation for the life of the snapshot.
+
 ## Next: evaluation on the GPU
 
 Not implemented. Owner question, 2026-12-03, verbatim: "Re animation is there anything you
@@ -374,6 +420,10 @@ python3 tools/ios/replay-frame-loop.py --lib $L --html PAGE --frames 60 --step 5
 python3 tools/ios/replay-frame-loop.py --compare MAIN_DIR NEW_DIR
 # the host's drawing rule; exit 1 when a tick it does not draw would show other values
 python3 tools/ios/replay-frame-loop.py --lib $L --html tools/ios/fixtures/css-finite-animation.html --frames 60 --step 50 --host-rule phone
+# the class of each render call (layout, paint, same), its CPU time and the properties that changed
+python3 tools/ios/replay-frame-loop.py --lib $L --html PAGE --points 402x778 --scale 3 --frames 4118 --step 17 --host-rule phone --frame-work
+# the GPU opacity nesting and the shader of each frame
+python3 tools/ios/replay-frame-loop.py --lib $L --html PAGE --points 201x437 --scale 1 --frames 240 --step 50 --nesting
 # budgets
 python3 tools/frame-budget.py gate --lib $L --ir labs/demos/foafnaut/.build/web-render/ir --instructions
 ```
