@@ -647,6 +647,8 @@ pub struct Gpu<'window> {
     frame_latency: u32,
     /// Compositor layers (iOS `-BubblePopLayers 1`): made at the first composite frame.
     pub layers: Option<layers::Compositor>,
+    /// The texture pool bound for the compositor (`set_texture_pool`); 0, no pool.
+    pool_budget: u64,
     /// The layer render plans from Lean, by their inputs (`layer_plan`).
     layer_plans: Vec<(LayerPlanKey, Plan)>,
 }
@@ -783,6 +785,17 @@ impl<'window> Gpu<'window> {
     /// scale 3). With 2: scale 3 35.8 frames per second (frame 24.8 ms, engine 14.3 ms,
     /// wait 13.0 ms); scale 2 49.8 frames per second (frame 16.5 ms, engine 9.5 ms,
     /// wait 4.8 ms). The iOS view host uses 2.
+    /// The bound of the pool of released raster textures, in bytes (0: no pool; at most
+    /// `layers::POOL_BUDGET_MAX_BYTES`), for the compositor now and the one made later.
+    #[allow(dead_code)] // called by the iOS view host only
+    pub fn set_texture_pool(&mut self, bytes: u64) -> u64 {
+        self.pool_budget = bytes.min(layers::POOL_BUDGET_MAX_BYTES);
+        if let Some(compositor) = self.layers.as_mut() {
+            compositor.set_pool_budget(self.pool_budget);
+        }
+        self.pool_budget
+    }
+
     #[allow(dead_code)] // called by the iOS view host only
     pub fn set_frame_latency(&mut self, latency: u32) -> bool {
         if !(1..=3).contains(&latency) {
@@ -860,6 +873,7 @@ impl<'window> Gpu<'window> {
             shader_test_result: None,
             frame_latency: 1,
             layers: None,
+            pool_budget: layers::POOL_BUDGET_BYTES,
             layer_plans: Vec::new(),
         })
     }
@@ -1090,7 +1104,9 @@ impl<'window> Gpu<'window> {
         let plan_start = Instant::now();
         if self.layers.is_none() {
             let timers = self.device.features().contains(wgpu::Features::TIMESTAMP_QUERY) && self.timer.is_some();
-            self.layers = Some(layers::Compositor::new(&self.device, &self.queue, timers));
+            let mut compositor = layers::Compositor::new(&self.device, &self.queue, timers);
+            compositor.set_pool_budget(self.pool_budget);
+            self.layers = Some(compositor);
         }
         let mut compositor = self.layers.take().expect("compositor made");
         let result = self.present_composite_with(engine, frame, &mut compositor, plan_start);
@@ -1184,6 +1200,14 @@ impl<'window> Gpu<'window> {
         self.queue.submit([finished]);
         self.last_timing.submit_ms = ms_since(submit_start);
         compositor.after_submit();
+        // After a frame that made rasters or dropped textures: let the device free the
+        // resources of finished work now, without a wait (wgpu frees a dropped texture
+        // only at a poll or a later submit).
+        if compositor.take_poll_wanted() {
+            if let Err(error) = self.device.poll(wgpu::PollType::Poll) {
+                eprintln!("layers: device poll after a raster batch failed: {error}");
+            }
+        }
         let present_start = Instant::now();
         texture.present();
         self.last_timing.present_ms = ms_since(present_start);
@@ -1868,6 +1892,8 @@ mod layers_run {
         commands: Option<Value>,
         animated: Option<Value>,
         first: bool,
+        /// Fields added to every render request (a page's `render` object in the page set).
+        extra: Value,
     }
 
     impl<'e> Driver<'e> {
@@ -1876,7 +1902,28 @@ mod layers_run {
             let start = session.call(html, &json!({"op": "scriptSession", "action": "start", "engine": "bubblepop",
                 "url": "about:blank", "width": size[0], "height": size[1], "zoomUnit": zoom}), size)?;
             Ok(Self { session, script: start["session"].clone(), commands: start.get("commands").cloned(),
-                      animated: None, first: true })
+                      animated: None, first: true, extra: json!({}) })
+        }
+
+        /// Takes the commands and the animated list of a turn reply.
+        fn take(&mut self, turn: &Value, full: bool) {
+            if turn["animated"].is_array() {
+                self.animated = Some(turn["animated"].clone());
+            }
+            if turn["commands"].is_array() && (turn["changed"] == Value::Bool(true) || full) {
+                self.commands = Some(turn["commands"].clone());
+            }
+        }
+
+        /// WebDriver input actions in a script turn (as the iOS host sends a touch).
+        fn actions(&mut self, actions: &Value, size: [u32; 2], zoom: u32) -> Result<()> {
+            let turn = self.session.call("", &json!({"op": "scriptSession", "action": "actions",
+                "session": self.script, "zoomUnit": zoom, "actions": actions}), size)?;
+            if let Some(message) = turn["error"].as_str() {
+                return Err(format!("actions turn refused: {message}").into());
+            }
+            self.take(&turn, false);
+            Ok(())
         }
 
         fn turn(&mut self, ms: u32, size: [u32; 2], zoom: u32) -> Result<()> {
@@ -1884,12 +1931,7 @@ mod layers_run {
             self.first = false;
             let turn = self.session.call("", &json!({"op": "scriptSession", "action": "presentation",
                 "session": self.script, "ms": ms, "zoomUnit": zoom, "full": full, "compositor": true}), size)?;
-            if turn["animated"].is_array() {
-                self.animated = Some(turn["animated"].clone());
-            }
-            if turn["commands"].is_array() && (turn["changed"] == Value::Bool(true) || full) {
-                self.commands = Some(turn["commands"].clone());
-            }
+            self.take(&turn, full);
             Ok(())
         }
 
@@ -1902,9 +1944,72 @@ mod layers_run {
             if let Some(commands) = &self.commands {
                 request["commands"] = commands.clone();
             }
+            if let Some(extra) = self.extra.as_object() {
+                for (key, value) in extra {
+                    request[key] = value.clone();
+                }
+            }
             request
         }
     }
+
+    /// One page of the gate: from the environment (one page) or from a page set file.
+    struct PageSpec {
+        name: String,
+        html_path: String,
+        points: String,
+        samples: Vec<u64>,
+        /// `(atMs, WebDriver actions)`: sent in a script turn before the frame of that time.
+        actions: Vec<(u64, Value)>,
+        /// Fields added to every render request, for example what a host sends when a
+        /// stylesheet fetch failed (`liberal`, `resources`, `resourceFailures`).
+        render: Value,
+    }
+
+    fn seconds(list: &str) -> Result<Vec<u64>> {
+        Ok(list.split(',').map(|s| s.trim().parse::<f64>().map(|x| (x * 1000.0).round() as u64))
+            .collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// The page set file (tools/ios/layers-gate-pages.json): a list of {name, html (from the
+    /// repository root), points ("WxH"), samples (seconds), actions ([{atMs, actions}],
+    /// optional), render (object, optional), note (text, not read)}.
+    fn page_set(path: &str) -> Result<Vec<PageSpec>> {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../..");
+        let list: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+        let mut pages = Vec::new();
+        for entry in list.as_array().ok_or("the page set is a list")? {
+            let text = |key: &str| -> Result<String> {
+                Ok(entry[key].as_str().ok_or_else(|| format!("page entry without {key}: {entry}"))?.to_string())
+            };
+            let samples = entry["samples"].as_array().ok_or("page entry without samples")?
+                .iter().map(|x| x.as_f64().map(|s| (s * 1000.0).round() as u64).ok_or("sample is a number"))
+                .collect::<std::result::Result<Vec<u64>, _>>()?;
+            let mut actions = Vec::new();
+            for item in entry["actions"].as_array().into_iter().flatten() {
+                actions.push((item["atMs"].as_u64().ok_or("action without atMs")?, item["actions"].clone()));
+            }
+            pages.push(PageSpec {
+                name: text("name")?,
+                html_path: format!("{root}/{}", text("html")?),
+                points: text("points")?,
+                samples,
+                actions,
+                render: entry.get("render").cloned().unwrap_or_else(|| json!({})),
+            });
+        }
+        if pages.is_empty() {
+            return Err("the page set is empty".into());
+        }
+        Ok(pages)
+    }
+
+    /// NO LAYERS check: the run with layers on may use at most the render calls of the run
+    /// with layers off, and at most this share more engine time, plus `NO_LAYERS_SLACK_MS`
+    /// (both runs share the machine, frame by frame; the margin is for timing noise, not
+    /// measured on a quiet machine).
+    const NO_LAYERS_TIME_MARGIN: f64 = 0.10;
+    const NO_LAYERS_SLACK_MS: f64 = 50.0;
 
     #[test]
     #[ignore = "needs FOAFNAUT_LAYERS_LIB (an engine library with compositor layers) and a GPU adapter"]
@@ -1916,18 +2021,64 @@ mod layers_run {
             eprintln!("layers_run: not run (set FOAFNAUT_LAYERS_LIB)");
             return Ok(());
         };
-        let html_path = env("FOAFNAUT_LAYERS_HTML").unwrap_or_else(|| {
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../tools/ios/pages/foafnaut-ident-cut-paper.html").into()
-        });
+        // FOAFNAUT_LAYERS_PAGE_SET: a page set file; FOAFNAUT_LAYERS_PAGES (names, comma
+        // separated) runs only those pages of it. Without it: one page from the environment.
+        let pages = match env("FOAFNAUT_LAYERS_PAGE_SET") {
+            Some(path) => {
+                let only: Vec<String> = env("FOAFNAUT_LAYERS_PAGES").unwrap_or_default()
+                    .split(',').filter(|s| !s.is_empty()).map(String::from).collect();
+                let pages: Vec<PageSpec> = page_set(&path)?.into_iter()
+                    .filter(|p| only.is_empty() || only.contains(&p.name)).collect();
+                if pages.is_empty() {
+                    return Err(format!("no page of {path} is named in FOAFNAUT_LAYERS_PAGES").into());
+                }
+                pages
+            }
+            None => vec![PageSpec {
+                name: "env".into(),
+                html_path: env("FOAFNAUT_LAYERS_HTML").unwrap_or_else(|| {
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../tools/ios/pages/foafnaut-ident-cut-paper.html").into()
+                }),
+                points: env("FOAFNAUT_LAYERS_POINTS").unwrap_or_else(|| "402x778".into()),
+                samples: seconds(&env("FOAFNAUT_LAYERS_SAMPLES").unwrap_or_else(|| "1.5,3,8,15,24,32".into()))?,
+                actions: Vec::new(),
+                render: json!({}),
+            }],
+        };
+        // Three outcomes, counted apart: pass, fail, no-layers (not a pass, not a failure).
+        let mut counts: BTreeMap<String, u64> = BTreeMap::new();
+        let mut failed = Vec::new();
+        for page in &pages {
+            let outcome = match run_page(&lib, page) {
+                Ok(outcome) => outcome,
+                Err(error) => json!({"page": page.name, "outcome": "fail", "why": error.to_string()}),
+            };
+            println!("{}", json!({"pageOutcome": outcome}));
+            let kind = outcome["outcome"].as_str().unwrap_or("fail").to_string();
+            if kind == "fail" {
+                failed.push(page.name.clone());
+            }
+            *counts.entry(kind).or_default() += 1;
+        }
+        println!("{}", json!({"pageSet": {"pass": counts.get("pass").copied().unwrap_or(0),
+            "fail": counts.get("fail").copied().unwrap_or(0),
+            "noLayers": counts.get("no-layers").copied().unwrap_or(0), "pages": pages.len(), "failed": failed}}));
+        if !failed.is_empty() {
+            return Err(format!("layers_run gate: {} of {} pages fail: {failed:?}", failed.len(), pages.len()).into());
+        }
+        Ok(())
+    }
+
+    /// One page: the composite run beside the plain reference. Answers the page's outcome
+    /// line, or an error for a failure that stops the run.
+    fn run_page(lib: &str, page: &PageSpec) -> Result<Value> {
+        let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+        let html_path = page.html_path.clone();
+        let points = page.points.clone();
+        let samples = page.samples.clone();
         let scale: f64 = env("FOAFNAUT_LAYERS_SCALE").unwrap_or_else(|| "3".into()).parse()?;
-        let points = env("FOAFNAUT_LAYERS_POINTS").unwrap_or_else(|| "402x778".into());
         let step: u32 = env("FOAFNAUT_LAYERS_STEP_MS").unwrap_or_else(|| "25".into()).parse()?;
-        let samples: Vec<u64> = env("FOAFNAUT_LAYERS_SAMPLES")
-            .unwrap_or_else(|| "1.5,3,8,15,24,32".into())
-            .split(',')
-            .map(|s| s.trim().parse::<f64>().map(|x| (x * 1000.0).round() as u64))
-            .collect::<std::result::Result<_, _>>()?;
-        let out = env("FOAFNAUT_LAYERS_OUT");
+        let out = env("FOAFNAUT_LAYERS_OUT").map(|dir| if page.name == "env" { dir } else { format!("{dir}/{}", page.name) });
         // FOAFNAUT_LAYERS_DUMP_AT: times in ms (multiples of the step) at which to print the
         // `layerCount` answer with `layerDump`
         let dump_at: Vec<u64> = env("FOAFNAUT_LAYERS_DUMP_AT").unwrap_or_default()
@@ -1969,9 +2120,15 @@ mod layers_run {
         });
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let engine = Engine::open(std::path::Path::new(&lib))?;
+        let engine = Engine::open(std::path::Path::new(lib))?;
         let mut layered = Driver::start(&engine, &html, size, zoom)?;
         let mut plain = Driver::start(&engine, &html, size, zoom)?;
+        layered.extra = page.render.clone();
+        plain.extra = page.render.clone();
+        // NO LAYERS check: render calls and engine time with layers on and off, over the frames
+        // whose layered reply was a `no-layers` fallback.
+        let (mut calls_on, mut calls_off, mut ms_on, mut ms_off) = (0u64, 0u64, 0f64, 0f64);
+        let (mut max_share, mut max_run) = (0f64, 0u64);
         let mut compositor = layers::Compositor::new(&device, &queue, timers);
         // FOAFNAUT_LAYERS_HOST_PAGE_BYTES: a host texture cap below the engine's (a test of the
         // refused-raster path, record 8.5: the host refuses rasters that the engine sends; the
@@ -1981,6 +2138,14 @@ mod layers_run {
             compositor.cache.set_page_budget(bytes.parse()?);
         }
         let expect_refused = env("FOAFNAUT_LAYERS_EXPECT_REFUSED").as_deref() == Some("1");
+        // Comparison runs: FOAFNAUT_LAYERS_POOL_MIB=N sets the texture pool bound (default 0,
+        // no pool: every raster makes a new texture); FOAFNAUT_LAYERS_POLL_EVERY=1 polls the
+        // device after every frame.
+        if let Some(mib) = env("FOAFNAUT_LAYERS_POOL_MIB") {
+            compositor.set_pool_budget(mib.parse::<u64>()? << 20);
+        }
+        let poll_every = env("FOAFNAUT_LAYERS_POLL_EVERY").as_deref() == Some("1");
+        let mut pooled_peak = 0u64;
         let (mut plain_redraws, mut refused_sent, mut composite_after_refused) = (0u64, 0u64, 0u64);
         let mut fallback: BTreeMap<String, u64> = BTreeMap::new();
         let (mut composite_frames, mut errors, mut drawn) = (0u64, Vec::<String>::new(), false);
@@ -2008,6 +2173,7 @@ mod layers_run {
             let c = device.get_internal_counters();
             json!({"rssKb": kb("VmRSS:"), "rssAnonKb": kb("RssAnon:"),
                    "cacheBytes": compositor.cache.bytes(), "cacheTextures": compositor.cache.have().len(),
+                   "poolBytes": compositor.pool.bytes(), "poolTextures": compositor.pool.len(),
                    "halTextures": c.hal.textures.read(), "halTextureMemory": c.hal.texture_memory.read(),
                    "halBuffers": c.hal.buffers.read(), "halBufferMemory": c.hal.buffer_memory.read(),
                    "halBindGroups": c.hal.bind_groups.read(), "halMemoryAllocations": c.hal.memory_allocations.read()})
@@ -2017,6 +2183,12 @@ mod layers_run {
         let mut pending: Option<u64> = None;
         let mut gate_failures: Vec<u64> = Vec::new();
         while t <= last || (pending.is_some() && t <= last + 5000) {
+            for (at, actions) in &page.actions {
+                if *at > t && *at <= t + u64::from(step) {
+                    layered.actions(actions, size, zoom)?;
+                    plain.actions(actions, size, zoom)?;
+                }
+            }
             layered.turn(step, size, zoom)?;
             plain.turn(step, size, zoom)?;
             t += u64::from(step);
@@ -2044,16 +2216,29 @@ mod layers_run {
                 let answer = layered.session.call(&html, &count, size)?;
                 println!("{}", json!({"dumpMs": t, "layerCount": answer}));
             }
+            let call_start = Instant::now();
             let packet = layered.session.call_bin(&html, &request, size)?;
+            let call_ms = ms_since(call_start);
             let (head, sections) = split(&packet)?;
             if let Some(message) = head["error"].as_str() {
                 return Err(format!("engine error at {t} ms: {message}").into());
             }
             if !layers::is_composite(&head) {
                 let reasons = layers::fallback_reasons(&head).unwrap_or_else(|| vec!["(no compositeFallback field)".into()]);
+                if reasons == ["no-layers"] {
+                    // the same frame from a host with layers off, for the NO LAYERS check
+                    let mut off = plain.request(t, zoom);
+                    off["compositeLayers"] = json!(0);
+                    let off_start = Instant::now();
+                    plain.session.call_bin(&html, &off, size)?;
+                    ms_off += ms_since(off_start);
+                    calls_off += 1;
+                    ms_on += call_ms;
+                    calls_on += 1;
+                }
                 if reasons.iter().any(|r| ["memory-constrained", "thermal", "texture-constrained"].contains(&r.as_str())) {
                     // the engine forgot all its rasters (record 8.6): free all textures
-                    compositor.cache.clear();
+                    compositor.forget_all();
                 }
                 for reason in reasons {
                     *by_part.entry(part_of(t)).or_default().entry(reason.clone()).or_default() += 1;
@@ -2097,7 +2282,11 @@ mod layers_run {
                     }
                     queue.submit([encoder.finish()]);
                     compositor.after_submit();
-                    device.poll(wgpu::PollType::Poll)?;
+                    // As the hosts do (`present_composite_with`); FOAFNAUT_LAYERS_POLL_EVERY=1
+                    // polls after every frame (the behaviour before the texture pool).
+                    if poll_every || compositor.take_poll_wanted() {
+                        device.poll(wgpu::PollType::Poll)?;
+                    }
                     Ok(true)
                 })();
                 match encoded {
@@ -2108,6 +2297,7 @@ mod layers_run {
                         }
                         *by_part.entry(part_of(t)).or_default().entry("composite".into()).or_default() += 1;
                         texture_peak = texture_peak.max(compositor.cache.bytes());
+                        pooled_peak = pooled_peak.max(compositor.cache.bytes() + compositor.pool.bytes());
                         drawn = now_drawn;
                         if compositor.stats.gpu_raster_ms >= 0.0 {
                             raster_ms.push(compositor.stats.gpu_raster_ms);
@@ -2155,6 +2345,8 @@ mod layers_run {
                     Some(reference) if drawn => {
                         let image = read(&device, &queue, &target);
                         let result = compare(&image, reference, size[0]);
+                        max_share = max_share.max(result["over16Share"].as_f64().unwrap_or(0.0));
+                        max_run = max_run.max(result["longestRun16"].as_u64().unwrap_or(0));
                         if result["gate"] != "pass" {
                             gate_failures.push(t);
                         }
@@ -2178,7 +2370,7 @@ mod layers_run {
             v.sort_by(|a, b| a.total_cmp(b));
             json!({"median": v[v.len() / 2], "max": v[v.len() - 1], "samples": v.len()})
         };
-        println!("{}", json!({
+        let mut summary = json!({
             "run": "layers", "adapter": format!("{} ({:?})", info.name, info.device_type), "scale": scale,
             "size": size, "stepMs": step, "untilMs": t, "frames": t / u64::from(step),
             "compositeFrames": composite_frames, "compositeSameFrames": stats.composite_same_frames,
@@ -2186,12 +2378,22 @@ mod layers_run {
             "rastersMade": stats.rasters_made, "rasterPx": stats.raster_px, "textureBytes": stats.texture_bytes,
             "textureBytesHeld": compositor.cache.bytes(), "textureBytesPeak": texture_peak, "byPart": by_part,
             "evictions": compositor.cache.evictions(),
+            "texturesCreated": stats.textures_created, "poolReuses": stats.pool_reuses,
+            "poolBytesHeld": compositor.pool.bytes(), "poolDropped": compositor.pool.dropped(),
+            "heldAndPooledBytesPeak": pooled_peak, "poolMiB": compositor.pool.budget() >> 20, "pollEvery": poll_every,
             "compositeOps": stats.composite_ops, "compositeOpsMax": stats.composite_ops_max,
             "gpuRasterMs": median(&mut raster_ms), "gpuCompositeMs": median(&mut composite_ms),
             "gpuTimers": timers, "compositeErrors": errors, "pictureGateFailures": gate_failures,
             "pictureGateUnmatched": pending, "plainRedraws": plain_redraws, "refusedSent": refused_sent,
             "compositeAfterRefused": composite_after_refused, "layersOn": layers_on,
-        }));
+        });
+        summary["page"] = json!(page.name);
+        summary["noLayersCheck"] =
+            json!({"callsOn": calls_on, "callsOff": calls_off, "engineMsOn": ms_on, "engineMsOff": ms_off});
+        println!("{summary}");
+        let mut outcome = json!({"page": page.name, "compositeFrames": composite_frames,
+            "fallbackReasons": summary["fallbackReasons"], "maxOver16Share": max_share, "maxRun16": max_run,
+            "callsOn": calls_on, "callsOff": calls_off, "engineMsOn": ms_on, "engineMsOff": ms_off});
         if expect_refused {
             // every refused frame drawn plain, compositeRefused sent for it, layers still on and
             // composite frames after the first refusal
@@ -2200,13 +2402,30 @@ mod layers_run {
                 return Err(format!("refused-raster path: errors {}, plain redraws {plain_redraws}, refused sent \
                                     {refused_sent}, composite after {composite_after_refused}", errors.len()).into());
             }
-            return Ok(());
+            outcome["outcome"] = json!("pass");
+            return Ok(outcome);
+        }
+        let only_no_layers = !fallback.is_empty() && fallback.keys().all(|reason| reason == "no-layers");
+        if composite_frames == 0 && errors.is_empty() && only_no_layers {
+            // NO LAYERS: every frame plain; layers on must cost no more than layers off.
+            let limit = ms_off * (1.0 + NO_LAYERS_TIME_MARGIN) + NO_LAYERS_SLACK_MS;
+            if calls_on > calls_off || ms_on > limit {
+                outcome["outcome"] = json!("fail");
+                outcome["why"] = json!(format!("no layers, but layers on cost more: {calls_on} against {calls_off} \
+                    render calls, {ms_on:.0} against {ms_off:.0} ms (limit {limit:.0} ms)"));
+            } else {
+                outcome["outcome"] = json!("no-layers");
+            }
+            return Ok(outcome);
         }
         if !gate_failures.is_empty() || pending.is_some() || !errors.is_empty() {
-            return Err(format!("layers_run gate: picture failures at {gate_failures:?} ms, sample with no composite \
-                                frame {pending:?}, composite errors {}", errors.len()).into());
+            outcome["outcome"] = json!("fail");
+            outcome["why"] = json!(format!("picture failures at {gate_failures:?} ms, sample with no composite \
+                                frame {pending:?}, composite errors {}", errors.len()));
+            return Ok(outcome);
         }
-        Ok(())
+        outcome["outcome"] = json!("pass");
+        Ok(outcome)
     }
 
     fn dict_cpu(mut request: Value) -> Value {

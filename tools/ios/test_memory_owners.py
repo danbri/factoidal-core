@@ -67,10 +67,31 @@ count = int(re.search(r"LAYER_STAT_VALUES: usize = (\d+)", layers).group(1))
 check(f"the view reads the {count} layer values of layers.rs", f"kLayerStats = {count}," in view)
 order = re.search(r"/// In this order: (.*?)\n    pub fn values", layers, re.S).group(1)
 names = [n.strip(" .\n/") for n in order.replace("///", "").split(",")]
-for key, field in (("kLayerTexturesCreated", "texturesCreated"), ("kLayerPoolReuses", "poolReuses"),
-                   ("kLayerPoolBytes", "poolBytes")):
+for key, field, record in (("kLayerTexturesCreated", "texturesCreated", "texturesNew"),
+                           ("kLayerPoolReuses", "poolReuses", "poolReuses"),
+                           ("kLayerPoolBytes", "poolBytes", "poolMb")):
     at = int(re.search(key + r" = (\d+)", view).group(1))
-    check(f"{key} = {at} is {field} in layers.rs", names[at] == field and f'fields[@"{field}"]' in view)
+    check(f"{key} = {at} is {field} in layers.rs, record field {record}",
+          names[at] == field and f'fields[@"{record}"]' in view)
+check("-BubblePopTexturePoolMiB is read from the launch arguments and goes to bpk_view_set_texture_pool",
+      '@"BubblePopTexturePoolMiB"' in view and "bpk_view_set_texture_pool(_host" in view)
+check("the pool is off by default (layers.rs POOL_BUDGET_BYTES = 0)",
+      re.search(r"pub const POOL_BUDGET_BYTES: u64 = 0;", layers) is not None)
+
+sys.path.insert(0, HERE)
+import phone_lib  # noqa: E402
+
+plan = {name: args for name, _, args, _ in phone_lib.parse_run_list(os.path.join(HERE, "perf", "build-10-runs.txt"))}
+check("the build 10 run list: the default run has -BubblePopMemoryOwners 1",
+      plan.get("b10-default") == ["-BubblePopMemoryOwners", "1"])
+check("the build 10 run list: the pool run has a 16 MiB pool and frame stats",
+      "-BubblePopTexturePoolMiB" in plan.get("b10-pool16", [])
+      and plan["b10-pool16"][plan["b10-pool16"].index("-BubblePopTexturePoolMiB") + 1] == "16"
+      and "-BubblePopFrameStats" in plan["b10-pool16"])
+plan_text = open(os.path.join(HERE, "perf", "build-10-runs.txt"), encoding="utf-8").read()
+groups = set(re.findall(r'return @"(\w+)"', header))
+check(f"the run list says what each owner group means ({', '.join(sorted(groups))})",
+      all(f"#     {g}" in plan_text for g in groups) and "unmappedMb" in plan_text)
 
 if platform.system() == "Darwin":
     with tempfile.TemporaryDirectory() as tmp:

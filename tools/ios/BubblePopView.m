@@ -53,6 +53,7 @@ extern size_t bpk_view_frame_class(const ViewHost *, uint8_t *, size_t);
 // none), compositeErrors. layer_fallback_reasons: the reason counts as a JSON object text.
 // bpk_view_render answers 2 for a compositeSame reply: no submit, the shown image stays.
 extern int32_t bpk_view_set_layers(ViewHost *, uint32_t);
+extern int32_t bpk_view_set_texture_pool(ViewHost *, uint32_t);
 extern uint32_t bpk_view_layer_stats(const ViewHost *, double *, uint32_t);
 extern size_t bpk_view_layer_fallback_reasons(const ViewHost *, uint8_t *, size_t);
 // The device state of layerLimits (record 8.6 of the layers record): os_proc_available_memory(), a
@@ -218,6 +219,13 @@ enum { kLayerStats = 14, kLayerComposite = 0, kLayerSame = 1, kLayerFallback = 2
 // of footprintMb that no region holds (mostly GPU memory). Off by default: the walk reads every
 // region of the task once for each record.
 static NSString *const kMemoryOwnersKey = @"BubblePopMemoryOwners";
+
+// The launch argument -BubblePopTexturePoolMiB N: the bound of the pool of released layer
+// textures, 0 to 64 MiB (bpk_view_set_texture_pool). 0, the default, is no pool: every raster
+// makes a new texture. Off by default for build 10 (coordinator's decision): the gain on the
+// phone GPU is not measured and the pool holds memory. Records give texturesNew, poolReuses
+// and poolMb, so that one run with the option and one without compare raster time and footprint.
+static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
 
 @implementation BubblePopView {
     ViewHost *_host;
@@ -449,6 +457,12 @@ static void prepareAudio(void) {
         (long)requested, _layers && used == 1 ? 1 : 0, _layers ? "layers" : "plain", why);
     fflush(stderr);
     if (!_layers) return;
+    id pool = [NSUserDefaults.standardUserDefaults volatileDomainForName:NSArgumentDomain][kTexturePoolKey];
+    if (pool) {
+        NSInteger asked = [pool respondsToSelector:@selector(integerValue)] ? [pool integerValue] : -1;
+        int32_t usedMiB = asked >= 0 && asked <= 64 ? bpk_view_set_texture_pool(_host, (uint32_t)asked) : -2;
+        fprintf(stderr, "{\"bubblepopTexturePool\":{\"askedMiB\":%ld,\"usedMiB\":%d}}\n", (long)asked, usedMiB);
+    }
     for (int i = 0; i < kLayerStats; i++) _layerNow[i] = _layerBase[i] = 0;
     _layerNow[kLayerGpuRaster] = _layerNow[kLayerGpuComposite] = -1;
     _layerReasonsBase = @{};
@@ -1219,8 +1233,8 @@ static double layerDelta(const double *now, const double *base, int index) {
 /// (counts in the period); fallbackReasons (counts by reason in the period, only when there are
 /// some); textureBytes (held at the end of the period) and textureBytesPeak; compositeOpsMean (ops
 /// for each composite frame) and compositeOpsMax; gpuRasterMs and gpuCompositeMs (the last GPU
-/// timer sample, -1 for none); texturesCreated and poolReuses (counts in the period: raster
-/// textures made new, and taken from the texture pool) and poolBytes (held by the pool at the end).
+/// timer sample, -1 for none); texturesNew and poolReuses (counts in the period: raster
+/// textures made new, and taken from the texture pool) and poolMb (held by the pool at the end).
 - (void)addLayersTo:(NSMutableDictionary *)fields {
     if (!_layers) return;
     const double *now = _layerNow, *base = _layerBase;
@@ -1238,9 +1252,9 @@ static double layerDelta(const double *now, const double *base, int index) {
     fields[@"compositeOpsMax"] = @(_layerOpsMax);
     fields[@"gpuRasterMs"] = @(round(now[kLayerGpuRaster] * 1000.0) / 1000.0);
     fields[@"gpuCompositeMs"] = @(round(now[kLayerGpuComposite] * 1000.0) / 1000.0);
-    fields[@"texturesCreated"] = @(layerDelta(now, base, kLayerTexturesCreated));
+    fields[@"texturesNew"] = @(layerDelta(now, base, kLayerTexturesCreated));
     fields[@"poolReuses"] = @(layerDelta(now, base, kLayerPoolReuses));
-    fields[@"poolBytes"] = @(now[kLayerPoolBytes]);
+    fields[@"poolMb"] = @(round(now[kLayerPoolBytes] / 104857.6) / 10.0);
     NSDictionary<NSString *, NSNumber *> *reasons = [self layerReasons];
     NSMutableDictionary *changed = [NSMutableDictionary dictionary];
     for (NSString *reason in reasons) {

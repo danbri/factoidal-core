@@ -84,6 +84,8 @@ struct ViewHost {
     shader_test: Option<gpu::ShaderTest>,
     /// `desired_maximum_frame_latency` of the surface (`bpk_view_set_frame_latency`).
     frame_latency: u32,
+    /// The texture pool bound in MiB (`bpk_view_set_texture_pool`); 0, no pool.
+    texture_pool_mib: u32,
     /// `nextZoomUnit` of the last render reply (the zoom unit the engine gives for the next
     /// frame while the request has `animationZoomUnit`); 0 when the reply had none.
     next_zoom_unit: u32,
@@ -194,6 +196,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         timing: [0.0; TIMING_VALUES],
         shader_test: None,
         frame_latency: IOS_FRAME_LATENCY,
+        texture_pool_mib: 0,
         next_zoom_unit: 0,
         frame_class: Vec::new(),
         layers: false,
@@ -375,7 +378,9 @@ unsafe fn render_frame(
         let surface = unsafe {
             instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer))?
         };
-        view.gpu = Some(gpu::Gpu::from_surface(instance, surface)?);
+        let mut gpu = gpu::Gpu::from_surface(instance, surface)?;
+        gpu.set_texture_pool(u64::from(view.texture_pool_mib) << 20);
+        view.gpu = Some(gpu);
     }
     let refused = view.gpu.as_mut().and_then(|gpu| gpu.layers.as_mut()).and_then(|c| c.take_refused());
     let rewritten = layer_request(view, request, RequestKind::Render, refused.as_deref())?;
@@ -729,6 +734,18 @@ unsafe extern "C" fn bpk_view_set_layers(view: &mut ViewHost, on: u32) -> i32 {
         }
     }
     1
+}
+
+/// The bound of the texture pool of the compositor, in MiB (`-BubblePopTexturePoolMiB N`;
+/// 0, the default, is no pool; at most 64), for the GPU now or the one made at the first
+/// frame. Answers the bound used, in MiB.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_texture_pool(view: &mut ViewHost, mib: u32) -> i32 {
+    view.texture_pool_mib = mib.min((layers::POOL_BUDGET_MAX_BYTES >> 20) as u32);
+    if let Some(gpu) = view.gpu.as_mut() {
+        gpu.set_texture_pool(u64::from(view.texture_pool_mib) << 20);
+    }
+    view.texture_pool_mib as i32
 }
 
 /// The device state for `layerLimits` of the requests that follow (record 8.6):

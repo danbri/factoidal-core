@@ -46,12 +46,16 @@ pub const PAGE_BUDGET_BYTES: u64 = 256 << 20;
 pub const LAYER_BUDGET_BYTES: u64 = 16 << 20;
 /// Bytes for each texel of a raster (`rgba8unorm`, open decision 1).
 pub const TEXEL_BYTES: u64 = 4;
-/// The byte bound of the pool of released raster textures (`TexturePool`). The pool is
-/// also bounded by the room that the page cap leaves after the held textures, so held
-/// and pooled textures together stay at or under `PAGE_BUDGET_BYTES`. 64 MiB is a first
-/// value (a quarter of the page cap), not an owner decision; the layers run reports pool
-/// reuses against texture creations, which show whether it is large enough.
-pub const POOL_BUDGET_BYTES: u64 = 64 << 20;
+/// The default byte bound of the pool of released raster textures (`TexturePool`): 0, no
+/// pool. A host turns it on with `Compositor::set_pool_budget` (iOS:
+/// `-BubblePopTexturePoolMiB N`). Coordinator's decision for phone build 10: off by default,
+/// because on lavapipe (ident page, scale 3) a 64 MiB pool took 365 of 690 rasters from the
+/// pool but held 48.5 MB more at the end, and the cost of a new texture on the phone GPU is
+/// not measured. The pool is also bounded by the room that the page cap leaves after the
+/// held textures, so held and pooled textures together stay at or under `PAGE_BUDGET_BYTES`.
+pub const POOL_BUDGET_BYTES: u64 = 0;
+/// The largest pool bound that a host may set (a quarter of the page cap).
+pub const POOL_BUDGET_MAX_BYTES: u64 = 64 << 20;
 /// The format of every raster texture (contract 9.4).
 pub const LAYER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Words of one composite op record (contract 9.6).
@@ -388,6 +392,12 @@ impl<T, K: PartialEq> TexturePool<T, K> {
 
     pub fn budget(&self) -> u64 {
         self.budget
+    }
+
+    /// Sets the bound and drops the oldest values above it; answers the count dropped.
+    pub fn set_budget(&mut self, budget: u64) -> u64 {
+        self.budget = budget;
+        self.trim(budget)
     }
 
     /// The number of values dropped since the pool was made.
@@ -913,6 +923,15 @@ impl Compositor {
         self.poll_wanted = true;
         self.stats.texture_bytes = 0;
         self.stats.pool_bytes = 0;
+    }
+
+    /// Sets the pool bound, at most `POOL_BUDGET_MAX_BYTES` (0: no pool). Textures above
+    /// the new bound are dropped at once.
+    pub fn set_pool_budget(&mut self, bytes: u64) {
+        if self.pool.set_budget(bytes.min(POOL_BUDGET_MAX_BYTES)) > 0 {
+            self.poll_wanted = true;
+        }
+        self.stats.pool_bytes = self.pool.bytes();
     }
 
     /// Drops the pooled textures only (a memory warning of the platform). Held textures
@@ -1488,8 +1507,22 @@ mod cache_tests {
     }
 
     #[test]
-    fn the_pool_bound_is_under_the_page_cap() {
-        assert!(POOL_BUDGET_BYTES < PAGE_BUDGET_BYTES);
+    fn the_pool_is_off_by_default_and_its_bound_is_under_the_page_cap() {
+        assert_eq!(POOL_BUDGET_BYTES, 0);
+        assert!(POOL_BUDGET_MAX_BYTES < PAGE_BUDGET_BYTES);
+    }
+
+    #[test]
+    fn a_lower_bound_drops_the_oldest_at_once() {
+        let mut pool: TexturePool<u32, u8> = TexturePool::new(10_000);
+        pool.put(10, 10, 0, 1);
+        pool.put(10, 10, 0, 2);
+        assert_eq!(pool.set_budget(400), 1);
+        assert_eq!((pool.bytes(), pool.budget()), (400, 400));
+        assert_eq!(pool.take(10, 10, &0), Some(2));
+        assert_eq!(pool.set_budget(0), 0);
+        pool.put(10, 10, 0, 3);
+        assert_eq!((pool.len(), pool.bytes()), (0, 0));
     }
 
     #[test]
@@ -1953,6 +1986,7 @@ struct Params { rows: array<f32> };
     fn a_raster_made_again_reuses_a_pooled_texture() {
         let (device, queue, _) = device();
         let mut compositor = Compositor::new(&device, &queue, false);
+        compositor.set_pool_budget(POOL_BUDGET_MAX_BYTES);
         let first = frame_with(op_record(5, [1.0, 0.0, 0.0, 1.0, 4.0, 2.0], 1.0, None, 0));
         let out = target(&device, [first.width, first.height]);
         let view = out.create_view(&wgpu::TextureViewDescriptor::default());

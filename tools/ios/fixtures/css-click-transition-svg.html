@@ -1,0 +1,23 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>One CSS transition started by a click (SVG)</title>
+<!-- Generality check of the CSS compositor (docs/designissues/2026-12-03-css-compositor.md,
+section "Generality"): a click toggles a class on an SVG circle; `transform` and `opacity` go
+over 300 ms. The script listens for click only, not for transition events. -->
+<style>
+html,body{margin:0;background:#f4efe6}
+svg{display:block}
+#t{transition:transform 300ms ease-out,opacity 300ms ease-out}
+#t.moved{transform:translate(200px,0px);opacity:0.4}
+</style></head><body>
+<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="400" height="300" fill="#e8e0d0"/>
+<circle id="t" cx="80" cy="150" r="50" fill="#7a4fc2"/>
+<text x="200" y="280" text-anchor="middle" font-size="20" fill="#333">click</text>
+</svg>
+<script>
+// A click anywhere toggles the class: the style change starts the transitions.
+document.addEventListener('click', function () {
+  document.getElementById('t').classList.toggle('moved');
+});
+</script>
+</body></html>
