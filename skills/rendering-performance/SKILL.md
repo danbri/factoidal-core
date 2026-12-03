@@ -112,11 +112,31 @@ python3 tools/ios/replay-frame-loop.py --lib LIB --html PAGE --points 402x778 --
 | Same pixels before and after | `replay-frame-loop.py --replay REC --out DIR` with both libraries, then `--compare DIR1 DIR2` | a speed change that changes the picture |
 | Tests and pages | `python3 tools/foafnaut-ab.py gate BASE BRANCH` ([`foafnaut`](../foafnaut/SKILL.md), "A/B gate") | lost reftests, changed real pages |
 
-The gate that runs these checks against budgets kept in the repository is `tools/frame-budget.py` (budgets
-`tools/frame-budget/budgets.json`; a known shortfall is an expected failure that names issue 1381, and the
-gate fails when such a check starts to pass until its entry is removed). It is on branch
-`wip/frame-budget-gate` and not on `main` yet: https://github.com/danbri/factoidal-core/issues/1381, item 4.
-Until it lands, run the table by hand and put the numbers in the pull request.
+The gate runs these checks against budgets kept in the repository (`tools/frame-budget/budgets.json`, pages
+in `tools/frame-budget/pages.json`):
+
+```sh
+python3 tools/frame-budget.py gate --lib LIB --ir labs/demos/foafnaut/.build/web-render/ir                  # counts: about 1 minute
+python3 tools/frame-budget.py gate --lib LIB --ir labs/demos/foafnaut/.build/web-render/ir --instructions   # with callgrind: about 4 minutes
+python3 tools/frame-budget.py measure --lib LIB --instructions --out A.json    # then: compare A.json B.json
+python3 tools/frame-budget.py ratchet --lib LIB --instructions --ir DIR        # after a fix: new budgets (add --write)
+python3 tools/test_frame_budget.py                                            # the tool's own tests, no engine
+```
+
+Each line is `PASS`, `FAIL`, `XFAIL`, `STALE` or `NOT RUN`. A known shortfall is `XFAIL` with the issue that
+tracks it; when the value reaches its target the line is `STALE` and the gate fails until `ratchet --write`
+removes the entry and lowers `max` (rule 5). A check that could not run is `NOT RUN`, never a pass;
+`--require-all` makes that a failure. Gated: scene bytes and rows at the worst frame, rows of primitives that
+paint nothing (opacity 0) or are off the canvas, items in a tile, script turns in a frame, instructions for
+each render call, for the same request sent again, and for a script turn, and the count of conversion and
+literal sites in the generated C. Shown, not gated: the share of each watched runtime function, and times.
+`python3 tools/foafnaut-ab.py frames BASE BRANCH` compares two commits; `gate` there runs it after `pages`.
+
+State on `main`, 2026-12-03 (ident page, library of `main` d18300106): 23 checks, 6 pass, 17 expected
+failures that name https://github.com/danbri/factoidal-core/issues/1381. Add a page to `pages.json` when a
+new kind of content matters (text page, canvas page, scroll). Not done: no build of
+`danbri/factoidal-builds` runs the gate yet, and the `foafnaut-ab.py gate` path with it has not been run end
+to end (issue 1381, item 13).
 
 Profile method that works here: callgrind with `--instr-atstart=no`, warm-up calls, then `callgrind_control
 -i on PID`, the measured calls, `callgrind_control -d PID`. `--toggle-collect=FUNCTION` collects nothing when
@@ -167,8 +187,10 @@ instructions for each render call. Say which numbers are from Linux and which fr
 3. The script ran a turn for every frame of a CSS animation: 89 ms for each frame, of which 39% matched
    keyframe text against the CSS grammar again.
 4. The phone host did not ask for the kept compile, so each frame compiled the whole scene.
-5. `Primitive.tileListing` clamps tile indices: a primitive off the canvas is listed in the tiles at the
-   edge, and the shader tests it there.
+5. A claim from the read of one function was wrong: "`Primitive.tileListing` clamps tile indices, so the
+   shader tests an off-canvas primitive in the edge tiles". Measured: 0 of the 53, 31 and 40 off-canvas
+   primitives of three frames were in any tile; a clip had cut their box to nothing. The clamp exists; the
+   case did not occur. A count from the decoded packet settled it in a minute.
 6. The phone's "render ms" was the engine call plus the wait for the drawable.
 7. The phone build used lower optimisation levels than the build that was profiled.
 8. A profile with `--toggle-collect` through `ctypes` reported 0 instructions; a count from a small debugger

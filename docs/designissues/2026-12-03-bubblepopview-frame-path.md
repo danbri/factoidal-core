@@ -110,8 +110,14 @@ screen and have opacity 0.
 - The engine has a cull (`WebPaint.cull`), but it only replaces an off-canvas quadratic or
   cubic segment by a line. It does not handle arcs, a primitive that is wholly off the canvas,
   or a primitive with opacity 0.
-- An off-canvas primitive is also listed in the tiles at the edge of the grid
-  (`Primitive.tileListing` clamps the tile index), so the shader tests it there.
+- Tile listing of an off-canvas primitive. `Primitive.tileListing` does not test the canvas: it
+  clamps the tile index, so a primitive with no clip that is off the canvas would be listed in
+  the tiles at the edge. On this page that does not happen: at requests 0, 150 and 210 the
+  off-canvas primitives (53, 31 and 40 of 90) are listed in no tile, because a clip cuts their
+  paint box to nothing (measured by the frame budget tool, 2026-12-03). The first version of
+  this record said that the shader tests them at the edge; that came from the read of
+  `tileIndex` alone and was wrong for this page. Their cost is the compile and the scene rows,
+  not the shader.
 - With more than 65,536 rows the shader takes 4 samples on edge pixels in place of 16
   (`pixelSampleRefineRowLimit`). So the invisible ellipses also lower the edge quality of the
   zoom frames.
