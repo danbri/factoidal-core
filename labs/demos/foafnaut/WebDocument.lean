@@ -5002,7 +5002,7 @@ def layerCountAnswer (laid : Laid) (request slotRequest : JSON.Json) (slotValues
 def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Json)
     (values : Std.TreeMap Nat (Rendering.Transform × Option Float)) (marks : Bool) (width height : Nat) :
     WebLayers.Outcome × WebLayers.State :=
-  let have := match request.field? "compositeHave" with
+  let hostHas := match request.field? "compositeHave" with
     | some (.array xs) => xs.filterMap fun x => match x with
       | .number n => n.toNat?
       | _ => none
@@ -5016,7 +5016,7 @@ def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Js
       | _ => 16384
     | _ => 16384
   WebLayers.frameOf st {scene := laid.scene, plan := laid.paint, values, serial := laid.serial, width, height,
-    deviceScale := Float.ofNat (zoomUnit request) / 100, have, shaders, maxDim, marks,
+    deviceScale := Float.ofNat (zoomUnit request) / 100, hostHas, shaders, maxDim, marks,
     cpu := request.field? "compositeCpu" == some (.bool true)}
 
 /-- A fallback frame of a host that asked for composite frames: today's packet with

@@ -110,7 +110,7 @@ structure Input where
   height : Nat
   /-- Device pixels per CSS pixel (`zoomUnit / 100`). -/
   deviceScale : Float
-  have : List Nat := []
+  hostHas : List Nat := []
   shaders : Nat := 0
   maxDim : Nat := 16384
   marks : Bool := false
@@ -251,7 +251,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
   if plan.clips.any (·.kind == .general) then reasons := reasons ++ ["clip-not-axis-aligned"]
   if !reasons.isEmpty then return (.fallback reasons, st)
   -- the rasters of the frame
-  let have := input.have
+  let hostHas := input.hostHas
   let mut nextId := st.nextId
   let mut planned : Array Planned := #[]
   let mut aboveCap := false
@@ -264,7 +264,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
     let scissor := scissorOf lt plan input.width input.height op.layer
     if scissor.any (fun (a,b,c,d) => a ≥ c || b ≥ d) then continue
     let held := st.held.find? fun r => r.serial == input.serial && r.layer == op.layer && r.slice == op.start &&
-      have.contains r.id && valid {key := default, scale := r.scale, full := false, region := r.region} op.matrix needed
+      hostHas.contains r.id && valid {key := default, scale := r.scale, full := false, region := r.region} op.matrix needed
     match held with
     | some r => planned := planned.push ⟨r, false, textureToTarget r op.matrix, op.opacity, scissor⟩
     | none =>
@@ -272,14 +272,16 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
       let step := scaleStep input.deviceScale (scaleOf op.matrix)
       let scale := stepScale input.deviceScale step
       let (rw, rh) := rasterSize (region.2.2.1 - region.1) (region.2.2.2 - region.2.1) scale
-      let r : Raster := {id := nextId, serial := input.serial, layer := op.layer, slice := op.start, step, scale,
-        region, width := rw + 2, height := rh + 2, grouped := false}
+      let r : WebLayers.Raster := { id := nextId, serial := input.serial, layer := op.layer,
+                                    slice := op.start, step := step, scale := scale, region := region,
+                                    width := rw + 2, height := rh + 2, grouped := false }
       nextId := nextId + 1
       if r.width > input.maxDim || r.height > input.maxDim || r.bytes > layerCap then aboveCap := true
       planned := planned.push ⟨r, true, textureToTarget r op.matrix, op.opacity, scissor⟩
   let used := planned.toList.map (·.raster)
   let usedIds := used.map (·.id)
-  let total := (used.eraseDups (BEq := ⟨fun a b => a.id == b.id⟩)).foldl (fun n r => n + r.bytes) 0
+  let total := (used.foldl (fun (acc : List Nat × Nat) r =>
+    if acc.1.contains r.id then acc else (r.id :: acc.1, acc.2 + r.bytes)) ([], 0)).2
   if aboveCap || total > pageCap then return (.fallback ["raster-above-cap"], st)
   -- the sub-scenes of the new rasters
   let mut sections : Array ByteArray := #[]
