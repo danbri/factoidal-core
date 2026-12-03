@@ -7,10 +7,18 @@
 
 The parser cases always run. With --lib, the host's frame loop runs on the native engine library
 in page time (25 ms steps, no wall clock), on tools/ios/pages/foafnaut-ident-sound-noconv.html,
-with the text "201,389@22000;60,300>340,480@30000+600": a tap at 22 s (after the 20 s story: the
-picture plays again) and a drag at 30 s (the eyes follow the pointer). Each touch event is the
+with the text "60,300>340,480@21000+600;201,389@24000": a drag at 21 s (after the 20 s story: the
+eyes follow the pointer) and a tap at 24 s (the picture plays again). Each touch event is the
 host's actions turn (`pointer:phase:at:` of BubblePopView.m). The checks: no touch turn answers an
-error; a turn after the tap changes the page; a move turn of the drag changes the page.
+error; a move turn of the drag changes the page; a turn after the tap changes the page.
+
+The drag comes before the tap. The page's `pointermove` listener does nothing until 20 s after
+the story starts (`Date.now() - t0 < story`), and a tap starts the story again (`restart` sets
+`t0`). Until 2026-12-03 the text was "201,389@22000;60,300>340,480@30000+600": the tap at 22 s
+started the story again, so at 30 s the listener returned with no change and the drag check failed
+on every library (v9 to build 9: 37 moves, 0 changed). With no tap, or with the drag at 43 s
+(after the second story), all 37 moves changed the page: the engine was right and the text was
+wrong.
 The session is not freed (https://github.com/danbri/factoidal-core/issues/1384: op audioEnd and
 web_session_free do not return with a running audio task), so the run ends with os._exit.
 Prints "N pass, M fail (out of T)" and exits 1 on a failure.
@@ -26,7 +34,7 @@ sys.path.insert(0, HERE)
 import touch_script  # noqa: E402
 
 RESULTS = []
-SPEC = "201,389@22000;60,300>340,480@30000+600"
+SPEC = "60,300>340,480@21000+600;201,389@24000"
 
 
 def check(name, ok, detail=""):
@@ -146,7 +154,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--lib")
     ap.add_argument("--html", default=os.path.join(HERE, "pages", "foafnaut-ident-sound-noconv.html"))
-    ap.add_argument("--seconds", type=float, default=31.5)
+    ap.add_argument("--seconds", type=float, default=25.5)
     ap.add_argument("--step", type=int, default=25)
     args = ap.parse_args()
     parser_cases()
@@ -161,11 +169,11 @@ def main():
         check("every scripted touch event was sent (%d events)" % len(touches),
               len(touches) == len(touch_script.parse(SPEC)[0]), str(len(touches)))
         check("no touch turn answers an error", not errors, json.dumps(errors[:3]))
-        tap = [t for t in touches if t["at"] in (22000, 22080)]
-        check("the tap at 22 s changes the page (in its turns or a presentation turn after it)",
-              any(t["changed"] is True or t.get("after") is not None for t in tap), json.dumps(tap))
-        check("a move of the drag at 30 s changes the page (the eyes follow the pointer)",
+        check("a move of the drag at 21 s changes the page (the eyes follow the pointer)",
               any(t["changed"] is True for t in moves), "no move turn says changed")
+        tap = [t for t in touches if t["at"] in (24000, 24080)]
+        check("the tap at 24 s changes the page (in its turns or a presentation turn after it)",
+              any(t["changed"] is True or t.get("after") is not None for t in tap), json.dumps(tap))
     n_fail = RESULTS.count(False)
     print("%d pass, %d fail (out of %d)" % (RESULTS.count(True), n_fail, len(RESULTS)))
     sys.stdout.flush()
