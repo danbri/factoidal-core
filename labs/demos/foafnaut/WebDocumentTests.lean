@@ -1262,9 +1262,11 @@ private def statsRequest := "{\"op\":\"render\",\"url\":\"https://e.test/p/\",\"
   let field := fun (a : String) (f : String) => (JSON.parseJson? a).bind (·.field? f)
   match first.2, second.2, other.2, plain.2 with
   | .ok a, .ok b, .ok d, .ok c =>
-    field a "frameClass" == some (.string "layout") && field a "layoutWhy" == some (.string "firstFrame") &&
-    field b "frameClass" == some (.string "same") && field b "layoutWhy" == none &&
-    field d "frameClass" == some (.string "layout") && field d "layoutWhy" == some (.string "documentChanged") &&
+    -- `frameClass` is the object of counts of `frameClassJson`
+    let count := fun (x : String) (k : String) => ((field x "frameClass").bind (·.field? k)).map (·.toString)
+    count a "layout" == some "1" && field a "layoutWhy" == some (.string "firstFrame") &&
+    count b "layout" == some "0" && count b "kept" == some "1" && field b "layoutWhy" == none &&
+    count d "layout" == some "1" && field d "layoutWhy" == some (.string "documentChanged") &&
     field c "frameClass" == none
   | _, _, _, _ => false
 
