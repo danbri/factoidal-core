@@ -84,6 +84,43 @@ Use one BubblePopKit session per view. Keep the raw engine JSON ABI and GPU hand
 
 The public API can begin with navigation, supplied HTML plus a base URL, stop, and delegate events for commit, completion and failure. Add history and script evaluation only after their lifecycle and resource rules have tests.
 
+## Physical iPhone: traps that cost time
+
+Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
+
+1. **Developer trust after the last app is deleted.** With a personal team (free Apple
+   Development certificate), deleting the last app of that developer removes the trust on the
+   phone. The next install succeeds, but every launch fails with `FBSOpenApplicationErrorDomain`,
+   reason `Security ("... invalid code signature, inadequate entitlements or its profile has not
+   been explicitly trusted by the user")`. Signing again on the Mac does not help. The owner must
+   open Settings → General → VPN & Device Management → "Apple Development: …" → Trust. **The
+   dialog makes "Cancel" the bold default button; "Trust" is the other one.** Tell the owner this
+   before they open it. Check the Mac side first with `codesign -dv` (certificate, team) and
+   `strings embedded.mobileprovision` (expiry date, device UDID); do not query the keychain or
+   `security cms` (the Mac refuses a cloud session access to its credential store). A personal-team
+   profile is valid for 7 days.
+2. **A locked phone.** `devicectl device process launch` fails with reason `Locked`. Ask the owner
+   to unlock, then launch again. A launch with `--console --terminate-existing` restarts the app,
+   so tell the owner before it closes the app they are using.
+3. **Lean thread stack.** The Lean runtime asks for a 1 GB stack for each new thread on 64-bit
+   systems (`lthread` in `src/runtime/thread.cpp`); iOS refuses it, and the first dedicated task
+   (the real-time `AudioContext` render task) aborts the app with `lean::exception: failed to
+   create thread`. The `lean` program reads `LEAN_STACK_SIZE_KB`; a library does not. The host
+   must call `lean_internal_set_thread_stack_size` before the first session (BubblePopView: 64 MB).
+4. **Audio sink on iOS.** `audio_sink.c` uses RemoteIO, not the macOS AudioObject API. Compile it
+   without `-DL4_AUDIO_NO_DEVICE` for a device build with sound, and link `AudioToolbox` and
+   `AVFoundation`. The host sets up `AVAudioSession` (category Playback) and gives the rate and
+   latency in `FOAFNAUT_AUDIO_RATE` and `FOAFNAUT_AUDIO_LATENCY`. A page starts sound only after
+   user activation: a tap, forwarded as WebDriver pointer actions on source `touch1`.
+5. **Background commands on the Mac stop at 30 minutes.** A full `build-web-render.sh --native`
+   plus the iOS compile of all 706 C files (11 minutes at `-O2`, 6 jobs) does not fit. Compile again
+   for iOS only the C files newer than their objects of the last device build, and keep the rest
+   (`/private/tmp/ios-o2/ios-inc.py` on 2026-12-03: 60 files in 58 s).
+6. **A page with percentage height on `html` and `body`** draws its full-height SVG short, and a
+   tap lands on the HTML element
+   ([core issue 1368](https://github.com/danbri/factoidal-core/issues/1368)). Page copies used on
+   the phone add `height:100vh`.
+
 ## Evidence record
 
 See [`docs/20261201-ios-bubblepopview.md`](../../docs/20261201-ios-bubblepopview.md) for the dated build record and limits. It is linked to [core issue 1337](https://github.com/danbri/factoidal-core/issues/1337). No browser rendering, touch handling, network request or physical-device browser session has been verified yet.
