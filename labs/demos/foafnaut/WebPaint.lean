@@ -272,6 +272,51 @@ def state (plan : Plan) (dom : DOM.Dom) (values : Slots) (now : Nat) (clicks : L
       out := out.insert a.target (m,some (max 0 (min 1 (if a.additive then o.getD baseOpacity+x else x))))
   return (out,running)
 
+/-- The targets whose `transform` can change after this frame (record
+`docs/designissues/2026-12-03-gpu-compositor-layers.md`, section 11.9): a script or compositor
+`transform` value (`values.transforms`, `values.matrices`), or a declarative `transform`
+animation that is active at `now`, or that will begin by an offset after `now`. A target with an
+`opacity` value or animation only, a `transform` animation that is frozen or removed, and one that
+waits for a click that has not come are not in the list.
+Says: which transforms a compositor must expect to move. Does not say: that a target in the list
+moves in this frame. -/
+def transformMoving (plan : Plan) (dom : DOM.Dom) (values : Slots) (now : Nat)
+    (clicks : List (Nat × Nat)) : List Nat := Id.run do
+  let mut out : List Nat := values.transforms.keys ++ values.matrices.keys
+  for a in plan.animations do
+    let .transform _ := a.kind | continue
+    if out.contains a.target then continue
+    if a.begins.any (fun b => match b with | .offset ms => now < ms | _ => false) then
+      out := a.target :: out
+      continue
+    let clicksOf := fun (e : Option String) => match e with
+      | none => clicksOn dom clicks a.target
+      | some name => match plan.ids.get? name with
+        | some node => clicksOn dom clicks node
+        | none => []
+    let some start := Smil.beginAt a.begins clicksOf now | continue
+    match Smil.phase start a.dur a.active a.freeze now with
+    | .active _ _ | .before => out := a.target :: out
+    | _ => pure ()
+  return out
+
+private def movingAnim (target : Nat) (kind : Kind) : Animation :=
+  { target, kind, begins := [.offset 0], dur := 1000, active := some 1000, freeze := true,
+    values := #[#[0], #[1]], keyTimes := none, discrete := false, additive := false }
+private def movingPlan (as : List Animation) : Plan := {animations := as.toArray}
+
+-- an opacity animation only: the target does not move
+#guard transformMoving (movingPlan [movingAnim 7 .opacity]) default {} 500 [] == []
+-- a transform animation in its active duration: the target moves
+#guard transformMoving (movingPlan [movingAnim 7 (.transform "translate")]) default {} 500 [] == [7]
+-- after the end of the active duration (frozen): the target does not move
+#guard transformMoving (movingPlan [movingAnim 7 (.transform "translate")]) default {} 2000 [] == []
+-- an offset begin after now: the target will move
+#guard transformMoving (movingPlan [{movingAnim 7 (.transform "rotate") with begins := [.offset 3000]}]) default {} 500 [] == [7]
+-- a script or compositor transform value: the target moves; an opacity value: not
+#guard transformMoving {} default {transforms := ({} : Std.TreeMap Nat String).insert 3 "rotate(5)"} 0 [] == [3]
+#guard transformMoving {} default {opacities := ({} : Std.TreeMap Nat String).insert 3 "0.5"} 0 [] == []
+
 private def patchNodes (groups : Std.TreeMap String (Transform × Option Float))
     (shapeOf : List Nat → Option (Transform × Option Float)) : Nat → Float → List Node → List Node
   | 0, _, nodes => nodes

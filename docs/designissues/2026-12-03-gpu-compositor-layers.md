@@ -1046,3 +1046,47 @@ layout; for example `animation-fill-mode: forwards`, if the compositor keeps rep
 covered by that rule; it needs a per-layer rest test (the same op matrix in two frames). Check: a
 replay with the built library that counts, after the end of each animation, the ops with a
 fractional translation.
+
+### 11.9 Defect: every paint target took the moving-layer rules
+
+Cause: `movesOf` asked whether the layer had a value in the frame. `WebPaint.state` gives a value
+for every paint target, so a layer with an opacity animation only, and a layer whose transform
+animation had ended (frozen), took the moving-layer rules of section 8.1: a raster at a scale step,
+with the 256 px margin and the 64 px grid, and no `exact` flag.
+
+Fix (`wip/layers-origin-snap`, commit after 7eb8eb426): `WebPaint.transformMoving` gives the
+targets whose transform can change after this frame: a script or compositor `transform` value
+(`Slots.transforms`, `Slots.matrices`), a declarative `transform` animation in its active duration
+or before its begin, and one that begins by an offset after now. An opacity value or animation,
+a frozen or removed transform animation, and a begin on a click that has not come are not in the
+list. `WebLayers.movesOf` takes the layer names of these targets (`movingNames`). The request path:
+`WebDocument.answerWith` gives the list to `compositeLayersFrame`. `#guard` cases: `transformMoving`
+(opacity only: none; active at 500 ms: the target; frozen at 2,000 ms: none; offset begin at
+3,000 ms: the target; a script transform value: the target; a script opacity value: none) and
+`movesOf` (an opacity-only layer does not move; a layer under a moving layer moves; nothing moves
+after the end; the root never moves).
+
+Not covered: a CSS animation through the compositor whose matrix stays in `Slots.matrices` after
+its end (for example `animation-fill-mode: forwards`) still counts as moving.
+
+Cost of the present rule at scale 3 (measured, `.claude-runs/margins2.py`, library `lib-f563.so`,
+1,000 frames of 16 ms, `--host-rule every --composite`). A layer is "never moved" when its op
+matrix is the same in all frames; "at rest" when its matrix changed in the run but not within
+200 ms of the sample; "moving" otherwise. Bytes outside the viewport are the texture bytes of
+each raster that the viewport does not cover (axis-aligned ops only): an upper bound of the margin
+bytes, because a layer that is partly off the screen also counts.
+
+| Page, time | never moved: layers, bytes, outside | at rest: layers, bytes, outside | moving: layers, outside |
+|---|---|---|---|
+| cut-paper, 1.5 s | 3, 33.9 MB, 0.10 MB | 6, 22.8 MB, 0.17 MB | 17, 2.57 MB |
+| cut-paper, 15 s | 3, 33.9 MB, 0.10 MB | 20, 24.0 MB, 1.01 MB | 17, 0.04 MB |
+| sound-noconv, 1.5 s | 3, 33.9 MB, 0.10 MB | 11, 32.5 MB, 0.06 MB | 17, 0.15 MB |
+| sound-noconv, 15 s | 3, 33.9 MB, 0.10 MB | 11, 32.5 MB, 0.07 MB | 17, 0.00 MB |
+
+So the margins of layers that do not move cost 0.16 to 1.1 MB of texture on these pages: the
+margin is cut to the layer's bounds, and these layers are on the screen. The larger effect of the
+defect is that such a layer kept a raster at a scale step with a region on the 64 px grid, so its
+op could have a fraction (section 11.8) and a scale that is not the op's scale. With the fix, a
+layer at rest is made at its own scale with its region snapped (`exact`), which section 11.8 and
+stage B (section 11.10) need. The counts of rasters and the texture peak with the fix are not
+measured: they need a built library.
