@@ -94,7 +94,13 @@ structure Raster where
   width : Nat
   height : Nat
   grouped : Bool
-  deriving Repr
+  /-- The name of the layer (`LayerId.name`); a raster of a new layout is looked for only among
+  the rasters of a layer with the same name. -/
+  name : String := ""
+  /-- The scene sections of the raster's sub-scene (data, tiles), as sent. A raster of another
+  layout serial is used again only when the sub-scene of the new layout gives the same bytes. -/
+  data : ByteArray := .empty
+  tiles : ByteArray := .empty
 
 def Raster.bytes (r : Raster) : Nat := r.width * r.height * 4
 
@@ -256,12 +262,12 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
   let lt := match st.tree with
     | some (s, t) => if s == input.serial then t else split (WebLayerCount.isLayer ix) input.scene.tree
     | none => split (WebLayerCount.isLayer ix) input.scene.tree
-  let newSerial := st.lastSerial.any (· != input.serial)
   let st := {st with tree := some (input.serial, lt), lastSerial := some input.serial}
   let mut reasons : List String := []
   if lt.layers.size ≤ 1 then reasons := reasons ++ ["no-layers"]
   if input.marks then reasons := reasons ++ ["marks"]
-  if newSerial then reasons := reasons ++ ["non-slot-value-changed"]
+  -- a new layout serial is not a fallback (record section 8.2): its rasters are found again by
+  -- the bytes of their sub-scenes
   if ix.values.any fun _ v => match v.2 with | some o => o < 1 | none => false then
     reasons := reasons ++ ["opacity-layer"]
   let m := input.scene.mapping
@@ -289,10 +295,23 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
     -- a layer with an animated transform (a slot) moves; every other layer, the root included,
     -- keeps its matrix while the layout is the same
     let moves := movesOf lt ix op.layer
-    let held := st.held.find? fun r => r.serial == input.serial && r.layer == op.layer && r.slice == op.start &&
-      hostHas.contains r.id && Rect.contains r.region needed &&
+    let fitsOp := fun (r : Raster) => hostHas.contains r.id && Rect.contains r.region needed &&
       (if r.exact then (r.scale - σ).abs ≤ 1e-6 * σ else scaleValid r.scale op.matrix)
-    match held with
+    let held := st.held.find? fun r => r.serial == input.serial && r.layer == op.layer && r.slice == op.start &&
+      fitsOp r
+    -- a raster of another layout serial, for a layer of the same name, whose sub-scene in the
+    -- new layout gives the same scene bytes
+    let name := ((lt.layers[op.layer]?).map (·.id.name)).getD ""
+    let again := if held.isSome then none else
+      st.held.find? fun r => r.serial != input.serial && r.name == name && fitsOp r &&
+        !(planned.any (·.raster.id == r.id)) &&
+        (let moved := {r with serial := input.serial, layer := op.layer, slice := op.start}
+         match WebRenderSVG.toScene (WebPaint.cull (subScene lt moved)) with
+         | .ok n => match n.layerSections with
+           | .ok (data, tiles, _) => data == r.data && tiles == r.tiles
+           | .error _ => false
+         | .error _ => false)
+    match held.orElse fun _ => again.map fun r => {r with serial := input.serial, layer := op.layer, slice := op.start} with
     | some r => planned := planned.push ⟨r, false, textureToTarget r op.matrix, op.opacity, scissor⟩
     | none =>
       -- rules of record section 8.1: a layer that does not move is rastered at its own scale with
@@ -319,7 +338,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
         let (rw, rh) := rasterSize (region.2.2.1 - region.1) (region.2.2.2 - region.2.1) scale
         ({ id := nextId, serial := input.serial, layer := op.layer,
            slice := op.start, step := step, scale := scale, exact := !moves, region := region,
-           width := rw + 2, height := rh + 2, grouped := false } : WebLayers.Raster)
+           width := rw + 2, height := rh + 2, grouped := false, name := name } : WebLayers.Raster)
       let fits := fun (r : WebLayers.Raster) =>
         r.width ≤ input.maxDim && r.height ≤ input.maxDim && r.bytes ≤ layerCap
       let all := cands.map mk
@@ -348,7 +367,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
     | .error x => return (.fallback ["raster-error: " ++ x], st)
     | .ok (n, data, tiles, nesting) =>
       if nesting > groupedDepth then return (.fallback ["raster-nesting"], st)
-      let r := {p.raster with grouped := nesting > 0}
+      let r := {p.raster with grouped := nesting > 0, data := data, tiles := tiles}
       let k := sections.size
       sections := (sections.push data).push tiles
       let mut cpuField : List (String × JSON.Json) := []
@@ -363,7 +382,9 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
   let opsBytes := planned.foldl (fun b p =>
     opRecord b p.raster.id p.matrix p.opacity p.scissor p.raster.slice) (ByteArray.emptyWithCapacity (planned.size * 64))
   let release := st.held.toList.filter (fun r => !usedIds.contains r.id) |>.map (·.id)
-  let kept := st.held.filter (fun r => usedIds.contains r.id)
+  -- the rasters used again, with the serial, layer and slice of this frame
+  let kept := planned.foldl (fun (acc : Array Raster) p =>
+    if p.fresh || acc.any (·.id == p.raster.id) then acc else acc.push p.raster) #[]
   let same := made.isEmpty && release.isEmpty && st.lastFrame.any fun (b, w, h) =>
     b == opsBytes && w == input.width && h == input.height
   let shaders := if input.shaders == shaderVersion then "" else
