@@ -110,6 +110,18 @@ Measured on `main` 4c7bd96c, Linux, native library, `tools/ios/replay-frame-loop
   surface, `SVG.lean` `opacityScopes`), while `WebPaint.patch` fades each primitive of a
   group, which differs where the primitives overlap. The paint path needs to set the
   scope's opacity in the kept scene, with a pixel check against the layout path.
+  On the ident page the `opacity` values change in 35 of 240 frames (`--step 50`), mostly on
+  the four `.rip` ellipses (nodes 40, 43, 46, 49: 17 or 18 frames each), which are leaf
+  shapes with a stroke only; for them `primitive.opacity` gives the same pixels as the
+  layout. Not done here, for two reasons: (1) the slot's layout must be made with the
+  element visible (as script slots are, "with those attributes empty"), so the four ellipses
+  (`.rip{opacity:0}` outside their animation) would be compiled in every frame; that is the 2.16 MB of
+  finding 4.1, which branch `wip/cull-invisible` removes at layout and in `compilePrimitive`,
+  and a paint slot needs that cull after the patch, in that branch's code; (2)
+  `WebPaint.patch` sets a shape's matrix from `Target.base` (the `transform` attribute) when
+  the slot has no matrix, which drops a stylesheet `transform` of an element that animates
+  `opacity` only. Order: after `wip/cull-invisible` lands, an opacity slot for SVG leaf
+  shapes only, with an optional matrix in the patch.
 - No page with `requestAnimationFrame`, script animations (`Element.animate`), animation
   event listeners or other animated properties is composited.
 - Event handler attributes (`onanimationend` and others) are not seen by the listener
