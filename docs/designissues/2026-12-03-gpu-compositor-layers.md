@@ -430,21 +430,21 @@ Inputs, in `layerLimits` of every request (one contract with 9.1; absent field: 
 |---|---|---|---|
 | `textureDimension` | number | wgpu `max_texture_dimension_2d` | the same |
 | `layerBytes`, `pageBytes` | number | the host's texture budget (8.5) | the same |
-| `availableBytes` | number | `os_proc_available_memory()` | absent |
+| `memoryAvailableBytes` | number | `os_proc_available_memory()` at the request | absent |
 | `memoryWarning` | boolean | a `UIApplicationDidReceiveMemoryWarningNotification` since the last request | absent |
-| `lowPower` | boolean | `NSProcessInfo.lowPowerModeEnabled` | absent |
-| `thermal` | string | `NSProcessInfo.thermalState`: `nominal`, `fair`, `serious`, `critical` | absent |
+| `lowPowerMode` | boolean | `NSProcessInfo.lowPowerModeEnabled` | absent |
+| `thermalState` | number | `NSProcessInfo.thermalState`: 0 nominal, 1 fair, 2 serious, 3 critical | absent |
 
 Rule (`WebLayers.policy`, a pure function of these inputs and of the bytes of the rasters held,
 `heldBytes`):
 
-1. **Plain**: `memoryWarning`, or `thermal` is `critical`, or `availableBytes` is less than
-   `heldBytes + 128 MiB`, or `textureDimension` is less than the larger side of the target.
-   The frame is a fallback with the reason `constrained` and the policy result; the engine
-   releases all held rasters in that reply.
-2. **Reduced**: `lowPower`, or `thermal` is `serious`, or `availableBytes` is less than
+1. **Plain**: `memoryWarning` or `memoryAvailableBytes` less than `heldBytes + 128 MiB`
+   (reason `memory-constrained`), `thermalState` 3 (reason `thermal`), or `textureDimension`
+   less than the larger side of the target (reason `texture-constrained`). The frame is a
+   fallback with that reason; the engine releases all held rasters in that reply.
+2. **Reduced**: `lowPowerMode`, or `thermalState` 2, or `memoryAvailableBytes` less than
    `2 × pageCap`. Moving layers use only the candidates without the margin (8.1 rule 2 (c) and
-   (e)); `pageBytes` becomes the smaller of `pageCap` and `availableBytes / 4`.
+   (e)); `pageBytes` becomes the smaller of `pageCap` and `memoryAvailableBytes / 4`.
 3. **Full**: otherwise; the rules of 8.1.
 
 The result goes in the reply head as `compositePolicy` (`full`, `reduced`, `plain`), so that the
