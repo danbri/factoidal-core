@@ -361,6 +361,13 @@ Steps, each measured before the next:
 Step 4 is of use only after steps 1 to 3: today the cost is the compile and the tile lists,
 not the evaluation of the values.
 
+**Corrected by the measurement of section 9.15 (2026-12-03).** The second half of that sentence
+was not measured when it was written. In a steady frame the evaluation of the values is 16.6%
+of the engine call at scale 2 and 11.9% at scale 3. The tile lists are the largest part, as the
+sentence says. Step 4 and the data kept between frames now have their own issue:
+https://github.com/danbri/factoidal-core/issues/1389 (steady frame: data kept between frames and
+on the GPU).
+
 **Changed by the phone result of section 9.6 (2026-12-03).** Steps 2 and 3 keep the present
 shader, and its cost for each pixel is the measured limit at the screen's own scale (about 125
 ms for a frame, whatever the scene content). They are replaced by compositor layers: each
@@ -1306,6 +1313,90 @@ the work of each pixel that is drawn. The gains multiply. This rule keeps no ras
 cost) and has no rule for which layer is drawn again. If decision number (b) of layers stage 0
 fails (new pixels for each frame above 0.2 of a full frame), this rule is the main route for
 item 3.
+
+### 9.15 A steady frame: the engine makes the whole scene again when 2 to 5 transforms change (measured 2026-12-03)
+
+Owner, 2026-12-03, verbatim: "We discussed buffering animation data on gpu for rapid access.
+Happening?"
+
+**State.** Built and on `main` (a5c743f64): the engine computes the values of CSS transform and
+opacity animations from the frame time, with no script turn. Not built: data kept between
+frames, in the engine or on the GPU, for the two Rust hosts (iPhone and desktop). The iPhone
+host sends no `layers` and no `have` field (section 8.2), so the engine answers through
+`plainArtifact`: it makes the whole scene again, and the host uploads the whole scene again
+(data 67 to 68 KB and tile lists 137 to 156 KB at scale 2; 78.8 KB and 250 to 284 KB at scale
+3). Step 4 of section 6 (a value table on the GPU) had no issue, no stage in the layers plan
+and no agent until the owner asked.
+
+**Method.** Engine library of commit 87d489d05 (the head of `wip/css-compositor` that is on
+`main`). Page `ident-sound` with no sound permission, 402 by 778 points, `--compositor yes
+--host-rule every`, step 100 ms. Callgrind on 8 render calls from frame 252 (25.2 to 26.0 s:
+the steady part, all frames paint-class, 2 to 5 transforms change in a frame):
+`tools/ios/perf/callgrind-render.sh LIB REC 249 260 8 OUT`, then
+`python3 tools/ios/perf/render-phases.py OUT/callgrind.out.1 8`. The phases are inclusive
+costs of disjoint engine functions; the rows add up to the total. Instruction counts do not
+depend on the load of the machine.
+
+| Phase | Scale 2 | Scale 3 |
+|---|---|---|
+| Engine instructions for each call | 72.7 M | 100.9 M |
+| Tile lists on worker tasks (`tileListing`; `edgeBands` 13.3 M and 28.3 M) | 19.55 M (26.9%) | 37.72 M (37.4%) |
+| Tile table (`tilesOf`) | 4.78 M (6.6%) | 8.71 M (8.6%) |
+| Animation values (`Compositor.valuesAt`) | 12.05 M (16.6%) | 12.04 M (11.9%) |
+| Values put into the display tree (rest of `compositedFrame`) | 6.20 M (8.5%) | 6.20 M (6.1%) |
+| Scene from the display tree (`toScene`: compile, flatten 4.8 M and 6.1 M) | 8.77 M (12.1%) | 10.00 M (9.9%) |
+| Scene write (`Scene.artifactWith` less `tilesOf`) | 9.38 M (12.9%) | 14.06 M (13.9%) |
+| Rest of `plainArtifact` (cull and other) | 4.24 M (5.8%) | 4.33 M (4.3%) |
+| Request and reply outside these (parse of the request 6.3 M and 6.4 M) | 7.74 M (10.6%) | 7.87 M (7.8%) |
+
+Main thread 53.1 M and 63.2 M; worker tasks 19.6 M and 37.7 M. Under `valuesAt`:
+`Timing.progress` 9.1 M, `Fix.mul` 7.8 M and `Fix.roundDiv` 6.7 M for each call (inclusive),
+with the big-number functions of the runtime below them (4.41 M of self cost for each call).
+The host sends the list of animated nodes back as text in each request; the parse of the
+request is 6.3 M. Linux CPU time of a paint-class call at this step: median 8.9 ms at scale 2,
+13.2 ms at scale 3. On the phone (build 6, scale 2) the engine call is 4.3 to 4.5 ms of each
+frame, about 250 ms of the 700 ms of CPU for each second.
+
+**What it shows.**
+
+1. When 2 to 5 transforms change, the engine does the work for all primitives again. The tile
+   lists and the tile table are 33.5% of the call at scale 2 and 46.0% at scale 3; the scene
+   from the display tree and the scene write are 25.0% and 23.8%.
+2. The values are 1/6 of the call at scale 2. The sentence of section 6 that said the
+   evaluation is not a cost is corrected there.
+3. The values use the big-number path of `Fix`. Not known: how many animations `valuesAt`
+   evaluates in a frame (ended ones included).
+
+**Stages** (tracking https://github.com/danbri/factoidal-core/issues/1389; each reports
+instructions for each call on Linux, and the engine call and CPU for each second on the phone):
+
+- K1. Kept compile and kept tile lists. A primitive whose shape, transform and clips are equal
+  to the last frame's keeps its compiled record and its tile lists (plan item 5 of section 7;
+  the `layers:true` path does a part of this for the Deno host,
+  https://github.com/danbri/factoidal-core/issues/1124).
+- K2. Values. An animation that ended costs nothing in a frame (with the change for the ends
+  of CSS animations, section 9.13); no big-number path in `Fix.mul` and `Fix.roundDiv`; the
+  host does not send the animated list back as text.
+- K3. Patches. The host says what it has; the reply holds only the rows and tile lists that
+  changed; the scene buffers stay on the GPU and the host writes ranges
+  (https://github.com/danbri/factoidal-core/issues/398, the `have` contract of issue 1124).
+- K4. Value table for a time window on the GPU. For a window with no event due (it ends at
+  `compositorNextMs`), the engine computes the rows of each animated record for each display
+  tick and sends them one time; a frame then sends one number. With compositor layers the
+  composite pass has no tile list, so K4 fits there. With the present shader it needs lists for
+  the box that each moving primitive sweeps in the window: count the added items for each tile
+  first.
+
+**Gain.** Heat and energy, and room for 90 to 120 Hz. It does not raise the frame rate at scale
+2 (55 to 60 now, section 9.13). Estimate from the table, not measured: K1 to K3 remove about
+80% of the call.
+
+**Order (owner, 2026-12-03, verbatim, after this answer was started: "Just ship layers").**
+Compositor layers stage 1 goes to the phone first
+(https://github.com/danbri/factoidal-core/issues/1383). K1 and K2 follow the work on the ends of
+CSS animations, with the same agent. K3 and K4 are decided after the phone result of layers:
+with layers in use, the kept data is the layer textures, and K4 is a table for the composite
+ops.
 
 ## 10. Threads and memory of the iPhone host (2026-12-03; read from the source; first memory numbers in section 9.13)
 

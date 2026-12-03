@@ -126,6 +126,7 @@ python3 tools/ios/replay-frame-loop.py --lib LIB --html PAGE --points 402x778 --
 | Scene size and the largest primitives | `python3 tools/ios/perf/scene-stats.py LIB REC 150 210` | a primitive that holds most rows; items in a tile; grouped shader in use |
 | Time of a render call, packet sizes | `python3 tools/ios/perf/render-loop.py LIB REC 200 230 8` (add `--no-change` for the same request each time) | data that grows with zoom; no reuse between equal frames |
 | Instructions of 8 render calls | `tools/ios/perf/callgrind-render.sh LIB REC 205 215 8 OUTDIR`, then `callgrind_annotate --inclusive=yes OUTDIR/callgrind.out.1` | which function holds the cost; read the first 30 lines every time |
+| Phases of a render call | `python3 tools/ios/perf/render-phases.py OUTDIR/callgrind.out.1 8` (after the row above) | which phase holds the cost: animation values, values into the display tree, scene from the tree, tile lists, scene write, request and reply. The rows add up to the total; a row of 0 means a function was renamed |
 | Runtime functions in the profile | in that output: `lean_cstr_to_nat`, `lean::mpz`, `l_Float_ofScientific`, `lean_byte_array_push`, `lean_dec_ref_cold`, `toTextPrecise` | number conversions through the big-number code, bytes pushed one at a time, text round trips; each above 1% to 2% is a finding |
 | Number conversions and literals through Lean core | `python3 tools/lean-literal-parse-audit.py --conversions --count labs/demos/foafnaut/.build/web-render/ir` (also with no mode, and `--float-literals`) | a render module without `import L4Factoidal.Prim.FloatOfNat`; a `Float` literal parsed in a loop. The target for frame-path modules is 0 |
 | Same pixels before and after | `replay-frame-loop.py --replay REC --out DIR` with both libraries, then `--compare DIR1 DIR2` | a speed change that changes the picture |
@@ -329,3 +330,12 @@ One walk of the item list for a pixel whose four samples agree (the shader walks
 pixel today, 16 times at an edge): design in section 9.14 of the frame path record, tracking
 https://github.com/danbri/factoidal-core/issues/1388 (scene shader: one walk for a pixel whose four samples
 agree). Not built; its gain (1.9 to 3.4 times less GPU work) is an estimate from pictures, not a measurement.
+
+Data kept between frames and on the GPU: in a steady frame of the ident page 2 to 5 transforms change and the
+engine makes the whole scene again (72.7 M instructions at scale 2, 100.9 M at scale 3; tile lists 33 to 46%,
+animation values 12 to 17%; frame path record, section 9.15). Stages K1 to K4 (kept compile and tile lists,
+values, patches, a value table for a time window on the GPU):
+https://github.com/danbri/factoidal-core/issues/1389 (steady frame: data kept between frames and on the
+GPU). Not built. Design question 7 applies: before you say which phase is the cost, run the phase split; a
+sentence in a design record said "the cost is not the evaluation of the values" with no measurement, and
+the measurement gave 1/6 of the call.
