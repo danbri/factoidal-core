@@ -324,6 +324,35 @@ try {
   refusePair(mutatedSecond(0,'00'.repeat(32)),'second-refused','header-pair-refused');
   refusePair(mutatedSecond(3,'00'.repeat(32)),'second-refused','stateRootMismatch');
   assert.equal(pairControls,5);
+  // The earlier execution result has authority over later transport errors.
+  let pairTransportControls=0;
+  function refusePairTransport(request,stage,reason) {
+    const result=run(twoMode,request);
+    assert.equal(result.status,stage+'-input-refused',JSON.stringify(result));
+    assert.equal(result.failure.status,'indeterminate',JSON.stringify(result));
+    assert.equal(typeof result.failure.reason,'string');
+    if(reason) assert.equal(result.failure.reason,reason,JSON.stringify(result));
+    for(const k of ['firstStateRoot','secondStateRoot','firstReceipts','secondReceipts'])
+      assert(!Object.hasOwn(result,k),k);
+    pairTransportControls++;
+  }
+  for(const [mutate,reason] of [
+    [q=>{delete q.second.blockRlp;},null],
+    [q=>{q.second.transactionFuels=Array.from({length:257},()=> '1');},'transaction-list-resource-limit'],
+    [q=>{delete q.second;},null]
+  ]) {
+    const malformed=structuredClone(pair);
+    mutate(malformed);
+    refusePairTransport(malformed,'second',reason);
+    malformed.first.blockHash='00'.repeat(32);
+    refusePair(malformed,'first-refused','hashMismatch');
+  }
+  const malformedFirst=structuredClone(pair);
+  delete malformedFirst.first.blockRlp;
+  delete malformedFirst.second;
+  refusePairTransport(malformedFirst,'first',null);
+  assert.equal(pairTransportControls,4);
+  assert.equal(pairControls,8);
   const replayFixture=fixture('replay');
   assert.deepEqual(replayFixture.first,chain.first);
   assert.deepEqual(replayFixture.second,chain.second);
@@ -541,5 +570,5 @@ try {
   assert.equal(signedSuccessorReplay,2);
   assert.equal(signedSuccessorControls,2);
   assert.equal(controls,5);
-  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,transportControls,signedSuccessorSignatures,signedSuccessorStandalone,signedSuccessorReplay,signedSuccessorControls,fixtures}));
+  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockTransportControls:pairTransportControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,transportControls,signedSuccessorSignatures,signedSuccessorStandalone,signedSuccessorReplay,signedSuccessorControls,fixtures}));
 } finally {rmSync(dir,{recursive:true,force:true});}
