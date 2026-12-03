@@ -29,7 +29,15 @@
 # compiled as ThinLTO bitcode, into libleanrt-no-gmp-lto.a, so that the link of the engine can
 # inline them into the engine's code (docs/designissues/2026-11-16-lean-memory-overhead.md,
 # section D: 10 to 20% of script time). mimalloc is the version Lean pins, with Lean's flags.
+# lean_cstr_to_nat fast path (docs/designissues/2026-12-03-bubblepopview-frame-path.md, finding 4.2):
+# object.cpp is compiled with -Dlean_cstr_to_nat=lean_cstr_to_nat_big, and leanrt_cstr_fast.cpp
+# defines lean_cstr_to_nat (64-bit read of 1 to 18 digits, the original function for any other
+# text). After the archive is made, leanrt_cstr_fast_test.cpp compares both on a table and on
+# 1,000 pseudo-random texts; the script fails if they differ. Not run on macOS by its author.
 set -euo pipefail
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)
+FAST_SRC="$SELF_DIR/leanrt_cstr_fast.cpp"
+FAST_TEST="$SELF_DIR/leanrt_cstr_fast_test.cpp"
 TOOLCHAIN=$1
 CACHE=$2
 VERSION=$("$TOOLCHAIN/bin/lean" --version | sed -E 's/^Lean \(version ([^ ,]+).*/\1/')
@@ -95,6 +103,8 @@ STAMP="$OUT.stamp"
 want(){
   shasum -a 256 "$RUNTIME" | cut -d' ' -f1
   for unit in "${UNITS[@]}"; do shasum -a 256 "$SRC/runtime/$unit.cpp" | cut -d' ' -f1; done
+  shasum -a 256 "$FAST_SRC" "$FAST_TEST" | cut -d' ' -f1
+  echo "object.cpp -Dlean_cstr_to_nat=lean_cstr_to_nat_big"
   if [ "$OS" = Linux ]; then echo "mimalloc $MIMALLOC_TAG libuv $LIBUV_TAG"; fi
   if [ "$LTO" = 1 ]; then echo "lto ${LTO_UNITS[*]} mimalloc $MIMALLOC_TAG"; fi
   printf '%s\n' "$CXX" "${FLAGS[@]}"
@@ -110,12 +120,21 @@ pids=()
 for unit in "${UNITS[@]}"; do
   UNIT_LTO=()
   for lto_unit in ${LTO_UNITS[@]+"${LTO_UNITS[@]}"}; do [ "$lto_unit" = "$unit" ] && UNIT_LTO=(-flto=thin); done
-  ( cd "$OBJ" && "$CXX" "${FLAGS[@]}" ${UNIT_LTO[@]+"${UNIT_LTO[@]}"} -I "$TOOLCHAIN/include" -I "$SRC" -w \
+  UNIT_DEF=()
+  [ "$unit" = object ] && UNIT_DEF=(-Dlean_cstr_to_nat=lean_cstr_to_nat_big)
+  ( cd "$OBJ" && "$CXX" "${FLAGS[@]}" ${UNIT_LTO[@]+"${UNIT_LTO[@]}"} ${UNIT_DEF[@]+"${UNIT_DEF[@]}"} -I "$TOOLCHAIN/include" -I "$SRC" -w \
       -c "$SRC/runtime/$unit.cpp" -o "$OBJ/$unit.cpp.o" ) &
   pids+=($!)
 done
 MEMBERS=()
 for unit in "${UNITS[@]}"; do MEMBERS+=("$unit.cpp.o"); done
+# The fast path: same flags and include directories as the units above.
+FAST_LTO=()
+[ "$LTO" = 1 ] && FAST_LTO=(-flto=thin)
+( cd "$OBJ" && "$CXX" "${FLAGS[@]}" ${FAST_LTO[@]+"${FAST_LTO[@]}"} -I "$TOOLCHAIN/include" -I "$SRC" -w \
+    -c "$FAST_SRC" -o "$OBJ/leanrt_cstr_fast.cpp.o" ) &
+pids+=($!)
+MEMBERS+=(leanrt_cstr_fast.cpp.o)
 if [ "$LTO" = 1 ]; then
   # Lean's MIMALLOC_FLAGS (src/runtime/CMakeLists.txt), compiled as C++ like Lean does, as bitcode.
   ( cd "$OBJ" && "$CXX" "${FLAGS[@]}" -flto=thin -DMI_SHARED_LIB -DMI_SHARED_LIB_EXPORT -DMI_WIN_NOREDIRECT -DMI_SECURE=0 \
@@ -161,6 +180,24 @@ if [ "$OS" = Linux ]; then
   LE=$(readelf -rW "$OUT.tmp" | grep -c -E 'R_X86_64_TPOFF32|R_AARCH64_TLSLE' || true)
   [ "$LE" = 0 ] || { echo "$LE local-exec TLS relocations left in $OUT.tmp" >&2; readelf -rW "$OUT.tmp" | grep -E 'File:|TPOFF32|TLSLE' | head >&2; exit 1; }
 fi
+# lean_cstr_to_nat must be defined once (the fast path) and lean_cstr_to_nat_big once (original).
+# nm prints a leading underscore on macOS. Bitcode members (LTO) have no symbols for nm, so the
+# count is checked on the non-LTO archive and by the test below on both systems.
+if [ "$LTO" = 0 ]; then
+  for sym in lean_cstr_to_nat lean_cstr_to_nat_big; do
+    N=0; GREP_RC=0
+    N=$(nm -A "$OUT.tmp" 2>/dev/null | grep -c -E " T _?$sym\$") || GREP_RC=$?   # grep -c exits 1 on a count of 0
+    [ "$N" = 1 ] || { echo "$sym is defined $N times in $OUT.tmp, expected once" >&2; exit 1; }
+  done
+fi
+# Differential test: fast path against the original, with the runtime's own equality.
+TEST_BIN="$OBJ/leanrt_cstr_fast_test"
+if [ "$OS" = Linux ]; then
+  "$CXX" -std=c++20 -O1 -stdlib=libc++ -I "$TOOLCHAIN/include" "$FAST_TEST" -Wl,--start-group "$OUT.tmp" "$TOOLCHAIN/lib/lean/libInit.a" "$TOOLCHAIN/lib/lean/libStd.a" "$TOOLCHAIN/lib/lean/libleancpp.a" -Wl,--end-group "$TOOLCHAIN/lib/libuv.a" -lpthread -ldl -o "$TEST_BIN"
+else
+  "$CXX" -std=c++20 -O1 -I "$TOOLCHAIN/include" "$FAST_TEST" "$OUT.tmp" "$TOOLCHAIN/lib/lean/libInit.a" "$TOOLCHAIN/lib/lean/libStd.a" "$TOOLCHAIN/lib/lean/libleancpp.a" -L"$TOOLCHAIN/lib" -luv -lc++ -o "$TEST_BIN"
+fi
+"$TEST_BIN" >&2 || { echo "lean_cstr_to_nat differential test failed ($OUT.tmp)" >&2; exit 1; }
 mv "$OUT.tmp" "$OUT"
 want > "$STAMP"
 echo "$OUT"

@@ -1315,6 +1315,11 @@ about 4,900 instructions). The audit below listed the 17 sites in one command; n
 Run it with `--count` on the C of every module that you add to a hot path, and see
 [`rendering-performance`](../rendering-performance/SKILL.md) for the gate
 (https://github.com/danbri/factoidal-core/issues/1381, frame budget gate).
+Since 2026-12-03 the native runtime of `build-leanrt-no-gmp.sh` reads a 1 to 18 digit text in
+64 bits (`leanrt_cstr_fast.cpp`): a conversion that the twins do not reach costs about 120
+instructions, not 4,900 (callgrind, 8 render calls: `lean_cstr_to_nat` 710 M to 17 M). The wasm and
+iOS runtimes do not have it. Keep conversions out of inner loops, and check `--conversions --count`
+again after each toolchain update.
 
 - **`Float.ofNat n`, `Float.ofInt i` and `Nat.toFloat n` cost 52 to 55 ns a call; the machine
   conversion costs 10.** In Lean 4.33.1 `Float.ofNat n` is `Float.ofScientific n false 0`

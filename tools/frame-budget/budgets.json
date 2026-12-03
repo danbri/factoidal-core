@@ -71,55 +71,55 @@
         "finding": "3 and 7.3"
       },
       "instructionsPerRenderCall": {
-        "max": 367898214,
+        "max": 274328245,
         "target": 120000000,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "3 and 4.1"
       },
       "instructionsPerRepeatedCall": {
-        "max": 378741664,
+        "max": 285277101,
         "target": 17500000,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "4.3"
       },
       "instructionsPerPresentationTurn": {
-        "max": 749992439,
+        "max": 733253610,
         "target": null,
         "xfail": null,
         "finding": "3"
       },
       "hotShare.lean_cstr_to_nat": {
-        "max": 26.6,
+        "max": 0.05,
         "target": 1,
-        "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
+        "xfail": null,
         "finding": "4.2"
       },
       "hotShare.lean::mpz::": {
-        "max": 26.22,
+        "max": 1.18,
         "target": 1,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "4.2"
       },
       "hotShare.l_Float_ofScientific": {
-        "max": 26.85,
+        "max": 0.06,
         "target": 2,
-        "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
+        "xfail": null,
         "finding": "4.2"
       },
       "hotShare.toTextPrecise": {
-        "max": 4.11,
+        "max": 5.25,
         "target": 2,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "3 and 7.5"
       },
       "hotShare.WebPaint_slotKey": {
-        "max": 10.42,
+        "max": 11.81,
         "target": 2,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "3 and 7.5"
       },
       "hotShare.lean_byte_array_push": {
-        "max": 12.43,
+        "max": 15.87,
         "target": 2,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "3"
@@ -134,13 +134,13 @@
       "finding": "4.2"
     },
     "coreConversions": {
-      "max": 17,
+      "max": 0,
       "target": 0,
-      "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
+      "xfail": null,
       "finding": "4.2"
     },
     "floatLiteralsParse": {
-      "max": 8,
+      "max": 6,
       "target": 0,
       "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
       "finding": "4.2"
