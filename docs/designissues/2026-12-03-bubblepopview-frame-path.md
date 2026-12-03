@@ -375,3 +375,65 @@ place of a third variant on the plain path.
   shader as SVG.
 - Finding 4.5 (build flags): all engine work on the phone.
 
+
+## 9. Phone builds so far, and the estimate for the next build (2026-12-03)
+
+Owner question, 2026-12-03: "So given all the issues you identified is the next build going to be
+much better? Can you summarize the perf improvements we have already shipped since the first
+version ran on phone?"
+
+### 9.1 Builds on the phone
+
+The app prints one frame record each second (commit e9689ebbc). The numbers below are medians
+over the seconds of a run that had animation and at least 3 frames. Source: the console files of
+each run, `/private/tmp/ios-o2/console-*.txt` on the owner's Mac (in no repository).
+
+1. First version (2026-12-02). `Layout`, `WebRender` and `WebDocument` compiled at `-O0`, the
+   other engine files at `-O1`. No frame record. The owner reported jank.
+2. Every engine file at `-O2` (2026-12-02 22:15). No frame record. Owner: "Yeah i think that is
+   improved".
+3. GPU scene buffers and the render plan kept between frames (commit e78260399), with the frame
+   record (2026-12-02 22:32, 31 s): 3.9 frames per second, frame 251 ms, script turn 63 ms,
+   render 188 ms.
+4. CSS transform animations applied at the paint stage, with no new layout in each frame (commit
+   788a981a1; runs of 2026-12-03 07:18 and 07:47, 42 s and 50 s): 6.3 to 6.5 frames per second,
+   frame 139 to 143 ms, script turn 73 to 74 ms, render 76 to 79 ms.
+5. The view inside the safe area (1206 by 2334 pixels, 11% fewer than 1206 by 2622; run of
+   2026-12-03 08:12, 50 s): 7.7 frames per second, frame 122 ms, script turn 74 ms, render 48 ms.
+   This change was for the hidden top of the page, not for speed.
+
+Measured gain: 3.9 to 7.7 frames per second. The gain from build 1 to build 3 was not measured.
+"Render" in these records includes the wait for the drawable (finding 4.5 and section 4.7).
+
+### 9.2 Estimate for the next build (not measured)
+
+The next build has the fixes of plan items 1 to 3 (section 7) and the build flags of finding 4.5.
+None of them had its final measurement when this was written.
+
+- The script turn leaves the frame (plan item 3): about 74 ms less.
+- The render call does less work (plan item 1). Expected on Linux: 29 ms to about 14 ms. The
+  number conversion fix (plan item 2) overlaps with it, because most conversions are in the curves
+  of the invisible ellipses. `-O3` for Lean core, runtime and engine adds an unmeasured gain.
+- Sum: about 30 to 40 ms for each frame, so about 25 to 30 frames per second, 3 to 4 times the
+  rate of build 5.
+- Limit: with an unchanged scene and no script turn the phone showed 30 frames per second, so
+  the GPU pass or the wait for the display takes more than one 60 Hz refresh. 60 Hz needs the GPU
+  time measured and reduced, and kept frames in the Rust hosts (items 7 and 8 of
+  https://github.com/danbri/factoidal-core/issues/1381, frame path).
+- CPU work for each frame on Linux: about 1,060 M instructions today (714 M script turn, 350 M
+  render call); about 150 M expected. At 30 frames per second that is about half of today's CPU
+  work for each second. Heat and energy on the phone are not measured yet (Checklist 3, items 7
+  and 8, of `skills/rendering-performance/SKILL.md`).
+
+Replace this section's estimate with measurements when the build exists: Linux gate values
+(`tools/frame-budget.py`), then the phone frame record.
+
+### 9.3 Device build script
+
+`tools/ios/build-device.sh` (2026-12-03) replaces the scripts of finding 4.5 that were in
+`/private/tmp` on one Mac. It has one definition of the flags (`flag_groups` in
+`tools/ios/build_device_lib.py`): `-O3 -DNDEBUG -fwrapv -ffp-contract=off` for all C that Lean
+generates and for the hand-written C, `-O3 -DNDEBUG -ffp-contract=off` for the runtime C++. State
+on 2026-12-03: its Linux test passes (`python3 tools/ios/test_build_device.py`: 53 pass, 0 fail,
+out of 53); on the Mac the `runtime` step (35 files) and the `libuv` step passed; the `core-c`,
+`core`, `engine`, `inputs`, `app`, `install` and `console` steps are not yet run to their end.
