@@ -385,8 +385,10 @@ older page file with no sound at load, and their frame rates were read as "with 
     2 and at scale 3. The app bundles `foafnaut-ident-sound-noconv.html` (`DEFAULT_PAGE` in
     `tools/ios/build_device_lib.py`). The first run of the compare on that page, on the same library, failed
     3 of 3 samples at scale 2: share 0.42% to 0.49%, longest row 359 to 441 px, largest difference 91
-    levels. `css-finite-animation.html` failed 2 of 3 samples on the row rule (180 px). The cause was not
-    known when this was written (record:
+    levels. `css-finite-animation.html` failed 2 of 3 samples on the row rule (180 px). Cause on the app's
+    page: the composite op of the raster with the two HTML chips was a translation with a fraction
+    (131.189, 0.625), and a linear filter then moves 0.12 to 0.24 of the coverage of each edge pixel to the
+    adjacent pixel; the cut-paper page has no such slice (record:
     `docs/designissues/2026-12-03-foafnaut-ios-browser-foundation.md`, section 3). Cost: the default of
     build 9 was recorded in CLAUDE.md as checked when it was not checked on the page of the app. Before a
     gate result decides a default, read the page name of the gate and the page name of the app from their

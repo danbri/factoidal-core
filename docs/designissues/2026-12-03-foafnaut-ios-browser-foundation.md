@@ -207,8 +207,8 @@ scale 2, 402x778, the build 9 library; page list `tools/ios/layers-gate-pages.js
 - No layer (the render calls are the same with layers asked and not asked): `lettering`, `status`,
   `timer-transitions`, `svg-gallery`, `search`, `many-html`, `click-html`.
 
-The cause of the two picture failures is not known at the time of this paragraph. Two facts follow
-now. (1) The compare that made layers the default of phone build 9 ran on the cut-paper page; the
+The cause of the two picture failures was not known when this paragraph was written; the next
+paragraph gives it. Two facts follow now. (1) The compare that made layers the default of phone build 9 ran on the cut-paper page; the
 app shows the sound page, on which the compare fails. So that default has no picture check on the
 page of the app (`skills/rendering-performance/SKILL.md`, trap 20; CLAUDE.md, correction of
 2026-12-03). (2) The row rule (32 px) was fitted on the cut-paper page, which has curved edges; the
@@ -216,6 +216,38 @@ finite-animation page has a box with straight edges 180 px long. Whether the rul
 wrong on that page is the question of the next run, which writes the pictures and a control compare
 of two plain runs. Tracking: https://github.com/danbri/factoidal-core/issues/1383 (compositor layers
 on the GPU).
+
+**Causes of the two picture failures (2026-12-03, 23:35 UTC; that run wrote the pictures and the
+control).** Control on both pages: two plain runs differ in 0 pixels, so the plain picture is stable
+and each difference comes from the composed path.
+
+- `ident-sound`: an engine defect. The slice that holds the two HTML chips (`#hint`, "Tap to play
+  with sound", and `#snd`, "Sound: on") is raster 48, and its composite op is the affine
+  [1, 0, 0, 1, 131.189, 0.625]: a translation with a fraction, on a layer that is at rest. The host
+  samples a raster with a linear filter, so each edge pixel gives 0.12 to 0.24 of its coverage to
+  the adjacent pixel. Example at column 401, rows 1464 and 1465: plain (128, 128, 174) and
+  (21, 18, 46); composed (112, 112, 155) and (37, 34, 64). The difference picture shows the outline
+  of the chips and the edges of their glyphs, and no other shape. The root raster has the op
+  [1, 0, 0, 1, -1, -1], which is exact. The cut-paper page has no HTML chips, so its compare did not
+  show the defect. Fix, stage A: `snapRegion` in `labs/demos/foafnaut/WebLayers.lean` puts the
+  origin of each raster on a whole target pixel when the op is a uniform scale and a translation
+  (branch `wip/layers-origin-snap`; section 11.8 of
+  `docs/designissues/2026-12-03-gpu-compositor-layers.md`). The picture compare with the fix, on
+  this page with the exact 32 px rule, is the check that decides the default of the next phone
+  build.
+- `finite-animation`: not a defect of the same kind. The box moves at the two samples that fail (op
+  [1, 0, 0, 1, 320.6, 300.5] at 0.5 s), and a raster that is held while its layer moves is sampled
+  at a position with a fraction. The sample at rest (3 s) passes. The gate now has a rule for each
+  sample: a sample in motion uses the `edges` rule (a pixel that differs is accepted when each
+  channel of the composed picture is in the range of the 3 by 3 pixels around it in the plain
+  picture, made wider by 16 levels); a sample at rest uses the exact rule. Mutation tests of the
+  rule: a box 2 px away fails both rules, a box that is not drawn fails both rules, a box at rest
+  1 px away fails the exact rule (`compare_edges`, `labs/demos/foafnaut/native-desktop/src/gpu.rs`,
+  branch `wip/ios-host-next`).
+- A second defect, found while the first one was read: `movesOf` is true for each paint target,
+  because each target has a value in `WebPaint.state`. So a layer that only changes its opacity
+  uses the rules of a layer that moves (a margin around the raster, and no origin on whole pixels
+  before stage A). Its cost in texture bytes is not measured yet.
 
 **Search for code keyed to the ident page.** Method: a search of `labs/demos/foafnaut/*.lean`,
 `labs/demos/foafnaut/native-desktop/src`, `tools/ios`, `formal/lean4/L4Factoidal/Rendering`,
