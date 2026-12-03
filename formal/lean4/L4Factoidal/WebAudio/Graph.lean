@@ -1576,8 +1576,9 @@ theorem contains_ofList_mem [BEq α] [LawfulBEq α] {es : List (α × α)} {e : 
   rw [Std.HashSet.contains_ofList] at h
   exact List.contains_iff_mem.mp h
 
-/-- `onCycle es`, computed after one pass over the edges (see above). The pass is made once for
-`onCycleFn es`, so `let t := onCycleFn es` and then `t v` for each vertex `v`. -/
+/-- `onCycle es`, computed after one pass over the edges (see above). The specification of
+`cycleTest`; code uses `cycleTest`, because `let t := onCycleFn es` does not keep the pass
+(see `CycleTest`). -/
 def onCycleFn (es : List (α × α)) : α → Bool :=
   let d := cycleData es
   if rankCert d.r d.m es then
@@ -1626,6 +1627,45 @@ theorem onCycleFn_eq (es : List (α × α)) : onCycleFn es = onCycle es := by
 theorem onCycleFn_apply (es : List (α × α)) (v : α) : onCycleFn es v = onCycle es v := by
   rw [onCycleFn_eq]
 
+/-- The result of the pass of `onCycleFn`, as data. The compiler gives `onCycleFn` two arguments
+(it moves the `fun v` out over the `let`s), so `let t := onCycleFn es` is a partial application
+and each `t v` made `cycleData es` again: one pass for each vertex, not one for all
+(https://github.com/danbri/factoidal-core/issues/1384, measured 2026-12-03: `orderCyc` of 201
+nodes 2.9 s in the interpreter). A structure cannot be given more arguments, so `cycleTest es`
+is computed once and `CycleTest.test` reads it. -/
+structure CycleTest (α : Type) [BEq α] [Hashable α] where
+  es : List (α × α)
+  d : CycleData α
+  ok : Bool
+  hs : Std.HashSet (α × α)
+  fuel : Nat
+
+/-- The pass over the edges of `onCycleFn`, once. -/
+def cycleTest (es : List (α × α)) : CycleTest α :=
+  let d := cycleData es
+  { es, d, ok := rankCert d.r d.m es, hs := Std.HashSet.ofList es, fuel := es.length + 1 }
+
+/-- `onCycleFn es v`, from the result of `cycleTest es`. -/
+def CycleTest.test (t : CycleTest α) (v : α) : Bool :=
+  if t.ok then
+    if t.d.m v then
+      if walks (fun e => t.hs.contains e) t.d.nx (t.d.rt v) t.fuel v &&
+          (v == t.d.rt v || walksBack (fun e => t.hs.contains e) t.d.pv (t.d.rt v) t.fuel v) then true
+      else onCycle t.es v
+    else false
+  else onCycle t.es v
+
+/-- Says: `(cycleTest es).test` answers as `onCycle es` for every vertex. Does not say: anything
+about the cost. -/
+theorem cycleTest_eq (es : List (α × α)) : (cycleTest es).test = onCycle es := by
+  funext v
+  rw [← onCycleFn_apply]
+  unfold onCycleFn CycleTest.test cycleTest
+  dsimp only
+  by_cases h : rankCert (cycleData es).r (cycleData es).m es = true
+  · simp only [h, ↓reduceIte]
+  · simp only [h, ↓reduceIte, Bool.false_eq_true]
+
 end CycleCert
 
 /-- `stepEdges g` with the test for a cycle breaker given (`stepEdgesBy_eq`). -/
@@ -1648,13 +1688,15 @@ theorem nodeStepsBy_eq (g : Graph) : nodeStepsBy g (isCycleDelay g) = nodeSteps 
 /-- `order g` with the cycle tests of `onCycleFn`, each made once: for the cycle breakers, for the
 steps, and for the steps that are not muted. -/
 def orderCyc (g : Graph) : Order :=
-  let ocd := onCycleFn (depEdges g)
-  let cd := fun n => decide (g.kinds[n]? = some Kind.delay) && ocd n
+  -- `cycleTest`, not `onCycleFn`: one pass for each edge list, not one for each vertex
+  let ocd := cycleTest (depEdges g)
+  let cd := fun n => decide (g.kinds[n]? = some Kind.delay) && ocd.test n
   let se := stepEdgesBy g cd
-  let ocs := onCycleFn se
-  let mn := (List.range g.kinds.size).filter (fun i => ocs (Step.node i))
-  let ocl := onCycleFn (liveEdges mn se)
-  let M := (List.range g.kinds.size).filter (fun i => ocs (Step.node i) || ocl (Step.delayRead i))
+  let ocs := cycleTest se
+  let mn := (List.range g.kinds.size).filter (fun i => ocs.test (Step.node i))
+  let ocl := cycleTest (liveEdges mn se)
+  let M := (List.range g.kinds.size).filter
+    (fun i => ocs.test (Step.node i) || ocl.test (Step.delayRead i))
   let es := liveEdges M se
   let vs := liveVerts M (nodeStepsBy g cd)
   { steps := kahnSet (predsOf es) vs.length vs [] {}, muted := M }
@@ -1664,7 +1706,7 @@ theorem orderCyc_eq (g : Graph) : orderCyc g = order g := by
   have hcd : (fun n => decide (g.kinds[n]? = some Kind.delay) && onCycle (depEdges g) n) =
       isCycleDelay g := by
     funext n; rfl
-  simp only [orderCyc, onCycleFn_eq, hcd, stepEdgesBy_eq, nodeStepsBy_eq]
+  simp only [orderCyc, cycleTest_eq, hcd, stepEdgesBy_eq, nodeStepsBy_eq]
   simp only [order, mutedIds, mutedNodes]
   rw [kahnSet_eq]
   intro x

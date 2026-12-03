@@ -249,11 +249,11 @@ def inParamEdgesOf (n : Nat) (es : List Graph.ParamEdge) : Array (List Graph.Par
 value: `Plan.of_order`). -/
 def Plan.of (g : Graph.Graph) : Plan :=
   let o := Graph.orderFast g
-  -- `Graph.isCycleDelay g`, with the cycle test made once (`Graph.onCycleFn_eq`)
-  let ocd := Graph.onCycleFn (Graph.depEdges g)
+  -- `Graph.isCycleDelay g`, with the cycle test made once (`Graph.cycleTest_eq`)
+  let ocd := Graph.cycleTest (Graph.depEdges g)
   { steps := o.steps, muted := o.muted
     cycleDelay := (Array.range g.kinds.size).map (fun i =>
-      decide (g.kinds[i]? = some Graph.Kind.delay) && ocd i)
+      decide (g.kinds[i]? = some Graph.Kind.delay) && ocd.test i)
     inEdges := inEdgesOf g.kinds.size g.edges
     inParamEdges := inParamEdgesOf g.kinds.size g.paramEdges }
 
@@ -267,7 +267,7 @@ theorem Plan.of_order (g : Graph.Graph) :
 about the cost. -/
 theorem Plan.of_cycleDelay (g : Graph.Graph) :
     (Plan.of g).cycleDelay = (Array.range g.kinds.size).map (fun i => Graph.isCycleDelay g i) := by
-  simp [Plan.of, Graph.onCycleFn_apply, Graph.isCycleDelay]
+  simp [Plan.of, Graph.cycleTest_eq, Graph.isCycleDelay]
 
 /-! ## Values of one quantum -/
 
