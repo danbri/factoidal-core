@@ -93,12 +93,24 @@ measurement task.
 7. **What does one pixel cost on the GPU?** Samples for each pixel, times items listed in the tile, times
    the tests for each item. State it for the worst tile of the worst frame. (16 samples at edges; every
    listed item is tested, the hidden ones too; the grouped shader keeps three arrays of 64 for each sample.)
+   Before a rule that does less work for a pixel with no edge, estimate the share of such pixels from
+   pictures (`tools/frame-budget/edge-share.py`: 0.7 to 1.4% of the pixels of the ident page are next to a
+   colour change), then count it on the engine's own scene, hidden items included, before the shader is
+   changed.
 8. **Is there a count at which behaviour changes?** Name each such limit and test both sides of it. (Above
    65,536 scene rows the samplers take 4 samples at an edge, not 16: a change of scene size changes the
    picture.)
 9. **How will the phone report this stage?** Each stage writes its time and sizes to the frame record
    (owner, 2026-11-05: "we must eng for observability, perf, debugging and automatic ai optimization from
    beginning").
+10. **Which states does the page have, and what does a frame cost in each?** List them: first play, replay
+    by script, a timer that runs, a sound context that runs, a pointer that moves. For each state name
+    what asks the host for a script turn and how often, and what a turn costs when it changes nothing
+    (target: no layout). A turn that changes nothing must cost less than 1 ms. (2026-12-03, phone: the
+    first play had no turns and ran at 36 frames per second; with a running sound context the engine
+    asked for a turn each 25 ms and each turn computed a layout of 47 to 72 ms: 3 to 13 frames per
+    second. Each touch event cost 8 layouts, 1.6 to 2.0 s, because the page read a box after each
+    write of an inline `transform`. Frame path record, section 9.12.)
 
 ## Checklist 2: before a change lands
 
@@ -236,6 +248,11 @@ the share of frames over 16.7 ms and over 8.3 ms ([`perceived-performance`](../p
 rules 1 to 4), with the counts beside them: data bytes at the worst frame, rows, script turns in a frame,
 instructions for each render call. Say which numbers are from Linux and which from the device.
 
+Name the state of the page for each number (first play, replay, sound on or off, touch or no touch), and
+give `turns` for each second beside the frame rate. A frame rate with no state named is for the state the
+run happened to be in. The page file is an input: give its SHA-256 (2026-12-03: two phone builds ran an
+older page file with no sound at load, and their frame rates were read as "with sound").
+
 ## Traps, each with its cost (2026-12-03)
 
 1. A shape that paints nothing was compiled, sent and listed in every frame: 2.16 MB of scene data for a
@@ -307,3 +324,8 @@ opacity in each frame): design in
 tracking https://github.com/danbri/factoidal-core/issues/1383 (compositor layers on the GPU). Until it is
 built, a frame of a page with motion pays the whole-scene shader for every pixel: about 44 ns for each pixel
 on the iPhone (125 ms at 1206 by 2334), whatever the scene content (frame path record, section 9.6).
+
+One walk of the item list for a pixel whose four samples agree (the shader walks the list 4 times for each
+pixel today, 16 times at an edge): design in section 9.14 of the frame path record, tracking
+https://github.com/danbri/factoidal-core/issues/1388 (scene shader: one walk for a pixel whose four samples
+agree). Not built; its gain (1.9 to 3.4 times less GPU work) is an estimate from pictures, not a measurement.
