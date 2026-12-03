@@ -1642,6 +1642,36 @@ struct Params { rows: array<f32> };
         (pixels, compositor)
     }
 
+    /// Record 8.5: a raster that the cache refuses fails the frame; `refuse_frame` forgets the
+    /// rasters made in that frame (never submitted) and names the refused id once.
+    #[test]
+    #[ignore = "needs a GPU adapter, for example lavapipe"]
+    fn a_refused_raster_is_named_once_and_the_frame_rasters_are_forgotten() {
+        let (device, queue, timers) = device();
+        let mut compositor = Compositor::new(&device, &queue, timers);
+        let mut frame = frame_with(op_record(5, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 1.0, None, 0));
+        let mut second = frame.rasters[0].clone();
+        second.id = 6;
+        frame.rasters.push(second);
+        // One 8 x 8 texture (256 bytes) fits; both do not, and neither can be evicted.
+        compositor.cache.set_page_budget(300);
+        let (raster_timed, _) = compositor.prepare(&device, &frame).unwrap();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let error = compositor
+            .encode_rasters(&device, &queue, &mut encoder, &raster_plan(), &frame, raster_timed)
+            .expect_err("the second raster is above the page cap");
+        assert!(error.to_string().contains("page-budget"), "{error}");
+        assert_eq!(compositor.cache.have(), vec![5], "the first raster was made before the error");
+        assert_eq!(compositor.refuse_frame(false), vec![6]);
+        assert!(compositor.cache.have().is_empty(), "the frame was not submitted: its rasters leave the cache");
+        assert_eq!(compositor.take_refused(), Some(vec![6]));
+        assert_eq!(compositor.take_refused(), None, "compositeRefused is sent once");
+        // An error with no raster id (here: none made yet) names no id.
+        compositor.prepare(&device, &frame).unwrap();
+        assert_eq!(compositor.refuse_frame(false), Vec::<u32>::new());
+        assert_eq!(compositor.take_refused(), Some(vec![]));
+    }
+
     const WHITE: [u8; 4] = [255, 255, 255, 255];
     // Premultiplied red at alpha 0.5 over white: (0.5 + 0.5, 0.5, 0.5, 1).
     const PINK: [u8; 4] = [255, 128, 128, 255];
