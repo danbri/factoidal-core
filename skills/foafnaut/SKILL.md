@@ -772,6 +772,8 @@ https://github.com/danbri/factoidal-core/issues/1038).
 - [Frame pipeline](../../docs/designissues/2026-11-07-foafnaut-frame-pipeline.md), the design
   and measurements of frames, scroll and press.
 - [BubblePopView frame path](../../docs/designissues/2026-12-03-bubblepopview-frame-path.md)
+- [Compositor layers on the GPU](../../docs/designissues/2026-12-03-gpu-compositor-layers.md): animated
+  subtrees as textures, composed with a matrix and opacity for each frame (design; issue 1383)
   (2026-12-03): the path of one frame call by call, the profile of a render call and a script
   turn, findings, the design for animated transforms on the GPU, the plan
   (https://github.com/danbri/factoidal-core/issues/1381, frame path and frame budget gate).

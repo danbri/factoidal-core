@@ -301,6 +301,14 @@ Steps, each measured before the next:
 Step 4 is of use only after steps 1 to 3: today the cost is the compile and the tile lists,
 not the evaluation of the values.
 
+**Changed by the phone result of section 9.6 (2026-12-03).** Steps 2 and 3 keep the present
+shader, and its cost for each pixel is the measured limit at the screen's own scale (about 125
+ms for a frame, whatever the scene content). They are replaced by compositor layers: each
+animated subtree is drawn one time into a texture, and a frame draws the textures with a new
+matrix and opacity. Design: `docs/designissues/2026-12-03-gpu-compositor-layers.md`; tracking
+https://github.com/danbri/factoidal-core/issues/1383 (compositor layers on the GPU). Step 1
+stays and is a condition for it.
+
 ## 7. Plan, in order of measured gain
 
 1. Skip invisible primitives (finding 4.1). Expected: render call 29 ms to 14 ms on Linux,

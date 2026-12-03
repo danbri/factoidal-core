@@ -258,3 +258,10 @@ instructions for each render call. Say which numbers are from Linux and which fr
 GPU time on the phone; heat and energy on the phone; the engine's own phase times in the render reply
 (`"stats": true`); a gate in the build of `danbri/factoidal-builds`. All are items of
 https://github.com/danbri/factoidal-core/issues/1381.
+
+Compositor layers (each animated subtree drawn one time into a texture, then composed with a matrix and an
+opacity in each frame): design in
+[`docs/designissues/2026-12-03-gpu-compositor-layers.md`](../../docs/designissues/2026-12-03-gpu-compositor-layers.md),
+tracking https://github.com/danbri/factoidal-core/issues/1383 (compositor layers on the GPU). Until it is
+built, a frame of a page with motion pays the whole-scene shader for every pixel: about 44 ns for each pixel
+on the iPhone (125 ms at 1206 by 2334), whatever the scene content (frame path record, section 9.6).
