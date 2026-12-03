@@ -419,7 +419,10 @@ def roundOut (bs : Array Block) : Array Block :=
   bs.map fun b => b.map fun c => mkChan c.size fun i => (getF c i).toFloat32.toFloat
 
 /-- Whether some audio connection into node `id` comes from a node that is actively processing in
-this quantum (a node not processed yet counts as active). -/
+this quantum. The entries of `acc.active` start false (`renderQuantumWith`); in the step order every
+source of a connection into a gain, panner or biquad is processed before it, except a node muted in
+a cycle with no delay, whose output is silence (`Plan.muted`), and a delay in a cycle, whose
+`delayRead` step comes first and sets its entry. -/
 def inputsActive (pl : Plan) (acc : Acc) (id : Nat) : Bool :=
   (pl.inEdges.getD id []).any fun e => acc.active.getD e.src true
 

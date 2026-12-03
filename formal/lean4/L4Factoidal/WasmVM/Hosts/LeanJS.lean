@@ -632,10 +632,10 @@ def maxRejectionReports : Nat := 64
 /-- One promise of `notifyRejected`: its `unhandledrejection` event, and its report when no
 listener canceled it (at most `maxRejectionReports` at one checkpoint). -/
 def Session.rejectionStep (acc : Session × Nat) (x : Nat × JS.Value) : Session × Nat :=
-  let (s, v) := acc.1.api? "rejection" #[.obj x.1, x.2]
-  match v with
-  | .str t => if acc.2 < maxRejectionReports then (s.fail (JS.Str.toHost t), acc.2 + 1) else (s, acc.2)
-  | _ => (s, acc.2)
+  let r := acc.1.api? "rejection" #[.obj x.1, x.2]
+  match r.2 with
+  | .str t => if acc.2 < maxRejectionReports then (r.1.fail (JS.Str.toHost t), acc.2 + 1) else (r.1, acc.2)
+  | _ => (r.1, acc.2)
 
 /-- HTML "notify about rejected promises" (section 8.1.5.7), after a checkpoint: for each promise
 rejected with no handler (`JS.takeRejected`), `unhandledrejection` at the window (the prelude's
@@ -787,8 +787,10 @@ theorem Session.drainJobs_trusted (s : Session) : s.drainJobs.trusted = s.truste
 theorem Session.rejectionStep_trusted (acc : Session × Nat) (x : Nat × JS.Value) :
     (Session.rejectionStep acc x).1.trusted = acc.1.trusted := by
   unfold Session.rejectionStep
-  repeat' split
-  all_goals simp_all [Session.fail_trusted, Session.api?_trusted]
+  dsimp only
+  split
+  · split <;> simp [Session.fail_trusted, Session.api?_trusted]
+  · simp [Session.api?_trusted]
 
 theorem Session.notifyRejected_trusted (s : Session) : s.notifyRejected.trusted = s.trusted := by
   have hf : ∀ (l : List (Nat × JS.Value)) (acc : Session × Nat),
