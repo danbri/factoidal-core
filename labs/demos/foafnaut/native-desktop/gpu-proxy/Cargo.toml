@@ -1,0 +1,22 @@
+[package]
+name = "foafnaut-gpu-proxy"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The GPU work of one frame on Linux with no GPU: the hosts' renderer
+# (`../src/gpu.rs`) and packet decoder (`../src/frame_packet.rs`) draw recorded
+# engine frames into an offscreen texture on Mesa lavapipe (the fragment shader
+# runs on the CPU), and the tool reports the process CPU time of that work.
+# Record: docs/designissues/2026-12-03-bubblepopview-frame-path.md, section 9.6.
+
+[dependencies]
+libc = "0.2"
+pollster = "=0.4.0"
+bytemuck = "=1.25.2"
+png = "0.17"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+wgpu = { version = "=29.0.4", default-features = false, features = ["std", "vulkan", "wgsl"] }
+
+[workspace]

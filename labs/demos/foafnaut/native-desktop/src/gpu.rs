@@ -9,7 +9,7 @@ use crate::engine::{DeviceLimits, Engine};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Scene {
     pub abi: String,
     pub width: u32,
@@ -129,12 +129,16 @@ struct CompiledPipeline {
     handle: wgpu::RenderPipeline,
 }
 
-pub struct Gpu<'window> {
-    surface: wgpu::Surface<'window>,
+/// The device side of the frame path: the pipeline, the kept buffers, the bind
+/// group and the plan from Lean. It draws one scene into a texture view. The
+/// window host and the iOS host use it through `Gpu`, which adds the surface.
+/// `labs/demos/foafnaut/native-desktop/gpu-proxy` uses it with an offscreen
+/// texture to measure the GPU work of a frame, so the hosts and the tool run the
+/// same code from the engine's scene and plan to the draw.
+pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
-    config: Option<wgpu::SurfaceConfiguration>,
     pipeline: Option<CompiledPipeline>,
     /// The last plan from Lean and the inputs it was made for. `RenderPlan.request`
     /// is a pure function of those inputs, so a frame with the same inputs uses it
@@ -146,6 +150,14 @@ pub struct Gpu<'window> {
     trace: bool,
 }
 
+#[allow(dead_code)]
+pub struct Gpu<'window> {
+    surface: wgpu::Surface<'window>,
+    config: Option<wgpu::SurfaceConfiguration>,
+    renderer: Renderer,
+}
+
+#[allow(dead_code)]
 impl<'window> Gpu<'window> {
     pub fn from_surface(
         instance: wgpu::Instance,
@@ -180,17 +192,94 @@ impl<'window> Gpu<'window> {
         if !caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
             return Err("native surface cannot present opaque frames".into());
         }
+        let renderer = Renderer::open(&adapter, format, trace)?;
+        Ok(Self { surface, config: None, renderer })
+    }
+
+    pub fn present(&mut self, engine: &Engine, scene: Scene) -> Result<bool> {
+        let plan = self.renderer.checked_plan(engine, &scene)?;
+        let error_scope = self.renderer.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let result = self.draw(scene, plan);
+        self.renderer.trace("checking frame validation");
+        if let Some(error) = pollster::block_on(error_scope.pop()) {
+            return Err(error.into());
+        }
+        result
+    }
+
+    fn draw(&mut self, scene: Scene, plan: Plan) -> Result<bool> {
+        if self
+            .config
+            .as_ref()
+            .is_none_or(|c| c.width != plan.width || c.height != plan.height)
+        {
+            let config = wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format: self.renderer.format,
+                width: plan.width,
+                height: plan.height,
+                present_mode: wgpu::PresentMode::Fifo,
+                desired_maximum_frame_latency: 1,
+                alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+                view_formats: vec![],
+            };
+            self.renderer.trace("configuring surface");
+            self.surface.configure(&self.renderer.device, &config);
+            self.config = Some(config);
+        }
+        self.renderer.trace("acquiring surface texture");
+        let mut texture = Some(match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(texture) => texture,
+            wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
+                self.config = None;
+                texture
+            }
+            wgpu::CurrentSurfaceTexture::Outdated => {
+                self.config = None;
+                return Ok(false);
+            }
+            wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Timeout => {
+                return Ok(false);
+            }
+            status => return Err(format!("native surface acquisition failed: {status:?}").into()),
+        });
+        let view = texture
+            .as_ref()
+            .unwrap()
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let trace = self.renderer.trace;
+        self.renderer.record(scene, plan, &view, &mut || {
+            if trace {
+                eprintln!("native GPU: presenting frame");
+            }
+            texture.take().ok_or("duplicate present")?.present();
+            if trace {
+                eprintln!("native GPU: frame presented");
+            }
+            Ok(())
+        })?;
+        if texture.is_some() {
+            return Err("native plan did not present its frame".into());
+        }
+        Ok(true)
+    }
+}
+
+#[allow(dead_code)]
+impl Renderer {
+    /// Opens a device on `adapter` with the adapter's own limits, for targets
+    /// of `format` (`Bgra8Unorm` or `Rgba8Unorm`).
+    pub fn open(adapter: &wgpu::Adapter, format: wgpu::TextureFormat, trace: bool) -> Result<Self> {
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 required_limits: adapter.limits(),
                 ..Default::default()
             }))?;
         Ok(Self {
-            surface,
             device,
             queue,
             format,
-            config: None,
             pipeline: None,
             plan: None,
             data: None,
@@ -198,6 +287,28 @@ impl<'window> Gpu<'window> {
             group: None,
             trace,
         })
+    }
+
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
+    /// Draws `scene` into `view` (a texture of the renderer's format and the
+    /// scene's size) with the engine's plan, and submits the work. The plan's
+    /// `present` command does nothing here: an offscreen texture has nothing to
+    /// present. The caller waits for the work (`device.poll`).
+    pub fn render_offscreen(&mut self, engine: &Engine, scene: Scene, view: &wgpu::TextureView) -> Result<()> {
+        let plan = self.checked_plan(engine, &scene)?;
+        let error_scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let result = self.record(scene, plan, view, &mut || Ok(()));
+        if let Some(error) = pollster::block_on(error_scope.pop()) {
+            return Err(error.into());
+        }
+        result
     }
 
     /// Makes sure `slot` holds a buffer of at least `bytes`. A new buffer has
@@ -228,7 +339,9 @@ impl<'window> Gpu<'window> {
         }
     }
 
-    pub fn present(&mut self, engine: &Engine, scene: Scene) -> Result<bool> {
+    /// Checks the scene, and gets the plan for it from Lean (`RenderPlan.request`)
+    /// unless the kept plan was made for the same inputs.
+    fn checked_plan(&mut self, engine: &Engine, scene: &Scene) -> Result<Plan> {
         self.trace("checking frame plan");
         if scene.abi != "lean-svg-v1" || scene.data.iter().any(|x| !x.is_finite()) {
             return Err("invalid native scene payload".into());
@@ -293,38 +406,20 @@ impl<'window> Gpu<'window> {
         {
             return Err("unsupported or inconsistent native render plan".into());
         }
-        let error_scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let result = self.draw(scene, plan);
-        self.trace("checking frame validation");
-        if let Some(error) = pollster::block_on(error_scope.pop()) {
-            return Err(error.into());
-        }
-        result
+        Ok(plan)
     }
 
-    fn draw(&mut self, scene: Scene, plan: Plan) -> Result<bool> {
-        if self
-            .config
-            .as_ref()
-            .is_none_or(|c| c.width != plan.width || c.height != plan.height)
-        {
-            let config = wgpu::SurfaceConfiguration {
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                format: self.format,
-                width: plan.width,
-                height: plan.height,
-                present_mode: wgpu::PresentMode::Fifo,
-                desired_maximum_frame_latency: 1,
-                alpha_mode: wgpu::CompositeAlphaMode::Opaque,
-                view_formats: vec![],
-            };
-            self.trace("configuring surface");
-            self.surface.configure(&self.device, &config);
-            self.config = Some(config);
-        }
-
+    /// The pipeline, the kept buffers, the bind group and the plan's commands,
+    /// into `view`. `present` runs at the plan's `present` command.
+    fn record(
+        &mut self,
+        scene: Scene,
+        plan: Plan,
+        view: &wgpu::TextureView,
+        present: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<()> {
         // Reuse only the exact shader and descriptor supplied by the engine.
-        // The surface format and device are fixed for this window.
+        // The target format and device are fixed for this renderer.
         if self
             .pipeline
             .as_ref()
@@ -418,38 +513,18 @@ impl<'window> Gpu<'window> {
             self.group = Some(KeptGroup { data_bytes, tile_bytes, group });
         }
         let group = &self.group.as_ref().expect("bind group kept").group;
-        self.trace("acquiring surface texture");
-        let mut texture = Some(match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(texture) => texture,
-            wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
-                self.config = None;
-                texture
-            }
-            wgpu::CurrentSurfaceTexture::Outdated => {
-                self.config = None;
-                return Ok(false);
-            }
-            wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Timeout => {
-                return Ok(false);
-            }
-            status => return Err(format!("native surface acquisition failed: {status:?}").into()),
-        });
-        let view = texture
-            .as_ref()
-            .unwrap()
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = Some(
             self.device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
         let mut pass: Option<wgpu::RenderPass<'static>> = None;
+        let mut presented = false;
         for command in plan.commands {
             match command {
                 Command::BeginPass if pass.is_none() => {
                     let [r, g, b, a] = plan.pass.clear;
                     let attachment = Some(wgpu::RenderPassColorAttachment {
-                        view: &view,
+                        view,
                         depth_slice: None,
                         resolve_target: None,
                         ops: wgpu::Operations {
@@ -497,17 +572,16 @@ impl<'window> Gpu<'window> {
                     self.queue
                         .submit([encoder.take().ok_or("duplicate submit")?.finish()]);
                 }
-                Command::Present if encoder.is_none() => {
-                    self.trace("presenting frame");
-                    texture.take().ok_or("duplicate present")?.present();
-                    self.trace("frame presented");
+                Command::Present if encoder.is_none() && !presented => {
+                    present()?;
+                    presented = true;
                 }
                 _ => return Err("out-of-order native GPU command".into()),
             }
         }
-        if texture.is_some() {
+        if !presented {
             return Err("native plan did not present its frame".into());
         }
-        Ok(true)
+        Ok(())
     }
 }
