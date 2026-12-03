@@ -261,6 +261,18 @@ instructions for each render call. Say which numbers are from Linux and which fr
     indexed them in the item loop: 7.3 frames per second on the ident page, 48.7 ms of each 126.5 ms frame
     waiting for the drawable. With 8 entries: 12.3 frames per second, no wait. Size such an array to the
     scene (`gpuDepthSteps` in `SVG.lean`; record finding 4.4). The cause inside the GPU compiler is not known.
+12. The CSS compositor first gave no `nativeAnimation` in the render reply of a composited frame. The frame
+    replay made a render call for every tick, so its frames moved; the iPhone host keeps its display link
+    only while `nativeAnimation` is true or a `nextWake` is set, and would have drawn 3 frames of 60 (found by
+    reading the code). `tools/ios/replay-frame-loop.py --host-rule phone` draws by the host's rule and exits
+    1 when a tick it did not draw would show other values. Run it for any change to what stops or starts a
+    host's frame loop ([`docs/designissues/2026-12-03-css-compositor.md`](../../docs/designissues/2026-12-03-css-compositor.md),
+    "Host contract").
+13. A cache that a later call reuses must not cost more to make than the work it saves on the first call.
+    The compositor snapshot first read the keyframes of every animation; on the ident page at 10 s it cost
+    425M instructions against 344M for one `overridesWhere`, and a presentation turn went from 714M to 769M
+    instructions (`instructionsPerPresentationTurn` above its budget). The keyframes are now read per
+    animation when a time first needs them.
 
 ## Not measured or not built yet
 

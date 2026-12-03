@@ -1,0 +1,379 @@
+# CSS compositor: animated values without a script turn per frame (2026-12-03)
+
+Branch `wip/css-compositor`. Tracking: https://github.com/danbri/factoidal-core/issues/1337
+(Foafnaut host and BubblePopView).
+
+## Problem
+
+On a page whose only animations are CSS animations and transitions, the engine ran a
+script turn (a `presentation` action) for every display frame. The turn did the work of an
+animation frame (`Animation.tick`), then a measure: a style change, the effect stacks
+(`Animation.overridesWhere`) and a restyle of the animated elements. The render then took
+the turn's `animated` list.
+
+Measured on `main` 4c7bd96c, Linux, native library, `tools/ios/replay-frame-loop.py
+--frames 60 --step 50` on the cut-paper ident page (140 animated values, `transform` and
+`opacity` only, no `requestAnimationFrame`, no animation event listener):
+
+- presentation turn median 82 ms, render 25 to 33 ms;
+- `nextWake` was always the clock plus 16 ms: the wake came from `Animation.needsFrame`
+  through `Host.askAnimationFrame`, not from a timer or a page frame callback;
+- about half of the turn's stack samples were in `overridesWhere`, which for every frame and
+  every animation computed the CSS text of every keyframe again
+  (`Effect.propertyKeyframes`: tokenize, parse, compute).
+
+## Design
+
+1. **Snapshot** (`Rendering/Animation/Engine.lean`, namespace `Compositor`). `snapshot s ac`
+   keeps, in composite order (`ordered`), for each animation: its target, timing, player,
+   timeline flag and transition flag, and for each animatable property: the kind, the
+   underlying value (computed style without animations) and the property-specific
+   keyframes with their computed values (`Effect.propertyKeyframes` with the same
+   `compute` and `withCurrentColor` as `overridesWhere`). `overridesAt snap now` recomputes
+   the progress from the player and timing at `now` and the values with the same stacking
+   and the same text rules (`overrideText`, shared with `overridesWhere`). `Effect.value` is
+   split so that both call `Effect.valueOfPks` on the keyframes. A part's keyframes are a
+   thunk (`Part.props`), made when `valuesAt` first meets a time at which the part gives a
+   value, as `overridesWhere` reads the keyframes only of an effect with a progress. First
+   written for every part at once, a snapshot of the ident page at 10 s (most animations
+   ended or not started) cost 425M instructions to make against 344M for one
+   `overridesWhere`, and a presentation turn that reused the last measure's snapshot cost
+   more than one that did not (callgrind, 8 turns, `instructionsPerPresentationTurn`
+   714,067,002 on `main`, 768,627,974 with the eager snapshot).
+2. **Eligibility** (`compositorEligible`, a Bool with a "Says / Does not say" comment):
+   every animation is a CSS animation or transition; none is pending; none holds acts for a
+   script object; every live one has had its events looked for; no event waits; every
+   animatable property animated is `transform` or `opacity`; no script listens for an
+   animation or transition event (`Reads.animEvents`); and the host composites
+   (`Host.compositorHost`, set by the `presentation` request field `compositor: true`). A
+   host that does not send the field (the desktop browser, `run_html.ts`) keeps the
+   animation frames as before.
+3. **No frame for the animations.** Where the measure, the frame's part (op 67) and a
+   style change asked a frame when `needsFrame`, they now ask when `wantsFrame` =
+   `needsFrame && !eligible` (`wantsFrame_not_eligible`: unchanged on any other page).
+4. **Timeline catch-up.** With no animation frame the timeline would not move. On an
+   eligible page each task, and each `presentation`, runs `Host.catchUp`: the timeline to the
+   clock and `Animation.tick` (pending tasks, finished states, events). When that leaves an
+   event or an act, the page is no longer eligible and a frame is asked for as on any page;
+   after that frame it is eligible again.
+5. **Kept in the engine, not resent.** The measure keeps the snapshot as a thunk in the page
+   host (`Host.compositor`: document version, script-change count of animations, and
+   `Compositor.key`: each animation's start time, hold time, rate, removal and replace
+   state). It is made only when a render or a later measure asks for it. Nothing is added to
+   the turn's JSON. The key leaves out what a frame changes and the values do not read (the
+   previous current time, pending tasks, acts): with the players in the key, as first
+   written, a timer task's catch-up made the snapshot invalid until the next measure.
+6. **Render, numbers to the paint.** A render request with `timelineMs` (the script clock of
+   the frame: view time plus the session's initial clock) takes its animated values from
+   `Compositor.valuesAt snap timelineMs` when the session's host holds a snapshot of the page
+   as it is (`Host.compositorSnapshot`: same version, same count, same key, still eligible);
+   otherwise the request's own list (`WebDocument.compositedFrame`). A `transform` value of a
+   paint slot goes from the keyframe interpolation to the paint as a matrix of numbers
+   (`WebPaint.animatedTransformAffine`, `Slots.matrices`); the layout key gets
+   `WebPaint.slotMark` for it directly. No text is made or read for it. Before, each value
+   was printed (`Value.toTextPrecise`), read and printed again
+   (`WebPaint.animatedTransformMatrix`, from `WebPaint.slotKey`) and read a third time
+   (`NativeSVG.transformOf`) in every frame. Values that are not paint slots (`opacity`, a
+   `transform` with `%`, `em` or 3D functions) stay text in the key, as before.
+7. **The keyframes are read once.** A measure in which the time moved, nothing was written
+   and the animations have the same key takes the values from the kept snapshot
+   (`Compositor.overridesAt`) in place of `Animation.overrides`, on every page with
+   animations, eligible or not. `Effect.propertyKeyframes` (the computed CSS text of every
+   keyframe) then runs once for each document version and set of animations, not once for
+   each frame.
+8. **Writes.** A write that may change a style on a page with an eligible snapshot asks a frame
+   (`Host.afterWrite`), so that the host comes back (`nextWake`) and the next measure makes
+   the snapshot again.
+9. **Hosts.** `tools/ios/BubblePopView.m` sends `compositor: true` in `presentation` and
+   `timelineMs` in each render; it still calls `presentation` only at `nextWake`.
+   `tools/ios/replay-frame-loop.py --compositor yes|no` (default yes) does the same. The
+   engine op `compositorValues` (with `timelineMs`) answers the list a frame would take, for
+   measurement.
+10. **The reply says when the picture moves.** With no animation frame asked, `nextWake` is
+   absent after the first two turns of an eligible page. Until 2026-12-03 (commit 703ef9fb9)
+   the render reply had no `nativeAnimation` field on such a page either (it was written only
+   for paint animations, `laid.paint.animations`), so the iPhone host, which keeps its display
+   link only while `nativeAnimation || nextWake`, would draw frame 2 and stop (found by the
+   coordinator from the code; the replay drew every tick, so it did not show it). Now a
+   composited frame sets `nativeAnimation` (and, on the layers path, `animating` and
+   `animations`) from `Compositor.motion`: true while an animation runs or will start at
+   `timelineMs`, false when every one is held, idle or past its end. When every animation that
+   will move is before its start, the reply also gives `compositorNextMs`, the script clock of
+   the first start.
+
+## Host contract
+
+What a host sends and reads to draw the CSS animations of a page with no script turn per
+frame (the iPhone host does this; the Rust desktop host does not yet):
+
+1. Presentation turn: send `compositor: true`. Run a turn at the start and then only when the
+   script clock reaches the last turn's `nextWake`, or after an input.
+2. Render, each display tick while the loop runs: `nativeAnimation: true`, `timelineMs` (the
+   script clock at which the frame is shown: view time plus the session's initial clock), and
+   the last turn's `animated` and `commands` (the engine uses them when it holds no snapshot of
+   the page as it is).
+3. Read `nativeAnimation` in the reply (present when the request had `nativeAnimation: true`
+   and the frame had paint animations or was composited). `true`: the next tick's picture can
+   differ; keep the loop. `false` or absent: the picture stays until `nextWake`, an input or a
+   size change; the loop may stop.
+4. Optional: `compositorNextMs` (present only when every animation that will move is before
+   its start): no frame before that script clock differs from this one.
+5. Keep the display loop while `nativeAnimation` is true or `nextWake` is set.
+6. Layers hosts (`layers: true`): the head fields `animating` and `animations` carry the same.
+
+Test: `tools/ios/replay-frame-loop.py --host-rule phone` draws only by this rule (and the idle
+rule of branch `wip/ios-frame-record`: no render call when the last reply said
+`nativeAnimation` false, no turn ran and `animated`, `commands` are the same) and asks the
+engine at each tick which values a frame would show; it exits 1 when a tick it did not draw
+would show other values than the last drawn frame. `tools/ios/fixtures/css-finite-animation.html`
+has only animations that end, one after a delay.
+
+## What is proved, what is tested
+
+- Not proved: `overridesAt (snapshot s ac) t = overridesWhere {s with now := t} ac`. Checked
+  by `#guard` tests in `Engine.lean` on seven states (width animations and transitions,
+  neutral keyframes, discrete steps, a transition past its end, and a two-animation
+  transform plus opacity stack with an infinite alternate animation, steps(), a delay and
+  fill both) at 5 to 15 times each, and by the frame replay below.
+- Not proved: that a snapshot used at a later state with the same key gives that state's
+  `overrides`. Checked by `laterSame` in `Engine.lean` (four states, frames made by `tick`,
+  across the end of an animation and of a transition).
+- Not proved: that `animatedTransformAffine v` is the matrix of the text path. Checked by
+  `nearText` in `WebPaint.lean` (eleven values; entries within 0.001 of the text path's,
+  which rounds to six significant digits).
+- Not proved: that the values of a snapshot are the same at every time after `now` when
+  `Compositor.motion snap now` is `(false, _)`, and at every time before the start it gives
+  when it is `(true, some t)`. Checked by `#guard` tests in `Engine.lean`: a fade of 1 s after
+  a delay of 500 ms with fill both (before the delay ends: moving, the first start time, the
+  same values at 100 ms and one unit before the start, other values 100 ms after it; active:
+  `(true, none)`; after the end: `(false, none)` and the same values at 5 s and 99 s), an
+  infinite animation (moving at 100 s), an animation past its end with fill none
+  (`(false, none)`). Tested at the level of the host by `replay-frame-loop.py --host-rule
+  phone` (section "Host contract"; results under "Measurements").
+- Proved: `compositorEligible_listens` (a page that listens for animation events is never
+  composited), `wantsFrame_not_eligible` (other pages ask frames as before). The theorems
+  `Host.tickTask_running`, `Host.afterWrite_quiet` and `presentationHost_fresh` take one
+  more hypothesis each (the page is not composited, or holds no snapshot).
+
+## What it does not do
+
+- `opacity` values still go through the layout of the render (the layout key holds the
+  `animated` list): only `transform` of SVG elements is applied at the paint stage
+  (`WebPaint.animatedSlots`, commit 788a981a). A paint path for `opacity` is not in this
+  change: the layout path draws the opacity of a group through an opacity scope (a group
+  surface, `SVG.lean` `opacityScopes`), while `WebPaint.patch` fades each primitive of a
+  group, which differs where the primitives overlap. The paint path needs to set the
+  scope's opacity in the kept scene, with a pixel check against the layout path.
+  On the ident page the `opacity` values change in 35 of 240 frames (`--step 50`), mostly on
+  the four `.rip` ellipses (nodes 40, 43, 46, 49: 17 or 18 frames each), which are leaf
+  shapes with a stroke only; for them `primitive.opacity` gives the same pixels as the
+  layout. Not done here, for two reasons: (1) the slot's layout must be made with the
+  element visible (as script slots are, "with those attributes empty"), so the four ellipses
+  (`.rip{opacity:0}` outside their animation) would be compiled in every frame; that is the 2.16 MB of
+  finding 4.1, which branch `wip/cull-invisible` removes at layout and in `compilePrimitive`,
+  and a paint slot needs that cull after the patch, in that branch's code; (2)
+  `WebPaint.patch` sets a shape's matrix from `Target.base` (the `transform` attribute) when
+  the slot has no matrix, which drops a stylesheet `transform` of an element that animates
+  `opacity` only. Order: after `wip/cull-invisible` lands, an opacity slot for SVG leaf
+  shapes only, with an optional matrix in the patch.
+- The values cost about 16.5M instructions for each render call on the ident page
+  (`Compositor.valuesAt`, frames 205 to 215, callgrind). Half of it is the cubic Bézier
+  timing functions: `Easing.solveT` took 62.7M instructions for 259 calls in 8 render calls
+  (242k each), in `Fix` integer arithmetic whose products leave Lean's small-integer range
+  (`lean_int_big_mul` is in the profile). Not changed here: the turn path uses the same
+  function, and its results are what the values are compared with.
+- No page with `requestAnimationFrame`, script animations (`Element.animate`), animation
+  event listeners or other animated properties is composited.
+- Event handler attributes (`onanimationend` and others) are not seen by the listener
+  check; the engine does not support them for these events today.
+- A task on an eligible page moves the timeline to the clock (as a frame would). A page
+  with many timer tasks that read layout between two display frames pays one measure per
+  such task.
+
+## Measurements
+
+Linux, 4-vCPU cloud VM shared with the builds of other sessions (load average 2 to 3 in
+the timed runs; compare times only inside one table). Instruction counts (callgrind) do not
+depend on the load. Libraries: **main** = 87878179c (the same tree as 038f8a014), with
+`--compositor no`; **text** = 325659e26 (this branch, values as text); **eager** =
+703ef9fb9 (numbers, snapshot of all parts at once); **branch** = 2e7aaf7c1 (numbers, lazy
+keyframes, `Compositor.motion`, the reply fields). Commands: section "How to measure";
+scripts of the session: `measure2.sh`, `run240.sh`, `phone.sh` (frame replay), and
+`tools/ios/perf/callgrind-render.sh LIB REC 205 215 8 OUT`.
+
+Values and pixels (`--behind`: each frame at the time main showed it; pixels at 201x437,
+scale 1; 60 frames, step 50 ms):
+
+| Page | Values equal to main | Pixels equal to main |
+|---|---|---|
+| ident (cut paper) | 60 of 60 (frame 0 not composited) | 60 of 60 |
+| `tools/ios/fixtures/css-svg-animation.html` | 60 of 60 (frame 0 not composited) | 55 of 60 |
+
+The 5 fixture frames differ in 1 pixel each, by at most 10 of 255 in one channel. The text
+library had 60 of 60. Cause: main and the text library print each transform argument with
+six significant digits and read it back; the branch builds the matrix from the
+interpolated numbers (`nearText` in `WebPaint.lean`: entries within 0.001). A 16-sample
+edge pixel changes by one sample. Kept as numbers: the change asked for numbers, not text.
+
+Script turns and render time:
+
+| Run | main | branch |
+|---|---|---|
+| ident, 60 frames: presentation turns | 60 | 3 |
+| ident, 60 frames: render median | 33.2 ms | 22.7 ms |
+| fixture, 60 frames: presentation turns | 60 | 3 |
+| fixture, 60 frames: render median | 34.4 ms | 25.5 ms |
+| ident at 402x778, scale 3, 240 frames: presentation turns | 240 (median 78 ms each) | 3 |
+| same: render median | 44.0 ms | 32.4 ms |
+| same: render layouts, kept | | 38, 202 |
+
+The three turns on ident: the first (clock 22, `nextWake` 32), one at clock 72 that runs a
+task and asks a frame (`nextWake` 80), and one at clock 122 that runs a task and asks none.
+The gate's target of 2 turns is not met by this third turn (not investigated). The 38
+layouts are the frames in which an `opacity` value changes (section "What it does not do").
+
+Instructions of 8 render calls, frames 205 to 215 of the 240-frame ident recording:
+
+| | main | branch |
+|---|---|---|
+| per render call | 350,370,644 | 327,872,188 |
+| `WebPaint.slotKey` | 9.93% | 0.25% |
+| `Value.toTextPrecise` | 3.91% | not called |
+| `NativeSVG.transformList` | 3.29% | not called |
+| `WebDocument.compositedFrame` | | 7.74% (`valuesAt` 5.04%, `Easing.solveT` 2.39%, `motion` 1.04%) |
+| `WebPaint.animatedTransformAffine` | | 1.35% |
+
+Presentation turns forced every 50 ms from frame 205 with no render between them (the
+`instructionsPerPresentationTurn` method of `tools/frame-budget.py`; a host on an eligible
+page does not send them): main 714.1M per turn, eager 768.9M, branch 717.8M.
+
+Pages that are not eligible (`listener.html`: an `animationiteration` listener;
+`width.html`: an animation of `width`): 60 turns in 60 frames and a `nextWake` in each, as
+on main; values equal to main in 60 of 60; no frame composited.
+
+Host rule (`replay-frame-loop.py --host-rule phone`, step 50 ms):
+
+| Page, ticks | Library | Render calls | Ticks with no display link | Ticks that would show other values |
+|---|---|---|---|---|
+| ident, 60 | eager | 3 | 57 | 57 (exit 1) |
+| ident, 60 | branch | 60 | 0 | 0 |
+| ident at 402x778, scale 3, 240 | branch | 240 | 0 | 0 |
+| `css-finite-animation.html`, 60 | branch | 46 (60 with `--host-rule every`) | 14 | 0 |
+
+On the finite fixture the reply says `nativeAnimation: false` at frame 45 (2,250 ms), after
+the last animation ends, and the loop stops. `compositorNextMs` is 1648 in the two frames
+between the end of `slide` and the start of `late`.
+
+Foafnaut tests that cover animations (`labs/demos/foafnaut`): `spinal_perf_check.ts` (the
+Spinal Tap page, 600 animation ticks, budgets) and `script_turn_cost_test.ts`, both pass with
+the branch library. Under the same load, main failed one time budget in one of two runs
+(`tick.engine_ms.max` 255.5 against 250) and the eager library one in one of two
+(`tick.late_over_early` 1.57 against 1.5); the counts (2 layouts, 2 whole-page ticks, 481
+paint-only ticks) are equal in all runs.
+
+Frame budget gate (`tools/frame-budget.py gate --instructions`, ident at 402x778, scale 3,
+240 frames), library of b5637a341 (this branch merged with `main` c02cd7651, which has the
+fast number conversion). Before: the same library with no compositor fields in the
+requests (as a host that does not composite):
+
+| Metric | Before | After |
+|---|---|---|
+| `presentationTurns` | 240 | 3 (target 2: expected failure kept) |
+| `turnsPerFrame` | 1.0 | 0.0125 (target 0.01: expected failure kept) |
+| `instructionsPerRenderCall` | 261,259,234 | 240,786,964 |
+| `instructionsPerPresentationTurn` | 697,842,432 | 702,119,904 |
+| `hotShare.toTextPrecise` | 5.24% | 0% (expected failure removed) |
+| `hotShare.WebPaint_slotKey` | 11.8% | 0.34% (expected failure removed) |
+| `hotShare.lean_byte_array_push` | 15.86% | 17.21% (same count, 41.44M; smaller total) |
+| `hotShare.lean::mpz::` | 1.12% | 1.51% (2.93M to 3.64M: the timing functions moved from the turn to the render) |
+
+`instructionsPerPresentationTurn` counts turns forced every 50 ms, which a host on an
+eligible page does not send. The ratchet (`ratchet --write`) lowered 6 limits and removed 2
+expected failures; the limits of the last two shares were raised to the measured values, as
+`main` did in 7696a11e3 when the render call became smaller. After that the gate gives 23
+checks: 11 pass, 0 fail, 12 expected failures, 0 stale. The same library gave the same values,
+pixels, host-rule results and Foafnaut test results as the branch library above.
+
+## Next: evaluation on the GPU
+
+Not implemented. Owner question, 2026-12-03, verbatim: "Re animation is there anything you
+can push down to the gpu eg compute shaders? Alif animations are deterministic enough could
+you fill a gpu buffer pipeline of precomputed animation values so the on-gpu visuals are
+drawn from numbers we may already have computed, stored, stashed on board?"
+
+1. **Per-frame evaluation.** For an eligible snapshot the values are a pure function of the
+   timeline time (`Compositor.overridesAt snap t`). The keyframes, the easing parameters and
+   the timing go to a storage buffer once per snapshot. Each frame the CPU writes one time
+   value; a compute shader writes the transform matrix and the opacity of each slot; the
+   vertex and fragment shaders read them by slot index.
+2. **A table of sampled values.** 140 slots x 64 bytes x 120 Hz is about 1.1 MB per second
+   of loop. A table can not give the exact value at an arbitrary time of the audio clock or
+   the script clock, so per-frame evaluation is preferred. A table is acceptable only for an
+   easing too costly in a shader.
+3. **Condition first: does the render keep its display list?** What the code does today
+   (read in `WebDocument.lean` and `WebPaint.lean`):
+   - The layout is kept: `transform` values of SVG elements are paint slots, out of the
+     layout key (`WebPaint.slotKey`, `animatedSlots`). `opacity` values are not: they are in
+     the layout key, so a frame whose opacity values changed is laid out again.
+   - The scene is patched per frame (`Engine.paint`, `WebPaint.patch`: a walk of the scene
+     tree that sets the matrices), then compiled per frame by the retained compile
+     (`pageArtifact`, `WebPaint.retainedAnswer`): every leaf is visited, a leaf whose
+     primitive and style are the same objects is reused, a leaf with only a new transform is
+     "moved" (its geometry kept), and then the tiles and the storage data are made again.
+   - Each frame's answer carries the full storage data section (341,616 bytes on the ident
+     page, commit 788a981a) and the tile section, which the wgpu host uploads again.
+   So the display list is partly kept (geometry of moved leaves) but not kept on the GPU:
+   binning into tiles and packing are CPU work per frame, and they depend on the
+   transforms. GPU evaluation of the values alone would remove only `overridesAt` and the
+   patch walk; the measured cost of `overridesAt` is in the measurements section. The
+   larger part of the render (25 to 33 ms Linux, 60 to 140 ms on the phone) is the leaf
+   walk, the binning, the packing and the upload. To gain from GPU evaluation, the slots'
+   transforms must stay out of the CPU compile: geometry in slot-local coordinates in a
+   buffer kept between frames, a per-slot matrix applied in the shader, and tile binning
+   that is conservative for the slot's motion (or done on the GPU). That is a change of the
+   renderer's data model, and it comes first.
+4. **CSS rules the shader would have to follow.** Transform lists interpolate by function
+   when the lists match, otherwise by matrix decomposition with quaternion slerp (CSS
+   Transforms 2 §9; `Animation/Matrix.lean`, `decompose3`, `slerp`, `blend3`); easing
+   `cubic-bezier`, `steps()`, `linear()` (`Animation/Easing.lean`); composite `replace`,
+   `add`, `accumulate`. Hard to put in WGSL in the same way:
+   - progress and easing are fixed-point integers with scale 10^9 on Lean `Int` (no
+     overflow); WGSL has 32-bit integers and `f32`;
+   - `cubic-bezier` is solved by bisection on exact integer polynomials (`solveGo`), with
+     only the result rounded; an `f32` solver gives different last digits;
+   - the matrices are `Float` (64-bit); WGSL has no `f64`;
+   - the value is text: `overrideText` keeps six significant digits of a matrix
+     (`toTextPrecise`), and the paint stage parses that text again
+     (`animatedTransformMatrix`). The rounding is part of what is drawn today, so a shader
+     that skips it does not draw the same pixels;
+   - a value whose lists do not match and can not be decomposed falls back to discrete
+     interpolation; `add` and `accumulate` work on token lists.
+   The decomposition path, the bisection and the text rounding are the hard parts.
+5. **Assurance.** A shader is a second implementation of `overridesAt`. Per the rule that
+   every part outside Lean has a Lean contract and a test in CI, it needs a differential
+   test against Lean `overridesAt` on recorded snapshots (the replay above records
+   `compositorValues` per frame), with a stated tolerance, run in CI on a software GPU
+   adapter.
+
+## How to measure
+
+```sh
+L=labs/demos/foafnaut/.build/web-render/engines/libweb-render.so
+python3 tools/ios/replay-frame-loop.py --lib $L --html PAGE --frames 60 --step 50 --compositor yes --record new.json
+python3 tools/ios/replay-frame-loop.py --lib MAIN.so --html PAGE --frames 60 --step 50 --compositor no --record main.json
+```
+
+The summary line on standard error gives frame, render and presentation medians; each
+frame's JSON line gives `presentationMs` (0 when no turn ran), `nextWake`,
+`nativeAnimation` and `compositorNextMs`.
+
+```sh
+# values at main's frame times: record main's per-frame lag, then replay behind it
+python3 tools/ios/replay-frame-loop.py --lib $L --html PAGE --frames 60 --step 50 --behind LAG.json --record new.json
+# pixels: add --points 201x437 --scale 1 --pixels DIR to both runs, then
+python3 tools/ios/replay-frame-loop.py --compare MAIN_DIR NEW_DIR
+# the host's drawing rule; exit 1 when a tick it does not draw would show other values
+python3 tools/ios/replay-frame-loop.py --lib $L --html tools/ios/fixtures/css-finite-animation.html --frames 60 --step 50 --host-rule phone
+# budgets
+python3 tools/frame-budget.py gate --lib $L --ir labs/demos/foafnaut/.build/web-render/ir --instructions
+```

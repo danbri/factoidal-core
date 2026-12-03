@@ -229,7 +229,14 @@ def run_page(lib, page, root=REPO):
     """Run the frame loop of one page: the same calls in the same order as
     tools/ios/replay-frame-loop.py with a fixed `step` (script session start, a presentation turn
     when the clock reaches `nextWake`, one binary render request for each frame). Returns
-    (metrics, reported, recording). `recording` is the document `callgrind-loop.py` reads."""
+    (metrics, reported, recording). `recording` is the document `callgrind-loop.py` reads.
+
+    As the hosts do (tools/ios/BubblePopView.m), each presentation turn has `compositor: true`
+    and each render request `timelineMs` (the script clock of the frame): on a page whose
+    animations the engine composites (CSS animations of `transform` and `opacity` only), the
+    render computes the animated values from the timeline and `nextWake` asks no turn for them
+    (docs/designissues/2026-12-03-css-compositor.md). The recording keeps the session start and
+    each frame's turn, so that callgrind-loop.py can rebuild the session before its window."""
     replay = replay_module()
     html_path = (Path(root) / page["html"]).resolve()
     document = html_path.read_bytes()
@@ -243,9 +250,9 @@ def run_page(lib, page, root=REPO):
     session = lib.web_session_new()
     if not session:
         raise RuntimeError("engine did not start")
-    start, _ = replay.query(lib, session, document, {
-        "op": "scriptSession", "action": "start", "engine": "bubblepop", "url": "about:blank",
-        "width": width, "height": height, "zoomUnit": zoom}, width, height)
+    start_request = {"op": "scriptSession", "action": "start", "engine": "bubblepop", "url": "about:blank",
+                     "width": width, "height": height, "zoomUnit": zoom}
+    start, _ = replay.query(lib, session, document, start_request, width, height)
     start = start or {}
     script_session = start.get("session")
     commands = start.get("commands")
@@ -254,17 +261,18 @@ def run_page(lib, page, root=REPO):
     wake = None
     animated = None
     turns = 0
-    requests, frames = [], []
+    recorded, frames = [], []
     sampled = []
     for index in range(frames_n):
         now = index * step
         elapsed = now + initial_clock
         presentation_ms = 0.0
+        turn_request = None
         if script_session is not None and (index == 0 or (wake is not None and elapsed >= wake)):
             advance = max(0, elapsed - clock)
-            turn, presentation_ms = replay.query(lib, session, b"", {
-                "op": "scriptSession", "action": "presentation", "session": script_session,
-                "ms": advance, "full": True, "zoomUnit": zoom}, width, height)
+            turn_request = {"op": "scriptSession", "action": "presentation", "session": script_session,
+                            "ms": advance, "full": True, "zoomUnit": zoom, "compositor": True}
+            turn, presentation_ms = replay.query(lib, session, b"", turn_request, width, height)
             turn = turn or {}
             turns += 1
             wake = turn.get("nextWake")
@@ -279,7 +287,9 @@ def run_page(lib, page, root=REPO):
             request["animated"] = animated
         if commands is not None:
             request["commands"] = commands
-        requests.append(request)
+        if script_session is not None:
+            request["timelineMs"] = elapsed
+        recorded.append(dict(request, turn=turn_request) if turn_request is not None else request)
         packet, render_ms = render_packet(lib, session, document, request, width, height)
         head, sections = split_packet(packet)
         if head.get("error") and index == 0:
@@ -324,7 +334,8 @@ def run_page(lib, page, root=REPO):
     }
     for limit in ENGINE_FRAMES:
         reported["framesAbove%sMs" % str(limit).replace(".", "_")] = sum(1 for t in engine if t > limit)
-    recording = {"html": str(html_path), "width": width, "height": height, "requests": requests}
+    recording = {"html": str(html_path), "width": width, "height": height, "start": start_request,
+                 "requests": recorded}
     info = {"scriptSession": script_session is not None, "width": width, "height": height,
             "zoom": zoom, "sampled": sampled, "initialClock": initial_clock, "frames": len(frames),
             "turns": turns}

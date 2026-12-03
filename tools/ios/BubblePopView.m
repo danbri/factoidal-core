@@ -361,7 +361,8 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
     uint64_t advance = elapsed > _scriptClock ? elapsed - _scriptClock : 0;
     CFTimeInterval begin = CACurrentMediaTime();
     NSDictionary *turn = [self query:@{@"op": @"scriptSession", @"action": @"presentation",
-        @"session": _scriptSession, @"ms": @(advance), @"full": @YES, @"zoomUnit": @(zoomUnit)}
+        @"session": _scriptSession, @"ms": @(advance), @"full": @YES, @"zoomUnit": @(zoomUnit),
+        @"compositor": @YES}
         html:@"" width:width height:height];
     double ms = (CACurrentMediaTime() - begin) * 1000.0;
     if (ms > kSlowTurnMs) {
@@ -437,6 +438,11 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
         @"animationTime": @(time), @"checks": @NO, @"zoomUnit": @(zoomUnit)} mutableCopy];
     if (_animated) request[@"animated"] = _animated;
     if (_commands) request[@"commands"] = _commands;
+    // The script clock of this frame: the engine computes the values of CSS animations of
+    // transform and opacity at this time itself, with no presentation turn
+    // (docs/designissues/2026-12-03-css-compositor.md).
+    if (_scriptSession) request[@"timelineMs"] = @(time > UINT64_MAX - _scriptInitialClock
+        ? UINT64_MAX : time + _scriptInitialClock);
     NSString *encoded = jsonString(request);
     if (!encoded) return;
     uint8_t nativeAnimation = 0;

@@ -1,0 +1,22 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Finite CSS animations on inline SVG</title>
+<!-- Every animation ends: a host that renders only while the reply says `nativeAnimation: true`
+stops after the last one (docs/designissues/2026-12-03-css-compositor.md). One starts after a
+delay, so the reply gives `compositorNextMs` before it. -->
+<style>
+html,body{margin:0;background:#f4efe6}
+svg{display:block;width:100%;height:auto}
+.slide{animation:slide 1s ease-in-out 0.5s both}
+@keyframes slide{from{transform:translate(0px,0px)}to{transform:translate(220px,0px)}}
+.fade{opacity:0;animation:fade 0.8s linear forwards}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.late{animation:turn 0.6s linear 1.6s both}
+@keyframes turn{from{transform:rotate(0deg)}to{transform:rotate(30deg)}}
+</style></head><body>
+<svg viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
+<rect class="slide" x="40" y="40" width="80" height="60" rx="8" fill="#3fa35b"/>
+<circle class="fade" cx="200" cy="190" r="40" fill="#7a4fc2"/>
+<g class="late"><rect x="250" y="160" width="90" height="20" fill="#d68a2e"/></g>
+<text x="200" y="280" text-anchor="middle" font-size="24" fill="#333">finite</text>
+</svg>
+</body></html>
