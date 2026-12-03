@@ -256,6 +256,58 @@ B5. Not checked: a full build with `LAB_CCACHE=1` (it needs a build slot). The c
 one of the build agents to pass `LAB_CCACHE=1` on its next full build, and a second worktree to
 build after it; the numbers to record are the `LAB_CCACHE:` line and the C phase time of each.
 
+### C1: two builds that write the cache at the same time
+
+Result: safe as far as this test and the Lake source show. Two builds that write one cache at
+the same time gave correct outputs and a correct cache in 5 of 5 rounds. Lake puts each module
+artifact into the cache with one hard link of the finished file, so no reader can see a part of
+a file.
+
+Test. A generated Lake project of 20 modules plus a root module. Each module imports the
+module before it and the module 5 before it. Every third module has a `decide +kernel` proof
+and a literal array of 400 numbers, so it takes 1.1 to 1.7 s to compile. A build with no cache
+took 17.4 s; it is the reference. In each round, with a new empty cache:
+
+```
+export LAKE_CACHE_DIR=$ROUND/cache LAKE_ARTIFACT_CACHE=true LAKE_RESTORE_ARTIFACTS=true
+(cd a && lake build -v > a.log 2>&1) &  (cd b && lake build -v > b.log 2>&1) &  wait
+(cd c && lake build -v)    # third copy, after the round
+```
+
+- Exit codes: 0 and 0 in all 5 rounds.
+- Overlap: copy a compiled 19 to 21 of 21 modules, copy b 18 to 20, in each round. So both
+  builds compiled most modules and wrote them to the cache at about the same time.
+- Outputs: all 42 `.olean` and `.c` files of each copy had the same sha256 as the reference,
+  in each round (0 differences in 10 trees).
+- Cache: 84 files in each round (21 x `.olean`, `.ilean`, `.c`, and 21 output mappings). There
+  were no files of size 0, and every artifact name has the hash form (no temporary or partial
+  file).
+- Third copy: exit 0, 0 modules compiled, 21 reused, 42 of 42 files equal to the reference, in
+  each round.
+- No `invalid JSON`, `have issues` or `failed to cache` message in any log.
+
+Lake source (4.33.1):
+
+- `Cache.saveArtifact` in `Lake/Build/Common.lean`. This function puts a binary artifact into
+  the cache (all module outputs are binary: `Lake/Build/Module.lean` calls `cacheArtifact`
+  with `text := false`). If the cache file does not exist, it calls
+  `IO.FS.hardLink file cacheFile`. The local file is complete when this happens, so the
+  link is atomic. If a second build makes the link first, the error is `alreadyExists`, and
+  Lake ignores it.
+- Not atomic, case 1: when the hard link fails for another cause (for example a cache on
+  another file system), Lake calls `writeBinFileIfNew` (`Lake/Util/IO.lean`). That function
+  creates the file with `writeNew` (exclusive create) and then writes the data. A second build
+  can see the file before its data is written. Our cache and our worktrees are on one file
+  system, so this case does not occur. Keep `LAKE_CACHE_DIR` on the file system of the
+  worktrees.
+- Not atomic, case 2: the input-to-output mapping (`outputs/<scope>/<hash>.json`) is written
+  by `writeOutputsCore` (`Lake/Config/Cache.lean`) with `IO.FS.writeFile` (truncate, then
+  write). A build that reads a part of the file gets `invalid JSON` from `readOutputs?`, then a
+  warning, and it compiles the module again. The result is a lost cache hit, not a wrong
+  output. When both builds write, they write the same content.
+- No check: 5 rounds on 4 cores cannot show that no race exists. They show that the common
+  case (two builds of equal sources at the same time) is correct.
+
 ### Recommendation for agent worktrees
 
 - Lake cache: `eval "$(tools/lean-shared-cache.sh)"` before `lake build` in every agent
