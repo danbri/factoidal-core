@@ -350,7 +350,7 @@ def opRecord (bytes : ByteArray) (rasterId : Nat) (m : Transform) (opacity : Flo
 -- A clip on whole pixels gives edge word 0; the SVG viewport edge of issue 1396 (904.5 px) gives
 -- 128 in the byte of the last row; a first column covered 0.75 gives 64 in byte 0.
 #guard edgeWord 0 0 1206 905 0 0 1206 905 == 0
-#guard edgeWord 0 0 1206 904.5 0 0 1206 905 == (128 <<< 24)
+#guard edgeWord 0 0 1206 904.5 0 0 1206 905 == ((128 : UInt32) <<< 24)
 #guard edgeWord 10.25 0 20 30 10 0 20 30 == 64
 
 private def quote (s : String) : String := (JSON.Json.string s).toString
