@@ -84,12 +84,26 @@ structure Plan where
   animations : Array Animation := #[]
   /-- Elements by `id`, for `id.click` begins. -/
   ids : Std.TreeMap String Nat := {}
-  /-- Script `transform` slots that this layout can not paint. -/
-  unpaintable : List Nat := []
+  /-- The slots that this layout can not paint, each with the reason (`prepare`: `htmlElement`,
+  `svgNotPaintable`, `referencedByUse`, `noSourcePath`, `duplicateId`, `noRootElement`;
+  `WebDocument.layOutDOMIn`: `scriptAndCssSlot`, `importantOverride`, `noHtmlCascade`). The render
+  entry writes the reason of the first in its layout reason (`unpaintableSlot:<reason>`). -/
+  unpaintable : List (Nat × String) := []
   log : List String := []
   deriving Inhabited
 
 def Plan.empty (p : Plan) : Bool := p.targets.isEmpty
+
+/-- The layout reason of a render that lays out again because the plan has a slot that it can not
+paint (`WebDocument`, `renderWhy`): `unpaintableSlot:<reason of the first>`; `unpaintableSlot` when
+the plan names none. -/
+def unpaintableWhy (p : Plan) : String :=
+  match p.unpaintable with
+  | (_,why) :: _ => "unpaintableSlot:" ++ why
+  | [] => "unpaintableSlot"
+
+#guard unpaintableWhy {unpaintable := [(4,"htmlElement"),(5,"referencedByUse")]} == "unpaintableSlot:htmlElement"
+#guard unpaintableWhy {} == "unpaintableSlot"
 
 /-- The attributes a script sets that a frame paints with no layout. -/
 def slotAttributes : List String := ["transform","opacity"]
@@ -133,20 +147,29 @@ def referencedIds (dom : DOM.Dom) : Std.TreeMap String Unit := Id.run do
 
 private def svgElement (n : DOM.Node) : Bool := n.type == .element && n.ns == some DOM.svgNS
 
-/-- `id` is an element whose transform `paint` can set (see the module doc). -/
-def paintable (dom : DOM.Dom) (referenced : Std.TreeMap String Unit) (id : Nat) : Bool := Id.run do
+/-- Why `paint` can not set the transform of element `id`, or `none` when it can (see the module
+doc): `htmlElement` (not an SVG element), `svgNotPaintable` (an SVG element that is not a `g`,
+`text`, shape or `image`, a `transform` that starts with `ref`, or an SVG ancestor other than
+`svg`, `g` or `a`), `referencedByUse` (it or an SVG ancestor is named by an `href` or `url(#...)`).
+Says: the first reason in that order. Does not say: that it is the only one. -/
+def paintRefusal (dom : DOM.Dom) (referenced : Std.TreeMap String Unit) (id : Nat) : Option String := Id.run do
   let n := dom.get id
-  if !svgElement n || !(groupTags.contains n.lname || shapeTags.contains n.lname) then return false
-  if (attr n "transform").any (·.trimAscii.toString.startsWith "ref") then return false
+  if !svgElement n then return some "htmlElement"
+  if !(groupTags.contains n.lname || shapeTags.contains n.lname) then return some "svgNotPaintable"
+  if (attr n "transform").any (·.trimAscii.toString.startsWith "ref") then return some "svgNotPaintable"
   let mut at_ := some id
   for _ in [:dom.size+1] do
-    let some k := at_ | return false
+    let some k := at_ | return some "svgNotPaintable"
     let m := dom.get k
-    if !svgElement m then return k != id
-    if k != id && !["g","svg","a"].contains m.lname then return false
-    if (attr m "id").any referenced.contains then return false
+    if !svgElement m then return (if k != id then none else some "htmlElement")
+    if k != id && !["g","svg","a"].contains m.lname then return some "svgNotPaintable"
+    if (attr m "id").any referenced.contains then return some "referencedByUse"
     at_ := m.parent
-  return false
+  return some "svgNotPaintable"
+
+/-- `id` is an element whose transform `paint` can set (see the module doc). -/
+def paintable (dom : DOM.Dom) (referenced : Std.TreeMap String Unit) (id : Nat) : Bool :=
+  (paintRefusal dom referenced id).isNone
 
 /-- The `svg` root of SVG element `id`: the topmost element of its run of SVG ancestors (itself
 when its parent is not an SVG element). The placed scene of an `svg` root prefixes the paths of
@@ -215,12 +238,12 @@ def prepare (dom : DOM.Dom) (slots : List Nat) : DOM.Dom × Plan := Id.run do
   for id in [:dom.size] do
     if let some v := attr (dom.get id) "id" then
       if !plan.ids.contains v then plan := {plan with ids := plan.ids.insert v id}
-  let some root := WebHit.rootElement dom | return (dom,{plan with unpaintable := slots})
-  let target := fun (out : DOM.Dom) (plan : Plan) (id : Nat) => Id.run do
-    if plan.targets.contains id then return some (out,plan)
-    if !paintable dom referenced id then return none
+  let some root := WebHit.rootElement dom | return (dom,{plan with unpaintable := slots.map (·,"noRootElement")})
+  let target : DOM.Dom → Plan → Nat → Except String (DOM.Dom × Plan) := fun out plan id => Id.run do
+    if plan.targets.contains id then return .ok (out,plan)
+    if let some why := paintRefusal dom referenced id then return .error why
     let n := dom.get id
-    let some path := (WebRender.sourcePath dom root (dom.size+1) id []).toOption | return none
+    let some path := (WebRender.sourcePath dom root (dom.size+1) id []).toOption | return .error "noSourcePath"
     let base := (attr n "transform").getD ""
     let opacity := ((attr n "opacity").bind fun v => (CSS.number v).toOption).getD 1
     let (out,group) := if groupTags.contains n.lname then
@@ -228,13 +251,13 @@ def prepare (dom : DOM.Dom) (slots : List Nat) : DOM.Dom × Plan := Id.run do
         | some v => if count dom v == 1 then (out,some v) else (out,none)
         | none => ({out with nodes := out.nodes.set! id (setAttr n "id" (reservedId id))},some (reservedId id))
       else (out,none)
-    if groupTags.contains n.lname && group.isNone then return none
+    if groupTags.contains n.lname && group.isNone then return .error "duplicateId"
     let scope := if n.lname == "g" then (svgRootOf dom id).map (· :: path) else none
-    return some (out,{plan with targets := plan.targets.insert id {node := id, group, path, base, baseOpacity := opacity, scope}})
+    return .ok (out,{plan with targets := plan.targets.insert id {node := id, group, path, base, baseOpacity := opacity, scope}})
   for id in slots do
     match target out plan id with
-    | some (o,p) => out := o; plan := p
-    | none => plan := {plan with unpaintable := id :: plan.unpaintable}
+    | .ok (o,p) => out := o; plan := p
+    | .error why => plan := {plan with unpaintable := (id,why) :: plan.unpaintable}
   for id in animated do
     let n := dom.get id
     out := {out with nodes := out.nodes.set! id {n with type := .comment, data := "", lname := "", attrs := #[]}}
@@ -243,14 +266,32 @@ def prepare (dom : DOM.Dom) (slots : List Nat) : DOM.Dom × Plan := Id.run do
       | none => n.parent
     let some goal := goal | plan := {plan with log := s!"{n.lname}: no target" :: plan.log}; continue
     match target out plan goal with
-    | none => plan := {plan with log := s!"{n.lname}: target {goal} is not painted alone; its base value shows" :: plan.log}
-    | some (o,p) =>
+    | .error _ => plan := {plan with log := s!"{n.lname}: target {goal} is not painted alone; its base value shows" :: plan.log}
+    | .ok (o,p) =>
       out := o; plan := p
       let base := if n.lname == "animate" then #[((plan.targets.get? goal).map (·.baseOpacity)).getD 1] else #[]
       match animationOf dom id goal base with
       | .ok a => plan := {plan with animations := plan.animations.push a}
       | .error e => plan := {plan with log := s!"{n.lname}: {e}" :: plan.log}
   return (out,plan)
+
+/-- The reasons of `prepare` for the slots of the elements with the `id` values `ids` of `html`. -/
+private def refusalsOf (html : String) (ids : List String) : List (Nat × String) :=
+  let dom := DOM.parseHtmlDocument html
+  let nodes := ids.filterMap fun v => (List.range dom.size).find? fun i => attr (dom.get i) "id" == some v
+  (prepare dom nodes).2.unpaintable
+
+private def refusalFixture : String :=
+  "<!doctype html><div id=d>d</div><svg><defs><rect id=q width=2 height=2></rect></defs>" ++
+  "<rect id=s width=2 height=2></rect></svg>"
+-- an HTML element: `htmlElement`; an SVG `rect` that a `use` names: `referencedByUse`; an SVG
+-- `rect` under an SVG element other than `svg`, `g` or `a` (`defs`): `svgNotPaintable`
+#guard (refusalsOf refusalFixture ["d"]).map (·.2) == ["htmlElement"]
+#guard (refusalsOf "<!doctype html><svg><rect id=r width=2 height=2></rect><use href=#r></use></svg>" ["r"]).map (·.2) ==
+  ["referencedByUse"]
+#guard (refusalsOf refusalFixture ["q"]).map (·.2) == ["svgNotPaintable"]
+-- a paintable SVG `rect` gives no reason
+#guard (refusalsOf refusalFixture ["s"]).isEmpty
 
 /-- The click times on element `e` (or a node inside it). `clicks` are the hit nodes
 with their times. -/

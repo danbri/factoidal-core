@@ -3,11 +3,13 @@
 
 Input: the JSON lines of `tools/ios/replay-frame-loop.py ... --stats` (one line per frame, with
 `frameClass.layout` and `layoutWhy`, the cause that `WebDocument.renderWhy` gives: `firstFrame`,
-`nonSlotValue:<property>`, `valueStart:<property>`, `valueEnd:<property>`, `unpaintableSlot`,
-and the others). Output: the layout render calls in all, by part of the page time (0-5, 5-20,
+`nonSlotValue:<property>`, `valueStart:<property>`, `valueEnd:<property>`,
+`unpaintableSlot:<reason>` (from 2026-12-04: the reason of the first slot that the layout can not
+paint, `WebPaint.Plan.unpaintable`; before, `unpaintableSlot` alone), and the others). Output: the layout render calls in all, by part of the page time (0-5, 5-20,
 20-25 and 25+ s, the parts of the Foafnaut ident pages), by cause, and the frames above 33 ms.
 
-With `--max-layouts N` and `--forbid CAUSE` (any number; a cause is matched as a whole), the exit
+With `--max-layouts N` and `--forbid CAUSE` (any number; a cause is matched as a whole, except
+that `--forbid unpaintableSlot` also matches each `unpaintableSlot:<reason>`), the exit
 code is 1 when the replay has more than N layout render calls or one with a forbidden cause, else
 0. Exit 2: no frame line.
 
@@ -105,8 +107,10 @@ def main():
     if a.max_layouts is not None and c["layouts"] > a.max_layouts:
         bad.append("%d layout render calls, more than %d" % (c["layouts"], a.max_layouts))
     for why in a.forbid:
-        if c["byWhy"].get(why):
-            bad.append("%d with %s" % (c["byWhy"][why], why))
+        hits = sum(n for cause, n in c["byWhy"].items()
+                   if cause == why or (why == "unpaintableSlot" and cause.startswith("unpaintableSlot:")))
+        if hits:
+            bad.append("%d with %s" % (hits, why))
     for b in bad:
         print("FAIL: " + b, file=sys.stderr)
     return 1 if bad else 0

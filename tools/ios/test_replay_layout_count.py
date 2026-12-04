@@ -67,6 +67,13 @@ def main():
     check("an HTML opacity layout passes --forbid nonSlotValue:opacity:svg", rc == 0)
     rc, _ = run(kinds + [frame(2, 1600, 1, "nonSlotValue:opacity:svg")], "--forbid", "nonSlotValue:opacity:svg")
     check("an SVG opacity layout fails --forbid nonSlotValue:opacity:svg", rc == 1)
+    # the reason of an unpaintable slot (from 2026-12-04): `--forbid unpaintableSlot` matches every
+    # reason; a forbidden reason matches only itself
+    named = [frame(0, 0, 1, "firstFrame"), frame(1, 200, 1, "unpaintableSlot:htmlElement")]
+    rc, _ = run(named, "--forbid", "unpaintableSlot")
+    check("--forbid unpaintableSlot matches unpaintableSlot:htmlElement", rc == 1)
+    rc, _ = run(named, "--forbid", "unpaintableSlot:fixedDescendant")
+    check("--forbid unpaintableSlot:fixedDescendant passes unpaintableSlot:htmlElement", rc == 0)
     rc, _ = run(["not JSON"])
     check("no frame line: exit 2", rc == 2)
     p = subprocess.run([sys.executable, TOOL, "--help"], capture_output=True, text=True)

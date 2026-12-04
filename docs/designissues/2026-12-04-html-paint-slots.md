@@ -443,6 +443,15 @@ against the run of the parent commit.
 - Tests: `#guard` on `prepare` for an HTML `div` (reason `htmlElement`) and an SVG `rect` under
   `use` (`referencedByUse`). Frame budget: reasons of `many-html` read `unpaintableSlot:htmlElement`.
   No number changes.
+- Done (commit after 20e70dce1). The reasons as built: from `prepare` (`WebPaint.paintRefusal`)
+  `htmlElement`, `svgNotPaintable`, `referencedByUse`, and `noSourcePath`, `duplicateId`,
+  `noRootElement`; from `WebDocument.layOutDOMIn` `scriptAndCssSlot` (an element with a script slot
+  and a CSS slot), `importantOverride` (`importantOverAnimation`), `noHtmlCascade` (an opacity slot
+  of a page with no HTML cascade). `WebPaint.unpaintableWhy` makes the render reason. The reader
+  that compares a whole cause, `tools/ios/replay-layout-count.py --forbid`, matches each
+  `unpaintableSlot:<reason>` for `--forbid unpaintableSlot` (test in
+  `tools/ios/test_replay_layout_count.py`). No other reader in the tree reads the text (search of
+  `*.lean`, `*.py`, `*.ts`, `*.rs`, `*.sh`, `*.json`).
 
 ### Stage 1b: `transform` slot for an HTML box
 

@@ -3559,7 +3559,7 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   let (dom,slots) := WebPaint.unmark dom
   let cssNodes := ((cssSlots ++ fadeSlots).map (·.1)).eraseDups
   let (dom,paint) := WebPaint.prepare dom (slots ++ cssNodes.filter (!slots.contains ·))
-  let paint := {paint with unpaintable := cssNodes.filter slots.contains ++ paint.unpaintable}
+  let paint := {paint with unpaintable := (cssNodes.filter slots.contains).map (·,"scriptAndCssSlot") ++ paint.unpaintable}
   validateResources dom request
   let (_,d1) ← classicScriptsIn m (scripting request) (WebRenderScript.scriptRecords dom)
   let percent ← scalePercent request
@@ -3608,12 +3608,12 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   let cascade := if (WebRender.documentElement dom).any (fun id =>
     DOM.Dom.isHtmlElement (dom.get id) "html") then
     made.toOption.map (fun frame => svgOpacitySlots fadeNodes (svgAnimatedCascade dom rules treeScope state width rows frame.2)) else none
-  let unpaintable := importantOverAnimation dom rules treeScope state cssSlots ++
-    importantOverAnimation dom rules treeScope state fadeSlots "opacity" ++ paint.unpaintable
+  let unpaintable := (importantOverAnimation dom rules treeScope state cssSlots ++
+    importantOverAnimation dom rules treeScope state fadeSlots "opacity").map (·,"importantOverride") ++ paint.unpaintable
   let paint := {paint with unpaintable}
   -- with no HTML cascade the reader takes the element's own `opacity`: such a slot is laid out
   -- with its value
-  let paint := if cascade.isNone && !fadeNodes.isEmpty then {paint with unpaintable := fadeNodes ++ paint.unpaintable} else paint
+  let paint := if cascade.isNone && !fadeNodes.isEmpty then {paint with unpaintable := fadeNodes.map (·,"noHtmlCascade") ++ paint.unpaintable} else paint
   let (embedding,pictures,dom,d0,madeStore,madeWords) ← match graph with
     | some g => pure (WebGraph.embedding g,Rendering.Layout.noPictures,dom,([] : List WebAccept.Diagnostic),none,({} : NativeSVGText.Words))
     | none => match m with
@@ -5723,7 +5723,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   let (laid,slotValues) ← if laid.paint.unpaintable.isEmpty || slotValues.isEmpty then pure (laid,slotValues)
     else do
       -- (a slot's element that is not painted alone: the layout takes the values)
-      if stats && !firstLaidOut then modify fun e => {e with renderWhy := "unpaintableSlot"}
+      if stats && !firstLaidOut then modify fun e => {e with renderWhy := WebPaint.unpaintableWhy laid.paint}
       pure (← laidOut {key with request := layoutRequest ((composited.map (·.full.get)).getD request)},{})
   if ← WebWasm.Machine.canceled then throw "engine call canceled"
   -- Paint-only values: slots and animations at the page clock (`animationTime`, ms),
