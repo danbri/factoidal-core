@@ -366,6 +366,98 @@ theorem mkChan_mapIdx (a : FloatArray) (f : Nat → Float → Float) :
       simp only [Array.getElem_mapIdx]
       simpa [FloatArray.get!, FloatArray.get, Array.getD, h1, show i < a.data.size from by simpa using h2] using hg
 
+/-! ## Counts of the kernels of a quantum
+
+Counts by context time, not by wall time, so they do not depend on the load of the machine
+(https://github.com/danbri/factoidal-core/issues/1384: the cost of one quantum grows with page
+time). `renderQuantumCounts` gives them for one quantum; `RenderSide` sums them by second of
+context time. -/
+
+/-- The slot of a node type in `Counts.computed` and `Counts.idle` (`kindSlotNames`). -/
+def kindSlot : Graph.Kind → Nat
+  | .destination => 0
+  | .gain => 1
+  | .constantSource => 2
+  | .oscillator => 3
+  | .bufferSource => 4
+  | .delay => 5
+  | .biquad => 6
+  | .stereoPanner => 7
+  | .convolver => 8
+  | .splitter _ => 9
+  | .merger _ => 10
+  | .other _ _ _ _ => 11
+
+/-- The names of the slots of `kindSlot`, in order. -/
+def kindSlotNames : Array String :=
+  #["destination", "gain", "constantSource", "oscillator", "bufferSource", "delay", "biquad",
+    "stereoPanner", "convolver", "splitter", "merger", "other"]
+
+theorem kindSlot_lt (k : Graph.Kind) : kindSlot k < kindSlotNames.size := by
+  cases k <;> simp [kindSlot, kindSlotNames]
+
+/-- What the steps of one or more quanta did. -/
+structure Counts where
+  /-- Quanta counted. -/
+  quanta : Nat := 0
+  /-- Kernel runs (`runKernel`), by `kindSlot`. A delay in a cycle counts two (`delayRead` and
+  `delayWrite`). -/
+  computed : Array Nat := Array.replicate 12 0
+  /-- Nodes left out by `idleOut` (not actively processing), by `kindSlot`. -/
+  idle : Array Nat := Array.replicate 12 0
+  /-- `AudioBufferSourceNode`s at the end of the quantum: not started, playing, ended
+  (`SourceState.started`, `SourceState.finished`). -/
+  bufNotStarted : Nat := 0
+  bufPlaying : Nat := 0
+  bufEnded : Nat := 0
+  /-- `BiquadFilterNode`s computed with no input from a node that is actively processing (their
+  output is only the tail of earlier input). -/
+  biquadTail : Nat := 0
+  /-- Events of the automation timelines of the parameters of the computed nodes: the length of
+  each list that `paramValues` reads. -/
+  paramEvents : Nat := 0
+  /-- Quanta rendered with no walk of the plan (`renderSilent`: no node actively processing). -/
+  skipped : Nat := 0
+  deriving Inhabited
+
+/-- The sum of two counts. -/
+def Counts.add (a b : Counts) : Counts :=
+  { quanta := a.quanta + b.quanta
+    computed := (Array.range 12).map fun i => a.computed.getD i 0 + b.computed.getD i 0
+    idle := (Array.range 12).map fun i => a.idle.getD i 0 + b.idle.getD i 0
+    bufNotStarted := a.bufNotStarted + b.bufNotStarted
+    bufPlaying := a.bufPlaying + b.bufPlaying
+    bufEnded := a.bufEnded + b.bufEnded
+    biquadTail := a.biquadTail + b.biquadTail
+    paramEvents := a.paramEvents + b.paramEvents
+    skipped := a.skipped + b.skipped }
+
+/-- All kernel runs. -/
+def Counts.computedAll (c : Counts) : Nat := c.computed.foldl (· + ·) 0
+
+/-- All nodes left out. -/
+def Counts.idleAll (c : Counts) : Nat := c.idle.foldl (· + ·) 0
+
+/-- Count one kernel run of a node of type `k`. -/
+@[inline] def Counts.ran (c : Counts) (k : Graph.Kind) (events : Nat) : Counts :=
+  { c with computed := c.computed.modify (kindSlot k) (· + 1), paramEvents := c.paramEvents + events }
+
+/-- Count one node of type `k` left out. -/
+@[inline] def Counts.left (c : Counts) (k : Graph.Kind) : Counts :=
+  { c with idle := c.idle.modify (kindSlot k) (· + 1) }
+
+/-- Count the state of a buffer source after the quantum (other states: no change). -/
+@[inline] def Counts.source (c : Counts) : KState → Counts
+  | .buf _ s _ =>
+    if !s.started then { c with bufNotStarted := c.bufNotStarted + 1 }
+    else if s.finished then { c with bufEnded := c.bufEnded + 1 }
+    else { c with bufPlaying := c.bufPlaying + 1 }
+  | _ => c
+
+/-- The automation events of the parameters of a node. -/
+def paramEventCount (node : Node) : Nat :=
+  node.params.foldl (fun a p => a + p.timeline.events.length) 0
+
 /-- Accumulator over the steps of one quantum. `active`: entry `id` is false when node `id` is not
 actively processing in this quantum (`idleOut`, or an `AudioBufferSourceNode` before its start), or
 has not been processed yet; the output of such a node is one channel of silence (or no output, read
@@ -377,6 +469,8 @@ structure Acc where
   destIn : Block
   active : Array Bool := #[]
   quiet : Array Block := #[]
+  /-- What the steps did (`Counts`). -/
+  counts : Counts := { quanta := 1 }
 
 /-- The connections of `es` to input `j` of node `id` are those of the connections to `id` (`es`
 filtered on `dst`) to input `j`: `nodeInputs` reads them from the plan. -/
@@ -427,6 +521,47 @@ def nodeInputs (st : State) (pl : Plan) (acc : Acc) (id : Nat) (node : Node) (nu
     let toCh := Mix.computedChannels node.chan.mode node.chan.count (conns.map (·.size))
     Mix.mixInput node.chan.interp toCh conns n
 
+/-- `2^-126`, the smallest positive normal binary32 number: the level below which the Web Audio API
+1.1 counts the output of a `DelayNode` in a cycle as no longer actively processing (section 1.5.3:
+"A DelayNode in a cycle is actively processing only when the absolute value of any output sample for
+the current render quantum is greater than or equal to 2^-126"). Used here for the tail of a
+`BiquadFilterNode`, whose interface table says: "Since this is an IIR filter, the filter produces
+non-zero input forever, but in practice, this can be limited after some finite time where the
+output is sufficiently close to zero. The actual time depends on the filter coefficients." The
+level is about 758 dB below full scale (1.0); the output is binary32, and a value of this size is a
+subnormal number there. -/
+@[noinline] def tailLevel : Float := 1.1754943508222875e-38
+
+#guard tailLevel == Float.pow 2.0 (-126.0)
+
+/-- A channel of a biquad's state whose past values are not all below `tailLevel` (`2^-126`, the
+level of section 1.5.3 for a `DelayNode` in a cycle; see `tailLevel`). -/
+def chanLive (c : Filters.BiquadChan) : Bool :=
+  !(c.x1.abs < tailLevel && c.x2.abs < tailLevel && c.y1.abs < tailLevel && c.y2.abs < tailLevel)
+
+/-- The input of a biquad, up-mixed (by the node's `channelInterpretation`) to the channel count of
+its state while a channel beyond the input's count still has a tail. Web Audio API 1.1, section
+4.3, "Implication of tail-time on input and output channel count": "When there is a decrease in
+input channel count, the change in output channel count MUST happen when the input that was
+received with greater channel count no longer affects the output." Before 2026-12-04 the kernel
+dropped the state of the extra channels at once (issue 1384: with the tails of `BiquadFilterNode`s
+cut, a bus could go from 2 channels to 1 while a voice still sounded, and the right channel lost
+its past values). An increase is immediate (the same section), as before. -/
+def biquadKeepChannels (interp : Mix.Interpretation) (n : Nat) (s : Filters.BiquadState)
+    (inputs : Array Block) : Array Block :=
+  let inp := inputs.getD 0 #[]
+  if inp.size < s.chans.size && ((s.chans.extract inp.size s.chans.size).any chanLive) then
+    #[Mix.mixInput interp s.chans.size [inp] n]
+  else inputs
+
+-- A stereo state with a tail in the right channel keeps 2 channels for a mono input (up-mixed:
+-- both channels get the mono signal); with no tail there, the mono input is used as it is.
+#guard
+  let mono : Array Block := #[#[⟨#[0.5, 0.25]⟩]]
+  let st (r : Float) : Filters.BiquadState := { type := .lowpass, sampleRate := 48000.0, chans := #[{ y1 := 0.1 }, { y1 := r }] }
+  (biquadKeepChannels .speakers 2 (st 0.01) mono).map (·.map (·.data.toList)) == #[#[[0.5, 0.25], [0.5, 0.25]]] &&
+  (biquadKeepChannels .speakers 2 (st 1e-39) mono).map (·.map (·.data.toList)) == #[#[[0.5, 0.25]]]
+
 /-- Run the kernel of a node type. `cyc`: the node is a delay in a cycle, so its minimum delay is
 one render quantum. Returns the new state and the output blocks (one per output). -/
 def runKernel (n frame : Nat) (k : Graph.Kind) (cyc : Bool) (interp : Mix.Interpretation)
@@ -451,7 +586,7 @@ def runKernel (n frame : Nat) (k : Graph.Kind) (cyc : Bool) (interp : Mix.Interp
     let r := Oscillator.oscProcess n { s with frame := frame } inputs params
     (.osc r.1, r.2)
   | .biquad, .biquad s =>
-    let r := Filters.biquadProcess n s inputs params
+    let r := Filters.biquadProcess n s (biquadKeepChannels interp n s inputs) params
     (.biquad r.1, r.2)
   | .bufferSource, .buf cfg s set =>
     let r := Buffer.process n cfg { s with frame := frame } inputs params
@@ -480,6 +615,22 @@ def inputsActive (pl : Plan) (acc : Acc) (id : Nat) : Bool :=
 def biquadQuiet (s : Filters.BiquadState) : Bool :=
   s.chans.all fun c => c.x1 == 0.0 && c.x2 == 0.0 && c.y1 == 0.0 && c.y2 == 0.0
 
+
+/-- Every past value of the biquad's state is below `tailLevel` in magnitude (a NaN is not). -/
+def biquadNegligible (s : Filters.BiquadState) : Bool :=
+  s.chans.all fun c => !chanLive c
+
+/-- The biquad's state with every past value set to exact zero (the channel count kept), so that a
+later input starts from a clean filter and no subnormal number stays in the state. -/
+def biquadZero (s : Filters.BiquadState) : Filters.BiquadState :=
+  { s with chans := s.chans.map fun _ => {} }
+
+-- A state set to zeros is quiet and negligible; values at the level are not negligible.
+#guard let z := biquadZero { type := .lowpass, sampleRate := 48000.0, chans := #[{ y1 := 1.0 }, { x2 := -3.0 }] }
+  biquadQuiet z && biquadNegligible z && z.chans.size == 2
+#guard !biquadNegligible { type := .lowpass, sampleRate := 48000.0, chans := #[{ y2 := tailLevel }] } &&
+  biquadNegligible { type := .lowpass, sampleRate := 48000.0, chans := #[{ y2 := -tailLevel / 2.0 }] }
+
 /-- One channel of `n` frames of silence: `acc.quiet` when it is that (made once per quantum by
 `renderQuantumWith`), else a new one. -/
 def quietOf (acc : Acc) (n : Nat) : Array Block :=
@@ -488,6 +639,52 @@ def quietOf (acc : Acc) (n : Nat) : Array Block :=
     else #[silence 1 n]
   | none => #[silence 1 n]
 
+/-- An `AudioBufferSourceNode` that is not actively processing in the quantum of `n` frames from
+`frame`: Web Audio API 1.1, section 1.5.3: "An AudioScheduledSourceNode is actively processing if
+and only if it is playing for at least part of the current rendering quantum", and section 1.7
+(`AudioScheduledSourceNode`):
+"An AudioScheduledSourceNode is said to be playing when its associated BaseAudioContext's
+currentTime is greater or equal to the time the AudioScheduledSourceNode is set to start, and less
+than the time it's set to stop." Two cases, each one where the kernel (`Buffer.process`) changes
+nothing but the frame counter and outputs only zeros:
+* playback has ended (`SourceState.finished`: the stop time, the `duration`, or the end of a buffer
+  that does not loop was reached in an earlier quantum; `bufIdle_finished`);
+* it has a buffer, has not played a frame, and the quantum ends at or before its start frame (or
+  `start` was not called), with no stop frame inside the quantum (a stop there sets `finished`,
+  the condition of the `ended` event, so that quantum is computed).
+The quantum in which playback ends is computed, so `finished` and the `ended` event come at the
+same frame as when every node is computed. -/
+def bufIdle (cfg : Buffer.SourceConfig) (s : Buffer.SourceState) (frame n : Nat) : Bool :=
+  s.finished ||
+    (cfg.buffer.isSome && !s.started &&
+      (match s.startFrame with
+       | none => true
+       | some sf => decide (frame + n ≤ sf)) &&
+      (match s.stopFrame with
+       | none => true
+       | some e => decide (frame + n < e)))
+
+/-- Says: the kernel of a source whose playback has ended changes only its frame counter, and
+outputs one block of one channel of zeros, the output that `idleOut` gives (a buffer has at least
+one channel: `createBuffer` refuses 0). Does not say: anything about a source that has not ended
+(that case of `bufIdle` is checked by the `#guard`s below and by the replay of the app page). -/
+theorem bufIdle_finished (n : Nat) (cfg : Buffer.SourceConfig) (s : Buffer.SourceState)
+    (inputs : Array Block) (params : Array FloatArray) (hf : s.finished = true)
+    (hc : ∀ b, cfg.buffer = some b → 0 < b.numberOfChannels) :
+    Buffer.process n cfg s inputs params = ({ s with frame := s.frame + n }, #[silence 1 n]) := by
+  unfold Buffer.process
+  cases hb : cfg.buffer with
+  | none =>
+    simp only []
+    cases s; simp_all
+  | some b =>
+    simp only [hf, if_true, Buffer.outChannels, hb]
+    have := hc b hb
+    by_cases h1 : 1 < b.numberOfChannels
+    · simp [h1]
+    · have : b.numberOfChannels = 1 := by omega
+      simp [this]
+
 /-- A node that is not actively processing in this quantum: its new state and output, with nothing
 computed; `none` for a node that is computed. Web Audio API 1.1, section 1.5 (the `AudioNode`
 interface, "actively processing"), and step 4 of "Rendering an Audio Graph": "if this AudioNode is
@@ -495,10 +692,21 @@ not actively processing ... output a single channel of silence".
 * An `OscillatorNode` or a `ConstantSourceNode` that plays at no frame of the quantum
   (`Kernels.activeIn`): the state and output that its kernel gives then (frame counter moved by
   `n`, phase unchanged, one channel of zeros; `Kernels.active_of_activeIn`).
-* A `GainNode` or a `StereoPannerNode` with no input from a node that is actively processing, and a
-  `BiquadFilterNode` with none and no past values in its state (no tail): one channel of silence,
-  the state unchanged. The specification's rule; computed, such a node would give zeros (or NaN for
-  a non-finite gain) in as many channels as its input mixing gives (2 for a panner).
+* An `AudioBufferSourceNode` that does not play in the quantum (`bufIdle`): its frame counter
+  moved by `n`, one channel of silence. Before 2026-12-04 a buffer source that had started stayed
+  computed (and counted as actively processing) to the end of the page, and with it every node
+  after it (issue https://github.com/danbri/factoidal-core/issues/1384: 99 buffer sources, 77
+  biquads, 80 gains and 65 panners computed in each quantum at rest on the app page).
+* A `GainNode` or a `StereoPannerNode` with no input from a node that is actively processing: one
+  channel of silence, the state unchanged.
+* A `BiquadFilterNode` with no such input and every past value of its state below `tailLevel`
+  (`biquadNegligible`): one channel of silence, and its past values set to exact zero
+  (`biquadZero`). Its tail is cut there: the output it would still give is the decay of values below
+  `2^-126` (bounded in the `#guard`s below). Before 2026-12-04 the test was exact zero
+  (`biquadQuiet`), which the past values of an IIR filter fed by silence do not reach in practice:
+  on the app page 76 biquads stayed computed for ever (issue 1384).
+The gain and panner rule is the specification's: computed, such a node would give zeros (or NaN for
+a non-finite gain) in as many channels as its input mixing gives (2 for a panner).
 Every other node is computed. Cost: a quantum of a graph of many scheduled notes computes only the
 notes that sound, and the nodes they feed. -/
 def idleOut (pl : Plan) (acc : Acc) (n frame id : Nat) (k : Graph.Kind) (ks : KState) :
@@ -514,7 +722,9 @@ def idleOut (pl : Plan) (acc : Acc) (n frame id : Nat) (k : Graph.Kind) (ks : KS
   | .gain, _ => if inputsActive pl acc id then none else some (ks, quietOf acc n)
   | .stereoPanner, _ => if inputsActive pl acc id then none else some (ks, quietOf acc n)
   | .biquad, .biquad s =>
-    if inputsActive pl acc id || !biquadQuiet s then none else some (ks, quietOf acc n)
+    if inputsActive pl acc id || !biquadNegligible s then none else some (.biquad (biquadZero s), quietOf acc n)
+  | .bufferSource, .buf cfg s set =>
+    if bufIdle cfg s frame n then some (.buf cfg { s with frame := frame + n } set, quietOf acc n) else none
   | _, _ => none
 
 /-- Whether a computed node is actively processing after its kernel ran: an
@@ -531,16 +741,22 @@ def runStep (st : State) (pl : Plan) (acc : Acc) : Graph.Step → Acc
     | some node, some k =>
       match idleOut pl acc st.quantum st.frame id k node.ks with
       | some (ks, outs) =>
-        { acc with nodes := acc.nodes.set! id { node with ks }, outs := acc.outs.set! id outs }
+        { acc with nodes := acc.nodes.set! id { node with ks }, outs := acc.outs.set! id outs
+                   counts := (acc.counts.left k).source ks }
       | none =>
         let inputs := nodeInputs st pl acc id node k.numInputs
         let params := nodeParams st pl acc id node
         let cyc := pl.cycleDelay.getD id false
         let r := runKernel st.quantum st.frame k cyc node.chan.interp node.ks inputs params
         let acc' := if id == st.dest then { acc with destIn := inputs.getD 0 #[] } else acc
+        let tail := match node.ks with
+          | .biquad s => !biquadNegligible s && !inputsActive pl acc id
+          | _ => false
+        let c := (acc'.counts.ran k (paramEventCount node)).source r.1
         { acc' with nodes := acc'.nodes.set! id { node with ks := r.1 }
                     outs := acc'.outs.set! id (roundOut r.2)
-                    active := acc'.active.set! id (activeAfter r.1) }
+                    active := acc'.active.set! id (activeAfter r.1)
+                    counts := if tail then { c with biquadTail := c.biquadTail + 1 } else c }
     | _, _ => acc
   | .delayRead id =>
     match acc.nodes[id]?, st.graph.kinds[id]? with
@@ -549,7 +765,8 @@ def runStep (st : State) (pl : Plan) (acc : Acc) : Graph.Step → Acc
       | .delay s _ =>
         let silent : Array Block := #[silence s.bufs.size st.quantum]
         let r := runKernel st.quantum st.frame k true node.chan.interp node.ks silent (nodeParams st pl acc id node)
-        { acc with outs := acc.outs.set! id (roundOut r.2), active := acc.active.set! id true }
+        { acc with outs := acc.outs.set! id (roundOut r.2), active := acc.active.set! id true
+                   counts := acc.counts.ran k (paramEventCount node) }
       | _ => acc
     | _, _ => acc
   | .delayWrite id =>
@@ -557,7 +774,7 @@ def runStep (st : State) (pl : Plan) (acc : Acc) : Graph.Step → Acc
     | some node, some k =>
       let inputs := nodeInputs st pl acc id node k.numInputs
       let r := runKernel st.quantum st.frame k true node.chan.interp node.ks inputs (nodeParams st pl acc id node)
-      { acc with nodes := acc.nodes.set! id { node with ks := r.1 } }
+      { acc with nodes := acc.nodes.set! id { node with ks := r.1 }, counts := acc.counts.ran k (paramEventCount node) }
     | _, _ => acc
 
 /-- A block of exactly `channels` channels of `n` frames: channel `c` frame `i` is the source's
@@ -565,18 +782,96 @@ value, or 0 where the source has none. -/
 def normalize (channels n : Nat) (b : Block) : Block :=
   Array.ofFn (n := channels) fun c => mkChan n (fun i => getF (b.getD c.1 ⟨#[]⟩) i)
 
-/-- One render quantum with a given plan: returns the new state and the output of the
-destination (`destChannels` channels of `n` frames). -/
-def renderQuantumWith (st : State) (pl : Plan) : State × Block :=
+/-- The steps of one quantum, folded from the start accumulator. -/
+def renderAcc (st : State) (pl : Plan) : Acc :=
   let outs0 : Array (Array Block) := (Array.range st.graph.kinds.size).map fun i =>
     if pl.muted.contains i then
       Array.replicate (st.graph.kinds.getD i .destination).numOutputs (silence 1 st.quantum)
     else #[]
-  let acc := pl.steps.foldl (runStep st pl)
+  pl.steps.foldl (runStep st pl)
     { nodes := st.nodes, outs := outs0, destIn := #[], active := Array.replicate st.graph.kinds.size false,
       quiet := #[silence 1 st.quantum] }
+
+/-- One render quantum with a given plan: returns the new state and the output of the
+destination (`destChannels` channels of `n` frames). -/
+def renderQuantumWith (st : State) (pl : Plan) : State × Block :=
+  let acc := renderAcc st pl
   ({ st with nodes := acc.nodes, frame := st.frame + st.quantum },
    normalize (destChannels st) st.quantum acc.destIn)
+
+/-- `renderQuantumWith` and the counts of its steps (`Counts`). -/
+def renderQuantumCounts (st : State) (pl : Plan) : State × Block × Counts :=
+  let acc := renderAcc st pl
+  ({ st with nodes := acc.nodes, frame := st.frame + st.quantum },
+   normalize (destChannels st) st.quantum acc.destIn, acc.counts)
+
+/-- Says: the state and the output of `renderQuantumCounts` are those of `renderQuantumWith`. -/
+theorem renderQuantumCounts_eq (st : State) (pl : Plan) :
+    ((renderQuantumCounts st pl).1, (renderQuantumCounts st pl).2.1) = renderQuantumWith st pl := rfl
+
+/-! ## Quanta with no node actively processing
+
+When a quantum computed no kernel but the destination's (every other node was left out by
+`idleOut`), the next quanta are the same until a scheduled source can start to play, or a message
+changes the graph or a node. `quietLimit` gives, for each node, a frame `L` such that a quantum
+`[f, f + n)` with `f + n ≤ L` leaves it out; `renderSilent` renders such a quantum with no walk of
+the plan: the frame counter moves by `n` and the output is the destination's channels of zeros,
+what the walk gives then (the destination's input has no connection from a node that is actively
+processing, so it is mixed from no connection: zeros). The frame counters of the scheduled sources
+are not moved; `catchUp` sets them to the current frame before a message is applied (an op such as
+`stop()` with no time reads it). -/
+
+/-- The frame up to which node state `ks` stays left out, given that it was left out in the quantum
+that ended at `cur` and no message comes: `none` for no limit. -/
+def quietLimit (cur : Nat) : KState → Option Nat
+  | .osc s => schedLimit cur s.startFrame s.stopFrame
+  | .const s => schedLimit cur s.startFrame s.stopFrame
+  | .buf cfg s _ =>
+    if s.finished then none
+    else if cfg.buffer.isNone then some 0
+    else
+      match s.startFrame, s.stopFrame.map (· - 1) with
+      | some x, some y => some (min x y)
+      | some x, none => some x
+      | none, y => y
+  | .none | .biquad _ => none
+  | _ => some 0
+where
+  /-- An `OscillatorNode` or `ConstantSourceNode` left out is silent in a quantum that ends at or
+  before its start frame (`Kernels.activeIn`); one whose stop frame has passed stays silent. -/
+  schedLimit (cur : Nat) (start stop : Option Nat) : Option Nat :=
+    match stop with
+    | some e => if e ≤ cur then none else start
+    | none => start
+
+/-- The smaller of two limits (`none`: no limit). -/
+def minLimit : Option Nat → Option Nat → Option Nat
+  | some a, some b => some (min a b)
+  | some a, none => some a
+  | none, b => b
+
+/-- The frame up to which every node of the state stays left out (`quietLimit`); `none` for ever. -/
+def quietUntil (st : State) : Option Nat :=
+  st.nodes.foldl (fun acc nd => minLimit acc (quietLimit st.frame nd.ks)) none
+
+/-- A quantum with no walk of the plan (see the section comment). -/
+def renderSilent (st : State) : State × Block :=
+  ({ st with frame := st.frame + st.quantum }, normalize (destChannels st) st.quantum #[])
+
+/-- Says: a quantum with no walk advances the current frame by the render quantum size, and
+changes no node. Does not say: when it may be used (the replay of the app page and the `#guard`s of
+`RenderSide` compare it with the walk). -/
+theorem renderSilent_frame (st : State) :
+    (renderSilent st).1.frame = st.frame + st.quantum ∧ (renderSilent st).1.nodes = st.nodes := ⟨rfl, rfl⟩
+
+/-- The frame counters of the scheduled sources set to the current frame, as the quanta with no walk
+would have set them (`idleOut`: `frame + n` in each quantum). -/
+def catchUp (st : State) : State :=
+  { st with nodes := st.nodes.map fun nd => match nd.ks with
+      | .osc s => { nd with ks := .osc { s with frame := st.frame } }
+      | .const s => { nd with ks := .const { s with frame := st.frame } }
+      | .buf cfg s set => { nd with ks := .buf cfg { s with frame := st.frame } set }
+      | _ => nd }
 
 /-- One render quantum of "Rendering an Audio Graph". -/
 def renderQuantum (st : State) : State × Block := renderQuantumWith st (Plan.of st.graph)
@@ -640,7 +935,7 @@ theorem foldl_runStep_nodes_size (st : State) (pl : Plan) (steps : List Graph.St
 the graph (that is the invariant of the functions that add nodes). -/
 theorem renderQuantum_nodes_size (st : State) :
     (renderQuantum st).1.nodes.size = st.nodes.size := by
-  unfold renderQuantum renderQuantumWith
+  unfold renderQuantum renderQuantumWith renderAcc
   exact foldl_runStep_nodes_size _ _ _ _
 
 /-! ## Tests -/
@@ -705,6 +1000,82 @@ private def runQ (skip : Bool) : Nat → State → List Block → List Block
   -- sound while it plays and in the tail; silence before the start
   (a.getD 0 #[]).all (fun c => (L c).all (· == 0.0)) &&
   (a.getD 3 #[]).any (fun c => (L c).any (· != 0.0)) && (a.getD 5 #[]).any (fun c => (L c).any (· != 0.0))
+
+-- `bufIdle`: buffer sources through a biquad, a gain and a panner into a stereo destination,
+-- quantum 4: one that starts at frame 8 and plays a buffer of 6 frames (it ends inside quantum 3,
+-- then is left out); one that loops from frame 20 and is stopped at frame 30; one stopped at frame
+-- 13 before its start at frame 16 (it never plays; `finished` is set in the quantum of the stop);
+-- one never started; a stereo buffer that ends. The 16 quanta with and without `idleOut` are equal,
+-- bit for bit, and so is `finished` of each source (the condition of the `ended` event).
+private def bufCfg (ch len : Nat) (loop : Bool := false) : Buffer.SourceConfig :=
+  { buffer := some { numberOfChannels := ch, length := len, sampleRate := 48000.0
+                     data := Array.replicate ch ⟨(Array.range len).map fun i => 0.1 * (i.toFloat + 1.0)⟩ }
+    loop }
+
+private def bufSt : State :=
+  let st := State.init 48000.0 2 4
+  let srcs : List (Buffer.SourceConfig × Option Nat × Option Nat) :=
+    [(bufCfg 1 6, some 8, none), (bufCfg 1 5 true, some 20, some 30), (bufCfg 1 6, some 16, some 13),
+     (bufCfg 1 6, none, none), (bufCfg 2 3, some 4, none)]
+  srcs.foldl (fun st (cfg, a, b) =>
+    let (st, x) := st.addNode .bufferSource
+    let (st, q) := st.addNode .biquad
+    let (st, g) := st.addNode .gain
+    let (st, p) := st.addNode .stereoPanner
+    let st := conn (conn (conn (conn st x 0 q 0) q 0 g 0) g 0 p 0) p 0 0 0
+    { st with nodes := st.nodes.modify x fun nd => match nd.ks with
+        | .buf _ s set => { nd with ks := .buf cfg { s with startFrame := a, stopFrame := b } set }
+        | _ => nd }) st
+
+private def runQS (skip : Bool) : Nat → State → List Block → State × List Block
+  | 0, st, acc => (st, acc.reverse)
+  | k + 1, st, acc =>
+    let (st', out) := renderQuantumWith st { Plan.of st.graph with skipIdle := skip }
+    runQS skip k st' (out :: acc)
+
+private def finishedOf (st : State) : List Bool :=
+  st.nodes.toList.filterMap fun nd => match nd.ks with
+    | .buf _ s _ => some s.finished
+    | _ => none
+
+#guard
+  let (sa, a) := runQS true 16 bufSt []
+  let (sb, b) := runQS false 16 bufSt []
+  a.length == 16 && (List.zip a b).all (fun (x, y) => x.size == y.size &&
+    (List.zip x.toList y.toList).all fun (c, d) => (L c).map Float.toBits == (L d).map Float.toBits) &&
+  finishedOf sa == finishedOf sb && finishedOf sa == [true, true, true, false, true] &&
+  -- sound from quantum 5 (the low-pass filter's default 350 Hz smooths the start)
+  (a.getD 5 #[]).any (fun c => (L c).any (· != 0.0)) && (a.getD 15 #[]).any (fun c => (L c).any (· != 0.0))
+
+-- At frame 64 every source is left out (none is computed) and the frame counters still move.
+#guard
+  let (st, _) := runQS true 16 bufSt []
+  let c := (renderQuantumCounts st { Plan.of st.graph with skipIdle := true }).2.2
+  c.computed.getD (kindSlot .bufferSource) 0 == 0 && c.idle.getD (kindSlot .bufferSource) 0 == 5 &&
+  (renderQuantumCounts st (Plan.of st.graph)).1.nodes.toList.all (fun nd => match nd.ks with
+    | .buf _ s _ => s.frame == 68
+    | _ => true)
+
+-- `tailLevel`: the tail that a cut leaves out. Filters of the app page's score (`hiss`: band-pass
+-- Q 8 at 240 Hz, Q 7 at 3400 Hz, low-pass Q 0.8 at 420 Hz, high-pass Q 0.7 at 5000 Hz; the
+-- `muffle` low-pass Q 0.7 at 650 Hz), each with every past value at `tailLevel` (just above the cut)
+-- and silent input: the largest output over the next second (375 quanta) is below `2^-120`, so the
+-- cut changes no output sample by more than that (about 722 dB below full scale).
+private def tailMax (t : Filters.BiquadType) (f q : Float) : Float := Id.run do
+  let v := tailLevel
+  let mut s : Filters.BiquadState := { type := t, sampleRate := 48000.0, chans := #[{ x1 := v, x2 := -v, y1 := v, y2 := -v }] }
+  let mut m : Float := 0.0
+  let params : Array FloatArray := #[⟨#[f]⟩, ⟨#[0.0]⟩, ⟨#[q]⟩, ⟨#[0.0]⟩]
+  for _ in [0:375] do
+    let r := Filters.biquadProcess 128 s #[#[⟨Array.replicate 128 0.0⟩]] params
+    s := r.1
+    for c in (r.2.getD 0 #[]) do
+      for x in c.data do
+        if x.abs > m then m := x.abs
+  return m
+
+#guard [tailMax .bandpass 240.0 8.0, tailMax .bandpass 3400.0 7.0, tailMax .lowpass 420.0 0.8,
+  tailMax .highpass 5000.0 0.7, tailMax .lowpass 650.0 0.7].all (· < Float.pow 2.0 (-120.0))
 
 end Tests
 

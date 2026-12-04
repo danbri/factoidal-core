@@ -574,7 +574,7 @@ def _():
 def _():
     pages = json.load(open(os.path.join(fb.REPO, "tools/frame-budget/pages.json")))
     sound = [p for p in pages if p.get("sound")]
-    assert [p["name"] for p in sound] == ["ident-sound-memory"], sound
+    assert [p["name"] for p in sound] == ["ident-sound-memory", "ident-sound-rest"], sound
     page = sound[0]
     assert os.path.exists(os.path.join(fb.REPO, page["html"]))
     assert (page["frames"], page["step"]) == (24, 17)
@@ -582,6 +582,37 @@ def _():
     assert page["audioBudgets"]["audioSampleBytesSent"]["max"] == 384000
     budgets = json.load(open(os.path.join(fb.REPO, "tools/frame-budget/budgets.json")))
     assert "ident-sound-memory" not in budgets["pages"]
+    rest = sound[1]
+    assert rest["html"] == page["html"] and rest["audioHoldS"] == 46 and "audioHoldS" not in page
+    assert rest["audioBudgets"]["audioKernelsQuantumAtRest"]["max"] == 1
+    assert all("Fitted on this page" in b["why"] for b in rest["audioBudgets"].values())
+    assert "ident-sound-rest" not in budgets["pages"]
+
+
+@case("sound page at rest (issue 1384): kernels of the second at S s per quantum, and the most in a second")
+def _():
+    row = lambda computed, skipped=0: [375, skipped, computed, 0, 0, 0, 0, 0]
+    before = [row(12_132)] * 20 + [row(146_811)] + [row(120_750)] * 25
+    after = [row(2_885)] * 16 + [row(31_866)] + [row(375)] * 8 + [row(0, 375)] * 21
+    m, r, n = cli.kernel_metrics(before, 46)
+    assert m == {"audioKernelsQuantumAtRest": 322, "audioKernelsSecondMax": 146_811} and not n, m
+    m, r, n = cli.kernel_metrics(after, 46)
+    assert m == {"audioKernelsQuantumAtRest": 0, "audioKernelsSecondMax": 31_866}, m
+    assert r["audioKernelsSecondMaxAt"] == 16 and r["audioSkippedQuantaAtRest"] == 375
+    page = {"name": "s", "sound": True, "audioBudgets": {"audioKernelsQuantumAtRest": {"max": 1, "issue": URL},
+                                                         "audioKernelsSecondMax": {"max": 33_000, "issue": URL}}}
+    run = dict(child_run(126_874, 384_000), holdS=46, bySecond=before)
+    metrics, _, _ = cli.audio_from_runs(run, child_run(77_414, 0, runs=0))
+    lines, code = cli.audio_gate({"pages": {"s": {"metrics": metrics, "notRun": {}}}}, [page])
+    assert code == 1 and all(l.startswith("FAIL") for l in lines), lines
+    run = dict(child_run(126_874, 384_000), holdS=46, bySecond=after)
+    metrics, _, _ = cli.audio_from_runs(run, child_run(77_414, 0, runs=0))
+    lines, code = cli.audio_gate({"pages": {"s": {"metrics": metrics, "notRun": {}}}}, [page])
+    assert code == 0 and all(l.startswith("PASS") for l in lines), lines
+    # an engine with no counts, or a run that ended early: NOT RUN, never 0
+    run = dict(child_run(126_874, 384_000), holdS=46, bySecond=[])
+    metrics, _, notrun = cli.audio_from_runs(run, child_run(77_414, 0, runs=0))
+    assert set(cli.KERNEL_METRICS) <= set(notrun) and not set(cli.KERNEL_METRICS) & set(metrics)
 
 # ---------------------------------------------------------------------------------------------
 # A page whose plan olean is missing: one line that names the build command, NOT RUN, no traceback
