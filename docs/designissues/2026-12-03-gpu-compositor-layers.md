@@ -1093,15 +1093,29 @@ measured: they need a built library.
 
 ### 11.10 Stage B: a `settle` raster when a layer comes to rest at a fraction
 
-Rule: a layer at rest (`movesOf` false, section 11.9) draws from a raster at its op's scale whose
-op is a whole-number translation. Fix (`WebLayers.settles`, `frameOf`): a held raster that fits
-the op (same layout serial, or another serial with equal sub-scene bytes, section 8.2) is not used
-when the layer is at rest, the op is a uniform scale and a translation, the raster is at the op's
-scale, and the translation of its op has a fraction of more than 1e-6 target pixels. The engine
-makes a new raster at the op's scale with its origin snapped (section 11.8). That raster's op is
-whole, so it is used in the next frames. A layer in motion is never refused, so motion makes no
-extra raster. A raster at another scale than the op's (a scale step of the motion) is not refused;
-its op scales the texture, so the picture at rest is not pixel-exact (not covered).
+Rule: a layer at rest (`movesOf` false, section 11.9) draws from a raster whose op is the identity
+scale with a whole-number translation. Fix (`WebLayers.settles`, `settleAfter`, `frameOf`): a held
+raster that fits the op (same layout serial, or another serial with equal sub-scene bytes, section
+8.2) is not used when all of these hold: the layer has been at rest for `settleAfter` = 3 frames in
+a row (`State.rest`, by layer name); the op is a uniform scale and a translation; the raster's op
+is not the identity scale with a whole translation (a fraction of more than 1e-6 target pixels, or
+a texture scale that is not 1, which is the case of a raster made at a scale step in motion); and
+the new raster at the op's scale fits the layer cap and the texture dimension. The engine then
+makes a new raster at the op's scale with its origin snapped (section 11.8). Its op is the identity
+scale and whole, so it is used in the next frames. A layer in motion is never refused, so motion
+makes no extra raster. A layer that rests for 1 or 2 frames between two motions keeps its raster
+(the 3-frame count; 50 ms at 60 Hz; chosen, not fitted on a page). A raster that the caps keep at a
+lower scale stays (no settle when the raster at the op's scale does not fit).
+
+Picture gate at scale 3, sample 1.5 s, on the sound page (host agent, library b5efacbc6, stage A
+only): one row of 40 px fails at target row 759, x 792 to 831. That is the lower end of
+`path.drop` in `<g transform="translate(675.28,0)">` (line 155 of
+`tools/ios/pages/foafnaut-ident-sound-noconv.html`; x 675.28 × 1.206 = 814 target px). Its
+animation `fall` (translateY −640 to 2250 px, linear) has delay 1.15 s and duration 1.03 s, so at
+1.5 s it is at 34% of its motion, about 54 target px for each 16 ms frame. Its raster is at the
+scale step 1.5 and the op scale is 0.804 (σ = 1.206 / 1.5). So the layer moves at that sample; the
+sample needs the `edges` rule, or a sample time when no drop falls (the last drop ends at
+2.31 + 1.07 = 3.38 s). Stage B does not change a layer in motion.
 
 Each raster of a reply now has a `reason` (`WebLayers.rasterReasons`, a closed list): `new` (no
 raster of the layer is held), `host` (a held raster fits; the host does not have it), `region`,
@@ -1109,11 +1123,14 @@ raster of the layer is held), `host` (a held raster fits; the host does not have
 the field ignores it. `tools/ios/replay-frame-loop.py --composite` writes `rasterReasons` on each
 composite line and `rastersByReason` in its summary.
 
-`#guard` cases: one `g` at scale 1 in a 48 × 40 frame. Frame 1 in motion at (10.3, 5.7): one
-raster, `new`, whole op. Frame 2 in motion at (10.55, 5.2): no raster, op with a fraction. Frame 3
-at rest at the same matrix: one raster, `settle`, whole op. Frame 4 at rest: no raster, whole op.
-`settles` is false for a layer in motion, for a raster whose op is already whole, and for a raster
-at another scale.
+`#guard` cases: one `g` in a 48 × 40 frame at device scale 1. Run A (translation): in motion at
+(10.3, 5.7) one raster `new` with a unit op; in motion at (10.55, 5.2) no raster, op with a
+fraction; 2 frames at rest, no raster; the third frame at rest one `settle` raster, unit op; then
+none. Run B (uniform scale 0.804, as the rain at scale 3): in motion the raster is at scale step 1
+and the op scale is 0.804, no raster after the first; the third frame at rest one `settle` raster,
+op scale 1 and whole. Run C: one frame at rest between two motions, no raster after the first.
+`settles` is false in motion and for a unit op, true for a fraction and for a texture scale that is
+not 1.
 
 What a built library must show (not measured: no lab build here). On the 2,600-frame replay of
 both ident pages (`--host-rule phone --composite`, scale 3 and 2): `rastersByReason` with `settle`
