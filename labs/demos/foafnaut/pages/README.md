@@ -14,6 +14,11 @@ they keep their addresses, so tests and old links that name them still work.
   and `../svg-fixtures`, `index.html` from `START`, `GROUPS` and `BLURBS` in that script,
   and `feed.xml` from the Foafnaut notes of the Hub. Do not edit them by hand.
 - `tools/check-demo-pages.py WEB_RENDER_NATIVE` renders every page. `test.sh` runs both.
+- `foafnaut-ident.html` is a copy of `tools/ios/pages/foafnaut-ident-sound-noconv.html`, the page of the
+  iPhone test app (its SHA-256 is pinned by the phone build and its picture gates). The manifest names it
+  as `source`; `tools/build-demo-pages.py` copies the bytes and `--check` fails when the two differ. Edit
+  the file in `tools/ios/pages`, then run the script. `check-demo-pages.py` renders it in liberal mode
+  (`checkLiberal` gives the reason; https://github.com/danbri/factoidal-core/issues/1406).
 - A `.xml` page other than `feed.xml` is its own source. It names a stylesheet with `<?xml-stylesheet?>`, and
   Lean runs it: `version` 1.x uses `XSLT/`, and 2.0, 3.0 and 4.0 use `XSLT4/`.
 - A page marked `refused` is an expected failure with an open issue; the check fails
