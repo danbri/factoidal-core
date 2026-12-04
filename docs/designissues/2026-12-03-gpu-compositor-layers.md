@@ -1416,3 +1416,222 @@ Files of the host: `BubblePopView.m` and `tools/ios/view-host` (branch `wip/ios-
    can be compared.
 7. Check on the phone: long-text at scale 3, slow and fast pans and one fling: wait frames, most
    rows behind, frames above the budget.
+
+## 13. Memory peak of layers on the sound page (2026-12-04)
+
+Question (coordinator, from phone build 10, commit 39654b52a, layers at scale 3, page
+`tools/ios/pages/foafnaut-ident-sound-noconv.html`): at second 13 the phone held 206 MB of layer
+textures, unmapped memory was 385 MB and the footprint 515 MB; about 180 MB is charged beyond
+the layer textures. Which rasters make the peak, what does one raster cost on the GPU, and what
+lowers the peak?
+
+### 13.1 Method
+
+Tool: `tools/ios/perf/raster-seconds.py` (new). It drives the engine library as `gpu::layers_run`
+does (a script session, one presentation turn and one render call with `compositeLayers: 1` for
+each 16 ms step) and follows the host's `TextureCache` exactly (release, a remake under the same
+id, eviction above 256 MiB), so `compositeHave` is what a GPU host sends. No GPU. Each second gives
+rasters, raster pixels, texture bytes held, and the 3 largest rasters with their layer
+(`--names`, one `layerCount` call per frame with rasters). `--in-flight K` is a model: a texture
+that the cache drops stays allocated for K more frames, because the GPU frees it only when the
+submissions that use it are complete. `allocated` = held + dropped in the last K frames.
+
+Libraries (Linux, measured 2026-12-04):
+
+- `os1.so` (sha256 prefix 2b51f43a24ba7a2d): the library built for the opacity-slot build of
+  2026-12-03 23:56; its commit is not recorded. Its replay agrees with phone build 10: texture peak
+  211.0 MB at 13,136 ms (phone `textureBytesPeak` 205.5 MB); steady texture bytes 33.9 MB after
+  18 s (phone 34 MB); 0 rasters after 18 s (phone 0); 464 rasters (phone 437 in 60 s; all
+  rasters of the replay are in the first 18 s). It gives no raster reasons.
+- Stage B library of e740513f8 (sha256 prefix 3cf850d967f477c8): it gives raster reasons. It is
+  not an ancestor or descendant of build 10: it does not have `wip/opacity-slot`. On this page it
+  rasters two layers inside a group at opacity 0 (13.4), so its steady state is wrong for the phone
+  question. Its reasons are given beside the os1 numbers for the seconds where both make the same
+  layers.
+
+Commands (run from the repository root; `$S` is the session scratchpad):
+
+```
+python3 tools/ios/perf/raster-seconds.py --lib $S/os1.so --html tools/ios/pages/foafnaut-ident-sound-noconv.html --seconds 26 --names --in-flight 2 --frames-out F
+python3 tools/ios/perf/raster-seconds.py --lib $S/lib-stageb/libweb-render.so --html tools/ios/pages/foafnaut-ident-sound-noconv.html --seconds 25 --names
+```
+
+### 13.2 Table (measured, Linux replay, scale 3, 1206 x 2334, 16 ms steps)
+
+Bytes are MB (10^6). "held end" and "held max": texture bytes held at the end of the second and
+the highest in the second. "alloc max": the `--in-flight 2` model. Layer names: `paintN` is a
+group layer; `tunK` is the K-th `circle.tun` (element path `@2.1.9.5.3.1.0.1.0.0.0.1.K`).
+
+| s | rasters | Mpx | held end | held max | alloc max (K=2) | fallback | stage B: rasters, reasons | 3 largest (os1) |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 42 | 38.2 | 49.2 | 92.4 | 137.5 |  | 55: new 41, region 12, layout 2 | paint55 1484x2466; paint31 1208x2337; paint31 1208x2337 |
+| 1 | 35 | 3.0 | 59.6 | 59.6 | 59.7 |  | 39: region 18, new 17, scale 4 | root 1008x2321; 608x130; 608x130 |
+| 2 | 25 | 10.2 | 63.5 | 63.8 | 86.3 |  | 29: region 15, scale 7, new 7 | paint53 1209x2337; paint53 1208x2336; paint53 1208x2336 |
+| 3 | 46 | 140.5 | 46.1 | 69.2 | 119.6 |  | 51: region 49, scale 2 | paint53 1795x2319; paint55 1944x1957; paint55 1484x2466 |
+| 4 | 0 | 0.0 | 46.1 | 46.1 | 46.1 |  | 4: region 4 |  |
+| 5 | 4 | 0.6 | 39.3 | 46.1 | 48.4 |  | 8: region 4, scale 4 | paint53 523x527; paint55 523x527; paint61 112x112 |
+| 6 | 5 | 1.1 | 41.5 | 41.5 | 42.5 |  | 9: region 5, new 4 | paint73 524x519; paint75 524x519; paint75 515x519 |
+| 7 | 1 | 0.0 | 41.5 | 41.5 | 41.5 | isolation 1 | 5: region 4, new 1 | paint91 112x112 |
+| 8 | 0 | 0.0 | 36.5 | 41.5 | 41.5 |  | 4: region 4 |  |
+| 9 | 38 | 67.9 | 102.1 | 104.5 | 129.5 |  | 46: scale 33, region 6, layout 6, new 1 | paint73 1794x2216; paint75 1794x2216; paint75 1484x2466 |
+| 10 | 50 | 35.2 | 136.9 | 140.5 | 163.1 |  | 54: scale 42, region 8, new 4 | tun0 1794x2075; tun1 1794x2075; paint209 1484x2466 |
+| 11 | 41 | 48.5 | 174.7 | 179.2 | 204.2 |  | 46: scale 33, region 9, new 4 | tun2 1794x2075; tun3 1794x2075; tun4 1794x2075 |
+| 12 | 4 | 12.7 | 172.3 | 175.6 | 189.3 |  | 8: region 8 | paint209 1484x2466; paint209 1407x2433; paint209 1208x2336 |
+| 13 | 84 | 217.5 | 88.9 | 211.0 | 398.3 | isolation 34 | 221: layout 99, region 87, scale 34, new 1 | paint213 1730x2362; tun0 1730x2362; tun1 1730x2362 |
+| 14 | 3 | 0.5 | 34.9 | 88.9 | 157.9 |  | 10: scale 6, region 4 | paint209 695x704; paint213 146x146; paint239 146x146 |
+| 15 | 40 | 50.5 | 71.9 | 71.9 | 85.9 |  | 103: region 74, layout 25, new 4 | paint201 1208x2337 (3 times) |
+| 16 | 37 | 17.4 | 47.5 | 82.2 | 93.6 |  | 41: scale 20, region 13, new 8 | paint382 730x4202; paint397 730x4202; paint382 666x3842 |
+| 17 | 9 | 0.1 | 48.1 | 48.1 | 48.1 |  | 16: layout 10, region 5, scale 1 | paint339 109x171; paint352 107x170; paint347 137x130 |
+| 18 to 25 | 0 | 0.0 | 33.9 | 33.9 to 48.1 | 33.9 to 48.1 |  | 4 a second, region (13.4) |  |
+
+Whole run (os1, 26 s): 464 rasters, 644,020,012 raster pixels, held peak 211,036,516 bytes at
+13,136 ms; allocated peak 305.0 MB (K=1), 398.3 MB (K=2), 488.7 MB (K=3), 395.5 MB (K=2 at
+33 ms steps). Stage B library (25 s): 798 rasters (new 92, layout 142, region 358, scale 188,
+settle 18), held peak 225.2 MB at 13,136 ms.
+
+### 13.3 The animations of 9 to 14 s (page source, `@keyframes` and `.play` rules)
+
+- 8.8 to 9.75 s, `camA` scale 1 to 40 (zoom into stage A): paint73, paint75 (the character of
+  `fx`/`fy`/`flip`), paint83 and paint91 are made again at each scale band (reason `scale`), up
+  to 1794 x 2216, then clipped to the view (1208 x 2336 to 1484 x 2466, reason `region`).
+- 9.75 s, `stageA` opacity to 0 and `stageB` opacity to 1 (step-end): a new layout serial; 6
+  layers are made again in one frame (reason `layout`, stage B library: 6 rasters of 11 to 14 MB).
+- 9.75 to 11.9 s, the six `circle.tun` (`tun`: scale 0 to 24 in 0.95 s, delays 9.75, 9.99,
+  10.23, 10.47, 10.71, 10.95 s) inside `camB` at scale 30: each circle is made again at each
+  doubling of its scale (3 x 3, 4, 8, 14, 25, 47, 92, 182, 362, 722, 1442, 1794 x 2075, then
+  1208 x 2336 clipped): 13 to 15 rasters for each circle, reason `scale`. All six stay held
+  after their animation ends: 6 x 11.3 MB = 68 MB from 11.9 s. All six end at the same radius and
+  the last one (fill #15122e) covers the other five.
+- 12 s: `boil` of the hopB character (paint209, `rotate` with `step-end`, 0.72 s, 3 steps) at
+  camB scale 30: each step moves the clipped region, so paint209 is made again 4 times a second
+  (reason `region`, 1208 to 1484 x 2336 to 2466).
+- 13.0 to 14.3 s, `camB` scale 30 to 1 (zoom out of the eye): the region of the view in the layer
+  grows in each frame, so paint213, paint209 and the six `tun` circles are made again in each
+  composite frame (reason `region`, 8 rasters a frame, up to 1730 x 2362 = 16.3 MB each). This
+  is the peak: 129 MB of the 211 MB held at 13,136 ms is these 8 rasters, made in that frame; 90
+  to 94 MB is dropped in each of the frames 13,088 to 13,136. 34 frames of second 13 fall back
+  (reason `isolation`; phone build 10: 23 at second 14). From 14.3 s the layers fit in the view
+  and the rasters are small.
+- The other 82 MB held at the peak: two slices of the root layer (11.3 MB, 1208 x 2336, and 9.4
+  MB, 1008 x 2321), paint201 (11.3, made at 9.8 s), paint225, paint229 and paint234 (2.5), and
+  four stage A layers that are invisible since 9.75 s
+  (stageA opacity 0): paint33 11.3, paint73 11.3, paint75 13.7, paint91 11.3, together 47.6 MB.
+  The engine releases them at about 14 s.
+
+### 13.4 Stage B library: two layers rastered under opacity 0
+
+Without the opacity slot the stage B library rasters paint209 (in `stageB`, opacity 0 until
+9.75 s) 4 times a second from 0 to 9.75 s, and paint75 (in `stageA`, opacity 0 from 9.75 s) 4 times a
+second from 14 s to the end, each 1208 to 1484 x 2336 to 2466 (`boil` step, reason `region`). Its
+steady state is 4 rasters a second and 92.7 to 96.6 MB held, against 0 and 33.9 MB with os1. A
+build that merges stage B must keep the opacity slot; the gate in 13.7 item 7 checks this.
+
+### 13.5 GPU memory of one raster (read of `layers.rs` and `gpu.rs` at e740513f8)
+
+For a raster of W x H pixels, `Compositor::encode_rasters`:
+
+1. Texture: one `create_texture`, `Rgba8Unorm`, `sample_count` 1, one mip level, no resolve target,
+   no depth, usage `RENDER_ATTACHMENT | TEXTURE_BINDING | COPY_SRC`: W x H x 4 bytes. A texture
+   from the pool is used instead when one of the same W, H and format is there. The pool bound is
+   0 by default (`POOL_BUDGET_BYTES`; `-BubblePopTexturePoolMiB` sets it, at most 64 MiB), so a
+   pooled texture is dropped at once.
+2. Two storage buffers "raster scene" (data words and tile words of the raster's sections), sized
+   to the sections, made for each raster and dropped at the end of the loop iteration. Each
+   `queue.write_buffer` also copies the bytes through wgpu's staging memory. On this page the
+   sections are small: at most 3.7 MB in one second (stage B library, second 13: 221 rasters).
+3. One bind group. No memory of note.
+
+When the memory goes back:
+
+- A texture is dropped by the cache when the engine releases its id, when a raster is made again
+  under its id (the old one goes to the pool, which drops it with bound 0), or by an eviction
+  above 256 MiB. The texture that a frame drops was sampled by the composite of the frame before,
+  which is submitted and possibly not complete. wgpu frees the memory only after the last
+  submission that uses it is complete and the device is polled; the host polls with no wait
+  (`device.poll(Poll)`) after a frame that makes or drops textures. So a dropped texture stays
+  allocated for about one to two frames.
+- The storage buffers and the staging copies of a frame are freed when that frame's submission is
+  complete.
+
+Expected bytes in a second with 45 rasters (phone build 10, second 13: 45 rasters, 138.4 M raster
+pixels, so 12.3 MB a raster on average): 553 MB of textures made in the second. With about 8
+rasters in each frame with rasters (13.3), one frame drops about 8 x 12.3 = 98 MB. Allocated =
+held + dropped textures not yet freed: 206 + 98 = 304 MB with one frame pending, 206 + 197 = 403
+MB with two. Storage buffers add less than 4 MB.
+
+Does this explain the 180 MB? Mostly. In the phone's steady state the memory beyond textures is
+111.3 - 34 = 77 MB (unmapped memory minus texture bytes; drawables, pipelines, the composite
+target and other host memory). At second 13 it is 385 - 206 = 179 MB, so 102 MB more than in the
+steady state. One frame of dropped textures not yet freed is 94 MB in the replay at the peak
+frame (K=1 model) and about 98 MB at the phone's raster rate: this explains about 95 to 100 of the
+102 MB (estimate). The replay cannot see:
+
+- when Metal gives the memory of a freed texture back (it can keep it in a cache that the
+  footprint still counts), the rounding of each allocation, and the iOS memory compressor;
+- the phone's frame pacing: the number of frames between a drop and the free, and the number of
+  drawables in use (CAMetalLayer, up to 3);
+- the staging chunks of wgpu (`write_buffer`) and other transient objects of a composite pass;
+- the timeline of the app (the phone's second 13 ends with 206 MB held; the replay holds 88.9 MB
+  at the end of its second 13, because its frames are faster).
+
+### 13.6 Other pages (measured, Linux replay, scale 3, 16 ms steps, K=2)
+
+| page | library | rasters | held peak MB | alloc peak MB (K=2) | note |
+|---|---|---|---|---|---|
+| finite-animation (`tools/ios/fixtures/css-finite-animation.html`, 5 s) | os1 | 5 | 13.5 | 13.8 | all rasters at 0 s; no remake |
+| finite-animation | stage B | 55 (new 4, layout 50, settle 1) | 12.8 | 13.3 | 50 small layout rasters in second 0 |
+| many-html (`css-many-html-animations.html`, 6 s) | both | 0 | 0 | 0 | every frame falls back, reason `no-layers` |
+| timer-transitions (`css-timer-transitions.html`, HTML, 6 s) | both | 0 | 0 | 0 | every frame falls back, reason `no-layers` |
+| ident-cut-paper (`tools/ios/pages/foafnaut-ident-cut-paper.html`, 25 s) | os1 | 449 | 205.9 at 13,104 ms | 369.8 | the same camB zoom-out makes the peak |
+| svg-gallery (6 s) | os1 | 0 | 0 | 0 | `no-layers` |
+
+So no HTML-animation page of `tools/ios/layers-gate-pages.json` makes layers today: the layer
+plan has no layer for an animated HTML box. The peak is a property of pages that zoom a camera
+over full-view content (both ident pages).
+
+### 13.7 Proposal (estimates from the os1 model at the peak frame 13,136 ms: held 211.0 MB, allocated 305.0 MB at K=1, 398.3 MB at K=2; no code before review)
+
+1. Release at once the rasters of a layer whose effective opacity is 0 or that leaves the op
+   list (engine). At the peak: paint33, paint73, paint75 and paint91 (stage A, opacity 0 since
+   9.75 s) hold 47.6 MB until about 14 s. Saving: 47.6 MB held (measured held set; the effect is
+   an estimate). Other pages: any page that hides a group with opacity 0 or removes it. No change
+   to the picture. No constant.
+2. Reuse the dropped texture for the next raster of the same frame (host). Keep the textures that
+   the frame releases or replaces in a list for the frame (not in the pool bound); a new raster
+   takes one whose size is at or above its own (draw into a sub-rectangle; the composite op
+   samples that rectangle), and the rest are dropped at the end of the frame. With size classes
+   (W and H rounded up to a multiple of 256 px; a constant not fitted to this page) a remake of a
+   near size takes the old texture. At the peak frames all 8 remakes find a texture of the same
+   class except when the region grows from 1208 x 2336 to 1730 x 2362 (one frame). Saving: most of
+   one frame of pending frees, about 90 MB (K=1 model) to 187 MB (K=2); cost: up to 16% more held
+   bytes for rounding (1208 x 2336 to 1280 x 2560), about +25 MB at the peak. Phone evidence for
+   the direction: with `-BubblePopTexturePoolMiB 16` the peak footprint was 419.5 MB against 515.
+   Other pages: any page that makes a layer again at a near size (motion, region, scale).
+3. A lower raster scale for a layer in a scale motion, and a settle raster at the full scale when
+   it comes to rest (engine; stage B has the settle). At the peak, the 8 region rasters of the
+   camB zoom-out (1730 x 2362, 16.3 MB each, 129 MB) at half the linear scale are 4.1 MB each:
+   held 211 to about 114 MB (-97), dropped bytes for each frame 94 to about 24 MB. Saving: about
+   167 MB (K=1) to 237 MB (K=2). It also cuts second 3 (f1disc 9 to 1, 140 Mpx) and the `tun`
+   ladder of 10 to 11 s. Picture: soft during the zoom, exact after the settle. The factor 1/2 is
+   chosen on this page (fitted); the phone's plain path already draws at scale 2 in motion. Other
+   pages: only a transform animation that changes scale; finite-animation has none (no change).
+4. A bound on raster pixels for each frame, with the old raster drawn scaled until its turn
+   (engine). Bound to 2 large rasters a frame: dropped bytes for each frame 94 to about 33 MB;
+   held does not change. Saving: about 60 MB (K=1) to 120 MB (K=2). Risk: in a zoom-out the old
+   raster does not cover the larger region, so the edges are empty until the turn. Not
+   recommended for a region that grows.
+5. A raster keyed by content, so that a new layout serial keeps it (engine). At the peak: 0 to
+   2 MB (the layout rasters of second 13 are paint225, paint229, paint234, about 2 MB). At 9.75 s
+   it removes 6 rasters of 11 to 14 MB in one frame (about 70 MB made and dropped) and their raster
+   time. Not a peak saving on this page.
+6. Do not raster a layer that a later opaque layer of the same geometry covers (engine). At the
+   peak: 5 of the 6 `tun` circles, 5 x 16.3 = 82 MB held and 5 of the 8 remakes in each frame.
+   Saving: about 140 MB (K=1). The exact rule (same shape and transform, opaque fill, later in
+   paint order) is fitted to this page; a general test of opaque cover for paths is not cheap.
+7. A gate (tools): `raster-seconds.py` on ident-sound with K=1 must stay under a budget for
+   allocated bytes, and the steady state after 18 s must be 0 rasters a second. It catches 13.4.
+
+Order proposed: 1, 2, 3, then 7. Together (estimate, K=1): held at the peak 211 - 48 (item 1) - 97
+(item 3) = about 66 MB; pending frees about 24 MB before item 2 and near 0 after it; allocated
+about 70 to 90 MB against 305 MB in the model. On the phone that is about 515 - 215 = 300 MB
+at second 13 (estimate; it assumes the 77 MB of steady non-texture memory does not change).
