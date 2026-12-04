@@ -8,11 +8,15 @@ were found only in CI:
   imports  A module that the script compiles, or a test that it runs, imports a module that the
            script has not compiled before it. LEAN_PATH has the script's own .build/olean first,
            so Lean looks there for every L4Factoidal module (2026-11-10, 2026-11-27).
+  links    An engine's link list does not have the object of a module that one of its modules
+           imports, directly or through another module (2026-12-03 to 2026-12-04: Graphics.lean
+           got `import L4Factoidal.Prim.FloatOfNat`; three link lists had no
+           Core_Prim_FloatOfNat.o; wasm-ld: undefined symbol l_L4Factoidal_Prim_natToFloat).
   tests    A Lean test file that only build-engines.sh runs is stale after a change of the lab
            module that it tests (2026-12-02 to 2026-12-04: SVGCSSIntegrationTests.lean).
 
 Use:
-  python3 tools/engines-lab-check.py                 # imports check of the working tree
+  python3 tools/engines-lab-check.py                 # imports and links check of the working tree
   python3 tools/engines-lab-check.py --ref origin/main
   python3 tools/engines-lab-check.py --tests         # also run the test files that only
         build-engines.sh runs, against the lab modules of a `build-web-render.sh --native` build
@@ -82,7 +86,8 @@ def arrays(text):
 
 
 def lean_calls(text):
-    """Every lean call of the script in order: (root, source path, output module or None).
+    """Every lean call of the script in order: (root, source path, output module or None,
+    name of the C file that the call writes or None).
 
     Paths are relative to the repository root. A call inside a `for VAR in ...; do` loop gives
     one entry for each item of the loop."""
@@ -125,11 +130,13 @@ def lean_calls(text):
 
 def substitute(text, local):
     def value(match):
-        name = match.group(1) or match.group(2)
+        if match.group(1):  # ${name//\//_}: the value with each "/" as "_"
+            return local[match.group(1)].replace("/", "_") if match.group(1) in local else match.group(0)
+        name = match.group(2) or match.group(3)
         if name in local:
             return local[name]
         return match.group(0)
-    return re.sub(r"\$\{(\w+)\}|\$(\w+)", value, text)
+    return re.sub(r"\$\{(\w+)//\\//_\}|\$\{(\w+)\}|\$(\w+)", value, text)
 
 
 def to_repo_path(text):
@@ -151,7 +158,11 @@ def one_call(line, local):
     if root_path is None or source is None:
         fail(f"a variable is not known in this lean call of {SCRIPT}: {line.strip()[:160]}")
     output = re.search(r'-o "\$BUILD/olean/([^"]+)\.olean"', line)
-    return (root_path, source, output.group(1).replace("/", ".") if output else None)
+    c_file = re.search(r'-c "\$BUILD/ir/([^"]+)\.c"', line)
+    if c_file and "$" in c_file.group(1):
+        fail(f"a variable is not known in the C file name of this lean call of {SCRIPT}: {line.strip()[:160]}")
+    return (root_path, source, output.group(1).replace("/", ".") if output else None,
+            c_file.group(1) if c_file else None)
 
 
 def imports_of(source_text):
@@ -184,7 +195,7 @@ def check_imports(reader):
     if len(calls) < 40:
         fail(f"only {len(calls)} lean calls found in {SCRIPT}: the reader of the script is broken")
     available, findings = set(), []
-    for root, source, output in calls:
+    for root, source, output, _c_name in calls:
         body = reader.read(source)
         if body is None:
             findings.append(f"{source}: the script compiles or runs this file and it does not exist")
@@ -198,6 +209,82 @@ def check_imports(reader):
         if output:
             available.add(output)
     return calls, findings
+
+
+def link_lists(text):
+    """Each `link_engine NAME EXPORTS objects...` call: (engine name, object tokens)."""
+    known = arrays(text)
+    object_arrays = {}
+    for match in re.finditer(r'for (\w+) in "\$\{([A-Z_]+)\[@\]\}"; do\s*\n\s*(\w+)\+=\("\$BUILD/obj/Core_\$\{\1//\\//_\}\.o"\)',
+                             text):
+        if match.group(2) not in known:
+            fail(f"array {match.group(2)} is not set in {SCRIPT}")
+        object_arrays[match.group(3)] = ["Core_" + item.replace("/", "_") + ".o" for item in known[match.group(2)]]
+    engines = []
+    for line in join_continuations(text).split("\n"):
+        if not line.startswith("link_engine "):
+            continue
+        parts = line.split()
+        tokens = []
+        for token in parts[3:]:
+            inner = re.fullmatch(r'"\$\{(\w+)\[@\]\}"', token)
+            if inner:
+                if inner.group(1) not in object_arrays:
+                    fail(f"object array {inner.group(1)} of {SCRIPT} is not understood")
+                tokens.extend(object_arrays[inner.group(1)])
+                continue
+            name = re.fullmatch(r'"\$BUILD/obj/"?([\w*]+\.o)"?', token)
+            if not name:
+                fail(f"cannot read this object of the link list of {parts[1]} in {SCRIPT}: {token}")
+            tokens.append(name.group(1))
+        engines.append((parts[1], tokens))
+    return engines
+
+
+def check_links(reader, calls):
+    """Every module that an engine's modules import, directly or through another module, has its
+    object in the engine's link list (a Lean module calls the initializer of each module that it
+    imports, so the object is needed at link time)."""
+    text = reader.read(SCRIPT)
+    by_object = {c_name + ".o": (output, source) for _root, source, output, c_name in calls if c_name and output}
+    source_of = {output: source for _root, source, output, _c in calls if output}
+    object_of = {output: c_name + ".o" for _root, _source, output, c_name in calls if c_name and output}
+    engines = link_lists(text)
+    if len(engines) < 5:
+        fail(f"only {len(engines)} link_engine calls found in {SCRIPT}: the reader of the script is broken")
+    findings = []
+    for engine, tokens in engines:
+        listed = set()
+        for token in tokens:
+            if token.endswith("_shim.o"):
+                continue
+            if "*" in token:
+                prefix = token.split("*")[0]
+                matched = [name for name in by_object if name.startswith(prefix)]
+                if not matched:
+                    findings.append(f"link list of {engine}: {token} names no object that the script compiles")
+                listed.update(matched)
+            elif token in by_object:
+                listed.add(token)
+            else:
+                findings.append(f"link list of {engine}: {token} is not the object of a module that the script compiles")
+        todo = [by_object[name][0] for name in listed]
+        seen = set(todo)
+        while todo:
+            module = todo.pop()
+            body = reader.read(source_of[module])
+            for name in imports_of(body or ""):
+                if name.split(".")[0] in TOOLCHAIN_ROOTS or name in seen:
+                    continue
+                seen.add(name)
+                if name not in object_of:
+                    findings.append(f"link list of {engine}: {module} imports {name}, and the script "
+                                    f"compiles no C file for it")
+                    continue
+                if object_of[name] not in listed:
+                    findings.append(f"link list of {engine}: no {object_of[name]} ({module} imports {name})")
+                todo.append(name)
+    return engines, findings
 
 
 def web_render_tests(reader):
@@ -228,7 +315,7 @@ def run_tests(reader, repo, calls, olean_dir, timeout):
     environment = dict(os.environ, LEAN_PATH=f"{olean_dir}:{formal_lib}")
     passed, failed, not_run = [], [], []
     with tempfile.TemporaryDirectory() as scratch:
-        for root, source, _output in calls:
+        for root, source, _output, _c_name in calls:
             name = os.path.basename(source)[:-len(".lean")]
             if root != LAB or not re.search(r"(Tests|Proofs)$", name) or name in also_web:
                 continue
@@ -273,7 +360,11 @@ def main():
     for finding in findings:
         print(f"FINDING {finding}")
     print(f"engines imports ({where}): {len(calls)} lean calls of {SCRIPT} read, {len(findings)} findings")
-    code = 1 if findings else 0
+    engines, link_findings = check_links(reader, calls)
+    for finding in link_findings:
+        print(f"FINDING {finding}")
+    print(f"engines links ({where}): {len(engines)} link lists of {SCRIPT} read, {len(link_findings)} findings")
+    code = 1 if findings or link_findings else 0
     if options.tests:
         olean_dir = options.olean or os.path.join(options.repo, LAB, ".build/web-render/olean")
         passed, failed, not_run = run_tests(reader, options.repo, calls, olean_dir, options.timeout)

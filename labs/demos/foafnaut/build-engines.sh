@@ -165,9 +165,11 @@ link_engine() {
     echo "Unexpected ABI mismatch linking $name" >&2; return 1
   fi
 }
-link_engine graphics-generator _graphics_call,_graphics_free "$BUILD/obj/Graphics.o" "$BUILD/obj/graphics_shim.o"
-link_engine ui-engine _ui_init,_ui_step,_ui_free "$BUILD/obj/Graphics.o" "$BUILD/obj/UI.o" "$BUILD/obj/ui_shim.o"
-link_engine demos-engine _demos_init,_demos_step,_demos_free "$BUILD/obj/Graphics.o" "$BUILD/obj/Demos.o" "$BUILD/obj/demos_shim.o"
+# Graphics.lean imports L4Factoidal.Prim.FloatOfNat (77f962a56): each engine with Graphics.o needs its
+# object. `python3 tools/engines-lab-check.py` checks every link list against the imports.
+link_engine graphics-generator _graphics_call,_graphics_free "$BUILD/obj/Graphics.o" "$BUILD/obj/Core_Prim_FloatOfNat.o" "$BUILD/obj/graphics_shim.o"
+link_engine ui-engine _ui_init,_ui_step,_ui_free "$BUILD/obj/Graphics.o" "$BUILD/obj/Core_Prim_FloatOfNat.o" "$BUILD/obj/UI.o" "$BUILD/obj/ui_shim.o"
+link_engine demos-engine _demos_init,_demos_step,_demos_free "$BUILD/obj/Graphics.o" "$BUILD/obj/Core_Prim_FloatOfNat.o" "$BUILD/obj/Demos.o" "$BUILD/obj/demos_shim.o"
 webp_objects=()
 for module in "${WEBP_MODULES[@]}"; do
   webp_objects+=("$BUILD/obj/Core_${module//\//_}.o")

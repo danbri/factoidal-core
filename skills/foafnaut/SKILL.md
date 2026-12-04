@@ -728,9 +728,15 @@ Several sessions work on the owner's laptop at once.
   to `SVG.lean` and was checked with `build-web-render.sh --native` only; the `foafnaut-engines`
   job of the build repository then failed on `main` and no Foafnaut release was made for about
   two hours of commits. A cloud container can not run `build-engines.sh` (it needs Deno and
-  Emscripten). Run `python3 tools/engines-lab-check.py` in its place (exit 0): it reads the
-  script and checks that each file which the script compiles or runs imports only modules
-  that the script has compiled before it. It needs no build.
+  Emscripten). Run `python3 tools/engines-lab-check.py` in its place (exit 0). It reads the
+  script and checks two things with no build: each file which the script compiles or runs
+  imports only modules that the script has compiled before it; and each engine's link list
+  has the object of every module that its modules import. 2026-12-03: `77f962a56` added
+  `import L4Factoidal.Prim.FloatOfNat` to `Graphics.lean` and was checked with
+  `build-web-render.sh --native` only. The module was in `CORE_MODULES`, but three link
+  lists with `Graphics.o` had no `Core_Prim_FloatOfNat.o`: `wasm-ld: undefined symbol
+  l_L4Factoidal_Prim_natToFloat`. The failure was behind the stale test of the next trap,
+  so it showed on 2026-12-04, after that test was repaired.
 - `build-engines.sh` runs its own Lean test files (27 on 2026-12-04; `build-web-render.sh`
   runs 17 others). A change of what a lab reader accepts or refuses can make one of them stale
   while every cloud gate passes. 2026-12-02: `cd328d820` made the SVG reader accept group

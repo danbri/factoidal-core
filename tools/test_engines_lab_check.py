@@ -48,6 +48,20 @@ results.append(count("findings for a new import in SVG.lean", len(findings), lam
 _, findings = tool.check_imports(Changed("labs/demos/foafnaut/Graphics.lean", lambda t: "import SVG\n" + t))
 results.append(count("findings for an import of a module compiled later", len(findings), lambda n: n == 1))
 
+# Link lists. The case of 2026-12-03: Graphics.lean imports L4Factoidal.Prim.FloatOfNat and a link
+# list with Graphics.o has no Core_Prim_FloatOfNat.o.
+engines, findings = tool.check_links(tool.Reader(REPO, REF), calls)
+results.append(count("link lists read from the script (at least 7)", len(engines), lambda n: n >= 7))
+results.append(count("link findings on the tree as it is", len(findings), lambda n: n == 0))
+_, findings = tool.check_links(Changed(tool.SCRIPT, lambda t: t.replace(
+    'link_engine ui-engine _ui_init,_ui_step,_ui_free "$BUILD/obj/Graphics.o" "$BUILD/obj/Core_Prim_FloatOfNat.o"',
+    'link_engine ui-engine _ui_init,_ui_step,_ui_free "$BUILD/obj/Graphics.o"')), calls)
+results.append(count("link findings when ui-engine loses Core_Prim_FloatOfNat.o", findings, lambda f: len(f) == 1 and "ui-engine" in f[0] and "Core_Prim_FloatOfNat.o" in f[0]))
+_, findings = tool.check_links(Changed("labs/demos/foafnaut/RenderPlan.lean", lambda t: "import L4Factoidal.Rendering.Scene\n" + t), calls)
+results.append(count("link findings for a new import in RenderPlan.lean", len(findings), lambda n: n >= 1))
+_, findings = tool.check_links(Changed(tool.SCRIPT, lambda t: t.replace('"$BUILD/obj/render_plan_shim.o"', '"$BUILD/obj/render_plan_shim.o" "$BUILD/obj/NoSuchModule.o"')), calls)
+results.append(count("link findings for an object that no call compiles", len(findings), lambda n: n == 1))
+
 # Header reader: comments, `module`, `public import`, `import all`, and a stop at the first command.
 names = tool.imports_of("/- a\ncomment -/\nmodule\n-- note\npublic import A.B\nimport all C\nmeta import D\n\ndef x := 1\nimport NotAnImport\n")
 results.append(count("imports read from a header", names, lambda n: n == ["A.B", "C", "D"]))
