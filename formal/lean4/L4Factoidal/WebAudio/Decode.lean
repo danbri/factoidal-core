@@ -110,20 +110,37 @@ def besselI0 (x : Float) : Float := Id.run do
 
 def pi : Float := 3.141592653589793
 
-/-- `K(u)`, exactly (no table). -/
-def kernelExact (u : Float) : Float :=
+/-- `K(u)` with the denominator `besselI0 kaiserBeta` given as `i0b`. -/
+def kernelExactWith (i0b u : Float) : Float :=
   let L := zeroCrossings.toFloat
   if u ≥ L then 0.0 else
   let s := if u == 0.0 then 1.0 else Float.sin (pi * u) / (pi * u)
   let r := u / L
-  s * besselI0 (kaiserBeta * Float.sqrt (1.0 - r * r)) / besselI0 kaiserBeta
+  s * besselI0 (kaiserBeta * Float.sqrt (1.0 - r * r)) / i0b
 
-/-- `K` at `i / tableSteps`, for `i` from 0 to `zeroCrossings * tableSteps + 1`. -/
-def kernelTable : FloatArray := Id.run do
+/-- `K(u)`, exactly (no table). -/
+def kernelExact (u : Float) : Float := kernelExactWith (besselI0 kaiserBeta) u
+
+/-- `K` at `i / tableSteps`, for `i` from 0 to `zeroCrossings * tableSteps + 1`, with the
+denominator of `kernelExact` passed as `i0b`. -/
+def kernelTableWith (i0b : Float) : FloatArray := Id.run do
   let mut a := FloatArray.emptyWithCapacity (zeroCrossings * tableSteps + 2)
   for i in [0:zeroCrossings * tableSteps + 2] do
-    a := a.push (kernelExact (i.toFloat / tableSteps.toFloat))
+    a := a.push (kernelExactWith i0b (i.toFloat / tableSteps.toFloat))
   return a
+
+/-- `K` at `i / tableSteps`, for `i` from 0 to `zeroCrossings * tableSteps + 1`. The denominator
+`besselI0 kaiserBeta` is computed once for the table, not once for each of the 65,538 entries
+(issue 1398: 404 M instructions at process start, half of them for the denominator). -/
+def kernelTable : FloatArray := kernelTableWith (besselI0 kaiserBeta)
+
+/-- Kind: equivalence. Says: each entry is `kernelExact` of its point, as when the table called
+`kernelExact` for each entry. Does not say: anything about the values of `Float` operations. -/
+theorem kernelTable_eq : kernelTable = Id.run (do
+    let mut a := FloatArray.emptyWithCapacity (zeroCrossings * tableSteps + 2)
+    for i in [0:zeroCrossings * tableSteps + 2] do
+      a := a.push (kernelExact (i.toFloat / tableSteps.toFloat))
+    return a) := rfl
 
 /-- `K(u)` for `u ≥ 0` by linear interpolation in the table. -/
 def kernelAt (u : Float) : Float :=

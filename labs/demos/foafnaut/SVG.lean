@@ -65,8 +65,24 @@ private def trim (s : String) : String := s.trimAscii.toString
 private def error (s : String) : Except String α := .error s
 private def need (value : Option α) (message : String) : Except String α :=
   match value with | some x => pure x | none => error message
-def quote (s : String) : String :=
+/-- The JSON string of `s` by five passes of `String.replace`: the reference of `quote`. -/
+def quoteRef (s : String) : String :=
   "\"" ++ (s.replace "\\" "\\\\" |>.replace "\"" "\\\"" |>.replace "\n" "\\n" |>.replace "\r" "\\r" |>.replace "\t" "\\t") ++ "\""
+/-- The JSON string of `s` in one pass (`quoteRef` is five passes; issue 1398: 772 M
+instructions to quote the shader texts at process start). The #guards after `groupedShaderJSON`
+compare the two on every shader text. -/
+def quote (s : String) : String :=
+  (s.foldl (fun acc c =>
+    match c with
+    | '\\' => acc ++ "\\\\"
+    | '"' => acc ++ "\\\""
+    | '\n' => acc ++ "\\n"
+    | '\r' => acc ++ "\\r"
+    | '\t' => acc ++ "\\t"
+    | c => acc.push c) (String.push "" '"')).push '"'
+
+#guard ["", "a", "\"", "\\", "a\nb\r\tc", "\\\"\\n", "é😀\n", "\x01x"].all
+  fun s => quote s == quoteRef s
 private def jsonArray (xs : List String) : String := "[" ++ String.intercalate "," xs ++ "]"
 private def pow10 (n : Nat) : Float := (List.range n).foldl (fun x _ => x*10) 1
 
@@ -4298,13 +4314,16 @@ def layerShaderJSON (grouped : Bool) : String :=
   if grouped then layerShaderGroupedJSON else layerShaderFlatJSON
 /-- JSON text of the shader, made once for the process. -/
 private def sceneShaderJSON : String := quote (sceneShader false)
-/-- JSON text of the grouped shader for each of `gpuDepthSteps`, made once for the process. -/
-private def groupedShaderJSONs : Array String := gpuDepthSteps.toArray.map fun d => quote (sceneShader true d)
+/-- JSON text of the grouped shader for each of `gpuDepthSteps`, made at its first use and kept
+for the process (issue 1398: the six texts cost 520 M instructions at process start, and a page
+with no group opacity uses none of them). -/
+private def groupedShaderJSONs : Array (Thunk String) :=
+  gpuDepthSteps.toArray.map fun d => Thunk.mk fun _ => quote (sceneShader true d)
 /-- The grouped shader for scopes nested `nesting` deep: the text of `gpuDepthFor nesting`. -/
 private def groupedShaderJSON (nesting : Nat) : String :=
   match gpuDepthSteps.findIdx? (· ≥ nesting) with
-  | some i => groupedShaderJSONs[i]!
-  | none => groupedShaderJSONs.back!
+  | some i => (groupedShaderJSONs[i]!).get
+  | none => (groupedShaderJSONs.back!).get
 
 -- Only the three array sizes change with the step: each text, with the sizes of 64 put back,
 -- is the default grouped text (the text before the step existed).
@@ -4315,6 +4334,11 @@ private def groupedShaderJSON (nesting : Nat) : String :=
     sceneShader true
 #guard (List.range 65).all fun n => groupedShaderJSON n == quote (sceneShader true (gpuDepthFor n))
 #guard groupedShaderJSONs.size == gpuDepthSteps.length
+-- the one-pass `quote` is `quoteRef` on every shader text
+#guard gpuDepthSteps.all fun d => quote (sceneShader true d) == quoteRef (sceneShader true d)
+#guard quote (sceneShader false) == quoteRef (sceneShader false)
+#guard quote (sceneShader false gpuOpacityDepth true) == quoteRef (sceneShader false gpuOpacityDepth true)
+#guard quote (sceneShader true layerGroupedDepth true) == quoteRef (sceneShader true layerGroupedDepth true)
 
 
 /-- The clip rectangles of a record, from its first clip row: every one must hold the
