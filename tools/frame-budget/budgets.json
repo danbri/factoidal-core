@@ -302,6 +302,14 @@
         "xfail": null,
         "finding": "generality"
       }
+    },
+    "status-static": {
+      "layersAskedPercent": {
+        "max": 110,
+        "target": 100,
+        "xfail": null,
+        "finding": "layers record 11.6"
+      }
     }
   },
   "engine": {

@@ -48,6 +48,8 @@ REPO_OF_SCRIPT = os.path.dirname(os.path.dirname(HERE))
 BUNDLE_ID_DEFAULT = "org.factoidal.foafnaut.ios-view-probe"
 PAGE_DEFAULT = "tools/ios/pages/foafnaut-ident-sound-noconv.html"
 DEPLOYMENT = "18.0"
+# A restart of the Mac deletes this directory. Set BUBBLEPOP_PHONE_WORK to keep the outputs.
+DEFAULT_WORK = "/private/tmp/bubblepop-phone"
 APPLY_PATHS = ["formal/lean4", "labs/demos/foafnaut", "tools"]
 # Files that `apply` never writes: they instruct agents or control git.
 APPLY_SKIP = [".claude*", "*/.claude*", "*CLAUDE.md", "*AGENTS.md", "*.gitmodules",
@@ -150,7 +152,7 @@ class Config:
             self.envfile = envfile
         self.env = env
         g = lambda k, d: os.path.abspath(env.get(k) or d)
-        self.work = g("BUBBLEPOP_PHONE_WORK", "/private/tmp/bubblepop-phone")
+        self.work = g("BUBBLEPOP_PHONE_WORK", DEFAULT_WORK)
         self.repo = g("BUBBLEPOP_PHONE_REPO", os.path.join(self.work, "repo"))
         self.tree = g("BUBBLEPOP_PHONE_TREE", os.path.join(self.work, "tree"))
         self.out = g("BUBBLEPOP_PHONE_OUT", os.path.join(self.work, "out"))
@@ -503,6 +505,7 @@ def cmd_apply(o, cfg, a):
 
 # --- source ----------------------------------------------------------------------------------
 LAB_LINE = 'LAB=$(cd "$(dirname "$0")" && pwd)'
+LAB_TESTS_LINE = 'LAB_TESTS=${LAB_TESTS:-1}'
 TEST_LINE_RE = re.compile(r'lean -R "\$LAB" "\$LAB/[A-Za-z0-9_]+\.lean"')
 
 
@@ -512,9 +515,21 @@ def strip_test_lines(text, lab_dir):
     Removes the loop that starts with `for check in WebRenderTests` up to its `done`, and every
     line that is exactly `lean -R "$LAB" "$LAB/NAME.lean"`. The LAB line is replaced by the
     lab directory, so that the copy can live outside the lab.
-    build-web-render.sh has no switch that skips its tests (2026-12-03); a switch there would
-    replace this copy.
+    build-web-render.sh got the switch LAB_TESTS (LAB_TESTS=0 runs no test step; issue 1390,
+    2026-12-03). A script with the switch is copied with only the LAB line replaced (removed
+    count 0), and cmd_source runs it with LAB_TESTS=0. The line removal stays for an older script.
     """
+    if LAB_TESTS_LINE in text.split("\n"):
+        lines, out, lab_lines = text.split("\n"), [], 0
+        for line in lines:
+            if line.strip() == LAB_LINE:
+                out.append(line.replace(LAB_LINE, "LAB=" + shlex.quote(lab_dir)))
+                lab_lines += 1
+            else:
+                out.append(line)
+        if lab_lines != 1:
+            raise Fail("build-web-render.sh: the line %s was found %d times, not once" % (LAB_LINE, lab_lines))
+        return "\n".join(out), 0
     lines = text.split("\n")
     out, removed, in_loop, lab_lines, loops = [], 0, False, 0, 0
     for line in lines:
@@ -553,7 +568,7 @@ def cmd_source(o, cfg, a):
     lockdir = os.path.join(lab, ".build", "web-render", "lock")
     if os.path.isfile(src):
         text, removed = strip_test_lines(open(src, encoding="utf-8").read(), lab)
-        o.say("test lines removed: %d" % removed)
+        o.say("test steps skipped with LAB_TESTS=0" if removed == 0 else "test lines removed: %d" % removed)
     elif not o.print_only:
         raise Fail("%s not found: run apply first" % src)
     else:
@@ -566,7 +581,7 @@ def cmd_source(o, cfg, a):
             f.write(text)
         os.chmod(copy, 0o755)
     # The stale lock is removed under the machine's Lean lock, so a running build keeps its lock.
-    script = 'set -e; if [ -d "$1" ]; then echo "remove stale lock $1"; rmdir "$1"; fi; exec env LAB_SKIP=1 "$2" --source-only'
+    script = 'set -e; if [ -d "$1" ]; then echo "remove stale lock $1"; rmdir "$1"; fi; exec env LAB_SKIP=1 LAB_TESTS=0 "$2" --source-only'
     inner = ["bash", "-c", script, "_", lockdir, copy]
     if cfg.lock:
         cmd, cwd = [cfg.lock, lab] + inner, None

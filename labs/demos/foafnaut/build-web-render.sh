@@ -42,6 +42,14 @@ if [ "$LAB_CCACHE" = 1 ]; then
   export CCACHE_STATSLOG="$BUILD/ccache-stats.log"
   : > "$CCACHE_STATSLOG"
 fi
+# LAB_TESTS=0 skips the test steps: the Lean test files after the lab modules (each a `lean -R`
+# run whose #guard lines the interpreter evaluates) and SVGRasterChecks, the native test program
+# of the CPU raster (https://github.com/danbri/factoidal-core/issues/1390). The engine is built
+# and checked as before (hygiene ratchet, budgets, symbol checks). Default 1: every test runs.
+# For a device build that a full build of the same commit has tested; it replaces the text filter
+# that removed the test lines from a copy of this script.
+LAB_TESTS=${LAB_TESTS:-1}
+case "$LAB_TESTS" in 0|1) ;; *) echo "LAB_TESTS must be 0 or 1, not '$LAB_TESTS'; build refused" >&2; exit 2;; esac
 COMPILE_PIDS=()
 COMPILE_FAILED=0
 # Every compile command, one per line, shell-quoted: CI recompiles a sample without its cache
@@ -93,6 +101,12 @@ REALM_SOURCE="$PRELUDE"
 CORE=(L4Factoidal.Epub L4Factoidal.Par.Chunked L4Factoidal.Codec.Inflate L4Factoidal.Codec.VP8Alpha L4Factoidal.WHATWG.URL.PercentDecode L4Factoidal.DOM.OfXml L4Factoidal.Rendering.Layout L4Factoidal.Rendering.SfntProfile L4Factoidal.Rendering.Links L4Factoidal.Rendering.Layers L4Factoidal.XML.NamespaceView L4Factoidal.Tdb2.Format L4Factoidal.Rendering.FloatFormat L4Factoidal.Syntax.IriResolve L4Factoidal.Rendering.RdfView L4Factoidal.Rendering.FontRequests L4Factoidal.Unicode.BidiData L4Factoidal.Unicode.Bidi L4Factoidal.XSLT.Transform L4Factoidal.XSLT4.Transform L4Factoidal.UI.PolicyProtocol L4Factoidal.UI.Presentation L4Factoidal.UI.Geometry L4Factoidal.UI.LayoutPolicy L4Factoidal.Syntax.Turtle L4Factoidal.JSON.Parser L4Factoidal.JSON.Serialize L4Factoidal.WasmVM.Api L4Factoidal.WasmVM.Bench.Engine L4Factoidal.WasmVM.Tests.Proposals L4Factoidal.WasmVM.Wasi L4Factoidal.WasmVM.Hosts.Page L4Factoidal.WasmVM.Hosts.PageAot L4Factoidal.WHATWG.Encoding.Sniff L4Factoidal.WHATWG.Encoding.Resource L4Factoidal.WasmVM.Hosts.LeanJS L4Factoidal.WasmVM.Hosts.LeanJSRealm L4Factoidal.WasmVM.Hosts.LeanJSWorkers L4Factoidal.EventLoop.Model L4Factoidal.EventLoop.Dispatch L4Factoidal.SPARQL.Query L4Factoidal.SPARQL.Parser L4Factoidal.SPARQL.StorePlan L4Factoidal.Planner.Kinds.Memory L4Factoidal.Planner.FromQuery L4Factoidal.RDF.Pretty L4Factoidal.FrameCost.Band L4Factoidal.FrameCost.Lru L4Factoidal.Rendering.ComputedValues L4Factoidal.Rendering.FontFaceRule L4Factoidal.Rendering.Smil L4Factoidal.Rendering.ClipTheorems L4Factoidal.Rendering.InkBound L4Factoidal.HTML.CspSource L4Factoidal.Net.Subresource L4Factoidal.Net.Navigation L4Factoidal.Net.NativeHttpCookies L4Factoidal.Net.NavigationTheorems L4Factoidal.Net.TorSetting L4Factoidal.Net.TlsSetting L4Factoidal.Rendering.GridResolved L4Factoidal.Rendering.ImportTree L4Factoidal.Rendering.InitialImagePhase L4Factoidal.HostContract.Trace L4Factoidal.HTML.AccessibleTree L4Factoidal.WebAudio.RenderSide L4Factoidal.WebAudio.Sink L4Factoidal.WebAudio.Decode)
 lake build "${CORE[@]}" L4Factoidal.Rendering.Tests L4Factoidal.Rendering.CascadeTests L4Factoidal.Rendering.TableLayoutTests L4Factoidal.Rendering.FlexLayoutTests L4Factoidal.Rendering.PositionLayoutTests L4Factoidal.Rendering.GridLayoutTests L4Factoidal.Rendering.ReplacedTests L4Factoidal.Rendering.RdfViewTests L4Factoidal.Rendering.FontLayoutTests L4Factoidal.Rendering.FontFaceTests L4Factoidal.Rendering.FontProviderTests L4Factoidal.Rendering.FontDataTests L4Factoidal.Rendering.FontFaceRuleTests L4Factoidal.Rendering.SfntMarkTheorems L4Factoidal.Rendering.SmilTests L4Factoidal.Rendering.InkBoundTests L4Factoidal.WasmVM.Tests.LeanJSRealm L4Factoidal.WasmVM.Tests.LeanJSWorkers L4Factoidal.DOM.XPath.Theorems L4Factoidal.FrameCost.Cull
 export LEAN_PATH="$BUILD/olean:$PROJECT/.lake/build/lib/lean"
+# The HTTP codec of the native library, built here, before the lab modules: a module that Lake
+# builds or restores from its cache after the lab pass gets a .trace newer than every lab .olean, and
+# the next LAB_SKIP=1 run then compiled every lab module again (2026-12-03, these two modules,
+# restored from the shared cache at the end of a lab pass; issue 1390).
+NATIVE_HTTP_MODULES=(L4Factoidal.HTTP.ClientH1 L4Factoidal.HTTP.ClientH1Wire)
+if [ "$MODE" = --native ]; then lake build "${NATIVE_HTTP_MODULES[@]}"; fi
 LAB_MODULES=(Graphics GraphicsPrepared Font SVGPathData SVGCurves SVGPath SVGReferences SVGCSS SVGDash SVGDashUnits SVGStroke ImagePNG ImageJPEG ImageGIF ImageData SVG SVGAnimate SVGRaster SVGText SVGScript SVGForgiving SVGCssColour WebRenderSVG WebRender WebHit WebRenderRDF WebRenderFont WebRenderFontRequests WebBundledFontCatalogue WebBundledFonts WebRenderScript WebSelection WebHistory WebRoute WebGesture WebShell WebPrint Geometry SceneSVG FoafGraph FoafNaut WebGraph WebXslt WebWasmSample WebWasm WebEventLoop WebScripts WebAudioRun WebState WebSparql WebRepaint WebAccept WebConsole WebPaint WebLayerCount WebLayers WebBuild WebAbout WebHostContract WebDocument WebSession RenderPlan)
 # The engine's own build facts (WebBuild.lean reads this file with include_str when it
 # compiles): the release number of npm/factoidal/package.json, the full commit, the build
@@ -124,6 +138,9 @@ LAB_REBUILD=0
 LAB_NEWEST=
 lab_module_current(){
   local olean="$BUILD/olean/$1.olean" c="$BUILD/ir/$1.c" src="$LAB/$1.lean" inc calls=0 paths=0
+  # A compile of this module that did not end (killed, or failed) can leave a truncated .c: Lean
+  # writes the .olean through a temporary file and a rename, but writes the .c in place.
+  [ "$1" != "$LAB_INTERRUPTED" ] || return 1
   [ -s "$olean" ] && [ -s "$c" ] && [ "$olean" -nt "$src" ] && [ "$c" -nt "$src" ] || return 1
   [ -z "$LAB_NEWEST" ] || ! [ "$LAB_NEWEST" -nt "$olean" ] || return 1
   calls=$(grep -c -E 'include_(str|bytes)' "$src")
@@ -133,10 +150,33 @@ lab_module_current(){
     [ -e "$LAB/$inc" ] && [ "$olean" -nt "$LAB/$inc" ] || return 1
   done < <(grep -o -E 'include_(str|bytes) "[^"]*"' "$src" | sed -e 's/^[^"]*"//' -e 's/"$//')
   [ "$calls" = "$paths" ] || return 1
+  # The formal tree: when its fingerprint (below) equals that of the last complete pass, no formal
+  # .olean changed its bytes, so file times of the formal tree are not read.
+  [ "$FORMAL_SAME" = 1 ] && return 0
   # .trace too: a module that Lake restores from its artifact cache (tools/lean-shared-cache.sh)
   # is a hard link that keeps the time of its first build, so only its new .trace is newer.
   [ -z "$(find "$PROJECT/.lake/build/lib/lean" \( -name '*.olean' -o -name '*.trace' \) -newer "$olean" -print -quit)" ]
 }
+# The formal tree's fingerprint (formal-fingerprint.py): the SHA-256 of the content hashes that Lake
+# writes beside each .olean (`.olean.hash`). It is recorded after each complete pass of the lab
+# modules (formal-fingerprint.txt). When it is equal at the next LAB_SKIP=1 run, the formal tree has
+# the same .olean bytes as when the lab modules were last compiled, whatever the file times.
+# Reason: on 2026-12-03 the first build with the cache settings in a tree built without them wrote
+# 14 formal .trace files again, and the time rule then compiled every lab module again (1,568 s
+# build). A changed .olean changes the fingerprint, and the time rule then decides, as before
+# (tools/test_lab_formal_fingerprint.sh shows both cases). `none` (an .olean with no .hash): the time rule.
+FORMAL_FP=$(python3 "$LAB/formal-fingerprint.py" "$PROJECT/.lake/build/lib/lean")
+FORMAL_SAME=0
+if [ "$LAB_SKIP" = 1 ] && [ "$FORMAL_FP" != none ] && [ -f "$BUILD/formal-fingerprint.txt" ] && [ "$(cat "$BUILD/formal-fingerprint.txt")" = "$FORMAL_FP" ]; then
+  FORMAL_SAME=1
+fi
+[ "$LAB_SKIP" = 1 ] && echo "LAB_SKIP: formal tree fingerprint ${FORMAL_FP:0:16} $([ "$FORMAL_SAME" = 1 ] && echo 'equal to the last complete pass: formal file times not read' || echo 'not recorded or changed: file-time rule')"
+rm -f "$BUILD/formal-fingerprint.txt"
+# lab-compiling.txt names the module whose compile is running; it is removed when that compile
+# ends with success. If it is present now, that compile did not end (container restart of
+# 2026-12-03 23:39, a kill, a Lean error): that module and every module after it compile again.
+LAB_INTERRUPTED=$(cat "$BUILD/lab-compiling.txt" 2>/dev/null || printf '')
+[ -z "$LAB_INTERRUPTED" ] || echo "LAB_SKIP: the compile of $LAB_INTERRUPTED did not end in the last run: it and the modules after it compile again"
 LAB_SKIPPED=0
 for module in "${LAB_MODULES[@]}"; do
   if [ "$LAB_SKIP" = 1 ] && [ "$LAB_REBUILD" = 0 ] && lab_module_current "$module"; then
@@ -147,8 +187,12 @@ for module in "${LAB_MODULES[@]}"; do
   [ "$LAB_SKIP" = 1 ] && [ "$LAB_REBUILD" = 0 ] && printf 'LAB_SKIP: %s modules before %s were not compiled again\n' "$LAB_SKIPPED" "$module"
   LAB_REBUILD=1
   printf 'LEAN %s %s\n' "$module" "$(date -u)"
+  printf '%s\n' "$module" > "$BUILD/lab-compiling.txt"
   lean -R "$LAB" -o "$BUILD/olean/$module.olean" -c "$BUILD/ir/$module.c" "$LAB/$module.lean"
+  rm -f "$BUILD/lab-compiling.txt"
 done
+# Every lab module is now compiled against this formal tree (or was, and was not out of date).
+[ "$FORMAL_FP" = none ] || printf '%s\n' "$FORMAL_FP" > "$BUILD/formal-fingerprint.txt"
 # Lean hygiene ratchet (issue 390; docs/designissues/2026-11-11-lean-hygiene-ratchet.md).
 # LabHygiene.lean counts the unsafe, implemented_by, partial def, extern and opaque
 # declarations Lean recorded for these modules and the L4Factoidal modules they import;
@@ -160,9 +204,7 @@ for module in "${LAB_MODULES[@]}"; do
   grep -qx "import $module" "$LAB/LabHygiene.lean" 2>/dev/null || { echo "LabHygiene.lean does not import $module: the hygiene ratchet would not see it; build refused" >&2; exit 1; }
 done
 printf 'LEAN LabHygiene %s\n' "$(date -u)"
-NATIVE_HTTP_MODULES=(L4Factoidal.HTTP.ClientH1 L4Factoidal.HTTP.ClientH1Wire)
 if [ "$MODE" = --native ]; then
-  lake build "${NATIVE_HTTP_MODULES[@]}"
   lean -R "$LAB" -o "$BUILD/olean/LabHygiene.olean" "$LAB/LabHygiene.lean" | tee "$BUILD/hygiene.log"
   lean -R "$LAB" "$LAB/WebHttp1Hygiene.lean" | tee "$BUILD/hygiene-http1.log"
 else
@@ -185,23 +227,31 @@ for module in "${LAB_MODULES[@]}"; do
   printf 'LEAN %s %s (with hygiene counts)\n' "$module" "$(date -u)"
   lean -R "$LAB" -o "$BUILD/olean/$module.olean" -c "$BUILD/ir/$module.c" "$LAB/$module.lean"
 done
-for check in WebRenderTests WebRenderFontRequestsTests WebRenderScriptTests WebDocumentTests; do
-  lean -R "$LAB" "$LAB/$check.lean"
-done
-lean -R "$LAB" "$LAB/WebRenderCurveTests.lean"
-lean -R "$LAB" "$LAB/SVGForgivingTests.lean"
-lean -R "$LAB" "$LAB/WebHitTests.lean"
-lean -R "$LAB" "$LAB/SVGTextTests.lean"
-lean -R "$LAB" "$LAB/SVGScriptTests.lean"
-# Incremental equals full (issue 513): theorems about the tile edge lists and the retained compile; no runtime code.
-lean -R "$LAB" "$LAB/IncrementalProofs.lean"
-lean -R "$LAB" "$LAB/SVGGradientTests.lean"
-lean -R "$LAB" "$LAB/SVGProfileTests.lean"
-lean -R "$LAB" "$LAB/SVGAnimateTests.lean"
-lean -R "$LAB" "$LAB/ImageTests.lean"
-lean -R "$LAB" "$LAB/ImageGIFTests.lean"
-lean -R "$LAB" "$LAB/SVGImageTests.lean"
-lean -R "$LAB" "$LAB/WebSparqlTests.lean"
+# Test files: each is compiled with no output, so its #guard and #print axioms lines run in the
+# interpreter. One TEST line each, so the build log names the work (these steps took about 310 s
+# with no line of their own; issue 1390). IncrementalProofs: incremental equals full (issue 513),
+# theorems about the tile edge lists and the retained compile; no runtime code.
+LAB_TEST_FILES=(WebRenderTests WebRenderFontRequestsTests WebRenderScriptTests WebDocumentTests WebRenderCurveTests
+  SVGForgivingTests WebHitTests SVGTextTests SVGScriptTests IncrementalProofs SVGGradientTests SVGProfileTests
+  SVGAnimateTests ImageTests ImageGIFTests SVGImageTests WebSparqlTests)
+rm -f "$BUILD/ir/SVGRasterChecks.c"
+if [ "$LAB_TESTS" = 1 ]; then
+  for check in "${LAB_TEST_FILES[@]}"; do
+    printf 'TEST %s %s\n' "$check" "$(date -u)"
+    lean -R "$LAB" "$LAB/$check.lean"
+  done
+  # SVGRasterChecks: native code after the engine's objects are compiled (below). The other modes
+  # link nothing, so the interpreter runs it here.
+  printf 'TEST SVGRasterChecks %s %s\n' "$([ "$MODE" = --native ] && echo '(C; runs after the native link)' || echo '(interpreter)')" "$(date -u)"
+  if [ "$MODE" = --native ]; then
+    lean -R "$LAB" -c "$BUILD/ir/SVGRasterChecks.c" "$LAB/SVGRasterChecks.lean"
+  else
+    lean -R "$LAB" --run "$LAB/SVGRasterChecks.lean"
+  fi
+else
+  echo "LAB_TESTS=0: ${#LAB_TEST_FILES[@]} Lean test files and SVGRasterChecks not run"
+fi
+printf 'LEAN WebRenderCLI %s\n' "$(date -u)"
 lean -R "$LAB" -c "$BUILD/ir/WebRenderCLI.c" "$LAB/WebRenderCLI.lean"
 # Enumerate exactly the project import closure, excluding the unrelated library.
 python3 - "$PROJECT" "$BUILD/core-c-files.txt" "${CORE[@]}" <<'PY'
@@ -328,6 +378,18 @@ if [ "$MODE" = --native ]; then
     compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} "${CC:-cc}" -O3 -DNDEBUG -fPIC -pthread -I "$HACL/include" -I "$TOOLCHAIN/include" -c "$source" -o "$object"
     OBJECTS+=("$object")
   done
+  # The native test program's own object (not in OBJECTS: neither the engine nor the library holds it).
+  CHECKS_OBJECT=
+  if [ "$LAB_TESTS" = 1 ]; then
+    CHECKS_OBJECT="$BUILD/obj-native/SVGRasterChecks.o"
+    printf 'NATIVE SVGRasterChecks %s\n' "$(date -u)"
+    if [ "$NATIVE_LTO" = 1 ]; then
+      # shellcheck disable=SC2046  # leanc's flags are separate words
+      compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} "${CC:-cc}" $(leanc --print-cflags) -Wno-unused-command-line-argument -O3 -DNDEBUG -flto=thin -include "$LAB/lean_no_heartbeat.h" -Dlean_inc_heartbeat=foafnaut_no_heartbeat -c "$BUILD/ir/SVGRasterChecks.c" -o "$CHECKS_OBJECT"
+    else
+      compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} leanc -O3 -DNDEBUG -include "$LAB/lean_no_heartbeat.h" -Dlean_inc_heartbeat=foafnaut_no_heartbeat -c "$BUILD/ir/SVGRasterChecks.c" -o "$CHECKS_OBJECT"
+    fi
+  fi
   compile_wait
   [ "$LAB_SKIP" = 1 ] && echo "LAB_SKIP: $NATIVE_SKIPPED C objects were not compiled again"
   printf '%s\n' "$NATIVE_FLAGS" > "$BUILD/obj-native/flags.txt"
@@ -353,6 +415,25 @@ if [ "$MODE" = --native ]; then
     leanc -O3 -o "$BUILD/web-render-native" "${OBJECTS[@]}"
   fi
   echo "WEB_RENDER_NATIVE=$BUILD/web-render-native"
+  # SVGRasterChecks (issue 1390): the CPU raster's differential checks, compiled code linked as
+  # web-render-native is, with its own main in place of WebRenderCLI's. A failed check stops the build.
+  rm -f "$BUILD/svg-raster-checks"
+  if [ -n "$CHECKS_OBJECT" ]; then
+    CHECKS_OBJECTS=()
+    for object in "${OBJECTS[@]}"; do [ "$(basename "$object")" = WebRenderCLI.o ] || CHECKS_OBJECTS+=("$object"); done
+    CHECKS_OBJECTS+=("$CHECKS_OBJECT")
+    if [ "$(uname -s)" = Darwin ]; then
+      "${CC:-cc}" -O3 ${LTO_LINK[@]+"${LTO_LINK[@]}"} -o "$BUILD/svg-raster-checks" "${CHECKS_OBJECTS[@]}" \
+        "$LEANLIB/libInit.a" "$LEANLIB/libStd.a" "$LEANLIB/libleancpp.a" "$LEANRT" \
+        -L"$TOOLCHAIN/lib" -luv -lc++ ${AUDIO_FRAMEWORKS[@]+"${AUDIO_FRAMEWORKS[@]}"} -Wl,-dead_strip 2>&1 | { grep -v "was built for newer .macOS. version" >&2 || true; }
+    else
+      leanc -O3 -o "$BUILD/svg-raster-checks" "${CHECKS_OBJECTS[@]}"
+    fi
+    printf 'TEST SVGRasterChecks (native) %s\n' "$(date -u)"
+    CHECKS_RC=0
+    "$BUILD/svg-raster-checks" || CHECKS_RC=$?
+    [ "$CHECKS_RC" = 0 ] || { echo "SVGRasterChecks failed (exit $CHECKS_RC; the FAIL lines are above); build refused" >&2; exit 1; }
+  fi
   # The same objects and the Wasm C shim, as a library the desktop app opens through FFI.
   # Native output is the same bytes as Wasm output (native_html_test.ts checks this).
   LIBRARY_OBJECTS=()
@@ -522,4 +603,8 @@ elif [ "$MODE" = --wasm ]; then
   python3 "$ROOT/tools/binary-budget.py" check "web-render.wasm=$BUILD/engines/web-render.wasm"
 fi
 python3 "$LAB/web-render/write-witness.py" "$MODE"
-printf 'WEB_RENDER_BUILD_RC=0 %s\n' "$(date -u)"
+if [ "$LAB_TESTS" = 1 ]; then
+  printf 'WEB_RENDER_BUILD_RC=0 %s\n' "$(date -u)"
+else
+  printf 'WEB_RENDER_BUILD_RC=0 %s (tests not run: LAB_TESTS=0)\n' "$(date -u)"
+fi

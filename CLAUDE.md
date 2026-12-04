@@ -1563,6 +1563,22 @@ except when memory or gpu constrained".
   more than 16 levels: 0.03% to 0.33%; longest row of such pixels: 7 to 22 px (edges of shapes only). The
   rule is a gate in the test: share under 0.5% and longest row 32 px or less. So phone build 9 has layers
   on by default.
+- Correction, 2026-12-03, 23:30 UTC (coordinator's error, rule 14): that compare ran on
+  `foafnaut-ident-cut-paper.html`. The app shows `foafnaut-ident-sound-noconv.html`. On that page the
+  compare fails on the build 9 library at scale 2 (3 of 3 samples: share 0.42% to 0.49%, longest row 359 to
+  441 px, largest difference 91 levels); the cause is not known yet. So the layers default of build 9 has
+  no picture check on the page of the app. Until the cause is found, a phone report of build 9 says "the
+  picture is not checked on this page", and the phone runs include the plain path for comparison. Rule: a
+  gate that decides a default runs on the page that the app shows, and on a page set
+  (`skills/rendering-performance/SKILL.md`, trap 20).
+- Cause, found 2026-12-03, 23:35 UTC: an engine defect, not a gate defect. The composite op of the slice
+  that holds the two HTML chips ("Tap to play with sound", "Sound: on") is a translation with a fraction
+  (131.189, 0.625). The host samples the raster with a linear filter, so each edge pixel gives 0.12 to 0.24
+  of its coverage to the adjacent pixel: the chip outline and the text are soft with layers on. Control:
+  two plain runs differ in 0 pixels. Fix, stage A: the engine puts each raster origin on a whole target
+  pixel (`snapRegion`, `labs/demos/foafnaut/WebLayers.lean`, branch `wip/layers-origin-snap`); the picture
+  compare of that fix on the page of the app decides if layers stay the default in the next phone build.
+  Record: section 11.8 of `docs/designissues/2026-12-03-gpu-compositor-layers.md`.
 
 Owner, the same message, verbatim: "Are we doing all the lean build caching that we can? Lake etc tooling i
 mean" and "Are devtools helping us with timings?"

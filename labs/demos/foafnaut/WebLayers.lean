@@ -41,12 +41,22 @@ def shaderVersion : Nat := 1
 /-- The group stack of the grouped raster shader (contract 9.5). -/
 def groupedDepth : Nat := 8
 
+/-- The texture dimension that WebGPU guarantees on every adapter (WebGPU default limits,
+`maxTextureDimension2D`). -/
+def defaultTextureDimension : Nat := 8192
+
+/-- Stage 1: the bytes of one raster (a 2048 × 2048 `rgba8unorm` texture). Fitted on one page:
+the ident page (`tools/ios/pages/foafnaut-ident-sound-noconv.html`) at scale 3, where moving layers
+of 31 to 53 MB fell back on every frame (record section 8.1). The host's `layerBytes` lowers it. -/
 def layerCap : Nat := 16 * 1024 * 1024
-/-- Stage 1: the bytes of all rasters of a frame (record section 8.1: what the ident page needs at
-scale 3, at most 256 MB). -/
+/-- Stage 1: the bytes of all rasters of a frame. Fitted on one page: what the ident page
+(`tools/ios/pages/foafnaut-ident-sound-noconv.html`) needs at scale 3, at most 256 MB (record
+section 8.1). The host's `pageBytes` and the default policy (section 8.6) lower it. -/
 def pageCap : Nat := 256 * 1024 * 1024
 /-- The margin around the viewport of a moving layer's region, in target pixels, and the grid of
-its region in raster pixels (record section 8.1). -/
+its region in raster pixels (record section 8.1). Fitted on one page: the margin was chosen from a
+simulation of the ident page (`tools/ios/pages/foafnaut-ident-sound-noconv.html`, record section
+8.3); no other page has been measured. -/
 def marginPx : Float := 256
 def gridPx : Float := 64
 
@@ -133,7 +143,10 @@ structure Input where
   deviceScale : Float
   hostHas : List Nat := []
   shaders : Nat := 0
-  maxDim : Nat := 16384
+  /-- `layerLimits.textureDimension`. A host that does not send it gets 8192, the
+  `maxTextureDimension2D` that WebGPU guarantees on every adapter (WebGPU §3.6.2, default limits).
+  Until 2026-12-03 the default was 16384, the value of the iPhone's Metal device. -/
+  maxDim : Nat := defaultTextureDimension
   /-- The host's budgets (`layerLimits.layerBytes`, `.pageBytes`); the engine uses the smaller of
   each and its own cap. -/
   layerBytes : Option Nat := none
@@ -153,14 +166,16 @@ structure Input where
 
 /-! ## Bounds, clips and the sub-scene -/
 
-/-- The bounds of a leaf in its owner layer's content units, widened for strokes (a miter of
-limit 4 reaches 2 stroke widths). -/
+/-- The bounds of a leaf in its owner layer's content units, widened for strokes: a miter join
+reaches `miterLimit / 2` stroke widths from the vertex (SVG 2 §13.5.5), and every other join and
+cap reaches less than 2 stroke widths. Before 2026-12-03 the pad was 2 stroke widths for every
+miter limit, which is the reach of the initial limit 4 only. -/
 def leafBounds (layers : Array Layer) (l : Leaf) : Option WebHit.Bounds :=
   let p := l.item.primitive
   (WebHit.geometryBounds p.geometry).map fun (x0,y0,x1,y1) =>
     let pad := match p.style.stroke with
       | .none => 0
-      | _ => 2 * p.style.strokeWidth
+      | _ => max 2 (p.style.miterLimit / 2) * p.style.strokeWidth
     let b : WebHit.Bounds := (x0-pad,y0-pad,x1+pad,y1+pad)
     let paintLayer := ((layers[l.owner]?).map (·.form == .paint)).getD false
     let b := if paintLayer then b else WebHit.Bounds.through p.transform b
