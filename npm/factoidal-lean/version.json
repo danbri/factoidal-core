@@ -1,6 +1,16 @@
 {
-  "stamped": false,
-  "status": "stamped at release (tools/fetch-builds.sh --set web, or formal/lean4/Wasm/build-wasm.sh step 9)",
+  "stamped": true,
+  "release": "danbri/factoidal-builds build-01d10aedef3a-web",
+  "releaseRun": "https://github.com/danbri/factoidal-builds/actions/runs/47292779647",
+  "gitSha": "01d10aedef3a00a574943012835233a9f61f65c4",
+  "builtAt": "2026-12-04T09:03:19Z",
+  "leanToolchain": "leanprover/lean4:v4.33.1",
+  "emscripten": "6.0.8",
+  "abiVersion": "1",
+  "engineVersion": "l4factoidal-wasm 0.2.0 (dispatch: RDF parse/serialize, SPARQL query+update, RDFS/OWL-RL closures, RDFC-1.0, CL/IKL)",
+  "version": "l4factoidal-wasm 0.2.0 (dispatch: RDF parse/serialize, SPARQL query+update, RDFS/OWL-RL closures, RDFC-1.0, CL/IKL)",
+  "wasmSha256": "3e51181d84dad3f780bbe68ac4205b0da4df274fd36af561751a7050cc8ca91a",
+  "wasmBytes": 33629386,
   "claims": {
     "source": "formal/lean4 (L4Factoidal): no sorry, no user axioms, no native_decide; W3C behaviour pinned by build-time #guard",
     "suitesAtBuildSha": "see docs/test-results and formal/lean4/PORT_NOTES.md at gitSha"
