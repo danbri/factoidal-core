@@ -136,26 +136,33 @@ def least {α : Type} (key : α → Nat) : List α → Option α
     | some y => if key y < key x then some y else some x
     | none => some x
 
-/-- Which held band shows the frame: one that keeps the scroll, else one that fits it, else the
-nearest one if it is at most one view away (`wait`), else none (`render`). -/
-def choose (i : Input) : Display :=
+/-- True when band `b` shows scrolls on the side that the motion `v` comes from: the picture of a
+`wait` then lags the scroll, it does not go ahead of it. -/
+def trailing (i : Input) (v : Int) (b : Band) : Bool :=
+  if v ≥ 0 then nearest b i.view i.scroll ≤ i.scroll else i.scroll ≤ nearest b i.view i.scroll
+
+/-- Which held band shows the frame: one that keeps the scroll, else one that fits it, else (`wait`)
+the nearest one at most one view away, a band behind the motion `v` first; else none (`render`). -/
+def choose (i : Input) (v : Int) : Display :=
   let ok := (indexed i.held).filter fun p => usable i p.2
   match ok.find? (fun p => p.2.keeps i.view i.scroll) with
   | some p => .band p.1 (i.scroll - p.2.top)
   | none => match ok.find? (fun p => p.2.fits i.view i.scroll) with
     | some p => .band p.1 (i.scroll - p.2.top)
-    | none => match least (fun (p : Nat × Band) => distance p.2 i.view i.scroll) ok with
-      | some p =>
-        if distance p.2 i.view i.scroll ≤ i.view then
-          .wait p.1 (nearest p.2 i.view i.scroll - p.2.top) (distance p.2 i.view i.scroll)
-        else .render
+    | none =>
+      let near := ok.filter fun p => distance p.2 i.view i.scroll ≤ i.view
+      let behind := near.filter fun p => trailing i v p.2
+      let key := fun (p : Nat × Band) => distance p.2 i.view i.scroll
+      match (least key behind).orElse (fun _ => least key near) with
+      | some p => .wait p.1 (nearest p.2 i.view i.scroll - p.2.top) (distance p.2 i.view i.scroll)
       | none => .render
 
 /-- The scroll to make the next band at, while band `b` shows the frame (`prefetchTarget` of
 `scroll_prefetch.ts`, in frames). With no motion, or a band that reaches the page edge in the
 direction of motion, none. Otherwise, when the edge of the keep range is `askMarginRows` or
 fewer away, or the motion reaches it within `bandFrames + 2` frames: the band whose keep range
-starts at that edge, or further on when the motion in `bandFrames + 1` frames goes further. -/
+starts at that edge, or the band at the scroll that the motion reaches when the band comes
+(`bandFrames` frames) when that is further. -/
 def nextTarget (i : Input) (b : Band) (v : Int) : Option Nat :=
   let speed := v.natAbs
   let reach := FrameCost.reach i.view
@@ -164,12 +171,12 @@ def nextTarget (i : Input) (b : Band) (v : Int) : Option Nat :=
     if i.limit ≤ b.keepTo i.view then none else
     let gap := b.keepTo i.view - i.scroll
     if askMarginRows < gap && speed * (i.bandFrames + 2) < gap then none
-    else some (min i.limit (max (b.keepTo i.view + reach) (i.scroll + speed * (i.bandFrames + 1))))
+    else some (min i.limit (max (b.keepTo i.view + reach) (i.scroll + speed * i.bandFrames)))
   else
     if b.keepFrom = 0 then none else
     let gap := i.scroll - b.keepFrom
     if askMarginRows < gap && speed * (i.bandFrames + 2) < gap then none
-    else some (min (b.keepFrom - reach) (i.scroll - min i.scroll (speed * (i.bandFrames + 1))))
+    else some (min (b.keepFrom - reach) (i.scroll - min i.scroll (speed * i.bandFrames)))
 
 /-- The scroll to make a band at for a frame that waits: ahead of the scroll by the motion of
 `bandFrames` frames, at most the keep reach (so the band still holds the scroll when it comes). -/
@@ -197,7 +204,7 @@ def keep (i : Input) (shown : Option Nat) (reserve : Nat) : List Nat :=
 /-- The plan of one frame. -/
 def plan (i : Input) : Plan :=
   let v := track i.velocity i.delta
-  let display := choose i
+  let display := choose i v
   let shownBand := fun (k : Nat) => i.held[k]?
   let ask : Option Ask := match display with
     | .render => some ⟨i.scroll, true⟩
@@ -251,8 +258,8 @@ private def at' (scroll : Nat) (delta velocity : Int) (held : List Band) (pendin
 #guard (band 2768 1000).keepFrom = (band 2000 1000).keepTo 1000
 -- fast motion (120 rows a frame) 300 rows from the edge: asked early (4 frames reach it)
 #guard (plan (at' 2084 120 120 [band 2000 1000])).ask = some ⟨2768, false⟩
--- very fast motion (400 rows a frame): the target goes past the next keep range start
-#guard (plan (at' 2084 400 400 [band 2000 1000])).ask = some ⟨3284, false⟩
+-- very fast motion (400 rows a frame): the target is where the scroll is when the band comes
+#guard (plan (at' 2084 400 400 [band 2000 1000])).ask = some ⟨2884, false⟩
 -- up: the keep range of the next band ends where this one starts
 #guard (plan (at' 1800 (-24) (-24) [band 2000 1000])).ask = some ⟨1232, false⟩
 #guard (band 1232 1000).keepTo 1000 = (band 2000 1000).keepFrom
@@ -272,6 +279,10 @@ private def at' (scroll : Nat) (delta velocity : Int) (held : List Band) (pendin
 #guard plan (at' 2600 120 120 [band 2000 1000]) = ⟨.wait 0 1024 88, [0], some ⟨2840, true⟩, 120⟩
 -- the band asked for has come: it shows; the old one is kept (one band height away)
 #guard plan (at' 2600 120 120 [band 2000 1000, band 2840 1000]) = ⟨.band 1 272, [0, 1], none, 120⟩
+-- a fling past two bands: the band behind the motion is shown at its edge (the picture lags), not
+-- the band ahead of the scroll (the picture would go ahead of it)
+#guard (plan (at' 3400 900 900 [band 2000 1000, band 4200 1000] (pending := some 4200))).display = .wait 0 1024 888
+#guard (plan (at' 3400 (-900) (-900) [band 2000 1000, band 4200 1000])).display = .wait 1 0 288
 -- a jump of more than one view: render, urgent at the scroll
 #guard (plan (at' 4000 2000 0 [band 2000 1000])).display = .render
 #guard (plan (at' 4000 2000 0 [band 2000 1000])).ask = some ⟨4000, true⟩
@@ -287,7 +298,7 @@ private def at' (scroll : Nat) (delta velocity : Int) (held : List Band) (pendin
 /-- Says: a band shown by the plan fits the scroll, so the composite reads only band rows
 (`composite_row_lt`). Does not say: that the band's picture is the page's (that is the engine's
 answer for the band). -/
-theorem choose_band_fits (i : Input) (k offset : Nat) (h : choose i = .band k offset) :
+theorem choose_band_fits (i : Input) (v : Int) (k offset : Nat) (h : choose i v = .band k offset) :
     ∃ b, i.held[k]? = some b ∧ b.fits i.view i.scroll = true ∧ offset = i.scroll - b.top := by
   unfold choose at h
   dsimp only at h
@@ -313,7 +324,7 @@ theorem choose_band_fits (i : Input) (k offset : Nat) (h : choose i = .band k of
       obtain ⟨rfl, rfl⟩ := h
       exact ⟨p.2, mem_indexed _ _ _ mem.1, fits, rfl⟩
     · split at h
-      · split at h <;> cases h
+      · cases h
       · cases h
 
 end L4Factoidal.FrameCost.ScrollPlan
