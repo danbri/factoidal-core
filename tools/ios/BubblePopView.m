@@ -5,6 +5,7 @@
 #import "BubblePopThreads.h"
 #import "BubblePopDisplay.h"
 #import "BubblePopFrameTime.h"
+#import "BubblePopStartup.h"
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/QuartzCore.h>
 #import <Metal/Metal.h>
@@ -13,6 +14,8 @@
 #import <stdio.h>
 #import <stdlib.h>
 #import <sys/resource.h>
+#import <sys/sysctl.h>
+#import <sys/time.h>
 #import <mach/mach.h>
 #import <ifaddrs.h>
 #import <arpa/inet.h>
@@ -112,6 +115,30 @@ static NSString *const kDisplayHzKey = @"BubblePopDisplayHz";
 // turns keep the callback rule in both modes (the sound run stamps its reports with the script
 // clock); the frame time is at most one tick after it.
 static NSString *const kFrameTimeKey = @"BubblePopFrameTime";
+
+// The start line {"bubblepopStart":{...}} (BubblePopStartup.h): marks on the CACurrentMediaTime
+// clock, set once each. Probe.m sets main and pageRead.
+double BubblePopStartupMarks[kStartupMarks];
+
+void BubblePopStartupMark(int which) {
+    if (which >= 0 && which < kStartupMarks && !(BubblePopStartupMarks[which] > 0))
+        BubblePopStartupMarks[which] = CACurrentMediaTime();
+}
+
+/// The process start on the CACurrentMediaTime clock, from the kernel (sysctl KERN_PROC_PID,
+/// p_starttime, wall clock) and one pair of readings; 0 when the kernel does not give it.
+static double processStartMedia(void) {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
+    struct kinfo_proc info;
+    size_t size = sizeof info;
+    memset(&info, 0, sizeof info);
+    if (sysctl(mib, 4, &info, &size, NULL, 0) != 0 || size == 0) return 0;
+    struct timeval start = info.kp_proc.p_starttime, now;
+    gettimeofday(&now, NULL);
+    double media = CACurrentMediaTime();
+    return BubblePopStartupProcessMedia(start.tv_sec + start.tv_usec / 1e6, now.tv_sec + now.tv_usec / 1e6,
+        media);
+}
 
 // bpk_view_timing gives kSplitStages stage times in milliseconds, then two byte counts, then the
 // GPU time of the render pass, then four counts of the GPU pass timer, then the three reasons of
@@ -374,6 +401,10 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     NSDictionary<NSString *, NSNumber *> *_layerReasonsBase;
     // The preferred display rate for animation in Hz (kDisplayHzKey, readDisplayHz).
     int _displayHz;
+    // The start line (BubblePopStartup.h): the first render's stages, and whether it was printed.
+    double _startSplit[kStartupSplit];
+    BOOL _haveStartSplit;
+    BOOL _startPrinted;
     // The frame time rule (kFrameTimeKey) and its one origin (0: no frame presented yet).
     int _frameTimeMode;
     CFTimeInterval _frameOrigin;
@@ -425,11 +456,13 @@ static void prepareAudio(void) {
 - (instancetype)initWithDocument:(NSString *)document {
     self = [super initWithFrame:CGRectZero];
     if (self) {
+        BubblePopStartupMark(kStartupViewCreate);
         static dispatch_once_t audioOnce;
         dispatch_once(&audioOnce, ^{
             lean_internal_set_thread_stack_size((size_t)64 << 20);
             prepareAudio();
         });
+        BubblePopStartupMark(kStartupAudioReady);
         self.multipleTouchEnabled = NO;
         _host = bpk_view_create();
         if (!_host) return nil;
@@ -456,6 +489,7 @@ static void prepareAudio(void) {
         metal.pixelFormat = MTLPixelFormatBGRA8Unorm;
         metal.framebufferOnly = YES;
         metal.opaque = YES;
+        BubblePopStartupMark(kStartupEngineReady);
     }
     return self;
 }
@@ -1037,6 +1071,7 @@ static void printLine(NSDictionary *fields) {
         if ([start[@"commands"] isKindOfClass:NSArray.class]) _commands = start[@"commands"];
         if ([start[@"clock"] isKindOfClass:NSNumber.class]) _scriptClock = [start[@"clock"] unsignedLongLongValue];
         _scriptInitialClock = _scriptClock;
+        BubblePopStartupMark(kStartupSessionStarted);
     }
     uint64_t elapsed = time > UINT64_MAX - _scriptInitialClock
         ? UINT64_MAX : time + _scriptInitialClock;
@@ -1076,6 +1111,7 @@ static void printLine(NSDictionary *fields) {
         if (line) fprintf(stderr, "%s\n", line.UTF8String);
     }
     [self takeTurn:turn full:full];
+    BubblePopStartupMark(kStartupFirstTurnDone);
 }
 
 /// Reads the launch argument kAnimationScaleKey: 0 (rule off), 1, 2 or 3; absent or another value:
@@ -1139,6 +1175,17 @@ static void printLine(NSDictionary *fields) {
     return _lastFrameTimeMs;
 }
 
+/// Prints the start line once (BubblePopStartup.h), with the process start from the kernel.
+- (void)printStartLine {
+    if (_startPrinted) return;
+    _startPrinted = YES;
+    if (!(BubblePopStartupMarks[kStartupProcess] > 0))
+        BubblePopStartupMarks[kStartupProcess] = processStartMedia();
+    char line[1536];
+    int n = BubblePopStartupLine(BubblePopStartupMarks, _haveStartSplit ? _startSplit : NULL, line, sizeof line);
+    if (n > 0 && (size_t)n < sizeof line) fprintf(stderr, "%s\n", line);
+}
+
 /// The launch argument BubblePopRenderScale when it is 1, 2 or 3 (a fixed test scale), else 0.
 - (CGFloat)fixedScale {
     double requested = [NSUserDefaults.standardUserDefaults doubleForKey:kRenderScaleKey];
@@ -1174,6 +1221,7 @@ static void printLine(NSDictionary *fields) {
 - (void)drawFrame {
     CGSize bounds = self.bounds.size;
     if (!_host || !self.window || bounds.width < 1 || bounds.height < 1) return;
+    BubblePopStartupMark(kStartupFirstDraw);
     CGFloat scale = [self renderScale];
     _lastScale = scale;
     self.contentScaleFactor = scale;
@@ -1249,6 +1297,7 @@ static void printLine(NSDictionary *fields) {
     [self sendDeviceState];
     uint8_t nativeAnimation = 0;
     CFTimeInterval renderStart = CACurrentMediaTime();
+    BubblePopStartupMark(kStartupRenderCall);
     int32_t result = bpk_view_render(_host, (__bridge void *)metal, _document.UTF8String,
         encoded.UTF8String, width, height, &nativeAnimation);
     double renderMs = (CACurrentMediaTime() - renderStart) * 1000.0;
@@ -1263,6 +1312,13 @@ static void printLine(NSDictionary *fields) {
         [self recordFrameFrom:frameStart presented:presented width:width height:height];
     }
     if (rendered) _reportedRenderError = nil;
+    if (shown && !(BubblePopStartupMarks[kStartupSubmitted] > 0)) {
+        BubblePopStartupMark(kStartupSubmitted);
+        double split[kSplitValues] = {0};
+        uint32_t written = bpk_view_timing(_host, split, kSplitValues);
+        for (int i = 0; i < kStartupSplit; i++) _startSplit[i] = (uint32_t)i < written ? split[i] : 0;
+        _haveStartSplit = written >= kStartupSplit;
+    }
     if (shown) {
         bpk_view_presented(_host);
         // The one origin of all host times, taken once (BubblePopFrameTime.h).
@@ -1323,6 +1379,8 @@ static void printLine(NSDictionary *fields) {
         _displayLink = nil;
         [self beginIdle];
     }
+    // No display link runs after the first frame: print the start line now, with no presented mark.
+    if (!_displayLink && BubblePopStartupMarks[kStartupSubmitted] > 0) [self printStartLine];
 }
 
 /// Reads bpk_view_layer_stats after a render call (kLayersKey) and keeps the largest op count of
@@ -1805,6 +1863,13 @@ static double median(double *values, int count) {
     _tickTarget = link.targetTimestamp;
     _tickIntervalMs = (link.targetTimestamp - link.timestamp) * 1000.0;
     double late = (callbackStart - link.timestamp) * 1000.0;
+    // The start line: the first tick at or after the first submit is the earliest time at which
+    // that frame can be on the display.
+    if (!_startPrinted && BubblePopStartupMarks[kStartupSubmitted] > 0 &&
+        link.timestamp >= BubblePopStartupMarks[kStartupSubmitted]) {
+        BubblePopStartupMarks[kStartupPresented] = link.timestamp;
+        [self printStartLine];
+    }
     if (late > _statLateMax) _statLateMax = late;
     _statTicks++;
     if (_lastTickTimestamp > 0 && _statTickCount < 512)

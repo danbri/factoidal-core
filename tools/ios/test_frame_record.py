@@ -480,6 +480,27 @@ def main():
         check("phone-records.py: no steps line for a record without the fields",
               r.returncode == 0 and "steps of the animation time" not in r.stdout, r.stdout[:600])
 
+        # The start line (BubblePopStartup.h): kept as the summary's `start` and printed.
+        start_line = ('{"bubblepopStart":{"beforeMain":350.0,"mainToPageRead":150.0,"pageReadToView":20.0,'
+                      '"audioSession":80.0,"engineStart":100.0,"toFirstDraw":200.0,"sessionStart":100.0,'
+                      '"firstTurn":400.0,"toRenderCall":50.0,"renderCall":300.0,"toPresented":null,'
+                      '"totalMs":1750.0,"totalFrom":"process","firstRender":{"engine":40.5,"submit":6.25},'
+                      '"missing":["presented"]}}')
+        started = write(tmp, "start.log", ["2026-12-04 BubblePopView[1] " + start_line] +
+                        series([{"gpuPassSamples": 0}] * 3))
+        rc, out, err = run([started, "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        check("start line: kept as `start`, not in the idle lines",
+              (summary.get("start") or {}).get("firstTurn") == 400.0
+              and not any("bubblepopStart" in x for x in summary.get("idle", [])), str(summary.get("start")))
+        rc, out, err = run([started])
+        check("start line: text output",
+              rc == 0 and "start: beforeMain 350, mainToPageRead 150," in out
+              and "toPresented -; total 1750 ms from process; missing presented" in out
+              and "start: first render engine 40.5, submit 6.25" in out, out[-900:])
+        rc, out, err = run([lat2, "--json"])
+        check("no start line: start is None", rc == 0 and json.loads(out)["summary"].get("start") is None)
+
         # Fields that only some records have: frameClass (counts added), the sound fields.
         extra = [{"gpuPassSamples": 0, "frameClass": {"layout": 1, "paint": 59}, "audioState": "running",
                   "audioContexts": 1, "sinkFramesRead": 48000, "sinkUnderruns": 0}] * 3
