@@ -35,8 +35,9 @@ namespace WebLayers
 open L4Factoidal L4Factoidal.Rendering L4Factoidal.Rendering.Layers
 
 /-- The version of `rasterWgsl`, `rasterGroupedWgsl` and `compositeWgsl` (request field
-`compositeShaders`). -/
-def shaderVersion : Nat := 1
+`compositeShaders`). Version 2: the composite shader weights the edge pixels of a scissor by op
+word 15 (`edgeWord`). -/
+def shaderVersion : Nat := 2
 
 /-- The group stack of the grouped raster shader (contract 9.5). -/
 def groupedDepth : Nat := 8
@@ -60,7 +61,7 @@ simulation of the ident page (`tools/ios/pages/foafnaut-ident-sound-noconv.html`
 def marginPx : Float := 256
 def gridPx : Float := 64
 
-/-- The composite shader of contract section 9.6. -/
+/-- The composite shader of contract section 9.6 (version 2: edge coverage of the scissor). -/
 def compositeWgsl : String :=
   "struct Op { w : array<vec4<u32>, 4> };\n" ++
   "struct Size { v : vec4<f32> };\n" ++
@@ -86,7 +87,15 @@ def compositeWgsl : String :=
   "  return out;\n" ++
   "}\n" ++
   "@fragment fn fs_composite(input : Out) -> @location(0) vec4<f32> {\n" ++
-  "  return textureSample(layerTexture, layerSampler, input.uv) * bitcast<f32>(op.w[2].x);\n" ++
+  "  var k = bitcast<f32>(op.w[2].x);\n" ++
+  "  if (op.w[2].y == 1u) {\n" ++
+  "    let px = u32(input.position.x); let py = u32(input.position.y); let e = op.w[3].w;\n" ++
+  "    if (px == op.w[2].z) { k = k * (1.0 - f32(e & 255u) / 255.0); }\n" ++
+  "    if (py == op.w[2].w) { k = k * (1.0 - f32((e >> 8u) & 255u) / 255.0); }\n" ++
+  "    if (px + 1u == op.w[3].x) { k = k * (1.0 - f32((e >> 16u) & 255u) / 255.0); }\n" ++
+  "    if (py + 1u == op.w[3].y) { k = k * (1.0 - f32((e >> 24u) & 255u) / 255.0); }\n" ++
+  "  }\n" ++
+  "  return textureSample(layerTexture, layerSampler, input.uv) * k;\n" ++
   "}\n"
 
 /-- A raster sent to the host. `region` is in layer content units; `width` and `height` are the
@@ -277,10 +286,27 @@ bound of 573 and 431 settle rasters in 32 s against 762 and 790 rasters; with 30
 Not fitted to a picture. -/
 def settleAfter : Nat := 30
 
+/-- The edge word of a scissor (op word 15, shader version 2): for the first column, first row,
+last column and last row of the scissor (bytes 0 to 3), the part of that pixel that is outside the
+clip, as 255 × (1 − coverage), rounded. 0 is a pixel that the clip covers in full, so a clip on whole
+pixels gives 0 and the composite is as in version 1. The scissor rounds a clip edge that is not on a
+whole pixel outward; without these bytes the composite draws that pixel row in full where the plain
+picture draws it with partial coverage (https://github.com/danbri/factoidal-core/issues/1396: the
+clip of an SVG viewport at 904.5 px, scale 3). When the scissor is one pixel wide or high, the two
+bytes of that axis multiply, which is not the exact coverage. -/
+def edgeWord (x0 y0 x1 y1 : Float) (a b c d : Nat) : UInt32 :=
+  let byte := fun (cov : Float) =>
+    let u := (255 * (1 - max 0 (min 1 cov))).round
+    (max 0 (min 255 u)).toUInt32
+  let first := fun (lo : Float) (i : Nat) => byte (Float.ofNat (i + 1) - lo)
+  let last := fun (hi : Float) (i : Nat) => byte (hi - Float.ofNat (i - 1))
+  first x0 a ||| (first y0 b <<< 8) ||| (last x1 c <<< 16) ||| (last y1 d <<< 24)
+
 /-- The scissor of a layer in target pixels: the clips of the layer and of the layers above it
-(`CompositePlan.clips`), each axis-aligned; `none` when no clip applies. -/
+(`CompositePlan.clips`), each axis-aligned; `none` when no clip applies. The fifth value is the
+edge word (`edgeWord`). -/
 def scissorOf (lt : LayerTree) (plan : CompositePlan) (width height : Nat) (layer : Nat) :
-    Option (Nat × Nat × Nat × Nat) := Id.run do
+    Option (Nat × Nat × Nat × Nat × UInt32) := Id.run do
   let mut chain : List Nat := []
   let mut at_ := layer
   for _ in [:lt.layers.size] do
@@ -294,10 +320,13 @@ def scissorOf (lt : LayerTree) (plan : CompositePlan) (width height : Nat) (laye
   let H := Float.ofNat height
   let (x0,y0,x1,y1) := rects.foldl (fun (r : WebHit.Bounds) b =>
     (max r.1 b.1, max r.2.1 b.2.1, min r.2.2.1 b.2.2.1, min r.2.2.2 b.2.2.2)) (0,0,W,H)
-  let nat := fun (f : Float) (hi : Float) => (max 0 (min hi f)).toUInt64.toNat
+  let clamp := fun (f : Float) (hi : Float) => max 0 (min hi f)
+  let nat := fun (f : Float) (hi : Float) => (clamp f hi).toUInt64.toNat
   let a := nat x0.floor W
   let b := nat y0.floor H
-  return some (a, b, max a (nat x1.ceil W), max b (nat y1.ceil H))
+  let c := max a (nat x1.ceil W)
+  let d := max b (nat y1.ceil H)
+  return some (a, b, c, d, edgeWord (clamp x0 W) (clamp y0 H) (clamp x1 W) (clamp y1 H) a b c d)
 
 /-! ## The composite section -/
 
@@ -306,16 +335,23 @@ def scissorOf (lt : LayerTree) (plan : CompositePlan) (width height : Nat) (laye
 @[inline] private def pushF32 (bytes : ByteArray) (x : Float) : ByteArray :=
   pushU32 bytes x.toFloat32.toBits
 
-/-- One op record of 16 words (contract 9.6). -/
+/-- One op record of 16 words (contract 9.6; word 15 is the edge word of the scissor from shader
+version 2, 0 without a clip). -/
 def opRecord (bytes : ByteArray) (rasterId : Nat) (m : Transform) (opacity : Float)
-    (scissor : Option (Nat × Nat × Nat × Nat)) (slice : Nat) : ByteArray :=
+    (scissor : Option (Nat × Nat × Nat × Nat × UInt32)) (slice : Nat) : ByteArray :=
   let b := pushU32 (pushU32 bytes 1) rasterId.toUInt32
   let b := pushF32 (pushF32 (pushF32 (pushF32 (pushF32 (pushF32 b m.a) m.b) m.c) m.d) m.e) m.f
   let b := pushF32 b opacity
-  let b := match scissor with
-    | some (x0,y0,x1,y1) => pushU32 (pushU32 (pushU32 (pushU32 (pushU32 b 1) x0.toUInt32) y0.toUInt32) x1.toUInt32) y1.toUInt32
-    | none => pushU32 (pushU32 (pushU32 (pushU32 (pushU32 b 0) 0) 0) 0) 0
-  pushU32 (pushU32 b slice.toUInt32) 0
+  let (b, edges) := match scissor with
+    | some (x0,y0,x1,y1,e) => (pushU32 (pushU32 (pushU32 (pushU32 (pushU32 b 1) x0.toUInt32) y0.toUInt32) x1.toUInt32) y1.toUInt32, e)
+    | none => (pushU32 (pushU32 (pushU32 (pushU32 (pushU32 b 0) 0) 0) 0) 0, 0)
+  pushU32 (pushU32 b slice.toUInt32) edges
+
+-- A clip on whole pixels gives edge word 0; the SVG viewport edge of issue 1396 (904.5 px) gives
+-- 128 in the byte of the last row; a first column covered 0.75 gives 64 in byte 0.
+#guard edgeWord 0 0 1206 905 0 0 1206 905 == 0
+#guard edgeWord 0 0 1206 904.5 0 0 1206 905 == (128 <<< 24)
+#guard edgeWord 10.25 0 20 30 10 0 20 30 == 64
 
 private def quote (s : String) : String := (JSON.Json.string s).toString
 
@@ -327,7 +363,7 @@ private structure Planned where
   fresh : Bool
   matrix : Transform
   opacity : Float
-  scissor : Option (Nat × Nat × Nat × Nat)
+  scissor : Option (Nat × Nat × Nat × Nat × UInt32)
 
 /-- The result of one frame: today's packet with these fallback reasons, or a composite answer. -/
 inductive Outcome where
@@ -427,7 +463,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
     let view := WebHit.Bounds.through inv (0,0,W,H)
     let some needed := WebLayerCount.intersect sb view | continue
     let scissor := scissorOf lt plan input.width input.height op.layer
-    if scissor.any (fun (a,b,c,d) => a ≥ c || b ≥ d) then continue
+    if scissor.any (fun (a,b,c,d,_) => a ≥ c || b ≥ d) then continue
     let σ := scaleOf op.matrix
     -- a layer whose transform can change (`movesOf`) moves; every other layer, the root included,
     -- keeps its matrix while the layout is the same

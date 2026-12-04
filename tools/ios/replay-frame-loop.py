@@ -754,7 +754,7 @@ def decode_ops(section, count):
     for i in range(count):
         w = struct.unpack_from("<2I7f7I", section, 64 * i)
         ops.append({"kind": w[0], "raster": w[1], "affine": w[2:8], "opacity": w[8], "clip": w[9],
-                    "scissor": w[10:14], "slice": w[14]})
+                    "scissor": w[10:14], "slice": w[14], "edges": w[15]})
     return ops
 
 
@@ -780,9 +780,15 @@ def compare_composite(header, ops, pixels, plain_head, plain_sections, width, he
         u = (d * px - c * py) / det
         v = (-b * px + a * py) / det
         inside = (u >= 0) & (u <= tw) & (v >= 0) & (v <= th)
+        k = np.full((height, width), op["opacity"], dtype=np.float64)
         if op["clip"] == 1:
             x0, y0, x1, y1 = op["scissor"]
             inside &= (xs >= x0) & (xs < x1) & (ys >= y0) & (ys < y1)
+            # shader version 2: the edge word (op word 15) weights the first and last column and
+            # row of the scissor by the clip's coverage of that pixel
+            e = op.get("edges", 0)
+            for mask, shift in (((xs == x0)), 0), ((ys == y0), 8), ((xs + 1 == x1), 16), ((ys + 1 == y1), 24):
+                k = np.where(mask, k * (1 - ((e >> shift) & 255) / 255), k)
         if not inside.any():
             continue
         fx = np.clip(u - 0.5, 0, tw - 1)
@@ -795,7 +801,7 @@ def compare_composite(header, ops, pixels, plain_head, plain_sections, width, he
         wy = (fy - y0i)[..., None]
         top = tex[y0i, x0i] * (1 - wx) + tex[y0i, x1i] * wx
         bottom = tex[y1i, x0i] * (1 - wx) + tex[y1i, x1i] * wx
-        src = (top * (1 - wy) + bottom * wy) * op["opacity"]
+        src = (top * (1 - wy) + bottom * wy) * k[..., None]
         blended = src + out * (1 - src[..., 3:4])
         out = np.where(inside[..., None], blended, out)
     mine = np.clip(np.round(out[..., :3] * 255), 0, 255)
