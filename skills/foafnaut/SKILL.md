@@ -727,8 +727,32 @@ Several sessions work on the owner's laptop at once.
   be added to `build-engines.sh` too. 2026-11-10: PR 382 added `import L4Factoidal.Prim.FloatOfNat`
   to `SVG.lean` and was checked with `build-web-render.sh --native` only; the `foafnaut-engines`
   job of the build repository then failed on `main` and no Foafnaut release was made for about
-  two hours of commits. A cloud VM with no Emscripten can not run `build-engines.sh`: search it
-  for the module list by hand, and say in the PR that it was not run.
+  two hours of commits. A cloud container can not run `build-engines.sh` (it needs Deno and
+  Emscripten). Run `python3 tools/engines-lab-check.py` in its place (exit 0). It reads the
+  script and checks two things with no build: each file which the script compiles or runs
+  imports only modules that the script has compiled before it; and each engine's link list
+  has the object of every module that its modules import. 2026-12-03: `77f962a56` added
+  `import L4Factoidal.Prim.FloatOfNat` to `Graphics.lean` and was checked with
+  `build-web-render.sh --native` only. The module was in `CORE_MODULES`, but three link
+  lists with `Graphics.o` had no `Core_Prim_FloatOfNat.o`: `wasm-ld: undefined symbol
+  l_L4Factoidal_Prim_natToFloat`. The failure was behind the stale test of the next trap,
+  so it showed on 2026-12-04, after that test was repaired.
+- `build-engines.sh` runs its own Lean test files (27 on 2026-12-04; `build-web-render.sh`
+  runs 17 others). A change of what a lab reader accepts or refuses can make one of them stale
+  while every cloud gate passes. 2026-12-02: `cd328d820` made the SVG reader accept group
+  opacity; `SVGCSSIntegrationTests.lean` still listed `<g style='opacity:0.5'>` as a body
+  that the reader must refuse. The `foafnaut-engines` job failed on `main` until 2026-12-04
+  (repair `0ecea3982`). In that time the build repository made no `foafnaut-web` release, so
+  the Hub engine, the Linux engine release, the Linux WPT run and the Linux real pages run
+  had no build. No session read that job: the phone work read only its own gates. Rules:
+  (1) after a `build-web-render.sh --native` build of a change to a lab module, run
+  `python3 tools/engines-lab-check.py --tests` (exit 0). It runs the test files that only
+  `build-engines.sh` runs, against the modules of that build, and lists each test that it
+  can not run (2 of 27 on 2026-12-04: they need `FoafPresentation`). (2) After a landing on
+  `main` that changes a lab or engine file, read the `foafnaut-engines` job of the next
+  `build.yml` run for `main`:
+  `gh api 'repos/danbri/factoidal-builds/actions/workflows/build.yml/runs?per_page=5'`, then
+  `gh api 'repos/danbri/factoidal-builds/actions/runs/RUN/jobs?per_page=60'`.
 - Lake does not track `include_str`. `build-web-render.sh` removes the `LeanJS` outputs when
   `prelude.js` is newer. A direct `lake build` does not, and the prelude stays old.
 - The GPU commands of the script's start turn must be replayed. The start turn's commands

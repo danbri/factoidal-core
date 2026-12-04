@@ -553,6 +553,12 @@ HACL\* secp256k1 signer for Ethereum needed approval: "Do it."
 - First instance: `L4Factoidal/Crypto/K256Native.lean` over HACL\*
   `Hacl_K256_ECDSA.c` (RFC 6979 nonce, low-S, recovery id), workflow
   `check-k256-ct.yml`. Record: `docs/designissues/2026-11-27-bignum-timing-and-aes.md`.
+- Owner, 2026-12-04, verbatim: "Option 1: gcc, refuse", to the question "Which fix for
+  the clang leak in the RSA private key operation (issue 1200)?"
+  (https://github.com/danbri/factoidal-core/issues/1200, clang x86-64 branch in HACL\*
+  `mod_exp_consttime`). HACL\* is compiled with gcc where it exists; a clang x86-64
+  build refuses RSA private-key operations. Rule: `skills/crypto-policy/SKILL.md`,
+  "Constant time is checked on compiled code, per compiler".
 
 [Independent SSZ design and proof boundary](docs/designissues/2026-11-23-independent-ethereum-ssz.md).
 
@@ -1698,6 +1704,27 @@ Owner, a few minutes later, verbatim:
   https://github.com/danbri/factoidal-core/issues/1381 (frame path). (b) "WPT-93%" is the wording
   of a possible later post, not a measured score; a published text gives the measured score of its
   date (`skills/wpt-runs`). (c) "Character" has no design yet; it is the owner's to define.
+
+### A release-grade demo from the work so far; then the general picture (owner, 2026-12-04)
+
+Owner, 2026-12-04, verbatim, after phone build 13 (the ident page at 60 of 60 and 120 of 120 frames
+at rest): "i'd like to see synthesis of progress so far into a release-grade demo, even if it leaves
+us with dangling issues to follow up on" and "After all, this is just one page; the web contains
+billions! we need to step back and look at the general picture. Also a release means I can send the
+demo to friends to try."
+
+- The work on the ident page ends in a release that a person outside the project can try. Open
+  items become issues; they do not hold the release.
+- After that release, speed work is judged on a set of pages of different kinds, not on the ident
+  page. A change that helps only that page is not a result.
+- Coordinator's reading, not the owner's words: (a) "try" needs a channel that a friend can use
+  with no developer account and no build: a URL, or a package to download. The iPhone test app
+  is signed with a personal team and installs only on the owner's own devices; a channel to other
+  iPhones (TestFlight) needs the paid Apple Developer Program, which is the owner's decision.
+  (b) Phone build 14 (the sound engine at rest, the page start repairs) is the last build made for
+  the ident page; it is the engine of the release. Plan and the state of each channel:
+  `docs/designissues/2026-12-04-ident-demo-release-and-general-picture.md`; tracking
+  https://github.com/danbri/factoidal-core/issues/1406 (release 0.42.0: the ident demo).
 
 ### Formal-verification batch approved; claims register first (owner, 2026-11-27)
 

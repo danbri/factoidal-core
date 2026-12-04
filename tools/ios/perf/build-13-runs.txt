@@ -1,0 +1,22 @@
+# Phone runs of build 13 (commit af8dd79c89a322c6f3bc86e6fde53c353d016f9e), as run on 2026-12-04,
+# 08:01 to 08:05 UTC. Results: section 9.27 of
+# docs/designissues/2026-12-03-bubblepopview-frame-path.md. Use it with
+#   tools/ios/phone.sh runs tools/ios/perf/build-13-runs.txt
+# Each line: NAME SECONDS [--window] LAUNCH ARGUMENTS (tools/ios/phone_lib.py, parse_run_list).
+# Read the console files with tools/ios/perf/phone-records.py (frames by part),
+# tools/ios/perf/thread-cpu-by-part.py (CPU by thread group) and tools/ios/perf/record-rows.py
+# (rows by second, memory owners).
+#
+# b13-default: the default launch (layers, scale 3, 60 ticks, frame time from the display's
+#   target time) with the memory owners and the CPU by thread group in each one-second record.
+# b13-plain: the plain path with the same records: the comparison for b13-default in one build.
+# b13-hz90, b13-hz120: the tick rate. The display gave 115 to 120 ticks for the setting 90.
+# b13-callback: the frame time from the callback (the rule of build 11).
+# b13-window-*: the window picture at 3 s on each path.
+b13-default 60 -BubblePopMemoryOwners 1 -BubblePopThreadCpu 1
+b13-plain 60 -BubblePopLayers 0 -BubblePopMemoryOwners 1 -BubblePopThreadCpu 1
+b13-hz90 60 -BubblePopDisplayHz 90 -BubblePopThreadCpu 1
+b13-hz120 60 -BubblePopDisplayHz 120 -BubblePopThreadCpu 1
+b13-callback 30 -BubblePopFrameTime callback
+b13-window-layers 10 --window -BubblePopLayers 1
+b13-window-plain 10 --window -BubblePopLayers 0

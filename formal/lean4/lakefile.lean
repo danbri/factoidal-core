@@ -37,14 +37,29 @@ NX-1 in `tests/known-defects/run.sh`). -/
 def haclDir (pkg : Package) : FilePath :=
   pkg.dir / ".." / ".." / "third_party" / "hacl"
 
+/-- The C compiler for the HACL* units and their shims: `$L4_HACL_CC` if set;
+else `gcc` when `gcc --version` does not say clang (on macOS `gcc` is Apple
+clang); else `cc`. Reason: clang -O2 for x86-64 puts a branch on secret data
+into HACL*'s bignum Montgomery reduction, and gcc does not
+(https://github.com/danbri/factoidal-core/issues/1200). Owner, 2026-12-04,
+verbatim: "Option 1: gcc, refuse". A shim that clang compiles for x86-64
+refuses RSA private-key operations (`ffi/l4_hacl_ct_policy.h`). The same rule
+is in `tools/hacl-cc.sh`. -/
+def haclCompiler : BaseIO String := do
+  if let some cc ← IO.getEnv "L4_HACL_CC" then
+    if !cc.isEmpty then return cc
+  match ← captureProc? { cmd := "gcc", args := #["--version"] } with
+  | some out => return if (out.toLower.splitOn "clang").length == 1 then "gcc" else "cc"
+  | none => return "cc"
+
 /-- Compile one C translation unit with the package's HACL* include
-path and Lean's include path. -/
+path and Lean's include path, with `haclCompiler`. -/
 def buildHaclO (pkg : Package) (oName : String) (src : FilePath) : SpawnM (Job FilePath) := do
   let oFile := pkg.buildDir / "ffi" / (oName ++ ".o")
   let srcJob ← inputTextFile src
   let weakArgs := #["-I", (← getLeanIncludeDir).toString,
                     "-I", (haclDir pkg / "include").toString]
-  buildO oFile srcJob weakArgs #["-O2", "-fPIC"] "cc" getLeanTrace
+  buildO oFile srcJob weakArgs #["-O2", "-fPIC"] (← haclCompiler) getLeanTrace
 
 target hacl_ed25519_shim.o pkg : FilePath :=
   buildHaclO pkg "hacl_ed25519_shim" (pkg.dir / "ffi" / "hacl_ed25519.c")

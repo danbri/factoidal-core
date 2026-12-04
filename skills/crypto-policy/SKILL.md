@@ -240,6 +240,16 @@ https://github.com/danbri/factoidal-core/issues/1200. Run `tests/ct/run.sh valgr
 compiler and target that builds HACL\* (`.github/workflows/check-k256-ct.yml`), and add a case there
 for each new secret-key path.
 
+Owner, 2026-12-04, verbatim: "Option 1: gcc, refuse". So the HACL\* units and their shims are
+compiled with gcc where a real gcc exists (`haclCompiler` in `formal/lean4/lakefile.lean`,
+`tools/hacl-cc.sh` for the Foafnaut native build; override `L4_HACL_CC`), and a shim compiled by
+clang for x86-64 refuses every RSA private-key operation (`l4_hacl_rsa_private_op`,
+`l4_web_hacl_rsa_private`, `l4_web_hacl_rsapss_sign`) with one line on standard error that names the
+issue. The decision is one macro, `L4_HACL_BIGNUM_SECRET_REFUSED` in
+`formal/lean4/ffi/l4_hacl_ct_policy.h`; `tests/ct/ct_valgrind.c` reads the same macro, so a leak
+where the macro allows, or no leak where it refuses, fails the run. A new shim that calls a HACL\*
+bignum exponentiation with a secret exponent includes that header and refuses on it.
+
 Design record for the last four:
 [`docs/designissues/2026-09-07-crypto-primitives.md`](../../docs/designissues/2026-09-07-crypto-primitives.md).
 

@@ -38,6 +38,7 @@
 #define L4_K256_NO_LEAN
 #include "../../formal/lean4/ffi/hacl_k256.c"
 #include "Hacl_Bignum64.h"
+#include "../../formal/lean4/ffi/l4_hacl_ct_policy.h"
 
 static int failures = 0;
 
@@ -131,15 +132,21 @@ int main(void) {
   SECRET(e, sizeof e);
   before = ERRORS();
   Hacl_Bignum64_mod_exp_consttime(4, n, a, 256, e, res_ct);
-#if defined(__clang__) && defined(__x86_64__)
-  /* Expected failure: clang x86-64 compiles the mask select of
-   * Hacl_Bignum_AlmostMontgomery_bn_almost_mont_reduction_u64 into a jump on
-   * the reduction carry. https://github.com/danbri/factoidal-core/issues/1200
-   * If this case stops leaking, it fails: remove this branch and close the issue. */
-  expect_errors("expected failure (issue 1200): HACL* Bignum64 mod_exp_consttime, clang x86-64", before, 1);
-#else
-  expect_errors("HACL* Bignum64 mod_exp_consttime (exponent secret)", before, 0);
-#endif
+  /* The policy header decides, for this compiler and target, whether the RSA
+   * private-key shims refuse (L4_HACL_BIGNUM_SECRET_REFUSED).  This case ties
+   * that decision to the measurement:
+   *   - refused (clang x86-64): an expected failure, issue
+   *     https://github.com/danbri/factoidal-core/issues/1200 — clang compiles the
+   *     mask select of Hacl_Bignum_AlmostMontgomery_bn_almost_mont_reduction_u64
+   *     into a jump on the reduction carry.  It MUST leak; if it stops leaking the
+   *     run fails: change the policy header and close the issue.
+   *   - not refused: it must not leak.  A leak here means the shims run a leaking
+   *     exponentiation on a private key: the run fails.
+   * Owner, 2026-12-04: "Option 1: gcc, refuse". */
+  expect_errors(L4_HACL_BIGNUM_SECRET_REFUSED
+                    ? "expected failure (issue 1200; shims refuse): HACL* Bignum64 mod_exp_consttime"
+                    : "HACL* Bignum64 mod_exp_consttime (exponent secret; shims allow RSA private ops)",
+                before, L4_HACL_BIGNUM_SECRET_REFUSED);
 
   /* 5. Control 1: HACL* variable-time exponentiation, same inputs. */
   before = ERRORS();
