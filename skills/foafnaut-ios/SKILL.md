@@ -184,6 +184,12 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
     the owner's reading device: between "unlocked" and the launch a run can be refused, and a
     launch takes the screen from the owner. Say before the build that the phone must stay
     unlocked on a table until the runs end, and give the time of the end.
+    The filtered `git diff --raw` with the long pathspec list (the second review output of a
+    commit) needs a person each time: for phone build 11 a person approved it at a prompt; for
+    phone build 12 (2026-12-04, owner asleep) it waited 30 minutes and did not run, so the commit
+    could not be applied on the Mac. A commit that must be built while the owner is away is
+    fetched and shown (id and both outputs) before the owner leaves. A commit made later waits
+    for the owner: say so in the status, and do not send the command again.
 13. **A touch during a run changes the run.** A tap starts the page again (a second sound graph,
     the animation from its start), and one touch event costs 0.2 to 2.3 s of script turn. On
     2026-12-03 three of five runs had a touch and their later parts were not usable. Ask for the
