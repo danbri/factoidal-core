@@ -741,10 +741,15 @@ def loopStats (src : String) : Nat × Nat × Nat :=
 -- `arguments` read in the loop (the function is refused at the gate for `arguments`)
 #guard vmSame "function f() { var s = 0; for (var i = 0; i < arguments.length; i++) s += arguments[i]; return s } print(f(1, 2, 3))" == ["6"]
 #guard loopStats "function f() { var s = 0; for (var i = 0; i < arguments.length; i++) s += arguments[i]; return s } print(f(1, 2, 3))" == (1, 0, 1)
--- a write to `arguments[0]` in the loop: the same answer either way (both print `1` for the sloppy
--- function, where ECMA-262 §10.4.4 mapped arguments give `9`: a defect of the engine that this
--- change does not touch)
-#guard (vmSame "function f(a) { for (var i = 0; i < 1; i++) arguments[0] = 9; return a } function g(a) { 'use strict'; for (var i = 0; i < 1; i++) arguments[0] = 9; return a } print(f(1), g(1))").length == 1
+-- Expected failures, https://github.com/danbri/factoidal-core/issues/1402: the arguments object of
+-- a sloppy function with simple parameters is not mapped to the parameters (ECMA-262 §10.4.4;
+-- Node and the specification: "9 7"). With the machine on and off. When these fail, assert "9 7"
+-- and close the issue. The strict function `h` is correct (unmapped).
+#guard outVm true "function f(a) { arguments[0] = 9; return a } function g(a) { a = 7; return arguments[0] } print(f(1), g(1))" == ["1 1"]
+#guard outVm false "function f(a) { arguments[0] = 9; return a } function g(a) { a = 7; return arguments[0] } print(f(1), g(1))" == ["1 1"]
+#guard outVm true "function f(a) { for (var i = 0; i < 1; i++) arguments[0] = 9; return a } function g(a) { for (var i = 0; i < 1; i++) a = 7; return arguments[0] } print(f(1), g(1))" == ["1 1"]
+#guard outVm false "function f(a) { for (var i = 0; i < 1; i++) arguments[0] = 9; return a } function g(a) { for (var i = 0; i < 1; i++) a = 7; return arguments[0] } print(f(1), g(1))" == ["1 1"]
+#guard vmSame "function h(a) { 'use strict'; for (var i = 0; i < 1; i++) arguments[0] = 9; return a } print(h(1))" == ["1"]
 -- parameters that are not plain
 #guard vmSame "function f(n = 2) { var s = 0; for (var i = 0; i < n; i++) s += i; return s } print(f(), f(5))" == ["1 10"]
 -- a `throw` out of a wrapped loop, caught by the caller; a `try` around a loop in the function
