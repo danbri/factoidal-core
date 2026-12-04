@@ -278,6 +278,22 @@ the function is called through Python `ctypes`. Symbols of the lab modules have 
    that draws a wrong picture fast is not a result. The picture is at 3 s of wall time, not at an equal
    animation time (2026-12-03, section 9.18 of the frame path record: the first scripted tap gave touch down
    1.7 s with 9 layouts on the two paths, and the first layers run with no finger touch).
+8b. **Sound at rest: no kernel runs when no node is actively processing.** Each Web Audio node kind states
+   in `Render.idleOut` when it is not actively processing (Web Audio API 1.1, section 1.5.3 and the
+   tail-time table of each interface), with a theorem or `#guard`s that the idle output equals the
+   computed output (or, for a cut tail, differs by less than a stated level), and an on/off comparison of
+   a real page (`lake exe webaudio-replay compare DUMP 40`: `skipIdle` on and off). A kind with no rule is
+   computed in every quantum. When no node is actively processing, a quantum is one block of silence with
+   no walk of the plan (`Render.quietUntil`, `RenderSide.quantum`). Counters: `Render.Counts` for the last
+   quantum and by second of context time (op `audioRuns`, field `counts`); counts by context time do not
+   depend on the load. Gate: page `ident-sound-rest` of `tools/frame-budget.py` (`audioKernelsQuantumAtRest`
+   max 1, `audioKernelsSecondMax` max 33,000; fitted on the app page). Cost of not having this (issue
+   1384, https://github.com/danbri/factoidal-core/issues/1384): on the app page every
+   `AudioBufferSourceNode` that had started stayed "active" for ever, and the 76 biquads after them kept
+   tails that never reached exact zero, so 322 kernels ran in each quantum after the score had ended
+   (1.1 ms of each 2.67 ms quantum on the iPhone, build 7). With the rules: 0 kernels at rest, 1.7 to 1.8 us
+   per quantum on Linux. To find the kernels of a page: run it with `FOAFNAUT_AUDIO_DUMP=PATH`, then
+   `lake exe webaudio-replay counts PATH 60` (audio plan, section 16).
 9. Traps of the phone itself (trust, lock, stack size, audio session, safe area):
    [`foafnaut-ios`](../foafnaut-ios/SKILL.md).
 
