@@ -785,7 +785,8 @@ pub struct LayerTexture {
     group: Option<(u64, wgpu::BindGroup)>,
 }
 
-/// The composite shader of contract 9.6, version 1, as the record gives it. The engine
+/// The composite shader of contract 9.6, version 2 (op word 15 weights the edge pixels of
+/// the scissor, issue 1396), as `WebLayers.compositeWgsl` gives it. The engine
 /// sends it as `compositeWgsl`; this copy is for the tests.
 pub const CONTRACT_COMPOSITE_WGSL: &str = r#"struct Op { w : array<vec4<u32>, 4> };
 struct Size { v : vec4<f32> };  // target width, target height, texture width, texture height
@@ -811,7 +812,15 @@ struct Out { @builtin(position) position : vec4<f32>, @location(0) uv : vec2<f32
   return out;
 }
 @fragment fn fs_composite(input : Out) -> @location(0) vec4<f32> {
-  return textureSample(layerTexture, layerSampler, input.uv) * bitcast<f32>(op.w[2].x);
+  var k = bitcast<f32>(op.w[2].x);
+  if (op.w[2].y == 1u) {
+    let px = u32(input.position.x); let py = u32(input.position.y); let e = op.w[3].w;
+    if (px == op.w[2].z) { k = k * (1.0 - f32(e & 255u) / 255.0); }
+    if (py == op.w[2].w) { k = k * (1.0 - f32((e >> 8u) & 255u) / 255.0); }
+    if (px + 1u == op.w[3].x) { k = k * (1.0 - f32((e >> 16u) & 255u) / 255.0); }
+    if (py + 1u == op.w[3].y) { k = k * (1.0 - f32((e >> 24u) & 255u) / 255.0); }
+  }
+  return textureSample(layerTexture, layerSampler, input.uv) * k;
 }
 "#;
 

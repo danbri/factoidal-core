@@ -2704,12 +2704,18 @@ mod layers_run {
     }
 
     #[test]
-    fn page_set_reads_the_expected_failure_of_finite_animation() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../tools/ios/layers-gate-pages.json");
-        let pages = page_set(path).expect("page set");
-        let page = pages.iter().find(|p| p.name == "finite-animation").expect("finite-animation");
-        assert_eq!(page.expected, vec![mark(3000, 3.0)]);
-        assert!(pages.iter().filter(|p| p.name != "finite-animation").all(|p| p.expected.is_empty()));
+    fn page_set_reads_an_expected_failure_and_the_gate_file_has_none() {
+        // the mark is read from a page set file (issue 1396 was the last mark of the gate file;
+        // the edge word of the scissor fixed it)
+        let path = std::env::temp_dir().join(format!("layers-mark-{}.json", std::process::id()));
+        std::fs::write(&path, r#"[{"name": "m", "html": "tools/ios/fixtures/css-finite-animation.html", "points": "402x778",
+            "samples": [1.5, {"at": 3, "rule": "exact", "why": "w",
+            "expectedFailure": {"scale": 3, "issue": "https://github.com/danbri/factoidal-core/issues/1396"}}]}]"#).expect("write");
+        let pages = page_set(path.to_str().expect("path")).expect("page set");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(pages[0].expected, vec![mark(3000, 3.0)]);
+        let gate = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../tools/ios/layers-gate-pages.json");
+        assert!(page_set(gate).expect("gate page set").iter().all(|p| p.expected.is_empty()));
     }
 
     #[test]

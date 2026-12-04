@@ -2188,6 +2188,138 @@ a fraction:
 The host would then send `animationTime` and `timelineMs` with a fraction only after the engine
 reads it; today it sends whole ms.
 
+### 9.27 Build 13 on the phone: 120 frames served each second at 120 ticks; CPU at rest by thread; the start split (measured 2026-12-04)
+
+(Sections 9.25 and 9.26 are on branch `wip/ios-host-next` and come to `main` with build 14.)
+
+**Version.** Commit `af8dd79c89a322c6f3bc86e6fde53c353d016f9e` = the frozen candidate 073ae2d6c (all Linux
+gates passed) + one host fix. On `main` as merge 97f650594; head of branch `wip/ios-build-13`. Owner,
+2026-12-04, on the first run (the default launch), verbatim: "wow that one was great"; on the second run
+(the plain path): "run 2 good also:)"; then: "make sure we know which version made it! and tagged and
+merged to main". The tag `foafnaut-ios-build-13` is not on GitHub: the cloud session cannot write tags
+(`git push` of a tag: HTTP 403; the REST API: "Write access to this GitHub API path is not permitted through
+this proxy"). The owner makes it with their own credentials.
+
+**The build.** The first start stopped in the Mac precheck after 23 s: `BubblePopThreads.h` called
+`pthread_main_thread_np`, which the public iOS SDK does not declare (skill `foafnaut-ios`, trap 16). After
+the fix (af8dd79c8) the chain took 10 min 27 s from start to "installed" (07:50:35 to 08:01:02 UTC): apply
+3 s, precheck 8 s, Lean source step 6 min 34 s, device build 3 min 20 s, app 6 s, install 16 s. The estimate
+from build 11 was 35 minutes; the difference is the build caches of
+https://github.com/danbri/factoidal-core/issues/1390 (lab build compiles all lab modules each build).
+
+**Runs** (08:01 to 08:05 UTC, phone on a table, no touch record in any run; thermal state `nominal` in run
+1, `fair` from run 3):
+
+| Run | Launch arguments | Seconds |
+|---|---|---|
+| `b13-default` | `-BubblePopMemoryOwners 1 -BubblePopThreadCpu 1` (layers, scale 3, 60 ticks, frame time from the target time) | 60 |
+| `b13-plain` | `-BubblePopLayers 0 -BubblePopMemoryOwners 1 -BubblePopThreadCpu 1` | 60 |
+| `b13-hz90` | `-BubblePopDisplayHz 90 -BubblePopThreadCpu 1` | 60 |
+| `b13-hz120` | `-BubblePopDisplayHz 120 -BubblePopThreadCpu 1` | 60 |
+| `b13-callback` | `-BubblePopFrameTime callback` | 30 |
+| `b13-window-layers`, `b13-window-plain` | `-BubblePopLayers 1` / `0`, window picture at 3 s | 10 each |
+
+**Frames** (`tools/ios/perf/phone-records.py`; served = new pictures plus ticks that the engine answers with
+"same"; the plain path draws at scale 2 during motion):
+
+| Run | Part | Served each second | Ticks each second | Longest frame (ms) | Engine call (ms, mean) | CPU of the process (ms each second) |
+|---|---|---|---|---|---|---|
+| default | 0-5 s | 42.9 | 42.7 | 474.4 | 4.33 | 675 |
+| default | 5-20 s | 58.4 | 58.4 | 33.3 | 3.51 | 764 |
+| default | 20-25 s | 59.4 | 59.4 | 9.1 | 2.44 | 764 |
+| default | 25 s on | 60.0 | 60.0 | 9.5 | 2.49 | 695 |
+| plain | 5-20 s | 55.9 | 55.9 | 29.6 | 5.17 | 827 |
+| plain | 25 s on | 47.3 | 47.3 | 39.2 | 4.88 | 786 |
+| hz90 | 5-20 s | 114.8 | 114.8 | 42.0 | 3.15 | 914 |
+| hz90 | 25 s on | 120.0 | 120.0 | 9.8 | 2.38 | 842 |
+| hz120 | 0-5 s | 92.7 | 92.9 | 173.9 | 3.62 | 897 |
+| hz120 | 5-20 s | 115.1 | 115.1 | 33.8 | 3.19 | 927 |
+| hz120 | 20-25 s | 120.2 | 120.2 | 9.2 | 2.34 | 880 |
+| hz120 | 25 s on | 120.0 | 120.0 | 10.2 | 2.39 | 846 |
+| callback | 5-20 s | 59.1 | 59.1 | 34.6 | 3.52 | 762 |
+
+- **Tick rate above 60 (first test).** With 120 ticks the engine serves 120.0 of 120 after 20 s and 115.1 from
+  5 to 20 s. From second 1 to second 4 of that run the records have 119, 120, 114 and 108 frames. The
+  setting 90 gave 115 to 120 ticks: the display chose 120. The engine call is 2.3 to 3.2 ms at both rates.
+  Cost of 120 against 60 at rest: 846 against 695 ms of CPU each second.
+- Against build 11 (section 9.22) at 60 ticks: served 5 to 20 s 58.3 → 58.4; after 20 s 60.0 → 60.0; longest
+  frame from 5 to 20 s 33.4 → 33.3 ms. Layers are better than the plain path of the same build in each part.
+- Fallback frames: 21 to 24 in each layers run, all `isolation`, near 14 s (rule B of
+  https://github.com/danbri/factoidal-core/issues/1385, group opacity; not built).
+
+**CPU by thread at rest** (`-BubblePopThreadCpu 1`; ms of CPU each second; the sum equals the process time
+of the same record):
+
+| Run, part | main | unnamed | sound | gpu | named | sum |
+|---|---|---|---|---|---|---|
+| default, 5-20 s | 326 | 411 | 2 | 0 | 0 | 738 |
+| default, 25 s on | 248 | 445 | 2 | 0 | 0 | 695 |
+| plain, 25 s on | 274 | 527 | 2 | 0 | 0 | 803 |
+| hz120, 5-20 s | 490 | 421 | 2 | 0 | 0 | 913 |
+| hz120, 25 s on | 395 | 448 | 2 | 0 | 0 | 846 |
+
+- `unnamed` is the Lean runtime's task threads (they have no name). The sound render task is the only Lean
+  task that runs in each second, and its own record agrees: 344 quanta each second at a median of 1.245 ms
+  = 428 ms each second after 25 s. So the sound engine is 64% of the CPU at rest (445 of 695 ms), with no
+  sound to make. The repair is measured on Linux (kernels at rest 322 → 0,
+  https://github.com/danbri/factoidal-core/issues/1384) and is not in this build.
+- `main` at rest is 248 ms each second at 60 ticks (4.1 ms for each tick) and 395 ms at 120 ticks (3.3 ms
+  for each tick): the engine call (2.4 to 2.5 ms, most of them answer "same") and the presentation work
+  (0.7 to 1.2 ms). This is the steady frame of https://github.com/danbri/factoidal-core/issues/1389.
+- `sound` (Core Audio's thread) is 2 ms; no thread with a GPU name used CPU (the GPU encode is on the main
+  thread in this host). The thread walk costs 49 to 139 µs for each record (one outlier of 348 µs).
+- Estimate, not measured: with the sound repair the process uses about 250 ms of CPU each second at rest at
+  60 ticks. The owner's rule is no work when nothing changes, so the target is far below that.
+
+**Start** (the new line `bubblepopStart`; ms from process start to the first picture on the display):
+
+| Run | Total | beforeMain | mainToPageRead | engineStart | sessionStart | firstTurn | renderCall | Others |
+|---|---|---|---|---|---|---|---|---|
+| default | 438.5 | 11.9 | 132.1 | 95.3 | 68.4 | 75.7 | 29.8 | 25.3 |
+| plain | 418.3 | 12.0 | 117.9 | 93.7 | 68.4 | 70.5 | 29.3 | 26.5 |
+| hz90 | 442.6 | 11.4 | 135.1 | 101.3 | 67.7 | 71.1 | 28.9 | 27.1 |
+| hz120 | 699.8 | 47.3 | 320.0 | 108.3 | 70.4 | 76.8 | 38.5 | 38.5 |
+| callback | 495.6 | 10.3 | 132.5 | 120.2 | 78.7 | 88.4 | 35.2 | 30.3 |
+| window-layers | 415.0 | 19.6 | 128.2 | 89.7 | 61.0 | 63.3 | 28.1 | 25.1 |
+| window-plain | 538.5 | 23.7 | 137.7 | 148.9 | 80.1 | 81.1 | 40.3 | 26.7 |
+
+- Four of seven runs: 415 to 443 ms. The largest part is before the engine: `mainToPageRead`, 118 to 138 ms
+  (from `main` to the read of the page: the start of UIKit; not split). Then `engineStart`, 90 to 149 ms
+  (the view host: Lean runtime and module start, GPU device; not split). The first render call is 28 to
+  40 ms, of which the engine is 16 to 22 ms.
+- After the first picture there is a long frame in the first 2 s: 168 to 202 ms in the three runs with no
+  memory option, 414 to 474 ms in the two runs with `-BubblePopMemoryOwners 1`, which are also the first two
+  runs after the install. The cause of the difference is not known. In `b13-default` second 1 has 12
+  frames and 1,034 ms of CPU; the sound starts at 1,708 ms (608 to 778 ms in the other runs).
+- So the engine work of the start that the Linux repairs lower (session start, first turn; build 14) is
+  about 140 ms of the 415 to 443 ms; 250 ms or more is host and system start, with no split yet.
+
+**Memory** (MB): footprint at the end 241.4 (default), 247.8 (hz90), 248.4 (hz120), 246.8 (callback); plain
+191.6. Build 11 had 310.5 at rest with layers. Textures at rest 32.3 (build 11: 100.8); texture peak 148.5 to
+156.9. Owners at the end of `b13-default`: Lean heap 111.0, malloc 16.8, all mapped regions 132.8; not in
+mapped regions 108.6. ⚠️ The peak during motion is open: `footprintPeakMb` 481.0 to 577.7 with layers
+(268.0 plain); the largest one-second value is 400.6 at 14 s (default) and 502.1 at 13 s (hz120), while the
+Lean heap at that second is 103.6. The peak is about 160 to 260 MB above rest and the texture peak explains
+at most 120 MB of it.
+
+**Frame time rule.** With the time from the display's target (default) the animation time steps are uneven in
+13 of 15 seconds from 5 to 20 s (largest spread 218 ms); with the callback time, 12 of 15 (234 ms). The
+measure counts the gap across ticks that answer "same" as one step, so it does not decide between the two
+rules. The callback came up to 13.8 ms late at 60 ticks. A measure that counts only steps between ticks
+with a change is needed before this comparison is used.
+
+**Sound.** 1 or 2 underruns in each run, all in second 1; 1,024 to 2,048 silent frames. One plan of 770 nodes.
+
+**Picture.** The window pictures at 3 s were copied from the phone for both paths. The layers picture has
+sharp chip text ("Sound: on", "Tap to play with sound").
+
+**Not tested:** a tap during a run; the page from 60 s on; Low Power Mode; a second page; the WebDriver
+endpoint. No run passed a `-BubblePopDangerously` option.
+
+**Tools.** `/private/tmp/next-build/b13.sh` (the chain), `tc.py` (CPU by thread group by part) and `rows13.py`
+(rows by second) on the Mac; they are not in the repository yet
+(https://github.com/danbri/factoidal-core/issues/1337, iOS host and BubblePopView: scripts in `tools/ios`).
+
 ## 10. Threads and memory of the iPhone host (2026-12-03; read from the source; first memory numbers in section 9.13)
 
 Owner question, 2026-12-03: "are we using lean parallel/thread/process support appropriately? (and

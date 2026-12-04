@@ -1609,6 +1609,26 @@ except when memory or gpu constrained".
   phone was locked and a script on the Mac that waits for the unlock needs a person; rule in
   `skills/foafnaut-ios/SKILL.md`, trap 12: the cloud session does the wait with the plain lock state read,
   then starts the proven runs command.
+- Result on the phone, 2026-12-04, 08:05 UTC (build 13, commit `af8dd79c89a322c6f3bc86e6fde53c353d016f9e` =
+  the frozen candidate 073ae2d6c + one host fix; on `main` as merge 97f650594; head of branch
+  `wip/ios-build-13`; record section 9.27). Owner, 2026-12-04, verbatim, on the first run (the default
+  launch: layers, scale 3, 60 ticks): "wow that one was great"; on the second run (the plain path): "run 2
+  good also:)"; then: "make sure we know which version made it! and tagged and merged to main". Numbers: at
+  60 ticks layers serve 58.4 frames for each second from 5 to 20 s and 60.0 of 60 after 25 s; at 120 ticks
+  (the first test above 60) 115.1 and 120.0 of 120. Longest frame after the first 5 s: 33.3 ms. CPU of the
+  process at rest: 695 ms for each second = 445 on the Lean task threads (the sound render task, with no
+  sound to make) + 248 on the main thread. Start to the first picture: 415 to 443 ms in four of seven runs.
+  Footprint at rest with layers: 241 MB (build 11: 310 MB). Open: footprint peak during motion 481 to
+  578 MB with layers; one frame of 168 to 474 ms in the first 2 s; the sound repair
+  (https://github.com/danbri/factoidal-core/issues/1384, cost of one sound quantum) and the page start
+  repairs are not in this build. The tag `foafnaut-ios-build-13` is not on GitHub: the cloud session cannot
+  write tags (HTTP 403); the owner makes it with their own credentials. Coordinator's reading, not the
+  owner's words: each phone build that the owner judges is recorded here and in the record by its full
+  commit id on the same day, its branch `wip/ios-build-N` is kept, and it is on `main` before the report.
+  Coordinator's error (rule 14): the first build chain stopped in the Mac precheck, because a host header
+  called a function that the public iOS SDK does not declare and no Linux gate compiles Objective-C; rule
+  in `skills/foafnaut-ios/SKILL.md`, trap 16: the host syntax check runs on the Mac when a candidate is
+  frozen, before the review prompt.
 
 Owner, the same message, verbatim: "Are we doing all the lean build caching that we can? Lake etc tooling i
 mean" and "Are devtools helping us with timings?"
