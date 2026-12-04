@@ -1483,10 +1483,6 @@ theorem tabTitleReceipt_first (dom : DOM.Dom) :
       some (WebRenderScript.documentTitle dom |>.take 256).toString := by
   rfl
 
-/-- The answer of a turn of the Lean engine; the session, its workers and its sandboxed
-frames' sessions are kept. A page with workers adds `workers` (how many run) and `fetches`
-(the scripts they wait for). `fEnt` is the entropy of frames that get a session in this turn
-(`frameEntropy`). -/
 /-- The first time (script clock, ms) at which the session's scripts want a turn: a task due now
 (the loop is not idle, or a start that stopped at its budget has a rest), the first timer, the
 next animation frame while a callback waits (`requestAnimationFrame`), a pointer move to deliver.
@@ -1534,6 +1530,10 @@ def stillKeptOf (before : Before) (s : LeanJS.Session) (loads : Nat) (frames : A
          c.validFor s.host.reads.version s.host.reads.animEpoch s.host.anim
      | _, _ => false)
 
+/-- The answer of a turn of the Lean engine; the session, its workers and its sandboxed
+frames' sessions are kept. A page with workers adds `workers` (how many run) and `fetches`
+(the scripts they wait for). `fEnt` is the entropy of frames that get a session in this turn
+(`frameEntropy`). A presentation that asks for still windows adds `stillKept` (`stillKeptOf`). -/
 def leanTurn (held : Held) (id : Nat) (before : Before) (a : LeanJSWorkers.Agents) (marks : Marks) (full : Bool) (ns : Nat)
     (fEnt : Nat → ByteArray) : Held × Except String String :=
   -- the action is done: its undo logs, if it kept them, are dropped (`undoEnd`)
@@ -1846,8 +1846,9 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
   let e := LeanJSWorkers.engine
   -- (a presentation that asks for still windows: the compositor's stored id, for `stillKeptOf`)
   let stillAsked := action == "presentation" && request.field? "stillWindow" == some (.bool true)
-  let before := { Before.ofLean s with stillAsked,
-    compositorId := if stillAsked then s.host.compositor.map (fun c => (c.version, c.epoch, c.key)) else none }
+  let compositorId : Option (Nat × Nat × Array (Option Int × Option Int × Int × Bool × Nat)) :=
+    if stillAsked then s.host.compositor.map (fun c => (c.version, c.epoch, c.key)) else none
+  let before : Before := { Before.ofLean s with stillAsked := stillAsked, compositorId := compositorId }
   -- Undo needs the session as it was. It is kept only for a page that has made an XHR before
   -- this action or whose scripts name XMLHttpRequest (`mentionsXhr`), and a start, whose undo
   -- is the base realm; other pages pay nothing. The workers are `held.leanWorkers`, kept as

@@ -144,6 +144,11 @@ def main():
                          "section 9.28 of docs/designissues/2026-12-03-bubblepopview-frame-path.md): no "
                          "render call before the last reply's stillUntilMs while every presentation turn "
                          "says stillKept, no input comes and the size stays")
+    ap.add_argument("--still-pixels", type=int, default=0, metavar="N",
+                    help="with --still-until: at up to N ticks in a window (each --still-pixels-every "
+                         "th), render the CPU picture of the last drawn request and of the tick's "
+                         "request and compare them byte for byte; the summary counts those that differ")
+    ap.add_argument("--still-pixels-every", type=int, default=3, metavar="K")
     ap.add_argument("--animation-scale", type=float, default=None,
                     help="with --host-rule phone: the scale rule's cap while an animation runs "
                          "(default 2, as BubblePopView; 0: the rule is off)")
@@ -270,6 +275,9 @@ def main():
     # it, those of them whose values differ, the presentation turns and those that said stillKept
     still = args.still_until and phone
     still_until, ticks_still, still_missed, still_turns, still_kept = None, 0, [], 0, 0
+    # --still-pixels: the request of the last drawn frame, the scroll it had, the pictures compared
+    # and those that differ (tick indices)
+    last_drawn, last_scroll, pixel_checks, pixel_differ = None, None, 0, []
 
     def picture(timeline):
         """What a frame drawn at this tick would show of the animations: the compositor's values
@@ -391,13 +399,28 @@ def main():
             inputs = json.dumps([animated, commands])
             # the still rule: inside the last reply's window, with no input, no size change, and a
             # presentation turn (if one ran) that said stillKept, the host makes no render call
+            # (a scroll is host input: a tick whose scroll differs from the last drawn frame is drawn)
             if (still and still_until is not None and timeline < still_until and not input_lines
                     and (turn_request is None or turn.get("stillKept") is True)
-                    and (width, height) == last_size):
+                    and (width, height) == last_size
+                    and (not scrolling or scroll_at(index, zoom) == last_scroll)):
                 ticks_still += 1
                 if pic["animated"] != shown:
                     missed.append(index)
                     still_missed.append(index)
+                if (args.still_pixels and pixel_checks < args.still_pixels and last_drawn is not None
+                        and ticks_still % max(1, args.still_pixels_every) == 0):
+                    # the picture the host shows (the last drawn request) against the picture of
+                    # this tick's request, both on the CPU
+                    now_request = dict(request)
+                    for k in ("stats", "shell", "nativeScroll", "layers"):
+                        if k in last_drawn:
+                            now_request[k] = last_drawn[k]
+                    _, raw_a, _ = render_raw(lib, session, document, dict(last_drawn, cpu=True), width, height)
+                    _, raw_b, _ = render_raw(lib, session, document, dict(now_request, cpu=True), width, height)
+                    pixel_checks += 1
+                    if raw_a != raw_b:
+                        pixel_differ.append(index)
                 recorded.append(dict(request, rendered=False, composited=pic))
                 print(json.dumps({"frame": index, "animationTime": now, "tick": "still",
                                   "stillUntilMs": still_until, "zoomUnit": zoom,
@@ -518,6 +541,8 @@ def main():
             rescale = bool(animation_zoom and next_zoom and next_zoom != zoom)
             link = last_native or wake is not None or rescale
             still_until = header.get("stillUntilMs") if still else None
+            last_drawn = request
+            last_scroll = scroll_at(index, zoom) if scrolling else None
         if args.layer_count:
             dump = None
             if dump_file is not None and index % max(1, args.layer_dump_every) == 0:
@@ -592,11 +617,20 @@ def main():
               f"zoom units of render calls {sorted({f['zoomUnit'] for f in frames})}",
               file=sys.stderr)
         if still:
+            with_window = sum(1 for f in frames if f.get("stillUntilMs") is not None)
             print(f"still rule: ticks skipped in a still window {ticks_still}, of them ticks whose values "
                   f"differ {len(still_missed)}{' ' + str(still_missed[:10]) if still_missed else ''}; "
                   f"presentation turns {still_turns}, with stillKept {still_kept}; render calls with "
-                  f"stillUntilMs {sum(1 for f in frames if f.get('stillUntilMs') is not None)}",
+                  f"stillUntilMs {with_window}; pictures compared {pixel_checks}, that differ "
+                  f"{len(pixel_differ)}{' ' + str(pixel_differ[:10]) if pixel_differ else ''}",
                   file=sys.stderr)
+            print("still summary: " + json.dumps({
+                "ticks": args.frames, "renderCalls": len(frames), "stillTicks": ticks_still,
+                "stillDiffer": len(still_missed), "missed": len(missed), "stillTurns": still_turns,
+                "stillKept": still_kept, "renderCallsWithWindow": with_window,
+                "pixelChecks": pixel_checks, "pixelsDiffer": len(pixel_differ)}), file=sys.stderr)
+            if pixel_differ:
+                return 1
         return 1 if missed else 0
 
 
