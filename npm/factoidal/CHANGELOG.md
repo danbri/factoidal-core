@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.42.0 (2026-12-04)
+
+- Foafnaut adds the ident demo to its built-in pages and to the new tab page: a 30 second animation in CSS and SVG with a Web Audio score.
+- The engine computes CSS animations of `transform` and `opacity` in the render call, with no script turn and no layout for each frame. Compositor layers on the GPU are the default frame path of BubblePopView on iOS.
+- A frame with a new layout, a script turn that changes nothing, the start of a page and the Web Audio engine at rest cost less. Numbers for each phone build are in the [frame path record](../../docs/designissues/2026-12-03-bubblepopview-frame-path.md).
+- BubblePopJS takes `%` of two integral numbers below 2^53 without big integers.
+- New gates: a frame budget for each page (`tools/frame-budget.py`) and a picture compare of the layers path against the plain path on a page set.
+
+[Foafnaut release note](../../docs/20261204-foafnaut-0420-release.md)
+
+Claims: 13 in foundation/claims.toml (0 reviewed by the owner); `python3 -I tools/claims-gate.py` exit 0.
+Defects found by proof since the last release: 0 in danbri/factoidal-core (label found-by-proof); danbri/factoidal was not counted (the release session has no access to it).
+
 ## 0.41.0 (2026-12-01)
 
 - Foafnaut opens the bundled start page on ordinary launch and restores the SPARQL planner and Wasm demos.
