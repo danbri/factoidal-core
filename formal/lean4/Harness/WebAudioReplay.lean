@@ -180,7 +180,9 @@ def main (args : List String) : IO UInt32 := do
           if u != 0.0 then nonzero := nonzero + 1
           let dd := (u - v).abs
           if dd > maxd || (dd.isNaN) then maxd := dd
-          if u.toBits != v.toBits then differ := differ + 1
+          if u.toBits != v.toBits then
+            if differ < 8 then IO.println s!"differ: quantum {i} value {j}: on {u} off {v}"
+            differ := differ + 1
       IO.println s!"quanta on {xa.size}, off {xb.size}; values {values}, not 0 {nonzero}; differ {differ}; largest |difference| {maxd}"
       return 0
     | "instr" =>

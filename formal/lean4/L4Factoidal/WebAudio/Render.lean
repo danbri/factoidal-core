@@ -518,6 +518,47 @@ def nodeInputs (st : State) (pl : Plan) (acc : Acc) (id : Nat) (node : Node) (nu
     let toCh := Mix.computedChannels node.chan.mode node.chan.count (conns.map (·.size))
     Mix.mixInput node.chan.interp toCh conns n
 
+/-- `2^-126`, the smallest positive normal binary32 number: the level below which the Web Audio API
+1.1 counts the output of a `DelayNode` in a cycle as no longer actively processing (section 1.5.3:
+"A DelayNode in a cycle is actively processing only when the absolute value of any output sample for
+the current render quantum is greater than or equal to 2^-126"). Used here for the tail of a
+`BiquadFilterNode`, whose interface table says: "Since this is an IIR filter, the filter produces
+non-zero input forever, but in practice, this can be limited after some finite time where the
+output is sufficiently close to zero. The actual time depends on the filter coefficients." The
+level is about 758 dB below full scale (1.0); the output is binary32, and a value of this size is a
+subnormal number there. -/
+@[noinline] def tailLevel : Float := 1.1754943508222875e-38
+
+#guard tailLevel == Float.pow 2.0 (-126.0)
+
+/-- A channel of a biquad's state whose past values are not all below `tailLevel` (`2^-126`, the
+level of section 1.5.3 for a `DelayNode` in a cycle; see `tailLevel`). -/
+def chanLive (c : Filters.BiquadChan) : Bool :=
+  !(c.x1.abs < tailLevel && c.x2.abs < tailLevel && c.y1.abs < tailLevel && c.y2.abs < tailLevel)
+
+/-- The input of a biquad, up-mixed (by the node's `channelInterpretation`) to the channel count of
+its state while a channel beyond the input's count still has a tail. Web Audio API 1.1, section
+4.3, "Implication of tail-time on input and output channel count": "When there is a decrease in
+input channel count, the change in output channel count MUST happen when the input that was
+received with greater channel count no longer affects the output." Before 2026-12-04 the kernel
+dropped the state of the extra channels at once (issue 1384: with the tails of `BiquadFilterNode`s
+cut, a bus could go from 2 channels to 1 while a voice still sounded, and the right channel lost
+its past values). An increase is immediate (the same section), as before. -/
+def biquadKeepChannels (interp : Mix.Interpretation) (n : Nat) (s : Filters.BiquadState)
+    (inputs : Array Block) : Array Block :=
+  let inp := inputs.getD 0 #[]
+  if inp.size < s.chans.size && ((s.chans.extract inp.size s.chans.size).any chanLive) then
+    #[Mix.mixInput interp s.chans.size [inp] n]
+  else inputs
+
+-- A stereo state with a tail in the right channel keeps 2 channels for a mono input (up-mixed:
+-- both channels get the mono signal); with no tail there, the mono input is used as it is.
+#guard
+  let mono : Array Block := #[#[⟨#[0.5, 0.25]⟩]]
+  let st (r : Float) : Filters.BiquadState := { type := .lowpass, sampleRate := 48000.0, chans := #[{ y1 := 0.1 }, { y1 := r }] }
+  (biquadKeepChannels .speakers 2 (st 0.01) mono).map (·.map (·.data.toList)) == #[#[[0.5, 0.25], [0.5, 0.25]]] &&
+  (biquadKeepChannels .speakers 2 (st 1e-39) mono).map (·.map (·.data.toList)) == #[#[[0.5, 0.25]]]
+
 /-- Run the kernel of a node type. `cyc`: the node is a delay in a cycle, so its minimum delay is
 one render quantum. Returns the new state and the output blocks (one per output). -/
 def runKernel (n frame : Nat) (k : Graph.Kind) (cyc : Bool) (interp : Mix.Interpretation)
@@ -542,7 +583,7 @@ def runKernel (n frame : Nat) (k : Graph.Kind) (cyc : Bool) (interp : Mix.Interp
     let r := Oscillator.oscProcess n { s with frame := frame } inputs params
     (.osc r.1, r.2)
   | .biquad, .biquad s =>
-    let r := Filters.biquadProcess n s inputs params
+    let r := Filters.biquadProcess n s (biquadKeepChannels interp n s inputs) params
     (.biquad r.1, r.2)
   | .bufferSource, .buf cfg s set =>
     let r := Buffer.process n cfg { s with frame := frame } inputs params
@@ -570,6 +611,22 @@ def inputsActive (pl : Plan) (acc : Acc) (id : Nat) : Bool :=
 /-- The biquad's state holds no past input or output (every channel's `x1`, `x2`, `y1`, `y2` is 0). -/
 def biquadQuiet (s : Filters.BiquadState) : Bool :=
   s.chans.all fun c => c.x1 == 0.0 && c.x2 == 0.0 && c.y1 == 0.0 && c.y2 == 0.0
+
+
+/-- Every past value of the biquad's state is below `tailLevel` in magnitude (a NaN is not). -/
+def biquadNegligible (s : Filters.BiquadState) : Bool :=
+  s.chans.all fun c => !chanLive c
+
+/-- The biquad's state with every past value set to exact zero (the channel count kept), so that a
+later input starts from a clean filter and no subnormal number stays in the state. -/
+def biquadZero (s : Filters.BiquadState) : Filters.BiquadState :=
+  { s with chans := s.chans.map fun _ => {} }
+
+-- A state set to zeros is quiet and negligible; values at the level are not negligible.
+#guard let z := biquadZero { type := .lowpass, sampleRate := 48000.0, chans := #[{ y1 := 1.0 }, { x2 := -3.0 }] }
+  biquadQuiet z && biquadNegligible z && z.chans.size == 2
+#guard !biquadNegligible { type := .lowpass, sampleRate := 48000.0, chans := #[{ y2 := tailLevel }] } &&
+  biquadNegligible { type := .lowpass, sampleRate := 48000.0, chans := #[{ y2 := -tailLevel / 2.0 }] }
 
 /-- One channel of `n` frames of silence: `acc.quiet` when it is that (made once per quantum by
 `renderQuantumWith`), else a new one. -/
@@ -637,10 +694,16 @@ not actively processing ... output a single channel of silence".
   computed (and counted as actively processing) to the end of the page, and with it every node
   after it (issue https://github.com/danbri/factoidal-core/issues/1384: 99 buffer sources, 77
   biquads, 80 gains and 65 panners computed in each quantum at rest on the app page).
-* A `GainNode` or a `StereoPannerNode` with no input from a node that is actively processing, and a
-  `BiquadFilterNode` with none and no past values in its state (no tail): one channel of silence,
-  the state unchanged. The specification's rule; computed, such a node would give zeros (or NaN for
-  a non-finite gain) in as many channels as its input mixing gives (2 for a panner).
+* A `GainNode` or a `StereoPannerNode` with no input from a node that is actively processing: one
+  channel of silence, the state unchanged.
+* A `BiquadFilterNode` with no such input and every past value of its state below `tailLevel`
+  (`biquadNegligible`): one channel of silence, and its past values set to exact zero
+  (`biquadZero`). Its tail is cut there: the output it would still give is the decay of values below
+  `2^-126` (bounded in the `#guard`s below). Before 2026-12-04 the test was exact zero
+  (`biquadQuiet`), which the past values of an IIR filter fed by silence do not reach in practice:
+  on the app page 76 biquads stayed computed for ever (issue 1384).
+The gain and panner rule is the specification's: computed, such a node would give zeros (or NaN for
+a non-finite gain) in as many channels as its input mixing gives (2 for a panner).
 Every other node is computed. Cost: a quantum of a graph of many scheduled notes computes only the
 notes that sound, and the nodes they feed. -/
 def idleOut (pl : Plan) (acc : Acc) (n frame id : Nat) (k : Graph.Kind) (ks : KState) :
@@ -656,7 +719,7 @@ def idleOut (pl : Plan) (acc : Acc) (n frame id : Nat) (k : Graph.Kind) (ks : KS
   | .gain, _ => if inputsActive pl acc id then none else some (ks, quietOf acc n)
   | .stereoPanner, _ => if inputsActive pl acc id then none else some (ks, quietOf acc n)
   | .biquad, .biquad s =>
-    if inputsActive pl acc id || !biquadQuiet s then none else some (ks, quietOf acc n)
+    if inputsActive pl acc id || !biquadNegligible s then none else some (.biquad (biquadZero s), quietOf acc n)
   | .bufferSource, .buf cfg s set =>
     if bufIdle cfg s frame n then some (.buf cfg { s with frame := frame + n } set, quietOf acc n) else none
   | _, _ => none
@@ -684,7 +747,7 @@ def runStep (st : State) (pl : Plan) (acc : Acc) : Graph.Step → Acc
         let r := runKernel st.quantum st.frame k cyc node.chan.interp node.ks inputs params
         let acc' := if id == st.dest then { acc with destIn := inputs.getD 0 #[] } else acc
         let tail := match node.ks with
-          | .biquad s => !biquadQuiet s && !inputsActive pl acc id
+          | .biquad s => !biquadNegligible s && !inputsActive pl acc id
           | _ => false
         let c := (acc'.counts.ran k (paramEventCount node)).source r.1
         { acc' with nodes := acc'.nodes.set! id { node with ks := r.1 }
@@ -925,6 +988,27 @@ private def finishedOf (st : State) : List Bool :=
   (renderQuantumCounts st (Plan.of st.graph)).1.nodes.toList.all (fun nd => match nd.ks with
     | .buf _ s _ => s.frame == 68
     | _ => true)
+
+-- `tailLevel`: the tail that a cut leaves out. Filters of the app page's score (`hiss`: band-pass
+-- Q 8 at 240 Hz, Q 7 at 3400 Hz, low-pass Q 0.8 at 420 Hz, high-pass Q 0.7 at 5000 Hz; the
+-- `muffle` low-pass Q 0.7 at 650 Hz), each with every past value at `tailLevel` (just above the cut)
+-- and silent input: the largest output over the next second (375 quanta) is below `2^-120`, so the
+-- cut changes no output sample by more than that (about 722 dB below full scale).
+private def tailMax (t : Filters.BiquadType) (f q : Float) : Float := Id.run do
+  let v := tailLevel
+  let mut s : Filters.BiquadState := { type := t, sampleRate := 48000.0, chans := #[{ x1 := v, x2 := -v, y1 := v, y2 := -v }] }
+  let mut m : Float := 0.0
+  let params : Array FloatArray := #[⟨#[f]⟩, ⟨#[0.0]⟩, ⟨#[q]⟩, ⟨#[0.0]⟩]
+  for _ in [0:375] do
+    let r := Filters.biquadProcess 128 s #[#[⟨Array.replicate 128 0.0⟩]] params
+    s := r.1
+    for c in (r.2.getD 0 #[]) do
+      for x in c.data do
+        if x.abs > m then m := x.abs
+  return m
+
+#guard [tailMax .bandpass 240.0 8.0, tailMax .bandpass 3400.0 7.0, tailMax .lowpass 420.0 0.8,
+  tailMax .highpass 5000.0 0.7, tailMax .lowpass 650.0 0.7].all (· < Float.pow 2.0 (-120.0))
 
 end Tests
 

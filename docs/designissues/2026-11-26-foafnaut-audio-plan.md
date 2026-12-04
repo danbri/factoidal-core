@@ -922,3 +922,30 @@ five sources (ended, looped and stopped, stopped before start, never started, st
 Replay of the app page, 40 s, `skipIdle` on and off: 3,840,000 values, 0 differ, largest absolute
 difference 0. At rest: 83,625 kernels a second (223 a quantum) in place of 120,750; buffer sources
 computed 0.
+
+### 16.4 Rule b: the tail of a `BiquadFilterNode` is cut at `2^-126`
+
+After rule a, 76 biquads were computed in each quantum for ever with no active input
+(`biquadTail` 76): the past values of an IIR filter fed by silence decay but do not reach exact zero.
+Rule (`Render.biquadNegligible`, `tailLevel`): with no input from a node that is actively processing
+and every past value below `2^-126` in magnitude, the node is left out and its past values are set
+to exact zero (`biquadZero`). Reason for the level: it is the level at which section 1.5.3 of the
+Web Audio API 1.1 stops a `DelayNode` in a cycle ("actively processing only when the absolute value
+of any output sample ... is greater than or equal to 2^-126"), and the biquad's interface table
+allows a cut ("this can be limited after some finite time where the output is sufficiently close to
+zero"). It is about 758 dB below full scale. `#guard`: for the five filter settings of the score,
+with every past value at the level, the output over the next second stays below `2^-120`.
+
+The first replay with this rule had 270 values that differ (largest 2.1e-5), all in the right
+channel at the start of a note. Cause: cutting the tails made the bus go from 2 channels to 1 while
+a voice still sounded, and the biquad kernel dropped the past values of the right channel at once.
+Section 4.3 of the specification ("When there is a decrease in input channel count, the change in
+output channel count MUST happen when the input that was received with greater channel count no
+longer affects the output") forbids that. Fix: `Render.biquadKeepChannels` up-mixes the input to the
+state's channel count while a channel beyond the input's count still has a tail.
+
+Replay of the app page, 40 s, `skipIdle` on and off, rules a and b: 3,840,000 values, 0 differ,
+largest absolute difference 0. Kernels in a second of context time: 2,885 at 2 s, 15,386 at 10 s,
+28,311 at 20 s, 375 (the destination only) from 25 s. Median time of a quantum (Linux, load 5.7 to
+6.4): 339 µs at 10 s, 391 µs at 20 s, 66 to 68 µs at rest (before: 1,540 to 1,640 µs at load 6).
+At rest the cost left is the walk of the 770 steps of the plan (rule d).
