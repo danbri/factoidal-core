@@ -339,6 +339,32 @@ def _():
 def _():
     assert fb.unit_of("calls.lean_nat_big_mod") == "calls"
     assert fb.unit_of("instructionsLayoutRender") == "instructions"
+    assert fb.unit_of("firstTurnCalls.lean_int_big_mod") == "calls"
+    assert fb.unit_of("instructionsFirstTurn") == "instructions"
+
+
+@case("first_turn_metrics: reads dump N-01 of the line '0.turn' of labels.txt (callgrind-gates.sh)")
+def _():
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    real_run, real_which = fb.subprocess.run, fb.shutil.which
+
+    def fake_run(cmd, **kw):
+        out = Path(cmd[-1])
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "labels.txt").write_text("1 session.new\n2 session.start\n3 0.turn\n4 0.render\n")
+        (out / "callgrind.out.3-01").write_text(DUMP)
+        (out / "callgrind.out.3-03").write_text("summary: 999999\n")  # a worker thread: not read
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    fb.subprocess.run, fb.shutil.which = fake_run, (lambda name: "/usr/bin/" + name)
+    try:
+        with tempfile.TemporaryDirectory() as work:
+            metrics, notrun = fb.first_turn_metrics("lib.so", {"requests": []}, ["lean_nat_big_mod"], work)
+    finally:
+        fb.subprocess.run, fb.shutil.which = real_run, real_which
+    assert notrun == {}, notrun
+    assert metrics == {"instructionsFirstTurn": 217, "firstTurnCalls.lean_nat_big_mod": 7}, metrics
 
 
 # ---------------------------------------------------------------------------------------------

@@ -156,6 +156,16 @@ Metrics, and the finding that each one catches. All are lower-is-better.
                     lines of the dump. 908,710 `lean_nat_big_mod` came from a 64-bit hash kept as a
                     `Nat` (`ancBit`); 360,545 `lean_float_to_string` from the layout written as
                     decimal text on long-text.html (the iOS request asks `layoutSections` since then).
+  With `--instructions`, pages with `"firstTurn": true`:
+  instructionsFirstTurn
+                    the presentation turn of the first recorded request (script start and the first
+                    style of every element) on the calling thread only
+                    (tools/ios/perf/callgrind-gates.sh). Issue 1398: 8,864 M on the page of the app
+                    (build 13), 1 frame in the first second on the phone.
+  firstTurnCalls.NAME
+                    the calls of each function of `firstTurnCallsWatch` in that turn (default
+                    `lean_int_big_mod`: a script `%` on big integers until jsModFast; and
+                    `CssValues_expandF`: shorthand expansion, kept with each rule since ExpandMemo).
   With `--ir DIR` (tools/lean-literal-parse-audit.py, run three times with `--count`):
   literalParseSites     `lean_cstr_to_nat("N")` in the body of a function. Finding 4.2.
   coreConversions       calls of `Float.ofNat` or `Float.ofInt` outside init code. Finding 4.2.
@@ -380,6 +390,16 @@ def measure(args):
             reported["layoutRenderAt"] = detail
         elif page.get("layoutRender"):
             for name in ["instructionsLayoutRender"] + ["calls." + c for c in calls_watch]:
+                notrun[name] = "run with --instructions"
+        first_watch = budgets.get("firstTurnCallsWatch", fb.DEFAULT_FIRST_TURN_CALLS_WATCH)
+        if page.get("firstTurn") and args.instructions:
+            print("page %s: callgrind, the first presentation turn" % page["name"], file=sys.stderr)
+            with tempfile.TemporaryDirectory(prefix="frame-budget-first-turn-") as work:
+                extra, extra_notrun = fb.first_turn_metrics(args.lib, recording, first_watch, work)
+            metrics.update(extra)
+            notrun.update(extra_notrun)
+        elif page.get("firstTurn"):
+            for name in ["instructionsFirstTurn"] + ["firstTurnCalls." + c for c in first_watch]:
                 notrun[name] = "run with --instructions"
         if args.instructions and not page.get("profileFrames"):
             print("page %s: no profile window (profileFrames), no callgrind job" % page["name"], file=sys.stderr)
