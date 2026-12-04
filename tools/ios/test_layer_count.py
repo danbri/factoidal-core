@@ -16,6 +16,11 @@ back with "non-slot value changed".
 Usage: python3 tools/ios/test_layer_count.py [--lib LIB]
 LIB defaults to labs/demos/foafnaut/.build/web-render/engines/libweb-render.so. Without the library,
 part 2 is NOT RUN and the exit code is 2. Prints "N pass, M fail (out of T)"; exit 1 on a failure.
+
+The check "no new layout after the first frame except at a change of zoom unit" was an expected
+failure of https://github.com/danbri/factoidal-core/issues/1391 ("no new layout after the first
+frame") until 2026-12-04. Its 2 new layouts were the two changes of zoom unit of the scale rule, on
+every library; the check now allows those, and the mark is removed.
 """
 import argparse
 import importlib.util

@@ -2,6 +2,7 @@
 #import "BubblePopStart.h"
 #import "BubblePopTrace.h"
 #import "BubblePopMemory.h"
+#import "BubblePopThreads.h"
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/QuartzCore.h>
 #import <Metal/Metal.h>
@@ -220,6 +221,13 @@ enum { kLayerStats = 14, kLayerComposite = 0, kLayerSame = 1, kLayerFallback = 2
 // region of the task once for each record.
 static NSString *const kMemoryOwnersKey = @"BubblePopMemoryOwners";
 
+// The launch argument -BubblePopThreadCpu 1: each record gets "threadCpu", the CPU time of the
+// period by thread group (BubblePopThreadCpu in BubblePopThreads.h: main, sound, gpu, unnamed,
+// named, their sum, and the process CPU time of the same period as "process"), with the thread
+// count, the walk time and the three named threads that used the most. Off by default: the walk
+// asks the kernel about every thread once for each record.
+static NSString *const kThreadCpuKey = @"BubblePopThreadCpu";
+
 // The launch argument -BubblePopTexturePoolMiB N: the bound of the pool of released layer
 // textures, 0 to 64 MiB (bpk_view_set_texture_pool). 0, the default, is no pool: every raster
 // makes a new texture. Off by default for build 10 (coordinator's decision): the gain on the
@@ -297,6 +305,9 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     // kTraceKey is 1; the number of the next traced frame; the wall time at init.
     BOOL _trace;
     BOOL _memoryOwners;
+    // kThreadCpuKey: on, and the CPU total of each thread id at the previous record.
+    BOOL _threadCpu;
+    NSMutableDictionary<NSNumber *, NSNumber *> *_threadCpuLast;
     unsigned long _traceFrame;
     CFTimeInterval _wallStart;
     // The snapshot times (kSnapshotAtKey, or kBubblePopSnapshotDefaultMs), the index of the next,
@@ -768,6 +779,13 @@ static NSArray<NSDictionary *> *parseTouchScript(NSString *spec, NSString **erro
     _trace = [trace respondsToSelector:@selector(integerValue)] && [trace integerValue] == 1;
     id owners = args[kMemoryOwnersKey];
     _memoryOwners = [owners respondsToSelector:@selector(integerValue)] && [owners integerValue] == 1;
+    id threadCpu = args[kThreadCpuKey];
+    _threadCpu = [threadCpu respondsToSelector:@selector(integerValue)] && [threadCpu integerValue] == 1;
+    if (_threadCpu) {
+        // The first walk sets the totals, so the first record has the increase of its period only.
+        _threadCpuLast = [NSMutableDictionary dictionary];
+        BubblePopThreadCpu(_threadCpuLast, 0);
+    }
     if (_trace) fprintf(stderr, "{\"bubblepopTrace\":{\"on\":true}}\n");
     _snapshotTimes = @[@(kBubblePopSnapshotDefaultMs)];
     id spec = args[kSnapshotAtKey];
@@ -1525,6 +1543,8 @@ static double median(double *values, int count) {
 ///   drawable (acquireMsMean) add to more than one display interval takes two.
 /// - footprintMb, footprintPeakMb, threads: memory and threads of the process at the end of the
 ///   period (addMemory); footprintPeakMb only when the SDK and the kernel give it.
+/// - threadCpu: only with kThreadCpuKey: CPU time of the period by thread group (ms), with
+///   "process", the same period's cpuMs, so that "sum" can be checked against it (BubblePopThreads.h).
 /// - frameClass: only with kFrameStatsKey, and only when a reply of the period had it: an object,
 ///   the counts by class (countFrameClass).
 /// - audioState, audioContexts, audioFramesPlayed, audioUnderruns, sinkRuns, sinkFramesRead,
@@ -1562,6 +1582,10 @@ static double median(double *values, int count) {
                 more[@"unmappedMb"] = @(round(([more[@"footprintMb"] doubleValue] -
                     owners[@"mappedMb"].doubleValue) * 10.0) / 10.0);
         }
+    }
+    if (_threadCpu) {
+        NSDictionary *threadCpu = BubblePopThreadCpu(_threadCpuLast, cpuMs);
+        if (threadCpu) more[@"threadCpu"] = threadCpu;
     }
     if (_statFrameClass.count) more[@"frameClass"] = [_statFrameClass copy];
     [self addSoundTo:more width:width height:height];

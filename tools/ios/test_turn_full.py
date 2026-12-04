@@ -13,7 +13,15 @@ with `full` on the first turn only and commands taken only from a turn that says
 (the host now). Each render call is sorted by the engine's `frameWork` counts of that call (reset
 before and after it): `layout` (a layout was made), `paint`, `same` or `other`. The check: in the
 second run, no render call after a turn that changed nothing is of class `layout`. The counts of
-both runs are printed. Prints "N pass, M fail (out of T)" and exits 1 on a failure.
+both runs are printed.
+
+That check was an expected failure of https://github.com/danbri/factoidal-core/issues/1391 until
+2026-12-04 (layout render calls at ticks 4 and 8 on the ident sound page): after a turn whose style
+measure starts CSS animations, the frame took its values from the request and the next composited
+frame had another layout key. `Page.Host.rendersComposited` and `Part.beforeStart` with the hold time
+(branch `wip/opacity-slot`, os4) remove those layouts; the mark is removed.
+
+Prints "N pass, M fail (out of T)" and exits 1 on a failure.
 """
 import argparse
 import importlib.util
@@ -23,12 +31,12 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RESULTS = []
+RESULTS = []  # "pass", "fail"
 
 
 def check(name, ok, detail=""):
     ok = bool(ok)
-    RESULTS.append(ok)
+    RESULTS.append("pass" if ok else "fail")
     print(("PASS " if ok else "FAIL ") + name + ("" if ok else "  " + detail))
 
 
@@ -152,8 +160,8 @@ def main():
     bad = [r["tick"] for r in unchanged if r["class"] == "layout" and r["tick"] > 0]
     check("full on the first turn: no render call after a turn that changed nothing (but the first) is a layout call",
           not bad, "ticks %s" % bad[:20])
-    n_fail = RESULTS.count(False)
-    print("%d pass, %d fail (out of %d)" % (RESULTS.count(True), n_fail, len(RESULTS)))
+    n_fail = RESULTS.count("fail")
+    print("%d pass, %d fail (out of %d)" % (RESULTS.count("pass"), n_fail, len(RESULTS)))
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(1 if n_fail else 0)

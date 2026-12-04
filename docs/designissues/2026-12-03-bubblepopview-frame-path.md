@@ -1808,6 +1808,185 @@ Order of the open speed wins after this build:
 Build chain faults of this build, with their rules, are in `skills/foafnaut-ios/SKILL.md`
 (compile check without the define of the app build; fixed list of host headers).
 
+### 9.21 One frame with a new layout, split by phase (measured on Linux with callgrind, 2026-12-04)
+
+Step 1 of https://github.com/danbri/factoidal-core/issues/1395 (cost of a frame with a new
+layout). No engine code is changed by this section.
+
+Method. Library: commit e740513f8 (`wip/ios-host-next` with stage B; the build 12 candidate
+675643e26 has the same `importantOverAnimation`, `ElemKeys.of`, `ancSet` and `layoutJSON`, and
+calls `importantOverAnimation` a second time, for `opacity`). Each page is replayed with
+`tools/ios/replay-frame-loop.py --scale 3 --step 16 --compositor yes --full first --stats
+--frame-work --record` (with `dangerouslyPermitAudio`, as the app). The recording is then sent
+again under `valgrind --tool=callgrind --collect-atstart=no
+--toggle-collect=web_document_compile*`: the counters are zeroed before the measured call and
+dumped after it, so a dump has the instructions of one engine call on the calling thread and
+nothing of the sound thread. Tile listing on the worker tasks is not in these dumps; it comes from
+an earlier run with `--separate-threads=yes` (status page 135 M, long page 99 M, sound page 13 M).
+The phases are inclusive costs of named functions (rows do not overlap; the last row is the rest).
+Scripts: `l1395/` of the session scratchpad (`frame-cg.py`, `frame-cgt.sh`, `phases.py`); not
+committed. Times are from the replay without valgrind, load average 6 to 7 on 4 cores, so they are
+high; instruction counts do not depend on the load.
+
+Pages and the measured calls:
+
+- Sound page (`tools/ios/pages/foafnaut-ident-sound-noconv.html`, 305 elements): turn 83 (1,328
+  ms, script 4,398 instructions, `layouts` 1, `partStyles` 1) and its render call; turn 87 (1,392
+  ms, `layouts` 2, `reads` 1) and its render call (`layoutWhy` `documentChanged`); render call 158
+  (2,528 ms, `layoutWhy` `nonSlotValue:opacity`). In this library the opacity layout is at 2,528
+  ms; the layout at 1,216 ms that the coordinator named is in the build 12 library.
+- Status page (`web-render/fixtures/status.html`, 47 elements, 631 words) with one class change
+  at 600 ms (`<p>` number 4 gets a class whose rule sets `color`): turn 38 and render 38.
+- Long text page (`tools/ios/fixtures/long-text.html`, 301 elements, 16,703 words) with the same
+  class change: turn 38 and render 38.
+
+Instructions of each call (M = million; share of the call on the main thread):
+
+| Call | Total | Largest phases |
+| --- | --- | --- |
+| sound turn 83 | 909.5 M | cascade in the measure (`CSS.restyleWith`) 343.4 M (37.8%); animated values in the measure (`Animation.overrides`) 336.3 M (37.0%); layout of boxes and the rest of the measure 3.0 M (0.3%); script 14.3 M |
+| sound render 83 (first after turn 83) | 374.1 M | compositor frame 343.9 M (91.9%), of which keyframes of each property (`Effect.propertyKeyframes`) 282.7 M; scene and tiles 18.3 M |
+| sound turn 84 | 723.2 M | cascade 344.1 M (47.6%); animated values 339.2 M (46.9%); script 14.9 M |
+| sound turn 87 | 2,289.0 M | two measures 2,155.8 M (94.2%), of which CSS value grammar (`CssValues.matchAll`) 1,170.5 M (51.1% of the call) and keyframes 281.6 M |
+| sound render 87 (`documentChanged`) | 2,678.1 M | `WebDocument.importantOverAnimation` 2,491.8 M (93.0%); style 26.7 M (1.0%); box layout (`Layout.layoutRoot`) 44.7 M (1.7%); scene, tiles and paint 19.9 M (0.7%) |
+| sound render 158 (`nonSlotValue:opacity`) | 2,675.4 M | `importantOverAnimation` 2,501.4 M (93.5%); box layout 44.7 M; style 26.8 M |
+| status turn 38 | 11.7 M | cascade 4.1 M; rest of the call 6.8 M |
+| status render 38 | 586.9 M + 135 M on workers | scene from the display tree (`WebRenderSVG.toScene`) 195.3 M (33.3%); scene write 122.9 M (20.9%); paint list cull and rest 87.0 M (14.8%); layout as JSON text (`WebRender.layoutJSON`) 54.7 M (9.3%); box layout 47.5 M (8.1%); tile table 46.3 M (7.9%); style 4.7 M (0.8%) |
+| long turn 38 | 86.9 M | measure 44.6 M (whole-document style, `wholeWhy` `big`) |
+| long render 38 | 2,795.0 M + 99 M on workers | layout as JSON text 1,345.5 M (48.1%); box layout 1,021.0 M (36.5%); scene, tiles and paint 336.0 M (12.0%); style 20.8 M (0.7%) |
+
+Times of the same calls without valgrind (load 6 to 7): sound turn 83 108 ms, turn 84 76 ms,
+render 87 392 ms, render 158 284 ms (the render after it: 675 ms, the second frame of the opacity
+change); status render 38 90 ms; long render 38 531 ms. A kept frame of the same pages: 5 to 15 ms.
+
+Work that is repeated with no change in its inputs:
+
+- Sound render 87 and 158: `ElemKeys.of dom` (the ancestor keys of every element of the
+  document) is computed 120 times in one call, once for each candidate element of
+  `importantOverAnimation`, though the document is the same for all 120. Within it, `CSS.ancSet`
+  is called 1,583,890 times and makes 908,710 big-number remainders (`lean_nat_big_mod`, 821.7 M
+  instructions, 30.7% of the call): the key `b` in `b % ancSlots` is a hash above 2^63.
+- Status render 38: one element changed its `color`, which changes no box geometry. The render
+  lays out all 47 elements and makes the scene again from all of them: 14,693 primitives compiled
+  (`compilePrimitive`), the whole tile table and every tile list on the workers.
+- Long render 38: the same class change lays out all 603 inline formatting contexts and 16,701
+  text runs, then writes each run and box as JSON text: 360,545 numbers through
+  `lean_float_to_string` (`snprintf`), 963.8 M instructions.
+- Sound turns 83 and 84: each runs the cascade of the written elements and the animated values of
+  the page again; inside both, the CSS value grammar reads declared and keyframe value text again
+  (`CssValues.matchAll` 356 to 358 M of each turn). The first render after each turn computes the
+  keyframes of each property again (282 M) for the new compositor snapshot.
+- Sound frame 87: the turn makes two measures (2.2 G) and the render then lays the same document
+  out again (2.6 G): the render does not use the layout of the turn.
+
+The three largest avoidable costs, with the evidence for each:
+
+1. `importantOverAnimation` computes `ElemKeys.of` once for each candidate (120 times for one
+   document), with big-number arithmetic in `ancSet`: 2.49 to 2.50 G instructions, 93% of the
+   render calls with a new layout on the sound page. Evidence: callgrind call count of
+   `ElemKeys.of` from `importantOverAnimation` (120 calls, 2,437.7 M), `lean_nat_big_mod` callers
+   (`ancSet`, 908,710 calls). The source binds `keys := ElemKeys.of dom` before `fun id => ...`
+   (`labs/demos/foafnaut/WebDocument.lean`, `importantOverAnimation`); the compiled code computes
+   it inside the closure. With one computation the call would be about 2,678 - 2,437 + 20 = 261 M.
+   In the build 12 library the function is called twice (transform and opacity), so the cost can
+   be two times as large there; not measured.
+2. The layout is written as decimal JSON text in every render call with a new layout
+   (`WebRender.layoutJSON`): 1,345.5 M of 2,795.0 M on the long page (48.1%), 54.7 M on the
+   status page (9.3%); 360,545 numbers go through `snprintf` on the long page. Evidence:
+   `lean_float_to_string` callers (`runJSON` 217,440 calls, `boxesJSON` 126,404 calls).
+3. A change that moves no box makes a whole layout and a whole scene: on the status page the
+   scene, tile table, cull and tile lists are about 450 M on the main thread and 135 M on the
+   workers, and the box layout 47.5 M, for one `color` change; on the long page the box layout of
+   all 16,701 runs is 1,021.0 M. Evidence: `frameWork` gives `layouts` 1 and `paintOnly` 0 for
+   this frame; the call counts above. This joins
+   https://github.com/danbri/factoidal-core/issues/1124 (kept display list) and
+   https://github.com/danbri/factoidal-core/issues/1389 (data kept between frames).
+
+Next in size: the CSS value grammar in the turn measure of the sound page (356 M of each turn, 1.17
+G in turn 87), and the second layout of the same document in the render after a turn that measured
+it.
+
+Not measured: the build 12 library (its opacity layout at 1,216 ms, and the second
+`importantOverAnimation` call); the phone (instruction counts on arm64 differ; the share of each
+phase should be near); the cost of the worker tile lists in the toggle-collect runs.
+
+### 9.22 Build 11 on the phone: no long frame after the first 2 seconds; 58 to 60 frames served each second; 63 MB more at rest with layers (measured 2026-12-04)
+
+Build: commit c7fda9255 (branch `wip/ios-build-11`) = build 10 + os2 (the layout key holds the
+rest values before an animation start, and only what the layout reads of an HTML opacity;
+https://github.com/danbri/factoidal-core/issues/1391) + `main`. The Mac built it from the
+reviewed commit id with no person present; installed at 02:23 UTC. The phone was locked from
+02:23 to about 04:08 UTC, so the runs went from 04:08 to 04:12 UTC. Phone state in all runs:
+thermal `nominal`, Low Power Mode off, display 120 Hz, 60 ticks for each second.
+
+Runs: the five runs of build 10 (section 9.20) with the same options: `b11-default`,
+`b11-pool16`, `b11-plain`, and two runs of 10 s for the window picture at 3 s.
+
+Frames served for each second and footprint (build 10 values of the layers path: 33.7, 55.0,
+48.7, 58.7):
+
+| Part | Layers, scale 3 | Layers, pool 16 MiB | Plain, scale 2 | Footprint layers | Footprint pool 16 | Footprint plain |
+|---|---|---|---|---|---|---|
+| 0 to 5 s | 41.8 | 41.8 | 40.2 | 234 to 290 MB | 233 to 300 MB | 198 to 218 MB |
+| 5 to 20 s | 58.3 | 58.5 | 56.9 | 247 to 477 MB | 259 to 460 MB | 187 to 189 MB |
+| 20 to 25 s | 60.0 | 60.0 | 60.0 | 314 to 322 MB | 329 to 334 MB | 188 MB |
+| 25 s on | 60.0 | 60.0 | 59.8 | 310 to 314 MB | 325 to 329 MB | 188 to 189 MB |
+
+What the runs show:
+
+1. Long frames. After the first 2 seconds the longest frame is 33.4 ms with layers (seconds
+   13 and 14: two display intervals at 60 ticks for each second) and 29.4 ms on the plain
+   path (seconds 11 to 14). Build 10 had 8 frames of 183 to 209 ms after second 2 with layers
+   (seconds 9, 15, 19, 22, 23, 24, 31, 36) and 11 frames of 180 to 228 ms on the plain path.
+   The Linux replay of the two libraries gives 67 frames with a new layout on this page for
+   build 10 and 3 for build 11 (at 0 ms, 16 ms and 1,216 ms). The long frames went away
+   together with the layouts. So the inference of section 9.20 point 3 holds: a long frame
+   after the start was a frame with a new layout.
+2. Frames served. Layers at scale 3: 58.3 for each second from 5 to 20 s (build 10: 55.0)
+   and 60.0 of 60 ticks after 20 s (build 10: 48.7 and 58.7). The plain path at scale 2
+   serves 56.9, 60.0 and 59.8. The two seconds that have a frame of 33 ms with layers
+   (13 and 14) are the seconds with 48 and 34 new rasters and with the 23 fallback frames.
+3. Footprint with layers at rest: 310.5 MB (build 10: 247.6 MB), 63 MB more. Textures at
+   rest: 100.8 MB (build 10: 33.9 MB), 67 MB more. The Linux model of the engine's raster
+   list (`tools/ios/perf/raster-seconds.py`) gives the same held bytes at rest for this
+   engine (100,821,736; the phone gives 100,816,904). So the cause is in the layer list that
+   the engine makes after os2, not in the host. Which layers hold the bytes: not known.
+   Highest footprint: 476.9 MB (build 10: 515.4 MB). With the 16 MiB pool: highest 460 MB, at
+   rest 325 to 329 MB. Plain path: 187 to 189 MB after the start (no change).
+4. Fallback frames: 23 in second 14, reason `isolation` (no change).
+5. Window picture at 3 s: the text of the two HTML chips is sharp with layers at scale 3 (as
+   in build 10).
+6. Start. First frame: 298 ms (layers), 380 ms (plain). Second 1 has a frame of 209 ms
+   (layers) and 253 ms (plain); the layout at 1,216 ms of the replay
+   (`nonSlotValue:opacity:html`) is in that second (inference from the time; the phone record
+   does not give the reason of a frame). The first script turn takes 376 to 456 ms for
+   630,276 instructions; the second, at 415 to 492 ms of page time, takes 154 to 191 ms for
+   1,247 instructions. These are the values of build 10. Cause: not known. Frames served from
+   0 to 5 s: 41.8 (build 10: 33.7).
+7. CPU of the process for each second at rest: 720 to 760 ms with layers, 860 to 890 ms on
+   the plain path (build 10: 740 to 880 ms). With layers the engine call has a mean of 2.3 ms,
+   so 60 calls are 138 ms. The larger part is outside the frame path. Build 12 has a record
+   by thread group (`-BubblePopThreadCpu 1`) that splits it; build 12 is not on the phone yet.
+8. Sound: `audioState` is `running` in every record; 1 underrun in each run, at the start.
+
+Not tested: more than 60 ticks for each second. The display runs at 120 Hz and the host asks
+for 60 ticks. The frame time median with layers is 4.5 ms, less than one interval at 120 Hz
+(8.3 ms); the CPU of point 7 and the heat at a higher tick rate are not measured.
+
+Order of the open speed wins after this build:
+
+1. Memory at rest with layers, 63 MB above build 10
+   (https://github.com/danbri/factoidal-core/issues/1383).
+2. The cost of a frame with a new layout (https://github.com/danbri/factoidal-core/issues/1395;
+   three fixes are on branch `wip/ios-host-next`), which the frame of 209 ms in second 1 and
+   each tap still pay; then a style change that moves no box makes no layout
+   (https://github.com/danbri/factoidal-core/issues/1397).
+3. The start: the first frame and the two slow script turns of point 6.
+4. Group opacity with layers (https://github.com/danbri/factoidal-core/issues/1385): the 23
+   fallback frames, and the raster work of seconds 13 to 16.
+5. CPU outside the frame path (point 7): needs build 12 on the phone.
+6. A tick rate above 60 for each second on the 120 Hz display.
+
 ## 10. Threads and memory of the iPhone host (2026-12-03; read from the source; first memory numbers in section 9.13)
 
 Owner question, 2026-12-03: "are we using lean parallel/thread/process support appropriately? (and
