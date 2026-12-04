@@ -8,7 +8,7 @@ layout: hub.njk
 
 ## Foafnaut 0.42.0
 
-The built-in pages and the new tab page add the ident demo: a 30 second animation in CSS and SVG with a Web Audio score. The engine computes CSS animations of transform and opacity in the render call, with no script turn and no layout for each frame, and compositor layers on the GPU are the default frame path of BubblePopView on iOS. New gates check a frame budget for each page and compare the pictures of the layers path and the plain path on a page set.
+The built-in pages add the ident demo with sound.
 
 ## Foafnaut 0.39.0
 
