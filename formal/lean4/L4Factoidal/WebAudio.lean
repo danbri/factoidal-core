@@ -36,6 +36,8 @@ docs/designissues/2026-11-26-foafnaut-audio-plan.md).
   of the graph state, the control messages applied in order, the quanta it renders for the output
   (in order, `fill_frames`) and the reports. The engine's task that runs it is
   `labs/demos/foafnaut/WebAudioRun.lean`.
+- `WebAudio.BufferTableTheorems`: the table of buffer contents sent once (`Context.BufferTable`,
+  issue 1387): `trim` never removes the buffer just put, and `get?` after `put` gives it.
 - `WebAudio.Ring`: the ring between the real-time rendering task and the audio consumer as a state
   machine (all-or-nothing write, read with silence and under-run count), with its theorems. The
   externs of the C sink are `WebAudio.Sink`, which this file does not import (it links C).
@@ -51,6 +53,7 @@ import L4Factoidal.WebAudio.Kernels
 import L4Factoidal.WebAudio.Graph
 import L4Factoidal.WebAudio.Render
 import L4Factoidal.WebAudio.Context
+import L4Factoidal.WebAudio.BufferTableTheorems
 import L4Factoidal.WebAudio.Buffer
 import L4Factoidal.WebAudio.Oscillator
 import L4Factoidal.WebAudio.Filters

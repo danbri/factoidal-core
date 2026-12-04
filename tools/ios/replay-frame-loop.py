@@ -55,6 +55,7 @@ is new counts as changed, an item that is gone does not). The summary gives the 
 and p95 of each class, and the calls above 3 times the median CPU with the properties that changed.
 """
 import argparse
+import collections
 import ctypes
 import json
 import os
@@ -701,6 +702,7 @@ class CompositeHost:
             ops = decode_ops(sections[header["compositeSection"]], header["compositeOps"])
             line.update(kind="same" if header.get("compositeSame") else "composite",
                         rasters=len(rasters), rasterPx=sum(r["width"] * r["height"] for r in rasters),
+                        rasterReasons=[r.get("reason", "") for r in rasters],
                         ops=len(ops), textureBytes=sum(4 * w * h for (w, h) in self.sizes.values()),
                         sceneBytes=sum(self.scene.values()))
             if want_check and self.pixels is not None:
@@ -737,6 +739,7 @@ class CompositeHost:
             "fallbackFrames": sum(1 for x in lines if x["kind"] == "fallback"),
             "fallbackReasons": reasons,
             "rastersMade": sum(x.get("rasters", 0) for x in comp),
+            "rastersByReason": dict(collections.Counter(r for x in comp for r in x.get("rasterReasons", []))),
             "rasterPxPerSecond": round(sum(x.get("rasterPx", 0) for x in comp) / seconds),
             "peakTextureBytes": max([x.get("textureBytes", 0) for x in comp] or [0]),
             "compositeOps": {"min": ops[0], "median": statistics.median(ops), "max": ops[-1]},

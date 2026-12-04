@@ -111,8 +111,18 @@ structure Raster where
   layout serial is used again only when the sub-scene of the new layout gives the same bytes. -/
   data : ByteArray := .empty
   tiles : ByteArray := .empty
+  /-- Why the raster was made (one of `rasterReasons`); sent as `reason`. -/
+  reason : String := ""
 
 def Raster.bytes (r : Raster) : Nat := r.width * r.height * 4
+
+/-- The reasons for a new raster, sent as the `reason` of each raster of a reply (record section
+11.10). `new`: no raster of the layer is held. `host`: a held raster fits, but the host does not
+have it. `region`: a held raster does not cover the region that the op needs. `scale`: a held
+raster covers it at a scale that is not valid for the op. `layout`: a raster of another layout
+serial covers it, with other sub-scene bytes. `settle`: a held raster fits, but the layer is at
+rest and the raster's op would be a translation with a fraction (`settles`). -/
+def rasterReasons : List String := ["new", "host", "region", "scale", "layout", "settle"]
 
 /-- What the engine keeps between frames. -/
 structure State where
@@ -128,6 +138,9 @@ structure State where
   /-- The layers whose raster the host refused (`compositeRefused`), with the layout serial;
   cleared by a new serial (record section 8.5). -/
   refused : List (Nat × Nat) := []
+  /-- The frames each layer (by name) has been at rest without a break, up to the last frame
+  (`settleAfter`). -/
+  rest : Std.TreeMap String Nat := {}
 
 instance : Inhabited State := ⟨{}⟩
 
@@ -136,6 +149,9 @@ structure Input where
   scene : Scene
   plan : WebPaint.Plan
   values : Std.TreeMap Nat (Transform × Option Float)
+  /-- The plan targets whose transform can change after this frame (`WebPaint.transformMoving`).
+  A layer moves only when it or a layer above it is one of them (`movesOf`). -/
+  transformMoving : List Nat := []
   serial : Nat
   width : Nat
   height : Nat
@@ -239,6 +255,28 @@ def snapRegion (m : Transform) (r : WebHit.Bounds) : Option (WebHit.Bounds × Na
           (px1 - px0).toUInt64.toNat, (py1 - py0).toUInt64.toNat)
   else none
 
+/-- Stage B of record section 11.8 (section 11.10): a held raster `r` is not used for a layer at
+rest (`moves` false) at op `m` when `m` is a uniform scale and a translation and the raster's op
+(`textureToTarget`) is not the identity scale with a whole-number translation: a translation with a
+fraction of more than 1e-6 target pixels, or a scale that is not 1 (a raster made at a scale step
+while the layer moved). A new raster is made at the op's scale with its origin snapped
+(`snapRegion`): its op is the identity scale and a whole-number translation, so it is not refused
+again. A layer in motion is never refused. `frameOf` also asks that the layer has been at rest for
+`settleAfter` frames and that the new raster fits the caps. -/
+def settles (moves : Bool) (r : Raster) (m : Transform) : Bool :=
+  if moves || (snapRegion m (0, 0, 0, 0)).isNone then false else
+  let t := textureToTarget r m
+  let frac := fun (x : Float) => (x - x.round).abs > 1e-6
+  (t.a - 1).abs > 1e-6 || (t.d - 1).abs > 1e-6 || t.b != 0 || t.c != 0 || frac t.e || frac t.f
+
+/-- The frames a layer must be at rest (`movesOf` false in each) before a held raster is refused by
+`settles`. A layer that rests for fewer frames between two motions (a gap between two animations)
+keeps its raster, so it does not get a new raster at each rest. 30 frames is 0.5 s at 60 Hz. Chosen
+from an estimate on the two ident pages at scale 3 (record section 11.10): with 3 frames an upper
+bound of 573 and 431 settle rasters in 32 s against 762 and 790 rasters; with 30 frames 96 and 64.
+Not fitted to a picture. -/
+def settleAfter : Nat := 30
+
 /-- The scissor of a layer in target pixels: the clips of the layer and of the layers above it
 (`CompositePlan.clips`), each axis-aligned; `none` when no clip applies. -/
 def scissorOf (lt : LayerTree) (plan : CompositePlan) (width height : Nat) (layer : Nat) :
@@ -296,16 +334,23 @@ inductive Outcome where
   | fallback (reasons : List String)
   | composite (answer : String × Array ByteArray)
 
-/-- A layer moves when it or a layer above it has an animated transform (a slot); its matrix can
-then change in a frame with the same layout. The root does not move. -/
-def movesOf (lt : LayerTree) (ix : WebLayerCount.Index) (layer : Nat) : Bool := Id.run do
+/-- A layer moves when it or a layer above it is in `moving` (the layer names of the targets whose
+transform can change, `WebPaint.transformMoving`); its matrix can then change in a frame with the
+same layout. The root does not move. Until 2026-12-03 the test was "has a value", which every paint
+target has (`WebPaint.state`), so a layer with an opacity animation only took the moving-layer
+rules (record section 11.9). -/
+def movesOf (lt : LayerTree) (moving : List String) (layer : Nat) : Bool := Id.run do
   let mut at_ := layer
   for _ in [:lt.layers.size] do
     if at_ == 0 then return false
     let some l := lt.layers[at_]? | return false
-    if (ix.values.get? l.id.name).isSome then return true
+    if moving.contains l.id.name then return true
     at_ := l.parent
   return false
+
+/-- The layer names of the targets in `nodes`. -/
+def movingNames (plan : WebPaint.Plan) (nodes : List Nat) : List String :=
+  nodes.filterMap fun n => (plan.targets.get? n).map fun t => (WebLayerCount.layerIdOf t).name
 
 /-- The default policy of record section 8.6. -/
 inductive Policy where
@@ -383,9 +428,11 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
   if !reasons.isEmpty then return (.fallback reasons, st)
   -- the rasters of the frame
   let hostHas := input.hostHas
+  let moving := movingNames input.plan input.transformMoving
   let mut nextId := st.nextId
   let mut planned : Array Planned := #[]
   let mut aboveCap := false
+  let mut restNext : Std.TreeMap String Nat := {}
   for op in plan.ops do
     let some sb := sliceBounds lt op.start op.count | continue
     let some inv := WebLayerCount.inverse op.matrix | continue
@@ -394,28 +441,53 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
     let scissor := scissorOf lt plan input.width input.height op.layer
     if scissor.any (fun (a,b,c,d) => a ≥ c || b ≥ d) then continue
     let σ := scaleOf op.matrix
-    -- a layer with an animated transform (a slot) moves; every other layer, the root included,
+    -- a layer whose transform can change (`movesOf`) moves; every other layer, the root included,
     -- keeps its matrix while the layout is the same
-    let moves := movesOf lt ix op.layer
+    let moves := movesOf lt moving op.layer
     let fitsOp := fun (r : Raster) => hostHas.contains r.id && Rect.contains r.region needed &&
       (if r.exact then (r.scale - σ).abs ≤ 1e-6 * σ else scaleValid r.scale op.matrix)
-    let held := st.held.find? fun r => r.serial == input.serial && r.layer == op.layer && r.slice == op.start &&
-      fitsOp r
+    -- a held raster that fits but whose op would have a fraction at rest is not used (`settles`,
+    -- record section 11.10)
+    let name := ((lt.layers[op.layer]?).map (·.id.name)).getD ""
+    let restN := if moves then 0 else (st.rest.getD name 0) + 1
+    restNext := restNext.insert name restN
+    -- the raster that a settle makes (at the op's scale, the region it needs) fits the caps
+    let restFits := match snapRegion op.matrix needed with
+      | some (_, w, h) => w + 2 ≤ input.maxDim && h + 2 ≤ input.maxDim && (w + 2) * (h + 2) * 4 ≤ capLayer
+      | none => false
+    let settle := fun (r : Raster) => restN ≥ settleAfter && restFits && settles moves r op.matrix
+    let sameSlice := fun (r : Raster) => r.serial == input.serial && r.layer == op.layer && r.slice == op.start
+    let heldFit := st.held.find? fun r => sameSlice r && fitsOp r
+    let held := heldFit.filter (!settle ·)
     -- a raster of another layout serial, for a layer of the same name, whose sub-scene in the
     -- new layout gives the same scene bytes
-    let name := ((lt.layers[op.layer]?).map (·.id.name)).getD ""
-    let again := if held.isSome then none else
-      st.held.find? fun r => r.serial != input.serial && r.name == name && fitsOp r &&
-        !(planned.any (·.raster.id == r.id)) &&
-        (let moved := {r with serial := input.serial, layer := op.layer, slice := op.start}
-         match WebRenderSVG.toScene (WebPaint.cull (subScene lt moved)) with
-         | .ok n => match n.layerSections with
-           | .ok (data, tiles, _) => data == r.data && tiles == r.tiles
-           | .error _ => false
-         | .error _ => false)
+    let sameBytes := fun (r : Raster) =>
+      let moved := {r with serial := input.serial, layer := op.layer, slice := op.start}
+      match WebRenderSVG.toScene (WebPaint.cull (subScene lt moved)) with
+      | .ok n => match n.layerSections with
+        | .ok (data, tiles, _) => data == r.data && tiles == r.tiles
+        | .error _ => false
+      | .error _ => false
+    let otherSerial := fun (r : Raster) => r.serial != input.serial && r.name == name &&
+      !(planned.any (·.raster.id == r.id))
+    let again := if held.isSome || heldFit.isSome then none else
+      st.held.find? fun r => otherSerial r && fitsOp r && !settle r && sameBytes r
     match held.orElse fun _ => again.map fun r => {r with serial := input.serial, layer := op.layer, slice := op.start} with
     | some r => planned := planned.push ⟨r, false, textureToTarget r op.matrix, op.opacity, scissor⟩
     | none =>
+      -- why a new raster is made (`rasterReasons`)
+      let scaleOk := fun (r : Raster) =>
+        if r.exact then (r.scale - σ).abs ≤ 1e-6 * σ else scaleValid r.scale op.matrix
+      let covers := fun (r : Raster) => Rect.contains r.region needed
+      let related := st.held.toList.filter fun r => sameSlice r || otherSerial r
+      let why :=
+        if heldFit.isSome ||
+           related.any (fun r => otherSerial r && fitsOp r && settle r && sameBytes r) then "settle"
+        else if related.isEmpty then "new"
+        else if related.any (fun r => !hostHas.contains r.id && covers r && scaleOk r) then "host"
+        else if related.any (fun r => covers r && scaleOk r) then "layout"
+        else if related.any scaleOk then "region"
+        else "scale"
       -- rules of record section 8.1: a layer that does not move is rastered at its own scale with
       -- the window it needs; a moving layer at a scale step, with a margin of `marginPx` target
       -- pixels around the viewport, snapped outward to `gridPx` raster pixels, cut to its bounds
@@ -439,9 +511,8 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
         else [(s0, snapAt s0), (σ, snapAt σ), (σ, needed), (lo, snapAt lo), (lo, needed)]
       -- a raster at the op's own scale: its origin on whole target pixels (`snapRegion`, record
       -- section 11.8), so that the op of a layer whose matrix is a translation has a whole-number
-      -- translation. This holds for a layer with an opacity slot only (`movesOf` is true for it:
-      -- every paint target has a value) and for a moving layer at the matrix of the frame that
-      -- made its raster.
+      -- translation. This holds for a moving layer only at the matrix of the frame that made its
+      -- raster.
       let mk := fun ((scale, region0) : Float × WebHit.Bounds) =>
         let snapped := if (scale - σ).abs ≤ 1e-6 * σ then snapRegion op.matrix region0 else none
         let region := (snapped.map (·.1)).getD region0
@@ -450,7 +521,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
           | none => rasterSize (region.2.2.1 - region.1) (region.2.2.2 - region.2.1) scale
         ({ id := nextId, serial := input.serial, layer := op.layer,
            slice := op.start, step := step, scale := scale, exact := !moves, region := region,
-           width := rw + 2, height := rh + 2, grouped := false, name := name } : WebLayers.Raster)
+           width := rw + 2, height := rh + 2, grouped := false, name := name, reason := why } : WebLayers.Raster)
       let fits := fun (r : WebLayers.Raster) =>
         r.width ≤ input.maxDim && r.height ≤ input.maxDim && r.bytes ≤ capLayer
       let all := cands.map mk
@@ -490,7 +561,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
       rasterJson := rasterJson ++ [.object ([("id", .number (toString r.id)), ("serial", .number (toString r.serial)),
         ("width", .number (toString r.width)), ("height", .number (toString r.height)),
         ("dataSection", .number (toString k)), ("tilesSection", .number (toString (k+1))),
-        ("grouped", .bool r.grouped)] ++ cpuField)]
+        ("grouped", .bool r.grouped), ("reason", .string r.reason)] ++ cpuField)]
   let opsBytes := planned.foldl (fun b p =>
     opRecord b p.raster.id p.matrix p.opacity p.scissor p.raster.slice) (ByteArray.emptyWithCapacity (planned.size * 64))
   -- rasters of a hidden layer of this serial stay held (rule 4 of record section 10)
@@ -513,7 +584,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
     ",\"release\":" ++ (JSON.Json.array (release.map fun i => .number (toString i))).toString ++
     ",\"compositeSection\":" ++ num sections.size ++ ",\"compositeOps\":" ++ num planned.size ++
     ",\"compositeSame\":" ++ toString same ++ ",\"compositePolicy\":\"" ++ pol.name ++ "\"" ++ ",\"shaderVersion\":" ++ num shaderVersion ++ shaders ++ "}"
-  let st := {st with nextId, held := kept ++ made, lastFrame := some (opsBytes, input.width, input.height)}
+  let st := {st with nextId, held := kept ++ made, rest := restNext, lastFrame := some (opsBytes, input.width, input.height)}
   return (.composite (head, sections.push opsBytes), st)
 
 /-! ## Checks of `snapRegion` (record section 11.8)
@@ -565,5 +636,122 @@ private def whole (x : Float) : Bool := (x - x.round).abs ≤ 1e-9
 -- already on whole pixels: the region does not grow
 #guard (snapRegion ⟨1, 0, 0, 1, 0, 0⟩ (10, 20, 30, 40)).any fun (r, w, h) =>
   r == (10, 20, 30, 40) && w == 20 && h == 20
+
+/-! ## Checks of `movesOf` (record section 11.9)
+
+The root, layer 1 (`chip`, an opacity animation only) and layer 2 (`card`, a transform animation),
+with layer 3 (`label`) below `card`. `moving` is what `movingNames` gives for
+`WebPaint.transformMoving`: the names of the targets whose transform can change. -/
+
+private def movesTree : LayerTree :=
+  { layers := #[{id := {name := "root"}}, {id := {name := "chip"}}, {id := {name := "card"}},
+                {id := {name := "label"}, parent := 2}], leaves := #[] }
+
+-- an opacity animation only: not in `moving`, so the layer does not move
+#guard !movesOf movesTree ["card"] 1
+-- a transform animation in progress: the layer and the layers below it move
+#guard movesOf movesTree ["card"] 2 && movesOf movesTree ["card"] 3
+-- after the end of the transform animation (`transformMoving` gives no target): nothing moves
+#guard !movesOf movesTree [] 2 && !movesOf movesTree [] 3
+-- the root never moves
+#guard !movesOf movesTree ["root"] 0
+
+/-! ## Checks of `settles` and the `settle` raster (record section 11.10)
+
+One `g#f` with a rectangle, a paint target, in a 48 × 40 frame at device scale 1. Each run gives,
+for each frame, the reasons of the new rasters and whether every op is the identity scale with a
+whole-number translation (`unit`).
+
+Run A (translation only): frame 1 in motion at (10.3, 5.7) makes a raster (`new`, snapped: unit);
+frame 2 in motion at (10.55, 5.2) uses it with a fraction; the next 29 frames at rest (below
+`settleAfter`) make none; the 30th frame at rest makes one `settle` raster, unit; the next makes
+none.
+
+Run B (uniform scale 0.804, as the rain of the ident page at scale 3): in motion the raster is at
+the scale step 1, so its op has scale 0.804 (not unit); at rest, at the 30th frame, one `settle`
+raster at scale 0.804, whose op is unit.
+
+Run C: a layer that rests for 29 frames between two motions makes no raster. -/
+
+private def settleScene : Option Scene :=
+  (NativeSVG.parse ("<svg xmlns='http://www.w3.org/2000/svg' width='48' height='40'>" ++
+    "<g id='f'><rect x='5' y='6' width='20' height='10' fill='teal'/></g></svg>") 48 40).toOption.map
+    WebRenderSVG.fromScene
+
+private def settlePlan : WebPaint.Plan :=
+  {targets := ({} : Std.TreeMap Nat WebPaint.Target).insert 0 {node := 0, group := some "f", path := [], base := ""}}
+
+private def word32 (b : ByteArray) (i : Nat) : UInt32 :=
+  b[i]!.toUInt32 ||| (b[i+1]!.toUInt32 <<< 8) ||| (b[i+2]!.toUInt32 <<< 16) ||| (b[i+3]!.toUInt32 <<< 24)
+
+private def f32At (b : ByteArray) (i : Nat) : Float := (Float32.ofBits (word32 b i)).toFloat
+
+/-- Whether every op of the last frame is the identity scale with a whole-number translation. -/
+private def opsUnit (st : State) : Option Bool :=
+  match st.lastFrame with
+  | some (b, _, _) =>
+    let n := b.size / 64
+    if n == 0 then none else
+    some ((List.range n).all fun k =>
+      let o := 64 * k
+      (f32At b (o+8) - 1).abs ≤ 1e-6 && (f32At b (o+20) - 1).abs ≤ 1e-6 &&
+      f32At b (o+12) == 0 && f32At b (o+16) == 0 && whole (f32At b (o+24)) && whole (f32At b (o+28)))
+  | none => none
+
+/-- One frame of the check: the new state, the reasons of the new rasters, and `opsUnit`. -/
+private def settleFrame (st : State) (m : Transform) (moving : Bool) : Option (State × List String × Bool) := do
+  let scene ← settleScene
+  let input : Input := {
+    scene := scene
+    plan := settlePlan
+    values := ({} : Std.TreeMap Nat (Transform × Option Float)).insert 0 (m, none)
+    transformMoving := if moving then [0] else []
+    serial := 1
+    width := 48
+    height := 40
+    deviceScale := 1
+    hostHas := st.held.toList.map (·.id) }
+  match frameOf st input with
+  | (.composite _, st') =>
+    let fresh := st'.held.toList.filter fun r => !(st.held.any (·.id == r.id))
+    let unit ← opsUnit st'
+    some (st', fresh.map (·.reason), unit)
+  | (.fallback _, _) => none
+
+/-- The frames of a run, each a matrix and whether the layer moves. -/
+private def settleRun (frames : List (Transform × Bool)) : Option (List (List String × Bool)) := do
+  let mut st : State := {}
+  let mut out : List (List String × Bool) := []
+  for (m, moving) in frames do
+    let (st', reasons, unit) ← settleFrame st m moving
+    st := st'
+    out := out ++ [(reasons, unit)]
+  return out
+
+private def tA1 : Transform := ⟨1, 0, 0, 1, 10.3, 5.7⟩
+private def tA2 : Transform := ⟨1, 0, 0, 1, 10.55, 5.2⟩
+private def tB1 : Transform := ⟨0.804, 0, 0, 0.804, 10.3, 5.7⟩
+private def tB2 : Transform := ⟨0.804, 0, 0, 0.804, 10.55, 5.2⟩
+
+private def rests (m : Transform) (n : Nat) : List (Transform × Bool) := List.replicate n (m, false)
+private def none' (n : Nat) (unit : Bool) : List (List String × Bool) := List.replicate n ([], unit)
+
+-- run A: translation with a fraction; one `settle` raster at the 30th frame at rest
+#guard settleRun ([(tA1, true), (tA2, true)] ++ rests tA2 31) ==
+  some ([(["new"], true), ([], false)] ++ none' 29 false ++ [(["settle"], true), ([], true)])
+-- run B: uniform scale 0.804; in motion the op scales the texture and no raster is made; at rest
+-- one `settle` raster at the op's scale, whose op is unit
+#guard settleRun ([(tB1, true), (tB2, true)] ++ rests tB2 31) ==
+  some ([(["new"], false), ([], false)] ++ none' 29 false ++ [(["settle"], true), ([], true)])
+-- run C: 29 frames at rest between two motions: no raster after the first
+#guard (settleRun ([(tB1, true), (tB2, true)] ++ rests tB2 29 ++ [(tB2, true), (tB2, true)])).map (·.map (·.1)) ==
+  some ([["new"]] ++ List.replicate 32 [])
+-- `settles`: never for a layer in motion; for a fraction or a texture scale that is not 1 at rest;
+-- not for a raster whose op is already unit
+#guard !settles true {snapR with region := (0.3, 0, 10, 10), exact := false} snapM
+#guard settles false {snapR with region := (0.3, 0, 10, 10), exact := false} snapM
+#guard !settles false snapR snapM
+#guard settles false {snapR with scale := 4} snapM
+#guard rasterReasons.contains "settle" && settleAfter == 30
 
 end WebLayers

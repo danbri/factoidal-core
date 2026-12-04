@@ -1794,6 +1794,28 @@ mod layers_run {
     use serde_json::{Value, json};
     use std::collections::BTreeMap;
 
+    fn env(name: &str) -> Option<String> {
+        std::env::var(name).ok().filter(|v| !v.is_empty())
+    }
+
+    /// FOAFNAUT_LAYERS_TURN_LOG=N: one line for each script turn of N ms or more, with the
+    /// fields of the phone's `bubblepopTurn` line (instructions, stepsPerMs, clock, nextWake).
+    fn turn_log(kind: &str, begin: std::time::Instant, turn: &Value) {
+        let Some(limit) = env("FOAFNAUT_LAYERS_TURN_LOG").and_then(|v| v.parse::<f64>().ok()) else { return };
+        let ms = begin.elapsed().as_secs_f64() * 1000.0;
+        if ms < limit {
+            return;
+        }
+        let steps = turn["instructions"].as_f64();
+        println!("{}", json!({"layersTurn": kind, "ms": (ms * 10.0).round() / 10.0, "instructions": steps,
+            "stepsPerMs": steps.map(|s| (s / ms.max(1e-9)).round()), "clock": turn["clock"],
+            "nextWake": turn["nextWake"], "changed": turn["changed"], "error": turn["error"],
+            "ns": turn["ns"], "layouts": turn["layouts"], "layoutWhy": turn["layoutWhy"],
+            "wholeStyles": turn["wholeStyles"], "wholeWhy": turn["wholeWhy"], "partStyles": turn["partStyles"],
+            "tasks": turn["tasks"], "timers": turn["timers"], "jobs": turn["jobs"], "reads": turn["reads"],
+            "readOps": turn["readOps"], "commandCount": turn["commandCount"], "frames": turn["frames"]}));
+    }
+
     fn split(packet: &[u8]) -> Result<(Value, Vec<&[u8]>)> {
         let word = |at: usize| -> Result<usize> {
             Ok(u32::from_le_bytes(packet.get(at..at + 4).ok_or("short packet")?.try_into()?) as usize)
@@ -1947,8 +1969,17 @@ mod layers_run {
     impl<'e> Driver<'e> {
         fn start(engine: &'e Engine, html: &str, size: [u32; 2], zoom: u32) -> Result<Self> {
             let mut session = engine.session()?;
-            let start = session.call(html, &json!({"op": "scriptSession", "action": "start", "engine": "bubblepop",
-                "url": "about:blank", "width": size[0], "height": size[1], "zoomUnit": zoom}), size)?;
+            let mut request = json!({"op": "scriptSession", "action": "start", "engine": "bubblepop",
+                "url": "about:blank", "width": size[0], "height": size[1], "zoomUnit": zoom});
+            // FOAFNAUT_LAYERS_PERMIT_AUDIO=1: the start request of the iOS app's bundled page
+            // (`Risk.audioWithoutActivation`), so the page's AudioContext starts at load as on the phone
+            if env("FOAFNAUT_LAYERS_PERMIT_AUDIO").as_deref() == Some("1") {
+                eprintln!("warning: FOAFNAUT_LAYERS_PERMIT_AUDIO=1 sends dangerouslyPermitAudio: true");
+                request["dangerouslyPermitAudio"] = json!(true);
+            }
+            let begin = std::time::Instant::now();
+            let start = session.call(html, &request, size)?;
+            turn_log("start", begin, &start);
             Ok(Self { session, script: start["session"].clone(), commands: start.get("commands").cloned(),
                       animated: None, first: true, extra: json!({}) })
         }
@@ -1977,8 +2008,10 @@ mod layers_run {
         fn turn(&mut self, ms: u32, size: [u32; 2], zoom: u32) -> Result<()> {
             let full = self.first;
             self.first = false;
+            let begin = std::time::Instant::now();
             let turn = self.session.call("", &json!({"op": "scriptSession", "action": "presentation",
                 "session": self.script, "ms": ms, "zoomUnit": zoom, "full": full, "compositor": true}), size)?;
+            turn_log("presentation", begin, &turn);
             self.take(&turn, full);
             Ok(())
         }

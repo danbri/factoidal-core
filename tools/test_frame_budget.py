@@ -424,6 +424,74 @@ def _():
     assert fb.frame_class_name("layout") == "layout" and fb.frame_class_name(None) is None
 
 
+
+# ---------------------------------------------------------------------------------------------
+# Sound pages (issue 1387): two child runs, memory with sound less memory with no sound
+# ---------------------------------------------------------------------------------------------
+
+def child_run(peak_kb, sample_bytes, runs=1, by_id=0):
+    return {"rssAnonPeakKb": peak_kb, "runs": runs, "sampleBytes": sample_bytes, "byIdMsgs": by_id,
+            "underruns": 0, "firstSoundNs": 1_500_000_000, "batchMaxNs": 120_000_000}
+
+
+def sound_page(**budgets):
+    return {"name": "s", "sound": True, "audioBudgets": {k: {"max": v, "issue": URL} for k, v in budgets.items()}}
+
+
+@case("sound page: audioAnonMb is the peak with sound less the peak with no sound, in MB")
+def _():
+    metrics, reported, notrun = cli.audio_from_runs(child_run(126_874, 384_000, by_id=99), child_run(77_414, 0, runs=0))
+    assert metrics == {"audioSampleBytesSent": 384_000, "audioAnonMb": 48.3}, metrics
+    assert reported["byIdMsgs"] == 99 and reported["firstSoundMs"] == 1500.0 and not notrun
+
+
+@case("sound page: a run with sound that made no audio run gives NOT RUN, never a value of 0")
+def _():
+    metrics, _, notrun = cli.audio_from_runs(child_run(80_000, 0, runs=0), child_run(80_000, 0, runs=0))
+    assert metrics == {} and set(notrun) == set(cli.AUDIO_METRICS), (metrics, notrun)
+    lines, code = cli.audio_gate({"pages": {"s": {"metrics": metrics, "notRun": notrun}}},
+                                 [sound_page(audioAnonMb=60, audioSampleBytesSent=384000)])
+    assert code == 0 and all(l.startswith("NOT RUN") for l in lines), lines
+
+
+@case("sound page gate: an engine that sends each buffer again for each source FAILs both budgets")
+def _():
+    page = sound_page(audioAnonMb=60, audioSampleBytesSent=384000)
+    before, _, _ = cli.audio_from_runs(child_run(361_370, 99 * 384_000), child_run(83_763, 0, runs=0))
+    lines, code = cli.audio_gate({"pages": {"s": {"metrics": before}}}, [page])
+    assert code == 1 and [l.split()[0] for l in lines] == ["FAIL", "FAIL"], lines
+    # an engine from before the fix has no sampleBytes field: that metric is NOT RUN, memory FAILs
+    old, _, notrun = cli.audio_from_runs(child_run(361_370, None), child_run(83_763, None, runs=0))
+    lines, code = cli.audio_gate({"pages": {"s": {"metrics": old, "notRun": notrun}}}, [page])
+    assert code == 1 and [l.split()[0] for l in lines] == ["FAIL", "NOT"], lines
+    after, _, _ = cli.audio_from_runs(child_run(126_874, 384_000, by_id=99), child_run(77_414, 0, runs=0))
+    lines, code = cli.audio_gate({"pages": {"s": {"metrics": after}}}, [page])
+    assert code == 0 and [l.split()[0] for l in lines] == ["PASS", "PASS"], lines
+    assert URL in lines[0] and "(max 60)" in lines[0], lines
+
+
+@case("sound page: the session start takes the page's start fields; the run decides dangerouslyPermitAudio")
+def _():
+    page = {"start": {"instructionsPerMs": 5000, "dangerouslyPermitAudio": True}}
+    on = cli.audio_start_request(page, 1206, 2334, 300, True)
+    off = cli.audio_start_request(page, 1206, 2334, 300, False)
+    assert on["dangerouslyPermitAudio"] is True and "dangerouslyPermitAudio" not in off
+    assert on["instructionsPerMs"] == 5000 and on["width"] == 1206 and on["zoomUnit"] == 300
+
+
+@case("the committed sound page: budgets of issue 1387, 24 frames of 17 ms, scene gate skips it")
+def _():
+    pages = json.load(open(os.path.join(fb.REPO, "tools/frame-budget/pages.json")))
+    sound = [p for p in pages if p.get("sound")]
+    assert [p["name"] for p in sound] == ["ident-sound-memory"], sound
+    page = sound[0]
+    assert os.path.exists(os.path.join(fb.REPO, page["html"]))
+    assert (page["frames"], page["step"]) == (24, 17)
+    assert page["audioBudgets"]["audioAnonMb"]["max"] == 60
+    assert page["audioBudgets"]["audioSampleBytesSent"]["max"] == 384000
+    budgets = json.load(open(os.path.join(fb.REPO, "tools/frame-budget/budgets.json")))
+    assert "ident-sound-memory" not in budgets["pages"]
+
 if __name__ == "__main__":
     failed = [r for r in RESULTS if not r[0]]
     for ok, name, detail in RESULTS:

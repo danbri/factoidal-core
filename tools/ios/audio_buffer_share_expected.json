@@ -1,0 +1,12 @@
+{
+ "many": {
+  "samples": 12000,
+  "channels": 2,
+  "sha256": "9c1d565288078c2279843978836130710c72e70be4b4ebc1a7924ea0741a4091"
+ },
+ "bursts": {
+  "samples": 8000,
+  "channels": 1,
+  "sha256": "b98170b70a9cc7ffd3dee122c17a55712b6301ecef080284b7785f3e340d00c7"
+ }
+}

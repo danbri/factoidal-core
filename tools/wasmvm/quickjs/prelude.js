@@ -5781,15 +5781,60 @@
     // the-delaynode-interface/no-dezippering.html reads its ramp through such an array after the node started,
     // and acquire-the-content.html only needs the next getChannelData() to return the new copy.
     const detachData = b => { b.data = b.data.map(a => new Float32Array(a)); };
+    // One copy for each buffer content (issue 1387): a buffer gets an id and a content version; op 197 sends
+    // its samples once for each (context, id, version), and op 184 mode "3" names them at start().
+    // getChannelData() and copyToChannel() let the page change the samples, so the next send after one of them
+    // is a new version (a node that acquired the old one keeps it). Each context's table keeps at most 64
+    // buffers and 2^24 samples, the buffers put first removed first, never the one just put
+    // (Context.BufferTable in Lean); cs.bufTable applies the same rule, so it knows what the context has.
+    // Op 184 with the samples (mode "1") stays in Lean as the reference path.
+    // Invariant that makes `touched` enough: touched is false => the page holds no array of this buffer that
+    // was handed out after the last detachData. getChannelData() and copyToChannel() set touched; engine code
+    // that writes b.data of a buffer the page holds does so before that buffer's first send, or sets touched.
+    let nextBufferId = 1;
+    const TABLE_ENTRIES = 64, TABLE_SAMPLES = 16777216;
+    const ensureSent = (cs, b) => {
+      if (b.bid === undefined) { b.bid = nextBufferId++; b.ver = 0; b.touched = false; }
+      else if (b.touched) { b.ver++; b.touched = false; }
+      if (!cs.bufTable) cs.bufTable = { map: new Map(), samples: 0 };
+      const t = cs.bufTable, have = t.map.get(b.bid);
+      if (have !== undefined && have.ver === b.ver) return;
+      ask(197, [cs.id, b.bid, b.ver, b.numberOfChannels, b.length, f64(b.sampleRate), ...bufferData(b)], 'AudioBufferSourceNode.buffer');
+      if (have !== undefined) { t.map.delete(b.bid); t.samples -= have.n; }
+      const n = b.numberOfChannels * b.length;
+      t.map.set(b.bid, { ver: b.ver, n });
+      t.samples += n;
+      while ((t.map.size > TABLE_ENTRIES || t.samples > TABLE_SAMPLES) && t.map.size > 1) {
+        const first = t.map.keys().next().value;
+        t.samples -= t.map.get(first).n;
+        t.map.delete(first);
+      }
+      detachData(b);
+    };
+    // cs.bufTable is a hint: when op 184 mode "3" answers -29 (the context's table does not have this
+    // version), the page drops its entry, sends the samples again (op 197) and asks one more time; a second
+    // error is thrown. So a difference between the mirror and Context.BufferTable.trim cannot lose sound.
     const acquireContent = st => {
       const b = st.buffer;
       if (b === null) return;
-      ask(184, [st.cs.id, st.id, '1', b.numberOfChannels, b.length, f64(b.sampleRate), ...bufferData(b)], 'AudioBufferSourceNode.buffer');
-      detachData(b);
+      ensureSent(st.cs, b);
+      const args = [st.cs.id, st.id, '3', b.bid, b.ver];
+      const r = apiCall(184, args.map(String), 0, false);
+      if (typeof r !== 'number') return;
+      if (r !== -29) throw errOf(r, 'AudioBufferSourceNode.buffer');
+      const t = st.cs.bufTable, have = t.map.get(b.bid);
+      if (have !== undefined) { t.map.delete(b.bid); t.samples -= have.n; }
+      ensureSent(st.cs, b);
+      ask(184, args, 'AudioBufferSourceNode.buffer');
     };
     const setBufferOf = (st, b) => {
       if (b === null) ask(184, [st.cs.id, st.id, '', ''], 'AudioBufferSourceNode.buffer');
-      else if (st.startCalled) { ask(184, [st.cs.id, st.id, '', b.numberOfChannels, b.length, f64(b.sampleRate), ...bufferData(b)], 'AudioBufferSourceNode.buffer'); st.buffer = b; detachData(b); return; }
+      else if (st.startCalled) {
+        ask(184, [st.cs.id, st.id, '2', b.numberOfChannels, b.length, f64(b.sampleRate)], 'AudioBufferSourceNode.buffer');
+        st.buffer = b;
+        acquireContent(st);
+        return;
+      }
       else ask(184, [st.cs.id, st.id, '2', b.numberOfChannels, b.length, f64(b.sampleRate)], 'AudioBufferSourceNode.buffer');
       st.buffer = b;
     };
@@ -6319,6 +6364,7 @@
       'AudioBuffer.getChannelData': (s, a) => {
         const c = toUL(a[0]);
         if (c >= s.numberOfChannels) throw dom('IndexSizeError', "Failed to execute 'getChannelData' on 'AudioBuffer': channel index (" + c + ') exceeds number of channels (' + s.numberOfChannels + ')');
+        s.touched = true;
         return s.data[c];
       },
       'AudioBuffer.copyFromChannel': (s, a) => {
@@ -6332,6 +6378,7 @@
         const src = asF32(a[0], what), c = toUL(a[1]), off = a[2] === undefined ? 0 : toUL(a[2]);
         if (c >= s.numberOfChannels) throw dom('IndexSizeError', `${what}: channelNumber provided (${c}) is outside the range [0, ${s.numberOfChannels})`);
         if (off < s.length) s.data[c].set(src.subarray(0, Math.min(src.length, s.length - off)), off);
+        s.touched = true;
       },
       'AudioNode.connect': (s, a) => {
         const what = "Failed to execute 'connect' on 'AudioNode'";

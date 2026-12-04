@@ -151,6 +151,19 @@ Metrics, and the finding that each one catches. All are lower-is-better.
   16.7 ms, 11.1 ms and 8.3 ms (60, 90 and 120 Hz). The 1-minute load average is printed beside
   them, with a warning when it is above 1.0: read the times only when it is not.
 
+Sound pages (`"sound": true` in pages.json; issue 1387, https://github.com/danbri/factoidal-core/issues/1387):
+no scene metrics. The page runs two times, each in a child process, `frames` presentation turns and
+render calls of `step` ms, with the null audio sink (FOAFNAUT_AUDIO_SINK=null): once with
+`dangerouslyPermitAudio` (sound from load) and once without (no sound). Linux only.
+  audioSampleBytesSent  the bytes of buffer samples that the page sent to the sound engine through
+                        ops 184 and 197 (op `audioRuns`, field sampleBytes, summed over the runs).
+  audioAnonMb           the most anonymous resident memory (RssAnon of /proc/self/status, read
+                        after each frame) of the run with sound, less that of the run with no
+                        sound, in MB.
+  Reported, not gated: firstSoundMs (task start to the first sample that is not zero), batchMaxMs,
+  underruns of the null sink, byIdMsgs (starts that named a buffer by id).
+  Their budgets are in pages.json (`audioBudgets`: {metric: {max}}); `gate` checks them.
+
 Method limits. The scene metrics describe the data section that the engine writes, not the
 GPU. A frame that the GPU cannot draw in time is outside this tool: measure it on the device
 (docs/designissues/2026-12-03-bubblepopview-frame-path.md, section 7, plan item 4). The first 3
@@ -174,6 +187,135 @@ DEFAULT_WATCH = ["lean_cstr_to_nat", "lean::mpz::", "l_Float_ofScientific", "toT
                  "WebPaint_slotKey", "lean_byte_array_push"]
 
 
+AUDIO_METRICS = ("audioSampleBytesSent", "audioAnonMb")
+
+
+def rss_anon_kb():
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("RssAnon:"):
+                return int(line.split()[1])
+    except OSError:
+        return None
+    return None
+
+
+def audio_start_request(page, width, height, zoom, sound):
+    """The session start of one run of a sound page: the page's `start` fields, with
+    `dangerouslyPermitAudio` set by the run (sound from load) or removed (no sound)."""
+    start = {"op": "scriptSession", "action": "start", "engine": "bubblepop", "url": "about:blank",
+             "width": width, "height": height, "zoomUnit": zoom, "instructionsPerMs": 7000}
+    start.update(page.get("start", {}))
+    start.pop("dangerouslyPermitAudio", None)
+    if sound:
+        start["dangerouslyPermitAudio"] = True
+    return start
+
+
+def audio_child(lib_path, page_json, sound):
+    """One run of a sound page in this process; prints one JSON line."""
+    page = json.loads(page_json)
+    replay = fb.replay_module()
+    lib = replay.load(lib_path)
+    document = (fb.REPO / page["html"]).read_bytes()
+    pw, ph = (int(x) for x in page["points"].split("x"))
+    scale = page.get("scale", 1)
+    # the picture size and zoom of fb.run_page (the iOS host's request contract)
+    width, height = int(-(-pw * scale // 1)), int(-(-ph * scale // 1))
+    zoom = int(round(scale * 100))
+    step = page["step"]
+    session = lib.web_session_new()
+    start = audio_start_request(page, width, height, zoom, sound)
+    answer, _ = replay.query(lib, session, document, start, width, height)
+    answer = answer or {}
+    script, commands, clock = answer.get("session"), answer.get("commands"), answer.get("clock", 0) or 0
+    peak = rss_anon_kb() or 0
+    for index in range(page["frames"]):
+        if script is not None:
+            turn, _ = replay.query(lib, session, b"", {
+                "op": "scriptSession", "action": "presentation", "session": script,
+                "ms": step if index else 0, "full": index == 0, "zoomUnit": zoom, "compositor": True},
+                width, height)
+            turn = turn or {}
+            if isinstance(turn.get("commands"), list):
+                commands = turn["commands"]
+        request = {"cpu": False, "nativeAnimation": True, "animationTime": index * step, "checks": False,
+                   "zoomUnit": zoom, "timelineMs": index * step + clock}
+        if commands is not None:
+            request["commands"] = commands
+        replay.render(lib, session, document, request, width, height)
+        peak = max(peak, rss_anon_kb() or 0)
+    runs, _ = replay.query(lib, session, b"", {"op": "audioRuns"}, width, height)
+    items = (runs or {}).get("items", [])
+    total = lambda key: sum(int(i.get(key, 0) or 0) for i in items)
+    # an engine from before issue 1387 has no `sampleBytes` field: no value, not 0
+    counted = any("sampleBytes" in i for i in items)
+    out = {"rssAnonPeakKb": peak, "runs": len(items), "sampleBytes": total("sampleBytes") if counted else None,
+           "byIdMsgs": total("byIdMsgs"), "underruns": total("underruns"),
+           "firstSoundNs": min([int(i.get("firstSoundNs", 0) or 0) for i in items] or [0]),
+           "batchMaxNs": max([int(i.get("batchMaxNs", 0) or 0) for i in items] or [0])}
+    replay.query(lib, session, b"", {"op": "audioEnd"}, width, height)
+    print(json.dumps(out), flush=True)
+
+
+def audio_metrics(lib_path, page):
+    """The metrics of a sound page: two child processes (sound, no sound)."""
+    import os
+    import subprocess
+    env = dict(os.environ)
+    env["FOAFNAUT_AUDIO_SINK"] = "null"
+    runs = {}
+    for mode in ("sound", "nosound"):
+        cmd = [sys.executable, str(Path(__file__).resolve()), "audio-child", "--lib", str(lib_path),
+               "--page", json.dumps(page)] + (["--sound"] if mode == "sound" else [])
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=1800)
+        except subprocess.TimeoutExpired:
+            return {}, {}, {m: "the %s run took more than 1,800 s" % mode for m in AUDIO_METRICS}
+        lines = [l for l in proc.stdout.splitlines() if l.startswith("{")]
+        if proc.returncode != 0 or not lines:
+            return {}, {}, {m: "the %s run failed (exit %s)" % (mode, proc.returncode) for m in AUDIO_METRICS}
+        runs[mode] = json.loads(lines[-1])
+    return audio_from_runs(runs["sound"], runs["nosound"])
+
+
+def audio_from_runs(sound, quiet):
+    """(metrics, reported, notRun) from the child results of the run with sound and the run with
+    no sound."""
+    metrics = {"audioSampleBytesSent": sound["sampleBytes"],
+               "audioAnonMb": round((sound["rssAnonPeakKb"] - quiet["rssAnonPeakKb"]) / 1024.0, 1)}
+    notrun = {}
+    if sound["sampleBytes"] is None:
+        del metrics["audioSampleBytesSent"]
+        notrun["audioSampleBytesSent"] = "the engine's op audioRuns has no sampleBytes field (before issue 1387)"
+    reported = {"firstSoundMs": round(sound["firstSoundNs"] / 1e6, 1), "batchMaxMs": round(sound["batchMaxNs"] / 1e6, 1),
+                "underruns": sound["underruns"], "byIdMsgs": sound["byIdMsgs"], "audioRuns": sound["runs"],
+                "rssAnonSoundMb": round(sound["rssAnonPeakKb"] / 1024.0, 1),
+                "rssAnonQuietMb": round(quiet["rssAnonPeakKb"] / 1024.0, 1)}
+    if not sound["runs"]:
+        # no value to gate: a run with no sound engine would pass every budget with 0
+        return {}, reported, {m: "no audio run in the run with sound" for m in AUDIO_METRICS}
+    return metrics, reported, notrun
+
+
+def audio_gate(result, pages):
+    """Lines for the `audioBudgets` of the sound pages, and the exit code (1 on a FAIL)."""
+    lines, code = [], 0
+    for page in pages:
+        for metric, budget in (page.get("audioBudgets") or {}).items():
+            got = result["pages"].get(page["name"], {})
+            value = got.get("metrics", {}).get(metric)
+            if value is None:
+                lines.append("NOT RUN  %s  %s  (%s)" % (page["name"], metric, got.get("notRun", {}).get(metric, "no value")))
+                continue
+            ok = value <= budget["max"]
+            if not ok:
+                code = 1
+            lines.append("%s  %s  %s  %s  (max %s)  %s" % ("PASS" if ok else "FAIL", page["name"], metric, value,
+                                                           budget["max"], budget.get("issue", "")))
+    return lines, code
+
+
 def read_json(path):
     try:
         return json.loads(Path(path).read_text())
@@ -192,6 +334,11 @@ def measure(args):
               "instructions": bool(args.instructions)}
     for page in pages:
         print("page %s: %d frames of %d ms" % (page["name"], page["frames"], page["step"]), file=sys.stderr)
+        if page.get("sound"):
+            metrics, reported, notrun = audio_metrics(args.lib, page)
+            result["pages"][page["name"]] = {"metrics": metrics, "reported": reported, "notRun": notrun,
+                                             "frames": page["frames"], "sound": True}
+            continue
         metrics, reported, notrun, recording, info = fb.run_page(lib, page)
         if args.instructions and not page.get("profileFrames"):
             print("page %s: no profile window (profileFrames), no callgrind job" % page["name"], file=sys.stderr)
@@ -232,6 +379,9 @@ def print_reported(result):
     for name, page in result["pages"].items():
         parts = []
         for key, value in page["reported"].items():
+            if page.get("sound"):
+                parts.append("%s %s" % (key, value))
+                continue
             parts.append("%s %s ms" % (key, value) if key.startswith(("render", "turn")) else
                          "%s %s of %s frames" % (key, value, page.get("frames", "?")))
         print("  " + name + ": " + ", ".join(parts))
@@ -246,9 +396,15 @@ def print_reported(result):
 def gate(args):
     result = read_json(args.measured) if args.measured else measure(args)
     budgets = read_json(args.budgets)
-    lines, code = fb.evaluate(result, budgets, args.require_all)
+    scene = dict(result, pages={k: v for k, v in result["pages"].items() if not v.get("sound")})
+    lines, code = fb.evaluate(scene, budgets, args.require_all)
     for line in lines:
         print(fb.format_line(line))
+    audio_lines, audio_code = audio_gate(result, read_json(args.pages))
+    for line in audio_lines:
+        print(line)
+    if audio_code or (args.require_all and any(l.startswith("NOT RUN") for l in audio_lines)):
+        code = 1
     counts = {}
     for line in lines:
         counts[line[0]] = counts.get(line[0], 0) + 1
@@ -301,12 +457,21 @@ def main(argv=None):
             sp.add_argument("--require-all", action="store_true", help="a NOT RUN check fails the gate")
         if name == "ratchet":
             sp.add_argument("--write", action="store_true")
+    sp = sub.add_parser("audio-child")
+    sp.add_argument("--lib", required=True)
+    sp.add_argument("--page", required=True)
+    sp.add_argument("--sound", action="store_true")
     sp = sub.add_parser("compare")
     sp.add_argument("a")
     sp.add_argument("b")
     args = ap.parse_args(argv)
     if args.cmd in ("measure", "gate", "ratchet") and not args.lib and not getattr(args, "measured", None):
         ap.error("--lib is required")
+    if args.cmd == "audio-child":
+        audio_child(args.lib, args.page, args.sound)
+        sys.stdout.flush()
+        import os
+        os._exit(0)
     if args.cmd == "measure":
         print(json.dumps(measure(args), indent=1))
         return 0
