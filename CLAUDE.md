@@ -553,6 +553,12 @@ HACL\* secp256k1 signer for Ethereum needed approval: "Do it."
 - First instance: `L4Factoidal/Crypto/K256Native.lean` over HACL\*
   `Hacl_K256_ECDSA.c` (RFC 6979 nonce, low-S, recovery id), workflow
   `check-k256-ct.yml`. Record: `docs/designissues/2026-11-27-bignum-timing-and-aes.md`.
+- Owner, 2026-12-04, verbatim: "Option 1: gcc, refuse", to the question "Which fix for
+  the clang leak in the RSA private key operation (issue 1200)?"
+  (https://github.com/danbri/factoidal-core/issues/1200, clang x86-64 branch in HACL\*
+  `mod_exp_consttime`). HACL\* is compiled with gcc where it exists; a clang x86-64
+  build refuses RSA private-key operations. Rule: `skills/crypto-policy/SKILL.md`,
+  "Constant time is checked on compiled code, per compiler".
 
 [Independent SSZ design and proof boundary](docs/designissues/2026-11-23-independent-ethereum-ssz.md).
 

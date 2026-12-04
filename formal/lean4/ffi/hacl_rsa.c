@@ -36,6 +36,7 @@
  *   l4_hacl_rsa_public_op(n, e, s)  -> res[k] | empty
  *   l4_hacl_rsa_public_op_1024(n, e, s) -> res[128] | empty  (k = 128 only)
  *   l4_hacl_rsa_private_op(n, d, c) -> res[k] | empty
+ *     (always empty in a clang x86-64 build: l4_hacl_ct_policy.h, issue 1200)
  * The EMPTY ByteArray is a refusal, never a result:
  *   * k not 256, 384 or 512 bytes (2048, 3072 or 4096 bits);
  *   * s.size != k (c.size != k), or e (d) empty, or longer than k;
@@ -62,6 +63,7 @@
 
 #include "Hacl_Bignum64.h"
 #include "lib_memzero0.h"
+#include "l4_hacl_ct_policy.h"
 
 static lean_obj_res l4_rsa_empty(void) { return lean_alloc_sarray(1, 0, 0); }
 
@@ -147,6 +149,10 @@ LEAN_EXPORT lean_obj_res l4_hacl_rsa_public_op_1024(b_lean_obj_arg n_ba,
 LEAN_EXPORT lean_obj_res l4_hacl_rsa_private_op(b_lean_obj_arg n_ba,
                                                 b_lean_obj_arg d_ba,
                                                 b_lean_obj_arg c_ba) {
+  if (L4_HACL_BIGNUM_SECRET_REFUSED) {
+    l4_hacl_bignum_refusal_note("RSA private operation");
+    return l4_rsa_empty();
+  }
   size_t k = lean_sarray_size(n_ba);
   if (k != 256 && k != 384 && k != 512) return l4_rsa_empty();
   if (lean_sarray_size(c_ba) != k) return l4_rsa_empty();

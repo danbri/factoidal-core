@@ -14,6 +14,10 @@ on:
       - 'formal/lean4/L4Factoidal/Crypto/K256Native.lean'
       - 'formal/lean4/Harness/K256Probe.lean'
       - 'formal/lean4/ffi/hacl_k256.c'
+      - 'formal/lean4/ffi/hacl_rsa.c'
+      - 'formal/lean4/ffi/hacl_webcrypto.c'
+      - 'formal/lean4/ffi/l4_hacl_ct_policy.h'
+      - 'tools/hacl-cc.sh'
       - 'formal/lean4/lakefile.lean'
       - 'formal/lean4/lean-toolchain'
       - 'third_party/hacl/**'
@@ -25,6 +29,10 @@ on:
       - 'formal/lean4/L4Factoidal/Crypto/**'
       - 'formal/lean4/Harness/K256Probe.lean'
       - 'formal/lean4/ffi/hacl_k256.c'
+      - 'formal/lean4/ffi/hacl_rsa.c'
+      - 'formal/lean4/ffi/hacl_webcrypto.c'
+      - 'formal/lean4/ffi/l4_hacl_ct_policy.h'
+      - 'tools/hacl-cc.sh'
       - 'third_party/hacl/**'
       - 'tests/ct/**'
       - 'tools/secret-type-gate.py'
@@ -60,6 +68,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Valgrind
         run: sudo apt-get update && sudo apt-get install -y valgrind
+      - name: HACL* compiler choice is gcc on this host (issue 1200)
+        run: test "$(tools/hacl-cc.sh)" = gcc && test "$(CC=clang tools/hacl-cc.sh)" = gcc && test "$(L4_HACL_CC=clang tools/hacl-cc.sh)" = clang
       - name: Correctness (no Valgrind)
         run: tests/ct/run.sh 2>&1 | tee "$RUNNER_TEMP/ct-plain.log"
       - name: Memcheck, secret marked undefined, gcc -O2

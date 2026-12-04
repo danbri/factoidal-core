@@ -46,6 +46,7 @@
 #include "Hacl_Bignum64.h"
 #include "Hacl_RSAPSS.h"
 #include "lib_memzero0.h"
+#include "l4_hacl_ct_policy.h"
 #include <stdlib.h>
 
 /* The hash family at the boundary: 1 SHA-1, 2 SHA-256, 3 SHA-384, 4 SHA-512
@@ -302,6 +303,10 @@ static void l4w_free_bn(uint64_t *bn, size_t limbs) {
   if (bn) { Lib_Memzero0_memzero0(bn, (uint64_t)limbs * 8U); free(bn); }
 }
 static lean_obj_res l4w_modexp(b_lean_obj_arg n, b_lean_obj_arg ex, b_lean_obj_arg x, int secret) {
+  if (secret && L4_HACL_BIGNUM_SECRET_REFUSED) {
+    l4_hacl_bignum_refusal_note("RSA private operation");
+    return l4w_empty();
+  }
   size_t k = L4W_SIZE(n);
   if (!l4w_rsa_mod_ok(n) || L4W_SIZE(ex) == 0 || L4W_SIZE(ex) > k || L4W_SIZE(x) != k) return l4w_empty();
   size_t limbs = k / 8;
@@ -338,6 +343,10 @@ static int l4w_pss_alg(uint8_t alg) { return alg == 2 ? 1 : alg == 3 ? 2 : alg =
  * freed here. */
 LEAN_EXPORT lean_obj_res l4_web_hacl_rsapss_sign(uint8_t alg, b_lean_obj_arg n, b_lean_obj_arg e, b_lean_obj_arg d,
                                                 b_lean_obj_arg salt, b_lean_obj_arg msg) {
+  if (L4_HACL_BIGNUM_SECRET_REFUSED) {
+    l4_hacl_bignum_refusal_note("RSA-PSS signing");
+    return l4w_empty();
+  }
   int a = l4w_pss_alg(alg);
   size_t k = L4W_SIZE(n), dl = L4W_SIZE(d);
   if (a < 0 || !l4w_rsa_mod_ok(n) || L4W_SIZE(e) == 0 || L4W_SIZE(e) > k || dl == 0 || dl > k ||

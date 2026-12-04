@@ -182,3 +182,26 @@ measured. It is why layer 3 runs on compiled code, with each compiler that build
 `pipefail`, so the job was green although the clang step printed `FAIL ct_valgrind: 1 failures`.
 Found by reading the log, not from the status. Repair: the job's shell has `-euo pipefail`. Rule:
 a CI step that pipes into `tee` sets `pipefail` (`shell: bash` does; the default shell does not).
+
+## 9. Decision on issue 1200: gcc, and refusal under clang x86-64 (2026-12-04)
+
+Owner, verbatim: "Option 1: gcc, refuse" (compile HACL\* with gcc where it exists, and refuse RSA
+private-key operations in clang x86-64 builds).
+
+- **Policy in one place.** `formal/lean4/ffi/l4_hacl_ct_policy.h` defines
+  `L4_HACL_BIGNUM_SECRET_REFUSED` as 1 when the translation unit is compiled by clang for x86-64.
+- **Refusals.** `l4_hacl_rsa_private_op` (`ffi/hacl_rsa.c`; RSA-OAEP decryption, JWE, XML Signature
+  RSA signing) and `l4_web_hacl_rsa_private` and `l4_web_hacl_rsapss_sign` (`ffi/hacl_webcrypto.c`;
+  WebCrypto RSA-OAEP decryption, RSASSA-PKCS1-v1_5 and RSA-PSS signing) return the empty array, the
+  existing refusal, and write one line to standard error that names the issue. RSA public operations
+  are not changed: their inputs are public.
+- **Compiler choice.** `haclCompiler` in `formal/lean4/lakefile.lean` and `tools/hacl-cc.sh` (used by
+  `labs/demos/foafnaut/build-web-render.sh`) choose `$L4_HACL_CC`, else `gcc` when `gcc --version`
+  does not say clang, else `cc`. On Linux this is gcc, as before (`cc` was gcc). On macOS `gcc` is
+  Apple clang, so `cc` stays: arm64 builds have no refusal, x86-64 macOS builds refuse.
+- **Test tied to the policy.** `tests/ct/ct_valgrind.c` reads the same macro: where it refuses,
+  `mod_exp_consttime` must leak (expected failure; no leak fails the run as stale); where it allows,
+  a leak fails the run. CI also checks that `tools/hacl-cc.sh` gives gcc on the Ubuntu runner.
+
+Not covered: the refusal path is not run by a test (no CI job builds the Lean library with clang on
+x86-64); the wasm build (emcc, wasm32) is not checked by Valgrind; the Vale AES units still use `cc`.

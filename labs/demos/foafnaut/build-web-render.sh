@@ -369,13 +369,18 @@ if [ "$MODE" = --native ]; then
     fi
     OBJECTS+=("$object")
   done
+  # HACL* units and their shims: gcc where a real gcc exists (tools/hacl-cc.sh; issue 1200, clang
+  # x86-64 adds a branch on secret data in the bignum reduction; a clang x86-64 shim refuses RSA
+  # private-key operations, formal/lean4/ffi/l4_hacl_ct_policy.h).
+  HACL_CC="$("$ROOT/tools/hacl-cc.sh")"
+  printf 'NATIVE HACL* compiler: %s\n' "$HACL_CC"
   for source in "${HACL_SOURCES[@]}"; do
     object="$BUILD/obj-native/hacl_$(basename "$source" .c).o"
     printf 'NATIVE %s %s\n' "$(basename "$source" .c)" "$(date -u)"
     # -fPIC: these objects also go into the Linux shared library, and Hacl_RSAPSS.c and
     # Hacl_Hash_SHA3.c name `stderr` (KaRaMeL's error print), which a shared object must reach
     # through the GOT ("relocation R_X86_64_PC32 cannot be used against symbol 'stderr'").
-    compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} "${CC:-cc}" -O3 -DNDEBUG -fPIC -pthread -I "$HACL/include" -I "$TOOLCHAIN/include" -c "$source" -o "$object"
+    compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} "$HACL_CC" -O3 -DNDEBUG -fPIC -pthread -I "$HACL/include" -I "$TOOLCHAIN/include" -c "$source" -o "$object"
     OBJECTS+=("$object")
   done
   # The native test program's own object (not in OBJECTS: neither the engine nor the library holds it).
