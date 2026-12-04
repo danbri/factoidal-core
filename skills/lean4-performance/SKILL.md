@@ -778,7 +778,11 @@ section "Stage 1b", subsection "What failed on the way"):
   atomically. Callgrind counts a locked instruction as one, so the change was measured as +8%
   instructions on a loop and shipped; its CPU time was 1.9 times as long. Rules: a value read on
   a hot path does not come from a forced `Thunk.mk`; a change to how a hot object is made is
-  measured in CPU time as well as in instructions. Record:
+  measured in CPU time as well as in instructions. Lean 4.33.1 has no `lean_inc_ref_cold`: an
+  increment of a shared object is an inline locked instruction, so only user CPU time shows
+  it. Report beside it the calls of `lean_mark_mt` (with its inclusive instructions) and the
+  calls of `lean_dec_ref_cold` for one iteration of a loop that frees nothing (8 on `main`
+  8316f7f2d for the numeric loop, 0 with the repair; 2026-12-04, `docs/bubblepopjs-jit.md`). Record:
   [`docs/designissues/2026-11-30-register-machine-step-cost.md`](../../docs/designissues/2026-11-30-register-machine-step-cost.md)
   section 4.
 - **A value reachable from a global is MT too, with no task anywhere.** An
