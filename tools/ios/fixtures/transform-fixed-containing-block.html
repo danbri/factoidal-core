@@ -1,0 +1,13 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Transformed element as the containing block of a fixed box</title>
+<!-- Issue https://github.com/danbri/factoidal-core/issues/1418: an element with a `transform` other
+than `none` is the containing block of its `position: fixed` descendants (CSS Transforms 1 §2). The
+fixed box must be drawn at (100 + 10, 80 + 10) CSS px, inside the blue box, and the viewport corner
+must keep the page background. Expected failure in tools/ios/test_html_paint_slots.py. -->
+<style>
+html,body{margin:0;background:#f4efe6}
+.t{margin:80px 100px;width:160px;height:120px;background:#2f6db5;transform:translate(0px,0px)}
+.f{position:fixed;left:10px;top:10px;width:30px;height:30px;background:#c2453d}
+</style></head><body>
+<div class="t"><div class="f"></div></div>
+</body></html>

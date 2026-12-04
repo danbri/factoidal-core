@@ -46,6 +46,22 @@ def shapeTags : List String := ["path","rect","circle","ellipse","line","polylin
 comment in their place, so that the paths of the other elements stay. -/
 def animationTags : List String := ["animate","animateTransform","set","animateMotion","animateColor"]
 
+/-- Where an HTML paint slot was laid out (record `docs/designissues/2026-12-04-html-paint-slots.md`,
+section 5.1): its border box `(x, y, w, h)` and its `transform-origin` `(cx, cy)` in the coordinates
+of the parent of its scene group, and the transform from those coordinates to the coordinates of the
+laid boxes (`Laid.boxes`, device pixels): a positive scale and a translation (`htmlFrames` refuses
+any other). This is what a frame needs to make the matrix of a new value with no layout. -/
+structure SlotFrame where
+  node : Nat
+  x : Float
+  y : Float
+  w : Float
+  h : Float
+  cx : Float
+  cy : Float
+  toBoxes : Transform := identity
+  deriving Inhabited, Repr
+
 structure Target where
   node : Nat
   /-- The `id` of the scene group of a `g` or `text`; `none` for a shape or image. -/
@@ -59,6 +75,9 @@ structure Target where
   of its `svg` root, then its source path (`WebRender.placeSVG`, `WebRenderSVG.scopeOpacity`).
   None for a `text`, a shape or an image: the SVG reader puts their opacity on each primitive. -/
   scope : Option (List Nat) := none
+  /-- For an HTML paint slot (`htmlFrames`): its slot frame. The matrix of a frame is then the
+  value about the frame's origin (`slotMatrix`), not the value itself. None for an SVG target. -/
+  frame : Option SlotFrame := none
   deriving Inhabited
 
 inductive Kind where
@@ -90,6 +109,14 @@ structure Plan where
   entry writes the reason of the first in its layout reason (`unpaintableSlot:<reason>`). -/
   unpaintable : List (Nat × String) := []
   log : List String := []
+  /-- The HTML elements that the layout laid out as `transform` paint slots
+  (`Rendering.CSS.PositionStyle.slotGroup`, `WebDocument.layOutDOMIn`); `htmlFrames` makes their
+  targets after the layout. -/
+  htmlSlots : List Nat := []
+  /-- For each laid box (by index in `Laid.boxes`) in the subtree of an HTML paint slot target: the
+  slot targets of its ancestors and itself, innermost first (`htmlFrames`). A frame maps these boxes
+  (`mapBoxes`). -/
+  slotBoxes : Array (Nat × List Nat) := #[]
   deriving Inhabited
 
 def Plan.empty (p : Plan) : Bool := p.targets.isEmpty
@@ -118,10 +145,14 @@ structure Slots where
   /-- The `opacity` values of CSS animations and transitions that the compositor gives as
   numbers (`animatedOpacity`, `WebDocument.compositedFrame`); above `opacities`. -/
   alphas : Std.TreeMap Nat Float := {}
+  /-- The `transform` values of CSS animations and transitions of HTML elements that the
+  compositor gives as steps, because they have a percentage (`htmlTransformSteps`): an HTML slot
+  resolves them against its box (`slotMatrix`). Above `matrices`. -/
+  steps : Std.TreeMap Nat (List CSS.TransformStep) := {}
   deriving Inhabited
 
 def Slots.isEmpty (s : Slots) : Bool :=
-  s.transforms.isEmpty && s.opacities.isEmpty && s.matrices.isEmpty && s.alphas.isEmpty
+  s.transforms.isEmpty && s.opacities.isEmpty && s.matrices.isEmpty && s.alphas.isEmpty && s.steps.isEmpty
 
 private def attr (n : DOM.Node) (key : String) : Option String :=
   (n.attrs.find? fun a => a.ns.isNone && a.lname == key).map (·.value)
@@ -184,7 +215,7 @@ def svgRootOf (dom : DOM.Dom) (id : Nat) : Option Nat := Id.run do
 
 /-- An id that no page can hold: it starts with U+0001, which CSS can not select and
 an `href` of the page does not name (the layout's copy of the arena only). -/
-def reservedId (node : Nat) : String := "\x01paint" ++ toString node
+def reservedId (node : Nat) : String := Layout.slotGroupId node
 
 private def count (dom : DOM.Dom) (value : String) : Nat :=
   dom.nodes.foldl (fun c n => if n.type == .element && attr n "id" == some value then c+1 else c) 0
@@ -353,6 +384,224 @@ private def movingPlan (as : List Animation) : Plan := {animations := as.toArray
 #guard transformMoving {} default {matrices := ({} : Std.TreeMap Nat Transform).insert 4 identity} 0 [] == [4]
 #guard transformMoving {} default {} 0 [] (some [4]) == [4]
 
+/-! ### `transform` paint slots of HTML boxes
+
+Record `docs/designissues/2026-12-04-html-paint-slots.md`, sections 5.1 to 5.3. An HTML element with
+an animated `transform` is laid out with the identity (`[matrix(1,0,0,1,0,0)]`, not `none`: it is a
+containing block and a stacking context for every value of the animation, CSS Will Change 1 §2)
+and its scene group gets the id `Layout.slotGroupId` (`PositionStyle.slotGroup`). After the layout,
+`htmlFrames` reads where the group is (`SlotFrame`). A frame sets the group's matrix to the value
+about the box's `transform-origin` (`slotMatrix`): the matrix that the layout would give the box
+(`Layout.transformBlockResult`), with no layout. The boxes of the slot subtree are mapped for the
+hit test and the scroll extent (`mapBoxes`), as the layout maps them (`Result.transformed`: the
+bounding box under each transform, innermost first). -/
+
+/-- The matrix of the value `m` (in the coordinates of the box, before its origin) of the HTML slot
+of `f`: `m` about the origin, as `Layout.transformBlockResult` makes it. -/
+def slotMatrixOf (f : SlotFrame) (m : Transform) : Transform :=
+  CSS.BoxTransform.about .float m f.cx f.cy
+
+/-- The matrix of the HTML slot of `f` (node `id`) in a frame with `values`: steps
+(`Slots.steps`, resolved against the box size, as `CSS.BoxTransform.matrixOf`), else a matrix
+(`Slots.matrices`), else the text of a `transform` value (`Slots.transforms`); the identity when the
+frame has no value. -/
+def slotMatrix (f : SlotFrame) (values : Slots) (id : Nat) : Transform :=
+  match values.steps.get? id with
+  | some steps => slotMatrixOf f (CSS.BoxTransform.matrixOf steps f.w f.h)
+  | none =>
+    match values.matrices.get? id with
+    | some m => slotMatrixOf f m
+    | none =>
+      match values.transforms.get? id with
+      | some text => slotMatrixOf f ((NativeSVG.transformOf text).toOption.getD identity)
+      | none => identity
+
+/-- The matrices of the HTML slot targets of `plan` in a frame with `values`, by node, in the
+coordinates of the laid boxes: the slot matrix conjugated by the frame's `toBoxes`. -/
+def htmlBoxMatrices (plan : Plan) (values : Slots) : Std.TreeMap Nat Transform :=
+  plan.targets.foldl (fun out id t => match t.frame with
+    | some f =>
+      let a := f.toBoxes
+      -- `toBoxes` is a positive scale and a translation (`htmlFrames`): its inverse
+      let inv : Transform := ⟨1/a.a,0,0,1/a.d,-a.e/a.a,-a.f/a.d⟩
+      let m := slotMatrix f values id
+      out.insert id (Math.Affine2.compose .float a (Math.Affine2.compose .float m inv))
+    | none => out) {}
+
+/-- The laid boxes with each box of an HTML slot subtree (`Plan.slotBoxes`) mapped by the matrices
+of its slots, innermost first: its bounding box under each (`CSS.BoxTransform.bounds`), as
+`Result.transformed` maps the boxes of a transformed fragment. -/
+def mapBoxes (plan : Plan) (matrices : Std.TreeMap Nat Transform) (boxes : Array Layout.Box) : Array Layout.Box :=
+  plan.slotBoxes.foldl (fun out (i,chain) => match out[i]? with
+    | some b =>
+      let b := chain.foldl (fun (b : Layout.Box) n => match matrices.get? n with
+        | some m =>
+          let (x,y,w,h) := CSS.BoxTransform.bounds m b.x b.y b.width b.height
+          {b with x, y, width := w, height := h}
+        | none => b) b
+      out.set! i b
+    | none => out) boxes
+
+/-- The groups of the scene with an id of `wanted` (`Layout.slotGroupId`), each with the transform
+from the coordinates of its parent to the coordinates of the scene's root. A loop over a work list,
+not a recursion (the scene can be deep and large). -/
+def slotGroupsIn (tree : List Node) (wanted : Std.TreeMap String Nat) : Std.TreeMap Nat Transform := Id.run do
+  let mut work : List (Node × Transform) := tree.map (·,identity)
+  let mut out : Std.TreeMap Nat Transform := {}
+  for _ in [0:4194304] do
+    match work with
+    | [] => break
+    | (node,above) :: rest =>
+      work := rest
+      match node with
+      | .group id t children =>
+        if let some g := id then
+          if let some n := wanted.get? g then
+            if !out.contains n then out := out.insert n above
+        let inner := Math.Affine2.compose .float above t
+        work := children.map (·,inner) ++ work
+      | .clipped _ t _ children =>
+        let inner := Math.Affine2.compose .float above t
+        work := children.map (·,inner) ++ work
+      | .paint _ => pure ()
+  return out
+
+/-- The value of `transform` has no effect on element `n` (CSS Transforms 1, "transformable
+element"): a non-atomic inline box (`display: inline` that is not blockified: not an item of a flex
+or grid container, not floated, not absolutely positioned), `display: contents`, a table column or
+column group. -/
+def notTransformable (dom : DOM.Dom) (styles : Array CSS.Computed) (n : Nat) : Bool :=
+  match styles[n]? with
+  | none => false
+  | some s =>
+    let parentFlexGrid := match (dom.get n).parent with
+      | some p => match styles[p]? with
+        | some ps => ps.display.isFlex || ps.display.isGrid
+        | none => false
+      | none => false
+    s.pos.contents || s.display == .tableColumn || s.display == .tableColumnGroup ||
+      (s.display == .inline && !parentFlexGrid && s.pos.float == .none && !s.pos.isAbsolute)
+
+/-- Why HTML element `n` can not be a `transform` paint slot (record section 5.2), from the
+document and the cascade, before the layout: `tableInternal` (a table-internal box other than a
+column: the table layout does not transform it), `fixedDescendant` (a fixed-position descendant: the
+layout places it outside the element's group, issue
+https://github.com/danbri/factoidal-core/issues/1418), `stickyDescendant` (it or a descendant has
+`position: sticky`), `scrollContainerAncestor` (an ancestor other than the root element and `body`
+is a scroll container: stage 1 maps the scroll extent of the viewport only). `fixedUnder` and
+`stickyUnder` are the elements with such a descendant (`descendantMarks`).
+Says: the first reason in that order. Does not say: that the slot is drawn as the layout draws it
+(the picture compare does). -/
+def htmlSlotRefusal (dom : DOM.Dom) (styles : Array CSS.Computed) (fixedUnder stickyUnder : Std.TreeMap Nat Unit)
+    (n : Nat) : Option String := Id.run do
+  let some s := styles[n]? | return some "noBox"
+  if s.display.isTableInternal && s.display != .tableColumn && s.display != .tableColumnGroup then
+    return some "tableInternal"
+  if fixedUnder.contains n then return some "fixedDescendant"
+  if s.pos.position == .sticky || stickyUnder.contains n then return some "stickyDescendant"
+  let mut at_ := (dom.get n).parent
+  for _ in [:dom.size+1] do
+    let some k := at_ | break
+    let m := dom.get k
+    if m.type != .element then break
+    let root := m.parent.all fun p => (dom.get p).type != .element
+    if !root && m.lname != "body" then
+      if let some ks := styles[k]? then
+        if ks.pos.scrolls || (ks.clipOverflow && !ks.overflowClipOnly) then return some "scrollContainerAncestor"
+    at_ := m.parent
+  return none
+
+/-- The elements with a descendant (not itself) of position `fixed` (first) and `sticky` (second). -/
+def descendantMarks (dom : DOM.Dom) (styles : Array CSS.Computed) : Std.TreeMap Nat Unit × Std.TreeMap Nat Unit := Id.run do
+  let mut fixed : Std.TreeMap Nat Unit := {}
+  let mut sticky : Std.TreeMap Nat Unit := {}
+  for i in [:min dom.size styles.size] do
+    let p := styles[i]!.pos.position
+    if p != .fixed && p != .sticky then continue
+    let mut at_ := (dom.get i).parent
+    for _ in [:dom.size+1] do
+      let some k := at_ | break
+      if p == .fixed then fixed := fixed.insert k () else sticky := sticky.insert k ()
+      at_ := (dom.get k).parent
+  return (fixed,sticky)
+
+/-- The plan with the targets of its HTML slots (`Plan.htmlSlots`), after the layout: for each, the
+scene group with its id (`slotGroupsIn`) and its first laid box (its border box: `frameBox` and
+`framedAtomic` put it first) give its `SlotFrame`. A slot with no group and either no box (no box is
+made: `display: none`) or a box on which `transform` has no effect (`notTransformable`) needs no
+paint and is not a target. The others are refused, with the reason (`Plan.unpaintable`):
+`noSlotGroup` (a box but no group: the layout did not transform it), `transformedAncestor` (the
+group is under a transform other than a positive scale and a translation: the laid boxes are bounds,
+so the frame can not be read back from them), `noSlotBox` (a group but no box). `tree` and `boxes`
+are those of the laid page (device pixels); `styles` are its cascade. Also the slot chain of each
+box in a slot subtree (`Plan.slotBoxes`). -/
+def htmlFrames (plan : Plan) (dom : DOM.Dom) (styles : Array CSS.Computed) (tree : List Node)
+    (boxes : Array Layout.Box) : Plan := Id.run do
+  if plan.htmlSlots.isEmpty then return plan
+  let slotSet : Std.TreeMap Nat Unit := plan.htmlSlots.foldl (fun m n => m.insert n ()) {}
+  let wanted : Std.TreeMap String Nat := plan.htmlSlots.foldl (fun m n => m.insert (Layout.slotGroupId n) n) {}
+  let found := slotGroupsIn tree wanted
+  let mut first : Std.TreeMap Nat Layout.Box := {}
+  for b in boxes do
+    if slotSet.contains b.source && !first.contains b.source then first := first.insert b.source b
+  let mut out : Plan := {plan with htmlSlots := []}
+  let mut framed : Std.TreeMap Nat Unit := {}
+  for n in plan.htmlSlots do
+    match found.get? n with
+    | none =>
+      if !first.contains n || notTransformable dom styles n then continue
+      out := {out with unpaintable := (n,"noSlotGroup") :: out.unpaintable}
+    | some a =>
+      if !(a.b == 0 && a.c == 0 && a.a > 0 && a.d > 0) then
+        out := {out with unpaintable := (n,"transformedAncestor") :: out.unpaintable}
+        continue
+      let some b := first.get? n
+        | out := {out with unpaintable := (n,"noSlotBox") :: out.unpaintable}
+          continue
+      let x := (b.x - a.e) / a.a
+      let y := (b.y - a.f) / a.d
+      let w := b.width / a.a
+      let h := b.height / a.d
+      let (ox,ofWidth,oy,ofHeight) := ((styles[n]?).map (·.pos.transformOrigin)).getD (0,0.5,0,0.5)
+      let f : SlotFrame := {node := n, x, y, w, h, cx := x+ox+ofWidth*w, cy := y+oy+ofHeight*h, toBoxes := a}
+      let target : Target := {node := n, group := some (Layout.slotGroupId n), path := [], base := "", frame := some f}
+      out := {out with targets := out.targets.insert n target}
+      framed := framed.insert n ()
+  if framed.isEmpty then return out
+  let mut chains : Array (Nat × List Nat) := #[]
+  let mut i := 0
+  for b in boxes do
+    let mut chain : List Nat := []
+    let mut at_ := if b.source < dom.size then some b.source else none
+    for _ in [:dom.size+1] do
+      let some k := at_ | break
+      if framed.contains k then chain := chain ++ [k]
+      at_ := (dom.get k).parent
+    if !chain.isEmpty then chains := chains.push (i,chain)
+    i := i + 1
+  return {out with slotBoxes := chains}
+
+/-- The frame of a 50 × 20 box at (100, 40) with `transform-origin` at its centre (the initial
+value), for the tests below. -/
+private def slotTestFrame : SlotFrame := {node := 7, x := 100, y := 40, w := 50, h := 20, cx := 125, cy := 50}
+private def nearTransform (p q : Transform) : Bool :=
+  let near := fun (u v : Float) => Float.abs (u - v) < 1e-9
+  near p.a q.a && near p.b q.b && near p.c q.c && near p.d q.d && near p.e q.e && near p.f q.f
+-- `translate(10%, 2px)`: 10% of the box's width, as `Layout.transformBlockResult` resolves it
+#guard nearTransform (slotMatrix slotTestFrame
+  {steps := ({} : Std.TreeMap Nat (List CSS.TransformStep)).insert 7 [.translate 0 0.1 2 0]} 7)
+  ⟨1,0,0,1,5,2⟩
+-- a quarter turn about the centre of the box (125, 50)
+#guard nearTransform (slotMatrix slotTestFrame
+  {steps := ({} : Std.TreeMap Nat (List CSS.TransformStep)).insert 7 [.matrix 0 1 (-1) 0 0 0]} 7)
+  ⟨0,1,-1,0,175,-75⟩
+-- no value in the frame: the identity, as the layout path lays the slot out
+#guard nearTransform (slotMatrix slotTestFrame {} 7) identity
+-- the bounding box of a box under a quarter turn about its centre
+#guard (mapBoxes {slotBoxes := #[(0,[7])]} (({} : Std.TreeMap Nat Transform).insert 7 ⟨0,1,-1,0,175,-75⟩)
+  #[{source := 7, x := 100, y := 40, width := 50, height := 20}]).map (fun b => (b.x,b.y,b.width,b.height)) ==
+  #[(115,25,20,50)]
+
 /-- What the elements of the plan are at time `now`: their transforms and opacities, and
 whether an animation runs or will begin by the clock (the host then draws the next
 frame). `values` are the script values of `transform` and `opacity` slots. -/
@@ -363,9 +612,12 @@ def state (plan : Plan) (dom : DOM.Dom) (values : Slots) (now : Nat) (clicks : L
     let opacity := match values.alphas.get? id with
       | some a => some a
       | none => (values.opacities.get? id).map fun v => max 0 (min 1 ((CSS.number v).toOption.getD 1))
-    let m := match values.matrices.get? id with
-      | some m => m
-      | none => (NativeSVG.transformOf ((values.transforms.get? id).getD t.base)).toOption.getD identity
+    let m := match t.frame with
+      | some f => slotMatrix f values id
+      | none =>
+        match values.matrices.get? id with
+        | some m => m
+        | none => (NativeSVG.transformOf ((values.transforms.get? id).getD t.base)).toOption.getD identity
     out := out.insert id (m,opacity)
   let mut running := false
   for a in plan.animations do
@@ -629,6 +881,35 @@ def animatedTransformAffine (v : Animation.Value) : Option Transform :=
       let t : Transform := ⟨m.at 0 0, m.at 0 1, m.at 1 0, m.at 1 1, m.at 3 0, m.at 3 1⟩
       if t.a.isFinite && t.b.isFinite && t.c.isFinite && t.d.isFinite && t.e.isFinite && t.f.isFinite
       then some t else none
+
+/-- Why a `transform` value of an HTML element is not painted as a slot (record section 5.2), or
+`none` when it is: `transform3d` (a function of CSS Transforms 2: `translate3d`, `rotateX`,
+`perspective`, ...), `unresolvedLength` (a length that the slot frame does not resolve: `em`,
+`rem`, a viewport or font unit, `var()`, `env()`, `calc()`), `unsupportedValue` (another token).
+Numbers, `px`, `%` and angles are painted (`%` against the box, `slotMatrix`). -/
+def htmlValueRefusal (v : Animation.Value) : Option String :=
+  let threeD := ["translate3d","translatez","scale3d","scalez","rotate3d","rotatex","rotatey","rotatez",
+    "perspective","matrix3d"]
+  if v.any (fun t => match t with | .op name => threeD.contains name | _ => false) then some "transform3d"
+  else if v.any (fun t => match t with
+      | .op name => ["var","env","calc","min","max","clamp"].contains name
+      | .dim _ u => !(absoluteUnits.contains u || u == "%")
+      | .lp _ _ => true
+      | _ => false) then some "unresolvedLength"
+  else if v.all (fun t => match t with
+      | .num _ | .close | .comma | .dim _ _ => true
+      | .op name => cssTransformFunctions.contains name
+      | .ident i => i == "none"
+      | _ => false) then none
+  else some "unsupportedValue"
+
+#guard htmlValueRefusal (Animation.Value.parse "translate(10%, 2px) rotate(30deg)") == none
+#guard htmlValueRefusal (Animation.Value.parse "none") == none
+#guard htmlValueRefusal (Animation.Value.parse "translate3d(1px, 2px, 3px)") == some "transform3d"
+#guard htmlValueRefusal (Animation.Value.parse "rotateX(10deg)") == some "transform3d"
+#guard htmlValueRefusal (Animation.Value.parse "translate(var(--x), 0px)") == some "unresolvedLength"
+#guard htmlValueRefusal (Animation.Value.parse "translate(2em, 0px)") == some "unresolvedLength"
+#guard htmlValueRefusal (Animation.Value.parse "translate(calc(10% + 2px), 0px)") == some "unresolvedLength"
 
 private def animatedTransformItem (j : JSON.Json) : Option (Nat × String × Bool) := match j with
   | .array [.number n, .string "transform", .string v, .bool t] => n.toNat?.map (·,v,t)

@@ -211,6 +211,12 @@ def main():
     ap.add_argument("--stats", action="store_true",
                     help="send stats:true with each render call and write the answer's frameClass and "
                          "layoutWhy (WebDocument.renderWhy: why the call laid out) in the frame line")
+    ap.add_argument("--request-extra",
+                    help="a JSON object of more fields for each render request, the --pixels request "
+                         "included (for example {\"htmlPaintSlots\":false}: the layout path of the "
+                         "HTML paint slots, tools/ios/test_html_paint_slots.py)")
+    ap.add_argument("--pixel-frames",
+                    help="with --pixels: write only these frames (N,N,...), not every frame")
     ap.add_argument("--frame-work", action="store_true",
                     help="sort each render call into layout, paint or same by the engine's frameWork "
                          "counts of that call, with its CPU time and the properties that changed (see above)")
@@ -222,6 +228,8 @@ def main():
     if not args.lib or not args.html:
         ap.error("--lib and --html are required")
 
+    request_extra = json.loads(args.request_extra) if args.request_extra else {}
+    pixel_frames = {int(x) for x in args.pixel_frames.split(",")} if args.pixel_frames else None
     lib = load(args.lib)
     session = lib.web_session_new()
     if not session:
@@ -367,6 +375,8 @@ def main():
             request["commands"] = commands
         if args.compositor == "yes" and script_session is not None:
             request["timelineMs"] = timeline
+        if args.request_extra:
+            request.update(request_extra)
         if animation_zoom:
             request["screenZoomUnit"] = screen_zoom
             request["animationZoomUnit"] = animation_zoom
@@ -392,7 +402,7 @@ def main():
         if turn_request is not None:
             entry["turn"] = turn_request
         recorded.append(entry)
-        if args.pixels:
+        if args.pixels and (pixel_frames is None or index in pixel_frames):
             import os
             os.makedirs(args.pixels, exist_ok=True)
             head, raw, _ = render_raw(lib, session, document, dict(request, cpu=True), width, height)

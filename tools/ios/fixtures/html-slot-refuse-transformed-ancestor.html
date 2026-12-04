@@ -1,0 +1,13 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>HTML transform slot refused: rotated ancestor</title>
+<!-- Refusal `transformedAncestor` of the HTML paint slots
+(docs/designissues/2026-12-04-html-paint-slots.md, section 5.2): an animated `transform` on an element
+whose ancestor has a rotation. The layout path draws it, as before. -->
+<style>
+html,body{margin:0;background:#f4efe6}
+.r{margin:60px;width:220px;height:140px;background:#e8e0d0;transform:rotate(8deg)}
+.m{margin:20px;width:100px;height:60px;background:#2f6db5;animation:nudge 1s linear infinite alternate}
+@keyframes nudge{from{transform:translate(0px,0px)}to{transform:translate(60px,30px)}}
+</style></head><body>
+<div class="r"><div class="m"></div></div>
+</body></html>

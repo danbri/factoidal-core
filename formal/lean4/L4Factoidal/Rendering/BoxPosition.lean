@@ -236,6 +236,10 @@ structure PositionStyle where
   /-- `transform-origin`: `(x, ofWidth, y, ofHeight)`, lengths and fractions of the border
   box; its centre by default. -/
   transformOrigin : Float × Float × Float × Float := (0,0.5,0,0.5)
+  /-- The box is an HTML paint slot (`Layout.slotGroupId`): a frame paints the value of its animated
+  `transform` on its group, with no layout. The layout gives the group its id; nothing else
+  changes. Not in `same`: the layout key does not hold it. -/
+  slotGroup : Bool := false
   /-- `display: contents` (CSS Display 3 §2.5): the element makes no box, and its children
   are laid out as children of its parent. Set by the cascade with `display`. -/
   contents : Bool := false

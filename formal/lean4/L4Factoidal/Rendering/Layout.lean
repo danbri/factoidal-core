@@ -2322,16 +2322,21 @@ private def append (a b : Result) : Result :=
    pending := a.pending ++ b.pending, baseline := a.baseline <|> b.baseline,
    lastBaseline := b.lastBaseline <|> a.lastBaseline, work := a.work+b.work, rough := a.rough || b.rough}
 
-private def transformInlineBorderBox (s : Computed) (x y w h : Float) (r : Result) : Result :=
+/-- The id of the group of a transformed box of element `id`: `slotGroupId id` for an HTML paint
+slot (`PositionStyle.slotGroup`), none otherwise. -/
+def transformGroupId (id : Nat) (s : Computed) : Option String :=
+  if s.pos.slotGroup then some (slotGroupId id) else none
+
+private def transformInlineBorderBox (id : Nat) (s : Computed) (x y w h : Float) (r : Result) : Result :=
   if s.pos.transform.isEmpty then r else
     let (ox,ofWidth,oy,ofHeight) := s.pos.transformOrigin
     let t := CSS.BoxTransform.about .float (CSS.BoxTransform.matrixOf s.pos.transform w h)
       (x+ox+ofWidth*w) (y+oy+ofHeight*h)
-    {r.transformed t with inlineFlowRight := some (inlineRight r)}
+    {r.transformed t (transformGroupId id s) with inlineFlowRight := some (inlineRight r)}
 
 /-- Applying the inline-block's transform preserves the right edge used for sizing. -/
-theorem transformInlineBorderBox_inlineRight (s : Computed) (x y w h : Float) (r : Result) :
-    inlineRight (transformInlineBorderBox s x y w h r) = inlineRight r := by
+theorem transformInlineBorderBox_inlineRight (id : Nat) (s : Computed) (x y w h : Float) (r : Result) :
+    inlineRight (transformInlineBorderBox id s x y w h r) = inlineRight r := by
   unfold transformInlineBorderBox
   split <;> rfl
 
@@ -2345,7 +2350,7 @@ def framedAtomic (id : Nat) (s : Computed) (w h : Float) (inner : Result) : Inli
       boxes := #[box] ++ inner.boxes
       inlineFlowRight := inner.inlineFlowRight.map (fun x => max x (box.x+box.width))}
   .atomic id s (m.left+w+m.right) (m.top+h+m.bottom)
-    (transformInlineBorderBox s m.left m.top w h framed)
+    (transformInlineBorderBox id s m.left m.top w h framed)
 
 /-- With an empty transform, framing retains the border box and the child's geometry. -/
 theorem framedAtomic_preserves (id : Nat) (s : Computed) (w h : Float) (inner : Result)
@@ -3117,11 +3122,11 @@ def absoluteContainer (dom : Dom) (styles : Array Computed) (id : Nat) : Compute
 
 /-- Apply the CSS transform about its origin in the border box, after layout has
 computed that box's untransformed geometry. -/
-private def transformBlockResult (s : Computed) (x y w h : Float) (r : Result) : Result :=
+private def transformBlockResult (id : Nat) (s : Computed) (x y w h : Float) (r : Result) : Result :=
   if s.pos.transform.isEmpty then r else
   let (ox,ofWidth,oy,ofHeight) := s.pos.transformOrigin
   r.transformed (CSS.BoxTransform.about .float (CSS.BoxTransform.matrixOf s.pos.transform w h)
-    (x+ox+ofWidth*w) (y+oy+ofHeight*h))
+    (x+ox+ofWidth*w) (y+oy+ofHeight*h)) (transformGroupId id s)
 
 /-- Block children stack vertically, and adjacent inline children share an
 anonymous inline formatting context. Width/height use the CSS content box.
@@ -3705,7 +3710,7 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
         let bx := x+dx+margin.left
         let bw := ow-margin.left-margin.right
         let bh := oh-margin.top-margin.bottom
-        transformBlockResult s bx outerY bw bh
+        transformBlockResult id s bx outerY bw bh
           {nodes := #[.group none (translate (x+dx) y) nodes],
            boxes := #[⟨id,bx,outerY,bw,bh⟩],height := oh,marginBottom := margin.bottom}
       -- The style a replaced element is sized with: its own, or the imposed content box.
@@ -3851,7 +3856,7 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
       let framed := {framed with height := marginTop+height+edgesY+marginBottom, marginBottom}
       -- CSS Transforms 1 §6: the box is laid out as if it had no transform; what is drawn
       -- of it is transformed about its `transform-origin`, a point of its border box.
-      let framed := transformBlockResult s outerX outerY (width+edgesX) (height+edgesY) framed
+      let framed := transformBlockResult id s outerX outerY (width+edgesX) (height+edgesY) framed
       -- CSS 2.1 §9.4.3: a relatively positioned box is moved from where it was laid out; the
       -- flow after it is as if it had not moved. `left` wins over `right`, `top` over `bottom`.
       if s.pos.position == .relative then

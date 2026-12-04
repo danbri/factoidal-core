@@ -435,6 +435,12 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
     else capPage0
   let mut reasons : List String := []
   if lt.layers.size ≤ 1 then reasons := reasons ++ ["no-layers"]
+  -- an HTML paint slot moves a group that is not a layer (record
+  -- docs/designissues/2026-12-04-html-paint-slots.md, stage 3): the kept layer tree would keep its
+  -- old matrix, so the frame is today's packet. A page whose only targets are HTML slots has no
+  -- layer: `no-layers` alone, as before the slots.
+  if lt.layers.size > 1 && input.plan.targets.any (fun _ t => t.frame.isSome) then
+    reasons := reasons ++ ["html-slot"]
   if input.marks then reasons := reasons ++ ["marks"]
   -- a new layout serial is not a fallback (record section 8.2): its rasters are found again by
   -- the bytes of their sub-scenes

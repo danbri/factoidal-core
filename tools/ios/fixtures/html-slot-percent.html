@@ -1,0 +1,17 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>HTML transform paint slot with percentages</title>
+<!-- HTML paint slots (docs/designissues/2026-12-04-html-paint-slots.md, stage 1b): a CSS animation
+of `transform` with percentages and a rotation on an HTML box with text and a child box, with a
+`transform-origin` that is not the centre. The frame resolves the percentages against the box
+(`WebPaint.slotMatrix`); the picture must equal that of the layout path
+(tools/ios/test_html_paint_slots.py). -->
+<style>
+html,body{margin:0;background:#f4efe6}
+.card{margin:60px 40px;width:160px;height:90px;padding:8px;background:#2f6db5;color:#fff;
+  font:16px sans-serif;transform-origin:20% 30%;animation:drift 1s linear infinite alternate}
+.dot{width:30px;height:30px;margin-top:6px;background:#e8a33d}
+@keyframes drift{from{transform:translate(0%,0%) rotate(0deg)}to{transform:translate(50%,20%) rotate(30deg)}}
+</style></head><body>
+<div class="card">moving card<div class="dot"></div></div>
+<p style="font:16px sans-serif;margin:0 40px">text below the card</p>
+</body></html>

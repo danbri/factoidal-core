@@ -1,0 +1,13 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>HTML transform slot refused: scroll container ancestor</title>
+<!-- Refusal `scrollContainerAncestor` of the HTML paint slots
+(docs/designissues/2026-12-04-html-paint-slots.md, section 5.2): an animated `transform` on an element
+inside a scroll container other than the viewport. The layout path draws it, as before. -->
+<style>
+html,body{margin:0;background:#f4efe6}
+.scroller{margin:40px;width:240px;height:160px;overflow:auto;background:#e8e0d0}
+.m{margin:20px;width:100px;height:60px;background:#2f6db5;animation:nudge 1s linear infinite alternate}
+@keyframes nudge{from{transform:translate(0px,0px)}to{transform:translate(60px,30px)}}
+</style></head><body>
+<div class="scroller"><div class="m"></div><div style="height:300px"></div></div>
+</body></html>

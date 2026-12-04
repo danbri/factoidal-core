@@ -39,6 +39,9 @@ structure Index where
 
 def index (plan : WebPaint.Plan) (values : Std.TreeMap Nat (Transform × Option Float)) : Index :=
   plan.targets.foldl (fun ix node t =>
+    -- an HTML paint slot (`Target.frame`) is not a layer: stage 3 of
+    -- docs/designissues/2026-12-04-html-paint-slots.md (`WebLayers.frameOf` falls back)
+    if t.frame.isSome then ix else
     let id := layerIdOf t
     let ix := match t.group with
       | some g => {ix with groups := ix.groups.insert g id}

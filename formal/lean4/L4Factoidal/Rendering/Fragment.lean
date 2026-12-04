@@ -142,13 +142,22 @@ def Result.shift (dx dy : Float) (r : Result) : Result :=
           grid := r.grid.map fun g => {g with x := g.x+dx, y := g.y+dy},
           baseline := r.baseline.map (·+dy), lastBaseline := r.lastBaseline.map (·+dy)}
 
+/-- The id of the scene group of an HTML paint slot of element `node` (a box whose animated
+`transform` a frame paints with no layout: `PositionStyle.slotGroup`), and of the group of an SVG
+paint target with no `id` of its own (`WebPaint.reservedId`). It starts with U+0001, which CSS can
+not select and an `href` of the page does not name. -/
+def slotGroupId (node : Nat) : String := "\x01paint" ++ toString node
+
 /-- A fragment under the transform `t` (CSS Transforms 1 §6): its paint in a group with
 the transform; its boxes as the bounding boxes of where they are drawn, so that a point
 on the picture is a point in the box; its glyphs and pending boxes moved with it. The
-fragment's height and floats are as laid out: a transform does not change the flow. -/
-def Result.transformed (t : Transform) (r : Result) : Result :=
+fragment's height and floats are as laid out: a transform does not change the flow.
+`id` names the group (`slotGroupId` for an HTML paint slot); it changes no pixel. A fragment with
+no paint gets no group, unless it has an id: a frame finds the group of a slot by its id, also when
+it draws nothing (an empty group draws nothing). -/
+def Result.transformed (t : Transform) (r : Result) (id : Option String := none) : Result :=
   let point := fun (x y : Float) => Math.Affine2.applyPoint .float t x y
-  {r with nodes := if r.nodes.isEmpty then #[] else #[.group none t r.nodes.toList],
+  {r with nodes := if r.nodes.isEmpty && id.isNone then #[] else #[.group id t r.nodes.toList],
           boxes := r.boxes.map fun b =>
             let (x,y,w,h) := CSS.BoxTransform.bounds t b.x b.y b.width b.height
             {b with x, y, width := w, height := h},
@@ -159,15 +168,27 @@ def Result.transformed (t : Transform) (r : Result) : Result :=
             let (x,y) := point p.x p.y
             {p with x, y}}
 
-/-- Says: a transform keeps the work, the height and the floats of a fragment. -/
-theorem Result.transformed_flow (t : Transform) (r : Result) :
-    (r.transformed t).work = r.work ∧ (r.transformed t).height = r.height ∧ (r.transformed t).floats = r.floats :=
+/-- Says: a transform keeps the work, the height and the floats of a fragment, with or without
+a group id. -/
+theorem Result.transformed_flow (t : Transform) (r : Result) (id : Option String := none) :
+    (r.transformed t id).work = r.work ∧ (r.transformed t id).height = r.height ∧
+      (r.transformed t id).floats = r.floats :=
   ⟨rfl, rfl, rfl⟩
 
 /-- Says: a transform keeps the boxes one for one, with their nodes. -/
-theorem Result.transformed_sources (t : Transform) (r : Result) :
-    (r.transformed t).boxes.map (·.source) = r.boxes.map (·.source) := by
+theorem Result.transformed_sources (t : Transform) (r : Result) (id : Option String := none) :
+    (r.transformed t id).boxes.map (·.source) = r.boxes.map (·.source) := by
   simp [Result.transformed, Array.map_map, Function.comp_def]
+
+/-- Says: the id of the group changes nothing of a transformed fragment but the id of its group:
+its boxes, glyph runs, pending boxes, height and floats are those of the group with no id.
+Does not say: anything of the pixels (an id is not drawn; the scene compile reads it only to find
+the group). -/
+theorem Result.transformed_id (t : Transform) (r : Result) (id : Option String) :
+    (r.transformed t id).boxes = (r.transformed t).boxes ∧ (r.transformed t id).runs = (r.transformed t).runs ∧
+      (r.transformed t id).pending = (r.transformed t).pending ∧
+      (r.transformed t id).height = (r.transformed t).height ∧ (r.transformed t id).floats = (r.transformed t).floats :=
+  ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Two fragments in one: the paint of `b` over that of `a`. The height is `a`'s. -/
 def Result.over (a b : Result) : Result :=

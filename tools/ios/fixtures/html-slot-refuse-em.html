@@ -1,0 +1,11 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>HTML transform slot refused: font-relative length</title>
+<!-- Refusal `unresolvedLength` of the HTML paint slots (docs/designissues/2026-12-04-html-paint-slots.md,
+section 5.2): an animated `transform` with an `em` length. The layout path draws it, as before. -->
+<style>
+html,body{margin:0;background:#f4efe6}
+.m{margin:60px;width:120px;height:80px;font-size:20px;background:#2f6db5;animation:nudge 1s linear infinite alternate}
+@keyframes nudge{from{transform:translate(0em,0px)}to{transform:translate(2em,20px)}}
+</style></head><body>
+<div class="m"></div>
+</body></html>

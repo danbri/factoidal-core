@@ -2971,7 +2971,8 @@ page with no animation sends no such field and its key is as before. `partialNot
 no "Partial page" note, `layOutDOMIn`) is the WPT reftest runner's; it was missing from this
 list on 2026-11-22 and the note stayed in its pictures. -/
 def layoutFields : List String := ["commands","resources","images","heldImages","url","syntax","fontData","textScalePercent","graphModel",
-  "visited","media","liberal","scripting","resourceFailures","zoomUnit","imageViewport","webFonts","animated","imported","partialNote"]
+  "visited","media","liberal","scripting","resourceFailures","zoomUnit","imageViewport","webFonts","animated","imported","partialNote",
+  "htmlPaintSlots"]
 
 /-- The request with only `layoutFields`, in that order. -/
 def layoutRequest (request : JSON.Json) : JSON.Json :=
@@ -3542,6 +3543,43 @@ private def importantFixture (css : String) (property : String := "transform") :
 #guard importantFixture ".x{opacity:.5!important}" "opacity" == ["a"]
 #guard importantFixture ".x{opacity:.5}" "opacity" == []
 
+/-- The HTML elements with an animated `transform` value in the element state (the values of the
+layout request: those that are not paint slots). -/
+def animatedTransformNodes (state : Rendering.CSS.ElementState) : List Nat :=
+  (state.animated.filterMap fun (id, property, _, _) => if property == "transform" then some id else none).eraseDups
+
+/-- The cascade with the HTML `transform` paint slots `htmlCss` (record
+`docs/designissues/2026-12-04-html-paint-slots.md`, sections 5.1 and 5.2): each that
+`WebPaint.htmlSlotRefusal` takes, and that the plan does not refuse already (`importantOverride`),
+gets the identity step list and `slotGroup`; each refused one goes to `Plan.unpaintable` with its
+reason. Also (question 2 of section 7): an HTML element of `animated` (a current `transform`
+animation whose value is in the request) on which `transform` has an effect, with no step list
+(the value `none`), gets the identity step list: a current animation makes the element a containing
+block and a stacking context for every value (CSS Will Change 1 §2; Web Animations 1, "Side effects
+of animation"), so the slot path and the layout path lay it out alike. The identity draws as no
+transform. -/
+def htmlSlotStyles (htmlCss animated : List Nat)
+    (made : Except String (DOM.Dom × Array Rendering.CSS.Computed)) (paint : WebPaint.Plan) :
+    Except String (DOM.Dom × Array Rendering.CSS.Computed) × WebPaint.Plan :=
+  if htmlCss.isEmpty && animated.isEmpty then (made,paint) else
+  match made with
+  | .error _ => (made,{paint with unpaintable := htmlCss.map (·,"noHtmlCascade") ++ paint.unpaintable})
+  | .ok (d,styles) =>
+    let identity : List Rendering.CSS.TransformStep := [.matrix 1 0 0 1 0 0]
+    let (fixedUnder,stickyUnder) := if htmlCss.isEmpty then ({},{}) else WebPaint.descendantMarks d styles
+    let refused := htmlCss.filterMap fun n =>
+      if paint.unpaintable.any (·.1 == n) then none else
+      (WebPaint.htmlSlotRefusal d styles fixedUnder stickyUnder n).map (n,·)
+    let accepted := htmlCss.filter fun n => !paint.unpaintable.any (·.1 == n) && !refused.any (·.1 == n)
+    let styles := accepted.foldl (fun st n => st.modify n fun s =>
+      {s with pos := {s.pos with transform := identity, slotGroup := true}}) styles
+    let html := fun (n : Nat) => n < d.size && (let ns := (d.get n).ns; ns == some DOM.htmlNS || ns.isNone)
+    let styles := animated.foldl (fun st n =>
+      if html n && ((st[n]?).map (·.pos.transform.isEmpty)).getD false && !WebPaint.notTransformable d st n then
+        st.modify n fun s => {s with pos := {s.pos with transform := identity}}
+      else st) styles
+    (.ok (d,styles),{paint with htmlSlots := accepted, unpaintable := refused ++ paint.unpaintable})
+
 /-- `layOutDOM` in mode `m`, with its skip points. A liberal run is made only after a strict
 run refused (`WebAccept.accept`), so it puts `partialNote` on the page. -/
 def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : Option NativeFoafNaut.Model) (dom : DOM.Dom)
@@ -3558,7 +3596,14 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   let fadeNodes := (fadeSlots.map (·.1)).eraseDups
   let (dom,slots) := WebPaint.unmark dom
   let cssNodes := ((cssSlots ++ fadeSlots).map (·.1)).eraseDups
-  let (dom,paint) := WebPaint.prepare dom (slots ++ cssNodes.filter (!slots.contains ·))
+  -- CSS `transform` slots of HTML elements (record docs/designissues/2026-12-04-html-paint-slots.md):
+  -- laid out with the identity in a group with an id (`htmlSlotStyles`), painted by the frame
+  -- (`WebPaint.htmlFrames`). With `"htmlPaintSlots":false` they go to `prepare`, which refuses them
+  -- (`htmlElement`): the render entry lays out with their values, as before 2026-12-04.
+  let htmlCss := if request.field? "htmlPaintSlots" == some (.bool false) then [] else
+    ((cssSlots.map (·.1)).eraseDups).filter fun n => !slots.contains n && n < dom.size &&
+      (dom.get n).type == .element && (let ns := (dom.get n).ns; ns == some DOM.htmlNS || ns.isNone)
+  let (dom,paint) := WebPaint.prepare dom (slots ++ cssNodes.filter (fun n => !slots.contains n && !htmlCss.contains n))
   let paint := {paint with unpaintable := (cssNodes.filter slots.contains).map (·,"scriptAndCssSlot") ++ paint.unpaintable}
   validateResources dom request
   let (_,d1) ← classicScriptsIn m (scripting request) (WebRenderScript.scriptRecords dom)
@@ -3629,6 +3674,7 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   -- background images decoded into the cascade (issue 704); none on most pages
   let (made,bgStore,bgLimits,generated) := attachBackgrounds kept.stores images dom.size made
   modify (·.merge {store := bgStore})
+  let (made,paint) := htmlSlotStyles htmlCss (animatedTransformNodes state) made paint
   -- the images of `content` values lay out as replaced boxes (the pictures of nodes the
   -- cascade added, so none of the document's own)
   let pictures := withPictures generated pictures
@@ -3817,6 +3863,15 @@ theorem toDevice_sources (l : Laid) (unit width rows : Nat) :
     (l.toDevice unit width rows).dom = l.dom ∧ (l.toDevice unit width rows).rules = l.rules := by
   simp [Laid.toDevice, sceneToDevice, boxToDevice, linkToDevice, Array.map_map, Function.comp_def]
 
+/-- The layout with the targets of its HTML paint slots (`WebPaint.htmlFrames`), read from its scene
+and boxes in device pixels (so after `Laid.toDevice`). -/
+private def Laid.withHtmlFrames (l : Laid) : Laid :=
+  if l.paint.htmlSlots.isEmpty then l else
+  let styles := match l.styles.get with
+    | .ok styles => styles
+    | .error _ => #[]
+  {l with paint := WebPaint.htmlFrames l.paint l.dom styles l.scene.tree l.boxes}
+
 private def Laid.withScrollRows (l : Laid) : Laid :=
   let boxes := l.boxes
   {l with scrollRows := Thunk.mk fun _ => WebPrint.contentHeight boxes}
@@ -3841,11 +3896,11 @@ def layOut (h : Holds) (key : LayoutKey) (kept : Kept := {}) : Except String Lai
   let unit := if graph.isSome then 100 else zoomUnit request
   if unit == 100 then
     let laid ← layOutDOM h (if graph.isSome then withoutField "zoomUnit" request else request) graph dom key.width rows key.held key.pointer kept
-    return {laid.withScrollRows with made := laid.made.merge madeParse}
+    return {laid.withScrollRows.withHtmlFrames with made := laid.made.merge madeParse}
   else
     let (cssWidth,cssRows,_) := layoutInputs key.width rows 0 unit
     let laid ← layOutDOM h request graph dom (max 1 cssWidth) (max 1 cssRows) key.held key.pointer kept
-    return {(laid.toDevice unit key.width rows).withScrollRows with made := laid.made.merge madeParse}
+    return {(laid.toDevice unit key.width rows).withScrollRows.withHtmlFrames with made := laid.made.merge madeParse}
 
 /-! ### Layout reads of page scripts
 
@@ -4004,6 +4059,12 @@ structure CompositedFrame where
   HTML page that `WebPaint.fadeTag` takes, with the value the SVG reader would draw for the
   value's text (`WebPaint.animatedOpacity`). -/
   opacities : Std.TreeMap Nat Float := {}
+  /-- The `transform` slots of HTML elements whose value has a percentage, as steps
+  (`WebPaint.Slots.steps`; `htmlTransformSteps`). -/
+  steps : Std.TreeMap Nat (List Rendering.CSS.TransformStep) := {}
+  /-- The HTML elements whose `transform` value is not a paint slot, with the reason
+  (`WebPaint.htmlValueRefusal`): the reason of a render that lays out for one of them. -/
+  htmlRefused : List (Nat × String) := []
   /-- The request with every value as text (`Compositor.overridesAt`): for a layout that
   takes the values (an element that is not painted alone), and for measurement. -/
   full : Thunk JSON.Json
@@ -4122,6 +4183,16 @@ private def slotItems (items : List (Nat × String × String)) : JSON.Json :=
 #guard (requestSlots slotPage (slotItems [(slotNode "circle", "transform", "translate(1em, 0px)"),
   (slotNode "circle", "opacity", "0.25")]) {}).2.alphas.isEmpty
 
+/-- The steps of a `transform` value `v` of HTML element `node` of `page` that is a paint slot of an
+HTML box with a percentage (`WebPaint.htmlValueRefusal` is none; the value is not a matrix of
+numbers, `WebPaint.animatedTransformAffine`): its text read as the cascade reads it
+(`Rendering.CSS.BoxTransform.read`), so the frame resolves the percentage against the box as the
+layout does. None otherwise. -/
+def htmlTransformSteps (page : DOM.Dom) (node : Nat) (v : Rendering.Animation.Value) :
+    Option (List Rendering.CSS.TransformStep) :=
+  if !htmlNodeOf page node || (WebPaint.htmlValueRefusal v).isSome then none else
+  Rendering.CSS.BoxTransform.read (Rendering.Animation.overrideText "transform" v)
+
 /-- A render request's animated values from the compositor: when the request gives
 `timelineMs` (the script clock of the frame, in ms) and the page's script session holds a
 snapshot that is of the page as it is (`Page.Host.compositorSnapshot`; also while CSS animations
@@ -4146,8 +4217,13 @@ def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option Comp
       -- (with the rest values of animations past their end or before their start: those that are
       -- paint slots keep the layout key of the run, `Compositor.stackAt`; the others are left out)
       let stack := Rendering.Animation.Compositor.stackAt snap (Rendering.Animation.Fix.ofInt t) true
+      let page := s.host.dom.dom
+      -- (an HTML element's value with a percentage is a slot too, as steps: `htmlTransformSteps`)
+      let percentSlot := fun (node : Nat) (v : Rendering.Animation.Value) =>
+        (WebPaint.animatedTransformAffine v).isNone && (htmlTransformSteps page node v).isSome
       let values := stack.filterMap fun (node, p, v, tr, rest) =>
-        if !rest || (p == "transform" && (WebPaint.animatedTransformAffine v).isSome) then some (node, p, v, tr)
+        if !rest || (p == "transform" && ((WebPaint.animatedTransformAffine v).isSome || percentSlot node v)) then
+          some (node, p, v, tr)
         else none
       let given := stack.filterMap fun (node, p, v, tr, rest) => if rest then none else some (node, p, v, tr)
       let (moving, next) := Rendering.Animation.Compositor.motion snap (Rendering.Animation.Fix.ofInt t)
@@ -4158,13 +4234,22 @@ def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option Comp
           | some a => m.insert node a
           | none => m
         else m) {}
+      let steps : Std.TreeMap Nat (List Rendering.CSS.TransformStep) := values.foldl (fun m (node, p, v, _) =>
+        if p == "transform" && !matrices.contains node then
+          match htmlTransformSteps page node v with
+          | some st => m.insert node st
+          | none => m
+        else m) {}
+      let htmlRefused := values.filterMap fun (node, p, v, _) =>
+        if p == "transform" && !matrices.contains node && !steps.contains node && htmlNodeOf page node then
+          (WebPaint.htmlValueRefusal v).map (node, ·)
+        else none
       -- `opacity` of an SVG `g`, `text`, shape or image of an HTML page: a paint slot (the
       -- reader of an SVG document takes the element's own `opacity`). Not for an element whose
       -- `transform` value is laid out (not a slot): the paint would put its `transform`
       -- attribute in place of the laid out value (`WebPaint.state`).
-      let page := s.host.dom.dom
       let laidTransform := values.filterMap fun (node, p, _, _) =>
-        if p == "transform" && !matrices.contains node then some node else none
+        if p == "transform" && !matrices.contains node && !steps.contains node then some node else none
       let opacities := opacitySlots page (values.filterMap fun (node, p, v, _) =>
         if p == "opacity" then some (node, Rendering.Animation.overrideText p v) else none) laidTransform
       let item := fun (node : Nat) (p value : String) (t : Bool) =>
@@ -4176,12 +4261,12 @@ def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option Comp
         | j => j
       -- an HTML element's `opacity`: the value that the layout uses (`htmlOpacityKeyText`)
       let keyed := values.map fun (node, p, v, t) =>
-        if p == "transform" && matrices.contains node then item node p WebPaint.slotMark t
+        if p == "transform" && (matrices.contains node || steps.contains node) then item node p WebPaint.slotMark t
         else if p == "opacity" && opacities.contains node then item node p WebPaint.opacityMark t
         else if p == "opacity" && htmlNodeOf page node then
           item node p (htmlOpacityKeyText (Rendering.Animation.overrideText p v)) t
         else item node p (Rendering.Animation.overrideText p v) t
-      some { keyed := withItems keyed, matrices, opacities,
+      some { keyed := withItems keyed, matrices, opacities, steps, htmlRefused,
              full := Thunk.mk fun _ => withItems (given.map fun (node, p, v, t) =>
                item node p (Rendering.Animation.overrideText p v) t),
              moving, nextMs := next.map fun n => (n + scale - 1) / scale }
@@ -5694,7 +5779,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- (the compositor's `transform` slots are marked in `request` already, their matrices here; a
   -- frame whose values come from the request marks the same `opacity` slots: `requestSlots`)
   let (slotRequest,slotValues) := match composited, scriptsNow.leanSession with
-    | some c, _ => (slotRequest,{slotValues with matrices := c.matrices, alphas := c.opacities})
+    | some c, _ => (slotRequest,{slotValues with matrices := c.matrices, alphas := c.opacities, steps := c.steps})
     | none, some (_, s, _) => requestSlots s.host.dom.dom slotRequest slotValues
     | none, none => (slotRequest,slotValues)
   let key : LayoutKey := ⟨html,slotRequest,width,height,layoutTop shell width,fonts,
@@ -5717,7 +5802,12 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         let page := s.host.dom.dom
         fun n => if n < page.size then (if (page.get n).ns == some DOM.svgNS then "svg" else "html") else ""
       | none => fun _ => ""
-    modify fun e => {e with renderWhy := renderWhy last key composited.isSome hostWhy kind}
+    let why := renderWhy last key composited.isSome hostWhy kind
+    -- an HTML `transform` value that is not a paint slot: its reason (`WebPaint.htmlValueRefusal`)
+    let why := match composited.bind (·.htmlRefused.head?) with
+      | some (_, reason) => if why == "nonSlotValue:transform:html" then "unpaintableSlot:" ++ reason else why
+      | none => why
+    modify fun e => {e with renderWhy := why}
   let laid ← laidOut key
   let firstLaidOut := (← get).frameWork.1 > laidBefore
   let (laid,slotValues) ← if laid.paint.unpaintable.isEmpty || slotValues.isEmpty then pure (laid,slotValues)
@@ -5725,6 +5815,12 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       -- (a slot's element that is not painted alone: the layout takes the values)
       if stats && !firstLaidOut then modify fun e => {e with renderWhy := WebPaint.unpaintableWhy laid.paint}
       pure (← laidOut {key with request := layoutRequest ((composited.map (·.full.get)).getD request)},{})
+  -- HTML paint slots (`WebPaint.htmlFrames`): the boxes of their subtrees where this frame draws
+  -- them, for the hit tests and the scroll extent of this frame (record section 5.3: the viewport's
+  -- extent is that of the mapped boxes; the others do not move)
+  let laid := if laid.paint.slotBoxes.isEmpty then laid else
+    let boxes := WebPaint.mapBoxes laid.paint (WebPaint.htmlBoxMatrices laid.paint slotValues) laid.boxes
+    {laid with boxes, scrollRows := Thunk.mk fun _ => WebPrint.contentHeight boxes}
   if ← WebWasm.Machine.canceled then throw "engine call canceled"
   -- Paint-only values: slots and animations at the page clock (`animationTime`, ms),
   -- with the clicks of the page (`animationClicks`: [[ms, pageX, pageY], ...]).
