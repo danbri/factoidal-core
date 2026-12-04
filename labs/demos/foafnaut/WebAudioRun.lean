@@ -183,6 +183,10 @@ structure Stats where
   /-- Op 184 messages that acquire a buffer by id (mode "3"): one for each `start()` of a buffer
   source that sent its samples before issue 1387. -/
   byIdMsgs : Nat := 0
+  /-- Kernel counts by context time (`Render.Counts`, `RenderSide.noteCounts`): the last quantum,
+  and each closed second of context time (issue 1384). -/
+  lastCounts : Render.Counts := {}
+  bySecond : Array Render.Counts := #[]
   deriving Inhabited
 
 /-- The most plan times that `Stats.planSamples` keeps. -/
@@ -317,6 +321,42 @@ def askQosOf (c : FloatArray) : Nat × Nat :=
            quantumSamples := if w.quantumSamples.size < windowSampleCap
              then w.quantumSamples.push ns else w.quantumSamples }
 
+/-! ## Message record (`FOAFNAUT_AUDIO_DUMP`)
+
+For an offline replay of a run (`lake exe webaudio-replay`, issue 1384): when the environment
+variable `FOAFNAUT_AUDIO_DUMP` names a file, the task writes to it the opening and each batch of
+messages, with the context frame at which it applies them. Format: the bytes `WAD1`, then one
+record per batch: the frame (u64), the message count (u32), and for each message its code (u32),
+its field count (u32) and each field as a length (u32) and its bytes; little-endian. A file that
+can not be opened gives no record and no error. -/
+
+def u32le (x : Nat) : ByteArray :=
+  ⟨#[(x % 256).toUInt8, (x / 256 % 256).toUInt8, (x / 65536 % 256).toUInt8, (x / 16777216 % 256).toUInt8]⟩
+
+def u64le (x : Nat) : ByteArray := u32le (x % 4294967296) ++ u32le (x / 4294967296 % 4294967296)
+
+/-- One batch as a record of the dump. -/
+def dumpRecord (frame : Nat) (msgs : Array (Nat × Array ByteArray)) : ByteArray :=
+  msgs.foldl (fun acc m =>
+    m.2.foldl (fun a f => a ++ u32le f.size ++ f) (acc ++ u32le m.1 ++ u32le m.2.size))
+    (u64le frame ++ u32le msgs.size)
+
+/-- The dump file of the environment, opened, with its header written. -/
+def openDump : BaseIO (Option IO.FS.Handle) := do
+  match ← IO.getEnv "FOAFNAUT_AUDIO_DUMP" with
+  | some path =>
+    match ← (IO.FS.Handle.mk path .write).toBaseIO with
+    | .ok h =>
+      let _ ← (h.write "WAD1".toUTF8).toBaseIO
+      return some h
+    | .error _ => return none
+  | none => return none
+
+/-- Write one record to the dump, if there is one. -/
+def dumpBatch (h? : Option IO.FS.Handle) (frame : Nat) (msgs : Array (Nat × Array ByteArray)) : BaseIO Unit := do
+  if let some h := h? then
+    let _ ← (do h.write (dumpRecord frame msgs); h.flush).toBaseIO
+
 /-- The loop of one real-time context (plan 13.4), on its own dedicated task. `open190` holds the
 fields of the context's first message; the rendering side is made here, so it never crosses
 threads. -/
@@ -327,6 +367,8 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
   match RenderSide.ofOpen open190 with
   | none => sh.stats.modify fun st => { st with sinkError := "the first message is not an opening", finished := true }
   | some rs0 =>
+    let dump ← openDump
+    dumpBatch dump 0 #[(190, open190)]
     let capacity := max 8192 (4 * rs0.target)
     let opened ← (Sink.open spec rs0.rate rs0.channels.toUInt32 capacity.toUInt32).toBaseIO
     let sink? : Option Sink.Sink := match opened with
@@ -353,6 +395,7 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
       let tk1 ← IO.monoNanosNow
       sh.stats.modify fun st => { st with win := { st.win with takeMaxNs := max st.win.takeMaxNs (tk1 - tk0) } }
       if !msgs.isEmpty then
+        dumpBatch dump rs.c.state.frame msgs
         let was := rs.state
         let tb0 ← IO.monoNanosNow
         -- `RenderSide.applyBatch`, one message at a time, so that `endRun` stops it between two
@@ -440,6 +483,9 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
             Sink.pause s false
             flowing := true
           let t1 ← IO.monoNanosNow
+          let (lc, bs) := (rs.lastCounts, rs.bySecond)
+          sh.stats.modify fun st =>
+            { st with lastCounts := lc, bySecond := if bs.size == st.bySecond.size then st.bySecond else bs }
           rs := RenderSide.noteEnded rs
           let (written', read', under, silent, latency) := countersOf (← Sink.counters s)
           let (rs2, rep) := RenderSide.takeReport rs read' under latency
@@ -729,6 +775,24 @@ def after (reg : Registry) (held : WebScripts.Held) : BaseIO (Registry × WebScr
 
 private def num (n : Nat) : JSON.Json := .number (toString n)
 
+/-- Counts by node type, the types with a count above 0. -/
+private def bySlot (xs : Array Nat) : JSON.Json :=
+  .object (((Array.range Render.kindSlotNames.size).filter (fun i => xs.getD i 0 > 0)).map fun i =>
+    (Render.kindSlotNames.getD i "", num (xs.getD i 0))).toList
+
+/-- `Render.Counts` in full. -/
+def countsJson (c : Render.Counts) : JSON.Json :=
+  .object [("quanta", num c.quanta), ("computedAll", num c.computedAll), ("idleAll", num c.idleAll),
+    ("computed", bySlot c.computed), ("idle", bySlot c.idle), ("bufNotStarted", num c.bufNotStarted),
+    ("bufPlaying", num c.bufPlaying), ("bufEnded", num c.bufEnded), ("biquadTail", num c.biquadTail),
+    ("paramEvents", num c.paramEvents)]
+
+/-- `Render.Counts` of one second, short: quanta, kernels computed, nodes left out, buffer sources
+playing and ended, biquad tails, parameter events. -/
+def countsShort (c : Render.Counts) : JSON.Json :=
+  .array [num c.quanta, num c.computedAll, num c.idleAll, num c.bufPlaying, num c.bufEnded,
+    num c.biquadTail, num c.paramEvents]
+
 /-- The answer of the document op `audioRuns`: the output, and each run with its measures. -/
 def runsAnswer (reg : Registry) : BaseIO String := do
   let mut items : Array JSON.Json := #[]
@@ -756,6 +820,11 @@ def runsAnswer (reg : Registry) : BaseIO String := do
         ("batchMaxNs", num st.win.batchMaxNs), ("plans", num st.win.plans), ("planNs", num st.win.planNs),
         ("planMaxNs", num st.win.planMaxNs), ("sleepOverMaxNs", num st.win.sleepOverMaxNs),
         ("loopMaxNs", num st.win.loopMaxNs)]),
+      ("counts", .object [("last", countsJson st.lastCounts),
+        ("lastSecond", match st.bySecond.back? with | some c => countsJson c | none => .null),
+        ("bySecondFields", .array ((#["quanta", "computed", "idle", "bufPlaying", "bufEnded", "biquadTail",
+          "paramEvents"]).map JSON.Json.string).toList),
+        ("bySecond", .array (st.bySecond.map countsShort).toList)]),
       ("finished", .bool (done || st.finished))])
   let device : JSON.Json := match reg.env.bind (·.device) with
     | some (rate, ch) => .object [("rate", .number (toString rate.toUInt64.toNat)), ("channels", num ch)]

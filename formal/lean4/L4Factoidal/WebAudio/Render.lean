@@ -366,6 +366,95 @@ theorem mkChan_mapIdx (a : FloatArray) (f : Nat → Float → Float) :
       simp only [Array.getElem_mapIdx]
       simpa [FloatArray.get!, FloatArray.get, Array.getD, h1, show i < a.data.size from by simpa using h2] using hg
 
+/-! ## Counts of the kernels of a quantum
+
+Counts by context time, not by wall time, so they do not depend on the load of the machine
+(https://github.com/danbri/factoidal-core/issues/1384: the cost of one quantum grows with page
+time). `renderQuantumCounts` gives them for one quantum; `RenderSide` sums them by second of
+context time. -/
+
+/-- The slot of a node type in `Counts.computed` and `Counts.idle` (`kindSlotNames`). -/
+def kindSlot : Graph.Kind → Nat
+  | .destination => 0
+  | .gain => 1
+  | .constantSource => 2
+  | .oscillator => 3
+  | .bufferSource => 4
+  | .delay => 5
+  | .biquad => 6
+  | .stereoPanner => 7
+  | .convolver => 8
+  | .splitter _ => 9
+  | .merger _ => 10
+  | .other _ _ _ _ => 11
+
+/-- The names of the slots of `kindSlot`, in order. -/
+def kindSlotNames : Array String :=
+  #["destination", "gain", "constantSource", "oscillator", "bufferSource", "delay", "biquad",
+    "stereoPanner", "convolver", "splitter", "merger", "other"]
+
+theorem kindSlot_lt (k : Graph.Kind) : kindSlot k < kindSlotNames.size := by
+  cases k <;> simp [kindSlot, kindSlotNames]
+
+/-- What the steps of one or more quanta did. -/
+structure Counts where
+  /-- Quanta counted. -/
+  quanta : Nat := 0
+  /-- Kernel runs (`runKernel`), by `kindSlot`. A delay in a cycle counts two (`delayRead` and
+  `delayWrite`). -/
+  computed : Array Nat := Array.replicate 12 0
+  /-- Nodes left out by `idleOut` (not actively processing), by `kindSlot`. -/
+  idle : Array Nat := Array.replicate 12 0
+  /-- `AudioBufferSourceNode`s at the end of the quantum: not started, playing, ended
+  (`SourceState.started`, `SourceState.finished`). -/
+  bufNotStarted : Nat := 0
+  bufPlaying : Nat := 0
+  bufEnded : Nat := 0
+  /-- `BiquadFilterNode`s computed with no input from a node that is actively processing (their
+  output is only the tail of earlier input). -/
+  biquadTail : Nat := 0
+  /-- Events of the automation timelines of the parameters of the computed nodes: the length of
+  each list that `paramValues` reads. -/
+  paramEvents : Nat := 0
+  deriving Inhabited
+
+/-- The sum of two counts. -/
+def Counts.add (a b : Counts) : Counts :=
+  { quanta := a.quanta + b.quanta
+    computed := (Array.range 12).map fun i => a.computed.getD i 0 + b.computed.getD i 0
+    idle := (Array.range 12).map fun i => a.idle.getD i 0 + b.idle.getD i 0
+    bufNotStarted := a.bufNotStarted + b.bufNotStarted
+    bufPlaying := a.bufPlaying + b.bufPlaying
+    bufEnded := a.bufEnded + b.bufEnded
+    biquadTail := a.biquadTail + b.biquadTail
+    paramEvents := a.paramEvents + b.paramEvents }
+
+/-- All kernel runs. -/
+def Counts.computedAll (c : Counts) : Nat := c.computed.foldl (· + ·) 0
+
+/-- All nodes left out. -/
+def Counts.idleAll (c : Counts) : Nat := c.idle.foldl (· + ·) 0
+
+/-- Count one kernel run of a node of type `k`. -/
+@[inline] def Counts.ran (c : Counts) (k : Graph.Kind) (events : Nat) : Counts :=
+  { c with computed := c.computed.modify (kindSlot k) (· + 1), paramEvents := c.paramEvents + events }
+
+/-- Count one node of type `k` left out. -/
+@[inline] def Counts.left (c : Counts) (k : Graph.Kind) : Counts :=
+  { c with idle := c.idle.modify (kindSlot k) (· + 1) }
+
+/-- Count the state of a buffer source after the quantum (other states: no change). -/
+@[inline] def Counts.source (c : Counts) : KState → Counts
+  | .buf _ s _ =>
+    if !s.started then { c with bufNotStarted := c.bufNotStarted + 1 }
+    else if s.finished then { c with bufEnded := c.bufEnded + 1 }
+    else { c with bufPlaying := c.bufPlaying + 1 }
+  | _ => c
+
+/-- The automation events of the parameters of a node. -/
+def paramEventCount (node : Node) : Nat :=
+  node.params.foldl (fun a p => a + p.timeline.events.length) 0
+
 /-- Accumulator over the steps of one quantum. `active`: entry `id` is false when node `id` is not
 actively processing in this quantum (`idleOut`, or an `AudioBufferSourceNode` before its start), or
 has not been processed yet; the output of such a node is one channel of silence (or no output, read
@@ -377,6 +466,8 @@ structure Acc where
   destIn : Block
   active : Array Bool := #[]
   quiet : Array Block := #[]
+  /-- What the steps did (`Counts`). -/
+  counts : Counts := { quanta := 1 }
 
 /-- The connections of `es` to input `j` of node `id` are those of the connections to `id` (`es`
 filtered on `dst`) to input `j`: `nodeInputs` reads them from the plan. -/
@@ -531,16 +622,22 @@ def runStep (st : State) (pl : Plan) (acc : Acc) : Graph.Step → Acc
     | some node, some k =>
       match idleOut pl acc st.quantum st.frame id k node.ks with
       | some (ks, outs) =>
-        { acc with nodes := acc.nodes.set! id { node with ks }, outs := acc.outs.set! id outs }
+        { acc with nodes := acc.nodes.set! id { node with ks }, outs := acc.outs.set! id outs
+                   counts := (acc.counts.left k).source ks }
       | none =>
         let inputs := nodeInputs st pl acc id node k.numInputs
         let params := nodeParams st pl acc id node
         let cyc := pl.cycleDelay.getD id false
         let r := runKernel st.quantum st.frame k cyc node.chan.interp node.ks inputs params
         let acc' := if id == st.dest then { acc with destIn := inputs.getD 0 #[] } else acc
+        let tail := match node.ks with
+          | .biquad s => !biquadQuiet s && !inputsActive pl acc id
+          | _ => false
+        let c := (acc'.counts.ran k (paramEventCount node)).source r.1
         { acc' with nodes := acc'.nodes.set! id { node with ks := r.1 }
                     outs := acc'.outs.set! id (roundOut r.2)
-                    active := acc'.active.set! id (activeAfter r.1) }
+                    active := acc'.active.set! id (activeAfter r.1)
+                    counts := if tail then { c with biquadTail := c.biquadTail + 1 } else c }
     | _, _ => acc
   | .delayRead id =>
     match acc.nodes[id]?, st.graph.kinds[id]? with
@@ -549,7 +646,8 @@ def runStep (st : State) (pl : Plan) (acc : Acc) : Graph.Step → Acc
       | .delay s _ =>
         let silent : Array Block := #[silence s.bufs.size st.quantum]
         let r := runKernel st.quantum st.frame k true node.chan.interp node.ks silent (nodeParams st pl acc id node)
-        { acc with outs := acc.outs.set! id (roundOut r.2), active := acc.active.set! id true }
+        { acc with outs := acc.outs.set! id (roundOut r.2), active := acc.active.set! id true
+                   counts := acc.counts.ran k (paramEventCount node) }
       | _ => acc
     | _, _ => acc
   | .delayWrite id =>
@@ -557,7 +655,7 @@ def runStep (st : State) (pl : Plan) (acc : Acc) : Graph.Step → Acc
     | some node, some k =>
       let inputs := nodeInputs st pl acc id node k.numInputs
       let r := runKernel st.quantum st.frame k true node.chan.interp node.ks inputs (nodeParams st pl acc id node)
-      { acc with nodes := acc.nodes.set! id { node with ks := r.1 } }
+      { acc with nodes := acc.nodes.set! id { node with ks := r.1 }, counts := acc.counts.ran k (paramEventCount node) }
     | _, _ => acc
 
 /-- A block of exactly `channels` channels of `n` frames: channel `c` frame `i` is the source's
@@ -565,18 +663,32 @@ value, or 0 where the source has none. -/
 def normalize (channels n : Nat) (b : Block) : Block :=
   Array.ofFn (n := channels) fun c => mkChan n (fun i => getF (b.getD c.1 ⟨#[]⟩) i)
 
-/-- One render quantum with a given plan: returns the new state and the output of the
-destination (`destChannels` channels of `n` frames). -/
-def renderQuantumWith (st : State) (pl : Plan) : State × Block :=
+/-- The steps of one quantum, folded from the start accumulator. -/
+def renderAcc (st : State) (pl : Plan) : Acc :=
   let outs0 : Array (Array Block) := (Array.range st.graph.kinds.size).map fun i =>
     if pl.muted.contains i then
       Array.replicate (st.graph.kinds.getD i .destination).numOutputs (silence 1 st.quantum)
     else #[]
-  let acc := pl.steps.foldl (runStep st pl)
+  pl.steps.foldl (runStep st pl)
     { nodes := st.nodes, outs := outs0, destIn := #[], active := Array.replicate st.graph.kinds.size false,
       quiet := #[silence 1 st.quantum] }
+
+/-- One render quantum with a given plan: returns the new state and the output of the
+destination (`destChannels` channels of `n` frames). -/
+def renderQuantumWith (st : State) (pl : Plan) : State × Block :=
+  let acc := renderAcc st pl
   ({ st with nodes := acc.nodes, frame := st.frame + st.quantum },
    normalize (destChannels st) st.quantum acc.destIn)
+
+/-- `renderQuantumWith` and the counts of its steps (`Counts`). -/
+def renderQuantumCounts (st : State) (pl : Plan) : State × Block × Counts :=
+  let acc := renderAcc st pl
+  ({ st with nodes := acc.nodes, frame := st.frame + st.quantum },
+   normalize (destChannels st) st.quantum acc.destIn, acc.counts)
+
+/-- Says: the state and the output of `renderQuantumCounts` are those of `renderQuantumWith`. -/
+theorem renderQuantumCounts_eq (st : State) (pl : Plan) :
+    ((renderQuantumCounts st pl).1, (renderQuantumCounts st pl).2.1) = renderQuantumWith st pl := rfl
 
 /-- One render quantum of "Rendering an Audio Graph". -/
 def renderQuantum (st : State) : State × Block := renderQuantumWith st (Plan.of st.graph)
@@ -640,7 +752,7 @@ theorem foldl_runStep_nodes_size (st : State) (pl : Plan) (steps : List Graph.St
 the graph (that is the invariant of the functions that add nodes). -/
 theorem renderQuantum_nodes_size (st : State) :
     (renderQuantum st).1.nodes.size = st.nodes.size := by
-  unfold renderQuantum renderQuantumWith
+  unfold renderQuantum renderQuantumWith renderAcc
   exact foldl_runStep_nodes_size _ _ _ _
 
 /-! ## Tests -/

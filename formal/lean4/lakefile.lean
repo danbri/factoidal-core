@@ -519,6 +519,9 @@ lean_exe «webaudio-plan-scale» where root := `Harness.WebAudioPlanScale
 -- The rendering side of a real-time context with many voices: batch and quantum times (issue 1169).
 lean_exe «webaudio-voices» where root := `Harness.WebAudioVoices
 
+-- Offline replay of a real-time context from a message record: counts by context time (issue 1384).
+lean_exe «webaudio-replay» where root := `Harness.WebAudioReplay
+
 -- Randomized differential test of Automation.fill against fillSpec (issue 1169).
 lean_exe «automation-fill-diff» where root := `Harness.AutomationFillDiff
 

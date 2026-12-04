@@ -65,6 +65,12 @@ structure State where
   endedSent : Array Nat := #[]
   /-- The events since the last report. -/
   pending : Api.Report := {}
+  /-- The counts of the last quantum (`Render.Counts`). -/
+  lastCounts : Render.Counts := {}
+  /-- The counts of the quanta of the current second of context time (the second of the first
+  frame of each quantum), and of each earlier second, from second 0 (at most `secondsKept`). -/
+  secCounts : Render.Counts := {}
+  bySecond : Array Render.Counts := #[]
 
 /-- The state of a state code (`Api.RtState.code`). -/
 def stateOfCode : Nat → Option Api.RtState
@@ -233,11 +239,36 @@ differ. -/
 def toOutput (b : Kernels.Block) (channels n : Nat) : Kernels.Block :=
   if b.size == channels then b else Mix.apply (Mix.matrix .speakers b.size channels) b n
 
+/-- The most seconds of counts that `State.bySecond` keeps (ten minutes). -/
+def secondsKept : Nat := 600
+
+/-- The counts of a quantum added to the counts by second: `cs` are the counts of the quantum
+that starts at frame `frame`; a quantum in a later second than the last one closes the current
+second (and the seconds with no quantum, as empty counts). -/
+def noteCounts (rs : State) (frame : Nat) (cs : Render.Counts) : State :=
+  let fps := rs.rate.toUInt64.toNat
+  let sec := if fps == 0 then 0 else frame / fps
+  let p : Render.Counts × Array Render.Counts :=
+    if sec ≤ rs.bySecond.size then (rs.secCounts.add cs, rs.bySecond)
+    else
+      let closed := if rs.bySecond.size < secondsKept then rs.bySecond.push rs.secCounts else rs.bySecond
+      -- seconds with no quantum (the context was suspended)
+      let closed := Kernels.iter (fun _ (a : Array Render.Counts) =>
+        if a.size < min sec secondsKept then a.push {} else a) (sec - closed.size) 0 closed
+      (({} : Render.Counts).add cs, closed)
+  { rs with lastCounts := cs, secCounts := p.1, bySecond := p.2 }
+
+/-- Says: counting changes no field but the counts. -/
+theorem noteCounts_fields (rs : State) (frame : Nat) (cs : Render.Counts) :
+    (noteCounts rs frame cs).channels = rs.channels ∧ (noteCounts rs frame cs).c = rs.c :=
+  ⟨rfl, rfl⟩
+
 /-- One render quantum: the state after it, and its frames as the output takes them. -/
 def quantum (rs : State) : State × FloatArray :=
   let q := rs.c.state.quantum
-  let r := Render.renderQuantumWith rs.c.state rs.plan
-  ({ rs with c := { rs.c with state := r.1 } }, interleave (toOutput r.2 rs.channels q) rs.channels q)
+  let r := Render.renderQuantumCounts rs.c.state rs.plan
+  let rs' := noteCounts rs rs.c.state.frame r.2.2
+  ({ rs' with c := { rs.c with state := r.1 } }, interleave (toOutput r.2.1 rs.channels q) rs.channels q)
 
 theorem quantum_frame (rs : State) :
     (quantum rs).1.c.state.frame = rs.c.state.frame + rs.c.state.quantum := rfl
