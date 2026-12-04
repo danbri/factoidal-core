@@ -8673,7 +8673,23 @@ def getV : Nat → Value → String → M Value
             | none => pure .undef
           else pure .undef
       | some (.data x ..) => pure x
-      | some (.acc g _ _ _) => if g.isObj then callV n g v #[] else pure .undef
+      | some (.acc g _ _ _) =>
+        -- `length` of a typed array through the built-in getter (§23.2.3.21), when the found
+        -- accessor is that getter and the receiver is a typed array: the answer of
+        -- callNative (the same steps charged for the receiver), without the call and its
+        -- dispatch (about 1,000 instructions for each `i < a.length`, issue 1398). A getter
+        -- that a script defined is a closure and takes the call.
+        if let .obj gid := g then
+          if let .native nat@(.x (.typedGetter 3)) := (← getObj gid).kind then
+            if let .typed ty b off len := (← getObj id).kind then
+              let h0 ← get
+              let cost := if indexesReceiver nat v then 0 else
+                match cachedReceiverCostOf h0 nat v with
+                | some c => c
+                | none => sizeCostOf h0 v
+              if cost != 0 then charge cost
+              return .num (Float.ofNat (← liveLen ty b off len))
+        if g.isObj then callV n g v #[] else pure .undef
     | .str s =>
       if key == "length" then pure (.num (Float.ofNat ((← get).strLength s)))
       else match arrayIndex? key with
