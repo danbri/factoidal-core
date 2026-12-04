@@ -227,7 +227,7 @@ Paths are under [`labs/demos/foafnaut/`](../../labs/demos/foafnaut/) unless stat
 | "It is calm" | idle CPU and wakeups | `idle{turnsPerSecond,idleMs,…}`; survey `cpu_idle_pct`, `cpu_s`; `idle_loop_check.ts` (budget `window.empty.idle.turnsPerSecond`) | energy (macOS `powermetrics`), thermal state recorded with each run |
 | "Nothing jumps or flashes" | layout shift, blank or changed frames | survey verdict "blank" (fewer than 20 primitives); `layout_similarity` against Chrome | a layout-shift score from the engine's own box movements; a flicker detector (a presented frame blank or far from both neighbours after the first contentful frame); count of full relayouts after first content (images arriving) |
 | "It is the same every time" | spread across runs | none: the survey does one watch run and one scroll run per page; `spinal_perf.ts` is one run | N runs with median, worst, CV; run-to-run spread as a trend column |
-| "It stays fast" | memory and heat over time | `rss_peak_mb`, `spinal_perf` RSS growth after warm-up | a 10 minute soak with frame-time percentiles per minute |
+| "It stays fast" | memory and heat over time | `rss_peak_mb`, `spinal_perf` RSS growth after warm-up (a difference of two single samples: 2 to 85 MB on one machine and one engine, so compare peaks over three runs; https://github.com/danbri/factoidal-core/issues/1419) | a 10 minute soak with frame-time percentiles per minute; a leak measure over two passes of one animation |
 
 How to take the existing numbers:
 

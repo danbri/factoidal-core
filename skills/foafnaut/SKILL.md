@@ -458,6 +458,16 @@ Measuring:
   Chrome with WebGPU for 45 s (frame path, draw ms, heap, RSS, GPU errors) against the same file.
   Times with the CPU probe (`checks` on, the default of `compile`) are about five times those
   without it on this page: say which one a number is.
+  The check runs in CI only in the macOS bundle job (the Linux host tests job has no native
+  library), so its result is absent for every day on which a job before it fails. Its memory
+  budget `rss_mb.growth_after_warmup` is the difference of two single samples of resident memory:
+  on one machine and one engine it gave 2 to 85 MB, and adjacent samples differ by up to 60 MB.
+  Do not read one value of it as a leak or as no leak. To compare the memory of two engines, run
+  `spinal_perf.ts --engine LIB --out FILE` three times for each engine on one machine and compare
+  `rss_mb.peak` (the check's line prints it). Cost, 2026-12-04: one Mac run of 160.7 MB against the
+  maximum of 128 stopped the build of the 0.42.0 release commit; the comparison showed that the
+  release engine has a lower peak than the engine of 2026-12-01
+  (https://github.com/danbri/factoidal-core/issues/1419, the measure varies more than its budget).
 - Which features of a page cost what: `spinal_variants.ts` makes about 25 variants of the Spinal
   Tap page at test time (none committed): its DOM after load with no scripts, then one feature
   taken away (SVG, strokes, gradients, the web font, clip, borders, half the DOM, ...) or added

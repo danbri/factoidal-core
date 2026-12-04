@@ -24,7 +24,7 @@ if(noLibrary){console.log(`NOT RUN: spinal_perf_check.ts needs the native engine
   const s=summary(run);
   console.log(`spinal perf: engine ${run.engine_commit?.slice(0,9)??"?"}, run ${run.run_ms} ms; layered first ${s.layered?.first_ms} ms, second ${s.layered?.second_ms} ms; `+
     `probe frames ${s.probe?.first_ms}/${s.probe?.second_ms}/${s.probe?.third_ms} ms; ${run.ticks} ticks: engine ms median ${s.tick?.engine_ms.median}, p95 ${s.tick?.engine_ms.p95}, `+
-    `layouts ${s.tick?.layouts}, whole-page ticks ${s.tick?.whole_page_ticks}, paint-only ${s.tick?.paint_only}; RSS +${s.rss_mb?.growth_after_warmup} MB after warm-up`);
+    `layouts ${s.tick?.layouts}, whole-page ticks ${s.tick?.whole_page_ticks}, paint-only ${s.tick?.paint_only}; RSS +${s.rss_mb?.growth_after_warmup} MB after warm-up, peak ${s.rss_mb?.peak} MB`);
   if(!run.valid)failures.push(`the run is not valid: ${run.why}`);
   const missed=checkBudgets(budgets.native.budgets,run).filter(r=>!r.ok);
   for(const k of knownFailures(budgets.native.known_failures,run))
