@@ -570,7 +570,7 @@ Each has a proposed answer. Questions 1, 2 and 8 need the coordinator; none need
    specification.
 3. `Compositor.stackAt` is 306.8 M of the 481 M of `many-svg` (of it `Easing.solveT` 231.9 M for
    1,000 easing evaluations). Proposed: a new item of issue 1391 after stage 1b; it is the next
-   cost on both pages.
+   cost on both pages. Done for `solveT` on branch `wip/1391-easing-solve`: section 9.
 4. 3D functions. Proposed: refuse (`transform3d`) until a 3D design exists.
 5. `em`, `rem`, `var()`, `calc()`. Proposed: as in section 5.2.
 6. Scroll containers other than the viewport. Proposed: refuse in stage 1; a later stage maps their
@@ -635,6 +635,98 @@ what it says, and is not a design rule.
    ```
 
 6. Opacity 1 adds no scope: `placeScope_one` (exists, `WebPaint.lean`).
+
+## 9. Animation values: the cubic-bezier solve
+
+Question 3 of section 7, item 7 of https://github.com/danbri/factoidal-core/issues/1391 (compositor:
+animations that still lay out or cost too much). Branch `wip/1391-easing-solve`, 2026-12-04.
+
+### 9.1 Cause
+
+`Easing.solveT` (`formal/lean4/L4Factoidal/Rendering/Animation/Easing.lean`) was a bisection of 32
+steps on [0, 10^9]. Each step evaluates `bezNum`, an exact `Int` polynomial with values up to
+3·10^36 over the denominator 10^27. A Lean `Int` above 2^31 is a GMP number (`lean::mpz`): each
+product is an allocation. So one easing value was 33 `bezNum` evaluations with big integers, about
+0.23 M instructions.
+
+### 9.2 Change
+
+- The old definition stays as the reference, `solveTRef` (with `solveGo`).
+- `solveT` is now the fast definition, with the same result for every input:
+  1. `hintT`: 8 Newton steps for x(t) = p in `Float`, from t = p, stopped at a flat point and kept in
+     [0, 1]. Machine conversions only (`UInt64.toFloat`, `Float.toUInt64`); the module imports
+     `L4Factoidal.Prim.FloatOfNat` for its `Float` literals. `solveTFast` clamps the hint to
+     [0, 10^9] in `Int`.
+  2. `upT` and `downT`: from the hint, steps of 1, 2, 4, ... away from it until `bezNum` passes the
+     target. `bisectT`: a bisection of that interval that carries the two end values. Then the final
+     rule of `solveGo` (an exact hit; else the nearer end, `lo` on a tie).
+  3. When a fuel ends, the code runs the reference bisection. The fuels (40 steps of the search, 64
+     of the bisection) are larger than the 31 and 30 steps that [0, 10^9] needs.
+- The `Float` decides only the number of steps. The answer is decided by the integers, so it is the
+  same on x86-64, arm64 and wasm32. `solveT` calls the fast search only for 0 < p < 1 and x1, x2 in
+  [0, 1] (the inputs that `evalCubic` passes from a parsed easing); else it calls the reference.
+
+### 9.3 Proof
+
+`solveT_eq_ref (x1 x2 p : Int) : solveT x1 x2 p = solveTRef x1 x2 p`, for every input. `#print
+axioms`: `propext`, `Classical.choice`, `Quot.sound`. Route:
+
+- `SolveOut`: a parameter is either an exact hit in [0, 10^9], or `pickT` (the final rule) of a
+  bracket `lo`, `lo + 1` with `bezNum lo < target < bezNum (lo + 1)`.
+- `solveGo_out`: from a strict bracket of width at most 2^fuel, `solveGo` ends in `SolveOut` (no
+  monotonicity needed). So does the reference (`solveTRef_out`) and the fast search
+  (`bisectT_out`, `upT_out`, `downT_out`, `solveTFast_out`).
+- `solveOut_unique`: for x1, x2 in [0, 1] at most one `Int` has either form. It needs
+  `bezNum_mono` (existing) and the new `bezNum_strict` (x is strictly increasing; the corner
+  identity of `bez_mono`, with each corner term at least its weight and the weights summing to
+  S²).
+
+`evalCubic` and the theorems about it are unchanged: they do not unfold `solveT`. A `#guard` in the
+module also compares the two definitions on 7 curves at 57 inputs each, the ends and the values next
+to them included.
+
+### 9.4 Measured (stage 0 method, section 1.4; callgrind, 8 steady render calls)
+
+"Before" is the release library of 0.42.0 (sha256 `8388f1f3...`); "after" is the lab build of commit
+`eecad3efe` (sha256 `d745cd1b1174a3a1d042acfa044a91dad9fe92b46486ce3779b6475a136d575a`).
+
+| `many-svg`, M instructions for each call | before | after |
+|---|---:|---:|
+| Engine total | 481.0 | 265.9 |
+| `Compositor.stackAt` | 306.7 | 91.6 |
+| `Easing.solveT` (1,000 easing values) | 231.7 | 16.7 |
+| `Easing.evalCubic` | 241.4 | 26.4 |
+| `Easing.bezNum` (all calls) | 225.0 | 19.1 |
+| `lean::mpz` copy constructor (whole call) | 62.4 | 13.7 |
+
+One easing value: 232 k instructions before, 16.7 k after (13.9 times fewer). `bezNum` is now
+about three evaluations for each easing value (19.1 M for 1,000 values, about 6.4 k each): the value
+at the hint, its neighbour (inside `upT`, 8.6 k inclusive) and the y of `evalCubic`. The hint is
+0.7 k; `bisectT` 1.9 k in all (when the hint is more than one unit away).
+
+What is left in `stackAt` (inclusive, M for each call; the rows overlap): `Effect.valueOfPks` 47.8
+(of it `evalCubic` 26.4, `Value.interpolate` 17.5); `Compositor.Part.progressAt` 42.0 (of it
+`Timing.progress` 38.0, with `Fix.roundDiv` 30.9 and `Fix.div` 22.8 in the timing model);
+`Value.listMatrix` 14.4; `Matrix.build` 12.4; `Fix.mul` 12.0; `Player.currentTime` 11.5;
+`Compositor.motion` 10.3. The timing model (`progressAt`) is now the largest part; it divides times
+in units of 10^-9 ms, whose products pass 2^31.
+
+Ident page (`tools/ios/pages/foafnaut-ident-sound-noconv.html`, page `ident-sound`, 770 frames of
+34 ms, render calls 730 to 740, near 25 s): 90.1 M before, 90.0 M after; `stackAt` 2.7 M on both.
+Its animations at that time do not use a cubic Bézier, so this change does not help it.
+
+Same frames: the reply bytes (scenes) of 20 render calls of `many-svg` (frames 30 to 49) and of 20 of
+the ident page (frames 721 to 740) have the same sha256 with both libraries. Control: two runs of the
+"before" library on the ident frames give the same bytes.
+
+### 9.5 Not done here
+
+- A memo of equal `(x1, x2, p)` within one `stackAt` call. On `many-svg` all 1,000 animations have
+  the same phase, so a memo would remove most of the 16.7 M there; on a page whose phases differ it
+  removes nothing. Not measured.
+- `bezNum` still uses integers above 63 bits (about 6 k instructions for each evaluation). A form
+  with two machine words, proved equal, is possible; the gain is at most about 16 M for each call
+  on `many-svg`.
 
 ## Appendix: measurement scripts
 

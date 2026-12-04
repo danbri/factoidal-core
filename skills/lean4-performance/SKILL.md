@@ -1430,6 +1430,18 @@ again after each toolchain update.
   specification and prove the machine form equal: `Int64.toInt_toInt32` gives `bmod (2 ^ 32)`,
   and `Int.bmod` unfolds to the `if m ≥ 2147483648 then m - 4294967296 else m` of the
   specification (`JS/Number.lean`, `toInt32_eq_fast`, `toUint32_eq_fast`, each a `csimp`).
+- **Exact `Int` arithmetic above 63 bits in a loop that runs for each frame is a GMP allocation
+  for each operation** (paid for 2026-12-04). `Easing.solveT` was a 32-step bisection whose each
+  step evaluated an `Int` cubic with values up to 3·10^36: 0.23 M instructions for one easing value,
+  231.7 M of a 481.0 M render call on a page with 1,000 animations (`many-svg`). Find it: callgrind
+  of a render call (`tools/ios/perf/callgrind-render.sh`), then `callgrind_annotate` (exclusive)
+  shows `lean::mpz::mpz(lean::mpz const&)`, `lean::mpn_mul`, `mi_malloc` and `mi_free` at the top;
+  `callgrind_annotate --inclusive=yes` names the Lean function above them. Repair without changing
+  a value: keep the exact definition as the reference, let a `Float` computation give only a
+  starting point, and let the exact integers decide the answer from there (a short search, then
+  the same final rule); prove the two equal (`Easing.solveT_eq_ref`: both end in a form that at
+  most one integer has). Result: 16.7 k instructions for each easing value, 265.9 M for the call,
+  the same scene bytes. Record: `docs/designissues/2026-12-04-html-paint-slots.md`, section 9.
 - **A literal of 2^32 or more that stays in a function body is read from text at each call
   (about 40 ns).** This skill already says so for `Nat`. Two additions. A `Float` literal is one
   too when its digits make such a number: `4294967295.0` is the mantissa 42949672950, and
