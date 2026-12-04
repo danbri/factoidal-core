@@ -78,7 +78,8 @@ def sample(names):
         values[name] = i + 3
     values.update({"seconds": 1.004, "fps": 58.8, "frameMsMedian": 9.5, "cpuShare": 0.41,
                    "thermal": "fair", "lowPower": "false", "animated": 12, "shaderTest": "none",
-                   "gpuLoop": "false", "gpuPassOrderMs": 0.0, "frameLatency": 2, "preferredHz": 60})
+                   "gpuLoop": "false", "gpuPassOrderMs": 0.0, "frameLatency": 2, "preferredHz": 60,
+                   "frameTime": "target", "timeSteps": 0, "timeStepMsMin": 0, "timeStepMsMax": 0})
     return values
 
 
@@ -171,10 +172,11 @@ def main():
               str(fields.get("cpuMs")))
         check("new record: every numeric field of the format is summarised",
               set(fields) == set(n for n in names if n not in reader.STATE_FIELDS), str(sorted(fields)))
-        check("new record: thermal, lowPower, shaderTest and gpuLoop are counted",
+        check("new record: thermal, lowPower, shaderTest, gpuLoop and frameTime are counted",
               summary.get("states") == {"thermal": {"nominal": 1, "fair": 2},
                                         "lowPower": {"false": 2, "true": 1},
-                                        "shaderTest": {"none": 3}, "gpuLoop": {"false": 3}},
+                                        "shaderTest": {"none": 3}, "gpuLoop": {"false": 3},
+                                        "frameTime": {"target": 3}},
               str(summary.get("states")))
         check("new record: both idle lines are listed",
               [list(x)[0] for x in summary.get("idle", [])] == ["bubblepopIdle", "bubblepopIdleEnded"],
@@ -436,6 +438,47 @@ def main():
         check("phone-records.py prints ticks/s, served/tick and preferredHz",
               r.returncode == 0 and "ticks/s 90.0  served/tick 0.94  preferredHz 90" in r.stdout,
               r.stdout[:600] + r.stderr[-300:])
+
+        # Frame time fields (launch argument -BubblePopFrameTime): steps of the animation time.
+        check("the frame time fields follow preferredHz, in order",
+              names[names.index("preferredHz") + 1:names.index("preferredHz") + 7] ==
+              ["tickIntervalMs", "callbackLateMsMax", "timeStepMsMin", "timeStepMsMax", "timeSteps",
+               "frameTime"] if "preferredHz" in names else False, str(names))
+        uneven = write(tmp, "uneven.log", series([
+            {"gpuPassSamples": 0, "frameTime": "callback", "timeSteps": 58, "timeStepMsMin": 14,
+             "timeStepMsMax": 21, "callbackLateMsMax": 6.4, "tickIntervalMs": 16.7},
+            {"gpuPassSamples": 0, "frameTime": "callback", "timeSteps": 59, "timeStepMsMin": 16,
+             "timeStepMsMax": 17, "callbackLateMsMax": 1.2, "tickIntervalMs": 16.7},
+            {"gpuPassSamples": 0, "frameTime": "callback", "timeSteps": 1, "timeStepMsMin": 40,
+             "timeStepMsMax": 40, "callbackLateMsMax": 0.5, "tickIntervalMs": 16.7},
+            {"gpuPassSamples": 0, "frameTime": "callback", "timeSteps": 60, "timeStepMsMin": 15,
+             "timeStepMsMax": 18, "callbackLateMsMax": 2.0, "tickIntervalMs": 16.7}]))
+        rc, out, err = run([uneven, "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        steps = summary.get("steps", {})
+        check("steps: 2 of 3 seconds uneven (a record with 1 step is not counted), spread max 7",
+              close(steps, {"seconds": 3, "uneven": 2, "share": 2 / 3, "spreadMax": 7,
+                            "callbackLateMsMax": 6.4}), str(steps))
+        check("frameTime is counted as a state",
+              summary.get("states", {}).get("frameTime") == {"callback": 4},
+              str(summary.get("states", {}).get("frameTime")))
+        check("a spread of exactly 1 ms is even; above 2 ms is uneven",
+              not (17 - 16 > reader.UNEVEN_STEP_MS) and (18 - 15 > reader.UNEVEN_STEP_MS))
+        rc, out, err = run([uneven])
+        check("text output prints the steps line",
+              rc == 0 and "steps: 2 of 3 seconds with (max - min) step above 2 ms (share 0.667);"
+              " largest (max - min) 7 ms; callbackLateMsMax 6.4 ms" in out, out[-700:])
+        rc, out, err = run([old_path, "--json"])
+        steps = (json.loads(out)["summary"] if rc == 0 else {}).get("steps", {})
+        check("a record without the frame time fields: no steps counted",
+              steps.get("seconds") == 0 and steps.get("share") is None, str(steps))
+        r = subprocess.run([sys.executable, phone, uneven], capture_output=True, text=True)
+        check("phone-records.py prints the steps for each part",
+              r.returncode == 0 and "uneven 2 of 3 s  spreadMax 7  callbackLateMsMax 6.4"
+              "  tickIntervalMs 16.7  frameTime callback" in r.stdout, r.stdout[:900] + r.stderr[-300:])
+        r = subprocess.run([sys.executable, phone, old_path], capture_output=True, text=True)
+        check("phone-records.py: no steps line for a record without the fields",
+              r.returncode == 0 and "steps of the animation time" not in r.stdout, r.stdout[:600])
 
         # Fields that only some records have: frameClass (counts added), the sound fields.
         extra = [{"gpuPassSamples": 0, "frameClass": {"layout": 1, "paint": 59}, "audioState": "running",
