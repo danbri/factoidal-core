@@ -763,6 +763,11 @@ Several sessions work on the owner's laptop at once.
 - A speed result for BubblePopJS names the branch and commit it was measured on. On 2026-11-09
   `main`, `wip/bpperf` (stage A) and `wip/bpperf-vm` (stage B) took 926, 267 and 81 ms for one
   loop (`for (let ...)` in a function), and six operations are quadratic on `main` only.
+- Before speed work on BubblePopJS, read https://github.com/danbri/factoidal-core/issues/471 (JIT
+  tracking) and list its branches (`git ls-remote --heads origin | grep -E "471|jit"`) for repairs
+  that are measured and not on `main`. A speed number is user CPU time and instructions together:
+  locked reference counts do not show in an instruction count
+  (`skills/rendering-performance/SKILL.md`, trap 24, with its cost of 2026-12-04).
 - `inspect`'s `scripts` lists the classic scripts only: the script session fetches module scripts
   itself. A host that starts a session only when `scripts` is not empty never runs a page whose
   only script is a module (the Hub's Conformance and Data and documents pages): in the window it

@@ -441,6 +441,29 @@ older page file with no sound at load, and their frame rates were read as "with 
     stops. A request without the field gets the same bytes as before (`tools/ios/test_answer_bytes.py
     OLD_LIB NEW_LIB`). The Rust desktop host sends a `shell` and does not ask for sections; it reads boxes
     and links only in its self-checks.
+24. An instruction count does not show locked reference counts. The Lean runtime marks a value as
+    shared between threads when it comes out of a forced `Thunk.mk`, when it goes into a task closure
+    (`BaseIO.asTask`), and when it goes into an `IO.Ref` that is itself shared. Each later read that takes
+    a reference to it, or to an object that can be reached from it, uses locked (atomic) increments and
+    decrements, and callgrind counts each as one instruction. From 2026-11-27 (`a834b9d38`) the code of
+    every compiled JavaScript function came from a forced `Thunk.mk`: one register-machine step took
+    about 1.9 times the user CPU time, and the instruction count rose 8% (1,299 to 1,402 for each
+    iteration of a numeric loop). Record: `docs/designissues/2026-11-30-register-machine-step-cost.md` on
+    branch `wip/471-jit-next`, https://github.com/danbri/factoidal-core/issues/471 (JIT tracking). The
+    repair was measured on 2026-11-30 and stayed on that branch; it is not on `main` on 2026-12-04. On
+    2026-12-04 the brief for the loop work of https://github.com/danbri/factoidal-core/issues/1398 (start
+    of a page) was written from instruction counts and without a read of issue 471. Cost: one agent step
+    that compared the evaluator with the slowed machine, and four days in which every page ran compiled
+    code at about half speed. Rules:
+    - A speed number for engine code is user CPU time and instructions together (runs interleaved, at
+      least 5, least and median, load average beside them).
+    - Check: the count of calls of `lean_inc_ref_cold` in the callgrind profile
+      (`callgrind_annotate FILE | grep -E "lean_(inc|dec)_ref_cold"`). An object that is not shared
+      takes the inline path for an increment, so this count is the number of reads of shared objects.
+    - A value that a loop reads at each step does not come from a forced `Thunk.mk`. Use `Thunk.pure`,
+      or compute the value when its owner is built.
+    - Before a brief for speed work on a part of the engine, read the tracking issue of that part for
+      repairs that are measured and not on `main`. Land those first (rule 6).
 
 ## Not measured or not built yet
 
