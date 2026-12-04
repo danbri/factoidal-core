@@ -28,6 +28,13 @@ SESSION_LIB=""
 for f in "$LAB/.build/web-render/engines/libweb-render.dylib" "$LAB/.build/web-render/engines/libweb-render.so"; do
   [ -f "$f" ] && { SESSION_LIB=$f; break; }
 done
+# Say which library the checks run with: a checkout can hold a library of an older build.
+if [ -n "$SESSION_LIB" ]; then
+  sum=$( (sha256sum "$SESSION_LIB" 2>/dev/null || shasum -a 256 "$SESSION_LIB") | cut -c1-16)
+  echo "native library: $SESSION_LIB sha256 $sum... $(date -u -r "$SESSION_LIB" +%Y-%m-%dT%H:%MZ)"
+else
+  echo "native library: none"
+fi
 FAILED=()
 step() { local name=$1; shift; echo "== $name"; local rc=0; "$@" || rc=$?; echo "== $name: exit $rc"; [ "$rc" -eq 0 ] || FAILED+=("$name"); }
 step "deno check (hosts and pure tests)" deno check --no-config --no-npm --node-modules-dir=none --unstable-webgpu --unstable-ffi \

@@ -82,6 +82,14 @@ behind the one before it. The repairs, in the order in which the failures showed
    read permission only. The engines job passed for the first time in the run on `ddee3f0c9`
    (https://github.com/danbri/factoidal-builds/actions/runs/47360530008), and then the host tests
    job showed this failure (193 passed, 1 failed).
+5. `73ff37dea`: the macOS bundle job of the same run failed a memory budget of the Spinal Tap page
+   (`rss_mb.growth_after_warmup` 160.7 MB against a maximum of 128; 81 MB on 2026-12-01). The check
+   runs only in that job. Three engines on one Linux machine showed that the release engine has a
+   lower peak than the engine of 2026-12-01 (566 to 595 MB against 607 to 630 MB), and that the
+   measure gives 2 to 85 MB on one machine and one engine. The maximum went to 256 with that
+   evidence in its `accepted` text; a better measure is
+   https://github.com/danbri/factoidal-core/issues/1419 (the memory measure varies more than its
+   budget). Not measured: two engines on one macOS machine.
 
 Each repair of a file that the build reads changes the commit that the build must test, and one
 run takes about 2 hours (engines 54 minutes, then host tests 4 minutes and the macOS bundle about
@@ -95,6 +103,10 @@ run takes about 2 hours (engines 54 minutes, then host tests 4 minutes and the m
   changed since the last run in which each job ran, and run what a cloud session can run.
 - A release commit is named in the records only after its whole run is green. Until then the
   records say "candidate".
+- A budget that fails in the release build gets a comparison of two engines on one machine before
+  any change to it: three runs for each engine, the same host script. One value of a noisy measure
+  does not show a defect and does not show its absence.
+- A local check says which library it ran with (sha256 and engine commit).
 
 ## 5. The general picture
 

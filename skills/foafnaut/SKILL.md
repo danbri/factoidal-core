@@ -838,6 +838,15 @@ Several sessions work on the owner's laptop at once.
   (https://github.com/danbri/factoidal-builds/actions/runs/47360530008, host tests job: 193
   passed, 1 failed), about 60 minutes after the dispatch, and the release commit changed. No
   session had run the Deno steps in the cloud, because Deno was not installed there.
+- `.build/web-render/engines/libweb-render.so` of a checkout is the library of the last build
+  in that checkout, which can be of an older commit. A check that opens it by default reports on
+  that commit. Before you report a result as "with the release library" or "with the library of
+  commit X", read the library's sha256 and its engine commit (`pure-tests.sh` prints the sha256
+  and the file time; `spinal_perf.ts` prints `engine_commit`), or name the library with
+  `WEB_RENDER_LIB=` / `WEB_RENDER_DYLIB=` / `--engine`. Cost, 2026-12-04: a commit message and a
+  release issue comment said that the changed test steps passed "with the engines of the CI run";
+  the native library was a local build 8 hours older. The steps were run again and the comment
+  was corrected.
 - A command run in the background of a cloud session is stopped after 30 minutes unless its own
   limit is longer: give `build-web-render.sh --native` (16 to 40 minutes) a limit of 2 hours.
   A stopped build leaves `.build/web-render/lock`; remove it after checking that no build runs.
