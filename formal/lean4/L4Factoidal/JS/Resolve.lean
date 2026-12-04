@@ -143,6 +143,8 @@ Rules that keep this sound (`rFunAs` decides when it is used):
    wrapped loop then has its target inside the loop, or the compile fails.
 7. A snapshot (`Snapshot.lean`, `eStmt`) writes only the loop of a `.compiled` statement: a
    decoded realm runs that loop in the evaluator (slower, the same answer).
+8. Only a loop whose code has a `call` or `new` instruction (a static test of the code made
+   here).
 
 Names outside the loop are `getUp`/`setUp` relative to the environment that runs the loop, the
 one the resolver's frames describe at that point; each slot read checks its name and falls back
@@ -154,7 +156,13 @@ def wrapLoops (strict : Bool) : Nat → Stmt → Stmt × Nat
     | .forS .. | .whileS .. | .doWhile .. =>
       if hasReturn 1000 s then (s, 0) else
       match Compile.compileLoop s strict with
-      | some c => (.compiled { c with isArrow := true } s, 1)
+      | some c =>
+        -- only a loop whose code has a call (rule 8): in a loop with no call the variables of the
+        -- function are `getUp`/`setUp` in the machine and cost more than tier 1's in-place slot
+        -- writes (measured 2026-12-04, `docs/bubblepopjs-jit.md`)
+        if c.instrs.any (fun i => match i with | .call .. | .new .. => true | _ => false) then
+          (.compiled { c with isArrow := true } s, 1)
+        else (s, 0)
       | none => (s, 0)
     | .block ss =>
       let rs := ss.map (wrapLoops strict n)

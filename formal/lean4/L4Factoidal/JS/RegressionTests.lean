@@ -713,12 +713,12 @@ def loopStats (src : String) : Nat × Nat × Nat :=
 
 -- the shape of the page: a `for (let ...)` loop fills a Float32Array through an inner function
 #guard vmSame "function f(n) { var seed = 7; function r() { seed = seed * 16807 % 2147483647; return seed / 2147483647 } var a = new Float32Array(n); for (let i = 0; i < a.length; i++) a[i] = r() * 2 - 1; var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return s.toFixed(4) + ' ' + seed } print(f(50))" == ["3.1562 117853558"]
-#guard loopStats "function f(n) { var seed = 7; function r() { seed = seed * 16807 % 2147483647; return seed / 2147483647 } var a = new Float32Array(n); for (let i = 0; i < a.length; i++) a[i] = r() * 2 - 1; var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return s.toFixed(4) + ' ' + seed } print(f(50))" == (2, 1, 2)
+#guard loopStats "function f(n) { var seed = 7; function r() { seed = seed * 16807 % 2147483647; return seed / 2147483647 } var a = new Float32Array(n); for (let i = 0; i < a.length; i++) a[i] = r() * 2 - 1; var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return s.toFixed(4) + ' ' + seed } print(f(50))" == (2, 1, 1)
 -- a function with a loop and no closure still compiles as a whole; its loop is not wrapped
 #guard loopStats "function f(n) { var s = 0; for (var i = 0; i < n; i++) s += i; return s } print(f(4))" == (1, 1, 0)
 -- `break`, `continue`, nested loops, `while`, `do ... while`
 #guard vmSame "function f() { var g = () => 1; var s = 0; for (var i = 0; i < 10; i++) { if (i == 2) continue; if (i > 6) break; for (var j = 0; j < 3; j++) { if (j == 1) continue; s += i * j + g() } } var k = 0; while (k < 5) { k++; if (k == 4) break } do { k += 10 } while (k < 30); return s + ' ' + k } print(f())" == ["50 34"]
-#guard loopStats "function f() { var g = () => 1; var s = 0; for (var i = 0; i < 10; i++) { if (i == 2) continue; if (i > 6) break; for (var j = 0; j < 3; j++) { if (j == 1) continue; s += i * j + g() } } var k = 0; while (k < 5) { k++; if (k == 4) break } do { k += 10 } while (k < 30); return s + ' ' + k } print(f())" == (2, 1, 3)
+#guard loopStats "function f() { var g = () => 1; var s = 0; for (var i = 0; i < 10; i++) { if (i == 2) continue; if (i > 6) break; for (var j = 0; j < 3; j++) { if (j == 1) continue; s += i * j + g() } } var k = 0; while (k < 5) { k++; if (k == 4) break } do { k += 10 } while (k < 30); return s + ' ' + k } print(f())" == (2, 1, 1)
 -- a loop with `return` at any depth is not wrapped (rule 1)
 #guard vmSame "function f(a) { function g(x) { return x * 2 } for (var i = 0; i < 10; i++) { if (g(i) > a) return i } return -1 } print(f(7), f(100))" == ["4 -1"]
 #guard loopStats "function f(a) { function g(x) { return x * 2 } for (var i = 0; i < 10; i++) { if (g(i) > a) return i } return -1 } print(f(7), f(100))" == (2, 1, 0)
@@ -737,10 +737,10 @@ def loopStats (src : String) : Nat × Nat × Nat :=
 #guard vmSame "var h = () => { function g() {} var t; for (var i = 0; i < 1; i++) t = this; return t === globalThis }; print(h())" == ["true"]
 #guard vmSame "function outer() { 'use strict'; return () => { function g() {} var t = 1; for (var i = 0; i < 1; i++) t = this; return t } } print(outer()() === undefined, outer.call(4)() === 4)" == ["true true"]
 #guard vmSame "var o = { x: 4, m() { function g() {} var s = 0; for (var i = 0; i < 3; i++) s += this.x; return s } }; print(o.m())" == ["12"]
-#guard loopStats "var o = { m() { function g() {} var h = () => { function q() {} var t; for (var i = 0; i < 1; i++) t = this; return t }; return h() === this } }; print(o.m())" == (4, 2, 1)
+#guard loopStats "var o = { m() { function g() {} var h = () => { function q() {} var t; for (var i = 0; i < 1; i++) t = this; return t }; return h() === this } }; print(o.m())" == (4, 2, 0)
 -- `arguments` read in the loop (the function is refused at the gate for `arguments`)
 #guard vmSame "function f() { var s = 0; for (var i = 0; i < arguments.length; i++) s += arguments[i]; return s } print(f(1, 2, 3))" == ["6"]
-#guard loopStats "function f() { var s = 0; for (var i = 0; i < arguments.length; i++) s += arguments[i]; return s } print(f(1, 2, 3))" == (1, 0, 1)
+#guard loopStats "function f() { var s = 0; for (var i = 0; i < arguments.length; i++) s += arguments[i]; return s } print(f(1, 2, 3))" == (1, 0, 0)
 -- Expected failures, https://github.com/danbri/factoidal-core/issues/1402: the arguments object of
 -- a sloppy function with simple parameters is not mapped to the parameters (ECMA-262 §10.4.4;
 -- Node and the specification: "9 7"). With the machine on and off. When these fail, assert "9 7"
@@ -757,13 +757,13 @@ def loopStats (src : String) : Nat × Nat × Nat :=
 #guard vmSame "function f() { function g() {} var s = 0; try { for (var i = 0; i < 5; i++) { if (i == 3) throw i; s += i } } catch (e) { s += 100 * e } return s } print(f())" == ["303"]
 -- loops in a block that declares a `let`, in the branches of `if`/`else`; a `let` in the body
 #guard vmSame "function f(b) { function g(x) { return x + 1 } var s = 0; { let k = 10; for (let i = 0; i < 3; i++) s += g(k + i) } if (b) { for (var j = 0; j < 2; j++) s += 1 } else while (s < 100) s += 7; return s + ' ' + j } print(f(true), f(false))" == ["38 2 106 undefined"]
-#guard loopStats "function f(b) { function g(x) { return x + 1 } var s = 0; { let k = 10; for (let i = 0; i < 3; i++) s += g(k + i) } if (b) { for (var j = 0; j < 2; j++) s += 1 } else while (s < 100) s += 7; return s + ' ' + j } print(f(true), f(false))" == (2, 1, 3)
+#guard loopStats "function f(b) { function g(x) { return x + 1 } var s = 0; { let k = 10; for (let i = 0; i < 3; i++) s += g(k + i) } if (b) { for (var j = 0; j < 2; j++) s += 1 } else while (s < 100) s += 7; return s + ' ' + j } print(f(true), f(false))" == (2, 1, 1)
 #guard vmSame "function f() { function g() {} var s = ''; for (var i = 0; i < 3; i++) { let k = i * 2; s += k } return s + i } print(f())" == ["0243"]
 -- a labelled loop is not wrapped
 #guard vmSame "function f() { function g() {} var s = 0; outer: for (var i = 0; i < 3; i++) { for (var j = 0; j < 3; j++) { if (j == 1) continue outer; s += 1 } } return s } print(f())" == ["3"]
 -- constructors: a base class's loop is wrapped, a derived class's is not (rule 3); generators
 #guard vmSame "class A { constructor() { function g() {} this.s = 0; for (var i = 0; i < 3; i++) this.s += i } } class B extends A { constructor() { super(); function g() {} for (var i = 0; i < 3; i++) this.s += 10 } } print(new A().s, new B().s)" == ["3 33"]
-#guard loopStats "class A { constructor() { function g() {} this.s = 0; for (var i = 0; i < 3; i++) this.s += i } } class B extends A { constructor() { super(); function g() {} for (var i = 0; i < 3; i++) this.s += 10 } } print(new A().s, new B().s)" == (4, 2, 1)
+#guard loopStats "class A { constructor() { function g() {} this.s = 0; for (var i = 0; i < 3; i++) this.s += i } } class B extends A { constructor() { super(); function g() {} for (var i = 0; i < 3; i++) this.s += 10 } } print(new A().s, new B().s)" == (4, 2, 0)
 #guard vmSame "function* gen() { function g() {} for (var i = 0; i < 3; i++) yield i } print([...gen()].join())" == ["0,1,2"]
 -- an undeclared name: sloppy assignment makes a global, strict assignment throws
 #guard vmSame "function f() { function g() {} for (var i = 0; i < 3; i++) leaked = i; return leaked } print(f(), leaked)" == ["2 2"]
