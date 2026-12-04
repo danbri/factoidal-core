@@ -106,12 +106,16 @@ def replay (recs : Array (Nat × Msgs)) (skip : Bool) (endFrame : Nat)
     each rs frames (t1 - t0)
   return some rs
 
-/-- The CPU time of the calling thread, in nanoseconds (`/proc/thread-self/schedstat`, Linux); 0
-where it can not be read. -/
+/-- The CPU time of the calling thread, in nanoseconds: user and system time of
+`/proc/thread-self/stat` (Linux, in ticks of 10 ms, so measure many quanta); 0 where it can not be
+read. (`schedstat` gives 0 for threads other than the main one on this kernel.) -/
 def threadCpuNs : IO Nat := do
   try
-    let t ← IO.FS.readFile "/proc/thread-self/schedstat"
-    return ((t.splitOn " ").headD "0").trim.toNat!
+    let t ← IO.FS.readFile "/proc/thread-self/stat"
+    -- the fields after the command name, which is in parentheses
+    let rest := ((t.splitOn ") ").getD 1 "").splitOn " "
+    -- fields 14 and 15 of the file (utime, stime) are 11 and 12 after the name
+    return ((rest.getD 11 "0").toNat! + (rest.getD 12 "0").toNat!) * 10000000
   catch _ => return 0
 
 /-- Render to `at_` seconds, then `k` quanta in `measuredQuanta`; returns a line with the wall and
@@ -195,6 +199,10 @@ def main (args : List String) : IO UInt32 := do
       let k := (args.getD 3 "100").toNat!
       let inbox ← IO.mkRef (#[] : Array (Nat × Msgs))
       let t ← IO.asTask (do
+        -- wait for the main thread's write (a bounded wait: at most about 100 s)
+        for _ in [0:100000] do
+          if !(← inbox.get).isEmpty then break
+          IO.sleep 1
         let r ← inbox.get
         instrRun r fps seconds k) Task.Priority.dedicated
       inbox.set recs
