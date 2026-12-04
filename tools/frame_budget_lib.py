@@ -884,7 +884,8 @@ UNITS = (("hotShare.", "% of render call"), ("instructions", "instructions"),
          ("PresentationTurns", "turns"), ("Layouts", "layouts"), ("layoutsPer", "layouts"),
          ("layoutRenderCalls", "layout render calls"),
          ("literalParseSites", "sites"), ("coreConversions", "sites"),
-         ("floatLiterals", "sites"), ("layersAsked", "% of layers off"), ("calls.", "calls"))
+         ("floatLiterals", "sites"), ("layersAsked", "% of layers off"), ("calls.", "calls"),
+         ("Kernels", "kernels"))
 
 
 def unit_of(metric):

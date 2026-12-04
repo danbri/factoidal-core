@@ -177,6 +177,24 @@
     }
   },
   {
+    "name": "ident-sound-rest",
+    "html": "tools/ios/pages/foafnaut-ident-sound-noconv.html",
+    "points": "402x778",
+    "scale": 3,
+    "frames": 24,
+    "step": 17,
+    "sampleFrames": [],
+    "profileFrames": null,
+    "animatesOnly": ["transform", "opacity"],
+    "sound": true,
+    "start": {"instructionsPerMs": 7000},
+    "audioHoldS": 46,
+    "audioBudgets": {
+      "audioKernelsQuantumAtRest": {"max": 1, "issue": "https://github.com/danbri/factoidal-core/issues/1384", "why": "Fitted on this page only (the app page; its score ends at about 25 s of context time). Measured 0 with the rules of issue 1384 (2026-12-04, offline replay of a run of this page); 322 before them. A kernel at rest means a node kind with no rule for when it is not actively processing (skills/rendering-performance)."},
+      "audioKernelsSecondMax": {"max": 33000, "issue": "https://github.com/danbri/factoidal-core/issues/1384", "why": "Fitted on this page only. Measured 31,866 (second 16 of context time) with the rules of issue 1384 (2026-12-04, offline replay); 146,811 or more before them."}
+    }
+  },
+  {
     "name": "long-text-scroll",
     "html": "tools/ios/fixtures/long-text.html",
     "points": "402x778",

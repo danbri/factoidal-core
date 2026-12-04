@@ -178,6 +178,14 @@ render calls of `step` ms, with the null audio sink (FOAFNAUT_AUDIO_SINK=null): 
                         sound, in MB.
   Reported, not gated: firstSoundMs (task start to the first sample that is not zero), batchMaxMs,
   underruns of the null sink, byIdMsgs (starts that named a buffer by id).
+  With `"audioHoldS": S` (issue 1384, https://github.com/danbri/factoidal-core/issues/1384), the run
+  with sound waits after its frames (wall time, at most S + 90 s) until the sound engine has counted
+  S seconds of context time, then reads the counts by second of op `audioRuns` (`counts.bySecond`):
+  audioKernelsQuantumAtRest  kernels computed in the second from S - 1 to S s of context time,
+                        divided by its quanta, rounded up. On the page of the app the score ends at about 25 s: 322 a
+                        quantum before the rules of issue 1384, 0 with them.
+  audioKernelsSecondMax the most kernels computed in one second of context time.
+  Counts by context time: they do not depend on the load.
   Their budgets are in pages.json (`audioBudgets`: {metric: {max}}); `gate` checks them.
 
 Method limits. The scene metrics describe the data section that the engine writes, not the
@@ -204,6 +212,7 @@ DEFAULT_WATCH = ["lean_cstr_to_nat", "lean::mpz::", "l_Float_ofScientific", "toT
 
 
 AUDIO_METRICS = ("audioSampleBytesSent", "audioAnonMb")
+KERNEL_METRICS = ("audioKernelsQuantumAtRest", "audioKernelsSecondMax")
 
 
 def rss_anon_kb():
@@ -263,13 +272,29 @@ def audio_child(lib_path, page_json, sound):
         peak = max(peak, rss_anon_kb() or 0)
     runs, _ = replay.query(lib, session, b"", {"op": "audioRuns"}, width, height)
     items = (runs or {}).get("items", [])
+    hold = page.get("audioHoldS")
+    by_second = None
+    if sound and hold:
+        # issue 1384: wait (wall time; the null sink is paced at the sample rate) until a run has
+        # counted `hold` seconds of context time, at most hold + 90 s from here
+        import time
+        deadline = time.monotonic() + hold + 90
+        while True:
+            seconds = [((i.get("counts") or {}).get("bySecond") or []) for i in items]
+            by_second = max(seconds, key=len) if seconds else []
+            if len(by_second) >= hold or time.monotonic() > deadline:
+                break
+            time.sleep(1.0)
+            runs, _ = replay.query(lib, session, b"", {"op": "audioRuns"}, width, height)
+            items = (runs or {}).get("items", [])
     total = lambda key: sum(int(i.get(key, 0) or 0) for i in items)
     # an engine from before issue 1387 has no `sampleBytes` field: no value, not 0
     counted = any("sampleBytes" in i for i in items)
     out = {"rssAnonPeakKb": peak, "runs": len(items), "sampleBytes": total("sampleBytes") if counted else None,
            "byIdMsgs": total("byIdMsgs"), "underruns": total("underruns"),
            "firstSoundNs": min([int(i.get("firstSoundNs", 0) or 0) for i in items] or [0]),
-           "batchMaxNs": max([int(i.get("batchMaxNs", 0) or 0) for i in items] or [0])}
+           "batchMaxNs": max([int(i.get("batchMaxNs", 0) or 0) for i in items] or [0]),
+           "holdS": hold, "bySecond": by_second}
     replay.query(lib, session, b"", {"op": "audioEnd"}, width, height)
     print(json.dumps(out), flush=True)
 
@@ -310,8 +335,30 @@ def audio_from_runs(sound, quiet):
                 "rssAnonQuietMb": round(quiet["rssAnonPeakKb"] / 1024.0, 1)}
     if not sound["runs"]:
         # no value to gate: a run with no sound engine would pass every budget with 0
-        return {}, reported, {m: "no audio run in the run with sound" for m in AUDIO_METRICS}
+        return {}, reported, {m: "no audio run in the run with sound"
+                                for m in AUDIO_METRICS + (KERNEL_METRICS if sound.get("holdS") else ())}
+    if sound.get("holdS"):
+        kernels, kernel_reported, kernel_notrun = kernel_metrics(sound.get("bySecond"), sound["holdS"])
+        metrics.update(kernels)
+        reported.update(kernel_reported)
+        notrun.update(kernel_notrun)
     return metrics, reported, notrun
+
+
+def kernel_metrics(by_second, hold):
+    """`audioKernelsQuantumAtRest` and `audioKernelsSecondMax` (issue 1384) from the counts of op
+    `audioRuns` by second of context time (rows [quanta, skipped, computed, ...]). Returns
+    (metrics, reported, notRun). Counts by context time: they do not depend on the load."""
+    rows = by_second or []
+    if len(rows) < hold:
+        return {}, {}, {m: "the run counted %d of %d seconds of context time (an engine from before issue "
+                           "1384 has no counts)" % (len(rows), hold) for m in KERNEL_METRICS}
+    quanta, _, computed = rows[hold - 1][:3]
+    metrics = {"audioKernelsQuantumAtRest": -(-int(computed) // max(1, int(quanta))),
+               "audioKernelsSecondMax": max(int(r[2]) for r in rows)}
+    reported = {"audioKernelsSecondMaxAt": max(range(len(rows)), key=lambda i: int(rows[i][2])),
+                "audioSkippedQuantaAtRest": int(rows[hold - 1][1])}
+    return metrics, reported, {}
 
 
 def audio_gate(result, pages):
