@@ -224,7 +224,13 @@ def main (args : List String) : IO UInt32 := do
       IO.println s!"functions {f}, compiled {c}, loops of other functions compiled {loops}"
       -- the reasons, most frequent first
       let counts := whys.foldl (fun (m : Std.HashMap String Nat) w => m.insert w (m.getD w 0 + 1)) {}
-      for (w, k) in counts.toArray.qsort (fun a b => a.2 > b.2) do
+      -- an insertion into a sorted array, in a loop (no recursion for the tail-recursion gate);
+      -- reasons with the same count in the order of their text (qsort left them in hash order)
+      let mut sorted : Array (String × Nat) := #[]
+      for p in counts.toArray do
+        let pos := (sorted.findIdx? (fun q => q.2 < p.2 || (q.2 == p.2 && p.1 < q.1))).getD sorted.size
+        sorted := sorted.insertIdxIfInBounds pos p
+      for (w, k) in sorted do
         IO.println s!"  {k} {w}"
       pure 0
   | ["numfmt-diff", n, seed] => numfmtDiff n.toNat! seed.toNat!.toUInt64 none
