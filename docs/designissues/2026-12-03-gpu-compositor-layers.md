@@ -1032,7 +1032,7 @@ the raster count of the cut-paper replay (841 rasters in 2,600 frames at scale 3
 content position, so reuse across a layout (section 8.2) is expected to stay the same or improve
 (estimate, not measured).
 
-Stage B (a settle raster when a transform motion ends at a fraction) is not in this change: stage A
+Stage B (a settle raster when a transform motion ends at a fraction) is in section 11.10. It was not in this change: stage A
 is not yet checked on a built library. The layer rule does not drop the layer when its animation
 ends: the paint targets of the plan stay layers, and a held raster of another layout serial is used
 again when its sub-scene bytes are equal (section 8.2). A sub-scene of a paint layer is in its
@@ -1046,3 +1046,120 @@ layout; for example `animation-fill-mode: forwards`, if the compositor keeps rep
 covered by that rule; it needs a per-layer rest test (the same op matrix in two frames). Check: a
 replay with the built library that counts, after the end of each animation, the ops with a
 fractional translation.
+
+### 11.9 Defect: every paint target took the moving-layer rules
+
+Cause: `movesOf` asked whether the layer had a value in the frame. `WebPaint.state` gives a value
+for every paint target, so a layer with an opacity animation only, and a layer whose transform
+animation had ended (frozen), took the moving-layer rules of section 8.1: a raster at a scale step,
+with the 256 px margin and the 64 px grid, and no `exact` flag.
+
+Fix (`wip/layers-origin-snap`, commit after 7eb8eb426): `WebPaint.transformMoving` gives the
+targets whose transform can change after this frame: a script or compositor `transform` value
+(`Slots.transforms`, `Slots.matrices`), a declarative `transform` animation in its active duration
+or before its begin, and one that begins by an offset after now. An opacity value or animation,
+a frozen or removed transform animation, and a begin on a click that has not come are not in the
+list. `WebLayers.movesOf` takes the layer names of these targets (`movingNames`). The request path:
+`WebDocument.answerWith` gives the list to `compositeLayersFrame`. `#guard` cases: `transformMoving`
+(opacity only: none; active at 500 ms: the target; frozen at 2,000 ms: none; offset begin at
+3,000 ms: the target; a script transform value: the target; a script opacity value: none) and
+`movesOf` (an opacity-only layer does not move; a layer under a moving layer moves; nothing moves
+after the end; the root never moves).
+
+Not covered: a CSS animation through the compositor whose matrix stays in `Slots.matrices` after
+its end (for example `animation-fill-mode: forwards`) still counts as moving.
+
+Cost of the present rule at scale 3 (measured, `.claude-runs/margins2.py`, library `lib-f563.so`,
+1,000 frames of 16 ms, `--host-rule every --composite`). A layer is "never moved" when its op
+matrix is the same in all frames; "at rest" when its matrix changed in the run but not within
+200 ms of the sample; "moving" otherwise. Bytes outside the viewport are the texture bytes of
+each raster that the viewport does not cover (axis-aligned ops only): an upper bound of the margin
+bytes, because a layer that is partly off the screen also counts.
+
+| Page, time | never moved: layers, bytes, outside | at rest: layers, bytes, outside | moving: layers, outside |
+|---|---|---|---|
+| cut-paper, 1.5 s | 3, 33.9 MB, 0.10 MB | 6, 22.8 MB, 0.17 MB | 17, 2.57 MB |
+| cut-paper, 15 s | 3, 33.9 MB, 0.10 MB | 20, 24.0 MB, 1.01 MB | 17, 0.04 MB |
+| sound-noconv, 1.5 s | 3, 33.9 MB, 0.10 MB | 11, 32.5 MB, 0.06 MB | 17, 0.15 MB |
+| sound-noconv, 15 s | 3, 33.9 MB, 0.10 MB | 11, 32.5 MB, 0.07 MB | 17, 0.00 MB |
+
+So the margins of layers that do not move cost 0.16 to 1.1 MB of texture on these pages: the
+margin is cut to the layer's bounds, and these layers are on the screen. The larger effect of the
+defect is that such a layer kept a raster at a scale step with a region on the 64 px grid, so its
+op could have a fraction (section 11.8) and a scale that is not the op's scale. With the fix, a
+layer at rest is made at its own scale with its region snapped (`exact`), which section 11.8 and
+stage B (section 11.10) need. The counts of rasters and the texture peak with the fix are not
+measured: they need a built library.
+
+### 11.10 Stage B: a `settle` raster when a layer comes to rest at a fraction
+
+Rule: a layer at rest (`movesOf` false, section 11.9) draws from a raster whose op is the identity
+scale with a whole-number translation. Fix (`WebLayers.settles`, `settleAfter`, `frameOf`): a held
+raster that fits the op (same layout serial, or another serial with equal sub-scene bytes, section
+8.2) is not used when all of these hold: the layer has been at rest for `settleAfter` = 30 frames in
+a row (`State.rest`, by layer name); the op is a uniform scale and a translation; the raster's op
+is not the identity scale with a whole translation (a fraction of more than 1e-6 target pixels, or
+a texture scale that is not 1, which is the case of a raster made at a scale step in motion); and
+the new raster at the op's scale fits the layer cap and the texture dimension. The engine then
+makes a new raster at the op's scale with its origin snapped (section 11.8). Its op is the identity
+scale and whole, so it is used in the next frames. A layer in motion is never refused, so motion
+makes no extra raster. A layer that rests for fewer than 30 frames between two motions keeps its
+raster (0.5 s at 60 Hz). A raster that the caps keep at a lower scale stays (no settle when the
+raster at the op's scale does not fit).
+
+"At rest" for a CSS animation: `WebDocument.compositorTransformMoving` gives the nodes whose CSS
+`transform` animation moves at the frame (`Compositor.Part.moving`: active, or before its start
+while it plays). Before this, every compositor matrix counted as moving (`Slots.matrices`), and
+`compositedFrame` gives a matrix for each animation past its end with a fill, so a layer of a CSS
+animation never came to rest (section 11.9, "Not covered"). An infinite animation, with its holds,
+moves for all its life, so it gets no settle raster.
+
+Estimate of the count (`.claude-runs/settlecount.py`, library b5efacbc6 with stage A only, scale 3,
+2,000 frames of 16 ms, `--host-rule phone --composite`): a slice counts once when its op stays the
+same for N frames and is a uniform scale that is not the identity scale with a whole translation.
+That counts holds inside a running animation too, which the rule above does not refuse, so these
+are upper bounds.
+
+| Page | rasters today | N = 3 | N = 10 | N = 30 | N = 60 | bytes at N = 30 |
+|---|---|---|---|---|---|---|
+| cut-paper | 762 | 573 | 343 | 96 | 77 | 89.9 MB |
+| sound-noconv | 790 | 431 | 309 | 64 | 45 | 98.6 MB |
+
+The bytes are the sum over the 32 s (each settle raster replaces a held raster, which is
+released), not a peak. 3 to 0 of the counted ops have a fraction only (texture scale 1); the rest
+are rasters made at a scale step. With 3 frames the upper bound is 55% to 75% of the rasters, so the
+count is 30 frames: upper bound 12.6% and 8.1%.
+
+Picture gate at scale 3, sample 1.5 s, on the sound page (host agent, library b5efacbc6, stage A
+only): one row of 40 px fails at target row 759, x 792 to 831. That is the lower end of
+`path.drop` in `<g transform="translate(675.28,0)">` (line 155 of
+`tools/ios/pages/foafnaut-ident-sound-noconv.html`; x 675.28 × 1.206 = 814 target px). Its
+animation `fall` (translateY −640 to 2250 px, linear) has delay 1.15 s and duration 1.03 s, so at
+1.5 s it is at 34% of its motion, about 54 target px for each 16 ms frame. Its raster is at the
+scale step 1.5 and the op scale is 0.804 (σ = 1.206 / 1.5). So the layer moves at that sample; the
+sample needs the `edges` rule, or a sample time when no drop falls (the last drop ends at
+2.31 + 1.07 = 3.38 s). Stage B does not change a layer in motion.
+
+Each raster of a reply now has a `reason` (`WebLayers.rasterReasons`, a closed list): `new` (no
+raster of the layer is held), `host` (a held raster fits; the host does not have it), `region`,
+`scale`, `layout` (another serial, other sub-scene bytes) and `settle`. A host that does not read
+the field ignores it. `tools/ios/replay-frame-loop.py --composite` writes `rasterReasons` on each
+composite line and `rastersByReason` in its summary.
+
+`#guard` cases: one `g` in a 48 × 40 frame at device scale 1. Run A (translation): in motion at
+(10.3, 5.7) one raster `new` with a unit op; in motion at (10.55, 5.2) no raster, op with a
+fraction; 29 frames at rest, no raster; the 30th frame at rest one `settle` raster, unit op; then
+none. Run B (uniform scale 0.804, as the rain at scale 3): in motion the raster is at scale step 1
+and the op scale is 0.804, no raster after the first; the 30th frame at rest one `settle` raster,
+op scale 1 and whole. Run C: 29 frames at rest between two motions, no raster after the first.
+`WebPaint.transformMoving`: a compositor matrix with no moving CSS animation does not move.
+`settles` is false in motion and for a unit op, true for a fraction and for a texture scale that is
+not 1.
+
+What a built library must show (not measured: no lab build here). On the 2,600-frame replay of
+both ident pages (`--host-rule phone --composite`, scale 3 and 2): `rastersByReason` with `settle`
+at most once for each layer and each end of a transform animation; the other counts and the
+texture peak within a few rasters of the commit 2 library; at the rest samples of the picture gate
+(1.5, 8, 15, 24, 32 s) no op of a layer at rest with a fractional translation, and the gate rule
+of section 11.8 (share of pixels that differ by more than 16 levels under 0.5%, longest row 32 px
+or less) passed on `foafnaut-ident-sound-noconv.html` and on `foafnaut-ident-cut-paper.html`.

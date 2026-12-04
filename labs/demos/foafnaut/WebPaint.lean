@@ -233,6 +233,60 @@ def clicksOn (dom : DOM.Dom) (clicks : List (Nat × Nat)) (e : Nat) : List Nat :
   clicks.filterMap fun (t,node) =>
     if CSS.inclusiveAncestor dom e (dom.size+1) (some node) then some t else none
 
+/-- The targets whose `transform` can change after this frame (record
+`docs/designissues/2026-12-03-gpu-compositor-layers.md`, section 11.9): a script `transform` value
+(`values.transforms`), a CSS `transform` animation that moves (`compositorMoving`; with no such list,
+every compositor matrix, `values.matrices`), or a declarative `transform`
+animation that is active at `now`, or that will begin by an offset after `now`. A target with an
+`opacity` value or animation only, a `transform` animation that is frozen or removed, and one that
+waits for a click that has not come are not in the list.
+Says: which transforms a compositor must expect to move. Does not say: that a target in the list
+moves in this frame. -/
+def transformMoving (plan : Plan) (dom : DOM.Dom) (values : Slots) (now : Nat)
+    (clicks : List (Nat × Nat)) (compositorMoving : Option (List Nat) := none) : List Nat := Id.run do
+  -- `compositorMoving`: the nodes whose CSS `transform` animation moves (the compositor's
+  -- `Part.moving`); it takes the place of `values.matrices`, which also holds the values of
+  -- animations past their end (a fill, or a rest value)
+  let mut out : List Nat := values.transforms.keys ++ compositorMoving.getD values.matrices.keys
+  for a in plan.animations do
+    let .transform _ := a.kind | continue
+    if out.contains a.target then continue
+    if a.begins.any (fun b => match b with | .offset ms => now < ms | _ => false) then
+      out := a.target :: out
+      continue
+    let clicksOf := fun (e : Option String) => match e with
+      | none => clicksOn dom clicks a.target
+      | some name => match plan.ids.get? name with
+        | some node => clicksOn dom clicks node
+        | none => []
+    let some start := Smil.beginAt a.begins clicksOf now | continue
+    match Smil.phase start a.dur a.active a.freeze now with
+    | .active _ _ | .before => out := a.target :: out
+    | _ => pure ()
+  return out
+
+private def movingAnim (target : Nat) (kind : Kind) : Animation :=
+  { target, kind, begins := [.offset 0], dur := 1000, active := some 1000, freeze := true,
+    values := #[#[0], #[1]], keyTimes := none, discrete := false, additive := false }
+private def movingPlan (as : List Animation) : Plan := {animations := as.toArray}
+
+-- an opacity animation only: the target does not move
+#guard transformMoving (movingPlan [movingAnim 7 .opacity]) default {} 500 [] == []
+-- a transform animation in its active duration: the target moves
+#guard transformMoving (movingPlan [movingAnim 7 (.transform "translate")]) default {} 500 [] == [7]
+-- after the end of the active duration (frozen): the target does not move
+#guard transformMoving (movingPlan [movingAnim 7 (.transform "translate")]) default {} 2000 [] == []
+-- an offset begin after now: the target will move
+#guard transformMoving (movingPlan [{movingAnim 7 (.transform "rotate") with begins := [.offset 3000]}]) default {} 500 [] == [7]
+-- a script or compositor transform value: the target moves; an opacity value: not
+#guard transformMoving {} default {transforms := ({} : Std.TreeMap Nat String).insert 3 "rotate(5)"} 0 [] == [3]
+#guard transformMoving {} default {opacities := ({} : Std.TreeMap Nat String).insert 3 "0.5"} 0 [] == []
+-- a compositor matrix of an animation past its end (a fill) does not move when the compositor
+-- says that no transform animation of the node moves; without that list it counts
+#guard transformMoving {} default {matrices := ({} : Std.TreeMap Nat Transform).insert 4 identity} 0 [] (some []) == []
+#guard transformMoving {} default {matrices := ({} : Std.TreeMap Nat Transform).insert 4 identity} 0 [] == [4]
+#guard transformMoving {} default {} 0 [] (some [4]) == [4]
+
 /-- What the elements of the plan are at time `now`: their transforms and opacities, and
 whether an animation runs or will begin by the clock (the host then draws the next
 frame). `values` are the script values of `transform` and `opacity` slots. -/
