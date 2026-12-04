@@ -7,8 +7,10 @@ Run it through tools/ios/phone.sh. Subcommands, in the order of a routine:
                          against REPO's HEAD, print its counts and the diff of the agent-instruction
                          and git-control paths in full. A PERSON READS THIS before `apply`.
   apply SHA              write the files of SHA (formal/lean4, labs/demos/foafnaut, tools) into TREE.
-  source                 Lean source build of the engine in TREE (build-web-render.sh, no tests).
   host                   write the host files of SHA into HOST_TREE, check the page, compile checks.
+                         Cheap: run it BEFORE `source` (long), so that a file list, page hash or
+                         compile check error stops the chain before the Lean build.
+  source                 Lean source build of the engine in TREE (build-web-render.sh, no tests).
   engine                 build-device.sh runtime engine (device archives).
   app                    build-device.sh inputs app (Xcode build of the app).
   build                  host, engine, app.
@@ -67,9 +69,11 @@ HOST_FIXED = ["tools/ios/BubblePopView.m", "tools/ios/BubblePopView.h", "tools/i
               "tools/ios/signing/Info.plist", "tools/ios/frame-record.py",
               "tools/ios/test_frame_record.py"]
 HOST_CRATE = "tools/ios/view-host"
-# Files of HOST_TREE that the app step copies into the Xcode project's sources in TREE.
+# Files of HOST_TREE that the app step copies into the Xcode project's sources in TREE: these,
+# and every header that the Objective-C files import (project_sources derives them from the commit).
 PROJECT_SOURCES = ["tools/ios/BubblePopView.m", "tools/ios/BubblePopView.h", "tools/ios/Probe.m",
                    "tools/ios/signing/Info.plist"]
+XCCONFIG = "tools/ios/signing/BubblePopView.xcconfig"
 HOST_TREE_MARK = ".phone-host-tree"
 RUN_ERROR_RE = re.compile(r"rror|Locked|denied|refused|failed")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
@@ -612,6 +616,78 @@ def strip_comments(text):
     return "\n".join(l for l in text.split("\n") if not l.lstrip().startswith("//"))
 
 
+OBJC_IMPORT_RE = re.compile(r'^\s*#\s*(?:import|include)\s+"([^"]+)"', re.M)
+DEFINE_WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(=[A-Za-z0-9_.]+)?")
+
+
+def objc_imports(cfg, sha, all_paths, seeds):
+    """(Objective-C files imported with quotes from seeds, transitively; missing; notes).
+    Every line counts, whatever #ifdef guards it. <...> imports are system headers: ignored."""
+    found, missing, notes, scanned = [], [], [], set()
+    queue = [f for f in seeds if f.endswith((".m", ".h"))]
+    while queue:
+        f = queue.pop(0)
+        if f in scanned:
+            continue
+        scanned.add(f)
+        data = blob(cfg, sha, f)
+        if data is None:
+            continue
+        d = os.path.dirname(f)
+        for name in OBJC_IMPORT_RE.findall(data.decode("utf-8", "replace")):
+            t = norm(d, name)
+            if t not in all_paths:
+                alt = norm("tools/ios", name)   # the compile check has -I tools/ios
+                if alt in all_paths:
+                    t = alt
+                else:
+                    missing.append("%s (#import in %s)" % (t, f))
+                    continue
+            notes.append("#import %s from %s" % (t, f))
+            if t not in found:
+                found.append(t)
+            queue.append(t)
+    return found, missing, notes
+
+
+def project_sources(cfg, sha):
+    """Files that the app step copies into TREE: PROJECT_SOURCES and the headers of the commit
+    under tools/ios. The host step and the app step both call this, so they cannot disagree."""
+    all_paths = set(p for p in git_out(cfg, ["ls-tree", "-r", "-z", "--name-only", sha]).split("\0") if p)
+    found, missing, _notes = objc_imports(cfg, sha, all_paths, HOST_FIXED)
+    if missing:
+        raise Fail("the commit %s does not have these imported headers:\n  %s" % (sha, "\n  ".join(missing)))
+    out = list(PROJECT_SOURCES)
+    for p in found:
+        if p.startswith("tools/ios/") and p not in out:
+            out.append(p)
+    return out
+
+
+def app_defines(cfg, sha, notes):
+    """-D options of the app build: GCC_PREPROCESSOR_DEFINITIONS of the xcconfig at sha."""
+    data = blob(cfg, sha, XCCONFIG)
+    line = None
+    if data is not None:
+        for l in data.decode("utf-8", "replace").splitlines():
+            m = re.match(r"\s*GCC_PREPROCESSOR_DEFINITIONS\s*=(.*)$", l)
+            if m:
+                line = m.group(1)
+    if line is None:
+        notes.append("no GCC_PREPROCESSOR_DEFINITIONS in the xcconfig of the commit: "
+                     "the compile check has no defines")
+        return []
+    out = []
+    for w in line.split():
+        if w == "$(inherited)":
+            continue
+        if not DEFINE_WORD_RE.fullmatch(w):
+            raise Fail("GCC_PREPROCESSOR_DEFINITIONS in %s has a word that the routine does not accept: %s"
+                       % (XCCONFIG, w))
+        out.append("-D" + w)
+    return out
+
+
 def host_files(cfg, sha, page):
     """(required files, optional files, notes) of the host build at sha."""
     all_paths = set(p for p in git_out(cfg, ["ls-tree", "-r", "-z", "--name-only", sha]).split("\0") if p)
@@ -681,14 +757,19 @@ def host_files(cfg, sha, page):
                     optional.append(t)
             else:
                 notes.append("include of %s in %s is not in the commit (used by tests only?)" % (t, f))
+    found, objc_missing, objc_notes = objc_imports(cfg, sha, all_paths, [f for f in HOST_FIXED])
+    missing.extend(objc_missing)
+    notes.extend(objc_notes)
+    for t in found:
+        need(t, "#import")
     if missing:
         raise Fail("the commit %s does not have these host files:\n  %s" % (sha, "\n  ".join(missing)))
     return required, optional, notes
 
 
-def clang_check(cfg, sdk_word, path):
+def clang_check(cfg, sdk_word, path, defines=()):
     return ["xcrun", "--sdk", "iphoneos", "clang", "-fsyntax-only", "-fobjc-arc", "-Wall", "-Wextra",
-            "-target", "arm64-apple-ios" + DEPLOYMENT, "-isysroot", sdk_word,
+            "-target", "arm64-apple-ios" + DEPLOYMENT] + list(defines) + ["-isysroot", sdk_word,
             "-I", os.path.join(cfg.host_tree, "tools", "ios"), path]
 
 
@@ -706,6 +787,7 @@ def cmd_host(o, cfg, a):
     if not commit_exists(cfg, sha):
         raise Fail("%s is not a commit in %s (run review first)" % (sha, cfg.repo))
     required, optional, notes = host_files(cfg, sha, page)
+    defines = app_defines(cfg, sha, notes)
     for n in notes:
         o.say("# " + n)
     got = sha256_bytes(blob(cfg, sha, page))
@@ -740,7 +822,7 @@ def cmd_host(o, cfg, a):
         sdk = r.stdout.strip()
     rc = 0
     for name in ("BubblePopView.m", "Probe.m"):
-        rc = run_tool(o, clang_check(cfg, sdk, os.path.join(cfg.host_tree, "tools", "ios", name)),
+        rc = run_tool(o, clang_check(cfg, sdk, os.path.join(cfg.host_tree, "tools", "ios", name), defines),
                       summary=re.compile(r"error|warning"))
         if rc:
             o.say("clang -fsyntax-only %s failed (exit %d)" % (name, rc))
@@ -790,7 +872,11 @@ def cmd_app(o, cfg, a):
     # The Xcode project takes ../BubblePopView.m and ../Probe.m (tools/ios of TREE). The files of
     # the commit are copied there when TREE holds another version (a held local change).
     bdir = os.path.join(cfg.out, "app-backup", now_stamp())
-    for p in PROJECT_SOURCES:
+    if o.print_only and not commit_exists(cfg, sha):
+        sources = list(PROJECT_SOURCES)   # a placeholder commit: no headers to derive
+    else:
+        sources = project_sources(cfg, sha)
+    for p in sources:
         src, dst = os.path.join(cfg.host_tree, p), os.path.join(cfg.tree, p)
         if o.print_only:
             o.say("# if %s differs from %s: copy it there (backup of the old file under %s/app-backup)"

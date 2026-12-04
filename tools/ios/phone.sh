@@ -5,8 +5,9 @@
 #
 #   review BRANCH                         fetch; print the full commit id and the review diffs
 #   apply SHA [--base SHA] [--force-local] write the commit's files into the build tree
-#   source                                Lean source build (build-web-render.sh, no tests)
 #   host --sha SHA --page-sha256 HEX [--page PATH]   host files of SHA, page check, compile checks
+#                                         (cheap: run before `source`)
+#   source                                Lean source build (build-web-render.sh, no tests)
 #   engine                                build-device.sh runtime engine
 #   app                                   build-device.sh inputs app; page check in the .app
 #   build --sha SHA --page-sha256 HEX     host, engine, app
