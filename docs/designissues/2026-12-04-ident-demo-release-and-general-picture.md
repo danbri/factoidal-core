@@ -208,6 +208,7 @@ listens for animation events.
 Order of work that follows (proposal; by the count of pages that a repair helps):
 
 1. Paint slots for `transform` and `opacity` of HTML elements (issue 1391, items 1 and 2).
+   Measurement and design: `docs/designissues/2026-12-04-html-paint-slots.md`.
 2. Scroll in the iOS host with kept bands (issue 1393), then the cost of one new band.
 3. The steady frame (issue 1389): kept compile and tile lists, values on the GPU, no engine call
    on a tick where nothing can change.
