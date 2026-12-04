@@ -11,7 +11,7 @@ this runs on is usually busy. No script uses the clock, so every run does the sa
 """
 import json, os, resource, shlex, subprocess, sys, tempfile, time
 HERE = os.path.dirname(os.path.abspath(__file__))
-ORDER = ["empty", "fib", "props", "method", "array", "string", "closure", "alloc", "json", "regexp", "mixed"]
+ORDER = ["empty", "fib", "props", "method", "array", "string", "closure", "alloc", "json", "regexp", "mixed", "closure_fill"]
 
 def run_once(cmd, script):
     r0 = resource.getrusage(resource.RUSAGE_CHILDREN)

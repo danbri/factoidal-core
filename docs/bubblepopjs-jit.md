@@ -385,3 +385,61 @@ allocation and freeing (`mi_free`, `mi_malloc_small`, `lean_dec_ref_cold`, `lean
 `vmLoop`'s own frame 30 to 45%. Go/no-go: inline caches on the present heap, no-go (at most 1.15
 times on the corpus); shapes as a heap redesign, only together with word values (the
 allocation share), as issue 378 plans; the inner loop, go for loops.
+
+## Loops of functions that the machine does not compile (measured 2026-12-04)
+
+Issue https://github.com/danbri/factoidal-core/issues/1398 (first script turn of the iPhone app
+page). A function that `Compile.compileE` refuses at its gate (it makes a closure, its parameters
+are not plain, it uses `arguments`) ran all its loops in the evaluator. Now `Resolve.rFunAs`
+gives each `for`, `while` and `do ... while` loop of such a function code of its own
+(`Resolve.wrapLoops`, `Stmt.compiled`, code from `Compile.compileLoop`), so the loop runs in the
+register machine. The rules, in the doc comment of `wrapLoops`: a loop with a `return` at any
+depth is not wrapped (the `.compiled` arm answers `.normal`); a function that passes the gate is
+not touched (`cS` has no case for `.compiled`); no wrapping in generators, async functions and
+derived constructors; the walk goes through blocks and `if` branches only (not into labelled
+statements, `switch`, `try`); the loop code is marked `isArrow`, so `vmEnter` takes `ctx.thisV`
+(already the function's `this`) with no second coercion. A snapshot writes the plain loop. The
+code is made when the script is resolved, not at first use. `leanjs compile-stats` prints the
+number of loops wrapped.
+
+Tests: 35 `#guard`s in `JS/RegressionTests.lean` (`vmSame`: machine on and off print the same
+expected lines; `loopStats`: functions, compiled, loops wrapped). Test262 (6,301 files): 5,986
+pass, 314 fail, 1 skip, before and after, machine on and off; the four `--list` files are
+identical. No Test262 file of this set has a loop that is wrapped (`compile-stats` on each file:
+0), so Test262 does not test this change. `realworld.py` (lodash, acorn, pako, marked,
+immutable; new on, new off, `main` on): 5 ok, 0 not ok (out of 5) for each engine; it wraps 13,
+5, 1, 11 and 25 loops. The page's script (`tools/ios/pages/foafnaut-ident-sound-noconv.html`):
+26 functions, 19 compiled, 8 loops wrapped.
+
+Instructions (`valgrind --tool=callgrind`, machine on, `leanjs run FILE`, Linux, `main` 8316f7f2d
+against this change):
+
+| Input | before | after | change |
+| --- | --- | --- | --- |
+| `bubblepop_perf/closure_fill.js` (new: the shape of the page's `score`) | 5,988 M | 5,325 M | -11.1% |
+| other corpus files (fib ... mixed, 10 files) | | | -0.07% to +0.00% |
+| realworld load (size 0): lodash, acorn, pako, marked, immutable | | | +0.17, +0.06, -0.34, +0.53, +0.41% |
+| realworld run (size N), same order | | | -0.55, -0.04, -0.04, +0.25, -0.13% |
+| `Resolve.script` (inclusive), load, same order | 31.2, 17.2, 12.7, 8.0, 23.5 M | 32.1, 17.4, 12.9, 9.1, 24.8 M | +2.9, +1.6, +1.2, +13.0, +5.4% |
+
+Start cost (the load runs) grows by at most 0.53%, under the 3% limit, so the code stays eager.
+
+Cost of one iteration in a function that defines an inner function (slope between n = 20,000
+and 100,000, instructions; loop variable `var i` of the function):
+
+| Loop body | evaluator (before) | machine (after) |
+| --- | --- | --- |
+| empty | 2,400 | 2,672 (+11%) |
+| `a[i] = 1.5` (Float32Array) | 5,638 | 6,366 (+13%) |
+| `s = g(s)` (compiled inner function) | 6,773 | 5,873 (-13%) |
+| `s += r()` (`r` writes a captured `seed` with `%`) | 11,864 | 11,282 (-5%) |
+
+Finding: the machine is not faster than the evaluator for loops whose variables live in the
+environment of the function. Each read of `i` is `getUp` (environment walk, name check, a boxed
+number), each write `vmSetUp` (416 instructions an iteration in the empty loop); `vmLoop`'s own
+frame is 1,554 instructions for the 9 instructions of the empty loop. The evaluator's tier 1
+updates the number in its slot in place. The gain is in calls: a call from the machine to a
+compiled function stays in the machine. So the gain on a page depends on the share of calls in
+its loops. To make these loops fast, the variables that no closure captures must be registers
+(the plan's stage "captured variables by (parents, slot)"), or `getUp`/`setUp` must get the
+in-place number path of the inner loop of `wip/jit` (`vmLoop_getUp_num`, `fastSetSlot`).
