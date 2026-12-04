@@ -4124,8 +4124,10 @@ private def slotItems (items : List (Nat × String × String)) : JSON.Json :=
 
 /-- A render request's animated values from the compositor: when the request gives
 `timelineMs` (the script clock of the frame, in ms) and the page's script session holds a
-snapshot that is of the page as it is (`Page.Host.compositorSnapshot`), the values at that
-time (`Compositor.stackAt`) in place of the request's field `animated`. An animation past its
+snapshot that is of the page as it is (`Page.Host.compositorSnapshot`; also while CSS animations
+that no script holds wait for a frame only for their acts, a play task or their first events:
+`Page.Host.rendersComposited`), the values at that time (`Compositor.stackAt`) in place of the
+request's field `animated`. An animation past its
 end with no fill (`fill: none`) whose underlying `transform` is a slot value keeps its item, with
 that value (a rest value): the end is painted on the kept layout. So does one before its start, with
 a delay and no backwards fill (`Part.beforeStart`): its start is painted on the kept layout (until
@@ -5586,11 +5588,32 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   let composited := if (request.field? "timelineMs").isSome then compositedFrame scriptsNow request else none
   -- the values a frame at `timelineMs` takes, as text, for measurement
   -- (`tools/ios/replay-frame-loop.py`): `composited` false when the engine holds no snapshot of
-  -- the page as it is
+  -- the page as it is, and then `why` says why (`Page.Host.frameWhy`, as `renderWhy` takes it)
   if str request "op" == "compositorValues" then
     let full := (composited.map (·.full.get)).getD request
-    return ((JSON.Json.object [("composited",.bool composited.isSome),
-      ("animated",(full.field? "animated").getD (.array []))]).toString,#[])
+    let why := if composited.isSome then "" else if (request.field? "timelineMs").isNone then "noTimeline" else
+      match scriptsNow.leanSession with
+      | some (_, s, _) => s.host.frameWhy
+      | none => "noScriptSession"
+    -- (with `anims: true`: the state of each animation of the script session, for measurement)
+    let anims : List (String × JSON.Json) :=
+      if request.field? "anims" != some (.bool true) then [] else
+      match scriptsNow.leanSession with
+      | some (_, s, _) =>
+        let h := s.host
+        let int := fun (v : Option Int) => match v with
+          | some n => JSON.Json.number (toString n)
+          | none => JSON.Json.null
+        [("anims", .array ((List.range h.anim.anims.size).filterMap fun i => (h.anim.anims[i]?).map fun a =>
+          .object [("i", .number (toString i)), ("origin", .string (reprStr a.origin)), ("dead", .bool a.dead),
+            ("held", .bool (h.heldAnims.contains i)), ("pending", .string (reprStr a.player.pending)),
+            ("phase", .string (reprStr a.phase)), ("acts", .number (toString a.player.out.length)),
+            ("startTime", int a.player.startTime), ("holdTime", int a.player.holdTime)])),
+         ("compositorOn", .bool h.compositorOn), ("rendersComposited", .bool h.rendersComposited)]
+      | none => []
+    return ((JSON.Json.object ([("composited",.bool composited.isSome),
+      ("animated",(full.field? "animated").getD (.array []))] ++
+      (if why.isEmpty then [] else [("why",.string why)]) ++ anims)).toString,#[])
   let request := (composited.map (·.keyed)).getD request
   let op := str request "op" "render"
   if op == "bundledFonts" && str request "purpose" == "session" then

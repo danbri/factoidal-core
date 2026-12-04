@@ -28,6 +28,9 @@ Commands (run from the repository root; LIB is the engine library):
           PASS|FAIL|XFAIL|STALE|NOT RUN  page  metric  value  (max N, target M)  [issue URL]
       Exit 0 only when no line is FAIL or STALE. A check that needs valgrind or the IR directory
       and was not run is NOT RUN; with `--require-all` a NOT RUN line makes the exit code 1.
+      A page that could not run because a build product is missing (the plan olean of a
+      `scroll.keep` page) gives FAIL for each of its budgets, with the command that builds it
+      (`lake build L4Factoidal.FrameCost.ScrollPlan` in formal/lean4).
       Nothing prints PASS for a check that did not run.
         PASS     value at or below `max`, and no `xfail`
         FAIL     value above `max` (a regression, or a budget not met)
@@ -106,6 +109,11 @@ Metrics, and the finding that each one catches. All are lower-is-better.
                     same record: the ident page's `gaze()` reads the box of each of 8 eyes and
                     writes its inline transform, and each read after a write made a layout (8 for
                     each pointer move, 1.6 to 2.0 s on the iPhone). Target: 1 for a frame.
+                    `inputInstructionsMax` is gated on page `ident-sound-input` (no
+                    `dangerouslyPermitAudio`: the same count in each run). On `ident-sound` it
+                    is in the page's `reportOnly` list: printed under the times as "not gated",
+                    because an input call there also runs the queued audio event tasks, whose
+                    number follows the wall clock (the budget's `finding` has the runs).
   layoutRenderCallsStart, layoutRenderCallsStory (the names of `layoutWindows`)
                     (pages with `layoutWindows`) the render calls in the window whose work was a
                     layout (`"stats": true`: the answer's `frameClass`). On the phone a layout
@@ -347,6 +355,14 @@ def not_run_page(page, budgets, reason):
             "frames": page["frames"], "notRunReason": reason}
 
 
+def report_only(page, metrics, reported):
+    """Move the metrics named in the page's `reportOnly` from `metrics` to `reported["notGated"]`:
+    `gate` prints them under the times and checks no budget on them."""
+    for name in page.get("reportOnly", []):
+        if name in metrics:
+            reported.setdefault("notGated", {})[name] = metrics.pop(name)
+
+
 def measure(args):
     """The `measure` result: {lib, loadAverage1m, pages: {name: {metrics, reported, notRun}}, engine}."""
     pages = read_json(args.pages)
@@ -395,6 +411,7 @@ def measure(args):
                 notrun[name] = "run with --instructions"
             for pattern in watch:
                 notrun["hotShare." + pattern] = "run with --instructions"
+        report_only(page, metrics, reported)
         result["pages"][page["name"]] = {"metrics": metrics, "reported": reported, "notRun": notrun,
                                          "animatesOnly": page.get("animatesOnly"), "frames": page["frames"]}
         if info.get("layoutReasons"):
@@ -420,6 +437,9 @@ def print_reported(result):
     for name, page in result["pages"].items():
         parts = []
         for key, value in page["reported"].items():
+            if key == "notGated":
+                parts.append("not gated: " + ", ".join("%s %s" % kv for kv in value.items()))
+                continue
             if page.get("sound"):
                 parts.append("%s %s" % (key, value))
                 continue
@@ -434,13 +454,39 @@ def print_reported(result):
                 why["turnLayouts"], ", ".join("%s %d" % kv for kv in why["turn"].items()) or "none"))
 
 
+def fail_pages_not_run(result, lines):
+    """Gate: each budget of a page that could not run (`notRunReason`: a build product that the
+    page needs is missing, such as the plan olean of a `scroll.keep` page) is FAIL, with the
+    reason, which gives the command that makes the page run. Other NOT RUN lines (no
+    `--instructions`, no sample frame) stay NOT RUN and fail only with `--require-all`. Cost of
+    the NOT RUN status for a missing olean: on 2026-12-04 11 budgets of the two `long-text-scroll-kept`
+    pages were NOT RUN in gate runs with exit 0, and nobody saw it for a day."""
+    out = []
+    for line in lines:
+        status, group, metric, value, reason, budget = line
+        page = result.get("pages", {}).get(group) or {}
+        if status == "NOT RUN" and page.get("notRunReason"):
+            line = ("FAIL", group, metric, value, "not run: " + page["notRunReason"], budget)
+        out.append(line)
+    return out
+
+
+def format_gate_line(line):
+    if line[0] == "FAIL" and line[3] is None:
+        return "%-7s  %s  %s  (%s)" % (line[0], line[1], line[2], line[4])
+    return fb.format_line(line)
+
+
 def gate(args):
     result = read_json(args.measured) if args.measured else measure(args)
     budgets = read_json(args.budgets)
     scene = dict(result, pages={k: v for k, v in result["pages"].items() if not v.get("sound")})
     lines, code = fb.evaluate(scene, budgets, args.require_all)
+    lines = fail_pages_not_run(scene, lines)
+    if any(l[0] == "FAIL" for l in lines):
+        code = 1
     for line in lines:
-        print(fb.format_line(line))
+        print(format_gate_line(line))
     audio_lines, audio_code = audio_gate(result, read_json(args.pages))
     for line in audio_lines:
         print(line)

@@ -473,6 +473,24 @@ older page file with no sound at load, and their frame rates were read as "with 
       or compute the value when its owner is built.
     - Before a brief for speed work on a part of the engine, read the tracking issue of that part for
       repairs that are measured and not on `main`. Land those first (rule 6).
+25. A reason that a frame record gives after a presentation turn names the state after that turn's own
+    style measure. On 2026-12-04 the frames after a turn that started CSS animations gave `actWaiting` and
+    `pending`. The fix os3 removed the acts of the animations that no script holds before the turn
+    (`WebScripts`, `dropUnheld`). The measure inside the same turn then made the animations, with new acts
+    and a pending play task, so both layouts stayed. Cost: one lab build (499 s) and its check runs, and a
+    wrong cause reported to the coordinator. Before a fix acts on a state, print that state where the fix
+    runs and after each step of the turn: op `compositorValues` with `anims: true` gives each animation's
+    origin, pending task, acts, start time and hold time (record
+    `docs/designissues/2026-12-03-css-compositor.md`, "os2 to os5").
+26. A picture compare between two paths is valid only where both paths show the same time of the timing
+    model. The start-time picture check of 2026-12-04 compared the compositor path (values at
+    `timelineMs`) with the path with no compositor, whose turn values are those of the last animation
+    frame time (the clock rounded down to a multiple of 16 ms, `EventLoop.frameSlot`): 9 ms late in that
+    run. 15 of its 28 pictures failed, all in motion, and build 11 gave the same values. Cost: about one
+    hour of runs (run A 02:47 to 03:14, run C to 03:30, run C again with another `animationTime` 03:33 to
+    03:50, which changed no pixel). Before a compare of two paths, compare their animated values at the
+    same tick (`compositorValues` against the turn's `animated`); compare pictures only at frames where
+    the values are equal, or where nothing moves.
 
 ## Not measured or not built yet
 

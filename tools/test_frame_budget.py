@@ -9,6 +9,7 @@ the record decoder on a synthetic data section, the box of a record in device pi
 counts, the parser of `callgrind_annotate` output on a saved sample, the parser of the audit
 counts, `compare` and `ratchet`.
 """
+import argparse
 import importlib.util
 import json
 import os
@@ -562,7 +563,7 @@ def _():
     assert fb.plan_missing({"name": "n", "frames": 1, "step": 17}) is None
 
 
-@case("plan olean missing: the page's budgets are NOT RUN with the command; the gate exits 0")
+@case("plan olean missing: evaluate gives NOT RUN with the command (exit 0, 1 with require_all)")
 def _():
     import tempfile
     with tempfile.TemporaryDirectory() as empty:
@@ -576,6 +577,55 @@ def _():
     assert code == 0, code
     lines, code = fb.evaluate(measure, budgets, require_all=True)
     assert code == 1, code
+
+
+@case("plan olean missing: gate prints FAIL with the build command for each budget and exits 1")
+def _():
+    import contextlib
+    import io
+    import tempfile
+    with tempfile.TemporaryDirectory() as work:
+        reason = fb.plan_missing(KEEP_PAGE, work)
+        budgets = {"pages": {"k": {"keptEngineCalls": {"max": 4}, "keptWaitFrames": {"max": 0}},
+                             "p": {"packetBytesMax": {"max": 100}, "presentationTurns": {"max": 3}}}}
+        measure = {"pages": {"k": cli.not_run_page(KEEP_PAGE, budgets, reason),
+                             # a page that ran without --instructions: its NOT RUN stays NOT RUN
+                             "p": {"metrics": {"packetBytesMax": 50}, "reported": {},
+                                   "notRun": {"presentationTurns": "run with --instructions"}}},
+                   "engine": {"metrics": {}, "notRun": {}}}
+        paths = {}
+        for name, value in (("budgets", budgets), ("measured", measure), ("pages", [])):
+            paths[name] = os.path.join(work, name + ".json")
+            json.dump(value, open(paths[name], "w"))
+        args = argparse.Namespace(measured=paths["measured"], budgets=paths["budgets"], pages=paths["pages"],
+                                  require_all=False)
+        text = io.StringIO()
+        with contextlib.redirect_stdout(text):
+            code = cli.gate(args)
+    out = text.getvalue().splitlines()
+    k_lines = [l for l in out if "  k  " in l]
+    assert code == 1, (code, out)
+    assert len(k_lines) == 2 and all(l.startswith("FAIL") for l in k_lines), out
+    assert all("lake build L4Factoidal.FrameCost.ScrollPlan" in l for l in k_lines), k_lines
+    assert any(l.startswith("NOT RUN") and "presentationTurns" in l for l in out), out
+    assert any(l.startswith("PASS") and "packetBytesMax" in l for l in out), out
+    assert any(l.startswith("checks: 4 total") and "2 fail" in l for l in out), out
+
+
+@case("reportOnly: inputInstructionsMax of ident-sound is reported, not gated; it is gated on ident-sound-input")
+def _():
+    metrics, reported = {"inputInstructionsMax": 6875, "layoutsPerInputMax": 2}, {"renderMsMedian": 3.0}
+    cli.report_only({"reportOnly": ["inputInstructionsMax", "absent"]}, metrics, reported)
+    assert metrics == {"layoutsPerInputMax": 2}, metrics
+    assert reported["notGated"] == {"inputInstructionsMax": 6875}, reported
+    pages = {p["name"]: p for p in json.load(open(os.path.join(fb.REPO, "tools/frame-budget/pages.json")))}
+    budgets = json.load(open(os.path.join(fb.REPO, "tools/frame-budget/budgets.json")))["pages"]
+    sound, quiet = pages["ident-sound"], pages["ident-sound-input"]
+    assert sound["reportOnly"] == ["inputInstructionsMax"] and sound["start"]["dangerouslyPermitAudio"] is True
+    assert "dangerouslyPermitAudio" not in quiet["start"] and quiet["actions"] == sound["actions"], quiet
+    assert (quiet["html"], quiet["step"], quiet["frames"]) == (sound["html"], sound["step"], sound["frames"])
+    assert "inputInstructionsMax" not in budgets["ident-sound"]
+    assert list(budgets["ident-sound-input"]) == ["inputInstructionsMax"]
 
 
 if __name__ == "__main__":
