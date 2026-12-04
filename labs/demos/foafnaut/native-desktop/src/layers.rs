@@ -56,6 +56,18 @@ pub const TEXEL_BYTES: u64 = 4;
 pub const POOL_BUDGET_BYTES: u64 = 0;
 /// The largest pool bound that a host may set (a quarter of the page cap).
 pub const POOL_BUDGET_MAX_BYTES: u64 = 64 << 20;
+/// The size class of reused raster textures, in pixels (record section 13.10). A new raster
+/// takes the smallest pooled texture that is at least its size and less than this many pixels
+/// larger on each side (`TexturePool::take_fit`); only when there is none is a texture made,
+/// at the raster's exact size. 1: exact sizes only. It is 1 because a larger texture changes
+/// the composed picture: the contract composite shader (9.6) draws the whole texture with a
+/// linear filter, so where an op places the raster at a fraction of a pixel or scales it, the
+/// edge pixels mix with the transparent rest of the texture (measured: 9 of 32 composite
+/// pictures of the gate pages differ by 2 to 34 pixels with 256). A larger class needs a
+/// composite shader that samples only the raster's rectangle (a contract change). Textures are
+/// never made at sizes rounded up to a class: in the model that raised the allocated peak on
+/// every page measured.
+pub const SIZE_CLASS_PX: u32 = 1;
 /// The format of every raster texture (contract 9.4).
 pub const LAYER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Words of one composite op record (contract 9.6).
@@ -332,20 +344,41 @@ pub struct TexturePool<T, K = wgpu::TextureFormat> {
     bytes: u64,
     budget: u64,
     dropped: u64,
+    /// While a frame makes its rasters (`hold`), `put` does not trim to the bound: the
+    /// textures that the frame drops stay for the frame's new rasters (record section 13.10).
+    holding: bool,
 }
 
 impl<T, K: PartialEq> TexturePool<T, K> {
     pub fn new(budget: u64) -> Self {
-        TexturePool { free: std::collections::VecDeque::new(), bytes: 0, budget, dropped: 0 }
+        TexturePool { free: std::collections::VecDeque::new(), bytes: 0, budget, dropped: 0, holding: false }
     }
 
-    /// Keeps `value`, a texture of `width x height` in `format`.
+    /// Keeps `value`, a texture of `width x height` in `format`. Outside a hold, the oldest
+    /// values above the bound are then dropped.
     pub fn put(&mut self, width: u32, height: u32, format: K, value: T) {
         let bytes = u64::from(width) * u64::from(height) * TEXEL_BYTES;
         self.free.push_back((width, height, format, bytes, value));
         self.bytes += bytes;
-        let budget = self.budget;
-        self.trim(budget);
+        if !self.holding {
+            let budget = self.budget;
+            self.trim(budget);
+        }
+    }
+
+    /// Starts a hold (`put` keeps every value) or ends it (the pool is trimmed to
+    /// `min(bound, limit)`). Answers the number dropped.
+    pub fn hold(&mut self, on: bool, limit: u64) -> u64 {
+        self.holding = on;
+        if on {
+            0
+        } else {
+            self.trim(self.budget.min(limit))
+        }
+    }
+
+    pub fn holding(&self) -> bool {
+        self.holding
     }
 
     /// A kept value of exactly this size and format, the most recent first.
@@ -354,6 +387,26 @@ impl<T, K: PartialEq> TexturePool<T, K> {
         let (_, _, _, bytes, value) = self.free.remove(at)?;
         self.bytes -= bytes;
         Some(value)
+    }
+
+    /// The smallest kept value in `format` of a size `(w, h)` with `width <= w < width + class`
+    /// and `height <= h < height + class` (the most recent of equal sizes), with its size.
+    /// `class` 1 is an exact match.
+    pub fn take_fit(&mut self, width: u32, height: u32, class: u32, format: &K) -> Option<(u32, u32, T)> {
+        let class = class.max(1);
+        let fits = |w: u32, h: u32| {
+            w >= width && h >= height && w - width < class && h - height < class
+        };
+        let at = self
+            .free
+            .iter()
+            .enumerate()
+            .filter(|(_, (w, h, f, _, _))| f == format && fits(*w, *h))
+            .min_by_key(|(index, (_, _, _, bytes, _))| (*bytes, std::cmp::Reverse(*index)))?
+            .0;
+        let (w, h, _, bytes, value) = self.free.remove(at)?;
+        self.bytes -= bytes;
+        Some((w, h, value))
     }
 
     /// Drops the oldest values until the pool holds at most `limit` bytes. Answers the
@@ -789,6 +842,11 @@ pub struct Compositor {
     composite_timer: Option<PassTimer>,
     raster_resolved: bool,
     composite_resolved: bool,
+    /// The size class of reused raster textures (`SIZE_CLASS_PX`).
+    size_class: u32,
+    /// The pool holds the textures that a frame drops until its rasters are made (record
+    /// section 13.10). False: the behaviour before, for comparison runs.
+    frame_reuse: bool,
     /// The raster ids made in this frame (their textures are in the cache, but the frame may
     /// not be submitted), and the raster id that `encode_rasters` was making when it failed.
     frame_made: Vec<u32>,
@@ -871,6 +929,8 @@ impl Compositor {
             composite_timer: timers.then(|| PassTimer::new(device, queue)),
             raster_resolved: false,
             composite_resolved: false,
+            size_class: SIZE_CLASS_PX,
+            frame_reuse: true,
             frame_made: Vec::new(),
             failed_raster: None,
             refused: None,
@@ -893,10 +953,39 @@ impl Compositor {
             }
             self.recycle();
         }
+        self.end_hold();
         self.frame_made.clear();
         self.stats.texture_bytes = self.cache.bytes();
         self.refused = Some(refused.clone());
         refused
+    }
+
+    /// Sets the size class of reused raster textures (`SIZE_CLASS_PX`; 1: exact sizes).
+    pub fn set_size_class(&mut self, px: u32) {
+        self.size_class = px.max(1);
+    }
+
+    /// Turns the hold of the pool in a frame on (the default) or off (comparison runs, record
+    /// section 13.10).
+    pub fn set_frame_reuse(&mut self, on: bool) {
+        self.frame_reuse = on;
+    }
+
+    pub fn size_class(&self) -> u32 {
+        self.size_class
+    }
+
+    /// Ends the hold of the pool that `prepare` started: the pool goes to its bound, and to
+    /// the room that the page cap leaves after the held textures.
+    fn end_hold(&mut self) {
+        if !self.pool.holding() {
+            return;
+        }
+        let room = self.cache.page_budget().saturating_sub(self.cache.bytes());
+        if self.pool.hold(false, room) > 0 {
+            self.poll_wanted = true;
+        }
+        self.stats.pool_bytes = self.pool.bytes();
     }
 
     /// Puts the textures that left the cache in the pool, then bounds the pool by the room
@@ -987,6 +1076,12 @@ impl Compositor {
             ));
         }
         self.cache.begin_frame();
+        // The textures that this frame drops (its release list, the old textures of rasters
+        // made again, evictions) stay in the pool until its rasters are made, so that a new
+        // raster of the same size class takes one of them (record section 13.10).
+        if self.frame_reuse && !frame.rasters.is_empty() {
+            self.pool.hold(true, 0);
+        }
         for id in &frame.release {
             self.cache.release(*id);
         }
@@ -1129,15 +1224,21 @@ impl Compositor {
             if self.cache.release(raster.id) {
                 self.recycle();
             }
-            let (texture, view) = match self.pool.take(raster.width, raster.height, &LAYER_FORMAT) {
+            // A kept texture of the raster's size class (`SIZE_CLASS_PX`) may be larger than the
+            // raster: the raster pass draws only its `width x height` corner, and the rest stays
+            // transparent (the pass clears the whole texture), so the composite quad over the
+            // whole texture gives the same pixels. A new texture has the raster's exact size.
+            let (class_w, class_h, (texture, view)) =
+                match self.pool.take_fit(raster.width, raster.height, self.size_class, &LAYER_FORMAT) {
                 Some(kept) => {
                     self.stats.pool_reuses += 1;
                     kept
                 }
                 None => {
+                    let (class_w, class_h) = (raster.width, raster.height);
                     let texture = device.create_texture(&wgpu::TextureDescriptor {
                         label: Some("raster"),
-                        size: wgpu::Extent3d { width: raster.width, height: raster.height, depth_or_array_layers: 1 },
+                        size: wgpu::Extent3d { width: class_w, height: class_h, depth_or_array_layers: 1 },
                         mip_level_count: 1,
                         sample_count: 1,
                         dimension: wgpu::TextureDimension::D2,
@@ -1149,7 +1250,7 @@ impl Compositor {
                     });
                     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
                     self.stats.textures_created += 1;
-                    (texture, view)
+                    (class_w, class_h, (texture, view))
                 }
             };
             let data_bytes = u64::try_from(raster.data.len())? * 4;
@@ -1220,10 +1321,14 @@ impl Compositor {
                 });
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(plan.group_index, &group, &[]);
+                if (class_w, class_h) != (raster.width, raster.height) {
+                    pass.set_viewport(0.0, 0.0, raster.width as f32, raster.height as f32, 0.0, 1.0);
+                    pass.set_scissor_rect(0, 0, raster.width, raster.height);
+                }
                 pass.draw(0..plan.vertex_count, 0..plan.instance_count);
             }
-            let layer = LayerTexture { texture, view, width: raster.width, height: raster.height, group: None };
-            self.cache.insert(raster.id, raster.serial, raster.width, raster.height, layer)?;
+            let layer = LayerTexture { texture, view, width: class_w, height: class_h, group: None };
+            self.cache.insert(raster.id, raster.serial, class_w, class_h, layer)?;
             // Evicted textures go to the pool, for the next raster of this frame.
             self.recycle();
             self.poll_wanted = true;
@@ -1232,6 +1337,7 @@ impl Compositor {
             self.stats.rasters_made += 1;
             self.stats.raster_px += u64::from(raster.width) * u64::from(raster.height);
         }
+        self.end_hold();
         if timed && count > 0 {
             if let Some(timer) = &self.raster_timer {
                 timer.encode_resolve(encoder);
@@ -1259,6 +1365,7 @@ impl Compositor {
         frame: &CompositeFrame,
         timed: bool,
     ) -> Result<()> {
+        self.end_hold();
         self.composite_pipeline(device, format, plan)?;
         let slot = self.slot;
         // Two slots for each op: the op words, then the size.
@@ -1493,6 +1600,42 @@ mod cache_tests {
         }
         assert_eq!(pool.trim(500), 1, "trim to the room left by the page cap");
         assert_eq!(pool.take(10, 10, &0), Some(2));
+    }
+
+    #[test]
+    fn take_fit_gives_the_smallest_texture_of_the_size_class() {
+        let mut pool: TexturePool<&str, u8> = TexturePool::new(u64::MAX);
+        pool.put(1300, 2400, 0, "large");
+        pool.put(1210, 2340, 0, "small");
+        pool.put(1210, 2340, 1, "other format");
+        pool.put(1206, 2333, 0, "too small");
+        pool.put(1462, 2340, 0, "256 wider");
+        assert_eq!(pool.take_fit(1206, 2334, 256, &0), Some((1210, 2340, "small")));
+        assert_eq!(pool.take_fit(1206, 2334, 256, &0), Some((1300, 2400, "large")));
+        assert_eq!(pool.take_fit(1206, 2334, 256, &0), None, "256 px wider is outside the class");
+        assert_eq!(pool.take_fit(1206, 2334, 1, &1), None, "class 1: exact sizes only");
+        assert_eq!(pool.take_fit(1210, 2340, 1, &1), Some((1210, 2340, "other format")));
+        assert_eq!(pool.len(), 2);
+    }
+
+    #[test]
+    fn a_hold_keeps_the_textures_of_a_frame_above_the_bound() {
+        let mut pool: TexturePool<u32, u8> = TexturePool::new(0);
+        pool.put(10, 10, 0, 1);
+        assert_eq!(pool.len(), 0, "bound 0 and no hold: dropped at once");
+        pool.hold(true, 0);
+        pool.put(10, 10, 0, 2);
+        pool.put(10, 10, 0, 3);
+        assert_eq!(pool.take(10, 10, &0), Some(3), "a new raster of the frame takes it");
+        assert_eq!(pool.hold(false, u64::MAX), 1, "the end of the hold trims to the bound");
+        assert_eq!((pool.len(), pool.bytes()), (0, 0));
+        let mut pool: TexturePool<u32, u8> = TexturePool::new(1000);
+        pool.hold(true, 0);
+        for id in 0..3 {
+            pool.put(10, 10, 0, id);
+        }
+        assert_eq!(pool.hold(false, 500), 2, "and to the room under the page cap");
+        assert_eq!(pool.bytes(), 400);
     }
 
     #[test]
@@ -2038,6 +2181,61 @@ struct Params { rows: array<f32> };
         compositor.forget_all();
         assert!(compositor.cache.have().is_empty());
         assert_eq!(compositor.pool.len(), 0);
+    }
+
+    /// Record section 13.10: with no pool bound (the default), a frame that releases an 8 x 8
+    /// raster and makes another 8 x 8 one draws it into the released texture, and the pool is
+    /// empty after the frame; with the frame reuse off (the comparison run) it makes a new
+    /// texture. With size class 8, a 6 x 6 raster is drawn into the released 8 x 8 texture, only
+    /// in its 6 x 6 corner. Same pixels as with no reuse in each case.
+    #[test]
+    #[ignore = "needs a GPU adapter, for example lavapipe"]
+    fn a_frame_reuses_the_texture_that_it_releases() {
+        let (device, queue, _) = device();
+        let first = frame_with(op_record(5, [1.0, 0.0, 0.0, 1.0, 4.0, 2.0], 1.0, None, 0));
+        let other_of = |side: u32| {
+            let mut other = frame_with(op_record(7, [1.0, 0.0, 0.0, 1.0, 4.0, 2.0], 1.0, None, 0));
+            other.rasters[0].id = 7;
+            other.rasters[0].width = side;
+            other.rasters[0].height = side;
+            other.release = vec![5];
+            other
+        };
+        let out = target(&device, [first.width, first.height]);
+        let view = out.create_view(&wgpu::TextureViewDescriptor::default());
+        let run = |compositor: &mut Compositor, frame: &CompositeFrame| {
+            compositor.prepare(&device, frame).unwrap();
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            compositor.encode_rasters(&device, &queue, &mut encoder, &raster_plan(), frame, false).unwrap();
+            compositor
+                .encode_composite(&device, &queue, &mut encoder, &view, wgpu::TextureFormat::Rgba8Unorm,
+                                  &composite_plan(), frame, false)
+                .unwrap();
+            queue.submit([encoder.finish()]);
+            device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+            read(&device, &queue, &out)
+        };
+        let mut pixels = Vec::new();
+        // (frame reuse, size class, side of the second raster, textures made, reuses)
+        let cases = [(true, SIZE_CLASS_PX, 8, 1, 1), (false, SIZE_CLASS_PX, 8, 2, 0), (true, 8, 6, 1, 1), (false, 1, 6, 2, 0)];
+        for (reuse, class, side, created, reuses) in cases {
+            let mut compositor = Compositor::new(&device, &queue, false);
+            compositor.set_frame_reuse(reuse);
+            compositor.set_size_class(class);
+            assert_eq!(compositor.pool.budget(), 0);
+            run(&mut compositor, &first);
+            pixels.push(run(&mut compositor, &other_of(side)));
+            let s = &compositor.stats;
+            let case = format!("reuse {reuse}, class {class}, side {side}");
+            assert_eq!((s.textures_created, s.pool_reuses), (created, reuses), "{case}");
+            assert_eq!((compositor.pool.len(), compositor.pool.bytes()), (0, 0), "{case}: the pool goes to its bound");
+            assert_eq!(compositor.cache.have(), vec![7]);
+        }
+        assert_eq!(pixels[0], pixels[1], "8 x 8: the same pixels with and without reuse");
+        assert_eq!(pixels[2], pixels[3], "6 x 6: the same pixels in a reused 8 x 8 texture and in its own");
+        let at = |x: usize, y: usize| pixels[2][y * 16 + x];
+        near(at(4, 7), PINK, "last row of the 6 x 6 raster");
+        near(at(4, 8), WHITE, "below the 6 x 6 raster: the rest of the reused texture is transparent");
     }
 
     const WHITE: [u8; 4] = [255, 255, 255, 255];
