@@ -61,10 +61,17 @@ def main():
     check("a forbidden cause: exit 1", rc == 1)
     rc, _ = run([l for l in lines if "opacity" not in l], "--max-layouts", "15", "--forbid", "nonSlotValue:opacity")
     check("acceptance form passes without the opacity layout", rc == 0)
+    # the cause with the element kind: a forbidden SVG cause does not match the HTML one
+    kinds = [frame(0, 0, 1, "firstFrame"), frame(1, 1216, 1, "nonSlotValue:opacity:html")]
+    rc, _ = run(kinds, "--forbid", "nonSlotValue:opacity:svg")
+    check("an HTML opacity layout passes --forbid nonSlotValue:opacity:svg", rc == 0)
+    rc, _ = run(kinds + [frame(2, 1600, 1, "nonSlotValue:opacity:svg")], "--forbid", "nonSlotValue:opacity:svg")
+    check("an SVG opacity layout fails --forbid nonSlotValue:opacity:svg", rc == 1)
     rc, _ = run(["not JSON"])
     check("no frame line: exit 2", rc == 2)
     p = subprocess.run([sys.executable, TOOL, "--help"], capture_output=True, text=True)
-    check("--help names the acceptance replay", p.returncode == 0 and "--forbid nonSlotValue:opacity" in p.stdout)
+    check("--help names the acceptance replay", p.returncode == 0 and "--max-layouts 67" in p.stdout
+          and "--forbid nonSlotValue:opacity:svg" in p.stdout)
     fails = sum(1 for _, ok in RESULTS if not ok)
     print("%d pass, %d fail (out of %d)" % (len(RESULTS) - fails, fails, len(RESULTS)))
     return 1 if fails else 0

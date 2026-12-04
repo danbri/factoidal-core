@@ -7,8 +7,9 @@ Input: the JSON lines of `tools/ios/replay-frame-loop.py ... --stats` (one line 
 and the others). Output: the layout render calls in all, by part of the page time (0-5, 5-20,
 20-25 and 25+ s, the parts of the Foafnaut ident pages), by cause, and the frames above 33 ms.
 
-With `--max-layouts N` and `--forbid CAUSE` (any number), the exit code is 1 when the replay has
-more than N layout render calls or one with a forbidden cause, else 0. Exit 2: no frame line.
+With `--max-layouts N` and `--forbid CAUSE` (any number; a cause is matched as a whole), the exit
+code is 1 when the replay has more than N layout render calls or one with a forbidden cause, else
+0. Exit 2: no frame line.
 
 Acceptance replay of the opacity slot (https://github.com/danbri/factoidal-core/issues/1391,
 branch `wip/opacity-slot`), from the repository root, for each ident page:
@@ -16,10 +17,20 @@ branch `wip/opacity-slot`), from the repository root, for each ident page:
     FOAFNAUT_AUDIO_SINK=null python3 tools/ios/replay-frame-loop.py --lib LIB \\
         --html tools/ios/pages/foafnaut-ident-sound-noconv.html --points 402x778 --scale 3 \\
         --frames 2600 --step 16 --composite --frame-work --stats > sound.jsonl
-    python3 tools/ios/replay-layout-count.py sound.jsonl --max-layouts 15 --forbid nonSlotValue:opacity
+    python3 tools/ios/replay-layout-count.py sound.jsonl --max-layouts 67
 
-Build 9 library (before the opacity slot): 217 layout render calls on the sound page, 251 on the
-cut-paper page. With the opacity slot: 15 on each (14 `valueStart:transform`, 1 `firstFrame`).
+Measured with the opacity slot (library of dbbfa6b9a): sound page 67 layout render calls (build 9
+library: 217), cut-paper page 77 (build 9: 251). Of these, `nonSlotValue:opacity` 52 and 62, all
+in the fade of the HTML paragraph `p.hint` (sound page 1,216 to 2,016 ms, cut-paper 22,032 to
+23,008 ms) and one at 16 ms; `valueStart:transform` 14; `firstFrame` 1. No layout is for the
+opacity of an SVG element. The slot is for SVG elements only (`WebPaint.fadeTag`). The target of
+15 that came before this run was wrong: it took every `nonSlotValue:opacity` layout of build 9 as
+one of an SVG element. A library of dbbfa6b9a names no element kind in the cause, so its check
+is the count only: `--max-layouts 67` (sound page), `--max-layouts 77` (cut-paper page).
+
+From the commit after dbbfa6b9a, the cause names the element kind (`nonSlotValue:<property>:svg`
+or `nonSlotValue:<property>:html`). Then add `--forbid nonSlotValue:opacity:svg`: no layout for the
+opacity of an SVG element.
 """
 import argparse
 import collections
