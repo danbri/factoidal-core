@@ -457,6 +457,37 @@ target (at least 8,192 frames). `baseLatency` is the target divided by the rate;
 `outputLatency` is the device latency that the sink reports (CoreAudio: the device latency, the
 safety offset and the buffer size; `null` and `wav`: 0).
 
+#### 13.4a Two reads of the output ahead (2026-12-03, issue 1384)
+
+Cause, read from the code: on the iPhone the output reads 1,024 frames at a time
+(IOBufferDuration 0.0213 s at 48 kHz), the same number as the `interactive` target. The task
+filled the ring to less than 1,024 + 128 frames, so after each read less than one read was left,
+and any delay of the task (a batch of messages, a long sleep, a slow quantum) gave an under-run
+at the next read. Phone build 6: 25 under-runs at scale 2, 638 at full resolution, about 15 more
+each second in the quiet part.
+
+Contract (`RenderSide.effectiveTarget`, theorems `effectiveTarget_ge` and
+`effectiveTarget_fits`): the task keeps `min (capacity - q) (max target (2 * maxAsk))` frames
+ahead, where `maxAsk` is the most frames one read of the output has asked for (sink counter 8;
+0 before the first read) and `q` the quantum. On the phone that is 2,048 frames (42.7 ms). The
+task then has one whole read period (21.3 ms) to render the next read. The cost is 21.3 ms more
+latency; `baseLatency` still reports the target (not changed here).
+
+Not done before measurement (the counters of this change come first): a real-time scheduling
+class for the task's thread. Sink counter 9 gives the thread's QoS class on Apple systems; the
+one-second record (`sinkRun.writerQos`) shows it. A proposal, if the counters show that the task
+waits for a core: the task asks for `QOS_CLASS_USER_INTERACTIVE` (or a Mach time-constraint
+policy with period 21.3 ms and computation the measured quantum time times the quanta of one
+read), from C at the start of `serve`; the contract is "the task renders one read period in less
+than that period", checked by `window.loopMaxNs` and `window.sleepOverMaxNs`.
+
+Window counters, in each run of op `audioRuns` (reset at each read of the op, so a host that asks
+once a second gets the second): `quanta`, `quantumMedianNs`, `quantumMaxNs`, `aheadMin` (the
+least frames ahead before a render), `takeMaxNs` (the longest wait for the inbox reference that
+the page turn also changes), `batches`, `batchMaxNs`, `plans`, `planNs`, `planMaxNs`,
+`sleepOverMaxNs` (the longest sleep beyond the time asked), `loopMaxNs` (the longest time between
+two looks at the counters).
+
 ### 13.5 The ring as a Lean state machine
 
 `WebAudio/Ring.lean`: the state is the capacity, frames written, frames read, the under-run
@@ -846,3 +877,133 @@ terms (no file says). Before the data is vendored (in `danbri/factoidal-builds`,
 with provenance, as for the decoders), IRCAM's page is read again and quoted in the provenance
 file, and the acknowledgment goes in the provenance file and in `about:foafnaut`. Equal-power
 panning, which needs no data, comes first (stage F).
+
+## 16. Kernels at rest: nodes that are not actively processing (2026-12-04, issue 1384)
+
+Owner requirement (rendering skill, Checklist 3): no work when nothing changes. Measured on the
+iPhone (phone build 7): one quantum of the app page `tools/ios/pages/foafnaut-ident-sound-noconv.html`
+cost 0.42 ms at 1 s and 1.1 to 1.17 ms from 30 s, with a constant graph of 770 nodes, and did not fall
+after the score ended.
+
+### 16.1 Method: counts by context time
+
+`Render.Counts` (kernels computed and nodes left out by node type, buffer sources by state, biquads
+computed with no active input, automation events read), for each quantum and summed by second of
+context time (`RenderSide.noteCounts`), in op `audioRuns` as `counts`. A run of the engine with
+`FOAFNAUT_AUDIO_DUMP=PATH` writes its messages with the frame at which it applied them;
+`lake exe webaudio-replay counts|compare|instr PATH SECONDS` replays them offline (Linux, no sink,
+no page). Counts do not depend on the load; the times do (load is printed with them).
+
+### 16.2 Step 1 result (before any rule change)
+
+Kernels computed in one second of context time (375 quanta), app page:
+
+| second | computed | left out | buffer sources computed | biquads | gains | panners | oscillators | median µs per quantum (load 6) |
+|---|---|---|---|---|---|---|---|---|
+| 2 | 12,132 | 59,760 | 9,207 | 664 | 1,067 | 695 | 124 | 2.4 |
+| 10 | 80,512 | 208,238 | 37,125 | 10,424 | 16,812 | 10,888 | 4,888 | 1,022 |
+| 20 | 146,811 | 141,939 | 37,125 | 28,875 | 38,687 | 33,062 | 8,687 | 1,919 |
+| 30, 40, 45, 60 | 120,750 | 168,000 | 37,125 | 28,875 | 30,000 | 24,375 | 0 | 1,540 to 1,640 |
+
+At rest (from 25 s) each quantum computes 322 kernels: all 99 `AudioBufferSourceNode`s (76 ended,
+23 that never played a frame), 77 `BiquadFilterNode`s, 80 gains, 65 panners and the destination.
+Cause 1: `activeAfter` counted a buffer source as actively processing for ever once it had started,
+so every node after it was computed too. Cause 2 (seen after rule a): the 76 biquads after ended
+sources keep past values that are not exact zero (`biquadTail` 76 for each quantum, for ever).
+
+### 16.3 Rule a: an `AudioBufferSourceNode` that does not play is left out
+
+`Render.bufIdle`: playback has ended (`SourceState.finished`), or no frame has played and the quantum
+ends before the start frame with no stop inside it. Web Audio API 1.1, section 1.5.3: "An
+AudioScheduledSourceNode is actively processing if and only if it is playing for at least part of the
+current rendering quantum." The quantum in which playback ends is computed, so `finished` (the
+condition of the `ended` event) is set at the same frame. Theorem `bufIdle_finished`; `#guard`s with
+five sources (ended, looped and stopped, stopped before start, never started, stereo).
+Replay of the app page, 40 s, `skipIdle` on and off: 3,840,000 values, 0 differ, largest absolute
+difference 0. At rest: 83,625 kernels a second (223 a quantum) in place of 120,750; buffer sources
+computed 0.
+
+### 16.4 Rule b: the tail of a `BiquadFilterNode` is cut at `2^-126`
+
+After rule a, 76 biquads were computed in each quantum for ever with no active input
+(`biquadTail` 76): the past values of an IIR filter fed by silence decay but do not reach exact zero.
+Rule (`Render.biquadNegligible`, `tailLevel`): with no input from a node that is actively processing
+and every past value below `2^-126` in magnitude, the node is left out and its past values are set
+to exact zero (`biquadZero`). Reason for the level: it is the level at which section 1.5.3 of the
+Web Audio API 1.1 stops a `DelayNode` in a cycle ("actively processing only when the absolute value
+of any output sample ... is greater than or equal to 2^-126"), and the biquad's interface table
+allows a cut ("this can be limited after some finite time where the output is sufficiently close to
+zero"). It is about 758 dB below full scale. `#guard`: for the five filter settings of the score,
+with every past value at the level, the output over the next second stays below `2^-120`.
+
+The first replay with this rule had 270 values that differ (largest 2.1e-5), all in the right
+channel at the start of a note. Cause: cutting the tails made the bus go from 2 channels to 1 while
+a voice still sounded, and the biquad kernel dropped the past values of the right channel at once.
+Section 4.3 of the specification ("When there is a decrease in input channel count, the change in
+output channel count MUST happen when the input that was received with greater channel count no
+longer affects the output") forbids that. Fix: `Render.biquadKeepChannels` up-mixes the input to the
+state's channel count while a channel beyond the input's count still has a tail.
+
+Replay of the app page, 40 s, `skipIdle` on and off, rules a and b: 3,840,000 values, 0 differ,
+largest absolute difference 0. Kernels in a second of context time: 2,885 at 2 s, 15,386 at 10 s,
+28,311 at 20 s, 375 (the destination only) from 25 s. Median time of a quantum (Linux, load 5.7 to
+6.4): 339 µs at 10 s, 391 µs at 20 s, 66 to 68 µs at rest (before: 1,540 to 1,640 µs at load 6).
+At rest the cost left is the walk of the 770 steps of the plan (rule d).
+
+### 16.5 Rule d: no node actively processing, no walk of the plan
+
+`Render.quietUntil` gives the first frame at which a node of the graph can become actively processing
+again with no new message: the start frame of an oscillator, constant source or buffer source that
+has not started (a buffer source with a stop frame: one frame before it), none for a node that has
+ended, 0 for a kind with no rule (so the walk always runs for those). When a walked quantum computed
+the destination only, `RenderSide.quantum` keeps that frame in `quiet`; the next quanta up to it are
+`Render.renderSilent` (the frame counter advances by one quantum; the block is silence in the
+destination's channel count; theorem `renderSilent_frame`; theorems `quantum_frame`,
+`quantum_quantum`, `quantum_channels` and `quantum_size` hold on both paths). A batch of messages
+clears `quiet` and first sets the frame counters of the sources to the context frame
+(`Render.catchUp`), so a source scheduled later starts at the same frame as with the walk. Counted as
+`skipped` in `Render.Counts`.
+
+`#guard` (`RenderSide`): two oscillators, gain, panner and biquad, a batch at quantum 250 and a new
+oscillator at quantum 300: on and off differ by less than `2^-120` (the tail cut of rule b), more than
+300 quanta skipped, sound at quanta 0, 21 and 300. Replay of the app page, 40 s, rules a, b and d:
+3,840,000 values, 0 differ. Kernels from 25 s: 0 (destination included); median time of a quantum
+1.7 to 1.8 µs (load 2.9 to 5.8), against 66 to 68 µs after rule b and 1,540 to 1,640 µs before.
+
+### 16.6 Rule c: other kinds with a tail
+
+The app page's graph has only `AudioDestinationNode`, `GainNode`, `OscillatorNode`,
+`AudioBufferSourceNode`, `BiquadFilterNode` and `StereoPannerNode` (the step 1 counts by kind). It
+makes an impulse buffer but no `ConvolverNode`. No `DelayNode`, `ConvolverNode`,
+`DynamicsCompressorNode`, `WaveShaperNode`, `IIRFilterNode` or `PannerNode` runs on this page, so no
+rule c was added. They are still computed whenever they have a plan step (`idleOut` gives `none`).
+Tail rules of the specification to implement when a page uses them: `DelayNode` (tail = `maxDelayTime`;
+in a cycle, the `2^-126` output rule), `ConvolverNode` (tail = length of the impulse response),
+`DynamicsCompressorNode` (tail = look-ahead delay), `IIRFilterNode` (as the biquad: an IIR filter,
+cut when the output is close to zero), `WaveShaperNode` (tail 0 with no oversampling; a small tail
+with oversampling), `PannerNode` with HRTF (tail = length of the HRTF responses).
+
+### 16.7 Cost of one quantum before and after, and the gate
+
+Offline replay (`webaudio-replay`, Linux, 4 cores shared with other builds). Instructions: callgrind,
+100 quanta of `RenderSide.fill` on a dedicated task, dump before and after the call (exact for the
+window; all threads, the main thread waits). Wall and thread CPU: 2,000 quanta (5.3 s of context
+time from the point), no valgrind; thread CPU in ticks of 10 ms.
+
+| context time | instructions per quantum, before | after | wall per quantum, before | after | load (1 min) |
+|---|---|---|---|---|---|
+| 2 s | 68,720 | 56,330 | 6 to 21 µs | 13 to 15 µs | 5.6 to 9.3 |
+| 10 s | 14,510,173 | 5,972,830 | 1,627 to 1,638 µs | 378 to 419 µs | 5.7 to 9.2 |
+| 45 s | see the report of issue 1384 | 56,410 | 4,102 to 4,346 µs | 5 to 8 µs | 7.1 to 11.8 |
+
+`lean_mark_mt` is not called in the window (0 calls before and after): the records reach the task
+through an `IO.Ref` before the window. `lean_dec_ref_cold` in the window: before 15 a quantum at 2 s
+and 13,987 at 10 s (11% of the instructions); after 7 a quantum at 2 s and at 45 s, and 4,587 at
+10 s (9.8%). At rest the 56,410 instructions are the silent block (`normalize` of zero channels and
+the interleave, `FloatArray.push` per sample), not the plan.
+
+Gate: page `ident-sound-rest` of `tools/frame-budget.py` (`"audioHoldS": 46`; the run with sound
+waits for 46 s of context time). Library of this branch: `audioKernelsQuantumAtRest` 0 (max 1),
+`audioKernelsSecondMax` 29,154 (max 33,000; the replay gives 31,866: the live run applies the score
+at a frame that depends on wall time, so this second differs by a few thousand between runs).
+Both budgets are fitted on this page only.

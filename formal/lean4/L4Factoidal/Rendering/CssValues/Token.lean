@@ -62,6 +62,40 @@ def hexVal (c : Char) : Option Nat :=
 /-- ASCII lower case of a string. -/
 def lower (s : String) : String := String.ofList (s.toList.map Char.toLower)
 
+/-- `lower` for compiled code: a string with no upper case ASCII letter is its own lower case,
+and is given back with no new list or string. The value grammar compares each identifier with
+each keyword of a property through `lower` (issue 1398: 212,250 calls, 545 M instructions, a
+fifth of the slowest script turn of the iPhone app page); almost every identifier of a page is
+already in lower case. -/
+def lowerFast (s : String) : String :=
+  if s.all (fun c => !c.isUpper) then s else String.ofList (s.toList.map Char.toLower)
+
+theorem toLower_of_not_isUpper (c : Char) (h : c.isUpper = false) : c.toLower = c := by
+  unfold Char.toLower
+  split
+  · next hh =>
+    exfalso
+    simp [Char.isUpper] at h
+    exact absurd hh.2 (UInt32.not_le.mpr (h hh.1))
+  · rfl
+
+/-- **Kind: refinement.** `lowerFast` is `lower` for every string. -/
+theorem lower_eq_fast (s : String) : lower s = lowerFast s := by
+  unfold lowerFast lower
+  split
+  · next h =>
+    rw [String.all_bool_eq, List.all_eq_true] at h
+    have : s.toList.map Char.toLower = s.toList := by
+      rw [List.map_congr_left (g := id) (fun c hc => toLower_of_not_isUpper c (by simpa using h c hc))]
+      simp
+    rw [this]; simp
+  · rfl
+
+@[csimp] theorem lower_eq_lowerFast : @lower = @lowerFast := funext lower_eq_fast
+
+#guard lower "auto" == "auto" && lower "AuTo" == "auto" && lower "" == ""
+#guard lower "ÉCOLE-Z" == "École-z" && lower "xİY" == "xİy"
+
 /-- §4.3.8: two code points are a valid escape. -/
 def validEscape : List Char → Bool
   | '\\' :: c :: _ => c != '\n'

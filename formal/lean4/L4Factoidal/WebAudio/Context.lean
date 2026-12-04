@@ -167,9 +167,52 @@ structure OfflineContext where
   rendered : Bool := false
   /-- The buffer contents sent once (op 197), acquired by id (op 184 mode "3"). -/
   buffers : BufferTable := {}
+  /-- The length of `silentData`. -/
+  silentLen : Nat := 0
+  /-- A silent channel of `silentLen` frames, kept so that the placeholder buffers of one length
+  (op 184 mode "2") share it instead of making new zeros each (issue 1398: 99 placeholders of
+  96,000 frames, 354 M instructions, in the first script turn of a page). Written only by
+  `silentChan`, which keeps `SilentOk`. -/
+  silentData : FloatArray := Kernels.mkChan 0 fun _ => 0.0
 
 /-- The node id of `destination`. -/
 def OfflineContext.destination (_ : OfflineContext) : Nat := 0
+
+/-- The kept silent channel is the zeros of its length. -/
+def OfflineContext.SilentOk (c : OfflineContext) : Prop :=
+  c.silentData = Kernels.mkChan c.silentLen fun _ => 0.0
+
+/-- A silent channel of `len` frames: the kept one when it has that length, else new zeros, then
+kept. -/
+def OfflineContext.silentChan (c : OfflineContext) (len : Nat) : FloatArray × OfflineContext :=
+  if c.silentLen == len then (c.silentData, c)
+  else
+    let z := Kernels.mkChan len fun _ => 0.0
+    (z, { c with silentLen := len, silentData := z })
+
+/-- Kind: invariant. Says: when `c` has `SilentOk`, the channel is the zeros of `len` frames and
+the new context has `SilentOk`. Does not say: that every context has it (one with the default
+fields does: `silentOk_default`; only `silentChan` writes the two fields). -/
+theorem OfflineContext.silentChan_ok (c : OfflineContext) (len : Nat) (h : c.SilentOk) :
+    (c.silentChan len).1 = Kernels.mkChan len (fun _ => 0.0) ∧ (c.silentChan len).2.SilentOk := by
+  unfold silentChan
+  by_cases hl : (c.silentLen == len) = true
+  · have hl' : c.silentLen = len := by simpa using hl
+    simp only [hl, if_true]
+    exact ⟨by rw [h, hl'], h⟩
+  · rw [if_neg hl]
+    exact ⟨rfl, rfl⟩
+
+/-- Says: the other fields of the context are unchanged by `silentChan`. -/
+theorem OfflineContext.silentChan_rest (c : OfflineContext) (len : Nat) :
+    { (c.silentChan len).2 with silentLen := c.silentLen, silentData := c.silentData } = c := by
+  unfold silentChan
+  split <;> rfl
+
+/-- Says: a context with the default silent fields has `SilentOk`. -/
+theorem OfflineContext.silentOk_default (s : Render.State) (n l : Nat) :
+    ({ state := s, numberOfChannels := n, length := l } : OfflineContext).SilentOk := rfl
+
 
 /-- `sampleRate`. -/
 def OfflineContext.sampleRate (c : OfflineContext) : Float := c.state.sampleRate
@@ -810,6 +853,17 @@ private def zeros (k : Nat) : List Float := List.replicate k 0.0
 #guard (OfflineContext.new 1 1 768000.0).toOption.isSome
 #guard (match OfflineContext.new 1 1 8000.0 0 with | .error (.notSupported _) => true | _ => false)
 #guard (match OfflineContext.new 1 1 3000.0 18001 with | .error (.notSupported _) => true | _ => false)
+
+-- `silentChan`: zeros of the asked length; the same length again keeps the context; another
+-- length gives new zeros of that length.
+#guard (match OfflineContext.new 1 4 8000.0 with
+  | .ok c =>
+    let (z1, c1) := c.silentChan 3
+    let (z2, c2) := c1.silentChan 3
+    let (z3, c3) := c2.silentChan 5
+    z1.size == 3 && z1.toList.all (· == 0.0) && z2.size == 3 && c2.silentLen == 3 &&
+      z3.size == 5 && z3.toList.all (· == 0.0) && c3.silentLen == 5 && c3.length == 4
+  | _ => false)
 
 -- binary32 outputs (WPT nan-param.html): 1e30 through a gain of 1e30 is +infinity, through a gain of
 -- -1e30 is -infinity, and the two meet at the destination as NaN.

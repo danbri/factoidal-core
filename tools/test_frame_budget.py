@@ -340,6 +340,55 @@ def _():
 def _():
     assert fb.unit_of("calls.lean_nat_big_mod") == "calls"
     assert fb.unit_of("instructionsLayoutRender") == "instructions"
+    assert fb.unit_of("firstTurnCalls.lean_int_big_mod") == "calls"
+    assert fb.unit_of("instructionsFirstTurn") == "instructions"
+
+
+@case("first_turn_metrics: reads dump N-01 of the line '0.turn' of labels.txt (callgrind-gates.sh)")
+def _():
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    real_run, real_which = fb.subprocess.run, fb.shutil.which
+
+    def fake_run(cmd, **kw):
+        out = Path(cmd[-1])
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "labels.txt").write_text("1 session.new\n2 session.start\n3 0.turn\n4 0.render\n")
+        (out / "callgrind.out.3-01").write_text(DUMP)
+        (out / "callgrind.out.3-03").write_text("summary: 999999\n")  # a worker thread: not read
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    fb.subprocess.run, fb.shutil.which = fake_run, (lambda name: "/usr/bin/" + name)
+    try:
+        with tempfile.TemporaryDirectory() as work:
+            metrics, notrun = fb.first_turn_metrics("lib.so", {"requests": []}, ["lean_nat_big_mod"], work)
+    finally:
+        fb.subprocess.run, fb.shutil.which = real_run, real_which
+    assert notrun == {}, notrun
+    assert metrics == {"instructionsFirstTurn": 217, "firstTurnCalls.lean_nat_big_mod": 7}, metrics
+
+
+@case("watch lists: lean_mark_mt (gated) and lean_dec_ref_cold (shown) in calls.* and firstTurnCalls.*")
+def _():
+    import json
+    from pathlib import Path
+    for names in (fb.DEFAULT_CALLS_WATCH, fb.DEFAULT_FIRST_TURN_CALLS_WATCH):
+        assert "lean_mark_mt" in names and "lean_dec_ref_cold" in names, names
+    budgets = json.loads((Path(__file__).parent / "frame-budget" / "budgets.json").read_text())
+    for key in ("callsWatch", "firstTurnCallsWatch"):
+        assert "lean_mark_mt" in budgets[key] and "lean_dec_ref_cold" in budgets[key], budgets[key]
+    seen = 0
+    for page, metrics in budgets["pages"].items():
+        for name, row in metrics.items():
+            if name.endswith(".lean_mark_mt"):
+                seen += 1
+                assert row["target"] == 0 and row["max"] is not None, (page, row)
+                assert "fitted on these pages" in row["finding"], (page, row)
+            if name.endswith(".lean_dec_ref_cold"):
+                assert row["target"] is None and "frees of unshared objects" in row["finding"], (page, row)
+    assert seen >= 5, seen
+    assert fb.unit_of("calls.lean_mark_mt") == "calls"
+    assert fb.unit_of("firstTurnCalls.lean_dec_ref_cold") == "calls"
 
 
 # ---------------------------------------------------------------------------------------------
@@ -526,7 +575,7 @@ def _():
 def _():
     pages = json.load(open(os.path.join(fb.REPO, "tools/frame-budget/pages.json")))
     sound = [p for p in pages if p.get("sound")]
-    assert [p["name"] for p in sound] == ["ident-sound-memory"], sound
+    assert [p["name"] for p in sound] == ["ident-sound-memory", "ident-sound-rest"], sound
     page = sound[0]
     assert os.path.exists(os.path.join(fb.REPO, page["html"]))
     assert (page["frames"], page["step"]) == (24, 17)
@@ -534,6 +583,37 @@ def _():
     assert page["audioBudgets"]["audioSampleBytesSent"]["max"] == 384000
     budgets = json.load(open(os.path.join(fb.REPO, "tools/frame-budget/budgets.json")))
     assert "ident-sound-memory" not in budgets["pages"]
+    rest = sound[1]
+    assert rest["html"] == page["html"] and rest["audioHoldS"] == 46 and "audioHoldS" not in page
+    assert rest["audioBudgets"]["audioKernelsQuantumAtRest"]["max"] == 1
+    assert all("Fitted on this page" in b["why"] for b in rest["audioBudgets"].values())
+    assert "ident-sound-rest" not in budgets["pages"]
+
+
+@case("sound page at rest (issue 1384): kernels of the second at S s per quantum, and the most in a second")
+def _():
+    row = lambda computed, skipped=0: [375, skipped, computed, 0, 0, 0, 0, 0]
+    before = [row(12_132)] * 20 + [row(146_811)] + [row(120_750)] * 25
+    after = [row(2_885)] * 16 + [row(31_866)] + [row(375)] * 8 + [row(0, 375)] * 21
+    m, r, n = cli.kernel_metrics(before, 46)
+    assert m == {"audioKernelsQuantumAtRest": 322, "audioKernelsSecondMax": 146_811} and not n, m
+    m, r, n = cli.kernel_metrics(after, 46)
+    assert m == {"audioKernelsQuantumAtRest": 0, "audioKernelsSecondMax": 31_866}, m
+    assert r["audioKernelsSecondMaxAt"] == 16 and r["audioSkippedQuantaAtRest"] == 375
+    page = {"name": "s", "sound": True, "audioBudgets": {"audioKernelsQuantumAtRest": {"max": 1, "issue": URL},
+                                                         "audioKernelsSecondMax": {"max": 33_000, "issue": URL}}}
+    run = dict(child_run(126_874, 384_000), holdS=46, bySecond=before)
+    metrics, _, _ = cli.audio_from_runs(run, child_run(77_414, 0, runs=0))
+    lines, code = cli.audio_gate({"pages": {"s": {"metrics": metrics, "notRun": {}}}}, [page])
+    assert code == 1 and all(l.startswith("FAIL") for l in lines), lines
+    run = dict(child_run(126_874, 384_000), holdS=46, bySecond=after)
+    metrics, _, _ = cli.audio_from_runs(run, child_run(77_414, 0, runs=0))
+    lines, code = cli.audio_gate({"pages": {"s": {"metrics": metrics, "notRun": {}}}}, [page])
+    assert code == 0 and all(l.startswith("PASS") for l in lines), lines
+    # an engine with no counts, or a run that ended early: NOT RUN, never 0
+    run = dict(child_run(126_874, 384_000), holdS=46, bySecond=[])
+    metrics, _, notrun = cli.audio_from_runs(run, child_run(77_414, 0, runs=0))
+    assert set(cli.KERNEL_METRICS) <= set(notrun) and not set(cli.KERNEL_METRICS) & set(metrics)
 
 # ---------------------------------------------------------------------------------------------
 # A page whose plan olean is missing: one line that names the build command, NOT RUN, no traceback

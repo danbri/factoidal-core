@@ -480,6 +480,51 @@ structure TableMemo where
 
 instance : Repr TableMemo := ⟨fun m _ => "memo " ++ repr m.property⟩
 
+/-- The longhands of one declaration (`CssValues.expand`), kept with the property and value
+they were made for and computed at most once (a `Thunk`). A rule is given its memos when its
+sheet is read (`ruleOfLeaf`), so a host that keeps the parsed sheet (the engine keeps each
+sheet by its text) keeps the memos too: a declaration is expanded once, however many elements
+it reaches and however many cascades follow (issue 1398: 850 expansions, 0.67e9 instructions,
+in one script turn of the iPhone app page). A memo is used for a declaration only when its
+property and value are those of the declaration (`expandM`). `ExpandMemo.make` is the one
+constructor. -/
+structure ExpandMemo where
+  property : String
+  value : String
+  result : Thunk (Option (List (String × String)))
+
+instance : Repr ExpandMemo := ⟨fun m _ => "expansion " ++ repr m.property⟩
+
+def ExpandMemo.make (d : Declaration) : ExpandMemo :=
+  ⟨d.property, d.value, Thunk.mk fun _ => CssValues.expand d.property d.value⟩
+
+/-- `CssValues.expand d.property d.value`, read from `memo` when `memo` is that of this
+property and value; a memo of another declaration is ignored. -/
+def expandM (memo : Option ExpandMemo) (d : Declaration) : Option (List (String × String)) :=
+  match memo with
+  | some m => if m.property == d.property && m.value == d.value then m.result.get
+    else CssValues.expand d.property d.value
+  | none => CssValues.expand d.property d.value
+
+/-- Kind: equivalence. Says: a memo made by `ExpandMemo.make`, for any declaration, gives the
+expansion of `d`. Does not say: that the memo is kept between cascades; that is the host's. -/
+theorem expandM_make (d0 d : Declaration) :
+    expandM (some (ExpandMemo.make d0)) d = CssValues.expand d.property d.value := by
+  unfold expandM ExpandMemo.make
+  by_cases h : (d0.property == d.property && d0.value == d.value) = true
+  · simp only [Bool.and_eq_true, beq_iff_eq] at h
+    simp [h.1, h.2, Thunk.get]
+  · simp only [h, Bool.false_eq_true, ↓reduceIte]
+
+theorem expandM_none (d : Declaration) : expandM none d = CssValues.expand d.property d.value := rfl
+
+-- a memo gives the expansion of its own declaration, and is ignored for another one
+#guard let d : Declaration := {property := "margin", value := "1px 2px", important := false}
+  expandM (some (ExpandMemo.make d)) d == CssValues.expand "margin" "1px 2px"
+  && (expandM (some (ExpandMemo.make d)) {d with value := "3px"}) == CssValues.expand "margin" "3px"
+  && (expandM (some (ExpandMemo.make d)) {d with property := "padding"}) == CssValues.expand "padding" "1px 2px"
+  && (CssValues.expand "margin" "1px 2px").isSome
+
 structure Rule where
   selectors : List Selector
   declarations : List Declaration
@@ -510,6 +555,8 @@ structure Rule where
   /-- The table readings of `declarations`, one for each, when there are any (`memoRule`):
   empty for a rule not yet through `ruleEntries`. -/
   memos : Array TableMemo := #[]
+  /-- The longhands of `declarations`, one for each (`memoRule`, `ExpandMemo`). -/
+  expands : Array ExpandMemo := #[]
   deriving Repr
 
 def attrValue (n : DOM.Node) (key : String) : String :=
@@ -1073,8 +1120,11 @@ def ruleOfLeaf (leaf : SheetReader.Leaf) : Option Rule :=
       let declarations := declarationsOf leaf.decls
       let usesVars := declarations.any (·.usesVars)
       let usesLogical := declarations.any fun d => CssValues.Logical.mentions d.property
+      -- the expansions are made here, with the rule, so a host that keeps the parsed sheet
+      -- keeps them (`ExpandMemo`)
       some {selectors := pick none, before := pick (some 0), after := pick (some 1), firstLetter := pick (some 2),
-            declarations, layer := leaf.rank, usesVars, usesLogical}
+            declarations, layer := leaf.rank, usesVars, usesLogical,
+            expands := declarations.toArray.map ExpandMemo.make}
     | .error _ => none
 
 /-- The rules of a sheet, each with the query lists of the `@media` rules it is in, before
@@ -3616,7 +3666,13 @@ abbrev Match := Nat × Rule × List Selector
 
 /-- The rule with the table reading of each declaration made ready (`TableMemo`): read at
 most once, when an element first needs it, however many elements the rule matches. -/
-def memoRule (r : Rule) : Rule := {r with memos := r.declarations.toArray.map TableMemo.make}
+def memoRule (r : Rule) : Rule :=
+  -- a rule that has them keeps them, so that their thunks are shared by every cascade that
+  -- reads the rule (a memo made for another declaration is ignored where it is read)
+  let r := if r.expands.size == r.declarations.length then r
+    else {r with expands := r.declarations.toArray.map ExpandMemo.make}
+  if r.memos.size == r.declarations.length then r
+  else {r with memos := r.declarations.toArray.map TableMemo.make}
 
 /-- Every rule with its origin, the user agent's first, in sheet order. -/
 def ruleEntries (rules : List Rule) : List (Nat × Rule) :=

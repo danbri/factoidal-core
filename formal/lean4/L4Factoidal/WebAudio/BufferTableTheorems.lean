@@ -191,7 +191,7 @@ theorem withSamples_eq_acquire (c : Context.OfflineContext) (fs : Array ByteArra
   have h12 : ("1" == "2") = false := by decide
   rw [h12]
   -- `simp` closes the `match` on the node kind, the mode and the buffer with `hk`
-  simp only [hs]
+  simp only [Bool.false_eq_true, if_false, hs, pure, Except.pure]
 
 #print axioms acquireById_eq_acquire
 #print axioms withSamples_eq_acquire

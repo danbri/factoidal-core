@@ -1,21 +1,28 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>Layer rasters across a new layout</title>
 <!-- tools/ios/test_layers_content_key.py: the `rect` slides all the time (a transform slot, a
-layer). The circle's CSS opacity is not a slot: at 1.2 s it changes from 1 to 0.99, one small
-change in the root layer's sub-scene, and the layout serial changes. The root raster must be made
-again; the sliding layer's raster must be used again (record section 8.2 of
-docs/designissues/2026-12-03-gpu-compositor-layers.md). -->
+layer). The circle's fill is not a paint slot: at 1.2 s it changes from #7a4fc2 to #7a4fc3, one
+small change in the root layer's sub-scene, and the layout serial changes. The root raster must be
+made again; the sliding layer's raster must be used again (record section 8.2 of
+docs/designissues/2026-12-03-gpu-compositor-layers.md).
+The second circle's opacity is animated, so it is a slot (op word 8, e1958773b): its layer starts
+at 1.4 s and its value changes from 1 to 0.99 at 1.8 s with no new raster
+(https://github.com/danbri/factoidal-core/issues/1405: until then this fixture changed an animated
+opacity and asked for a raster). -->
 <style>
 html,body{margin:0;background:#f4efe6}
 svg{display:block;width:100%;height:auto}
 .slide{animation:slide 3s linear infinite}
 @keyframes slide{from{transform:translate(0px,0px)}to{transform:translate(40px,0px)}}
-.dim{animation:dim 0.4s steps(1,end) 0.8s forwards}
+.tint{animation:tint 0.4s steps(1,end) 0.8s forwards}
+@keyframes tint{from{fill:#7a4fc2}to{fill:#7a4fc3}}
+.dim{animation:dim 0.4s steps(1,end) 1.4s forwards}
 @keyframes dim{from{opacity:1}to{opacity:0.99}}
 </style></head><body>
 <svg viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
 <rect class="slide" x="40" y="40" width="80" height="60" rx="8" fill="#3fa35b"/>
-<circle class="dim" cx="200" cy="190" r="40" fill="#7a4fc2"/>
+<circle class="tint" cx="200" cy="190" r="40" fill="#7a4fc2"/>
+<circle class="dim" cx="320" cy="190" r="30" fill="#c24f7a"/>
 <text x="200" y="280" text-anchor="middle" font-size="24" fill="#333">content key</text>
 </svg>
 </body></html>
