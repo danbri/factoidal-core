@@ -872,7 +872,9 @@ def dFunCore : Nat → DM FunDef
     -- the code is not in the data: it is compiled from the literal
     pure (match f with
       | .mk nm p r b v u st kd g a info =>
-        .mk nm p r b v u st kd g a { info with code := Thunk.mk fun _ => Compile.compile f })
+        -- compiled here (`Thunk.pure`): a forced `Thunk.mk` value is marked shared between
+        -- threads, which makes each instruction fetch atomic (`Resolve`, issue 471)
+        .mk nm p r b v u st kd g a { info with code := Thunk.pure (Compile.compile f) })
 
 def dClass : Nat → DM ClassDef
   | 0 => deep

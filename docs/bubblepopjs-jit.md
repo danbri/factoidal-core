@@ -385,3 +385,47 @@ allocation and freeing (`mi_free`, `mi_malloc_small`, `lean_dec_ref_cold`, `lean
 `vmLoop`'s own frame 30 to 45%. Go/no-go: inline caches on the present heap, no-go (at most 1.15
 times on the corpus); shapes as a heap redesign, only together with word values (the
 allocation share), as issue 378 plans; the inner loop, go for loops.
+
+## The `Thunk.pure` repair on `main` (measured 2026-12-04)
+
+Branch `wip/471-repair-on-main`: `main` 8316f7f2d with `a2799322c`, `f5aae8216`, `7a8963546`,
+`89c925345` and `58b62c6bc` of `wip/471-jit-next` (no register copy for `x = a op b` and `x++`;
+code compiled with `Thunk.pure`, not `Thunk.mk`; record
+`docs/designissues/2026-11-30-register-machine-step-cost.md`). Link-time optimisation as the
+default (`b5a865208`, `51bf3b9fe`) is not taken. Linux x86-64, 4 vCPU, other agents building.
+
+Checks: `lake build L4Factoidal.JS`, `lake build JSFuelMono` (128 jobs) and `lake build leanjs`
+pass. Test262 `test/language`: 5,986 pass, 314 fail, 1 skip (out of 6,301) with the machine on,
+off and tier 1 off; each `--list` file is identical to `main`'s. `realworld.py`: 5 ok, 0 not ok
+(out of 5) on both, same answers. Gates: hygiene clean (163 `partial def`, baseline 163);
+tail-recursion gate and unbuilt-modules gate exit 1 with the same rows as `main` (3 and 30).
+
+User CPU seconds of `leanjs run FILE` (5 runs interleaved, least / median, load average 5.4 to
+5.9; realworld inputs at size N):
+
+| Input | `main` | repair |
+| --- | --- | --- |
+| numeric loop, 20 million iterations | 2.738 / 2.805 | 0.836 / 0.888 |
+| `closure_fill.js` | 0.484 / 0.489 | 0.453 / 0.475 |
+| lodash (N=1000) | 0.146 / 0.154 | 0.113 / 0.120 |
+| acorn (N=1) | 0.236 / 0.240 | 0.213 / 0.220 |
+| pako (N=32) | 0.312 / 0.322 | 0.268 / 0.278 |
+| marked (N=6) | 0.037 / 0.045 | 0.032 / 0.041 |
+| immutable (N=1000) | 0.214 / 0.222 | 0.177 / 0.189 |
+
+Callgrind, machine on (instructions; calls of `lean_mark_mt` and `lean_dec_ref_cold`). Lean
+4.33.1 has no `lean_inc_ref_cold`: an increment of a shared object is an inline locked
+instruction, and only CPU time shows it.
+
+| Input | instructions `main` / repair | `lean_mark_mt` calls (inclusive instr.) `main` / repair | `lean_dec_ref_cold` calls `main` / repair |
+| --- | --- | --- | --- |
+| numeric loop, per iteration (n = 1,000,000 less n = 0) | 1,394 / 743 | 1 (1,286) / 0 | 8.0 / 0.0 per iteration |
+| `closure_fill.js` | 5,988 M / 5,888 M | 3 / 0 | 13.58 M / 6.28 M |
+| lodash | 1,491 M / 1,446 M | 167 / 0 | 5.54 M / 1.41 M |
+| acorn | 2,227 M / 2,179 M | 143 / 0 | 5.61 M / 1.77 M |
+| pako | 4,069 M / 3,935 M | 77 / 0 | 11.10 M / 3.13 M |
+| marked | 415.7 M / 414.7 M | 91 / 2 | 0.45 M / 0.35 M |
+| immutable | 2,128 M / 2,003 M | 143 / 0 | 7.26 M / 1.70 M |
+
+Engine start (`valgrind --tool=callgrind realm-decode-bench 1`): 1,111.7 M to 1,197.1 M
+instructions (+7.7%), once for each engine (the record gave +8.7% on its branch).
