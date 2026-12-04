@@ -1702,22 +1702,8 @@ def presentationKeeps (host : Page.Host) : Bool :=
   host.compositorOn && host.reads.kept.any (·.1 == host.reads.version) &&
     host.compositor.any (·.validFor host.reads.version host.reads.animEpoch host.anim)
 
-/-- The acts and the events of the page's CSS animations and transitions that nobody takes,
-dropped at the timeline time as it is: `Page.Host.unheard` (events with no listener) and
-`Page.Host.settleUnheld` (acts of animations that no script holds), on a page whose host
-composites and where no script listens for an animation or transition event. `Host.catchUp` does
-the same when the timeline moves. Until 2026-12-04 a presentation at the time of the frame that
-made them (the first presentation of a page; one after a turn whose script changed the page) kept
-them: the page was not eligible (`actWaiting`), the render took that frame's values from the
-request, with no rest value (`WebDocument.compositedFrame`), and the next frame, composited, laid
-the page out again (`valueStart:transform`; `tools/ios/test_turn_full.py`, ticks 4 and 8 on the
-ident page; the acceptance replays of the ident pages, at 16 ms). -/
-def dropUnheld (host : Page.Host) : Page.Host :=
-  if host.compositorBlock then host else { host with anim := host.settleUnheld (host.unheard host.anim) }
-
 /-- The same layout and animation sample that page reads get, requested for
-presentation even when no script read the layout. The acts and events that nobody takes are
-dropped first (`dropUnheld`). A page whose animations the render
+presentation even when no script read the layout. A page whose animations the render
 composites has no animation frames: the presentation is its rendering update
 (`Host.catchUp`), and it makes a layout only when `presentationKeeps` is false after the
 catch-up. A script that reads the layout later makes its own (`Host.measured`, of its time).
@@ -1729,59 +1715,18 @@ presentation turn on the iPhone, 33 to 72 ms a turn
 (docs/designissues/2026-12-03-bubblepopview-frame-path.md section 9.12;
 docs/designissues/2026-12-03-css-compositor.md, "A turn that changes nothing"). -/
 def presentationHost (host : Page.Host) : Page.Host :=
-  let host := dropUnheld host
   if host.compositorOn then
     let host := host.catchUp
     if presentationKeeps host then host else host.measured.1
   else host.measured.1
 
-/-- Kind: bookkeeping. Says: dropping the acts and events that nobody takes leaves the layout
-reads as they were. Does not say: anything of the animations' players. -/
-theorem dropUnheld_reads (host : Page.Host) : (dropUnheld host).reads = host.reads := by
-  unfold dropUnheld
-  split <;> rfl
-
-/-- Kind: bookkeeping. Says: dropping the acts and events that nobody takes does not move the
-timeline. Does not say: anything of the animations' players. -/
-theorem dropUnheld_now (host : Page.Host) : (dropUnheld host).anim.now = host.anim.now := by
-  unfold dropUnheld Page.Host.settleUnheld Page.Host.unheard
-  split
-  · rfl
-  · simp
-
-/-- Kind: property (behaviour unchanged where it does not apply). Says: on a page with a listener
-for an animation or transition event, or whose host does not composite, nothing is dropped. Does
-not say: anything of other pages. -/
-theorem dropUnheld_block (host : Page.Host) (hb : host.compositorBlock = true) : dropUnheld host = host := by
-  simp [dropUnheld, hb]
-
-/-- Kind: cost (a drop changes no snapshot). Says: dropping the acts and events that nobody takes
-leaves `Compositor.key` as it was, so the compositor snapshot of the last measure stays valid
-(`CompositorKept.validFor`). Does not say: that the page is eligible after it (another reason can
-remain: `Page.Host.offWhy`). -/
-theorem dropUnheld_key (host : Page.Host) :
-    L4Factoidal.Rendering.Animation.Compositor.key (dropUnheld host).anim =
-      L4Factoidal.Rendering.Animation.Compositor.key host.anim := by
-  unfold dropUnheld
-  split
-  · rfl
-  · rename_i hb
-    dsimp only
-    rw [Page.Host.settleUnheld_key]
-    simp only [Page.Host.unheard, hb, Bool.false_eq_true, if_false]
-    rfl
-
 /-- A fresh layout wins over a second request at the same animation time. -/
 theorem presentationHost_fresh (host : Page.Host) (answers : Page.Answers)
     (kept : host.reads.kept = some (host.reads.version, answers))
-    (time : host.reads.keptNow = host.anim.now) (hc : (dropUnheld host).compositorOn = false) :
-    presentationHost host = dropUnheld host := by
+    (time : host.reads.keptNow = host.anim.now) (hc : host.compositorOn = false) :
+    presentationHost host = host := by
   simp only [presentationHost, hc]
-  have k : (dropUnheld host).reads.kept = some ((dropUnheld host).reads.version, answers) := by
-    rw [dropUnheld_reads]; exact kept
-  have t : (dropUnheld host).reads.keptNow = (dropUnheld host).anim.now := by
-    rw [dropUnheld_reads, dropUnheld_now]; exact time
-  exact congrArg Prod.fst (Page.Host.measured_kept (dropUnheld host) answers k (.inr t))
+  exact congrArg Prod.fst (Page.Host.measured_kept host answers kept (.inr time))
 
 /-- Kind: bookkeeping. Says: the timeline's catch-up of a composited page leaves the layout
 reads as they were (it moves the animations, and may ask a frame). Does not say: that the
@@ -1797,37 +1742,37 @@ theorem catchUp_reads (host : Page.Host) : host.catchUp.reads = host.reads := by
 animations the render composites, when `presentationKeeps` holds after the catch-up, the
 presentation is the catch-up alone. Does not say: that a script read after it makes no
 layout (it makes one, of its time: `Host.measured`), nor that the frame's render is cheap. -/
-theorem presentationHost_composited (host : Page.Host) (hc : (dropUnheld host).compositorOn = true)
-    (hk : presentationKeeps (dropUnheld host).catchUp = true) :
-    presentationHost host = (dropUnheld host).catchUp := by
+theorem presentationHost_composited (host : Page.Host) (hc : host.compositorOn = true)
+    (hk : presentationKeeps host.catchUp = true) :
+    presentationHost host = host.catchUp := by
   simp only [presentationHost, hc, hk, ↓reduceIte]
 
 /-- Kind: cost. Says: in the case of `presentationHost_composited` the presentation leaves the
 layout reads as they were: no layout and no style is counted (`Reads.layouts`,
 `Reads.wholeStyles`, `Reads.partStyles`), and the kept layout and its time are those of before.
 Does not say: what the render of the frame costs. -/
-theorem presentationHost_composited_reads (host : Page.Host) (hc : (dropUnheld host).compositorOn = true)
-    (hk : presentationKeeps (dropUnheld host).catchUp = true) :
+theorem presentationHost_composited_reads (host : Page.Host) (hc : host.compositorOn = true)
+    (hk : presentationKeeps host.catchUp = true) :
     (presentationHost host).reads = host.reads := by
-  rw [presentationHost_composited host hc hk, catchUp_reads, dropUnheld_reads]
+  rw [presentationHost_composited host hc hk, catchUp_reads]
 
 /-- Kind: property (the case of before 2026-12-03). Says: on a composited page that was
 written since its last layout (or that has none), the presentation is the catch-up and then
 the layout of the page as it is, as before the change. Does not say: that the layout is a
 whole one (`Host.measureNow` styles only what was written when it can). -/
-theorem presentationHost_written (host : Page.Host) (hc : (dropUnheld host).compositorOn = true)
+theorem presentationHost_written (host : Page.Host) (hc : host.compositorOn = true)
     (hv : host.reads.kept.any (·.1 == host.reads.version) = false) :
-    presentationHost host = (dropUnheld host).catchUp.measured.1 := by
-  have hk : presentationKeeps (dropUnheld host).catchUp = false := by
-    simp [presentationKeeps, catchUp_reads, dropUnheld_reads, hv]
+    presentationHost host = host.catchUp.measured.1 := by
+  have hk : presentationKeeps host.catchUp = false := by
+    simp [presentationKeeps, catchUp_reads, hv]
   simp only [presentationHost, hc, hk, Bool.false_eq_true, ↓reduceIte]
 
 /-- Kind: property (the case of before 2026-12-03). Says: on a page whose animations the
 render does not composite (one of them changes layout, a script listens for their events, or
 the host does not composite), the presentation is the layout of the page and the time, as
 before the change. Does not say: that this layout is new (`presentationHost_fresh`). -/
-theorem presentationHost_plain (host : Page.Host) (hc : (dropUnheld host).compositorOn = false) :
-    presentationHost host = (dropUnheld host).measured.1 := by
+theorem presentationHost_plain (host : Page.Host) (hc : host.compositorOn = false) :
+    presentationHost host = host.measured.1 := by
   simp only [presentationHost, hc, Bool.false_eq_true, ↓reduceIte]
 
 /-- The host's `compositor` flag of a presentation request (`Page.Host.compositorHost`): a

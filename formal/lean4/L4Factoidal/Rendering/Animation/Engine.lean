@@ -1021,13 +1021,19 @@ theorem Part.progressNow_eq (pt : Part) (now : Int) : pt.progressNow now = pt.pr
   · rfl
 
 /-- The part is before the start of its active interval at timeline time `now`: a part on the
-timeline at rate 1, with a start time, no hold, and a local time below its delay. Says: only
-that; a part for which it holds and that gives no value (`progressNow` none) has a delay and no
-backwards fill. -/
+timeline at rate 1 whose current time (`Player.currentTime`: its hold time when it has one, else
+from its start time) is below its delay. A part whose play task waits has the hold time 0 and no
+start time (`Player.play`). Says: only that; a part for which it holds and that gives no value
+(`progressNow` none) has a delay and no backwards fill.
+
+Until 2026-12-04 it asked for a start time and no hold. A part whose play task waited then had no
+rest value, and had one from the frame that resolved the task: the render laid the page out in
+that frame (`valueStart:transform`; on the ident page the frames after the story started,
+`tools/ios/test_turn_full.py` ticks 4 and 8). -/
 def Part.beforeStart (pt : Part) (now : Int) : Bool :=
-  pt.timeline && pt.player.holdTime.isNone && pt.player.rate == one &&
-    (match pt.player.startTime with
-     | some st => decide (now - st < pt.timing.delay)
+  pt.timeline && pt.player.rate == one &&
+    (match pt.player.currentTime (some now) with
+     | some ct => decide (ct < pt.timing.delay)
      | none => false)
 
 /-- The effect stacks at timeline time `now`: for each element and property, in the order
@@ -1514,6 +1520,12 @@ private def snapS : Compositor.Snapshot := Compositor.snapshot (tick (styleChang
 #guard (Compositor.valuesAt snapS (Fix.ofInt 100)).isEmpty
 #guard (Compositor.stackAt snapS (Fix.ofInt 100) true).map (fun (n, p, _, _, r) => (n, p, r)) == [(4, "transform", true)]
 #guard (Compositor.stackAt snapS (Fix.ofInt 700) true).map (fun (n, p, _, _, r) => (n, p, r)) == [(4, "transform", false)]
+-- the same animation while its play task waits (no `tick` since the style change): held at the
+-- hold time 0, before its start at every time, so the same rest value at its place
+private def snapP : Compositor.Snapshot := Compositor.snapshot (styleChange {} acS) acS
+#guard snapP.parts.all fun pt => pt.player.startTime.isNone && pt.player.holdTime == some 0
+#guard (Compositor.stackAt snapP (Fix.ofInt 100) true).map (fun (n, p, _, _, r) => (n, p, r)) == [(4, "transform", true)]
+#guard (Compositor.stackAt snapP (Fix.ofInt 900) true).map (fun (n, p, _, _, r) => (n, p, r)) == [(4, "transform", true)]
 -- fill both (`acF`, a delay of 500 ms): the backwards fill gives a value in the delay, so no rest value
 #guard (Compositor.stackAt (Compositor.snapshot (tick (styleChange {} acF)) acF) (Fix.ofInt 100) true).all
   fun (_, _, _, _, r) => !r

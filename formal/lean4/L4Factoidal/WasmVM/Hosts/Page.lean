@@ -1544,22 +1544,59 @@ theorem Host.catchUp_events (h : Host) (hb : h.compositorBlock = false) :
       split <;> simp [Host.settleUnheld_events, Host.unheard_events h _ hb]
     · simp [Host.settleUnheld_events, Host.unheard_events h _ hb]
 
+/-- The render may take the values of a frame from the compositor snapshot: the page is
+composited (`Host.compositorOn`), or each animation that keeps it from compositing is a CSS
+animation or transition of `transform` or `opacity` that no script holds (`heldAnims`) and that
+waits for its next frame only for script objects and events: its acts, a play or pause task, the
+first look for its events. No script listens for animation or transition events
+(`compositorBlock`), and no held animation is still to settle a promise (`Host.heldWaits`). No
+script sees what such an animation waits for, and a part whose play task waits is held at its hold
+time, which the snapshot reads (`Part.progressAt`, `Part.beforeStart`). The page still asks its
+frame (`Host.wantsFrameOf`), and that frame resolves the task.
+
+Until 2026-12-04 such frames took their values from the request. Those have no rest value of a
+part before its start (`Compositor.stackAt`), so the first composited frame after a style change
+that started animations laid the page out again (`valueStart:transform`; the ident page,
+`tools/ios/test_turn_full.py` ticks 4 and 8). -/
+def Host.rendersComposited (h : Host) : Bool :=
+  h.compositorOn ||
+  (!h.compositorBlock && !h.heldWaits h.anim &&
+    (List.range h.anim.anims.size).all fun i =>
+      match h.anim.anims[i]? with
+      | some a =>
+        a.dead || (a.origin != .script && !h.heldAnims.contains i &&
+          (match a.origin with
+            | .cssTransition p => !L4Factoidal.Rendering.Animation.animatable p ||
+                L4Factoidal.Rendering.Animation.compositorProperties.contains p
+            | _ => true) &&
+          (match h.anim.effectOf a with
+            | some eff => (L4Factoidal.Rendering.Animation.Effect.properties eff.keyframes).all fun p =>
+                !L4Factoidal.Rendering.Animation.animatable p ||
+                  L4Factoidal.Rendering.Animation.compositorProperties.contains p
+            | none => true))
+      | none => true)
+
+/-- Kind: property. Says: the render takes the snapshot's values on every page that is composited.
+Does not say: on which other pages it does. -/
+theorem Host.compositorOn_renders (h : Host) (hc : h.compositorOn = true) : h.rendersComposited = true := by
+  simp [Host.rendersComposited, hc]
+
 /-- The compositor snapshot for a render, when it is of the page as it is: made by a
 measure of the current document version, with the same script changes of animations and
 the same start times, hold times, rates and removals (`Compositor.key`: a task's catch-up
-changes none of them on a running animation), and the page still eligible. None otherwise
-(the render then takes the values its request gives). -/
+changes none of them on a running animation), on a page whose frames the render may take from it
+(`Host.rendersComposited`). None otherwise (the render then takes the values its request gives). -/
 def Host.compositorSnapshot (h : Host) : Option L4Factoidal.Rendering.Animation.Compositor.Snapshot :=
   match h.compositor with
   | some c =>
-    if h.compositorOn && c.validFor h.reads.version h.reads.animEpoch h.anim then some c.snap.get else none
+    if h.rendersComposited && c.validFor h.reads.version h.reads.animEpoch h.anim then some c.snap.get else none
   | none => none
 
 /-- Why the render has no compositor snapshot for the page now (`Host.compositorSnapshot`), from the
 closed lists of `Host.compositorWhy` and `Host.snapshotWhy`; empty when it has one. The render
 names it when it lays out (`WebDocument.renderWhy`). -/
 def Host.frameWhy (h : Host) : String :=
-  if h.compositorOn then h.snapshotWhy else h.compositorWhy
+  if h.rendersComposited then h.snapshotWhy else h.compositorWhy
 
 /-- Kind: definition check. Says: `frameWhy` is empty exactly when the render has a compositor
 snapshot of the page. Does not say: that a render with the snapshot makes no layout (a value that is
@@ -1568,8 +1605,14 @@ theorem Host.frameWhy_empty (h : Host) : (h.frameWhy == "") = h.compositorSnapsh
   have hc := Host.compositorWhy_empty h
   have hs := Host.snapshotWhy_empty h
   unfold Host.frameWhy Host.compositorSnapshot
-  cases hon : h.compositorOn
-  · simp only [hon] at hc
+  cases hr : h.rendersComposited
+  · have hon : h.compositorOn = false := by
+      cases hon : h.compositorOn
+      · rfl
+      · have := Host.compositorOn_renders h hon
+        rw [hr] at this
+        exact absurd this (by decide)
+    simp only [hon] at hc
     cases h.compositor <;> simp [hc]
   · simp only [if_true]
     rw [hs]
