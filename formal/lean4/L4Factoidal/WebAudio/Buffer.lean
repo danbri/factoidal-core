@@ -229,6 +229,23 @@ def AudioBuffer.create (channels length : Nat) (sampleRate : Float) : Except Err
           data := Array.replicate channels (mkChan length fun _ => 0.0) }
   else .error .notSupported
 
+/-- `create` with the silent channel `zero` given: each channel is `zero`, shared. With
+`zero = mkChan length fun _ => 0.0` it is `create` (`createSilent_eq`); a caller that keeps one
+silent channel for many buffers of one length makes the zeros once. -/
+def AudioBuffer.createSilent (channels length : Nat) (sampleRate : Float) (zero : FloatArray) :
+    Except Error AudioBuffer :=
+  let sr := toF32 sampleRate
+  if 1 ≤ channels ∧ channels ≤ 32 ∧ 1 ≤ length ∧ sr ≥ 3000.0 ∧ sr ≤ 768000.0 then
+    .ok { numberOfChannels := channels, length, sampleRate := sr
+          data := Array.replicate channels zero }
+  else .error .notSupported
+
+/-- Kind: equivalence. Says: `createSilent` with the zeros of `length` frames is `create`. Does
+not say: anything for another `zero`. -/
+theorem createSilent_eq (channels length : Nat) (sampleRate : Float) :
+    AudioBuffer.createSilent channels length sampleRate (mkChan length fun _ => 0.0) =
+      AudioBuffer.create channels length sampleRate := rfl
+
 /-- Says: a buffer from `create` is well formed and has the given channel count and length.
 Does not say: the sample rate is the argument (it is rounded to binary32). -/
 theorem create_wf (channels length : Nat) (sampleRate : Float) (b : AudioBuffer)

@@ -730,6 +730,47 @@ def bufferArgs (fs : Array ByteArray) (i : Nat) (placeholder : Bool := false) :
     let chans := (Array.range nch).map fun ch => f32sFrom data (4 * ch * len) len
     pure (some { b with length := len, data := chans })
 
+/-- Op 184 mode "2", the placeholder: what `bufferArgs fs i true` gives (the dimensions, checked,
+and silent channels), with the silent channel shared from the context (`silentChan`) instead of
+new zeros for each placeholder (`placeholderArgs_fst`). -/
+def placeholderArgs (c : Context.OfflineContext) (fs : Array ByteArray) (i : Nat) :
+    Except Int (Option Buffer.AudioBuffer × Context.OfflineContext) := do
+  match ← optNatArg fs i with
+  | none => pure (none, c)
+  | some nch =>
+    let len ← natArg fs (i + 1)
+    let sr ← f64Arg fs (i + 2)
+    if nch * len > maxSamples then throw errNotSupported
+    let (z, c') := c.silentChan len
+    let b ← lift (Buffer.AudioBuffer.createSilent nch len sr z |>.mapError Context.Error.ofBuffer)
+    pure (some b, c')
+
+/-- Kind: equivalence. Says: when the context's kept channel is the zeros of its length, the
+buffer of `placeholderArgs` is the buffer of `bufferArgs fs i true`. Does not say: that the two
+share no array (they share the silent channel; a write to a channel copies it). -/
+theorem placeholderArgs_fst (c : Context.OfflineContext) (fs : Array ByteArray) (i : Nat)
+    (h : c.SilentOk) : (placeholderArgs c fs i).map Prod.fst = bufferArgs fs i true := by
+  unfold placeholderArgs bufferArgs
+  cases optNatArg fs i with
+  | error e => rfl
+  | ok o =>
+    cases o with
+    | none => rfl
+    | some nch =>
+      cases natArg fs (i + 1) with
+      | error e => rfl
+      | ok len =>
+        cases f64Arg fs (i + 2) with
+        | error e => rfl
+        | ok sr =>
+          simp only [bind, Except.bind, pure, Except.pure, if_true]
+          by_cases hm : nch * len > maxSamples
+          · simp [hm, throw, throwThe, MonadExceptOf.throw, Except.map]
+          · simp only [hm, if_false]
+            obtain ⟨hz, _⟩ := c.silentChan_ok len h
+            rw [hz, Buffer.createSilent_eq]
+            cases (Buffer.AudioBuffer.create nch len sr |>.mapError Context.Error.ofBuffer) <;> rfl
+
 /-- Mode "3" of op 184 (`ctx, node, "3", buffer, version`): acquire the content that op 197 put in
 the context's table under that buffer id and version (`InvalidStateError` when the table does not
 have that version: the page's script sends it first). Only for a buffer source. -/
@@ -748,7 +789,8 @@ def acquireById (c : Context.OfflineContext) (fs : Array ByteArray) (id : Nat) :
 def withSamples (c : Context.OfflineContext) (fs : Array ByteArray) (id : Nat) :
     Except Int Context.OfflineContext := do
   let mode := strArg fs 2
-  let b ← bufferArgs fs 3 (mode == "2")
+  -- mode "2": the silent channel is the context's kept one (`placeholderArgs_fst`)
+  let (b, c) ← if mode == "2" then placeholderArgs c fs 3 else do pure (← bufferArgs fs 3, c)
   -- mode "1": acquire the content (`Context.acquireBuffer`); the page sends it at `start()`
   match nodeKind? c id, mode, b with
   | some .convolver, _, _ => lift (c.setConvolverBuffer id b)
@@ -777,7 +819,7 @@ theorem acquireById_eq_withSamples (c : Context.OfflineContext) (fs fs1 : Array 
   simp only [h3, h4, hb, hm, bind, Except.bind]
   have h12 : ("1" == "2") = false := by decide
   rw [h12]
-  simp only [hs]
+  simp only [Bool.false_eq_true, ↓reduceIte, hs, pure, Except.pure]
 
 /-- Op 197 `bufferData(ctx, buffer, version, channels, length, sampleRate, data...)`: put the
 content of version `version` of the page's buffer `buffer` in the context's table
