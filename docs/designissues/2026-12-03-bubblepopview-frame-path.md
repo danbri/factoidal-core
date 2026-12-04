@@ -2645,7 +2645,8 @@ A new field of the presentation turn reply, `stillKept: true`: the turn changed 
 the engine at the next tick. Without this field, each audio turn (31 each second, section 9.28.3) would
 force a render call and remove most of the gain.
 
-**Engine rule** (`Compositor.stillUntil` in `Rendering/Animation/Engine.lean`, beside `Compositor.motion`).
+**Engine rule** (`Compositor.stackStill` in `Rendering/Animation/Engine.lean`, beside `Compositor.motion`;
+the design named it `stillUntil`; as built, section 9.28.6).
 The engine gives the field only on a composited frame (`timelineMs` in the request and a compositor
 snapshot), only when the paint path has no running SMIL value (`WebPaint.state` gives `running` false), and
 never with the start splash. The value is the minimum, over the parts of the snapshot, of a bound for each
@@ -2825,6 +2826,92 @@ is not the opacity of the group. This case needs the group pass.
 Order: S1, S2, S3, then S4 to S6. S1 and S2 are separate, and each one alone gives part of the gain at
 rest: with both, at rest on this page after 19.3 s, the host makes about 25 engine calls and 1 turn each
 second (now 62 and 31).
+
+#### 9.28.6 Stage S1 as built (2026-12-04; branch `wip/1389-steady-frame`; not yet measured)
+
+Branch `wip/1389-steady-frame` (commits da8120cb8, 21ee09126, 6cbdf370f) on `wip/ios-build-14` 653062724.
+Phone build 14 does not have S1. S1 was put on hold at 09:05 UTC on 2026-12-04 for the `many-svg` gate
+failure of build 14 stage 2; its lab build was stopped before the native step, so no number below is
+measured yet.
+
+**Request field.** The engine gives `stillUntilMs` and `stillKept` only when the request asks:
+`"stillWindow": true` on a render request and on a `presentation` turn. A render without the field takes
+the path of before (`Compositor.stackAt` and `Compositor.motion`), so its reply bytes and its cost do not
+change. A host that does not send the field behaves as today.
+
+**Engine, render side.**
+
+- `Compositor.stackStill snap now rests` (`Rendering/Animation/Engine.lean`): the loop of `stackAt` and of
+  `motion` in one pass, and the bound of 9.28.1. For each part with a value it finds the constant piece of
+  each property at its progress (`pieceOf`, `pieceEnd`: equal resolved values, or a `steps` easing to the
+  next step), maps the end of the piece to timeline time (`Part.reachAt`: rate 1, no hold, linear effect
+  easing, direction `normal`, finite iteration duration above 0, active phase), and checks at the last whole
+  ms of the window that the part has the same iteration, phase and piece (`Part.iterationAt`). Any other
+  moving part gives no claim. A window that ends at or before the next whole ms gives no field.
+- Guards beside it compare `stackStill` with `stackAt` and `motion` at the same time, and check each whole
+  ms of each window: a fade (window to 500 ms), a `step-end` boil of 720 ms (windows to 239, 479 and
+  720 ms; the values at 100 and 238 ms are equal and those at 241 ms differ), a hold, a slide in motion (no
+  field), a paused slide (no field), and two animations (the window ends at the start of the second).
+- `WebDocument.compositedFrame`: no field when the page has child frames (`held.leanFrames`), or when a
+  script wake (`WebScripts.scriptWake`: a task due, the first timer, the next animation frame, a pending
+  pointer move) is at or before the next whole ms; else the minimum of the bound and the script wake.
+- `WebDocument.render`: no field while a SMIL value runs (`animating`), with the start splash, with a
+  scroll command (`nativeScrollCommand`) or wheel motion. `withStillUntil` adds `"stillUntilMs":u` to the
+  composite, layers and plain replies.
+
+**Engine, turn side: what `stillKept` compares** (`WebScripts.stillKeptOf`, against the state before the
+turn, `Before`):
+
+1. no JavaScript step ran in the turn (`steps` equal). Every state that a script writes (DOM, style,
+   canvas, focus, scroll by script, storage, timers, animations) needs a step;
+2. the DOM change count is equal (`host.dom.changes`);
+3. no GPU output, no canvas host command, no resource load answered, no child frame, no navigation;
+4. the compositor is on, and its version, epoch and key are those of before and still valid for the reads
+   version, the animation epoch and the animation state (`CompositorKept.validFor`): no animation started,
+   cancelled, paused, played or removed, no style write.
+
+Not compared: the audio state that has no picture (the merge of the render side's report), the clock (the
+render's input). Only a `presentation` turn that asked can give the field; every other action never gives
+it. Default for new state: state that a script writes is covered by item 1. A new host step of a
+presentation turn that changes what a render reads must add its check to `stillKeptOf` in the same
+change; its doc comment says so, and a review of a change to `presentationHost` checks this list.
+
+**Host contract (for the host agent; `BubblePopView.m` is not changed by this stage).**
+
+- Send `"stillWindow": true` on render requests and on presentation turns.
+- Render reply `stillUntilMs`: an integer, ms on the script clock (the clock of `timelineMs` and
+  `animationTime`); the window ends before it (exclusive). Presentation reply `stillKept: true`.
+- No render call while `timelineMs < stillUntilMs`, until one of: a presentation turn reply without
+  `stillKept`; any other engine action (input, network or resource answer, image or font load, resize,
+  navigation, script start); a change of any request field other than `timelineMs` and `animationTime`
+  (size, scale, zoom unit, layers, scroll); a rescale (`nextZoomUnit`); a lost texture or a return from
+  the background; the first frame of a page.
+- The display link may stop until the smaller of `stillUntilMs` and the turn reply's `nextWake`.
+- Debug: launch option `-BubblePopStillCheck 1`: the host also makes the render call at each tick that it
+  skips and compares the reply with the last drawn frame; the one-second records get `stillSkipped` and
+  `stillViolations` (calls whose picture differs; the expected count is 0).
+
+**What ends a window, case by case (coordinator rule 3).**
+
+| Case | Code path that decides | Test |
+|---|---|---|
+| `requestAnimationFrame` | `scriptWake` (`nextFrame`): the window ends at the next frame slot; the callback runs JavaScript, so that turn has no `stillKept` | `test_still_window.py` case `raf` |
+| script timer | `scriptWake` (first timer `due`); the timer turn runs JavaScript | case `timer` |
+| transition started by a script | the script turn ran JavaScript (no `stillKept`); the new part interpolates two values, so `stackStill` gives no claim | case `transition` |
+| `:hover` change | an input is not a presentation turn (no `stillKept`); host contract: an input ends the window | case `hover` (pointer move at 700 ms) |
+| caret blink | the engine has no caret blink (no timer, no animation), so nothing changes | case `caret` (pixel check) |
+| scroll | `render`: no field with `nativeScrollCommand` or wheel motion; host contract | direct cases of `test_still_window.py` |
+| image or font that arrives late | a load answer is an engine action (no `stillKept`; `loads` in `stillKeptOf`); host contract | no test yet |
+| media element | the engine draws the poster only (`WebRender.htmlImageRequests`); no frame of video changes | case `media` |
+| canvas | the drawing script runs JavaScript and gives host commands | covered by item 1 and 3 |
+| SMIL, child frames | `render` (`animating`), `compositedFrame` (`leanFrames`): no field | no test yet |
+
+**Checks to run when the hold ends:** `tools/ios/test_still_window.py --lib LIB`; the replay of the app page
+and of each page with an animation, a transition or a script timer of `tools/ios/layers-gate-pages.json`
+and `tools/frame-budget/pages.json` with `--host-rule phone --still-until --still-pixels 20` (count of
+ticks in a window whose values or pixels differ: 0 is the gate); the same app page run without
+`--still-until`, for the render calls saved; `tools/frame-budget.py` measure and gate; the layers picture
+gate on the app page at scales 2 and 3.
 
 ## 10. Threads and memory of the iPhone host (2026-12-03; read from the source; first memory numbers in section 9.13)
 
