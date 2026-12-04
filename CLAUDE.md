@@ -1598,6 +1598,17 @@ except when memory or gpu constrained".
   frames for group opacity. Coordinator's error (rule 14): the first build chain stopped after the Lean source
   build, because my compile check did not set the define of the app build; rule in
   `skills/foafnaut-ios/SKILL.md`: cheap checks of every later step run before the first long step.
+- Result on the phone, 2026-12-04, 04:12 UTC (build 11, commit c7fda9255 = build 10 + os2; record section
+  9.22): after the first 2 seconds the longest frame is 33.4 ms with layers and 29.4 ms on the plain path
+  (build 10: 8 and 11 frames of 180 to 228 ms). Layers at scale 3 serve 58.3 frames for each second from 5
+  to 20 s and 60.0 of 60 ticks after 20 s. Open: footprint with layers at rest 310 MB against 248 MB in
+  build 10 (textures at rest 100.8 MB against 33.9 MB; the cause is in the engine's layer list after os2,
+  https://github.com/danbri/factoidal-core/issues/1383); first frame 298 ms and a frame of 209 ms in second
+  1; CPU of the process 720 to 760 ms for each second at rest; a tick rate above 60 on the 120 Hz display
+  is not tested. Coordinator's error (rule 14): the runs started 105 minutes after the install, because the
+  phone was locked and a script on the Mac that waits for the unlock needs a person; rule in
+  `skills/foafnaut-ios/SKILL.md`, trap 12: the cloud session does the wait with the plain lock state read,
+  then starts the proven runs command.
 
 Owner, the same message, verbatim: "Are we doing all the lean build caching that we can? Lake etc tooling i
 mean" and "Are devtools helping us with timings?"

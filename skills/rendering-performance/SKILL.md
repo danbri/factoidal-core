@@ -356,7 +356,7 @@ older page file with no sound at load, and their frame rates were read as "with 
     measures, so a delayed animation was not on the list and a script write started a wrong transition
     (`tools/ios/test_delayed_animation_write.py`; fixed by `Host.noteNow`). When you remove a measure
     from a path, list what the measure also noted, and who reads it later.
-16. Before you remove a frame, list who waits for it. The end of each CSS animation queued the finish
+16b. Before you remove a frame, list who waits for it. The end of each CSS animation queued the finish
     steps for its `Animation` object, and no script held one: the page asked two frames and made a layout
     for each end. The first fix dropped those acts for every animation; then an animation that a script
     held from `getAnimations()` resolved its `finished` promise at the next task, 714 ms, not in the
@@ -427,7 +427,7 @@ older page file with no sound at load, and their frame rates were read as "with 
 23. A host asks for the layout as sections (`layoutSections: true` in each render request). Without it
     a render call with a new layout writes every box, glyph run and link as JSON text: on long-text.html
     360,545 calls of `lean_float_to_string`, about 1,270 M instructions of one call (2,796 M with JSON,
-    1,525 M with sections, 2026-12-04, section 9.22 of the frame path record). From commit 617c5ac97 the
+    1,525 M with sections, 2026-12-04, section 9.23 of the frame path record). From commit 617c5ac97 the
     plain path (no `shell`) also gives sections, kept with the layout (`layoutKept`), so a frame with the
     same layout does not make them again. The iOS host, `replay-frame-loop.py` and
     `tools/frame_budget_lib.py` send the field; `tools/ios/test_render_request.py` fails when one of them
@@ -447,6 +447,14 @@ opacity in each frame): design in
 tracking https://github.com/danbri/factoidal-core/issues/1383 (compositor layers on the GPU). Until it is
 built, a frame of a page with motion pays the whole-scene shader for every pixel: about 44 ns for each pixel
 on the iPhone (125 ms at 1206 by 2334), whatever the scene content (frame path record, section 9.6).
+
+A style change that moves no box (a class that sets only `color`) makes a whole layout and a whole scene today:
+587 M instructions on the status page and 2,795 M on a page of 16,703 words, against 5 to 15 ms for a frame
+where nothing changed (frame path record, section 9.21). Design in
+[`docs/designissues/2026-12-04-style-change-without-layout.md`](../../docs/designissues/2026-12-04-style-change-without-layout.md),
+tracking https://github.com/danbri/factoidal-core/issues/1397 (a style change that moves no box makes no
+layout). Until it is built, count the layouts of a page's interactions with
+`tools/ios/replay-layout-count.py` before you report that the page is smooth.
 
 One walk of the item list for a pixel whose four samples agree (the shader walks the list 4 times for each
 pixel today, 16 times at an edge): design in section 9.14 of the frame path record, tracking

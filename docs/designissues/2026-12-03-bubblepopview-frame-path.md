@@ -1910,12 +1910,91 @@ Not measured: the build 12 library (its opacity layout at 1,216 ms, and the seco
 `importantOverAnimation` call); the phone (instruction counts on arm64 differ; the share of each
 phase should be near); the cost of the worker tile lists in the toggle-collect runs.
 
-### 9.22 One frame with a new layout after the repairs of step 2 (measured on Linux with callgrind, 2026-12-04)
+### 9.22 Build 11 on the phone: no long frame after the first 2 seconds; 58 to 60 frames served each second; 63 MB more at rest with layers (measured 2026-12-04)
+
+Build: commit c7fda9255 (branch `wip/ios-build-11`) = build 10 + os2 (the layout key holds the
+rest values before an animation start, and only what the layout reads of an HTML opacity;
+https://github.com/danbri/factoidal-core/issues/1391) + `main`. The Mac built it from the
+reviewed commit id with no person present; installed at 02:23 UTC. The phone was locked from
+02:23 to about 04:08 UTC, so the runs went from 04:08 to 04:12 UTC. Phone state in all runs:
+thermal `nominal`, Low Power Mode off, display 120 Hz, 60 ticks for each second.
+
+Runs: the five runs of build 10 (section 9.20) with the same options: `b11-default`,
+`b11-pool16`, `b11-plain`, and two runs of 10 s for the window picture at 3 s.
+
+Frames served for each second and footprint (build 10 values of the layers path: 33.7, 55.0,
+48.7, 58.7):
+
+| Part | Layers, scale 3 | Layers, pool 16 MiB | Plain, scale 2 | Footprint layers | Footprint pool 16 | Footprint plain |
+|---|---|---|---|---|---|---|
+| 0 to 5 s | 41.8 | 41.8 | 40.2 | 234 to 290 MB | 233 to 300 MB | 198 to 218 MB |
+| 5 to 20 s | 58.3 | 58.5 | 56.9 | 247 to 477 MB | 259 to 460 MB | 187 to 189 MB |
+| 20 to 25 s | 60.0 | 60.0 | 60.0 | 314 to 322 MB | 329 to 334 MB | 188 MB |
+| 25 s on | 60.0 | 60.0 | 59.8 | 310 to 314 MB | 325 to 329 MB | 188 to 189 MB |
+
+What the runs show:
+
+1. Long frames. After the first 2 seconds the longest frame is 33.4 ms with layers (seconds
+   13 and 14: two display intervals at 60 ticks for each second) and 29.4 ms on the plain
+   path (seconds 11 to 14). Build 10 had 8 frames of 183 to 209 ms after second 2 with layers
+   (seconds 9, 15, 19, 22, 23, 24, 31, 36) and 11 frames of 180 to 228 ms on the plain path.
+   The Linux replay of the two libraries gives 67 frames with a new layout on this page for
+   build 10 and 3 for build 11 (at 0 ms, 16 ms and 1,216 ms). The long frames went away
+   together with the layouts. So the inference of section 9.20 point 3 holds: a long frame
+   after the start was a frame with a new layout.
+2. Frames served. Layers at scale 3: 58.3 for each second from 5 to 20 s (build 10: 55.0)
+   and 60.0 of 60 ticks after 20 s (build 10: 48.7 and 58.7). The plain path at scale 2
+   serves 56.9, 60.0 and 59.8. The two seconds that have a frame of 33 ms with layers
+   (13 and 14) are the seconds with 48 and 34 new rasters and with the 23 fallback frames.
+3. Footprint with layers at rest: 310.5 MB (build 10: 247.6 MB), 63 MB more. Textures at
+   rest: 100.8 MB (build 10: 33.9 MB), 67 MB more. The Linux model of the engine's raster
+   list (`tools/ios/perf/raster-seconds.py`) gives the same held bytes at rest for this
+   engine (100,821,736; the phone gives 100,816,904). So the cause is in the layer list that
+   the engine makes after os2, not in the host. Which layers hold the bytes: not known.
+   Highest footprint: 476.9 MB (build 10: 515.4 MB). With the 16 MiB pool: highest 460 MB, at
+   rest 325 to 329 MB. Plain path: 187 to 189 MB after the start (no change).
+4. Fallback frames: 23 in second 14, reason `isolation` (no change).
+5. Window picture at 3 s: the text of the two HTML chips is sharp with layers at scale 3 (as
+   in build 10).
+6. Start. First frame: 298 ms (layers), 380 ms (plain). Second 1 has a frame of 209 ms
+   (layers) and 253 ms (plain); the layout at 1,216 ms of the replay
+   (`nonSlotValue:opacity:html`) is in that second (inference from the time; the phone record
+   does not give the reason of a frame). The first script turn takes 376 to 456 ms for
+   630,276 instructions; the second, at 415 to 492 ms of page time, takes 154 to 191 ms for
+   1,247 instructions. These are the values of build 10. Cause: not known. Frames served from
+   0 to 5 s: 41.8 (build 10: 33.7).
+7. CPU of the process for each second at rest: 720 to 760 ms with layers, 860 to 890 ms on
+   the plain path (build 10: 740 to 880 ms). With layers the engine call has a mean of 2.3 ms,
+   so 60 calls are 138 ms. The larger part is outside the frame path. Build 12 has a record
+   by thread group (`-BubblePopThreadCpu 1`) that splits it; build 12 is not on the phone yet.
+8. Sound: `audioState` is `running` in every record; 1 underrun in each run, at the start.
+
+Not tested: more than 60 ticks for each second. The display runs at 120 Hz and the host asks
+for 60 ticks. The frame time median with layers is 4.5 ms, less than one interval at 120 Hz
+(8.3 ms); the CPU of point 7 and the heat at a higher tick rate are not measured.
+
+Order of the open speed wins after this build:
+
+1. Memory at rest with layers, 63 MB above build 10
+   (https://github.com/danbri/factoidal-core/issues/1383).
+2. The cost of a frame with a new layout (https://github.com/danbri/factoidal-core/issues/1395;
+   three fixes are on branch `wip/ios-host-next`), which the frame of 209 ms in second 1 and
+   each tap still pay; then a style change that moves no box makes no layout
+   (https://github.com/danbri/factoidal-core/issues/1397).
+3. The start: the first frame and the two slow script turns of point 6.
+4. Group opacity with layers (https://github.com/danbri/factoidal-core/issues/1385): the 23
+   fallback frames, and the raster work of seconds 13 to 16.
+5. CPU outside the frame path (point 7): needs build 12 on the phone.
+6. A tick rate above 60 for each second on the 120 Hz display.
+
+### 9.23 One frame with a new layout after the repairs of step 2 (measured on Linux with callgrind, 2026-12-04)
 
 Step 2 of https://github.com/danbri/factoidal-core/issues/1395 (cost of a frame with a new
 layout): the repairs of costs 1 and 2 of section 9.21. Costs 2 and 3 of the list in 9.21 that are
 not in this step: a change that moves no box (cost 3) is the coordinator's design; the turn work
 of the sound page is not changed.
+
+The phone result before these repairs is in section 9.22: build 11 on the phone has a frame of 209 ms (layers) and 253 ms (plain) in second 1, at the layout of 1,216 ms; the three commits of this section are not on the phone yet.
 
 Commits on `wip/ios-host-next`:
 

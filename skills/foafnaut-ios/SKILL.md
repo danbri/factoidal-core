@@ -166,6 +166,30 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
     diffs, the apply, the build and the runs in one sitting, and say before each run what it
     shows. When an approval times out, stop Mac calls, do the cloud work, and tell the owner
     which call did not run.
+    Which commands wait (measured 2026-12-04, phone builds 10 and 11): the Mac's Claude Code reads
+    each command line. A line of plain commands joined with `;` or `&&`, with every path and id
+    written literally, runs with no person ("approved by the auto-mode classifier"): fetch,
+    `rev-parse`, a `git diff --raw` to a file under `/private/tmp`, `wc`, `grep -c`, a `/bin/bash`
+    run of a script under `/private/tmp`, and a file written under `/private/tmp`. A line with
+    `$(...)`, a shell variable or a loop can need a person. Cost: before phone build 11 the diff
+    command had three `$(...)` counts in `echo` lines; the owner was asleep, the call waited 30
+    minutes and did not run. The same commands without `$(...)` ran at once. Put counts and
+    loops in a script under `/private/tmp`, or use one plain command for each count.
+    A script that waits for an event and then acts on the phone also needs a person: on
+    2026-12-04 the phone was locked when the runs of build 11 started (the owner had used the
+    phone to read the session, then put it down), and the background start of a script that
+    waits for the unlock and then starts the runs waited 30 minutes and did not run. Do the wait
+    in the cloud session: a timer there, the plain lock state read on the Mac at intervals (it
+    runs with no person), then the proven runs command. The phone that runs the tests is also
+    the owner's reading device: between "unlocked" and the launch a run can be refused, and a
+    launch takes the screen from the owner. Say before the build that the phone must stay
+    unlocked on a table until the runs end, and give the time of the end.
+    The filtered `git diff --raw` with the long pathspec list (the second review output of a
+    commit) needs a person each time: for phone build 11 a person approved it at a prompt; for
+    phone build 12 (2026-12-04, owner asleep) it waited 30 minutes and did not run, so the commit
+    could not be applied on the Mac. A commit that must be built while the owner is away is
+    fetched and shown (id and both outputs) before the owner leaves. A commit made later waits
+    for the owner: say so in the status, and do not send the command again.
 13. **A touch during a run changes the run.** A tap starts the page again (a second sound graph,
     the animation from its start), and one touch event costs 0.2 to 2.3 s of script turn. On
     2026-12-03 three of five runs had a touch and their later parts were not usable. Ask for the
