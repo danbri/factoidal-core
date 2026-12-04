@@ -17,7 +17,7 @@ const mode='--beacon-prelude-joint';
 const addr=BigInt('0x000f3df6d732807ef1319fb7b8bb8522d0beac02').toString();
 const fixtures={};
 function fixture(kind) {
-  const generated=spawnSync('python3',[(kind==='stateful'||kind==='wrap')?statefulGenerator:kind==='signed'?signedGenerator:generator,kind],{env:{...process.env,ETHEREUM_TEST_KECCAK_NODE:oracle},encoding:'utf8',timeout:180000,maxBuffer:1048576});
+  const generated=spawnSync('python3',[(kind==='stateful'||kind==='wrap'||kind==='bounded')?statefulGenerator:kind==='signed'?signedGenerator:generator,kind],{env:{...process.env,ETHEREUM_TEST_KECCAK_NODE:oracle},encoding:'utf8',timeout:180000,maxBuffer:1048576});
   assert.equal(generated.status,0,generated.stderr||String(generated.error));
   fixtures[kind]=digest(generated.stdout);
   return JSON.parse(generated.stdout);
@@ -522,6 +522,49 @@ try {
   wrongWrapRoot.blockHash=hex(keccak(RLP.encode(wrongWrapRoot.childHeader.map(bytes))));
   refuseWrap([wrapRequests[0],fullRequest(wrongWrapRoot)],1,'commitment-refused','stateRootMismatch');
   assert.equal(wrapStandalone,3); assert.equal(wrapReplay,3); assert.equal(wrapControls,2);
+  // Exercise the actual local 16-block acceptance boundary, with deletion
+  // followed by reinsertion at the same ring index before further updates.
+  const bounded=fixture('bounded');
+  assert.equal(bounded.length,16);
+  assert.deepEqual(bounded.slice(0,2),wrap.slice(0,2));
+  assert.equal(new Set(bounded.map(b=>b.childHeader[3])).size,16);
+  assert.equal(bounded[15].childHeader[3],'84adb3d7d8f87d69c397bb48c5f27bab9568795f9318fb369d28aa13d9506ec3');
+  assert.equal(bounded[15].blockHash,'f8b1bdf6c1402f4a2198551ffb68e0b697b3bedb308fc13226280f01ccd3ba8f');
+  assert.equal(BigInt('0x'+bounded[2].childHeader[11])-t1,12n*8191n);
+  assert.equal(await wrapSlot(bounded[2],wrapIndex+8191n),null);
+  assert.equal(await wrapSlot(bounded[3],wrapIndex+8191n),BigInt('0x'+bounded[2].childHeader[19]));
+  assert.equal(await wrapSlot(bounded[15],20000n),42n);
+  const boundedRequests=bounded.map(b=>fullRequest(b));
+  let boundedStandalone=0,boundedReplay=0,boundedControls=0;
+  for(let i=0;i<bounded.length;i++) {
+    if(i>0) {
+      assert.equal(bounded[i].expectedParentHash,bounded[i-1].blockHash);
+      assert.deepEqual(bounded[i].parentHeader,bounded[i-1].childHeader);
+    }
+    const actual=run(fullMode,boundedRequests[i]);
+    assert.equal(actual.status,'beacon-prelude-withdrawals-bound-checked',JSON.stringify(actual));
+    for(const [name,index] of fields) assert.equal(hex(bytes(actual[name])),bounded[i].childHeader[index],name);
+    assert.equal(actual.receipts,bounded[i].transactions.length);
+    boundedStandalone++;
+  }
+  for(const n of [15,16]) {
+    assert.deepEqual(run(replayMode,statefulRequest(boundedRequests.slice(0,n))),{
+      status:'replay-checked',blocks:n,lastBlockHash:bounded[n-1].blockHash,stateRoot:bounded[n-1].childHeader[3]});
+    boundedReplay++;
+  }
+  const boundedBad=structuredClone(boundedRequests);
+  boundedBad[15].blockHash='00'.repeat(32);
+  const boundedFailure=run(replayMode,statefulRequest(boundedBad));
+  assert.equal(boundedFailure.status,'replay-refused');
+  assert.equal(boundedFailure.index,15);
+  assert.equal(boundedFailure.failure.reason,'hashMismatch');
+  assert(!Object.hasOwn(boundedFailure,'stateRoot'));
+  assert(!Object.hasOwn(boundedFailure,'lastBlockHash'));
+  boundedControls++;
+  assert.deepEqual(run(replayMode,statefulRequest([...boundedRequests,{}])),
+    {status:'indeterminate',reason:'replay-resource-limit'});
+  boundedControls++;
+  assert.equal(boundedStandalone,16); assert.equal(boundedReplay,2); assert.equal(boundedControls,2);
   // Row transport errors must not hide an earlier checked execution refusal.
   let transportControls=0;
   function refuseTransport(blocks,index,reason) {
@@ -633,5 +676,5 @@ try {
   assert.equal(signedSuccessorReplay,2);
   assert.equal(signedSuccessorControls,2);
   assert.equal(controls,5);
-  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockTransportControls:pairTransportControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,wrapStandalone,wrapReplay,wrapControls,transportControls,signedSuccessorSignatures,signedSuccessorStandalone,signedSuccessorReplay,signedSuccessorControls,fixtures}));
+  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockTransportControls:pairTransportControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,wrapStandalone,wrapReplay,wrapControls,boundedStandalone,boundedReplay,boundedControls,transportControls,signedSuccessorSignatures,signedSuccessorStandalone,signedSuccessorReplay,signedSuccessorControls,fixtures}));
 } finally {rmSync(dir,{recursive:true,force:true});}
