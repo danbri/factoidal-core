@@ -714,6 +714,9 @@ the kind (`nonSlotValue:<property>:svg` or `:html`), and the acceptance check fo
 The next two items of os1 went into os2 (f59beb7fc, phone build 11): rest values before the start
 (the 14 `valueStart:transform`), and only the value that the layout reads of an HTML element's
 `opacity` in the key (the `p.hint` fades). Layout render calls of os2: 3 on each page (table below).
+On the phone (build 11 = os2, section 9.22 of `docs/designissues/2026-12-03-bubblepopview-frame-path.md`,
+layers at scale 3): no frame above 33.4 ms after the first 2 s (build 10 with os1: 8 frames of 183 to
+209 ms); 58.3 frames served for each second from 5 to 20 s, 60.0 after 20 s.
 
 ### os2 to os5: the layouts at the start of the animations (2026-12-04)
 
@@ -842,12 +845,36 @@ the run above: `hopB` at 14,441 ms is at its first keyframe, where the timing mo
 progress), and an animation whose start falls between the frame time and the clock is not shown yet.
 The compositor path evaluates at `timelineMs` and shows the value of the timing model, so the two
 paths give different pictures of the same time in motion, and a picture compare between them is not
-valid in motion. Seen on the ident sound page on build 11 and on os5. Not fixed; the issue and its
-expected-failure test are to come.
+valid in motion. Seen on the ident sound page on build 11 and on os5. Not fixed:
+https://github.com/danbri/factoidal-core/issues/1399 (path with no compositor: the animation values
+of a script turn are up to 15 ms late). Expected failure: case "no compositor" of
+`tools/ios/test_compositor_wait.py` (`.c` of `css-start-after-load.html`, 200 px in 4 s from 16 ms;
+turn at 751 ms, clock mod 16 = 15: turn value 36.0 px, timing model 36.75 px, os5). Its control case
+"timing model" passes: the compositor path gives 36.75 px at that time.
 
-Next, in this order: group opacity with layers for the `isolation` fallback frames (`g.wx`,
-`g.f3fade`) and for the `p.hint` fade (https://github.com/danbri/factoidal-core/issues/1385); the
-late values of the path with no compositor (above).
+### Defect: a style change after load starts no CSS animation on a page with none at load (2026-12-04)
+
+https://github.com/danbri/factoidal-core/issues/1400. Found with the variants of the fixture of
+`test_compositor_wait.py`. Fixture `tools/ios/fixtures/css-start-no-load-animation.html`: no CSS
+animation at load; at 100 ms a timer starts two CSS animations of `transform` by one of three style
+changes (`WRITE`): the class `go` on the SVG (rules `.go .a`, `.go .b`), the class `go` on each rect
+(`.a.go`, `.b.go`), or the inline style `animation` on each rect.
+
+Measured on os5 (`tools/ios/test_compositor_wait.py`, the calls of the phone host): in each of the
+three cases the timer runs (the page logs `WROTE`), the turn at 100 ms changes the document, op
+`compositorValues` with `anims: true` lists 0 animations in each frame after that turn, no value
+moves, and `nextWake` gives no further turn. The same class changes on
+`tools/ios/fixtures/css-start-after-load.html`, which has one animation at load, start both (1 to 3
+animations in the frame of the timer turn). Build 9 gives the same turns for the class change on
+the SVG and for the inline style (no turn after the write; build 9 has no `anims` output). Effect: a
+page that starts a CSS animation by a class change (a common pattern) shows no animation, on every
+host. Cause: not found yet. Expected failures: the three cases "start" of
+`tools/ios/test_compositor_wait.py` (on os5: 9 pass, 0 fail, 4 expected failures, out of 13).
+
+Next, in this order: issue 1400 (above); group opacity with layers for the `isolation` fallback
+frames (`g.wx`, `g.f3fade`) and for the `p.hint` fade
+(https://github.com/danbri/factoidal-core/issues/1385); the late values of the path with no
+compositor (issue 1399).
 
 ## Generality: other pages on the same engine
 
