@@ -457,9 +457,18 @@ older page file with no sound at load, and their frame rates were read as "with 
     code at about half speed. Rules:
     - A speed number for engine code is user CPU time and instructions together (runs interleaved, at
       least 5, least and median, load average beside them).
-    - Check: the count of calls of `lean_inc_ref_cold` in the callgrind profile
-      (`callgrind_annotate FILE | grep -E "lean_(inc|dec)_ref_cold"`). An object that is not shared
-      takes the inline path for an increment, so this count is the number of reads of shared objects.
+    - Check, from a callgrind profile (`callgrind_annotate FILE | grep -E "lean_mark_mt|lean_dec_ref_cold"`):
+      the count of calls of `lean_mark_mt` (each call marks one value and all that it reaches) with
+      its inclusive instructions, and the count of calls of `lean_dec_ref_cold` for one step of a
+      loop that frees nothing (a decrement of a shared object goes there; so does the free of an
+      object that is not shared, and the profile cannot tell the two apart). In Lean 4.33.1 the
+      increment of a shared object is an inline atomic instruction with no call
+      (`lean_inc_ref_n` in `lean.h`): no profile count shows it, only CPU time.
+      The first text of this rule (commit 114b5e7b3, 2026-12-04) named `lean_inc_ref_cold`, written
+      from memory with no check. The symbol does not exist in our toolchain, so the check would
+      have read 0 on every page. Three agent briefs carried it for about 20 minutes; one agent
+      found it with `nm` on the library. Rule: before a check names a runtime function, find the
+      function in the header and in the built library (`nm LIB | grep NAME`).
     - A value that a loop reads at each step does not come from a forced `Thunk.mk`. Use `Thunk.pure`,
       or compute the value when its owner is built.
     - Before a brief for speed work on a part of the engine, read the tracking issue of that part for
