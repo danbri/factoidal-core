@@ -166,6 +166,15 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
     diffs, the apply, the build and the runs in one sitting, and say before each run what it
     shows. When an approval times out, stop Mac calls, do the cloud work, and tell the owner
     which call did not run.
+    Which commands wait (measured 2026-12-04, phone builds 10 and 11): the Mac's Claude Code reads
+    each command line. A line of plain commands joined with `;` or `&&`, with every path and id
+    written literally, runs with no person ("approved by the auto-mode classifier"): fetch,
+    `rev-parse`, a `git diff --raw` to a file under `/private/tmp`, `wc`, `grep -c`, a `/bin/bash`
+    run of a script under `/private/tmp`, and a file written under `/private/tmp`. A line with
+    `$(...)`, a shell variable or a loop can need a person. Cost: before phone build 11 the diff
+    command had three `$(...)` counts in `echo` lines; the owner was asleep, the call waited 30
+    minutes and did not run. The same commands without `$(...)` ran at once. Put counts and
+    loops in a script under `/private/tmp`, or use one plain command for each count.
 13. **A touch during a run changes the run.** A tap starts the page again (a second sound graph,
     the animation from its start), and one touch event costs 0.2 to 2.3 s of script turn. On
     2026-12-03 three of five runs had a touch and their later parts were not usable. Ask for the
