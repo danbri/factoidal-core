@@ -250,7 +250,8 @@ with tempfile.TemporaryDirectory() as tmp:
               rc == 0 and all(abs((full.get(k) or -1) - v) < 0.06 for k, v in want.items())
               and full.get("totalFrom") == "process" and full.get("missing") == []
               and full.get("firstRender", {}).get("engine") == 40.5
-              and full.get("firstRender", {}).get("submit") == 6.25, out)
+              and full.get("firstRender", {}).get("submit") == 6.25
+              and abs(full.get("firstRender", {}).get("outsideStages", 0) - 231.25) < 0.06, out)
         rc, out = line("1")
         try:
             part = json.loads(out)["bubblepopStart"]

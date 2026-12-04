@@ -314,6 +314,68 @@ def jsMod (n d : Float) : Float :=
     let k := Nat.log2 den
     dyadic nn r (-(k : Int))
 
+/-- `jsMod` for compiled code. For two integral numbers below 2^53 in magnitude, `jsMod` takes
+the remainder of two `Int`s, and a Lean `Int` is a machine scalar only in the signed 32-bit
+range: `seed * 16807 % 2147483647` (a common random number generator of pages) made two GMP
+numbers and a GMP division at each call (issue 1398: 240,116 calls in one script turn of the
+iPhone app page, 3.8% of the turn). Here the remainder is the `Int64` one (`Int64.toInt_mod`:
+truncation, the sign of the dividend, as `Int.tmod`), with no allocation. Every other case is
+`jsMod` itself. -/
+def jsModFast (n d : Float) : Float :=
+  if n.isNaN || d.isNaN || n.isInf || d == 0 || d.isInf || n == 0 then jsMod n d
+  else if n.abs < twoPow53F && d.abs < twoPow53F && isIntegral n && isIntegral d then
+    let r := n.toInt64 % d.toInt64
+    if r == 0 then (if n < 0 then negZero else posZero) else Float.ofInt r.toInt
+  else jsMod n d
+
+/-- **Kind: refinement.** `jsModFast` is `jsMod` for every pair of Numbers. -/
+theorem jsMod_eq_fast (n d : Float) : jsMod n d = jsModFast n d := by
+  unfold jsModFast
+  split
+  · rfl
+  · next h0 =>
+    split
+    · next hs =>
+      simp only [Bool.or_eq_true, not_or] at h0
+      obtain ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩ := h0
+      simp only [Bool.and_eq_true] at hs
+      obtain ⟨⟨⟨hn, hd⟩, hin⟩, hid⟩ := hs
+      have hn : n.abs < 9007199254740992.0 := of_decide_eq_true hn
+      have hd : d.abs < 9007199254740992.0 := of_decide_eq_true hd
+      unfold jsMod
+      simp only [h1, h2, h3, h4, h5, h6, hn, hd, hin, hid, Bool.or_false,
+        Bool.and_self, if_false, if_true, Bool.false_eq_true, truncInt, decide_true]
+      have key : ∀ r : Int64, (r.toInt == 0) = (r == 0) := by
+        intro r
+        rw [Bool.eq_iff_iff]
+        simp only [beq_iff_eq]
+        constructor
+        · intro h; exact Int64.toInt_inj.mp (by simpa using h)
+        · intro h; simp [h]
+      rw [← Int64.toInt_mod, key]
+    · rfl
+
+@[csimp] theorem jsMod_eq_jsModFast : @jsMod = @jsModFast := funext fun n => funext (jsMod_eq_fast n)
+
+#print axioms jsMod_eq_fast
+
+/-! The remainder on signs, zeros, NaN, infinities, fractions and values at and above 2^53
+(the `csimp` above makes these run `jsModFast`; the expected values are those of C `fmod`). -/
+#guard jsMod 35986636 2147483647 == 35986636
+#guard jsMod (2525 * 16807) 2147483647 == 42437675
+#guard jsMod 36088840447105 2147483647 == 377759270
+#guard jsMod 7 3 == 1 && jsMod (-7) 3 == -1 && jsMod 7 (-3) == 1 && jsMod (-7) (-3) == -1
+#guard isNegZero (jsMod (-6) 3) && !isNegZero (jsMod 6 3) && isNegZero (jsMod (-6) (-3))
+#guard isNegZero (jsMod negZero 5) && !isNegZero (jsMod posZero 5)
+#guard (jsMod 5 0).isNaN && (jsMod nan 2).isNaN && (jsMod 2 nan).isNaN
+#guard (jsMod inf 2).isNaN && (jsMod (-inf) 2).isNaN && (jsMod 0 0).isNaN
+#guard jsMod 5 inf == 5 && jsMod (-5) (-inf) == -5 && isNegZero (jsMod negZero inf)
+#guard jsMod 5.5 2 == 1.5 && jsMod (-5.5) 2 == -1.5 && jsMod 0.3 0.1 == 0.09999999999999998
+#guard jsMod 9007199254740991 2 == 1 && jsMod (-9007199254740991) 2 == -1
+#guard jsMod 9007199254740992 3 == 2 && jsMod 18014398509481984 7 == 1
+#guard jsMod 9007199254740991 9007199254740990 == 1
+#guard jsMod 1e300 7 == jsModFast 1e300 7 && jsMod (-1e300) 3.5 == jsModFast (-1e300) 3.5
+
 /-- ToInt32 (§7.1.6) as an `Int` in `[-2^31, 2^31)`. -/
 def toInt32 (x : Float) : Int :=
   if !x.isFinite || x == 0 then 0 else

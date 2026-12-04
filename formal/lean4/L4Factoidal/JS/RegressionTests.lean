@@ -936,4 +936,18 @@ exact path (`toFixed(20)`, `toExponential(18)` of the largest double). -/
 #guard out "try { new Uint8Array(2).set([1, 2, 3]); } catch (e) { print(e.name); }" == ["RangeError"]
 #guard out "var d = new Float64Array(2); d.set([7]); print(d.join(','))" == ["7,0"]
 
+-- `length` read through getV: the fast path for the built-in typed array getter (issue 1398)
+-- answers as the getter does, and every other `length` takes its own path: a normal array, a
+-- typed array (resizable and detached buffers too), an object with its own `length`, a getter
+-- that a script defined on the prototype or the instance, and the built-in getter on an object
+-- that is not a typed array.
+#guard out "var a = [1, 2, 3]; var n = 0; for (var i = 0; i < a.length; i++) n += a[i]; print(a.length, n)" == ["3 6"]
+#guard out "var t = new Float64Array(5); var n = 0; for (var i = 0; i < t.length; i++) n++; print(t.length, n, new Uint8Array(new ArrayBuffer(8), 2).length)" == ["5 5 6"]
+#guard out "var b = new ArrayBuffer(4, { maxByteLength: 16 }); var t = new Uint8Array(b); print(t.length); b.resize(12); print(t.length); var u = new Uint8Array(4); u.buffer.transfer(); print(u.length)" == ["4", "12", "0"]
+#guard out "var o = { length: 7 }; var p = { get length() { return 8 } }; print(o.length, p.length)" == ["7 8"]
+#guard out "var t = new Float64Array(3); Object.defineProperty(Object.getPrototypeOf(Float64Array.prototype), 'length', { get() { return 42 } }); print(t.length, new Uint8Array(2).length)" == ["42 42"]
+#guard out "var t = new Int16Array(3); Object.defineProperty(t, 'length', { get() { return 'own' } }); print(t.length, new Int16Array(3).length)" == ["own 3"]
+#guard out "class L extends Uint8Array { get length() { return super.length * 10 } } print(new L(2).length)" == ["20"]
+#guard out "var g = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Int8Array.prototype), 'length').get; var o = Object.defineProperty({}, 'length', { get: g }); try { o.length } catch (e) { print(e.name) } print(g.call(new Int8Array(4)))" == ["TypeError", "4"]
+
 end L4Factoidal.JS.Tests

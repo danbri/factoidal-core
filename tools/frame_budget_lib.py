@@ -724,7 +724,12 @@ def instruction_metrics(lib_path, recording, page, info, patterns, workdir):
         notrun["instructionsPerPresentationTurn"] = "the page needs no presentation turn"
     return metrics, notrun
 
-DEFAULT_CALLS_WATCH = ["lean_nat_big_mod", "lean_float_to_string"]
+# lean_mark_mt: a value made shared between threads (a forced Thunk.mk, a value set into a
+# persistent IO.Ref, a task result): each later increment and decrement of every object in it is a
+# locked operation. Lean 4.33 does those inline (no lean_inc_ref_cold), so callgrind counts each as
+# one instruction and only the marks can be counted; CPU time shows the rest.
+# lean_dec_ref_cold: a decrement of a shared object, AND the free of an unshared one (count 1).
+DEFAULT_CALLS_WATCH = ["lean_nat_big_mod", "lean_float_to_string", "lean_mark_mt", "lean_dec_ref_cold"]
 
 
 def call_counts(dump_text, names):
@@ -834,6 +839,44 @@ def layout_render_metrics(lib_path, recording, page, calls_watch, workdir, timeo
     return metrics, {}, {k: detail.get(k) for k in ("animationTime", "layoutWhy")}
 
 
+DEFAULT_FIRST_TURN_CALLS_WATCH = ["lean_int_big_mod", "lp_l4factoidal_L4Factoidal_Rendering_CssValues_expandF",
+                                  "lean_mark_mt", "lean_dec_ref_cold"]
+
+
+def first_turn_metrics(lib_path, recording, calls_watch, workdir, timeout=3600):
+    """`instructionsFirstTurn` and `firstTurnCalls.NAME` (pages with `"firstTurn": true`): the
+    presentation turn of the first recorded request (the page's first second: script start, the
+    first style and layout of every element) on the calling thread only, with
+    tools/ios/perf/callgrind-gates.sh (gates session.new, session.start, turn 0, render 0; the
+    turn is dump 3, thread 01). Issue 1398 (https://github.com/danbri/factoidal-core/issues/1398):
+    on the page of the app the turn was 8,864 M (build 13), with 240,116 `lean_int_big_mod`
+    (`%` of a script) and 850 shorthand expansions in each cascade. Returns (metrics, notrun)."""
+    names = ["instructionsFirstTurn"] + ["firstTurnCalls." + c for c in calls_watch]
+    if shutil.which("valgrind") is None or shutil.which("callgrind_control") is None:
+        return {}, {k: "valgrind (callgrind) is not installed" for k in names}
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    rec_path = workdir / "recording.json"
+    rec_path.write_text(json.dumps(recording))
+    out = workdir / "gates"
+    gates = REPO / "tools/ios/perf/callgrind-gates.sh"
+    done = subprocess.run(["bash", str(gates), str(Path(lib_path).resolve()), str(rec_path), "0", str(out)],
+                          capture_output=True, text=True, timeout=timeout)
+    # labels.txt: one line "N LABEL" for each dump, N from 1
+    lines = (out / "labels.txt").read_text().splitlines() if (out / "labels.txt").exists() else []
+    labels = {label: n for n, label in (line.split(" ", 1) for line in lines if " " in line)}
+    if done.returncode != 0 or "0.turn" not in labels:
+        reason = "callgrind-gates.sh ended with %d and no turn 0 (%s)" % (done.returncode, out / "run.err")
+        return {}, {k: reason for k in names}
+    dump = out / ("callgrind.out.%s-01" % labels["0.turn"])
+    text = dump.read_text(errors="replace")
+    m = re.search(r"^summary:\s*(\d+)", text, re.M) or re.search(r"^totals:\s*(\d+)", text, re.M)
+    metrics = {"instructionsFirstTurn": int(m.group(1)) if m else None}
+    for name, count in call_counts(text, calls_watch).items():
+        metrics["firstTurnCalls." + name] = count
+    return metrics, {}
+
+
 # --------------------------------------------------------------------------------------------
 # Static counts (tools/lean-literal-parse-audit.py)
 # --------------------------------------------------------------------------------------------
@@ -884,7 +927,8 @@ UNITS = (("hotShare.", "% of render call"), ("instructions", "instructions"),
          ("PresentationTurns", "turns"), ("Layouts", "layouts"), ("layoutsPer", "layouts"),
          ("layoutRenderCalls", "layout render calls"),
          ("literalParseSites", "sites"), ("coreConversions", "sites"),
-         ("floatLiterals", "sites"), ("layersAsked", "% of layers off"), ("calls.", "calls"))
+         ("floatLiterals", "sites"), ("layersAsked", "% of layers off"), ("calls.", "calls"),
+         ("TurnCalls.", "calls"), ("Kernels", "kernels"))
 
 
 def unit_of(metric):

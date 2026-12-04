@@ -1,0 +1,65 @@
+# Sample result of tools/ios/perf/callgrind-gates.sh (2026-12-04, Linux x86-64 cloud machine).
+# Library: lab build of wip/ios-host-next at fd9fb3953 (build 13 + lowerFast + jsModFast).
+# Recording: replay-frame-loop.py --record of tools/ios/pages/foafnaut-ident-sound-noconv.html,
+# 804x1556, the plain path (the app page of BubblePopView). Two runs:
+#   callgrind-gates.sh LIB plain2.rec.json 0  OUT1    (turn 1: the page's first second)
+#   callgrind-gates.sh LIB plain2.rec.json 11 OUT2    (turn 2)
+# For each run: labels.txt, then the `summary:` line of each dump (N-T: dump N of labels.txt,
+# thread T; 01 calls the engine, 03 is the sound thread WebAudioRun.serve, whose count follows the
+# wall time under callgrind and is not part of the call), then run.jsonl cut to 160 characters.
+# Build 13 for comparison: turn 1 thread 01 8,863,816,745; turn 2 thread 01 2,621,124,881.
+== turn 1 (TARGETS 0)
+1 session.new
+2 session.start
+3 0.turn
+4 0.render
+callgrind.out.1-01 summary: 1607506192
+callgrind.out.1-02 summary: 3219
+callgrind.out.2-01 summary: 1147925591
+callgrind.out.2-02 summary: 169
+callgrind.out.2-03 summary: 1539046
+callgrind.out.2-04 summary: 51199
+callgrind.out.3-01 summary: 8402288513
+callgrind.out.3-02 summary: 0
+callgrind.out.3-03 summary: 1814899187
+callgrind.out.3-04 summary: 82491896
+callgrind.out.4-01 summary: 285817179
+callgrind.out.4-02 summary: 0
+callgrind.out.4-03 summary: 293968052
+callgrind.out.4-04 summary: 310358
+callgrind.out.4-05 summary: 6717196
+callgrind.out.4-06 summary: 642760
+callgrind.out.4-07 summary: 342385
+{"call": "session.new", "msUnderCallgrind": 18121.3}
+{"call": "session.start", "msUnderCallgrind": 15016.0, "answer": {"nextSession": 2, "session": 1, "clock": 1, "changed": false, "commandCount": 0, "changes": 0,
+{"frame": 0, "call": "turn", "msUnderCallgrind": 174017.0, "answer": {"nextSession": 2, "session": 1, "clock": 91, "changed": false, "commandCount": 0, "changes
+{"frame": 0, "call": "render", "msUnderCallgrind": 8544.3, "head": {"bytes": 121436}}
+== turn 2 (TARGETS 11)
+1 session.new
+2 session.start
+3 11.turn
+4 11.render
+callgrind.out.1-01 summary: 1607522500
+callgrind.out.1-02 summary: 3194
+callgrind.out.2-01 summary: 1148035781
+callgrind.out.2-02 summary: 0
+callgrind.out.2-03 summary: 4871298
+callgrind.out.2-04 summary: 205847
+callgrind.out.3-01 summary: 2222577924
+callgrind.out.3-02 summary: 0
+callgrind.out.3-03 summary: 2370692630
+callgrind.out.3-04 summary: 4702122
+callgrind.out.3-05 summary: 0
+callgrind.out.3-06 summary: 0
+callgrind.out.3-07 summary: 0
+callgrind.out.4-01 summary: 172606087
+callgrind.out.4-02 summary: 0
+callgrind.out.4-03 summary: 185568982
+callgrind.out.4-04 summary: 413598
+callgrind.out.4-05 summary: 6641703
+callgrind.out.4-06 summary: 338219
+callgrind.out.4-07 summary: 632817
+{"call": "session.new", "msUnderCallgrind": 24501.4}
+{"call": "session.start", "msUnderCallgrind": 21174.1, "answer": {"nextSession": 2, "session": 1, "clock": 1, "changed": false, "commandCount": 0, "changes": 0,
+{"frame": 11, "call": "turn", "msUnderCallgrind": 31547.8, "answer": {"nextSession": 2, "session": 1, "clock": 193, "changed": true, "commandCount": 1, "changes
+{"frame": 11, "call": "render", "msUnderCallgrind": 3413.9, "head": {"bytes": 121440}}

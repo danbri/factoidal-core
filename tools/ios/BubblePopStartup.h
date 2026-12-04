@@ -18,7 +18,9 @@
 // missing marks are named. "toPresented" ends at the first display tick at or after the submit:
 // the earliest time at which the frame can be on the display, not a presented handler of the
 // drawable. "renderCall" is the engine frame call and the GPU encode and submit; "firstRender"
-// splits it (bpk_view_timing stages of that call). "audioSession" is the AVAudioSession category
+// splits it (bpk_view_timing stages of that call); its "outsideStages" is renderCall less the
+// stages: on the first call the GPU device creation (gpu::Gpu::from_surface), which no stage
+// times (issue 1398). "audioSession" is the AVAudioSession category
 // and activation of the first view (prepareAudio), on the main thread; "engineStart" is the view
 // host creation (bpk_view_create) and the reading of the launch options.
 #ifndef BUBBLEPOP_STARTUP_H
@@ -84,8 +86,16 @@ static inline int BubblePopStartupLine(const double *marks, const double *split,
     BPS_PUT("\"totalFrom\":\"%s\",", marks[kStartupProcess] > 0 ? "process" : "main");
     if (split) {
         BPS_PUT("\"firstRender\":{");
-        for (int i = 0; i < kStartupSplit; i++)
-            BPS_PUT("\"%s\":%.2f%s", kStartupSplitNames[i], split[i], i + 1 < kStartupSplit ? "," : "");
+        double staged = 0;
+        for (int i = 0; i < kStartupSplit; i++) {
+            BPS_PUT("\"%s\":%.2f,", kStartupSplitNames[i], split[i]);
+            staged += split[i];
+        }
+        // The part of renderCall in no stage: on the first call, the GPU instance, surface,
+        // adapter and device (gpu::Gpu::from_surface in the view host) and the request rewrite.
+        double call = BubblePopStartupPhaseMs(marks, kStartupRenderCall);
+        if (call >= 0) BPS_PUT("\"outsideStages\":%.2f", call - staged);
+        else BPS_PUT("\"outsideStages\":null");
         BPS_PUT("},");
     }
     BPS_PUT("\"missing\":[");
