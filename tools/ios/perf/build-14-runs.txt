@@ -1,0 +1,26 @@
+# Phone runs for build 14 (build 13 + the sound engine at rest of issue 1384, the page start
+# repairs of issue 1398, the JS register-machine repair, the layers memory peak change, os9).
+# Use it with
+#   tools/ios/phone.sh runs tools/ios/perf/build-14-runs.txt
+# Each line: NAME SECONDS [--window] LAUNCH ARGUMENTS (tools/ios/phone_lib.py, parse_run_list).
+# Compare each run with the run of the same launch in build 13 (tools/ios/perf/build-13-runs.txt,
+# record section 9.27).
+#
+# b14-default: the default launch with the CPU by thread group. It shows: CPU at rest on the Lean
+#   task threads (build 13: 445 ms each second; the sound repair gives about 0 on Linux), the
+#   start line bubblepopStart (build 13: 415 to 443 ms), frames served, the footprint. It has no
+#   memory option, and it is the first run after the install: in build 13 the two runs with
+#   -BubblePopMemoryOwners 1 were also the first two after the install and had a frame of 414 to
+#   474 ms in the first 2 s (the other runs: 168 to 202 ms). This order separates the two causes.
+# b14-plain: the plain path with the same record (comparison in one build).
+# b14-owners: the default launch with the memory owners (footprint peak near 13 to 14 s; build 13:
+#   481 to 578 MB) as the third run.
+# b14-hz120: 120 ticks for each second (build 13: 115.1 from 5 to 20 s, 120.0 of 120 after 20 s;
+#   main thread 395 to 490 ms each second).
+# b14-window-*: the window picture at 3 s on each path.
+b14-default 60 -BubblePopThreadCpu 1
+b14-plain 60 -BubblePopLayers 0 -BubblePopThreadCpu 1
+b14-owners 60 -BubblePopMemoryOwners 1 -BubblePopThreadCpu 1
+b14-hz120 60 -BubblePopDisplayHz 120 -BubblePopThreadCpu 1
+b14-window-layers 10 --window -BubblePopLayers 1
+b14-window-plain 10 --window -BubblePopLayers 0
