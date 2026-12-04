@@ -203,6 +203,30 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
     sends one tap 30 s after start (console line `{"bubblepopTaps":...}`, touch records with
     `scripted:true`). A finger touch has no fixed time and can come in a run that must have
     none. First use 2026-12-03: touch down 1,736 ms with 9 layouts, touch up 37 ms.
+16. **The first compile of the host's Objective-C is on the Mac.** No Linux gate compiles
+    `BubblePopView.m`, `Probe.m` or a header that they import: the cloud container has no iOS
+    SDK, and a test that needs a Mac prints SKIP there. On 2026-12-04 the frozen commit of phone
+    build 13 (073ae2d6c) passed every Linux gate and stopped in the Mac precheck after 23 s:
+    `BubblePopThreads.h` called `pthread_main_thread_np`, which the public iOS SDK does not
+    declare. Cost: a new commit (af8dd79c8), a second review prompt for the owner, and about 8
+    minutes with the owner at the phone. Rules:
+    - When a candidate is frozen, and before the owner gets the review prompt, do the host
+      syntax check on the Mac from the commit id. Write the host source files with
+      `git show SHA:tools/ios/FILE` into a new folder under `/private/tmp` (no checkout, and only
+      the files that the two host files import), then for `BubblePopView.m` and `Probe.m`:
+      `xcrun --sdk iphoneos clang -fsyntax-only -fobjc-arc -Wall -Wextra -target
+      arm64-apple-ios18.0 -DBUBBLEPOP_VIEW_PROBE -I DIR DIR/FILE`. The commands have no `$(...)`
+      and run with no person. Coordinator's reading, not the owner's words: this check compiles
+      source text and runs no code of the commit, so it can go before the review; the owner
+      still sees the commit id and both review outputs before a file goes into the build tree
+      and before code of the commit runs (the Mac tests, the build).
+    - After the review, run the Mac tests of the changed host headers before the long build
+      step (`python3 tools/ios/test_thread_cpu.py` compiles and runs `test_thread_cpu.m` on a
+      Mac).
+    - A test line that prints SKIP on Linux is a check that did not run. The report of a gate
+      set names each skipped test and the machine that must run it.
+    - A host header calls only functions that the public SDK declares. The suffix `_np` does not
+      show that: find the declaration in the SDK headers on the Mac before you use the function.
 
 ## Speed work
 
