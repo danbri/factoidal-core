@@ -441,7 +441,39 @@ older page file with no sound at load, and their frame rates were read as "with 
     stops. A request without the field gets the same bytes as before (`tools/ios/test_answer_bytes.py
     OLD_LIB NEW_LIB`). The Rust desktop host sends a `shell` and does not ask for sections; it reads boxes
     and links only in its self-checks.
-24. A reason that a frame record gives after a presentation turn names the state after that turn's own
+24. An instruction count does not show locked reference counts. The Lean runtime marks a value as
+    shared between threads when it comes out of a forced `Thunk.mk`, when it goes into a task closure
+    (`BaseIO.asTask`), and when it goes into an `IO.Ref` that is itself shared. Each later read that takes
+    a reference to it, or to an object that can be reached from it, uses locked (atomic) increments and
+    decrements, and callgrind counts each as one instruction. From 2026-11-27 (`a834b9d38`) the code of
+    every compiled JavaScript function came from a forced `Thunk.mk`: one register-machine step took
+    about 1.9 times the user CPU time, and the instruction count rose 8% (1,299 to 1,402 for each
+    iteration of a numeric loop). Record: `docs/designissues/2026-11-30-register-machine-step-cost.md` on
+    branch `wip/471-jit-next`, https://github.com/danbri/factoidal-core/issues/471 (JIT tracking). The
+    repair was measured on 2026-11-30 and stayed on that branch; it is not on `main` on 2026-12-04. On
+    2026-12-04 the brief for the loop work of https://github.com/danbri/factoidal-core/issues/1398 (start
+    of a page) was written from instruction counts and without a read of issue 471. Cost: one agent step
+    that compared the evaluator with the slowed machine, and four days in which every page ran compiled
+    code at about half speed. Rules:
+    - A speed number for engine code is user CPU time and instructions together (runs interleaved, at
+      least 5, least and median, load average beside them).
+    - Check, from a callgrind profile (`callgrind_annotate FILE | grep -E "lean_mark_mt|lean_dec_ref_cold"`):
+      the count of calls of `lean_mark_mt` (each call marks one value and all that it reaches) with
+      its inclusive instructions, and the count of calls of `lean_dec_ref_cold` for one step of a
+      loop that frees nothing (a decrement of a shared object goes there; so does the free of an
+      object that is not shared, and the profile cannot tell the two apart). In Lean 4.33.1 the
+      increment of a shared object is an inline atomic instruction with no call
+      (`lean_inc_ref_n` in `lean.h`): no profile count shows it, only CPU time.
+      The first text of this rule (commit 114b5e7b3, 2026-12-04) named `lean_inc_ref_cold`, written
+      from memory with no check. The symbol does not exist in our toolchain, so the check would
+      have read 0 on every page. Three agent briefs carried it for about 20 minutes; one agent
+      found it with `nm` on the library. Rule: before a check names a runtime function, find the
+      function in the header and in the built library (`nm LIB | grep NAME`).
+    - A value that a loop reads at each step does not come from a forced `Thunk.mk`. Use `Thunk.pure`,
+      or compute the value when its owner is built.
+    - Before a brief for speed work on a part of the engine, read the tracking issue of that part for
+      repairs that are measured and not on `main`. Land those first (rule 6).
+25. A reason that a frame record gives after a presentation turn names the state after that turn's own
     style measure. On 2026-12-04 the frames after a turn that started CSS animations gave `actWaiting` and
     `pending`. The fix os3 removed the acts of the animations that no script holds before the turn
     (`WebScripts`, `dropUnheld`). The measure inside the same turn then made the animations, with new acts
@@ -450,7 +482,7 @@ older page file with no sound at load, and their frame rates were read as "with 
     runs and after each step of the turn: op `compositorValues` with `anims: true` gives each animation's
     origin, pending task, acts, start time and hold time (record
     `docs/designissues/2026-12-03-css-compositor.md`, "os2 to os5").
-25. A picture compare between two paths is valid only where both paths show the same time of the timing
+26. A picture compare between two paths is valid only where both paths show the same time of the timing
     model. The start-time picture check of 2026-12-04 compared the compositor path (values at
     `timelineMs`) with the path with no compositor, whose turn values are those of the last animation
     frame time (the clock rounded down to a multiple of 16 ms, `EventLoop.frameSlot`): 9 ms late in that
