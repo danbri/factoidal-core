@@ -58,6 +58,10 @@ structure Input where
   /-- Frames that a band takes to come, as the host measures it (at least 1). -/
   bandFrames : Nat
   limits : Limits
+  /-- True when the held bands still show the page as it is: the last answer had `animating` and
+  `animations` false, and no script, timer or input turn changed the page after the bands were made.
+  False: every held band is old (a band of a page that changes would freeze its motion). -/
+  current : Bool
   deriving Repr
 
 /-- What the frame shows. -/
@@ -223,9 +227,11 @@ def keep (i : Input) (shown : Option Nat) (reserve : Nat) : List Nat :=
   let start := first.foldl (fun (acc : List Nat × Nat) p => (p.1 :: acc.1, acc.2 + bandBytes i p.2)) ([], reserve)
   ((sorted.foldl step start).1).mergeSort (· ≤ ·)
 
-/-- The plan of one frame. -/
+/-- The plan of one frame. When the page changes (`current` false) the held bands are old: render
+at the scroll and release them all. -/
 def plan (i : Input) : Plan :=
   let v := track i.velocity i.delta
+  if !i.current then { display := .render, hold := [], ask := some ⟨i.scroll, true⟩, velocity := v } else
   let display := choose i v
   let shownBand := fun (k : Nat) => i.held[k]?
   let ask : Option Ask := match display with
@@ -259,8 +265,8 @@ each side and keeps 384 rows on each side (`reach`). Rows of 4,800 bytes (1,200 
 
 private def lim : Limits := ⟨16384, 4800, 64000000⟩
 private def at' (scroll : Nat) (delta velocity : Int) (held : List Band) (pending : Option Nat := none)
-    (limit : Nat := 5000) (limits : Limits := lim) : Input :=
-  ⟨scroll, delta, velocity, 1000, limit, held, pending, 2, limits⟩
+    (limit : Nat := 5000) (limits : Limits := lim) (current : Bool := true) : Input :=
+  ⟨scroll, delta, velocity, 1000, limit, held, pending, 2, limits, current⟩
 
 -- the band made at 2000: rows 1488 .. 3512, keep range 1616 .. 2384
 #guard band 2000 1000 = ⟨1488, 2024⟩
@@ -316,6 +322,14 @@ private def at' (scroll : Nat) (delta velocity : Int) (held : List Band) (pendin
 #guard (plan (at' 2184 24 24 [band 2000 1000, band 1232 1000] (limits := ⟨16384, 4800, 2 * 2024 * 4800⟩))).hold = [0]
 -- texture limit: a band taller than the host's texture is never shown
 #guard (plan (at' 2000 0 0 [band 2000 1000] (limits := ⟨2000, 4800, 64000000⟩))).display = .render
+-- the page changes (an animation runs): the held band is old; render and release it
+#guard plan (at' 2000 0 0 [band 2000 1000] (current := false)) = ⟨.render, [], some ⟨2000, true⟩, 0⟩
+
+/-- Says: when the page changes, no held band is shown or kept. Does not say: how the host knows
+that the page changes (the `animating` and `animations` fields of the answer, and its own turns). -/
+theorem plan_old (i : Input) (h : i.current = false) :
+    (plan i).display = .render ∧ (plan i).hold = [] := by
+  simp [plan, h]
 
 /-- Says: a band shown by the plan fits the scroll, so the composite reads only band rows
 (`composite_row_lt`). Does not say: that the band's picture is the page's (that is the engine's

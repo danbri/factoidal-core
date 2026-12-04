@@ -7,8 +7,9 @@ only reads and writes numbers. Run (from formal/lean4, after `lean -o` of the mo
 
     lean --run ../../tools/ios/scroll-plan-server.lean
 
-Each input line: `scroll delta velocity view limit pending bandFrames maxRows rowBytes budget n`
-then `top height` for each of the n held bands (`pending` -1: none). Each output line is JSON:
+Each input line: `scroll delta velocity view limit pending bandFrames maxRows rowBytes budget
+current n` then `top height` for each of the n held bands (`pending` -1: none; `current` 1 or 0).
+Each output line is JSON:
 `{"display":["band",k,offset]|["wait",k,offset,behind]|["render"],"hold":[..],
 "ask":[scroll,urgent]|null,"velocity":v}`. -/
 open L4Factoidal.FrameCost L4Factoidal.FrameCost.ScrollPlan
@@ -16,14 +17,15 @@ open L4Factoidal.FrameCost L4Factoidal.FrameCost.ScrollPlan
 def toInt (s : String) : Int := (s.toInt?).getD 0
 
 def answer (words : Array Int) : String := Id.run do
-  let n := (words[10]!).toNat
-  let held := (List.range n).map fun k => (⟨(words[11+2*k]!).toNat, (words[12+2*k]!).toNat⟩ : Band)
+  let n := (words[11]!).toNat
+  let held := (List.range n).map fun k => (⟨(words[12+2*k]!).toNat, (words[13+2*k]!).toNat⟩ : Band)
   let input : Input := {
     scroll := (words[0]!).toNat, delta := words[1]!, velocity := words[2]!, view := (words[3]!).toNat,
     limit := (words[4]!).toNat, held,
     pending := if words[5]! < 0 then none else some (words[5]!).toNat,
     bandFrames := max 1 (words[6]!).toNat,
-    limits := ⟨(words[7]!).toNat, (words[8]!).toNat, (words[9]!).toNat⟩ }
+    limits := ⟨(words[7]!).toNat, (words[8]!).toNat, (words[9]!).toNat⟩,
+    current := words[10]! ≠ 0 }
   let p := plan input
   let display := match p.display with
     | .band k o => s!"[\"band\",{k},{o}]"
@@ -43,5 +45,5 @@ def main : IO Unit := do
     let line ← stdin.getLine
     if line.isEmpty then break
     let words := ((line.trimAscii.toString.splitOn " ").filter (· ≠ "")).toArray.map toInt
-    stdout.putStrLn (if words.size < 11 then "{\"error\":\"short line\"}" else answer words)
+    stdout.putStrLn (if words.size < 12 then "{\"error\":\"short line\"}" else answer words)
     stdout.flush

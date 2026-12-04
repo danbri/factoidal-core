@@ -580,12 +580,15 @@ class KeepBands:
         self.band_frames, self.texture_rows, self.budget = band_frames, texture_rows, budget_bytes
         self.held, self.pending, self.velocity, self.last = [], None, 0, None
         self.view, self.limit = None, None
+        # the page does not change on its own (last answer: `animating` and `animations` false);
+        # the replay makes no script, timer or input turn of its own
+        self.current = True
         self.peak_bytes = 0
 
     def plan(self, scroll, delta, width):
         words = [scroll, delta, self.velocity, self.view, self.limit,
                  -1 if self.pending is None else self.pending["scroll"], self.band_frames,
-                 self.texture_rows, width * 4, self.budget, len(self.held)]
+                 self.texture_rows, width * 4, self.budget, 1 if self.current else 0, len(self.held)]
         for b in self.held:
             words += [b["top"], b["height"]]
         self.proc.stdin.write(" ".join(str(w) for w in words) + "\n")
@@ -623,6 +626,7 @@ class KeepBands:
                 raise SystemExit("--keep-bands: the answer has no band (layers:true): " + str(head.get("error")))
             band = {"top": place["bandTop"], "height": place["bandHeight"]}
             self.view, self.limit = place["view"], place["scrollLimit"]
+            self.current = not (place.get("animating") or place.get("animations"))
             if shown[0] == "render":
                 self.held.append(band)
             else:
