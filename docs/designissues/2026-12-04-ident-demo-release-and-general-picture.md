@@ -64,6 +64,38 @@ https://github.com/danbri/factoidal-core/issues/1406. In short:
 
 Open items do not hold the release. Each one has an issue; the list is in the release issue.
 
+### 4.1 The build in `danbri/factoidal-builds` before the tag (2026-12-04)
+
+The tag `v0.42.0` goes on a commit for which one whole `build.yml` run is green: engines, host
+tests, the macOS bundle and the publish job. The last run with every job done was of 2026-12-01
+(https://github.com/danbri/factoidal-builds/actions/runs/46755968128). From 2026-12-02 the engines
+job failed, so the host tests job and the macOS bundle job did not run, and each failure was
+behind the one before it. The repairs, in the order in which the failures showed:
+
+1. `0ecea3982`: the SVG CSS integration test expected a refusal of group opacity, which the engine
+   now reads.
+2. `ddf225829`: `Core_Prim_FloatOfNat.o` was absent from three link lists of the engines build;
+   `8c793ed62` adds a check of imports and test files that runs in a cloud container.
+3. `499766461`: the size reference of the renderer Wasm
+   (https://github.com/danbri/factoidal-core/issues/551, binary budget).
+4. `98ce0385d`: two test files of 2026-12-03 were in the pure Deno step of `test.sh`, which has
+   read permission only. The engines job passed for the first time in the run on `ddee3f0c9`
+   (https://github.com/danbri/factoidal-builds/actions/runs/47360530008), and then the host tests
+   job showed this failure (193 passed, 1 failed).
+
+Each repair of a file that the build reads changes the commit that the build must test, and one
+run takes about 2 hours (engines 54 minutes, then host tests 4 minutes and the macOS bundle about
+50 minutes). Rules that follow, with the commands:
+
+- The Deno steps of `test.sh` run in a cloud session in about 1 minute:
+  `bash labs/demos/foafnaut/pure-tests.sh` (Deno from npm; `skills/foafnaut/SKILL.md`, section
+  Test). Run it before a release commit and before a commit that adds a `*_test.ts`.
+- When a job of `build.yml` fails for more than one day, the jobs behind it have no result for all
+  commits of those days. Before a release commit, list the test files and the build inputs that
+  changed since the last run in which each job ran, and run what a cloud session can run.
+- A release commit is named in the records only after its whole run is green. Until then the
+  records say "candidate".
+
 ## 5. The general picture
 
 ### 5.1 What the ident work changed for all content
