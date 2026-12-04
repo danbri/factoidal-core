@@ -1725,6 +1725,18 @@ demo to friends to try."
   the ident page; it is the engine of the release. Plan and the state of each channel:
   `docs/designissues/2026-12-04-ident-demo-release-and-general-picture.md`; tracking
   https://github.com/danbri/factoidal-core/issues/1406 (release 0.42.0: the ident demo).
+- Owner, 2026-12-04, verbatim, to the statement that the cloud session cannot write tags: "sure I
+  can tag when time comes". The release manager gives the owner the full id of the release commit
+  and the tag command in a code block; the owner makes the annotated tag `v0.42.0`. No build of
+  the release is dispatched before the tag exists.
+- Owner, 2026-12-04, verbatim: "Make a release over wifi/3G/Tailscale, devices are not on same LAN
+  much of today". Coordinator's reading, not the owner's words: a phone build must reach the phone
+  when the phone and the Mac are on different networks, with Tailscale as the only link. Apple's
+  device connection (`devicectl`) needs one network or the cable (measured: `CoreDeviceError 1011`
+  with Tailscale on and two networks). The route is an install page served inside the tailnet; it
+  installs the app but gives no frame record. Route, limits and state:
+  `docs/designissues/2026-12-04-ios-delivery-across-networks.md`. A phone report says which route
+  delivered the build and which numbers could not be read for that reason.
 
 ### Formal-verification batch approved; claims register first (owner, 2026-11-27)
 
