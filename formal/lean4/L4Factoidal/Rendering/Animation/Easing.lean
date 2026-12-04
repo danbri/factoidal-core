@@ -11,6 +11,8 @@ function does not decrease as its input grows (`evalSteps_mono`), `linear` is th
 identity, and a cubic Bézier maps 0 to 0 and 1 to 1.
 -/
 import L4Factoidal.Rendering.Animation.Fix
+-- `Float` literals in the hint of `solveT` (a per-frame path) through the machine conversion
+import L4Factoidal.Prim.FloatOfNat
 
 namespace L4Factoidal.Rendering.Animation
 
@@ -57,8 +59,98 @@ def solveGo (x1 x2 target : Int) : Nat → Int → Int → Int
     else solveGo x1 x2 target fuel lo mid
 
 /-- The parameter at which the curve's x is `p` (in [0, 1]). 32 halvings of [0, 10⁹]
-leave an interval of one unit. -/
-def solveT (x1 x2 p : Int) : Int := solveGo x1 x2 (p * cube) 32 0 scale
+leave an interval of one unit. The reference definition: 33 `bezNum` evaluations, each with
+integers above 63 bits. `solveT` gives the same `Int` for every input (`solveT_eq_ref`). -/
+def solveTRef (x1 x2 p : Int) : Int := solveGo x1 x2 (p * cube) 32 0 scale
+
+/-! ### The fast solve
+
+The same answer as `solveTRef` with far fewer `bezNum` evaluations. A `Float` Newton solve
+gives a hint `t0`; exact integers then find the bracket of `solveGo` from there: a search
+that doubles its step away from `t0` until `bezNum` passes `target`, and a bisection of that
+interval. The `Float` decides only how many steps this takes; the answer is decided by the
+same integer polynomial and the same final rule as `solveGo`, so it is the same on every
+target (x86-64, arm64, wasm32). When a fuel ends, the code runs the reference bisection
+(`solveGo` from [0, 10⁹]); that call is in the branch, so it costs nothing otherwise. -/
+
+/-- Newton steps for x(t) = `P` in machine arithmetic; `ax`, `bx`, `cx` are the coefficients of
+x(t) = ((ax t + bx) t + cx) t. Stops at a flat point; keeps t in [0, 1]. Only a hint. -/
+def newtonHint (ax bx cx P : Float) : Nat → Float → Float
+  | 0, t => t
+  | n + 1, t =>
+    let x := ((ax * t + bx) * t + cx) * t - P
+    let d := (3.0 * ax * t + 2.0 * bx) * t + cx
+    if d.abs < 1e-7 then t
+    else
+      let t' := t - x / d
+      let t' := if t' < 0.0 then 0.0 else if t' > 1.0 then 1.0 else t'
+      newtonHint ax bx cx P n t'
+
+/-- The hint for `solveT`: an integer parameter near the one whose x is `p` (`solveTFast`
+clamps it to [0, 10⁹]). No
+`Int` above 63 bits; each conversion is a machine conversion (`UInt64.toFloat`,
+`Float.toUInt64`). -/
+def hintT (x1 x2 p : Int) : Int :=
+  let k : Float := 1e9
+  let a := x1.toNat.toUInt64.toFloat / k
+  let b := x2.toNat.toUInt64.toFloat / k
+  let P := p.toNat.toUInt64.toFloat / k
+  let cx := 3.0 * a
+  let bx := 3.0 * b - 6.0 * a
+  let ax := 1.0 - cx - bx
+  let t := newtonHint ax bx cx P 8 P
+  ((t * k).floor.toUInt64.toNat : Int)
+
+/-- Bisection of [`lo`, `hi`] with the values `vlo` = `bezNum lo` and `vhi` = `bezNum hi`
+carried, stopping when the interval is one unit; then the final rule of `solveGo`. -/
+def bisectT (x1 x2 target : Int) : Nat → Int → Int → Int → Int → Int
+  | 0, _, _, _, _ => solveGo x1 x2 target 32 0 scale
+  | fuel + 1, lo, vlo, hi, vhi =>
+    if hi ≤ lo + 1 then (if vhi - target < target - vlo then hi else lo)
+    else
+      let mid := (lo + hi) / 2
+      let v := bezNum x1 x2 mid
+      if v == target then mid
+      else if v < target then bisectT x1 x2 target fuel mid v hi vhi
+      else bisectT x1 x2 target fuel lo vlo mid v
+
+/-- From `lo` (with `vlo` = `bezNum lo` below `target`) upward by `d`, `2d`, `4d`, ... until
+`bezNum` reaches `target`; then `bisectT`. -/
+def upT (x1 x2 target : Int) : Nat → Int → Int → Int → Int
+  | 0, _, _, _ => solveGo x1 x2 target 32 0 scale
+  | fuel + 1, lo, vlo, d =>
+    let hi := if lo + d < scale then lo + d else scale
+    let v := bezNum x1 x2 hi
+    if v == target then hi
+    else if target < v then bisectT x1 x2 target 64 lo vlo hi v
+    else upT x1 x2 target fuel hi v (2 * d)
+
+/-- From `hi` (with `vhi` = `bezNum hi` above `target`) downward by `d`, `2d`, `4d`, ... until
+`bezNum` reaches `target`; then `bisectT`. -/
+def downT (x1 x2 target : Int) : Nat → Int → Int → Int → Int
+  | 0, _, _, _ => solveGo x1 x2 target 32 0 scale
+  | fuel + 1, hi, vhi, d =>
+    let lo := if d < hi then hi - d else 0
+    let v := bezNum x1 x2 lo
+    if v == target then lo
+    else if v < target then bisectT x1 x2 target 64 lo v hi vhi
+    else downT x1 x2 target fuel lo v (2 * d)
+
+/-- The search from the hint, for 0 < p < 1 and x1, x2 in [0, 1]. -/
+def solveTFast (x1 x2 p : Int) : Int :=
+  let target := p * cube
+  let t0 := max 0 (min scale (hintT x1 x2 p))
+  let v0 := bezNum x1 x2 t0
+  if v0 == target then t0
+  else if v0 < target then upT x1 x2 target 40 t0 v0 1
+  else downT x1 x2 target 40 t0 v0 1
+
+/-- The parameter at which the curve's x is `p`: `solveTFast` for the inputs that
+`evalCubic` passes (0 < p < 1, x1 and x2 in [0, 1]), the reference otherwise. Equal to
+`solveTRef` for every input (`solveT_eq_ref`). -/
+def solveT (x1 x2 p : Int) : Int :=
+  if 0 < p ∧ p < one ∧ 0 ≤ x1 ∧ x1 ≤ scale ∧ 0 ≤ x2 ∧ x2 ≤ scale then solveTFast x1 x2 p
+  else solveTRef x1 x2 p
 
 /-- A cubic Bézier easing at input `p` (CSS Easing 1 §3): inside [0, 1] the y at the
 parameter whose x is `p`; outside, the tangent at the nearer end point (§3: "the curve is
@@ -356,6 +448,299 @@ theorem bezNum_mono (a b s t : Int) (ha0 : 0 ≤ a) (ha1 : a ≤ scale) (hb0 : 0
   have hS : (0 : Int) < scale := by decide
   exact bez_mono scale a b s t hS ha0 ha1 hb0 hb1 hs hst ht
 
+/-- The polynomial of `bez_mono` is strictly increasing: the same identity, and each corner's
+term is at least its weight, whose sum is `S²`. -/
+theorem bez_strict (S a b s t : Int) (hS : 0 < S) (ha0 : 0 ≤ a) (ha1 : a ≤ S) (hb0 : 0 ≤ b) (hb1 : b ≤ S)
+    (hs : 0 ≤ s) (hst : s < t) (ht : t ≤ S) :
+    3 * (S - s) * (S - s) * s * a + 3 * (S - s) * s * s * b + s * s * s * S <
+    3 * (S - t) * (S - t) * t * a + 3 * (S - t) * t * t * b + t * t * t * S := by
+  have d : 0 < t - s := by omega
+  have u : 0 ≤ S - t := by omega
+  have v : 0 < S - s := by omega
+  have t0 : 0 < t := by omega
+  have a' : 0 ≤ S - a := by omega
+  have b' : 0 ≤ S - b := by omega
+  have c00 : 0 < (t - s) * (t * t + t * s + s * s) :=
+    Int.mul_pos d (by
+      have h1 := Int.mul_pos t0 t0
+      have h2 := Int.mul_nonneg (Int.le_of_lt t0) hs
+      have h3 := Int.mul_nonneg hs hs
+      omega)
+  have c11 : 0 < (t - s) * ((S - t) * (S - t) + (S - t) * (S - s) + (S - s) * (S - s)) :=
+    Int.mul_pos d (by
+      have h1 := Int.mul_nonneg u u
+      have h2 := Int.mul_nonneg u (Int.le_of_lt v)
+      have h3 := Int.mul_pos v v
+      omega)
+  have c10 : 0 < (t - s) * (3 * ((t + s - S) * (t + s - S)) + (t - s) * (t - s)) :=
+    Int.mul_pos d (by
+      have h1 := sq_nonneg (t + s - S)
+      have h2 := Int.mul_pos d d
+      omega)
+  have c01 : 0 < (t - s) * (3 * ((S - t) * (t + s)) + (t - s) * (t + 2 * s)) :=
+    Int.mul_pos d (by
+      have h1 := Int.mul_nonneg u (by omega : 0 ≤ t + s)
+      have h2 := Int.mul_pos d (by omega : 0 < t + 2 * s)
+      omega)
+  -- each weighted corner is at least its weight
+  have w11 := Int.mul_le_mul_of_nonneg_left (show 1 ≤ _ from c11) (Int.mul_nonneg ha0 hb0)
+  have w10 := Int.mul_le_mul_of_nonneg_left (show 1 ≤ _ from c10) (Int.mul_nonneg ha0 b')
+  have w01 := Int.mul_le_mul_of_nonneg_left (show 1 ≤ _ from c01) (Int.mul_nonneg a' hb0)
+  have w00 := Int.mul_le_mul_of_nonneg_left (show 1 ≤ _ from c00) (Int.mul_nonneg a' b')
+  have wsum : a * b * 1 + a * (S - b) * 1 + (S - a) * b * 1 + (S - a) * (S - b) * 1 = S * S := by
+    grind
+  have key : S * S * ((3 * (S - t) * (S - t) * t * a + 3 * (S - t) * t * t * b + t * t * t * S) -
+        (3 * (S - s) * (S - s) * s * a + 3 * (S - s) * s * s * b + s * s * s * S)) =
+      S * (a * b * ((t - s) * ((S - t) * (S - t) + (S - t) * (S - s) + (S - s) * (S - s))) +
+           a * (S - b) * ((t - s) * (3 * ((t + s - S) * (t + s - S)) + (t - s) * (t - s))) +
+           (S - a) * b * ((t - s) * (3 * ((S - t) * (t + s)) + (t - s) * (t + 2 * s))) +
+           (S - a) * (S - b) * ((t - s) * (t * t + t * s + s * s))) := by
+    grind
+  have pos2 : 0 < S * S := Int.mul_pos hS hS
+  have sum : 0 < S * (a * b * ((t - s) * ((S - t) * (S - t) + (S - t) * (S - s) + (S - s) * (S - s))) +
+           a * (S - b) * ((t - s) * (3 * ((t + s - S) * (t + s - S)) + (t - s) * (t - s))) +
+           (S - a) * b * ((t - s) * (3 * ((S - t) * (t + s)) + (t - s) * (t + 2 * s))) +
+           (S - a) * (S - b) * ((t - s) * (t * t + t * s + s * s))) :=
+    Int.mul_pos hS (by omega)
+  rw [← key] at sum
+  have diff : 0 < (3 * (S - t) * (S - t) * t * a + 3 * (S - t) * t * t * b + t * t * t * S) -
+        (3 * (S - s) * (S - s) * s * a + 3 * (S - s) * s * s * b + s * s * s * S) :=
+    Int.lt_of_mul_lt_mul_left (a := S * S) (by rw [Int.mul_zero]; exact sum) (Int.le_of_lt pos2)
+  omega
+
+/-- Kind: monotonicity. Says: for x1 and x2 in [0, 1], the x of the curve is strictly
+increasing in the parameter on [0, 10⁹] (exactly): no two parameters give one x. Does not
+say: anything when a control value is outside [0, 1]. -/
+theorem bezNum_strict (a b s t : Int) (ha0 : 0 ≤ a) (ha1 : a ≤ scale) (hb0 : 0 ≤ b) (hb1 : b ≤ scale)
+    (hs : 0 ≤ s) (hst : s < t) (ht : t ≤ scale) : bezNum a b s < bezNum a b t := by
+  have hS : (0 : Int) < scale := by decide
+  exact bez_strict scale a b s t hS ha0 ha1 hb0 hb1 hs hst ht
+
+/-! ### `solveT` is `solveTRef`
+
+Both definitions end in an answer of one of two forms (`SolveOut`): a parameter whose x is
+exactly the target, or the final rule of `solveGo` applied to a bracket `lo`, `lo + 1` whose
+x values are below and above the target. With x1 and x2 in [0, 1] at most one `Int` has
+either form (`solveOut_unique`, from `bezNum_mono` and `bezNum_strict`). -/
+
+/-- The final rule of `solveGo` on the bracket `lo`, `lo + 1`. -/
+def pickT (x1 x2 target lo : Int) : Int :=
+  if bezNum x1 x2 (lo + 1) - target < target - bezNum x1 x2 lo then lo + 1 else lo
+
+/-- The two forms of the answer of the solve for `target`. -/
+def SolveOut (x1 x2 target r : Int) : Prop :=
+  (0 ≤ r ∧ r ≤ scale ∧ bezNum x1 x2 r = target) ∨
+  ∃ lo, 0 ≤ lo ∧ lo + 1 ≤ scale ∧ bezNum x1 x2 lo < target ∧ target < bezNum x1 x2 (lo + 1) ∧
+    r = pickT x1 x2 target lo
+
+theorem bezNum_zero (a b : Int) : bezNum a b 0 = 0 := by simp [bezNum]
+
+theorem bezNum_scale (a b : Int) : bezNum a b scale = scale * scale * scale * scale := by
+  simp [bezNum]
+
+theorem scale_eq : scale = 1000000000 := rfl
+
+/-- Kind: correctness of the reference bisection. Says: from a strict bracket whose width is
+at most 2^fuel, `solveGo` ends in one of the two forms. Does not say: anything of x1, x2 (it
+needs no monotonicity). -/
+theorem solveGo_out (x1 x2 target : Int) : ∀ (fuel : Nat) (lo hi : Int),
+    0 ≤ lo → lo < hi → hi ≤ scale → bezNum x1 x2 lo < target → target < bezNum x1 x2 hi →
+    hi - lo ≤ 2 ^ fuel → SolveOut x1 x2 target (solveGo x1 x2 target fuel lo hi) := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro lo hi h0 hlt hhi hb1 hb2 hw
+    have hw' : hi = lo + 1 := by simp at hw; omega
+    subst hw'
+    refine Or.inr ⟨lo, h0, hhi, hb1, hb2, ?_⟩
+    simp [solveGo, pickT]
+  | succ f ih =>
+    intro lo hi h0 hlt hhi hb1 hb2 hw
+    have hp : (2 : Int) ^ (f + 1) = 2 ^ f * 2 := Int.pow_succ 2 f
+    simp only [solveGo]
+    split
+    · next he =>
+      have he' := beq_iff_eq.mp he
+      exact Or.inl ⟨by omega, by omega, he'⟩
+    · split
+      · next _ hl => exact ih _ _ (by omega) (by omega) hhi hl hb2 (by omega)
+      · next hne hl =>
+        have hne' : bezNum x1 x2 ((lo + hi) / 2) ≠ target := by simpa using hne
+        have hg : target < bezNum x1 x2 ((lo + hi) / 2) := by omega
+        -- the middle is not `lo`: x at `lo` is below the target
+        have hm : lo < (lo + hi) / 2 := by
+          rcases (show (lo + hi) / 2 = lo ∨ lo < (lo + hi) / 2 by omega) with e | e
+          · rw [e] at hg; omega
+          · exact e
+        exact ih _ _ h0 hm (by omega) hb1 hg (by omega)
+
+/-- The target of a progress in (0, 1) is strictly between the x at 0 and the x at 1. -/
+theorem target_bounds (x1 x2 p : Int) (hp0 : 0 < p) (hp1 : p < one) :
+    bezNum x1 x2 0 < p * cube ∧ p * cube < bezNum x1 x2 scale := by
+  rw [bezNum_zero, bezNum_scale]
+  have hc : cube = 1000000000000000000000000000 := rfl
+  have h1 : one = 1000000000 := rfl
+  rw [hc, scale_eq]
+  omega
+
+theorem solveTRef_out (x1 x2 p : Int) (hp0 : 0 < p) (hp1 : p < one) :
+    SolveOut x1 x2 (p * cube) (solveTRef x1 x2 p) := by
+  have hb := target_bounds x1 x2 p hp0 hp1
+  exact solveGo_out x1 x2 (p * cube) 32 0 scale (by decide) (by decide) (Int.le_refl _) hb.1 hb.2
+    (by decide)
+
+/-- The fallback of the fast search ends in one of the two forms. -/
+theorem fallback_out (x1 x2 target : Int) (ht0 : 0 < target)
+    (ht1 : target < scale * scale * scale * scale) :
+    SolveOut x1 x2 target (solveGo x1 x2 target 32 0 scale) := by
+  apply solveGo_out x1 x2 target 32 0 scale (by decide) (by decide) (Int.le_refl _)
+  · rw [bezNum_zero]; exact ht0
+  · rw [bezNum_scale]; exact ht1
+  · decide
+
+theorem bisectT_out (x1 x2 target : Int) (ht0 : 0 < target)
+    (ht1 : target < scale * scale * scale * scale) : ∀ (fuel : Nat) (lo vlo hi vhi : Int),
+    0 ≤ lo → lo < hi → hi ≤ scale → vlo = bezNum x1 x2 lo → vhi = bezNum x1 x2 hi →
+    vlo < target → target < vhi → SolveOut x1 x2 target (bisectT x1 x2 target fuel lo vlo hi vhi) := by
+  intro fuel
+  induction fuel with
+  | zero => intro _ _ _ _ _ _ _ _ _ _ _; exact fallback_out x1 x2 target ht0 ht1
+  | succ f ih =>
+    intro lo vlo hi vhi h0 hlt hhi hvl hvh hb1 hb2
+    simp only [bisectT]
+    split
+    · next hw =>
+      have hw' : hi = lo + 1 := by omega
+      subst hw' hvl hvh
+      exact Or.inr ⟨lo, h0, hhi, hb1, hb2, by simp [pickT]⟩
+    · next hw =>
+      split
+      · next he =>
+        exact Or.inl ⟨by omega, by omega, beq_iff_eq.mp he⟩
+      · split
+        · next _ hl => exact ih _ _ _ _ (by omega) (by omega) hhi rfl hvh hl hb2
+        · next hne hl =>
+          have hne' : bezNum x1 x2 ((lo + hi) / 2) ≠ target := by simpa using hne
+          exact ih _ _ _ _ h0 (by omega) (by omega) hvl rfl hb1 (by omega)
+
+theorem upT_out (x1 x2 target : Int) (ht0 : 0 < target)
+    (ht1 : target < scale * scale * scale * scale) : ∀ (fuel : Nat) (lo vlo d : Int),
+    0 ≤ lo → lo < scale → 1 ≤ d → vlo = bezNum x1 x2 lo → vlo < target →
+    SolveOut x1 x2 target (upT x1 x2 target fuel lo vlo d) := by
+  intro fuel
+  induction fuel with
+  | zero => intro _ _ _ _ _ _ _ _; exact fallback_out x1 x2 target ht0 ht1
+  | succ f ih =>
+    intro lo vlo d h0 hlt hd hvl hb
+    have hS := bezNum_scale x1 x2
+    simp only [upT]
+    -- the upper end of the step
+    generalize hh : (if lo + d < scale then lo + d else scale) = hi
+    have hr : lo < hi ∧ hi ≤ scale := by
+      subst hh; split <;> omega
+    split
+    · next he => exact Or.inl ⟨by omega, hr.2, beq_iff_eq.mp he⟩
+    · split
+      · next hne hl => exact bisectT_out x1 x2 target ht0 ht1 64 lo vlo hi _ h0 hr.1 hr.2 hvl rfl hb hl
+      · next hne hl =>
+        have hne' : bezNum x1 x2 hi ≠ target := by simpa using hne
+        have hlow : bezNum x1 x2 hi < target := by omega
+        have hhs : hi ≠ scale := by
+          intro e; rw [e, hS] at hlow; omega
+        exact ih _ _ _ (by omega) (by omega) (by omega) rfl hlow
+
+theorem downT_out (x1 x2 target : Int) (ht0 : 0 < target)
+    (ht1 : target < scale * scale * scale * scale) : ∀ (fuel : Nat) (hi vhi d : Int),
+    0 < hi → hi ≤ scale → 1 ≤ d → vhi = bezNum x1 x2 hi → target < vhi →
+    SolveOut x1 x2 target (downT x1 x2 target fuel hi vhi d) := by
+  intro fuel
+  induction fuel with
+  | zero => intro _ _ _ _ _ _ _ _; exact fallback_out x1 x2 target ht0 ht1
+  | succ f ih =>
+    intro hi vhi d h0 hhi hd hvh hb
+    have hZ := bezNum_zero x1 x2
+    simp only [downT]
+    generalize hl : (if d < hi then hi - d else 0) = lo
+    have hr : 0 ≤ lo ∧ lo < hi := by
+      subst hl; split <;> omega
+    split
+    · next he => exact Or.inl ⟨hr.1, by omega, beq_iff_eq.mp he⟩
+    · split
+      · next hne hlt => exact bisectT_out x1 x2 target ht0 ht1 64 lo _ hi vhi hr.1 hr.2 hhi rfl hvh hlt hb
+      · next hne hlt =>
+        have hne' : bezNum x1 x2 lo ≠ target := by simpa using hne
+        have hhigh : target < bezNum x1 x2 lo := by omega
+        have hl0 : lo ≠ 0 := by
+          intro e; rw [e, hZ] at hhigh; omega
+        exact ih _ _ _ (by omega) (by omega) (by omega) rfl hhigh
+
+theorem solveTFast_out (x1 x2 p : Int) (hp0 : 0 < p) (hp1 : p < one) :
+    SolveOut x1 x2 (p * cube) (solveTFast x1 x2 p) := by
+  have hb := target_bounds x1 x2 p hp0 hp1
+  rw [bezNum_zero, bezNum_scale] at hb
+  have hZ := bezNum_zero x1 x2
+  have hS := bezNum_scale x1 x2
+  simp only [solveTFast]
+  generalize hintT x1 x2 p = h
+  have hc : 0 ≤ max 0 (min scale h) ∧ max 0 (min scale h) ≤ scale := by
+    have := scale_eq; constructor <;> omega
+  generalize max 0 (min scale h) = t0 at hc ⊢
+  split
+  · next he => exact Or.inl ⟨hc.1, hc.2, beq_iff_eq.mp he⟩
+  · split
+    · next hne hl =>
+      have hts : t0 ≠ scale := by intro e; rw [e, hS] at hl; omega
+      exact upT_out x1 x2 _ hb.1 hb.2 40 t0 _ 1 hc.1 (by omega) (by omega) rfl hl
+    · next hne hl =>
+      have hne' : bezNum x1 x2 t0 ≠ p * cube := by simpa using hne
+      have hg : p * cube < bezNum x1 x2 t0 := by omega
+      have ht0 : t0 ≠ 0 := by intro e; rw [e, hZ] at hg; omega
+      exact downT_out x1 x2 _ hb.1 hb.2 40 t0 _ 1 (by omega) hc.2 (by omega) rfl hg
+
+/-- At most one parameter has one of the two forms, for x1 and x2 in [0, 1]. -/
+theorem solveOut_unique (x1 x2 target r r' : Int) (ha0 : 0 ≤ x1) (ha1 : x1 ≤ scale)
+    (hb0 : 0 ≤ x2) (hb1 : x2 ≤ scale) (h : SolveOut x1 x2 target r) (h' : SolveOut x1 x2 target r') :
+    r = r' := by
+  have mono := fun s t (hs : 0 ≤ s) (hst : s ≤ t) (ht : t ≤ scale) =>
+    bezNum_mono x1 x2 s t ha0 ha1 hb0 hb1 hs hst ht
+  have strict := fun s t (hs : 0 ≤ s) (hst : s < t) (ht : t ≤ scale) =>
+    bezNum_strict x1 x2 s t ha0 ha1 hb0 hb1 hs hst ht
+  -- a hit is never inside a bracket
+  have hitBr : ∀ r lo, 0 ≤ r → r ≤ scale → bezNum x1 x2 r = target → 0 ≤ lo → lo + 1 ≤ scale →
+      bezNum x1 x2 lo < target → target < bezNum x1 x2 (lo + 1) → False := by
+    intro r lo hr0 hr1 hr lo0 lo1 hl hu
+    by_cases c : r ≤ lo
+    · have := mono r lo hr0 c (by omega); omega
+    · have := mono (lo + 1) r (by omega) (by omega) hr1; omega
+  rcases h with ⟨h0, h1, hv⟩ | ⟨lo, l0, l1, lb, ub, hr⟩ <;>
+    rcases h' with ⟨h0', h1', hv'⟩ | ⟨lo', l0', l1', lb', ub', hr'⟩
+  · rcases Int.lt_trichotomy r r' with c | c | c
+    · have := strict r r' h0 c h1'; omega
+    · exact c
+    · have := strict r' r h0' c h1; omega
+  · exact (hitBr r lo' h0 h1 hv l0' l1' lb' ub').elim
+  · exact (hitBr r' lo h0' h1' hv' l0 l1 lb ub).elim
+  · have : lo = lo' := by
+      rcases Int.lt_trichotomy lo lo' with c | c | c
+      · have := mono (lo + 1) lo' (by omega) (by omega) (by omega); omega
+      · exact c
+      · have := mono (lo' + 1) lo (by omega) (by omega) (by omega); omega
+    subst this hr hr'; rfl
+
+/-- Kind: refinement (fast definition against reference). Says: `solveT`, the definition that
+`evalCubic` uses (a `Float` hint, then exact integers), gives the same `Int` as the
+reference bisection `solveTRef` for every input; so every value of a cubic Bézier easing is
+as before. Does not say: how many `bezNum` evaluations `solveT` makes (measured), nor
+anything about the `Float` hint beyond its range [0, 10⁹]. -/
+theorem solveT_eq_ref (x1 x2 p : Int) : solveT x1 x2 p = solveTRef x1 x2 p := by
+  unfold solveT
+  split
+  · next h =>
+    obtain ⟨hp0, hp1, ha0, ha1, hb0, hb1⟩ := h
+    exact solveOut_unique x1 x2 (p * cube) _ _ ha0 ha1 hb0 hb1
+      (solveTFast_out x1 x2 p hp0 hp1) (solveTRef_out x1 x2 p hp0 hp1)
+  · rfl
+
 /-- Kind: identity. Says: `linear` gives its input, whatever the before flag. Does not
 say: anything about the other functions. -/
 theorem eval_linear (p : Int) (before : Bool) : eval .linear p before = p := rfl
@@ -532,6 +917,13 @@ theorem stepOf_range (n : Nat) (pos : StepPos) (before : Bool) (p : Int) (h0 : 0
 #guard (parse "cubic-bezier(0, 1.8333333333333333, 1, 1.8333333333333333)").map (eval · Fix.half) == some 1500000000
 #guard (parse "cubic-bezier(0, -0.5666666666666667, 1, -0.5666666666666667)").map (eval · Fix.half) == some (-300000000)
 #guard (parse "cubic-bezier(0, 0.6333333333333333, 1, 0.6333333333333333)").map (eval · Fix.half) == some 600000000
+-- the fast solve against the reference (also a theorem, `solveT_eq_ref`): the five keyword
+-- curves, the flat-point curve (1, 0) and the corners, at the ends and next to them
+#guard [(250000000, 250000000), (420000000, one), (0, 580000000), (420000000, 580000000),
+    (one, 0), (0, 0), (one, one)].all fun (a, b) =>
+  ([1, 2, 499999999, 500000000, 500000001, 999999998, 999999999] ++
+    (List.range 50).map (fun (i : Nat) => (i : Int) * 19999999 + 7)).all fun (p : Int) =>
+    solveTFast a b p == solveTRef a b p
 -- ease at 0.5 is about 0.8024
 #guard (eval .ease Fix.half - 802403388).natAbs < 100
 #guard eval .ease 0 == 0 && eval .ease one == one
