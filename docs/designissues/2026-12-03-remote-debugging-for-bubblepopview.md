@@ -265,3 +265,40 @@ coordinator's, not the owner's words.
 MCP served by the browser (https://github.com/danbri/factoidal/issues/1121), the console of
 https://github.com/danbri/factoidal-core/issues/372, and remote debugging of the desktop
 browser's own window (the BiDi record covers it).
+
+## 8. State on 2026-12-04 (answer to the owner)
+
+Owner, 2026-12-04, verbatim: "did we finish wiring up rich remote debug API - like chrome devtools
+API? do we need more?"
+
+The answer was "no, not finished". The state by part:
+
+- **WebDriver classic**: in Lean (`formal/lean4/L4Factoidal/WebDriver/`: `Actions`, `BiDi`,
+  `Capture`, `Errors`, `Gate`, `HostKeys`, `Input`, `Keys`, `Page`, `Protocol`, `Touch`, `Window`).
+  The full Web Platform Tests runs include the classic WebDriver tests since 2026-11-27: 889 pass,
+  1,982 fail, 1,033 error (out of 3,904 subtests),
+  https://github.com/danbri/factoidal-builds/actions/runs/45934172247 (full WPT run).
+- **WebDriver BiDi**: stage 1 only: `session.status`, `session.new`, `session.end`,
+  `session.subscribe`, `session.unsubscribe`, `browsingContext.getTree`, `browsingContext.navigate`.
+  Open: https://github.com/danbri/factoidal-core/issues/1203 (BiDi stage 1 shortfalls).
+- **Chrome DevTools Protocol**: none. Chrome's own panels cannot attach. Open:
+  https://github.com/danbri/factoidal-core/issues/372 (developer tools: console input, MCP server,
+  BiDi, Chrome DevTools Protocol).
+- **Timelines**: `labs/demos/foafnaut/tools/trace_to_perfetto.py` writes the desktop host's trace
+  records as a Trace Event Format file for Perfetto.
+- **iPhone host** (phone build 14): the endpoint is in the app behind
+  `-BubblePopDangerouslyEnableWebDriverOverNetwork CLIENT` (port option `-BubblePopWebDriverPort N`,
+  default 4444; listener `tools/ios/wd-listener`); `-BubblePopTrace` and `-BubblePopSnapshotAt`
+  write frame records and a window picture. No run on the phone has passed the endpoint option.
+
+Proposed order after release 0.42.0 (coordinator's proposal, not a decision of the owner):
+
+1. The first phone run of the endpoint, on one Wi-Fi network (iOS asks one time to allow local
+   network use).
+2. The phone's frame records as a Perfetto timeline.
+3. BiDi `script.evaluate`, `log.entryAdded` and `browsingContext.captureScreenshot`.
+4. No Chrome DevTools Protocol now: add a part of it only where a Chrome panel is needed.
+
+Open decision: `Gate` refuses a Tailscale address (100.64.0.0/10), so the endpoint cannot be
+reached when the phone and the Mac are on different networks. See
+`docs/designissues/2026-12-04-ios-delivery-across-networks.md`, section 6.
