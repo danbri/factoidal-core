@@ -868,7 +868,12 @@ structure PropPart where
   /-- The computed style without animations; none for a property the engine does not
   compute (not animated). -/
   base : Option Value
-  pks : List Effect.PK
+  /-- The keyframes with their computed values, made when a value of the part is first needed
+  (`stackAt` at a time when the effect gives a value). A rest value needs only `base`: before
+  the thunk, a part before its start computed every keyframe of its properties (on the ident page
+  at the first layout of the story, 158 animations, 552 keyframe values, 363 M instructions of a
+  564 M render call; frame budget `ident-sound-layout instructionsLayoutRender`). -/
+  pks : Thunk (List Effect.PK)
   deriving Inhabited
 
 /-- From which timeline time the progress of a part's effect stops changing, and that progress:
@@ -963,7 +968,7 @@ def snapshot (s : State) (ac : Access) (keep : Nat → Bool := fun _ => true) : 
           (ac.compute e property text).map fun t => withCurrentColor ac e property (Value.parse t)
         some { property, kind := kindOf property,
                base := (ac.base e property).map fun t => withCurrentColor ac e property (Value.parse t),
-               pks := Effect.propertyKeyframes eff.keyframes eff.composite property compute eff.neutralEasing }
+               pks := Thunk.mk fun _ => Effect.propertyKeyframes eff.keyframes eff.composite property compute eff.neutralEasing }
       pure { node := e, timing := eff.timing, player := keyPlayer s a, timeline := a.timeline,
              transition := isCssTransition a.origin, animates := names.any animatable, props } }
 
@@ -1078,7 +1083,7 @@ def stackAt (snap : Snapshot) (now : Int) (rests : Bool := false) :
         | none =>
           let some b := pr.base | continue
           pure b
-      match Effect.valueOfPks pr.pks pr.kind p underlying with
+      match Effect.valueOfPks pr.pks.get pr.kind p underlying with
       | some v =>
         if !stack.contains (e, pr.property) then keys := keys.push (e, pr.property)
         stack := stack.insert (e, pr.property) (v, pt.transition, false)
