@@ -29,10 +29,13 @@ Cases on tools/ios/fixtures/css-start-no-load-animation.html (no CSS animation a
 the timer starts two, by a class on the SVG, a class on each rect, or an inline style), for each
 of the three changes:
   wrote          precondition: the page logs `WROTE <change>`
-  start          EXPECTED FAILURE of https://github.com/danbri/factoidal-core/issues/1400 (a style
-                 change after load starts no CSS animation on a page with no CSS animation at
-                 load): op `compositorValues` lists 2 live animations in a frame after the timer
-                 turn, and a later frame has a value of `.b` that is not at its start
+  start          op `compositorValues` lists 2 live animations in a frame after the timer turn,
+                 and a later frame has a value of `.b` that is not at its start. Until 2026-12-04
+                 an expected failure of https://github.com/danbri/factoidal-core/issues/1400 (a
+                 style change after load starts no CSS animation on a page with no CSS animation
+                 at load): the state had never read the `@keyframes` rules, and the partial style
+                 change does not read them (`Animation.updateAnimations` now does)
+  no layout      no render call after the frame of the timer turn lays the page out again
 Cases on the values of a turn at a clock that is not a multiple of 16 ms (css-start-after-load,
 the animation `.c` that runs from load, 200 px in 4 s, linear):
   timing model   the compositor path (op `compositorValues` at `timelineMs`) gives the value of the
@@ -65,7 +68,6 @@ PAGE = REPO / "tools/ios/fixtures/css-start-after-load.html"
 NO_LOAD_PAGE = REPO / "tools/ios/fixtures/css-start-no-load-animation.html"
 STEP, END, TIMER = 25, 1500, 100
 WIDTH, HEIGHT, ZOOM = 1206, 2334, 300
-ISSUE_START = "https://github.com/danbri/factoidal-core/issues/1400"
 ISSUE_LATE = "https://github.com/danbri/factoidal-core/issues/1399"
 # `.c` of css-start-after-load.html: `slide 4s linear infinite`, translate 0 to 200 px
 C_PERIOD_MS, C_DISTANCE_PX, TOLERANCE_PX = 4000.0, 200.0, 0.01
@@ -207,10 +209,13 @@ def start_no_load_animation(lib, results):
         moved = [g["ms"] for g in later
                  if any(str(it[2]).startswith("translate(") and not str(it[2]).startswith("translate(0px, 0px)")
                         for it in (g["cvAnimated"] or []))]
-        results.xfail("start (%s): the style change at %d ms starts 2 CSS animations, and one moves" % (write, TIMER),
+        results.check("start (%s): the style change at %d ms starts 2 CSS animations, and one moves" % (write, TIMER),
                       live >= 2 and len(moved) > 0,
                       "most live animations in a frame after the timer turn: %d; frames with a moved value: %d"
-                      % (live, len(moved)), ISSUE_START)
+                      % (live, len(moved)))
+        layouts = [(h["ms"], h["layoutWhy"]) for h in later[1:] if h["layoutWhy"]]
+        results.check("no layout (%s): no render call after the frame of the timer turn to %d ms lays the page out"
+                      % (write, END), i is not None and not layouts, "layouts %s" % layouts[:6])
 
 
 def late_values(lib, results):

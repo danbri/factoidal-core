@@ -9,12 +9,13 @@ change (tools/ios/test_compositor_wait.py changes that text):
 A browser starts both animations in each case (CSS Animations Level 1: an animation starts when a
 style change gives an element a computed `animation-name` that names a @keyframes rule).
 
-Checked by tools/ios/test_compositor_wait.py, cases "start after load (WRITE)": op
-`compositorValues` with `anims: true` lists 2 live animations after the timer turn. Expected
-failure of https://github.com/danbri/factoidal-core/issues/1400 (a style change after load starts
-no CSS animation on a page with no CSS animation at load): on os5 the list is empty, and the host
-gets no further turn. The same change on a page that has an animation at load
-(tools/ios/fixtures/css-start-after-load.html) starts both. -->
+Checked by tools/ios/test_compositor_wait.py, cases "start (WRITE)" and "no layout (WRITE)": op
+`compositorValues` with `anims: true` lists 2 live animations after the timer turn, a value
+moves, and no frame after the timer turn lays the page out. Until 2026-12-04 the list was empty
+and the host got no further turn (https://github.com/danbri/factoidal-core/issues/1400: the
+animation state had never read the `@keyframes` rules, and the partial style change of a `class`
+or `style` write does not read them). The same change on a page that has an animation at load
+(tools/ios/fixtures/css-start-after-load.html) started both before the fix too. -->
 <style>
 html,body{margin:0;background:#f4efe6}
 svg{display:block;width:100%;height:auto}
