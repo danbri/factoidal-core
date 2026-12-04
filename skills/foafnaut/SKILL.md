@@ -395,6 +395,12 @@ bash sweeps.sh [--only NAME]... [--wasm-only]
   macOS bundle. Checks that need `web-render-native`, `libweb-render.dylib` or macOS
   print `NOT RUN` there and still run in the macOS bundle job. Jobs, caches, cold builds and the
   per-run timing record: [`ci-caching.md`](ci-caching.md).
+- `bash labs/demos/foafnaut/pure-tests.sh` runs the Deno steps of `test.sh` that need no window
+  library, with the list and the command lines of `test.sh`: the type check, the pure tests, and
+  the two test files that open the native library. About 1 minute. A cloud session has no Deno;
+  `npm install deno@2.9.4` in a scratch directory (the version of `toolchain-versions.env`) gives
+  it, and the `foafnaut-engines` artifact of a `build.yml` run gives `.build/engines`. Run it
+  before a commit that adds or changes a `*_test.ts` and before a release commit.
 - Hub checks, from the repository root, Chrome needed: `node labs/demos/foafnaut/hub_links_check.mjs`
   (before every Pages deploy; `--only published`, `--runtime DIR`), and the other
   `LAB/hub_*_check.mjs` files. See `docs/web/hub/README.md`.
@@ -809,6 +815,19 @@ Several sessions work on the owner's laptop at once.
   ran at the first press (`startScripts`), in Textnaut never. Use `modules` (their number) too.
   Found 2026-11-26 (https://github.com/danbri/factoidal-core/issues/1161). To see whether a
   page's scripts run at all, `textnaut.ts --dump --verbose`: no `settle:` line means no session.
+- A new `*_test.ts` in the lab folder is in the pure step of `test.sh` unless the list of that
+  step names it, and the pure step has `--allow-read` only. A test file that reads the
+  environment, opens the native library or draws with WebGPU goes in that list and gets its own
+  `check` line with its permissions in the same commit; then run `bash pure-tests.sh` with the
+  native library in `.build/web-render/engines` (the macOS job has it before `test.sh`; the Linux
+  host tests job does not). Cost, 2026-12-04: `group_depth_gpu_test.ts` (top-level
+  `Deno.env.get`) and `promise_rejection_test.ts` (`Deno.dlopen` when the library is there), both
+  of 2026-12-03, were in the pure step. The engines job of `build.yml` failed for other reasons
+  from 2026-12-02, so the host tests job did not run. The failure showed only in the run on the
+  release commit of 0.42.0
+  (https://github.com/danbri/factoidal-builds/actions/runs/47360530008, host tests job: 193
+  passed, 1 failed), about 60 minutes after the dispatch, and the release commit changed. No
+  session had run the Deno steps in the cloud, because Deno was not installed there.
 - A command run in the background of a cloud session is stopped after 30 minutes unless its own
   limit is longer: give `build-web-render.sh --native` (16 to 40 minutes) a limit of 2 hours.
   A stopped build leaves `.build/web-render/lock`; remove it after checking that no build runs.

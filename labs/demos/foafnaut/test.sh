@@ -83,10 +83,14 @@ else
 fi
 # The native HTML tests need the web-render engine, which Builds makes after this
 # step in its engines job and before it in its macOS job, and more permissions.
+# A new *_test.ts that reads the environment, opens the native library or draws with WebGPU goes
+# in this list and gets its own check below in the same commit: the pure step has --allow-read only
+# (2026-12-04: group_depth_gpu_test.ts and promise_rejection_test.ts failed it; skills/foafnaut, trap).
 TESTS=()
-for test in "$LAB/"*_test.ts; do case "$test" in "$LAB/native_html_test.ts"|"$LAB/about_page_test.ts"|"$LAB/native_html_bytes_test.ts"|"$LAB/native_html_fonts_test.ts"|"$LAB/serif_face_test.ts"|"$LAB/mono_face_test.ts"|"$LAB/background_image_test.ts"|"$LAB/native_html_wasm_test.ts"|"$LAB/native_html_sparql_test.ts"|"$LAB/native_window_queue_test.ts"|"$LAB/showcase_gaps_test.ts"|"$LAB/print_gaps_test.ts"|"$LAB/svg_text_test.ts"|"$LAB/browser_state_test.ts"|"$LAB/html_images_test.ts"|"$LAB/frame_work_test.ts"|"$LAB/link_route_test.ts"|"$LAB/native_html_scripts_test.ts"|"$LAB/gesture_test.ts"|"$LAB/frame_cost_test.ts"|"$LAB/scroll_prefetch_test.ts"|"$LAB/native_html_pointer_test.ts"|"$LAB/native_html_key_test.ts"|"$LAB/network_gaps_test.ts"|"$LAB/page_gpu_test.ts"|"$LAB/bubblepop_pages_test.ts"|"$LAB/dom_breadth_test.ts"|"$LAB/canvas2d_test.ts"|"$LAB/long_words_test.ts"|"$LAB/native_liberal_test.ts"|"$LAB/device_pixels_test.ts"|"$LAB/showoff_test.ts"|"$LAB/emoji_pixels_test.ts"|"$LAB/bubblepop_cost_test.ts"|"$LAB/particle_rex_test.ts"|"$LAB/shader_gallery_test.ts"|"$LAB/partial_frame_test.ts"|"$LAB/cull_scroll_test.ts"|"$LAB/layout_sections_test.ts"|"$LAB/workers_test.ts"|"$LAB/many_images_test.ts"|"$LAB/script_reads_holds_test.ts"|"$LAB/script_turn_cost_test.ts"|"$LAB/cssom_insert_cost_test.ts"|"$LAB/live_list_cost_test.ts"|"$LAB/turn_slice_test.ts"|"$LAB/start_slice_test.ts"|"$LAB/start_resume_test.ts"|"$LAB/undo_snapshot_test.ts"|"$LAB/svg_depth_test.ts"|"$LAB/host_parity_test.ts"|"$LAB/native_net_test.ts"|"$LAB/native_net_pool_test.ts"|"$LAB/native_net_dns_test.ts"|"$LAB/origin_isolation_test.ts"|"$LAB/native_window_ax_test.ts"|"$LAB/accessibility_tree_test.ts"|"$LAB/engine_sessions_test.ts"|"$LAB/webaudio_realtime_test.ts"|"$LAB/webaudio_decode_test.ts"|"$LAB/webaudio_jukebox_test.ts") ;; *) TESTS+=("$test");; esac; done
+for test in "$LAB/"*_test.ts; do case "$test" in "$LAB/native_html_test.ts"|"$LAB/about_page_test.ts"|"$LAB/native_html_bytes_test.ts"|"$LAB/native_html_fonts_test.ts"|"$LAB/serif_face_test.ts"|"$LAB/mono_face_test.ts"|"$LAB/background_image_test.ts"|"$LAB/native_html_wasm_test.ts"|"$LAB/native_html_sparql_test.ts"|"$LAB/native_window_queue_test.ts"|"$LAB/showcase_gaps_test.ts"|"$LAB/print_gaps_test.ts"|"$LAB/svg_text_test.ts"|"$LAB/browser_state_test.ts"|"$LAB/html_images_test.ts"|"$LAB/frame_work_test.ts"|"$LAB/link_route_test.ts"|"$LAB/native_html_scripts_test.ts"|"$LAB/gesture_test.ts"|"$LAB/frame_cost_test.ts"|"$LAB/scroll_prefetch_test.ts"|"$LAB/native_html_pointer_test.ts"|"$LAB/native_html_key_test.ts"|"$LAB/network_gaps_test.ts"|"$LAB/page_gpu_test.ts"|"$LAB/bubblepop_pages_test.ts"|"$LAB/dom_breadth_test.ts"|"$LAB/canvas2d_test.ts"|"$LAB/long_words_test.ts"|"$LAB/native_liberal_test.ts"|"$LAB/device_pixels_test.ts"|"$LAB/showoff_test.ts"|"$LAB/emoji_pixels_test.ts"|"$LAB/bubblepop_cost_test.ts"|"$LAB/particle_rex_test.ts"|"$LAB/shader_gallery_test.ts"|"$LAB/partial_frame_test.ts"|"$LAB/cull_scroll_test.ts"|"$LAB/layout_sections_test.ts"|"$LAB/workers_test.ts"|"$LAB/many_images_test.ts"|"$LAB/script_reads_holds_test.ts"|"$LAB/script_turn_cost_test.ts"|"$LAB/cssom_insert_cost_test.ts"|"$LAB/live_list_cost_test.ts"|"$LAB/turn_slice_test.ts"|"$LAB/start_slice_test.ts"|"$LAB/start_resume_test.ts"|"$LAB/undo_snapshot_test.ts"|"$LAB/svg_depth_test.ts"|"$LAB/host_parity_test.ts"|"$LAB/native_net_test.ts"|"$LAB/native_net_pool_test.ts"|"$LAB/native_net_dns_test.ts"|"$LAB/origin_isolation_test.ts"|"$LAB/native_window_ax_test.ts"|"$LAB/accessibility_tree_test.ts"|"$LAB/engine_sessions_test.ts"|"$LAB/webaudio_realtime_test.ts"|"$LAB/webaudio_decode_test.ts"|"$LAB/webaudio_jukebox_test.ts"|"$LAB/promise_rejection_test.ts"|"$LAB/group_depth_gpu_test.ts") ;; *) TESTS+=("$test");; esac; done
 check "deno check (hosts and pure tests)" deno check --no-config --no-npm --node-modules-dir=none --unstable-webgpu --unstable-ffi \
-  "$LAB/run_ui.ts" "$LAB/run_lean.ts" "$LAB/run_svg.ts" "$LAB/run_foaf_svg.ts" "${TESTS[@]}"
+  "$LAB/run_ui.ts" "$LAB/run_lean.ts" "$LAB/run_svg.ts" "$LAB/run_foaf_svg.ts" "${TESTS[@]}" \
+  "$LAB/promise_rejection_test.ts" "$LAB/group_depth_gpu_test.ts"
 check "deno test (pure tests)" deno test --no-check --no-config --no-npm --node-modules-dir=none --unstable-webgpu --allow-read "${TESTS[@]}"
 # Page requests of the desktop host (native_net.ts): local servers on the loopback interface (the
 # net permission is for the test names, which never resolve); a pinned request goes to its address
@@ -114,6 +118,16 @@ if [ -n "$SESSION_LIB" ]; then
     --unstable-ffi --allow-read --allow-write --allow-ffi --allow-env "$LAB/promise_rejection_test.ts"
 else
   echo 'NOT RUN: promise_rejection_test.ts needs the native library (build-web-render.sh --native)'
+fi
+# The grouped shader's group stack sized to the scene's nesting (issue 1381, finding 4.4 of
+# docs/designissues/2026-12-03-bubblepopview-frame-path.md): the WGSL compiler accepts the text of
+# each step, and the smallest step and step 64 give equal pixels. Needs the native library and a
+# WebGPU adapter; with no adapter the script prints NOT RUN and exits 0.
+if [ -n "$SESSION_LIB" ]; then
+  check "group_depth_gpu_test.ts" env WEB_RENDER_DYLIB="$SESSION_LIB" deno run --no-check --no-config --no-npm --node-modules-dir=none \
+    --unstable-webgpu --unstable-ffi --allow-read --allow-env --allow-ffi "$LAB/group_depth_gpu_test.ts"
+else
+  echo 'NOT RUN: group_depth_gpu_test.ts needs the native library (build-web-render.sh --native)'
 fi
 # Real-time Web Audio (docs/designissues/2026-11-26-foafnaut-audio-plan.md, section 13; issue 1169): a
 # page's AudioContext plays through the native library's wav sink, as an OfflineAudioContext renders
