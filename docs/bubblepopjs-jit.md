@@ -551,3 +551,109 @@ Findings:
 - Checks for V1 and V2: `L4Factoidal.JS.RegressionTests` builds (V1 with 6 `loopStats` counts
   changed for rule 8); V2 also builds `JSFuelMono` (130 jobs). Test262 and `realworld.py` were run
   for step 1 on `main` and are not run again on E1, V1 or V2.
+
+## Rule 8: which loops of such functions are wrapped (V4, measured 2026-12-04)
+
+Branch `wip/1398-loops-rule-up` (V4: c78d9dee5; merged with `origin/main` 01d10aede as
+1b327f0dd). Rule 8 of `Resolve.wrapLoops`: a loop is wrapped when its code has a `call` or `new`
+instruction, or when the loop declares a `let` or `const` in its head or its body
+(`Resolve.hasLexical`: every block depth, `for`, `for ... in`, `for ... of`, `if`, `try`,
+`switch`, labelled statements; not inside a nested function). A loop with neither stays in the
+evaluator. The rule comes from the measurements below, not from a design. Mechanism: in the
+evaluator a `let` or `const` costs a new environment for each iteration, and the machine keeps
+those variables in registers; a loop with no such declaration and no call runs in tier 1 with no
+environment work, and there the machine's `getUp`/`vmSetUp` walks (environment walk and name
+check) cost more than they save. With a call, the machine's gain on the call is larger than that
+cost. This rule is a bridge: the lasting fix is that the variables of the function live in
+registers (functions that make closures compile, step 3 of issue 1398).
+
+Cases: a function that defines an inner function (so it fails the gate) runs one loop. Columns:
+the repair (`wip/471-repair-on-main`, no loop wrapped), E1 (every loop wrapped), V3 (the rejected
+line below), V4. Instructions per iteration (callgrind, machine on, `leanjs run FILE`, slope
+between n = 20,000 and 100,000; command `valgrind --tool=callgrind --callgrind-out-file=OUT
+leanjs run FILE`):
+
+| Case (no call unless named) | repair | E1 | V3 | V4 |
+| --- | --- | --- | --- | --- |
+| empty, `let i` | 2,379 | 867 | 867 | 867 |
+| empty, `var i` | 2,400 | 2,672 | 2,393 | 2,393 |
+| write `a[i] = 1.5`, `let i` | 5,606 | 4,245 | 4,245 | 4,245 |
+| write, `var i` | 5,627 | 6,366 | 5,622 | 5,622 |
+| call `s = g(s)`, `let i` | 6,713 | 3,962 | 3,962 | 3,962 |
+| call, `var i` | 6,672 | 5,768 | 5,768 | 5,768 |
+| rand `s += r()`, `let i` | 11,598 | 9,203 | 9,203 | 9,203 |
+| rand, `var i` | 11,556 | 11,008 | 11,008 | 11,008 |
+| sum-let: `let i`, `s += a[i]` (`s` a `var` of the function) | 5,125 | 3,805 | 5,119 | 3,805 |
+| read-var: `var i`, `{ let x = a[i] }` | 7,327 | 4,605 | 7,319 | 4,605 |
+| read-let: `let i`, `{ let x = a[i] + k }` | 7,998 | 2,994 | 2,994 | 2,994 |
+| writelet-var: `var i`, `{ let x = 1; a[i] = 1.5 }` | 9,584 | 6,680 | 9,579 | 6,680 |
+| readnolet-var: `var i`, `{ x = a[i] }` | 5,098 | 5,419 | 5,088 | 5,088 |
+| `closure_fill.js`, whole run | 5,890 M | 5,220 M | 5,218 M | 5,222 M |
+
+V4 equals E1 on every row where E1 gains, and the repair on the three rows where E1 loses (empty
+`var`, write `var`, readnolet-var).
+
+User CPU time, seconds, n = 3,000,000, interleaved runs, least / median (`cpu.py`: `os.wait4`
+user time of `leanjs run FILE`):
+
+| Case | runs, load average | repair | E1 | V4 |
+| --- | --- | --- | --- | --- |
+| write, `var i` | 5, 5.1 to 6.3 | 1.117 / 1.136 | 1.218 / 1.246 | 1.116 / 1.144 |
+| empty, `var i` | 9, 4.3 to 4.8 | 0.430 / 0.445 | 0.427 / 0.446 | 0.445 / 0.456 |
+| readnolet-var | 9, 4.3 to 4.8 | 0.974 / 0.981 | 0.923 / 0.930 | 1.002 / 1.044 |
+| sum-let | 5, 5.0 to 6.5 | 0.988 / 1.002 | 0.687 / 0.708 | 0.680 / 0.684 |
+| read-var | 5, 4.9 to 6.3 | 1.477 / 1.514 | 0.782 / 0.804 | 0.781 / 0.788 |
+| call, `let i` | 5, 4.8 to 6.3 | 1.338 / 1.366 | 0.714 / 0.733 | 0.727 / 0.787 |
+| `closure_fill.js` | 5, 4.8 to 6.1 | 0.439 / 0.474 | 0.381 / 0.384 | 0.371 / 0.385 |
+
+readnolet-var runs the same evaluator path in the repair and V4 binaries (5,098 and 5,088
+instructions), but V4 is 3% to 6% slower in CPU time. A cache and branch simulation
+(`valgrind --tool=callgrind --cache-sim=yes --branch-sim=yes`, n = 100,000) gives equal D1 misses
+(171,637 and 171,697) and LL misses, and 3.71 M against 4.48 M mispredicted conditional branches,
+most of the difference in `evalExpr` (0.40 M against 1.39 M), whose source is the same in both:
+the probable cause is the placement of the relinked code, not rule 8; it is not checked on the
+hardware (no `perf` here). E1 is 5% faster than the repair in CPU time on that row although it
+runs 6% more instructions; the rule follows the instruction counts.
+
+Lines not taken, with the case that rejects each:
+
+- V1, wrap only a loop with a call (`wip/1398-loops-rule-call`, 6af24f3e4): loses every gain of
+  the `let` loops with no call (empty `let`: 867 back to 2,372 instructions; write `let`: 4,245
+  back to 5,601).
+- V2, write a number register into an outer slot with no box (`wip/1398-loops-setup-num`,
+  65abcb19e): 0.1% to 3% fewer instructions than E1 and the `var` losses stay (write `var` 6,289
+  against the repair's 5,627). The cost is in the walk and the name check, not in the box.
+- V3, wrap a loop with a call, or with no `setUp` instruction (`wip/1398-loops-rule-up`,
+  6c1914b40, the coordinator's first line): sum-let and read-var write a variable of the function
+  and gain 26% and 37% in the machine (5,125 to 3,805; 7,327 to 4,605 instructions; CPU 0.988
+  to 0.687 s and 1.477 to 0.782 s); V3 leaves both in the evaluator. Do not try this line again.
+
+Checks on V4 (merged tree 1b327f0dd):
+
+- Test262 `test/language` (6,301 files; `leanjs test262 third_party/testing/test262 test/language
+  --list OUT`, with `BUBBLEPOP_VM=off` for off): machine on 5,986 pass, 314 fail, 1 skip; machine
+  off 5,986 pass, 314 fail, 1 skip. The on and off lists are identical, and each is identical to
+  the repair's list in the same mode.
+- `realworld.py --only lodash,acorn,pako,marked,immutable --runs 5 V4=... rep=...`: 5 ok, 0 not
+  ok (out of 5) for each engine. Run ms (CPU, least of 5, not interleaved, load average 5.5),
+  V4 against the repair: lodash 342.3 / 326.4 (+4.9%), acorn 766.8 / 731.3 (+4.9%), pako 859.1 /
+  849.1 (+1.2%), marked 81.6 / 88.3 (-7.6%), immutable 672.8 / 693.5 (-3.0%). The same five
+  inputs in instructions (callgrind, whole run, V4 against the repair): lodash 1,442.9 / 1,445.6 M
+  (-0.19%), acorn 2,178.3 / 2,178.9 M (-0.03%), pako 3,932.8 / 3,934.5 M (-0.05%), marked 415.8 /
+  414.7 M (+0.26%), immutable 2,001.1 / 2,003.4 M (-0.12%); interleaved CPU (7 runs, least,
+  load average 5.3 to 5.5): lodash 0.126 / 0.116 s, acorn 0.210 / 0.216, pako 0.266 / 0.273,
+  marked 0.035 / 0.039, immutable 0.175 / 0.168. The lodash and acorn CPU differences are not in
+  the instruction counts and change sign between the two CPU runs (acorn); they are not explained.
+- `lake build L4Factoidal.JS L4Factoidal.JS.RegressionTests leanjs`: passes (207 jobs).
+  `Interp.lean` is the same as on `main`, so `JSFuelMono` is not built again.
+- `lean-hygiene-audit.py`: clean. `lean-tail-recursion-audit.py --gate`: exit 1, one row,
+  `L4Factoidal_JS_Main_main` through `Array.qsort` (`JS/Main.lean`, the `compile-stats` reasons
+  sort, a line that `main` has too); not checked against a build of `main`.
+  `lean-unbuilt-modules.py --gate`: exit 1, the same 30 modules as the `main` list of 2026-12-03.
+- `compile-stats`, loops of other functions wrapped (inline scripts of the page): the app page
+  `tools/ios/pages/foafnaut-ident-sound-noconv.html` 8 (E1 8, repair 0); Particle Rex
+  `labs/demos/foafnaut/pages/particle-rex.html` 16 (E1 16, repair 0). Every loop of these pages
+  that E1 wraps has a call or a `let`.
+
+Not tested: turn 1 of the app page in instructions (it needs a lab engine library built with V4);
+the phone; `JSFuelMono` on this branch.
