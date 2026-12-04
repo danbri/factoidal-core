@@ -6,7 +6,9 @@ No Xcode, no GPU. Part 1 checks the summary function on hand-made frame lines. P
 replay with the phone host rule on `tools/ios/fixtures/css-finite-animation.html` against the
 engine library and checks the counts that the fixture fixes: three layers in every frame (the
 `rect` and the `g` whose `transform` animates, the `circle` whose CSS `opacity` animates, and no
-other element), no new layout after the first frame, no pass-through, no isolation group, no clip that is not axis-aligned, the `circle`'s
+other element), no new layout after the first frame except at a change of zoom unit (the host's
+scale rule, `--animation-scale` 2, draws the motion at zoom unit 200 and the rest at 300), no
+pass-through, no isolation group, no clip that is not axis-aligned, the `circle`'s
 `opacity` as a paint slot (an SVG element: `WebPaint.fadeTag`), and no fallback for a value that is
 not a slot. Until 2026-12-04 that `opacity` was in the layout key, and the frames of its fade fell
 back with "non-slot value changed".
@@ -91,7 +93,18 @@ def part2(lib):
         # at 16 ms laid the page out again with the third.
         check("layers: the slide rect, the late g and the fading circle, and no other element",
               s["layers"] == {"min": 3, "max": 3}, s["layers"])
-        check("no new layout after the first frame", s["framesWithNewLayout"] == 0, s["framesWithNewLayout"])
+        # the zoom unit of each render call, from the frame line with the count's `frame`
+        zoom_of = {}
+        for x in proc.stdout.splitlines():
+            if x.startswith('{"frame"'):
+                f = json.loads(x)
+                zoom_of[f.get("frame")] = f.get("zoomUnit")
+        zooms = [zoom_of.get(c.get("frame")) for c in counts]
+        new_layouts = [i for i, c in enumerate(counts) if i > 0 and c.get("newLayout")]
+        zoom_changes = [i for i in range(1, len(zooms)) if zooms[i] != zooms[i - 1]]
+        check("no new layout after the first frame except at a change of zoom unit",
+              None not in zooms and new_layouts == zoom_changes,
+              {"newLayouts": new_layouts, "zoomChanges": zoom_changes, "framesWithNewLayout": s["framesWithNewLayout"]})
         check("no pass-through", s["passThroughs"]["max"] == 0, s["passThroughs"])
         check("no isolation group", s["isolationsMax"] == 0, s)
         check("no clip that is not axis-aligned", s["clipsGeneralMax"] == 0, s)
