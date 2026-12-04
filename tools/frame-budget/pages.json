@@ -154,5 +154,31 @@
     "profileFrames": [6, 7],
     "animatesOnly": [],
     "layersAsked": true
+  },
+  {
+    "name": "long-text-scroll",
+    "html": "tools/ios/fixtures/long-text.html",
+    "points": "402x778",
+    "scale": 3,
+    "frames": 30,
+    "step": 17,
+    "sampleFrames": [],
+    "profileFrames": [10, 18],
+    "animatesOnly": [],
+    "scroll": {"step": 8},
+    "layoutWindows": {"scrollLayoutCalls": [17, 510]}
+  },
+  {
+    "name": "long-text-scroll-band",
+    "html": "tools/ios/fixtures/long-text.html",
+    "points": "402x778",
+    "scale": 3,
+    "frames": 30,
+    "step": 17,
+    "sampleFrames": [],
+    "profileFrames": [10, 18],
+    "animatesOnly": [],
+    "scroll": {"step": 8, "layers": true},
+    "layoutWindows": {"scrollLayoutCalls": [17, 510]}
   }
 ]
