@@ -423,6 +423,14 @@ tracking https://github.com/danbri/factoidal-core/issues/1383 (compositor layers
 built, a frame of a page with motion pays the whole-scene shader for every pixel: about 44 ns for each pixel
 on the iPhone (125 ms at 1206 by 2334), whatever the scene content (frame path record, section 9.6).
 
+A style change that moves no box (a class that sets only `color`) makes a whole layout and a whole scene today:
+587 M instructions on the status page and 2,795 M on a page of 16,703 words, against 5 to 15 ms for a frame
+where nothing changed (frame path record, section 9.21). Design in
+[`docs/designissues/2026-12-04-style-change-without-layout.md`](../../docs/designissues/2026-12-04-style-change-without-layout.md),
+tracking https://github.com/danbri/factoidal-core/issues/1397 (a style change that moves no box makes no
+layout). Until it is built, count the layouts of a page's interactions with
+`tools/ios/replay-layout-count.py` before you report that the page is smooth.
+
 One walk of the item list for a pixel whose four samples agree (the shader walks the list 4 times for each
 pixel today, 16 times at an edge): design in section 9.14 of the frame path record, tracking
 https://github.com/danbri/factoidal-core/issues/1388 (scene shader: one walk for a pixel whose four samples

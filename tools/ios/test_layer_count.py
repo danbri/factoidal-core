@@ -4,16 +4,23 @@ docs/designissues/2026-12-03-gpu-compositor-layers.md; https://github.com/danbri
 
 No Xcode, no GPU. Part 1 checks the summary function on hand-made frame lines. Part 2 runs the
 replay with the phone host rule on `tools/ios/fixtures/css-finite-animation.html` against the
-engine library and checks the counts that the fixture fixes: two or three layers (the `rect` and
-the `g` whose `transform` animates, the `circle` while its CSS `opacity` animates, and no other
-element), no pass-through, no isolation group, no clip that is not axis-aligned, the `circle`'s
+engine library and checks the counts that the fixture fixes: three layers in every frame (the
+`rect` and the `g` whose `transform` animates, the `circle` whose CSS `opacity` animates, and no
+other element), no new layout after the first frame, no pass-through, no isolation group, no clip that is not axis-aligned, the `circle`'s
 `opacity` as a paint slot (an SVG element: `WebPaint.fadeTag`), and no fallback for a value that is
 not a slot. Until 2026-12-04 that `opacity` was in the layout key, and the frames of its fade fell
 back with "non-slot value changed".
 
 Usage: python3 tools/ios/test_layer_count.py [--lib LIB]
 LIB defaults to labs/demos/foafnaut/.build/web-render/engines/libweb-render.so. Without the library,
-part 2 is NOT RUN and the exit code is 2. Prints "N pass, M fail (out of T)"; exit 1 on a failure.
+part 2 is NOT RUN and the exit code is 2. Prints "N pass, M fail, K expected failures (out of T)";
+exit 1 on a failure.
+
+Expected failure: "no new layout after the first frame" needs the engine change os3 of
+`wip/opacity-slot` (86599e874: a presentation drops the acts and events that nobody takes, so no
+valueStart after a frame from the request). An engine without it makes 2 frames with a new layout
+on this fixture. https://github.com/danbri/factoidal-core/issues/1391. The case prints XFAIL while
+it fails, and FAIL ("unexpected pass") when it passes: then remove the mark.
 """
 import argparse
 import importlib.util
@@ -28,13 +35,25 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 REPLAY = os.path.join(HERE, "replay-frame-loop.py")
 FIXTURE = os.path.join(HERE, "fixtures", "css-finite-animation.html")
 DEFAULT_LIB = os.path.join(ROOT, "labs", "demos", "foafnaut", ".build", "web-render", "engines", "libweb-render.so")
-RESULTS = []
+RESULTS = []  # True (pass), False (fail), "xfail"
+ISSUE = "https://github.com/danbri/factoidal-core/issues/1391"
 
 
 def check(name, ok, detail=""):
     ok = bool(ok)
     RESULTS.append(ok)
     print(("PASS " if ok else "FAIL ") + name + ("" if ok else "  " + str(detail)))
+
+
+def xfail(name, ok, detail=""):
+    """A shortfall of issue 1391: XFAIL while it fails; FAIL when it passes."""
+    if ok:
+        RESULTS.append(False)
+        print("FAIL unexpected pass: %s: remove the expected-failure mark and make it a real check (%s)"
+              % (name, ISSUE))
+    else:
+        RESULTS.append("xfail")
+        print("XFAIL %s (%s)  %s" % (name, ISSUE, detail))
 
 
 def load_replay():
@@ -85,8 +104,13 @@ def part2(lib):
         if not counts or not os.path.exists(summary_path):
             return
         s = json.load(open(summary_path))
+        # three layers from the first frame: the circle's fade runs from 0 ms, and its `opacity` is a
+        # paint slot in a frame whose values come from the request too (`WebDocument.requestSlots`).
+        # Until 2026-12-04 the first frame kept that `opacity` as text, had two layers, and the frame
+        # at 16 ms laid the page out again with the third.
         check("layers: the slide rect, the late g and the fading circle, and no other element",
-              s["layers"] == {"min": 2, "max": 3}, s["layers"])
+              s["layers"] == {"min": 3, "max": 3}, s["layers"])
+        xfail("no new layout after the first frame", s["framesWithNewLayout"] == 0, s["framesWithNewLayout"])
         check("no pass-through", s["passThroughs"]["max"] == 0, s["passThroughs"])
         check("no isolation group", s["isolationsMax"] == 0, s)
         check("no clip that is not axis-aligned", s["clipsGeneralMax"] == 0, s)
@@ -117,7 +141,8 @@ def main():
     else:
         print(f"NOT RUN part 2: no engine library at {args.lib} (build-web-render.sh --native)")
     fails = RESULTS.count(False)
-    print(f"{RESULTS.count(True)} pass, {fails} fail (out of {len(RESULTS)})")
+    passes = sum(1 for r in RESULTS if r is True)
+    print(f"{passes} pass, {fails} fail, {RESULTS.count('xfail')} expected failures (out of {len(RESULTS)})")
     if fails:
         return 1
     return 0 if ran else 2

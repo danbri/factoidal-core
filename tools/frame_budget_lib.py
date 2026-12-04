@@ -262,6 +262,29 @@ def stats_extra(head):
     return extra
 
 
+PLAN_MODULE = "L4Factoidal/FrameCost/ScrollPlan.olean"
+PLAN_BUILD = "lake build L4Factoidal.FrameCost.ScrollPlan"
+
+
+def plan_lean_path():
+    """The directory of the oleans for the plan of a `scroll.keep` page:
+    FRAME_BUDGET_PLAN_LEAN_PATH, else the lake build of formal/lean4."""
+    return os.environ.get("FRAME_BUDGET_PLAN_LEAN_PATH") or str(REPO / "formal/lean4/.lake/build/lib/lean")
+
+
+def plan_missing(page, lean_path=None):
+    """None when the page can run. For a `scroll.keep` page whose plan module has no olean: one
+    line that names the command that builds it. The gate then counts the page as not run."""
+    scroll = page.get("scroll")
+    if scroll is None or not scroll.get("keep"):
+        return None
+    lean_path = lean_path or plan_lean_path()
+    if (Path(lean_path) / PLAN_MODULE).exists():
+        return None
+    return ("no %s under %s: run `%s` in formal/lean4 (or set FRAME_BUDGET_PLAN_LEAN_PATH)"
+            % (PLAN_MODULE, lean_path, PLAN_BUILD))
+
+
 def run_page(lib, page, root=REPO):
     """Run the frame loop of one page: the same calls in the same order as
     tools/ios/replay-frame-loop.py with a fixed `step` (script session start, a presentation turn
@@ -312,10 +335,10 @@ def run_page(lib, page, root=REPO):
         # `keep` ({"bandFrames": N, "budgetMb": M}): a host that holds bands and does what
         # `L4Factoidal.FrameCost.ScrollPlan.plan` says (replay-frame-loop.py, KeepBands). The plan
         # runs from the olean of that module: FRAME_BUDGET_PLAN_LEAN_PATH, else the lake build.
-        lean_path = os.environ.get("FRAME_BUDGET_PLAN_LEAN_PATH") or str(REPO / "formal/lean4/.lake/build/lib/lean")
-        if not (Path(lean_path) / "L4Factoidal/FrameCost/ScrollPlan.olean").exists():
-            raise RuntimeError("scroll keep: no L4Factoidal/FrameCost/ScrollPlan.olean under %s "
-                               "(build it, or set FRAME_BUDGET_PLAN_LEAN_PATH)" % lean_path)
+        lean_path = plan_lean_path()
+        missing = plan_missing(page, lean_path)
+        if missing:
+            raise RuntimeError("scroll keep: " + missing)
         keep = replay.KeepBands(lean_path, scroll["keep"].get("bandFrames", 2), 16384,
                                 int(scroll["keep"].get("budgetMb", 64) * 1e6))
 
