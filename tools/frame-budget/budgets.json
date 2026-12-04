@@ -306,6 +306,76 @@
         "xfail": null,
         "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
       }
+    },
+    "long-text-scroll-kept": {
+      "packetBytesMax": {
+        "max": 9451878,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.6 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "keptEngineCalls": {
+        "max": 4,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.6 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "keptWaitFrames": {
+        "max": 0,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.6 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "keptRenderFrames": {
+        "max": 1,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.6 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "keptBandBytesMax": {
+        "max": 64000000,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.8 (the band memory budget of the page, 64 MB)"
+      }
+    },
+    "long-text-scroll-kept-fast": {
+      "packetBytesMax": {
+        "max": 9501154,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.6 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "keptEngineCalls": {
+        "max": 11,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.6 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "keptWaitFrames": {
+        "max": 0,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.6 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "keptRenderFrames": {
+        "max": 1,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.6 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "keptBandBytesMax": {
+        "max": 64000000,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.8 (the band memory budget of the page, 64 MB)"
+      },
+      "instructionsPerRenderCall": {
+        "max": 856707297,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.6 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      }
     }
   },
   "engine": {
