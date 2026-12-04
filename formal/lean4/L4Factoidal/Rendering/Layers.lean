@@ -253,8 +253,8 @@ structure ClipUse where
   deriving Repr
 
 /-- A temporary texture that exact group opacity needs: the layer's own opacity in (0, 1) on a
-layer with child layers (`scope` none), or a static opacity scope in (0, 1) around a layer
-(`scope` its source path). -/
+layer with child layers and more than one slice in its subtree (`scope` none; `enter`), or a
+static opacity scope in (0, 1) around a layer (`scope` its source path). -/
 structure Isolation where
   layer : Nat
   scope : Option (List Nat)
@@ -300,8 +300,29 @@ structure Visit where
   matrix : Transform
   opacity : Float
 
+/-- The loop of `slicesBelow`: a work stack of layers, and the count `n`. Each step takes one
+layer. With no fuel left the answer is 2. -/
+def slicesBelowLoop (lt : LayerTree) : Nat → List Nat → Nat → Nat
+  | 0, _, _ => 2
+  | _+1, [], n => n
+  | fuel+1, c :: rest, n => match lt.layers[c]? with
+    | none => slicesBelowLoop lt fuel rest n
+    | some l => slicesBelowLoop lt fuel (l.children ++ rest) (n + l.slices.length)
+
+/-- The slices in the subtree of layer `c`: its own and those of every descendant layer, shown in
+this frame or not. Fuel: the number of layers plus one (a layer tree has each layer once). With
+no fuel left the answer is 2, so that `enter` keeps the isolation group. -/
+def slicesBelow (lt : LayerTree) (c : Nat) : Nat := slicesBelowLoop lt (lt.layers.size + 1) [c] 0
+
 /-- The child layer `c` under a parent at `matrix` and `opacity`: its clips, isolation groups,
-and its visit (none when it is not shown). -/
+and its visit (none when it is not shown).
+
+The layer's own opacity in (0, 1) gives an isolation group only when the subtree of the layer
+has more than one slice (`slicesBelow`). With one slice, the one op of the subtree has the
+product of the opacities down the tree, and group opacity on a group with one raster gives the
+same picture as that opacity on the raster: no second raster overlaps it
+(https://github.com/danbri/factoidal-core/issues/1385, rule A). A static opacity scope around
+the layer keeps its isolation group: the scope can hold content of the parent layer too. -/
 def enter (lt : LayerTree) (values : Values) (plan : CompositePlan) (c : Nat) (matrix : Transform)
     (opacity : Float) : CompositePlan × Option Visit :=
   match lt.layers[c]? with
@@ -329,7 +350,8 @@ def enter (lt : LayerTree) (values : Values) (plan : CompositePlan) (c : Nat) (m
       let iso := l.scopes.filterMap fun s =>
         if s.opacity < 1 then some {layer := c, scope := some s.path, opacity := s.opacity} else none
       let ownO := ownOpacityAt values l
-      let iso := if ownO < 1 && !l.children.isEmpty then iso ++ [{layer := c, scope := none, opacity := ownO}] else iso
+      let iso := if ownO < 1 && !l.children.isEmpty && slicesBelow lt c > 1 then
+        iso ++ [{layer := c, scope := none, opacity := ownO}] else iso
       ({plan with clips, isolations := plan.isolations ++ iso.toArray, shown := plan.shown.push (c, screen, o)},
         some ⟨c, 0, screen, o⟩)
     else ({plan with clips, removed := plan.removed + 1}, none)
@@ -662,7 +684,9 @@ private def wrapped : List Node := [.group none (tr 3 0) [.group (some "L1") (tr
 #guard (frame (split isL nested) (fun i => if i.name == "L1" then some (identity, some 0) else none) vp).ops.toList.map
   (·.layer) == [0,0]
 #guard (frame (split isL nested) (fun i => if i.name == "L1" then some (identity, some 0) else none) vp).removed == 1
--- an opacity inside (0, 1) on a layer with child layers needs an isolation group; on a leaf layer not
+-- an opacity inside (0, 1) on a layer with child layers and more than one slice below it needs an
+-- isolation group; on a leaf layer not
+#guard slicesBelow (split isL nested) 1 == 3
 #guard ((frame (split isL nested) (fun i => if i.name == "L1" then some (identity, some 0.5) else none) vp).isolations.toList.map
   (·.layer)) == [1]
 #guard (frame (split isL nested) (fun i => if i.name == "L12" then some (identity, some 0.5) else none) vp).isolations.isEmpty
@@ -682,6 +706,31 @@ private def aroundTree : List Node :=
 #guard (split isL aroundTree).layers[2]!.scopes.map (·.path) == [[5,7]]
 #guard ((frame (split isL aroundTree) noValues vp).isolations.toList.map (·.scope)) == [some [5,7]]
 #guard ((frame (split isL aroundTree) noValues vp).ops.toList.map (·.opacity)) == [1, 0.5]
+-- rule A of https://github.com/danbri/factoidal-core/issues/1385: a chain of layers with one leaf
+-- (as the eye of `g.wx` on the ident pages: wx > wy > wf > circle) gives no isolation group for an
+-- opacity on its top layer; the one op has the opacity
+private def half (name : String) : Values := fun i => if i.name == name then some (identity, some 0.5) else none
+private def chain : List Node :=
+  [.group (some "L1") identity [.group (some "L12") (tr 1 0) [.group (some "L123") (tr 0 1) [leaf 0]]]]
+#guard slicesBelow (split isL chain) 1 == 1
+#guard (frame (split isL chain) (half "L1") vp).isolations.isEmpty
+#guard ((frame (split isL chain) (half "L1") vp).ops.toList.map (·.opacity)) == [0.5]
+-- an opacity on the two upper layers of the chain: the product on the one op, still no isolation
+-- group (the root is not given a value: its own opacity would be in the product too)
+private def twoHalves : Values := fun i =>
+  if i.name == "L1" || i.name == "L12" then some (identity, some 0.5) else none
+#guard (frame (split isL chain) twoHalves vp).isolations.isEmpty
+#guard ((frame (split isL chain) twoHalves vp).ops.toList.map (·.opacity)) == [0.25]
+-- two child layers with one leaf each: two rasters that can overlap, the isolation group stays
+private def twoKids : List Node :=
+  [.group (some "L1") identity [.group (some "L12") identity [leaf 0], .group (some "L13") identity [leaf 1]]]
+#guard slicesBelow (split isL twoKids) 1 == 2
+#guard ((frame (split isL twoKids) (half "L1") vp).isolations.toList.map (·.layer)) == [1]
+-- a static scope around a layer with one leaf keeps its isolation group (the scope rule is not
+-- changed)
+#guard slicesBelow (split isL aroundTree) 2 == 1
+-- no fuel: 2, so that `enter` keeps the isolation group
+#guard slicesBelowLoop (split isL chain) 0 [1] 0 == 2
 -- a clip across a layer boundary: axis-aligned, then rotated by the layer's frame value
 private def clippedTree : List Node :=
   [.clipped none identity ⟨0,0,50,50,identity⟩ [.group (some "L1") identity [leaf 0]]]

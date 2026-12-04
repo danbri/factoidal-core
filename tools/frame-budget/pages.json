@@ -33,6 +33,7 @@
       "layoutRenderCallsStart": [0, 5000],
       "layoutRenderCallsStory": [2000, 20000]
     },
+    "reportOnly": ["inputInstructionsMax"],
     "actions": [
       {
         "atMs": 21000,
@@ -144,6 +145,7 @@
       }
     ]
   },
+  {"name": "ident-sound-input", "html": "tools/ios/pages/foafnaut-ident-sound-noconv.html", "points": "402x778", "scale": 3, "frames": 640, "step": 34, "sampleFrames": [], "profileFrames": null, "animatesOnly": ["transform", "opacity"], "start": {"instructionsPerMs": 7000}, "actions": [{"atMs": 21000, "actions": [{"type": "pointer", "id": "touch1", "parameters": {"pointerType": "touch"}, "actions": [{"type": "pointerMove", "x": 100, "y": 400, "origin": "viewport"}, {"type": "pointerDown", "button": 0}]}]}, {"atMs": 21034, "actions": [{"type": "pointer", "id": "touch1", "parameters": {"pointerType": "touch"}, "actions": [{"type": "pointerMove", "x": 160, "y": 400, "origin": "viewport"}]}]}, {"atMs": 21068, "actions": [{"type": "pointer", "id": "touch1", "parameters": {"pointerType": "touch"}, "actions": [{"type": "pointerMove", "x": 220, "y": 420, "origin": "viewport"}]}]}, {"atMs": 21102, "actions": [{"type": "pointer", "id": "touch1", "parameters": {"pointerType": "touch"}, "actions": [{"type": "pointerMove", "x": 300, "y": 400, "origin": "viewport"}]}]}, {"atMs": 21136, "actions": [{"type": "pointer", "id": "touch1", "parameters": {"pointerType": "touch"}, "actions": [{"type": "pointerMove", "x": 300, "y": 400, "origin": "viewport"}, {"type": "pointerUp", "button": 0}]}]}]},
   {"name": "many-svg", "html": "tools/ios/fixtures/css-many-svg-animations.html", "points": "402x778", "scale": 3, "frames": 60, "step": 17, "sampleFrames": [30], "profileFrames": null, "animatesOnly": ["transform", "opacity"], "layoutWindows": {"layoutsSteady": [200, 1020]}},
   {"name": "many-html", "html": "tools/ios/fixtures/css-many-html-animations.html", "points": "402x778", "scale": 3, "frames": 60, "step": 17, "sampleFrames": [30], "profileFrames": null, "firstTurn": true, "animatesOnly": ["transform", "opacity"], "layoutWindows": {"layoutsSteady": [200, 1020]}},
   {"name": "click-svg", "html": "tools/ios/fixtures/css-click-transition-svg.html", "points": "402x778", "scale": 3, "frames": 120, "step": 17, "sampleFrames": [66], "profileFrames": [62, 70], "animatesOnly": ["transform", "opacity"], "quietFrom": 200, "layoutWindows": {"layoutsBeforeClick": [200, 1000], "layoutsTransition": [1000, 1400], "layoutsAfter": [1400, 2040]}, "actions": [{"atMs": 1000, "actions": [{"type": "pointer", "id": "mouse1", "parameters": {"pointerType": "mouse"}, "actions": [{"type": "pointerMove", "x": 80, "y": 150, "origin": "viewport"}, {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}]}]}]},

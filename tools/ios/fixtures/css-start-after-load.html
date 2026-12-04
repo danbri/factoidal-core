@@ -1,0 +1,42 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>CSS animations that a timer starts after load</title>
+<!-- At 100 ms a timer sets the class `go` on the SVG. That starts two CSS animations of
+`transform`: `.a` after a delay of 300 ms with no backwards fill, `.b` at once. `.c` runs from load,
+as the ident pages have animations when their story starts. The style change is
+made by the measure of the presentation turn that runs the timer, so after that turn each animation
+waits for its play task (held at the hold time 0), has acts for no script object, and has not had
+its events looked for. No script holds them and none listens for their events.
+
+With `HOLD = true` (tools/ios/test_compositor_wait.py changes that text) the timer also takes the
+animation of `.a` from `getAnimations()` and changes its rate in the same task: a script holds it.
+
+Checked by tools/ios/test_compositor_wait.py: without HOLD the frames after the timer turn take
+their values from the compositor snapshot (`Page.Host.rendersComposited`), with the rest value of
+`.a` before its start (`Part.beforeStart`), so no frame lays the page out again until 1,500 ms;
+with HOLD the frame after the timer turn takes its values from the request. -->
+<style>
+html,body{margin:0;background:#f4efe6}
+svg{display:block;width:100%;height:auto}
+.go .a{animation:slide 2s linear 300ms}
+.go .b{animation:slide 2s linear}
+.c{animation:slide 4s linear infinite}
+@keyframes slide{from{transform:translate(0px,0px)}to{transform:translate(200px,0px)}}
+</style></head><body>
+<svg id="s" viewBox="0 0 400 200" xmlns="http://www.w3.org/2000/svg">
+<rect class="a" x="40" y="20" width="80" height="60" rx="8" fill="#3fa35b"/>
+<rect class="c" x="240" y="70" width="40" height="40" fill="#3f6fc0"/>
+<rect class="b" x="40" y="120" width="80" height="60" rx="8" fill="#c0583f"/>
+</svg>
+<script>
+var HOLD = false;
+setTimeout(function () {
+  var s = document.getElementById('s');
+  s.setAttribute('class', 'go');
+  if (HOLD) {
+    var a = s.querySelector('.a').getAnimations()[0];
+    a.playbackRate = 2;
+    console.log('HELD ' + a.playState);
+  }
+}, 100);
+</script>
+</body></html>

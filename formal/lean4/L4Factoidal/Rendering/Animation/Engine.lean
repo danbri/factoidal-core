@@ -339,12 +339,20 @@ def isCssTransition : Origin → Bool
 a name with a `@keyframes` rule and no animation yet starts one (playing, paused when
 `animation-play-state` says so); an animation whose name left the list, or whose element
 left the document, is cancelled; one that stays takes the current timing and keyframes
-and follows `animation-play-state`. -/
+and follows `animation-play-state`.
+
+The `@keyframes` rules are those of the state (`withSheet`). A name that they do not have makes
+the state read the sheets again first: a style change of some elements (`styleChangeOn`) does
+not read them, and the state of a page that had no animation and no animation declaration at
+its first style change has never read them (the host makes no style change then:
+`Page.Host.measureNow`). Until 2026-12-04 such a page started no CSS animation after a later
+`class` or `style` write (https://github.com/danbri/factoidal-core/issues/1400). -/
 def updateAnimations (s : State) (ac : Access) (e : Nat) : State := Id.run do
   let specs := if ac.connected e then Css.animations (ac.decls e) else []
   let mut s := s
   let mut free := owned s e isCssAnimation
   for spec in specs do
+    if (s.rules.lookup spec.name).isNone then s := withSheet s (ac.sheet ())
     let rule := s.rules.reverse.lookup spec.name
     let existing := free.find? fun i => match s.anims[i]? with
       | some a => a.origin == .cssAnimation spec.name
@@ -860,7 +868,12 @@ structure PropPart where
   /-- The computed style without animations; none for a property the engine does not
   compute (not animated). -/
   base : Option Value
-  pks : List Effect.PK
+  /-- The keyframes with their computed values, made when a value of the part is first needed
+  (`stackAt` at a time when the effect gives a value). A rest value needs only `base`: before
+  the thunk, a part before its start computed every keyframe of its properties (on the ident page
+  at the first layout of the story, 158 animations, 552 keyframe values, 363 M instructions of a
+  564 M render call; frame budget `ident-sound-layout instructionsLayoutRender`). -/
+  pks : Thunk (List Effect.PK)
   deriving Inhabited
 
 /-- From which timeline time the progress of a part's effect stops changing, and that progress:
@@ -955,7 +968,7 @@ def snapshot (s : State) (ac : Access) (keep : Nat → Bool := fun _ => true) : 
           (ac.compute e property text).map fun t => withCurrentColor ac e property (Value.parse t)
         some { property, kind := kindOf property,
                base := (ac.base e property).map fun t => withCurrentColor ac e property (Value.parse t),
-               pks := Effect.propertyKeyframes eff.keyframes eff.composite property compute eff.neutralEasing }
+               pks := Thunk.mk fun _ => Effect.propertyKeyframes eff.keyframes eff.composite property compute eff.neutralEasing }
       pure { node := e, timing := eff.timing, player := keyPlayer s a, timeline := a.timeline,
              transition := isCssTransition a.origin, animates := names.any animatable, props } }
 
@@ -1021,13 +1034,19 @@ theorem Part.progressNow_eq (pt : Part) (now : Int) : pt.progressNow now = pt.pr
   · rfl
 
 /-- The part is before the start of its active interval at timeline time `now`: a part on the
-timeline at rate 1, with a start time, no hold, and a local time below its delay. Says: only
-that; a part for which it holds and that gives no value (`progressNow` none) has a delay and no
-backwards fill. -/
+timeline at rate 1 whose current time (`Player.currentTime`: its hold time when it has one, else
+from its start time) is below its delay. A part whose play task waits has the hold time 0 and no
+start time (`Player.play`). Says: only that; a part for which it holds and that gives no value
+(`progressNow` none) has a delay and no backwards fill.
+
+Until 2026-12-04 it asked for a start time and no hold. A part whose play task waited then had no
+rest value, and had one from the frame that resolved the task: the render laid the page out in
+that frame (`valueStart:transform`; on the ident page the frames after the story started,
+`tools/ios/test_turn_full.py` ticks 4 and 8). -/
 def Part.beforeStart (pt : Part) (now : Int) : Bool :=
-  pt.timeline && pt.player.holdTime.isNone && pt.player.rate == one &&
-    (match pt.player.startTime with
-     | some st => decide (now - st < pt.timing.delay)
+  pt.timeline && pt.player.rate == one &&
+    (match pt.player.currentTime (some now) with
+     | some ct => decide (ct < pt.timing.delay)
      | none => false)
 
 /-- The effect stacks at timeline time `now`: for each element and property, in the order
@@ -1064,7 +1083,7 @@ def stackAt (snap : Snapshot) (now : Int) (rests : Bool := false) :
         | none =>
           let some b := pr.base | continue
           pure b
-      match Effect.valueOfPks pr.pks pr.kind p underlying with
+      match Effect.valueOfPks pr.pks.get pr.kind p underlying with
       | some v =>
         if !stack.contains (e, pr.property) then keys := keys.push (e, pr.property)
         stack := stack.insert (e, pr.property) (v, pt.transition, false)
@@ -1290,6 +1309,21 @@ private def sTwo : State := styleChange {} acTwo
 #guard overrides (styleChangeOn sTwo acOne (· == 6) []) acOne == [{ node := 5, property := "width", value := "15px" }]
 -- a style change of no element changes nothing
 #guard (styleChangeOn sTwo acTwo (fun _ => false) []).anims.size == sTwo.anims.size
+-- issue 1400: the state of a page that had no animation and no declaration at its first style
+-- change has read no `@keyframes` rule (the host made no style change). A style change of the
+-- one element that now names an animation (a `class` or `style` write: the host's partial path,
+-- `styleChangeOn`) reads the sheets and starts it, as the whole style change does
+private def acLate : Access := acOf [(5, [("width", "50px")])]
+  [(5, [("animation-name", "a1"), ("animation-duration", "100s"), ("animation-delay", "-50s"),
+        ("animation-timing-function", "linear")])]
+  "@keyframes a1 {from {width:10px;}to {width:20px;}}"
+#guard ({} : State).rules.isEmpty
+#guard (styleChangeOn {} acLate (· == 5) [5]).anims.size == 1
+#guard overrides (styleChangeOn {} acLate (· == 5) [5]) acLate == [{ node := 5, property := "width", value := "15px" }]
+#guard overrides (styleChangeOn {} acLate (· == 5) [5]) acLate == overrides (styleChange {} acLate) acLate
+-- a name that no `@keyframes` rule of the sheets has starts nothing
+#guard (styleChangeOn {} (acOf [(5, [("width", "50px")])] [(5, [("animation-name", "none1"), ("animation-duration", "1s")])]
+  "@keyframes a1 {to {width:20px;}}") (· == 5) [5]).anims.size == 0
 
 -- a neutral `from` keyframe takes the underlying value and the element's timing function
 private def acN : Access := acOf [(5, [("width", "50px")])]
@@ -1514,6 +1548,12 @@ private def snapS : Compositor.Snapshot := Compositor.snapshot (tick (styleChang
 #guard (Compositor.valuesAt snapS (Fix.ofInt 100)).isEmpty
 #guard (Compositor.stackAt snapS (Fix.ofInt 100) true).map (fun (n, p, _, _, r) => (n, p, r)) == [(4, "transform", true)]
 #guard (Compositor.stackAt snapS (Fix.ofInt 700) true).map (fun (n, p, _, _, r) => (n, p, r)) == [(4, "transform", false)]
+-- the same animation while its play task waits (no `tick` since the style change): held at the
+-- hold time 0, before its start at every time, so the same rest value at its place
+private def snapP : Compositor.Snapshot := Compositor.snapshot (styleChange {} acS) acS
+#guard snapP.parts.all fun pt => pt.player.startTime.isNone && pt.player.holdTime == some 0
+#guard (Compositor.stackAt snapP (Fix.ofInt 100) true).map (fun (n, p, _, _, r) => (n, p, r)) == [(4, "transform", true)]
+#guard (Compositor.stackAt snapP (Fix.ofInt 900) true).map (fun (n, p, _, _, r) => (n, p, r)) == [(4, "transform", true)]
 -- fill both (`acF`, a delay of 500 ms): the backwards fill gives a value in the delay, so no rest value
 #guard (Compositor.stackAt (Compositor.snapshot (tick (styleChange {} acF)) acF) (Fix.ofInt 100) true).all
   fun (_, _, _, _, r) => !r

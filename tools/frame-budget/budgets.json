@@ -192,12 +192,6 @@
         "xfail": "https://github.com/danbri/factoidal-core/issues/1381",
         "finding": "9.12"
       },
-      "inputInstructionsMax": {
-        "max": 7160,
-        "target": null,
-        "xfail": null,
-        "finding": "9.12"
-      },
       "layoutRenderCallsStart": {
         "max": 66,
         "target": 0,
@@ -239,6 +233,14 @@
         "target": null,
         "xfail": null,
         "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 (trap 24): shown, wide margin (+25%); fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 15,565,948. Counts the frees of unshared objects too, so it is not a count of shared values only."
+      }
+    },
+    "ident-sound-input": {
+      "inputInstructionsMax": {
+        "max": 1225,
+        "target": null,
+        "xfail": null,
+        "finding": "9.12. Gated on this page: the run with no dangerouslyPermitAudio. The page waits at its start screen for a tap, so each input call runs only the handlers of the drag; 3 runs of os6 gave the same count for each input (942, 239, 239, 239, 1,166), and 3 runs of os8 the same maximum (1,166). The run with sound (page ident-sound, reportOnly) is reported and not gated: there an input call also runs the audio event tasks that the real-time audio task queued (WebAudioRun.before, Api.takeWakeups), and their number follows the wall clock (the null sink takes samples at the sample rate) while the replay's script clock runs at a rate that depends on the load (os6, 3 runs: 6,875, 6,774 and 6,875 with 20, 16 and 20 tasks in input 4; gate runs of os5 and os6: 7,055 to 7,295)."
       }
     },
     "many-svg": {

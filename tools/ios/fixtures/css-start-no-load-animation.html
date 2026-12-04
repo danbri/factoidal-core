@@ -1,0 +1,49 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>CSS animations that a style change starts on a page with none at load</title>
+<!-- The page has no CSS animation at load. At 100 ms a timer makes a style change that starts two
+CSS animations of `transform` (`.a` after a delay of 300 ms, `.b` at once). `WRITE` selects the
+change (tools/ios/test_compositor_wait.py changes that text):
+  'ancestor'  the class `go` on the SVG (rules `.go .a`, `.go .b`)
+  'self'      the class `go` on each rect (rules `.a.go`, `.b.go`)
+  'inline'    the inline style `animation` on each rect
+A browser starts both animations in each case (CSS Animations Level 1: an animation starts when a
+style change gives an element a computed `animation-name` that names a @keyframes rule).
+
+Checked by tools/ios/test_compositor_wait.py, cases "start (WRITE)" and "no layout (WRITE)": op
+`compositorValues` with `anims: true` lists 2 live animations after the timer turn, a value
+moves, and no frame after the timer turn lays the page out. Until 2026-12-04 the list was empty
+and the host got no further turn (https://github.com/danbri/factoidal-core/issues/1400: the
+animation state had never read the `@keyframes` rules, and the partial style change of a `class`
+or `style` write does not read them). The same change on a page that has an animation at load
+(tools/ios/fixtures/css-start-after-load.html) started both before the fix too. -->
+<style>
+html,body{margin:0;background:#f4efe6}
+svg{display:block;width:100%;height:auto}
+.go .a{animation:slide 2s linear 300ms}
+.go .b{animation:slide 2s linear}
+.a.go{animation:slide 2s linear 300ms}
+.b.go{animation:slide 2s linear}
+@keyframes slide{from{transform:translate(0px,0px)}to{transform:translate(200px,0px)}}
+</style></head><body>
+<svg id="s" viewBox="0 0 400 200" xmlns="http://www.w3.org/2000/svg">
+<rect class="a" x="40" y="20" width="80" height="60" rx="8" fill="#3fa35b"/>
+<rect class="b" x="40" y="120" width="80" height="60" rx="8" fill="#c0583f"/>
+</svg>
+<script>
+var WRITE = 'ancestor';
+setTimeout(function () {
+  var s = document.getElementById('s');
+  var a = s.querySelector('.a'), b = s.querySelector('.b');
+  if (WRITE === 'ancestor') {
+    s.setAttribute('class', 'go');
+  } else if (WRITE === 'self') {
+    a.setAttribute('class', 'a go');
+    b.setAttribute('class', 'b go');
+  } else {
+    a.setAttribute('style', 'animation:slide 2s linear 300ms');
+    b.setAttribute('style', 'animation:slide 2s linear');
+  }
+  console.log('WROTE ' + WRITE);
+}, 100);
+</script>
+</body></html>
