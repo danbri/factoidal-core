@@ -518,6 +518,60 @@ Tests:
   `unpaintableSlot:groupOpacityUnsupported`.
 - WPT: the four directories, no subtest lost.
 
+Stage 1b as built (branch `wip/1391-html-paint-slots`, 2026-12-04). Differences from the text above,
+each with its reason:
+
+- The slot frame is not recorded by the layout (`Result.slotFrames` is not added). `WebPaint.htmlFrames`
+  reads it after the layout from the scene and the boxes: the transform above the group with the
+  reserved id (`slotGroupsIn`, a work-list loop) and the first laid box of the node (the border box).
+  Reason: no change to the result of every layout function and to their theorems. Cost: a group under a
+  transform other than a positive scale and a translation cannot be read back from the boxes, which are
+  bounds; it is refused (`transformedAncestor`).
+- Formal changes: `Layout.slotGroupId` (in `Fragment.lean`); `Result.transformed` takes
+  `(id : Option String := none)` (theorems `transformed_flow` and `transformed_sources` take the id; new
+  theorem `transformed_id`: the boxes, runs, pending boxes, height and floats do not depend on the id);
+  `PositionStyle.slotGroup`; `Layout.transformGroupId`; `transformInlineBorderBox` and
+  `transformBlockResult` take the node. An empty fragment with an id still gets its group (the frame
+  needs it).
+- `htmlTransformSlots` and `htmlPaintable` are `WebDocument.htmlSlotStyles` and
+  `WebPaint.htmlSlotRefusal`. `prepare` does not make HTML targets; `htmlFrames` does. Refusals added to
+  section 5.2: `noSlotGroup` (a box but no group), `transformedAncestor` (above), `noSlotBox` (a group but
+  no box), `unsupportedValue` (another token in the value), and from stage 1a the others.
+- Values: the compositor gives `px`, number and angle values as matrices (as for SVG), and a value with
+  `%` as steps (`Slots.steps`, `WebDocument.htmlTransformSteps`), resolved against the box of the frame.
+  `em`, `vw` and `var()` in keyframes reach the frame as `px` (the animation engine computes them), so
+  they are slots (fixture `html-slot-em.html`). `calc()` is refused (`unresolvedLength`, fixture
+  `html-slot-refuse-calc.html`). `%` is a slot only on composited frames (the request with
+  `timelineMs`); a frame whose values come from the request keeps the matrix rule of SVG.
+- Question 2 of section 7 is in: on the layout path an HTML element with a current `transform`
+  animation and the value `none` gets the identity step list.
+- Mapped boxes are computed in each slot frame (`WebPaint.mapBoxes`, in the render entry), not on
+  demand: the scroll extent needs them in each frame. The hit test (`WebHit`) is not changed; it gets the
+  mapped boxes. `keptExtentWithoutSlots` is not kept: the extent is a `Thunk` over all mapped boxes.
+  Cost on `many-html`: 23.3 M instructions for each call (`htmlBoxMatrices` 15.6 M, `mapBoxes` 7.7 M).
+- Layers (stage 3 not started): `WebLayerCount.index` does not make layers for HTML targets, and a frame
+  with layers and an HTML slot target adds the fallback reason `html-slot` (`WebLayers.frameOf`). A page
+  whose only targets are HTML slots keeps the outcome `no-layers`.
+- The request field `"htmlPaintSlots":false` (in `layoutFields`) gives the layout path. Default: on.
+
+Checks (Linux, library sha256 `5d37b0d8…4e7d`; load 2.2 to 4.0):
+
+- Picture compare, `python3 tools/ios/test_html_paint_slots.py --lib LIB`: `many-html` frames 30 and 40
+  and the slot fixtures: 0 pixels differ. `click-html` frame 66: 7 pixels differ, largest 18 levels, all on
+  the edge of the moving circle (share over 16 levels 0.000%, longest row 1 px; the gate rule passes).
+  Likely cause, not proved: the layout path reads the transition value as text, rounded to six
+  significant digits (`Value.toTextPrecise`), the slot path uses the numbers; a shift of less than
+  0.001 px moves a coverage sample at an edge. Each refusal fixture: 0 pixels differ, reason named.
+- Frame budget: `many-html` `layoutsSteady` 48 to 0; one steady render call 2,888.2 M to 505.8 M (main
+  thread 492.1 M, worker tasks 13.7 M): JSON parse 58.9 M, `stackAt` 306.6 M, rest of the composited
+  frame 38.0 M, style, box layout and layout entry 0, slot paint (`state`, `patch`) 14.0 M, scene 21.3 M,
+  tile table 6.7 M, scene write 10.2 M, rest of `plainArtifact` 16.2 M, rest of the call 19.9 M (of it the
+  mapped boxes, 23.3 M with their matrices, partly counted under other rows). `click-html`
+  `layoutsTransition` 19 to 2 (`documentChanged` 1, `valueEnd:opacity` 1): the 17 layouts of the
+  transition were for the `transform` value; the `opacity` item gave no layout (its key text does not
+  change in the transition), so the expectation above (about 19) was wrong. One transition render call
+  13.5 M to 8.6 M (tile table 4.6 M).
+
 ### Stage 1c: layout reads and hits during an HTML slot animation
 
 - Files: `formal/lean4/L4Factoidal/WasmVM/Hosts/Page.lean:1873` (`paintKeptOps`), `:1944`

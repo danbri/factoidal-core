@@ -59,8 +59,11 @@ CASES = [
      "expect": "unpaintableSlot:scrollContainerAncestor"},
     {"name": "refuse-3d", "html": FIX + "html-slot-refuse-3d.html", "frames": 21, "compare": [20],
      "expect": "unpaintableSlot:transform3d"},
-    {"name": "refuse-em", "html": FIX + "html-slot-refuse-em.html", "frames": 21, "compare": [20],
+    {"name": "refuse-calc", "html": FIX + "html-slot-refuse-calc.html", "frames": 21, "compare": [20],
      "expect": "unpaintableSlot:unresolvedLength"},
+    # `em` in keyframes arrives in the frame as px: a slot, not a refusal
+    {"name": "em-slot", "html": FIX + "html-slot-em.html", "frames": 21, "compare": [20],
+     "expect": "slot", "steady": 4},
     {"name": "refuse-transformed-ancestor", "html": FIX + "html-slot-refuse-transformed-ancestor.html",
      "frames": 21, "compare": [20], "expect": "unpaintableSlot:transformedAncestor"},
 ]

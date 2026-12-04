@@ -259,10 +259,16 @@
     },
     "many-html": {
       "layoutsSteady": {
-        "max": 51,
+        "max": 0,
         "target": 0,
-        "xfail": "https://github.com/danbri/factoidal-core/issues/1391",
-        "finding": "generality"
+        "xfail": null,
+        "finding": "generality; HTML paint slots, stage 1b (record docs/designissues/2026-12-04-html-paint-slots.md): 48 to 0, issue https://github.com/danbri/factoidal-core/issues/1391"
+      },
+      "instructionsPerRenderCall": {
+        "max": 600000000,
+        "target": null,
+        "xfail": null,
+        "finding": "HTML paint slots, stage 1b (record docs/designissues/2026-12-04-html-paint-slots.md section 6): fitted on many-svg, not on this page: 1.25 times the 480.9 M of one steady render call of many-svg (record section 1.4); 2,888.2 M on this page before stage 1b"
       },
       "turnsPerFrame": {
         "max": 0.06,

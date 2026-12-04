@@ -1,0 +1,12 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>HTML transform slot refused: calc() length</title>
+<!-- Refusal `unresolvedLength` of the HTML paint slots (docs/designissues/2026-12-04-html-paint-slots.md,
+section 5.2): an animated `transform` with `calc()` of a percentage and a length. The layout path draws
+it, as before. (`em`, `vw` and `var()` in keyframes arrive in the frame as px, so they are slots.) -->
+<style>
+html,body{margin:0;background:#f4efe6}
+.m{margin:60px;width:120px;height:80px;background:#2f6db5;animation:nudge 1s linear infinite alternate}
+@keyframes nudge{from{transform:translate(calc(0% + 0px),0px)}to{transform:translate(calc(10% + 20px),20px)}}
+</style></head><body>
+<div class="m"></div>
+</body></html>

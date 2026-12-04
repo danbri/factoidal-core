@@ -536,6 +536,15 @@ older page file with no sound at load, and their frame rates were read as "with 
     03:50, which changed no pixel). Before a compare of two paths, compare their animated values at the
     same tick (`compositorValues` against the turn's `animated`); compare pictures only at frames where
     the values are equal, or where nothing moves.
+27. `tools/frame-budget.py measure` without `--ir` leaves the four `engine` checks (`literalParseSites`,
+    `coreConversions`, `floatLiteralsParse`, `floatLiteralsSlowCase`) "not run", and the gate count is then
+    not comparable with a count made with `--ir`. On 2026-12-04 (HTML paint slots, stage 1b) a 50-minute
+    `measure --instructions` without `--ir` gave "85 pass, 16 xfail, 4 not run" against "85 pass, 19 xfail"
+    of the run before; the counts agreed only after the engine checks were measured. Measure them alone
+    (about 10 s) and put them in the same file:
+    `python3 tools/frame-budget.py measure --lib LIB --pages EMPTY.json --ir labs/demos/foafnaut/.build/web-render/ir --out IR.json`
+    (`EMPTY.json` holds `[]`), copy its `engine` object into the measure file, then run `gate --measured`.
+    Or pass `--ir` to the long measure. Check: the `checks:` line of the gate says `0 not run`.
 
 ## Not measured or not built yet
 

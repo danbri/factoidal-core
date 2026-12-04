@@ -1,0 +1,13 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>HTML transform paint slot with an em length</title>
+<!-- HTML paint slots (docs/designissues/2026-12-04-html-paint-slots.md, stage 1b): `em` lengths in
+the keyframes of a `transform` animation reach the frame as px (the animation engine computes them),
+so the element is a slot. The picture must equal that of the layout path
+(tools/ios/test_html_paint_slots.py). -->
+<style>
+html,body{margin:0;background:#f4efe6}
+.m{margin:60px;width:120px;height:80px;font-size:20px;background:#2f6db5;animation:nudge 1s linear infinite alternate}
+@keyframes nudge{from{transform:translate(0em,0px)}to{transform:translate(2em,20px)}}
+</style></head><body>
+<div class="m"></div>
+</body></html>
