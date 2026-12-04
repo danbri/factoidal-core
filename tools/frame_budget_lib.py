@@ -724,7 +724,12 @@ def instruction_metrics(lib_path, recording, page, info, patterns, workdir):
         notrun["instructionsPerPresentationTurn"] = "the page needs no presentation turn"
     return metrics, notrun
 
-DEFAULT_CALLS_WATCH = ["lean_nat_big_mod", "lean_float_to_string"]
+# lean_mark_mt: a value made shared between threads (a forced Thunk.mk, a value set into a
+# persistent IO.Ref, a task result): each later increment and decrement of every object in it is a
+# locked operation. Lean 4.33 does those inline (no lean_inc_ref_cold), so callgrind counts each as
+# one instruction and only the marks can be counted; CPU time shows the rest.
+# lean_dec_ref_cold: a decrement of a shared object, AND the free of an unshared one (count 1).
+DEFAULT_CALLS_WATCH = ["lean_nat_big_mod", "lean_float_to_string", "lean_mark_mt", "lean_dec_ref_cold"]
 
 
 def call_counts(dump_text, names):
@@ -834,7 +839,8 @@ def layout_render_metrics(lib_path, recording, page, calls_watch, workdir, timeo
     return metrics, {}, {k: detail.get(k) for k in ("animationTime", "layoutWhy")}
 
 
-DEFAULT_FIRST_TURN_CALLS_WATCH = ["lean_int_big_mod", "lp_l4factoidal_L4Factoidal_Rendering_CssValues_expandF"]
+DEFAULT_FIRST_TURN_CALLS_WATCH = ["lean_int_big_mod", "lp_l4factoidal_L4Factoidal_Rendering_CssValues_expandF",
+                                  "lean_mark_mt", "lean_dec_ref_cold"]
 
 
 def first_turn_metrics(lib_path, recording, calls_watch, workdir, timeout=3600):

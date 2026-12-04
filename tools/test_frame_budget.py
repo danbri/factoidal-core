@@ -367,6 +367,29 @@ def _():
     assert metrics == {"instructionsFirstTurn": 217, "firstTurnCalls.lean_nat_big_mod": 7}, metrics
 
 
+@case("watch lists: lean_mark_mt (gated) and lean_dec_ref_cold (shown) in calls.* and firstTurnCalls.*")
+def _():
+    import json
+    from pathlib import Path
+    for names in (fb.DEFAULT_CALLS_WATCH, fb.DEFAULT_FIRST_TURN_CALLS_WATCH):
+        assert "lean_mark_mt" in names and "lean_dec_ref_cold" in names, names
+    budgets = json.loads((Path(__file__).parent / "frame-budget" / "budgets.json").read_text())
+    for key in ("callsWatch", "firstTurnCallsWatch"):
+        assert "lean_mark_mt" in budgets[key] and "lean_dec_ref_cold" in budgets[key], budgets[key]
+    seen = 0
+    for page, metrics in budgets["pages"].items():
+        for name, row in metrics.items():
+            if name.endswith(".lean_mark_mt"):
+                seen += 1
+                assert row["target"] == 0 and row["max"] is not None, (page, row)
+                assert "fitted on these pages" in row["finding"], (page, row)
+            if name.endswith(".lean_dec_ref_cold"):
+                assert row["target"] is None and "frees of unshared objects" in row["finding"], (page, row)
+    assert seen >= 5, seen
+    assert fb.unit_of("calls.lean_mark_mt") == "calls"
+    assert fb.unit_of("firstTurnCalls.lean_dec_ref_cold") == "calls"
+
+
 # ---------------------------------------------------------------------------------------------
 # The static counts
 # ---------------------------------------------------------------------------------------------

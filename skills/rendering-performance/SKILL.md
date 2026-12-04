@@ -136,6 +136,7 @@ python3 tools/ios/replay-frame-loop.py --lib LIB --html PAGE --points 402x778 --
 | Instructions of 8 render calls | `tools/ios/perf/callgrind-render.sh LIB REC 205 215 8 OUTDIR`, then `callgrind_annotate --inclusive=yes OUTDIR/callgrind.out.1` | which function holds the cost; read the first 30 lines every time |
 | Phases of a render call | `python3 tools/ios/perf/render-phases.py OUTDIR/callgrind.out.1 8` (after the row above) | which phase holds the cost: animation values, values into the display tree, scene from the tree, tile lists, scene write, request and reply. The rows add up to the total; a row of 0 means a function was renamed |
 | Runtime functions in the profile | in that output: `lean_cstr_to_nat`, `lean::mpz`, `l_Float_ofScientific`, `lean_byte_array_push`, `lean_dec_ref_cold`, `toTextPrecise` | number conversions through the big-number code, bytes pushed one at a time, text round trips; each above 1% to 2% is a finding |
+| Values made shared, and calls in the first turn | `python3 tools/frame-budget.py gate --lib LIB --ir DIR --instructions`: metrics `calls.lean_mark_mt`, `calls.lean_dec_ref_cold` (pages with `layoutRender`), `firstTurnCalls.lean_mark_mt`, `firstTurnCalls.lean_dec_ref_cold`, `firstTurnCalls.lean_int_big_mod`, `firstTurnCalls.…CssValues_expandF` and `instructionsFirstTurn` (pages with `firstTurn`, driver `tools/ios/perf/callgrind-gates.sh`) | a new forced `Thunk.mk`, task result or shared `IO.Ref` value read in a loop (trap 24); big-integer `%` in a script; shorthand expansion again in each cascade; a slower first second of a page |
 | Number conversions and literals through Lean core | `python3 tools/lean-literal-parse-audit.py --conversions --count labs/demos/foafnaut/.build/web-render/ir` (also with no mode, and `--float-literals`) | a render module without `import L4Factoidal.Prim.FloatOfNat`; a `Float` literal parsed in a loop. The target for frame-path modules is 0 |
 | Same pixels before and after | `replay-frame-loop.py --replay REC --out DIR` with both libraries, then `--compare DIR1 DIR2` | a speed change that changes the picture |
 | Tests and pages | `python3 tools/foafnaut-ab.py gate BASE BRANCH` ([`foafnaut`](../foafnaut/SKILL.md), "A/B gate") | lost reftests, changed real pages |
@@ -469,8 +470,17 @@ older page file with no sound at load, and their frame rates were read as "with 
       have read 0 on every page. Three agent briefs carried it for about 20 minutes; one agent
       found it with `nm` on the library. Rule: before a check names a runtime function, find the
       function in the header and in the built library (`nm LIB | grep NAME`).
+    - Gate: `python3 tools/frame-budget.py gate --lib LIB --ir DIR --instructions` checks
+      `calls.lean_mark_mt` (one render call with a new layout, pages with `layoutRender`) and
+      `firstTurnCalls.lean_mark_mt` (the first presentation turn, pages with `firstTurn`) against
+      `tools/frame-budget/budgets.json` (measured + 2%); `calls.lean_dec_ref_cold` and
+      `firstTurnCalls.lean_dec_ref_cold` have a wide margin, because a free of an unshared object
+      counts too. CPU time is still the only measure of the locked increments.
     - A value that a loop reads at each step does not come from a forced `Thunk.mk`. Use `Thunk.pure`,
-      or compute the value when its owner is built.
+      or compute the value when its owner is built. Measured case (issue 1398, ExpandMemo, commit
+      3f8148857): a `Thunk.mk` for each declaration of a kept rule, forced at the first cascade,
+      marked 59 more values in turn 2 of the app page (`lean_mark_mt` 2,317 to 2,376 calls); the turn
+      still went from 259 to 189 ms CPU (median of 7) because each value is read a few times only.
     - Before a brief for speed work on a part of the engine, read the tracking issue of that part for
       repairs that are measured and not on `main`. Land those first (rule 6).
 

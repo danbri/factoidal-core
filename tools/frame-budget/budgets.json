@@ -10,7 +10,15 @@
   ],
   "callsWatch": [
     "lean_nat_big_mod",
-    "lean_float_to_string"
+    "lean_float_to_string",
+    "lean_mark_mt",
+    "lean_dec_ref_cold"
+  ],
+  "firstTurnCallsWatch": [
+    "lean_int_big_mod",
+    "lp_l4factoidal_L4Factoidal_Rendering_CssValues_expandF",
+    "lean_mark_mt",
+    "lean_dec_ref_cold"
   ],
   "pages": {
     "ident-cut-paper": {
@@ -201,6 +209,36 @@
         "target": 0,
         "xfail": null,
         "finding": "9.12"
+      },
+      "instructionsFirstTurn": {
+        "max": 8807647184,
+        "target": null,
+        "xfail": null,
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 step 2: script turn 1 on thread 1 (callgrind always gives the slow start of the page: clock 91); fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 8,388,235,413 + 5% (library of build 13: ident-sound 8,855,976,029, many-html 6,560,804,161)."
+      },
+      "firstTurnCalls.lean_int_big_mod": {
+        "max": 100,
+        "target": 0,
+        "xfail": null,
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 step 2: JS `%` and the CSS lower case in UInt64/Float; fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 0 (ident-sound 240,102 on the library of build 13)."
+      },
+      "firstTurnCalls.lp_l4factoidal_L4Factoidal_Rendering_CssValues_expandF": {
+        "max": 569,
+        "target": null,
+        "xfail": null,
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 step 2 (ExpandMemo): fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 517 + 10%."
+      },
+      "firstTurnCalls.lean_mark_mt": {
+        "max": 965,
+        "target": 0,
+        "xfail": null,
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 (gate of trap 24): fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 946 + 2%. Values made shared (forced Thunk.mk, a value read by a task). Target 0 for a value read in a loop."
+      },
+      "firstTurnCalls.lean_dec_ref_cold": {
+        "max": 19457435,
+        "target": null,
+        "xfail": null,
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 (trap 24): shown, wide margin (+25%); fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 15,565,948. Counts the frees of unshared objects too, so it is not a count of shared values only."
       }
     },
     "many-svg": {
@@ -229,6 +267,36 @@
         "target": null,
         "xfail": null,
         "finding": "generality"
+      },
+      "instructionsFirstTurn": {
+        "max": 6112499515,
+        "target": null,
+        "xfail": null,
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 step 2: script turn 1 on thread 1 (callgrind always gives the slow start of the page: clock 91); fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 5,821,428,109 + 5% (library of build 13: ident-sound 8,855,976,029, many-html 6,560,804,161)."
+      },
+      "firstTurnCalls.lean_int_big_mod": {
+        "max": 100,
+        "target": 0,
+        "xfail": null,
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 step 2: JS `%` and the CSS lower case in UInt64/Float; fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 0 (ident-sound 240,102 on the library of build 13)."
+      },
+      "firstTurnCalls.lp_l4factoidal_L4Factoidal_Rendering_CssValues_expandF": {
+        "max": 2206,
+        "target": null,
+        "xfail": null,
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 step 2 (ExpandMemo): fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 2,005 + 10%."
+      },
+      "firstTurnCalls.lean_mark_mt": {
+        "max": 3100,
+        "target": 0,
+        "xfail": null,
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 (gate of trap 24): fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 3,039 + 2%. Values made shared (forced Thunk.mk, a value read by a task). Target 0 for a value read in a loop."
+      },
+      "firstTurnCalls.lean_dec_ref_cold": {
+        "max": 15540098,
+        "target": null,
+        "xfail": null,
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 (trap 24): shown, wide margin (+25%); fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 12,432,078. Counts the frees of unshared objects too, so it is not a count of shared values only."
       }
     },
     "click-svg": {
@@ -503,6 +571,18 @@
         "target": null,
         "xfail": null,
         "finding": "issue https://github.com/danbri/factoidal-core/issues/1395 step 2 (frame path record 9.23): fitted on this page only, Linux, library of 617c5ac97, 2026-12-04; measured 915 with layoutSections (status 14,771 and long 360,545 with the layout as JSON) + 10% + 100"
+      },
+      "calls.lean_mark_mt": {
+        "max": 8,
+        "target": 0,
+        "xfail": null,
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 (gate of trap 24): fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 7 + 2%. Values made shared (forced Thunk.mk, a value read by a task). Target 0 for a value read in a loop."
+      },
+      "calls.lean_dec_ref_cold": {
+        "max": 404763,
+        "target": null,
+        "xfail": null,
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 (trap 24): shown, wide margin (+25%); fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 323,810. Counts the frees of unshared objects too, so it is not a count of shared values only."
       }
     },
     "status-class-change": {
@@ -523,6 +603,18 @@
         "target": null,
         "xfail": null,
         "finding": "issue https://github.com/danbri/factoidal-core/issues/1395 step 2 (frame path record 9.23): fitted on this page only, Linux, library of 617c5ac97, 2026-12-04; measured 0 with layoutSections (status 14,771 and long 360,545 with the layout as JSON) + 10% + 100"
+      },
+      "calls.lean_mark_mt": {
+        "max": 6,
+        "target": 0,
+        "xfail": null,
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 (gate of trap 24): fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 5 + 2%. Values made shared (forced Thunk.mk, a value read by a task). Target 0 for a value read in a loop."
+      },
+      "calls.lean_dec_ref_cold": {
+        "max": 3178628,
+        "target": null,
+        "xfail": null,
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 (trap 24): shown, wide margin (+25%); fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 2,542,902. Counts the frees of unshared objects too, so it is not a count of shared values only."
       }
     },
     "long-text-class-change": {
@@ -543,6 +635,18 @@
         "target": null,
         "xfail": null,
         "finding": "issue https://github.com/danbri/factoidal-core/issues/1395 step 2 (frame path record 9.23): fitted on this page only, Linux, library of 617c5ac97, 2026-12-04; measured 0 with layoutSections (status 14,771 and long 360,545 with the layout as JSON) + 10% + 100"
+      },
+      "calls.lean_mark_mt": {
+        "max": 5,
+        "target": 0,
+        "xfail": null,
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 (gate of trap 24): fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 4 + 2%. Values made shared (forced Thunk.mk, a value read by a task). Target 0 for a value read in a loop."
+      },
+      "calls.lean_dec_ref_cold": {
+        "max": 4121507,
+        "target": null,
+        "xfail": null,
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 (trap 24): shown, wide margin (+25%); fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 3,297,205. Counts the frees of unshared objects too, so it is not a count of shared values only."
       }
     }
   },
