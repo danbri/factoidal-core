@@ -87,8 +87,12 @@
 @end
 
 int main(int argc, char *argv[]) {
+#ifdef BUBBLEPOP_VIEW_PROBE
     // Before the engine allocates: mimalloc's regions get their own tag (BubblePopMemory.h).
+    // Only the view probe links the engine and mimalloc (mi_option_set); the plain UIKit probe
+    // of build-probe.sh has neither, so the call has the guard of its import.
     BubblePopTagMimallocMemory();
+#endif
     @autoreleasepool {
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(ProbeAppDelegate.class));
     }
