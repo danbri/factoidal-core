@@ -426,6 +426,15 @@ older page file with no sound at load, and their frame rates were read as "with 
     gate result decides a default, read the page name of the gate and the page name of the app from their
     files and compare them. A rule with numbers fitted on one page (the 32 px row) says so, and is run on
     pages with other shapes (long straight edges, text, boxes) before it is called a pass.
+    Second case, 2026-12-04: the opacity-slot branch (os3 to os9) was accepted for phone build 14 with
+    the picture gate on the page of the app only, and with the frame budget of its own branch. On the
+    merged library, the page set failed on `many-svg` at scale 2 and 3 (a sample in motion that had the
+    exact rule). Three watched-call budgets of `lean_mark_mt` also failed
+    (https://github.com/danbri/factoidal-core/issues/1414, compositor snapshot: a Thunk in a value shared
+    with tasks). Rule: accept a branch that changes the frame path only after these gates pass on its
+    library merged with the current integration branch: the page-set picture gate at scale 2 and at
+    scale 3, and the whole frame budget gate. Cost: the freeze of build 14 came about 4 hours late (a
+    container restart was part of that time).
 21. Before a picture difference is called a defect, find out if the layer moves at that sample time. On
     2026-12-04 the compare at scale 3 failed at 1.5 s on the page of the app with one row of 40 px (limit
     32) at the edge of a dark bar. The page source gave the answer in a few minutes: the bar is a drop
