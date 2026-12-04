@@ -1635,6 +1635,18 @@ except when memory or gpu constrained".
   called a function that the public iOS SDK does not declare and no Linux gate compiles Objective-C; rule
   in `skills/foafnaut-ios/SKILL.md`, trap 16: the host syntax check runs on the Mac when a candidate is
   frozen, before the review prompt.
+- State of phone build 14, 2026-12-04 (record section 9.29): built on the Mac from commit
+  `6530627242461ae82ce21cd9d10f9ad1716726c8`; frozen head of branch `wip/ios-build-14`:
+  `103dd8735ea0f67b1022a19a2a0b2423452164ce` (gate data and skill text only on top of that commit). It
+  is the engine of release 0.42.0. Gates on Linux: picture gate on the 14-page set at scale 2 and at
+  scale 3: 6 pass, 0 fail, 8 pages make no layer; frame budget gate: 104 checks, 85 pass, 0 fail, 19
+  expected failures. Not installed and not measured on the phone: the phone and the Mac were on
+  different networks (`docs/designissues/2026-12-04-ios-delivery-across-networks.md`). Coordinator's
+  errors (rule 14): a worker's test count came from a run before its last edit, and the committed
+  budget file failed that test; the maximum of a check was inside the spread of its measure
+  (https://github.com/danbri/factoidal-core/issues/1404, frame budget count not stable). Rules:
+  `skills/subagent-prompting/SKILL.md`, "A test count in a report comes from a run after the last
+  edit"; a budget maximum is set outside the measured spread of its metric, by the ratchet rule.
 
 Owner, the same message, verbatim: "Are we doing all the lean build caching that we can? Lake etc tooling i
 mean" and "Are devtools helping us with timings?"

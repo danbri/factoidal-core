@@ -168,6 +168,16 @@ buffer once). The engine before https://github.com/danbri/factoidal-core/issues/
 each `AudioBufferSourceNode`) fails it with 255 MB. Shown, not gated: times.
 `python3 tools/foafnaut-ab.py frames BASE BRANCH` compares two commits; `gate` there runs it after `pages`.
 
+A `max` is set outside the spread of its metric. Before you write a new budget for a ratio or a count
+that can move between runs, run `python3 tools/frame-budget.py measure --lib LIB --instructions --out N.json`
+three times (`compare A.json B.json` shows the difference) and set `max` to the highest value plus 5 percent
+(the rule of `ratchet`). A metric that moves more than 5 percent between runs of one library is a defect of
+the measure: file it. A value above `max` is `FAIL` whatever `xfail` says, so an expected-failure mark does
+not clear such a check. Cost: on 2026-12-04 `status-static layersAskedPercent` had `max` 110% while the
+measure gave 107.2% to 112.3% in 8 runs. The gate was red or green by chance for one day, and the freeze of
+phone build 14 stopped on it (https://github.com/danbri/factoidal-core/issues/1404, frame budget count not
+stable).
+
 State on `main`, 2026-12-03 (ident page, library of `main` d18300106): 23 checks, 6 pass, 17 expected
 failures that name https://github.com/danbri/factoidal-core/issues/1381. Add a page to `pages.json` when a
 new kind of content matters (text page, canvas page, scroll). Not done: no build of
