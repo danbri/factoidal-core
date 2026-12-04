@@ -99,6 +99,11 @@ records with at least two steps, the number of seconds whose (max - min) step is
 (UNEVEN_STEP_MS), its share, and the largest (max - min); the text output prints it on the line
 `steps:`. A record without these fields is not counted.
 
+Start line. The app prints one `bubblepopStart` line (BubblePopStartup.h): the time from the
+process start (kernel) to the first frame on the display, by phase, and the stages of the first
+render call. The summary's `start` is that object (None without the line); the text output prints
+it on the lines `start:`.
+
 `--compare OTHER` prints, for each numeric field, the median in FILE, the median in OTHER and
 the ratio OTHER / FILE, and a warning when the records have more than one `scale` (the
 render scale test option, BubblePopRenderScale), more than one `shaderTest`, more than one
@@ -146,6 +151,10 @@ LAYER_PEAKS = ("textureBytesPeak", "compositeOpsMax")
 # An object of counts by fallback reason; the summary's "layers" adds them.
 FALLBACK_REASONS = "fallbackReasons"
 IDLE_KEYS = ("bubblepopIdle", "bubblepopIdleEnded")
+# The start line of the app (BubblePopStartup.h): phases from process start to the first frame.
+START_KEY = "bubblepopStart"
+START_PHASES = ("beforeMain", "mainToPageRead", "pageReadToView", "audioSession", "engineStart",
+                "toFirstDraw", "sessionStart", "firstTurn", "toRenderCall", "renderCall", "toPresented")
 # The limit verdict uses the records that start after this many seconds of the log.
 SETTLE_SECONDS = 3.0
 # A median wait for the drawable above this (ms) means that the GPU or the display sets the rate.
@@ -205,7 +214,7 @@ def read_log(text, min_frames):
     for value in json_lines(text):
         if "bubblepopFrames" in value:
             frames.append(value)
-        elif any(key in value for key in IDLE_KEYS):
+        elif any(key in value for key in IDLE_KEYS) or START_KEY in value:
             idle.append(value)
     loop = any(is_loop(r) for r in frames)
     kept = [r for r in frames if is_kept(r, min_frames) and (is_loop(r) or not loop)]
@@ -338,7 +347,8 @@ def summarise(frames, kept, idle, min_frames):
         "kept": len(kept),
         "fields": numbers,
         "states": states,
-        "idle": idle,
+        "idle": [line for line in idle if START_KEY not in line],
+        "start": next((line[START_KEY] for line in idle if isinstance(line.get(START_KEY), dict)), None),
         "limit": limit_verdict(settled),
         "limitRecords": len(settled),
         "scales": scales,
@@ -482,6 +492,18 @@ def print_summary(name, summary):
         print(line)
     print("%s (medians of %d records after the first %s s)" % (
         summary["limit"], summary["limitRecords"], number_text(SETTLE_SECONDS)))
+    start = summary.get("start")
+    if start:
+        parts = ", ".join("%s %s" % (k, "-" if start.get(k) is None else number_text(start[k]))
+                          for k in START_PHASES if k in start)
+        print("start: %s; total %s ms from %s%s" % (
+            parts, "-" if start.get("totalMs") is None else number_text(start["totalMs"]),
+            start.get("totalFrom", "-"),
+            "; missing %s" % ", ".join(start["missing"]) if start.get("missing") else ""))
+        render = start.get("firstRender")
+        if isinstance(render, dict):
+            print("start: first render %s" % ", ".join("%s %s" % (k, number_text(v))
+                                                       for k, v in render.items() if is_number(v)))
     for line in summary["idle"]:
         print(json.dumps(line, separators=(",", ":")))
 

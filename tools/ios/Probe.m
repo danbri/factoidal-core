@@ -3,6 +3,7 @@
 #ifdef BUBBLEPOP_VIEW_PROBE
 #import "BubblePopView.h"
 #import "BubblePopMemory.h"
+#import "BubblePopStartup.h"
 #endif
 
 @interface ProbeAppDelegate : UIResponder <UIApplicationDelegate>
@@ -40,6 +41,7 @@
     // Which page the app shows: {"bubblepopPage":{"file":"FirstPage.html","bytes":N,"sha256":".."}}.
     // The build prints the same SHA-256 (build-device.sh inputs, build-info.json firstPage). The
     // hash names the file; it is not a security check.
+    BubblePopStartupMark(kStartupPageRead);
     NSData *pageBytes = [NSData dataWithContentsOfURL:page];
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256(pageBytes.bytes, (CC_LONG)pageBytes.length, digest);
@@ -88,6 +90,7 @@
 
 int main(int argc, char *argv[]) {
 #ifdef BUBBLEPOP_VIEW_PROBE
+    BubblePopStartupMark(kStartupMain);
     // Before the engine allocates: mimalloc's regions get their own tag (BubblePopMemory.h).
     // Only the view probe links the engine and mimalloc (mi_option_set); the plain UIKit probe
     // of build-probe.sh has neither, so the call has the guard of its import.
