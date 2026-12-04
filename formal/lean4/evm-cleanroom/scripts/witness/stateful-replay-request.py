@@ -6,6 +6,7 @@ import runpy
 import sys
 from pathlib import Path
 
+wrap = len(sys.argv) > 1 and sys.argv[1] == 'wrap'
 saved = sys.argv[:]
 sys.argv = [str(Path(__file__).with_name('beacon-prelude-request.py')), 'replace']
 try:
@@ -29,7 +30,7 @@ for step in (2, 3):
     nxt[4:7] = [empty, empty, bytes(256)]
     nxt[8] = be(int.from_bytes(previous[8], 'big') + 1)
     nxt[10] = b''
-    timestamp = int.from_bytes(previous[11], 'big') + 12
+    timestamp = int.from_bytes(previous[11], 'big') + (12 * 8191 if wrap and step == 2 else 12)
     nxt[11] = be(timestamp)
     limit, used, fee = (int.from_bytes(previous[i], 'big') for i in (9,10,15))
     target = limit // 2
@@ -38,10 +39,14 @@ for step in (2, 3):
     nxt[17] = b''
     nxt[18] = be(max(0, int.from_bytes(previous[17], 'big') +
                      int.from_bytes(previous[18], 'big') - 3*131072))
-    nxt[19] = bytes([0x19 + step - 1])*32
+    nxt[19] = bytes(32) if wrap and step == 2 else bytes([0x19 + step - 1])*32
     index = timestamp % 8191
     keys = (index, index + 8191)
-    assert all(i not in slots for i in keys)
+    if wrap and step == 2:
+        assert slots[index] == int.from_bytes(previous[11], 'big')
+        assert slots[index+8191] != 0
+    else:
+        assert all(i not in slots for i in keys)
     st, store = build(storage(slots))
     assert st == state[address][2]
     # Include existing slots and proofs of absence for the two new keys.
@@ -67,6 +72,11 @@ for step in (2, 3):
     nxt[3] = root(state_rows(state))
     assert nxt[3] != parent_root
     assert slots[20000] == 42
+    if wrap:
+        first_index = int(first['childHeader'][11], 16) % 8191
+        assert slots[first_index] == int(first['childHeader'][11], 16) + 12 * 8191
+        assert slots[first_index+8191] == 0
+        assert k((first_index+8191).to_bytes(32,'big')) not in dict(storage(slots))
     blocks.append(dict(schemaVersion=3,parentHeader=[v.hex() for v in previous],
                        childHeader=[v.hex() for v in nxt],expectedParentHash=nxt[0].hex(),
                        blockHash=k(rlp(nxt)).hex(),transactions=[],accounts=witnesses,

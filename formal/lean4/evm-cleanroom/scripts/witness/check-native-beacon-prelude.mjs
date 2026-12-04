@@ -17,7 +17,7 @@ const mode='--beacon-prelude-joint';
 const addr=BigInt('0x000f3df6d732807ef1319fb7b8bb8522d0beac02').toString();
 const fixtures={};
 function fixture(kind) {
-  const generated=spawnSync('python3',[kind==='stateful'?statefulGenerator:kind==='signed'?signedGenerator:generator,kind],{env:{...process.env,ETHEREUM_TEST_KECCAK_NODE:oracle},encoding:'utf8',timeout:180000,maxBuffer:1048576});
+  const generated=spawnSync('python3',[(kind==='stateful'||kind==='wrap')?statefulGenerator:kind==='signed'?signedGenerator:generator,kind],{env:{...process.env,ETHEREUM_TEST_KECCAK_NODE:oracle},encoding:'utf8',timeout:180000,maxBuffer:1048576});
   assert.equal(generated.status,0,generated.stderr||String(generated.error));
   fixtures[kind]=digest(generated.stdout);
   return JSON.parse(generated.stdout);
@@ -459,6 +459,69 @@ try {
   refuseStateful([statefulRequests[0],statefulRequests[1],fullRequest(skippedPrelude)],2,
     'commitment-refused','stateRootMismatch');
   assert.equal(statefulStandalone,3); assert.equal(statefulReplay,3); assert.equal(statefulControls,4);
+  // Execution-layer timestamp gap: the same EIP-4788 slot pair is reused.
+  // No claim that these synthetic blocks have consensus-layer authentication.
+  const wrap=fixture('wrap');
+  assert.equal(wrap.length,3);
+  assert.deepEqual(wrap[0],stateful[0]);
+  const t0=BigInt('0x'+wrap[0].childHeader[11]);
+  const t1=BigInt('0x'+wrap[1].childHeader[11]);
+  const t2=BigInt('0x'+wrap[2].childHeader[11]);
+  assert.equal(t1-t0,12n*8191n);
+  assert.equal(t2-t1,12n);
+  const wrapIndex=t0%8191n;
+  assert.equal(t1%8191n,wrapIndex);
+  assert.equal(wrap[1].childHeader[19],'00'.repeat(32));
+  assert.equal(new Set(wrap.map(b=>b.childHeader[3])).size,3);
+  async function wrapSlot(block,key) {
+    const account=block.accounts.find(a=>a.address===addr);
+    assert(account);
+    const leaf=await verifyProofBag(fixed(addr,20),account.accountProof.map(bytes),
+      {root:bytes(block.parentHeader[3]),useKeyHashing:true});
+    assert(leaf!==null);
+    const fields=RLP.decode(leaf);
+    const slot=account.storage.find(s=>s.key===String(key));
+    assert(slot);
+    const value=await verifyProofBag(fixed(key,32),slot.proof.map(bytes),
+      {root:fields[2],useKeyHashing:true});
+    return value===null?null:bytesToBigInt(RLP.decode(value));
+  }
+  assert.equal(await wrapSlot(wrap[1],wrapIndex),t0);
+  assert.equal(await wrapSlot(wrap[1],wrapIndex+8191n),BigInt('0x'+wrap[0].childHeader[19]));
+  assert.equal(await wrapSlot(wrap[2],wrapIndex),t1);
+  assert.equal(await wrapSlot(wrap[2],wrapIndex+8191n),null);
+  assert.equal(await wrapSlot(wrap[2],20000n),42n);
+  const wrapRequests=wrap.map(b=>fullRequest(b));
+  let wrapStandalone=0,wrapReplay=0,wrapControls=0;
+  for(let i=0;i<wrap.length;i++) {
+    const expected=wrap[i];
+    const actual=run(fullMode,wrapRequests[i]);
+    assert.equal(actual.status,'beacon-prelude-withdrawals-bound-checked',JSON.stringify(actual));
+    for(const [name,index] of fields) assert.equal(hex(bytes(actual[name])),expected.childHeader[index],name);
+    assert.equal(actual.receipts,expected.transactions.length);
+    wrapStandalone++;
+    assert.deepEqual(run(replayMode,statefulRequest(wrapRequests.slice(0,i+1))),{
+      status:'replay-checked',blocks:i+1,lastBlockHash:expected.blockHash,stateRoot:expected.childHeader[3]});
+    wrapReplay++;
+  }
+  function refuseWrap(blocks,index,status,reason) {
+    const result=run(replayMode,statefulRequest(blocks));
+    assert.equal(result.status,'replay-refused',JSON.stringify(result));
+    assert.equal(result.index,index,JSON.stringify(result));
+    assert.equal(result.failure.status,status,JSON.stringify(result));
+    if(reason) assert.equal(result.failure.reason,reason,JSON.stringify(result));
+    assert(!Object.hasOwn(result,'stateRoot'));
+    assert(!Object.hasOwn(result,'lastBlockHash'));
+    wrapControls++;
+  }
+  const oldWrapProof=structuredClone(wrapRequests);
+  oldWrapProof[2].accounts=wrapRequests[1].accounts;
+  refuseWrap(oldWrapProof,2,'indeterminate');
+  const wrongWrapRoot=structuredClone(wrap[1]);
+  wrongWrapRoot.childHeader[3]=wrap[0].childHeader[3];
+  wrongWrapRoot.blockHash=hex(keccak(RLP.encode(wrongWrapRoot.childHeader.map(bytes))));
+  refuseWrap([wrapRequests[0],fullRequest(wrongWrapRoot)],1,'commitment-refused','stateRootMismatch');
+  assert.equal(wrapStandalone,3); assert.equal(wrapReplay,3); assert.equal(wrapControls,2);
   // Row transport errors must not hide an earlier checked execution refusal.
   let transportControls=0;
   function refuseTransport(blocks,index,reason) {
@@ -570,5 +633,5 @@ try {
   assert.equal(signedSuccessorReplay,2);
   assert.equal(signedSuccessorControls,2);
   assert.equal(controls,5);
-  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockTransportControls:pairTransportControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,transportControls,signedSuccessorSignatures,signedSuccessorStandalone,signedSuccessorReplay,signedSuccessorControls,fixtures}));
+  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockTransportControls:pairTransportControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,wrapStandalone,wrapReplay,wrapControls,transportControls,signedSuccessorSignatures,signedSuccessorStandalone,signedSuccessorReplay,signedSuccessorControls,fixtures}));
 } finally {rmSync(dir,{recursive:true,force:true});}
