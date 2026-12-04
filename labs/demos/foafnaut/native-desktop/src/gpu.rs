@@ -2241,6 +2241,15 @@ mod layers_run {
         if let Some(mib) = env("FOAFNAUT_LAYERS_POOL_MIB") {
             compositor.set_pool_budget(mib.parse::<u64>()? << 20);
         }
+        // FOAFNAUT_LAYERS_FRAME_REUSE=0 turns off the reuse of the textures that a frame drops
+        // (the comparison run of record section 13.10); FOAFNAUT_LAYERS_SIZE_CLASS=N sets the
+        // size class of reused textures (default layers::SIZE_CLASS_PX).
+        if env("FOAFNAUT_LAYERS_FRAME_REUSE").as_deref() == Some("0") {
+            compositor.set_frame_reuse(false);
+        }
+        if let Some(px) = env("FOAFNAUT_LAYERS_SIZE_CLASS") {
+            compositor.set_size_class(px.parse()?);
+        }
         let poll_every = env("FOAFNAUT_LAYERS_POLL_EVERY").as_deref() == Some("1");
         let control = env("FOAFNAUT_LAYERS_CONTROL").as_deref() == Some("1");
         let mut pooled_peak = 0u64;

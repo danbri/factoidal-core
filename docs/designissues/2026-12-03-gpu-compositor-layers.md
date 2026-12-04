@@ -1720,3 +1720,80 @@ Budgets (`allocatedPeakMB`): ident-sound 320, ident-cut-paper 320, finite-animat
 paint-write-reads 1. Not in the gate yet: lettering (0 rasters at scale 3, measured on build 12),
 svg-gallery, timer-transitions and many-html (a `no-layers` fallback in the earlier runs of this
 section), and the other pages of the set (not measured with this tool).
+
+### 13.10 Item 2 result: the host reuses the textures that a frame releases (2026-12-04)
+
+Change (`labs/demos/foafnaut/native-desktop/src/layers.rs`, host only; `gpu.rs` gets two switches
+for `layers_run`):
+
+- From `prepare` to the end of `encode_rasters` (or the start of `encode_composite`, or
+  `refuse_frame`), the pool holds every texture that the frame drops: the textures of its
+  `release` list, the old textures of rasters made again under their id, and evictions. A new
+  raster of the frame takes one of them (`TexturePool::take_fit`). At the end of the hold the pool
+  is trimmed to min(pool bound, room under the page cap), so with the default bound 0 the pool is
+  empty after every frame. This holds for any page; no constant is fitted to a page.
+- Size class `SIZE_CLASS_PX` = 1: a raster takes only a texture of its exact size. With a class N
+  above 1, a raster takes the smallest texture that is at least its size and less than N px larger
+  on each side, draws only its own corner (viewport and scissor; the clear covers the whole
+  texture), and the composite quad covers the whole texture.
+- `-BubblePopTexturePoolMiB` (and `FOAFNAUT_LAYERS_POOL_MIB`) set the bound of the same pool, as
+  before. So there is one mechanism: the pool keeps textures for later frames up to its bound, and
+  in a frame it keeps all that the frame drops.
+- Comparison switches of `layers_run`: `FOAFNAUT_LAYERS_FRAME_REUSE=0` (the behaviour before this
+  change) and `FOAFNAUT_LAYERS_SIZE_CLASS=N`.
+
+Why the class is 1, not 256 (the form in the request):
+
+1. Textures made at sizes rounded up to 256 px raise the allocated peak on every page in the model
+   (table below): at the peak frames the held set grows, so reuse does not lower the peak, and the
+   rounding adds bytes to every held texture (1795 x 2253 becomes 2048 x 2304, +16.7%).
+2. Exact creation with reuse of a larger texture (best fit, less than 256 px larger) lowers the
+   peak in the model, but it changes the composed picture. Measured (`layers_run`, item 1
+   library, ident-sound, ident-cut-paper, finite-animation and paint-write-reads at scale 3 and 2):
+   9 of 32 composite pictures differ from the run with no reuse, by 2 to 34 pixels (ident-sound at
+   8, 15, 24 and 32 s at both scales, ident-cut-paper at 8 s at scale 2); the plain pictures do not
+   differ (0 of 32). Cause: the contract composite shader (9.6) draws the whole texture with a
+   linear filter, so where an op places a raster at a fraction of a pixel or scales it, the edge
+   pixels mix with the transparent rest of the larger texture. A class above 1 needs a composite
+   shader that samples only the raster's rectangle: an engine contract change, not done here.
+
+Model (`raster-seconds.py`, scale 3, 16 ms steps, K=1, item 1 library; measured on Linux;
+allocated peak / held peak in MB, then textures made of all rasters):
+
+| Page | no reuse (before) | rounded to 256, reuse | exact, reuse in the frame (this change) | best fit < 256 px | best fit, pool 16 MiB |
+|---|---|---|---|---|---|
+| ident-sound (444 rasters) | 257.6 / 163.6, 444 | 261.6 / 169.8, 226 | 242.9 / 163.6, 372 | 243.1 / 164.1, 272 | 259.0 / 166.4, 185 |
+| ident-cut-paper (451) | 260.9 / 154.2, 451 | 287.0 / 173.8, 244 | 246.3 / 154.2, 393 | 246.4 / 154.7, 287 | 259.1 / 155.2, 201 |
+| finite-animation (5) | 13.1 / 12.8, 5 | 16.3 / 15.7, 5 | 13.1 / 12.8, 5 | 13.1 / 12.8, 5 | 13.1 / 12.8, 5 |
+| paint-write-reads, HTML (3) | 0.6 / 0.6, 3 | 1.6 / 1.6, 3 | 0.6 / 0.6, 3 | 0.6 / 0.6, 3 | 0.6 / 0.6, 3 |
+
+Commands: `raster-seconds.py --in-flight 1` with `--size-class 256 --reuse` (rounded),
+`--size-class 1 --reuse` (this change), `--size-class 256 --reuse --fit` (best fit), and the same
+with `--pool-mib 16`. Rounding with class 64 and 128 (also measured): ident-sound 246.9 and 255.8
+MB, ident-cut-paper 254.8 and 263.5 MB. So this change gives 14.7 MB (ident-sound) and 14.6 MB
+(ident-cut-paper) less allocated at the peak, 13 to 16% fewer textures made, and no change on the
+two small pages (their rasters are not made again at the same size). The held peak does not
+change. A 16 MiB pool makes fewer textures again, at +12.7 to +15.9 MB allocated at the peak in
+the model, so its default stays 0.
+
+Checks:
+- Unit and GPU tests of `layers.rs` (lavapipe): 28 pass, 0 fail (out of 28). New:
+  `take_fit_gives_the_smallest_texture_of_the_size_class`,
+  `a_hold_keeps_the_textures_of_a_frame_above_the_bound`, and
+  `a_frame_reuses_the_texture_that_it_releases` (default: an 8 x 8 raster takes the released 8 x 8
+  texture, with the pool bound 0; class 8: a 6 x 6 raster in a reused 8 x 8 texture; pixels equal
+  to the runs with no reuse). The two `tls::tests` failures of the whole `cargo test` (handshake
+  deadline, unknown issuer) are in code that this change does not touch; they need network
+  behaviour that this container does not give.
+- Picture (`layers_run`, lavapipe, item 1 library, ident-sound, ident-cut-paper, finite-animation
+  and paint-write-reads at scale 3 and 2, `FOAFNAUT_LAYERS_OUT`): this change against the run with
+  no reuse: 0 of 32 composite pictures and 0 of 32 plain pictures differ by one byte. Gate pages
+  with this change: scale 3, 3 pass, 1 fail (out of 4); scale 2, 4 pass, 0 fail (out of 4). The
+  fail is finite-animation at 3,000 ms (row 122 px); the run with no reuse fails the same sample,
+  and build 12 does too (https://github.com/danbri/factoidal-core/issues/1396, finite-animation:
+  one edge row at scale 3).
+- Textures made by the host in those runs (made / taken from the pool): scale 3 ident-sound 375 /
+  0 before, 319 / 56 after; ident-cut-paper 125 / 0 before, 107 / 18 after; scale 2 ident-sound
+  277 / 0 before, 260 / 17 after; ident-cut-paper 75 / 0 before, 74 / 1 after; finite-animation and
+  paint-write-reads 5 and 3, no reuse, at both scales.
+- Runs: 03:25 to 03:50 UTC (best fit and no reuse), 04:03 to 04:15 UTC (this change).
