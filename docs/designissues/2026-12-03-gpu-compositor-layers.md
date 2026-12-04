@@ -765,6 +765,8 @@ one. The rules below are what the engine and the host need for it.
    A change of word 8 makes `compositeSame` false; it makes no new raster.
 4. **Opacity 0.** The engine sends no op for the layer, but it keeps the raster in `held` and does
    not put its id in `release`. A fade-in then needs no new raster. The host does not change.
+   Replaced on 2026-12-04 by section 13.8: the raster is released, and made again when the layer
+   has an op again.
 5. **Layer with child layers and an opacity in (0, 1).** Group opacity is not the same as the
    opacity on each child, where children overlap. This needs an isolation group: draw the
    children into an intermediate texture, then draw that texture with the opacity. Op kind 2
@@ -773,8 +775,8 @@ one. The rules below are what the engine and the host need for it.
    gives `isolation` for such a frame.
 6. **Fallback table.** Rules 1 to 3 are in the opacity slot of the compositor agent
    (`wip/opacity-slot`: `WebPaint.fadeTag`, `Slots.alphas`; the layout draws the element at
-   opacity 1). Rule 4 is in `WebLayers.frameOf` (`hiddenOf`: a held raster of this serial whose
-   layer or an ancestor has opacity 0 stays held). `opacity-layer` is no longer sent; rule 5
+   opacity 1). Rule 4 was in `WebLayers.frameOf` (`hiddenOf`: a held raster of this serial whose
+   layer or an ancestor has opacity 0 stays held); removed on 2026-12-04 (section 13.8). `opacity-layer` is no longer sent; rule 5
    cases give `isolation` (`plan.isolations`).
 7. **Check.** The CPU compare of section 9 (`replay-frame-loop.py --composite-check-at`) runs on
    a page whose fade has an opacity slot, at times inside the fade.
@@ -1635,3 +1637,163 @@ Order proposed: 1, 2, 3, then 7. Together (estimate, K=1): held at the peak 211 
 (item 3) = about 66 MB; pending frees about 24 MB before item 2 and near 0 after it; allocated
 about 70 to 90 MB against 305 MB in the model. On the phone that is about 515 - 215 = 300 MB
 at second 13 (estimate; it assumes the 77 MB of steady non-texture memory does not change).
+
+### 13.8 Item 1 result: release the rasters of a layer with no op (2026-12-04)
+
+Rule (`WebLayers.frameOf`, commit 0d9f5eb18; it replaces rule 4 of section 10): a held raster
+stays held only when an op of the frame's plan draws it. `Layers.frame` gives no op for a layer
+whose effective opacity is 0 (its own animated opacity, or the animated opacity of a layer on its
+path to the root of the layer tree, is 0), and no op for a layer that is not in the view or not in
+the layer tree of the frame's serial. So the rasters of such a layer are in the `release` list of
+the frame where its op goes, and are made again in the frame where it has an op again. No
+constant, no page name.
+
+Test: `tools/ios/test_layers_hidden_release.py` with the page
+`tools/ios/fixtures/layers-hidden-release.html` (an SVG group whose animated opacity is 0 from 0.6
+to 1.4 s, then 1 again; step-end keyframes, so no frame is between). Checks: a group raster is held
+at 0.5 s; no group raster is held from 0.7 to 1.35 s; held bytes in that window are lower than at
+0.5 s; a group raster is made again at 1.4 to 1.6 s; the composed picture at 400, 1008 and 1712 ms
+agrees with the plain picture (`replay-frame-loop --composite`, no pixel above 64, at most 1% above
+8).
+- Build 11 library (before): 7 pass, 3 fail (out of 10). The three held and made-again checks fail.
+- Item 1 library (lab build of 0d9f5eb18, `tools/buildslot.sh -p 2`, 675 s): 10 pass, 0 fail (out
+  of 10).
+
+Picture gate (`gpu::layers_run`, lavapipe, `layers-gate-pages.json`, item 1 library; each sample
+by its rule):
+- Scale 3: ident-sound 7 of 7 samples pass (6 exact, largest share 0.19%, longest row 23 px; the
+  1.5 s sample by rule edges, as recorded for the falling drop); ident-cut-paper 3 of 3 exact
+  (largest share 0.03%, row 23 px). Pages: 2 pass, 0 fail (out of 2). Fallback frames: 22
+  (`isolation`, ident-sound), as on build 12.
+- Scale 2: ident-sound 7 of 7 samples pass (largest share 0.27%, longest row 20 px; all 7 pass the
+  exact rule); ident-cut-paper 3 of 3 exact (largest share 0.06%, row 20 px). Pages: 2 pass, 0 fail
+  (out of 2).
+- Runs: scale 3 03:04:23 to 03:13:38 UTC, scale 2 03:19:59 to 03:24:01 UTC.
+
+Memory (`raster-seconds.py`, ident-sound, scale 3, 16 ms steps, 30 s, K=1; measured on Linux):
+
+| Library | rasters | held peak | allocated peak (K=1) |
+|---|---|---|---|
+| build 12 (675643e26) | 444 | 216.2 MB at 13,136 ms | 310.2 MB at 13,216 ms |
+| build 12 + item 1 (0d9f5eb18) | 444 | 163.6 MB at 13,136 ms | 257.6 MB at 13,216 ms |
+
+So item 1 gives 52.6 MB less held and 52.6 MB less allocated at the peak frame (the estimate of
+13.7 was 47.6 MB, from the os1 library; the cause of the 5.0 MB difference is not measured). ident-cut-paper: held 211.0 to 154.2 MB (-56.8), allocated 317.7 to 260.9 MB (-56.8).
+The raster count does not change on these pages: the group of stage A does not come back.
+
+### 13.9 Item 7 result: the raster gate (2026-12-04)
+
+Change: `tools/ios/perf/raster-gate.py` with budgets in `tools/ios/perf/raster-budgets.json`.
+It runs `raster-seconds.py` (no GPU, scale 3, 16 ms steps, `--in-flight 1`) on each page of
+`tools/ios/layers-gate-pages.json` that has a budget, and checks three rules:
+
+1. Rest (every page, no budget): no raster in a second at rest whose second before was also at
+   rest (`restRastersAfterRest` = 0). A frame is at rest when the page's commands did not change
+   and the op geometry (all op words except the raster id) is the same as in the frame before.
+2. Steady (a page with `steadyFrom`): from `steadyFrom` to the end, at most
+   `steadyRastersPerSecond` rasters in each second. Rule 1 cannot see the fault of 13.4 on the
+   ident pages, because `boil` (step-end, infinite) changes the op geometry, so no second of
+   those pages is at rest. `steadyFrom` is read from the page source: ident-sound 20 s (the end of
+   its 20 s animations), ident-cut-paper 23 s (`hint`, 1 s from 22 s).
+3. Allocated peak: `allocatedBytesPeak` with K=1 at or under `allocatedPeakMB`. Each budget is
+   the build 12 value rounded up, and is fitted to that one library and page; the file says so.
+
+`raster-seconds.py` also gets the model options of item 2 (`--size-class`, `--reuse`, `--fit`,
+`--pool-mib`, 13.10) and the rest fields (`restFrames`, `atRest`, `restRasters`,
+`restRastersAfterRest`).
+
+Measured (`raster-gate.py --lib LIB`, Linux, 2026-12-04, about 25 s for each library):
+
+| Library | Result | ident-sound allocated / held peak | ident-cut-paper allocated / held peak |
+|---|---|---|---|
+| build 12 (`wip/ios-build-12` 675643e26) | 10 pass, 0 fail (out of 10) | 310.2 / 216.2 MB | 317.7 / 211.0 MB |
+| build 12 + item 1 (0d9f5eb18) | 10 pass, 0 fail (out of 10) | 257.6 / 163.6 MB | 260.9 / 154.2 MB |
+| stage B with no opacity slot (the library of 13.4) | 7 pass, 3 fail (out of 10) | 318.9 / 225.2 MB | 322.1 / 215.4 MB |
+
+The three failures of the stage B library: steady on ident-sound (seconds 20 to 29: 22, 4, 4, 7, 4,
+4, 4, 6, 4, 5 rasters), steady on ident-cut-paper (seconds 23 to 29: 7, 4, 4, 4, 6, 4, 5), and the
+allocated peak of ident-cut-paper (322.1 MB, budget 320). So the gate catches the fault of 13.4
+(4 rasters each second while the page is steady). finite-animation (55 rasters with stage B, 5
+with build 12) passes on all three: its extra rasters are in seconds that are not at rest.
+
+Budgets (`allocatedPeakMB`): ident-sound 320, ident-cut-paper 320, finite-animation 14,
+paint-write-reads 1. Not in the gate yet: lettering (0 rasters at scale 3, measured on build 12),
+svg-gallery, timer-transitions and many-html (a `no-layers` fallback in the earlier runs of this
+section), and the other pages of the set (not measured with this tool).
+
+### 13.10 Item 2 result: the host reuses the textures that a frame releases (2026-12-04)
+
+Change (`labs/demos/foafnaut/native-desktop/src/layers.rs`, host only; `gpu.rs` gets two switches
+for `layers_run`):
+
+- From `prepare` to the end of `encode_rasters` (or the start of `encode_composite`, or
+  `refuse_frame`), the pool holds every texture that the frame drops: the textures of its
+  `release` list, the old textures of rasters made again under their id, and evictions. A new
+  raster of the frame takes one of them (`TexturePool::take_fit`). At the end of the hold the pool
+  is trimmed to min(pool bound, room under the page cap), so with the default bound 0 the pool is
+  empty after every frame. This holds for any page; no constant is fitted to a page.
+- Size class `SIZE_CLASS_PX` = 1: a raster takes only a texture of its exact size. With a class N
+  above 1, a raster takes the smallest texture that is at least its size and less than N px larger
+  on each side, draws only its own corner (viewport and scissor; the clear covers the whole
+  texture), and the composite quad covers the whole texture.
+- `-BubblePopTexturePoolMiB` (and `FOAFNAUT_LAYERS_POOL_MIB`) set the bound of the same pool, as
+  before. So there is one mechanism: the pool keeps textures for later frames up to its bound, and
+  in a frame it keeps all that the frame drops.
+- Comparison switches of `layers_run`: `FOAFNAUT_LAYERS_FRAME_REUSE=0` (the behaviour before this
+  change) and `FOAFNAUT_LAYERS_SIZE_CLASS=N`.
+
+Why the class is 1, not 256 (the form in the request):
+
+1. Textures made at sizes rounded up to 256 px raise the allocated peak on every page in the model
+   (table below): at the peak frames the held set grows, so reuse does not lower the peak, and the
+   rounding adds bytes to every held texture (1795 x 2253 becomes 2048 x 2304, +16.7%).
+2. Exact creation with reuse of a larger texture (best fit, less than 256 px larger) lowers the
+   peak in the model, but it changes the composed picture. Measured (`layers_run`, item 1
+   library, ident-sound, ident-cut-paper, finite-animation and paint-write-reads at scale 3 and 2):
+   9 of 32 composite pictures differ from the run with no reuse, by 2 to 34 pixels (ident-sound at
+   8, 15, 24 and 32 s at both scales, ident-cut-paper at 8 s at scale 2); the plain pictures do not
+   differ (0 of 32). Cause: the contract composite shader (9.6) draws the whole texture with a
+   linear filter, so where an op places a raster at a fraction of a pixel or scales it, the edge
+   pixels mix with the transparent rest of the larger texture. A class above 1 needs a composite
+   shader that samples only the raster's rectangle: an engine contract change, not done here.
+
+Model (`raster-seconds.py`, scale 3, 16 ms steps, K=1, item 1 library; measured on Linux;
+allocated peak / held peak in MB, then textures made of all rasters):
+
+| Page | no reuse (before) | rounded to 256, reuse | exact, reuse in the frame (this change) | best fit < 256 px | best fit, pool 16 MiB |
+|---|---|---|---|---|---|
+| ident-sound (444 rasters) | 257.6 / 163.6, 444 | 261.6 / 169.8, 226 | 242.9 / 163.6, 372 | 243.1 / 164.1, 272 | 259.0 / 166.4, 185 |
+| ident-cut-paper (451) | 260.9 / 154.2, 451 | 287.0 / 173.8, 244 | 246.3 / 154.2, 393 | 246.4 / 154.7, 287 | 259.1 / 155.2, 201 |
+| finite-animation (5) | 13.1 / 12.8, 5 | 16.3 / 15.7, 5 | 13.1 / 12.8, 5 | 13.1 / 12.8, 5 | 13.1 / 12.8, 5 |
+| paint-write-reads, HTML (3) | 0.6 / 0.6, 3 | 1.6 / 1.6, 3 | 0.6 / 0.6, 3 | 0.6 / 0.6, 3 | 0.6 / 0.6, 3 |
+
+Commands: `raster-seconds.py --in-flight 1` with `--size-class 256 --reuse` (rounded),
+`--size-class 1 --reuse` (this change), `--size-class 256 --reuse --fit` (best fit), and the same
+with `--pool-mib 16`. Rounding with class 64 and 128 (also measured): ident-sound 246.9 and 255.8
+MB, ident-cut-paper 254.8 and 263.5 MB. So this change gives 14.7 MB (ident-sound) and 14.6 MB
+(ident-cut-paper) less allocated at the peak, 13 to 16% fewer textures made, and no change on the
+two small pages (their rasters are not made again at the same size). The held peak does not
+change. A 16 MiB pool makes fewer textures again, at +12.7 to +15.9 MB allocated at the peak in
+the model, so its default stays 0.
+
+Checks:
+- Unit and GPU tests of `layers.rs` (lavapipe): 28 pass, 0 fail (out of 28). New:
+  `take_fit_gives_the_smallest_texture_of_the_size_class`,
+  `a_hold_keeps_the_textures_of_a_frame_above_the_bound`, and
+  `a_frame_reuses_the_texture_that_it_releases` (default: an 8 x 8 raster takes the released 8 x 8
+  texture, with the pool bound 0; class 8: a 6 x 6 raster in a reused 8 x 8 texture; pixels equal
+  to the runs with no reuse). The two `tls::tests` failures of the whole `cargo test` (handshake
+  deadline, unknown issuer) are in code that this change does not touch; they need network
+  behaviour that this container does not give.
+- Picture (`layers_run`, lavapipe, item 1 library, ident-sound, ident-cut-paper, finite-animation
+  and paint-write-reads at scale 3 and 2, `FOAFNAUT_LAYERS_OUT`): this change against the run with
+  no reuse: 0 of 32 composite pictures and 0 of 32 plain pictures differ by one byte. Gate pages
+  with this change: scale 3, 3 pass, 1 fail (out of 4); scale 2, 4 pass, 0 fail (out of 4). The
+  fail is finite-animation at 3,000 ms (row 122 px); the run with no reuse fails the same sample,
+  and build 12 does too (https://github.com/danbri/factoidal-core/issues/1396, finite-animation:
+  one edge row at scale 3).
+- Textures made by the host in those runs (made / taken from the pool): scale 3 ident-sound 375 /
+  0 before, 319 / 56 after; ident-cut-paper 125 / 0 before, 107 / 18 after; scale 2 ident-sound
+  277 / 0 before, 260 / 17 after; ident-cut-paper 75 / 0 before, 74 / 1 after; finite-animation and
+  paint-write-reads 5 and 3, no reuse, at both scales.
+- Runs: 03:25 to 03:50 UTC (best fit and no reuse), 04:03 to 04:15 UTC (this change).
