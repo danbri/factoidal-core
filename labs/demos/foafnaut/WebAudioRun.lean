@@ -333,7 +333,15 @@ can not be opened gives no record and no error. -/
 def u32le (x : Nat) : ByteArray :=
   ⟨#[(x % 256).toUInt8, (x / 256 % 256).toUInt8, (x / 65536 % 256).toUInt8, (x / 16777216 % 256).toUInt8]⟩
 
-def u64le (x : Nat) : ByteArray := u32le (x % 4294967296) ++ u32le (x / 4294967296 % 4294967296)
+/-- The low 64 bits of `x`, little-endian. In `UInt64`: the literal 2^32 as a `Nat` is parsed from
+its digits at each call (`literalParseSites` of `tools/frame-budget.py`, trap of
+`skills/lean4-performance`). -/
+def u64le (x : Nat) : ByteArray :=
+  let v := x.toUInt64
+  u32le (v &&& 0xFFFFFFFF).toNat ++ u32le (v >>> 32).toNat
+
+#guard [0, 1, 255, 2 ^ 32 - 1, 2 ^ 32, 2 ^ 40 + 5, 2 ^ 63 + 9, 2 ^ 64 - 1, 2 ^ 64 + 3].all fun x =>
+  u64le x == u32le (x % 2 ^ 32) ++ u32le (x / 2 ^ 32 % 2 ^ 32)
 
 /-- One batch as a record of the dump. -/
 def dumpRecord (frame : Nat) (msgs : Array (Nat × Array ByteArray)) : ByteArray :=

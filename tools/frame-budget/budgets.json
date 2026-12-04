@@ -211,10 +211,10 @@
         "finding": "9.12"
       },
       "instructionsFirstTurn": {
-        "max": 8807647184,
+        "max": 8168015361,
         "target": null,
         "xfail": null,
-        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 step 2: script turn 1 on thread 1 (callgrind always gives the slow start of the page: clock 91); fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 8,388,235,413 + 5% (library of build 13: ident-sound 8,855,976,029, many-html 6,560,804,161)."
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 step 2 (frame path record 9.26): script turn 1 on thread 1 (callgrind always gives the slow start of the page: clock 91); fitted on these pages, Linux, callgrind, library of 5edd38a73 (repairs 3, 1, 4, 5, the getV fast path and issue 1384), 2026-12-04; measured 7,779,062,248 + 5% (library of build 13: ident-sound 8,855,976,029, many-html 6,560,804,161)."
       },
       "firstTurnCalls.lean_int_big_mod": {
         "max": 100,
@@ -269,10 +269,10 @@
         "finding": "generality"
       },
       "instructionsFirstTurn": {
-        "max": 6112499515,
+        "max": 6110235641,
         "target": null,
         "xfail": null,
-        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 step 2: script turn 1 on thread 1 (callgrind always gives the slow start of the page: clock 91); fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 5,821,428,109 + 5% (library of build 13: ident-sound 8,855,976,029, many-html 6,560,804,161)."
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 step 2 (frame path record 9.26): script turn 1 on thread 1 (callgrind always gives the slow start of the page: clock 91); fitted on these pages, Linux, callgrind, library of 5edd38a73 (repairs 3, 1, 4, 5, the getV fast path and issue 1384), 2026-12-04; measured 5,819,272,039 + 5% (library of build 13: ident-sound 8,855,976,029, many-html 6,560,804,161)."
       },
       "firstTurnCalls.lean_int_big_mod": {
         "max": 100,

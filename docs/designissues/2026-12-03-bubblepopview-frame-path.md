@@ -2395,6 +2395,70 @@ The four candidates of the issue, with the numbers:
 Files (scratchpad, not in git): the driver `drive.py`, the gate script `cg.sh`, the readers
 `top.py` and `calls.py`.
 
+### 9.26 The start of the app page after the repairs of step 2 (measured on Linux with callgrind, 2026-12-04)
+
+Issue https://github.com/danbri/factoidal-core/issues/1398 (the first second of a page serves 1
+frame), step 2. Same driver and recording as section 9.25 (`tools/ios/perf/callgrind-gates.sh`,
+thread 1 of each dump; thread 3 is the sound thread and is left out). Instructions, Linux,
+load 4 to 12 (instruction counts do not depend on the load). Branch `wip/ios-host-next`.
+
+| step | commit | session new | session start | turn 1 | turn 2 |
+|---|---|---|---|---|---|
+| build 13 library | 6fc66e73b | 1,605 M | 1,145 M | 8,864 M | 2,621 M |
+| `%` and the CSS lower case (repair 3, part of 1) | fd9fb3953 | | | 8,402 M | 2,223 M |
+| grammar result kept per declaration (`ExpandMemo`, repair 1) | 3f8148857 | | | 8,388 M | 1,725 M |
+| typed array `length` read without the getter call | d1ce72292 | | | 8,166 M | 1,725 M |
+| placeholder buffers share one silent channel (repair 4) | 17ced60bb | | | 7,820 M | 1,730 M |
+| constant tables at process start (repair 5) | d450f8522 | 837 M | 1,145 M | 7,827 M | 1,730 M |
+
+Empty cells: no change from the row above. Turn 2 CPU time with `ExpandMemo` (7 interleaved runs,
+load 6.3 to 7.2): median 259 to 189 ms, least 225 to 183 ms. `ExpandMemo` makes 59 more values
+shared in turn 2 (`lean_mark_mt` 2,317 to 2,376 calls; trap 24 of `skills/rendering-performance`);
+the gain in CPU time is larger than that cost, so the commit stays.
+
+Gates (`tools/frame-budget.py`, budgets fitted on these pages): `firstTurnCalls.lean_int_big_mod`
+(max 100, target 0; build 13: 240,102), `instructionsFirstTurn`, `firstTurnCalls.lean_mark_mt` and
+`calls.lean_mark_mt` (measured + 2%, target 0), `lean_dec_ref_cold` (shown, +25%: it counts the
+frees of unshared objects too).
+
+**Repair 6, not done: the realm snapshot decoded once for each process.** `LeanJS.prepare` decodes
+the snapshot of the prelude's realm in each script session start (733 M of the 1,145 M). A
+top-level constant in `WebScripts` would be made once for each process: values made when a module
+is initialized are persistent, so no reference count of them changes, and each session copies the
+heap arrays once at its first write instead of decoding. It saves the decode for the second and
+later sessions of one process only (tabs in one library, `--engine-mode sessions` or `tasks`). On
+the phone there is one session for each launch, so it moves the 733 M to process start and removes
+nothing before the first frame. Left for the tabs work (issue
+https://github.com/danbri/factoidal-core/issues/1031, tabs and processes).
+
+**Where the decode's 733 M go** (session start, library d450f8522; self and inclusive costs):
+
+- Reading numbers: 332 M inclusive in `getNat` (45%), 1,909,508 calls. 528,112 of them have more
+  than one digit and call `natEnd` (70 M) and `natVal` (85 M). The rest, 143.6 M, is `getNat`'s own
+  code, about 75 instructions a call: each call returns an `EStateM` result and so allocates one
+  object (`lean_alloc_ctor` of two fields, read in the generated C), which the caller frees.
+  `mi_malloc_small` (58 M) and `mi_free` (87 M) of the session start include these 1.9 million
+  results and the decoded values; the dump does not split them.
+- Strings: `getStr` 158 M inclusive, 368,293 calls (a table lookup after `getNat`; no string copy).
+- Values: `dValue` 243,539 calls; objects: `dObj` 47,140 calls (397 M inclusive, with their
+  properties); function bodies: `dFunCore`, `dStmts`, `dExpr` (198 M inclusive).
+- `lean_dec_ref_cold`: 950,499 calls (70 M inclusive). `lean_mark_mt`: 129 calls.
+- No big number arithmetic: `lean_nat_big_mul`, `lean_nat_big_add` and `lean_nat_overflow_mul`
+  together have 5 calls. Floats are read as 64-bit words (`readU64`, issue 471).
+
+The one cause above a third is the cost of reading a number, and most of that is the result object
+of the decoder's state monad, not the arithmetic. A repair keeps the snapshot format: the decoder
+reads with the position passed and returned as a plain value (or several numbers in one call), so
+that a number costs no allocation. This changes every reading function of `JS/Snapshot.lean`.
+Expected gain: about 150 to 250 M instructions of each session start (8 to 12 ms on the phone, once
+for each launch). Coordinator's decision, 2026-12-04: not now (turns 1 and 2 are larger); left as
+an item for later. The guard for it exists: `WasmVM/Tests/LeanJSRealm.lean` compares a decoded realm
+with the prelude's.
+
+Command of the split: `tools/ios/perf/callgrind-gates.sh LIB RECORDING 0 OUT` (dump 2 of `OUT` is
+the session start, thread 1: `callgrind.out.2-01`), then `callgrind_annotate --inclusive=yes` on
+that file for the inclusive costs, and the call counts with `frame_budget_lib.call_counts`.
+
 ## 10. Threads and memory of the iPhone host (2026-12-03; read from the source; first memory numbers in section 9.13)
 
 Owner question, 2026-12-03: "are we using lean parallel/thread/process support appropriately? (and
