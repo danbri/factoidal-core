@@ -1,0 +1,511 @@
+name: Sparse exact-candidate extended native verification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/evm-sparse-extra-verification.yml'
+permissions:
+  contents: read
+jobs:
+  sparse-replace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      LEAN_NUM_THREADS: '1'
+      LEAN_STACK_SIZE_KB: '32768'
+      MIMALLOC_ARENA_RESERVE: '64M'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9a85abf16318f3f81391f1e72e20ab46f795208e
+          fetch-depth: 0
+      - name: Verify candidate identity
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 9a85abf16318f3f81391f1e72e20ab46f795208e
+          test "$(git rev-parse HEAD^{tree})" = d79d07e90ee0fbd759cfed97e76e2826c6c04921
+          test "$(git merge-base HEAD 73ff37dea4a803b937bdfbfb84ea6f49ad49c8d3)" = 73ff37dea4a803b937bdfbfb84ea6f49ad49c8d3
+          test -z "$(git status --porcelain)"
+          git rev-parse HEAD HEAD^{tree}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formal/lean4/evm-cleanroom
+          auto-config: false
+          build: false
+          test: false
+          lint: false
+          use-mathlib-cache: false
+          use-github-cache: false
+      - name: Build native probe and record exact source identity
+        working-directory: formal/lean4
+        run: |
+          set -euo pipefail
+          ulimit -v 4194304
+          test "$(cat evm-cleanroom/lean-toolchain)" = leanprover/lean4:v4.33.1
+          git rev-parse HEAD HEAD^{tree}
+          git ls-tree -r HEAD -- evm-cleanroom/EVMCleanroom/SparseReplace.lean evm-cleanroom/EVMCleanroom/SparseReplaceProbe.lean evm-cleanroom/EVMCleanroom/MPT.lean evm-cleanroom/EVMCleanroom/CanonicalRLP.lean evm-cleanroom/EVMCleanroom/Keccak.lean evm-cleanroom/lakefile-sparse.toml
+          flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse.toml build evm-sparse-probe
+          flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/SparseReplace.lean" 2>&1 | tee "$RUNNER_TEMP/sparse-axioms.txt"
+          python3 - <<'PY'
+          import os,re
+          from pathlib import Path
+          log=Path(os.environ["RUNNER_TEMP"],"sparse-axioms.txt").read_text()
+          for name in ("splice_preserves","liftParent_source","replace_checked","collect_zero"):
+              lines=[line for line in log.splitlines() if f"EVMCleanroom.SparseReplace.{name}'" in line]
+              assert len(lines)==1, (name,lines)
+              line=lines[0]
+              if "does not depend on any axioms" not in line:
+                  match=re.search(r"depends on axioms: \[(.*?)\]",line)
+                  assert match and set(x.strip() for x in match[1].split(",")).issubset({"propext","Classical.choice","Quot.sound"}),line
+          PY
+      - name: Check compiled recursion and native proof-engine boundary
+        run: |
+          set -euo pipefail
+          python3 tools/lean-tail-recursion-audit.py --ir-dir formal/lean4/evm-cleanroom/.lake/build/ir --lean-dir formal/lean4/evm-cleanroom --json "$RUNNER_TEMP/sparse-recursion.json"
+          python3 - <<'PY'
+          import json,os,importlib.util,hashlib
+          from pathlib import Path
+          report=json.loads(Path(os.environ["RUNNER_TEMP"],"sparse-recursion.json").read_text())
+          assert report["cfiles"]>0 and not report["rows"] and not report["cycles"], report
+          root=Path("formal/lean4/evm-cleanroom")
+          spec=importlib.util.spec_from_file_location("runtime_audit",root/"scripts/check-witness-runtime.py")
+          audit=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(audit)
+          print(json.dumps(audit.selftest()))
+          p=root/".lake/build/bin/evm-sparse-probe"
+          sha=hashlib.sha256(p.read_bytes()).hexdigest()
+          audit.REQUIRED_SYMBOLS["evm-sparse-probe"]=audit.COMMON_SYMBOLS | {"initialize_evm__cleanroom_EVMCleanroom_SparseReplaceProbe"}
+          result=audit.inspect_binary("evm-sparse-probe",p,sha)
+          Path(os.environ["RUNNER_TEMP"],"sparse-runtime.json").write_text(json.dumps(result,indent=2,sort_keys=True)+"\n")
+          print(json.dumps(result))
+          assert result["passed"],result
+          symbols,_=audit.command(["nm","--no-sort",str(p)])
+          defs={name for name,kind in audit.symbols_from_nm(symbols) if kind in ("T","t")}
+          assert defs & {"lp_evm__cleanroom_EVMCleanroom_SparseReplace_replace","lp_evm__cleanroom_EVMCleanroom_SparseReplace_replace___rarg"}, "missing native projection entry"
+          PY
+      - name: Independent full-trie differential and refusal controls
+        working-directory: formal/lean4/evm-cleanroom
+        run: |
+          set -euo pipefail
+          npm ci --prefix scripts/differential --ignore-scripts --no-audit --no-fund
+          node scripts/witness/sparse-replace.mjs | tee "$RUNNER_TEMP/sparse-native.json"
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])
+          native=json.loads((root/"sparse-native.json").read_text())
+          runtime=json.loads((root/"sparse-runtime.json").read_text())
+          assert runtime["passed"] and runtime["sha256"] == native["executableSha256"] == hashlib.sha256(Path(".lake/build/bin/evm-sparse-probe").read_bytes()).hexdigest()
+          assert (native["nativeComparisons"],native["refusalControls"],native["comparatorControls"],len(native["rows"])) == (65,6,2,64),native
+          PY
+      - name: Execute pinned boundary depth and proof-bag vectors on audited binary
+        run: |
+          set -euo pipefail
+          ROOT="$PWD"
+          V="$RUNNER_TEMP/sparse-extra"
+          mkdir -p "$V"
+          cd "$V"
+          cat > boundary.py <<'PY_SCRIPT'
+          import hashlib,json,subprocess
+          def k(b):
+              return subprocess.run(['openssl','dgst','-keccak-256','-binary'],input=b,check=True,capture_output=True).stdout
+          def prefix(n,s,l):
+              if n<=55:return bytes([s+n])
+              b=n.to_bytes((n.bit_length()+7)//8,'big')
+              return bytes([l+len(b)])+b
+          def rlp(x):
+              if isinstance(x,bytes):
+                  return x if len(x)==1 and x[0]<128 else prefix(len(x),128,183)+x
+              p=b''.join(rlp(y) for y in x)
+              return prefix(len(p),192,247)+p
+          def decode(b):
+              def at(i):
+                  j=i+1;t=b[i]
+                  if t<128:return bytes([t]),j
+                  islist=t>=192;s=192 if islist else 128
+                  n=t-s
+                  if n>55:
+                      w=n-55;raw=b[j:j+w];assert len(raw)==w and raw[0];j+=w;n=int.from_bytes(raw,'big');assert n>55
+                  end=j+n;assert end<=len(b)
+                  if not islist:
+                      v=b[j:end];assert not(n==1 and v[0]<128);return v,end
+                  v=[]
+                  while j<end:
+                      x,j=at(j);v.append(x)
+                  assert j==end;return v,end
+              x,end=at(0);assert end==len(b);return x
+          def compact(ns,leaf):
+              flag=2*leaf+len(ns)%2
+              return bytes.fromhex(format(flag,'x')+('' if len(ns)%2 else '0')+ns)
+          def ref(n):return decode(n) if len(n)<32 else k(n)
+          KEY='11'*31+'10'; SIB=b's'*40
+          def tree(value,branched):
+              path=KEY[:-1] if branched else KEY
+              leaf=rlp([compact('' if branched else path,True),value]);nodes=[leaf]
+              if branched:
+                  sibling=rlp([compact('',True),SIB]);fields=[b'']*17;fields[0]=ref(leaf);fields[1]=ref(sibling)
+                  branch=rlp(fields);root=rlp([compact(path,False),ref(branch)]);nodes=[root,branch,leaf];assert decode(branch)[1]==k(sibling)
+                  assert decode(root)[1]==k(branch)
+              else:root=leaf
+              assert decode(leaf)[1]==value
+              return k(root).hex(),nodes,len(leaf)
+          assert k(b'').hex()=='c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470'
+          rows=[];mutations=0
+          for branched,limit in [(False,4056),(True,4089)]:
+              oldroot,proof,_=tree(b'A',branched)
+              vals=[bytes([127]),bytes([128]),bytes([255])]+[b'B'*n for n in [28,29,55,56,255,256,limit-1,limit,limit+1]]
+              for v in vals:
+                  root,nodes,leaflen=tree(v,branched)
+                  assert all(rlp(decode(n))==n for n in nodes)
+                  accept=all(len(n)<=4096 for n in nodes)
+                  assert accept==(len(v)<=limit)
+                  if len(v)>=limit-1:assert leaflen==4096+len(v)-limit
+                  bad,_,_=tree(bytes([v[0]^1])+v[1:],branched);assert bad!=root;mutations+=1
+                  if branched:
+                      branch=decode(nodes[1]);branch[1]=bytes(32);badbranch=rlp(branch)
+                      badroot=rlp([compact(KEY[:-1],False),ref(badbranch)])
+                      assert k(badroot).hex()!=root;mutations+=1
+                  rows.append(dict(branched=branched,key=KEY,old='41',value=v.hex(),oldRoot=oldroot,proof=[n.hex() for n in proof],leafBytes=leaflen,expected='projected' if accept else 'resourceLimit',expectedRoot=root if accept else None))
+          assert len(rows)==24 and sum(r['expected']=='projected' for r in rows)==22 and mutations==36
+          out=json.dumps(rows,sort_keys=True,separators=(',',':'))+'\n'
+          assert hashlib.sha256(out.encode()).hexdigest()=='8a13e1cd1ade78be387fafd4d0cfad149eb2b3cdf37490b9396bad76e373cede'
+          open('sparse-boundary-vectors.json','w').write(out)
+          PY_SCRIPT
+          cat > depth.py <<'PY_SCRIPT'
+          import hashlib,json,subprocess
+          from functools import lru_cache
+          @lru_cache(None)
+          def k(b):
+              return subprocess.run(['openssl','dgst','-keccak-256','-binary'],input=b,check=True,capture_output=True).stdout
+          def prefix(n,s,l):
+              if n<=55:return bytes([s+n])
+              b=n.to_bytes((n.bit_length()+7)//8,'big');return bytes([l+len(b)])+b
+          def rlp(x):
+              if isinstance(x,bytes):return x if len(x)==1 and x[0]<128 else prefix(len(x),128,183)+x
+              p=b''.join(map(rlp,x));return prefix(len(p),192,247)+p
+          def decode(b):
+              def at(i):
+                  t=b[i];j=i+1
+                  if t<128:return bytes([t]),j
+                  L=t>=192;n=t-(192 if L else 128)
+                  if n>55:
+                      w=n-55;raw=b[j:j+w];assert len(raw)==w and raw[0];j+=w;n=int.from_bytes(raw,'big');assert n>55
+                  end=j+n;assert end<=len(b)
+                  if not L:
+                      v=b[j:end];assert not(n==1 and v[0]<128);return v,end
+                  v=[]
+                  while j<end:
+                      x,j=at(j);v.append(x)
+                  assert j==end;return v,end
+              x,j=at(0);assert j==len(b);return x
+          def compact(s,leaf):return bytes.fromhex(format(2*leaf+len(s)%2,'x')+('' if len(s)%2 else '0')+s)
+          def uncompact(b):
+              s=b.hex();flag=int(s[0],16);assert flag<4 and (flag%2 or s[1]=='0');return s[1 if flag%2 else 2:],flag>=2
+          def build(entries,db):
+              if len(entries)==1:
+                  s,v=entries[0];node=[compact(s,True),v]
+              else:
+                  s=entries[0][0];n=0
+                  while n<len(s) and all(t[n:n+1]==s[n] for t,_ in entries):n+=1
+                  if n:node=[compact(s[:n],False),ref(build([(t[n:],v) for t,v in entries],db))]
+                  else:
+                      assert all(t for t,v in entries)
+                      node=[ref(build(g,db)) if (g:=[(t[1:],v) for t,v in entries if int(t[0],16)==i]) else b'' for i in range(16)]+[b'']
+              enc=rlp(node);db[k(enc)]=enc;return enc
+          def ref(b):return decode(b) if len(b)<32 else k(b)
+          def lookup(root,key,db):
+              enc=db[root];path=[enc]
+              while True:
+                  node=decode(enc)
+                  if len(node)==17:
+                      assert key;child=node[int(key[0],16)];key=key[1:]
+                  else:
+                      assert len(node)==2;s,leaf=uncompact(node[0]);assert key.startswith(s);key=key[len(s):]
+                      if leaf:assert not key;return node[1],path
+                      child=node[1]
+                  if isinstance(child,list):enc=rlp(child);assert len(enc)<32
+                  else:assert len(child)==32;enc=db[child];assert len(enc)>=32 and k(enc)==child
+                  path.append(enc)
+          def tree(entries):
+              db={};root=k(build(sorted(entries.items()),db));return root,db
+          assert k(b'').hex()=='c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470'
+          key='0'*64;sibs={'0'*i+'1'+'0'*(63-i):bytes([i+1])*40 for i in range(64)}
+          rows=[];sibling_checks=missing=0
+          for before,after in [(28,29),(29,28)]:
+              old=b'A'*before;new=b'B'*after;r0,d0=tree({**sibs,key:old});r1,d1=tree({**sibs,key:new})
+              a,p0=lookup(r0,key,d0);b,p1=lookup(r1,key,d1);assert (a,b)==(old,new) and len(p0)==len(p1)==65
+              assert (len(p0[-1]),len(p1[-1]))==(before+3,after+3)
+              bag={k(x):x for x in p0};newbag={k(x):x for x in p1}
+              for sk,v in sibs.items():
+                  got,sp=lookup(r0,sk,d0);assert got==v
+                  assert lookup(r1,sk,{**{k(x):x for x in sp},**newbag})[0]==v;sibling_checks+=1
+              for x in p0:
+                  if len(x)<32 and x!=p0[0]:continue
+                  bad=bag.copy();del bad[k(x)]
+                  try:lookup(r0,key,bad)
+                  except KeyError:missing+=1
+                  else:raise AssertionError('missing node accepted')
+              for n in (65,128,129):
+                  proof=p0+[p0[0]]*(n-65);assert len(proof)==n
+                  if n<=128:assert lookup(r0,key,{k(x):x for x in proof})[0]==old
+                  rows.append(dict(key=key,old=old.hex(),value=new.hex(),oldRoot=r0.hex(),proof=[x.hex() for x in proof],expected='projected' if n<=128 else 'inputError:proof-count',exitCode=0 if n<=128 else 2,expectedRoot=r1.hex() if n<=128 else None,expectedNodes=[x.hex() for x in reversed(p1)] if n<=128 else []))
+          assert sibling_checks==128 and missing==129
+          out=json.dumps(rows,sort_keys=True,separators=(',',':'))+'\n'
+          assert hashlib.sha256(out.encode()).hexdigest()=='1efe39a215ea04b4929adeb35d51ab41e5e2597c24e42ba06b590ca5b0a73275'
+          open('sparse-depth-vectors.json','w').write(out)
+          PY_SCRIPT
+          cat > sparse_check.py <<'PY_SCRIPT'
+          #!/usr/bin/env python3
+          """Test-only runner for the two published #1174 vector files. No runtime dependency."""
+          import argparse, hashlib, json, subprocess
+          from pathlib import Path
+          from functools import lru_cache
+          
+          OPT = '--dangerously-enable-unverified-keccak'
+          PINS = {'sparse-boundary-vectors.json': '8a13e1cd1ade78be387fafd4d0cfad149eb2b3cdf37490b9396bad76e373cede',
+                  'sparse-depth-vectors.json': '1efe39a215ea04b4929adeb35d51ab41e5e2597c24e42ba06b590ca5b0a73275'}
+          
+          def require(ok, reason):
+              if not ok: raise ValueError(reason)
+          
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          
+          @lru_cache(maxsize=4096)
+          def k(b):
+              return subprocess.run(['openssl','dgst','-keccak-256','-binary'], input=b, check=True, capture_output=True, timeout=10).stdout
+          
+          def prefix(n,s,l):
+              if n<=55: return bytes([s+n])
+              b=n.to_bytes((n.bit_length()+7)//8,'big'); return bytes([l+len(b)])+b
+          
+          def rlp(x):
+              if isinstance(x,bytes): return x if len(x)==1 and x[0]<128 else prefix(len(x),128,183)+x
+              p=b''.join(map(rlp,x)); return prefix(len(p),192,247)+p
+          
+          def decode(b):
+              def at(i):
+                  require(i<len(b),'truncated RLP'); t=b[i]; j=i+1
+                  if t<128: return bytes([t]),j
+                  L=t>=192; n=t-(192 if L else 128)
+                  if n>55:
+                      w=n-55; raw=b[j:j+w]; require(len(raw)==w and raw[0], 'noncanonical RLP length'); j+=w; n=int.from_bytes(raw,'big'); require(n>55,'noncanonical RLP long form')
+                  end=j+n; require(end<=len(b),'truncated RLP payload')
+                  if not L:
+                      v=b[j:end]; require(not(n==1 and v[0]<128),'noncanonical RLP singleton'); return v,end
+                  v=[]
+                  while j<end:
+                      x,j=at(j); v.append(x)
+                  require(j==end,'RLP child crosses parent'); return v,end
+              x,j=at(0); require(j==len(b),'RLP trailing bytes'); return x
+          
+          def compact(s,leaf): return bytes.fromhex(format(2*leaf+len(s)%2,'x')+('' if len(s)%2 else '0')+s)
+          def uncompact(b):
+              require(isinstance(b,bytes) and b,'invalid compact path'); s=b.hex(); flag=int(s[0],16)
+              require(flag<4 and (flag%2 or s[1]=='0'),'invalid compact flags'); return s[1 if flag%2 else 2:],flag>=2
+          
+          def hx(s):
+              require(isinstance(s,str) and len(s)%2==0 and all(c in '0123456789abcdef' for c in s),'noncanonical hex'); return bytes.fromhex(s)
+          
+          def path(root,key,bag):
+              """Resolve and authenticate one path from a hash-indexed bag; returns frames and terminal value."""
+              enc=bag[root]; frames=[]
+              for _ in range(65):
+                  require(len(enc)<=4096,'oversize path node'); node=decode(enc); require(isinstance(node,list),'not a node')
+                  if len(node)==17:
+                      require(bool(key),'unexpected branch terminal'); ix=int(key[0],16); key=key[1:]
+                  else:
+                      require(len(node)==2,'node arity'); s,leaf=uncompact(node[0]); require(key.startswith(s),'path mismatch'); key=key[len(s):]
+                      if leaf:
+                          require(not key and isinstance(node[1],bytes) and bool(node[1]),'invalid leaf'); frames.append((enc,node,1)); return frames,node[1]
+                      require(bool(s),'empty extension'); ix=1
+                  frames.append((enc,node,ix)); child=node[ix]
+                  if isinstance(child,list):
+                      enc=rlp(child); require(len(enc)<32,'oversize inline child')
+                  else:
+                      require(len(child)==32,'invalid child reference'); enc=bag[child]; require(len(enc)>=32 and k(enc)==child,'invalid hashed child')
+              raise ValueError('path exceeds 65 visits')
+          
+          def check(row,code,out,err):
+              require(not err,'unexpected stderr'); require(out.endswith(b'\n'),'missing output terminator')
+              lines=out.decode('ascii').split('\n')[:-1]; expected=row['expected']
+              require(code==row.get('exitCode',0),'exit code')
+              if expected!='projected':
+                  require(lines==[expected],'refusal or partial commitment'); return
+              require(3<=len(lines)<=67 and lines[:2]==['projected',row['expectedRoot']],'projection header/root')
+              nodes=[hx(s) for s in lines[2:]]; oldnodes=[hx(s) for s in row['proof']]
+              old,ov=path(hx(row['oldRoot']),row['key'],{k(x):x for x in oldnodes})
+              new,nv=path(hx(row['expectedRoot']),row['key'],{k(x):x for x in nodes})
+              require(ov==hx(row['old']) and nv==hx(row['value']),'value mismatch')
+              require(nodes==[f[0] for f in reversed(new)],'leaf-first exact path ordering')
+              require(len(old)==len(new),'path shape changed')
+              for (_,a,i),(_,b,j) in zip(old,new):
+                  require(i==j and a[:i]==b[:j] and a[i+1:]==b[j+1:],'unselected fields changed')
+              if 'expectedNodes' in row: require(lines[2:]==row['expectedNodes'],'exact expected nodes')
+          
+          def load(folder):
+              rows=[]
+              for name,digest in PINS.items():
+                  raw=(folder/name).read_bytes(); require(sha(raw)==digest,'vector hash '+name); rows.extend(json.loads(raw))
+              require(len(rows)==30 and sum(r['expected']=='projected' for r in rows)==26,'vector count'); return rows
+          
+          def native(rows,exe,expected_sha):
+              require(sha(exe.read_bytes())==expected_sha,'executable hash before run')
+              for row in rows:
+                  p=subprocess.run([str(exe.resolve()),OPT,row['oldRoot'],row['key'],row['old'],row['value'],*row['proof']],capture_output=True,timeout=60)
+                  check(row,p.returncode,p.stdout,p.stderr)
+              require(sha(exe.read_bytes())==expected_sha,'executable hash after run')
+              return {'mode':'native','comparisons':len(rows),'projections':26,'refusals':4,'executableSha256':expected_sha,'vectors':PINS}
+          
+          def main():
+              p=argparse.ArgumentParser(); p.add_argument('vectors',type=Path); p.add_argument('binary',type=Path); p.add_argument('binary_sha256'); a=p.parse_args()
+              require(k(b'').hex()=='c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470','Keccak KAT')
+              print(json.dumps(native(load(a.vectors),a.binary,a.binary_sha256),sort_keys=True))
+          if __name__=='__main__': main()
+          PY_SCRIPT
+          cat > bag_check.py <<'PY_SCRIPT'
+          #!/usr/bin/env python3
+          """Test-only metamorphic CLI tests for #1174, pinned base vectors."""
+          import argparse, json, random, subprocess
+          from pathlib import Path
+          from sparse_check import OPT, PINS, load, hx, k, path, check, sha, require
+          
+          
+          def cases(folder):
+              rows=load(folder)
+              for base in [r for r in rows if 'expectedNodes' in r and len(r['proof'])==65]:
+                  proof=base['proof']; tag=str(len(hx(base['old'])))
+                  old_frames,old=path(hx(base['oldRoot']),base['key'],{k(hx(n)):hx(n) for n in proof})
+                  require(old==hx(base['old']),'old model')
+                  required={proof[0]}
+                  for enc,node,ix in old_frames[:-1]:
+                      if isinstance(node[ix],bytes):
+                          required.add(next(n for n in proof if k(hx(n))==node[ix]))
+                  require(len(required) in (64,65),'depth fixture')
+                  def make(name,p,expected='projected',code=0,**changes):
+                      r=dict(base,proof=p,expected=expected,exitCode=code)
+                      r.update(changes);return tag+'-'+name,r
+                  shuffled=proof.copy();random.Random(1174).shuffle(shuffled)
+                  for name,p in [('reverse',proof[::-1]),('shuffle',shuffled),('unused-bad-rlp-first',['ff']+proof),('unused-bad-rlp-last',proof+['ff']),('unused-empty',proof+['']),('unused-max-size',proof+['ff'*4096]),('duplicate-and-shuffle',shuffled+[proof[0]]*62+['ff'])]:
+                      frames,v=path(hx(base['oldRoot']),base['key'],{k(hx(n)):hx(n) for n in p})
+                      require(frames==old_frames and v==old,'metamorphic old path')
+                      yield make(name,p)
+                  for i in [0,32,63]:
+                      require(proof[i] in required,'selected node must be hash-referenced')
+                      p=proof[:i]+proof[i+1:]+['ff']
+                      try: path(hx(base['oldRoot']),base['key'],{k(hx(n)):hx(n) for n in p})
+                      except KeyError: pass
+                      else: raise ValueError('missing node authenticated')
+                      yield make('missing-'+str(i),p,'witness:missing-referenced-node')
+                  if proof[-1] in required:
+                      p=proof[:-1]
+                      try: path(hx(base['oldRoot']),base['key'],{k(hx(n)):hx(n) for n in p})
+                      except KeyError: pass
+                      else: raise ValueError('missing hashed leaf authenticated')
+                      yield make('omit-hashed-leaf',p,'witness:missing-referenced-node')
+                  else:
+                      p=proof[:-1]
+                      frames,v=path(hx(base['oldRoot']),base['key'],{k(hx(n)):hx(n) for n in p})
+                      require(frames==old_frames and v==old,'inline leaf must resolve without bag copy')
+                      yield make('omit-inline-leaf',p)
+                  # These are exact source-contract expectations, not normative Ethereum rules.
+                  yield make('oversized-unused',proof+['ff'*4097],'inputError:input-size',2)
+                  yield make('count-before-hex',proof+['gg']*64,'inputError:proof-count',2)
+                  yield make('size-before-hex',proof+['gg','ff'*4097],'inputError:input-size',2)
+                  yield make('malformed-unused-hex',proof+['gg'],'inputError:invalid hex bytecode',2)
+                  yield make('deletion-before-width',proof,'unsupported:deletion-not-yet',0,oldRoot='00',value='')
+                  yield make('width-before-traversal',[],'witness:root-or-key-width',0,oldRoot='00')
+                  yield make('old-mismatch-with-extra',proof+['ff'],'witness:old-value-mismatch',0,old='ff')
+          
+          
+          def expected_output(r):
+              lines=[r['expected']]
+              if r['expected']=='projected':lines += [r['expectedRoot'],*r['expectedNodes']]
+              return ('\n'.join(lines)+'\n').encode()
+          
+          
+          def verify(folder, binary=None, binary_pin=None):
+              rows=list(cases(folder));require(len(rows)==36,'inventory'); n=sum(r['expected']=='projected' for _,r in rows)
+              require(n==15,'positive inventory')
+              controls=0
+              if binary is not None: require(sha(binary.read_bytes())==binary_pin,'binary digest before')
+              for name,r in rows:
+                  out=expected_output(r); code=r['exitCode']
+                  if binary is not None:
+                      p=subprocess.run([str(binary.resolve()),OPT,r['oldRoot'],r['key'],r['old'],r['value'],*r['proof']],capture_output=True,timeout=60)
+                      check(r,p.returncode,p.stdout,p.stderr)
+                  else:
+                      check(r,code,out,b'')
+                      wrong = b'witness:missing-referenced-node\n' if r['expected']=='projected' else b'projected\n'+r['expectedRoot'].encode()+b'\n'
+                      for c,o,e in [(code+1,out,b''),(code,out,b'x'),(code,out+b'00\n',b''),(code,wrong,b'')]:
+                          try: check(r,c,o,e)
+                          except (ValueError,KeyError,UnicodeError):controls+=1
+                          else:raise ValueError('mutation accepted: '+name)
+              if binary is not None:require(sha(binary.read_bytes())==binary_pin,'binary digest after')
+              return {'mode':'binary-comparison' if binary is not None else 'synthetic-model-only','cases':len(rows),'projections':n,'refusals':len(rows)-n,'comparatorControls':controls,'vectors':PINS,'binarySha256':binary_pin,'caseDigest':sha(json.dumps(rows,sort_keys=True,separators=(',',':')).encode())}
+          
+          
+          if __name__=='__main__':
+              p=argparse.ArgumentParser();p.add_argument('vectors',type=Path);p.add_argument('--binary',type=Path);p.add_argument('--binary-sha256');a=p.parse_args()
+              require((a.binary is None)==(a.binary_sha256 is None),'binary and audit-derived digest required together')
+              require(k(b'').hex()=='c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470','Keccak KAT')
+              print(json.dumps(verify(a.vectors,a.binary,a.binary_sha256),sort_keys=True))
+          PY_SCRIPT
+          if ! printf '' | openssl dgst -keccak-256 -binary >/dev/null 2>&1; then
+            # Already locked, test-only oracle; no runtime dependency.
+            export SPARSE_HASH_ORACLE="$V/hash.mjs"
+            cat > "$V/hash.mjs" <<'JS'
+          import { readFileSync } from 'node:fs';
+          import { pathToFileURL } from 'node:url';
+          const { keccak, checkSources } = await import(pathToFileURL(process.argv[2]).href);
+          checkSources();
+          process.stdout.write(Buffer.from(keccak(readFileSync(0))));
+          JS
+            export SPARSE_ORACLE_SOURCE="$ROOT/formal/lean4/evm-cleanroom/scripts/witness/oracle.mjs"
+            python3 - <<'PY'
+          import os
+          from pathlib import Path
+          old = "['openssl','dgst','-keccak-256','-binary']"
+          new = repr(['node', os.environ['SPARSE_HASH_ORACLE'], os.environ['SPARSE_ORACLE_SOURCE']])
+          for name in ('boundary.py','depth.py','sparse_check.py'):
+              p = Path(name)
+              s = p.read_text()
+              assert s.count(old) == 1, name
+              p.write_text(s.replace(old, new))
+          PY
+            echo 'Keccak oracle: existing locked test-only Node oracle'
+          else
+            openssl version
+          fi
+          python3 boundary.py
+          python3 depth.py
+          sha256sum sparse-*-vectors.json
+          python3 bag_check.py . | tee "$RUNNER_TEMP/sparse-bag-controls.json"
+          BIN="$ROOT/formal/lean4/evm-cleanroom/.lake/build/bin/evm-sparse-probe"
+          PIN="$(python3 -c 'import json,os; from pathlib import Path; x=json.loads(Path(os.environ["RUNNER_TEMP"],"sparse-runtime.json").read_text()); assert x["passed"]; print(x["sha256"])')"
+          python3 sparse_check.py . "$BIN" "$PIN" | tee "$RUNNER_TEMP/sparse-extra-native.json"
+          python3 bag_check.py . --binary "$BIN" --binary-sha256 "$PIN" | tee "$RUNNER_TEMP/sparse-bag-native.json"
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])
+          x,y,z=[json.loads((root/n).read_text()) for n in ("sparse-extra-native.json","sparse-bag-native.json","sparse-bag-controls.json")]
+          assert (x["comparisons"],x["projections"],x["refusals"]) == (30,26,4)
+          assert (y["cases"],y["projections"],y["refusals"],z["comparatorControls"]) == (36,15,21,144)
+          assert y["caseDigest"] == z["caseDigest"] == "dd2f221180f0a5ccb17e04ff55ee3ce84306ee0e55d1fc059c4118e30da7cec2"
+          assert x["executableSha256"] == y["binarySha256"]
+          print("EXTENDED_NATIVE_PASS: 66 cases; 41 projected; 25 refused; 144 synthetic comparator controls")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sparse-extended-evidence
+          path: |
+            ${{ runner.temp }}/sparse-axioms.txt
+            ${{ runner.temp }}/sparse-recursion.json
+            ${{ runner.temp }}/sparse-native.json
+            ${{ runner.temp }}/sparse-runtime.json
+            ${{ runner.temp }}/sparse-extra-native.json
+            ${{ runner.temp }}/sparse-bag-native.json
+            ${{ runner.temp }}/sparse-bag-controls.json
