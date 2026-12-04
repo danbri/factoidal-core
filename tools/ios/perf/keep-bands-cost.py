@@ -35,7 +35,7 @@ ap.add_argument("--band-budget-mb", default="64")
 args = ap.parse_args()
 if (args.scroll_step is None) == (args.scroll_deltas is None):
     ap.error("give one of --scroll-step and --scroll-deltas")
-root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 out = os.path.abspath(args.out)
 os.makedirs(out, exist_ok=True)
 for f in glob.glob(out + "/callgrind.out*"):

@@ -184,6 +184,28 @@ def leadTarget (i : Input) (v : Int) : Nat :=
   let lead := min (v.natAbs * i.bandFrames) (FrameCost.reach i.view)
   if v ≥ 0 then min i.limit (i.scroll + lead) else i.scroll - min i.scroll lead
 
+/-- Per mille of the speed that a fling keeps from one frame to the next, at 60 frames a second:
+0.998 per millisecond (UIKit's `UIScrollView.DecelerationRate.normal`) to the power 16.7 is
+0.967. Chosen to match the platform, not fitted on a page. -/
+def coastPerMille : Nat := 967
+
+/-- The scroll motion of the next frame of a fling, after the finger leaves the screen with the
+motion `v` (rows for each frame): `v` × 0.967, toward 0; 0 when it is below one row. The host
+sends it as the frame's `delta` and stops when it is 0. -/
+def coast (v : Int) : Int :=
+  let m := v.natAbs * coastPerMille / 1000
+  if v < 0 then -(m : Int) else (m : Int)
+
+#guard coast 900 = 870 ∧ coast (-900) = -870 ∧ coast 1 = 0 ∧ coast 0 = 0
+
+/-- A fling ends: the speed falls by at least one row a frame while it is above 0. -/
+theorem coast_lt (v : Int) (h : v ≠ 0) : (coast v).natAbs < v.natAbs := by
+  have hv : 0 < v.natAbs := Int.natAbs_pos.mpr h
+  have : v.natAbs * coastPerMille / 1000 < v.natAbs := by
+    unfold coastPerMille; omega
+  unfold coast
+  split <;> simp only [Int.natAbs_neg, Int.natAbs_natCast] <;> omega
+
 def bandBytes (i : Input) (b : Band) : Nat := b.height * i.limits.rowBytes
 
 /-- The bands to keep: the one shown, then the others in order of distance while each is at most
