@@ -323,6 +323,14 @@ def read_json(path):
         sys.exit("cannot read %s: %s" % (path, e))
 
 
+def not_run_page(page, budgets, reason):
+    """The `measure` entry of a page that could not run: each budget of the page is NOT RUN with
+    `reason`, so the gate prints NOT RUN lines for it, not PASS and not a traceback."""
+    names = set((budgets.get("pages") or {}).get(page["name"], {})) or {"page"}
+    return {"metrics": {}, "reported": {}, "notRun": {name: reason for name in sorted(names)},
+            "frames": page["frames"], "notRunReason": reason}
+
+
 def measure(args):
     """The `measure` result: {lib, loadAverage1m, pages: {name: {metrics, reported, notRun}}, engine}."""
     pages = read_json(args.pages)
@@ -338,6 +346,11 @@ def measure(args):
             metrics, reported, notrun = audio_metrics(args.lib, page)
             result["pages"][page["name"]] = {"metrics": metrics, "reported": reported, "notRun": notrun,
                                              "frames": page["frames"], "sound": True}
+            continue
+        missing = fb.plan_missing(page)
+        if missing:
+            print("page %s: not run: %s" % (page["name"], missing), file=sys.stderr)
+            result["pages"][page["name"]] = not_run_page(page, budgets, missing)
             continue
         metrics, reported, notrun, recording, info = fb.run_page(lib, page)
         if args.instructions and not page.get("profileFrames"):

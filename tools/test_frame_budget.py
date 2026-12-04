@@ -492,6 +492,50 @@ def _():
     budgets = json.load(open(os.path.join(fb.REPO, "tools/frame-budget/budgets.json")))
     assert "ident-sound-memory" not in budgets["pages"]
 
+# ---------------------------------------------------------------------------------------------
+# A page whose plan olean is missing: one line that names the build command, NOT RUN, no traceback
+# ---------------------------------------------------------------------------------------------
+
+KEEP_PAGE = {"name": "k", "frames": 60, "step": 17,
+             "scroll": {"step": 8, "layers": True, "keep": {"bandFrames": 2, "budgetMb": 64}}}
+
+
+@case("plan olean missing: plan_missing names `lake build L4Factoidal.FrameCost.ScrollPlan`")
+def _():
+    import tempfile
+    with tempfile.TemporaryDirectory() as empty:
+        reason = fb.plan_missing(KEEP_PAGE, empty)
+    assert reason and "lake build L4Factoidal.FrameCost.ScrollPlan" in reason and "formal/lean4" in reason, reason
+    assert "\n" not in reason, reason
+
+
+@case("plan olean present, or a page with no scroll keep: plan_missing is None")
+def _():
+    import tempfile
+    with tempfile.TemporaryDirectory() as lean:
+        os.makedirs(os.path.join(lean, "L4Factoidal/FrameCost"))
+        open(os.path.join(lean, fb.PLAN_MODULE), "wb").close()
+        assert fb.plan_missing(KEEP_PAGE, lean) is None
+    assert fb.plan_missing({"name": "s", "frames": 1, "step": 17, "scroll": {"step": 8}}) is None
+    assert fb.plan_missing({"name": "n", "frames": 1, "step": 17}) is None
+
+
+@case("plan olean missing: the page's budgets are NOT RUN with the command; the gate exits 0")
+def _():
+    import tempfile
+    with tempfile.TemporaryDirectory() as empty:
+        reason = fb.plan_missing(KEEP_PAGE, empty)
+    budgets = {"pages": {"k": {"keptEngineCalls": {"max": 4}, "keptWaitFrames": {"max": 0}}}}
+    entry = cli.not_run_page(KEEP_PAGE, budgets, reason)
+    measure = {"pages": {"k": entry}, "engine": {"metrics": {}, "notRun": {}}}
+    lines, code = fb.evaluate(measure, budgets)
+    assert [l[0] for l in lines] == ["NOT RUN", "NOT RUN"], lines
+    assert all("lake build L4Factoidal.FrameCost.ScrollPlan" in fb.format_line(l) for l in lines), lines
+    assert code == 0, code
+    lines, code = fb.evaluate(measure, budgets, require_all=True)
+    assert code == 1, code
+
+
 if __name__ == "__main__":
     failed = [r for r in RESULTS if not r[0]]
     for ok, name, detail in RESULTS:
