@@ -711,8 +711,143 @@ the kind (`nonSlotValue:<property>:svg` or `:html`), and the acceptance check fo
 `nonSlotValue:opacity:svg`. Commands and the check: the docstring of
 `tools/ios/replay-layout-count.py`.
 
-Next, in this order: rest values before the start (the 14 `valueStart:transform`), and the value
-that the layout uses in the key of an HTML element's `opacity` (the `p.hint` fades).
+The next two items of os1 went into os2 (f59beb7fc, phone build 11): rest values before the start
+(the 14 `valueStart:transform`), and only the value that the layout reads of an HTML element's
+`opacity` in the key (the `p.hint` fades). Layout render calls of os2: 3 on each page (table below).
+
+### os2 to os5: the layouts at the start of the animations (2026-12-04)
+
+Libraries: os2 = `wip/opacity-slot` f59beb7fc (phone build 11); os5 = 6b9e20527 (the os4 rules on
+the build 12 candidate, `wip/ios-build-12` 675643e26: build 11 with stage B of the layers work).
+Method as above; the check is `tools/ios/replay-layout-count.py --max-layouts 3 --forbid
+nonSlotValue:opacity:svg --forbid valueStart:transform` (exit 0 on os5 for both pages).
+
+| Page | os2: layout render calls | os5: layout render calls |
+|---|---|---|
+| `foafnaut-ident-sound-noconv` | 3 (`firstFrame` 1; `valueStart:transform` 1 at 16 ms; `nonSlotValue:opacity:html` 1 at 1,216 ms) | 2 (`firstFrame` 1; `nonSlotValue:opacity:html` 1 at 1,216 ms) |
+| `foafnaut-ident-cut-paper` | 3 (`firstFrame` 1; `valueStart:transform` 1 at 16 ms; `nonSlotValue:opacity:html` 1 at 22,016 ms) | 2 (`firstFrame` 1; `nonSlotValue:opacity:html` 1 at 22,016 ms) |
+
+Fallback frames, the same on os2 and os5 (`isolation` only): 36 on the sound page (6,864 ms, `g.wx`;
+13,408 to 13,952 ms, `g.f3fade`), 35 on the cut-paper page (6,864; 13,424 to 13,952). The
+`nonSlotValue:opacity:html` layout is the start of the `p.hint` fade
+(https://github.com/danbri/factoidal-core/issues/1385, no group compositing for HTML boxes).
+
+Two defects of os2, and their rules:
+
+1. `valueStart:transform` at 16 ms. The first presentation turn's style measure starts the page's
+   CSS animations. Each waits for its play task: hold time 0, no start time. `Part.beforeStart`
+   read the start time only, so a part with a delay and no backwards fill gave no rest value while
+   its task waited, and gave one in the next frame: the layout key changed. Rule 1
+   (`formal/lean4/L4Factoidal/Rendering/Animation/Engine.lean`): `Part.beforeStart` reads
+   `Player.currentTime`, which is the hold time while the task waits.
+2. A layout after a turn that changed nothing (`tools/ios/test_turn_full.py`, ticks 4 and 8). After
+   a turn whose measure starts CSS animations, `Page.Host.compositorOn` is false (the animations have
+   acts and a pending play task), so the frame took its values from the request; the next frame was
+   composited, with slot marks and rest items, and its key was different. Rule 2
+   (`formal/lean4/L4Factoidal/WasmVM/Hosts/Page.lean`, `Host.rendersComposited`): a frame also
+   takes the kept snapshot when each live animation that no script holds is a CSS animation or
+   transition (not a script animation) of compositor properties only, and waits only for its acts,
+   a pending task or its first event check. `compositorOn` does not change: the host still asks
+   for turns, and the turn resolves the tasks. A frame keeps the request path when a script holds
+   an animation (`Host.heldAnims`: a script read or changed it in the turn), so that the frame shows
+   what the script did.
+
+os3 did not fix these defects, and it is removed. Its diagnosis was wrong: it removed the acts of
+the animations that no script holds before the turn (`WebScripts`, `dropUnheld`). The acts and the
+pending tasks are made by the style measure inside the same turn, after that step. The reasons that
+the frame records gave (`actWaiting`, `pending`) were read after the turn, so they named the state
+after the turn's own measure (trap 22 of `skills/rendering-performance/SKILL.md`).
+
+Tests, each fails on os2 and passes on os5:
+
+- Rule 1: guards `snapP` in `Engine.lean` (a snapshot taken while the play task waits gives the
+  rest item at 100 and 900 ms). The os2 `Engine.lean` with the same guards (`lake env lean`): 2 guard
+  failures.
+- Rules 1 and 2, and the held case: `tools/ios/test_compositor_wait.py` with fixture
+  `tools/ios/fixtures/css-start-after-load.html` (a timer starts two CSS `transform` animations at
+  100 ms, one with a delay of 300 ms; the held variant changes the rate of one in the same task).
+  os5: 5 pass, 0 fail; os2: 2 pass, 3 fail (out of 5).
+- `tools/ios/test_turn_full.py`: os5 3 pass, 0 fail; os2 2 pass, 1 fail (out of 3). Its expected
+  failure of https://github.com/danbri/factoidal-core/issues/1391 is removed.
+- `tools/ios/replay-layout-count.py --forbid valueStart:transform` on both ident pages: os5 0; os2 1
+  on each page.
+
+`tools/ios/test_layer_count.py`: os5 24 pass, 0 fail (out of 24); os2 24 pass, 0 fail; build 9 16
+pass, 8 fail (out of 24). Its check "no new layout after the first frame" failed on every library
+after the merge of stage B (2 new layouts): the replay's phone host rule (`--animation-scale 2`)
+draws the motion at zoom unit 200 and the rest at 300, and each change of zoom unit lays the page
+out. The check now allows a new layout only at a change of zoom unit (the zoom unit of each count
+comes from the frame line with the same `frame`); its expected failure of issue 1391 is removed.
+
+Pictures on os5. The layers gate on the page of the app (`layers_run`, `gpu.rs`, page `ident-sound`
+of `tools/ios/layers-gate-pages.json`, the rule of each sample): pass at scale 3 (1,259 composite
+frames, 22 fallback frames, all `isolation`; largest share of pixels more than 16 levels apart
+0.19%, longest row 23 px) and at scale 2 (share 0.27%, row 20 px); the same numbers as os2. The
+start-time picture check of os2 (run A: the composed and the plain picture with compositor values
+at each start T of the old `valueStart:transform` layouts and at T - 16 ms; run C: the plain picture
+of a run with no compositor; sound page, 28 pictures): 13 pass, 15 fail. Before the start, at the
+5 starts where no other element moves (14,416; 18,512; 22,016; 23,008; 27,008 ms), the plain
+picture with compositor values and the plain picture of run C have 0 pixels more than 16 levels
+apart: the rest values give the element's own style before its start. The 15 failures are frames
+in motion. There run C does not give a reference: its values are late (the finding below), on os2
+as on os5. So that check is not a gate.
+
+Frame budget (`tools/frame-budget.py gate`, merged tree ca029a303, os5 library, load 4.9): 51
+PASS, 1 FAIL, 18 XFAIL, 0 STALE, 11 NOT RUN (the two `long-text-scroll-kept` pages: no
+`ScrollPlan.olean` in that tree). The FAIL is `ident-cut-paper` `hotShare.WebPaint_slotKey`, 1.4%
+of a render call (max 1.3). It comes from os2, not from os4: `frame-budget.py measure
+--instructions` on that page alone gives 1.41% (os2), 1.40% (os4), 1.40% (os5); v10c (A5) and os1
+gave 1.23%. In instructions: 0.83 M of 67.9 M for each render call (v10c) to 0.97 M of 68.5 M (os2):
+the key now holds the opacity slots of the SVG elements. The total is under its max (71.3 M). The
+max goes from 1.3 to 1.49 (1.41 plus 5%, the ratchet rule); the target (2%) does not change.
+
+### Finding: the turn values of the path with no compositor are late (2026-12-04)
+
+Method: a probe in the session scratch that makes the calls of `tools/ios/replay-frame-loop.py`
+with `--compositor yes` and `no`; sound page, step 16 ms, scale 3. A = op `compositorValues` at
+`timelineMs` (the start reply's clock is 25 ms, so tick k is at 16 k + 25 ms); C = the `animated`
+list of the presentation turn without the field `compositor`. The animations started at 32 ms in
+both runs (op `compositorValues` with `anims: true`).
+
+| Tick (ms) | Element | A (compositor) | C (no compositor) |
+|---|---|---|---|
+| 506 (8,121) | eye lids, nodes 59 and 65 | `scale(1, 0.715448)` | `scale(1, 0.614373)` |
+| 506 (8,121) | eye lids, nodes 79 and 87 | `scale(1, 0.247238)` | `scale(1, 0.07)` |
+| 507 (8,137) | node 52 | `translate(0px, -9.100975px) scale(1, 0.919367)` | no value (not started) |
+| 507 (8,137) | node 75 (`boil`, steps) | `rotate(-5deg)` | `rotate(7deg)` |
+| 900 (14,425) | (all 140 values) | equal | equal |
+| 901 (14,441) | node 208 (`hopB`, delay 14.40 s) | `translate(0px, -20.460014px) scale(1, 0.8574)` | `translate(0px, 0px) scale(1, 1)` |
+
+The values of os2 (build 11) are the same at the four ticks. `hopB` starts at 32 + 14,400 = 14,432
+ms, so at 14,441 ms it has 9 ms of progress, as A shows. C shows its first keyframe: the value at
+14,432 ms. The data agrees with sampling at the animation frame time of the event loop,
+`EventLoop.frameSlot` (`formal/lean4/L4Factoidal/EventLoop/Model.lean`): the turn's target clock
+rounded down to a multiple of 16 ms (14,441 to 14,432; 8,121 to 8,112; 8,137 to 8,128). The code
+path of the turn values was not read to confirm this.
+
+Hosts on that path today: those that do not send `compositor: true`. The Rust desktop host
+(`labs/demos/foafnaut/native-desktop/src/main.rs`, action `advance`), the Deno desktop host
+(`labs/demos/foafnaut/run_html.ts`, action `advance`), the Hub (`docs/web/hub/foafnaut/`, action
+`advance`) and the WPT host. The probe used `presentation` without the field; `advance` was not
+probed, but it runs the same `e.advance` (`labs/demos/foafnaut/WebScripts.lean`, actions
+`presentation` and `advance`). On the compositor path: the iPhone host (`tools/ios/BubblePopView.m`),
+the `layers_run` test of `gpu.rs`, and the Linux replay tools (`tools/ios/replay-frame-loop.py`,
+`tools/frame-budget.py`).
+
+Defect statement: on a host that does not send `compositor: true`, the `animated` values of a
+script-session turn (`presentation` or `advance`) are the values at the last animation frame time,
+the turn's clock rounded down to a multiple of 16 ms (`EventLoop.frameSlot`), not at the clock of the
+turn. A frame that the host draws at the turn's clock shows each animation up to 15 ms late (9 ms in
+the run above: `hopB` at 14,441 ms is at its first keyframe, where the timing model gives 9 ms of
+progress), and an animation whose start falls between the frame time and the clock is not shown yet.
+The compositor path evaluates at `timelineMs` and shows the value of the timing model, so the two
+paths give different pictures of the same time in motion, and a picture compare between them is not
+valid in motion. Seen on the ident sound page on build 11 and on os5. Not fixed; the issue and its
+expected-failure test are to come.
+
+Next, in this order: group opacity with layers for the `isolation` fallback frames (`g.wx`,
+`g.f3fade`) and for the `p.hint` fade (https://github.com/danbri/factoidal-core/issues/1385); the
+late values of the path with no compositor (above).
 
 ## Generality: other pages on the same engine
 
