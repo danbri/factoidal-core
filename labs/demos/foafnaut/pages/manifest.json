@@ -434,6 +434,10 @@
    "title": "Foafnaut ident: a 30 s animation with sound",
    "source": "../../../../tools/ios/pages/foafnaut-ident-sound-noconv.html",
    "checkLiberal": "the still-image path (web-render-native PAGE W H) refuses the page in strict mode with \"CSS strings/escapes unsupported\": the strict SVG CSS slice (SVGCSS.lean, clean) has no CSS strings, and the page's SVG style sheet names fonts in quotes; a script session (the iPhone host, replay-frame-loop.py) draws it in strict mode",
+   "strictExpectedFailure": {
+    "error": "CSS strings/escapes unsupported",
+    "issue": "https://github.com/danbri/factoidal-core/issues/1411"
+   },
    "appRefused": "does not execute scripts",
    "size": [
     1280,
