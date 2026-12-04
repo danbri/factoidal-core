@@ -338,6 +338,33 @@ worker brief that ends in a landing. Cost: on 2026-11-26 the WebAudio landings (
 the tail-recursion gate and the dataflow inventory check of `build.yml` on `main`; another session
 repaired them (c105a71cc, and issue 1172 for `Automation.insertAfterEqual`).
 
+### Before a branch that changes a Lean definition is reported ready (2026-12-04)
+
+Do these three steps, in this order, before you report the branch ready:
+
+1. Run the lab build through the build lock:
+   `tools/buildslot.sh -p 5 labs/demos/foafnaut/build-web-render.sh --native` (use the priority
+   that `tools/buildslot.sh` gives for the work).
+2. From `formal/lean4`, run
+   `lake build +L4Factoidal.FrameCost L4Factoidal.FrameCost.ScrollPlan +L4Factoidal.WebAudio +L4Factoidal.WasmVM`.
+3. Run `python3 tools/lean-tail-recursion-audit.py --gate`. It also runs
+   `tools/lean-csimp-reach.py --gate`. Both read the compiled C, so step 1 must be complete first.
+
+Put the three steps in every worker brief that changes a Lean definition. Cost: on 2026-12-04 the
+host branch (1a39affab) was reported ready with a broken proof (`Api.withSamples_eq_acquire`, after
+17ced60bb changed `withSamples`) and a csimp finding (`jsMod` and `jsModFast` of fd9fb3953). The
+merge build of phone build 14 stopped on each of them. Each stop cost about 25 minutes.
+
+### A test count in a report comes from a run after the last edit (2026-12-04)
+
+A worker runs each test that it reports again after its last change to a file that the test reads,
+and gives the time of that run. The coordinator runs the tool tests of every changed data file
+again before it merges. Cost: on 2026-12-04 the worker that froze phone build 14 reported
+`tools/test_frame_budget.py` as 39 pass, 0 fail (out of 39). That run was 15 minutes before its
+edit of `tools/frame-budget/budgets.json`. On the committed file the test gave 38 pass, 1 fail: the
+new `finding` texts had lost a phrase that the test requires. The coordinator found it only because
+it ran the test again for a change of its own.
+
 ### Comment-trap warning in every .fst / .ml brief
 
 Any brief that asks the agent to WRITE F\* or OCaml must include this
