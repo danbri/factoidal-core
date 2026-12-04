@@ -339,12 +339,20 @@ def isCssTransition : Origin → Bool
 a name with a `@keyframes` rule and no animation yet starts one (playing, paused when
 `animation-play-state` says so); an animation whose name left the list, or whose element
 left the document, is cancelled; one that stays takes the current timing and keyframes
-and follows `animation-play-state`. -/
+and follows `animation-play-state`.
+
+The `@keyframes` rules are those of the state (`withSheet`). A name that they do not have makes
+the state read the sheets again first: a style change of some elements (`styleChangeOn`) does
+not read them, and the state of a page that had no animation and no animation declaration at
+its first style change has never read them (the host makes no style change then:
+`Page.Host.measureNow`). Until 2026-12-04 such a page started no CSS animation after a later
+`class` or `style` write (https://github.com/danbri/factoidal-core/issues/1400). -/
 def updateAnimations (s : State) (ac : Access) (e : Nat) : State := Id.run do
   let specs := if ac.connected e then Css.animations (ac.decls e) else []
   let mut s := s
   let mut free := owned s e isCssAnimation
   for spec in specs do
+    if (s.rules.lookup spec.name).isNone then s := withSheet s (ac.sheet ())
     let rule := s.rules.reverse.lookup spec.name
     let existing := free.find? fun i => match s.anims[i]? with
       | some a => a.origin == .cssAnimation spec.name
@@ -1296,6 +1304,21 @@ private def sTwo : State := styleChange {} acTwo
 #guard overrides (styleChangeOn sTwo acOne (· == 6) []) acOne == [{ node := 5, property := "width", value := "15px" }]
 -- a style change of no element changes nothing
 #guard (styleChangeOn sTwo acTwo (fun _ => false) []).anims.size == sTwo.anims.size
+-- issue 1400: the state of a page that had no animation and no declaration at its first style
+-- change has read no `@keyframes` rule (the host made no style change). A style change of the
+-- one element that now names an animation (a `class` or `style` write: the host's partial path,
+-- `styleChangeOn`) reads the sheets and starts it, as the whole style change does
+private def acLate : Access := acOf [(5, [("width", "50px")])]
+  [(5, [("animation-name", "a1"), ("animation-duration", "100s"), ("animation-delay", "-50s"),
+        ("animation-timing-function", "linear")])]
+  "@keyframes a1 {from {width:10px;}to {width:20px;}}"
+#guard ({} : State).rules.isEmpty
+#guard (styleChangeOn {} acLate (· == 5) [5]).anims.size == 1
+#guard overrides (styleChangeOn {} acLate (· == 5) [5]) acLate == [{ node := 5, property := "width", value := "15px" }]
+#guard overrides (styleChangeOn {} acLate (· == 5) [5]) acLate == overrides (styleChange {} acLate) acLate
+-- a name that no `@keyframes` rule of the sheets has starts nothing
+#guard (styleChangeOn {} (acOf [(5, [("width", "50px")])] [(5, [("animation-name", "none1"), ("animation-duration", "1s")])]
+  "@keyframes a1 {to {width:20px;}}") (· == 5) [5]).anims.size == 0
 
 -- a neutral `from` keyframe takes the underlying value and the element's timing function
 private def acN : Access := acOf [(5, [("width", "50px")])]
