@@ -28,6 +28,9 @@ Commands (run from the repository root; LIB is the engine library):
           PASS|FAIL|XFAIL|STALE|NOT RUN  page  metric  value  (max N, target M)  [issue URL]
       Exit 0 only when no line is FAIL or STALE. A check that needs valgrind or the IR directory
       and was not run is NOT RUN; with `--require-all` a NOT RUN line makes the exit code 1.
+      A page that could not run because a build product is missing (the plan olean of a
+      `scroll.keep` page) gives FAIL for each of its budgets, with the command that builds it
+      (`lake build L4Factoidal.FrameCost.ScrollPlan` in formal/lean4).
       Nothing prints PASS for a check that did not run.
         PASS     value at or below `max`, and no `xfail`
         FAIL     value above `max` (a regression, or a budget not met)
@@ -434,13 +437,39 @@ def print_reported(result):
                 why["turnLayouts"], ", ".join("%s %d" % kv for kv in why["turn"].items()) or "none"))
 
 
+def fail_pages_not_run(result, lines):
+    """Gate: each budget of a page that could not run (`notRunReason`: a build product that the
+    page needs is missing, such as the plan olean of a `scroll.keep` page) is FAIL, with the
+    reason, which gives the command that makes the page run. Other NOT RUN lines (no
+    `--instructions`, no sample frame) stay NOT RUN and fail only with `--require-all`. Cost of
+    the NOT RUN status for a missing olean: on 2026-12-04 11 budgets of the two `long-text-scroll-kept`
+    pages were NOT RUN in gate runs with exit 0, and nobody saw it for a day."""
+    out = []
+    for line in lines:
+        status, group, metric, value, reason, budget = line
+        page = result.get("pages", {}).get(group) or {}
+        if status == "NOT RUN" and page.get("notRunReason"):
+            line = ("FAIL", group, metric, value, "not run: " + page["notRunReason"], budget)
+        out.append(line)
+    return out
+
+
+def format_gate_line(line):
+    if line[0] == "FAIL" and line[3] is None:
+        return "%-7s  %s  %s  (%s)" % (line[0], line[1], line[2], line[4])
+    return fb.format_line(line)
+
+
 def gate(args):
     result = read_json(args.measured) if args.measured else measure(args)
     budgets = read_json(args.budgets)
     scene = dict(result, pages={k: v for k, v in result["pages"].items() if not v.get("sound")})
     lines, code = fb.evaluate(scene, budgets, args.require_all)
+    lines = fail_pages_not_run(scene, lines)
+    if any(l[0] == "FAIL" for l in lines):
+        code = 1
     for line in lines:
-        print(fb.format_line(line))
+        print(format_gate_line(line))
     audio_lines, audio_code = audio_gate(result, read_json(args.pages))
     for line in audio_lines:
         print(line)
