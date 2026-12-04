@@ -225,5 +225,44 @@
     "profileFrames": [1, 9],
     "animatesOnly": [],
     "scroll": {"step": 40, "layers": true, "keep": {"bandFrames": 2, "budgetMb": 64}}
+  },
+  {
+    "name": "ident-sound-layout",
+    "html": "tools/ios/pages/foafnaut-ident-sound-noconv.html",
+    "points": "402x778",
+    "scale": 3,
+    "frames": 20,
+    "step": 16,
+    "sampleFrames": [],
+    "profileFrames": null,
+    "animatesOnly": ["transform", "opacity"],
+    "start": {"instructionsPerMs": 7000, "dangerouslyPermitAudio": true},
+    "layoutRender": {"fromMs": 150}
+  },
+  {
+    "name": "status-class-change",
+    "html": "labs/demos/foafnaut/web-render/fixtures/status.html",
+    "append": "<style>.chg{color:#a00030}</style><script>setTimeout(function(){document.querySelectorAll(\"p\")[3].className=\"chg\";},600);</script>",
+    "points": "402x778",
+    "scale": 3,
+    "frames": 45,
+    "step": 16,
+    "sampleFrames": [],
+    "profileFrames": null,
+    "animatesOnly": [],
+    "layoutRender": {"fromMs": 600}
+  },
+  {
+    "name": "long-text-class-change",
+    "html": "tools/ios/fixtures/long-text.html",
+    "append": "<style>.chg{color:#a00030}</style><script>setTimeout(function(){document.querySelectorAll(\"p\")[3].className=\"chg\";},600);</script>",
+    "points": "402x778",
+    "scale": 3,
+    "frames": 45,
+    "step": 16,
+    "sampleFrames": [],
+    "profileFrames": null,
+    "animatesOnly": [],
+    "layoutRender": {"fromMs": 600}
   }
 ]

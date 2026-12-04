@@ -409,6 +409,31 @@ older page file with no sound at load, and their frame rates were read as "with 
     that is held while its layer moves is sampled between pixels, which is expected; a fix for a layer at
     rest could not change it. The sample now has the `edges` rule with that reason, and the page has one
     more sample at rest (4.5 s, exact rule).
+22. Count the calls of a function before you say it runs once. On 2026-12-04 a render call with a new
+    layout on the page of the app was 2,678 M instructions, of which 2,438 M were `ElemKeys.of` (the
+    keys of every element of the document), called 120 times for one document: once for each candidate
+    element of `importantOverAnimation`. The source bound it with `let` before `fun id =>`; the compiler
+    put it inside the specialised `List.filter` loop. A `Nat` made from a 64-bit hash (`ancBit`) was a
+    big number, and each `%` on it a library call: 908,710 calls of `lean_nat_big_mod`, 822 M instructions,
+    in the same call. Found by callgrind call counts (`calls=` lines), not by reading the source
+    (section 9.21 of `docs/designissues/2026-12-03-bubblepopview-frame-path.md`; issue
+    https://github.com/danbri/factoidal-core/issues/1395). After the two repairs the same call was 185 M.
+    Check: `tools/frame-budget.py measure --instructions` gives `instructionsLayoutRender` and
+    `calls.lean_nat_big_mod` and `calls.lean_float_to_string` of one render call with a new layout on the
+    page of the app, on status.html and on long-text.html with one class change (pages with
+    `layoutRender`); their budgets are in `tools/frame-budget/budgets.json`. Lean side of both traps:
+    `skills/lean4-performance/SKILL.md`, the fifth cost of "A function that returns a function" and "A
+    `Nat` made from a 64-bit hash".
+23. A host asks for the layout as sections (`layoutSections: true` in each render request). Without it
+    a render call with a new layout writes every box, glyph run and link as JSON text: on long-text.html
+    360,545 calls of `lean_float_to_string`, about 1,270 M instructions of one call (2,796 M with JSON,
+    1,525 M with sections, 2026-12-04, section 9.22 of the frame path record). From commit 617c5ac97 the
+    plain path (no `shell`) also gives sections, kept with the layout (`layoutKept`), so a frame with the
+    same layout does not make them again. The iOS host, `replay-frame-loop.py` and
+    `tools/frame_budget_lib.py` send the field; `tools/ios/test_render_request.py` fails when one of them
+    stops. A request without the field gets the same bytes as before (`tools/ios/test_answer_bytes.py
+    OLD_LIB NEW_LIB`). The Rust desktop host sends a `shell` and does not ask for sections; it reads boxes
+    and links only in its self-checks.
 
 ## Not measured or not built yet
 

@@ -299,6 +299,48 @@ def _():
     assert share["l_List_zipWith"] == 100.0, share                    # a recursive row is capped
 
 
+# A callgrind dump with name compression: a name is written once with its number, then the number
+# alone. `lean_nat_big_mod` is called from two functions (3 + 4 calls), `lean_float_to_string`
+# once (5 calls), and a function whose name contains `lean_nat_big_mod` is not counted.
+DUMP = """version: 1
+events: Ir
+fn=(1) web_document_compile_bin
+0 10
+cfn=(2) lean_nat_big_mod
+calls=3 0
+0 30
+cfn=(3) l_ancSet
+calls=1 0
+0 50
+fn=(3)
+0 7
+cfn=(2)
+calls=4 0
+0 40
+cfn=(4) lean_float_to_string
+calls=5 0
+0 9
+cfn=(5) lean_nat_big_mod_twin
+calls=2 0
+0 1
+fn=(2)
+0 70
+summary: 217
+"""
+
+
+@case("call_counts: the calls of each watched function in a dump, with compressed names")
+def _():
+    counts = fb.call_counts(DUMP, ["lean_nat_big_mod", "lean_float_to_string", "lean_nat_big_div"])
+    assert counts == {"lean_nat_big_mod": 7, "lean_float_to_string": 5, "lean_nat_big_div": 0}, counts
+
+
+@case("calls.* metrics have the unit calls, instructionsLayoutRender instructions")
+def _():
+    assert fb.unit_of("calls.lean_nat_big_mod") == "calls"
+    assert fb.unit_of("instructionsLayoutRender") == "instructions"
+
+
 # ---------------------------------------------------------------------------------------------
 # The static counts
 # ---------------------------------------------------------------------------------------------

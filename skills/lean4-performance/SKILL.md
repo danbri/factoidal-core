@@ -1255,6 +1255,28 @@ time for twice the rows, in a function with one pass over its input, means work 
 each call. In 2026-12-03 the same: `lean --run` of a scratch file that timed `orderCyc`,
 `kahnSet`, `inEdgesOf` and the cycle pass apart, at 100 chains.
 
+
+Fifth cost, 2026-12-04 (https://github.com/danbri/factoidal-core/issues/1395, cost of a frame with
+a new layout): `importantOverAnimation` (`labs/demos/foafnaut/WebDocument.lean`) bound
+`let matchesOf := match scope with | none => let index := RuleIndex.build rules; let keys :=
+ElemKeys.of dom; fun id => index.matched (keys.get dom) dom id state` and then called
+`candidates.filter fun id => ... (matchesOf id).any ...`. It returns a `List Nat`, not a function,
+so `lean-closure-let-audit.py` does not list it (its limit: a `let` inside a `match` arm). The
+compiler specialised `List.filter` on the lambda and took the `let` values that the lambda needs
+into the specialisation (`List_filterTR_loop___at___...importantOverAnimation_spec__4`), so
+`ElemKeys.of` and `RuleIndex.build` ran once for each candidate: 120 times for one document,
+2,438 M of 2,678 M instructions of a render call with a new layout on the page of the iOS app.
+Found by callgrind call counts (`calls=` of `ElemKeys_of`: 120, its only caller the specialised
+filter loop). The repair is the rule above in another form: the index and the key table are
+parameters of a `@[noinline]` function that does the filter (`importantFlat`, `importantScoped`),
+and the caller passes `RuleIndex.build rules` and `ElemKeys.of dom` as arguments. After: 1 call of
+each for one call of `importantOverAnimation`.
+
+Rule: a value that must be computed one time is checked by a call count, not by reading the
+source. A `let` before `fun x =>` reads as "once"; the compiled code may run it inside the closure.
+Count the calls with callgrind (`calls=` lines of the callee; `call_counts` in
+`tools/frame_budget_lib.py`), or read the arity of the emitted function in the C.
+
 ## A table in a state that a caller may keep: a hash map is copied whole, a tree along one path (paid for 2026-10-15)
 
 `Std.HashMap.insert` updates the table in place when nothing else refers to it, and copies
@@ -1431,6 +1453,22 @@ again after each toolchain update.
 - **A decimal literal in a per-pixel loop is a `Float.ofScientific` at each pixel**, as above:
   `ImageJPEG.assemble` had `1.402` and three more in its colour conversion, and a 1000 by 1000
   photograph took 7.7 s (0.21 s with the four as `@[noinline]` module constants, 2026-11-16).
+
+## A `Nat` made from a 64-bit hash is a big number (paid for 2026-12-04)
+
+`(String.hash s).toNat` is above 2^63 - 1 for half of all strings. Lean keeps a `Nat` below 2^63
+as a scalar; above that it is a GMP number on the heap, and each `%`, `/` or `*` on it is a library
+call (`lean_nat_big_mod`, `lean_nat_big_div`, `lean_nat_big_mul`). The ancestor filter of the CSS
+matcher (`ancBit` in `L4Factoidal/Rendering/Style.lean`) kept the key as the full hash and took
+`b % ancSlots` in each test and set: 908,710 calls of `lean_nat_big_mod`, 822 M instructions (31%)
+of one render call with a new layout. The repair reduces the key where it is made, in `UInt64`:
+`(String.hash s % ancSlots.toUInt64).toNat`, below 540. The filter reads a key only through
+`b % ancSlots`, so its bits did not change, and the theorems that take `b : Nat` did not change.
+
+Rule: a hash goes into a `Nat` only after it is reduced below 2^63 (or stays `UInt64`). Check:
+the calls of `lean_nat_big_*` in a profile (`calls.lean_nat_big_mod` of `tools/frame-budget.py
+measure --instructions`). On a wasm32 build the scalar limit is 2^31, so a 60-bit word of the
+filter is still a big number there (not measured).
 
 ## A definition with no argument runs when the program starts (paid for 2026-11-09)
 

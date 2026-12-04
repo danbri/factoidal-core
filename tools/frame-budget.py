@@ -140,6 +140,22 @@ Metrics, and the finding that each one catches. All are lower-is-better.
                     and write each animated transform as text; `lean_byte_array_push` (11.8%) is
                     one call for each byte of the data section. The watch list is `hotWatch` in
                     the budgets file.
+  With `--instructions`, pages with `layoutRender` ({"fromMs": N}; a page may also give `append`, text
+  put after its document, such as a script that changes one class at 600 ms):
+  instructionsLayoutRender
+                    the engine call of the first render call with a new layout (`frameClass`) at or
+                    after N ms, on the calling thread only (valgrind `--collect-atstart=no
+                    --toggle-collect=web_document_compile*`, driver
+                    tools/frame-budget/callgrind-layout-render.py; no sound thread, no tile listing
+                    tasks). Its time and reason are printed under `reported.layoutRenderAt`. Issue
+                    1395, section 9.21 of the frame path record: on the page of the app a layout
+                    render was 2,678 M, of which `importantOverAnimation` made `ElemKeys.of` 120
+                    times (2,438 M).
+  calls.NAME        the calls of each function of `callsWatch` in the budgets file (default
+                    `lean_nat_big_mod`, `lean_float_to_string`) in that same call, from the `calls=`
+                    lines of the dump. 908,710 `lean_nat_big_mod` came from a 64-bit hash kept as a
+                    `Nat` (`ancBit`); 360,545 `lean_float_to_string` from the layout written as
+                    decimal text on long-text.html (the iOS request asks `layoutSections` since then).
   With `--ir DIR` (tools/lean-literal-parse-audit.py, run three times with `--count`):
   literalParseSites     `lean_cstr_to_nat("N")` in the body of a function. Finding 4.2.
   coreConversions       calls of `Float.ofNat` or `Float.ofInt` outside init code. Finding 4.2.
@@ -328,6 +344,7 @@ def measure(args):
     pages = read_json(args.pages)
     budgets = read_json(args.budgets) if Path(args.budgets).exists() else {}
     watch = budgets.get("hotWatch", DEFAULT_WATCH)
+    calls_watch = budgets.get("callsWatch", fb.DEFAULT_CALLS_WATCH)
     replay = fb.replay_module()
     lib = replay.load(args.lib)
     result = {"schema": 1, "lib": str(args.lib), "loadAverage1m": fb.load_average(), "pages": {},
@@ -340,6 +357,17 @@ def measure(args):
                                              "frames": page["frames"], "sound": True}
             continue
         metrics, reported, notrun, recording, info = fb.run_page(lib, page)
+        if page.get("layoutRender") and args.instructions:
+            print("page %s: callgrind, the first render call with a new layout from %d ms"
+                  % (page["name"], page["layoutRender"]["fromMs"]), file=sys.stderr)
+            with tempfile.TemporaryDirectory(prefix="frame-budget-layout-") as work:
+                extra, extra_notrun, detail = fb.layout_render_metrics(args.lib, recording, page, calls_watch, work)
+            metrics.update(extra)
+            notrun.update(extra_notrun)
+            reported["layoutRenderAt"] = detail
+        elif page.get("layoutRender"):
+            for name in ["instructionsLayoutRender"] + ["calls." + c for c in calls_watch]:
+                notrun[name] = "run with --instructions"
         if args.instructions and not page.get("profileFrames"):
             print("page %s: no profile window (profileFrames), no callgrind job" % page["name"], file=sys.stderr)
         elif args.instructions:
