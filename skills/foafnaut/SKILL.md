@@ -290,8 +290,8 @@ FACTOIDAL_WASM_RUNTIME_CACHE=<cache>/l4wasm-cache/l4wasm-work bash build-web-ren
   20 MB of disk in place of 1.6 GB). `LAB_CCACHE=1` puts `ccache` in front of the native C compiles
   (12 of 12 sample objects equal by sha256; off by default until one full build has passed with it).
   Never use the Lake cache in the CI gate `verify-lean4.yml`: a restored module prints no
-  `#print axioms` lines, and the hygiene audit reads them. Not checked yet: two builds that write the
-  cache at the same time.
+  `#print axioms` lines, and the hygiene audit reads them. Two builds that write the cache at the
+  same time: no wrong output in 5 of 5 rounds (record section 6, C1).
 - A second build of a tree that already has a finished build: `LAB_SKIP=1 bash
   build-web-render.sh --native`. A lab module is not compiled again when no input of it is newer
   than its last compile and no module before it in `LAB_MODULES` was compiled in this run; a C
@@ -301,6 +301,37 @@ FACTOIDAL_WASM_RUNTIME_CACHE=<cache>/l4wasm-cache/l4wasm-work bash build-web-ren
   before 2026-12-03 has no flags record, so its first `LAB_SKIP=1` run compiles all C once.
   Reason: a one-module fix cost 55 minutes in the cloud and 14 on the Mac
   (https://github.com/danbri/factoidal-core/issues/1390).
+  When the formal tree's content fingerprint (`formal-fingerprint.py`, from Lake's `.olean.hash`
+  files, recorded as `formal-fingerprint.txt` after each lab pass) is equal to the recorded one, the
+  lab rule does not read formal file times, so a `.trace` that Lake writes again with the same
+  content does not compile the lab modules (test: `tools/test_lab_formal_fingerprint.sh`).
+  A lab compile that did not end (kill, restart, Lean error) leaves its name in `lab-compiling.txt`;
+  the next run compiles that module and all after it again, because Lean writes the `.c` in place
+  and a kill can truncate it (test: `tools/test_lab_skip_rule.sh`; record section 6, C6).
+- Settings for agent lab builds from now on: `eval "$(tools/lean-shared-cache.sh)"`, then
+  `LAB_SKIP=1` through `tools/buildslot.sh`; add `LAB_TESTS=0` only for a commit that a full build
+  has tested. Keep the same settings in one tree. One-time cost: the first `LAB_SKIP=1` build in a
+  tree with no recorded fingerprint, or the first build after the tree changes settings, uses the
+  time rule and can compile all 60 lab modules again (979 s and 1,568 s measured, 26 minutes in the
+  worst case). Turn the settings on at a point where one full lab build is acceptable. Then a
+  build with no formal change took 277 s (record section 6, C6).
+- Test steps and `LAB_TESTS`. After the lab modules, the script runs the Lean test files (one `TEST`
+  line each in the log; `WebDocumentTests` is most of their time) and `SVGRasterChecks`, the native
+  test program of the CPU raster. With `--native`, `SVGRasterChecks.lean` is compiled to C, linked
+  with the engine's objects (with its own `main` in place of `WebRenderCLI`'s) and run after the
+  link; it prints `N pass, M fail (out of T)` and a failure stops the build. `--wasm` and
+  `--source-only` run it with `lean --run` (interpreter). `LAB_TESTS=0` skips all of these steps,
+  prints `LAB_TESTS=0: ... not run`, and the last line becomes `WEB_RENDER_BUILD_RC=0 ... (tests not
+  run: LAB_TESTS=0)`. Use it only for a build of a commit whose full build has passed (the phone
+  build). The default is 1; a release or CI build never sets it.
+- Rule: a test that takes more than about 1 s as a `#guard` in a lab module goes in the native test
+  program (`SVGRasterChecks.lean`, or a new one of the same kind), not in the module. A `#guard`
+  runs in the Lean interpreter each time its module compiles, and a lab build compiles a module
+  again whenever a module before it or a formal-tree module changed. Cost: the 16 `#guard` lines of
+  `SVGRaster.lean` took 843 s of its 847 s compile (about 840 s of CPU in each lab build that
+  compiled `SVGRaster`, and 47% of the Lean time of a full build), until 2026-12-03. Measure with
+  `lean -Dprofiler=true -Dprofiler.threshold=200`: lines `interpretation of ... took` are the
+  guards. Record: `docs/designissues/2026-12-03-lean-build-caching.md`, section 6, C2 and C3.
 
 After a Wasm build, for direct runs of `run_html.ts` or `sweeps.sh`:
 
@@ -707,7 +738,8 @@ Several sessions work on the owner's laptop at once.
 - An empty block inside an inline-block is not painted:
   https://github.com/danbri/factoidal-core/issues/369 (the empty block has a size and a background).
 - Lean: a new doc comment directly under an existing doc comment is a syntax error. Cost: a
-  queued build on 2026-11-09. Module-level `#guard`s run on every build: keep them small.
+  queued build on 2026-11-09. Module-level `#guard`s run in the interpreter on every build: keep
+  them small, and put a check of more than about 1 s in a native test program (Build section).
 - In Lean 4.33.1 every `Float.ofNat`, `Float.ofInt` and `Nat.toFloat` call reads the number
   2^53 from decimal text through GMP (45 ns), and a Lean `Int` outside the signed 32-bit range
   is a GMP number. Found 2026-11-09: 359,009 such parses in the font load and first compile of

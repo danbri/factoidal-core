@@ -1020,15 +1020,29 @@ theorem Part.progressNow_eq (pt : Part) (now : Int) : pt.progressNow now = pt.pr
     exact (Part.progressAt_settled pt now p h).symm
   · rfl
 
+/-- The part is before the start of its active interval at timeline time `now`: a part on the
+timeline at rate 1, with a start time, no hold, and a local time below its delay. Says: only
+that; a part for which it holds and that gives no value (`progressNow` none) has a delay and no
+backwards fill. -/
+def Part.beforeStart (pt : Part) (now : Int) : Bool :=
+  pt.timeline && pt.player.holdTime.isNone && pt.player.rate == one &&
+    (match pt.player.startTime with
+     | some st => decide (now - st < pt.timing.delay)
+     | none => false)
+
 /-- The effect stacks at timeline time `now`: for each element and property, in the order
 `overridesWhere` lists them, the top value (a `Value`, not text), whether a transition gives it,
 and whether it is a rest value. With `rests` false there is no rest value. With `rests` true, a
 part past the end of its run that gives no value now (`fill: none` or `backwards`, a `Settle`
-`after` that has started) puts the underlying value of each of its properties at its place in
-the order, where no part gives a value: the render can then paint the end of such an animation
-on the kept layout, as a value of a paint slot, when that value is a slot value
-(`WebDocument.compositedFrame`). A part past its end costs no `Timing.progress` call
-(`Part.progressNow`). -/
+`after` that has started), or a part before its start that gives no value now (a delay with
+`fill: none` or `forwards`, `Part.beforeStart`), puts the underlying value of each of its
+properties at its place in the order, where no part gives a value: the render can then paint the
+start and the end of such an animation on the kept layout, as a value of a paint slot, when that
+value is a slot value (`WebDocument.compositedFrame`). Until 2026-12-03 only the end had a rest
+value, and the first frame of each animation with a delay and no backwards fill laid the page out
+(14 layouts in 42 s of the ident page, `valueStart:transform`; issue
+https://github.com/danbri/factoidal-core/issues/1391). A part past its end costs no
+`Timing.progress` call (`Part.progressNow`). -/
 def stackAt (snap : Snapshot) (now : Int) (rests : Bool := false) :
     List (Nat × String × Value × Bool × Bool) := Id.run do
   let mut stack : Std.HashMap (Nat × String) (Value × Bool × Bool) := {}
@@ -1036,7 +1050,8 @@ def stackAt (snap : Snapshot) (now : Int) (rests : Bool := false) :
   for pt in snap.parts do
     let e := pt.node
     let some p := pt.progressNow now
-      | if rests && pt.animates && (match pt.settle with | .after t _ => t ≤ now | _ => false) then
+      | if rests && pt.animates && ((match pt.settle with | .after t _ => t ≤ now | _ => false) ||
+            pt.beforeStart now) then
           for pr in pt.props.get do
             if !stack.contains (e, pr.property) then
               let some b := pr.base | continue
@@ -1491,6 +1506,16 @@ private def sF2 : State := tick { taken sF1 with now := Fix.ofInt 1600 }
 #guard (Compositor.stackAt (Compositor.snapshot (tick (styleChange {} acA)) acA) (Fix.ofInt 120000) true).map
   (fun (n, p, _, _, r) => (n, p, r)) == [(5, "width", true)]
 #guard (Compositor.stackAt (Compositor.snapshot (tick (styleChange {} acA)) acA) (Fix.ofInt 1000) true).all
+  fun (_, _, _, _, r) => !r
+-- a delay with fill none (`acM`, 500 ms): no value before the start; with `rests`, the base value
+-- at its place (`Part.beforeStart`); from the start, the animation's own value
+private def acS : Access := acM [("animation-delay", "500ms")] slideM
+private def snapS : Compositor.Snapshot := Compositor.snapshot (tick (styleChange {} acS)) acS
+#guard (Compositor.valuesAt snapS (Fix.ofInt 100)).isEmpty
+#guard (Compositor.stackAt snapS (Fix.ofInt 100) true).map (fun (n, p, _, _, r) => (n, p, r)) == [(4, "transform", true)]
+#guard (Compositor.stackAt snapS (Fix.ofInt 700) true).map (fun (n, p, _, _, r) => (n, p, r)) == [(4, "transform", false)]
+-- fill both (`acF`, a delay of 500 ms): the backwards fill gives a value in the delay, so no rest value
+#guard (Compositor.stackAt (Compositor.snapshot (tick (styleChange {} acF)) acF) (Fix.ofInt 100) true).all
   fun (_, _, _, _, r) => !r
 
 /-! ## Zoom unit while an animation runs

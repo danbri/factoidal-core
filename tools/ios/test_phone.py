@@ -425,10 +425,20 @@ def test_strip(lib, root):
         check("source: a script without the test loop is refused", False)
     except lib.Fail:
         check("source: a script without the test loop is refused", True)
+    sw = FAKE_BWR.replace("echo build\n", "LAB_TESTS=${LAB_TESTS:-1}\necho build\n")
+    text, removed = lib.strip_test_lines(sw, "/lab dir")
+    check("source: a script with the LAB_TESTS switch keeps its lines, only LAB replaced",
+          removed == 0 and text == sw.replace('LAB=$(cd "$(dirname "$0")" && pwd)', "LAB='/lab dir'"), text)
     real = os.path.join(REPO_ROOT, "labs/demos/foafnaut/build-web-render.sh")
-    text, removed = lib.strip_test_lines(open(real).read(), "/lab")
-    check("source: the build-web-render.sh of this checkout is accepted (%d lines removed)" % removed,
-          removed > 5 and "WebRenderTests" not in text and "WebRenderCLI.c" in text)
+    real_text = open(real).read()
+    text, removed = lib.strip_test_lines(real_text, "/lab")
+    has_switch = lib.LAB_TESTS_LINE in real_text.split("\n")
+    check("source: the build-web-render.sh of this checkout is accepted (%d lines removed, switch %s)"
+          % (removed, has_switch),
+          (removed == 0 and has_switch and "\nLAB=/lab\n" in text and '$(dirname "$0")' not in text)
+          or (removed > 5 and "WebRenderTests" not in text and "WebRenderCLI.c" in text))
+    src = open(os.path.join(os.path.dirname(os.path.abspath(lib.__file__)), "phone_lib.py")).read()
+    check("source: the source step runs the build with LAB_TESTS=0", "LAB_SKIP=1 LAB_TESTS=0" in src)
     p = os.path.join(root, "copy.sh")
     with open(p, "w") as f:
         f.write(text)

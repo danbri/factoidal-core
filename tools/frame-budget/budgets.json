@@ -199,14 +199,6 @@
         "finding": "9.12"
       }
     },
-    "status-static": {
-      "layersAskedPercent": {
-        "max": 110,
-        "target": 100,
-        "xfail": null,
-        "finding": "layers record 11.6"
-      }
-    },
     "many-svg": {
       "layoutsSteady": {
         "max": 0,
@@ -309,6 +301,114 @@
         "target": null,
         "xfail": null,
         "finding": "generality"
+      }
+    },
+    "status-static": {
+      "layersAskedPercent": {
+        "max": 110,
+        "target": 100,
+        "xfail": null,
+        "finding": "layers record 11.6"
+      }
+    },
+    "long-text-scroll": {
+      "dataBytesMax": {
+        "max": 2246148,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "tileBytesMax": {
+        "max": 180326,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "packetBytesMax": {
+        "max": 9623449,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "rowsMax": {
+        "max": 140385,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "presentationTurns": {
+        "max": 2,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "scrollLayoutCalls": {
+        "max": 0,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "instructionsPerRenderCall": {
+        "max": 2394035049,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "instructionsPerRepeatedCall": {
+        "max": 64243834,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      }
+    },
+    "long-text-scroll-band": {
+      "dataBytesMax": {
+        "max": 0,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "tileBytesMax": {
+        "max": 0,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "packetBytesMax": {
+        "max": 9277411,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "rowsMax": {
+        "max": 0,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "presentationTurns": {
+        "max": 2,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "scrollLayoutCalls": {
+        "max": 0,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "instructionsPerRenderCall": {
+        "max": 21331892,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "instructionsPerRepeatedCall": {
+        "max": 11098602,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
       }
     }
   },

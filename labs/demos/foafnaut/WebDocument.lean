@@ -2986,8 +2986,9 @@ structure LayoutKey where
 /-- How the animated values (`animated`: items `[node, property, value, transition]`) of a layout
 request `b` differ from those of `a`: `valueStart:<property>` (an element and property with a value
 that had none), `valueEnd:<property>` (one that had a value and has none), `value:<property>`
-(another value), `valueOrder` (the same values in another order); empty when the lists are equal. -/
-def animatedChange (a b : JSON.Json) : String :=
+(another value; `value:<property>:<kind>` when `kind` names the element, `svg` or `html`),
+`valueOrder` (the same values in another order); empty when the lists are equal. -/
+def animatedChange (a b : JSON.Json) (kind : Nat → String := fun _ => "") : String :=
   let items := fun (r : JSON.Json) => (match r.field? "animated" with
     | some (.array xs) => xs.filterMap fun (x : JSON.Json) => match x with
       | .array (n :: .string p :: v :: _) => some ((n, p), v)
@@ -3002,21 +3003,30 @@ def animatedChange (a b : JSON.Json) : String :=
     | some ((_, p), _) => "valueEnd:" ++ p
     | none =>
       match ys.find? (fun (k, v) => xs.lookup k != some v) with
-      | some ((_, p), _) => "value:" ++ p
+      | some ((n, p), _) =>
+        let k := match n with
+          | .number t => (t.toNat?.map kind).getD ""
+          | _ => ""
+        "value:" ++ p ++ (if k.isEmpty then "" else ":" ++ k)
       | none => if xs == ys then "" else "valueOrder"
 
 /-- Why a render lays out, from a closed list (`"stats":true`; issue
 https://github.com/danbri/factoidal-core/issues/1381): `firstFrame` (no layout kept),
 `documentChanged` (another document, or other `commands`), `viewport` (size or chrome), `fonts`,
 `images`, `pointer`, `request:<field>` (another layout field), and, when only the animated values
-differ from the last layout: on a composited frame `nonSlotValue:<property>` (a value that is not a
-paint slot changed), `valueStart:<property>` or `valueEnd:<property>` (an animated value starts or
+differ from the last layout: on a composited frame `nonSlotValue:<property>:<kind>` (a value that is
+not a paint slot changed; `kind` names the element, `svg` or `html`; with no `kind`,
+`nonSlotValue:<property>`. Until 2026-12-04 the reason had no kind, and the layouts of the HTML
+paragraph `p.hint` of the ident pages were read as layouts of SVG opacity:
+`docs/designissues/2026-12-03-css-compositor.md`, "The opacity slot on the ident pages"),
+`valueStart:<property>` or `valueEnd:<property>` (an animated value starts or
 ends: `animatedChange`), or `valueOrder`; on another frame `hostWhy` (why the page's script session
 has no compositor snapshot: `Page.Host.frameWhy`), or `notComposited` when it gives none; `other`
 when the keys are equal (the layout was dropped from the memo). `last` is the key of the last
 layout used.
 Says: the first difference, in that order. Does not say: that it is the only one. -/
-def renderWhy (last : Option LayoutKey) (key : LayoutKey) (composited : Bool) (hostWhy : String) : String :=
+def renderWhy (last : Option LayoutKey) (key : LayoutKey) (composited : Bool) (hostWhy : String)
+    (kind : Nat → String := fun _ => "") : String :=
   match last with
   | none => "firstFrame"
   | some k =>
@@ -3030,7 +3040,7 @@ def renderWhy (last : Option LayoutKey) (key : LayoutKey) (composited : Bool) (h
       | some "commands" => "documentChanged"
       | some f => "request:" ++ f
       | none =>
-        let c := animatedChange k.request key.request
+        let c := animatedChange k.request key.request kind
         if c == "" then "other"
         else if composited then
           (if c.startsWith "value:" then "nonSlotValue:" ++ (c.drop 6).toString else c)
@@ -3043,6 +3053,8 @@ private def whyItem (p v : String) : JSON.Json := .array [.number "3", .string p
 #guard renderWhy none (whyKey []) false "" == "firstFrame"
 #guard renderWhy (some (whyKey [whyItem "opacity" "0.5"])) (whyKey [whyItem "opacity" "0.6"]) true "" ==
   "nonSlotValue:opacity"
+#guard renderWhy (some (whyKey [whyItem "opacity" "0.5"])) (whyKey [whyItem "opacity" "0.6"]) true ""
+  (fun n => if n == 3 then "html" else "svg") == "nonSlotValue:opacity:html"
 #guard renderWhy (some (whyKey [whyItem "transform" "none"])) (whyKey [whyItem "transform" "scale(2)"]) false
   "keyHoldTime" == "keyHoldTime"
 #guard renderWhy (some (whyKey [])) (whyKey [whyItem "opacity" "0.5"]) false "" == "notComposited"
@@ -3935,12 +3947,124 @@ structure CompositedFrame where
   (ms, rounded up) of the first start. The reply's `compositorNextMs`. -/
   nextMs : Option Int
 
+/-- The text of an animated `opacity` value of an HTML element in the layout key: the value that the
+layout uses for it. A layout key holds only what the layout reads: a value that the layout drops is
+not in the key; the value that the layout uses in its place is. The cascade reads `opacity` as one
+flag (`Computed.opacityZero`) and refuses a value between 0 and 1 (`Style.lean`, `apply`;
+https://github.com/danbri/factoidal-core/issues/1385, no group compositing for HTML boxes): the
+element then keeps its start value, which is not zero. So the text is `0` (zero or less) or `1`
+(any other number); a value that is not a number (a CSS-wide keyword) stays as it is. The frames of
+a fade of an HTML element are then one layout key, not one for each value.
+Says: the cascade gives the same style for the text as for `v` (the guards below; they fail when the
+cascade starts to read a value between 0 and 1, and then this function must change). Does not say
+that the picture is right: a value between 0 and 1 is drawn as 1 (expected failure in
+`tools/ios/pixel-gaps.py`, issue 1385). -/
+def htmlOpacityKeyText (v : String) : String :=
+  match Rendering.CSS.applyDeclaration {} "opacity" v with
+  | some c => if c.opacityZero then "0" else "1"
+  | none =>
+    let percent := v.endsWith "%"
+    match Rendering.CSS.number (if percent then (v.dropEnd 1).toString else v) with
+    | .ok _ => "1"
+    | .error _ => v
+
+-- the cascade refuses a value between 0 and 1, and the table reading of it too, so the element
+-- keeps its start value (not zero)
+#guard (Rendering.CSS.applyDeclaration {} "opacity" "0.43").isNone
+#guard (Rendering.CSS.applyDeclaration {} "opacity" "40%").isNone
+#guard (Rendering.CSS.tableValue {} ⟨"opacity", "0.43", false⟩).all fun t =>
+  (Rendering.CSS.applyDeclaration {} "opacity" t).isNone
+#guard !({} : Rendering.CSS.Computed).opacityZero
+#guard ["0", "0.0", "-1", "0%"].all (htmlOpacityKeyText · == "0")
+#guard ["1", "0.43", "0.999", "40%", "100%", "2"].all (htmlOpacityKeyText · == "1")
+#guard htmlOpacityKeyText "inherit" == "inherit"
+
+/-- An HTML element of `page` (the HTML namespace, or none): its `opacity` is read by the
+cascade (`htmlOpacityKeyText`), not by the SVG reader. -/
+def htmlNodeOf (page : DOM.Dom) (node : Nat) : Bool :=
+  node < page.size && (let ns := (page.get node).ns; ns == some DOM.htmlNS || ns.isNone)
+
+/-- The `opacity` paint slots of a frame's animated `opacity` values (node, value text) on `page`:
+an SVG `g`, `text`, shape or image of an HTML page (`WebPaint.fadeTag`; the reader of an SVG
+document takes the element's own `opacity`), not one whose `transform` is laid out (`laid`: the
+paint would put its `transform` attribute in place of the laid out value, `WebPaint.state`), each
+with the value that the SVG reader would draw for its text (`WebPaint.animatedOpacity`). One rule
+for the two kinds of frame, values from the compositor (`compositedFrame`) and values from the
+request (`requestSlots`): the same values give the same layout key. -/
+def opacitySlots (page : DOM.Dom) (items : List (Nat × String)) (laid : List Nat) : Std.TreeMap Nat Float :=
+  let html := (WebRender.documentElement page).any fun id => DOM.Dom.isHtmlElement (page.get id) "html"
+  if !html then {} else items.foldl (fun m (node, text) =>
+    if node < page.size && WebPaint.fadeTag (page.get node) && !laid.contains node then
+      match WebPaint.animatedOpacity text with
+      | some a => m.insert node a
+      | none => m
+    else m) {}
+
+/-- The layout request and slot values of a frame whose animated values come from the request (no
+compositor snapshot: the first frame of a page, a frame after a turn that changed the page), with
+the key items of `compositedFrame`: each `opacity` paint slot (`opacitySlots`) holds
+`WebPaint.opacityMark` and its value goes to `alphas`; an HTML element's `opacity` is the value
+that the layout uses (`htmlOpacityKeyText`). `slotRequest` and `slotValues` are those of
+`WebPaint.slotKey` (its `transform` slots hold `WebPaint.slotMark`). Until 2026-12-04 such a frame
+kept the text of an `opacity` slot in its key, so the next composited frame laid the page out
+again (`tools/ios/test_turn_full.py`; `docs/designissues/2026-12-03-css-compositor.md`, "The
+opacity slot on the ident pages"). -/
+def requestSlots (page : DOM.Dom) (slotRequest : JSON.Json) (slotValues : WebPaint.Slots) :
+    JSON.Json × WebPaint.Slots :=
+  match slotRequest with
+  | .object fields =>
+    match fields.find? (·.1 == "animated") with
+    | some (_, .array items) =>
+      let parsed : List (Nat × String × String) := items.filterMap fun j => match j with
+        | .array (.number n :: .string p :: .string v :: _) => n.toNat?.map (·, p, v)
+        | _ => none
+      let laid := parsed.filterMap fun (node, p, v) =>
+        if p == "transform" && v != WebPaint.slotMark then some node else none
+      let alphas := opacitySlots page (parsed.filterMap fun (node, p, v) =>
+        if p == "opacity" then some (node, v) else none) laid
+      let marked := items.map fun j => match j with
+        | .array (.number n :: .string p :: .string v :: rest) =>
+          match n.toNat? with
+          | some node =>
+            if p != "opacity" then j
+            else if alphas.contains node then .array (.number n :: .string p :: .string WebPaint.opacityMark :: rest)
+            else if htmlNodeOf page node then .array (.number n :: .string p :: .string (htmlOpacityKeyText v) :: rest)
+            else j
+          | none => j
+        | _ => j
+      (.object (fields.map fun (k, x) => if k == "animated" then (k, .array marked) else (k, x)),
+       if alphas.isEmpty then slotValues else {slotValues with alphas})
+    | _ => (slotRequest, slotValues)
+  | _ => (slotRequest, slotValues)
+
+private def slotPage : DOM.Dom :=
+  DOM.parseHtmlDocument "<!doctype html><p>t</p><svg><circle r=\"1\"></circle></svg>"
+private def slotNode (tag : String) : Nat :=
+  ((List.range slotPage.size).find? fun i => (slotPage.get i).lname == tag).getD 0
+private def slotItems (items : List (Nat × String × String)) : JSON.Json :=
+  .object [("animated", .array (items.map fun (n, p, v) =>
+    .array [.number (toString n), .string p, .string v, .bool false]))]
+-- the circle's `opacity` is a slot (its value in `alphas`); the paragraph's is the value that the
+-- layout uses
+#guard slotNode "circle" != slotNode "p"
+#guard (requestSlots slotPage (slotItems [(slotNode "circle", "opacity", "0.25"), (slotNode "p", "opacity", "0.4")]) {}).1 ==
+  slotItems [(slotNode "circle", "opacity", WebPaint.opacityMark), (slotNode "p", "opacity", "1")]
+#guard (requestSlots slotPage (slotItems [(slotNode "circle", "opacity", "0.25")]) {}).2.alphas.toList ==
+  [(slotNode "circle", 0.25)]
+-- a circle whose `transform` is laid out (not a slot) keeps its `opacity` as text
+#guard (requestSlots slotPage (slotItems [(slotNode "circle", "transform", "translate(1em, 0px)"),
+  (slotNode "circle", "opacity", "0.25")]) {}).2.alphas.isEmpty
+
 /-- A render request's animated values from the compositor: when the request gives
 `timelineMs` (the script clock of the frame, in ms) and the page's script session holds a
 snapshot that is of the page as it is (`Page.Host.compositorSnapshot`), the values at that
 time (`Compositor.stackAt`) in place of the request's field `animated`. An animation past its
 end with no fill (`fill: none`) whose underlying `transform` is a slot value keeps its item, with
-that value (a rest value): the end is painted on the kept layout. A `transform` value
+that value (a rest value): the end is painted on the kept layout. So does one before its start, with
+a delay and no backwards fill (`Part.beforeStart`): its start is painted on the kept layout (until
+2026-12-04 each such start laid the page out: `valueStart:transform`, issue
+https://github.com/danbri/factoidal-core/issues/1391). An HTML element's `opacity` is in the key as
+the value that the layout uses (`htmlOpacityKeyText`). A `transform` value
 that is a paint slot goes from the keyframes to the paint as a matrix of numbers: no CSS text
 is made or read for it (until 2026-12-03 each was printed, `Value.toTextPrecise`, and read
 again twice, `WebPaint.animatedTransformMatrix` and `NativeSVG.transformOf`, in each frame).
@@ -3950,8 +4074,8 @@ def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option Comp
   | some (.number n), some (_, s, _) =>
     match n.toInt?, s.host.compositorSnapshot with
     | some t, some snap =>
-      -- (with the rest values of animations past their end: those that are paint slots keep the
-      -- layout key of the run, `Compositor.stackAt`; the others are left out, as before)
+      -- (with the rest values of animations past their end or before their start: those that are
+      -- paint slots keep the layout key of the run, `Compositor.stackAt`; the others are left out)
       let stack := Rendering.Animation.Compositor.stackAt snap (Rendering.Animation.Fix.ofInt t) true
       let values := stack.filterMap fun (node, p, v, tr, rest) =>
         if !rest || (p == "transform" && (WebPaint.animatedTransformAffine v).isSome) then some (node, p, v, tr)
@@ -3970,15 +4094,10 @@ def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option Comp
       -- `transform` value is laid out (not a slot): the paint would put its `transform`
       -- attribute in place of the laid out value (`WebPaint.state`).
       let page := s.host.dom.dom
-      let html := (WebRender.documentElement page).any fun id => DOM.Dom.isHtmlElement (page.get id) "html"
       let laidTransform := values.filterMap fun (node, p, _, _) =>
         if p == "transform" && !matrices.contains node then some node else none
-      let opacities : Std.TreeMap Nat Float := if !html then {} else values.foldl (fun m (node, p, v, _) =>
-        if p == "opacity" && node < page.size && WebPaint.fadeTag (page.get node) && !laidTransform.contains node then
-          match WebPaint.animatedOpacity (Rendering.Animation.overrideText p v) with
-          | some a => m.insert node a
-          | none => m
-        else m) {}
+      let opacities := opacitySlots page (values.filterMap fun (node, p, v, _) =>
+        if p == "opacity" then some (node, Rendering.Animation.overrideText p v) else none) laidTransform
       let item := fun (node : Nat) (p value : String) (t : Bool) =>
         JSON.Json.array [.number (toString node), .string p, .string value, .bool t]
       let withItems := fun (items : List JSON.Json) => match request with
@@ -3986,9 +4105,12 @@ def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option Comp
           let rest := fields.filter (·.1 != "animated")
           if items.isEmpty then JSON.Json.object rest else .object (rest ++ [("animated", .array items)])
         | j => j
+      -- an HTML element's `opacity`: the value that the layout uses (`htmlOpacityKeyText`)
       let keyed := values.map fun (node, p, v, t) =>
         if p == "transform" && matrices.contains node then item node p WebPaint.slotMark t
         else if p == "opacity" && opacities.contains node then item node p WebPaint.opacityMark t
+        else if p == "opacity" && htmlNodeOf page node then
+          item node p (htmlOpacityKeyText (Rendering.Animation.overrideText p v)) t
         else item node p (Rendering.Animation.overrideText p v) t
       some { keyed := withItems keyed, matrices, opacities,
              full := Thunk.mk fun _ => withItems (given.map fun (node, p, v, t) =>
@@ -5462,10 +5584,12 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- paints them on the kept layout. When a slot's element can not be painted alone,
   -- the layout takes the values (the key with them).
   let (slotRequest,slotValues) := WebPaint.slotKey (layoutRequest request)
-  -- (the compositor's `transform` slots are marked in `request` already, their matrices here)
-  let slotValues := match composited with
-    | some c => {slotValues with matrices := c.matrices, alphas := c.opacities}
-    | none => slotValues
+  -- (the compositor's `transform` slots are marked in `request` already, their matrices here; a
+  -- frame whose values come from the request marks the same `opacity` slots: `requestSlots`)
+  let (slotRequest,slotValues) := match composited, scriptsNow.leanSession with
+    | some c, _ => (slotRequest,{slotValues with matrices := c.matrices, alphas := c.opacities})
+    | none, some (_, s, _) => requestSlots s.host.dom.dom slotRequest slotValues
+    | none, none => (slotRequest,slotValues)
   let key : LayoutKey := ⟨html,slotRequest,width,height,layoutTop shell width,fonts,
     heldNamed holds (← namedImages request),requestPointer request⟩
   -- A canceled call (an engine session that the host stopped, `WebSession.cancel`) stops here,
@@ -5480,7 +5604,13 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       match scriptsNow.leanSession with
       | some (_, s, _) => s.host.frameWhy
       | none => "noScriptSession"
-    modify fun e => {e with renderWhy := renderWhy last key composited.isSome hostWhy}
+    -- the kind of an element in the reason (`svg` or `html`), from the page of the script session
+    let kind : Nat → String := match scriptsNow.leanSession with
+      | some (_, s, _) =>
+        let page := s.host.dom.dom
+        fun n => if n < page.size then (if (page.get n).ns == some DOM.svgNS then "svg" else "html") else ""
+      | none => fun _ => ""
+    modify fun e => {e with renderWhy := renderWhy last key composited.isSome hostWhy kind}
   let laid ← laidOut key
   let firstLaidOut := (← get).frameWork.1 > laidBefore
   let (laid,slotValues) ← if laid.paint.unpaintable.isEmpty || slotValues.isEmpty then pure (laid,slotValues)

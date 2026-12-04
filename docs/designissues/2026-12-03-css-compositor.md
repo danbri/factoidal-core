@@ -667,6 +667,53 @@ What remains in the phone's first 5 s: 62 layout render calls, 60 of them
 `nonSlotValue:opacity` (the opacity slot, next), the first frame, and one `documentChanged`
 (a script write); turn layouts 7 (6 `documentChanged`, the first frame).
 
+Correction, 2026-12-04: not all of these 60 are for the opacity slot. The slot is for SVG elements
+(`WebPaint.fadeTag`). On the sound page the HTML paragraph `p.hint` fades in from 1.2 to 2.0 s
+(`hint .8s ease 1.2s both`), in the same 5 s; its layouts have the same reason. See the next
+section.
+
+## The opacity slot on the ident pages (measured 2026-12-04)
+
+Method: Linux, library of branch `wip/opacity-slot` d6cbcc8a2 ("os1"), against the build 9 library;
+both ident pages at 402 by 778 CSS pixels, scale 3, 2,600 frames at 16 ms (41.6 s);
+`tools/ios/replay-frame-loop.py --composite --frame-work --stats`, counted by
+`tools/ios/replay-layout-count.py`. The counts do not depend on the load.
+
+| Page | Build 9: layout render calls | os1: layout render calls |
+|---|---|---|
+| `foafnaut-ident-sound-noconv` | 217 (`nonSlotValue:opacity` 202, `valueStart:transform` 14, `firstFrame` 1) | 67 (`nonSlotValue:opacity` 52, `valueStart:transform` 14, `firstFrame` 1) |
+| `foafnaut-ident-cut-paper` | 251 (`nonSlotValue:opacity` 236, `valueStart:transform` 14, `firstFrame` 1) | 77 (`nonSlotValue:opacity` 62, `valueStart:transform` 14, `firstFrame` 1) |
+
+The `nonSlotValue:opacity` layouts of os1, by element: 51 on the sound page are in 1,216 to 2,016
+ms and 61 on the cut-paper page are in 22,032 to 23,008 ms, the fades of the HTML paragraph
+`p.hint` (cut-paper: `hint 1s ease 22s both`); one on each page is at 16 ms. None is in the
+times of the SVG fades (the `.rip` ellipses, `g.f3fade`, `text.sub`, section "Render calls by
+class over the whole ident animation").
+
+The layout at 16 ms is a defect of the slot. Frame 0 has no compositor snapshot: its values come
+from the request, and the key holds an SVG slot's `opacity` as text. Frame 1 is composited: the key
+holds the slot mark (`WebPaint.opacityMark`). The keys differ, so frame 1 lays out. The same occurs
+at each change from a frame whose values come from the request to a composited frame: on the phone,
+after each presentation turn that changes the page. Found by `tools/ios/test_turn_full.py` (b9: 3
+pass, 0 fail; os1: 2 pass, 1 fail, out of 3; layouts at ticks 4 and 8, reason
+`nonSlotValue:opacity`) and `tools/ios/test_layer_count.py` (frame 1 of its fixture falls back
+with "non-slot value changed"). Fix: a frame whose values come from the request marks the same
+slots as `compositedFrame` (next build).
+
+Target error: before this run the coordinator's target was 15 layouts on each page (14
+`valueStart:transform` and the first frame). That target took all `nonSlotValue:opacity` layouts
+of build 9 as SVG. It left out the HTML `p.hint`, whose value the slot does not take: CSS
+`opacity` between 0 and 1 on an HTML element is refused by the cascade
+(https://github.com/danbri/factoidal-core/issues/1385, no group compositing for HTML boxes), and
+such an element's value stays in the layout key. So 52 and 62 are not a failure of the slot. The
+reason text of os1 cannot tell an SVG element from an HTML element; from the next build it names
+the kind (`nonSlotValue:<property>:svg` or `:html`), and the acceptance check forbids
+`nonSlotValue:opacity:svg`. Commands and the check: the docstring of
+`tools/ios/replay-layout-count.py`.
+
+Next, in this order: rest values before the start (the 14 `valueStart:transform`), and the value
+that the layout uses in the key of an HTML element's `opacity` (the `p.hint` fades).
+
 ## Generality: other pages on the same engine
 
 Owner, 2026-12-03, verbatim: "I hope all this work generalises to other web content on same
