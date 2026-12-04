@@ -111,6 +111,14 @@ measurement task.
     asked for a turn each 25 ms and each turn computed a layout of 47 to 72 ms: 3 to 13 frames per
     second. Each touch event cost 8 layouts, 1.6 to 2.0 s, because the page read a box after each
     write of an inline `transform`. Frame path record, section 9.12.)
+11. **Where does a kept raster land on the target grid?** A raster that the host samples with a linear
+    filter has its origin on a whole target pixel, and scale 1 when its layer is at rest. If not, each
+    edge of the layer is soft. The check is the compare of the composed picture with the plain picture
+    (`layers_run`, `labs/demos/foafnaut/native-desktop/src/gpu.rs`): the exact rule at a sample at rest;
+    the `edges` rule at a sample in motion, with a text that names the animation
+    (`tools/ios/layers-gate-pages.json`, checked by `tools/ios/test_gate_pages.py`). (2026-12-03: with
+    layers on, the text of two HTML chips was soft: the op of their raster was a translation of
+    (131.189, 0.625). Fix: `WebLayers.snapRegion`. Layers record, section 11.8.)
 
 ## Checklist 2: before a change lands
 
@@ -379,13 +387,22 @@ older page file with no sound at load, and their frame rates were read as "with 
     2 and at scale 3. The app bundles `foafnaut-ident-sound-noconv.html` (`DEFAULT_PAGE` in
     `tools/ios/build_device_lib.py`). The first run of the compare on that page, on the same library, failed
     3 of 3 samples at scale 2: share 0.42% to 0.49%, longest row 359 to 441 px, largest difference 91
-    levels. `css-finite-animation.html` failed 2 of 3 samples on the row rule (180 px). The cause was not
-    known when this was written (record:
+    levels. `css-finite-animation.html` failed 2 of 3 samples on the row rule (180 px). Cause on the app's
+    page: the composite op of the raster with the two HTML chips was a translation with a fraction
+    (131.189, 0.625), and a linear filter then moves 0.12 to 0.24 of the coverage of each edge pixel to the
+    adjacent pixel; the cut-paper page has no such slice (record:
     `docs/designissues/2026-12-03-foafnaut-ios-browser-foundation.md`, section 3). Cost: the default of
     build 9 was recorded in CLAUDE.md as checked when it was not checked on the page of the app. Before a
     gate result decides a default, read the page name of the gate and the page name of the app from their
     files and compare them. A rule with numbers fitted on one page (the 32 px row) says so, and is run on
     pages with other shapes (long straight edges, text, boxes) before it is called a pass.
+21. Before a picture difference is called a defect, find out if the layer moves at that sample time. On
+    2026-12-04 the compare at scale 3 failed at 1.5 s on the page of the app with one row of 40 px (limit
+    32) at the edge of a dark bar. The page source gave the answer in a few minutes: the bar is a drop
+    that falls at about 54 px for each frame (animation `fall`, delay 1.15 s, duration 1.03 s). A raster
+    that is held while its layer moves is sampled between pixels, which is expected; a fix for a layer at
+    rest could not change it. The sample now has the `edges` rule with that reason, and the page has one
+    more sample at rest (4.5 s, exact rule).
 
 ## Not measured or not built yet
 

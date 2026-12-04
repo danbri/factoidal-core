@@ -1571,6 +1571,33 @@ except when memory or gpu constrained".
   picture is not checked on this page", and the phone runs include the plain path for comparison. Rule: a
   gate that decides a default runs on the page that the app shows, and on a page set
   (`skills/rendering-performance/SKILL.md`, trap 20).
+- Cause, found 2026-12-03, 23:35 UTC: an engine defect, not a gate defect. The composite op of the slice
+  that holds the two HTML chips ("Tap to play with sound", "Sound: on") is a translation with a fraction
+  (131.189, 0.625). The host samples the raster with a linear filter, so each edge pixel gives 0.12 to 0.24
+  of its coverage to the adjacent pixel: the chip outline and the text are soft with layers on. Control:
+  two plain runs differ in 0 pixels. Fix, stage A: the engine puts each raster origin on a whole target
+  pixel (`snapRegion`, `labs/demos/foafnaut/WebLayers.lean`, branch `wip/layers-origin-snap`); the picture
+  compare of that fix on the page of the app decides if layers stay the default in the next phone build.
+  Record: section 11.8 of `docs/designissues/2026-12-03-gpu-compositor-layers.md`.
+- Result, 2026-12-04, 00:32 UTC (Linux, library of commit b5efacbc6: `main`, host work and stage A): on the
+  page of the app the compare passes at scale 2 (6 of 6 samples, exact rule, longest row 7 to 20 px) and
+  at scale 3 (5 of 5 samples at rest, exact rule; a new sample at rest at 4.5 s: share 0.006%, row 4 px).
+  The sample at 1.5 s at scale 3 has one row of 40 px: it is a falling drop in motion (`path.drop`,
+  animation `fall`, about 54 px for each frame), and it passes the rule for a sample in motion. Cut-paper
+  page: 6 of 6 at each scale. Fallback frames: 0. So layers stay the default in phone build 10, with a
+  picture check on the page of the app. The gate has a rule for each sample: exact at rest; `edges` in
+  motion, with a text that names the animation (`tools/ios/layers-gate-pages.json`; checked by
+  `tools/ios/test_gate_pages.py`). Stage A is on `main` (merge 3870d163c).
+- Result on the phone, 2026-12-04, 01:11 UTC (build 10, commit 39654b52a; record section 9.20 of
+  `docs/designissues/2026-12-03-bubblepopview-frame-path.md`): layers at scale 3 serve 55.0 frames for each
+  second from 5 to 20 s and 58.7 after 25 s, as many as the plain path at scale 2. The chip text is sharp in
+  the window picture. Footprint: plain 187 to 250 MB (build 8: 383 to 475 MB, before the sound buffer fix);
+  layers 248 MB steady, 515 MB highest (420 MB with a 16 MiB texture pool). Open: one frame of about 200 ms
+  in 11 to 13 seconds of each run on both paths, at the frames with a new layout
+  (https://github.com/danbri/factoidal-core/issues/1395, cost of a frame with a new layout); 23 fallback
+  frames for group opacity. Coordinator's error (rule 14): the first build chain stopped after the Lean source
+  build, because my compile check did not set the define of the app build; rule in
+  `skills/foafnaut-ios/SKILL.md`: cheap checks of every later step run before the first long step.
 
 Owner, the same message, verbatim: "Are we doing all the lean build caching that we can? Lake etc tooling i
 mean" and "Are devtools helping us with timings?"

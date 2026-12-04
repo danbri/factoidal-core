@@ -58,6 +58,8 @@ import argparse
 import collections
 import ctypes
 import json
+import os
+import subprocess
 import statistics
 import struct
 import sys
@@ -183,6 +185,29 @@ def main():
                     help="give each frame's GPU opacity nesting (the deepest list of opacity scopes of a "
                          "primitive, read from the opacity words of the tile section) and its shader "
                          "(plain, or grouped with its depth)")
+    ap.add_argument("--scroll-step", type=int, default=None, metavar="PX",
+                    help="scroll the page by PX CSS pixels (PX x scale rows) in each frame, with the fields of the desktop host: "
+                         "shell.scroll (the position before the frame) and nativeScroll true; the frame "
+                         "line gets scrollPosition (the answer's) and answerBytes (all sections)")
+    ap.add_argument("--layers-band", action="store_true",
+                    help="send layers:true (the page band and chrome layers of the desktop and Hub hosts)")
+    ap.add_argument("--scroll-deltas", metavar="PX,PX,...",
+                    help="instead of --scroll-step: the scroll motion of each frame in CSS px (frame k scrolls "
+                         "by the k-th value; the last value repeats), for a fling profile")
+    ap.add_argument("--keep-bands", action="store_true",
+                    help="with --layers-band and a scroll: the host holds page bands between frames and does what "
+                         "FrameCost.ScrollPlan.plan says (show a held band with no engine call, wait at its edge, "
+                         "ask ahead for the next band, release far bands); the plan runs in "
+                         "tools/ios/scroll-plan-server.lean (needs --plan-lean-path)")
+    ap.add_argument("--plan-lean-path",
+                    help="with --keep-bands: LEAN_PATH that holds the olean of L4Factoidal.FrameCost.ScrollPlan "
+                         "(lean -o of formal/lean4/L4Factoidal/FrameCost/ScrollPlan.lean)")
+    ap.add_argument("--band-frames", type=int, default=2,
+                    help="with --keep-bands: frames that a band asked for takes to come (default 2)")
+    ap.add_argument("--texture-rows", type=int, default=16384,
+                    help="with --keep-bands: the largest texture side of the host (default 16384, iPhone Metal)")
+    ap.add_argument("--band-budget-mb", type=float, default=64.0,
+                    help="with --keep-bands: bytes the host may hold in bands, in MB (default 64)")
     ap.add_argument("--stats", action="store_true",
                     help="send stats:true with each render call and write the answer's frameClass and "
                          "layoutWhy (WebDocument.renderWhy: why the call laid out) in the frame line")
@@ -255,6 +280,21 @@ def main():
     layer_have, layer_frames, layer_prev = [], [], {}
     dump_file = open(args.layer_dump, "w") if args.layer_dump else None
     comp = CompositeHost(args.composite_check, args.composite_check_at) if args.composite else None
+    deltas = [int(x) for x in args.scroll_deltas.split(",")] if args.scroll_deltas else None
+    scrolling = args.scroll_step is not None or deltas is not None
+    keep = None
+    if args.keep_bands:
+        if not (args.layers_band and scrolling and args.plan_lean_path):
+            ap.error("--keep-bands needs --layers-band, --scroll-step or --scroll-deltas, and --plan-lean-path")
+        keep = KeepBands(args.plan_lean_path, args.band_frames, args.texture_rows,
+                         int(args.band_budget_mb * 1e6))
+
+    def scroll_at(index, zoom):
+        """The scroll before frame `index`, in rows of the frame (CSS px x scale)."""
+        if deltas is None:
+            return index * args.scroll_step * zoom // 100
+        px = sum(deltas[min(k, len(deltas) - 1)] for k in range(index))
+        return max(0, px) * zoom // 100
     for index in range(args.frames):
         frame_start = time.perf_counter()
         if args.step is not None:
@@ -365,6 +405,19 @@ def main():
             cpu_start = time.process_time()
         if args.stats:
             request = dict(request, stats=True)
+        if scrolling:
+            # PX is in CSS pixels (points); the engine's scroll position is in rows of the frame
+            request = dict(request, shell={"scroll": scroll_at(index, zoom)}, nativeScroll=True)
+        if args.layers_band:
+            request = dict(request, layers=True)
+        if keep is not None:
+            line = keep.frame(index, request, lambda req: render(lib, session, document, req, width, height),
+                              width)
+            line.update({"animationTime": now, "presentationMs": round(presentation_ms, 3),
+                         "frameMs": round((time.perf_counter() - frame_start) * 1e3, 3)})
+            frames.append(line)
+            print(json.dumps(line), flush=True)
+            continue
         if args.nesting:
             header, raw, render_ms = render_raw(lib, session, document, request, width, height)
             sections = [len(r) for r in raw]
@@ -410,6 +463,10 @@ def main():
         }
         if args.stats:
             record.update({"frameClass": header.get("frameClass"), "layoutWhy": header.get("layoutWhy")})
+        if scrolling:
+            record.update({"scrollPosition": header.get("scrollPosition"),
+                           "answerBytes": sum(sections) if sections and isinstance(sections[0], int)
+                           else sum(len(x) for x in sections)})
         if args.nesting:
             record.update({"nesting": nesting, "shader": shader})
         if turn_line is not None:
@@ -466,6 +523,10 @@ def main():
           file=sys.stderr)
     if dump_file is not None:
         dump_file.close()
+    if keep is not None:
+        keep_summary = keep.summary(frames)
+        keep.close()
+        print("keep bands: " + json.dumps(keep_summary), file=sys.stderr)
     if comp is not None:
         comp_summary = comp.summary()
         print("composite: " + json.dumps(comp_summary), file=sys.stderr)
@@ -498,6 +559,100 @@ def main():
               f"zoom units of render calls {sorted({f['zoomUnit'] for f in frames})}",
               file=sys.stderr)
         return 1 if missed else 0
+
+
+class KeepBands:
+    """--keep-bands: a host that holds page bands (`layers:true` answers) between frames and does what
+    `L4Factoidal.FrameCost.ScrollPlan.plan` says. It decides nothing: the plan gives the band to show
+    (or `wait` at a band's edge, or `render`), the bands to hold, and the scroll to ask a band at. A band
+    asked for comes `band_frames` frames later (its engine call is made at once and counted in the frame
+    that asks: on the phone it runs on the engine thread while the frames show held bands); a band for
+    a `render` frame is shown in the frame that asks. Frames that show a held band make no engine call."""
+
+    def __init__(self, lean_path, band_frames, texture_rows, budget_bytes):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        lean = os.path.expanduser("~/.elan/bin/lean")
+        self.proc = subprocess.Popen([lean if os.path.exists(lean) else "lean", "--run",
+                                      os.path.join(root, "tools/ios/scroll-plan-server.lean")],
+                                     cwd=os.path.join(root, "formal/lean4"),
+                                     env=dict(os.environ, LEAN_PATH=lean_path + ":" + os.path.join(
+                                         root, "formal/lean4/.lake/build/lib/lean")),
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.band_frames, self.texture_rows, self.budget = band_frames, texture_rows, budget_bytes
+        self.held, self.pending, self.velocity, self.last = [], None, 0, None
+        self.view, self.limit = None, None
+        # the page does not change on its own (last answer: `animating` and `animations` false);
+        # the replay makes no script, timer or input turn of its own
+        self.current = True
+        self.peak_bytes = 0
+
+    def plan(self, scroll, delta, width):
+        words = [scroll, delta, self.velocity, self.view, self.limit,
+                 -1 if self.pending is None else self.pending["scroll"], self.band_frames,
+                 self.texture_rows, width * 4, self.budget, 1 if self.current else 0, len(self.held)]
+        for b in self.held:
+            words += [b["top"], b["height"]]
+        self.proc.stdin.write(" ".join(str(w) for w in words) + "\n")
+        self.proc.stdin.flush()
+        answer = json.loads(self.proc.stdout.readline())
+        if "error" in answer:
+            raise SystemExit("scroll plan: " + answer["error"])
+        return answer
+
+    def frame(self, index, request, call, width):
+        want = request["shell"]["scroll"]
+        scroll = want if self.limit is None else max(0, min(want, self.limit))
+        delta = 0 if self.last is None else scroll - self.last
+        self.last = scroll
+        if self.pending is not None and index >= self.pending["ready"]:
+            self.held.append(self.pending["band"])
+            self.pending = None
+        if self.view is None:
+            plan = {"display": ["render"], "hold": [], "ask": [scroll, True], "velocity": 0}
+        else:
+            plan = self.plan(scroll, delta, width)
+        self.velocity = plan["velocity"]
+        shown = plan["display"]
+        before = len(self.held)
+        self.held = [self.held[k] for k in plan["hold"]]
+        line = {"frame": index, "scrollPosition": scroll, "display": shown[0],
+                "offset": shown[2] if len(shown) > 2 else None, "behind": shown[3] if len(shown) > 3 else 0,
+                "released": before - len(self.held), "engineCall": False, "renderMs": 0.0,
+                "dataBytes": 0, "tileBytes": 0, "velocity": plan["velocity"]}
+        ask = plan["ask"]
+        if ask is not None:
+            head, sections, ms = call(dict(request, shell={"scroll": ask[0]}))
+            place = head.get("layers") or {}
+            if "bandTop" not in place:
+                raise SystemExit("--keep-bands: the answer has no band (layers:true): " + str(head.get("error")))
+            band = {"top": place["bandTop"], "height": place["bandHeight"]}
+            self.view, self.limit = place["view"], place["scrollLimit"]
+            self.current = not (place.get("animating") or place.get("animations"))
+            if shown[0] == "render":
+                self.held.append(band)
+            else:
+                self.pending = {"scroll": ask[0], "ready": index + self.band_frames, "band": band}
+            line.update({"engineCall": True, "askScroll": ask[0], "urgent": ask[1], "renderMs": round(ms, 3),
+                         "answerBytes": sum(sections) if sections and isinstance(sections[0], int)
+                         else sum(len(x) for x in sections)})
+        rows = sum(b["height"] for b in self.held) + (self.pending["band"]["height"] if self.pending else 0)
+        line.update({"held": len(self.held), "heldBytes": rows * width * 4})
+        self.peak_bytes = max(self.peak_bytes, rows * width * 4)
+        return line
+
+    def summary(self, frames):
+        calls = [f for f in frames if f["engineCall"]]
+        waits = [f for f in frames if f["display"] == "wait"]
+        return {"frames": len(frames), "engineCalls": len(calls),
+                "urgentCalls": sum(1 for f in calls if f.get("urgent")),
+                "framesWithNoCall": len(frames) - len(calls), "waitFrames": len(waits),
+                "mostRowsBehind": max((f["behind"] for f in waits), default=0),
+                "renderFrames": sum(1 for f in frames if f["display"] == "render"),
+                "peakBandBytes": self.peak_bytes, "lastScroll": frames[-1]["scrollPosition"] if frames else None}
+
+    def close(self):
+        self.proc.stdin.close()
+        self.proc.wait(timeout=60)
 
 
 class CompositeHost:

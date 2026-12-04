@@ -206,6 +206,176 @@
         "xfail": null,
         "finding": "layers record 11.6"
       }
+    },
+    "long-text-scroll": {
+      "dataBytesMax": {
+        "max": 2246148,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "tileBytesMax": {
+        "max": 180326,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "packetBytesMax": {
+        "max": 9623449,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "rowsMax": {
+        "max": 140385,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "presentationTurns": {
+        "max": 2,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "scrollLayoutCalls": {
+        "max": 0,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "instructionsPerRenderCall": {
+        "max": 2394035049,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "instructionsPerRepeatedCall": {
+        "max": 64243834,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      }
+    },
+    "long-text-scroll-band": {
+      "dataBytesMax": {
+        "max": 0,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "tileBytesMax": {
+        "max": 0,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "packetBytesMax": {
+        "max": 9277411,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "rowsMax": {
+        "max": 0,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "presentationTurns": {
+        "max": 2,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "scrollLayoutCalls": {
+        "max": 0,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "instructionsPerRenderCall": {
+        "max": 21331892,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "instructionsPerRepeatedCall": {
+        "max": 11098602,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      }
+    },
+    "long-text-scroll-kept": {
+      "packetBytesMax": {
+        "max": 9451878,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.6 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "keptEngineCalls": {
+        "max": 4,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.6 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "keptWaitFrames": {
+        "max": 0,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.6 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "keptRenderFrames": {
+        "max": 1,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.6 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "keptBandBytesMax": {
+        "max": 64000000,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.8 (the band memory budget of the page, 64 MB)"
+      }
+    },
+    "long-text-scroll-kept-fast": {
+      "packetBytesMax": {
+        "max": 9501154,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.6 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "keptEngineCalls": {
+        "max": 11,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.6 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "keptWaitFrames": {
+        "max": 0,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.6 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "keptRenderFrames": {
+        "max": 1,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.6 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      },
+      "keptBandBytesMax": {
+        "max": 64000000,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.8 (the band memory budget of the page, 64 MB)"
+      },
+      "instructionsPerRenderCall": {
+        "max": 856707297,
+        "target": null,
+        "xfail": null,
+        "finding": "layers record 12.6 (fitted on this page on Linux, library of f563c9f2a: measured + 10%)"
+      }
     }
   },
   "engine": {
