@@ -2188,6 +2188,213 @@ a fraction:
 The host would then send `animationTime` and `timelineMs` with a fraction only after the engine
 reads it; today it sends whole ms.
 
+### 9.25 The start of the app page, split by phase (measured on Linux with callgrind, 2026-12-04)
+
+Issue https://github.com/danbri/factoidal-core/issues/1398 (the first second of a page serves 1
+frame). Step 1: measure and name; no repair.
+
+**Method.** Library: the build 13 candidate engine (commit 6fc66e73b, with the repairs of issue
+1395), `-O3`, Linux x86-64. Page: `tools/ios/pages/foafnaut-ident-sound-noconv.html` at 402 x 778
+points. The start request of the iOS host (`instructionsPerMs` 7000, `dangerouslyPermitAudio`
+true), `FOAFNAUT_AUDIO_SINK=null`. Recordings: `replay-frame-loop.py --record`, plain path at scale 2
+and layers at scale 3. A driver replays a recording under `valgrind --tool=callgrind
+--separate-threads=yes` and zeroes and dumps the counters around each measured call (the gate of
+section 9.21), so each number is the instructions of that one call, for each thread.
+`web_session_new`, the start query, and the turn and the render call of chosen requests are
+measured.
+
+Instruction counts do not depend on the machine load. Phone times in this section are
+**estimates**: instructions x 42 to 51 ms for each 10⁹ instructions, the ratio of the first script
+turn (8.86 x 10⁹ on Linux, 376 to 456 ms on the phone, builds 10 and 11, the same 630,276
+interpreter instructions). The ratio of other code can differ.
+
+Under callgrind the program runs about 100 times slower, while the audio task renders in real time.
+So the page's `resume()` promise is resolved at the first presentation turn (page clock 91, as on
+the phone), not at the second as in a run at full speed. The JavaScript work of each turn is the
+same; the turn in which it runs is not.
+
+**A. Before the first frame request (main thread).**
+
+| Call | Main thread | Other threads | Phone estimate | Phase of the start line |
+|---|---|---|---|---|
+| `web_session_new`: library initialisers (`start_once`) | 1,608 M | 0 | 68 to 82 ms | `engineStart` |
+| of it: shader texts quoted as JSON (`NativeSVG.quote`; `groupedShaderJSONs` 520 M) | 772 M | | 32 to 39 ms | |
+| of it: decoder kernel table (`WebAudio.Decode.kernelTable`) | 404 M | | 17 to 21 ms | |
+| of it: `SfntProfile` 86 M, `WebAudio.Render` tables 65 M, the rest 281 M | 432 M | | | |
+| start query (`scriptSession` `start`) | 1,148 M | 2.1 M (audio task start) | 48 to 59 ms | `sessionStart` |
+| of it: JavaScript realm snapshot decode (`JS.Snapshot.decode`) | 733 M | | 31 to 37 ms | |
+| of it: HTML parse (`DOM.parseHtmlDocument`) | 155 M | | | |
+| of it: page script (`startScript`: `new AudioContext()`, `resume()`, listeners) | 164 M | | | |
+| of it: script compile (`JS.Compile.compile`) | 2.1 M | | | |
+
+The start query starts the audio task (one dedicated thread) and asks once whether Lean's task
+manager runs (`WebAudioRun.taskManagerRuns`: one thread start and one wait for its id). These are
+the only thread starts and waits on the main thread in the measured calls.
+
+**B. The first frame request (render call 0).** Plain path, scale 2:
+
+| Phase | Main thread |
+|---|---|
+| box layout (`WebDocument.layOut` less style) | 200.2 M |
+| style (`CSS.styleOfNode` in the layout) | 22.6 M |
+| scene, scene write, tile table, cull | 13.0 M |
+| request parse, answer encode, other | 48.9 M |
+| total | 287.5 M (12 to 15 ms) |
+| tile listing on a Lean worker | 7.7 M |
+
+Layers path, scale 3 (composite answer, rasters made): main thread 306.0 M (13 to 16 ms): box
+layout 201.5 M, style 22.6 M, and 79.7 M outside the layout: layer frame (`WebLayers.frameOf`)
+30.5 M, tile listing 12.2 M, request parse, answer encode and other 37.0 M. The Lean workers did no significant work.
+The layers renders of requests 11 and 12 are not used: the driver did not keep the raster ids,
+so it made the rasters again.
+
+Not measured on Linux: the GPU work of the first render call on the phone (`Gpu::from_surface`:
+instance, surface, adapter and device; pipeline and shader creation, which `plan` times). The
+phone gives 298 ms (layers) and 380 ms (plain) for the first frame; the engine part above is about
+15 ms. So most of the first frame is outside the engine, or in work not measured here. The build 13
+start line splits it: `renderCall`, `firstRender.plan` and, from commit 1bc227a49,
+`firstRender.outsideStages` (render call less its stages, which holds `from_surface`).
+
+**C. The first script turn with the page's sound (`resume()` resolved; page clock 91; 630,287
+interpreter instructions).** Main thread 8,864 M (the phone's 376 to 456 ms):
+
+| Part | Main thread | Share | Calls |
+|---|---|---|---|
+| the promise job: `go()` and `score()` (`LeanJS.Session.drainJobs`) | 7,803 M | 88.0% | 1 job |
+| of it: JavaScript `for` loops (`JS.forLoop`, tree evaluator under `JS.coreRun`) | 6,547 M | 73.9% | |
+| of it: Web Audio host calls (`WebAudio.Api.op`: nodes, params, buffers) | 768 M | 8.7% | 3,887 |
+| of it: `s.buffer = nbuf` (`Api.setBufferOp`): a silent 96,000-sample buffer made for each | 354 M | 4.0% | 99 |
+| of it: the `%` operator (`JS.jsMod`, through big integers) | 335 M | 3.8% | 240,116 |
+| style and layout of the turn (`Page.Host.measureNow`) | 1,055 M | 11.9% | 1 |
+| of it: CSS value grammar (`CssValues.matchAll`) | 456 M | 5.1% | 2,664 |
+| of it: animation values (`Animation.overrides`) | 380 M | 4.3% | |
+| of it: cascade (`CSS.restyleWith`) | 347 M | 3.9% | |
+| script compile (`JS.Compile.compile`) | 2.7 M | 0.03% | |
+| audio steps around the turn (`WebAudioRun.before`, `after`) | 1.3 M | 0.01% | |
+| file reads, thread starts, waits | 0 | | 0 |
+
+Other threads in the same call: the audio task (`WebAudioRun.serve`) 327 M and the null sink's
+consumer 12.6 M. Their work grows with the wall time of the call (they run at the audio rate), so
+under callgrind it is not the work of the phone.
+
+The two buffer fills of `score()` (2 s of noise, 96,000 samples; a 1.5 s stereo impulse response,
+2 x 72,000 samples) are 480,003 of the 630,287 interpreter instructions. Measured at full speed on
+Linux (thread CPU of the turn, same library, a copy of the page with the loops removed): 775 ms with
+both fills, 610 ms without the noise fill, 331 ms without both (one run each, load 3.5 to 4.6 on
+4 cores). So the fills are 57% of the turn
+(phone estimate 215 to 260 ms). In the profile they run in the tree evaluator (`JS.evalStmt`,
+`JS.forLoop`, `JS.lookup`, `JS.binop`), not in the register machine: about 21,000 machine
+instructions for each loop iteration (57% of 8.86 x 10⁹ over 240,000 iterations).
+
+**D. The second script turn (`restart()`: class `''`, `getBoundingClientRect()`, class `play`).**
+In the replay it is the turn at page clock 193 (request 11; on the phone it comes at 415 to 492 ms,
+after the long first turn). 10,903 interpreter instructions here; the phone's turn had 1,247. Why the counts differ is not
+known (the replay's turn runs 2 tasks). Main thread 2,621 M (phone estimate
+110 to 134 ms; the phone gives 154 to 191 ms):
+
+| Part | Main thread | Share | Calls |
+|---|---|---|---|
+| style and layout (`Page.Host.measureNow`), two times | 2,343 M | 89.4% | 2 |
+| of it: the layout read of `getBoundingClientRect()` (inside `LeanJS.hostCall`, `readOps` 17:1) | 943 M | 36.0% | 1 |
+| of it: the turn's own layout after class `play` (in `presentationHost`) | about 1,400 M | 53% | 1 |
+| of it: CSS value grammar (`CssValues.matchAll`) | 1,290 M | 49.2% | 5,863 |
+| of it: cascade (`CSS.restyleWith`) | 395 M | 15.1% | |
+| of it: animation values (`Animation.overrides`) | 323 M | 12.3% | |
+| of it: keyframes of the new animations (`Animation.Effect.propertyKeyframes`) | 283 M | 10.8% | 141 |
+| other (interpreter, answer) | 278 M | 10.6% | |
+
+So the "host call" of the second turn is a layout read: `getBoundingClientRect()` makes the
+whole style and layout of the document, and the turn makes them again after the class change.
+About half of both is the CSS value grammar. No audio call, file read, thread start or wait is in
+the turn. Each later turn that changes the document (requests 1, 6 and 12 of the replay) costs
+780 to 803 M, of which 684 M is one style and layout and 356 M of that is the CSS value grammar.
+
+The render call after the restart turn (request 11, plain): 173 M on the main thread, of which box
+layout 85 M and style 23 M (the layout of section 9.23).
+
+**E. What runs on the calling thread on the iPhone, and which field shows it.** The engine calls of
+turns 1 and 2 have no host function of the iPhone that can block: the iOS-only C code of the page's
+audio (`ffi/audio_sink.c`) runs on the audio task's thread. The table lists each place where the
+phone's own code runs in the first second.
+
+| Work | Thread | Can it block? | Field that shows it |
+|---|---|---|---|
+| `AVAudioSession` category and `setActive:YES` (`prepareAudio`) | main, before the engine | yes: activation asks the audio server (IPC); not measured | start line `audioSession` (build 13) |
+| library initialisers (`web_session_new` in `bpk_view_create`) | main | no (CPU, table A) | start line `engineStart` |
+| start query: HTML, realm, page script; audio task start; task manager probe | main | short: one thread start and one join | start line `sessionStart` |
+| sink open: `AudioComponentFindNext`, `AudioComponentInstanceNew`, `AudioUnitInitialize` (RemoteIO) | audio task | yes, but not the main thread; delays `resume()` in page time | `sinkRun.firstWriteNs` (task start to first write) |
+| `AudioOutputUnitStart` (at the first write; after `resume()`) | audio task | as above | `sinkRun.firstSoundNs` |
+| first render call: `Gpu::from_surface` (adapter, device) | main | yes: device creation | start line `firstRender.outsideStages` (new) |
+| first render call: pipelines and shaders | main | yes: Metal shader compile | start line `firstRender.plan` |
+| turn 1: `score()`, layout | main | no (CPU, table C) | slow-turn line: `ns` near `ms`, `jobs` 1, `layouts` 1 |
+| turn 2: two layouts | main | no (CPU, table D) | slow-turn line: `ns` near `ms`, `layouts` 2, `reads` 1, `readOps` "17:1" |
+| JSON of each turn's answer (`query:`) | main | no | `ms` minus `ns` of the slow-turn line |
+| font files, decoder modules | none on this page | | |
+
+What the build 12 slow-turn line will show, if the Linux split holds on the phone: for both turns
+`ns` within a few milliseconds of `ms` (the time is in the engine); turn 2 with `layouts` 2,
+`reads` 1, `readOps` "17:1". If `ms` minus `ns` is large, the time is in the host around the call
+(JSON), which this section did not measure.
+
+**Not measured in this step:** the frame of 209 ms (layers) and 253 ms (plain) in second 1, at the
+layout of 1,216 ms (`nonSlotValue:opacity:html`; outside the measured requests); the GPU work and
+the audio session on the phone; the time of the answer JSON on the phone; the phone's ratio of
+instructions to time for code other than turn 1.
+
+**F. Repairs, in order of expected gain on the phone.** Each holds for all pages (no page names,
+no constants fitted to this page).
+
+1. **The CSS value grammar result kept for each declaration text.** `CssValues.matchAll` parses the
+   same declaration texts again in each style pass: 5,863 calls in turn 2, 2,664 in turn 1, about
+   2,600 in each later turn that changes the document. Expected gain: up to 1.29 x 10⁹ in turn 2
+   (54 to 66 ms), 0.46 x 10⁹ in turn 1 (19 to 23 ms), 0.36 x 10⁹ in each later document change
+   (15 to 18 ms each). To check first: the number of distinct (property, text) pairs in those calls
+   (the gain is that share). Measure: the gates C and D (instructions of `matchAll`, of the turn),
+   the phone's turn 2 time. Risk: low if the grammar result depends only on the property and the
+   text (to check: no context such as `em` or variables in the match); memory of the kept results.
+2. **Loops of a function with captured variables in the register machine.** The fill loops of
+   `score()` run in the tree evaluator: 57% of turn 1 (215 to 260 ms on the phone). This is the
+   BubblePopJS stage "compile functions with captured variables"
+   (`docs/designissues/2026-11-09-bubblepopjs-plan.md`). Measure: turn 1 instructions (gate C) and
+   the phone's first turn. Risk: medium to high (interpreter semantics; the mode parameter of
+   issue 471 gives the proof frame).
+3. **`%` of two integral numbers without big integers.** `JS.jsMod` is 1,395 instructions for each
+   call (240,116 calls, 335 M, 14 to 17 ms in turn 1). A path for finite integral values below
+   2⁵³ with a theorem against the present definition. Measure: gate C, `jsMod`. Risk: low.
+4. **A buffer that the page names (`s.buffer = b`) without new samples.** Each of the 99
+   assignments makes a silent 96,000-sample buffer on the main thread (`AudioBuffer.create`; 354 M,
+   15 to 18 ms in turn 1). The placeholder needs the dimensions only (the samples come at
+   `start()`, or by id, section 9.19). Measure: gate C, `setBufferOp`. Risk: low (the theorem
+   `acquireById_eq_withSamples` names the state to keep).
+5. **Start: constant tables made at build time or on first use.** 1.18 x 10⁹ of the 1.61 x 10⁹ of
+   `web_session_new` are shader texts quoted as JSON and the decoder kernel table, made at library
+   load (50 to 60 ms in `engineStart`). Before the first frame, not in the first second after it.
+   Measure: gate A, start line `engineStart`. Risk: low.
+6. **Start: the JavaScript realm snapshot decoded once for each process.** 0.73 x 10⁹ (31 to 37 ms)
+   in each session start. Measure: gate A, start line `sessionStart`. Risk: medium (sessions must
+   not share mutable state).
+
+The four candidates of the issue, with the numbers:
+
+- *Audio start off the main thread*: rejected as a cause. The sink open and the unit start already
+  run on the audio task's thread; the main thread's audio steps in turns 1 and 2 are 1.3 M
+  instructions, with no wait. Open: the `AVAudioSession` activation before the engine (start line
+  `audioSession`, build 13) and the Web Audio graph build in turn 1 (768 M; repair 4 is part of it).
+- *The script compile cached or made cheaper*: rejected. Compile is 2.7 M instructions in turn 1
+  and 2.1 M at the session start. The cost of the script is its run in the tree evaluator
+  (repair 2) and, at the session start, the realm snapshot decode (repair 6).
+- *Work of the first turn moved after the first frame*: not applicable. Time 0 of the phone record
+  is the first presentation; turn 1 runs at page clock 91, after the first frame. Moving it does
+  not change the frames of the first second. Frames during a long turn need the turn off the main
+  thread (the engine session on its own task, section 10), a larger change.
+- *Layout made once for the first frame and the first turn*: confirmed in part. After the layout of
+  turn 1 (1,055 M) the first render call makes the box layout again (200 M of its 287 M; 8 to
+  10 ms). In turn 2 the two layouts are both needed (the class changes between them); the cost to
+  remove there is the CSS value grammar (repair 1).
+
+Files (scratchpad, not in git): the driver `drive.py`, the gate script `cg.sh`, the readers
+`top.py` and `calls.py`.
+
 ## 10. Threads and memory of the iPhone host (2026-12-03; read from the source; first memory numbers in section 9.13)
 
 Owner question, 2026-12-03: "are we using lean parallel/thread/process support appropriately? (and
