@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 wrap = len(sys.argv) > 1 and sys.argv[1] == 'wrap'
+bounded = len(sys.argv) > 1 and sys.argv[1] == 'bounded'
 saved = sys.argv[:]
 sys.argv = [str(Path(__file__).with_name('beacon-prelude-request.py')), 'replace']
 try:
@@ -22,7 +23,7 @@ previous = list(g['child'])
 state = dict(g['after'])
 slots = dict(g['new_slots'])
 blocks = [first]
-for step in (2, 3):
+for step in (range(2, 17) if bounded else (2, 3)):
     parent_root, bag = build(state_rows(state))
     assert parent_root == previous[3]
     nxt = list(previous)
@@ -30,7 +31,7 @@ for step in (2, 3):
     nxt[4:7] = [empty, empty, bytes(256)]
     nxt[8] = be(int.from_bytes(previous[8], 'big') + 1)
     nxt[10] = b''
-    timestamp = int.from_bytes(previous[11], 'big') + (12 * 8191 if wrap and step == 2 else 12)
+    timestamp = int.from_bytes(previous[11], 'big') + (12 * 8191 if (wrap and step == 2) or (bounded and step in (2, 3)) else 12)
     nxt[11] = be(timestamp)
     limit, used, fee = (int.from_bytes(previous[i], 'big') for i in (9,10,15))
     target = limit // 2
@@ -39,12 +40,15 @@ for step in (2, 3):
     nxt[17] = b''
     nxt[18] = be(max(0, int.from_bytes(previous[17], 'big') +
                      int.from_bytes(previous[18], 'big') - 3*131072))
-    nxt[19] = bytes(32) if wrap and step == 2 else bytes([0x19 + step - 1])*32
+    nxt[19] = bytes(32) if (wrap or bounded) and step == 2 else bytes([0x19 + step - 1])*32
     index = timestamp % 8191
     keys = (index, index + 8191)
-    if wrap and step == 2:
+    if (wrap or bounded) and step == 2:
         assert slots[index] == int.from_bytes(previous[11], 'big')
         assert slots[index+8191] != 0
+    elif bounded and step == 3:
+        assert slots[index] == int.from_bytes(previous[11], 'big')
+        assert slots[index+8191] == 0
     else:
         assert all(i not in slots for i in keys)
     st, store = build(storage(slots))
@@ -83,7 +87,8 @@ for step in (2, 3):
                        withdrawals=[dict(index=str(i),validatorIndex=str(v),addressHex=a.hex(),
                                          amount=str(m)) for i,v,a,m in ws]))
     previous = nxt
-assert len({b['childHeader'][3] for b in blocks}) == 3
-assert [len(b['transactions']) for b in blocks] == [1,0,0]
-assert [len(b['withdrawals']) for b in blocks] == [4,1,0]
+count = 16 if bounded else 3
+assert len({b['childHeader'][3] for b in blocks}) == count
+assert [len(b['transactions']) for b in blocks] == [1]+[0]*(count-1)
+assert [len(b['withdrawals']) for b in blocks] == [4,1]+[0]*(count-2)
 print(json.dumps(blocks,indent=2))
