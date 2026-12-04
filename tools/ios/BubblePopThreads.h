@@ -15,7 +15,7 @@
 // vm_deallocate) on each call.
 //
 // Groups (each thread is in one group; the first rule that matches decides):
-//   main     the main thread (pthread_main_thread_np).
+//   main     the main thread (its id is read with pthread_main_np at the first call on it).
 //   sound    a name that contains "AURemoteIO", "AudioIO" or "audio" (Core Audio's render thread,
 //            the sink of formal/lean4/ffi/audio_sink.c).
 //   gpu      a name that contains "Metal", "wgpu", "CoreAnimation", "com.apple.coreanimation",
@@ -51,8 +51,12 @@ static inline NSString *BubblePopThreadGroup(uint64_t tid, uint64_t mainTid, con
 static NSDictionary *BubblePopThreadCpu(NSMutableDictionary<NSNumber *, NSNumber *> *last,
                                         double processMs) {
     uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-    uint64_t mainTid = 0;
-    pthread_threadid_np(pthread_main_thread_np(), &mainTid);
+    // The id of the main thread is read the first time that this function runs on the main thread
+    // (pthread_main_np, public API; pthread_main_thread_np is not in the public iOS SDK). Before
+    // that call no thread is in the group "main". BubblePopView.m calls this function on the main
+    // thread only (readTraceOptions and the one-second record), so the first walk sets it.
+    static uint64_t mainTid = 0;
+    if (mainTid == 0 && pthread_main_np() != 0) pthread_threadid_np(NULL, &mainTid);
     thread_act_array_t list = NULL;
     mach_msg_type_number_t count = 0;
     if (task_threads(mach_task_self(), &list, &count) != KERN_SUCCESS) return nil;

@@ -75,6 +75,10 @@ check("the first walk is made when the option is read",
       re.search(r"if \(_threadCpu\) \{[^}]*_threadCpuLast = \[NSMutableDictionary dictionary\];\s*"
                 r"BubblePopThreadCpu\(_threadCpuLast, 0\);", view) is not None)
 check("BubblePopView.m imports BubblePopThreads.h", '#import "BubblePopThreads.h"' in view)
+# pthread_main_thread_np is not declared in the public iOS SDK: the Mac precheck of phone build 13
+# stopped on it (2026-12-04). The Linux gates do not compile Objective-C, so this is a source check.
+check("the main thread id is read with pthread_main_np (public API)",
+      "pthread_main_np() != 0" in header and "pthread_main_thread_np()" not in header)
 
 if shutil.which("clang") and sys.platform == "darwin":
     with tempfile.TemporaryDirectory() as tmp:
