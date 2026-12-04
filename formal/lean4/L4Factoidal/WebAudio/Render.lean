@@ -579,6 +579,52 @@ def quietOf (acc : Acc) (n : Nat) : Array Block :=
     else #[silence 1 n]
   | none => #[silence 1 n]
 
+/-- An `AudioBufferSourceNode` that is not actively processing in the quantum of `n` frames from
+`frame`: Web Audio API 1.1, section 1.5.3: "An AudioScheduledSourceNode is actively processing if
+and only if it is playing for at least part of the current rendering quantum", and section 1.7
+(`AudioScheduledSourceNode`):
+"An AudioScheduledSourceNode is said to be playing when its associated BaseAudioContext's
+currentTime is greater or equal to the time the AudioScheduledSourceNode is set to start, and less
+than the time it's set to stop." Two cases, each one where the kernel (`Buffer.process`) changes
+nothing but the frame counter and outputs only zeros:
+* playback has ended (`SourceState.finished`: the stop time, the `duration`, or the end of a buffer
+  that does not loop was reached in an earlier quantum; `bufIdle_finished`);
+* it has a buffer, has not played a frame, and the quantum ends at or before its start frame (or
+  `start` was not called), with no stop frame inside the quantum (a stop there sets `finished`,
+  the condition of the `ended` event, so that quantum is computed).
+The quantum in which playback ends is computed, so `finished` and the `ended` event come at the
+same frame as when every node is computed. -/
+def bufIdle (cfg : Buffer.SourceConfig) (s : Buffer.SourceState) (frame n : Nat) : Bool :=
+  s.finished ||
+    (cfg.buffer.isSome && !s.started &&
+      (match s.startFrame with
+       | none => true
+       | some sf => decide (frame + n ≤ sf)) &&
+      (match s.stopFrame with
+       | none => true
+       | some e => decide (frame + n < e)))
+
+/-- Says: the kernel of a source whose playback has ended changes only its frame counter, and
+outputs one block of one channel of zeros, the output that `idleOut` gives (a buffer has at least
+one channel: `createBuffer` refuses 0). Does not say: anything about a source that has not ended
+(that case of `bufIdle` is checked by the `#guard`s below and by the replay of the app page). -/
+theorem bufIdle_finished (n : Nat) (cfg : Buffer.SourceConfig) (s : Buffer.SourceState)
+    (inputs : Array Block) (params : Array FloatArray) (hf : s.finished = true)
+    (hc : ∀ b, cfg.buffer = some b → 0 < b.numberOfChannels) :
+    Buffer.process n cfg s inputs params = ({ s with frame := s.frame + n }, #[silence 1 n]) := by
+  unfold Buffer.process
+  cases hb : cfg.buffer with
+  | none =>
+    simp only []
+    cases s; simp_all
+  | some b =>
+    simp only [hf, if_true, Buffer.outChannels, hb]
+    have := hc b hb
+    by_cases h1 : 1 < b.numberOfChannels
+    · simp [h1]
+    · have : b.numberOfChannels = 1 := by omega
+      simp [this]
+
 /-- A node that is not actively processing in this quantum: its new state and output, with nothing
 computed; `none` for a node that is computed. Web Audio API 1.1, section 1.5 (the `AudioNode`
 interface, "actively processing"), and step 4 of "Rendering an Audio Graph": "if this AudioNode is
@@ -586,6 +632,11 @@ not actively processing ... output a single channel of silence".
 * An `OscillatorNode` or a `ConstantSourceNode` that plays at no frame of the quantum
   (`Kernels.activeIn`): the state and output that its kernel gives then (frame counter moved by
   `n`, phase unchanged, one channel of zeros; `Kernels.active_of_activeIn`).
+* An `AudioBufferSourceNode` that does not play in the quantum (`bufIdle`): its frame counter
+  moved by `n`, one channel of silence. Before 2026-12-04 a buffer source that had started stayed
+  computed (and counted as actively processing) to the end of the page, and with it every node
+  after it (issue https://github.com/danbri/factoidal-core/issues/1384: 99 buffer sources, 77
+  biquads, 80 gains and 65 panners computed in each quantum at rest on the app page).
 * A `GainNode` or a `StereoPannerNode` with no input from a node that is actively processing, and a
   `BiquadFilterNode` with none and no past values in its state (no tail): one channel of silence,
   the state unchanged. The specification's rule; computed, such a node would give zeros (or NaN for
@@ -606,6 +657,8 @@ def idleOut (pl : Plan) (acc : Acc) (n frame id : Nat) (k : Graph.Kind) (ks : KS
   | .stereoPanner, _ => if inputsActive pl acc id then none else some (ks, quietOf acc n)
   | .biquad, .biquad s =>
     if inputsActive pl acc id || !biquadQuiet s then none else some (ks, quietOf acc n)
+  | .bufferSource, .buf cfg s set =>
+    if bufIdle cfg s frame n then some (.buf cfg { s with frame := frame + n } set, quietOf acc n) else none
   | _, _ => none
 
 /-- Whether a computed node is actively processing after its kernel ran: an
@@ -817,6 +870,61 @@ private def runQ (skip : Bool) : Nat → State → List Block → List Block
   -- sound while it plays and in the tail; silence before the start
   (a.getD 0 #[]).all (fun c => (L c).all (· == 0.0)) &&
   (a.getD 3 #[]).any (fun c => (L c).any (· != 0.0)) && (a.getD 5 #[]).any (fun c => (L c).any (· != 0.0))
+
+-- `bufIdle`: buffer sources through a biquad, a gain and a panner into a stereo destination,
+-- quantum 4: one that starts at frame 8 and plays a buffer of 6 frames (it ends inside quantum 3,
+-- then is left out); one that loops from frame 20 and is stopped at frame 30; one stopped at frame
+-- 13 before its start at frame 16 (it never plays; `finished` is set in the quantum of the stop);
+-- one never started; a stereo buffer that ends. The 16 quanta with and without `idleOut` are equal,
+-- bit for bit, and so is `finished` of each source (the condition of the `ended` event).
+private def bufCfg (ch len : Nat) (loop : Bool := false) : Buffer.SourceConfig :=
+  { buffer := some { numberOfChannels := ch, length := len, sampleRate := 48000.0
+                     data := Array.replicate ch ⟨(Array.range len).map fun i => 0.1 * (i.toFloat + 1.0)⟩ }
+    loop }
+
+private def bufSt : State :=
+  let st := State.init 48000.0 2 4
+  let srcs : List (Buffer.SourceConfig × Option Nat × Option Nat) :=
+    [(bufCfg 1 6, some 8, none), (bufCfg 1 5 true, some 20, some 30), (bufCfg 1 6, some 16, some 13),
+     (bufCfg 1 6, none, none), (bufCfg 2 3, some 4, none)]
+  srcs.foldl (fun st (cfg, a, b) =>
+    let (st, x) := st.addNode .bufferSource
+    let (st, q) := st.addNode .biquad
+    let (st, g) := st.addNode .gain
+    let (st, p) := st.addNode .stereoPanner
+    let st := conn (conn (conn (conn st x 0 q 0) q 0 g 0) g 0 p 0) p 0 0 0
+    { st with nodes := st.nodes.modify x fun nd => match nd.ks with
+        | .buf _ s set => { nd with ks := .buf cfg { s with startFrame := a, stopFrame := b } set }
+        | _ => nd }) st
+
+private def runQS (skip : Bool) : Nat → State → List Block → State × List Block
+  | 0, st, acc => (st, acc.reverse)
+  | k + 1, st, acc =>
+    let (st', out) := renderQuantumWith st { Plan.of st.graph with skipIdle := skip }
+    runQS skip k st' (out :: acc)
+
+private def finishedOf (st : State) : List Bool :=
+  st.nodes.toList.filterMap fun nd => match nd.ks with
+    | .buf _ s _ => some s.finished
+    | _ => none
+
+#guard
+  let (sa, a) := runQS true 16 bufSt []
+  let (sb, b) := runQS false 16 bufSt []
+  a.length == 16 && (List.zip a b).all (fun (x, y) => x.size == y.size &&
+    (List.zip x.toList y.toList).all fun (c, d) => (L c).map Float.toBits == (L d).map Float.toBits) &&
+  finishedOf sa == finishedOf sb && finishedOf sa == [true, true, true, false, true] &&
+  -- sound from quantum 5 (the low-pass filter's default 350 Hz smooths the start)
+  (a.getD 5 #[]).any (fun c => (L c).any (· != 0.0)) && (a.getD 15 #[]).any (fun c => (L c).any (· != 0.0))
+
+-- At frame 64 every source is left out (none is computed) and the frame counters still move.
+#guard
+  let (st, _) := runQS true 16 bufSt []
+  let c := (renderQuantumCounts st { Plan.of st.graph with skipIdle := true }).2.2
+  c.computed.getD (kindSlot .bufferSource) 0 == 0 && c.idle.getD (kindSlot .bufferSource) 0 == 5 &&
+  (renderQuantumCounts st (Plan.of st.graph)).1.nodes.toList.all (fun nd => match nd.ks with
+    | .buf _ s _ => s.frame == 68
+    | _ => true)
 
 end Tests
 

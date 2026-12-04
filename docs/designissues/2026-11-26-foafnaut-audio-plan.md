@@ -877,3 +877,48 @@ terms (no file says). Before the data is vendored (in `danbri/factoidal-builds`,
 with provenance, as for the decoders), IRCAM's page is read again and quoted in the provenance
 file, and the acknowledgment goes in the provenance file and in `about:foafnaut`. Equal-power
 panning, which needs no data, comes first (stage F).
+
+## 16. Kernels at rest: nodes that are not actively processing (2026-12-04, issue 1384)
+
+Owner requirement (rendering skill, Checklist 3): no work when nothing changes. Measured on the
+iPhone (phone build 7): one quantum of the app page `tools/ios/pages/foafnaut-ident-sound-noconv.html`
+cost 0.42 ms at 1 s and 1.1 to 1.17 ms from 30 s, with a constant graph of 770 nodes, and did not fall
+after the score ended.
+
+### 16.1 Method: counts by context time
+
+`Render.Counts` (kernels computed and nodes left out by node type, buffer sources by state, biquads
+computed with no active input, automation events read), for each quantum and summed by second of
+context time (`RenderSide.noteCounts`), in op `audioRuns` as `counts`. A run of the engine with
+`FOAFNAUT_AUDIO_DUMP=PATH` writes its messages with the frame at which it applied them;
+`lake exe webaudio-replay counts|compare|instr PATH SECONDS` replays them offline (Linux, no sink,
+no page). Counts do not depend on the load; the times do (load is printed with them).
+
+### 16.2 Step 1 result (before any rule change)
+
+Kernels computed in one second of context time (375 quanta), app page:
+
+| second | computed | left out | buffer sources computed | biquads | gains | panners | oscillators | median µs per quantum (load 6) |
+|---|---|---|---|---|---|---|---|---|
+| 2 | 12,132 | 59,760 | 9,207 | 664 | 1,067 | 695 | 124 | 2.4 |
+| 10 | 80,512 | 208,238 | 37,125 | 10,424 | 16,812 | 10,888 | 4,888 | 1,022 |
+| 20 | 146,811 | 141,939 | 37,125 | 28,875 | 38,687 | 33,062 | 8,687 | 1,919 |
+| 30, 40, 45, 60 | 120,750 | 168,000 | 37,125 | 28,875 | 30,000 | 24,375 | 0 | 1,540 to 1,640 |
+
+At rest (from 25 s) each quantum computes 322 kernels: all 99 `AudioBufferSourceNode`s (76 ended,
+23 that never played a frame), 77 `BiquadFilterNode`s, 80 gains, 65 panners and the destination.
+Cause 1: `activeAfter` counted a buffer source as actively processing for ever once it had started,
+so every node after it was computed too. Cause 2 (seen after rule a): the 76 biquads after ended
+sources keep past values that are not exact zero (`biquadTail` 76 for each quantum, for ever).
+
+### 16.3 Rule a: an `AudioBufferSourceNode` that does not play is left out
+
+`Render.bufIdle`: playback has ended (`SourceState.finished`), or no frame has played and the quantum
+ends before the start frame with no stop inside it. Web Audio API 1.1, section 1.5.3: "An
+AudioScheduledSourceNode is actively processing if and only if it is playing for at least part of the
+current rendering quantum." The quantum in which playback ends is computed, so `finished` (the
+condition of the `ended` event) is set at the same frame. Theorem `bufIdle_finished`; `#guard`s with
+five sources (ended, looped and stopped, stopped before start, never started, stereo).
+Replay of the app page, 40 s, `skipIdle` on and off: 3,840,000 values, 0 differ, largest absolute
+difference 0. At rest: 83,625 kernels a second (223 a quantum) in place of 120,750; buffer sources
+computed 0.

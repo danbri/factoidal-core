@@ -19,7 +19,10 @@ time are those of the run, with no sink, no page and no other thread, at any mac
 - `compare DUMP SECONDS`: the samples with `skipIdle` on and off (`Render.Plan.skipIdle`): the
   largest absolute difference, the frames that differ, and the samples of the run that are not 0.
 - `instr DUMP AT QUANTA`: render to `AT` seconds, then `QUANTA` quanta in `measuredQuanta` (a
-  function of its own, for `valgrind --tool=callgrind --toggle-collect=...measuredQuanta...`).
+  function of its own, for `valgrind --tool=callgrind --toggle-collect=...measuredQuanta...`), with
+  the wall time and the thread CPU time per quantum. `instr-task`: the same on a dedicated task that
+  reads the records from an `IO.Ref` written by the main thread, as `WebAudioRun.serve` reads its
+  inbox (so the values are marked as shared between threads, as in the engine).
 -/
 open L4Factoidal.WebAudio
 
@@ -103,6 +106,26 @@ def replay (recs : Array (Nat × Msgs)) (skip : Bool) (endFrame : Nat)
     each rs frames (t1 - t0)
   return some rs
 
+/-- The CPU time of the calling thread, in nanoseconds (`/proc/thread-self/schedstat`, Linux); 0
+where it can not be read. -/
+def threadCpuNs : IO Nat := do
+  try
+    let t ← IO.FS.readFile "/proc/thread-self/schedstat"
+    return ((t.splitOn " ").headD "0").trim.toNat!
+  catch _ => return 0
+
+/-- Render to `at_` seconds, then `k` quanta in `measuredQuanta`; returns a line with the wall and
+thread CPU time per quantum. -/
+def instrRun (recs : Array (Nat × Msgs)) (fps at_ k : Nat) : IO String := do
+  let some rs ← replay recs true (at_ * fps) fun _ _ _ => pure ()
+    | return "replay failed"
+  let c0 ← threadCpuNs
+  let t0 ← IO.monoNanosNow
+  let (_, f) := measuredQuanta k rs
+  let t1 ← IO.monoNanosNow
+  let c1 ← threadCpuNs
+  return s!"at {at_} s: {k} quanta, {f.size} values, wall {(t1 - t0) / k} ns and thread CPU {(c1 - c0) / k} ns per quantum"
+
 def loadAvg : IO String := do
   try return ((← IO.FS.readFile "/proc/loadavg").splitOn " ").take 3 |> String.intercalate " "
   catch _ => return "?"
@@ -162,12 +185,20 @@ def main (args : List String) : IO UInt32 := do
       return 0
     | "instr" =>
       let k := (args.getD 3 "100").toNat!
-      let some rs ← replay recs true (seconds * fps) fun _ _ _ => pure ()
-        | IO.eprintln "replay failed"; return 2
-      let t0 ← IO.monoNanosNow
-      let (_, f) := measuredQuanta k rs
-      let t1 ← IO.monoNanosNow
-      IO.println s!"at {seconds} s: {k} quanta, {f.size} values, {(t1 - t0) / k} ns per quantum; load {← loadAvg}"
+      IO.println s!"{← instrRun recs fps seconds k} (main thread); load {← loadAvg}"
+      return 0
+    | "instr-task" =>
+      -- as the engine: the render on a dedicated task, its messages read from an `IO.Ref` that the
+      -- main thread wrote (both mark what they hold as shared between threads)
+      let k := (args.getD 3 "100").toNat!
+      let inbox ← IO.mkRef (#[] : Array (Nat × Msgs))
+      let t ← IO.asTask (do
+        let r ← inbox.get
+        instrRun r fps seconds k) Task.Priority.dedicated
+      inbox.set recs
+      match ← IO.wait t with
+      | .ok line => IO.println s!"{line} (dedicated task, records through an IO.Ref); load {← loadAvg}"
+      | .error e => IO.eprintln s!"{e}"; return 2
       return 0
     | _ => IO.eprintln "mode: counts, compare or instr"; return 2
   | _ => IO.eprintln "usage: webaudio-replay counts|compare DUMP SECONDS | instr DUMP AT QUANTA"; return 2
