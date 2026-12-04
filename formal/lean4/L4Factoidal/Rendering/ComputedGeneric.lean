@@ -140,10 +140,10 @@ def cascadedAll (v : View) (id : Nat) (p : String) (also : Option String := none
     | none => names
   let mut best : List (List Nat × String) := []
   let mut order : Nat := 0
-  let consider := fun (best : List (List Nat × String)) (key : List Nat) (d : Declaration) =>
+  let consider := fun (best : List (List Nat × String)) (key : List Nat) (d : Declaration) (memo : Option CSS.ExpandMemo) =>
     if names.contains d.property then
       let value := if d.property == "all" then CssValues.specified "all" d.value
-        else (CssValues.expand d.property d.value).bind fun ls =>
+        else (CSS.expandM memo d).bind fun ls =>
           ((ls.lookup p).orElse fun _ => also.bind fun q => ls.lookup q).orElse fun _ =>
             -- a shorthand kept whole for its `var()`: its longhands are known after substitution
             (ls.lookup d.property).bind fun raw => if d.property != p then some (pendingShorthand d.property raw) else none
@@ -155,10 +155,12 @@ def cascadedAll (v : View) (id : Nat) (p : String) (also : Option String := none
     let specificity := matched.foldl (fun m s =>
       if keyLE [m.1, m.2.1, m.2.2] [s.specificity.1, s.specificity.2.1, s.specificity.2.2] then s.specificity else m) (0, 0, 0)
     let onlyVisited := matched.all (·.visitedDependent)
+    let mut di := 0
     for d in rule.declarations do
       if !onlyVisited || visitedProperties.contains d.property then
-        best := consider best (ruleKey d.important origin rule.scope.isSome rule.layer specificity order) d
+        best := consider best (ruleKey d.important origin rule.scope.isSome rule.layer specificity order) d rule.expands[di]?
       order := order + 1
+      di := di + 1
   for d in CssValues.Block.parseOnly names (attrValue n "style") do
     let key := inlineKey d.important order
     if d.name == p || d.name == "all" || some d.name == also then best := (key, d.value) :: best
@@ -278,11 +280,11 @@ def cascadedPseudo (v : View) (id : Nat) (pe : String) (p : String) : Option Str
         | none => false)).orElse (fun _ => generated.find? fun sel => CSS.selectorMatches v.dom id sel) with
     | none => acc
     | some sel =>
-      rule.declarations.foldl (fun acc d =>
+      rule.declarations.zipIdx.foldl (fun acc (d, di) =>
         if !names.contains d.property then acc
         else
           let value := if d.property == "all" then CssValues.specified "all" d.value
-            else (CssValues.expand d.property d.value).bind (·.lookup p)
+            else (CSS.expandM rule.expands[di]? d).bind (·.lookup p)
           match value with
           | some value => (ruleKey d.important 1 rule.scope.isSome rule.layer sel.specificity order, value) :: acc
           | none => acc) acc) []
