@@ -1338,7 +1338,8 @@ def Host.measureNow (h : Host) : Host × Option Answers :=
       -- `Host.heldWaits`)
       let eligible := L4Factoidal.Rendering.Animation.compositorEligible (h.unheard anim) h.compositorBlock &&
         !h.heldWaits anim
-      -- (the snapshot of the last measure when it is still of the page: `reuse`)
+      -- (the snapshot that gave `ovs`, when one did: `reuse`; that of the last measure when it
+      -- is still of the page, or a new one)
       let snap : Thunk L4Factoidal.Rendering.Animation.Compositor.Snapshot := reuse.getD
         (Thunk.mk fun _ => L4Factoidal.Rendering.Animation.Compositor.snapshot anim ac)
       let kept : CompositorKept :=
@@ -1371,7 +1372,9 @@ def Host.measureNow (h : Host) : Host × Option Answers :=
           | some (v, _), some k => h.reads.styleWriteAt ≤ v && k.width == w && k.height == ht
           | _, _ => false
         let anim := if same then h.anim else L4Factoidal.Rendering.Animation.styleChange h.anim ac
-        finish h anim ac (L4Factoidal.Rendering.Animation.overrides anim ac) candidates none none
+        -- (the values from the snapshot that the measure keeps: below)
+        let snap := Thunk.mk fun _ => L4Factoidal.Rendering.Animation.Compositor.snapshot anim ac
+        finish h anim ac (L4Factoidal.Rendering.Animation.Compositor.overridesAt snap.get anim.now) candidates none (some snap)
     | some (k, nodes, under) =>
       let ac := animationAccess dom base (h.reads.kept.map (·.2)) (some k.candidates)
       -- of the elements whose declarations may differ (the written ones; with a `class`
@@ -1406,15 +1409,19 @@ def Host.measureNow (h : Host) : Host × Option Answers :=
         -- the time moved or a script changed an animation: the effect stacks of every element.
         -- With nothing written and the animations as at the last measure (`Compositor.key`),
         -- from that measure's snapshot: the keyframes are not read again (a test, not a
-        -- proof, that the values are those of `overrides`: `laterSame` in `Animation.Engine`)
+        -- proof, that the values are those of `overrides`: `laterSame` in `Animation.Engine`).
+        -- Otherwise from a new snapshot, which the measure keeps: a render that composites
+        -- takes the same snapshot, with the keyframes that these values computed
+        -- (`sameAt` in `Animation.Engine`: a test, not a proof, that the values are those of
+        -- `overrides`). Until 2026-12-04 these values came from `overrides`, and the render
+        -- computed the same keyframes again in its snapshot: on the ident page in the first 2 s,
+        -- 841 calls of `Effect.propertyKeyframes` from each, 1.69 G instructions each
+        -- (callgrind of every engine call, library of commit 97991c718).
         let reuse : Option (Thunk L4Factoidal.Rendering.Animation.Compositor.Snapshot) :=
           if !nodes.isEmpty then none else h.compositor.bind fun c =>
             if c.validFor h.reads.version h.reads.animEpoch anim then some c.snap else none
-        match reuse with
-        | some snap =>
-          finish h anim ac (L4Factoidal.Rendering.Animation.Compositor.overridesAt snap.get anim.now) candidates none (some snap)
-        | none =>
-          finish h anim ac (L4Factoidal.Rendering.Animation.overrides anim ac) candidates none none
+        let snap := reuse.getD (Thunk.mk fun _ => L4Factoidal.Rendering.Animation.Compositor.snapshot anim ac)
+        finish h anim ac (L4Factoidal.Rendering.Animation.Compositor.overridesAt snap.get anim.now) candidates none (some snap)
 
 /-- The answers of the layout of the current arena and viewport: kept until a write or a
 new viewport, so reads after no write share one layout, and a read after writes makes
