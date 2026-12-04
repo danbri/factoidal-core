@@ -982,3 +982,28 @@ in a cycle, the `2^-126` output rule), `ConvolverNode` (tail = length of the imp
 `DynamicsCompressorNode` (tail = look-ahead delay), `IIRFilterNode` (as the biquad: an IIR filter,
 cut when the output is close to zero), `WaveShaperNode` (tail 0 with no oversampling; a small tail
 with oversampling), `PannerNode` with HRTF (tail = length of the HRTF responses).
+
+### 16.7 Cost of one quantum before and after, and the gate
+
+Offline replay (`webaudio-replay`, Linux, 4 cores shared with other builds). Instructions: callgrind,
+100 quanta of `RenderSide.fill` on a dedicated task, dump before and after the call (exact for the
+window; all threads, the main thread waits). Wall and thread CPU: 2,000 quanta (5.3 s of context
+time from the point), no valgrind; thread CPU in ticks of 10 ms.
+
+| context time | instructions per quantum, before | after | wall per quantum, before | after | load (1 min) |
+|---|---|---|---|---|---|
+| 2 s | 68,720 | 56,330 | 6 to 21 µs | 13 to 15 µs | 5.6 to 9.3 |
+| 10 s | 14,510,173 | 5,972,830 | 1,627 to 1,638 µs | 378 to 419 µs | 5.7 to 9.2 |
+| 45 s | see the report of issue 1384 | 56,410 | 4,102 to 4,346 µs | 5 to 8 µs | 7.1 to 11.8 |
+
+`lean_mark_mt` is not called in the window (0 calls before and after): the records reach the task
+through an `IO.Ref` before the window. `lean_dec_ref_cold` in the window: before 15 a quantum at 2 s
+and 13,987 at 10 s (11% of the instructions); after 7 a quantum at 2 s and at 45 s, and 4,587 at
+10 s (9.8%). At rest the 56,410 instructions are the silent block (`normalize` of zero channels and
+the interleave, `FloatArray.push` per sample), not the plan.
+
+Gate: page `ident-sound-rest` of `tools/frame-budget.py` (`"audioHoldS": 46`; the run with sound
+waits for 46 s of context time). Library of this branch: `audioKernelsQuantumAtRest` 0 (max 1),
+`audioKernelsSecondMax` 29,154 (max 33,000; the replay gives 31,866: the live run applies the score
+at a frame that depends on wall time, so this second differs by a few thousand between runs).
+Both budgets are fitted on this page only.
