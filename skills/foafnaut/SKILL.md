@@ -753,6 +753,17 @@ Several sessions work on the owner's laptop at once.
   `build.yml` run for `main`:
   `gh api 'repos/danbri/factoidal-builds/actions/workflows/build.yml/runs?per_page=5'`, then
   `gh api 'repos/danbri/factoidal-builds/actions/runs/RUN/jobs?per_page=60'`.
+- A red `foafnaut-engines` job hides every check after its failed step. While it is red, the
+  later steps do not run: the Wasm size check (`tools/binary-budget.py`, budgets in
+  `tools/binary-budget.json`), the packaging steps, and the jobs `foafnaut`,
+  `foafnaut-host-tests` and the publish jobs. After a repair, read the job's step list
+  (`gh api repos/danbri/factoidal-builds/actions/jobs/JOB --jq '.steps[] | "\(.number) \(.conclusion) \(.name)"'`)
+  and expect the next failure. Cost: from 2026-12-02 to 2026-12-04 three failures were behind
+  each other (a stale test, three link lists, then the Wasm size at +2.78% against a tolerance
+  of 2%). Each one was seen only after the repair before it, and one builds run for `main`
+  takes about 60 minutes after its wait in the queue. The size growth of those days was
+  checked by no build, so no single change was seen to pass the tolerance. Repair a red
+  engines job on the day it goes red.
 - Lake does not track `include_str`. `build-web-render.sh` removes the `LeanJS` outputs when
   `prelude.js` is newer. A direct `lake build` does not, and the prelude stays old.
 - The GPU commands of the script's start turn must be replayed. The start turn's commands
