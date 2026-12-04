@@ -430,6 +430,20 @@
    "doesNotShow": "decoded audio files (the jukebox page does that)"
   },
   {
+   "page": "foafnaut-ident.html",
+   "title": "Foafnaut ident: a 30 s animation with sound",
+   "source": "../../../../tools/ios/pages/foafnaut-ident-sound-noconv.html",
+   "checkLiberal": "the still-image path (web-render-native PAGE W H) refuses the page in strict mode with \"CSS strings/escapes unsupported\": the strict SVG CSS slice (SVGCSS.lean, clean) has no CSS strings, and the page's SVG style sheet names fonts in quotes; a script session (the iPhone host, replay-frame-loop.py) draws it in strict mode",
+   "appRefused": "does not execute scripts",
+   "size": [
+    1280,
+    800
+   ],
+   "needs": "CSS animations of transform and opacity, SVG, page scripts, and the Web Audio API (AudioContext, OscillatorNode, GainNode, BiquadFilterNode, StereoPannerNode, AudioBufferSourceNode) with an audio output for the sound",
+   "shows": "the ident page of the iPhone test app, byte for byte (tools/ios/pages/foafnaut-ident-sound-noconv.html; build-demo-pages.py copies it): a 30 s cut-paper animation in CSS and SVG with a Web Audio score that starts after a tap or click on the chip (autoplay rule), and a chip that shows the state (Sound: on or Sound: off)",
+   "doesNotShow": "a page fitted to a desktop window: the page was written for a phone in portrait"
+  },
+  {
    "page": "spinal-tap-sparql.html",
    "title": "Spın̈al Tap: a SPARQL client for Wikidata",
    "handwritten": true,

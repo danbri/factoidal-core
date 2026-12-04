@@ -5,7 +5,7 @@
     tools/build-demo-pages.py --check  exit 1 if a page differs
 
 Markdown goes through tools/status-to-html.py. An SVG source is embedded in a
-small HTML page. manifest.json lists every page, with what the engine must do.
+small HTML page. An HTML source is copied byte for byte. manifest.json lists every page, with what the engine must do.
 feed.xml is written from the Foafnaut notes of the Hub (see feed() below).
 """
 import html, json, os, re, subprocess, sys, tempfile
@@ -63,7 +63,7 @@ STRESS_WHY = {
 }
 GROUPS = [
     ('Scripts, WebGPU and WebGL', ['raymarch.html', 'search.html', 'foaf-explorer.html', 'canvas-chart.html', 'timers-and-clicks.html', 'webgpu-triangle.html',
-                                   'webgl-triangle.html', 'wasm-mandelbrot.html', 'showcase-dataviz-script.html', 'shadow-and-frames.html', 'jukebox.html', GAMES_TEST]),
+                                   'webgl-triangle.html', 'wasm-mandelbrot.html', 'showcase-dataviz-script.html', 'shadow-and-frames.html', 'jukebox.html', 'foafnaut-ident.html', GAMES_TEST]),
     ('SVG and graphics', ['showcase-lettering.html', 'showcase-textpath.html', 'showcase-tables-svg.html', 'svg-gallery.html',
                           'svg-text-labels.html', 'solving-showcase.html', 'foaf-graph.html', 'svg-affine.html', 'svg-linear-paths.html']),
     ('Text, type and layout', ['showcase-emoji.html', 'typography-lab.xml', 'showcase-tables.html', 'showcase-images.html',
@@ -91,6 +91,7 @@ BLURBS = {
     'canvas-chart.html': 'An animated Canvas 2D chart.',
     'timers-and-clicks.html': 'Dots moved by timers, animation frames and buttons.',
     'jukebox.html': 'A playlist on the Web Audio API: MP3, Ogg Vorbis, Opus and WAV, with gapless play. Needs Web Audio in pages (issue 1169).',
+    'foafnaut-ident.html': 'The Foafnaut ident: a 30 s cut-paper animation in CSS and SVG, with a Web Audio score after a click.',
     'webgpu-triangle.html': 'A spinning triangle from navigator.gpu; the browser checks each call.',
     'webgl-triangle.html': 'WebGL 1 and 2 triangles, checked by the browser.',
     'wasm-mandelbrot.html': 'A tiny WebAssembly module, run by the built-in WebAssembly engine, draws the Mandelbrot set.',
@@ -283,6 +284,11 @@ for page in manifest['pages']:
         pages[page['page']] = stress()
     elif source is None:
         pages[page['page']] = index()
+    elif source.endswith('.html'):
+        # A page with one source elsewhere in the tree, copied byte for byte. First instance: the ident page
+        # of the iPhone test app (tools/ios/pages; its SHA-256 is pinned by the phone build and its picture
+        # gates), so the built-in page and the app's page cannot differ (issue 1406).
+        pages[page['page']] = open(os.path.normpath(os.path.join(PAGES, source)), 'rb').read()
     else:
         path = os.path.normpath(os.path.join(PAGES, source))
         pages[page['page']] = markdown(path) if source.endswith('.md') else svg(path, page['title'])
@@ -291,10 +297,11 @@ pages['../textnaut/start.html'] = textnaut_start()
 stale = 0
 for name, text in pages.items():
     target = os.path.join(PAGES, name)
+    data = text if isinstance(text, bytes) else text.encode('utf-8')
     if '--check' in sys.argv:
-        if not os.path.exists(target) or open(target, encoding='utf-8').read() != text:
+        if not os.path.exists(target) or open(target, 'rb').read() != data:
             print(f'stale: {name}')
             stale += 1
     else:
-        open(target, 'w', encoding='utf-8').write(text)
+        open(target, 'wb').write(data)
 sys.exit(1 if stale else 0)

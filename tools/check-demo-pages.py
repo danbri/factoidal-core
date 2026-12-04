@@ -8,6 +8,9 @@ fails if the refusal text changes, or if the page starts to render.
 
 A page can declare local checkStylesheets fixtures keyed by resolved URL.
 The standalone check supplies them using the strict document API.
+
+A page with checkLiberal (its value: why strict mode refuses the page) is
+rendered with liberal:true.
 """
 import json, os, subprocess, sys, tempfile
 from pathlib import Path
@@ -25,6 +28,15 @@ def render_demo(page):
         return json.loads(result.stdout)
 
     fixtures = page.get('checkStylesheets')
+    if page.get('checkLiberal'):
+        # A page that the still-image path refuses in strict mode, with the reason in the manifest
+        # (checkLiberal). The check renders it in liberal mode (WebAccept.lean), as the desktop host
+        # asks for a page that it fetched; the engine decides what liberal mode skips.
+        with tempfile.TemporaryDirectory() as work:
+            request = Path(work) / 'document.json'
+            request.write_text(json.dumps(dict(op='render', url='https://demo-pages.invalid/' + page['page'],
+                                               liberal=True)), encoding='utf-8')
+            return call([*argv, '--document', str(request)])
     if not fixtures:
         return call(argv)
 
