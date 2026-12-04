@@ -53,6 +53,21 @@ if src:
 else:
     print(f"SKIP mi_option_os_tag (no mimalloc-{pin} source here; set BUBBLEPOP_MIMALLOC_SRC)")
 
+# mimalloc tags its regions only where VM_MAKE_TAG is defined (prim.c unix_mmap_fd). prim.c includes
+# <mach/vm_statistics.h> only for macOS, so the device build must force that include, or the os_tag
+# option has no effect on the phone (phone build 10: no leanHeap group, mimalloc in "other").
+defines = re.search(r"MIMALLOC_DEFINES = \[(.*?)\]", build, re.S).group(1)
+check("build_device_lib.py compiles mimalloc with -include mach/vm_statistics.h (VM_MAKE_TAG on iOS)",
+      re.search(r'"-include",\s*"mach/vm_statistics.h"', defines) is not None)
+if src:
+    prim = open(os.path.join(src, "src", "prim", "unix", "prim.c"), encoding="utf-8").read()
+    guard = re.search(r"#if ([^\n]*)\n\s*#include <mach/vm_statistics.h>", prim)
+    check("mimalloc prim.c includes mach/vm_statistics.h only for macOS (so the forced include is needed): "
+          + (guard.group(1).strip() if guard else "no guard found"),
+          guard is not None and "TARGET_OS_OSX" in guard.group(1))
+    check("mimalloc prim.c tags mmap regions with VM_MAKE_TAG(mi_option_os_tag)",
+          re.search(r"#if defined\(VM_MAKE_TAG\)[^#]*mi_option_get\(mi_option_os_tag\)", prim, re.S) is not None)
+
 main = probe.split("int main(")[1]
 check("main tags mimalloc's regions before UIApplicationMain",
       "BubblePopTagMimallocMemory();" in main

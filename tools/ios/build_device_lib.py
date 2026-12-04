@@ -53,8 +53,13 @@ RUNTIME_UNITS = ("debug thread mpz utf8 object apply exception interrupt memory 
                  "uv/timer uv/tcp uv/udp uv/dns uv/system uv/signal openssl").split()
 # Per-unit defines of the runtime, as in the 2026-12-02 reference script.
 RUNTIME_UNIT_DEFINES = {"debug": ["-DLEAN_WINDOWS"], "openssl": ["-DLEAN_EMSCRIPTEN"]}
+# mimalloc v2.2.7 src/prim/unix/prim.c includes <mach/vm_statistics.h> only when TARGET_OS_OSX
+# (its issue 879), so on iOS VM_MAKE_TAG is not defined, unix_mmap_fd returns -1 and every region
+# that mimalloc maps has no user tag: mi_option_os_tag (BubblePopTagMimallocMemory) has no effect
+# and the Lean heap is counted in "other". The forced include gives prim.c Apple's VM_MAKE_TAG.
+# A change here rebuilds mimalloc.o and libleanrt.a (step runtime), not liblean_core.a.
 MIMALLOC_DEFINES = ["-DMI_SHARED_LIB", "-DMI_SHARED_LIB_EXPORT", "-DMI_WIN_NOREDIRECT",
-                    "-DMI_SECURE=0", "-Wno-unused-function"]
+                    "-DMI_SECURE=0", "-Wno-unused-function", "-include", "mach/vm_statistics.h"]
 STEPS_BUILD = ["fetch", "core-c", "runtime", "libuv", "core", "engine", "inputs", "app"]
 STEPS_ALL = STEPS_BUILD + ["install", "console"]
 CSTR_DEFINE = "-Dlean_cstr_to_nat=lean_cstr_to_nat_big"
