@@ -307,6 +307,17 @@ def run_page(lib, page, root=REPO):
     samples = set(page["sampleFrames"])
     scroll = page.get("scroll")
     last_scroll = None
+    keep, keep_lines = None, []
+    if scroll is not None and scroll.get("keep"):
+        # `keep` ({"bandFrames": N, "budgetMb": M}): a host that holds bands and does what
+        # `L4Factoidal.FrameCost.ScrollPlan.plan` says (replay-frame-loop.py, KeepBands). The plan
+        # runs from the olean of that module: FRAME_BUDGET_PLAN_LEAN_PATH, else the lake build.
+        lean_path = os.environ.get("FRAME_BUDGET_PLAN_LEAN_PATH") or str(REPO / "formal/lean4/.lake/build/lib/lean")
+        if not (Path(lean_path) / "L4Factoidal/FrameCost/ScrollPlan.olean").exists():
+            raise RuntimeError("scroll keep: no L4Factoidal/FrameCost/ScrollPlan.olean under %s "
+                               "(build it, or set FRAME_BUDGET_PLAN_LEAN_PATH)" % lean_path)
+        keep = replay.KeepBands(lean_path, scroll["keep"].get("bandFrames", 2), 16384,
+                                int(scroll["keep"].get("budgetMb", 64) * 1e6))
 
     session = lib.web_session_new()
     if not session:
@@ -406,14 +417,35 @@ def run_page(lib, page, root=REPO):
             request["nativeScroll"] = True
             if scroll.get("layers"):
                 request["layers"] = True
+        asked = None
+        if keep is not None:
+            # the host holds bands: it calls the engine only when the plan asks for a band
+            calls_now = []
+
+            def call(req):
+                packet_, ms_ = render_packet(lib, session, document, dict(req, stats=True) if windows else req,
+                                             width, height)
+                head_, sections_ = split_packet(packet_)
+                calls_now.append((req, packet_, head_, sections_, ms_))
+                return head_, [len(s) for s in sections_], ms_
+            keep_lines.append(keep.frame(index, request, call, width))
+            if not calls_now:
+                frames.append({"dataBytes": 0, "tileBytes": 0, "packetBytes": 0, "renderMs": 0.0,
+                               "presentationMs": presentation_ms})
+                continue
+            asked = calls_now[0]
+            request = asked[0]
         entry = dict(request, turn=turn_request) if turn_request is not None else dict(request)
         if inputs_now:
             entry["inputs"] = inputs_now
             input_frame_layouts.append(frame_layouts)
         recorded.append(entry)
-        live = dict(request, stats=True) if windows else request
-        packet, render_ms = render_packet(lib, session, document, live, width, height)
-        head, sections = split_packet(packet)
+        if asked is not None:
+            _, packet, head, sections, render_ms = asked
+        else:
+            live = dict(request, stats=True) if windows else request
+            packet, render_ms = render_packet(lib, session, document, live, width, height)
+            head, sections = split_packet(packet)
         if head.get("error") and index == 0:
             lib.web_session_free(session)
             raise RuntimeError("engine error in frame 0: %s" % head["error"])
@@ -432,6 +464,10 @@ def run_page(lib, page, root=REPO):
             stats["frame"] = index
             sampled.append(stats)
     lib.web_session_free(session)
+    keep_summary = None
+    if keep is not None:
+        keep_summary = keep.summary(keep_lines)
+        keep.close()
     # A band answer (`layers:true`) gives no scrollPosition: the host scrolls inside the band.
     if scroll is not None and not scroll.get("layers") and not last_scroll:
         raise RuntimeError("the page did not scroll: no render answer gave a scrollPosition above 0 "
@@ -445,6 +481,11 @@ def run_page(lib, page, root=REPO):
         "presentationTurns": turns,
         "turnsPerFrame": round(turns / len(frames), 4),
     }
+    if keep_summary is not None:
+        metrics["keptEngineCalls"] = keep_summary["engineCalls"]
+        metrics["keptWaitFrames"] = keep_summary["waitFrames"]
+        metrics["keptRenderFrames"] = keep_summary["renderFrames"]
+        metrics["keptBandBytesMax"] = keep_summary["peakBandBytes"]
     notrun = {}
     if quiet_from is not None:
         metrics["quietPresentationLayouts"] = quiet_layouts
