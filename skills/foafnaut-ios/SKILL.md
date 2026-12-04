@@ -175,6 +175,15 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
     command had three `$(...)` counts in `echo` lines; the owner was asleep, the call waited 30
     minutes and did not run. The same commands without `$(...)` ran at once. Put counts and
     loops in a script under `/private/tmp`, or use one plain command for each count.
+    A script that waits for an event and then acts on the phone also needs a person: on
+    2026-12-04 the phone was locked when the runs of build 11 started (the owner had used the
+    phone to read the session, then put it down), and the background start of a script that
+    waits for the unlock and then starts the runs waited 30 minutes and did not run. Do the wait
+    in the cloud session: a timer there, the plain lock state read on the Mac at intervals (it
+    runs with no person), then the proven runs command. The phone that runs the tests is also
+    the owner's reading device: between "unlocked" and the launch a run can be refused, and a
+    launch takes the screen from the owner. Say before the build that the phone must stay
+    unlocked on a table until the runs end, and give the time of the end.
 13. **A touch during a run changes the run.** A tap starts the page again (a second sound graph,
     the animation from its start), and one touch event costs 0.2 to 2.3 s of script turn. On
     2026-12-03 three of five runs had a touch and their later parts were not usable. Ask for the
