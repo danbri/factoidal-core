@@ -14,7 +14,7 @@ to 12 such ticks it renders the CPU picture of the last drawn request and of the
 compares them byte for byte.
 
 Cases. For each: the replay exits 0, no tick in a window has values that differ, no picture differs.
-  base        windows happen: ticks in a window > 0, turns with stillKept > 0, pictures compared > 0
+  base        windows happen: ticks in a window > 0, pictures compared > 0
   raf         a requestAnimationFrame loop writes the DOM in each frame: no tick in a window, no
               turn with stillKept (each turn runs a script; `WebScripts.scriptWake` ends a window
               at the next animation frame)
@@ -142,15 +142,18 @@ def replay_cases(lib, tmp):
         drawn = [t for t in ticks if "renderMs" in t]
         clock0 = start.get("clock") or 0
         if name in ("base", "caret", "media"):
+            # (these pages ask for no turn after the start: no audio, no timer, no frame callback;
+            # `stillKept` is checked in case absent)
             check("%s: ticks in a window > 0" % name, summary["stillTicks"] > 0, summary)
-            check("%s: turns with stillKept > 0" % name, summary["stillKept"] > 0, summary)
             check("%s: pictures compared > 0" % name, summary["pixelChecks"] > 0, summary)
         elif name == "raf":
             check("raf: no tick in a window", summary["stillTicks"] == 0, summary)
             check("raf: no turn with stillKept", summary["stillKept"] == 0, summary)
+            # (the next frame slot after the last turn's clock: at most 32 ms after the frame's time,
+            # `PageEvents.nextFrame`)
             late = [t for t in drawn if t.get("stillUntilMs") is not None
-                    and t["stillUntilMs"] > clock0 + t["animationTime"] + 16]
-            check("raf: no window longer than one frame", not late, late[:3])
+                    and t["stillUntilMs"] > clock0 + t["animationTime"] + 32]
+            check("raf: no window past the next frame slot", not late, late[:3])
         elif name == "timer":
             due = clock0 + 1000
             past = [t for t in drawn if t["animationTime"] + clock0 < due and t.get("stillUntilMs") is not None
