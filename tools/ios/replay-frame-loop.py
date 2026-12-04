@@ -139,6 +139,11 @@ def main():
     ap.add_argument("--host-rule", choices=["every", "phone"], default="every",
                     help="every: a render call for each tick; phone: only while the last reply said "
                          "nativeAnimation true, a turn ran, or animated/commands changed (see above)")
+    ap.add_argument("--still-until", action="store_true",
+                    help="with --host-rule phone: send stillWindow and follow the still rule (stage S1 of "
+                         "section 9.28 of docs/designissues/2026-12-03-bubblepopview-frame-path.md): no "
+                         "render call before the last reply's stillUntilMs while every presentation turn "
+                         "says stillKept, no input comes and the size stays")
     ap.add_argument("--animation-scale", type=float, default=None,
                     help="with --host-rule phone: the scale rule's cap while an animation runs "
                          "(default 2, as BubblePopView; 0: the rule is off)")
@@ -261,6 +266,10 @@ def main():
     link, last_native, last_inputs, shown = True, False, None, None
     last_size = None
     ticks_skipped, ticks_stopped, missed = 0, 0, []
+    # --still-until: the window of the last render reply (`stillUntilMs`), the ticks skipped in
+    # it, those of them whose values differ, the presentation turns and those that said stillKept
+    still = args.still_until and phone
+    still_until, ticks_still, still_missed, still_turns, still_kept = None, 0, [], 0, 0
 
     def picture(timeline):
         """What a frame drawn at this tick would show of the animations: the compositor's values
@@ -345,11 +354,15 @@ def main():
                 "op": "scriptSession", "action": "presentation", "session": script_session,
                 "ms": advance, "zoomUnit": zoom,
                 "full": args.full == "yes" or (args.full == "first" and not full_sent),
-                **({"compositor": True} if args.compositor == "yes" else {})}
+                **({"compositor": True} if args.compositor == "yes" else {}),
+                **({"stillWindow": True} if still else {})}
             cpu0 = time.process_time()
             turn, presentation_ms = query(lib, session, b"", turn_request, width, height)
             full_sent = full_sent or turn is not None
             turn = turn or {}
+            if still:
+                still_turns += 1
+                still_kept += turn.get("stillKept") is True
             turn_line = dict(turn_fields(turn), cpuMs=round((time.process_time() - cpu0) * 1e3, 3))
             wake = turn.get("nextWake")
             clock = turn.get("clock", clock)
@@ -370,10 +383,26 @@ def main():
         if animation_zoom:
             request["screenZoomUnit"] = screen_zoom
             request["animationZoomUnit"] = animation_zoom
+        if still:
+            request["stillWindow"] = True
         composited = None
         if phone:
             pic = picture(timeline)
             inputs = json.dumps([animated, commands])
+            # the still rule: inside the last reply's window, with no input, no size change, and a
+            # presentation turn (if one ran) that said stillKept, the host makes no render call
+            if (still and still_until is not None and timeline < still_until and not input_lines
+                    and (turn_request is None or turn.get("stillKept") is True)
+                    and (width, height) == last_size):
+                ticks_still += 1
+                if pic["animated"] != shown:
+                    missed.append(index)
+                    still_missed.append(index)
+                recorded.append(dict(request, rendered=False, composited=pic))
+                print(json.dumps({"frame": index, "animationTime": now, "tick": "still",
+                                  "stillUntilMs": still_until, "zoomUnit": zoom,
+                                  **({"turn": turn_line} if turn_line is not None else {})}), flush=True)
+                continue
             if not (index == 0 or turn_request is not None or input_lines or last_native or inputs != last_inputs
                     or (width, height) != last_size):
                 ticks_skipped += 1
@@ -462,6 +491,8 @@ def main():
             "compositorNextMs": header.get("compositorNextMs"), "error": header.get("error"),
             "zoomUnit": zoom, "nextZoomUnit": header.get("nextZoomUnit"),
         }
+        if still:
+            record["stillUntilMs"] = header.get("stillUntilMs")
         if args.stats:
             record.update({"frameClass": header.get("frameClass"), "layoutWhy": header.get("layoutWhy")})
         if scrolling:
@@ -486,6 +517,7 @@ def main():
                 next_zoom = header["nextZoomUnit"]
             rescale = bool(animation_zoom and next_zoom and next_zoom != zoom)
             link = last_native or wake is not None or rescale
+            still_until = header.get("stillUntilMs") if still else None
         if args.layer_count:
             dump = None
             if dump_file is not None and index % max(1, args.layer_dump_every) == 0:
@@ -559,6 +591,12 @@ def main():
               f"scale rule {'animationZoomUnit ' + str(animation_zoom) if animation_zoom else 'off'}, "
               f"zoom units of render calls {sorted({f['zoomUnit'] for f in frames})}",
               file=sys.stderr)
+        if still:
+            print(f"still rule: ticks skipped in a still window {ticks_still}, of them ticks whose values "
+                  f"differ {len(still_missed)}{' ' + str(still_missed[:10]) if still_missed else ''}; "
+                  f"presentation turns {still_turns}, with stillKept {still_kept}; render calls with "
+                  f"stillUntilMs {sum(1 for f in frames if f.get('stillUntilMs') is not None)}",
+                  file=sys.stderr)
         return 1 if missed else 0
 
 
@@ -900,7 +938,7 @@ def turn_fields(reply):
     """The work of one script turn from its answer: layouts, style passes, instructions, tasks,
     the reasons of whole-page style passes, `changed`, `nextWake`."""
     return {k: reply.get(k) for k in ("layouts", "wholeStyles", "partStyles", "wholeWhy", "instructions",
-                                       "tasks", "changed", "nextWake", "error")}
+                                       "tasks", "jobs", "changed", "nextWake", "stillKept", "error")}
 
 
 def gpu_nesting(header, raw):

@@ -195,6 +195,12 @@ structure Before where
   /-- The layout and style reads (`Page.Reads.queries`, `queryOps`): at most 201 rows. -/
   queries : Nat := 0
   queryOps : Array (Nat × Nat) := #[]
+  /-- A presentation turn whose request has `"stillWindow":true`: its answer may say `stillKept`
+  (`stillKeptOf`). -/
+  stillAsked : Bool := false
+  /-- The kept compositor snapshot's layout version, animation epoch and key before the turn
+  (`Page.CompositorKept`), taken only when `stillAsked`: the stored key, no key is computed. -/
+  compositorId : Option (Nat × Nat × Array (Option Int × Option Int × Int × Bool × Nat)) := none
 
 def Before.of (s : Page.Session) : Before :=
   { changes := s.changes, steps := s.steps, jobs := s.jobs, tasks := s.tasks, layouts := s.layouts,
@@ -1481,6 +1487,53 @@ theorem tabTitleReceipt_first (dom : DOM.Dom) :
 frames' sessions are kept. A page with workers adds `workers` (how many run) and `fetches`
 (the scripts they wait for). `fEnt` is the entropy of frames that get a session in this turn
 (`frameEntropy`). -/
+/-- The first time (script clock, ms) at which the session's scripts want a turn: a task due now
+(the loop is not idle, or a start that stopped at its budget has a rest), the first timer, the
+next animation frame while a callback waits (`requestAnimationFrame`), a pointer move to deliver.
+These are the parts of a turn answer's `nextWake` that can run a script; the audio turns
+(`WebAudio.Api.needsTurns`) are not, as they change no picture. None: no such wake. The render's
+`stillUntilMs` is never after it (`WebDocument.compositedFrame`): a page with a running
+`requestAnimationFrame` loop gets a window of at most one frame, a page with a timer one that ends
+at the timer. -/
+def scriptWake (held : Held) (s : LeanJS.Session) : Option Nat :=
+  let e := LeanJS.engine
+  let loop := s.host.loop
+  let wakes := [if loop.idle && held.startTodo.isNone then none else some loop.clock,
+    loop.timers.head?.map (·.due), e.nextFrame s, e.moveWake s].filterMap id
+  wakes.foldl (fun m t => some (match m with | some x => min x t | none => t)) none
+
+/-- `stillKept` of a presentation turn's answer (stage S1 of section 9.28 of
+docs/designissues/2026-12-03-bubblepopview-frame-path.md; issue
+https://github.com/danbri/factoidal-core/issues/1389): the turn changed nothing that a render
+reads, so a host in a still window (`stillUntilMs` of its last render) keeps the window. Only for
+a request with `"stillWindow":true` (`Before.stillAsked`). The state compared, before the turn
+(`before`) with after it (`s`; `loads`, the `srcdoc` frames loaded in it; `frames`, the child
+frame sessions):
+1. No script instruction ran (`steps`). In a turn only a script writes the DOM, the style sheets,
+   the canvases, a scroll position, the focus, the selection or an animation through the Web
+   Animations API; so a kind of render state that a script writes, added later, ends the window
+   with no change here.
+2. The DOM's change count (`DomHost.changes`) is the same.
+3. No GPU or Canvas 2D output for the host (`gpuOut`, `canvas.hostCmds`), no `srcdoc` load, no
+   navigation of the page, no child frame session (the frames' own turns are not compared).
+4. The animations: the render composites (`compositorOn`), and the kept compositor snapshot after
+   the turn is valid for the page and its animations (`CompositorKept.validFor`: layout version,
+   animation epoch, `Compositor.key`) and is the one of before the turn (same version, epoch and
+   key). A play task that resolves, an animation that is added, cancelled, paused, seeked or
+   given a new rate changes the key.
+Not compared, as no render reads it: the audio state, the clock, timers that did not run.
+False for any other action and when one of these does not hold. A kind of render state that a
+turn changes with no script (as the animation catch-up does) is false until it is added here. -/
+def stillKeptOf (before : Before) (s : LeanJS.Session) (loads : Nat) (frames : Array (Nat × LeanJS.Session)) : Bool :=
+  before.stillAsked && s.steps == before.steps && s.host.dom.changes == before.changes &&
+    s.host.dom.gpuOut.isEmpty && s.host.dom.canvas.hostCmds.isEmpty && loads == 0 && frames.isEmpty &&
+    s.host.dom.pageNavigation.isNone && s.host.compositorOn &&
+    (match s.host.compositor, before.compositorId with
+     | some c, some (v, ep, k) =>
+       c.version == v && c.epoch == ep && c.key == k &&
+         c.validFor s.host.reads.version s.host.reads.animEpoch s.host.anim
+     | _, _ => false)
+
 def leanTurn (held : Held) (id : Nat) (before : Before) (a : LeanJSWorkers.Agents) (marks : Marks) (full : Bool) (ns : Nat)
     (fEnt : Nat → ByteArray) : Held × Except String String :=
   -- the action is done: its undo logs, if it kept them, are dropped (`undoEnd`)
@@ -1505,9 +1558,10 @@ def leanTurn (held : Held) (id : Nat) (before : Before) (a : LeanJSWorkers.Agent
   let titleFields := match title with
     | some value => [("tabTitle", JSON.Json.string value)]
     | none => []
+  let still := if stillKeptOf before s loads frames then [("stillKept", JSON.Json.bool true)] else []
   let (answer, marks) := turnAnswerOf id before view marks full ns
     ([("engine",.string "bubblepop")] ++ (if held.startTodo.isSome then [("startMore", .bool true)] else []) ++
-      frameFields s.host loads ++ workers ++ netFields s.host ++ inputFields s ++ navFields s.host ++ titleFields)
+      frameFields s.host loads ++ workers ++ netFields s.host ++ inputFields s ++ navFields s.host ++ titleFields ++ still)
   let lastTabTitle := title.orElse (fun _ => held.lastTabTitle)
   let held := { held with
     leanSession := some (id, inputReported (drainedLean s), marks)
@@ -1790,7 +1844,10 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
   -- the page with its workers (`Hosts.LeanJSWorkers`): the page engine's steps, and the
   -- workers' after each checkpoint
   let e := LeanJSWorkers.engine
-  let before := Before.ofLean s
+  -- (a presentation that asks for still windows: the compositor's stored id, for `stillKeptOf`)
+  let stillAsked := action == "presentation" && request.field? "stillWindow" == some (.bool true)
+  let before := { Before.ofLean s with stillAsked,
+    compositorId := if stillAsked then s.host.compositor.map (fun c => (c.version, c.epoch, c.key)) else none }
   -- Undo needs the session as it was. It is kept only for a page that has made an XHR before
   -- this action or whose scripts name XMLHttpRequest (`mentionsXhr`), and a start, whose undo
   -- is the base realm; other pages pay nothing. The workers are `held.leanWorkers`, kept as

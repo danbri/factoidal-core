@@ -4013,6 +4013,10 @@ structure CompositedFrame where
   /-- When every animation that will change a value is before its start: the script clock
   (ms, rounded up) of the first start. The reply's `compositorNextMs`. -/
   nextMs : Option Int
+  /-- A whole ms of the script clock after this frame's time before which every whole ms gives
+  this frame's values (`Compositor.stackStill`): the reply's `stillUntilMs` when nothing else of
+  the frame moves. None: no claim. -/
+  stillMs : Option Int := none
 
 /-- The text of an animated `opacity` value of an HTML element in the layout key: the value that the
 layout uses for it. A layout key holds only what the layout reads: a value that the layout drops is
@@ -4145,12 +4149,22 @@ def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option Comp
     | some t, some snap =>
       -- (with the rest values of animations past their end or before their start: those that are
       -- paint slots keep the layout key of the run, `Compositor.stackAt`; the others are left out)
-      let stack := Rendering.Animation.Compositor.stackAt snap (Rendering.Animation.Fix.ofInt t) true
+      -- (with `Compositor.motion`; for a request with `stillWindow`, also the still window of these
+      -- values, in one walk of the parts, `Compositor.stackStill`: at most the session's next
+      -- script wake, `WebScripts.scriptWake`, and none for a page with child frames)
+      let asks := request.field? "stillWindow" == some (.bool true)
+      let now := Rendering.Animation.Fix.ofInt t
+      let (stack, (moving, next), still) :=
+        if asks then Rendering.Animation.Compositor.stackStill snap now true
+        else (Rendering.Animation.Compositor.stackAt snap now true, Rendering.Animation.Compositor.motion snap now, none)
+      let still : Option Int := if !held.leanFrames.isEmpty then none else
+        match still, WebScripts.scriptWake held s with
+        | some u, some w => if decide ((w : Int) ≤ t + 1) then none else some (min u w)
+        | u, _ => u
       let values := stack.filterMap fun (node, p, v, tr, rest) =>
         if !rest || (p == "transform" && (WebPaint.animatedTransformAffine v).isSome) then some (node, p, v, tr)
         else none
       let given := stack.filterMap fun (node, p, v, tr, rest) => if rest then none else some (node, p, v, tr)
-      let (moving, next) := Rendering.Animation.Compositor.motion snap (Rendering.Animation.Fix.ofInt t)
       let scale := Rendering.Animation.Fix.scale
       let matrices : Std.TreeMap Nat Rendering.Transform := values.foldl (fun m (node, p, v, _) =>
         if p == "transform" then
@@ -4184,7 +4198,7 @@ def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option Comp
       some { keyed := withItems keyed, matrices, opacities,
              full := Thunk.mk fun _ => withItems (given.map fun (node, p, v, t) =>
                item node p (Rendering.Animation.overrideText p v) t),
-             moving, nextMs := next.map fun n => (n + scale - 1) / scale }
+             moving, nextMs := next.map fun n => (n + scale - 1) / scale, stillMs := still }
     | _, _ => none
   | _, _ => none
 
@@ -4975,6 +4989,27 @@ private def withCompositorNext (next : Option Int) (answer : String × Array Byt
     else answer
   | none => answer
 
+/-- `stillUntilMs` (stage S1 of section 9.28 of
+docs/designissues/2026-12-03-bubblepopview-frame-path.md; issue
+https://github.com/danbri/factoidal-core/issues/1389): present only for a request with
+`"stillWindow":true` when the engine makes the claim. The claim: a render of the same request at
+any whole ms of `timelineMs` from this one to `stillUntilMs` (not included) gives the picture of
+this one, while no other action reaches the session (a presentation turn whose answer says
+`stillKept` does not end it: `WebScripts.stillKeptOf`). The host contract, with the events that
+end the window, is in that section. A host that does not send `stillWindow` gets the replies of
+before. -/
+private def withStillUntil (still : Option Int) (answer : String × Array ByteArray) :
+    String × Array ByteArray :=
+  let (text, sections) := answer
+  match still with
+  | some u =>
+    if text.endsWith "}" then ((text.dropEnd 1).toString ++ ",\"stillUntilMs\":" ++ toString u ++ "}", sections)
+    else answer
+  | none => answer
+
+#guard (withStillUntil none ("{\"a\":1}", #[])).1 == "{\"a\":1}"
+#guard (withStillUntil (some 239) ("{\"a\":1}", #[])).1 == "{\"a\":1,\"stillUntilMs\":239}"
+
 /-- `nextZoomUnit`: the zoom unit the host draws its next frame at, present only when the
 request has `animationZoomUnit` (the iOS view host sends it; other hosts send nothing and get
 nothing new). `Rendering.Animation.Zoom.nextZoomUnit` of the request's `screenZoomUnit` (the
@@ -5752,6 +5787,9 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- A composited frame (`timelineMs`) depends on the time while one of its CSS animations runs
   -- or will start (`Compositor.motion`): the reply says so as for a running SMIL animation, so
   -- that a host keeps drawing frames with no presentation turn (`nativeAnimation`, `animating`).
+  -- the compositor's still window holds for the frame only while no SMIL animation of the paint
+  -- runs (`WebPaint.state`); the reply's `stillUntilMs`, below
+  let stillMs := if animating then none else composited.bind (·.stillMs)
   let animating := animating || composited.any (·.moving)
   let hasAnimations := !laid.paint.animations.isEmpty || composited.isSome
   let compositorNext := composited.bind (·.nextMs)
@@ -5857,6 +5895,14 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         scroll (height - min height top) reduced)
     | _ => none
   let splash := splashRequest.getD []
+  -- `stillUntilMs` (`withStillUntil`): the compositor's still window, when no SMIL animation runs
+  -- (`stillMs`), no splash is drawn and the request moves no scroll (a scroll command or a wheel
+  -- motion); the other request fields are the host's, and a change of one ends the window
+  let scrolling := natField request "nativeScrollCommand" != 0 ||
+    (match request.field? "wheelMotion" with
+     | some (.number n) => n.toInt?.getD 0 != 0
+     | _ => false)
+  let stillUntil := if !splash.isEmpty || scrolling then none else stillMs
   let marks := WebSelection.findHighlight items found current ++ (match chosen with
     | some value => WebSelection.highlight items value
     | none => []) ++ splash
@@ -5929,7 +5975,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       if let some page := sent then
         modify fun e => {e with pagesSent := (page :: e.pagesSent.filter (·.1 != page.1)).take pagesSentSlots}
       return withNextZoomUnit request animating compositorNext <| withCompositorNext compositorNext <|
-        withWants laid <| withDiagnostics request laid answer
+        withStillUntil stillUntil <| withWants laid <| withDiagnostics request laid answer
   -- The answer of the last frame when its inputs are these (`PlainKey`): the layout's own
   -- scene (no paint values; a number the engine gave), no marks.
   -- A wheel frame already needed the content height to clamp movement. An untouched
@@ -5954,7 +6000,8 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     else pure none
   if let some (.composite answer) := composite then
     return withNativeAnimation (request.field? "nativeAnimation" == some (.bool true))
-      hasAnimations animating <| withCompositorNext compositorNext <| withWants laid answer
+      hasAnimations animating <| withCompositorNext compositorNext <| withStillUntil stillUntil <|
+      withWants laid answer
   let fallbackReasons := match composite with
     | some (.fallback reasons) => reasons
     | _ => []
@@ -6021,7 +6068,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       pure (withNativeLinkFrame token answer)
   return withNextZoomUnit request animating compositorNext <|
     withNativeAnimation (request.field? "nativeAnimation" == some (.bool true))
-      hasAnimations animating <| withCompositorNext compositorNext <|
+      hasAnimations animating <| withCompositorNext compositorNext <| withStillUntil stillUntil <|
     withNativeSplash (splashRequest.map (fun nodes => !nodes.isEmpty)) <|
     withScrollPosition scroll <| withWants laid <| withDiagnostics request laid answer
 

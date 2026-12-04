@@ -1218,6 +1218,194 @@ def motion (snap : Snapshot) (now : Int) : Bool × Option Int := Id.run do
       | none => every := true
   return (moving, if every then none else next)
 
+/-! ### Still windows (stage S1 of section 9.28 of
+docs/designissues/2026-12-03-bubblepopview-frame-path.md; issue
+https://github.com/danbri/factoidal-core/issues/1389)
+
+A host that knows that the values cannot change before a time does not call the render before
+it. `stackStill` gives that time with the stacks, from the keyframes: between two keyframes with
+equal values, and within one step of a `steps(...)` easing, the value of a property does not
+change. -/
+
+/-- The keyframe interval that `Effect.valueOfPks` takes at an iteration progress in [0, 1), and
+the step of its easing there (`Easing.stepOf`; none for an easing that is not `steps`). -/
+structure Piece where
+  lo : Int
+  hi : Int
+  step : Option Int
+  deriving BEq, Repr, Inhabited
+
+/-- The two keyframes of the interval of `pks` at progress `p` (`Effect.interval`, as
+`Effect.valueOfPks` takes it) with its `Piece`. None for `p` outside [0, 1) or an interval of
+length 0 or less. -/
+def pieceOf (pks : List Effect.PK) (p : Int) : Option (Effect.PK × Effect.PK × Piece) :=
+  if decide (p < 0) || decide (Fix.one ≤ p) then none else
+  match Effect.interval p pks with
+  | none => none
+  | some (a, b) =>
+    let w := b.offset - a.offset
+    if decide (w ≤ 0) || decide (p < a.offset) then none else
+    let step := match a.easing with
+      | .steps n pos => some (Easing.stepOf n pos ((Fix.div (p - a.offset) w).getD 0) false)
+      | _ => none
+    some (a, b, { lo := a.offset, hi := b.offset, step })
+
+/-- The piece of one property at progress `p` over `underlying`, and the progress before which
+each progress from `p` on gives the value at `p`. Two cases: an interval whose two resolved
+keyframe values are equal (`Value.interpolate` gives the first one at every progress when they
+are equal), to the end of the interval; an interval with a `steps(...)` easing, to its next step
+(the value depends on the progress through the step only). None otherwise: the value changes at
+`p`. A progress of the same `Piece` (`pieceOf`) gives the same value, over the same underlying
+value. -/
+def pieceEnd (pks : List Effect.PK) (kind : Value.Kind) (p : Int) (underlying : Value) :
+    Option (Piece × Int) :=
+  match pieceOf pks p with
+  | none => none
+  | some (a, b, pc) =>
+    match a.easing with
+    | .steps n pos =>
+      if n == 0 || decide (Easing.jumps n pos ≤ 0) then none else
+      let w := b.offset - a.offset
+      let d := (Fix.div (p - a.offset) w).getD 0
+      let k := d * (n : Int) / Fix.scale
+      -- the distance at which `d · n` reaches the next whole number, and its progress (both up)
+      let dn := ((k + 1) * Fix.scale + (n : Int) - 1) / (n : Int)
+      some (pc, min b.offset (a.offset + (dn * w + Fix.scale - 1) / Fix.scale))
+    | _ =>
+      if Effect.resolved kind underlying a == Effect.resolved kind underlying b then some (pc, b.offset)
+      else none
+
+/-- The iteration (a whole number) of a part on the timeline with a start time and a finite
+iteration duration above 0, at timeline time `t`, as the overall progress gives it at rate 1. -/
+def Part.iterationAt (pt : Part) (t : Int) : Option Int :=
+  match pt.player.startTime, pt.timing.iterationDuration with
+  | some st, .fin d =>
+    if decide (d ≤ 0) then none else
+    (Fix.div (t - st - pt.timing.delay) d).map fun q => (q + pt.timing.iterationStart) / Fix.scale
+  | _, _ => none
+
+/-- For a part in its active phase at `now`, on the timeline at rate 1 with no hold, a start
+time, effect easing `linear`, direction `normal` and a finite iteration duration above 0, whose
+iteration progress at `now` is `p`: its iteration, and the timeline time (rounded down) at which
+its iteration progress reaches `pe` in that iteration, at most the end of its active phase.
+None for any other part. -/
+def Part.reachAt (pt : Part) (now p pe : Int) : Option (Int × Int) :=
+  if !pt.timeline || pt.player.holdTime.isSome || pt.player.rate != Fix.one ||
+      pt.timing.easing != .linear || pt.timing.direction != .normal then none else
+  match pt.player.startTime, pt.timing.iterationDuration with
+  | some st, .fin d =>
+    if decide (d ≤ 0) || pt.timing.phase (some (now - st)) false != .active then none else
+    match Fix.div (now - st - pt.timing.delay) d with
+    | none => none
+    | some q =>
+      let o := q + pt.timing.iterationStart
+      if decide (o < 0) || o % Fix.scale != p then none else
+      let i := o / Fix.scale
+      let t := st + pt.timing.delay + ((i * Fix.scale + pe - pt.timing.iterationStart) * d) / Fix.scale
+      some (i, match pt.timing.activeAfter with
+        | .fin aa => min t (st + aa)
+        | .inf => t)
+  | _, _ => none
+
+/-- `stackAt snap now rests`, with `motion snap now`, and a still bound: a whole ms of the
+timeline after `now` before which every whole ms gives the stacks of `now`, or none (no claim).
+
+The bound is the least, over the parts, of: for a moving part before its start at rate 1, its
+start (as `motion`); for a moving part in its active phase (`Part.reachAt`), the time at which its
+progress leaves the piece of one of its properties (`pieceEnd`). A part that does not move
+(`Part.moving` false) gives the same values at every later time and no bound. Any other moving
+part (in motion at `now`, or a timing that `reachAt` does not take) makes no claim.
+
+Check before the bound is given: at its last whole ms, each part with a piece has the same
+iteration, is active, and has the same piece of each property. In one iteration at rate 1 with
+linear effect easing the progress does not go down as the time goes up (`Fix.div` by one
+positive duration), so every whole ms of the window has the pieces of `now`; the parts below a
+part in each stack then give the same underlying values. A window shorter than 2 ms gives none.
+The stacks and the motion are those of `stackAt` and `motion` (the guards below). -/
+def stackStill (snap : Snapshot) (now : Int) (rests : Bool := false) :
+    List (Nat × String × Value × Bool × Bool) × (Bool × Option Int) × Option Int := Id.run do
+  let mut stack : Std.HashMap (Nat × String) (Value × Bool × Bool) := {}
+  let mut keys : Array (Nat × String) := #[]
+  let mut moving := false
+  let mut next : Option Int := none
+  let mut every := false
+  let mut claim := true
+  let mut bound : Option Int := none
+  let mut checks : Array (Part × Int × List (List Effect.PK × Piece)) := #[]
+  for pt in snap.parts do
+    let e := pt.node
+    let mv := pt.moving now
+    let mut starts : Option Int := none
+    if mv then
+      moving := true
+      match pt.player.startTime with
+      | some s =>
+        if pt.player.rate == Fix.one &&
+            pt.timing.phase (pt.player.currentTime (some now)) false == .before then
+          let t := s + pt.timing.beforeActive
+          starts := some t
+          next := some (match next with | some n => min n t | none => t)
+          bound := some (match bound with | some b => min b t | none => t)
+        else every := true
+      | none => every := true
+    -- a moving part that is not before its start: its pieces decide
+    let active := claim && mv && starts.isNone
+    let some p := pt.progressNow now
+      | if active then claim := false
+        if rests && pt.animates && ((match pt.settle with | .after t _ => t ≤ now | _ => false) ||
+            pt.beforeStart now) then
+          for pr in pt.props.get do
+            if !stack.contains (e, pr.property) then
+              let some b := pr.base | continue
+              keys := keys.push (e, pr.property)
+              stack := stack.insert (e, pr.property) (b, pt.transition, true)
+        continue
+    let mut ok := active
+    let mut pe : Int := Fix.one
+    let mut pieces : List (List Effect.PK × Piece) := []
+    for pr in pt.props.get do
+      let underlying : Value ← match stack[(e, pr.property)]? with
+        | some (v, _) => pure v
+        | none =>
+          let some b := pr.base | continue
+          pure b
+      if ok then
+        match pieceEnd pr.pks.get pr.kind p underlying with
+        | some (pc, en) =>
+          pieces := (pr.pks.get, pc) :: pieces
+          pe := min pe en
+        | none => ok := false
+      match Effect.valueOfPks pr.pks.get pr.kind p underlying with
+      | some v =>
+        if !stack.contains (e, pr.property) then keys := keys.push (e, pr.property)
+        stack := stack.insert (e, pr.property) (v, pt.transition, false)
+      | none => pure ()
+    if active then
+      if ok then
+        match pt.reachAt now p pe with
+        | some (i, t) =>
+          bound := some (match bound with | some b => min b t | none => t)
+          checks := checks.push (pt, i, pieces)
+        | none => claim := false
+      else claim := false
+  let out := keys.toList.filterMap fun k => (stack[k]?).map fun (v, t, r) => (k.1, k.2, v, t, r)
+  let still : Option Int :=
+    if !claim then none else
+    match bound with
+    | none => none
+    | some t =>
+      let u := t / Fix.scale
+      if decide (u ≤ now / Fix.scale + 1) then none else
+      let last := Fix.ofInt (u - 1)
+      let same := checks.all fun (pt, i, pieces) =>
+        match pt.player.startTime, pt.iterationAt last, pt.progressAt last with
+        | some st, some i', some p' =>
+          i' == i && pt.timing.phase (some (last - st)) false == .active &&
+            pieces.all fun (pks, pc) => (pieceOf pks p').map (·.2.2) == some pc
+        | _, _, _ => false
+      if same then some u else none
+  return (out, (moving, if every then none else next), still)
+
 end Compositor
 
 /-- The properties a compositor frame may animate: those painted with no layout of the
@@ -1557,6 +1745,64 @@ private def snapP : Compositor.Snapshot := Compositor.snapshot (styleChange {} a
 -- fill both (`acF`, a delay of 500 ms): the backwards fill gives a value in the delay, so no rest value
 #guard (Compositor.stackAt (Compositor.snapshot (tick (styleChange {} acF)) acF) (Fix.ofInt 100) true).all
   fun (_, _, _, _, r) => !r
+
+-- Still windows (`Compositor.stackStill`, stage S1 of section 9.28 of
+-- docs/designissues/2026-12-03-bubblepopview-frame-path.md). Its stacks and its motion are those of
+-- `stackAt` and `motion`; every whole ms from `t` to the bound (not included) gives the stacks of `t`.
+private def stillAgrees (snap : Compositor.Snapshot) (times : List Int) : Bool :=
+  times.all fun t =>
+    let (st, mo, _) := Compositor.stackStill snap (Fix.ofInt t) true
+    st == Compositor.stackAt snap (Fix.ofInt t) true && mo == Compositor.motion snap (Fix.ofInt t)
+private def stillHolds (snap : Compositor.Snapshot) (times : List Int) : Bool :=
+  times.all fun t =>
+    match (Compositor.stackStill snap (Fix.ofInt t) true).2.2 with
+    | none => true
+    | some u => (List.range (u - t).toNat).all fun k =>
+        Compositor.stackAt snap (Fix.ofInt (t + k)) true == Compositor.stackAt snap (Fix.ofInt t) true
+private def stillOf (snap : Compositor.Snapshot) (t : Int) : Option Int := (Compositor.stackStill snap (Fix.ofInt t) true).2.2
+-- `snapF` (a delay of 500 ms, fill both): before the start, to the start; active with values that
+-- change (linear 0.2 to 0.9): no window; after the end (fill forwards): nothing moves, no bound
+#guard stillAgrees snapF [0, 100, 499, 500, 900, 1499, 1500, 5000]
+#guard stillOf snapF 100 == some 500 && stillOf snapF 900 == none && stillOf snapF 5000 == none
+#guard stillHolds snapF [100, 400]
+-- a "boil": `step-end`, 720 ms, infinite, translateX at 0%, 33.3% and 66.6% (a neutral keyframe at
+-- 100%): each interval holds its first value to its end, and the window ends there
+private def acBoil : Access := acOf [(4, [("transform", "none"), ("opacity", "1")])]
+  [(4, [("animation-name", "boil"), ("animation-duration", "720ms"), ("animation-timing-function", "step-end"),
+        ("animation-iteration-count", "infinite")])]
+  "@keyframes boil {0% {transform: translateX(0px)} 33.3% {transform: translateX(2px)} 66.6% {transform: translateX(4px)}}"
+private def snapBoil : Compositor.Snapshot := Compositor.snapshot (tick (styleChange {} acBoil)) acBoil
+#guard stillAgrees snapBoil [0, 100, 239, 240, 300, 600, 719, 720, 1000]
+#guard stillOf snapBoil 100 == some 239 && stillOf snapBoil 300 == some 479 && stillOf snapBoil 600 == some 720
+#guard Compositor.overridesAt snapBoil (Fix.ofInt 100) == Compositor.overridesAt snapBoil (Fix.ofInt 238) &&
+  Compositor.overridesAt snapBoil (Fix.ofInt 100) != Compositor.overridesAt snapBoil (Fix.ofInt 241)
+#guard stillHolds snapBoil [0, 100, 300, 600, 1000]
+-- a hold: 1 s, infinite, translateX(0px) at 0% and translateX(10px) at 10% and 100%: no window while
+-- the value moves (0% to 10%); from 10% to the end of the iteration, one value
+private def acHold : Access := acOf [(4, [("transform", "none"), ("opacity", "1")])]
+  [(4, [("animation-name", "hold"), ("animation-duration", "1s"), ("animation-iteration-count", "infinite")])]
+  "@keyframes hold {0% {transform: translateX(0px)} 10% {transform: translateX(10px)} 100% {transform: translateX(10px)}}"
+private def snapHold : Compositor.Snapshot := Compositor.snapshot (tick (styleChange {} acHold)) acHold
+#guard stillAgrees snapHold [0, 50, 100, 500, 999, 1000, 1700]
+#guard stillOf snapHold 50 == none && stillOf snapHold 500 == some 1000 && stillOf snapHold 1700 == some 2000
+#guard stillHolds snapHold [150, 500, 1700]
+-- a slide whose value moves at every time: no window; a paused one does not move: no bound
+#guard stillOf (Compositor.snapshot (tick (styleChange {} (acM [] slideM))) (acM [] slideM)) 300 == none
+#guard stillOf (Compositor.snapshot (tick (styleChange {} (acM [("animation-play-state", "paused")] slideM)))
+  (acM [("animation-play-state", "paused")] slideM)) 300 == none
+-- two parts on two nodes, the boil and the delay of `snapF`'s animation: the least of the two bounds
+private def acTwoStill : Access := acOf [(4, [("transform", "none"), ("opacity", "1")]),
+    (5, [("transform", "none"), ("opacity", "1")])]
+  [(4, [("animation-name", "boil"), ("animation-duration", "720ms"), ("animation-timing-function", "step-end"),
+        ("animation-iteration-count", "infinite")]),
+   (5, [("animation-name", "fade"), ("animation-duration", "1s"), ("animation-delay", "200ms"),
+        ("animation-fill-mode", "both")])]
+  ("@keyframes boil {0% {transform: translateX(0px)} 33.3% {transform: translateX(2px)} 66.6% {transform: translateX(4px)}}" ++
+   " @keyframes fade {from {opacity: 0.2} to {opacity: 0.9}}")
+private def snapTwoStill : Compositor.Snapshot := Compositor.snapshot (tick (styleChange {} acTwoStill)) acTwoStill
+#guard stillAgrees snapTwoStill [0, 100, 300]
+#guard stillOf snapTwoStill 100 == some 200 && stillOf snapTwoStill 300 == none
+#guard stillHolds snapTwoStill [0, 100]
 
 /-! ## Zoom unit while an animation runs
 
