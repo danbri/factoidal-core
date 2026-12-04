@@ -949,3 +949,36 @@ largest absolute difference 0. Kernels in a second of context time: 2,885 at 2 s
 28,311 at 20 s, 375 (the destination only) from 25 s. Median time of a quantum (Linux, load 5.7 to
 6.4): 339 µs at 10 s, 391 µs at 20 s, 66 to 68 µs at rest (before: 1,540 to 1,640 µs at load 6).
 At rest the cost left is the walk of the 770 steps of the plan (rule d).
+
+### 16.5 Rule d: no node actively processing, no walk of the plan
+
+`Render.quietUntil` gives the first frame at which a node of the graph can become actively processing
+again with no new message: the start frame of an oscillator, constant source or buffer source that
+has not started (a buffer source with a stop frame: one frame before it), none for a node that has
+ended, 0 for a kind with no rule (so the walk always runs for those). When a walked quantum computed
+the destination only, `RenderSide.quantum` keeps that frame in `quiet`; the next quanta up to it are
+`Render.renderSilent` (the frame counter advances by one quantum; the block is silence in the
+destination's channel count; theorem `renderSilent_frame`; theorems `quantum_frame`,
+`quantum_quantum`, `quantum_channels` and `quantum_size` hold on both paths). A batch of messages
+clears `quiet` and first sets the frame counters of the sources to the context frame
+(`Render.catchUp`), so a source scheduled later starts at the same frame as with the walk. Counted as
+`skipped` in `Render.Counts`.
+
+`#guard` (`RenderSide`): two oscillators, gain, panner and biquad, a batch at quantum 250 and a new
+oscillator at quantum 300: on and off differ by less than `2^-120` (the tail cut of rule b), more than
+300 quanta skipped, sound at quanta 0, 21 and 300. Replay of the app page, 40 s, rules a, b and d:
+3,840,000 values, 0 differ. Kernels from 25 s: 0 (destination included); median time of a quantum
+1.7 to 1.8 µs (load 2.9 to 5.8), against 66 to 68 µs after rule b and 1,540 to 1,640 µs before.
+
+### 16.6 Rule c: other kinds with a tail
+
+The app page's graph has only `AudioDestinationNode`, `GainNode`, `OscillatorNode`,
+`AudioBufferSourceNode`, `BiquadFilterNode` and `StereoPannerNode` (the step 1 counts by kind). It
+makes an impulse buffer but no `ConvolverNode`. No `DelayNode`, `ConvolverNode`,
+`DynamicsCompressorNode`, `WaveShaperNode`, `IIRFilterNode` or `PannerNode` runs on this page, so no
+rule c was added. They are still computed whenever they have a plan step (`idleOut` gives `none`).
+Tail rules of the specification to implement when a page uses them: `DelayNode` (tail = `maxDelayTime`;
+in a cycle, the `2^-126` output rule), `ConvolverNode` (tail = length of the impulse response),
+`DynamicsCompressorNode` (tail = look-ahead delay), `IIRFilterNode` (as the biquad: an IIR filter,
+cut when the output is close to zero), `WaveShaperNode` (tail 0 with no oversampling; a small tail
+with oversampling), `PannerNode` with HRTF (tail = length of the HRTF responses).

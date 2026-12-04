@@ -71,6 +71,10 @@ structure State where
   frame of each quantum), and of each earlier second, from second 0 (at most `secondsKept`). -/
   secCounts : Render.Counts := {}
   bySecond : Array Render.Counts := #[]
+  /-- After a quantum in which no node but the destination was computed: the frame up to which the
+  quanta need no walk of the plan (`Render.quietUntil`; `some none`: for ever). `none`: walk. A
+  message clears it (`applyOp`). -/
+  quiet : Option (Option Nat) := none
 
 /-- The state of a state code (`Api.RtState.code`). -/
 def stateOfCode : Nat → Option Api.RtState
@@ -125,7 +129,12 @@ def apiOf (rs : State) : Api.State :=
   { contexts := ({} : Std.HashMap Nat Context.OfflineContext).insert rs.ctx rs.c, next := rs.ctx + 1 }
 
 /-- An op 176 to 185, applied with `Api.op` as the control side applied it. -/
-def applyOp (rs : State) (code : Nat) (fs : Array ByteArray) : State :=
+def applyOp (rs0 : State) (code : Nat) (fs : Array ByteArray) : State :=
+  -- after quanta with no walk, the sources' frame counters are brought to the current frame first
+  -- (`Render.catchUp`), and the next quantum walks the plan
+  let rs := match rs0.quiet with
+    | some _ => { rs0 with c := { rs0.c with state := Render.catchUp rs0.c.state }, quiet := none }
+    | none => rs0
   match Api.op (apiOf rs) code fs with
   | (api, .ok _) =>
     match api.contexts[rs.ctx]? with
@@ -266,19 +275,37 @@ theorem noteCounts_fields (rs : State) (frame : Nat) (cs : Render.Counts) :
 /-- One render quantum: the state after it, and its frames as the output takes them. -/
 def quantum (rs : State) : State × FloatArray :=
   let q := rs.c.state.quantum
-  let r := Render.renderQuantumCounts rs.c.state rs.plan
-  let rs' := noteCounts rs rs.c.state.frame r.2.2
-  ({ rs' with c := { rs.c with state := r.1 } }, interleave (toOutput r.2.1 rs.channels q) rs.channels q)
+  let f := rs.c.state.frame
+  let fast := match rs.quiet with
+    | some none => true
+    | some (some u) => decide (f + q ≤ u)
+    | none => false
+  if fast then
+    -- Rule d (issue 1384): no node is actively processing in this quantum (`Render.renderSilent`)
+    let r := Render.renderSilent rs.c.state
+    let rs' := noteCounts rs f { quanta := 1, skipped := 1 }
+    ({ rs' with c := { rs.c with state := r.1 } }, interleave (toOutput r.2 rs.channels q) rs.channels q)
+  else
+    let r := Render.renderQuantumCounts rs.c.state rs.plan
+    let rs' := noteCounts rs f r.2.2
+    let cs := r.2.2
+    -- only the destination was computed: the next quanta need no walk until `quietUntil`
+    let quiet := if rs.plan.skipIdle && cs.computedAll == cs.computed.getD (Render.kindSlot .destination) 0
+      then some (Render.quietUntil r.1) else none
+    ({ rs' with c := { rs.c with state := r.1 }, quiet }, interleave (toOutput r.2.1 rs.channels q) rs.channels q)
 
 theorem quantum_frame (rs : State) :
-    (quantum rs).1.c.state.frame = rs.c.state.frame + rs.c.state.quantum := rfl
+    (quantum rs).1.c.state.frame = rs.c.state.frame + rs.c.state.quantum := by
+  unfold quantum; dsimp only; split <;> (try split) <;> rfl
 
-theorem quantum_quantum (rs : State) : (quantum rs).1.c.state.quantum = rs.c.state.quantum := rfl
+theorem quantum_quantum (rs : State) : (quantum rs).1.c.state.quantum = rs.c.state.quantum := by
+  unfold quantum; dsimp only; split <;> (try split) <;> rfl
 
-theorem quantum_channels (rs : State) : (quantum rs).1.channels = rs.channels := rfl
+theorem quantum_channels (rs : State) : (quantum rs).1.channels = rs.channels := by
+  unfold quantum; dsimp only; split <;> (try split) <;> rfl
 
-theorem quantum_size (rs : State) : (quantum rs).2.size = rs.channels * rs.c.state.quantum :=
-  interleave_size _ _ _
+theorem quantum_size (rs : State) : (quantum rs).2.size = rs.channels * rs.c.state.quantum := by
+  unfold quantum; dsimp only; split <;> (try split) <;> exact interleave_size _ _ _
 
 /-- `k` render quanta in a row, their frames appended to `acc` quantum after quantum. A tail call
 on `k`. -/
@@ -493,6 +520,41 @@ private def offline : Option (Array FloatArray) := do
   let rs := applyBatch rs #[(176, #[n 1, t "constantSource"]), (177, #[n 1, n 1, n 0, n 0, n 0, n 0]), (181, #[n 1, n 1, d 0.0])]
   let f := (fill 1 rs ⟨#[]⟩).2
   (f.size, (List.range 6).map fun ch => f.get! (6 * 5 + ch))) == some (768, [1.0, 1.0, 0.0, 0.0, 0.0, 0.0])
+
+-- Rule d: an oscillator plays quantum 0, a second one is started at quantum 20 and plays 2 quanta,
+-- through a gain, a panner and a biquad. With `skipIdle` the quanta between (and after) are rendered
+-- with no walk of the plan once the biquad's tail is cut; the frames equal those of a walk of every
+-- node to within `2^-120` (the cut tail, rule b; bit for bit elsewhere), also after a batch that
+-- starts a third oscillator during the quiet quanta.
+private def quietMsgs : Array (Nat × Array ByteArray) :=
+  #[(176, #[n 1, t "oscillator"]), (176, #[n 1, t "oscillator"]), (176, #[n 1, t "gain"]),
+    (176, #[n 1, t "stereoPanner"]), (176, #[n 1, t "biquadFilter"]),
+    (177, #[n 1, n 1, n 0, n 3, n 0, n 0]), (177, #[n 1, n 2, n 0, n 3, n 0, n 0]),
+    (177, #[n 1, n 3, n 0, n 4, n 0, n 0]), (177, #[n 1, n 4, n 0, n 5, n 0, n 0]),
+    (177, #[n 1, n 5, n 0, n 0, n 0, n 0]),
+    (181, #[n 1, n 1, d 0.0]), (182, #[n 1, n 1, d (128.0 / 48000.0)]),
+    (181, #[n 1, n 2, d (20.0 * 128.0 / 48000.0)]), (182, #[n 1, n 2, d (22.0 * 128.0 / 48000.0)])]
+private def later : Array (Nat × Array ByteArray) :=
+  #[(176, #[n 1, t "oscillator"]), (177, #[n 1, n 6, n 0, n 3, n 0, n 0]),
+    (181, #[n 1, n 6, d (300.0 * 128.0 / 48000.0)]), (182, #[n 1, n 6, d (301.0 * 128.0 / 48000.0)])]
+private def runQuiet (skip : Bool) : Option (List (List Float) × Nat) :=
+  (ofOpen open1).map fun rs0 =>
+    let sk := fun (r : State) => { r with plan := { r.plan with skipIdle := skip } }
+    let rs := sk (applyBatch rs0 quietMsgs)
+    let (rs, a) := (List.range 250).foldl (fun (p : State × List (List Float)) _ =>
+      let r := quantum p.1; (r.1, r.2.data.toList :: p.2)) (rs, [])
+    let rs := sk (applyBatch rs later)
+    let (rs, a) := (List.range 150).foldl (fun (p : State × List (List Float)) _ =>
+      let r := quantum p.1; (r.1, r.2.data.toList :: p.2)) (rs, a)
+    (a.reverse, (rs.bySecond.foldl Render.Counts.add rs.secCounts).skipped)
+#guard match runQuiet true, runQuiet false with
+  | some (a, sk), some (b, sk0) =>
+    a.length == 400 && b.length == 400 && sk0 == 0 && sk > 300 &&
+    (List.zip a b).all (fun (x, y) => x.length == y.length &&
+      (List.zip x y).all fun (u, v) => (u - v).abs < Float.pow 2.0 (-120.0)) &&
+    -- the three notes sound
+    [0, 21, 300].all fun i => (a.getD i []).any (· != 0)
+  | _, _ => false
 
 -- The quanta needed for the target.
 #guard quantaFor 1024 0 128 == 8 && quantaFor 1024 1000 128 == 1 && quantaFor 1024 1024 128 == 0 &&

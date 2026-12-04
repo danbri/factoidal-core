@@ -416,6 +416,8 @@ structure Counts where
   /-- Events of the automation timelines of the parameters of the computed nodes: the length of
   each list that `paramValues` reads. -/
   paramEvents : Nat := 0
+  /-- Quanta rendered with no walk of the plan (`renderSilent`: no node actively processing). -/
+  skipped : Nat := 0
   deriving Inhabited
 
 /-- The sum of two counts. -/
@@ -427,7 +429,8 @@ def Counts.add (a b : Counts) : Counts :=
     bufPlaying := a.bufPlaying + b.bufPlaying
     bufEnded := a.bufEnded + b.bufEnded
     biquadTail := a.biquadTail + b.biquadTail
-    paramEvents := a.paramEvents + b.paramEvents }
+    paramEvents := a.paramEvents + b.paramEvents
+    skipped := a.skipped + b.skipped }
 
 /-- All kernel runs. -/
 def Counts.computedAll (c : Counts) : Nat := c.computed.foldl (· + ·) 0
@@ -805,6 +808,70 @@ def renderQuantumCounts (st : State) (pl : Plan) : State × Block × Counts :=
 /-- Says: the state and the output of `renderQuantumCounts` are those of `renderQuantumWith`. -/
 theorem renderQuantumCounts_eq (st : State) (pl : Plan) :
     ((renderQuantumCounts st pl).1, (renderQuantumCounts st pl).2.1) = renderQuantumWith st pl := rfl
+
+/-! ## Quanta with no node actively processing
+
+When a quantum computed no kernel but the destination's (every other node was left out by
+`idleOut`), the next quanta are the same until a scheduled source can start to play, or a message
+changes the graph or a node. `quietLimit` gives, for each node, a frame `L` such that a quantum
+`[f, f + n)` with `f + n ≤ L` leaves it out; `renderSilent` renders such a quantum with no walk of
+the plan: the frame counter moves by `n` and the output is the destination's channels of zeros,
+what the walk gives then (the destination's input has no connection from a node that is actively
+processing, so it is mixed from no connection: zeros). The frame counters of the scheduled sources
+are not moved; `catchUp` sets them to the current frame before a message is applied (an op such as
+`stop()` with no time reads it). -/
+
+/-- The frame up to which node state `ks` stays left out, given that it was left out in the quantum
+that ended at `cur` and no message comes: `none` for no limit. -/
+def quietLimit (cur : Nat) : KState → Option Nat
+  | .osc s => schedLimit cur s.startFrame s.stopFrame
+  | .const s => schedLimit cur s.startFrame s.stopFrame
+  | .buf cfg s _ =>
+    if s.finished then none
+    else if cfg.buffer.isNone then some 0
+    else
+      match s.startFrame, s.stopFrame.map (· - 1) with
+      | some x, some y => some (min x y)
+      | some x, none => some x
+      | none, y => y
+  | .none | .biquad _ => none
+  | _ => some 0
+where
+  /-- An `OscillatorNode` or `ConstantSourceNode` left out is silent in a quantum that ends at or
+  before its start frame (`Kernels.activeIn`); one whose stop frame has passed stays silent. -/
+  schedLimit (cur : Nat) (start stop : Option Nat) : Option Nat :=
+    match stop with
+    | some e => if e ≤ cur then none else start
+    | none => start
+
+/-- The smaller of two limits (`none`: no limit). -/
+def minLimit : Option Nat → Option Nat → Option Nat
+  | some a, some b => some (min a b)
+  | some a, none => some a
+  | none, b => b
+
+/-- The frame up to which every node of the state stays left out (`quietLimit`); `none` for ever. -/
+def quietUntil (st : State) : Option Nat :=
+  st.nodes.foldl (fun acc nd => minLimit acc (quietLimit st.frame nd.ks)) none
+
+/-- A quantum with no walk of the plan (see the section comment). -/
+def renderSilent (st : State) : State × Block :=
+  ({ st with frame := st.frame + st.quantum }, normalize (destChannels st) st.quantum #[])
+
+/-- Says: a quantum with no walk advances the current frame by the render quantum size, and
+changes no node. Does not say: when it may be used (the replay of the app page and the `#guard`s of
+`RenderSide` compare it with the walk). -/
+theorem renderSilent_frame (st : State) :
+    (renderSilent st).1.frame = st.frame + st.quantum ∧ (renderSilent st).1.nodes = st.nodes := ⟨rfl, rfl⟩
+
+/-- The frame counters of the scheduled sources set to the current frame, as the quanta with no walk
+would have set them (`idleOut`: `frame + n` in each quantum). -/
+def catchUp (st : State) : State :=
+  { st with nodes := st.nodes.map fun nd => match nd.ks with
+      | .osc s => { nd with ks := .osc { s with frame := st.frame } }
+      | .const s => { nd with ks := .const { s with frame := st.frame } }
+      | .buf cfg s set => { nd with ks := .buf cfg { s with frame := st.frame } set }
+      | _ => nd }
 
 /-- One render quantum of "Rendering an Audio Graph". -/
 def renderQuantum (st : State) : State × Block := renderQuantumWith st (Plan.of st.graph)

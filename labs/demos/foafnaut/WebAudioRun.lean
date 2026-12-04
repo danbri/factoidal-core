@@ -782,15 +782,15 @@ private def bySlot (xs : Array Nat) : JSON.Json :=
 
 /-- `Render.Counts` in full. -/
 def countsJson (c : Render.Counts) : JSON.Json :=
-  .object [("quanta", num c.quanta), ("computedAll", num c.computedAll), ("idleAll", num c.idleAll),
+  .object [("quanta", num c.quanta), ("skipped", num c.skipped), ("computedAll", num c.computedAll), ("idleAll", num c.idleAll),
     ("computed", bySlot c.computed), ("idle", bySlot c.idle), ("bufNotStarted", num c.bufNotStarted),
     ("bufPlaying", num c.bufPlaying), ("bufEnded", num c.bufEnded), ("biquadTail", num c.biquadTail),
     ("paramEvents", num c.paramEvents)]
 
-/-- `Render.Counts` of one second, short: quanta, kernels computed, nodes left out, buffer sources
+/-- `Render.Counts` of one second, short: quanta, quanta with no walk of the plan, kernels computed, nodes left out, buffer sources
 playing and ended, biquad tails, parameter events. -/
 def countsShort (c : Render.Counts) : JSON.Json :=
-  .array [num c.quanta, num c.computedAll, num c.idleAll, num c.bufPlaying, num c.bufEnded,
+  .array [num c.quanta, num c.skipped, num c.computedAll, num c.idleAll, num c.bufPlaying, num c.bufEnded,
     num c.biquadTail, num c.paramEvents]
 
 /-- The answer of the document op `audioRuns`: the output, and each run with its measures. -/
@@ -822,7 +822,7 @@ def runsAnswer (reg : Registry) : BaseIO String := do
         ("loopMaxNs", num st.win.loopMaxNs)]),
       ("counts", .object [("last", countsJson st.lastCounts),
         ("lastSecond", match st.bySecond.back? with | some c => countsJson c | none => .null),
-        ("bySecondFields", .array ((#["quanta", "computed", "idle", "bufPlaying", "bufEnded", "biquadTail",
+        ("bySecondFields", .array ((#["quanta", "skipped", "computed", "idle", "bufPlaying", "bufEnded", "biquadTail",
           "paramEvents"]).map JSON.Json.string).toList),
         ("bySecond", .array (st.bySecond.map countsShort).toList)]),
       ("finished", .bool (done || st.finished))])

@@ -147,7 +147,7 @@ def main (args : List String) : IO UInt32 := do
           times.modify fun a => (if a.size ≤ sec then a ++ Array.replicate (sec + 1 - a.size) #[] else a).modify sec (·.push ns)
         | IO.eprintln "replay failed"; return 2
       let ts ← times.get
-      IO.println "second quanta computed idle bufNotStarted bufPlaying bufEnded biquadTail paramEvents medianUs computedByKind"
+      IO.println "second quanta skipped computed idle bufNotStarted bufPlaying bufEnded biquadTail paramEvents medianUs computedByKind"
       let rows := rs.bySecond.push rs.secCounts
       for i in [0:rows.size] do
         let c := rows[i]!
@@ -155,7 +155,7 @@ def main (args : List String) : IO UInt32 := do
         let med := s.getD (s.size / 2) 0
         let kinds := (Array.range 12).filter (fun j => c.computed.getD j 0 > 0) |>.map fun j =>
           s!"{Render.kindSlotNames[j]!}={c.computed[j]!}"
-        IO.println s!"{i} {c.quanta} {c.computedAll} {c.idleAll} {c.bufNotStarted / max 1 c.quanta} {c.bufPlaying / max 1 c.quanta} {c.bufEnded / max 1 c.quanta} {c.biquadTail} {c.paramEvents} {med / 1000}.{(med % 1000) / 100} {" ".intercalate kinds.toList}"
+        IO.println s!"{i} {c.quanta} {c.skipped} {c.computedAll} {c.idleAll} {c.bufNotStarted / max 1 c.quanta} {c.bufPlaying / max 1 c.quanta} {c.bufEnded / max 1 c.quanta} {c.biquadTail} {c.paramEvents} {med / 1000}.{(med % 1000) / 100} {" ".intercalate kinds.toList}"
       IO.println s!"load {← loadAvg}"
       return 0
     | "compare" =>
