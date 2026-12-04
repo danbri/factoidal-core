@@ -271,9 +271,11 @@ def settles (moves : Bool) (r : Raster) (m : Transform) : Bool :=
 
 /-- The frames a layer must be at rest (`movesOf` false in each) before a held raster is refused by
 `settles`. A layer that rests for fewer frames between two motions (a gap between two animations)
-keeps its raster, so it does not get a new raster at each rest. 3 frames is 50 ms at 60 Hz; not
-fitted on a page. -/
-def settleAfter : Nat := 3
+keeps its raster, so it does not get a new raster at each rest. 30 frames is 0.5 s at 60 Hz. Chosen
+from an estimate on the two ident pages at scale 3 (record section 11.10): with 3 frames an upper
+bound of 573 and 431 settle rasters in 32 s against 762 and 790 rasters; with 30 frames 96 and 64.
+Not fitted to a picture. -/
+def settleAfter : Nat := 30
 
 /-- The scissor of a layer in target pixels: the clips of the layer and of the layers above it
 (`CompositePlan.clips`), each axis-aligned; `none` when no clip applies. -/
@@ -661,15 +663,15 @@ for each frame, the reasons of the new rasters and whether every op is the ident
 whole-number translation (`unit`).
 
 Run A (translation only): frame 1 in motion at (10.3, 5.7) makes a raster (`new`, snapped: unit);
-frame 2 in motion at (10.55, 5.2) uses it with a fraction; frames 3 and 4 at rest (1 and 2 frames,
-below `settleAfter`) make none; frame 5 (3 frames at rest) makes one `settle` raster, unit; frame 6
-makes none.
+frame 2 in motion at (10.55, 5.2) uses it with a fraction; the next 29 frames at rest (below
+`settleAfter`) make none; the 30th frame at rest makes one `settle` raster, unit; the next makes
+none.
 
 Run B (uniform scale 0.804, as the rain of the ident page at scale 3): in motion the raster is at
-the scale step 1, so its op has scale 0.804 (not unit); at rest, after 3 frames, one `settle`
+the scale step 1, so its op has scale 0.804 (not unit); at rest, at the 30th frame, one `settle`
 raster at scale 0.804, whose op is unit.
 
-Run C: a layer that rests for one frame between two motions makes no raster. -/
+Run C: a layer that rests for 29 frames between two motions makes no raster. -/
 
 private def settleScene : Option Scene :=
   (NativeSVG.parse ("<svg xmlns='http://www.w3.org/2000/svg' width='48' height='40'>" ++
@@ -731,22 +733,25 @@ private def tA2 : Transform := ⟨1, 0, 0, 1, 10.55, 5.2⟩
 private def tB1 : Transform := ⟨0.804, 0, 0, 0.804, 10.3, 5.7⟩
 private def tB2 : Transform := ⟨0.804, 0, 0, 0.804, 10.55, 5.2⟩
 
--- run A: translation with a fraction; one `settle` raster after `settleAfter` frames at rest
-#guard settleRun [(tA1, true), (tA2, true), (tA2, false), (tA2, false), (tA2, false), (tA2, false)] ==
-  some [(["new"], true), ([], false), ([], false), ([], false), (["settle"], true), ([], true)]
+private def rests (m : Transform) (n : Nat) : List (Transform × Bool) := List.replicate n (m, false)
+private def none' (n : Nat) (unit : Bool) : List (List String × Bool) := List.replicate n ([], unit)
+
+-- run A: translation with a fraction; one `settle` raster at the 30th frame at rest
+#guard settleRun ([(tA1, true), (tA2, true)] ++ rests tA2 31) ==
+  some ([(["new"], true), ([], false)] ++ none' 29 false ++ [(["settle"], true), ([], true)])
 -- run B: uniform scale 0.804; in motion the op scales the texture and no raster is made; at rest
 -- one `settle` raster at the op's scale, whose op is unit
-#guard settleRun [(tB1, true), (tB2, true), (tB2, false), (tB2, false), (tB2, false), (tB2, false)] ==
-  some [(["new"], false), ([], false), ([], false), ([], false), (["settle"], true), ([], true)]
--- run C: one frame at rest between two motions: no raster after the first
-#guard (settleRun [(tB1, true), (tB2, true), (tB2, false), (tB2, true), (tB2, true)]).map (·.map (·.1)) ==
-  some [["new"], [], [], [], []]
+#guard settleRun ([(tB1, true), (tB2, true)] ++ rests tB2 31) ==
+  some ([(["new"], false), ([], false)] ++ none' 29 false ++ [(["settle"], true), ([], true)])
+-- run C: 29 frames at rest between two motions: no raster after the first
+#guard (settleRun ([(tB1, true), (tB2, true)] ++ rests tB2 29 ++ [(tB2, true), (tB2, true)])).map (·.map (·.1)) ==
+  some ([["new"]] ++ List.replicate 32 [])
 -- `settles`: never for a layer in motion; for a fraction or a texture scale that is not 1 at rest;
 -- not for a raster whose op is already unit
 #guard !settles true {snapR with region := (0.3, 0, 10, 10), exact := false} snapM
 #guard settles false {snapR with region := (0.3, 0, 10, 10), exact := false} snapM
 #guard !settles false snapR snapM
 #guard settles false {snapR with scale := 4} snapM
-#guard rasterReasons.contains "settle" && settleAfter == 3
+#guard rasterReasons.contains "settle" && settleAfter == 30
 
 end WebLayers

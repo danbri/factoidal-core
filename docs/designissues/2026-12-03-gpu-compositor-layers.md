@@ -1096,16 +1096,39 @@ measured: they need a built library.
 Rule: a layer at rest (`movesOf` false, section 11.9) draws from a raster whose op is the identity
 scale with a whole-number translation. Fix (`WebLayers.settles`, `settleAfter`, `frameOf`): a held
 raster that fits the op (same layout serial, or another serial with equal sub-scene bytes, section
-8.2) is not used when all of these hold: the layer has been at rest for `settleAfter` = 3 frames in
+8.2) is not used when all of these hold: the layer has been at rest for `settleAfter` = 30 frames in
 a row (`State.rest`, by layer name); the op is a uniform scale and a translation; the raster's op
 is not the identity scale with a whole translation (a fraction of more than 1e-6 target pixels, or
 a texture scale that is not 1, which is the case of a raster made at a scale step in motion); and
 the new raster at the op's scale fits the layer cap and the texture dimension. The engine then
 makes a new raster at the op's scale with its origin snapped (section 11.8). Its op is the identity
 scale and whole, so it is used in the next frames. A layer in motion is never refused, so motion
-makes no extra raster. A layer that rests for 1 or 2 frames between two motions keeps its raster
-(the 3-frame count; 50 ms at 60 Hz; chosen, not fitted on a page). A raster that the caps keep at a
-lower scale stays (no settle when the raster at the op's scale does not fit).
+makes no extra raster. A layer that rests for fewer than 30 frames between two motions keeps its
+raster (0.5 s at 60 Hz). A raster that the caps keep at a lower scale stays (no settle when the
+raster at the op's scale does not fit).
+
+"At rest" for a CSS animation: `WebDocument.compositorTransformMoving` gives the nodes whose CSS
+`transform` animation moves at the frame (`Compositor.Part.moving`: active, or before its start
+while it plays). Before this, every compositor matrix counted as moving (`Slots.matrices`), and
+`compositedFrame` gives a matrix for each animation past its end with a fill, so a layer of a CSS
+animation never came to rest (section 11.9, "Not covered"). An infinite animation, with its holds,
+moves for all its life, so it gets no settle raster.
+
+Estimate of the count (`.claude-runs/settlecount.py`, library b5efacbc6 with stage A only, scale 3,
+2,000 frames of 16 ms, `--host-rule phone --composite`): a slice counts once when its op stays the
+same for N frames and is a uniform scale that is not the identity scale with a whole translation.
+That counts holds inside a running animation too, which the rule above does not refuse, so these
+are upper bounds.
+
+| Page | rasters today | N = 3 | N = 10 | N = 30 | N = 60 | bytes at N = 30 |
+|---|---|---|---|---|---|---|
+| cut-paper | 762 | 573 | 343 | 96 | 77 | 89.9 MB |
+| sound-noconv | 790 | 431 | 309 | 64 | 45 | 98.6 MB |
+
+The bytes are the sum over the 32 s (each settle raster replaces a held raster, which is
+released), not a peak. 3 to 0 of the counted ops have a fraction only (texture scale 1); the rest
+are rasters made at a scale step. With 3 frames the upper bound is 55% to 75% of the rasters, so the
+count is 30 frames: upper bound 12.6% and 8.1%.
 
 Picture gate at scale 3, sample 1.5 s, on the sound page (host agent, library b5efacbc6, stage A
 only): one row of 40 px fails at target row 759, x 792 to 831. That is the lower end of
@@ -1125,10 +1148,11 @@ composite line and `rastersByReason` in its summary.
 
 `#guard` cases: one `g` in a 48 × 40 frame at device scale 1. Run A (translation): in motion at
 (10.3, 5.7) one raster `new` with a unit op; in motion at (10.55, 5.2) no raster, op with a
-fraction; 2 frames at rest, no raster; the third frame at rest one `settle` raster, unit op; then
+fraction; 29 frames at rest, no raster; the 30th frame at rest one `settle` raster, unit op; then
 none. Run B (uniform scale 0.804, as the rain at scale 3): in motion the raster is at scale step 1
-and the op scale is 0.804, no raster after the first; the third frame at rest one `settle` raster,
-op scale 1 and whole. Run C: one frame at rest between two motions, no raster after the first.
+and the op scale is 0.804, no raster after the first; the 30th frame at rest one `settle` raster,
+op scale 1 and whole. Run C: 29 frames at rest between two motions, no raster after the first.
+`WebPaint.transformMoving`: a compositor matrix with no moving CSS animation does not move.
 `settles` is false in motion and for a unit op, true for a fraction and for a texture scale that is
 not 1.
 
