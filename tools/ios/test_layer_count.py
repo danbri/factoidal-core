@@ -4,10 +4,12 @@ docs/designissues/2026-12-03-gpu-compositor-layers.md; https://github.com/danbri
 
 No Xcode, no GPU. Part 1 checks the summary function on hand-made frame lines. Part 2 runs the
 replay with the phone host rule on `tools/ios/fixtures/css-finite-animation.html` against the
-engine library and checks the counts that the fixture fixes: two layers (the `rect` and the `g`
-whose `transform` animates, and no other element), no pass-through, no isolation group, no clip
-that is not axis-aligned, and fallback frames only while the `circle`'s CSS `opacity` animates (it
-is not a paint slot, so its value is in the layout key).
+engine library and checks the counts that the fixture fixes: two or three layers (the `rect` and
+the `g` whose `transform` animates, the `circle` while its CSS `opacity` animates, and no other
+element), no pass-through, no isolation group, no clip that is not axis-aligned, the `circle`'s
+`opacity` as a paint slot (an SVG element: `WebPaint.fadeTag`), and no fallback for a value that is
+not a slot. Until 2026-12-04 that `opacity` was in the layout key, and the frames of its fade fell
+back with "non-slot value changed".
 
 Usage: python3 tools/ios/test_layer_count.py [--lib LIB]
 LIB defaults to labs/demos/foafnaut/.build/web-render/engines/libweb-render.so. Without the library,
@@ -83,18 +85,22 @@ def part2(lib):
         if not counts or not os.path.exists(summary_path):
             return
         s = json.load(open(summary_path))
-        check("layers: the slide rect and the late g, and no other element",
-              s["layers"] == {"min": 2, "max": 2}, s["layers"])
+        check("layers: the slide rect, the late g and the fading circle, and no other element",
+              s["layers"] == {"min": 2, "max": 3}, s["layers"])
         check("no pass-through", s["passThroughs"]["max"] == 0, s["passThroughs"])
         check("no isolation group", s["isolationsMax"] == 0, s)
         check("no clip that is not axis-aligned", s["clipsGeneralMax"] == 0, s)
-        check("the opacity animation is not a slot", s["notSlotsByPropertyLast"].get("opacity", 0) <= 1, s)
+        # the circle's CSS `opacity` is a paint slot (`WebPaint.fadeTag`; until the opacity slot,
+        # 2026-12-04, it was in the layout key and each frame of the fade fell back)
+        check("the opacity animation is a slot", s["notSlotsByPropertyLast"].get("opacity", 0) == 0, s)
+        check("one layer with an animated opacity (the circle)", s["animatedOpacityLayersMax"] == 1, s)
         reasons = s["fallbackFramesByReason"]
-        check("fallback only for the opacity value", set(reasons) <= {"non-slot value changed"}, reasons)
-        fade_frames = sum(1 for c in counts if c["animationTime"] <= 900)
-        check("fallback frames at most the frames of the 0.8 s fade",
-              s["fallbackFrames"] <= fade_frames, (s["fallbackFrames"], fade_frames))
-        check("some fallback frames (the fade)", s["fallbackFrames"] >= 10, s["fallbackFrames"])
+        check("no fallback for a value that is not a slot", reasons.get("non-slot value changed", 0) == 0, reasons)
+        # the root raster at scale 3 is above the 16 MB cap in some frames: section 6, decision 4 of
+        # docs/designissues/2026-12-03-gpu-compositor-layers.md (stage 1)
+        check("fallback only for a raster above the cap", set(reasons) <= {"raster above the cap"}, reasons)
+        check("fallback frames at most the frames above the cap at scale 3",
+              s["fallbackFrames"] <= s["framesAboveCap"]["3"], (s["fallbackFrames"], s["framesAboveCap"]))
         check("frames that composite after the fade", s["framesCompositeNoNewRaster"] > 0, s)
         check("texture bytes at scale 3 below 64 MB", 0 < s["peakTextureBytes"]["3"] < 64 * 1024 * 1024, s)
         check("scale 2 bytes below scale 3 bytes", s["peakTextureBytes"]["2"] < s["peakTextureBytes"]["3"], s)
