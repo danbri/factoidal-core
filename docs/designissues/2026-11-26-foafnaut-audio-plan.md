@@ -457,6 +457,37 @@ target (at least 8,192 frames). `baseLatency` is the target divided by the rate;
 `outputLatency` is the device latency that the sink reports (CoreAudio: the device latency, the
 safety offset and the buffer size; `null` and `wav`: 0).
 
+#### 13.4a Two reads of the output ahead (2026-12-03, issue 1384)
+
+Cause, read from the code: on the iPhone the output reads 1,024 frames at a time
+(IOBufferDuration 0.0213 s at 48 kHz), the same number as the `interactive` target. The task
+filled the ring to less than 1,024 + 128 frames, so after each read less than one read was left,
+and any delay of the task (a batch of messages, a long sleep, a slow quantum) gave an under-run
+at the next read. Phone build 6: 25 under-runs at scale 2, 638 at full resolution, about 15 more
+each second in the quiet part.
+
+Contract (`RenderSide.effectiveTarget`, theorems `effectiveTarget_ge` and
+`effectiveTarget_fits`): the task keeps `min (capacity - q) (max target (2 * maxAsk))` frames
+ahead, where `maxAsk` is the most frames one read of the output has asked for (sink counter 8;
+0 before the first read) and `q` the quantum. On the phone that is 2,048 frames (42.7 ms). The
+task then has one whole read period (21.3 ms) to render the next read. The cost is 21.3 ms more
+latency; `baseLatency` still reports the target (not changed here).
+
+Not done before measurement (the counters of this change come first): a real-time scheduling
+class for the task's thread. Sink counter 9 gives the thread's QoS class on Apple systems; the
+one-second record (`sinkRun.writerQos`) shows it. A proposal, if the counters show that the task
+waits for a core: the task asks for `QOS_CLASS_USER_INTERACTIVE` (or a Mach time-constraint
+policy with period 21.3 ms and computation the measured quantum time times the quanta of one
+read), from C at the start of `serve`; the contract is "the task renders one read period in less
+than that period", checked by `window.loopMaxNs` and `window.sleepOverMaxNs`.
+
+Window counters, in each run of op `audioRuns` (reset at each read of the op, so a host that asks
+once a second gets the second): `quanta`, `quantumMedianNs`, `quantumMaxNs`, `aheadMin` (the
+least frames ahead before a render), `takeMaxNs` (the longest wait for the inbox reference that
+the page turn also changes), `batches`, `batchMaxNs`, `plans`, `planNs`, `planMaxNs`,
+`sleepOverMaxNs` (the longest sleep beyond the time asked), `loopMaxNs` (the longest time between
+two looks at the counters).
+
 ### 13.5 The ring as a Lean state machine
 
 `WebAudio/Ring.lean`: the state is the capacity, frames written, frames read, the under-run
