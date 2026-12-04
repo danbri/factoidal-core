@@ -2213,6 +2213,10 @@ mod layers_run {
         let mut pooled_peak = 0u64;
         let (mut plain_redraws, mut refused_sent, mut composite_after_refused) = (0u64, 0u64, 0u64);
         let mut fallback: BTreeMap<String, u64> = BTreeMap::new();
+        // rasters by the engine's `reason` (WebLayers.rasterReasons; "(none)" when a raster has
+        // no such field), and the frame with the most raster pixels
+        let mut by_reason: BTreeMap<String, u64> = BTreeMap::new();
+        let (mut most_raster_px, mut most_raster_ms, mut most_raster_count) = (0u64, 0u64, 0usize);
         let (mut composite_frames, mut errors, mut drawn) = (0u64, Vec::<String>::new(), false);
         let (mut raster_ms, mut composite_ms): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
         let last = *samples.iter().max().ok_or("no sample time")?;
@@ -2314,12 +2318,21 @@ mod layers_run {
             } else {
                 let encoded = (|| -> Result<bool> {
                     let frame = layers::CompositeFrame::decode(&head, &sections)?;
+                    let reasons: Vec<String> = head["rasters"].as_array().into_iter().flatten()
+                        .map(|r| r["reason"].as_str().unwrap_or("(none)").to_owned()).collect();
+                    for reason in &reasons {
+                        *by_reason.entry(reason.clone()).or_default() += 1;
+                    }
+                    let px: u64 = frame.rasters.iter().map(|r| u64::from(r.width) * u64::from(r.height)).sum();
+                    if px > most_raster_px {
+                        (most_raster_px, most_raster_ms, most_raster_count) = (px, t, frame.rasters.len());
+                    }
                     if dump_at.contains(&t) {
                         // the ops of the frame (raster, affine texture-to-target, opacity, scissor)
                         let ops: Vec<Value> = frame.ops.iter().map(|op| json!({"raster": op.raster,
                             "affine": op.affine, "opacity": op.opacity, "scissor": op.scissor})).collect();
-                        let rasters: Vec<Value> = frame.rasters.iter().map(|r| json!({"id": r.id,
-                            "size": [r.width, r.height]})).collect();
+                        let rasters: Vec<Value> = frame.rasters.iter().zip(reasons.iter().map(Some).chain(std::iter::repeat(None)))
+                            .map(|(r, reason)| json!({"id": r.id, "size": [r.width, r.height], "reason": reason})).collect();
                         println!("{}", json!({"opsMs": t, "ops": ops, "rasters": rasters}));
                     }
                     let scene_bytes: u64 = frame.rasters.iter()
@@ -2469,6 +2482,8 @@ mod layers_run {
             "size": size, "stepMs": step, "untilMs": t, "frames": t / u64::from(step),
             "compositeFrames": composite_frames, "compositeSameFrames": stats.composite_same_frames,
             "fallbackFrames": fallback.values().sum::<u64>(), "fallbackReasons": fallback,
+            "rastersByReason": by_reason,
+            "mostRasterWork": {"atMs": most_raster_ms, "rasters": most_raster_count, "px": most_raster_px},
             "rastersMade": stats.rasters_made, "rasterPx": stats.raster_px, "textureBytes": stats.texture_bytes,
             "textureBytesHeld": compositor.cache.bytes(), "textureBytesPeak": texture_peak, "byPart": by_part,
             "evictions": compositor.cache.evictions(),
