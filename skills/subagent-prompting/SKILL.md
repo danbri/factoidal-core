@@ -355,6 +355,16 @@ host branch (1a39affab) was reported ready with a broken proof (`Api.withSamples
 17ced60bb changed `withSamples`) and a csimp finding (`jsMod` and `jsModFast` of fd9fb3953). The
 merge build of phone build 14 stopped on each of them. Each stop cost about 25 minutes.
 
+### A test count in a report comes from a run after the last edit (2026-12-04)
+
+A worker runs each test that it reports again after its last change to a file that the test reads,
+and gives the time of that run. The coordinator runs the tool tests of every changed data file
+again before it merges. Cost: on 2026-12-04 the worker that froze phone build 14 reported
+`tools/test_frame_budget.py` as 39 pass, 0 fail (out of 39). That run was 15 minutes before its
+edit of `tools/frame-budget/budgets.json`. On the committed file the test gave 38 pass, 1 fail: the
+new `finding` texts had lost a phrase that the test requires. The coordinator found it only because
+it ran the test again for a change of its own.
+
 ### Comment-trap warning in every .fst / .ml brief
 
 Any brief that asks the agent to WRITE F\* or OCaml must include this

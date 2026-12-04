@@ -226,7 +226,7 @@
         "max": 1143,
         "target": 0,
         "xfail": null,
-        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 (gate of trap 24); refitted for phone build 14 on the merged library of 408a15342 (branch wip/ios-build-14), Linux, callgrind, 2026-12-04; measured 1,120 + 2%, rounded up (946 on the library of 1a39affab). The extra calls are from Animation Compositor stackAt, which forces the Thunk PropPart.pks of 43f991d10 in a value shared with tasks: https://github.com/danbri/factoidal-core/issues/1414. Target 0 for a value read in a loop."
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 (gate of trap 24): fitted on these pages; refitted for phone build 14 on the merged library of 408a15342 (branch wip/ios-build-14), Linux, callgrind, 2026-12-04; measured 1,120 + 2%, rounded up (946 on the library of 1a39affab). The extra calls are from Animation Compositor stackAt, which forces the Thunk PropPart.pks of 43f991d10 in a value shared with tasks: https://github.com/danbri/factoidal-core/issues/1414. Target 0 for a value read in a loop."
       },
       "firstTurnCalls.lean_dec_ref_cold": {
         "max": 19457435,
@@ -292,7 +292,7 @@
         "max": 5141,
         "target": 0,
         "xfail": null,
-        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 (gate of trap 24); refitted for phone build 14 on the merged library of 408a15342 (branch wip/ios-build-14), Linux, callgrind, 2026-12-04; measured 5,040 + 2%, rounded up (3,039 on the library of 1a39affab). The extra calls are from Animation Compositor stackAt, which forces the Thunk PropPart.pks of 43f991d10 in a value shared with tasks: https://github.com/danbri/factoidal-core/issues/1414. Target 0 for a value read in a loop."
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 (gate of trap 24): fitted on these pages; refitted for phone build 14 on the merged library of 408a15342 (branch wip/ios-build-14), Linux, callgrind, 2026-12-04; measured 5,040 + 2%, rounded up (3,039 on the library of 1a39affab). The extra calls are from Animation Compositor stackAt, which forces the Thunk PropPart.pks of 43f991d10 in a value shared with tasks: https://github.com/danbri/factoidal-core/issues/1414. Target 0 for a value read in a loop."
       },
       "firstTurnCalls.lean_dec_ref_cold": {
         "max": 15540098,
@@ -379,10 +379,10 @@
     },
     "status-static": {
       "layersAskedPercent": {
-        "max": 110,
+        "max": 117.92,
         "target": 100,
         "xfail": "https://github.com/danbri/factoidal-core/issues/1404",
-        "finding": "layers record 11.6; above 110 on every run of phone build 14 stage 1 and stage 2 (111.2 to 111.9, 2026-12-04), cause not known: https://github.com/danbri/factoidal-core/issues/1404"
+        "finding": "layers record 11.6; max was 110 until 2026-12-04, inside the spread of the measure: 107.2 to 112.3 in 8 runs (build 13 library 107.2, 110.5, 111.5, 112.3; build 14 libraries 111.2, 111.4, 111.4, 111.7), so the gate was red or green by chance. max is now the highest measured value plus 5 percent (the ratchet rule). The check stays an expected failure until a page with no layer costs the same with layers asked (target 100) and the measure is stable: https://github.com/danbri/factoidal-core/issues/1404"
       }
     },
     "long-text-scroll": {
@@ -578,7 +578,7 @@
         "max": 26,
         "target": 0,
         "xfail": null,
-        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 (gate of trap 24); refitted for phone build 14 on the merged library of 408a15342 (branch wip/ios-build-14), Linux, callgrind, 2026-12-04; measured 25 + 2%, rounded up (7 on the library of 1a39affab). The extra calls are from Animation Compositor stackAt, which forces the Thunk PropPart.pks of 43f991d10 in a value shared with tasks: https://github.com/danbri/factoidal-core/issues/1414. Target 0 for a value read in a loop."
+        "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 (gate of trap 24): fitted on these pages; refitted for phone build 14 on the merged library of 408a15342 (branch wip/ios-build-14), Linux, callgrind, 2026-12-04; measured 25 + 2%, rounded up (7 on the library of 1a39affab). The extra calls are from Animation Compositor stackAt, which forces the Thunk PropPart.pks of 43f991d10 in a value shared with tasks: https://github.com/danbri/factoidal-core/issues/1414. Target 0 for a value read in a loop."
       },
       "calls.lean_dec_ref_cold": {
         "max": 404763,
