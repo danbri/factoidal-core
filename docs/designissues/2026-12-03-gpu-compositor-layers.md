@@ -1680,3 +1680,43 @@ Memory (`raster-seconds.py`, ident-sound, scale 3, 16 ms steps, 30 s, K=1; measu
 So item 1 gives 52.6 MB less held and 52.6 MB less allocated at the peak frame (the estimate of
 13.7 was 47.6 MB, from the os1 library; the cause of the 5.0 MB difference is not measured). ident-cut-paper: held 211.0 to 154.2 MB (-56.8), allocated 317.7 to 260.9 MB (-56.8).
 The raster count does not change on these pages: the group of stage A does not come back.
+
+### 13.9 Item 7 result: the raster gate (2026-12-04)
+
+Change: `tools/ios/perf/raster-gate.py` with budgets in `tools/ios/perf/raster-budgets.json`.
+It runs `raster-seconds.py` (no GPU, scale 3, 16 ms steps, `--in-flight 1`) on each page of
+`tools/ios/layers-gate-pages.json` that has a budget, and checks three rules:
+
+1. Rest (every page, no budget): no raster in a second at rest whose second before was also at
+   rest (`restRastersAfterRest` = 0). A frame is at rest when the page's commands did not change
+   and the op geometry (all op words except the raster id) is the same as in the frame before.
+2. Steady (a page with `steadyFrom`): from `steadyFrom` to the end, at most
+   `steadyRastersPerSecond` rasters in each second. Rule 1 cannot see the fault of 13.4 on the
+   ident pages, because `boil` (step-end, infinite) changes the op geometry, so no second of
+   those pages is at rest. `steadyFrom` is read from the page source: ident-sound 20 s (the end of
+   its 20 s animations), ident-cut-paper 23 s (`hint`, 1 s from 22 s).
+3. Allocated peak: `allocatedBytesPeak` with K=1 at or under `allocatedPeakMB`. Each budget is
+   the build 12 value rounded up, and is fitted to that one library and page; the file says so.
+
+`raster-seconds.py` also gets the model options of item 2 (`--size-class`, `--reuse`, `--fit`,
+`--pool-mib`, 13.10) and the rest fields (`restFrames`, `atRest`, `restRasters`,
+`restRastersAfterRest`).
+
+Measured (`raster-gate.py --lib LIB`, Linux, 2026-12-04, about 25 s for each library):
+
+| Library | Result | ident-sound allocated / held peak | ident-cut-paper allocated / held peak |
+|---|---|---|---|
+| build 12 (`wip/ios-build-12` 675643e26) | 10 pass, 0 fail (out of 10) | 310.2 / 216.2 MB | 317.7 / 211.0 MB |
+| build 12 + item 1 (0d9f5eb18) | 10 pass, 0 fail (out of 10) | 257.6 / 163.6 MB | 260.9 / 154.2 MB |
+| stage B with no opacity slot (the library of 13.4) | 7 pass, 3 fail (out of 10) | 318.9 / 225.2 MB | 322.1 / 215.4 MB |
+
+The three failures of the stage B library: steady on ident-sound (seconds 20 to 29: 22, 4, 4, 7, 4,
+4, 4, 6, 4, 5 rasters), steady on ident-cut-paper (seconds 23 to 29: 7, 4, 4, 4, 6, 4, 5), and the
+allocated peak of ident-cut-paper (322.1 MB, budget 320). So the gate catches the fault of 13.4
+(4 rasters each second while the page is steady). finite-animation (55 rasters with stage B, 5
+with build 12) passes on all three: its extra rasters are in seconds that are not at rest.
+
+Budgets (`allocatedPeakMB`): ident-sound 320, ident-cut-paper 320, finite-animation 14,
+paint-write-reads 1. Not in the gate yet: lettering (0 rasters at scale 3, measured on build 12),
+svg-gallery, timer-transitions and many-html (a `no-layers` fallback in the earlier runs of this
+section), and the other pages of the set (not measured with this tool).
