@@ -322,6 +322,14 @@ def run_page(lib, page, root=REPO):
     replay = replay_module()
     html_path = (Path(root) / page["html"]).resolve()
     document = html_path.read_bytes()
+    if page.get("append"):
+        # `append`: text put after the document (a style and a script that make one change), so
+        # that a page of the tree is measured with a change and no copy of it is committed. The
+        # callgrind drivers read the document from the recording's path: the whole text is
+        # written to a file of the temporary directory, one for each page name.
+        document += page["append"].encode()
+        html_path = Path(tempfile.gettempdir()) / ("frame-budget-%s.html" % page["name"])
+        html_path.write_bytes(document)
     pw, ph = (int(x) for x in page["points"].split("x"))
     scale = page["scale"]
     width, height = int(-(-pw * scale // 1)), int(-(-ph * scale // 1))
@@ -425,7 +433,8 @@ def run_page(lib, page, root=REPO):
                 animated = turn["animated"]
             if isinstance(turn.get("commands"), list):
                 commands = turn["commands"]
-        request = {"cpu": False, "nativeAnimation": True, "animationTime": now,
+        # the fixed fields of the app's request (tools/ios/BubblePopView.m; test_render_request.py)
+        request = {"cpu": False, "nativeAnimation": True, "layoutSections": True, "animationTime": now,
                    "checks": False, "zoomUnit": zoom}
         if animated is not None:
             request["animated"] = animated
@@ -438,6 +447,8 @@ def run_page(lib, page, root=REPO):
             # the position before the frame, in rows of the frame (CSS px x scale)
             request["shell"] = {"scroll": index * scroll["step"] * zoom // 100}
             request["nativeScroll"] = True
+            # the Rust desktop host does not ask for the layout as sections
+            request.pop("layoutSections", None)
             if scroll.get("layers"):
                 request["layers"] = True
         asked = None
@@ -713,6 +724,115 @@ def instruction_metrics(lib_path, recording, page, info, patterns, workdir):
         notrun["instructionsPerPresentationTurn"] = "the page needs no presentation turn"
     return metrics, notrun
 
+DEFAULT_CALLS_WATCH = ["lean_nat_big_mod", "lean_float_to_string"]
+
+
+def call_counts(dump_text, names):
+    """The calls of each function in `names` in a callgrind dump (the sum of the `calls=` lines
+    whose callee is that function; a name matches the function name exactly). Callgrind writes a
+    name once with its number (`cfn=(12) name`) and then the number alone (`cfn=(12)`); both are
+    read. Counts are of calls made by the collected code: with `--toggle-collect`, the calls inside
+    the engine call."""
+    ids = {}
+    counts = {name: 0 for name in names}
+    callee = None
+    for line in dump_text.splitlines():
+        if line.startswith(("fn=", "cfn=")):
+            key, _, rest = line.partition("=")
+            m = re.match(r"\((\d+)\)(?:\s+(.*))?$", rest)
+            if m:
+                if m.group(2):
+                    ids[m.group(1)] = m.group(2).strip()
+                name = ids.get(m.group(1))
+            else:
+                name = rest.strip()
+            callee = name if key == "cfn" else None
+        elif line.startswith("calls=") and callee is not None:
+            if callee in counts:
+                counts[callee] += int(line[6:].split()[0])
+            callee = None
+    return counts
+
+
+def layout_render_metrics(lib_path, recording, page, calls_watch, workdir, timeout=3600):
+    """`instructionsLayoutRender` and `calls.NAME` (pages with `layoutRender`): the engine call of
+    the first render call with a new layout at or after `layoutRender.fromMs`, on the calling
+    thread only. valgrind runs with `--collect-atstart=no --toggle-collect=web_document_compile*`;
+    the driver (tools/frame-budget/callgrind-layout-render.py) gates each render call from
+    `fromMs`, and the counters are zeroed before it and dumped after it. Returns (metrics, notrun,
+    detail); detail has the `animationTime` and `layoutWhy` of the measured call. The method of
+    section 9.21 of docs/designissues/2026-12-03-bubblepopview-frame-path.md: the counts are of
+    the calling thread only (no sound thread, no tile listing tasks)."""
+    names = ["instructionsLayoutRender"] + ["calls." + c for c in calls_watch]
+    if shutil.which("valgrind") is None or shutil.which("callgrind_control") is None:
+        return {}, {k: "valgrind (callgrind) is not installed" for k in names}, {}
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    lib_path = Path(lib_path).resolve()
+    rec_path = workdir / "recording.json"
+    rec_path.write_text(json.dumps(recording))
+    for old in list(workdir.glob("callgrind.out*")) + [workdir / x for x in ("ready", "go", "ran", "next", "done")]:
+        old.unlink(missing_ok=True)
+    driver = HERE / "frame-budget" / "callgrind-layout-render.py"
+    log = open(workdir / "run.log", "w")
+    proc = subprocess.Popen(
+        ["valgrind", "--tool=callgrind", "--collect-atstart=no", "--toggle-collect=web_document_compile*",
+         "--callgrind-out-file=%s" % (workdir / "callgrind.out"),
+         sys.executable, str(driver), str(lib_path), str(rec_path), str(page["layoutRender"]["fromMs"])],
+        cwd=workdir, stdout=log, stderr=subprocess.STDOUT,
+        env=dict(os.environ, FOAFNAUT_AUDIO_SINK=os.environ.get("FOAFNAUT_AUDIO_SINK", "null")))
+    deadline = time.time() + timeout
+    dumps = 0
+    last_kind = None
+    try:
+        while True:
+            while not (workdir / "ready").exists() and not (workdir / "done").exists():
+                if proc.poll() is not None or time.time() > deadline:
+                    raise RuntimeError("layout render job ended early; see %s" % (workdir / "run.log"))
+                time.sleep(0.2)
+            if not (workdir / "ready").exists():
+                break
+            pid = (workdir / "ready").read_text().strip()
+            (workdir / "ready").unlink()
+            if not pid.isdigit():
+                raise RuntimeError("layout render job: bad process id %r" % pid)
+            subprocess.run(["callgrind_control", "-z", pid], check=True, capture_output=True)
+            (workdir / "go").write_text("")
+            while not (workdir / "ran").exists():
+                if proc.poll() is not None or time.time() > deadline:
+                    raise RuntimeError("layout render job did not finish its call; see %s" % (workdir / "run.log"))
+                time.sleep(0.2)
+            last_kind = (workdir / "ran").read_text().strip()
+            (workdir / "ran").unlink()
+            subprocess.run(["callgrind_control", "-d", pid], check=True, capture_output=True)
+            dumps += 1
+            (workdir / "next").write_text("")
+        proc.wait(timeout=300)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        log.close()
+    if last_kind != "layout":
+        reason = "no render call with a new layout from %d ms" % page["layoutRender"]["fromMs"]
+        return {}, {k: reason for k in names}, {}
+    dump = workdir / ("callgrind.out.%d" % dumps)
+    if not dump.exists():
+        raise RuntimeError("callgrind wrote no dump %s" % dump)
+    text = dump.read_text(errors="replace")
+    m = re.search(r"^summary:\s*(\d+)", text, re.M) or re.search(r"^totals:\s*(\d+)", text, re.M)
+    metrics = {"instructionsLayoutRender": int(m.group(1)) if m else None}
+    for name, count in call_counts(text, calls_watch).items():
+        metrics["calls." + name] = count
+    # the time and the reason of the measured call (the JSON lines that the driver printed)
+    detail = {}
+    for line in (workdir / "run.log").read_text(errors="replace").splitlines():
+        if line.startswith("{"):
+            try:
+                detail.update(json.loads(line))
+            except ValueError:
+                pass
+    return metrics, {}, {k: detail.get(k) for k in ("animationTime", "layoutWhy")}
+
 
 # --------------------------------------------------------------------------------------------
 # Static counts (tools/lean-literal-parse-audit.py)
@@ -764,7 +884,7 @@ UNITS = (("hotShare.", "% of render call"), ("instructions", "instructions"),
          ("PresentationTurns", "turns"), ("Layouts", "layouts"), ("layoutsPer", "layouts"),
          ("layoutRenderCalls", "layout render calls"),
          ("literalParseSites", "sites"), ("coreConversions", "sites"),
-         ("floatLiterals", "sites"), ("layersAsked", "% of layers off"))
+         ("floatLiterals", "sites"), ("layersAsked", "% of layers off"), ("calls.", "calls"))
 
 
 def unit_of(metric):

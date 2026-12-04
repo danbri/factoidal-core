@@ -78,7 +78,8 @@ def sample(names):
         values[name] = i + 3
     values.update({"seconds": 1.004, "fps": 58.8, "frameMsMedian": 9.5, "cpuShare": 0.41,
                    "thermal": "fair", "lowPower": "false", "animated": 12, "shaderTest": "none",
-                   "gpuLoop": "false", "gpuPassOrderMs": 0.0, "frameLatency": 2})
+                   "gpuLoop": "false", "gpuPassOrderMs": 0.0, "frameLatency": 2, "preferredHz": 60,
+                   "frameTime": "target", "timeSteps": 0, "timeStepMsMin": 0, "timeStepMsMax": 0})
     return values
 
 
@@ -171,10 +172,11 @@ def main():
               str(fields.get("cpuMs")))
         check("new record: every numeric field of the format is summarised",
               set(fields) == set(n for n in names if n not in reader.STATE_FIELDS), str(sorted(fields)))
-        check("new record: thermal, lowPower, shaderTest and gpuLoop are counted",
+        check("new record: thermal, lowPower, shaderTest, gpuLoop and frameTime are counted",
               summary.get("states") == {"thermal": {"nominal": 1, "fair": 2},
                                         "lowPower": {"false": 2, "true": 1},
-                                        "shaderTest": {"none": 3}, "gpuLoop": {"false": 3}},
+                                        "shaderTest": {"none": 3}, "gpuLoop": {"false": 3},
+                                        "frameTime": {"target": 3}},
               str(summary.get("states")))
         check("new record: both idle lines are listed",
               [list(x)[0] for x in summary.get("idle", [])] == ["bubblepopIdle", "bubblepopIdleEnded"],
@@ -393,6 +395,111 @@ def main():
         check("--compare: frameLatency 1 against 2, ratio 2",
               close(rows.get("frameLatency", {}), {"median": 1, "otherMedian": 2, "ratio": 2.0}),
               str(rows.get("frameLatency")))
+
+        # preferredHz (launch argument -BubblePopDisplayHz) and the rate summary: served frames are
+        # compared with the ticks that the display gave, never with a fixed 60.
+        check("preferredHz follows displayHz in the record",
+              names[names.index("displayHz") + 1:names.index("displayHz") + 2] == ["preferredHz"]
+              if "displayHz" in names else False, str(names))
+        hz90 = write(tmp, "hz90.log", series([{"gpuPassSamples": 0, "preferredHz": 90, "ticks": 90,
+                                               "seconds": 1.0, "bubblepopFrames": 80,
+                                               "compositeSameFrames": 5}] * 4))
+        rc, out, err = run([hz90, "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        rate = summary.get("rate", {})
+        check("rate: ticks/s 90, served/s 85 (frames + compositeSame), served/tick 85/90",
+              close(rate, {"ticksPerSecond": 90.0, "servedPerSecond": 85.0,
+                           "servedPerTick": 85.0 / 90.0, "seconds": 4.0, "ticks": 360, "served": 340}),
+              str(rate))
+        check("preferredHz is listed and summarised as a number",
+              summary.get("preferredHzs") == [90]
+              and summary.get("fields", {}).get("preferredHz", {}).get("median") == 90,
+              str(summary.get("preferredHzs")))
+        rc, out, err = run([hz90])
+        check("text output prints the rate line",
+              rc == 0 and "rate: preferredHz 90, ticks/s 90, served/s 85, served/tick 0.944" in out,
+              out[-600:])
+        hz120 = write(tmp, "hz120.log", series([{"gpuPassSamples": 0, "preferredHz": 120,
+                                                 "ticks": 120, "seconds": 1.0,
+                                                 "bubblepopFrames": 120}] * 3))
+        rc, out, err = run([hz120, "--json"])
+        rate = (json.loads(out)["summary"] if rc == 0 else {}).get("rate", {})
+        check("120 ticks and 120 frames in 1 s: served/tick 1, not 2 (no fixed 60)",
+              close(rate, {"servedPerTick": 1.0, "ticksPerSecond": 120.0}),
+              str(rate))
+        rc, out, err = run([lat2, "--compare", hz90])
+        check("--compare warns when the records differ in preferredHz",
+              rc == 0 and "warning: the records differ in preferredHz: 60 against 90" in out, out[:600])
+        rc, out, err = run([old_path, "--compare", lat2])
+        check("--compare: a record without preferredHz counts as 60",
+              rc == 0 and "differ in preferredHz" not in out, out[:600])
+        phone = os.path.join(os.path.dirname(READER), "perf", "phone-records.py")
+        r = subprocess.run([sys.executable, phone, hz90], capture_output=True, text=True)
+        check("phone-records.py prints ticks/s, served/tick and preferredHz",
+              r.returncode == 0 and "ticks/s 90.0  served/tick 0.94  preferredHz 90" in r.stdout,
+              r.stdout[:600] + r.stderr[-300:])
+
+        # Frame time fields (launch argument -BubblePopFrameTime): steps of the animation time.
+        check("the frame time fields follow preferredHz, in order",
+              names[names.index("preferredHz") + 1:names.index("preferredHz") + 7] ==
+              ["tickIntervalMs", "callbackLateMsMax", "timeStepMsMin", "timeStepMsMax", "timeSteps",
+               "frameTime"] if "preferredHz" in names else False, str(names))
+        uneven = write(tmp, "uneven.log", series([
+            {"gpuPassSamples": 0, "frameTime": "callback", "timeSteps": 58, "timeStepMsMin": 14,
+             "timeStepMsMax": 21, "callbackLateMsMax": 6.4, "tickIntervalMs": 16.7},
+            {"gpuPassSamples": 0, "frameTime": "callback", "timeSteps": 59, "timeStepMsMin": 16,
+             "timeStepMsMax": 17, "callbackLateMsMax": 1.2, "tickIntervalMs": 16.7},
+            {"gpuPassSamples": 0, "frameTime": "callback", "timeSteps": 1, "timeStepMsMin": 40,
+             "timeStepMsMax": 40, "callbackLateMsMax": 0.5, "tickIntervalMs": 16.7},
+            {"gpuPassSamples": 0, "frameTime": "callback", "timeSteps": 60, "timeStepMsMin": 15,
+             "timeStepMsMax": 18, "callbackLateMsMax": 2.0, "tickIntervalMs": 16.7}]))
+        rc, out, err = run([uneven, "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        steps = summary.get("steps", {})
+        check("steps: 2 of 3 seconds uneven (a record with 1 step is not counted), spread max 7",
+              close(steps, {"seconds": 3, "uneven": 2, "share": 2 / 3, "spreadMax": 7,
+                            "callbackLateMsMax": 6.4}), str(steps))
+        check("frameTime is counted as a state",
+              summary.get("states", {}).get("frameTime") == {"callback": 4},
+              str(summary.get("states", {}).get("frameTime")))
+        check("a spread of exactly 1 ms is even; above 2 ms is uneven",
+              not (17 - 16 > reader.UNEVEN_STEP_MS) and (18 - 15 > reader.UNEVEN_STEP_MS))
+        rc, out, err = run([uneven])
+        check("text output prints the steps line",
+              rc == 0 and "steps: 2 of 3 seconds with (max - min) step above 2 ms (share 0.667);"
+              " largest (max - min) 7 ms; callbackLateMsMax 6.4 ms" in out, out[-700:])
+        rc, out, err = run([old_path, "--json"])
+        steps = (json.loads(out)["summary"] if rc == 0 else {}).get("steps", {})
+        check("a record without the frame time fields: no steps counted",
+              steps.get("seconds") == 0 and steps.get("share") is None, str(steps))
+        r = subprocess.run([sys.executable, phone, uneven], capture_output=True, text=True)
+        check("phone-records.py prints the steps for each part",
+              r.returncode == 0 and "uneven 2 of 3 s  spreadMax 7  callbackLateMsMax 6.4"
+              "  tickIntervalMs 16.7  frameTime callback" in r.stdout, r.stdout[:900] + r.stderr[-300:])
+        r = subprocess.run([sys.executable, phone, old_path], capture_output=True, text=True)
+        check("phone-records.py: no steps line for a record without the fields",
+              r.returncode == 0 and "steps of the animation time" not in r.stdout, r.stdout[:600])
+
+        # The start line (BubblePopStartup.h): kept as the summary's `start` and printed.
+        start_line = ('{"bubblepopStart":{"beforeMain":350.0,"mainToPageRead":150.0,"pageReadToView":20.0,'
+                      '"audioSession":80.0,"engineStart":100.0,"toFirstDraw":200.0,"sessionStart":100.0,'
+                      '"firstTurn":400.0,"toRenderCall":50.0,"renderCall":300.0,"toPresented":null,'
+                      '"totalMs":1750.0,"totalFrom":"process","firstRender":{"engine":40.5,"submit":6.25},'
+                      '"missing":["presented"]}}')
+        started = write(tmp, "start.log", ["2026-12-04 BubblePopView[1] " + start_line] +
+                        series([{"gpuPassSamples": 0}] * 3))
+        rc, out, err = run([started, "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        check("start line: kept as `start`, not in the idle lines",
+              (summary.get("start") or {}).get("firstTurn") == 400.0
+              and not any("bubblepopStart" in x for x in summary.get("idle", [])), str(summary.get("start")))
+        rc, out, err = run([started])
+        check("start line: text output",
+              rc == 0 and "start: beforeMain 350, mainToPageRead 150," in out
+              and "toPresented -; total 1750 ms from process; missing presented" in out
+              and "start: first render engine 40.5, submit 6.25" in out, out[-900:])
+        rc, out, err = run([lat2, "--json"])
+        check("no start line: start is None", rc == 0 and json.loads(out)["summary"].get("start") is None)
 
         # Fields that only some records have: frameClass (counts added), the sound fields.
         extra = [{"gpuPassSamples": 0, "frameClass": {"layout": 1, "paint": 59}, "audioState": "running",

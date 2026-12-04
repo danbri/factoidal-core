@@ -1,0 +1,21 @@
+{
+  "about": "Budgets of tools/ios/perf/raster-gate.py (section 13.9 of docs/designissues/2026-12-03-gpu-compositor-layers.md). Each page is a page of tools/ios/layers-gate-pages.json. Runs: raster-seconds.py, scale 3, 16 ms steps, --in-flight 1, no GPU. allocatedPeakMB is 10^6 bytes. The rest rule (no raster in a second at rest after a second at rest) applies to every page and has no budget. steadyFrom is read from the page source; allocatedPeakMB is the value measured on the build 12 library (wip/ios-build-12 675643e26), rounded up, and is fitted to that one library and page.",
+  "pages": {
+    "ident-sound": {
+      "seconds": 30, "steadyFrom": 20, "steadyRastersPerSecond": 0, "allocatedPeakMB": 320,
+      "why": "steadyFrom: the last finite animations of the page (camA, camB, stageA, stageB and the other 20s animations) end at 20 s; after that only boil, nict and idlehop run, and they change no raster. allocatedPeakMB: build 12 measured 310.2 (held 216.2) at 13.2 s, the camB zoom-out; with section 13.8 it is 257.6 (held 163.6). Fitted to this page."
+    },
+    "ident-cut-paper": {
+      "seconds": 30, "steadyFrom": 23, "steadyRastersPerSecond": 0, "allocatedPeakMB": 320,
+      "why": "steadyFrom: the last finite animation is hint (1 s from 22 s), so it ends at 23 s. allocatedPeakMB: build 12 measured 317.7 (held 211.0) at 13.2 s; with section 13.8 it is 260.9 (held 154.2). Fitted to this page."
+    },
+    "finite-animation": {
+      "seconds": 6, "allocatedPeakMB": 14,
+      "why": "CSS animations that end before 3 s; from 3 s every frame is at rest, so the rest rule checks it. allocatedPeakMB: build 12 measured 13.1. Fitted to this page."
+    },
+    "paint-write-reads": {
+      "seconds": 8, "allocatedPeakMB": 1,
+      "why": "an HTML page whose CSS transition of transform makes 3 layers. allocatedPeakMB: build 12 measured 0.6. Fitted to this page."
+    }
+  }
+}

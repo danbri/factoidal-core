@@ -3,6 +3,9 @@
 #import "BubblePopTrace.h"
 #import "BubblePopMemory.h"
 #import "BubblePopThreads.h"
+#import "BubblePopDisplay.h"
+#import "BubblePopFrameTime.h"
+#import "BubblePopStartup.h"
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/QuartzCore.h>
 #import <Metal/Metal.h>
@@ -11,6 +14,8 @@
 #import <stdio.h>
 #import <stdlib.h>
 #import <sys/resource.h>
+#import <sys/sysctl.h>
+#import <sys/time.h>
 #import <mach/mach.h>
 #import <ifaddrs.h>
 #import <arpa/inet.h>
@@ -90,11 +95,50 @@ static const NSUInteger kBubblePopStepsPerMs = 7000;
 static const double kSlowTurnMs = 100.0;
 
 // Display rate of the frame loop (CADisplayLink preferredFrameRateRange, in Hz). The owner's target
-// is 60 to 90 Hz, and heat and battery matter, so the preferred rate is 60. A rate above 60 on a
-// ProMotion iPhone also needs CADisableMinimumFrameDurationOnPhone in Info.plist.
+// is 60 to 90 Hz, and heat and battery matter, so the preferred rate is 60 by default. The launch
+// argument -BubblePopDisplayHz 60, 80, 90 or 120 sets the preferred rate for animation (any other
+// value is refused and 60 is used; BubblePopDisplay.h). Console line at start:
+// {"bubblepopDisplayHz":{"requested":r,"used":N}} (requested 0: no argument; "refused":true when the
+// value is not allowed). A rate above 60 on a ProMotion iPhone also needs
+// CADisableMinimumFrameDurationOnPhone in Info.plist.
 static const float kDisplayMinimumHz = 30;
 static const float kDisplayMaximumHz = 120;
-static const float kDisplayPreferredHz = 60;
+static NSString *const kDisplayHzKey = @"BubblePopDisplayHz";
+
+// The animation time of a frame (BubblePopFrameTime.h): the launch argument -BubblePopFrameTime
+// target (default: the display link's targetTimestamp, rounded to whole ms) or callback (the time
+// when the callback runs, truncated: the rule up to build 13, for comparison runs). Another value
+// is refused and target is used. Console line at start:
+// {"bubblepopFrameTime":{"requested":"..","used":"target|callback"}} ("refused":true for a refused
+// value). One origin, taken once at the first presented frame (_frameOrigin, CACurrentMediaTime):
+// the frame time, the script turn time and the GPU loop start are all elapsed ms from it. Script
+// turns keep the callback rule in both modes (the sound run stamps its reports with the script
+// clock); the frame time is at most one tick after it.
+static NSString *const kFrameTimeKey = @"BubblePopFrameTime";
+
+// The start line {"bubblepopStart":{...}} (BubblePopStartup.h): marks on the CACurrentMediaTime
+// clock, set once each. Probe.m sets main and pageRead.
+double BubblePopStartupMarks[kStartupMarks];
+
+void BubblePopStartupMark(int which) {
+    if (which >= 0 && which < kStartupMarks && !(BubblePopStartupMarks[which] > 0))
+        BubblePopStartupMarks[which] = CACurrentMediaTime();
+}
+
+/// The process start on the CACurrentMediaTime clock, from the kernel (sysctl KERN_PROC_PID,
+/// p_starttime, wall clock) and one pair of readings; 0 when the kernel does not give it.
+static double processStartMedia(void) {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
+    struct kinfo_proc info;
+    size_t size = sizeof info;
+    memset(&info, 0, sizeof info);
+    if (sysctl(mib, 4, &info, &size, NULL, 0) != 0 || size == 0) return 0;
+    struct timeval start = info.kp_proc.p_starttime, now;
+    gettimeofday(&now, NULL);
+    double media = CACurrentMediaTime();
+    return BubblePopStartupProcessMedia(start.tv_sec + start.tv_usec / 1e6, now.tv_sec + now.tv_usec / 1e6,
+        media);
+}
 
 // bpk_view_timing gives kSplitStages stage times in milliseconds, then two byte counts, then the
 // GPU time of the render pass, then four counts of the GPU pass timer, then the three reasons of
@@ -355,6 +399,31 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     double _layerTexturePeak;
     // The fallback reason counts at the start of the record period.
     NSDictionary<NSString *, NSNumber *> *_layerReasonsBase;
+    // The preferred display rate for animation in Hz (kDisplayHzKey, readDisplayHz).
+    int _displayHz;
+    // The start line (BubblePopStartup.h): the first render's stages, and whether it was printed.
+    double _startSplit[kStartupSplit];
+    BOOL _haveStartSplit;
+    BOOL _startPrinted;
+    // The frame time rule (kFrameTimeKey) and its one origin (0: no frame presented yet).
+    int _frameTimeMode;
+    CFTimeInterval _frameOrigin;
+    // The last display link tick: timestamp and targetTimestamp (0: no tick yet).
+    CFTimeInterval _tickTimestamp;
+    CFTimeInterval _tickTarget;
+    // The last frame time and the last script turn time (floors: time never goes back).
+    uint64_t _lastFrameTimeMs;
+    uint64_t _lastTurnTimeMs;
+    // The frame time of the last frame that the engine made (result 1), and whether there is one.
+    uint64_t _lastMadeTimeMs;
+    BOOL _haveMadeTime;
+    // Record period: steps of the frame time between made frames (count, smallest, largest), the
+    // largest callback delay after the tick's timestamp (ms), and the last tick interval (ms).
+    int _statSteps;
+    uint64_t _statStepMin;
+    uint64_t _statStepMax;
+    double _statLateMax;
+    double _tickIntervalMs;
 }
 
 /// The page's audio goes to the engine's CoreAudio sink (formal/lean4/ffi/audio_sink.c, the
@@ -387,11 +456,13 @@ static void prepareAudio(void) {
 - (instancetype)initWithDocument:(NSString *)document {
     self = [super initWithFrame:CGRectZero];
     if (self) {
+        BubblePopStartupMark(kStartupViewCreate);
         static dispatch_once_t audioOnce;
         dispatch_once(&audioOnce, ^{
             lean_internal_set_thread_stack_size((size_t)64 << 20);
             prepareAudio();
         });
+        BubblePopStartupMark(kStartupAudioReady);
         self.multipleTouchEnabled = NO;
         _host = bpk_view_create();
         if (!_host) return nil;
@@ -402,6 +473,8 @@ static void prepareAudio(void) {
             bpk_view_set_frame_latency(_host, (uint32_t)_frameLatencyRequested);
         [self readLayers];
         [self readAnimationScale];
+        [self readDisplayHz];
+        [self readFrameTime];
         _frameStats = [NSUserDefaults.standardUserDefaults integerForKey:kFrameStatsKey] == 1;
         _statFrameClass = [NSMutableDictionary dictionary];
         [self readTouchScript];
@@ -416,6 +489,7 @@ static void prepareAudio(void) {
         metal.pixelFormat = MTLPixelFormatBGRA8Unorm;
         metal.framebufferOnly = YES;
         metal.opaque = YES;
+        BubblePopStartupMark(kStartupEngineReady);
     }
     return self;
 }
@@ -997,6 +1071,7 @@ static void printLine(NSDictionary *fields) {
         if ([start[@"commands"] isKindOfClass:NSArray.class]) _commands = start[@"commands"];
         if ([start[@"clock"] isKindOfClass:NSNumber.class]) _scriptClock = [start[@"clock"] unsignedLongLongValue];
         _scriptInitialClock = _scriptClock;
+        BubblePopStartupMark(kStartupSessionStarted);
     }
     uint64_t elapsed = time > UINT64_MAX - _scriptInitialClock
         ? UINT64_MAX : time + _scriptInitialClock;
@@ -1036,6 +1111,7 @@ static void printLine(NSDictionary *fields) {
         if (line) fprintf(stderr, "%s\n", line.UTF8String);
     }
     [self takeTurn:turn full:full];
+    BubblePopStartupMark(kStartupFirstTurnDone);
 }
 
 /// Reads the launch argument kAnimationScaleKey: 0 (rule off), 1, 2 or 3; absent or another value:
@@ -1055,6 +1131,59 @@ static void printLine(NSDictionary *fields) {
             (long)requested, (long)used, valid ? "" : ",\"ignored\":true",
             value ? "" : (_layers ? ",\"why\":\"default with layers: full resolution\"" : ",\"why\":\"default\""));
     }
+}
+
+/// Reads the launch argument kDisplayHzKey (BubblePopDisplayHzUsed in BubblePopDisplay.h) and sets
+/// _displayHz. One console line: the requested and used rate, with "refused":true when the value is
+/// not 60, 80, 90 or 120 (then the default is used).
+- (void)readDisplayHz {
+    id value = [NSUserDefaults.standardUserDefaults objectForKey:kDisplayHzKey];
+    long requested = value ? (long)[NSUserDefaults.standardUserDefaults integerForKey:kDisplayHzKey] : 0;
+    int refused = 0;
+    _displayHz = BubblePopDisplayHzUsed(requested, value != nil, &refused);
+    fprintf(stderr, "{\"bubblepopDisplayHz\":{\"requested\":%ld,\"used\":%d%s}}\n",
+        requested, _displayHz, refused ? ",\"refused\":true,\"allowed\":[60,80,90,120]" : "");
+}
+
+/// Reads the launch argument kFrameTimeKey (BubblePopFrameTimeMode in BubblePopFrameTime.h) and
+/// sets _frameTimeMode. One console line: the requested and used rule.
+- (void)readFrameTime {
+    id value = [NSUserDefaults.standardUserDefaults objectForKey:kFrameTimeKey];
+    NSString *text = [value isKindOfClass:NSString.class] ? value : (value ? [value description] : nil);
+    int refused = 0;
+    _frameTimeMode = BubblePopFrameTimeMode(text.UTF8String, &refused);
+    NSMutableDictionary *line = [@{@"requested": text ?: @"",
+        @"used": @(BubblePopFrameTimeName(_frameTimeMode))} mutableCopy];
+    if (refused) { line[@"refused"] = @YES; line[@"allowed"] = @[@"target", @"callback"]; }
+    NSString *text2 = jsonString(@{@"bubblepopFrameTime": line});
+    if (text2) fprintf(stderr, "%s\n", text2.UTF8String);
+}
+
+/// Elapsed ms from the one origin to now, by the callback rule (truncated): the time of script
+/// turns and of the GPU loop start in both modes. Never goes back.
+- (uint64_t)turnTimeMs {
+    _lastTurnTimeMs = BubblePopFrameTimeMs(kBubblePopFrameTimeCallback, _frameOrigin,
+        CACurrentMediaTime(), 0, _lastTurnTimeMs);
+    return _lastTurnTimeMs;
+}
+
+/// The animation time of this frame by _frameTimeMode (BubblePopFrameTimeMs): the last tick's
+/// targetTimestamp (target) or now (callback), as elapsed ms from the one origin.
+- (uint64_t)frameTimeMs {
+    _lastFrameTimeMs = BubblePopFrameTimeMs(_frameTimeMode, _frameOrigin, CACurrentMediaTime(),
+        _tickTarget, _lastFrameTimeMs);
+    return _lastFrameTimeMs;
+}
+
+/// Prints the start line once (BubblePopStartup.h), with the process start from the kernel.
+- (void)printStartLine {
+    if (_startPrinted) return;
+    _startPrinted = YES;
+    if (!(BubblePopStartupMarks[kStartupProcess] > 0))
+        BubblePopStartupMarks[kStartupProcess] = processStartMedia();
+    char line[1536];
+    int n = BubblePopStartupLine(BubblePopStartupMarks, _haveStartSplit ? _startSplit : NULL, line, sizeof line);
+    if (n > 0 && (size_t)n < sizeof line) fprintf(stderr, "%s\n", line);
 }
 
 /// The launch argument BubblePopRenderScale when it is 1, 2 or 3 (a fixed test scale), else 0.
@@ -1092,6 +1221,7 @@ static void printLine(NSDictionary *fields) {
 - (void)drawFrame {
     CGSize bounds = self.bounds.size;
     if (!_host || !self.window || bounds.width < 1 || bounds.height < 1) return;
+    BubblePopStartupMark(kStartupFirstDraw);
     CGFloat scale = [self renderScale];
     _lastScale = scale;
     self.contentScaleFactor = scale;
@@ -1100,7 +1230,7 @@ static void printLine(NSDictionary *fields) {
     uint32_t width = (uint32_t)ceil(bounds.width * scale);
     uint32_t height = (uint32_t)ceil(bounds.height * scale);
     uint32_t zoomUnit = (uint32_t)lround(scale * 100.0);
-    [self startGpuLoopIfDueAt:bpk_view_elapsed(_host)];
+    [self startGpuLoopIfDueAt:[self turnTimeMs]];
     if (_gpuLoop) {
         // The drawable keeps the size of the last scene: the surface is configured for it.
         [self drawGpuLoopFrameWidth:_lastWidth height:_lastHeight];
@@ -1124,9 +1254,13 @@ static void printLine(NSDictionary *fields) {
     }
     metal.drawableSize = CGSizeMake(width, height);
     _turnThisTick = NO;
-    uint64_t time = bpk_view_elapsed(_host);
+    // Script turns: the callback rule. The frame (animationTime, timelineMs): _frameTimeMode.
+    // Both are read before the turn: in callback mode they are equal, the rule up to build 13; in
+    // target mode a long turn does not change the frame time.
+    uint64_t turnTime = [self turnTimeMs];
+    uint64_t time = [self frameTimeMs];
     CFTimeInterval frameStart = CACurrentMediaTime();
-    [self updatePresentationAt:time width:width height:height zoomUnit:zoomUnit];
+    [self updatePresentationAt:turnTime width:width height:height zoomUnit:zoomUnit];
     CFTimeInterval presented = CACurrentMediaTime();
     // No work when nothing changes: the last render call presented its frame and said that nothing
     // animates natively, and no turn, touch, layout or size change has come since. The tick makes
@@ -1138,7 +1272,11 @@ static void printLine(NSDictionary *fields) {
         [self flushRecordAt:presented width:width height:height];
         return;
     }
-    NSMutableDictionary *request = [@{@"cpu": @NO, @"nativeAnimation": @YES,
+    // layoutSections: the boxes, glyph runs and links come as two binary sections, not as decimal
+    // text that this host does not read (issue 1395: 1,345 M of 2,795 M instructions of a layout
+    // render of long-text.html). The fixed fields here, in tools/ios/replay-frame-loop.py and in
+    // tools/frame_budget_lib.py are the same: tools/ios/test_render_request.py.
+    NSMutableDictionary *request = [@{@"cpu": @NO, @"nativeAnimation": @YES, @"layoutSections": @YES,
         @"animationTime": @(time), @"checks": @NO, @"zoomUnit": @(zoomUnit)} mutableCopy];
     if (_animated) request[@"animated"] = _animated;
     if (_commands) request[@"commands"] = _commands;
@@ -1159,6 +1297,7 @@ static void printLine(NSDictionary *fields) {
     [self sendDeviceState];
     uint8_t nativeAnimation = 0;
     CFTimeInterval renderStart = CACurrentMediaTime();
+    BubblePopStartupMark(kStartupRenderCall);
     int32_t result = bpk_view_render(_host, (__bridge void *)metal, _document.UTF8String,
         encoded.UTF8String, width, height, &nativeAnimation);
     double renderMs = (CACurrentMediaTime() - renderStart) * 1000.0;
@@ -1173,7 +1312,27 @@ static void printLine(NSDictionary *fields) {
         [self recordFrameFrom:frameStart presented:presented width:width height:height];
     }
     if (rendered) _reportedRenderError = nil;
-    if (shown) bpk_view_presented(_host);
+    if (shown && !(BubblePopStartupMarks[kStartupSubmitted] > 0)) {
+        BubblePopStartupMark(kStartupSubmitted);
+        double split[kSplitValues] = {0};
+        uint32_t written = bpk_view_timing(_host, split, kSplitValues);
+        for (int i = 0; i < kStartupSplit; i++) _startSplit[i] = (uint32_t)i < written ? split[i] : 0;
+        _haveStartSplit = written >= kStartupSplit;
+    }
+    if (shown) {
+        bpk_view_presented(_host);
+        // The one origin of all host times, taken once (BubblePopFrameTime.h).
+        if (!(_frameOrigin > 0)) _frameOrigin = CACurrentMediaTime();
+        // The step of the animation time from the last frame that the engine made.
+        if (_haveMadeTime) {
+            uint64_t step = time - _lastMadeTimeMs;
+            if (_statSteps == 0 || step < _statStepMin) _statStepMin = step;
+            if (_statSteps == 0 || step > _statStepMax) _statStepMax = step;
+            _statSteps++;
+        }
+        _lastMadeTimeMs = time;
+        _haveMadeTime = YES;
+    }
     if (_trace) {
         CFTimeInterval end = CACurrentMediaTime();
         NSString *line = jsonString(BubblePopFrameTraceRecord((end - _wallStart) * 1000.0, _traceFrame++,
@@ -1212,7 +1371,7 @@ static void printLine(NSDictionary *fields) {
         [self endIdle];
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayFrame:)];
         _displayLink.preferredFrameRateRange =
-            CAFrameRateRangeMake(kDisplayMinimumHz, kDisplayMaximumHz, kDisplayPreferredHz);
+            CAFrameRateRangeMake(kDisplayMinimumHz, kDisplayMaximumHz, (float)_displayHz);
         _lastTickTimestamp = 0;
         [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     } else if (!animating) {
@@ -1220,6 +1379,8 @@ static void printLine(NSDictionary *fields) {
         _displayLink = nil;
         [self beginIdle];
     }
+    // No display link runs after the first frame: print the start line now, with no presented mark.
+    if (!_displayLink && BubblePopStartupMarks[kStartupSubmitted] > 0) [self printStartLine];
 }
 
 /// Reads bpk_view_layer_stats after a render call (kLayersKey) and keeps the largest op count of
@@ -1450,6 +1611,10 @@ static double median(double *values, int count) {
     _statSkipped = 0;
     for (int i = 0; i < kSplitStages; i++) _statSplitMs[i] = 0;
     _statTickCount = 0;
+    _statSteps = 0;
+    _statStepMin = 0;
+    _statStepMax = 0;
+    _statLateMax = 0;
     [_statFrameClass removeAllObjects];
     if (_layers) {
         memcpy(_layerBase, _layerNow, sizeof _layerBase);
@@ -1499,7 +1664,8 @@ static double median(double *values, int count) {
 ///  "encodeMsMean":..,"submitMsMean":..,"presentMsMean":..,"dataBytes":d,"tileBytes":b,
 ///  "gpuPassMs":g,"gpuPassChosen":..,"gpuPassSamples":..,"gpuPassRejects":..,"gpuPassMapFailures":..,
 ///  "gpuPassRejectZero":..,"gpuPassRejectMax":..,"gpuPassRejectOrder":..,
-///  "tickMsMedian":i,"displayHz":z,"cpuMs":c,"cpuShare":q,"thermal":"..","lowPower":l,"scale":x,
+///  "tickMsMedian":i,"displayHz":z,"preferredHz":p,"tickIntervalMs":v,
+///  "callbackLateMsMax":k,"timeStepMsMin":a,"timeStepMsMax":b,"timeSteps":n,"frameTime":"..","cpuMs":c,"cpuShare":q,"thermal":"..","lowPower":l,"scale":x,
 ///  "shaderTest":"..","gpuLoop":l,"gpuPassOrderMs":o,"frameLatency":n}.
 /// - bubblepopFrames: render calls with a frame time in the period (at most 512). seconds: length
 ///   of the period. fps: bubblepopFrames / seconds.
@@ -1522,7 +1688,15 @@ static double median(double *values, int count) {
 ///   by reason (gpu::PassReject): a word all bits set (MTLCounterErrorValue; checked first), a
 ///   word 0, end before begin. Their sum is gpuPassRejects.
 /// - tickMsMedian (ms): median interval between successive display link timestamps.
-///   displayHz: maximumFramesPerSecond of the screen.
+///   displayHz: maximumFramesPerSecond of the screen. preferredHz: the preferred rate that the
+///   display link asks for (kDisplayHzKey, default 60; kDisplayMaximumHz in the GPU loop). The
+///   display may give fewer ticks: compare frames with `ticks`, not with preferredHz.
+/// - tickIntervalMs (ms): targetTimestamp minus timestamp of the last display link tick (16.7,
+///   11.1 or 8.3). callbackLateMsMax (ms): largest delay of a callback after its tick's
+///   timestamp in the period. timeStepMsMin, timeStepMsMax (ms): smallest and largest step of the
+///   animation time between two consecutive frames that the engine made (result 1; compositeSame
+///   and skipped ticks do not count); timeSteps: the number of such steps (0: both are 0).
+///   frameTime: the frame time rule, "target" or "callback" (kFrameTimeKey).
 /// - cpuMs (ms): CPU time of the process in the period (getrusage, user plus system).
 ///   cpuShare: cpuMs / (seconds * 1000); above 1 when more than one core works.
 /// - thermal: NSProcessInfo thermalState (nominal, fair, serious, critical). lowPower: Low Power
@@ -1602,7 +1776,9 @@ static double median(double *values, int count) {
         "\"dataBytes\":%.0f,\"tileBytes\":%.0f,\"gpuPassMs\":%.3f,\"gpuPassChosen\":%.0f,"
         "\"gpuPassSamples\":%.0f,\"gpuPassRejects\":%.0f,\"gpuPassMapFailures\":%.0f,"
         "\"gpuPassRejectZero\":%.0f,\"gpuPassRejectMax\":%.0f,\"gpuPassRejectOrder\":%.0f,"
-        "\"tickMsMedian\":%.2f,\"displayHz\":%ld,"
+        "\"tickMsMedian\":%.2f,\"displayHz\":%ld,\"preferredHz\":%d,"
+        "\"tickIntervalMs\":%.1f,\"callbackLateMsMax\":%.1f,\"timeStepMsMin\":%d,"
+        "\"timeStepMsMax\":%d,\"timeSteps\":%d,\"frameTime\":\"%s\","
         "\"cpuMs\":%.1f,\"cpuShare\":%.2f,\"thermal\":\"%s\",\"lowPower\":%s,\"scale\":%.2f,"
         "\"shaderTest\":\"%s\",\"gpuLoop\":%s,\"gpuPassOrderMs\":%.3f,\"frameLatency\":%u%s}\n",
         _statCount, seconds, _statCount / seconds, frameMedian, frameMax,
@@ -1613,6 +1789,9 @@ static double median(double *values, int count) {
         _statGpuCounts[2], _statGpuCounts[3], _statGpuRejects[0], _statGpuRejects[1],
         _statGpuRejects[2], tickMedian,
         (long)self.window.screen.maximumFramesPerSecond,
+        _gpuLoop ? (int)kDisplayMaximumHz : _displayHz,
+        _tickIntervalMs, _statLateMax, (int)_statStepMin, (int)_statStepMax, _statSteps,
+        BubblePopFrameTimeName(_frameTimeMode),
         cpuMs, cpuMs / (seconds * 1000.0), thermalName(),
         [NSProcessInfo.processInfo isLowPowerModeEnabled] ? "true" : "false", _lastScale,
         _shaderTestState == 1 ? _shaderTest.UTF8String : "none",
@@ -1678,7 +1857,20 @@ static double median(double *values, int count) {
 }
 
 - (void)displayFrame:(CADisplayLink *)link {
-    [self beginPeriodIfNeededAt:CACurrentMediaTime()];
+    CFTimeInterval callbackStart = CACurrentMediaTime();
+    [self beginPeriodIfNeededAt:callbackStart];
+    _tickTimestamp = link.timestamp;
+    _tickTarget = link.targetTimestamp;
+    _tickIntervalMs = (link.targetTimestamp - link.timestamp) * 1000.0;
+    double late = (callbackStart - link.timestamp) * 1000.0;
+    // The start line: the first tick at or after the first submit is the earliest time at which
+    // that frame can be on the display.
+    if (!_startPrinted && BubblePopStartupMarks[kStartupSubmitted] > 0 &&
+        link.timestamp >= BubblePopStartupMarks[kStartupSubmitted]) {
+        BubblePopStartupMarks[kStartupPresented] = link.timestamp;
+        [self printStartLine];
+    }
+    if (late > _statLateMax) _statLateMax = late;
     _statTicks++;
     if (_lastTickTimestamp > 0 && _statTickCount < 512)
         _statTickMs[_statTickCount++] = (link.timestamp - _lastTickTimestamp) * 1000.0;

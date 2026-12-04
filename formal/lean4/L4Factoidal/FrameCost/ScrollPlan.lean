@@ -105,40 +105,30 @@ def distance (b : Band) (view scroll : Nat) : Nat :=
 def nearest (b : Band) (view scroll : Nat) : Nat :=
   if scroll < b.top then b.top else min scroll (b.top + b.height - view)
 
-/-- Bands with their indices from `n`. -/
-def indexedFrom : Nat → List Band → List (Nat × Band)
-  | _, [] => []
-  | n, b :: rest => (n, b) :: indexedFrom (n+1) rest
-
-/-- Held bands with their indices. -/
-def indexed (held : List Band) : List (Nat × Band) := indexedFrom 0 held
-
-theorem mem_indexedFrom (n k : Nat) (b : Band) (held : List Band) (h : (k, b) ∈ indexedFrom n held) :
-    n ≤ k ∧ held[k-n]? = some b := by
-  induction held generalizing n with
-  | nil => simp [indexedFrom] at h
-  | cons c rest ih =>
-    simp only [indexedFrom, List.mem_cons, Prod.mk.injEq] at h
-    rcases h with ⟨rfl, rfl⟩ | h
-    · simp
-    · obtain ⟨le, get⟩ := ih (n+1) h
-      refine ⟨by omega, ?_⟩
-      rw [show k - n = (k - (n+1)) + 1 by omega]
-      simpa using get
+/-- Held bands with their indices. `List.zipIdx` and `List.map` run as loops: one stack frame for
+any number of bands. -/
+def indexed (held : List Band) : List (Nat × Band) := held.zipIdx.map fun p => (p.2, p.1)
 
 theorem mem_indexed (k : Nat) (b : Band) (held : List Band) (h : (k, b) ∈ indexed held) :
     held[k]? = some b := by
-  simpa using (mem_indexedFrom 0 k b held h).2
+  simp only [indexed, List.mem_map, Prod.mk.injEq] at h
+  obtain ⟨p, mem, rfl, rfl⟩ := h
+  exact List.mem_zipIdx_iff_getElem?.mp mem
 
 def usable (i : Input) (b : Band) : Bool := view_le b i.view && b.height ≤ i.limits.maxRows
 where view_le (b : Band) (view : Nat) : Bool := view ≤ b.height
 
-/-- The first of `xs` with the least `key`. -/
-def least {α : Type} (key : α → Nat) : List α → Option α
-  | [] => none
-  | x :: rest => match least key rest with
-    | some y => if key y < key x then some y else some x
+/-- The first of `xs` with the least `key`. A left fold: one stack frame for any length. A later
+item replaces the best one only when its key is less, so the first of equal keys stays. -/
+def least {α : Type} (key : α → Nat) (xs : List α) : Option α :=
+  xs.foldl (fun best x => match best with
     | none => some x
+    | some y => if key x < key y then some x else some y) none
+
+#guard least (fun (p : Nat × Nat) => p.2) ([] : List (Nat × Nat)) == none
+#guard least (fun (p : Nat × Nat) => p.2) [(0, 5), (1, 3), (2, 3), (3, 7)] == some (1, 3)
+#guard least (fun (p : Nat × Nat) => p.2) [(0, 3), (1, 3)] == some (0, 3)
+#guard least (fun (p : Nat × Nat) => p.2) [(0, 4), (1, 3), (2, 4), (3, 3), (4, 2), (5, 2)] == some (4, 2)
 
 /-- True when band `b` shows scrolls on the side that the motion `v` comes from: the picture of a
 `wait` then lags the scroll, it does not go ahead of it. -/

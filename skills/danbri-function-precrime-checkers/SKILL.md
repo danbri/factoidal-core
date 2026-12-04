@@ -88,6 +88,21 @@ this gate, so the wasm build and the npm suite did not run
 (https://github.com/danbri/factoidal-builds/actions/runs/38141637018). The
 repair is 196b62d6.
 
+The gate reads the C that the tree has emitted (`formal/lean4/.lake/build/ir`).
+It says nothing about a module that the tree did not compile. The workflow
+`verify-lean4.yml` builds `L4Factoidal`, `l4wasm` and some named targets, not
+every `lean_lib` of the lakefile (142 default targets), so a module of
+another library (`FrameCost`, for example) is in the gate only in a tree that
+built it. Before a landing that adds or changes a function in such a module:
+`lake build +<module>` from `formal/lean4`, then the gate in that tree. Cost
+of not doing so: on 2026-12-04 `FrameCost/ScrollPlan.lean` went to `main`
+with two functions that use one stack frame for each list item
+(`indexedFrom`, `least`). "Verify Lean 4 corpus" passed on `main` for four
+hours; the gate of an integration build found them in a complete build tree.
+The repair is 708ae0a49. Tracking:
+https://github.com/danbri/factoidal-core/issues/1401 (verify-lean4 does not
+compile every lean_lib).
+
 A green gate does not cover the allow list's UNTRIAGED lines: the gate
 passes them, and nothing bounds their depth. Cost, 2026-10-11:
 `Syntax.readStringLiteralBody` and `readIriRefBody` were UNTRIAGED. Each

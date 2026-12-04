@@ -3,7 +3,10 @@
 
 On any machine: the view builds the start request only with BubblePopStartRequest
 (BubblePopStart.h), passes permitAudioWithoutActivation and documentURL to it, and has no literal
-dangerouslyPermitAudio; the test app (Probe.m) sets the permit for its bundled page.
+dangerouslyPermitAudio; the test app (Probe.m) sets the permit for its bundled page. The display
+rate option -BubblePopDisplayHz: the view reads it through BubblePopDisplay.h, uses it for the
+animation display link and the record; the header is compiled with cc and run on every machine.
+The same for the frame time rule (BubblePopFrameTime.h) and the start line (BubblePopStartup.h).
 On a Mac (clang with Foundation): compiles and runs test_start_request.m, which checks the
 request with the permit off and on, and the document URL.
 Prints one line per check and "N pass, M fail (out of T)"; exit 1 when a check fails.
@@ -18,9 +21,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 results = []
 
 
-def check(what, ok):
-    results.append(ok)
-    print(("PASS " if ok else "FAIL ") + what)
+def check(what, ok, detail=""):
+    results.append(bool(ok))
+    print(("PASS " if ok else "FAIL ") + what + ("" if ok or not detail else "  " + detail))
 
 
 view = open(os.path.join(HERE, "BubblePopView.m"), encoding="utf-8").read()
@@ -32,6 +35,239 @@ check("the view sends its documentURL", "BubblePopStartRequest(self.documentURL,
 check("the view has no fixed start URL", 'BubblePopStartRequest(@"about:blank"' not in view)
 check("the test app sets the permit for its bundled page",
       "view.permitAudioWithoutActivation = YES;" in probe)
+
+# The display rate option -BubblePopDisplayHz (BubblePopDisplay.h).
+check("the view reads the launch argument BubblePopDisplayHz",
+      'kDisplayHzKey = @"BubblePopDisplayHz"' in view and "[self readDisplayHz];" in view)
+check("the view chooses the rate with BubblePopDisplayHzUsed",
+      "_displayHz = BubblePopDisplayHzUsed(requested, value != nil, &refused);" in view)
+check("the view prints the start line bubblepopDisplayHz with requested, used and refused",
+      '{\\"bubblepopDisplayHz\\":{\\"requested\\":%ld,\\"used\\":%d%s}}\\n' in view
+      and '",\\"refused\\":true,\\"allowed\\":[60,80,90,120]"' in view)
+check("the animation display link asks for _displayHz",
+      "CAFrameRateRangeMake(kDisplayMinimumHz, kDisplayMaximumHz, (float)_displayHz)" in view)
+check("the GPU loop still asks for the maximum",
+      "CAFrameRateRangeMake(kDisplayMinimumHz, kDisplayMaximumHz, kDisplayMaximumHz)" in view)
+check("no fixed preferred rate is left (kDisplayPreferredHz)", "kDisplayPreferredHz" not in view)
+check("the record has preferredHz after displayHz",
+      '\\"displayHz\\":%ld,\\"preferredHz\\":%d,' in view
+      and "_gpuLoop ? (int)kDisplayMaximumHz : _displayHz," in view)
+
+DISPLAY_TEST = r"""
+#include <stdio.h>
+#include "BubblePopDisplay.h"
+int main(void) {
+    struct { long requested; int present; int used; int refused; } cases[] = {
+        {0, 0, 60, 0}, {60, 1, 60, 0}, {80, 1, 80, 0}, {90, 1, 90, 0}, {120, 1, 120, 0},
+        {0, 1, 60, 1}, {30, 1, 60, 1}, {75, 1, 60, 1}, {144, 1, 60, 1}, {-90, 1, 60, 1},
+        {90, 0, 60, 0},
+    };
+    int bad = 0;
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        int refused = -1;
+        int used = BubblePopDisplayHzUsed(cases[i].requested, cases[i].present, &refused);
+        if (used != cases[i].used || refused != cases[i].refused) {
+            printf("case %ld present %d: used %d refused %d\n", cases[i].requested, cases[i].present,
+                   used, refused);
+            bad++;
+        }
+    }
+    if (BubblePopDisplayHzUsed(75, 1, 0) != 60) bad++;
+    printf("%u cases\n", (unsigned)(sizeof cases / sizeof cases[0]));
+    return bad ? 1 : 0;
+}
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    src = os.path.join(tmp, "display_test.c")
+    with open(src, "w", encoding="utf-8") as handle:
+        handle.write(DISPLAY_TEST)
+    exe = os.path.join(tmp, "display_test")
+    built = subprocess.run(["cc", "-std=c99", "-Wall", "-Werror", "-I", HERE, src, "-o", exe])
+    check("BubblePopDisplay.h compiles as plain C", built.returncode == 0)
+    if built.returncode == 0:
+        run = subprocess.run([exe], capture_output=True, text=True)
+        check("BubblePopDisplayHzUsed: 60, 80, 90, 120 used; 0, 30, 75, 144, -90 refused to 60; "
+              "no argument 60 (" + run.stdout.strip() + ")", run.returncode == 0)
+
+# The frame time option -BubblePopFrameTime (BubblePopFrameTime.h).
+check("the view reads the launch argument BubblePopFrameTime",
+      'kFrameTimeKey = @"BubblePopFrameTime"' in view and "[self readFrameTime];" in view
+      and "_frameTimeMode = BubblePopFrameTimeMode(text.UTF8String, &refused);" in view)
+check("the frame time comes from frameTimeMs with the tick's targetTimestamp",
+      "uint64_t turnTime = [self turnTimeMs];\n    uint64_t time = [self frameTimeMs];" in view
+      and "_tickTarget = link.targetTimestamp;" in view
+      and "BubblePopFrameTimeMs(_frameTimeMode, _frameOrigin, CACurrentMediaTime(),\n        _tickTarget, _lastFrameTimeMs)" in view)
+check("script turns and the GPU loop start use the callback rule from the same origin",
+      "[self updatePresentationAt:turnTime width:width height:height zoomUnit:zoomUnit];" in view
+      and "[self startGpuLoopIfDueAt:[self turnTimeMs]];" in view
+      and "BubblePopFrameTimeMs(kBubblePopFrameTimeCallback, _frameOrigin," in view)
+check("one origin, taken once at the first presented frame",
+      view.count("_frameOrigin = ") == 1
+      and "if (!(_frameOrigin > 0)) _frameOrigin = CACurrentMediaTime();" in view)
+check("no frame path reads bpk_view_elapsed", "bpk_view_elapsed(_host)" not in view)
+check("the record has the frame time fields after preferredHz",
+      '\\"preferredHz\\":%d,"\n        "\\"tickIntervalMs\\":%.1f,\\"callbackLateMsMax\\":%.1f,'
+      '\\"timeStepMsMin\\":%d,"\n        "\\"timeStepMsMax\\":%d,\\"timeSteps\\":%d,\\"frameTime\\":\\"%s\\","' in view)
+
+FRAME_TIME_TEST = r"""
+#include <stdio.h>
+#include "BubblePopFrameTime.h"
+static int bad = 0;
+static void eq(const char *what, unsigned long long got, unsigned long long want) {
+    if (got != want) { printf("%s: %llu, want %llu\n", what, got, want); bad++; }
+}
+int main(void) {
+    int refused = -1;
+    eq("no argument: target", BubblePopFrameTimeMode(NULL, &refused), kBubblePopFrameTimeTarget);
+    eq("no argument: not refused", refused, 0);
+    eq("target", BubblePopFrameTimeMode("target", &refused), kBubblePopFrameTimeTarget);
+    eq("callback", BubblePopFrameTimeMode("callback", &refused), kBubblePopFrameTimeCallback);
+    eq("callback: not refused", refused, 0);
+    eq("Target (case): refused to target", BubblePopFrameTimeMode("Target", &refused), kBubblePopFrameTimeTarget);
+    eq("Target: refused", refused, 1);
+    eq("empty: refused", (BubblePopFrameTimeMode("", &refused), refused), 1);
+    double o = 1000.0;
+    /* no origin: 0 */
+    eq("no origin", BubblePopFrameTimeMs(kBubblePopFrameTimeTarget, 0, 5.0, 5.01, 0), 0);
+    /* target: rounded to nearest; a late callback does not change it */
+    eq("target 16.7 ms", BubblePopFrameTimeMs(kBubblePopFrameTimeTarget, o, o + 0.0040, o + 0.0167, 0), 17);
+    eq("target, callback 9 ms late", BubblePopFrameTimeMs(kBubblePopFrameTimeTarget, o, o + 0.0130, o + 0.0167, 0), 17);
+    /* callback: truncated, depends on when the callback runs */
+    eq("callback 4.9 ms", BubblePopFrameTimeMs(kBubblePopFrameTimeCallback, o, o + 0.0049, o + 0.0167, 0), 4);
+    eq("callback 13.6 ms", BubblePopFrameTimeMs(kBubblePopFrameTimeCallback, o, o + 0.0136, o + 0.0167, 0), 13);
+    /* target in the past (a frame not from a tick): now, rounded */
+    eq("target past: now", BubblePopFrameTimeMs(kBubblePopFrameTimeTarget, o, o + 0.0506, o + 0.0333, 0), 51);
+    /* never back */
+    eq("floor", BubblePopFrameTimeMs(kBubblePopFrameTimeTarget, o, o + 0.0100, o + 0.0120, 30), 30);
+    /* 120 Hz targets: steps of 8 or 9 ms, never 0 and never 16 */
+    unsigned long long last = 0; int steps = 0;
+    for (int k = 1; k <= 240; k++) {
+        double target = o + k / 120.0;
+        double now = target - 1.0 / 120.0 + (k % 7) * 0.001;   /* callbacks 0 to 6 ms late */
+        unsigned long long t = BubblePopFrameTimeMs(kBubblePopFrameTimeTarget, o, now, target, last);
+        if (k > 1 && (t - last < 8 || t - last > 9)) { printf("120 Hz step %llu at %d\n", t - last, k); bad++; }
+        last = t; steps++;
+    }
+    /* the same callbacks with the callback rule give uneven steps */
+    last = 0; unsigned long long lo = 1000, hi = 0;
+    for (int k = 1; k <= 240; k++) {
+        double target = o + k / 120.0;
+        double now = target - 1.0 / 120.0 + (k % 7) * 0.001;
+        unsigned long long t = BubblePopFrameTimeMs(kBubblePopFrameTimeCallback, o, now, target, last);
+        if (k > 1) { if (t - last < lo) lo = t - last; if (t - last > hi) hi = t - last; }
+        last = t;
+    }
+    if (hi - lo <= 2) { printf("callback rule: spread %llu, expected above 2\n", hi - lo); bad++; }
+    printf("%d steps at 120 Hz; callback spread %llu ms\n", steps, hi - lo);
+    return bad ? 1 : 0;
+}
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    src = os.path.join(tmp, "frame_time_test.c")
+    with open(src, "w", encoding="utf-8") as handle:
+        handle.write(FRAME_TIME_TEST)
+    exe = os.path.join(tmp, "frame_time_test")
+    built = subprocess.run(["cc", "-std=c99", "-Wall", "-Werror", "-I", HERE, src, "-o", exe, "-lm"])
+    check("BubblePopFrameTime.h compiles as plain C", built.returncode == 0)
+    if built.returncode == 0:
+        run = subprocess.run([exe], capture_output=True, text=True)
+        check("BubblePopFrameTime: modes, refusal, rounding, late callback, floor; 120 Hz target steps"
+              " 8 or 9 ms, callback rule uneven (" + run.stdout.strip().replace("\n", "; ") + ")",
+              run.returncode == 0)
+
+# The start line (BubblePopStartup.h): marks set in the view and in Probe.m, printed once.
+check("the view sets each start mark",
+      all("BubblePopStartupMark(%s);" % m in view for m in (
+          "kStartupViewCreate", "kStartupAudioReady", "kStartupEngineReady", "kStartupFirstDraw",
+          "kStartupSessionStarted", "kStartupFirstTurnDone", "kStartupRenderCall", "kStartupSubmitted")))
+check("the test app sets the main and pageRead marks",
+      "BubblePopStartupMark(kStartupMain);" in probe and "BubblePopStartupMark(kStartupPageRead);" in probe
+      and '#import "BubblePopStartup.h"' in probe)
+check("the process start comes from the kernel (sysctl KERN_PROC_PID, p_starttime)",
+      "KERN_PROC_PID" in view and "info.kp_proc.p_starttime" in view
+      and "BubblePopStartupProcessMedia(" in view)
+check("the presented mark is the first tick at or after the submit, and the line prints once",
+      "link.timestamp >= BubblePopStartupMarks[kStartupSubmitted]" in view
+      and "if (_startPrinted) return;" in view and view.count("[self printStartLine];") == 2)
+
+STARTUP_TEST = r"""
+#include <stdio.h>
+#include "BubblePopStartup.h"
+double BubblePopStartupMarks[kStartupMarks];
+void BubblePopStartupMark(int which) { (void)which; }
+int main(int argc, char **argv) {
+    double m[kStartupMarks] = {0};
+    double split[kStartupSplit] = {40.5, 1, 2, 3, 4, 5, 6.25, 7};
+    char buf[1536];
+    int which = argc > 1 ? argv[1][0] - '0' : 0;
+    if (which == 0) {           /* all marks, process from the kernel */
+        double t[kStartupMarks] = {100.0, 100.35, 100.50, 100.52, 100.60, 100.70, 100.90, 101.00,
+                                   101.40, 101.45, 101.75, 101.76};
+        for (int i = 0; i < kStartupMarks; i++) m[i] = t[i];
+        BubblePopStartupLine(m, split, buf, sizeof buf);
+    } else if (which == 1) {    /* no process start, no presented, a mark out of order */
+        double t[kStartupMarks] = {0, 100.35, 100.50, 100.52, 100.60, 100.70, 100.90, 100.80,
+                                   101.40, 101.45, 101.75, 0};
+        for (int i = 0; i < kStartupMarks; i++) m[i] = t[i];
+        BubblePopStartupLine(m, NULL, buf, sizeof buf);
+    } else if (which == 2) {    /* process media: 0.4 s before now on the wall clock */
+        printf("%.3f %.3f %.3f\n", BubblePopStartupProcessMedia(1000.0, 1000.4, 50.0),
+               BubblePopStartupProcessMedia(0, 1000.4, 50.0), BubblePopStartupProcessMedia(2000, 1000.4, 50.0));
+        return 0;
+    } else {                    /* a small buffer: the length is reported, no overflow */
+        double t[kStartupMarks] = {100.0, 100.35, 100.50, 100.52, 100.60, 100.70, 100.90, 101.00,
+                                   101.40, 101.45, 101.75, 101.76};
+        char small[32];
+        int n = BubblePopStartupLine(t, split, small, sizeof small);
+        printf("%d %d\n", n, (int)strlen(small));
+        return 0;
+    }
+    printf("%s\n", buf);
+    return 0;
+}
+"""
+import json
+with tempfile.TemporaryDirectory() as tmp:
+    src = os.path.join(tmp, "startup_test.c")
+    with open(src, "w", encoding="utf-8") as handle:
+        handle.write(STARTUP_TEST.replace("#include <stdio.h>", "#include <stdio.h>\n#include <string.h>"))
+    exe = os.path.join(tmp, "startup_test")
+    built = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-I", HERE, src, "-o", exe])
+    check("BubblePopStartup.h compiles as plain C (-Wall -Wextra)", built.returncode == 0)
+    if built.returncode == 0:
+        def line(arg):
+            r = subprocess.run([exe, arg], capture_output=True, text=True)
+            return r.returncode, r.stdout.strip()
+        rc, out = line("0")
+        try:
+            full = json.loads(out)["bubblepopStart"]
+        except (ValueError, KeyError):
+            full = {}
+        want = {"beforeMain": 350.0, "mainToPageRead": 150.0, "pageReadToView": 20.0, "audioSession": 80.0,
+                "engineStart": 100.0, "toFirstDraw": 200.0, "sessionStart": 100.0, "firstTurn": 400.0,
+                "toRenderCall": 50.0, "renderCall": 300.0, "toPresented": 10.0, "totalMs": 1760.0}
+        check("start line: every phase and the total (all marks)",
+              rc == 0 and all(abs((full.get(k) or -1) - v) < 0.06 for k, v in want.items())
+              and full.get("totalFrom") == "process" and full.get("missing") == []
+              and full.get("firstRender", {}).get("engine") == 40.5
+              and full.get("firstRender", {}).get("submit") == 6.25, out)
+        rc, out = line("1")
+        try:
+            part = json.loads(out)["bubblepopStart"]
+        except (ValueError, KeyError):
+            part = {}
+        check("start line: missing marks are named; their phases and a phase out of order are null",
+              rc == 0 and part.get("beforeMain", 0) is None and part.get("toPresented", 0) is None
+              and part.get("sessionStart", 0) is None and abs(part.get("firstTurn", 0) - 600.0) < 0.06
+              and part.get("missing") == ["process", "presented"] and part.get("totalFrom") == "main"
+              and abs(part.get("totalMs", 0) - 1400.0) < 0.06 and "firstRender" not in part, out)
+        rc, out = line("2")
+        check("process start on the media clock: 0.4 s before now; 0 when unknown or later",
+              rc == 0 and out == "49.600 0.000 0.000", out)
+        rc, out = line("3")
+        n, written = (int(x) for x in out.split()) if rc == 0 and len(out.split()) == 2 else (0, 99)
+        check("start line: a small buffer gets the full length and no overflow",
+              n > 300 and written == 31, out)
 
 if platform.system() == "Darwin":
     with tempfile.TemporaryDirectory() as tmp:

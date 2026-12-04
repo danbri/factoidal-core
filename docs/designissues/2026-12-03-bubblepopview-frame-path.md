@@ -1987,6 +1987,207 @@ Order of the open speed wins after this build:
 5. CPU outside the frame path (point 7): needs build 12 on the phone.
 6. A tick rate above 60 for each second on the 120 Hz display.
 
+### 9.23 One frame with a new layout after the repairs of step 2 (measured on Linux with callgrind, 2026-12-04)
+
+Step 2 of https://github.com/danbri/factoidal-core/issues/1395 (cost of a frame with a new
+layout): the repairs of costs 1 and 2 of section 9.21. Costs 2 and 3 of the list in 9.21 that are
+not in this step: a change that moves no box (cost 3) is the coordinator's design; the turn work
+of the sound page is not changed.
+
+The phone result before these repairs is in section 9.22: build 11 on the phone has a frame of 209 ms (layers) and 253 ms (plain) in second 1, at the layout of 1,216 ms; the three commits of this section are not on the phone yet.
+
+Commits on `wip/ios-host-next`:
+
+1. 0c7b14905, `importantOverAnimation` and `svgAnimatedCascade`
+   (`labs/demos/foafnaut/WebDocument.lean`). With no important declaration of the property in the
+   rules, only the two tests that need no selector match are made. Otherwise the rule index and the
+   key table are arguments of a `@[noinline]` function, so they are made once for each call. Five
+   `#guard` cases (`importantFixture`) for an `!important` transform or opacity on an animated
+   element.
+2. fb4338f10, `ancBit` (`formal/lean4/L4Factoidal/Rendering/Style.lean`): the key is
+   `(String.hash s % ancSlots.toUInt64).toNat`, below 540, so `b % ancSlots` is a scalar operation.
+   No theorem changed: none unfolds `ancBit`.
+3. 617c5ac97, the plain path (a request with no `shell`) gives the layout as sections when the
+   request has `layoutSections: true`, kept with the layout (`layoutKept`). The iOS host
+   (`tools/ios/BubblePopView.m`), `tools/ios/replay-frame-loop.py` and `tools/frame_budget_lib.py`
+   send the field.
+4. 896cec03e, the gate: `instructionsLayoutRender` and `calls.NAME` in `tools/frame-budget.py`
+   (budgets fitted on each page, `tools/frame-budget/budgets.json`), `tools/ios/test_answer_bytes.py`,
+   the skill traps.
+
+Method. Libraries: lab builds (`LAB_SKIP=1 LAB_CCACHE=1`) of each commit, and one more,
+"without 1": commit 3 with the change of commit 1 taken out (`git apply -R` of its diff on
+`WebDocument.lean`), to measure commit 1 alone. Table A replays the recordings of section 9.21
+(made with library e740513f8, so the requests have no `layoutSections`) and measures the same calls
+(`l1395/measure3.sh` of the session scratchpad). Table B is the gate itself:
+`tools/frame-budget.py measure --instructions` on the three `layoutRender` pages; it measures the
+first render call with a new layout at or after `fromMs` with the request of the app
+(`layoutSections` included). Callgrind counts the calling thread only
+(`--toggle-collect=web_document_compile*`); tile lists on worker tasks are not in these numbers.
+Load average 5 to 8 on 4 cores during the runs; instruction counts do not depend on the load.
+
+Table A, the calls of section 9.21 (M = million instructions; requests without `layoutSections`):
+
+| Call | 9.21 (e740513f8) | after commit 1 | after commit 2 |
+| --- | --- | --- | --- |
+| sound render 87 (`documentChanged`) | 2,678.1 M | 184.7 M | 177.5 M |
+| sound turn 87 | 2,289.0 M | 2,281.1 M | 2,258.9 M |
+| status render 38 | 586.9 M | 585.0 M | 584.5 M |
+| status turn 38 | 11.7 M | 11.7 M | 11.7 M |
+| long render 38 | 2,795.0 M | 2,793.5 M | 2,795.8 M |
+| long turn 38 | 86.9 M | 86.9 M | 83.0 M |
+
+Call counts in the same calls:
+
+| Call | `ElemKeys.of` | `RuleIndex.build` | `lean_nat_big_mod` | `lean_float_to_string` |
+| --- | --- | --- | --- | --- |
+| sound render 87, 9.21 | 120 | 121 | 909,407 | 1,037 |
+| sound render 87, commit 1 | 0 | 1 | 7,822 | 1,072 |
+| sound render 87, commit 2 | 0 | 1 | 0 | 1,072 |
+| sound turn 87, commit 1 / 2 | 2 / 2 | 3 / 3 | 23,142 / 5 | 40 / 40 |
+| status render 38, commit 1 / 2 | 0 / 0 | 1 / 1 | 482 / 0 | 14,771 / 14,771 |
+| long render 38, commit 1 / 2 | 0 / 0 | 1 / 1 | 2,462 / 0 | 360,545 / 360,545 |
+
+`ElemKeys.of` 0 in a render call: the early exit of commit 1 (the page has no important declaration
+of `transform` or `opacity`), so no index and no key table are made for it. The one
+`RuleIndex.build` is the one of the cascade.
+
+Table B, the gate pages (one render call with a new layout; request of the app with
+`layoutSections: true`):
+
+| Page | Metric | without 1 | commit 1 | commit 2 | commit 3 |
+| --- | --- | --- | --- | --- | --- |
+| app page, `documentChanged` at 176 ms | instructions | 2110.0 M | 185.0 M | 177.9 M | 177.4 M |
+| app page, `documentChanged` at 176 ms | `lean_nat_big_mod` | 0 | 7,822 | 0 | 0 |
+| app page, `documentChanged` at 176 ms | `lean_float_to_string` | 915 | 1,072 | 1,072 | 915 |
+| status.html, class change, 608 ms | instructions | 535.9 M | 585.1 M | 584.6 M | 535.9 M |
+| status.html, class change, 608 ms | `lean_nat_big_mod` | 0 | 482 | 0 | 0 |
+| status.html, class change, 608 ms | `lean_float_to_string` | 0 | 14,771 | 14,771 | 0 |
+| long-text.html, class change, 608 ms | instructions | 1525.2 M | 2794.8 M | 2793.0 M | 1524.8 M |
+| long-text.html, class change, 608 ms | `lean_nat_big_mod` | 0 | 2,462 | 0 | 0 |
+| long-text.html, class change, 608 ms | `lean_float_to_string` | 0 | 360,545 | 360,545 | 0 |
+
+In every column the measured call is the same: `documentChanged` at 176 ms on the app page and at 608 ms on the two other pages. "Without 1" has commits 2 and 3, so on the app page commit 1 alone saves 1,932.6 M (2,110.0 to 177.4 M) after the big-number repair. Commit 3 gives the layout as sections: status 584.6 to 535.9 M, long text 2,793.0 to 1,524.8 M (1,268 M less, 360,545 calls of `lean_float_to_string` to 0). A full lab build of 3ac251a4b, the parent of commit 1, was not made; the four libraries give the same answer bytes on the app page (see the checks below).
+
+Remaining calls of `lean_nat_big_mod`, `lean_nat_big_div` and `lean_nat_big_mul` after commit 2:
+0, 0 and 0 in each render call with a new layout of the three pages; 5, 0 and 0 in each script
+turn of the three pages, all 5 from `JS.Compile.globalSite` (callgrind caller tree), 175 to 250
+instructions in all. There is no fifth caller to list.
+
+Checks of behaviour:
+
+- The answer bytes of commit 1 are the same as without commit 1: 150 frames of 16 ms of the app's
+  page (session start fields of the app, `FOAFNAUT_AUDIO_SINK=null`), 150 of 150 packets the same,
+  with and without `layoutSections`. Two runs of one library give the same bytes, so the comparison
+  can see a difference. (Against the 9.21 library e740513f8, 140 of 150 packets are the same; the
+  10 that differ come from the commits between e740513f8 and 3ac251a4b, the opacity slot work among
+  them: the library without commit 1 gives the same 10.)
+- `tools/ios/test_answer_bytes.py` (condition 1 of the coordinator for commit 3): status.html and
+  long-text.html with the class change, 45 frames each, a request without the field gets the same
+  bytes from the library of commit 2 and the library of commit 3: 7 pass, 0 fail (out of 7, one a
+  mutation check).
+- Kept sections (condition 2): over the same 45 frames with the field, `WebRender.layoutSections`
+  is called 2 times on each page (the first frame and the class change), and
+  `lean_float_to_string` 0 times in all render calls.
+- `labs/demos/foafnaut/layout_sections_test.ts` (condition 3) with Deno 2.1.4 from the npm
+  registry (no Deno is installed in this container; `--no-check`, because its TypeScript 5.6 does
+  not read `Uint8Array<ArrayBuffer>`): 1 pass, 2 fail (out of 3) on the libraries of commits 2 and 3
+  alike. Both failures are the resource sanitizer of Deno ("A dynamic library was loaded during the
+  test, but not unloaded"), after the assertions of the test passed. The test reads the
+  layers path, which commit 3 does not change. Not run with the Deno of the Mac.
+- `tools/ios/test_layer_count.py` 22 pass, 1 fail (out of 23) and `tools/ios/test_turn_full.py` 2
+  pass, 1 fail (out of 3), the same on the libraries of commits 1, 2, 3 and "without 1". So these
+  failures come from the base 3ac251a4b, not from step 2 (the layer count is 3 to 3 where the test
+  expects 2 to 3; a render call with a new layout after a turn that changed nothing, ticks 4 and 8).
+  With library e740513f8: 16 pass, 7 fail and 3 pass, 0 fail.
+- Picture gate on the app's page at scale 3 (`cargo test layers_run`, lavapipe, library of commit
+  3): 2 pass, 0 fail (out of 2); 6 samples pass, 0 fail.
+- `L4Factoidal.Rendering.CascadeTests` (231 `#guard`) and the theorems of `Style.lean` built in the
+  lab build of commit 2 (exit 0).
+- `tools/test_frame_budget.py` 31 pass, 0 fail; `tools/ios/test_render_request.py` 15 pass, 0 fail;
+  `tools/ios/test_frame_record.py` 75 pass, 0 fail; `tools/ios/test_start_request.py` 6 pass, 0 fail
+  (the Objective-C part needs a Mac); `tools/ios/test_gate_pages.py` 62 pass, 0 fail.
+
+Not measured: the phone (instruction counts on arm64 differ); a wasm32 build, where the scalar
+limit of a `Nat` is 2^31 and a 60-bit filter word is still a big number; the build 12 library
+(`importantOverAnimation` called twice there); the worker tasks; times without valgrind. The sound
+page's turn work (2.26 G in turn 87, cost "next in size" of 9.21) is not changed by this step.
+
+### 9.24 Frame time from the display link's targetTimestamp; steps of the animation time in the record (host only, 2026-12-04)
+
+Status: written and tested on Linux (the C rule and the record readers). Not yet compiled on the
+Mac or run on the phone. Goes into the phone build after build 13.
+
+**Problem.** Up to build 13 the animation time of a frame (`animationTime`, and `timelineMs` =
+that time plus the script start clock) is `bpk_view_elapsed`: whole milliseconds (truncated) from
+the first presented frame to the moment when the display link callback runs. Main-thread work
+before the callback (a script turn, a touch, the record print) makes the callback late by a time
+that changes from tick to tick. So the steps of the animation time are not equal, while the display
+shows the frames at equal intervals. On the app page a falling drop (`path.drop`, animation
+`fall`) moves about 54 px for each frame at 60 Hz: 1 ms of time error is about 3 px.
+
+**Measure (always on).** Each one-second record has, after `preferredHz`:
+
+- `tickIntervalMs`: targetTimestamp minus timestamp of the last tick (16.7, 11.1 or 8.3);
+- `callbackLateMsMax`: largest (start of the callback minus the tick's `timestamp`) in the period;
+- `timeStepMsMin`, `timeStepMsMax`, `timeSteps`: smallest and largest step of the animation time
+  between two consecutive frames that the engine made (render result 1; compositeSame and skipped
+  ticks do not count), and the number of steps;
+- `frameTime`: the rule in use, `target` or `callback`.
+
+`tools/ios/frame-record.py` prints a line `steps:` (seconds with at least two steps whose
+max - min step is above 2 ms, their share, the largest spread, the largest callback delay);
+`tools/ios/perf/phone-records.py` prints the same for each part of the run. Expected on the phone:
+with `callback`, uneven seconds where turns run (0-5 s, 20-25 s); with `target`, none at a steady
+display rate.
+
+**Fix.** The rule is in `tools/ios/BubblePopFrameTime.h` (plain C, tested on Linux by
+`tools/ios/test_start_request.py`):
+
+- `target` (default): the time is the display link's `targetTimestamp` (the time at which the
+  frame is shown), rounded to the nearest millisecond. A frame not drawn from a tick
+  (`layoutSubviews`) whose last target is in the past takes the time of now, rounded.
+- `callback` (launch argument `-BubblePopFrameTime callback`): the rule of build 13 (now,
+  truncated), for the comparison run.
+- In both modes the time never goes back (the last time is a floor).
+
+One origin: `_frameOrigin = CACurrentMediaTime()`, taken once, right after the first
+`bpk_view_presented` (the place where the view host's `Instant` was taken; both are
+`mach_absolute_time`, a few microseconds apart). The frame time, the script turn time and the GPU
+loop start are all elapsed ms from this origin; the view no longer reads `bpk_view_elapsed` (the
+Rust function stays, unused by the frame path). Before the first presented frame every time is 0,
+as before.
+
+Script turns keep the callback rule (now, truncated) in both modes. Reason: the sound run stamps
+the page's audio reports with the script loop clock (`WebAudioRun.lean`, `withHost ... let now :=
+Float.ofNat h.loop.clock`), and timers and `requestAnimationFrame` slots run on that clock. The
+frame time minus the turn time of the same tick is targetTimestamp minus the callback time, which
+is between 0 and one tick interval (plus at most 1 ms of rounding). So no clock jumps, and the
+CSS animation is drawn at most one tick ahead of the script clock, for the time at which it is
+shown (step 5 of `docs/designissues/2026-12-02-audio-animation-clock.md`). Sound: the place where
+the sound clock meets the page clock is that audio report stamp; it does not move. The picture
+moves by less than one tick against the sound, toward the time when it is on the display. In
+callback mode both times are read before the turn and are equal, as in build 13.
+
+**Engine side, note only (no change now): fractional milliseconds.** At 120 Hz a whole-ms time
+gives steps of 8, 8, 9 ms (the Linux test of the header checks 8 or 9). The places that would read
+a fraction:
+
+- `timelineMs` (CSS compositor): `compositedFrame`, `withNextZoomUnit` (`now`) and
+  `compositorTransformMoving` in `labs/demos/foafnaut/WebDocument.lean` read it with `n.toInt?`
+  and give `Fix.ofInt t` to `Compositor.stackAt`. The compositor time type is already
+  `Rendering.Animation.Fix` (an `Int` of 10⁻⁹ units), so only the read changes: a JSON decimal to
+  Fix units (one helper, three call sites; small).
+- `animationTime` (SMIL and paint slots): `natField request "animationTime"` in
+  `WebDocument.lean` gives a `Nat` of ms to `WebPaint.state`, `WebPaint.transformMoving` and
+  `layerCountAnswer`; the click path reads it at line 1719. A fraction there changes the type of
+  `now` in WebPaint and its callers (medium: one module and its theorems on `now`).
+- Script clock (`EventLoop`, `Nat` ms, `frameInterval := 16`): stays whole ms; it is
+  https://github.com/danbri/factoidal-core/issues/495 (animation frames fixed at 16 ms).
+
+The host would then send `animationTime` and `timelineMs` with a fraction only after the engine
+reads it; today it sends whole ms.
+
 ## 10. Threads and memory of the iPhone host (2026-12-03; read from the source; first memory numbers in section 9.13)
 
 Owner question, 2026-12-03: "are we using lean parallel/thread/process support appropriately? (and

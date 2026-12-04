@@ -759,7 +759,7 @@ os3 did not fix these defects, and it is removed. Its diagnosis was wrong: it re
 the animations that no script holds before the turn (`WebScripts`, `dropUnheld`). The acts and the
 pending tasks are made by the style measure inside the same turn, after that step. The reasons that
 the frame records gave (`actWaiting`, `pending`) were read after the turn, so they named the state
-after the turn's own measure (trap 22 of `skills/rendering-performance/SKILL.md`).
+after the turn's own measure (trap 24 of `skills/rendering-performance/SKILL.md`).
 
 Tests, each fails on os2 and passes on os5:
 

@@ -16,6 +16,10 @@
 # (nothing changed, nothing is presented) is not a frame: `served/s` is frames plus those ticks for
 # each second. Compare `served/s` of a layers run with `fps` of a plain run, which presents a
 # picture on each tick, changed or not.
+# `ticks/s` is the display link callbacks for each second, and `served/tick` is served frames over
+# those ticks: the display gives the ticks, which can be fewer than `preferredHz` (launch argument
+# -BubblePopDisplayHz; 60 for a record without the field). Compare served/tick between runs with
+# different rates, not fps.
 # A part with no record is not printed. A field that the build does not print shows as "-".
 # It warns when the console has touch records (`bubblepopTouch`) and when one record covers more
 # than 3 s: the parts of the run after such a point are not the parts of a run with no touch.
@@ -78,10 +82,16 @@ def frames_part(rs):
         frames = sum(r.get("bubblepopFrames", 0) for r in sel)
         same = total(sel, "compositeSameFrames") or 0
         secs = sum(r.get("seconds", 1.0) for r in sel)
-        print("  %-8s fps %s  served/s %s  frameMsMax(max) %s  engineMs %s  presentationMs %s"
+        ticks = total(sel, "ticks")
+        hz = sorted({r.get("preferredHz", 60) for r in sel})
+        print("  %-8s fps %s  served/s %s  ticks/s %s  served/tick %s  preferredHz %s"
+              "  frameMsMax(max) %s  engineMs %s  presentationMs %s"
               "  acquireMs %s  gpuPassMs %s  cpuMs/s %s  scale %s" % (
                   name, fmt(frames / secs if secs else None),
                   fmt((frames + same) / secs if secs else None),
+                  fmt(ticks / secs if ticks is not None and secs else None),
+                  fmt((frames + same) / ticks if ticks else None, 2),
+                  "/".join(str(h) for h in hz),
                   fmt(max((r.get("frameMsMax") or 0) for r in sel)),
                   fmt(med([r.get("engineMsMean") for r in sel]), 2),
                   fmt(med([r.get("presentationMsMean") for r in sel]), 2),
@@ -89,6 +99,28 @@ def frames_part(rs):
                   fmt(med([r.get("gpuPassMs") for r in sel]), 1),
                   fmt(med([(r.get("cpuMs") or 0) / (r.get("seconds") or 1.0) for r in sel]), 0),
                   fmt(med([r.get("scale") for r in sel]), 0)))
+
+
+def steps_part(rs):
+    """For each part: seconds whose (timeStepMsMax - timeStepMsMin) is above 2 ms, of the seconds
+    with at least two steps; largest spread; largest callbackLateMsMax; median tickIntervalMs; the
+    frame time rule. Nothing when no record has the fields (builds before 14)."""
+    if not any("timeSteps" in r for r in rs):
+        return
+    print("  steps of the animation time between made frames (uneven: max - min above 2 ms):")
+    for name, a, b in PARTS:
+        sel = [r for r in rs if a <= r["_t"] < b]
+        two = [r for r in sel if (r.get("timeSteps") or 0) >= 2]
+        spreads = [(r.get("timeStepMsMax") or 0) - (r.get("timeStepMsMin") or 0) for r in two]
+        late = [r.get("callbackLateMsMax") for r in sel if isinstance(r.get("callbackLateMsMax"), (int, float))]
+        rules = sorted({str(r.get("frameTime")) for r in sel if "frameTime" in r})
+        if not sel:
+            continue
+        print("  %-8s uneven %d of %d s  spreadMax %s  callbackLateMsMax %s  tickIntervalMs %s"
+              "  frameTime %s" % (
+                  name, sum(1 for s in spreads if s > 2), len(two),
+                  fmt(max(spreads) if spreads else None, 0), fmt(max(late) if late else None),
+                  fmt(med([r.get("tickIntervalMs") for r in sel])), "/".join(rules) or "-"))
 
 
 def sound_part(rs):
@@ -175,6 +207,7 @@ def main():
         if not rs:
             continue
         frames_part(rs)
+        steps_part(rs)
         if touches:
             ms = [m for _, _, m, _, _ in touches if isinstance(m, (int, float))]
             lay = [n for _, _, _, n, _ in touches if isinstance(n, (int, float))]

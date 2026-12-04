@@ -374,18 +374,6 @@ def policy (input : Input) (heldBytes : Nat) : Policy :=
   else if input.lowPowerMode || input.thermalState == 2 || input.memoryAvailable.any (· < 2 * pageCap) then .reduced
   else .full
 
-/-- A layer is hidden when it or a layer above it has an animated opacity of 0: `Layers.frame`
-gives no op for it, and its raster is kept (record section 10, rule 4). -/
-def hiddenOf (lt : LayerTree) (ix : WebLayerCount.Index) (layer : Nat) : Bool := Id.run do
-  let mut at_ := layer
-  for _ in [:lt.layers.size] do
-    if at_ == 0 then return false
-    let some l := lt.layers[at_]? | return false
-    if let some (_, some o) := ix.values.get? l.id.name then
-      if o ≤ 0 then return true
-    at_ := l.parent
-  return false
-
 /-- One frame (see the module doc). The state changes also on a fallback (the layout serial
 and the layer tree). -/
 def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
@@ -564,14 +552,16 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
         ("grouped", .bool r.grouped), ("reason", .string r.reason)] ++ cpuField)]
   let opsBytes := planned.foldl (fun b p =>
     opRecord b p.raster.id p.matrix p.opacity p.scissor p.raster.slice) (ByteArray.emptyWithCapacity (planned.size * 64))
-  -- rasters of a hidden layer of this serial stay held (rule 4 of record section 10)
-  let hidden := st.held.filter fun r => r.serial == input.serial && !usedIds.contains r.id &&
-    hiddenOf lt ix r.layer
-  let release := st.held.toList.filter (fun r => !usedIds.contains r.id && !hidden.any (·.id == r.id))
-    |>.map (·.id)
+  -- Release (record section 13.8; it replaces rule 4 of section 10). A held raster stays held
+  -- only when an op of `plan.ops` of this frame draws it. `Layers.frame` gives no op for a layer
+  -- whose effective opacity is 0 (its own animated opacity, or the animated opacity of a layer on
+  -- its path to the root of the layer tree, is 0), and no op for a layer that is not in the view
+  -- or not in the tree of this serial. So the rasters of such a layer are released in the frame
+  -- where its op goes. When the layer has an op again, its raster is made again.
+  let release := st.held.toList.filter (fun r => !usedIds.contains r.id) |>.map (·.id)
   -- the rasters used again, with the serial, layer and slice of this frame
   let kept := planned.foldl (fun (acc : Array Raster) p =>
-    if p.fresh || acc.any (·.id == p.raster.id) then acc else acc.push p.raster) hidden
+    if p.fresh || acc.any (·.id == p.raster.id) then acc else acc.push p.raster) #[]
   let same := made.isEmpty && release.isEmpty && st.lastFrame.any fun (b, w, h) =>
     b == opsBytes && w == input.width && h == input.height
   let shaders := if input.shaders == shaderVersion then "" else
