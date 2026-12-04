@@ -520,9 +520,16 @@ Two builds after the full build of C3 (load 8.5 to 9.6, Lake cache on, no ccache
 |---|---|---|---|---|
 | A | `LAB_SKIP=1`, no source change; no fingerprint recorded; the two HTTP `.trace` files newer | all 60 (418 s) | 625 | 979 s |
 | B | `LAB_SKIP=1 LAB_TESTS=0`; the `.trace` and `.olean.hash` files of the 14 modules of the finding written again (new time, same text) | 6 (`WebBuild` and after, compiled in each run), 54 skipped | 669 | 277 s |
+| E | `LAB_SKIP=1`, tests on; after the merge of `origin/main` e2544518b (formal and lab sources changed: fingerprint changed, time rule) | all 62 (347 s) | 605 | 1,147 s |
+| F | `LAB_SKIP=1`, tests on; no change after E (fingerprint equal) | 6, 56 skipped (about 120 s) | 682 | 575 s |
 
 B is the case of the finding: the fingerprint was equal, so the 14 newer `.trace` files did not
 compile the lab modules. With the old rule, B would have compiled all 60 (A shows the cost).
+
+E and F (2026-12-04, load 4.7 to 10.2, branch head d6829b249 with the build-web-render.sh of
+fa34d7803): both `WEB_RENDER_BUILD_RC=0`, `SVGRasterChecks` 16 pass, 0 fail (out of 16). In F the
+test files took 269 s (`WebDocumentTests` 218 s) and the checks run and link about 60 s, so
+F with `LAB_TESTS=0` would be about 250 s, near B. E was the check build of the merged tree.
 
 `LAB_TESTS=0`, from A: the 17 test files took 223 s (23:22:01 to 23:25:44) and `SVGRasterChecks`
 37 s to run plus its compile and link; B ran none of them.
