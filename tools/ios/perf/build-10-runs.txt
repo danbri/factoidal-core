@@ -1,0 +1,45 @@
+# Phone runs for build 10 (BubblePopView test app, the bundled ident page). Use it with
+#   tools/ios/phone.sh runs tools/ios/perf/build-10-runs.txt
+# Each line: NAME SECONDS [--window] LAUNCH ARGUMENTS (tools/ios/phone_lib.py, parse_run_list).
+# Tracking: https://github.com/danbri/factoidal-core/issues/1381 (frame path) and
+# https://github.com/danbri/factoidal-core/issues/1383 (compositor layers on the GPU).
+#
+# b10-default: the default launch with the memory owners. Each one-second record gets
+#   footprintMb   phys_footprint, the number that iOS compares with the app's memory limit.
+#   memoryOwners  the resident dirty and compressed pages of the private regions, by region tag
+#                 (tools/ios/BubblePopMemory.h), in MB:
+#     leanHeap       mimalloc: Lean runtime objects and engine data (the app's main sets
+#                    mimalloc's region tag to 240 before the engine starts).
+#     malloc         the system malloc zones: the Rust view host, wgpu, Objective-C, sound decoders
+#                    and sound buffers.
+#     gpuMapped      IOAccelerator, IOSurface and IOKit regions that are mapped for the CPU (Metal
+#                    buffers and drawables that the CPU can see).
+#     coreAnimation  CoreAnimation (the CAMetalLayer and its backing).
+#     audio          CoreAudio regions.
+#     stacks         thread stacks (the Lean thread has a 64 MB stack, only touched pages count).
+#     imageData      CGImage and ImageIO (the window pictures of -BubblePopSnapshotAt).
+#     other          everything else: __DATA of the libraries, regions with no tag.
+#     mappedMb       the sum of the groups; regions: the count walked; walkMs: the time of the walk.
+#   unmappedMb    footprintMb - mappedMb: memory that the kernel charges to the app with no
+#                 mapping, mostly GPU memory that Metal does not map for the CPU (layer textures,
+#                 the texture pool, render targets). The walk cannot split it further; set it
+#                 next to textureBytes and poolMb of the same record.
+# b10-pool16: the same with a texture pool of 16 MiB and frame stats, to compare raster time
+#   (gpuRasterMs, rastersMade) and footprint with b10-default. Its records add texturesNew,
+#   poolReuses (counts in the second) and poolMb (held by the pool).
+#
+# Condition for the default: build 10 must hold the fix of the layer origin (a raster that does
+# not move is placed on whole device pixels; branch wip/layers-origin-snap, engine WebLayers.lean)
+# before layers stay the default on the phone. Without it the HTML chips of the bundled page
+# (#snd, #hint) are drawn with blurred edges (Linux gate, ident-sound, 2026-12-03: raster 48 op
+# [1,0,0,1,131.189,0.625]). Check with `git merge-base --is-ancestor <fix commit> <build commit>`
+# before the build goes on the phone.
+#
+# b10-window-layers and b10-window-plain: the window picture at 3 s (tools/ios/perf/pull-window.sh,
+#   by --window), with layers on (the default) and with -BubblePopLayers 0, to compare the chip
+#   text on the phone screen. The two pictures are at 3 s of wall time, not at one animation
+#   time: compare the chips (they do not move), not the moving shapes.
+b10-default 60 -BubblePopMemoryOwners 1
+b10-pool16 60 -BubblePopTexturePoolMiB 16 -BubblePopFrameStats 1 -BubblePopMemoryOwners 1
+b10-window-layers 10 --window -BubblePopLayers 1
+b10-window-plain 10 --window -BubblePopLayers 0

@@ -1,0 +1,18 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>CSS transitions started by a timer</title>
+<style>
+body{margin:0;background:#101820;color:#eee;font:16px sans-serif}
+.box{position:absolute;width:80px;height:80px;border-radius:12px;left:20px;
+  transition:transform 2s ease-in-out,background-color 2s linear,opacity 1.5s linear}
+#a{top:40px;background:#e94}#b{top:160px;background:#4ae}#c{top:280px;background:#9d4}
+.go #a{transform:translate(260px,0) rotate(90deg);background:#c3c}
+.go #b{transform:translate(260px,120px) scale(1.5);opacity:.4}
+.go #c{transform:translate(200px,300px);background:#fe4}
+p{position:absolute;top:620px;left:20px}
+</style></head>
+<body><div class="box" id="a"></div><div class="box" id="b"></div><div class="box" id="c"></div>
+<p>Transitions start at 1 s and go back at 5 s.</p>
+<script>
+setTimeout(function(){document.body.className='go'},1000);
+setTimeout(function(){document.body.className=''},5000);
+</script></body></html>

@@ -8,6 +8,8 @@
 //! - decodes a composite frame (`CompositeFrame::decode`, contract 9.3 to 9.6);
 //! - keeps the textures by raster id, with a byte cap for the page and for one
 //!   raster (`TextureCache`), and gives the `compositeHave` list;
+//! - keeps released raster textures for reuse by size and format, with a byte bound
+//!   (`TexturePool`), so that a raster made again does not make a new texture;
 //! - rasters a sub-scene into an `rgba8unorm` texture cleared to transparent, with
 //!   no blending (`Compositor::encode_rasters`, contract 9.4);
 //! - draws the composite pass: one draw of 6 vertices for each op, the op's 64 bytes
@@ -44,6 +46,16 @@ pub const PAGE_BUDGET_BYTES: u64 = 256 << 20;
 pub const LAYER_BUDGET_BYTES: u64 = 16 << 20;
 /// Bytes for each texel of a raster (`rgba8unorm`, open decision 1).
 pub const TEXEL_BYTES: u64 = 4;
+/// The default byte bound of the pool of released raster textures (`TexturePool`): 0, no
+/// pool. A host turns it on with `Compositor::set_pool_budget` (iOS:
+/// `-BubblePopTexturePoolMiB N`). Coordinator's decision for phone build 10: off by default,
+/// because on lavapipe (ident page, scale 3) a 64 MiB pool took 365 of 690 rasters from the
+/// pool but held 48.5 MB more at the end, and the cost of a new texture on the phone GPU is
+/// not measured. The pool is also bounded by the room that the page cap leaves after the
+/// held textures, so held and pooled textures together stay at or under `PAGE_BUDGET_BYTES`.
+pub const POOL_BUDGET_BYTES: u64 = 0;
+/// The largest pool bound that a host may set (a quarter of the page cap).
+pub const POOL_BUDGET_MAX_BYTES: u64 = 64 << 20;
 /// The format of every raster texture (contract 9.4).
 pub const LAYER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Words of one composite op record (contract 9.6).
@@ -90,6 +102,8 @@ impl std::error::Error for Refusal {}
 
 struct Entry<T> {
     serial: u32,
+    width: u32,
+    height: u32,
     bytes: u64,
     last_use: u64,
     value: T,
@@ -107,8 +121,12 @@ struct Entry<T> {
 ///   frame's rasters, so that no op loses its texture (`Compositor::prepare`).
 /// - An evicted id is not in the next `have` list, so the engine sends that raster again
 ///   (contract 9.4).
+/// - A value that leaves the cache by `release`, eviction or replacement is kept in the
+///   `freed` list until `take_freed` (the compositor puts the textures in its pool).
+///   `clear` drops every value and the `freed` list.
 pub struct TextureCache<T> {
     entries: HashMap<u32, Entry<T>>,
+    freed: Vec<Freed<T>>,
     bytes: u64,
     frame: u64,
     page_budget: u64,
@@ -121,6 +139,7 @@ impl<T> TextureCache<T> {
     pub fn new(page_budget: u64, layer_budget: u64, texture_dimension: u32) -> Self {
         TextureCache {
             entries: HashMap::new(),
+            freed: Vec::new(),
             bytes: 0,
             frame: 1,
             page_budget,
@@ -190,11 +209,13 @@ impl<T> TextureCache<T> {
             if let Some(entry) = self.entries.remove(other) {
                 self.bytes -= entry.bytes;
                 self.evictions += 1;
+                self.freed.push(Freed { width: entry.width, height: entry.height, value: entry.value });
             }
         }
-        let entry = Entry { serial, bytes, last_use: self.frame, value };
+        let entry = Entry { serial, width, height, bytes, last_use: self.frame, value };
         if let Some(old) = self.entries.insert(id, entry) {
             self.bytes -= old.bytes;
+            self.freed.push(Freed { width: old.width, height: old.height, value: old.value });
         }
         self.bytes += bytes;
         Ok(chosen)
@@ -237,6 +258,7 @@ impl<T> TextureCache<T> {
         match self.entries.remove(&id) {
             Some(entry) => {
                 self.bytes -= entry.bytes;
+                self.freed.push(Freed { width: entry.width, height: entry.height, value: entry.value });
                 true
             }
             None => false,
@@ -249,10 +271,22 @@ impl<T> TextureCache<T> {
         self.page_budget = bytes;
     }
 
-    /// Removes every texture (a memory warning, a lost device, layers turned off).
+    /// Removes every texture (a memory warning, a lost device, layers turned off). The
+    /// values are dropped, not kept in the `freed` list.
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.freed.clear();
         self.bytes = 0;
+    }
+
+    /// The values that left the cache since the last call (release, eviction,
+    /// replacement), oldest first.
+    pub fn take_freed(&mut self) -> Vec<Freed<T>> {
+        std::mem::take(&mut self.freed)
+    }
+
+    pub fn page_budget(&self) -> u64 {
+        self.page_budget
     }
 
     /// The raster ids held, in increasing order: the `compositeHave` list (contract 9.1).
@@ -272,6 +306,103 @@ impl<T> TextureCache<T> {
 
     pub fn evictions(&self) -> u64 {
         self.evictions
+    }
+}
+
+/// A value that left the `TextureCache`, with the size of its texture.
+pub struct Freed<T> {
+    pub width: u32,
+    pub height: u32,
+    pub value: T,
+}
+
+/// Released textures kept for reuse, keyed by width, height and format, with a byte bound.
+///
+/// - `put` keeps a value; then the oldest values are dropped until the pool is at or under
+///   its bound. A value above the bound alone is dropped at once.
+/// - `take` gives the most recently kept value of exactly that size and format.
+/// - `trim(limit)` drops the oldest values until the pool holds at most `limit` bytes (the
+///   compositor gives the room that the page cap leaves after the held textures).
+/// - `clear` drops every value (a memory warning, a policy fallback that forgets all
+///   rasters, a lost device).
+/// Each drop is counted (`dropped`), so that the host knows when to let the device free
+/// the memory (`Compositor::take_poll_wanted`).
+pub struct TexturePool<T, K = wgpu::TextureFormat> {
+    free: std::collections::VecDeque<(u32, u32, K, u64, T)>,
+    bytes: u64,
+    budget: u64,
+    dropped: u64,
+}
+
+impl<T, K: PartialEq> TexturePool<T, K> {
+    pub fn new(budget: u64) -> Self {
+        TexturePool { free: std::collections::VecDeque::new(), bytes: 0, budget, dropped: 0 }
+    }
+
+    /// Keeps `value`, a texture of `width x height` in `format`.
+    pub fn put(&mut self, width: u32, height: u32, format: K, value: T) {
+        let bytes = u64::from(width) * u64::from(height) * TEXEL_BYTES;
+        self.free.push_back((width, height, format, bytes, value));
+        self.bytes += bytes;
+        let budget = self.budget;
+        self.trim(budget);
+    }
+
+    /// A kept value of exactly this size and format, the most recent first.
+    pub fn take(&mut self, width: u32, height: u32, format: &K) -> Option<T> {
+        let at = self.free.iter().rposition(|(w, h, f, _, _)| *w == width && *h == height && f == format)?;
+        let (_, _, _, bytes, value) = self.free.remove(at)?;
+        self.bytes -= bytes;
+        Some(value)
+    }
+
+    /// Drops the oldest values until the pool holds at most `limit` bytes. Answers the
+    /// number dropped.
+    pub fn trim(&mut self, limit: u64) -> u64 {
+        let mut count = 0;
+        while self.bytes > limit {
+            match self.free.pop_front() {
+                Some((_, _, _, bytes, _)) => {
+                    self.bytes -= bytes;
+                    count += 1;
+                }
+                None => break,
+            }
+        }
+        self.dropped += count;
+        count
+    }
+
+    /// Drops every value. Answers the number dropped.
+    pub fn clear(&mut self) -> u64 {
+        let count = self.free.len() as u64;
+        self.free.clear();
+        self.bytes = 0;
+        self.dropped += count;
+        count
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    pub fn len(&self) -> usize {
+        self.free.len()
+    }
+
+    pub fn budget(&self) -> u64 {
+        self.budget
+    }
+
+    /// Sets the bound and drops the oldest values above it; answers the count dropped.
+    pub fn set_budget(&mut self, budget: u64) -> u64 {
+        self.budget = budget;
+        self.trim(budget)
+    }
+
+    /// The number of values dropped since the pool was made.
+    pub fn dropped(&self) -> u64 {
+        self.dropped
     }
 }
 
@@ -556,15 +687,21 @@ pub struct LayerStats {
     pub gpu_raster_ms: f64,
     pub gpu_composite_ms: f64,
     pub composite_errors: u64,
+    /// Raster textures made with `create_texture`.
+    pub textures_created: u64,
+    /// Rasters made in a texture taken from the pool.
+    pub pool_reuses: u64,
+    /// Bytes of the textures in the pool now.
+    pub pool_bytes: u64,
 }
 
 /// The number of values that `LayerStats::values` gives.
-pub const LAYER_STAT_VALUES: usize = 11;
+pub const LAYER_STAT_VALUES: usize = 14;
 
 impl LayerStats {
     /// In this order: compositeFrames, compositeSameFrames, fallbackFrames, rastersMade,
     /// rasterPx, textureBytes, compositeOps (sum), compositeOpsMax, gpuRasterMs,
-    /// gpuCompositeMs, compositeErrors.
+    /// gpuCompositeMs, compositeErrors, texturesCreated, poolReuses, poolBytes.
     pub fn values(&self) -> [f64; LAYER_STAT_VALUES] {
         [
             self.composite_frames as f64,
@@ -578,6 +715,9 @@ impl LayerStats {
             self.gpu_raster_ms,
             self.gpu_composite_ms,
             self.composite_errors as f64,
+            self.textures_created as f64,
+            self.pool_reuses as f64,
+            self.pool_bytes as f64,
         ]
     }
 }
@@ -629,6 +769,10 @@ const SIZE_UNIFORM_BYTES: u64 = 16;
 /// The GPU side of compositor layers for one device.
 pub struct Compositor {
     pub cache: TextureCache<LayerTexture>,
+    /// Released raster textures and their views, for reuse (`TexturePool`).
+    pub pool: TexturePool<(wgpu::Texture, wgpu::TextureView)>,
+    /// A texture was dropped or a raster was made since the last `take_poll_wanted`.
+    poll_wanted: bool,
     pub stats: LayerStats,
     /// The shader texts held; `compositeShaders` of the request is their version.
     pub shaders: Option<Shaders>,
@@ -705,6 +849,8 @@ impl Compositor {
         });
         Compositor {
             cache: TextureCache::new(PAGE_BUDGET_BYTES, LAYER_BUDGET_BYTES, limits.max_texture_dimension_2d),
+            pool: TexturePool::new(POOL_BUDGET_BYTES),
+            poll_wanted: false,
             stats: LayerStats { gpu_raster_ms: -1.0, gpu_composite_ms: -1.0, ..Default::default() },
             shaders: None,
             raster_pipelines: HashMap::new(),
@@ -740,16 +886,68 @@ impl Compositor {
     pub fn refuse_frame(&mut self, lost: bool) -> Vec<u32> {
         let refused: Vec<u32> = self.failed_raster.take().into_iter().collect();
         if lost {
-            self.cache.clear();
+            self.forget_all();
         } else {
             for id in self.frame_made.drain(..).chain(refused.iter().copied()) {
                 self.cache.release(id);
             }
+            self.recycle();
         }
         self.frame_made.clear();
         self.stats.texture_bytes = self.cache.bytes();
         self.refused = Some(refused.clone());
         refused
+    }
+
+    /// Puts the textures that left the cache in the pool, then bounds the pool by the room
+    /// that the page cap leaves after the held textures.
+    fn recycle(&mut self) {
+        for freed in self.cache.take_freed() {
+            let LayerTexture { texture, view, .. } = freed.value;
+            self.pool.put(freed.width, freed.height, LAYER_FORMAT, (texture, view));
+        }
+        let room = self.cache.page_budget().saturating_sub(self.cache.bytes());
+        let dropped_before = self.pool.dropped();
+        self.pool.trim(room);
+        if self.pool.dropped() != dropped_before {
+            self.poll_wanted = true;
+        }
+        self.stats.pool_bytes = self.pool.bytes();
+    }
+
+    /// Drops every held and pooled texture: a policy fallback that forgets all rasters
+    /// (`memory-constrained`, `thermal`, `texture-constrained`), a lost device.
+    pub fn forget_all(&mut self) {
+        self.cache.clear();
+        self.pool.clear();
+        self.poll_wanted = true;
+        self.stats.texture_bytes = 0;
+        self.stats.pool_bytes = 0;
+    }
+
+    /// Sets the pool bound, at most `POOL_BUDGET_MAX_BYTES` (0: no pool). Textures above
+    /// the new bound are dropped at once.
+    pub fn set_pool_budget(&mut self, bytes: u64) {
+        if self.pool.set_budget(bytes.min(POOL_BUDGET_MAX_BYTES)) > 0 {
+            self.poll_wanted = true;
+        }
+        self.stats.pool_bytes = self.pool.bytes();
+    }
+
+    /// Drops the pooled textures only (a memory warning of the platform). Held textures
+    /// stay: the engine decides about them from `layerLimits.memoryWarning`.
+    pub fn release_pool(&mut self) {
+        if self.pool.clear() > 0 {
+            self.poll_wanted = true;
+        }
+        self.stats.pool_bytes = 0;
+    }
+
+    /// True once after a frame that made rasters or dropped textures: the host then lets
+    /// the device free released resources without a wait (`device.poll(Poll)`) after
+    /// its submit.
+    pub fn take_poll_wanted(&mut self) -> bool {
+        std::mem::take(&mut self.poll_wanted)
     }
 
     /// `compositeRefused` for the next render request, once (None when no frame was refused
@@ -792,6 +990,7 @@ impl Compositor {
         for id in &frame.release {
             self.cache.release(*id);
         }
+        self.recycle();
         for op in &frame.ops {
             self.cache.touch(op.raster);
         }
@@ -925,6 +1124,34 @@ impl Compositor {
             // Any error below returns with this id: the raster that the host refuses.
             self.failed_raster = Some(raster.id);
             self.cache.admit(raster.width, raster.height)?;
+            // A raster made again under its id: the old texture goes to the pool first, so
+            // that a raster of the same size is drawn into it.
+            if self.cache.release(raster.id) {
+                self.recycle();
+            }
+            let (texture, view) = match self.pool.take(raster.width, raster.height, &LAYER_FORMAT) {
+                Some(kept) => {
+                    self.stats.pool_reuses += 1;
+                    kept
+                }
+                None => {
+                    let texture = device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some("raster"),
+                        size: wgpu::Extent3d { width: raster.width, height: raster.height, depth_or_array_layers: 1 },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: LAYER_FORMAT,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                            | wgpu::TextureUsages::TEXTURE_BINDING
+                            | wgpu::TextureUsages::COPY_SRC,
+                        view_formats: &[],
+                    });
+                    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                    self.stats.textures_created += 1;
+                    (texture, view)
+                }
+            };
             let data_bytes = u64::try_from(raster.data.len())? * 4;
             let tile_bytes = u64::try_from(raster.tiles.len())? * 4;
             for bytes in [data_bytes, tile_bytes] {
@@ -971,19 +1198,6 @@ impl Compositor {
                     },
                 ],
             });
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("raster"),
-                size: wgpu::Extent3d { width: raster.width, height: raster.height, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: LAYER_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             let timestamp_writes = self
                 .raster_timer
                 .as_ref()
@@ -1010,6 +1224,9 @@ impl Compositor {
             }
             let layer = LayerTexture { texture, view, width: raster.width, height: raster.height, group: None };
             self.cache.insert(raster.id, raster.serial, raster.width, raster.height, layer)?;
+            // Evicted textures go to the pool, for the next raster of this frame.
+            self.recycle();
+            self.poll_wanted = true;
             self.frame_made.push(raster.id);
             self.failed_raster = None;
             self.stats.rasters_made += 1;
@@ -1217,6 +1434,96 @@ pub fn op_record(raster: u32, affine: [f32; 6], opacity: f32, scissor: Option<[u
 #[cfg(test)]
 mod cache_tests {
     use super::*;
+
+    #[test]
+    fn the_cache_hands_released_evicted_and_replaced_values_to_the_freed_list() {
+        let mut cache = TextureCache::new(1000, 400, 50);
+        cache.insert(1, 0, 10, 10, "a").unwrap();
+        cache.begin_frame();
+        cache.insert(1, 0, 5, 4, "b").unwrap(); // replaces "a"
+        cache.insert(2, 0, 10, 10, "c").unwrap();
+        cache.begin_frame();
+        cache.insert(3, 0, 10, 10, "d").unwrap();
+        cache.begin_frame();
+        // 80 + 400 + 400 held; 400 more needs 280 freed: the oldest, id 1 ("b", 80) and
+        // id 2 ("c", 400), are evicted.
+        assert_eq!(cache.insert(4, 0, 10, 10, "e"), Ok(vec![1, 2]));
+        assert!(cache.release(3));
+        let freed: Vec<(u32, u32, &str)> =
+            cache.take_freed().into_iter().map(|f| (f.width, f.height, f.value)).collect();
+        assert_eq!(freed, vec![(10, 10, "a"), (5, 4, "b"), (10, 10, "c"), (10, 10, "d")]);
+        assert!(cache.take_freed().is_empty(), "taken once");
+        cache.release(4);
+        cache.clear();
+        assert!(cache.take_freed().is_empty(), "clear drops the freed list too");
+    }
+
+    #[test]
+    fn pool_reuses_a_texture_of_the_same_size_and_format_only() {
+        let mut pool: TexturePool<&str, u8> = TexturePool::new(10_000);
+        pool.put(10, 10, 1, "a");
+        pool.put(10, 10, 1, "b");
+        pool.put(10, 10, 2, "other format");
+        pool.put(10, 11, 1, "other size");
+        assert_eq!(pool.bytes(), 400 + 400 + 400 + 440);
+        assert_eq!(pool.take(10, 10, &1), Some("b"), "the most recent first");
+        assert_eq!(pool.take(10, 10, &1), Some("a"));
+        assert_eq!(pool.take(10, 10, &1), None);
+        assert_eq!(pool.take(10, 10, &2), Some("other format"));
+        assert_eq!(pool.bytes(), 440);
+        assert_eq!(pool.dropped(), 0);
+    }
+
+    #[test]
+    fn pool_bound_drops_the_oldest() {
+        let mut pool: TexturePool<u32, u8> = TexturePool::new(1000);
+        for id in 1..=3 {
+            pool.put(10, 10, 0, id); // 400 each
+        }
+        assert_eq!(pool.len(), 2, "the third put passes 1000 bytes");
+        assert_eq!(pool.bytes(), 800);
+        assert_eq!(pool.take(10, 10, &0), Some(3));
+        assert_eq!(pool.take(10, 10, &0), Some(2));
+        assert_eq!(pool.take(10, 10, &0), None, "id 1 was dropped");
+        pool.put(20, 20, 0, 9); // 1600 bytes, above the bound alone
+        assert_eq!(pool.len(), 0);
+        assert_eq!(pool.dropped(), 2);
+        for id in 1..=2 {
+            pool.put(10, 10, 0, id);
+        }
+        assert_eq!(pool.trim(500), 1, "trim to the room left by the page cap");
+        assert_eq!(pool.take(10, 10, &0), Some(2));
+    }
+
+    #[test]
+    fn pool_release_drops_everything() {
+        let mut pool: TexturePool<u32, u8> = TexturePool::new(10_000);
+        pool.put(10, 10, 0, 1);
+        pool.put(5, 5, 0, 2);
+        assert_eq!(pool.clear(), 2);
+        assert_eq!(pool.bytes(), 0);
+        assert_eq!(pool.take(10, 10, &0), None);
+        assert_eq!(pool.dropped(), 2);
+    }
+
+    #[test]
+    fn the_pool_is_off_by_default_and_its_bound_is_under_the_page_cap() {
+        assert_eq!(POOL_BUDGET_BYTES, 0);
+        assert!(POOL_BUDGET_MAX_BYTES < PAGE_BUDGET_BYTES);
+    }
+
+    #[test]
+    fn a_lower_bound_drops_the_oldest_at_once() {
+        let mut pool: TexturePool<u32, u8> = TexturePool::new(10_000);
+        pool.put(10, 10, 0, 1);
+        pool.put(10, 10, 0, 2);
+        assert_eq!(pool.set_budget(400), 1);
+        assert_eq!((pool.bytes(), pool.budget()), (400, 400));
+        assert_eq!(pool.take(10, 10, &0), Some(2));
+        assert_eq!(pool.set_budget(0), 0);
+        pool.put(10, 10, 0, 3);
+        assert_eq!((pool.len(), pool.bytes()), (0, 0));
+    }
 
     #[test]
     fn admit_checks_size_dimension_and_caps() {
@@ -1670,6 +1977,67 @@ struct Params { rows: array<f32> };
         compositor.prepare(&device, &frame).unwrap();
         assert_eq!(compositor.refuse_frame(false), Vec::<u32>::new());
         assert_eq!(compositor.take_refused(), Some(vec![]));
+    }
+
+    /// A raster made again (same id, or a new id after a release) is drawn into a pooled
+    /// texture of its size: no new texture, the same pixels. `forget_all` empties both.
+    #[test]
+    #[ignore = "needs a GPU adapter, for example lavapipe"]
+    fn a_raster_made_again_reuses_a_pooled_texture() {
+        let (device, queue, _) = device();
+        let mut compositor = Compositor::new(&device, &queue, false);
+        compositor.set_pool_budget(POOL_BUDGET_MAX_BYTES);
+        let first = frame_with(op_record(5, [1.0, 0.0, 0.0, 1.0, 4.0, 2.0], 1.0, None, 0));
+        let out = target(&device, [first.width, first.height]);
+        let view = out.create_view(&wgpu::TextureViewDescriptor::default());
+        let run = |compositor: &mut Compositor, frame: &CompositeFrame| {
+            compositor.prepare(&device, frame).unwrap();
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            compositor.encode_rasters(&device, &queue, &mut encoder, &raster_plan(), frame, false).unwrap();
+            compositor
+                .encode_composite(&device, &queue, &mut encoder, &view, wgpu::TextureFormat::Rgba8Unorm,
+                                  &composite_plan(), frame, false)
+                .unwrap();
+            queue.submit([encoder.finish()]);
+            compositor.after_submit();
+            if let Some(error) = pollster::block_on(scope.pop()) {
+                panic!("validation: {error}");
+            }
+            assert!(compositor.take_poll_wanted(), "a frame that made a raster asks for a poll");
+            device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+            read(&device, &queue, &out)
+        };
+        let made = run(&mut compositor, &first);
+        assert_eq!((compositor.stats.textures_created, compositor.stats.pool_reuses), (1, 0));
+        // The same id made again.
+        let again = run(&mut compositor, &first);
+        assert_eq!(again, made);
+        assert_eq!((compositor.stats.textures_created, compositor.stats.pool_reuses), (1, 1));
+        assert_eq!(compositor.pool.len(), 0);
+        // Id 5 released, id 7 of the same size made.
+        let mut other = frame_with(op_record(7, [1.0, 0.0, 0.0, 1.0, 4.0, 2.0], 1.0, None, 0));
+        other.rasters[0].id = 7;
+        other.release = vec![5];
+        let moved = run(&mut compositor, &other);
+        assert_eq!(moved, made);
+        assert_eq!((compositor.stats.textures_created, compositor.stats.pool_reuses), (1, 2));
+        assert_eq!(compositor.cache.have(), vec![7]);
+        // A release with no new raster keeps the texture in the pool; a memory warning drops it.
+        let mut empty = other.clone();
+        empty.rasters.clear();
+        empty.ops.clear();
+        empty.release = vec![7];
+        compositor.prepare(&device, &empty).unwrap();
+        assert_eq!((compositor.pool.len(), compositor.pool.bytes()), (1, 8 * 8 * 4));
+        compositor.release_pool();
+        assert_eq!(compositor.pool.len(), 0);
+        assert!(compositor.take_poll_wanted());
+        // forget_all empties the cache and the pool.
+        run(&mut compositor, &first);
+        compositor.forget_all();
+        assert!(compositor.cache.have().is_empty());
+        assert_eq!(compositor.pool.len(), 0);
     }
 
     const WHITE: [u8; 4] = [255, 255, 255, 255];

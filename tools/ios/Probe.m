@@ -2,6 +2,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #ifdef BUBBLEPOP_VIEW_PROBE
 #import "BubblePopView.h"
+#import "BubblePopMemory.h"
 #endif
 
 @interface ProbeAppDelegate : UIResponder <UIApplicationDelegate>
@@ -50,6 +51,13 @@
     // the page under the status bar and the Dynamic Island, and the bottom under the home
     // indicator. The engine is given the safe-area size as its viewport.
     BubblePopView *view = [[BubblePopView alloc] initWithDocument:document];
+    // The app shows only its own bundled page, so its audio may start with no tap. Owner,
+    // 2026-12-03, verbatim: "we are in an app not a browser showing untrusted web content and it
+    // is our browser engine, so we can suspend the rule about needing a touch or click before
+    // audio engages." A host that shows other web content leaves this NO.
+    view.permitAudioWithoutActivation = YES;
+    // The bundled page is inline text with no URL of its own.
+    view.documentURL = @"about:blank";
     controller.view.backgroundColor = UIColor.blackColor;
     controller.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     view.translatesAutoresizingMaskIntoConstraints = NO;
@@ -79,6 +87,8 @@
 @end
 
 int main(int argc, char *argv[]) {
+    // Before the engine allocates: mimalloc's regions get their own tag (BubblePopMemory.h).
+    BubblePopTagMimallocMemory();
     @autoreleasepool {
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(ProbeAppDelegate.class));
     }
