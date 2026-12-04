@@ -16,6 +16,10 @@
 # (nothing changed, nothing is presented) is not a frame: `served/s` is frames plus those ticks for
 # each second. Compare `served/s` of a layers run with `fps` of a plain run, which presents a
 # picture on each tick, changed or not.
+# `ticks/s` is the display link callbacks for each second, and `served/tick` is served frames over
+# those ticks: the display gives the ticks, which can be fewer than `preferredHz` (launch argument
+# -BubblePopDisplayHz; 60 for a record without the field). Compare served/tick between runs with
+# different rates, not fps.
 # A part with no record is not printed. A field that the build does not print shows as "-".
 # It warns when the console has touch records (`bubblepopTouch`) and when one record covers more
 # than 3 s: the parts of the run after such a point are not the parts of a run with no touch.
@@ -78,10 +82,16 @@ def frames_part(rs):
         frames = sum(r.get("bubblepopFrames", 0) for r in sel)
         same = total(sel, "compositeSameFrames") or 0
         secs = sum(r.get("seconds", 1.0) for r in sel)
-        print("  %-8s fps %s  served/s %s  frameMsMax(max) %s  engineMs %s  presentationMs %s"
+        ticks = total(sel, "ticks")
+        hz = sorted({r.get("preferredHz", 60) for r in sel})
+        print("  %-8s fps %s  served/s %s  ticks/s %s  served/tick %s  preferredHz %s"
+              "  frameMsMax(max) %s  engineMs %s  presentationMs %s"
               "  acquireMs %s  gpuPassMs %s  cpuMs/s %s  scale %s" % (
                   name, fmt(frames / secs if secs else None),
                   fmt((frames + same) / secs if secs else None),
+                  fmt(ticks / secs if ticks is not None and secs else None),
+                  fmt((frames + same) / ticks if ticks else None, 2),
+                  "/".join(str(h) for h in hz),
                   fmt(max((r.get("frameMsMax") or 0) for r in sel)),
                   fmt(med([r.get("engineMsMean") for r in sel]), 2),
                   fmt(med([r.get("presentationMsMean") for r in sel]), 2),

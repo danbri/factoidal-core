@@ -207,7 +207,10 @@ the function is called through Python `ctypes`. Symbols of the lab modules have 
    lavapipe (Vulkan), not yet run on the phone (issue 1381, item 6).
 4. **Display rate.** A `CADisplayLink` on a ProMotion iPhone calls back at 60 Hz unless the app's Info.plist
    has `CADisableMinimumFrameDurationOnPhone` and the link has a `preferredFrameRateRange`. Low Power Mode
-   holds the display at 60 Hz. Record the rate that the link reports.
+   holds the display at 60 Hz. Record the rate that the link reports. On the iPhone test app the rate is the
+   launch argument `-BubblePopDisplayHz 60|80|90|120` (record field `preferredHz`); compare served frames
+   with the ticks the display gave (`frame-record.py` line `rate:`, served/tick), never with a fixed 60, and
+   report `thermal`, `lowPower` and `cpuMs` beside the frame numbers of each rate.
 5. **Draw for the time of display.** The frame's animation time is the display link's `targetTimestamp`, not
    the time at which the callback runs
    ([`docs/designissues/2026-12-02-audio-animation-clock.md`](../../docs/designissues/2026-12-02-audio-animation-clock.md)).
