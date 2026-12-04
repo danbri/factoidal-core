@@ -59,7 +59,7 @@ The changes are in the engine and in shared host code. None of them names the pa
   script turn 8,864 M to 7,780 M (Linux instruction counts). On the phone, build 13 shows the
   first picture 415 to 443 ms after the start of the app.
 - BubblePopJS: `%` of two integral numbers below 2^53 uses no big integer.
-- Tools: a frame budget gate with budgets in the repository (`tools/frame-budget.py`, 17 pages),
+- Tools: a frame budget gate with budgets in the repository (`tools/frame-budget.py`, 17 runs on 8 documents),
   a picture gate for layers against the plain path (14 pages), instruction counts for one render
   call, one record each second on the device, CPU by thread group, the phone build chain as a
   script, and a check of the engines build that runs with no Emscripten

@@ -94,7 +94,7 @@ stage 1 (chosen from one dump).
 | Real pages survey (desktop, live) | 24 pages: 6 usable, 17 slow, 1 unusable, 0 crashed, at 3f499a901 | `docs/designissues/2026-11-25-foafnaut-architecture-briefing.md` |
 | SVG Tiny 1.2 pixel suite | 136 close, 172 mismatch, 185 need animation, 2 refused, 1 unavailable (of 496), 2026-11-26 | `tests/browser-wpt/svg-tiny-pixels-20261126-b69bcd66d.json` |
 | Layers picture gate | 14 pages; 6 pass, 0 fail, 8 make no layer (build 14 stage 1, Linux) | `tools/ios/layers-gate-pages.json` |
-| Frame budget gate | 17 pages; 79 pass, 0 fail, 18 expected failures, 11 not run (out of 108 checks; host branch of build 14) | `tools/frame-budget/pages.json` |
+| Frame budget gate | 17 runs on 8 documents; 85 pass, 0 fail, 19 expected failures, 0 stale (out of 104 checks; frozen build 14, `103dd8735`) | `tools/frame-budget/pages.json` |
 
 The real pages number is the one that a friend with the desktop browser meets first: 17 of 24
 everyday pages were slow on 2026-11-25. No number of the phone work has been measured on those pages.
@@ -131,6 +131,90 @@ everyday pages were slow on 2026-11-25. No number of the phone work has been mea
    first frame.
 3. From those two tables, the order of work is by the count of pages that a repair helps, not by
    the gain on one page.
+
+### 5.6 Cost of a frame on the gate documents (build 14 engine, Linux, 2026-12-04)
+
+Source: the saved measure of the frame budget gate on the frozen engine of phone build 14
+(`python3 tools/frame-budget.py measure --instructions`, library sha256 4ab49b2e…917c, 402x778
+points at scale 3, load average 2.3 on 4 cores). The time is the wall time of the engine render
+call on Linux. It has no GPU draw and it is not a phone time: the app page has 391 of 640 calls
+above 16.7 ms in this run, and the phone serves 60 of 60 frames on the same page. Use the times to
+compare documents with each other. Instruction counts (Mi = million instructions, callgrind) do
+not change with the load.
+
+The gate has 17 runs on 8 documents: two ident pages, the status page, and five fixtures that were
+written for the gate. No run is on a page from the network.
+
+| Run | Content | Render call: median, p95, max (ms) | Calls above 16.7 ms | Instructions |
+|---|---|---|---|---|
+| `ident-cut-paper` | Ident, no sound | 10.4, 18.9, 41.1 | 27 of 240 | 68.6 Mi for each call |
+| `ident-sound` | App page, sound, one tap | 14.5, 29.0, 77.1 | 391 of 640 | first script turn 7,759 Mi |
+| `many-svg` | 1,000 SVG `rect`, each with a `transform` animation | 75.6, 103.4, 103.8 | 60 of 60 | not counted in this run |
+| `many-html` | 1,000 `div`, each with a `transform` animation | 474.8, 600.3, 654.7 | 60 of 60 | first turn 5,828 Mi |
+| `click-svg` | One SVG shape, a click starts a transition | 0.9, 1.3, 2.8 | 1 of 120 | 6.5 Mi for each call |
+| `click-html` | One `div`, a click starts a transition | 0.1, 2.5, 3.7 | 0 of 120 | 13.6 Mi; repeated call 1.5 Mi |
+| `status-static` | Status page, no change | 0.4, 0.5, 0.5 | 1 of 12 | 1.1 Mi for each call |
+| `long-text-scroll` | Long text, scroll, plain path | 307.2, 416.4, 420.4 | 30 of 30 | 2,176 Mi for each call |
+| `long-text-scroll-band` | Same, scroll bands as layers | 15.4, 159.1, 161.1 | 13 of 30 | 19.5 Mi for each call |
+| `long-text-scroll-kept` | Same, the host keeps bands | 0.0, 0.0, 163.2 | 3 of 60 | 3 engine calls in 60 frames |
+| `long-text-scroll-kept-fast` | Same, 5 times the scroll speed | 0.0, 167.2, 188.7 | 10 of 60 | 779 Mi for each call; 10 engine calls |
+| `status-class-change` | Status page, one class change (colour) | 0.4, 0.5, 110.8 | 2 of 45 | 536 Mi for the call after the change |
+| `long-text-class-change` | Long text, one class change (colour) | 1.5, 2.0, 328.8 | 2 of 45 | 1,525 Mi for the call after the change |
+
+The other four runs (`ident-sound-input`, `ident-sound-layout`, `ident-sound-memory`,
+`ident-sound-rest`) measure input, one layout and the sound engine of the app page.
+
+What the table shows, with the issue for each cost:
+
+1. **A `transform` animation on HTML elements lays out the page in each frame.** `many-html`: 48
+   layouts in 48 steady frames (reason `unpaintableSlot`), and a render call 33 times as long as
+   the app page. The same animation on SVG shapes makes 0 layouts. `click-html`: 19 layouts in a
+   300 ms transition. An HTML element has no paint slot for `transform` or `opacity`. A transition
+   or animation on an HTML element is the usual case on pages from the web, so this is the cost
+   that most pages with motion meet.
+   https://github.com/danbri/factoidal-core/issues/1391 (compositor: cases that still lay out),
+   items 1 and 2.
+2. **The cost of a frame grows with the count of animated shapes.** `many-svg`: 0 layouts, and a
+   render call 5 times as long as the app page. The engine makes the whole scene again in each
+   frame. https://github.com/danbri/factoidal-core/issues/1391 item 6 (512 Mi for each call on an
+   earlier library) and https://github.com/danbri/factoidal-core/issues/1389 (steady frame: data
+   kept between frames and on the GPU).
+3. **Scroll.** On the plain path each scroll frame makes the whole scene again: 2,176 Mi, 21 times
+   the app page. With bands that the host keeps, most frames make no engine call; a frame that
+   needs a new band takes 160 to 190 ms on Linux (3 of 60 frames; 10 of 60 at 5 times the speed).
+   The iOS host has no scroll.
+   https://github.com/danbri/factoidal-core/issues/1393 (iOS host: no scroll path).
+4. **A style change that moves no box makes a layout.** One class change that changes a colour:
+   536 Mi on the status page, 1,525 Mi on the long text page (111 and 329 ms on Linux).
+   https://github.com/danbri/factoidal-core/issues/1397 (a style change that moves no box makes no
+   layout).
+5. **The start of a page.** The first turn costs 5,828 Mi on a page with 1,000 boxes and no
+   script, and 7,759 Mi on the app page.
+   https://github.com/danbri/factoidal-core/issues/1398 (start of a page).
+6. **A static page and a single small transition are inside the budget:** 0.1 to 0.9 ms for each
+   call on Linux.
+
+Estimate, not a measurement: on the phone (build 6, scale 2) a render call of 72.7 Mi took 4.3 to
+4.5 ms. At that rate a call of 512 Mi (item 2) is about 30 ms, a call of 2,176 Mi (item 3) is
+about 130 ms, and a call of 3,139 Mi (item 1; the count is in issue 1391) is about 190 ms. So
+items 1, 2 and 3 are above the budget of a 60 Hz frame on the phone. The page set on the phone
+(step 1 of section 5.5) replaces this estimate.
+
+Kinds of content with no run in the frame budget gate: a page from the network, a script for
+each frame (`particle-rex` is in the picture gate only), canvas, images, web fonts, forms with
+text input, an animation of a property other than `transform` and `opacity`, a page whose script
+listens for animation events.
+
+Order of work that follows (proposal; by the count of pages that a repair helps):
+
+1. Paint slots for `transform` and `opacity` of HTML elements (issue 1391, items 1 and 2).
+2. Scroll in the iOS host with kept bands (issue 1393), then the cost of one new band.
+3. The steady frame (issue 1389): kept compile and tile lists, values on the GPU, no engine call
+   on a tick where nothing can change.
+4. A style change that moves no box (issue 1397).
+5. The start of a page (issue 1398).
+6. The other cases of issue 1391 (other animated properties, event listeners, WPT on the
+   compositor path), and runs for the kinds of content that the gate does not have.
 
 ## 6. Decisions for the owner
 
