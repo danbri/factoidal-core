@@ -1636,7 +1636,12 @@ def desktopNewTabSource : String :=
   let source := include_str "pages/newtab.html"
   let source := (source.replace "href=\"start.html\"" "href=\"foafnaut:start\"").replace
     "href=\"newtab.html\"" "href=\"foafnaut:newtab\""
-  ["index.html", "particle-rex.html", "tone.html"].foldl publishedDemoLink source
+  ["index.html", "particle-rex.html", "tone.html", "foafnaut-ident.html"].foldl publishedDemoLink source
+
+-- Each demo link of the new tab page goes to its published address; no relative demo link is left.
+#guard ["index.html", "particle-rex.html", "tone.html", "foafnaut-ident.html"].all fun file =>
+  (desktopNewTabSource.splitOn ("href=\"" ++ demoPages ++ file ++ "\"")).length > 1 &&
+  (desktopNewTabSource.splitOn ("href=\"" ++ file ++ "\"")).length == 1
 
 /-- A new tab or the existing blank staging document takes initial address focus.
 Other commits preserve focus only when the user has already typed into the field. -/
