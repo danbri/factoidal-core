@@ -486,3 +486,68 @@ compiled function stays in the machine. So the gain on a page depends on the sha
 its loops. To make these loops fast, the variables that no closure captures must be registers
 (the plan's stage "captured variables by (parents, slot)"), or `getUp`/`setUp` must get the
 in-place number path of the inner loop of `wip/jit` (`vmLoop_getUp_num`, `fastSetSlot`).
+
+## Loops of functions that the machine does not compile, on the repair (measured 2026-12-04)
+
+The numbers of the section above were measured on `main` without the `Thunk.pure` repair
+(`wip/471-repair-on-main`, 3d06230e7). This section measures the same change on the repair, and
+two separate variants, each on its own branch from `wip/1398-loops-on-repair` (1f880449d):
+
+- **E1**: step 1 on the repair (`wip/1398-loops-on-repair`, 0f0837a78 and 1f880449d).
+- **V1**: E1, but `wrapLoops` wraps a loop only when its code has a `call` or `new` instruction
+  (rule 8 of its doc comment; `wip/1398-loops-rule-call`, 6af24f3e4).
+- **V2**: E1, and the `.setUp` arm of `vmLoop` writes a number in a float register into the slot
+  with no box (`vmSetUpNum`, `setNumSlot`; `wip/1398-loops-setup-num`, 65abcb19e). `getUp` is
+  not changed.
+
+Loop shapes: a function that defines an inner function (so it fails the gate) runs one loop of
+n iterations; the loop variable is `let i` (a fresh binding for each iteration) or `var i` (a
+variable of the function's environment). Bodies: empty; `a[i] = 1.5` (Float32Array); `s = g(s)`
+(compiled inner function); `s += r()` (`r` writes a captured `seed`).
+
+Instructions per iteration (callgrind, machine on, slope between n = 20,000 and 100,000):
+
+| Case | repair | E1 | V1 | V2 |
+| --- | --- | --- | --- | --- |
+| empty, `let` | 2,379 | 867 | 2,372 | 865 |
+| empty, `var` | 2,400 | 2,672 (+11%) | 2,393 | 2,590 (+8%) |
+| write, `let` | 5,606 | 4,245 | 5,601 | 4,248 |
+| write, `var` | 5,627 | 6,366 (+13%) | 5,622 | 6,289 (+12%) |
+| call, `let` | 6,713 | 3,962 | 3,962 | 3,876 |
+| call, `var` | 6,672 | 5,768 | 5,768 | 5,602 |
+| rand, `let` | 11,598 | 9,203 | 9,203 | 9,042 |
+| rand, `var` | 11,556 | 11,008 | 11,008 | 10,767 |
+| `closure_fill.js`, whole run | 5,890 M | 5,220 M (-11.4%) | 5,220 M (-11.4%) | 5,172 M (-12.2%) |
+
+User CPU time, seconds, n = 3,000,000, 5 runs interleaved, least and median, load average 4.3
+to 7.4 (`closure_fill.js`: one run of the file):
+
+| Case | repair | E1 | V1 | V2 |
+| --- | --- | --- | --- | --- |
+| empty, `let` | 0.440 / 0.446 | 0.138 / 0.140 | 0.456 / 0.460 | 0.134 / 0.138 |
+| empty, `var` | 0.431 / 0.444 | 0.424 / 0.434 | 0.445 / 0.459 | 0.437 / 0.445 |
+| write, `let` | 1.112 / 1.130 | 0.811 / 0.817 | 1.139 / 1.154 | 0.838 / 0.897 |
+| write, `var` | 1.126 / 1.169 | 1.202 / 1.227 | 1.146 / 1.161 | 1.222 / 1.282 |
+| call, `let` | 1.340 / 1.370 | 0.722 / 0.745 | 0.722 / 0.756 | 0.731 / 0.750 |
+| call, `var` | 1.326 / 1.347 | 1.028 / 1.039 | 1.002 / 1.052 | 1.031 / 1.035 |
+| rand, `let` | 2.467 / 2.515 | 1.806 / 1.826 | 1.831 / 1.858 | 1.794 / 1.838 |
+| rand, `var` | 2.419 / 2.450 | 2.141 / 2.144 | 2.160 / 2.173 | 2.136 / 2.159 |
+| `closure_fill.js` | 0.443 / 0.459 | 0.373 / 0.383 | 0.378 / 0.390 | 0.378 / 0.379 |
+
+Findings:
+
+- On the repair, E1 gains in every `let` loop (instructions -24% to -64%) and in every loop with
+  a call. It loses only in `var` loops with no call: +11% (empty) and +13% (write) in
+  instructions; in CPU time the write `var` loop is +5% to +7%, the empty `var` loop is within
+  the noise.
+- V1 removes both losses (it leaves those loops in the evaluator, -0.3% and -0.1%), but it also
+  removes the gains of the `let` loops with no call (empty `let` and write `let` go back to the
+  repair's numbers). It keeps every gain of the loops with a call.
+- V2 changes little: -0.1% to -3% instructions against E1, and it does not remove the losses
+  (empty `var` +8%, write `var` +12% against the repair). The cost of a `var` loop in the machine
+  is in `getUp` and `vmSetUp`'s environment walk and name check, not in the box of the written
+  number. A path that removes it must keep `var` variables in registers or give `getUp` an
+  in-place path too; V2 does neither.
+- Checks for V1 and V2: `L4Factoidal.JS.RegressionTests` builds (V1 with 6 `loopStats` counts
+  changed for rule 8); V2 also builds `JSFuelMono` (130 jobs). Test262 and `realworld.py` were run
+  for step 1 on `main` and are not run again on E1, V1 or V2.
