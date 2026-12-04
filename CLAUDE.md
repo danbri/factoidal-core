@@ -1579,6 +1579,15 @@ except when memory or gpu constrained".
   pixel (`snapRegion`, `labs/demos/foafnaut/WebLayers.lean`, branch `wip/layers-origin-snap`); the picture
   compare of that fix on the page of the app decides if layers stay the default in the next phone build.
   Record: section 11.8 of `docs/designissues/2026-12-03-gpu-compositor-layers.md`.
+- Result, 2026-12-04, 00:32 UTC (Linux, library of commit b5efacbc6: `main`, host work and stage A): on the
+  page of the app the compare passes at scale 2 (6 of 6 samples, exact rule, longest row 7 to 20 px) and
+  at scale 3 (5 of 5 samples at rest, exact rule; a new sample at rest at 4.5 s: share 0.006%, row 4 px).
+  The sample at 1.5 s at scale 3 has one row of 40 px: it is a falling drop in motion (`path.drop`,
+  animation `fall`, about 54 px for each frame), and it passes the rule for a sample in motion. Cut-paper
+  page: 6 of 6 at each scale. Fallback frames: 0. So layers stay the default in phone build 10, with a
+  picture check on the page of the app. The gate has a rule for each sample: exact at rest; `edges` in
+  motion, with a text that names the animation (`tools/ios/layers-gate-pages.json`; checked by
+  `tools/ios/test_gate_pages.py`). Stage A is on `main` (merge 3870d163c).
 
 Owner, the same message, verbatim: "Are we doing all the lean build caching that we can? Lake etc tooling i
 mean" and "Are devtools helping us with timings?"
