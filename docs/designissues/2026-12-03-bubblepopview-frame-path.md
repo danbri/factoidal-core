@@ -2113,6 +2113,81 @@ limit of a `Nat` is 2^31 and a 60-bit filter word is still a big number; the bui
 (`importantOverAnimation` called twice there); the worker tasks; times without valgrind. The sound
 page's turn work (2.26 G in turn 87, cost "next in size" of 9.21) is not changed by this step.
 
+### 9.24 Frame time from the display link's targetTimestamp; steps of the animation time in the record (host only, 2026-12-04)
+
+Status: written and tested on Linux (the C rule and the record readers). Not yet compiled on the
+Mac or run on the phone. Goes into the phone build after build 13.
+
+**Problem.** Up to build 13 the animation time of a frame (`animationTime`, and `timelineMs` =
+that time plus the script start clock) is `bpk_view_elapsed`: whole milliseconds (truncated) from
+the first presented frame to the moment when the display link callback runs. Main-thread work
+before the callback (a script turn, a touch, the record print) makes the callback late by a time
+that changes from tick to tick. So the steps of the animation time are not equal, while the display
+shows the frames at equal intervals. On the app page a falling drop (`path.drop`, animation
+`fall`) moves about 54 px for each frame at 60 Hz: 1 ms of time error is about 3 px.
+
+**Measure (always on).** Each one-second record has, after `preferredHz`:
+
+- `tickIntervalMs`: targetTimestamp minus timestamp of the last tick (16.7, 11.1 or 8.3);
+- `callbackLateMsMax`: largest (start of the callback minus the tick's `timestamp`) in the period;
+- `timeStepMsMin`, `timeStepMsMax`, `timeSteps`: smallest and largest step of the animation time
+  between two consecutive frames that the engine made (render result 1; compositeSame and skipped
+  ticks do not count), and the number of steps;
+- `frameTime`: the rule in use, `target` or `callback`.
+
+`tools/ios/frame-record.py` prints a line `steps:` (seconds with at least two steps whose
+max - min step is above 2 ms, their share, the largest spread, the largest callback delay);
+`tools/ios/perf/phone-records.py` prints the same for each part of the run. Expected on the phone:
+with `callback`, uneven seconds where turns run (0-5 s, 20-25 s); with `target`, none at a steady
+display rate.
+
+**Fix.** The rule is in `tools/ios/BubblePopFrameTime.h` (plain C, tested on Linux by
+`tools/ios/test_start_request.py`):
+
+- `target` (default): the time is the display link's `targetTimestamp` (the time at which the
+  frame is shown), rounded to the nearest millisecond. A frame not drawn from a tick
+  (`layoutSubviews`) whose last target is in the past takes the time of now, rounded.
+- `callback` (launch argument `-BubblePopFrameTime callback`): the rule of build 13 (now,
+  truncated), for the comparison run.
+- In both modes the time never goes back (the last time is a floor).
+
+One origin: `_frameOrigin = CACurrentMediaTime()`, taken once, right after the first
+`bpk_view_presented` (the place where the view host's `Instant` was taken; both are
+`mach_absolute_time`, a few microseconds apart). The frame time, the script turn time and the GPU
+loop start are all elapsed ms from this origin; the view no longer reads `bpk_view_elapsed` (the
+Rust function stays, unused by the frame path). Before the first presented frame every time is 0,
+as before.
+
+Script turns keep the callback rule (now, truncated) in both modes. Reason: the sound run stamps
+the page's audio reports with the script loop clock (`WebAudioRun.lean`, `withHost ... let now :=
+Float.ofNat h.loop.clock`), and timers and `requestAnimationFrame` slots run on that clock. The
+frame time minus the turn time of the same tick is targetTimestamp minus the callback time, which
+is between 0 and one tick interval (plus at most 1 ms of rounding). So no clock jumps, and the
+CSS animation is drawn at most one tick ahead of the script clock, for the time at which it is
+shown (step 5 of `docs/designissues/2026-12-02-audio-animation-clock.md`). Sound: the place where
+the sound clock meets the page clock is that audio report stamp; it does not move. The picture
+moves by less than one tick against the sound, toward the time when it is on the display. In
+callback mode both times are read before the turn and are equal, as in build 13.
+
+**Engine side, note only (no change now): fractional milliseconds.** At 120 Hz a whole-ms time
+gives steps of 8, 8, 9 ms (the Linux test of the header checks 8 or 9). The places that would read
+a fraction:
+
+- `timelineMs` (CSS compositor): `compositedFrame`, `withNextZoomUnit` (`now`) and
+  `compositorTransformMoving` in `labs/demos/foafnaut/WebDocument.lean` read it with `n.toInt?`
+  and give `Fix.ofInt t` to `Compositor.stackAt`. The compositor time type is already
+  `Rendering.Animation.Fix` (an `Int` of 10⁻⁹ units), so only the read changes: a JSON decimal to
+  Fix units (one helper, three call sites; small).
+- `animationTime` (SMIL and paint slots): `natField request "animationTime"` in
+  `WebDocument.lean` gives a `Nat` of ms to `WebPaint.state`, `WebPaint.transformMoving` and
+  `layerCountAnswer`; the click path reads it at line 1719. A fraction there changes the type of
+  `now` in WebPaint and its callers (medium: one module and its theorems on `now`).
+- Script clock (`EventLoop`, `Nat` ms, `frameInterval := 16`): stays whole ms; it is
+  https://github.com/danbri/factoidal-core/issues/495 (animation frames fixed at 16 ms).
+
+The host would then send `animationTime` and `timelineMs` with a fraction only after the engine
+reads it; today it sends whole ms.
+
 ## 10. Threads and memory of the iPhone host (2026-12-03; read from the source; first memory numbers in section 9.13)
 
 Owner question, 2026-12-03: "are we using lean parallel/thread/process support appropriately? (and

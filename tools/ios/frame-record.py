@@ -89,6 +89,16 @@ frames for each second (bubblepopFrames plus compositeSameFrames: a compositeSam
 picture again, so it is served) and served for each tick (1: each tick the display gave was served).
 The text output prints it on the line `rate:`.
 
+Frame time. `frameTime` is the rule of the animation time of a frame (launch argument
+BubblePopFrameTime: `target`, the display link's targetTimestamp, the default; `callback`, the time
+when the callback runs). `timeStepMsMin` and `timeStepMsMax` are the smallest and largest step of the
+animation time between two consecutive frames that the engine made in the record (`timeSteps` steps;
+0 steps: both 0), `callbackLateMsMax` the largest delay of a callback after its tick's timestamp, and
+`tickIntervalMs` the display interval of the last tick. The summary's `steps` gives, over the kept
+records with at least two steps, the number of seconds whose (max - min) step is above 2 ms
+(UNEVEN_STEP_MS), its share, and the largest (max - min); the text output prints it on the line
+`steps:`. A record without these fields is not counted.
+
 `--compare OTHER` prints, for each numeric field, the median in FILE, the median in OTHER and
 the ratio OTHER / FILE, and a warning when the records have more than one `scale` (the
 render scale test option, BubblePopRenderScale), more than one `shaderTest`, more than one
@@ -114,11 +124,13 @@ FRAME_FIELDS = (
     "encodeMsMean", "submitMsMean", "presentMsMean", "dataBytes", "tileBytes", "gpuPassMs",
     "gpuPassChosen", "gpuPassSamples", "gpuPassRejects", "gpuPassMapFailures",
     "gpuPassRejectZero", "gpuPassRejectMax", "gpuPassRejectOrder",
-    "tickMsMedian", "displayHz", "preferredHz", "cpuMs", "cpuShare", "thermal", "lowPower", "scale",
+    "tickMsMedian", "displayHz", "preferredHz",
+    "tickIntervalMs", "callbackLateMsMax", "timeStepMsMin", "timeStepMsMax", "timeSteps", "frameTime",
+    "cpuMs", "cpuShare", "thermal", "lowPower", "scale",
     "shaderTest", "gpuLoop", "gpuPassOrderMs", "frameLatency",
 )
 # Fields whose values are counted, not summarised as numbers.
-STATE_FIELDS = ("thermal", "lowPower", "shaderTest", "gpuLoop", "audioState")
+STATE_FIELDS = ("thermal", "lowPower", "shaderTest", "gpuLoop", "audioState", "frameTime")
 # A field whose value is an object of counts: the kept records' counts are added
 # (summary "frameClasses").
 FRAME_CLASS = "frameClass"
@@ -153,6 +165,9 @@ OLD_FRAME_LATENCY = 1
 # The preferred display rate of a record without the preferredHz field (hosts before 2026-12-04:
 # kDisplayPreferredHz 60).
 OLD_PREFERRED_HZ = 60
+# A record second is uneven when its largest step of the animation time minus its smallest is
+# above this (ms): on the app page a drop moves about 54 px for each frame, so 1 ms is about 3 px.
+UNEVEN_STEP_MS = 2.0
 
 
 def json_lines(text):
@@ -332,6 +347,7 @@ def summarise(frames, kept, idle, min_frames):
         "frameLatencies": latencies,
         "preferredHzs": sorted({preferred_hz(r) for r in kept}),
         "rate": rate_summary(kept),
+        "steps": step_summary(kept),
         "frameClasses": dict(sorted(classes.items())),
         "memory": memory_summary(frames),
         "layers": layer_summary(frames),
@@ -399,6 +415,20 @@ def rate_summary(kept):
             "servedPerTick": served / ticks if ticks else None}
 
 
+def step_summary(kept):
+    """Over the kept records with timeSteps >= 2: seconds whose (timeStepMsMax - timeStepMsMin) is
+    above UNEVEN_STEP_MS, their share, the largest spread, and the largest callbackLateMsMax."""
+    sel = [r for r in kept if is_number(r.get("timeSteps")) and r["timeSteps"] >= 2
+           and is_number(r.get("timeStepMsMin")) and is_number(r.get("timeStepMsMax"))]
+    spreads = [r["timeStepMsMax"] - r["timeStepMsMin"] for r in sel]
+    uneven = sum(1 for s in spreads if s > UNEVEN_STEP_MS)
+    late = [r["callbackLateMsMax"] for r in kept if is_number(r.get("callbackLateMsMax"))]
+    return {"seconds": len(sel), "uneven": uneven,
+            "share": uneven / len(sel) if sel else None,
+            "spreadMax": max(spreads) if spreads else None,
+            "callbackLateMsMax": max(late) if late else None}
+
+
 def frame_latency(record):
     value = record.get("frameLatency", OLD_FRAME_LATENCY)
     return value if is_number(value) else OLD_FRAME_LATENCY
@@ -438,6 +468,13 @@ def print_summary(name, summary):
             "/".join(number_text(v) for v in summary.get("preferredHzs", [])) or "-",
             cell(rate["ticksPerSecond"]), cell(rate["servedPerSecond"]), cell(rate["servedPerTick"]),
             number_text(round(rate["seconds"], 3))))
+    steps = summary.get("steps") or {}
+    if steps.get("seconds"):
+        print("steps: %d of %d seconds with (max - min) step above %s ms (share %s); largest (max - min)"
+              " %s ms; callbackLateMsMax %s ms" % (
+                  steps["uneven"], steps["seconds"], number_text(UNEVEN_STEP_MS),
+                  number_text(round(steps["share"], 3)), number_text(steps["spreadMax"]),
+                  "-" if steps["callbackLateMsMax"] is None else number_text(steps["callbackLateMsMax"])))
     if summary.get("frameClasses"):
         print("frameClass: %s" % ", ".join("%s %s" % (k, number_text(v))
                                            for k, v in summary["frameClasses"].items()))

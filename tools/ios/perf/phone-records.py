@@ -101,6 +101,28 @@ def frames_part(rs):
                   fmt(med([r.get("scale") for r in sel]), 0)))
 
 
+def steps_part(rs):
+    """For each part: seconds whose (timeStepMsMax - timeStepMsMin) is above 2 ms, of the seconds
+    with at least two steps; largest spread; largest callbackLateMsMax; median tickIntervalMs; the
+    frame time rule. Nothing when no record has the fields (builds before 14)."""
+    if not any("timeSteps" in r for r in rs):
+        return
+    print("  steps of the animation time between made frames (uneven: max - min above 2 ms):")
+    for name, a, b in PARTS:
+        sel = [r for r in rs if a <= r["_t"] < b]
+        two = [r for r in sel if (r.get("timeSteps") or 0) >= 2]
+        spreads = [(r.get("timeStepMsMax") or 0) - (r.get("timeStepMsMin") or 0) for r in two]
+        late = [r.get("callbackLateMsMax") for r in sel if isinstance(r.get("callbackLateMsMax"), (int, float))]
+        rules = sorted({str(r.get("frameTime")) for r in sel if "frameTime" in r})
+        if not sel:
+            continue
+        print("  %-8s uneven %d of %d s  spreadMax %s  callbackLateMsMax %s  tickIntervalMs %s"
+              "  frameTime %s" % (
+                  name, sum(1 for s in spreads if s > 2), len(two),
+                  fmt(max(spreads) if spreads else None, 0), fmt(max(late) if late else None),
+                  fmt(med([r.get("tickIntervalMs") for r in sel])), "/".join(rules) or "-"))
+
+
 def sound_part(rs):
     last = rs[-1]
     run = last.get("sinkRun") or {}
@@ -185,6 +207,7 @@ def main():
         if not rs:
             continue
         frames_part(rs)
+        steps_part(rs)
         if touches:
             ms = [m for _, _, m, _, _ in touches if isinstance(m, (int, float))]
             lay = [n for _, _, _, n, _ in touches if isinstance(n, (int, float))]

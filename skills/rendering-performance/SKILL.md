@@ -214,6 +214,10 @@ the function is called through Python `ctypes`. Symbols of the lab modules have 
 5. **Draw for the time of display.** The frame's animation time is the display link's `targetTimestamp`, not
    the time at which the callback runs
    ([`docs/designissues/2026-12-02-audio-animation-clock.md`](../../docs/designissues/2026-12-02-audio-animation-clock.md)).
+   BubblePopView does this by default (`-BubblePopFrameTime target`; `callback` is the old rule, for
+   comparison runs). Check it in the record: `frameTime`, `timeStepMsMin` and `timeStepMsMax` (steps of the
+   animation time between made frames), `callbackLateMsMax` and `tickIntervalMs`; `frame-record.py` line
+   `steps:` gives the seconds whose max - min step is above 2 ms (frame path record, section 9.24).
 6. **The device build is in the repository.** Build the phone engine only with `tools/ios/build-device.sh`:
    one set of flags, `-O3 -DNDEBUG -fwrapv -ffp-contract=off` for all C that Lean generates. A build with
    `BUBBLEPOP_OPT` lower than `-O3` is a quick-check build; no speed number comes from it. The full flags are a
