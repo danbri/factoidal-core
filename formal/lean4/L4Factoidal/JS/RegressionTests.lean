@@ -691,6 +691,78 @@ def outVm (vm : Bool) (src : String) : List String :=
 -- Lines from Node 22.
 #guard outVm true "function a1() { var x = 1; x = x + (x = 5); return x } print(a1())\nfunction a2(o) { var x = 1; x = x - o; return x } try { a2({ valueOf() { throw 7 } }) } catch (e) { print('caught', e) }\nfunction a3() { var i = '5'; i++; var j = '5'; j--; return [typeof i, i, j] } print(a3().join(','))\nfunction a4(i) { i--; i++; i++; return i } print(a4(5n), a4(1.5))\nfunction a5(n) { var s = 0; for (var i = 0; i < n; i++) { s = s + i; } for (var k = n; k > 0; k--) { s = s - 1; } return s } print(a5(10))\nfunction a6() { var s = 'a'; s = s + 1; var t = s; s = 2 * s; return [t, s] } print(a6().join(','))\nfunction a7() { var x = 3; x = x < 4; var y = 2; y = y ** 3; return [x, y] } print(a7().join(','))" == ["6", "caught 7", "number,6,4", "6 2.5", "35", "a1,NaN", "true,8"]
 #guard outVm false "function a1() { var x = 1; x = x + (x = 5); return x } print(a1())\nfunction a2(o) { var x = 1; x = x - o; return x } try { a2({ valueOf() { throw 7 } }) } catch (e) { print('caught', e) }\nfunction a3() { var i = '5'; i++; var j = '5'; j--; return [typeof i, i, j] } print(a3().join(','))\nfunction a4(i) { i--; i++; i++; return i } print(a4(5n), a4(1.5))\nfunction a5(n) { var s = 0; for (var i = 0; i < n; i++) { s = s + i; } for (var k = n; k > 0; k--) { s = s - 1; } return s } print(a5(10))\nfunction a6() { var s = 'a'; s = s + 1; var t = s; s = 2 * s; return [t, s] } print(a6().join(','))\nfunction a7() { var x = 3; x = x < 4; var y = 2; y = y ** 3; return [x, y] } print(a7().join(','))" == ["6", "caught 7", "number,6,4", "6 2.5", "35", "a1,NaN", "true,8"]
+
+/-! ## Loops of a function that the register machine does not compile (issue 1398)
+
+`Resolve.wrapLoops`: a `for`, `while` or `do ... while` loop of a function that `Compile.compileE`
+refuses at its gate (it makes a closure, its parameters are not plain, it uses `arguments`) gets
+code of its own and runs in the machine. Each script prints the same lines with the machine on and
+off (`vmSame`); `loopStats` gives functions, functions compiled, and loops wrapped. -/
+
+/-- The lines printed with the machine on, when they equal the lines with it off; otherwise both. -/
+def vmSame (src : String) : List String :=
+  let a := outVm true src
+  let b := outVm false src
+  if a == b then a else ["DIFFERS, on:"] ++ a ++ ["off:"] ++ b
+
+/-- Functions, functions compiled as a whole, and loops of other functions compiled. -/
+def loopStats (src : String) : Nat × Nat × Nat :=
+  match parseScript src false with
+  | .ok sc => let (f, c, _, k) := Resolve.stats sc; (f, c, k)
+  | .error _ => (0, 0, 0)
+
+-- the shape of the page: a `for (let ...)` loop fills a Float32Array through an inner function
+#guard vmSame "function f(n) { var seed = 7; function r() { seed = seed * 16807 % 2147483647; return seed / 2147483647 } var a = new Float32Array(n); for (let i = 0; i < a.length; i++) a[i] = r() * 2 - 1; var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return s.toFixed(4) + ' ' + seed } print(f(50))" == ["3.1562 117853558"]
+#guard loopStats "function f(n) { var seed = 7; function r() { seed = seed * 16807 % 2147483647; return seed / 2147483647 } var a = new Float32Array(n); for (let i = 0; i < a.length; i++) a[i] = r() * 2 - 1; var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return s.toFixed(4) + ' ' + seed } print(f(50))" == (2, 1, 2)
+-- a function with a loop and no closure still compiles as a whole; its loop is not wrapped
+#guard loopStats "function f(n) { var s = 0; for (var i = 0; i < n; i++) s += i; return s } print(f(4))" == (1, 1, 0)
+-- `break`, `continue`, nested loops, `while`, `do ... while`
+#guard vmSame "function f() { var g = () => 1; var s = 0; for (var i = 0; i < 10; i++) { if (i == 2) continue; if (i > 6) break; for (var j = 0; j < 3; j++) { if (j == 1) continue; s += i * j + g() } } var k = 0; while (k < 5) { k++; if (k == 4) break } do { k += 10 } while (k < 30); return s + ' ' + k } print(f())" == ["50 34"]
+#guard loopStats "function f() { var g = () => 1; var s = 0; for (var i = 0; i < 10; i++) { if (i == 2) continue; if (i > 6) break; for (var j = 0; j < 3; j++) { if (j == 1) continue; s += i * j + g() } } var k = 0; while (k < 5) { k++; if (k == 4) break } do { k += 10 } while (k < 30); return s + ' ' + k } print(f())" == (2, 1, 3)
+-- a loop with `return` at any depth is not wrapped (rule 1)
+#guard vmSame "function f(a) { function g(x) { return x * 2 } for (var i = 0; i < 10; i++) { if (g(i) > a) return i } return -1 } print(f(7), f(100))" == ["4 -1"]
+#guard loopStats "function f(a) { function g(x) { return x * 2 } for (var i = 0; i < 10; i++) { if (g(i) > a) return i } return -1 } print(f(7), f(100))" == (2, 1, 0)
+#guard loopStats "function f(a) { function g(x) { return x * 2 } var i = 0; while (true) { i++; { if (g(i) > a) { return i } } } } print(f(7))" == (2, 1, 0)
+-- a parent `var`, `let` and `const` written in the loop and read after it by the inner function
+#guard vmSame "function f() { var v = 0; let l = 0; const c = 3; function get() { return v + ',' + l + ',' + c } for (let i = 0; i < c; i++) { v += i; l = l + 2 * i } return get() } print(f())" == ["3,6,3"]
+#guard vmSame "function f() { function g() { return k } var k = 0; for (var i = 0; i < 4; i++) k += g() + 1; return k } print(f())" == ["15"]
+-- a `let` read before its declaration, and a write to a `const`: the same errors
+#guard vmSame "function f() { function g() {} for (var i = 0; i < 2; i++) { z += 1 } let z = 1 } try { f() } catch (e) { print(e.name, e.message) }" == ["ReferenceError Cannot access 'z' before initialization"]
+#guard vmSame "function f() { function g() {} const c = 1; for (var i = 0; i < 2; i++) { c = i } } try { f() } catch (e) { print(e.name, e.message) }" == ["TypeError Assignment to constant variable."]
+-- `this` (rule 5): sloppy, strict, a primitive receiver, an arrow function, a method
+#guard vmSame "function f() { function g() {} var r = []; for (var i = 0; i < 1; i++) r.push(this === globalThis); return r[0] } print(f())" == ["true"]
+#guard vmSame "function f() { 'use strict'; function g() {} var r = 1; for (var i = 0; i < 1; i++) r = this; return r === undefined } print(f(), f.call(5) === undefined)" == ["true false"]
+#guard vmSame "function f() { function g() {} var t; for (var i = 0; i < 1; i++) t = typeof this; return t } function h() { 'use strict'; function g() {} var t; for (var i = 0; i < 1; i++) t = typeof this; return t } print(f.call(5), h.call(5), f.call(null))" == ["object number object"]
+#guard vmSame "var o = { m() { function g() {} var h = () => { function q() {} var t; for (var i = 0; i < 1; i++) t = this; return t }; return h() === this } }; print(o.m())" == ["true"]
+#guard vmSame "var h = () => { function g() {} var t; for (var i = 0; i < 1; i++) t = this; return t === globalThis }; print(h())" == ["true"]
+#guard vmSame "function outer() { 'use strict'; return () => { function g() {} var t = 1; for (var i = 0; i < 1; i++) t = this; return t } } print(outer()() === undefined, outer.call(4)() === 4)" == ["true true"]
+#guard vmSame "var o = { x: 4, m() { function g() {} var s = 0; for (var i = 0; i < 3; i++) s += this.x; return s } }; print(o.m())" == ["12"]
+#guard loopStats "var o = { m() { function g() {} var h = () => { function q() {} var t; for (var i = 0; i < 1; i++) t = this; return t }; return h() === this } }; print(o.m())" == (4, 2, 1)
+-- `arguments` read in the loop (the function is refused at the gate for `arguments`)
+#guard vmSame "function f() { var s = 0; for (var i = 0; i < arguments.length; i++) s += arguments[i]; return s } print(f(1, 2, 3))" == ["6"]
+#guard loopStats "function f() { var s = 0; for (var i = 0; i < arguments.length; i++) s += arguments[i]; return s } print(f(1, 2, 3))" == (1, 0, 1)
+-- a write to `arguments[0]` in the loop: the same answer either way (both print `1` for the sloppy
+-- function, where ECMA-262 §10.4.4 mapped arguments give `9`: a defect of the engine that this
+-- change does not touch)
+#guard (vmSame "function f(a) { for (var i = 0; i < 1; i++) arguments[0] = 9; return a } function g(a) { 'use strict'; for (var i = 0; i < 1; i++) arguments[0] = 9; return a } print(f(1), g(1))").length == 1
+-- parameters that are not plain
+#guard vmSame "function f(n = 2) { var s = 0; for (var i = 0; i < n; i++) s += i; return s } print(f(), f(5))" == ["1 10"]
+-- a `throw` out of a wrapped loop, caught by the caller; a `try` around a loop in the function
+#guard vmSame "function f() { function g() {} for (var i = 0; i < 5; i++) if (i == 3) throw new Error('at ' + i) } try { f() } catch (e) { print(e.message) }" == ["at 3"]
+#guard vmSame "function f() { function g() {} var s = 0; try { for (var i = 0; i < 5; i++) { if (i == 3) throw i; s += i } } catch (e) { s += 100 * e } return s } print(f())" == ["303"]
+-- loops in a block that declares a `let`, in the branches of `if`/`else`; a `let` in the body
+#guard vmSame "function f(b) { function g(x) { return x + 1 } var s = 0; { let k = 10; for (let i = 0; i < 3; i++) s += g(k + i) } if (b) { for (var j = 0; j < 2; j++) s += 1 } else while (s < 100) s += 7; return s + ' ' + j } print(f(true), f(false))" == ["38 2 106 undefined"]
+#guard loopStats "function f(b) { function g(x) { return x + 1 } var s = 0; { let k = 10; for (let i = 0; i < 3; i++) s += g(k + i) } if (b) { for (var j = 0; j < 2; j++) s += 1 } else while (s < 100) s += 7; return s + ' ' + j } print(f(true), f(false))" == (2, 1, 3)
+#guard vmSame "function f() { function g() {} var s = ''; for (var i = 0; i < 3; i++) { let k = i * 2; s += k } return s + i } print(f())" == ["0243"]
+-- a labelled loop is not wrapped
+#guard vmSame "function f() { function g() {} var s = 0; outer: for (var i = 0; i < 3; i++) { for (var j = 0; j < 3; j++) { if (j == 1) continue outer; s += 1 } } return s } print(f())" == ["3"]
+-- constructors: a base class's loop is wrapped, a derived class's is not (rule 3); generators
+#guard vmSame "class A { constructor() { function g() {} this.s = 0; for (var i = 0; i < 3; i++) this.s += i } } class B extends A { constructor() { super(); function g() {} for (var i = 0; i < 3; i++) this.s += 10 } } print(new A().s, new B().s)" == ["3 33"]
+#guard loopStats "class A { constructor() { function g() {} this.s = 0; for (var i = 0; i < 3; i++) this.s += i } } class B extends A { constructor() { super(); function g() {} for (var i = 0; i < 3; i++) this.s += 10 } } print(new A().s, new B().s)" == (4, 2, 1)
+#guard vmSame "function* gen() { function g() {} for (var i = 0; i < 3; i++) yield i } print([...gen()].join())" == ["0,1,2"]
+-- an undeclared name: sloppy assignment makes a global, strict assignment throws
+#guard vmSame "function f() { function g() {} for (var i = 0; i < 3; i++) leaked = i; return leaked } print(f(), leaked)" == ["2 2"]
+#guard vmSame "function f() { 'use strict'; function g() {} for (var i = 0; i < 3; i++) leaked2 = i } try { f() } catch (e) { print(e.name) }" == ["ReferenceError"]
 -- `await` inside plain blocks of an async function (async bodies run on the generator machine,
 -- which matches on `block`)
 #guard out "var c = 1; var log = []; async function f() { log.push('f') } async function h() { for (let i = 0; i < 2; i++) { if (c) { await f(); log.push(i) } } { await null; log.push('b') } } h().then(() => print(log.join()))" == ["f,0,f,1,b"]

@@ -57,6 +57,9 @@ structure St where
   /-- The function being resolved is tried with `Expr.argCount` for its `arguments.length`
   reads (`rFun`'s first pass); false on the pass that keeps `arguments` as written. -/
   argsRewrite : Bool := false
+  /-- Loops of functions with no code that were given code of their own (`wrapLoops`): read by
+  `leanjs compile-stats`. -/
+  loops : Nat := 0
 
 abbrev R := StateM St
 
@@ -100,6 +103,77 @@ def plainParams (f : FunDef) : Bool :=
   (funFrame f).size ≥ f.params.length &&
   (f.params.map fun p => match p with | .mk p _ => p.names).flatten.length ==
     ((f.params.map fun p => match p with | .mk p _ => p.names).flatten.eraseDups).length
+
+/-- Whether a statement has a `return` at any depth of statements; `true` out of fuel. It does
+not look into expressions: a `return` there is in a nested function, and a loop with a nested
+function has no code (`Compile.compileLoop` refuses a function literal). -/
+def hasReturn : Nat → Stmt → Bool
+  | 0, _ => true
+  | n + 1, s =>
+    match s with
+    | .ret _ => true
+    | .ifS _ t e => hasReturn n t || (match e with | some e => hasReturn n e | none => false)
+    | .whileS _ b | .doWhile b _ | .forS _ _ _ b | .forIn _ _ _ b | .forOf _ _ _ b
+    | .labeled _ b | .withS _ b | .compiled _ b => hasReturn n b
+    | .block ss | .blockF ss => ss.any (hasReturn n)
+    | .tryS b _ h f =>
+      b.any (hasReturn n) || (h.getD []).any (hasReturn n) || (f.getD []).any (hasReturn n)
+    | .switchS _ cs => cs.any fun c => match c with | .mk _ b => b.any (hasReturn n)
+    | _ => false
+
+/-- The loops of a function body that the register machine does not compile, given code of
+their own (`Stmt.compiled`, from `Compile.compileLoop`), so that they run in the machine and not
+in the evaluator (issue https://github.com/danbri/factoidal-core/issues/1398). The walk goes
+through plain blocks and the branches of `if`, not into loops, labelled statements, `switch`,
+`try` or nested functions. The answer is the body and the number of loops wrapped.
+
+Rules that keep this sound (`rFunAs` decides when it is used):
+
+1. A loop with a `return` at any depth is left as it is (`hasReturn`): the `.compiled` arm of
+   `evalStmt` answers `.normal` and would lose the return.
+2. Only for a function that `Compile.compileE` refuses at its gate (closure, parameters that
+   are not plain, `arguments`): `cS` has no case for `.compiled`, so a wrapped loop in a function
+   that compiles would stop the whole function from compiling.
+3. Not in generators, async functions or derived constructors (`rFunAs`).
+4. `strict` is the function's own strictness.
+5. `this`: register 0 of the loop code takes `ctx.thisV`, which `callBody` has already made the
+   function's `this` (coerced for a sloppy function, the captured one for an arrow). The code is
+   marked `isArrow` so that `vmEnter` takes that value as it is and does not coerce it again.
+6. The walk is not into loops, labelled statements or `switch`: a `break` or `continue` in a
+   wrapped loop then has its target inside the loop, or the compile fails.
+7. A snapshot (`Snapshot.lean`, `eStmt`) writes only the loop of a `.compiled` statement: a
+   decoded realm runs that loop in the evaluator (slower, the same answer).
+
+Names outside the loop are `getUp`/`setUp` relative to the environment that runs the loop, the
+one the resolver's frames describe at that point; each slot read checks its name and falls back
+to the lookup by name, as the evaluator's own `.local` reads do. -/
+def wrapLoops (strict : Bool) : Nat → Stmt → Stmt × Nat
+  | 0, s => (s, 0)
+  | n + 1, s =>
+    match s with
+    | .forS .. | .whileS .. | .doWhile .. =>
+      if hasReturn 1000 s then (s, 0) else
+      match Compile.compileLoop s strict with
+      | some c => (.compiled { c with isArrow := true } s, 1)
+      | none => (s, 0)
+    | .block ss =>
+      let rs := ss.map (wrapLoops strict n)
+      (.block (rs.map (·.1)), rs.foldl (fun k r => k + r.2) 0)
+    | .blockF ss =>
+      let rs := ss.map (wrapLoops strict n)
+      (.blockF (rs.map (·.1)), rs.foldl (fun k r => k + r.2) 0)
+    | .ifS c t e =>
+      let (t', k1) := wrapLoops strict n t
+      match e with
+      | some e =>
+        let (e', k2) := wrapLoops strict n e
+        (.ifS c t' (some e'), k1 + k2)
+      | none => (.ifS c t' none, k1)
+    | _ => (s, 0)
+
+/-- The nesting of blocks and `if` that `wrapLoops` follows; a loop nested deeper keeps running
+in the evaluator. -/
+def fuelLoops : Nat := 100
 
 mutual
 def rE : Nat → Frames → Expr → R Expr
@@ -283,8 +357,18 @@ def rFunAs : Nat → Frames → Bool → Bool → FunDef → R (FunDef × St)
           nParams := params.length
           plain := plainParams f
           frameLocal := !inner.closure && !inner.dynamic && !gen && !async }
-      let fd : FunDef := .mk name params' rest' body' vars usesArgs strict kind gen async info
       let dynamic := inner.dynamic
+      -- the loops of a function that `Compile.compileE` refuses at its gate get code of their
+      -- own (`wrapLoops`, its rules); never in a function that passes the gate (rule 2), a
+      -- generator, an async function or a derived constructor (rule 3)
+      let derived := match kind with | .ctor true => true | _ => false
+      let passesGate := info.plain && info.frameLocal && !gen && !async && !usesArgs
+      let body' ← if dynamic || passesGate || gen || async || derived then pure body' else do
+        let rs : List (Stmt × Nat) := body'.map (wrapLoops strict fuelLoops)
+        let k : Nat := rs.foldl (fun k r => k + r.2) 0
+        if k > 0 then modify fun (s : St) => { s with loops := s.loops + k }
+        pure (rs.map (·.1))
+      let fd : FunDef := .mk name params' rest' body' vars usesArgs strict kind gen async info
       if (← get).counting then
         let res : Except String Code := if dynamic then .error "direct eval or with" else Compile.compileE fd
         match res with
@@ -442,10 +526,11 @@ names and runs the plain way; the stack the pass uses stays bounded whatever the
 list (statements, arguments, elements) costs one unit of nesting, not one per element. -/
 def fuel : Nat := 1000
 
-/-- Functions seen and compiled in a parsed script (a coverage figure for tools). -/
-def stats (s : Script) : Nat × Nat × Array String :=
+/-- Functions seen and compiled in a parsed script (a coverage figure for tools), the reasons
+for the functions with no code, and the loops of such functions given code (`wrapLoops`). -/
+def stats (s : Script) : Nat × Nat × Array String × Nat :=
   let (_, st) := (rSs fuel [] s.body).run { counting := true }
-  (st.funs, st.compiled, st.whys)
+  (st.funs, st.compiled, st.whys, st.loops)
 
 /-- Resolve a whole script: its functions and its top-level statements. Top-level `let`,
 `const` and classes are bindings of the global environment, in the global record; names
