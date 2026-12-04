@@ -612,6 +612,22 @@ def _():
     assert any(l.startswith("checks: 4 total") and "2 fail" in l for l in out), out
 
 
+@case("reportOnly: inputInstructionsMax of ident-sound is reported, not gated; it is gated on ident-sound-input")
+def _():
+    metrics, reported = {"inputInstructionsMax": 6875, "layoutsPerInputMax": 2}, {"renderMsMedian": 3.0}
+    cli.report_only({"reportOnly": ["inputInstructionsMax", "absent"]}, metrics, reported)
+    assert metrics == {"layoutsPerInputMax": 2}, metrics
+    assert reported["notGated"] == {"inputInstructionsMax": 6875}, reported
+    pages = {p["name"]: p for p in json.load(open(os.path.join(fb.REPO, "tools/frame-budget/pages.json")))}
+    budgets = json.load(open(os.path.join(fb.REPO, "tools/frame-budget/budgets.json")))["pages"]
+    sound, quiet = pages["ident-sound"], pages["ident-sound-input"]
+    assert sound["reportOnly"] == ["inputInstructionsMax"] and sound["start"]["dangerouslyPermitAudio"] is True
+    assert "dangerouslyPermitAudio" not in quiet["start"] and quiet["actions"] == sound["actions"], quiet
+    assert (quiet["html"], quiet["step"], quiet["frames"]) == (sound["html"], sound["step"], sound["frames"])
+    assert "inputInstructionsMax" not in budgets["ident-sound"]
+    assert list(budgets["ident-sound-input"]) == ["inputInstructionsMax"]
+
+
 if __name__ == "__main__":
     failed = [r for r in RESULTS if not r[0]]
     for ok, name, detail in RESULTS:

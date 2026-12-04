@@ -109,6 +109,11 @@ Metrics, and the finding that each one catches. All are lower-is-better.
                     same record: the ident page's `gaze()` reads the box of each of 8 eyes and
                     writes its inline transform, and each read after a write made a layout (8 for
                     each pointer move, 1.6 to 2.0 s on the iPhone). Target: 1 for a frame.
+                    `inputInstructionsMax` is gated on page `ident-sound-input` (no
+                    `dangerouslyPermitAudio`: the same count in each run). On `ident-sound` it
+                    is in the page's `reportOnly` list: printed under the times as "not gated",
+                    because an input call there also runs the queued audio event tasks, whose
+                    number follows the wall clock (the budget's `finding` has the runs).
   layoutRenderCallsStart, layoutRenderCallsStory (the names of `layoutWindows`)
                     (pages with `layoutWindows`) the render calls in the window whose work was a
                     layout (`"stats": true`: the answer's `frameClass`). On the phone a layout
@@ -350,6 +355,14 @@ def not_run_page(page, budgets, reason):
             "frames": page["frames"], "notRunReason": reason}
 
 
+def report_only(page, metrics, reported):
+    """Move the metrics named in the page's `reportOnly` from `metrics` to `reported["notGated"]`:
+    `gate` prints them under the times and checks no budget on them."""
+    for name in page.get("reportOnly", []):
+        if name in metrics:
+            reported.setdefault("notGated", {})[name] = metrics.pop(name)
+
+
 def measure(args):
     """The `measure` result: {lib, loadAverage1m, pages: {name: {metrics, reported, notRun}}, engine}."""
     pages = read_json(args.pages)
@@ -398,6 +411,7 @@ def measure(args):
                 notrun[name] = "run with --instructions"
             for pattern in watch:
                 notrun["hotShare." + pattern] = "run with --instructions"
+        report_only(page, metrics, reported)
         result["pages"][page["name"]] = {"metrics": metrics, "reported": reported, "notRun": notrun,
                                          "animatesOnly": page.get("animatesOnly"), "frames": page["frames"]}
         if info.get("layoutReasons"):
@@ -423,6 +437,9 @@ def print_reported(result):
     for name, page in result["pages"].items():
         parts = []
         for key, value in page["reported"].items():
+            if key == "notGated":
+                parts.append("not gated: " + ", ".join("%s %s" % kv for kv in value.items()))
+                continue
             if page.get("sound"):
                 parts.append("%s %s" % (key, value))
                 continue
