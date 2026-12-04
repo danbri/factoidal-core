@@ -571,6 +571,13 @@ Checks (Linux, library sha256 `5d37b0d8…4e7d`; load 2.2 to 4.0):
   transition were for the `transform` value; the `opacity` item gave no layout (its key text does not
   change in the transition), so the expectation above (about 19) was wrong. One transition render call
   13.5 M to 8.6 M (tile table 4.6 M).
+- Frame budget gate (`measure --instructions`, engine checks measured with `--ir`): 105 checks, 87 pass,
+  0 fail, 18 expected failures, 0 not run (before: 104 checks, 85 pass, 0 fail, 19 expected failures).
+- Layers picture gate on the page set: scale 3 and scale 2 each 6 pass, 0 fail, 8 pages make no layer,
+  with the same fallback reasons and counts on every page as the run before stage 1b.
+- Not tested: the hit test of a click on a moving HTML slot (the render entry gives `WebHit` the mapped
+  boxes and the scene with the identity matrices); the scroll extent of a slot that moves below the
+  page; Web Platform Tests (not run).
 
 ### Stage 1c: layout reads and hits during an HTML slot animation
 
