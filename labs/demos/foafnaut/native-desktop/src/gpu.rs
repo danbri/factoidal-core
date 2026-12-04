@@ -2048,6 +2048,35 @@ mod layers_run {
         /// The sample times (ms) whose picture rule is `edges` (`compare_edges`); the other
         /// samples use `exact`.
         edges: Vec<u64>,
+        /// Expected failures: `{"at": S, "rule": R, "expectedFailure": {"scale": X, "issue": URL}}`
+        /// in the page set. At scale X the picture failure of that sample is expected; when the
+        /// sample passes, the page fails (a stale expected failure). Other scales: a plain sample.
+        expected: Vec<ExpectedFailure>,
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct ExpectedFailure {
+        at_ms: u64,
+        scale: f64,
+        issue: String,
+    }
+
+    /// The picture failures of a run, with the expected failures of the page set taken out.
+    /// Answers (failures that remain, expected failures that failed as expected (ms), stale
+    /// expected failures (a text that names the issue)). Only entries of `scale` apply.
+    fn apply_expected(failures: &[u64], expected: &[ExpectedFailure], scale: f64) -> (Vec<u64>, Vec<u64>, Vec<String>) {
+        let here: Vec<&ExpectedFailure> = expected.iter().filter(|e| (e.scale - scale).abs() < 1e-9).collect();
+        let remaining = failures.iter().copied().filter(|t| !here.iter().any(|e| e.at_ms == *t)).collect();
+        let (mut met, mut stale) = (Vec::new(), Vec::new());
+        for e in here {
+            if failures.contains(&e.at_ms) {
+                met.push(e.at_ms);
+            } else {
+                stale.push(format!("the sample at {} ms passes at scale {}: its expected failure is stale; \
+                                    remove the mark and update {}", e.at_ms, e.scale, e.issue));
+            }
+        }
+        (remaining, met, stale)
     }
 
     fn seconds(list: &str) -> Result<Vec<u64>> {
@@ -2066,7 +2095,7 @@ mod layers_run {
             let text = |key: &str| -> Result<String> {
                 Ok(entry[key].as_str().ok_or_else(|| format!("page entry without {key}: {entry}"))?.to_string())
             };
-            let (mut samples, mut edges) = (Vec::new(), Vec::new());
+            let (mut samples, mut edges, mut expected) = (Vec::new(), Vec::new(), Vec::new());
             for x in entry["samples"].as_array().ok_or("page entry without samples")? {
                 let (at, rule) = match x {
                     Value::Object(o) => (o.get("at").and_then(Value::as_f64), o.get("rule").and_then(Value::as_str)),
@@ -2077,6 +2106,12 @@ mod layers_run {
                     None | Some("exact") => {}
                     Some("edges") => edges.push(ms),
                     Some(other) => return Err(format!("sample {x}: unknown rule {other}").into()),
+                }
+                if let Some(mark) = x.get("expectedFailure") {
+                    let scale = mark["scale"].as_f64().ok_or_else(|| format!("sample {x}: expectedFailure without scale"))?;
+                    let issue = mark["issue"].as_str().filter(|u| u.starts_with("https://github.com/"))
+                        .ok_or_else(|| format!("sample {x}: expectedFailure without an issue URL"))?;
+                    expected.push(ExpectedFailure { at_ms: ms, scale, issue: issue.to_string() });
                 }
                 samples.push(ms);
             }
@@ -2092,6 +2127,7 @@ mod layers_run {
                 actions,
                 render: entry.get("render").cloned().unwrap_or_else(|| json!({})),
                 edges,
+                expected,
             });
         }
         if pages.is_empty() {
@@ -2140,6 +2176,7 @@ mod layers_run {
                 actions: Vec::new(),
                 render: json!({}),
                 edges: Vec::new(),
+                expected: Vec::new(),
             }],
         };
         // Three outcomes, counted apart: pass, fail, no-layers (not a pass, not a failure).
@@ -2560,6 +2597,15 @@ mod layers_run {
             }
             return Ok(outcome);
         }
+        let (gate_failures, expected_met, stale) = apply_expected(&gate_failures, &page.expected, scale);
+        if !expected_met.is_empty() {
+            outcome["expectedFailures"] = json!(expected_met);
+        }
+        if !stale.is_empty() {
+            outcome["outcome"] = json!("fail");
+            outcome["why"] = json!(stale.join("; "));
+            return Ok(outcome);
+        }
         if !gate_failures.is_empty() || pending.is_some() || !errors.is_empty() {
             outcome["outcome"] = json!("fail");
             outcome["why"] = json!(format!("picture failures at {gate_failures:?} ms, sample with no composite \
@@ -2615,6 +2661,47 @@ mod layers_run {
     // of the exact rule), so the tests show what the edge rule excuses and what it does not.
     const EW: usize = 64;
     const EH: usize = 240;
+
+    fn mark(at_ms: u64, scale: f64) -> ExpectedFailure {
+        ExpectedFailure { at_ms, scale, issue: "https://github.com/danbri/factoidal-core/issues/1396".into() }
+    }
+
+    #[test]
+    fn expected_failure_that_fails_is_taken_out() {
+        let (left, met, stale) = apply_expected(&[3000], &[mark(3000, 3.0)], 3.0);
+        assert!(left.is_empty() && met == vec![3000] && stale.is_empty());
+    }
+
+    #[test]
+    fn expected_failure_that_passes_is_stale_and_names_the_issue() {
+        let (left, met, stale) = apply_expected(&[], &[mark(3000, 3.0)], 3.0);
+        assert!(left.is_empty() && met.is_empty() && stale.len() == 1);
+        assert!(stale[0].contains("issues/1396") && stale[0].contains("3000 ms"), "{stale:?}");
+    }
+
+    #[test]
+    fn expected_failure_of_another_scale_does_not_apply() {
+        // scale 2: the mark is for scale 3; a failure stays a failure and a pass stays a pass
+        let (left, met, stale) = apply_expected(&[3000], &[mark(3000, 3.0)], 2.0);
+        assert!(left == vec![3000] && met.is_empty() && stale.is_empty());
+        let (left, met, stale) = apply_expected(&[], &[mark(3000, 3.0)], 2.0);
+        assert!(left.is_empty() && met.is_empty() && stale.is_empty());
+    }
+
+    #[test]
+    fn expected_failure_takes_out_only_its_sample() {
+        let (left, met, stale) = apply_expected(&[1500, 3000], &[mark(3000, 3.0)], 3.0);
+        assert!(left == vec![1500] && met == vec![3000] && stale.is_empty());
+    }
+
+    #[test]
+    fn page_set_reads_the_expected_failure_of_finite_animation() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../tools/ios/layers-gate-pages.json");
+        let pages = page_set(path).expect("page set");
+        let page = pages.iter().find(|p| p.name == "finite-animation").expect("finite-animation");
+        assert_eq!(page.expected, vec![mark(3000, 3.0)]);
+        assert!(pages.iter().filter(|p| p.name != "finite-animation").all(|p| p.expected.is_empty()));
+    }
 
     #[test]
     fn edge_rule_passes_a_moving_box_drawn_at_a_fractional_offset() {
