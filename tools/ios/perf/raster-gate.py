@@ -15,6 +15,9 @@ For each page of `tools/ios/layers-gate-pages.json` that has an entry in
 3. allocated peak: `allocatedBytesPeak` with one frame of frees pending (`--in-flight 1`) at or
    under `allocatedPeakMB` (10^6 bytes). The budget is the measured value of one library, plus a
    margin; the entry names the library and the measured value.
+4. held at rest: from `restFrom` (default `steadyFrom`) to the end of the run, the bytes of the
+   rasters held at the end of each second (`heldBytesEnd`) at or under `restHeldMB` (10^6 bytes).
+   What the host keeps for a page that does not change (section 13.11).
 
 usage: raster-gate.py --lib LIB [--pages a,b] [--out DIR]
 Prints one line for each check and "N pass, M fail (out of T)". Exit code 0 when all pass, 1 when
@@ -81,6 +84,13 @@ def main():
                     if x["second"] >= steady_from and x["second"] < budget["seconds"] and x["rasters"] > limit]
             check(f"{name}: steady from {steady_from} s", not over,
                   f"at most {limit} rasters a second; seconds over: {over}")
+        rest_from = budget.get("restFrom", steady_from)
+        if budget.get("restHeldMB") is not None and rest_from is not None:
+            held = [(x["second"], x["heldBytesEnd"]) for x in rows
+                    if x["second"] >= rest_from and x["second"] < budget["seconds"]]
+            top = max(held, key=lambda x: x[1]) if held else (None, 0)
+            check(f"{name}: held at rest from {rest_from} s", held and top[1] / 1e6 <= budget["restHeldMB"],
+                  f"{top[1] / 1e6:.1f} MB at second {top[0]}, budget {budget['restHeldMB']} MB")
         peak_mb = summary["allocatedBytesPeak"] / 1e6
         check(f"{name}: allocated peak (in-flight 1)", peak_mb <= budget["allocatedPeakMB"],
               f"{peak_mb:.1f} MB at {summary['allocatedBytesPeakMs']} ms, budget {budget['allocatedPeakMB']} MB; "

@@ -1797,3 +1797,64 @@ Checks:
   277 / 0 before, 260 / 17 after; ident-cut-paper 75 / 0 before, 74 / 1 after; finite-animation and
   paint-write-reads 5 and 3, no reuse, at both scales.
 - Runs: 03:25 to 03:50 UTC (best fit and no reuse), 04:03 to 04:15 UTC (this change).
+
+### 13.11 Held bytes at rest on the page of the app (2026-12-04)
+
+Phone, build 11 (record section 9.22 of the frame path record): `textureBytes` at rest 100,816,904
+B against 33,870,820 B on build 10. Model (`raster-seconds.py` with a dump of the held set at the
+end of the run; ident-sound, scale 3, 16 ms steps, 35 s, `--in-flight 1`; measured on Linux):
+
+| Library | held at rest (17 to 35 s) | rasters held | rasters held with no op |
+|---|---|---|---|
+| build 10 (os1) | 33,870,820 B | 23 | 0 |
+| build 12 (os2, stage B) | 100,821,736 B | 44 | 21 (66,950,916 B) |
+| build 12 + item 1 (0d9f5eb18, section 13.8) | 33,870,820 B | 23 | 0 |
+
+Cause (measured): the 21 extra rasters of build 12 belong to layers that have no op at rest: their
+opacity is 0 at the end of their animation (the four 1214 x 258 bands `@2.1.9.1.3.{1,3,5,7}.0`, last
+op opacity 0.0001 to 0.0009 at 2.4 to 3.1 s), or their op goes at the end of a scene (last op
+opacity 1; a layer above them goes to opacity 0 or the layer leaves the view; which of the two is
+not split here) (`paint33`,
+`paint73`, `paint75`, `paint91`, `paint201`: 11.3 to 13.7 MB each, full-page groups of earlier
+scenes; `paint209`, `paint213`, `paint225`, `paint229`, `paint234`, `paint239`; the six 182 x 182 groups `@2.1.9.5.3.1.0.1.0.0.0.1.{0..5}`).
+Rule 4 of section 10 kept the raster of a layer with no op. On build 10 they went anyway: build 10
+made a new layout serial at most frames (55 serials by 15.2 s, the os1 regression of the frame path
+record), and a raster of an old serial that no op of the new serial uses was released. os2 removed
+those layouts (4 serials in the run), so rule 4 kept the 21 rasters to the end. Item 1 replaces
+rule 4: these rasters are released in the frame where their op goes. No other change is needed for
+this number: with item 1 the held set at rest is the build 10 set, byte for byte.
+
+The 33.9 MB that stays (item 1 library, every raster drawn by an op of the last frame):
+
+| Rasters | Layer | Size (px) | Bytes | Op changes after 30 s | Why it is a layer at rest |
+|---|---|---|---|---|---|
+| 2 | root (two slices, below and above `paint247`) | 1208 x 2336, 1008 x 2322 | 20,649,856 | no | the root |
+| 1 | `paint247` (group under the camera group `paint31`, transform and opacity slots) | 1208 x 2337 | 11,292,384 | no (last change 15.7 s) | parent of the 12 layers below, whose ops change after 30 s; its content is painted between them |
+| 4 | `paint257`, `paint278`, `paint299`, `paint320` (groups under `paint247`, transform slot) | 278 to 282 square | 1,247,712 | yes (34.8 to 35.0 s) | animations that do not end (boil, nict, idlehop) |
+| 8 | `paint264` ... `paint334` (groups in the four above, transform slot) | 62 x 62 | 123,008 | yes (28.9 to 34.9 s) | animations that do not end |
+| 8 | `paint339` ... `paint369` (groups under `paint247`, transform and opacity slots) | 100 to 137 wide | 557,860 | no (last change 17.4 to 18.1 s) | finished animations; 0.56 MB, not changed here |
+
+So the target of the coordinator (at rest not above 33.9 MB) is met by item 1. A further step (put
+a layer whose animations have all ended back into its parent raster) could save at most the 0.56 MB
+of the last row: `paint247` has child layers that move after 30 s, and the root raster does not get
+smaller when it takes `paint247`'s content (estimate from the sizes above, not measured).
+
+Checks with the item 1 library:
+- Raster gate (`tools/ios/perf/raster-gate.py`, check 4 is new: held at rest under `restHeldMB` from
+  `restFrom`): item 1 library 14 pass, 0 fail (out of 14); build 12 library 13 pass, 1 fail (out of 14): ident-sound held at rest 100.8 MB, budget 34 MB.
+  Budgets (measured, rounded up; fitted to each page): ident-sound 34 MB from 20 s (33.87),
+  ident-cut-paper 25 MB from 23 s (24.77; build 12 is the same), finite-animation 13 MB from 3 s
+  (12.06), paint-write-reads 1 MB from 6 s (0.60).
+- A later change after rest (`gpu::layers_run`, lavapipe, a page set in the session scratch area
+  with the `actions` field of `layers-gate-pages.json`): ident-sound, a tap on the "Sound: on" chip
+  at 30 s (text and state change: plain pictures at 29.5 and 30.6 s differ in 30,870 bytes) and a tap
+  on the picture at 31 s (the story starts again); samples 29.5, 30.2 and 30.6 s by rule exact, 31.2,
+  31.6, 32.6 and 34 s by rule edges. ident-cut-paper: a tap on the picture at 31 s; 30.6 s exact,
+  31.2 and 32.6 s edges.
+  - Scale 3: 2 pass, 0 fail (out of 2); largest share 0.19%, longest row 23 px (ident-sound) and
+    0.19%, 22 px (ident-cut-paper). Fallback frames: 22 for each page (`isolation`).
+  - Scale 2: 2 pass, 0 fail (out of 2); largest share 0.28%, longest row 15 px (ident-sound) and 0.28%, 14 px (ident-cut-paper). Fallback frames: 22 for each page (`isolation`).
+- Runs: taps scale 3 04:34:57 to 04:43:57 UTC, scale 2 05:08:13 to 05:16:26 UTC; raster gate 05:16 to 05:17 UTC (no GPU; the machine load was 7.8 from other work, which does not
+  change these counts).
+- Picture gate of the page set (both ident pages, both scales): section 13.8 (item 1 library): 2
+  pass, 0 fail (out of 2) at each scale.
