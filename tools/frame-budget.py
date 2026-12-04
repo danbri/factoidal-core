@@ -56,7 +56,9 @@ Files:
                                    start), `actions` (`{atMs, actions}` input calls, as touches)
                                    and `quietFrom` (ms: where `quietPresentationLayouts` starts),
                                    `layoutWindows` (`{metric: [from ms, to ms]}`: the layout
-                                   render calls of each window).
+                                   render calls of each window), `scroll` (`{step, layers}`: frame
+                                   k scrolls to k x step CSS px with the desktop host's fields;
+                                   `layers` adds `layers:true`).
   tools/frame-budget/budgets.json  for each page and metric `{max, target, xfail, finding}`;
                                    `engine` holds the static counts; `hotWatch` the watch list.
                                    `finding` is the section of the design record above.

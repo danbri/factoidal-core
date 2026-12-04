@@ -288,7 +288,14 @@ def run_page(lib, page, root=REPO):
     metric is the number of render calls in its window whose work is a layout (`frameClass`). The
     reasons of those layouts (`layoutWhy` of the render answer) and of the layouts of the turns in
     the window (the turn answer's `layoutWhy`, counted since the session start) are in
-    `info["layoutReasons"]`."""
+    `info["layoutReasons"]`.
+
+    A page may give `scroll` ({"step": PX, "layers": bool}). Then frame k sends the scroll fields
+    of the desktop host: `shell.scroll` k x PX x scale rows (the position before the frame) and
+    `nativeScroll`, and with `layers` also `layers:true` (the page band of the desktop and Hub
+    hosts). The recording keeps these fields, so the callgrind jobs measure scroll frames. Without
+    `layers`, the run fails when no answer gives a `scrollPosition` above 0 (a band answer gives
+    none)."""
     replay = replay_module()
     html_path = (Path(root) / page["html"]).resolve()
     document = html_path.read_bytes()
@@ -298,6 +305,8 @@ def run_page(lib, page, root=REPO):
     zoom = int(round(scale * 100))
     step, frames_n = page["step"], page["frames"]
     samples = set(page["sampleFrames"])
+    scroll = page.get("scroll")
+    last_scroll = None
 
     session = lib.web_session_new()
     if not session:
@@ -390,6 +399,13 @@ def run_page(lib, page, root=REPO):
             request["commands"] = commands
         if script_session is not None:
             request["timelineMs"] = elapsed
+        if scroll is not None:
+            # the scroll fields of the desktop host (labs/demos/foafnaut/native-desktop/src/main.rs):
+            # the position before the frame, in rows of the frame (CSS px x scale)
+            request["shell"] = {"scroll": index * scroll["step"] * zoom // 100}
+            request["nativeScroll"] = True
+            if scroll.get("layers"):
+                request["layers"] = True
         entry = dict(request, turn=turn_request) if turn_request is not None else dict(request)
         if inputs_now:
             entry["inputs"] = inputs_now
@@ -401,6 +417,8 @@ def run_page(lib, page, root=REPO):
         if head.get("error") and index == 0:
             lib.web_session_free(session)
             raise RuntimeError("engine error in frame 0: %s" % head["error"])
+        if scroll is not None:
+            last_scroll = head.get("scrollPosition", last_scroll)
         if windows:
             render_why.append((now, frame_class_name(head.get("frameClass")), head.get("layoutWhy")))
         data_bytes = len(sections[head["dataSection"]]) if "dataSection" in head else 0
@@ -414,6 +432,10 @@ def run_page(lib, page, root=REPO):
             stats["frame"] = index
             sampled.append(stats)
     lib.web_session_free(session)
+    # A band answer (`layers:true`) gives no scrollPosition: the host scrolls inside the band.
+    if scroll is not None and not scroll.get("layers") and not last_scroll:
+        raise RuntimeError("the page did not scroll: no render answer gave a scrollPosition above 0 "
+                           "(is the page taller than the view?)")
 
     metrics = {
         "dataBytesMax": max(f["dataBytes"] for f in frames),

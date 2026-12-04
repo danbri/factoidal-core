@@ -182,6 +182,12 @@ def main():
                     help="give each frame's GPU opacity nesting (the deepest list of opacity scopes of a "
                          "primitive, read from the opacity words of the tile section) and its shader "
                          "(plain, or grouped with its depth)")
+    ap.add_argument("--scroll-step", type=int, default=None, metavar="PX",
+                    help="scroll the page by PX CSS pixels (PX x scale rows) in each frame, with the fields of the desktop host: "
+                         "shell.scroll (the position before the frame) and nativeScroll true; the frame "
+                         "line gets scrollPosition (the answer's) and answerBytes (all sections)")
+    ap.add_argument("--layers-band", action="store_true",
+                    help="send layers:true (the page band and chrome layers of the desktop and Hub hosts)")
     ap.add_argument("--stats", action="store_true",
                     help="send stats:true with each render call and write the answer's frameClass and "
                          "layoutWhy (WebDocument.renderWhy: why the call laid out) in the frame line")
@@ -364,6 +370,11 @@ def main():
             cpu_start = time.process_time()
         if args.stats:
             request = dict(request, stats=True)
+        if args.scroll_step is not None:
+            # PX is in CSS pixels (points); the engine's scroll position is in rows of the frame
+            request = dict(request, shell={"scroll": index * args.scroll_step * zoom // 100}, nativeScroll=True)
+        if args.layers_band:
+            request = dict(request, layers=True)
         if args.nesting:
             header, raw, render_ms = render_raw(lib, session, document, request, width, height)
             sections = [len(r) for r in raw]
@@ -409,6 +420,10 @@ def main():
         }
         if args.stats:
             record.update({"frameClass": header.get("frameClass"), "layoutWhy": header.get("layoutWhy")})
+        if args.scroll_step is not None:
+            record.update({"scrollPosition": header.get("scrollPosition"),
+                           "answerBytes": sum(sections) if sections and isinstance(sections[0], int)
+                           else sum(len(x) for x in sections)})
         if args.nesting:
             record.update({"nesting": nesting, "shader": shader})
         if turn_line is not None:
