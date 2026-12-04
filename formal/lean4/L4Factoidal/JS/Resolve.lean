@@ -143,6 +143,13 @@ Rules that keep this sound (`rFunAs` decides when it is used):
    wrapped loop then has its target inside the loop, or the compile fails.
 7. A snapshot (`Snapshot.lean`, `eStmt`) writes only the loop of a `.compiled` statement: a
    decoded realm runs that loop in the evaluator (slower, the same answer).
+8. A loop is wrapped when its code has a `call` or `new` instruction, or when its code has no
+   `setUp` instruction (a static test of the code made here). Reason: in the machine a variable
+   of the function's environment (a `var` counter, an accumulator outside the loop) costs an
+   environment walk and a name check for each write (`vmSetUp`) and each read (`getUp`); the
+   evaluator's tier 1 reaches the same slot directly. With a call in the loop, the machine's gain
+   on the call is larger than that cost. This rule is a bridge: the lasting fix is that the
+   variables of the function live in registers (functions that make closures compile).
 
 Names outside the loop are `getUp`/`setUp` relative to the environment that runs the loop, the
 one the resolver's frames describe at that point; each slot read checks its name and falls back
@@ -154,7 +161,11 @@ def wrapLoops (strict : Bool) : Nat → Stmt → Stmt × Nat
     | .forS .. | .whileS .. | .doWhile .. =>
       if hasReturn 1000 s then (s, 0) else
       match Compile.compileLoop s strict with
-      | some c => (.compiled { c with isArrow := true } s, 1)
+      | some c =>
+        -- rule 8 (measured 2026-12-04, `docs/bubblepopjs-jit.md`)
+        let call := c.instrs.any (fun i => match i with | .call .. | .new .. => true | _ => false)
+        let up := c.instrs.any (fun i => match i with | .setUp .. => true | _ => false)
+        if call || !up then (.compiled { c with isArrow := true } s, 1) else (s, 0)
       | none => (s, 0)
     | .block ss =>
       let rs := ss.map (wrapLoops strict n)
