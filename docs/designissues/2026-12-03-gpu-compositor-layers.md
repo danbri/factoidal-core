@@ -1858,3 +1858,48 @@ Checks with the item 1 library:
   change these counts).
 - Picture gate of the page set (both ident pages, both scales): section 13.8 (item 1 library): 2
   pass, 0 fail (out of 2) at each scale.
+
+### 13.12 Issue 1396: the edge row of finite-animation at scale 3 (2026-12-04)
+
+https://github.com/danbri/factoidal-core/issues/1396 (finite-animation: at rest at scale 3 one edge
+row of 122 px differs from the plain picture, largest difference 120).
+
+Cause (measured: `raster-seconds.py` with a dump of the ops at 2,992 and 3,008 ms, item 1 library,
+scale 3, and a list of the differing pixels of the `layers_run` pictures):
+- The run makes 5 rasters: `new` 4 (root 1208 x 2336; the slide rect `@1.1.1` 578 x 458 at op scale
+  0.5025; the rotated group `late` (`paint20`) 542 x 122 at op scale 0.5025; the fade circle
+  `@1.1.3` 244 x 244) and `settle` 1 (the slide rect again, 293 x 232, op scale 1, at 2,000 ms).
+- At 3,000 ms the settle raster has replaced the motion raster of the slide rect. The group `late`
+  has no settle raster: its op is a rotation (affine [0.4352, 0.2512, -0.2512, 0.4352, 411.38,
+  793.96]), and `settles` asks for a uniform scale and a translation. So its 2x raster of the motion
+  is composed at rest. This is permitted and is not the defect.
+- The differing pixels are row 904 only, x 480 to 601: the part of `late` that crosses the bottom
+  edge of the SVG viewport. That edge is at 904.5 px (300 user units x 3.015). The op's scissor is
+  [0, 0, 1206, 905]: `scissorOf` rounds a clip edge outward (`ceil`). The plain picture draws row 904
+  half covered (229, 189, 138); the composite drew it in full (214, 138, 46). At scale 2 the edge is
+  at 603 px, a whole pixel, so the sample passes.
+
+Fix (`WebLayers.lean`, commits 9b1b80183 and b997522b2): `edgeWord` puts in op word 15, for the
+first and last column and row of the scissor, 255 x (1 - coverage of that pixel by the clip). The
+composite shader (`shaderVersion` 2) multiplies the sample of those pixels by their coverage. A clip
+on whole pixels gives word 15 = 0, so frames with such clips do not change. `replay-frame-loop.py`
+(CPU composite) and the test copy of the shader in `layers.rs` follow. The expected failure of the
+3 s sample is removed from `layers-gate-pages.json` in the same commit. Limit: when a scissor is one
+pixel wide or high, the two bytes of that axis multiply, which is not the exact coverage.
+
+Checks (library of b997522b2, lab build with `tools/buildslot.sh -p 2`, 281 s):
+- Picture gate (`gpu::layers_run`, lavapipe, `layers-gate-pages.json` with no expected failure):
+  - Scale 3: finite-animation, ident-sound, ident-cut-paper: 3 pass, 0 fail (out of 3).
+    finite-animation: largest share 0.007%, longest row 3 px (before: row 122 px, the expected
+    failure). ident-sound 0.19%, 23 px; ident-cut-paper 0.03%, 23 px: the values of the item 1
+    library (section 13.8), so the edge word changes nothing on the page of the app.
+  - Scale 2: 3 pass, 0 fail (out of 3). finite-animation 0.011%, 2 px; ident-sound 0.27%, 20 px;
+    ident-cut-paper 0.06%, 20 px (item 1 library: the same).
+  - Fallback frames: 22 on ident-sound (`isolation`), 0 on the other two, at each scale.
+  - Runs: scale 3 05:26:51 to 05:37:21 UTC, scale 2 05:41:11 to 05:45:51 UTC.
+- `layers.rs` tests with the GPU tests (lavapipe): 28 pass, 0 fail (out of 28); the naga check of
+  the version 2 shader text is one of them.
+- `test_gate_pages.py`: 68 pass, 0 fail (out of 68). `raster-gate.py`: 14 pass, 0 fail (out of 14).
+  `test_layers_hidden_release.py` (CPU composite with the edge word): 10 pass, 0 fail (out of 10).
+- A host that holds the version 1 shader text sends `compositeShaders` 1; the engine then sends
+  the version 2 texts with the next frame (contract 9.6). No host change.
