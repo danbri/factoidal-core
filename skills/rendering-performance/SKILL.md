@@ -207,10 +207,17 @@ the function is called through Python `ctypes`. Symbols of the lab modules have 
    lavapipe (Vulkan), not yet run on the phone (issue 1381, item 6).
 4. **Display rate.** A `CADisplayLink` on a ProMotion iPhone calls back at 60 Hz unless the app's Info.plist
    has `CADisableMinimumFrameDurationOnPhone` and the link has a `preferredFrameRateRange`. Low Power Mode
-   holds the display at 60 Hz. Record the rate that the link reports.
+   holds the display at 60 Hz. Record the rate that the link reports. On the iPhone test app the rate is the
+   launch argument `-BubblePopDisplayHz 60|80|90|120` (record field `preferredHz`); compare served frames
+   with the ticks the display gave (`frame-record.py` line `rate:`, served/tick), never with a fixed 60, and
+   report `thermal`, `lowPower` and `cpuMs` beside the frame numbers of each rate.
 5. **Draw for the time of display.** The frame's animation time is the display link's `targetTimestamp`, not
    the time at which the callback runs
    ([`docs/designissues/2026-12-02-audio-animation-clock.md`](../../docs/designissues/2026-12-02-audio-animation-clock.md)).
+   BubblePopView does this by default (`-BubblePopFrameTime target`; `callback` is the old rule, for
+   comparison runs). Check it in the record: `frameTime`, `timeStepMsMin` and `timeStepMsMax` (steps of the
+   animation time between made frames), `callbackLateMsMax` and `tickIntervalMs`; `frame-record.py` line
+   `steps:` gives the seconds whose max - min step is above 2 ms (frame path record, section 9.24).
 6. **The device build is in the repository.** Build the phone engine only with `tools/ios/build-device.sh`:
    one set of flags, `-O3 -DNDEBUG -fwrapv -ffp-contract=off` for all C that Lean generates. A build with
    `BUBBLEPOP_OPT` lower than `-O3` is a quick-check build; no speed number comes from it. The full flags are a
@@ -356,7 +363,7 @@ older page file with no sound at load, and their frame rates were read as "with 
     measures, so a delayed animation was not on the list and a script write started a wrong transition
     (`tools/ios/test_delayed_animation_write.py`; fixed by `Host.noteNow`). When you remove a measure
     from a path, list what the measure also noted, and who reads it later.
-16. Before you remove a frame, list who waits for it. The end of each CSS animation queued the finish
+16b. Before you remove a frame, list who waits for it. The end of each CSS animation queued the finish
     steps for its `Animation` object, and no script held one: the page asked two frames and made a layout
     for each end. The first fix dropped those acts for every animation; then an animation that a script
     held from `getAnimations()` resolved its `finished` promise at the next task, 714 ms, not in the
@@ -409,6 +416,31 @@ older page file with no sound at load, and their frame rates were read as "with 
     that is held while its layer moves is sampled between pixels, which is expected; a fix for a layer at
     rest could not change it. The sample now has the `edges` rule with that reason, and the page has one
     more sample at rest (4.5 s, exact rule).
+22. Count the calls of a function before you say it runs once. On 2026-12-04 a render call with a new
+    layout on the page of the app was 2,678 M instructions, of which 2,438 M were `ElemKeys.of` (the
+    keys of every element of the document), called 120 times for one document: once for each candidate
+    element of `importantOverAnimation`. The source bound it with `let` before `fun id =>`; the compiler
+    put it inside the specialised `List.filter` loop. A `Nat` made from a 64-bit hash (`ancBit`) was a
+    big number, and each `%` on it a library call: 908,710 calls of `lean_nat_big_mod`, 822 M instructions,
+    in the same call. Found by callgrind call counts (`calls=` lines), not by reading the source
+    (section 9.21 of `docs/designissues/2026-12-03-bubblepopview-frame-path.md`; issue
+    https://github.com/danbri/factoidal-core/issues/1395). After the two repairs the same call was 185 M.
+    Check: `tools/frame-budget.py measure --instructions` gives `instructionsLayoutRender` and
+    `calls.lean_nat_big_mod` and `calls.lean_float_to_string` of one render call with a new layout on the
+    page of the app, on status.html and on long-text.html with one class change (pages with
+    `layoutRender`); their budgets are in `tools/frame-budget/budgets.json`. Lean side of both traps:
+    `skills/lean4-performance/SKILL.md`, the fifth cost of "A function that returns a function" and "A
+    `Nat` made from a 64-bit hash".
+23. A host asks for the layout as sections (`layoutSections: true` in each render request). Without it
+    a render call with a new layout writes every box, glyph run and link as JSON text: on long-text.html
+    360,545 calls of `lean_float_to_string`, about 1,270 M instructions of one call (2,796 M with JSON,
+    1,525 M with sections, 2026-12-04, section 9.23 of the frame path record). From commit 617c5ac97 the
+    plain path (no `shell`) also gives sections, kept with the layout (`layoutKept`), so a frame with the
+    same layout does not make them again. The iOS host, `replay-frame-loop.py` and
+    `tools/frame_budget_lib.py` send the field; `tools/ios/test_render_request.py` fails when one of them
+    stops. A request without the field gets the same bytes as before (`tools/ios/test_answer_bytes.py
+    OLD_LIB NEW_LIB`). The Rust desktop host sends a `shell` and does not ask for sections; it reads boxes
+    and links only in its self-checks.
 
 ## Not measured or not built yet
 

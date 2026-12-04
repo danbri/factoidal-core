@@ -1177,8 +1177,13 @@ condition only: `RuleIndex.matched_eq_plain` is its equivalence with the plain m
 
 /-- The bit slots of a filter: 9 words of 60 bits. -/
 def ancSlots : Nat := 540
-/-- The bit of a key. -/
-def ancBit (s : String) : Nat := (String.hash s).toNat
+/-- The bit of a key: its slot, `String.hash s % ancSlots`, taken in `UInt64`. The filter reads a
+key only through `b % ancSlots` (`ancTest`, `ancSet`), so the bits are those of the full hash;
+the key is below 540 and a scalar. The full hash as a `Nat` is above 2^63 - 1 for half of all
+keys: a big number, and each `%` on it was a library call (`lean_nat_big_mod`: 908,710 calls and
+822 M instructions in one render call with a new layout, issue
+https://github.com/danbri/factoidal-core/issues/1395). -/
+def ancBit (s : String) : Nat := (String.hash s % ancSlots.toUInt64).toNat
 /-- Whether the filter has the bit of a key. -/
 def ancTest (anc : Array Nat) (b : Nat) : Bool :=
   (anc.getD ((b % ancSlots) / 60) 0).testBit ((b % ancSlots) % 60)

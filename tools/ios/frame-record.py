@@ -80,11 +80,36 @@ and the summary's `layers` gives the totals over all records of the file of the 
 largest textureBytesPeak and compositeOpsMax, and `fallbackReasons` added by reason. A
 compositeSame render call is not in bubblepopFrames or the frame times.
 
+Display rate. `preferredHz` is the preferred rate that the display link asks for (launch argument
+BubblePopDisplayHz: 60, 80, 90 or 120; default 60; a record without the field comes from a host that
+asked for 60). `ticks` is the number of display link callbacks in the record. The display can give
+fewer ticks than preferredHz (Low Power Mode, heat, a screen with no ProMotion), so the tool never
+assumes 60 ticks: the summary's `rate` gives, over the kept records, ticks for each second, served
+frames for each second (bubblepopFrames plus compositeSameFrames: a compositeSame tick shows the last
+picture again, so it is served) and served for each tick (1: each tick the display gave was served).
+The text output prints it on the line `rate:`.
+
+Frame time. `frameTime` is the rule of the animation time of a frame (launch argument
+BubblePopFrameTime: `target`, the display link's targetTimestamp, the default; `callback`, the time
+when the callback runs). `timeStepMsMin` and `timeStepMsMax` are the smallest and largest step of the
+animation time between two consecutive frames that the engine made in the record (`timeSteps` steps;
+0 steps: both 0), `callbackLateMsMax` the largest delay of a callback after its tick's timestamp, and
+`tickIntervalMs` the display interval of the last tick. The summary's `steps` gives, over the kept
+records with at least two steps, the number of seconds whose (max - min) step is above 2 ms
+(UNEVEN_STEP_MS), its share, and the largest (max - min); the text output prints it on the line
+`steps:`. A record without these fields is not counted.
+
+Start line. The app prints one `bubblepopStart` line (BubblePopStartup.h): the time from the
+process start (kernel) to the first frame on the display, by phase, and the stages of the first
+render call. The summary's `start` is that object (None without the line); the text output prints
+it on the lines `start:`.
+
 `--compare OTHER` prints, for each numeric field, the median in FILE, the median in OTHER and
 the ratio OTHER / FILE, and a warning when the records have more than one `scale` (the
 render scale test option, BubblePopRenderScale), more than one `shaderTest`, more than one
-`gpuLoop` value (a record without the field counts as false), or more than one `frameLatency`
-(a record without the field counts as 1). `--json` prints
+`gpuLoop` value (a record without the field counts as false), more than one `frameLatency`
+(a record without the field counts as 1), or more than one `preferredHz` (a record without the
+field counts as 60). `--json` prints
 the same as one JSON object.
 
 Exit status: 1 when FILE (or OTHER) has no `bubblepopFrames` record, or has a data defect
@@ -104,11 +129,13 @@ FRAME_FIELDS = (
     "encodeMsMean", "submitMsMean", "presentMsMean", "dataBytes", "tileBytes", "gpuPassMs",
     "gpuPassChosen", "gpuPassSamples", "gpuPassRejects", "gpuPassMapFailures",
     "gpuPassRejectZero", "gpuPassRejectMax", "gpuPassRejectOrder",
-    "tickMsMedian", "displayHz", "cpuMs", "cpuShare", "thermal", "lowPower", "scale",
+    "tickMsMedian", "displayHz", "preferredHz",
+    "tickIntervalMs", "callbackLateMsMax", "timeStepMsMin", "timeStepMsMax", "timeSteps", "frameTime",
+    "cpuMs", "cpuShare", "thermal", "lowPower", "scale",
     "shaderTest", "gpuLoop", "gpuPassOrderMs", "frameLatency",
 )
 # Fields whose values are counted, not summarised as numbers.
-STATE_FIELDS = ("thermal", "lowPower", "shaderTest", "gpuLoop", "audioState")
+STATE_FIELDS = ("thermal", "lowPower", "shaderTest", "gpuLoop", "audioState", "frameTime")
 # A field whose value is an object of counts: the kept records' counts are added
 # (summary "frameClasses").
 FRAME_CLASS = "frameClass"
@@ -124,6 +151,10 @@ LAYER_PEAKS = ("textureBytesPeak", "compositeOpsMax")
 # An object of counts by fallback reason; the summary's "layers" adds them.
 FALLBACK_REASONS = "fallbackReasons"
 IDLE_KEYS = ("bubblepopIdle", "bubblepopIdleEnded")
+# The start line of the app (BubblePopStartup.h): phases from process start to the first frame.
+START_KEY = "bubblepopStart"
+START_PHASES = ("beforeMain", "mainToPageRead", "pageReadToView", "audioSession", "engineStart",
+                "toFirstDraw", "sessionStart", "firstTurn", "toRenderCall", "renderCall", "toPresented")
 # The limit verdict uses the records that start after this many seconds of the log.
 SETTLE_SECONDS = 3.0
 # A median wait for the drawable above this (ms) means that the GPU or the display sets the rate.
@@ -140,6 +171,12 @@ GPU_LOOP = ("gpuLoop: frames are redraws of one scene; frame time = GPU pass or 
 DISPLAY_SHARE = 0.9
 # The frame latency of a record without the frameLatency field (hosts before 2026-12-03).
 OLD_FRAME_LATENCY = 1
+# The preferred display rate of a record without the preferredHz field (hosts before 2026-12-04:
+# kDisplayPreferredHz 60).
+OLD_PREFERRED_HZ = 60
+# A record second is uneven when its largest step of the animation time minus its smallest is
+# above this (ms): on the app page a drop moves about 54 px for each frame, so 1 ms is about 3 px.
+UNEVEN_STEP_MS = 2.0
 
 
 def json_lines(text):
@@ -177,7 +214,7 @@ def read_log(text, min_frames):
     for value in json_lines(text):
         if "bubblepopFrames" in value:
             frames.append(value)
-        elif any(key in value for key in IDLE_KEYS):
+        elif any(key in value for key in IDLE_KEYS) or START_KEY in value:
             idle.append(value)
     loop = any(is_loop(r) for r in frames)
     kept = [r for r in frames if is_kept(r, min_frames) and (is_loop(r) or not loop)]
@@ -310,13 +347,17 @@ def summarise(frames, kept, idle, min_frames):
         "kept": len(kept),
         "fields": numbers,
         "states": states,
-        "idle": idle,
+        "idle": [line for line in idle if START_KEY not in line],
+        "start": next((line[START_KEY] for line in idle if isinstance(line.get(START_KEY), dict)), None),
         "limit": limit_verdict(settled),
         "limitRecords": len(settled),
         "scales": scales,
         "shaderTests": shader_tests,
         "gpuLoops": gpu_loops,
         "frameLatencies": latencies,
+        "preferredHzs": sorted({preferred_hz(r) for r in kept}),
+        "rate": rate_summary(kept),
+        "steps": step_summary(kept),
         "frameClasses": dict(sorted(classes.items())),
         "memory": memory_summary(frames),
         "layers": layer_summary(frames),
@@ -365,6 +406,39 @@ def layer_summary(frames):
     return out
 
 
+def preferred_hz(record):
+    value = record.get("preferredHz", OLD_PREFERRED_HZ)
+    return value if is_number(value) else OLD_PREFERRED_HZ
+
+
+def rate_summary(kept):
+    """Over `kept`: ticks for each second, served frames for each second and served for each tick
+    (served = bubblepopFrames + compositeSameFrames). Values are None when a sum is 0."""
+    seconds = sum(r["seconds"] for r in kept if is_number(r.get("seconds")))
+    ticks = sum(r["ticks"] for r in kept if is_number(r.get("ticks")))
+    served = sum((r.get("bubblepopFrames") if is_number(r.get("bubblepopFrames")) else 0) +
+                 (r.get("compositeSameFrames") if is_number(r.get("compositeSameFrames")) else 0)
+                 for r in kept)
+    return {"seconds": seconds, "ticks": ticks, "served": served,
+            "ticksPerSecond": ticks / seconds if seconds else None,
+            "servedPerSecond": served / seconds if seconds else None,
+            "servedPerTick": served / ticks if ticks else None}
+
+
+def step_summary(kept):
+    """Over the kept records with timeSteps >= 2: seconds whose (timeStepMsMax - timeStepMsMin) is
+    above UNEVEN_STEP_MS, their share, the largest spread, and the largest callbackLateMsMax."""
+    sel = [r for r in kept if is_number(r.get("timeSteps")) and r["timeSteps"] >= 2
+           and is_number(r.get("timeStepMsMin")) and is_number(r.get("timeStepMsMax"))]
+    spreads = [r["timeStepMsMax"] - r["timeStepMsMin"] for r in sel]
+    uneven = sum(1 for s in spreads if s > UNEVEN_STEP_MS)
+    late = [r["callbackLateMsMax"] for r in kept if is_number(r.get("callbackLateMsMax"))]
+    return {"seconds": len(sel), "uneven": uneven,
+            "share": uneven / len(sel) if sel else None,
+            "spreadMax": max(spreads) if spreads else None,
+            "callbackLateMsMax": max(late) if late else None}
+
+
 def frame_latency(record):
     value = record.get("frameLatency", OLD_FRAME_LATENCY)
     return value if is_number(value) else OLD_FRAME_LATENCY
@@ -397,6 +471,20 @@ def print_summary(name, summary):
         if layers.get(FALLBACK_REASONS):
             print("fallbackReasons: %s" % ", ".join("%s %s" % (k, number_text(v))
                                                     for k, v in layers[FALLBACK_REASONS].items()))
+    rate = summary.get("rate") or {}
+    if rate.get("seconds"):
+        cell = lambda v: "-" if v is None else number_text(round(v, 3))
+        print("rate: preferredHz %s, ticks/s %s, served/s %s, served/tick %s (kept records, %s s)" % (
+            "/".join(number_text(v) for v in summary.get("preferredHzs", [])) or "-",
+            cell(rate["ticksPerSecond"]), cell(rate["servedPerSecond"]), cell(rate["servedPerTick"]),
+            number_text(round(rate["seconds"], 3))))
+    steps = summary.get("steps") or {}
+    if steps.get("seconds"):
+        print("steps: %d of %d seconds with (max - min) step above %s ms (share %s); largest (max - min)"
+              " %s ms; callbackLateMsMax %s ms" % (
+                  steps["uneven"], steps["seconds"], number_text(UNEVEN_STEP_MS),
+                  number_text(round(steps["share"], 3)), number_text(steps["spreadMax"]),
+                  "-" if steps["callbackLateMsMax"] is None else number_text(steps["callbackLateMsMax"])))
     if summary.get("frameClasses"):
         print("frameClass: %s" % ", ".join("%s %s" % (k, number_text(v))
                                            for k, v in summary["frameClasses"].items()))
@@ -404,6 +492,18 @@ def print_summary(name, summary):
         print(line)
     print("%s (medians of %d records after the first %s s)" % (
         summary["limit"], summary["limitRecords"], number_text(SETTLE_SECONDS)))
+    start = summary.get("start")
+    if start:
+        parts = ", ".join("%s %s" % (k, "-" if start.get(k) is None else number_text(start[k]))
+                          for k in START_PHASES if k in start)
+        print("start: %s; total %s ms from %s%s" % (
+            parts, "-" if start.get("totalMs") is None else number_text(start["totalMs"]),
+            start.get("totalFrom", "-"),
+            "; missing %s" % ", ".join(start["missing"]) if start.get("missing") else ""))
+        render = start.get("firstRender")
+        if isinstance(render, dict):
+            print("start: first render %s" % ", ".join("%s %s" % (k, number_text(v))
+                                                       for k, v in render.items() if is_number(v)))
     for line in summary["idle"]:
         print(json.dumps(line, separators=(",", ":")))
 
@@ -422,7 +522,8 @@ def compare(a, b):
 
 def scale_warning(a, b):
     """A warning when the kept records of the two files have more than one scale, more than one
-    shaderTest, more than one gpuLoop value or more than one frameLatency, else None."""
+    shaderTest, more than one gpuLoop value, more than one frameLatency or more than one
+    preferredHz, else None."""
     lines = []
     if len(set(a["scales"]) | set(b["scales"])) > 1:
         lines.append("warning: the records differ in scale: %s against %s" % (
@@ -443,6 +544,12 @@ def scale_warning(a, b):
         text = lambda values: "/".join(number_text(v) for v in values) or "-"
         lines.append("warning: the records differ in frameLatency: %s against %s" % (
             text(lat_a), text(lat_b)))
+    hz_a = a.get("preferredHzs", [OLD_PREFERRED_HZ])
+    hz_b = b.get("preferredHzs", [OLD_PREFERRED_HZ])
+    if len(set(hz_a) | set(hz_b)) > 1:
+        text = lambda values: "/".join(number_text(v) for v in values) or "-"
+        lines.append("warning: the records differ in preferredHz: %s against %s; compare served/tick,"
+                     " not fps" % (text(hz_a), text(hz_b)))
     return "\n".join(lines) or None
 
 
