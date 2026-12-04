@@ -868,13 +868,48 @@ moves, and `nextWake` gives no further turn. The same class changes on
 animations in the frame of the timer turn). Build 9 gives the same turns for the class change on
 the SVG and for the inline style (no turn after the write; build 9 has no `anims` output). Effect: a
 page that starts a CSS animation by a class change (a common pattern) shows no animation, on every
-host. Cause: not found yet. Expected failures: the three cases "start" of
-`tools/ios/test_compositor_wait.py` (on os5: 9 pass, 0 fail, 4 expected failures, out of 13).
+host.
 
-Next, in this order: issue 1400 (above); group opacity with layers for the `isolation` fallback
-frames (`g.wx`, `g.f3fade`) and for the `p.hint` fade
-(https://github.com/danbri/factoidal-core/issues/1385); the late values of the path with no
-compositor (issue 1399).
+Cause. The host makes no style change at the first measure of a page with no animation and no
+animation or transition declaration (`Page.Host.measureNow`: `anim.idle` and no candidate of
+measure op 28), so `Animation.withSheet` never runs and the animation state has no `@keyframes`
+rule. The write's measure is a partial style (turn counters of the fixture: the turn at 100 ms has
+`partStyles` 1 and `wholeStyles` 0), so the host calls `Animation.styleChangeOn`, which does not
+read the sheets. `updateAnimations` finds no rule for the declared name and starts nothing. A page
+with an animation at load reads the rules in its first style change (`styleChange` calls
+`withSheet`), so the same write starts both. Check in Lean (a scratch file on the `Engine` module,
+`lake env lean`): `styleChangeOn` from the empty state, with an access whose element declares
+`slide`, gives 0 animations; after `withSheet`, 1. The second candidate (no wake after a style
+change when no animation runs) is not the cause: with the rules read, the turn asks for the next
+frame and the host gets turns at 125 and 150 ms.
+
+Fix (02e5db470): `Animation.updateAnimations` reads the sheets (`withSheet`, which parses only when
+the text changed) when a declared name is not in the state's rules. The cost is on a miss only: a
+page whose rules were read pays a lookup for each declared name. Guards in `Engine.lean`: from the
+empty state, `styleChangeOn` of the element that now names the animation starts it, with the
+values of the whole style change; a name that no `@keyframes` rule has starts nothing. Tests: the
+three cases "start" of `tools/ios/test_compositor_wait.py` are real checks, with a case "no layout"
+for each. os6 library (02e5db470): 15 pass, 0 fail, 1 expected failure (out of 16; the expected
+failure is issue 1399); os5: 12 pass, 3 fail. On the fixture with os6 the layouts are the first
+frame and `documentChanged` at 100 ms, and every frame after 100 ms is composited, as on the page
+with an animation at load.
+
+The os5 gates on os6 (checks of 04:58 to 05:20 UTC, load 1.8 to 9.0): ident pages 2 layout render
+calls each (sound: `firstFrame`, `nonSlotValue:opacity:html` at 1,216 ms; cut-paper: at 22,016 ms),
+fallback frames 36 and 35 (`isolation`), as os5; `lr.sh` on the page of the app pass at scale 3
+(1,259 composite frames, 22 fallback, share 0.19%, row 23 px) and at scale 2 (share 0.27%, row 20
+px), as os5; `test_turn_full` 3 pass, 0 fail (out of 3); `test_layer_count` 24 pass, 0 fail (out of
+24); measure3 values 60 of 60 equal to `main` and 0 pixels differ on the ident page. Frame budget:
+51 PASS, 1 FAIL, 18 XFAIL, 0 STALE, 11 NOT RUN; the FAIL is `ident-sound` `inputInstructionsMax`
+7,295 (max 7,160). It is not of this change: the same measure of that page alone, one run after the
+other, gives 7,175 for os5 and 7,175 for os6, and the gate run of os5 gave 7,055; the value moves
+from run to run by more than the margin of its max. `spinal_perf_check` failed once
+(`layered.first_ms` 623.2 ms, max 400, load 9.02) and passed in four runs after it at load 3.7 to
+4.4 (os5 232.6 and 176.2 ms, os6 195.1 and 190.3 ms).
+
+Next, in this order: group opacity with layers for the `isolation` fallback frames (`g.wx`,
+`g.f3fade`) and for the `p.hint` fade (https://github.com/danbri/factoidal-core/issues/1385); the
+late values of the path with no compositor (issue 1399).
 
 ## Generality: other pages on the same engine
 
