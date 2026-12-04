@@ -1,0 +1,21 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Layer rasters under opacity 0</title>
+<!-- tools/ios/test_layers_hidden_release.py: the group `.fade` has an animated opacity (an opacity
+slot, so a layer). Its opacity is 1, then 0 from 0.6 s to 1.4 s (steps, no value in between), then
+1 again. While it is 0 the engine must not hold its raster (record section 13.8 of
+docs/designissues/2026-12-03-gpu-compositor-layers.md); after 1.4 s the raster is made again and
+the composed picture agrees with the plain picture. -->
+<style>
+html,body{margin:0;background:#f4efe6}
+svg{display:block;width:100%;height:auto}
+.fade{animation:fade 2s step-end both}
+@keyframes fade{0%{opacity:1}30%{opacity:0}70%{opacity:1}100%{opacity:1}}
+</style></head><body>
+<svg viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
+<g class="fade">
+<rect x="40" y="40" width="260" height="160" rx="8" fill="#3fa35b"/>
+<circle cx="240" cy="120" r="50" fill="#7a4fc2"/>
+</g>
+<text x="200" y="280" text-anchor="middle" font-size="24" fill="#333">hidden release</text>
+</svg>
+</body></html>

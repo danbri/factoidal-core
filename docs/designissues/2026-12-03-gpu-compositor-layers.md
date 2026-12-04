@@ -765,6 +765,8 @@ one. The rules below are what the engine and the host need for it.
    A change of word 8 makes `compositeSame` false; it makes no new raster.
 4. **Opacity 0.** The engine sends no op for the layer, but it keeps the raster in `held` and does
    not put its id in `release`. A fade-in then needs no new raster. The host does not change.
+   Replaced on 2026-12-04 by section 13.8: the raster is released, and made again when the layer
+   has an op again.
 5. **Layer with child layers and an opacity in (0, 1).** Group opacity is not the same as the
    opacity on each child, where children overlap. This needs an isolation group: draw the
    children into an intermediate texture, then draw that texture with the opacity. Op kind 2
@@ -773,8 +775,8 @@ one. The rules below are what the engine and the host need for it.
    gives `isolation` for such a frame.
 6. **Fallback table.** Rules 1 to 3 are in the opacity slot of the compositor agent
    (`wip/opacity-slot`: `WebPaint.fadeTag`, `Slots.alphas`; the layout draws the element at
-   opacity 1). Rule 4 is in `WebLayers.frameOf` (`hiddenOf`: a held raster of this serial whose
-   layer or an ancestor has opacity 0 stays held). `opacity-layer` is no longer sent; rule 5
+   opacity 1). Rule 4 was in `WebLayers.frameOf` (`hiddenOf`: a held raster of this serial whose
+   layer or an ancestor has opacity 0 stays held); removed on 2026-12-04 (section 13.8). `opacity-layer` is no longer sent; rule 5
    cases give `isolation` (`plan.isolations`).
 7. **Check.** The CPU compare of section 9 (`replay-frame-loop.py --composite-check-at`) runs on
    a page whose fade has an opacity slot, at times inside the fade.
