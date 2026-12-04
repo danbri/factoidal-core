@@ -78,7 +78,7 @@ def sample(names):
         values[name] = i + 3
     values.update({"seconds": 1.004, "fps": 58.8, "frameMsMedian": 9.5, "cpuShare": 0.41,
                    "thermal": "fair", "lowPower": "false", "animated": 12, "shaderTest": "none",
-                   "gpuLoop": "false", "gpuPassOrderMs": 0.0, "frameLatency": 2})
+                   "gpuLoop": "false", "gpuPassOrderMs": 0.0, "frameLatency": 2, "preferredHz": 60})
     return values
 
 
@@ -393,6 +393,49 @@ def main():
         check("--compare: frameLatency 1 against 2, ratio 2",
               close(rows.get("frameLatency", {}), {"median": 1, "otherMedian": 2, "ratio": 2.0}),
               str(rows.get("frameLatency")))
+
+        # preferredHz (launch argument -BubblePopDisplayHz) and the rate summary: served frames are
+        # compared with the ticks that the display gave, never with a fixed 60.
+        check("preferredHz follows displayHz in the record",
+              names[names.index("displayHz") + 1:names.index("displayHz") + 2] == ["preferredHz"]
+              if "displayHz" in names else False, str(names))
+        hz90 = write(tmp, "hz90.log", series([{"gpuPassSamples": 0, "preferredHz": 90, "ticks": 90,
+                                               "seconds": 1.0, "bubblepopFrames": 80,
+                                               "compositeSameFrames": 5}] * 4))
+        rc, out, err = run([hz90, "--json"])
+        summary = json.loads(out)["summary"] if rc == 0 else {}
+        rate = summary.get("rate", {})
+        check("rate: ticks/s 90, served/s 85 (frames + compositeSame), served/tick 85/90",
+              close(rate, {"ticksPerSecond": 90.0, "servedPerSecond": 85.0,
+                           "servedPerTick": 85.0 / 90.0, "seconds": 4.0, "ticks": 360, "served": 340}),
+              str(rate))
+        check("preferredHz is listed and summarised as a number",
+              summary.get("preferredHzs") == [90]
+              and summary.get("fields", {}).get("preferredHz", {}).get("median") == 90,
+              str(summary.get("preferredHzs")))
+        rc, out, err = run([hz90])
+        check("text output prints the rate line",
+              rc == 0 and "rate: preferredHz 90, ticks/s 90, served/s 85, served/tick 0.944" in out,
+              out[-600:])
+        hz120 = write(tmp, "hz120.log", series([{"gpuPassSamples": 0, "preferredHz": 120,
+                                                 "ticks": 120, "seconds": 1.0,
+                                                 "bubblepopFrames": 120}] * 3))
+        rc, out, err = run([hz120, "--json"])
+        rate = (json.loads(out)["summary"] if rc == 0 else {}).get("rate", {})
+        check("120 ticks and 120 frames in 1 s: served/tick 1, not 2 (no fixed 60)",
+              close(rate, {"servedPerTick": 1.0, "ticksPerSecond": 120.0}),
+              str(rate))
+        rc, out, err = run([lat2, "--compare", hz90])
+        check("--compare warns when the records differ in preferredHz",
+              rc == 0 and "warning: the records differ in preferredHz: 60 against 90" in out, out[:600])
+        rc, out, err = run([old_path, "--compare", lat2])
+        check("--compare: a record without preferredHz counts as 60",
+              rc == 0 and "differ in preferredHz" not in out, out[:600])
+        phone = os.path.join(os.path.dirname(READER), "perf", "phone-records.py")
+        r = subprocess.run([sys.executable, phone, hz90], capture_output=True, text=True)
+        check("phone-records.py prints ticks/s, served/tick and preferredHz",
+              r.returncode == 0 and "ticks/s 90.0  served/tick 0.94  preferredHz 90" in r.stdout,
+              r.stdout[:600] + r.stderr[-300:])
 
         # Fields that only some records have: frameClass (counts added), the sound fields.
         extra = [{"gpuPassSamples": 0, "frameClass": {"layout": 1, "paint": 59}, "audioState": "running",

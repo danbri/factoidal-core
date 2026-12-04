@@ -3,6 +3,7 @@
 #import "BubblePopTrace.h"
 #import "BubblePopMemory.h"
 #import "BubblePopThreads.h"
+#import "BubblePopDisplay.h"
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/QuartzCore.h>
 #import <Metal/Metal.h>
@@ -90,11 +91,15 @@ static const NSUInteger kBubblePopStepsPerMs = 7000;
 static const double kSlowTurnMs = 100.0;
 
 // Display rate of the frame loop (CADisplayLink preferredFrameRateRange, in Hz). The owner's target
-// is 60 to 90 Hz, and heat and battery matter, so the preferred rate is 60. A rate above 60 on a
-// ProMotion iPhone also needs CADisableMinimumFrameDurationOnPhone in Info.plist.
+// is 60 to 90 Hz, and heat and battery matter, so the preferred rate is 60 by default. The launch
+// argument -BubblePopDisplayHz 60, 80, 90 or 120 sets the preferred rate for animation (any other
+// value is refused and 60 is used; BubblePopDisplay.h). Console line at start:
+// {"bubblepopDisplayHz":{"requested":r,"used":N}} (requested 0: no argument; "refused":true when the
+// value is not allowed). A rate above 60 on a ProMotion iPhone also needs
+// CADisableMinimumFrameDurationOnPhone in Info.plist.
 static const float kDisplayMinimumHz = 30;
 static const float kDisplayMaximumHz = 120;
-static const float kDisplayPreferredHz = 60;
+static NSString *const kDisplayHzKey = @"BubblePopDisplayHz";
 
 // bpk_view_timing gives kSplitStages stage times in milliseconds, then two byte counts, then the
 // GPU time of the render pass, then four counts of the GPU pass timer, then the three reasons of
@@ -355,6 +360,8 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     double _layerTexturePeak;
     // The fallback reason counts at the start of the record period.
     NSDictionary<NSString *, NSNumber *> *_layerReasonsBase;
+    // The preferred display rate for animation in Hz (kDisplayHzKey, readDisplayHz).
+    int _displayHz;
 }
 
 /// The page's audio goes to the engine's CoreAudio sink (formal/lean4/ffi/audio_sink.c, the
@@ -402,6 +409,7 @@ static void prepareAudio(void) {
             bpk_view_set_frame_latency(_host, (uint32_t)_frameLatencyRequested);
         [self readLayers];
         [self readAnimationScale];
+        [self readDisplayHz];
         _frameStats = [NSUserDefaults.standardUserDefaults integerForKey:kFrameStatsKey] == 1;
         _statFrameClass = [NSMutableDictionary dictionary];
         [self readTouchScript];
@@ -1057,6 +1065,18 @@ static void printLine(NSDictionary *fields) {
     }
 }
 
+/// Reads the launch argument kDisplayHzKey (BubblePopDisplayHzUsed in BubblePopDisplay.h) and sets
+/// _displayHz. One console line: the requested and used rate, with "refused":true when the value is
+/// not 60, 80, 90 or 120 (then the default is used).
+- (void)readDisplayHz {
+    id value = [NSUserDefaults.standardUserDefaults objectForKey:kDisplayHzKey];
+    long requested = value ? (long)[NSUserDefaults.standardUserDefaults integerForKey:kDisplayHzKey] : 0;
+    int refused = 0;
+    _displayHz = BubblePopDisplayHzUsed(requested, value != nil, &refused);
+    fprintf(stderr, "{\"bubblepopDisplayHz\":{\"requested\":%ld,\"used\":%d%s}}\n",
+        requested, _displayHz, refused ? ",\"refused\":true,\"allowed\":[60,80,90,120]" : "");
+}
+
 /// The launch argument BubblePopRenderScale when it is 1, 2 or 3 (a fixed test scale), else 0.
 - (CGFloat)fixedScale {
     double requested = [NSUserDefaults.standardUserDefaults doubleForKey:kRenderScaleKey];
@@ -1216,7 +1236,7 @@ static void printLine(NSDictionary *fields) {
         [self endIdle];
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayFrame:)];
         _displayLink.preferredFrameRateRange =
-            CAFrameRateRangeMake(kDisplayMinimumHz, kDisplayMaximumHz, kDisplayPreferredHz);
+            CAFrameRateRangeMake(kDisplayMinimumHz, kDisplayMaximumHz, (float)_displayHz);
         _lastTickTimestamp = 0;
         [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     } else if (!animating) {
@@ -1503,7 +1523,7 @@ static double median(double *values, int count) {
 ///  "encodeMsMean":..,"submitMsMean":..,"presentMsMean":..,"dataBytes":d,"tileBytes":b,
 ///  "gpuPassMs":g,"gpuPassChosen":..,"gpuPassSamples":..,"gpuPassRejects":..,"gpuPassMapFailures":..,
 ///  "gpuPassRejectZero":..,"gpuPassRejectMax":..,"gpuPassRejectOrder":..,
-///  "tickMsMedian":i,"displayHz":z,"cpuMs":c,"cpuShare":q,"thermal":"..","lowPower":l,"scale":x,
+///  "tickMsMedian":i,"displayHz":z,"preferredHz":p,"cpuMs":c,"cpuShare":q,"thermal":"..","lowPower":l,"scale":x,
 ///  "shaderTest":"..","gpuLoop":l,"gpuPassOrderMs":o,"frameLatency":n}.
 /// - bubblepopFrames: render calls with a frame time in the period (at most 512). seconds: length
 ///   of the period. fps: bubblepopFrames / seconds.
@@ -1526,7 +1546,9 @@ static double median(double *values, int count) {
 ///   by reason (gpu::PassReject): a word all bits set (MTLCounterErrorValue; checked first), a
 ///   word 0, end before begin. Their sum is gpuPassRejects.
 /// - tickMsMedian (ms): median interval between successive display link timestamps.
-///   displayHz: maximumFramesPerSecond of the screen.
+///   displayHz: maximumFramesPerSecond of the screen. preferredHz: the preferred rate that the
+///   display link asks for (kDisplayHzKey, default 60; kDisplayMaximumHz in the GPU loop). The
+///   display may give fewer ticks: compare frames with `ticks`, not with preferredHz.
 /// - cpuMs (ms): CPU time of the process in the period (getrusage, user plus system).
 ///   cpuShare: cpuMs / (seconds * 1000); above 1 when more than one core works.
 /// - thermal: NSProcessInfo thermalState (nominal, fair, serious, critical). lowPower: Low Power
@@ -1606,7 +1628,7 @@ static double median(double *values, int count) {
         "\"dataBytes\":%.0f,\"tileBytes\":%.0f,\"gpuPassMs\":%.3f,\"gpuPassChosen\":%.0f,"
         "\"gpuPassSamples\":%.0f,\"gpuPassRejects\":%.0f,\"gpuPassMapFailures\":%.0f,"
         "\"gpuPassRejectZero\":%.0f,\"gpuPassRejectMax\":%.0f,\"gpuPassRejectOrder\":%.0f,"
-        "\"tickMsMedian\":%.2f,\"displayHz\":%ld,"
+        "\"tickMsMedian\":%.2f,\"displayHz\":%ld,\"preferredHz\":%d,"
         "\"cpuMs\":%.1f,\"cpuShare\":%.2f,\"thermal\":\"%s\",\"lowPower\":%s,\"scale\":%.2f,"
         "\"shaderTest\":\"%s\",\"gpuLoop\":%s,\"gpuPassOrderMs\":%.3f,\"frameLatency\":%u%s}\n",
         _statCount, seconds, _statCount / seconds, frameMedian, frameMax,
@@ -1617,6 +1639,7 @@ static double median(double *values, int count) {
         _statGpuCounts[2], _statGpuCounts[3], _statGpuRejects[0], _statGpuRejects[1],
         _statGpuRejects[2], tickMedian,
         (long)self.window.screen.maximumFramesPerSecond,
+        _gpuLoop ? (int)kDisplayMaximumHz : _displayHz,
         cpuMs, cpuMs / (seconds * 1000.0), thermalName(),
         [NSProcessInfo.processInfo isLowPowerModeEnabled] ? "true" : "false", _lastScale,
         _shaderTestState == 1 ? _shaderTest.UTF8String : "none",

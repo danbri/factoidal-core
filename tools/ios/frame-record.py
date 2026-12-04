@@ -80,11 +80,21 @@ and the summary's `layers` gives the totals over all records of the file of the 
 largest textureBytesPeak and compositeOpsMax, and `fallbackReasons` added by reason. A
 compositeSame render call is not in bubblepopFrames or the frame times.
 
+Display rate. `preferredHz` is the preferred rate that the display link asks for (launch argument
+BubblePopDisplayHz: 60, 80, 90 or 120; default 60; a record without the field comes from a host that
+asked for 60). `ticks` is the number of display link callbacks in the record. The display can give
+fewer ticks than preferredHz (Low Power Mode, heat, a screen with no ProMotion), so the tool never
+assumes 60 ticks: the summary's `rate` gives, over the kept records, ticks for each second, served
+frames for each second (bubblepopFrames plus compositeSameFrames: a compositeSame tick shows the last
+picture again, so it is served) and served for each tick (1: each tick the display gave was served).
+The text output prints it on the line `rate:`.
+
 `--compare OTHER` prints, for each numeric field, the median in FILE, the median in OTHER and
 the ratio OTHER / FILE, and a warning when the records have more than one `scale` (the
 render scale test option, BubblePopRenderScale), more than one `shaderTest`, more than one
-`gpuLoop` value (a record without the field counts as false), or more than one `frameLatency`
-(a record without the field counts as 1). `--json` prints
+`gpuLoop` value (a record without the field counts as false), more than one `frameLatency`
+(a record without the field counts as 1), or more than one `preferredHz` (a record without the
+field counts as 60). `--json` prints
 the same as one JSON object.
 
 Exit status: 1 when FILE (or OTHER) has no `bubblepopFrames` record, or has a data defect
@@ -104,7 +114,7 @@ FRAME_FIELDS = (
     "encodeMsMean", "submitMsMean", "presentMsMean", "dataBytes", "tileBytes", "gpuPassMs",
     "gpuPassChosen", "gpuPassSamples", "gpuPassRejects", "gpuPassMapFailures",
     "gpuPassRejectZero", "gpuPassRejectMax", "gpuPassRejectOrder",
-    "tickMsMedian", "displayHz", "cpuMs", "cpuShare", "thermal", "lowPower", "scale",
+    "tickMsMedian", "displayHz", "preferredHz", "cpuMs", "cpuShare", "thermal", "lowPower", "scale",
     "shaderTest", "gpuLoop", "gpuPassOrderMs", "frameLatency",
 )
 # Fields whose values are counted, not summarised as numbers.
@@ -140,6 +150,9 @@ GPU_LOOP = ("gpuLoop: frames are redraws of one scene; frame time = GPU pass or 
 DISPLAY_SHARE = 0.9
 # The frame latency of a record without the frameLatency field (hosts before 2026-12-03).
 OLD_FRAME_LATENCY = 1
+# The preferred display rate of a record without the preferredHz field (hosts before 2026-12-04:
+# kDisplayPreferredHz 60).
+OLD_PREFERRED_HZ = 60
 
 
 def json_lines(text):
@@ -317,6 +330,8 @@ def summarise(frames, kept, idle, min_frames):
         "shaderTests": shader_tests,
         "gpuLoops": gpu_loops,
         "frameLatencies": latencies,
+        "preferredHzs": sorted({preferred_hz(r) for r in kept}),
+        "rate": rate_summary(kept),
         "frameClasses": dict(sorted(classes.items())),
         "memory": memory_summary(frames),
         "layers": layer_summary(frames),
@@ -365,6 +380,25 @@ def layer_summary(frames):
     return out
 
 
+def preferred_hz(record):
+    value = record.get("preferredHz", OLD_PREFERRED_HZ)
+    return value if is_number(value) else OLD_PREFERRED_HZ
+
+
+def rate_summary(kept):
+    """Over `kept`: ticks for each second, served frames for each second and served for each tick
+    (served = bubblepopFrames + compositeSameFrames). Values are None when a sum is 0."""
+    seconds = sum(r["seconds"] for r in kept if is_number(r.get("seconds")))
+    ticks = sum(r["ticks"] for r in kept if is_number(r.get("ticks")))
+    served = sum((r.get("bubblepopFrames") if is_number(r.get("bubblepopFrames")) else 0) +
+                 (r.get("compositeSameFrames") if is_number(r.get("compositeSameFrames")) else 0)
+                 for r in kept)
+    return {"seconds": seconds, "ticks": ticks, "served": served,
+            "ticksPerSecond": ticks / seconds if seconds else None,
+            "servedPerSecond": served / seconds if seconds else None,
+            "servedPerTick": served / ticks if ticks else None}
+
+
 def frame_latency(record):
     value = record.get("frameLatency", OLD_FRAME_LATENCY)
     return value if is_number(value) else OLD_FRAME_LATENCY
@@ -397,6 +431,13 @@ def print_summary(name, summary):
         if layers.get(FALLBACK_REASONS):
             print("fallbackReasons: %s" % ", ".join("%s %s" % (k, number_text(v))
                                                     for k, v in layers[FALLBACK_REASONS].items()))
+    rate = summary.get("rate") or {}
+    if rate.get("seconds"):
+        cell = lambda v: "-" if v is None else number_text(round(v, 3))
+        print("rate: preferredHz %s, ticks/s %s, served/s %s, served/tick %s (kept records, %s s)" % (
+            "/".join(number_text(v) for v in summary.get("preferredHzs", [])) or "-",
+            cell(rate["ticksPerSecond"]), cell(rate["servedPerSecond"]), cell(rate["servedPerTick"]),
+            number_text(round(rate["seconds"], 3))))
     if summary.get("frameClasses"):
         print("frameClass: %s" % ", ".join("%s %s" % (k, number_text(v))
                                            for k, v in summary["frameClasses"].items()))
@@ -422,7 +463,8 @@ def compare(a, b):
 
 def scale_warning(a, b):
     """A warning when the kept records of the two files have more than one scale, more than one
-    shaderTest, more than one gpuLoop value or more than one frameLatency, else None."""
+    shaderTest, more than one gpuLoop value, more than one frameLatency or more than one
+    preferredHz, else None."""
     lines = []
     if len(set(a["scales"]) | set(b["scales"])) > 1:
         lines.append("warning: the records differ in scale: %s against %s" % (
@@ -443,6 +485,12 @@ def scale_warning(a, b):
         text = lambda values: "/".join(number_text(v) for v in values) or "-"
         lines.append("warning: the records differ in frameLatency: %s against %s" % (
             text(lat_a), text(lat_b)))
+    hz_a = a.get("preferredHzs", [OLD_PREFERRED_HZ])
+    hz_b = b.get("preferredHzs", [OLD_PREFERRED_HZ])
+    if len(set(hz_a) | set(hz_b)) > 1:
+        text = lambda values: "/".join(number_text(v) for v in values) or "-"
+        lines.append("warning: the records differ in preferredHz: %s against %s; compare served/tick,"
+                     " not fps" % (text(hz_a), text(hz_b)))
     return "\n".join(lines) or None
 
 
