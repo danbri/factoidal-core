@@ -22,8 +22,10 @@ branch `wip/opacity-slot`), from the repository root, for each ident page:
 Measured with the opacity slot (library of dbbfa6b9a): sound page 67 layout render calls (build 9
 library: 217), cut-paper page 77 (build 9: 251). Of these, `nonSlotValue:opacity` 52 and 62, all
 in the fade of the HTML paragraph `p.hint` (sound page 1,216 to 2,016 ms, cut-paper 22,032 to
-23,008 ms) and one at 16 ms; `valueStart:transform` 14; `firstFrame` 1. No layout is for the
-opacity of an SVG element. The slot is for SVG elements only (`WebPaint.fadeTag`). The target of
+23,008 ms) and one at 16 ms; `valueStart:transform` 14; `firstFrame` 1. The one at 16 ms is for
+SVG elements: frame 0 takes its values from the request (the slot's value as text in the key),
+frame 1 from the compositor (the slot mark in the key), so the keys differ. The slot is for SVG
+elements only (`WebPaint.fadeTag`). The target of
 15 that came before this run was wrong: it took every `nonSlotValue:opacity` layout of build 9 as
 one of an SVG element. A library of dbbfa6b9a names no element kind in the cause, so its check
 is the count only: `--max-layouts 67` (sound page), `--max-layouts 77` (cut-paper page).

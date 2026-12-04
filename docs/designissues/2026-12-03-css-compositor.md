@@ -690,6 +690,16 @@ ms and 61 on the cut-paper page are in 22,032 to 23,008 ms, the fades of the HTM
 times of the SVG fades (the `.rip` ellipses, `g.f3fade`, `text.sub`, section "Render calls by
 class over the whole ident animation").
 
+The layout at 16 ms is a defect of the slot. Frame 0 has no compositor snapshot: its values come
+from the request, and the key holds an SVG slot's `opacity` as text. Frame 1 is composited: the key
+holds the slot mark (`WebPaint.opacityMark`). The keys differ, so frame 1 lays out. The same occurs
+at each change from a frame whose values come from the request to a composited frame: on the phone,
+after each presentation turn that changes the page. Found by `tools/ios/test_turn_full.py` (b9: 3
+pass, 0 fail; os1: 2 pass, 1 fail, out of 3; layouts at ticks 4 and 8, reason
+`nonSlotValue:opacity`) and `tools/ios/test_layer_count.py` (frame 1 of its fixture falls back
+with "non-slot value changed"). Fix: a frame whose values come from the request marks the same
+slots as `compositedFrame` (next build).
+
 Target error: before this run the coordinator's target was 15 layouts on each page (14
 `valueStart:transform` and the first frame). That target took all `nonSlotValue:opacity` layouts
 of build 9 as SVG. It left out the HTML `p.hint`, whose value the slot does not take: CSS
