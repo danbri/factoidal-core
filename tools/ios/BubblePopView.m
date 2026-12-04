@@ -1138,7 +1138,11 @@ static void printLine(NSDictionary *fields) {
         [self flushRecordAt:presented width:width height:height];
         return;
     }
-    NSMutableDictionary *request = [@{@"cpu": @NO, @"nativeAnimation": @YES,
+    // layoutSections: the boxes, glyph runs and links come as two binary sections, not as decimal
+    // text that this host does not read (issue 1395: 1,345 M of 2,795 M instructions of a layout
+    // render of long-text.html). The fixed fields here, in tools/ios/replay-frame-loop.py and in
+    // tools/frame_budget_lib.py are the same: tools/ios/test_render_request.py.
+    NSMutableDictionary *request = [@{@"cpu": @NO, @"nativeAnimation": @YES, @"layoutSections": @YES,
         @"animationTime": @(time), @"checks": @NO, @"zoomUnit": @(zoomUnit)} mutableCopy];
     if (_animated) request[@"animated"] = _animated;
     if (_commands) request[@"commands"] = _commands;

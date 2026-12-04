@@ -402,7 +402,8 @@ def run_page(lib, page, root=REPO):
                 animated = turn["animated"]
             if isinstance(turn.get("commands"), list):
                 commands = turn["commands"]
-        request = {"cpu": False, "nativeAnimation": True, "animationTime": now,
+        # the fixed fields of the app's request (tools/ios/BubblePopView.m; test_render_request.py)
+        request = {"cpu": False, "nativeAnimation": True, "layoutSections": True, "animationTime": now,
                    "checks": False, "zoomUnit": zoom}
         if animated is not None:
             request["animated"] = animated

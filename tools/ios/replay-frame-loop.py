@@ -358,7 +358,8 @@ def main():
             # the host takes commands only from a turn that changed the page, or from a full one
             if isinstance(turn.get("commands"), list) and (turn.get("changed") is True or turn_request["full"]):
                 commands = turn["commands"]
-        request = {"cpu": False, "nativeAnimation": True, "animationTime": now,
+        # the fixed fields of the app's request (BubblePopView.m; tools/ios/test_render_request.py)
+        request = {"cpu": False, "nativeAnimation": True, "layoutSections": True, "animationTime": now,
                    "checks": False, "zoomUnit": zoom}
         if animated is not None:
             request["animated"] = animated

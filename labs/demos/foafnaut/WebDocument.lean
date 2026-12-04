@@ -2153,6 +2153,8 @@ structure PlainKey where
   /-- The composite fallback reasons (`compositeFallback`, contract 9.7) that the kept answer
   carries: they are put in the kept answer once, not copied into the head on each frame. -/
   fallback : List String := []
+  /-- The answer has the layout as sections (`layoutSections`), not as text. -/
+  layoutSections : Bool := false
   deriving BEq
 
 /-- The chrome layer of a layers answer. -/
@@ -2180,16 +2182,29 @@ chrome when there is a shell. -/
 def plainArtifact (scene : Rendering.Scene) (marks : List Rendering.Node) (shell : Option WebShell.Shell)
     (width height : Nat) (addressFont : WebShell.AddressFont) (boxes : Array Rendering.Layout.Box)
     (face : Option Rendering.FontProvider.Face) (live : Bool) (form : NativeSVG.DataForm)
-    (checks tree : Bool) (scrollContent : Nat := 0) (nativeLinks : Bool := false) :
-    Except String (String × Array ByteArray) :=
+    (checks tree : Bool) (scrollContent : Nat := 0) (nativeLinks : Bool := false)
+    (layout : Option (ByteArray × ByteArray) := none) :
+    Except String (String × Array ByteArray) := do
   let scrolled := Float.ofNat ((shell.map (·.scroll)).getD 0)
   let near := nearNodes (scrolled-512) (scrolled+Float.ofNat height+512) scene.tree
   let indicator := if scrollContent == 0 then [] else
     (shell.map fun s => WebShell.scrollIndicator s width (height - WebShell.height s width) scrollContent).getD []
   let page := {scene with tree := near ++ marks ++ indicator, links := if nativeLinks then #[] else scene.links}
-  WebRender.artifactWith (WebPaint.cull (match shell with
+  let (value,sections) ← WebRender.artifactWith (WebPaint.cull (match shell with
     | some value => WebShell.compose value page width height addressFont
-    | none => page)) boxes face live form checks tree
+    | none => page)) boxes face live form checks tree layout.isSome
+  -- `layout` (request field `layoutSections`, `plainLayoutSections`): the boxes, glyph runs and
+  -- links as the two sections of `WebRender.layoutSections`, after the scene's sections; the answer
+  -- names them as a layers answer does (`"layout":{"section":N,"strings":N+1}`).
+  match layout with
+  | none => return (value,sections)
+  | some (nums,text) =>
+    let first := match form with
+      | .sections k | .sectionsCpu k => k
+      | _ => 0
+    let at_ := first+sections.size
+    return ((value.dropEnd 1).toString ++ ",\"layout\":{\"section\":" ++ toString at_ ++ ",\"strings\":" ++
+      toString (at_+1) ++ "}}",sections ++ #[nums,text])
 
 /-- The `damage.id` that a retained page layer answer ends with (`pageArtifact`: its text ends
 `"damage":{"id":N,...}}`); `none` for an answer with no damage (the plain path). The pattern
@@ -5920,11 +5935,38 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   let fallbackReasons := match composite with
     | some (.fallback reasons) => reasons
     | _ => []
+  let plainSections := request.field? "layoutSections" == some (.bool true) && shell.isNone &&
+    (match form with | .sections _ | .sectionsCpu _ => true | _ => false)
   let plainKey : Option PlainKey :=
     if laid.paint.empty && laid.serial != 0 && marks.isEmpty then
       some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree,nativeFrame.isSome,
-        fallbackReasons⟩
+        fallbackReasons,plainSections⟩
     else none
+  let keptHit := match plainKey,(← get).plainKept with
+    | some key,some (k,_) => k == key
+    | _,_ => false
+  -- `layoutSections:true` on a page with no shell (the iOS host, issue 1395): the boxes, glyph runs
+  -- and links as the two sections of `WebRender.layoutSections`, not as decimal text
+  -- (`WebRender.layoutJSON`: 1,345 M of 2,795 M instructions of a layout render of
+  -- long-text.html). Kept by the layout's number with the sections of the layers path
+  -- (`layoutKept`, band top 0: the links moved by 0), so a frame with the same layout does not
+  -- make them again. Made only when the answer is made (not on a kept answer).
+  let plainLayout ← if !plainSections || keptHit then pure none else do
+      let links := if nativeFrame.isSome then #[] else scene.links
+      let made := fun (_ : Unit) => WebRender.layoutSections boxes scene.glyphRuns
+        (Rendering.moveLinks (· - Float.ofNat 0) links)
+      if laid.serial == 0 || !laid.paint.empty || nativeFrame.isSome then pure (some (made ()))
+      else
+        let key := (laid.serial,0)
+        match (← get).layoutKept with
+        | some (k,sections) => if k == key then pure (some sections) else
+            let sections := made ()
+            modify fun e => {e with layoutKept := some (key,sections)}
+            pure (some sections)
+        | none =>
+          let sections := made ()
+          modify fun e => {e with layoutKept := some (key,sections)}
+          pure (some sections)
   -- the fallback reasons go into the answer when it is made and kept with it: on a page with no
   -- layer, a kept frame then costs the same with layers asked as without (record section 11.6:
   -- the copy of the head in each frame was 2.8 M instructions on status.html)
@@ -5935,17 +5977,17 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         pure answer
       else
         let answer := withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
-          holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome)
+          holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
         modify fun e => {e with plainKept := some (key,answer)}
         pure answer
     | some key,none =>
       let answer := withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
-        holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome)
+        holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
       modify fun e => {e with plainKept := some (key,answer)}
       pure answer
     | none,_ =>
       pure <| withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
-        holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome)
+        holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
   let answer ← match nativeFrame with
     | none => pure answer
     | some previous =>
