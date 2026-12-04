@@ -8612,6 +8612,32 @@ def vmSetUp (env hops idx : Nat) (x : String) (v : Value) : M Bool := do
     else pure false
   | _, _ => pure false
 
+/-- `vals` with slot `i` set to the number `x` (`vals.set! i (.num x)`). The old value is taken
+out of the array first, so when it is a number box that nothing else holds, the compiled code
+reuses its cell for the new number: a loop that writes a number variable of an environment
+allocates nothing (the form of `setNumSlot` on `wip/jit-c`, issue 1398). -/
+@[inline] def setNumSlot (vals : Array Value) (i : Nat) (x : Float) : Array Value :=
+  let old := vals[i]!
+  let vals := vals.set! i .undef
+  match old with
+  | .num _ => vals.set! i (.num x)
+  | _ => vals.set! i (.num x)
+
+/-- `vmSetUp` for a number held in a float register: the same checks, then the slot written in
+place with `setNumSlot` (no box made before the write). -/
+def vmSetUpNum (env hops idx : Nat) (x : String) (f : Float) : M Bool := do
+  let h ← get
+  let e := h.envUp hops env
+  let en := h.envs.getD e default
+  match en.names[idx]?, en.vals[idx]? with
+  | some y, some old =>
+    if y == x && en.mutableAt idx then
+      match old with
+      | .hole => pure false
+      | _ => modifyEnv e (fun en => { en with vals := setNumSlot en.vals idx f }); pure true
+    else pure false
+  | _, _ => pure false
+
 -- The evaluator's functions take the run's `Mode` (which tiers are on).
 section Block
 variable [md : Mode]
@@ -12018,10 +12044,14 @@ def vmLoop : Nat → Code → Nat → Nat → Nat → List VFrame → Array Valu
           | .num x => vmLoop n code (pc + 1) bp env fr (regs.set! (bp + dst) .fl) (fregs.set! (bp + dst) x)
           | wv => vmLoop n code (pc + 1) bp env fr (regs.set! (bp + dst) wv) fregs
     | .setUp src hops idx x =>
-      let v := vmRd regs fregs (bp + src)
-      if ← vmSetUp env hops idx x v then
+      -- a number in a float register is written into the slot with no box made first
+      let done ← match regs[bp + src]! with
+        | .fl => vmSetUpNum env hops idx x (fregs.get! (bp + src))
+        | v => vmSetUp env hops idx x v
+      if done then
         vmLoop n code (pc + 1) bp env fr regs fregs
       else
+        let v := vmRd regs fregs (bp + src)
         vmStash regs fregs (bp + code.nregs)
         assignName n { env, thisV := .undef, strict := code.strict } x v
         let (regs, fregs) ← vmTake
