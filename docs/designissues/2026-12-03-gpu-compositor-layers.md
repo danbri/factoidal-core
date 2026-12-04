@@ -1637,3 +1637,46 @@ Order proposed: 1, 2, 3, then 7. Together (estimate, K=1): held at the peak 211 
 (item 3) = about 66 MB; pending frees about 24 MB before item 2 and near 0 after it; allocated
 about 70 to 90 MB against 305 MB in the model. On the phone that is about 515 - 215 = 300 MB
 at second 13 (estimate; it assumes the 77 MB of steady non-texture memory does not change).
+
+### 13.8 Item 1 result: release the rasters of a layer with no op (2026-12-04)
+
+Rule (`WebLayers.frameOf`, commit 0d9f5eb18; it replaces rule 4 of section 10): a held raster
+stays held only when an op of the frame's plan draws it. `Layers.frame` gives no op for a layer
+whose effective opacity is 0 (its own animated opacity, or the animated opacity of a layer on its
+path to the root of the layer tree, is 0), and no op for a layer that is not in the view or not in
+the layer tree of the frame's serial. So the rasters of such a layer are in the `release` list of
+the frame where its op goes, and are made again in the frame where it has an op again. No
+constant, no page name.
+
+Test: `tools/ios/test_layers_hidden_release.py` with the page
+`tools/ios/fixtures/layers-hidden-release.html` (an SVG group whose animated opacity is 0 from 0.6
+to 1.4 s, then 1 again; step-end keyframes, so no frame is between). Checks: a group raster is held
+at 0.5 s; no group raster is held from 0.7 to 1.35 s; held bytes in that window are lower than at
+0.5 s; a group raster is made again at 1.4 to 1.6 s; the composed picture at 400, 1008 and 1712 ms
+agrees with the plain picture (`replay-frame-loop --composite`, no pixel above 64, at most 1% above
+8).
+- Build 11 library (before): 7 pass, 3 fail (out of 10). The three held and made-again checks fail.
+- Item 1 library (lab build of 0d9f5eb18, `tools/buildslot.sh -p 2`, 675 s): 10 pass, 0 fail (out
+  of 10).
+
+Picture gate (`gpu::layers_run`, lavapipe, `layers-gate-pages.json`, item 1 library; each sample
+by its rule):
+- Scale 3: ident-sound 7 of 7 samples pass (6 exact, largest share 0.19%, longest row 23 px; the
+  1.5 s sample by rule edges, as recorded for the falling drop); ident-cut-paper 3 of 3 exact
+  (largest share 0.03%, row 23 px). Pages: 2 pass, 0 fail (out of 2). Fallback frames: 22
+  (`isolation`, ident-sound), as on build 12.
+- Scale 2: ident-sound 7 of 7 samples pass (largest share 0.27%, longest row 20 px; all 7 pass the
+  exact rule); ident-cut-paper 3 of 3 exact (largest share 0.06%, row 20 px). Pages: 2 pass, 0 fail
+  (out of 2).
+- Runs: scale 3 03:04:23 to 03:13:38 UTC, scale 2 03:19:59 to 03:24:01 UTC.
+
+Memory (`raster-seconds.py`, ident-sound, scale 3, 16 ms steps, 30 s, K=1; measured on Linux):
+
+| Library | rasters | held peak | allocated peak (K=1) |
+|---|---|---|---|
+| build 12 (675643e26) | 444 | 216.2 MB at 13,136 ms | 310.2 MB at 13,216 ms |
+| build 12 + item 1 (0d9f5eb18) | 444 | 163.6 MB at 13,136 ms | 257.6 MB at 13,216 ms |
+
+So item 1 gives 52.6 MB less held and 52.6 MB less allocated at the peak frame (the estimate of
+13.7 was 47.6 MB, from the os1 library; the cause of the 5.0 MB difference is not measured). ident-cut-paper: held 211.0 to 154.2 MB (-56.8), allocated 317.7 to 260.9 MB (-56.8).
+The raster count does not change on these pages: the group of stage A does not come back.
