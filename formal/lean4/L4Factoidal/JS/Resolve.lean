@@ -121,6 +121,30 @@ def hasReturn : Nat → Stmt → Bool
     | .switchS _ cs => cs.any fun c => match c with | .mk _ b => b.any (hasReturn n)
     | _ => false
 
+/-- Whether a statement declares a `let` or `const` (a `let`/`const` declaration, the head of a
+`for`, `for ... in` or `for ... of`) at any block depth, not inside a nested function (function
+bodies are expressions or `funDecl`s, which the walk does not enter). The fuel bounds the depth;
+at 0 the answer is `true` (the loop is then wrapped, as before rule 8). Rule 8 of `wrapLoops`. -/
+def hasLexical : Nat → Stmt → Bool
+  | 0, _ => true
+  | n + 1, s =>
+    match s with
+    | .decl k _ => k != .var
+    | .forS init _ _ b =>
+      (match init with
+        | some (.decl k _) => k != .var
+        | some (.letOnce _) => true
+        | _ => false) || hasLexical n b
+    | .forIn k _ _ b | .forOf k _ _ b =>
+      (match k with | some .letK | some .constK => true | _ => false) || hasLexical n b
+    | .ifS _ t e => hasLexical n t || (match e with | some e => hasLexical n e | none => false)
+    | .whileS _ b | .doWhile b _ | .labeled _ b | .withS _ b | .compiled _ b => hasLexical n b
+    | .block ss | .blockF ss => ss.any (hasLexical n)
+    | .tryS b _ h f =>
+      b.any (hasLexical n) || (h.getD []).any (hasLexical n) || (f.getD []).any (hasLexical n)
+    | .switchS _ cs => cs.any fun c => match c with | .mk _ b => b.any (hasLexical n)
+    | _ => false
+
 /-- The loops of a function body that the register machine does not compile, given code of
 their own (`Stmt.compiled`, from `Compile.compileLoop`), so that they run in the machine and not
 in the evaluator (issue https://github.com/danbri/factoidal-core/issues/1398). The walk goes
@@ -143,13 +167,16 @@ Rules that keep this sound (`rFunAs` decides when it is used):
    wrapped loop then has its target inside the loop, or the compile fails.
 7. A snapshot (`Snapshot.lean`, `eStmt`) writes only the loop of a `.compiled` statement: a
    decoded realm runs that loop in the evaluator (slower, the same answer).
-8. A loop is wrapped when its code has a `call` or `new` instruction, or when its code has no
-   `setUp` instruction (a static test of the code made here). Reason: in the machine a variable
-   of the function's environment (a `var` counter, an accumulator outside the loop) costs an
-   environment walk and a name check for each write (`vmSetUp`) and each read (`getUp`); the
-   evaluator's tier 1 reaches the same slot directly. With a call in the loop, the machine's gain
-   on the call is larger than that cost. This rule is a bridge: the lasting fix is that the
-   variables of the function live in registers (functions that make closures compile).
+8. A loop is wrapped when its code has a `call` or `new` instruction, or when the loop declares
+   a `let` or `const` in its head or its body (`hasLexical`). A loop with neither stays in the
+   evaluator. Reason (measured 2026-12-04, `docs/bubblepopjs-jit.md`): in the evaluator a `let`
+   or `const` costs a new environment for each iteration, and the machine keeps those variables
+   in registers; a loop with no such declaration and no call runs in tier 1 with no environment
+   work, and there the machine's `getUp`/`vmSetUp` walks (environment walk and name check) cost
+   more than they save. The line "a call, or no `setUp`" was measured and is wrong: a `let`
+   loop with `s += a[i]` and a `var` loop with a `let` in its body write a variable of the
+   function and still gain 26% and 37% in the machine. This rule is a bridge: the lasting fix is
+   that the variables of the function live in registers (functions that make closures compile).
 
 Names outside the loop are `getUp`/`setUp` relative to the environment that runs the loop, the
 one the resolver's frames describe at that point; each slot read checks its name and falls back
@@ -164,8 +191,7 @@ def wrapLoops (strict : Bool) : Nat → Stmt → Stmt × Nat
       | some c =>
         -- rule 8 (measured 2026-12-04, `docs/bubblepopjs-jit.md`)
         let call := c.instrs.any (fun i => match i with | .call .. | .new .. => true | _ => false)
-        let up := c.instrs.any (fun i => match i with | .setUp .. => true | _ => false)
-        if call || !up then (.compiled { c with isArrow := true } s, 1) else (s, 0)
+        if call || hasLexical 1000 s then (.compiled { c with isArrow := true } s, 1) else (s, 0)
       | none => (s, 0)
     | .block ss =>
       let rs := ss.map (wrapLoops strict n)

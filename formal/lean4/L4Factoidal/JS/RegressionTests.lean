@@ -713,13 +713,13 @@ def loopStats (src : String) : Nat × Nat × Nat :=
 
 -- the shape of the page: a `for (let ...)` loop fills a Float32Array through an inner function
 #guard vmSame "function f(n) { var seed = 7; function r() { seed = seed * 16807 % 2147483647; return seed / 2147483647 } var a = new Float32Array(n); for (let i = 0; i < a.length; i++) a[i] = r() * 2 - 1; var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return s.toFixed(4) + ' ' + seed } print(f(50))" == ["3.1562 117853558"]
--- rule 8: the `let` loop with the call `r()` is wrapped; the `var i` loop that writes `s` (`setUp`, no call) is not
+-- rule 8: the `let` loop with the call `r()` is wrapped; the `var i` loop `s += a[i]` (no call, no `let` or `const`) is not
 #guard loopStats "function f(n) { var seed = 7; function r() { seed = seed * 16807 % 2147483647; return seed / 2147483647 } var a = new Float32Array(n); for (let i = 0; i < a.length; i++) a[i] = r() * 2 - 1; var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return s.toFixed(4) + ' ' + seed } print(f(50))" == (2, 1, 1)
 -- a function with a loop and no closure still compiles as a whole; its loop is not wrapped
 #guard loopStats "function f(n) { var s = 0; for (var i = 0; i < n; i++) s += i; return s } print(f(4))" == (1, 1, 0)
 -- `break`, `continue`, nested loops, `while`, `do ... while`
 #guard vmSame "function f() { var g = () => 1; var s = 0; for (var i = 0; i < 10; i++) { if (i == 2) continue; if (i > 6) break; for (var j = 0; j < 3; j++) { if (j == 1) continue; s += i * j + g() } } var k = 0; while (k < 5) { k++; if (k == 4) break } do { k += 10 } while (k < 30); return s + ' ' + k } print(f())" == ["50 34"]
--- rule 8: the outer `for` (its inner loop calls `g()`) is wrapped; `while` and `do ... while` write `k` (`setUp`, no call) and are not
+-- rule 8: the outer `for` (its inner loop calls `g()`) is wrapped; `while` and `do ... while` write `k` (no call, no `let` or `const`) and are not
 #guard loopStats "function f() { var g = () => 1; var s = 0; for (var i = 0; i < 10; i++) { if (i == 2) continue; if (i > 6) break; for (var j = 0; j < 3; j++) { if (j == 1) continue; s += i * j + g() } } var k = 0; while (k < 5) { k++; if (k == 4) break } do { k += 10 } while (k < 30); return s + ' ' + k } print(f())" == (2, 1, 1)
 -- a loop with `return` at any depth is not wrapped (rule 1)
 #guard vmSame "function f(a) { function g(x) { return x * 2 } for (var i = 0; i < 10; i++) { if (g(i) > a) return i } return -1 } print(f(7), f(100))" == ["4 -1"]
@@ -739,11 +739,11 @@ def loopStats (src : String) : Nat × Nat × Nat :=
 #guard vmSame "var h = () => { function g() {} var t; for (var i = 0; i < 1; i++) t = this; return t === globalThis }; print(h())" == ["true"]
 #guard vmSame "function outer() { 'use strict'; return () => { function g() {} var t = 1; for (var i = 0; i < 1; i++) t = this; return t } } print(outer()() === undefined, outer.call(4)() === 4)" == ["true true"]
 #guard vmSame "var o = { x: 4, m() { function g() {} var s = 0; for (var i = 0; i < 3; i++) s += this.x; return s } }; print(o.m())" == ["12"]
--- rule 8: the loop writes `t` and `i` (`setUp`, no call), so it is not wrapped
+-- rule 8: the loop writes `t` and `i` (no call, no `let` or `const`), so it is not wrapped
 #guard loopStats "var o = { m() { function g() {} var h = () => { function q() {} var t; for (var i = 0; i < 1; i++) t = this; return t }; return h() === this } }; print(o.m())" == (4, 2, 0)
 -- `arguments` read in the loop (the function is refused at the gate for `arguments`)
 #guard vmSame "function f() { var s = 0; for (var i = 0; i < arguments.length; i++) s += arguments[i]; return s } print(f(1, 2, 3))" == ["6"]
--- rule 8: the loop writes `s` and `i` (`setUp`, no call), so it is not wrapped
+-- rule 8: the loop writes `s` and `i` (no call, no `let` or `const`), so it is not wrapped
 #guard loopStats "function f() { var s = 0; for (var i = 0; i < arguments.length; i++) s += arguments[i]; return s } print(f(1, 2, 3))" == (1, 0, 0)
 -- Expected failures, https://github.com/danbri/factoidal-core/issues/1402: the arguments object of
 -- a sloppy function with simple parameters is not mapped to the parameters (ECMA-262 §10.4.4;
@@ -761,15 +761,27 @@ def loopStats (src : String) : Nat × Nat × Nat :=
 #guard vmSame "function f() { function g() {} var s = 0; try { for (var i = 0; i < 5; i++) { if (i == 3) throw i; s += i } } catch (e) { s += 100 * e } return s } print(f())" == ["303"]
 -- loops in a block that declares a `let`, in the branches of `if`/`else`; a `let` in the body
 #guard vmSame "function f(b) { function g(x) { return x + 1 } var s = 0; { let k = 10; for (let i = 0; i < 3; i++) s += g(k + i) } if (b) { for (var j = 0; j < 2; j++) s += 1 } else while (s < 100) s += 7; return s + ' ' + j } print(f(true), f(false))" == ["38 2 106 undefined"]
--- rule 8: the loop with the call `g()` is wrapped; the `for (var j ...)` and `while` loops write `s` (`setUp`, no call) and are not
+-- rule 8: the loop with the call `g()` is wrapped; the `for (var j ...)` and `while` loops write `s` (no call, no `let` or `const`) and are not
 #guard loopStats "function f(b) { function g(x) { return x + 1 } var s = 0; { let k = 10; for (let i = 0; i < 3; i++) s += g(k + i) } if (b) { for (var j = 0; j < 2; j++) s += 1 } else while (s < 100) s += 7; return s + ' ' + j } print(f(true), f(false))" == (2, 1, 1)
 #guard vmSame "function f() { function g() {} var s = ''; for (var i = 0; i < 3; i++) { let k = i * 2; s += k } return s + i } print(f())" == ["0243"]
 -- a labelled loop is not wrapped
 #guard vmSame "function f() { function g() {} var s = 0; outer: for (var i = 0; i < 3; i++) { for (var j = 0; j < 3; j++) { if (j == 1) continue outer; s += 1 } } return s } print(f())" == ["3"]
 -- constructors: a base class's loop is wrapped, a derived class's is not (rule 3); generators
 #guard vmSame "class A { constructor() { function g() {} this.s = 0; for (var i = 0; i < 3; i++) this.s += i } } class B extends A { constructor() { super(); function g() {} for (var i = 0; i < 3; i++) this.s += 10 } } print(new A().s, new B().s)" == ["3 33"]
--- rule 8: the loop of `A` writes `i` (`setUp`, no call), so it is not wrapped; `B` is derived (rule 3)
+-- rule 8: the loop of `A` writes `i` (no call, no `let` or `const`), so it is not wrapped; `B` is derived (rule 3)
 #guard loopStats "class A { constructor() { function g() {} this.s = 0; for (var i = 0; i < 3; i++) this.s += i } } class B extends A { constructor() { super(); function g() {} for (var i = 0; i < 3; i++) this.s += 10 } } print(new A().s, new B().s)" == (4, 2, 0)
+-- rule 8: a `let` loop that adds into a `var` of the function: wrapped (it declares `let i`)
+#guard vmSame "function f(n) { function g(x) { return x + 1 } var s = 0; var a = new Float32Array(n); for (let i = 0; i < n; i++) { a[i] = i } for (let i = 0; i < n; i++) s += a[i]; return s } print(f(5))" == ["10"]
+#guard loopStats "function f(n) { function g(x) { return x + 1 } var s = 0; var a = new Float32Array(n); for (let i = 0; i < n; i++) { a[i] = i } for (let i = 0; i < n; i++) s += a[i]; return s } print(f(5))" == (2, 1, 2)
+-- rule 8: a `var` loop with a `let` in its body: wrapped
+#guard vmSame "function f() { function g(x) { return x + 1 } var s = 0; var a = [1, 2, 3]; for (var i = 0; i < a.length; i++) { let x = a[i]; s = s + x } return s + ' ' + i } print(f())" == ["6 3"]
+#guard loopStats "function f() { function g(x) { return x + 1 } var s = 0; var a = [1, 2, 3]; for (var i = 0; i < a.length; i++) { let x = a[i]; s = s + x } return s + ' ' + i } print(f())" == (2, 1, 1)
+-- rule 8: a `var` loop with a `let` in its body that writes an element: wrapped
+#guard vmSame "function f() { function g() {} var a = new Float32Array(3); for (var i = 0; i < 3; i++) { let x = i; a[i] = x * 1.5 } return a.join() } print(f())" == ["0,1.5,3"]
+#guard loopStats "function f() { function g() {} var a = new Float32Array(3); for (var i = 0; i < 3; i++) { let x = i; a[i] = x * 1.5 } return a.join() } print(f())" == (2, 1, 1)
+-- rule 8: a `var` loop with no call and no `let` or `const`: not wrapped (tier 1 is faster)
+#guard vmSame "function f() { function g() {} var x = 0; var a = [4, 5, 6]; for (var i = 0; i < 3; i++) { x = a[i] } return x + ' ' + i } print(f())" == ["6 3"]
+#guard loopStats "function f() { function g() {} var x = 0; var a = [4, 5, 6]; for (var i = 0; i < 3; i++) { x = a[i] } return x + ' ' + i } print(f())" == (2, 1, 0)
 #guard vmSame "function* gen() { function g() {} for (var i = 0; i < 3; i++) yield i } print([...gen()].join())" == ["0,1,2"]
 -- an undeclared name: sloppy assignment makes a global, strict assignment throws
 #guard vmSame "function f() { function g() {} for (var i = 0; i < 3; i++) leaked = i; return leaked } print(f(), leaked)" == ["2 2"]
