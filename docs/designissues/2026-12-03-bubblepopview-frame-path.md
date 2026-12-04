@@ -2901,10 +2901,11 @@ change; its doc comment says so, and a review of a change to `presentationHost` 
 | `:hover` change | an input is not a presentation turn (no `stillKept`); host contract: an input ends the window | case `hover` (pointer move at 700 ms) |
 | caret blink | the engine has no caret blink (no timer, no animation), so nothing changes | case `caret` (pixel check) |
 | scroll | `render`: no field with `nativeScrollCommand` or wheel motion; host contract | direct cases of `test_still_window.py` |
-| image or font that arrives late | a load answer is an engine action (no `stillKept`; `loads` in `stillKeptOf`); host contract | no test yet |
+| image or font that arrives late | it reaches the engine as a field of the render request (`images`, `heldImages`, `fontData`, `resources`: `WebDocument.layoutFields`), so the request is not that of the window; host contract: a change of a request field ends the window. `replay-frame-loop.py` follows the rule for every field (`still_same_request`) | `test_still_window.py` checks `late load` (the host rule of the replay; a host test of `BubblePopView` is the host agent's) |
 | media element | the engine draws the poster only (`WebRender.htmlImageRequests`); no frame of video changes | case `media` |
-| canvas | the drawing script runs JavaScript and gives host commands | covered by item 1 and 3 |
-| SMIL, child frames | `render` (`animating`), `compositedFrame` (`leanFrames`): no field | no test yet |
+| canvas | the drawing script runs JavaScript and gives host commands | covered by items 1 and 3 |
+| SMIL | `render`: no field while a SMIL value runs (`animating`) | case `smil` |
+| child frames | `compositedFrame`: no field while the page has a child frame (`leanFrames`) | case `iframe` |
 
 **Checks to run when the hold ends:** `tools/ios/test_still_window.py --lib LIB`; the replay of the app page
 and of each page with an animation, a transition or a script timer of `tools/ios/layers-gate-pages.json`

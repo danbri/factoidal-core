@@ -28,8 +28,13 @@ Cases. For each: the replay exits 0, no tick in a window has values that differ,
               engine draws no caret blink)
   media       a `video` with a poster and an `audio` with controls: windows happen and the
               pictures in them are the same (the engine draws the poster only)
+  smil        an SVG `animate` that runs: no reply has a window
+  iframe      a `srcdoc` child frame: no reply has a window
   scroll      a render request that moves the scroll (`nativeScrollCommand`, `wheelMotion`) has no
               window; the same request without them has one
+  late load   the replay's host rule (`still_same_request`): a request with a new `images`,
+              `heldImages`, `fontData`, `resources` or `commands` field, or another zoom unit, ends
+              the window; a request that differs only in `timelineMs` and `animationTime` does not
   absent      a render request without `stillWindow` has no `stillUntilMs` (the reply of before),
               and a presentation turn without it has no `stillKept`
 
@@ -85,6 +90,10 @@ setTimeout(function(){document.getElementById('t').style.background='#c63'},1000
     "caret": """<input id="i" value="abc" style="font-size:20px"><script>document.getElementById('i').focus();</script>""",
     "media": """<video width="120" height="80" poster="%s" src="none.mp4"></video>
 <audio src="none.mp3" controls></audio>""" % POSTER,
+    "smil": """<svg width="120" height="40" viewBox="0 0 120 40" xmlns="http://www.w3.org/2000/svg">
+<rect width="20" height="20" fill="#c33"><animate attributeName="x" from="0" to="100" dur="2s"
+repeatCount="indefinite"/></rect></svg>""",
+    "iframe": """<iframe srcdoc="<p style='margin:0'>child</p>" width="160" height="40"></iframe>""",
 }
 
 HOVER_ACTIONS = [{"atMs": 700, "actions": [{"type": "pointer", "id": "mouse1",
@@ -129,7 +138,7 @@ def common(name, rc, summary, err):
 
 
 def replay_cases(lib, tmp):
-    for name in ["base", "raf", "timer", "transition", "hover", "caret", "media"]:
+    for name in ["base", "raf", "timer", "transition", "hover", "caret", "media", "smil", "iframe"]:
         extra = []
         if name == "hover":
             actions = os.path.join(tmp, "hover-actions.json")
@@ -171,6 +180,12 @@ def replay_cases(lib, tmp):
         elif name == "hover":
             inputs = [t for t in drawn if t.get("inputs")]
             check("hover: the tick of the input makes a render call", len(inputs) == 1, inputs)
+        elif name in ("smil", "iframe"):
+            # SMIL: `WebDocument.render` gives no field while a SMIL value runs (`animating`);
+            # a child frame: `compositedFrame` gives none while the page has one (`leanFrames`)
+            with_window = [t for t in drawn if t.get("stillUntilMs") is not None]
+            check("%s: no reply has a window" % name, not with_window, with_window[:3])
+            check("%s: no tick in a window" % name, summary["stillTicks"] == 0, summary)
 
 
 def direct_cases(lib_path, tmp):
@@ -227,6 +242,16 @@ def direct_cases(lib_path, tmp):
     check("absent: the first presentation (no compositor snapshot before it) has no stillKept",
           "stillKept" not in t1, t1.get("stillKept"))
     lib.web_session_free(session)
+    # the host rule of the replay (`still_same_request`): an image, font or resource that arrives
+    # late is a field of the render request, so a request with it does not stay in the window
+    drawn = {"cpu": False, "nativeAnimation": True, "zoomUnit": 300, "timelineMs": 1000, "animationTime": 900}
+    later = dict(drawn, timelineMs=1016, animationTime=916)
+    check("late load: a request that differs only in its times stays in the window",
+          rp.still_same_request(later, drawn))
+    for field, value in (("images", [{"url": "a.png"}]), ("heldImages", [1]), ("fontData", [{"family": "x"}]),
+                         ("resources", [{"url": "s.css"}]), ("commands", []), ("zoomUnit", 200)):
+        check("late load: a request with a new %s ends the window" % field,
+              not rp.still_same_request(dict(later, **{field: value}), drawn))
 
 
 def main():

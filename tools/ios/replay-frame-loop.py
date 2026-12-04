@@ -83,6 +83,20 @@ def load(path):
     return lib
 
 
+def still_same_request(request, drawn, free=("timelineMs", "animationTime")):
+    """Whether `request` (the fields of a tick's render request that the host sets before the still
+    rule) equals `drawn` (the last drawn request) in every field but those in `free`. Host contract
+    of section 9.28.6 of docs/designissues/2026-12-03-bubblepopview-frame-path.md: a change of any
+    other field ends a still window; for example images, fonts or resources that arrive late
+    (`images`, `heldImages`, `fontData`, `resources`), a new `animated` list or new `commands`, or a
+    new zoom unit."""
+    if drawn is None:
+        return False
+    keys = set(request) | {k for k in ("animated", "commands", "screenZoomUnit", "animationZoomUnit")
+                           if k in drawn}
+    return all(request.get(k) == drawn.get(k) for k in keys if k not in free)
+
+
 def query(lib, session, html, request, w, h):
     t = time.perf_counter()
     ptr = lib.web_session_call(session, html, json.dumps(request).encode(), w, h)
@@ -397,11 +411,13 @@ def main():
         if phone:
             pic = picture(timeline)
             inputs = json.dumps([animated, commands])
-            # the still rule: inside the last reply's window, with no input, no size change, and a
-            # presentation turn (if one ran) that said stillKept, the host makes no render call
+            # the still rule: inside the last reply's window, with no input, no size change, a
+            # presentation turn (if one ran) that said stillKept, and a request equal to the last
+            # drawn one but for its times (`still_same_request`), the host makes no render call
             # (a scroll is host input: a tick whose scroll differs from the last drawn frame is drawn)
             if (still and still_until is not None and timeline < still_until and not input_lines
                     and (turn_request is None or turn.get("stillKept") is True)
+                    and still_same_request(request, last_drawn)
                     and (width, height) == last_size
                     and (not scrolling or scroll_at(index, zoom) == last_scroll)):
                 ticks_still += 1
