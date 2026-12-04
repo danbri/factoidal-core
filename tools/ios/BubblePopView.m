@@ -999,7 +999,12 @@ static void printLine(NSDictionary *fields) {
         NSMutableDictionary *line = [@{@"bubblepopTurn": @"presentation",
             @"ms": @(round(ms * 10.0) / 10.0)} mutableCopy];
         addRate(line, turn, ms);
-        for (NSString *key in @[@"error", @"errors", @"clock", @"nextWake"])
+        // The engine's phase fields say where a slow turn went: `ns` is the engine's own time
+        // (ms minus ns is host time); layouts, layoutWhy and partStyles name a layout after a
+        // document change, the cost of the slow start turns on Linux (2026-12-04, gpu.rs turn log).
+        for (NSString *key in @[@"error", @"errors", @"clock", @"nextWake", @"ns", @"layouts",
+                                @"layoutWhy", @"wholeStyles", @"wholeWhy", @"partStyles", @"tasks",
+                                @"timers", @"jobs", @"reads", @"readOps", @"frames"])
             if (turn[key]) line[key] = turn[key];
         NSString *text = jsonString(line);
         if (text) fprintf(stderr, "%s\n", text.UTF8String);
