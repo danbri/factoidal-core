@@ -565,6 +565,45 @@ try {
     {status:'indeterminate',reason:'replay-resource-limit'});
   boundedControls++;
   assert.equal(boundedStandalone,16); assert.equal(boundedReplay,2); assert.equal(boundedControls,2);
+  // Test the first-refusal contract at every supported row index.
+  function checkReplayRefusalMatrix(assert, runReplay, rows) {
+    assert.equal(rows.length,16);
+    const copy=()=>JSON.parse(JSON.stringify(rows));
+    const hashFault=(xs,i)=>{xs[i].blockHash='01';};
+    const transportFault=(xs,i)=>{delete xs[i].blockRlp;};
+    let checked=0;
+    function check(xs,index,kind) {
+      const actual=runReplay(xs);
+      assert.deepEqual(Object.keys(actual).sort(),['failure','index','status']);
+      assert.equal(actual.index,index);
+      if(kind==='execution') {
+        assert.equal(actual.status,'replay-refused');
+        assert.deepEqual(actual.failure,{status:'block-hash-refused',reason:'hashWidth'});
+      } else {
+        assert.equal(actual.status,'replay-input-refused');
+        assert.deepEqual(Object.keys(actual.failure).sort(),['reason','status']);
+        assert.equal(actual.failure.status,'indeterminate');
+        assert.equal(typeof actual.failure.reason,'string');
+        assert(actual.failure.reason.length>0);
+      }
+      checked++;
+    }
+    for(let i=0;i<rows.length;i++) {
+      const execution=copy(); hashFault(execution,i); check(execution,i,'execution');
+      const transport=copy(); transportFault(transport,i); check(transport,i,'transport');
+    }
+    for(const [i,j] of [[0,15],[7,8],[14,15]]) {
+      const executionFirst=copy(); hashFault(executionFirst,i); transportFault(executionFirst,j);
+      check(executionFirst,i,'execution');
+      const transportFirst=copy(); transportFault(transportFirst,i); hashFault(transportFirst,j);
+      check(transportFirst,i,'transport');
+    }
+    const tooLong=copy(); hashFault(tooLong,0); transportFault(tooLong,1); tooLong.push({});
+    assert.deepEqual(runReplay(tooLong),{status:'indeterminate',reason:'replay-resource-limit'});
+    return checked+1;
+  }
+  const replayRefusalMatrix=checkReplayRefusalMatrix(assert,xs=>run(replayMode,statefulRequest(xs)),boundedRequests);
+  assert.equal(replayRefusalMatrix,39);
   // Row transport errors must not hide an earlier checked execution refusal.
   let transportControls=0;
   function refuseTransport(blocks,index,reason) {
@@ -676,5 +715,5 @@ try {
   assert.equal(signedSuccessorReplay,2);
   assert.equal(signedSuccessorControls,2);
   assert.equal(controls,5);
-  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockTransportControls:pairTransportControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,wrapStandalone,wrapReplay,wrapControls,boundedStandalone,boundedReplay,boundedControls,transportControls,signedSuccessorSignatures,signedSuccessorStandalone,signedSuccessorReplay,signedSuccessorControls,fixtures}));
+  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockTransportControls:pairTransportControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,wrapStandalone,wrapReplay,wrapControls,boundedStandalone,boundedReplay,boundedControls,replayRefusalMatrix,transportControls,signedSuccessorSignatures,signedSuccessorStandalone,signedSuccessorReplay,signedSuccessorControls,fixtures}));
 } finally {rmSync(dir,{recursive:true,force:true});}
