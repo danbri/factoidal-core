@@ -262,6 +262,82 @@ def test_host(repo, c1, c2, work, tree_for_print):
     check("host refuses a branch name", rc != 0 and "40-character" in out, out)
 
 
+def test_host_headers(root):
+    """Objective-C headers come from the #import lines of the commit; the compile check has the
+    defines of the app build."""
+    page = "tools/ios/pages/foafnaut-ident-sound-noconv.html"
+    psha = hashlib.sha256(HOST_FILES[page].encode()).hexdigest()
+    cnt = [0]
+
+    def commit(overrides, drop=()):
+        cnt[0] += 1
+        repo = os.path.join(root, "hdr%d" % cnt[0])
+        os.makedirs(repo)
+        git(repo, "init", "-q", "-b", "main")
+        files = dict(HOST_FILES)
+        files.update(overrides)
+        for k in drop:
+            files.pop(k, None)
+        for k, v in files.items():
+            write(repo, k, v)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "x")
+        return repo, git(repo, "rev-parse", "HEAD", out=True)
+
+    def host(repo, sha):
+        work = os.path.join(root, "hdrwork%d" % cnt[0])
+        env = {"BUBBLEPOP_PHONE_WORK": work, "BUBBLEPOP_PHONE_REPO": repo, "BUBBLEPOP_PHONE_TREE": REPO_ROOT}
+        rc, out, err = run(["--print-commands", "host", "--sha", sha, "--page-sha256", psha], env)
+        return env, work, rc, out, err
+
+    probe = ('#ifdef BUBBLEPOP_VIEW_PROBE\n#import "BubblePopMemory.h"\n#endif\n'
+             '#import <UIKit/UIKit.h>\n#import <NoSuchSystem/Nothing.h>\n')
+    repo, sha = commit({"tools/ios/Probe.m": probe,
+                        "tools/ios/BubblePopMemory.h": '#import "BubblePopInner.h"\n',
+                        "tools/ios/BubblePopInner.h": "// inner\n"})
+    env, work, rc, out, err = host(repo, sha)
+    host_tree = os.path.join(work, "host-tree")
+    lines = out.splitlines()
+    want = ["git -C %s cat-file blob %s:tools/ios/%s > %s" % (repo, sha, n, os.path.join(host_tree, "tools/ios", n))
+            for n in ("BubblePopMemory.h", "BubblePopInner.h")]
+    check("host headers: the imports of Probe.m, inside #ifdef and transitive, are in the host tree",
+          rc == 0 and all(w in lines for w in want), out + err)
+    check("host headers: an angle-bracket import is ignored",
+          "UIKit" not in out and "NoSuchSystem" not in out, out)
+    rc, out, err = run(["--print-commands", "app", "--sha", sha, "--page-sha256", psha], env)
+    copies = [l for l in out.splitlines() if l.startswith("# if ") and "differs from" in l]
+    check("host headers: the app step copies both headers",
+          rc == 0 and all(any(("/" + n + " differs") in l for l in copies) for n in
+                          ("BubblePopMemory.h", "BubblePopInner.h")), out + err)
+
+    repo, sha = commit({"tools/ios/Probe.m": '#import "BubblePopMissing.h"\n'})
+    env, work, rc, out, err = host(repo, sha)
+    check("host headers: a quoted import that is not in the commit stops the host step",
+          rc != 0 and "BubblePopMissing.h" in out and "tools/ios/Probe.m" in out, out + err)
+
+    repo, sha = commit({"tools/ios/signing/BubblePopView.xcconfig":
+                        "A = b\nGCC_PREPROCESSOR_DEFINITIONS = $(inherited) BUBBLEPOP_VIEW_PROBE FOO=1\n"})
+    env, work, rc, out, err = host(repo, sha)
+    clang = [l for l in out.splitlines() if "clang -fsyntax-only" in l]
+    check("host defines: the clang commands have the defines of the xcconfig, before -isysroot",
+          rc == 0 and len(clang) == 2 and all("-DBUBBLEPOP_VIEW_PROBE -DFOO=1 -isysroot" in l for l in clang),
+          out + err)
+
+    repo, sha = commit({})
+    env, work, rc, out, err = host(repo, sha)
+    clang = [l for l in out.splitlines() if "clang -fsyntax-only" in l]
+    check("host defines: no xcconfig in the commit gives no -D and a note",
+          rc == 0 and clang and all(" -D" not in l for l in clang)
+          and "no GCC_PREPROCESSOR_DEFINITIONS in the xcconfig of the commit" in out, out + err)
+
+    for word in ("$(OTHER)", "A;rm"):
+        repo, sha = commit({"tools/ios/signing/BubblePopView.xcconfig":
+                            "GCC_PREPROCESSOR_DEFINITIONS = $(inherited) GOOD %s\n" % word})
+        env, work, rc, out, err = host(repo, sha)
+        check("host defines: the word %s stops the host step and is named" % word,
+              rc != 0 and word in out, out + err)
+
+
 def test_print_modes(root):
     work = os.path.join(root, "pwork")
     sha, psha = "a" * 40, "b" * 64
@@ -453,6 +529,7 @@ def main():
         os.makedirs(ra)
         repo, c1, c2, _work = test_review_apply(ra, lib)
         test_host(repo, c1, c2, os.path.join(root, "hostwork"), REPO_ROOT)
+        test_host_headers(root)
         test_print_modes(root)
         test_real_device_steps(root)
         test_env_file(root)

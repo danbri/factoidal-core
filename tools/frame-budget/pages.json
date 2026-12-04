@@ -184,5 +184,29 @@
     "animatesOnly": [],
     "scroll": {"step": 8, "layers": true},
     "layoutWindows": {"scrollLayoutCalls": [17, 510]}
+  },
+  {
+    "name": "long-text-scroll-kept",
+    "html": "tools/ios/fixtures/long-text.html",
+    "points": "402x778",
+    "scale": 3,
+    "frames": 60,
+    "step": 17,
+    "sampleFrames": [],
+    "profileFrames": [1, 3],
+    "animatesOnly": [],
+    "scroll": {"step": 8, "layers": true, "keep": {"bandFrames": 2, "budgetMb": 64}}
+  },
+  {
+    "name": "long-text-scroll-kept-fast",
+    "html": "tools/ios/fixtures/long-text.html",
+    "points": "402x778",
+    "scale": 3,
+    "frames": 60,
+    "step": 17,
+    "sampleFrames": [],
+    "profileFrames": [1, 9],
+    "animatesOnly": [],
+    "scroll": {"step": 40, "layers": true, "keep": {"bandFrames": 2, "budgetMb": 64}}
   }
 ]

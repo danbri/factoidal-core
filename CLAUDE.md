@@ -1588,6 +1588,16 @@ except when memory or gpu constrained".
   picture check on the page of the app. The gate has a rule for each sample: exact at rest; `edges` in
   motion, with a text that names the animation (`tools/ios/layers-gate-pages.json`; checked by
   `tools/ios/test_gate_pages.py`). Stage A is on `main` (merge 3870d163c).
+- Result on the phone, 2026-12-04, 01:11 UTC (build 10, commit 39654b52a; record section 9.20 of
+  `docs/designissues/2026-12-03-bubblepopview-frame-path.md`): layers at scale 3 serve 55.0 frames for each
+  second from 5 to 20 s and 58.7 after 25 s, as many as the plain path at scale 2. The chip text is sharp in
+  the window picture. Footprint: plain 187 to 250 MB (build 8: 383 to 475 MB, before the sound buffer fix);
+  layers 248 MB steady, 515 MB highest (420 MB with a 16 MiB texture pool). Open: one frame of about 200 ms
+  in 11 to 13 seconds of each run on both paths, at the frames with a new layout
+  (https://github.com/danbri/factoidal-core/issues/1395, cost of a frame with a new layout); 23 fallback
+  frames for group opacity. Coordinator's error (rule 14): the first build chain stopped after the Lean source
+  build, because my compile check did not set the define of the app build; rule in
+  `skills/foafnaut-ios/SKILL.md`: cheap checks of every later step run before the first long step.
 
 Owner, the same message, verbatim: "Are we doing all the lean build caching that we can? Lake etc tooling i
 mean" and "Are devtools helping us with timings?"

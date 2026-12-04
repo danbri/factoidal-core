@@ -1641,6 +1641,103 @@ and the wall time gives the answer (stage 0 of the remote debugging record,
    own one-second records, and on Linux from `tools/frame-budget.py`, callgrind
    (`tools/ios/perf/render-phases.py`) and the layers replay.
 
+### 9.20 Build 10 on the phone: layers at full resolution serve 55 to 59 frames each second; a frame with a new layout takes about 200 ms on both paths (measured 2026-12-04)
+
+(Section 9.19, the sound buffer fix, is on branch `wip/ios-build-10` and comes to `main` with it.)
+
+Build: commit 39654b52a (branch `wip/ios-build-10`) = `main` 217a1d7ba + the sound buffer fix
+(https://github.com/danbri/factoidal-core/issues/1387, extra copies of the sample data) + the
+host work + the raster origin on whole pixels (stage A,
+https://github.com/danbri/factoidal-core/issues/1383) + the opacity slot (os1). The Mac built
+it from the reviewed commit id, file by file with `git show` (70 files, no checkout), with no
+person present. Lean source build: 14.5 minutes (two modules of the formal tree changed, so
+all lab modules were compiled again). Device build: 80 of 711 engine C files. Installed at
+01:08 UTC. Phone state in all runs: thermal `nominal`, Low Power Mode off, display 120 Hz,
+60 ticks for each second.
+
+Known limits of this build:
+
+- os1 has a regression: one more layout after each script turn that changes the page (the
+  picture is correct). The fix is os2 (branch `wip/opacity-slot`).
+- Linux picture gate (`layers_run`) on this library and the page of the app: all samples at
+  rest pass the exact rule at scale 2 and 3. It has 22 fallback frames of 1,281 with reason
+  `isolation` (stage A alone: 0).
+
+Runs, each on the bundled page with sound and no touch: `b10-default` (60 s; layers, scale 3
+at all times, `-BubblePopMemoryOwners 1`), `b10-pool16` (60 s; the same with
+`-BubblePopTexturePoolMiB 16 -BubblePopFrameStats 1`), `b10-plain` (60 s;
+`-BubblePopLayers 0 -BubblePopMemoryOwners 1`: scale 2 during motion, 804 × 1556), and two
+runs of 10 s for the window picture at 3 s.
+
+Frames served for each second (frames plus the ticks that the engine answers with "no
+change") and footprint:
+
+| Part | Layers, scale 3 | Layers, pool 16 MiB | Plain, scale 2 | Footprint layers | Footprint pool 16 | Footprint plain |
+|---|---|---|---|---|---|---|
+| 0 to 5 s | 33.7 | 32.2 | 33.2 | 281 to 326 MB | 295 to 325 MB | 189 to 250 MB |
+| 5 to 20 s | 55.0 | 54.8 | 53.0 | 255 to 515 MB | 269 to 420 MB | 187 to 190 MB |
+| 20 to 25 s | 48.7 | 48.1 | 47.2 | 250 to 255 MB | 263 to 268 MB | 187 to 189 MB |
+| 25 s on | 58.7 | 58.9 | 58.7 | 248 to 250 MB | 261 to 262 MB | 187 to 189 MB |
+
+What the runs show:
+
+1. Layers at full resolution (1206 × 2334) serve as many frames as the plain path at scale 2
+   in each part. In a steady second the engine call has a mean of 2.2 ms with layers and
+   4.7 ms on the plain path; the frame time median is 2.5 to 5 ms.
+2. Footprint. The plain path is at 187 to 250 MB; in build 8 it was 383 to 475 MB (section
+   9.17). The sound buffer fix is the change between the two that touches memory. Layers in
+   the steady part: 248 MB, 60 MB above the plain path, with 34 MB of textures. Highest value
+   with layers: 515 MB in one second (13 s), with 206 MB of textures and 385 MB that has no
+   mapping in the process. With the 16 MiB pool the highest value is 420 MB (96 MB lower), the
+   steady value is 13 MB higher (the pool holds 13.6 MB), and the frames served are equal.
+3. Long frames. Each run has one frame of 167 to 238 ms in 11 to 13 of its seconds, at the
+   same animation times on both paths (layers: seconds 1, 2, 9, 15, 19, 22, 23, 24, 27, 31,
+   36; plain: 1, 2, 8, 14, 18, 19, 21, 22, 23, 24, 27, 31, 36). The app logs no slow script
+   turn at those times. The engine call is the long part: its mean for the second goes from
+   2 to 9 ms up to 9 to 55 ms. The phone record does not give the reason of a frame. The
+   Linux replay of the same library gives 67 frames with a new layout on this page: 51 for the
+   fade of the HTML element `p.hint` (in the first 2 s), 14 at the start of a transform
+   animation that has a delay (`valueStart:transform`), 1 first frame, 1 SVG opacity. So the
+   long frames are the frames with a new layout (inference from the times; not read from the
+   phone). This agrees with section 9.17: a tap gave 229 ms with 1 layout. After 37 s no
+   animation starts and no long frame occurs.
+4. Fallback frames: 23 in one second (14 s), reason `isolation` (opacity of a group whose
+   parts are layers). In that second the frame time median is 17.0 ms and the highest is
+   33 ms.
+5. Window picture at 3 s: with layers the text of the two HTML chips is sharp at scale 3.
+   The plain picture is the scale 2 picture, with softer edges on all shapes. The soft chip
+   text that the Linux gate found on the build 9 library does not occur.
+6. Start. First frame: 284 ms (layers), 389 ms (plain). The first script turn takes 404 to
+   463 ms for 630,276 instructions. A second turn at 413 to 507 ms of page time takes 154 to
+   185 ms for 1,247 instructions (7 to 8 instructions for each millisecond): the time is in a
+   host call, not in the interpreter. Cause: not known.
+7. CPU. The process uses 740 to 880 ms of CPU for each second in the steady part on both
+   paths, while 60 engine calls of 2.2 ms are 132 ms. The frame path is not the larger part.
+   The sound engine is the candidate (https://github.com/danbri/factoidal-core/issues/1384);
+   this record does not split it.
+8. Sound: `audioState` is `running` in every record; 1 underrun in each run, at the start.
+9. `memoryOwners` has no `leanHeap` group; `other` holds 102 to 120 MB. So the tag for
+   mimalloc's regions did not take effect on the phone. Without it the Lean heap cannot be
+   separated from the libraries' data.
+
+Order of the open speed wins after this build:
+
+1. os2: the layout key holds the rest values before an animation start and only what the
+   layout reads of an HTML opacity. Expected on this page: 67 layouts go to 2 or 3, so the
+   long frames of point 3 go on both paths. Next phone build.
+2. The cost of one frame with a new layout, about 200 ms on the phone
+   (https://github.com/danbri/factoidal-core/issues/1395). It is paid by all content: a tap,
+   a timer or a script that changes the page gives one.
+3. Group opacity with layers (https://github.com/danbri/factoidal-core/issues/1385): removes
+   the fallback frames of point 4.
+4. Memory with layers: the 16 MiB pool as the default, and the 385 MB with no mapping at the
+   peak (https://github.com/danbri/factoidal-core/issues/1383).
+5. CPU outside the frame path (point 7) and the host call of 154 to 185 ms at the start
+   (point 6).
+
+Build chain faults of this build, with their rules, are in `skills/foafnaut-ios/SKILL.md`
+(compile check without the define of the app build; fixed list of host headers).
+
 ## 10. Threads and memory of the iPhone host (2026-12-03; read from the source; first memory numbers in section 9.13)
 
 Owner question, 2026-12-03: "are we using lean parallel/thread/process support appropriately? (and

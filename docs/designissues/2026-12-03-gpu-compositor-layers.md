@@ -1140,3 +1140,162 @@ Findings:
    the measured keep window (21 frames) a new band costs about 600 M, so about 29 M for each frame
    on average: about 67 times fewer instructions. With the prefetch of item 3 the cost moves off
    the frames that show motion. Not measured on the phone.
+
+### 12.5 Scroll stage 1: the band plan is a Lean function (2026-12-04)
+
+Branch `wip/1393-scroll-bands`. Module `formal/lean4/L4Factoidal/FrameCost/ScrollPlan.lean`
+(imported by `L4Factoidal.FrameCost`). It ports the desktop host's prefetch rules
+(`labs/demos/foafnaut/scroll_prefetch.ts`) from milliseconds to frames. The host decides nothing.
+
+- Input, each frame: the scroll (rows, after the engine clamp), the scroll delta of the frame, the
+  last speed estimate, the view and the scroll limit (`view`, `scrollLimit` of the layers answer),
+  the held bands (`bandTop`, `bandHeight` of their answers), the band asked for and not given yet,
+  the frames that a band takes to come (`bandFrames`, the host measures it), the texture limit, the
+  row bytes and the memory budget, and `current` (section 12.7).
+- Output (`Plan`): `display` (`band k offset`: held band k, band row `offset` at the top of the
+  view; `wait k offset behind`: band k at its edge, `behind` rows short of the scroll; `render`: no
+  held band is near), `hold` (the bands to keep; the host releases the others), `ask` (the scroll
+  to make the next band at, and `urgent`), `velocity` (the new speed estimate).
+- A band is asked for by a render request with `shell.scroll` = the ask scroll and `layers: true`
+  (the engine's band is a function of the scroll, `FrameCost.Band.band`). So the host needs no new
+  request field: the contract is the one of section 12.1 (`shell.scroll`, `nativeScroll`,
+  `wheelMotion`, `layers`).
+- Theorems: `choose_band_fits` (a band that the plan shows fits the scroll, so the composite reads
+  only band rows, `composite_row_lt`); `coast_lt` (a fling ends); `plan_old` (section 12.7). 29
+  `#guard` cases on the numbers of `scroll_prefetch_test.ts`. Constants: `askMarginRows` 256 (the
+  desktop's `PREFETCH_MARGIN_ROWS`), `coastPerMille` 967 (UIKit's normal deceleration rate, 0.998
+  per ms, at 60 Hz). None is fitted on a page.
+- How the host gets the answer. Until a lab build, `tools/ios/scroll-plan-server.lean` runs
+  `ScrollPlan.plan` as a line server (`lean --run`) and the replay host calls it. Proposal for the
+  next lab build: an engine export `web_scroll_plan` (JSON in, JSON out, the same fields), so that
+  UIKit, the Rust desktop host and the Deno host call the same function. A field of the frame reply
+  cannot carry it: a frame that shows a held band makes no engine call.
+
+### 12.6 Measured: a host that holds bands (Linux, `lib-f563.so`, long-text, scale 3)
+
+Command: `tools/ios/perf/keep-bands-cost.py --lib LIB --out DIR --html
+tools/ios/fixtures/long-text.html --plan-lean-path P --frames 60 --scroll-step 8` (then 40, then
+`--scroll-deltas` of int(300 x 0.92^k), k = 0 to 59), callgrind, one process at a time, `nice -n
+15`. `bandFrames` 2, budget 64 MB. P is a directory with the olean of `ScrollPlan` (`lean -o`). Instructions for each engine call, measured:
+
+| Scroll | engine calls | frames with no call | wait frames | first call | each later call | peak band memory |
+|---|---|---|---|---|---|---|
+| 8 px a frame (24 rows) | 3 | 57 | 0 | 2,932 M (render) | 582 and 614 M | 47.7 MB |
+| 40 px a frame (120 rows) | 10 | 50 | 0 | 2,932 M (render) | 582 to 632 M (9 asks) | 63.5 MB |
+| fling, 300 px x 0.92^k | 12 | 48 | 1 (704 rows behind) | 2,932 M (render) | 577 to 629 M (11 asks) | 63.5 MB |
+
+- A frame inside a held band makes no engine call: 0 engine instructions. The plain path costs
+  1,953 to 1,959 M for each frame (12.2). So the target "no frame above 2 times the in-band cost
+  except the frames that make a band" holds: the only frames with engine work are the frames that
+  make a band (3, 10 and 12 of 60 above). The frame that the host draws from a held band is GPU work
+  (one textured quad); it is not in these counts.
+- An ask costs about 600 M, about 0.31 of a plain frame. The replay counts it in the frame that
+  asks. On the phone the ask must run on the engine thread while frames show held bands; otherwise
+  each ask frame misses its budget.
+- Band time on this Linux machine (4 vCPU Xeon 2.3 GHz; wall time, no valgrind, `renderMs` of the
+  replay lines): 125 to 143 ms for each ask, median of each run. That is 8 frames at 60 Hz. The phone time is not measured.
+
+When a band takes longer to come (`tools/ios/replay-frame-loop.py --keep-bands --band-frames N`,
+no callgrind, measured):
+
+| bandFrames | 40 px a frame: wait frames, most rows behind | fling: wait frames, most rows behind, render frames |
+|---|---|---|
+| 2 | 0, 0 | 1, 704, 1 |
+| 6 | 0, 0 | 25, 2,162, 2 |
+| 10 | 26, 568 | 19, 2,162, 3 |
+
+So at 8 to 10 frames for each band (the Linux time above), a fast scroll goes past the bands: one
+ask covers 768 rows of keep range (256 points at scale 3), and at 120 rows a frame that is 6.4
+frames of motion. Section 12.8 gives the change that removes this.
+
+Gate pages (`tools/frame-budget/pages.json`): `long-text-scroll-kept` (8 px a frame) and
+`long-text-scroll-kept-fast` (40 px a frame), beside `long-text-scroll` and
+`long-text-scroll-band`. With `"scroll": {"keep": {...}}` the gate host is the replay's
+`KeepBands`; it records only the engine calls, and adds the metrics `keptEngineCalls`,
+`keptWaitFrames`, `keptRenderFrames`, `keptBandBytesMax`. It needs the olean of `ScrollPlan` (the
+lake build, or `FRAME_BUDGET_PLAN_LEAN_PATH`). Budgets: measured + 10%, fitted on this one page;
+the band memory budget is the page's 64 MB. `tools/frame-budget.py gate --measured` on the
+measure of the two pages: 11 of 11 checks PASS. Measured: engine calls 3 and 10, wait frames 0 and
+0, render frames 1 and 1, band memory 47.7 and 63.5 MB. `instructionsPerRenderCall` of the fast
+page (the gate's callgrind loop over the asks of frames 1 to 9) is 779 M, against 582 to 632 M for
+each ask in the dumps of `keep-bands-cost.py`; the cause of the difference is not known. The slow
+page has only 2 asks in its window, so the gate does not take that metric for it.
+
+### 12.7 A page that changes: held bands are old
+
+A held band shows the page as it was when the band was made. On a page with a running animation, or
+after a script, timer or input turn that changes the page, a held band would freeze the picture.
+The plan's input `current` is true only when the last answer had `layers.animating` and
+`layers.animations` false and no turn changed the page after the bands were made. When it is
+false, the plan renders at the scroll and releases every band (`plan_old`). Gap: on this library,
+with the requests of the replay (no presentation turn), the band answers of the ident page, of
+`css-svg-animation.html` and of the many-html page give `animating` false and the same picture at
+0, 500 and 1,000 ms. So no replay run checks this rule on a page that changes; only the theorem and
+the `#guard` check it. Stage 2 (an animation on its own layer over the band) is not in stage 1.
+
+### 12.8 A fling that goes past the bands, and memory
+
+Rule (`choose`): when no held band fits the scroll, show the nearest held band at its edge, a band
+behind the motion first (`wait`; the picture lags the scroll, it never goes ahead of it), if it is
+at most one view away; else make a frame at the scroll (`render`, one long frame). No frame shows a
+blank region. Other rule, not chosen: always `wait`, never `render` (no long frame, but the picture
+can stop for many frames). This is a policy choice; it needs a measurement on the phone.
+
+The change that removes most waits (proposal, not built): the band height as a request field
+(`bandRows`), chosen by the plan from the speed: rows of at least view + 2 x speed x `bandFrames`.
+At 120 rows a frame and 10 frames for each band that is 2,269 + 2,400 = 4,669 rows. An 8,192-row
+band at scale 3 is 39.5 MB (estimate: 8,192 x 1,206 x 4), inside the iPhone texture limit of 16,384
+rows and inside the WebGPU default 8,192. Its cost is not measured.
+
+Memory, worst case: `keep` keeps the shown band, then near bands while the held bytes plus the band
+asked for stay inside the budget. So held + asked is at most max(budget, shown band + asked band).
+At scale 3 with a 64 MB budget: 64 MB; measured peak 63.5 MB (3 held, 1 asked, 4 x 15.9 MB). A
+band taller than the host's texture limit is never shown (`usable`, one `#guard`).
+
+### 12.9 Other pages, and fixed and sticky boxes
+
+Keep mode, 40 px a frame, 60 frames, scale 3 (`tools/ios/replay-frame-loop.py --keep-bands
+--scroll-step 40`, measured):
+
+| Page | scroll limit (rows) | engine calls | wait frames | peak band memory |
+|---|---|---|---|---|
+| `status.html` | 491 | 1 | 0 | 15.9 MB |
+| many-html (`tools/ios/fixtures/css-many-html-animations.html` of `main`) | 0 | 1 | 0 | 15.9 MB |
+| `solving-showcase.html` | 185 | 1 | 0 | 15.9 MB |
+| `long-text-fixed.html` (new fixture) | 93,919 | 10 | 0 | 63.5 MB |
+
+Each short page fits in one band: one engine call for 60 frames. The plan names no page.
+
+`position: fixed`: the engine lays a fixed box out against the initial containing block at page
+row 0 (`Rendering/Layout.lean`, `layoutRoot`), and the plain path moves the whole page by the
+scroll. Measured on `long-text-fixed.html` (plain CPU frame, case 4 of `tools/ios/test_replay_scroll.py`): the fixed red bar
+is in rows 65 to 184 at scroll 0 and in no row at scroll 3,000. This is a defect of the plain path
+too: https://github.com/danbri/factoidal-core/issues/1394 (position: fixed boxes scroll with the
+page), with an expected failure in `tools/ios/test_replay_scroll.py`. A band copies it. The rule for
+bands: a fixed box is its own layer, drawn at a translation that does not follow the scroll; a
+sticky box is its own layer whose translation is the scroll clamped to its containing block. Stage 1
+does not have either layer. Sticky is parsed (`BoxPosition.lean`); its paint is not checked.
+
+### 12.10 Plan for the iOS host agent (do not edit before the host agent takes it)
+
+Files of the host: `BubblePopView.m` and `tools/ios/view-host` (branch `wip/ios-host-next`).
+
+1. Pan: on each `UIPanGestureRecognizer` change, delta rows = -(translation.y in points) x scale.
+   Send in the next frame request: `shell.scroll` (the last `scrollPosition`), `nativeScroll: true`,
+   `wheelMotion` = delta rows. Store the `scrollPosition` of the answer.
+2. Finger lifts: velocity of the recognizer in points a second / 60 x scale = rows a frame. Each
+   frame after that, delta = `ScrollPlan.coast` of the last delta, until it is 0.
+3. Every frame: call the plan (`web_scroll_plan` after the next lab build) with the inputs of
+   section 12.5. Do what it says: release the bands not in `hold`; if `ask`, start a render with
+   `shell.scroll` = ask scroll and `layers: true` on the engine thread (urgent: the frame waits for
+   it); measure the frames from ask to answer and send that as `bandFrames`.
+4. Draw: `band k offset` and `wait k offset _`: draw band k's raster under the chrome with the op
+   translation -(offset) rows (the scroll offset is a paint value, `composite_eq_frame`); `render`:
+   draw the answer of the urgent request.
+5. Send `layers: true` on every render request of a scroll page, as the desktop host does.
+6. Record for each frame: display, offset, behind, engine call (yes or no), ask scroll, urgent,
+   held bands and their bytes, frame time, CPU time of the process, thermal state, Low Power Mode.
+   The replay's line (`tools/ios/replay-frame-loop.py --keep-bands`) has the same fields, so the two
+   can be compared.
+7. Check on the phone: long-text at scale 3, slow and fast pans and one fling: wait frames, most
+   rows behind, frames above the budget.
