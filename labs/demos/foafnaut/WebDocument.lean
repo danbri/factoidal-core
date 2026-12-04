@@ -3414,6 +3414,19 @@ def attachBackgrounds (stores : WebRender.StoresKept) (images : List (String × 
     (.ok (d,styles),entry,over ++ WebAccept.LimitHit.check "maxVectorRedraws" maxVectorRedraws wanted "SVG background images shown larger than their pictures",pictures)
 
 private def depthRefusal : String := "unsupported HTML nesting depth (maximum 64)"
+
+/-- The matched rules of each element of `dom`, from an index and a key table made by the caller
+(parameters, so that the compiler can not move their construction into the closure: see
+`importantFlat`). -/
+@[noinline] private def flatMatcher (index : Rendering.CSS.RuleIndex) (keys : Rendering.CSS.ElemKeys)
+    (dom : DOM.Dom) (state : Rendering.CSS.ElementState) : Nat → List Rendering.CSS.Match :=
+  let k := keys.get dom
+  fun id => index.matched k dom id state
+/-- `flatMatcher` for a page with shadow trees. -/
+@[noinline] private def scopedMatcher (index : Rendering.CSS.ScopedIndex) (keys : Rendering.CSS.ElemKeys)
+    (ts : Rendering.CSS.TreeScope) (state : Rendering.CSS.ElementState) : Nat → List Rendering.CSS.Match :=
+  let k := keys.get ts.tree
+  fun id => index.matched k ts id state
 /-- Pass selected 2D animated transforms to the SVG reader. This uses the same
 CSS winners as the document, including important author declarations. Ordinary
 SVG author attributes retain their own transform path. -/
@@ -3423,15 +3436,10 @@ private def svgAnimatedCascade (dom : DOM.Dom) (rules : List Rendering.CSS.Rule)
   let targets := (state.animated.filterMap fun (id, property, _, _) =>
     if property == "transform" && (dom.get id).ns == some DOM.svgNS then some id else none).eraseDups
   if targets.isEmpty then styles else
+  -- (the index and the key table are made here, once: `flatMatcher` takes them as parameters)
   let matchesOf := match scope with
-    | some ts =>
-      let index := Rendering.CSS.ScopedIndex.build rules
-      let keys := Rendering.CSS.ElemKeys.of ts.tree
-      fun id => index.matched (keys.get ts.tree) ts id state
-    | none =>
-      let index := Rendering.CSS.RuleIndex.build rules
-      let keys := Rendering.CSS.ElemKeys.of dom
-      fun id => index.matched (keys.get dom) dom id state
+    | some ts => scopedMatcher (Rendering.CSS.ScopedIndex.build rules) (Rendering.CSS.ElemKeys.of ts.tree) ts state
+    | none => flatMatcher (Rendering.CSS.RuleIndex.build rules) (Rendering.CSS.ElemKeys.of dom) dom state
   let view : Rendering.ComputedGeneric.View :=
     {dom, styles, matchesOf := Rendering.CSS.withAnimated state matchesOf,
      viewportW := width, viewportH := height, rules}
@@ -3450,6 +3458,35 @@ private def svgOpacitySlots (nodes : List Nat) (styles : Array Rendering.CSS.Com
   nodes.foldl (fun styles id => styles.modify id fun style =>
     {style with svgAuthor := style.svgAuthor.filter (·.1 != "opacity") ++ [("opacity","1")]}) styles
 
+/-! The rule index and the key table of the document are parameters of the functions below, not
+`let` values before a `fun id =>`: the compiler copied such a `let` into the closure (its
+specialization of `List.filter`), and `ElemKeys.of` ran once for each candidate element: 120 times
+for one document, 2,438 M of 2,678 M instructions of a render call with a new layout (callgrind
+call counts, issue 1395, `docs/designissues/2026-12-03-bubblepopview-frame-path.md` 9.21). Check a
+change here by the call count of `ElemKeys.of`, not by reading the source. -/
+
+/-- The tests of `importantOverAnimation` that need no selector match: an element outside the
+arena, and a `style` attribute that names `property`. -/
+private def importantCheap (dom : DOM.Dom) (property : String) (id : Nat) : Bool :=
+  id >= dom.size || ((attr (dom.get id) "style").splitOn property).length > 1
+
+/-- Whether a match has an important declaration of `property`. -/
+private def matchImportant (property : String) (m : Rendering.CSS.Match) : Bool :=
+  m.2.1.declarations.any fun d => d.property == property && d.important
+
+@[noinline] private def importantFlat (index : Rendering.CSS.RuleIndex) (keys : Rendering.CSS.ElemKeys)
+    (dom : DOM.Dom) (state : Rendering.CSS.ElementState) (property : String) (candidates : List Nat) : List Nat :=
+  let k := keys.get dom
+  candidates.filter fun id =>
+    importantCheap dom property id || (index.matched k dom id state).any (matchImportant property)
+
+@[noinline] private def importantScoped (index : Rendering.CSS.ScopedIndex) (keys : Rendering.CSS.ElemKeys)
+    (dom : DOM.Dom) (ts : Rendering.CSS.TreeScope) (state : Rendering.CSS.ElementState) (property : String)
+    (candidates : List Nat) : List Nat :=
+  let k := keys.get ts.tree
+  candidates.filter fun id =>
+    importantCheap dom property id || (index.matched k ts id state).any (matchImportant property)
+
 /-- The CSS slots of `property` (`transform`: `WebPaint.unmarkAnimated`; `opacity`:
 `WebPaint.unmarkOpacity`) whose value an `!important` declaration of the element could override
 (CSS Cascade 4 §6.1: an animation loses to an important declaration; a transition does not).
@@ -3460,20 +3497,35 @@ private def importantOverAnimation (dom : DOM.Dom) (rules : List Rendering.CSS.R
     (slots : List (Nat × Bool)) (property : String := "transform") : List Nat :=
   let candidates := (slots.filter (!·.2)).map (·.1)
   if candidates.isEmpty then [] else
-  let matchesOf := match scope with
-    | some ts =>
-      let index := Rendering.CSS.ScopedIndex.build rules
-      let keys := Rendering.CSS.ElemKeys.of ts.tree
-      fun id => index.matched (keys.get ts.tree) ts id state
-    | none =>
-      let index := Rendering.CSS.RuleIndex.build rules
-      let keys := Rendering.CSS.ElemKeys.of dom
-      fun id => index.matched (keys.get dom) dom id state
-  candidates.filter fun id =>
-    id >= dom.size ||
-    ((attr (dom.get id) "style").splitOn property).length > 1 ||
-    (matchesOf id).any fun (_,rule,_) =>
-      rule.declarations.any fun d => d.property == property && d.important
+  -- With no important declaration of `property` in `rules`, no rule can match with one: only the
+  -- two tests that need no selector match are made.
+  if !rules.any (fun rule => rule.declarations.any fun d => d.property == property && d.important) then
+    candidates.filter (importantCheap dom property)
+  else match scope with
+    | some ts => importantScoped (Rendering.CSS.ScopedIndex.build rules) (Rendering.CSS.ElemKeys.of ts.tree)
+        dom ts state property candidates
+    | none => importantFlat (Rendering.CSS.RuleIndex.build rules) (Rendering.CSS.ElemKeys.of dom)
+        dom state property candidates
+
+/-- `importantOverAnimation` on a page of three elements `a`, `b` and `c` (`c` with a `style`
+attribute that names `transform`), each a CSS slot of `property`: the `id` values of the result. -/
+private def importantFixture (css : String) (property : String := "transform") : List String :=
+  let dom := DOM.parseHtmlDocument
+    "<p id=a class=x>a</p><p id=b>b</p><p id=c style='transform:none'>c</p>"
+  let ids := (List.range dom.size).filter fun i => ["a","b","c"].contains (attr (dom.get i) "id")
+  match Rendering.CSS.parse css with
+  | .ok rules => (importantOverAnimation dom rules none {} (ids.map (·,false)) property).map
+      fun i => attr (dom.get i) "id"
+  | .error _ => ["parse error"]
+
+-- an important declaration of the property: its element, and the element whose `style` names it
+#guard importantFixture ".x{transform:scale(2)!important}" == ["a","c"]
+-- the rule is matched by its selector, not by the presence of an important rule in the sheet
+#guard importantFixture "#b{transform:scale(2)!important} .x{transform:scale(2)}" == ["b","c"]
+-- no important declaration of the property: only the `style` test (the early exit)
+#guard importantFixture ".x{transform:scale(2)} p{animation-duration:1s!important}" == ["c"]
+#guard importantFixture ".x{opacity:.5!important}" "opacity" == ["a"]
+#guard importantFixture ".x{opacity:.5}" "opacity" == []
 
 /-- `layOutDOM` in mode `m`, with its skip points. A liberal run is made only after a strict
 run refused (`WebAccept.accept`), so it puts `partialNote` on the page. -/
