@@ -4,9 +4,9 @@ docs/designissues/2026-12-03-gpu-compositor-layers.md; https://github.com/danbri
 
 No Xcode, no GPU. Part 1 checks the summary function on hand-made frame lines. Part 2 runs the
 replay with the phone host rule on `tools/ios/fixtures/css-finite-animation.html` against the
-engine library and checks the counts that the fixture fixes: two or three layers (the `rect` and
-the `g` whose `transform` animates, the `circle` while its CSS `opacity` animates, and no other
-element), no pass-through, no isolation group, no clip that is not axis-aligned, the `circle`'s
+engine library and checks the counts that the fixture fixes: three layers in every frame (the
+`rect` and the `g` whose `transform` animates, the `circle` whose CSS `opacity` animates, and no
+other element), no new layout after the first frame, no pass-through, no isolation group, no clip that is not axis-aligned, the `circle`'s
 `opacity` as a paint slot (an SVG element: `WebPaint.fadeTag`), and no fallback for a value that is
 not a slot. Until 2026-12-04 that `opacity` was in the layout key, and the frames of its fade fell
 back with "non-slot value changed".
@@ -85,8 +85,13 @@ def part2(lib):
         if not counts or not os.path.exists(summary_path):
             return
         s = json.load(open(summary_path))
+        # three layers from the first frame: the circle's fade runs from 0 ms, and its `opacity` is a
+        # paint slot in a frame whose values come from the request too (`WebDocument.requestSlots`).
+        # Until 2026-12-04 the first frame kept that `opacity` as text, had two layers, and the frame
+        # at 16 ms laid the page out again with the third.
         check("layers: the slide rect, the late g and the fading circle, and no other element",
-              s["layers"] == {"min": 2, "max": 3}, s["layers"])
+              s["layers"] == {"min": 3, "max": 3}, s["layers"])
+        check("no new layout after the first frame", s["framesWithNewLayout"] == 0, s["framesWithNewLayout"])
         check("no pass-through", s["passThroughs"]["max"] == 0, s["passThroughs"])
         check("no isolation group", s["isolationsMax"] == 0, s)
         check("no clip that is not axis-aligned", s["clipsGeneralMax"] == 0, s)

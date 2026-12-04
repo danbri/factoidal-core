@@ -5502,11 +5502,16 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   let composited := if (request.field? "timelineMs").isSome then compositedFrame scriptsNow request else none
   -- the values a frame at `timelineMs` takes, as text, for measurement
   -- (`tools/ios/replay-frame-loop.py`): `composited` false when the engine holds no snapshot of
-  -- the page as it is
+  -- the page as it is, and then `why` says why (`Page.Host.frameWhy`, as `renderWhy` takes it)
   if str request "op" == "compositorValues" then
     let full := (composited.map (·.full.get)).getD request
-    return ((JSON.Json.object [("composited",.bool composited.isSome),
-      ("animated",(full.field? "animated").getD (.array []))]).toString,#[])
+    let why := if composited.isSome then "" else if (request.field? "timelineMs").isNone then "noTimeline" else
+      match scriptsNow.leanSession with
+      | some (_, s, _) => s.host.frameWhy
+      | none => "noScriptSession"
+    return ((JSON.Json.object ([("composited",.bool composited.isSome),
+      ("animated",(full.field? "animated").getD (.array []))] ++
+      (if why.isEmpty then [] else [("why",.string why)]))).toString,#[])
   let request := (composited.map (·.keyed)).getD request
   let op := str request "op" "render"
   if op == "bundledFonts" && str request "purpose" == "session" then
