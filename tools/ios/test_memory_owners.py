@@ -57,6 +57,41 @@ main = probe.split("int main(")[1]
 check("main tags mimalloc's regions before UIApplicationMain",
       "BubblePopTagMimallocMemory();" in main
       and main.index("BubblePopTagMimallocMemory();") < main.index("UIApplicationMain("))
+
+
+def guards_of(text, needle):
+    """The preprocessor conditions (#if/#ifdef/#ifndef lines, with #else and #elif marks) that
+    hold the first line containing needle, outermost first; None when no line has it."""
+    stack = []
+    for line in text.splitlines():
+        s = line.strip()
+        if re.match(r"#\s*if(n?def)?\b", s):
+            stack.append(s)
+        elif re.match(r"#\s*(else|elif)\b", s) and stack:
+            stack[-1] = stack[-1] + " / " + s
+        elif re.match(r"#\s*endif\b", s) and stack:
+            stack.pop()
+        elif needle in s:
+            return tuple(stack)
+    return None
+
+
+def same_guard(text):
+    imp = guards_of(text, '#import "BubblePopMemory.h"')
+    call = guards_of(text, "BubblePopTagMimallocMemory();")
+    return imp is not None and call is not None and imp == call, imp, call
+
+
+ok, imp, call = same_guard(probe)
+check(f"Probe.m: the mimalloc tag call and the BubblePopMemory.h import have the same guard "
+      f"(import {list(imp or [])}, call {list(call or [])}); the plain probe of build-probe.sh "
+      f"has no -DBUBBLEPOP_VIEW_PROBE", ok)
+check("Probe.m: the call is under BUBBLEPOP_VIEW_PROBE, the configuration that links mimalloc",
+      call is not None and any("BUBBLEPOP_VIEW_PROBE" in g for g in call))
+# Mutation: the defect of 39654b52a (import guarded, call not) must fail the same-guard check.
+broken = ('#ifdef BUBBLEPOP_VIEW_PROBE\n#import "BubblePopMemory.h"\n#endif\n'
+          'int main(void) {\n    BubblePopTagMimallocMemory();\n}\n')
+check("the same-guard check fails an unguarded call with a guarded import", not same_guard(broken)[0])
 trace_options = view.split("- (void)readTraceOptions")[1].split("\n}\n")[0]
 check("-BubblePopMemoryOwners is read from the launch arguments",
       "volatileDomainForName:NSArgumentDomain" in trace_options and "kMemoryOwnersKey" in trace_options)
