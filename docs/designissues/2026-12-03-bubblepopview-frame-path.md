@@ -2320,6 +2320,243 @@ endpoint. No run passed a `-BubblePopDangerously` option.
 (rows by second) on the Mac; they are not in the repository yet
 (https://github.com/danbri/factoidal-core/issues/1337, iOS host and BubblePopView: scripts in `tools/ios`).
 
+### 9.28 Steady frame after build 13: no engine call while the picture cannot change; the cost of a tick with motion; the audio turns; the memory peak (design, 2026-12-04)
+
+Request (coordinator, 2026-12-04, after the build 13 numbers of section 9.27), in order of expected gain on
+the phone: (1) no engine call on a tick where nothing can change; (2) what a tick with motion computes again;
+(3) what starts the 31 presentation turns each second; (4) what the engine allocates at the memory peak near
+13 to 14 s. Tracking: https://github.com/danbri/factoidal-core/issues/1389 (steady frame).
+
+**Method.** Linux. Engine library of commit 26746c536 (`wip/opacity-slot`, accepted for phone build 14),
+except where a row names 43f991d10 (the commit before it on that branch). Page
+`tools/ios/pages/foafnaut-ident-sound-noconv.html`, 402 by 778 points at scale 3, one tick each 16 ms, the
+composite path of `tools/ios/replay-frame-loop.py --composite` (`compositeLayers: 1`, the rasters held from
+frame to frame), the start fields of the app (`instructionsPerMs` 7000, `dangerouslyPermitAudio: true`, run
+with `FOAFNAUT_AUDIO_SINK=null`), no tap. The probes are scratch scripts over the same calls (one JSON line
+for each engine call: kind, thread CPU, values against the last drawn frame, rasters, RSS); they are not in
+the repository. Stage S1 below puts the count that decides into `replay-frame-loop.py`. Instruction counts
+are callgrind on one call each (`--toggle-collect='web_document_compile*'`, a dump after the call); they do
+not depend on the load of the machine.
+
+#### 9.28.1 Ticks where nothing can change
+
+Each tick, op `compositorValues` gives the values that a frame at that tick shows; the probe compares them
+with the values of the last drawn frame. 1,937 render calls from 5 to 36 s:
+
+| Kind of render call | Calls, 5 to 36 s | Each second, at 25 s |
+|---|---|---|
+| composite, values changed | 1,119, and 184 more with a new raster | 16 |
+| same, values changed | 135 | 9 |
+| same, values not changed | 464 | 37 |
+| fallback (`isolation`) | 34 | 0 |
+| composite, values not changed | 1 | 0 |
+
+- All 1,937 replies have `nativeAnimation: true`. No reply has `compositorNextMs` after 0 s:
+  `Compositor.motion` gives a time only when every moving animation is before its start, and the page has
+  animations that run with no end.
+- So the host calls the engine at each tick. At 25 s, 37 of 62 calls each second answer "same" for values
+  that did not change. On the phone this is most of the 248 ms each second of the main thread at rest
+  (section 9.27; 2.4 to 2.5 ms for each engine call). On Linux a render call at rest is 2.6 to 3.3 ms of
+  thread CPU (median of each of 5 runs, 20 to 25.6 s, load 1.4 to 2.8).
+- Between their changes, the animations that run with no end hold a value. `boil` (0.72 s, `step-end`,
+  keyframes at 0, 33.3 and 66.6%): one value for 240 ms, then a step. `idlehop` (11, 13, 17 and 19 s,
+  linear, delays 23 to 36 s): motion in 0 to 6% of each iteration, then two keyframes with equal values to
+  100%. `nict` (5.3 to 8.9 s, linear): motion in 0 to 4.4%, then equal values to 100%.
+
+**Contract change (additive).** A new field of the render reply, `stillUntilMs`: a time on the script clock
+(the clock of `timelineMs`), whole ms. Meaning: a request that is equal to this request in all fields but
+`timelineMs`, with `timelineMs` at or after this request's and before `stillUntilMs`, gives the same
+picture, if no presentation turn changed what a render reads, no input came, the size, scale and zoom unit
+did not change, and the host still holds every raster of this frame. Absent: no claim; the host calls at
+each tick, as now. A host that does not read the field does not change.
+
+A new field of the presentation turn reply, `stillKept: true`: the turn changed nothing that a render reads
+(no DOM change, no GPU or canvas command, and the compositor snapshot of the last layout is kept:
+`presentationKeeps`). Then the `stillUntilMs` of the last render reply still holds. Absent: the host calls
+the engine at the next tick. Without this field, each audio turn (31 each second, section 9.28.3) would
+force a render call and remove most of the gain.
+
+**Engine rule** (`Compositor.stillUntil` in `Rendering/Animation/Engine.lean`, beside `Compositor.motion`).
+The engine gives the field only on a composited frame (`timelineMs` in the request and a compositor
+snapshot), only when the paint path has no running SMIL value (`WebPaint.state` gives `running` false), and
+never with the start splash. The value is the minimum, over the parts of the snapshot, of a bound for each
+part:
+
+- a part that does not move (`Part.moving` false: settled, held, idle, or past its end): no bound;
+- a moving part before its active phase at rate 1: its start (`startTime + beforeActive`, as `motion`);
+- a moving part in its active phase, at rate 1, with no hold, effect easing `linear`, direction `normal` and
+  a finite iteration duration above 0: the end of the constant piece of each of its properties at its
+  progress now. A constant piece is (a) a keyframe interval whose two resolved values are equal
+  (`Value.interpolate` gives `a` for every progress when `a == b`), or (b) a keyframe interval whose easing
+  is `steps(...)`, until the next step. The end is mapped to timeline time in the same iteration (start time
+  + delay + (iteration + piece end − iteration start) × iteration duration) and is capped at the end of the
+  active phase;
+- any other moving part (in motion now, a rate that is not 1, `alternate`, an effect easing that is not
+  linear): no claim, so no field.
+
+The time is rounded down to a whole ms. Check before the field is given: at the last whole ms of the window
+each such part has the same iteration and the same piece as now. In one iteration at rate 1 with linear
+effect easing the progress does not go down as the time goes up (`Fix.div` by one positive duration), so
+each whole ms of the window gives the values of now. A window shorter than 2 ms gives no field. The window
+never crosses a change of `nativeAnimation` (every moving part stays moving in it), so `nextZoomUnit` does
+not change in it.
+
+**Host rule.** No render call before `stillUntilMs` unless: an input, a presentation turn whose reply has no
+`stillKept`, a change of size, scale or zoom unit, a lost texture, or the first frame. The display link may
+stop, and start again at `stillUntilMs` or at `nextWake` when that is earlier.
+
+**Check that no frame is lost.**
+- Linux gate (stage S1): `replay-frame-loop.py --host-rule phone` takes the rule. At each tick that it skips
+  it asks `compositorValues`; the count "ticks whose values differ from the last drawn frame" must be 0 (exit
+  code 1 otherwise; this check is in the tool already). Pages: the app page, the cut-paper page and the pages
+  of `tools/ios/layers-gate-pages.json`, with and without `--composite`.
+- Phone: a debug launch option (proposal: `-BubblePopStillCheck 1`) makes the host call the engine at the
+  ticks that the rule skips, compare the reply with "same", and write `skippedTicks` and `stillViolations` in
+  each one-second record. The host agent adds it (`BubblePopView.m` is not in this work); the first phone
+  build with S1 runs it once and the record gives the count.
+- `tools/frame-budget.py` gets a metric, engine calls each second at rest, with a budget.
+
+**Expected gain** (estimate from the counts above, not measured): 464 of 1,937 calls from 5 to 36 s are not
+made (24%); at 25 s, 37 of 62 each second. On the phone at rest at 60 ticks: 37 × 2.45 ms = about 90 ms each
+second less on the main thread (248 now), and the host work of a tick that is not made goes too when the
+link stops. A tick with motion does not change.
+
+**Limits.** No field while an animation on the page is in continuous motion. Rates other than 1,
+`alternate` and effect easing: later, each with a test. The 9 calls each second whose values change and
+whose picture does not are not changed by this rule.
+
+#### 9.28.2 A tick with motion: what is computed again
+
+Split of one render call (callgrind, library 43f991d10, inclusive costs of disjoint functions):
+
+| Part of the call | Composite at 10.0 s | Same at 25.0 s |
+|---|---|---|
+| Whole call | 35.57 M | 25.29 M |
+| Parse of the request (the `animated` list sent back as text, 6,450 bytes) | 3.20 M | 3.27 M |
+| Values (`Compositor.stackAt`) | 12.27 M | 2.70 M |
+| Snapshot checks | 2.16 M | 2.94 M |
+| Rest of `compositedFrame` (the `keyed` list with a text for each value) | 4.50 M | 2.09 M |
+| Ops of the frame (`frameOf` loop: `sliceBounds` 5.1, `leafBounds` 5.0, `Bounds.through` 4.9, inclusive and nested) | 6.84 M | 8.84 M |
+| Other (paint 1.9, `paintKey` 1.9, `float_to_string` 1.6) | 6.57 M | 5.30 M |
+
+At 10 s `stackAt` has 126 parts with a progress: 93 `progressAt` calls (2.31 M, 24.8 k each, through the
+big-number path of `Fix`) and 140 `valueOfPks` calls (9.59 M, about 68 k each). 33 of the parts are settled
+(no `progressAt`) and still interpolate each frame (about 2.2 M).
+
+Order of repairs, by instructions saved on a tick with motion (estimates from the split, not measured):
+
+1. Values (up to about 11 M). Keep the value of each (part, property) with its piece: a settled part, or a
+   part in a constant piece (9.28.1), gives the value of the last frame with no `valueOfPks` (at least the
+   2.2 M of the settled parts; most parts of this page hold a value most of the time). A time path with no
+   big number for `progressAt` (24.8 k each now). This is K2 of section 9.15.
+2. Ops (about 5 M). The local bounds of a slice depend on the layout serial only: keep them by serial and
+   apply only the matrices that changed.
+3. Paint key (about 3.5 M). A key of numbers, not of text with printed floats.
+4. The `keyed` list (about 2.8 M). Slot values as numbers; the JSON list kept by snapshot.
+5. Parse (about 2.8 M). The host sends the serial of the `animated` list, not the list (K2 of 9.15).
+6. Snapshot checks (about 2 M). A flag set by the turn that changes the key, not a check in each call.
+
+Together about 27 of 35.6 M. The answer "same" of a call whose values changed (9 each second at 25 s) costs
+25 M now; repairs 2 to 6 also lower it.
+
+#### 9.28.3 The 31 presentation turns each second
+
+Linux replay: 31 or 32 turns each second for the whole run (0 to 25 s). Callgrind of one turn: 20.2 M at
+10.0 s; 25.18 M, 25.15 M and 25.19 M at 25.0, 25.1 and 35.0 s. Thread CPU of a turn from 20 to 25.6 s:
+median 2.15 to 2.36 ms in 5 runs, so about 70 ms each second on Linux.
+
+Inclusive, turn at 25.0 s: `presentationHost` 24.96 M; under it `Page.Host.catchUp` 22.89 M; under that
+`Animation.tick` 22.13 M, of which `phaseEvents` 19.61 M (the event phases of CSS Animations 2 §4.1 for
+every animation, at each turn: `Timing.currentIteration`, `phase`, `activeDuration`, `endTime` through
+`Fix.mul` and `Fix.roundDiv` and the big numbers of the runtime). `compositorEligible` 1.82 M,
+`presentationKeeps` 1.46 M, `wantsFrameOf` 0.73 M. The merge of the audio report and the answer: about
+0.2 M.
+
+What starts them:
+
+- `WebScripts.turnAnswerOf` puts `clock + audioTurnMs` (25 ms) into `nextWake` while
+  `WebAudio.Api.needsTurns` is true.
+- `needsTurns` is true while a real-time context runs or starts, has a call with no answer (other than a
+  pending `resume`), or has a decode job with no result.
+- The page schedules the whole score at load (the last source ends at about 19.3 s), has no `onended`
+  listener, and does not suspend or close its context. So the context stays `running`, and the engine asks
+  for a turn each 25 ms for the life of the page.
+
+Are they necessary when no script reads the audio clock? A read of `currentTime` does not need them:
+`WebAudioRun.before` merges the render side's report before each script call. They deliver the events of
+the render side: the end of a scheduled source (event kind 1), a state change (kind 2) and the answers to
+calls (kinds 3 and 4). After the last source ends, none of these comes without a script call or a change
+of the device.
+
+Rule (stage S2, engine only, additive):
+
+- turns each 25 ms only while a started source has not been reported ended, or a call, a start or a
+  decode job waits;
+- else a slow turn each 1,000 ms (a change of the device, for example an interruption);
+- later: the engine knows the end of each source on the control side (`Buffer.SourceState.stopFrame` and
+  `startFrame` + duration; `stopFrame` of an oscillator or a constant source), so during the score it can
+  ask for a turn at the next end, not each 25 ms. The `Realtime` record does not yet hold which sources were
+  reported ended; S2 adds it.
+- `needsTurns` stays as it is (the guards near line 1809 of `WebAudio/Api.lean` test it); S2 adds a new
+  function for the wake time.
+
+Effect at rest on this page after 19.3 s: 31 turns each second to 1; on Linux about 30 × 25.2 M = 756 M
+instructions each second less, about 65 to 70 ms of CPU. On the phone it is the presentation part of a tick
+in section 9.27 (0.7 to 1.2 ms of each tick at 60 ticks).
+
+Stage S3 (engine): `phaseEvents` for each animation only at its next boundary (the next change of its phase
+or of its current iteration, from `beforeActive`, `activeAfter` and the iteration duration); the tick skips
+the animations whose boundary is not due. It lowers every turn of a page with CSS animations, also turns for
+timers and animation frames. Estimate: `Animation.tick` from 22.1 M to about 3 M.
+
+#### 9.28.4 The memory peak near 13 to 14 s
+
+Measured on Linux (replay with the composite host; process RSS of the replay with the engine; scale 3; to
+20 s; load 4.7):
+
+- Process RSS 179 to 185 MB; peak 192.3 MB in second 13. It is 12.6 to 13.4 MB higher only during the 34
+  `isolation` fallback frames (13.601 to 14.129 s: a plain frame at scale 3). glibc malloc stays at 3.6 MB
+  (the engine allocates with mimalloc in the library; so RSS is the measure).
+- Raster textures that the replay host holds: 124.7 MB, then 163.1 MB at 13.281 s.
+- New rasters in second 13: 76, with 217.8 M pixels (about 871 MB of RGBA made and dropped in one second);
+  in second 3: 148.9 M pixels.
+- From 13.201 to 13.585 s, before the first fallback frame, each composite frame makes 1 to 8 rasters
+  with reason `region`, 3.4 to 32.2 M pixels for each frame. Largest (op `layerCount`, 13.0 to 13.62 s):
+  slice 90 of layer 0, 1508 × 3479 pixels, made 39 times, 204.6 M pixels; slices 51 to 58 made at three
+  scales (2880 × 2880, 1440 × 1440, 720 × 720; for example 6 rasters of 2880 × 2880 at 13.216 s); slice 51
+  up to 3285 × 5462.
+
+So the peak is the rasters of the `camB` zoom-out (13.0 to 14.3 s; section 13.3 of
+`docs/designissues/2026-12-03-gpu-compositor-layers.md`), which the host allocates. Rule B of
+https://github.com/danbri/factoidal-core/issues/1385 (group opacity; an offscreen isolation pass) removes the
+34 plain fallback frames (the 13 MB of the engine) and the 9 rasters made again at 14.145 s. It does not
+remove the `region` and `scale` rasters of 13.0 to 13.6 s, which come before the isolation and are the
+largest allocation. The repairs for those are items 2 and 3 of section 13.7 of the layers record (reuse of
+the dropped texture; a lower raster scale in a scale motion), tracking
+https://github.com/danbri/factoidal-core/issues/1383 (compositor layers on the GPU).
+
+Rule B case at 13,600 ms (frame 850 of the layer dump): layer 78 (`^paint223`, `g.f3fade`, pass-through,
+opacity slot) carries opacity 0.594 to 3 ops: layer 80 (the blob: bounds −248 to 254, scale 0.15 at
+517.9, 1119.0; raster 95 × 94) and layers 82 and 84 (the eyes: bounds ±53, scale 0.151, at 508.1, 1115.2
+and 533.7, 1115.2). The eyes are inside the bounds of the blob, so the ops overlap, and opacity on each op
+is not the opacity of the group. This case needs the group pass.
+
+#### 9.28.5 Stages and order
+
+| Stage | Change | Contract | Expected gain on the phone (estimate) |
+|---|---|---|---|
+| S1 | `stillUntilMs` and `stillKept`; the replay rule and its count | additive | about 90 ms each second less at rest at 60 ticks |
+| S2 | audio turns only while a source or a call waits | none (engine) | turns 31 to 1 each second at rest; 0.7 to 1.2 ms of each tick |
+| S3 | `phaseEvents` at the next boundary only | none (engine) | each remaining turn about 25 to 6 M instructions |
+| S4 | values kept by piece; time path with no big number (K2) | none | about 11 of 35.6 M of a tick with motion |
+| S5 | slice bounds kept by layout serial | none | about 5 M |
+| S6 | paint key and `keyed` list as numbers; serial of `animated` (K2); snapshot flag | additive (serial) | about 9 M |
+| Memory | items 2 and 3 of layers record 13.7; rule B of issue 1385 | host and engine | the peak of 13 to 14 s; 13 MB of fallback frames |
+
+Order: S1, S2, S3, then S4 to S6. S1 and S2 are separate, and each one alone gives part of the gain at
+rest: with both, at rest on this page after 19.3 s, the host makes about 25 engine calls and 1 turn each
+second (now 62 and 31).
+
 ## 10. Threads and memory of the iPhone host (2026-12-03; read from the source; first memory numbers in section 9.13)
 
 Owner question, 2026-12-03: "are we using lean parallel/thread/process support appropriately? (and
