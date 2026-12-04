@@ -92,10 +92,11 @@ for e in entries:
     check("the bundled page has no expected failure",
           not any(isinstance(x, dict) and "expectedFailure" in x for x in e["samples"]))
 finite = [p for p in pages if p["name"] == "finite-animation"]
-check("finite-animation: the 3 s sample is an expected failure at scale 3 only, issue 1396",
-      len(finite) == 1 and [(at(x), x["expectedFailure"]) for x in finite[0]["samples"]
-                            if isinstance(x, dict) and "expectedFailure" in x]
-      == [(3, {"scale": 3, "issue": "https://github.com/danbri/factoidal-core/issues/1396"})])
+check("finite-animation: no expected failure (issue 1396 fixed by the edge word of the scissor), "
+      "and the 3 s sample has rule exact",
+      len(finite) == 1
+      and not [x for x in finite[0]["samples"] if isinstance(x, dict) and "expectedFailure" in x]
+      and [rule(x) for x in finite[0]["samples"] if at(x) == 3] == ["exact"])
 
 CRATE = os.path.join(ROOT, "labs", "demos", "foafnaut", "native-desktop")
 CASES = [("expected_failure_that_fails_is_taken_out",
@@ -103,7 +104,7 @@ CASES = [("expected_failure_that_fails_is_taken_out",
          ("expected_failure_that_passes_is_stale_and_names_the_issue",
           "an expected failure that passes: the set fails, with a text that names the issue"),
          ("expected_failure_of_another_scale_does_not_apply", "a mark of scale 3 changes nothing at scale 2"),
-         ("page_set_reads_the_expected_failure_of_finite_animation", "the gate reads the mark of this file")]
+         ("page_set_reads_an_expected_failure_and_the_gate_file_has_none", "the gate reads a mark, and this file has none")]
 not_run = False
 if shutil.which("cargo"):
     # CARGO_TARGET_DIR from the environment, when set, is the gate's build directory (no new build)
