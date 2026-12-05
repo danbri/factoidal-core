@@ -1,0 +1,85 @@
+name: Experimental native G1 subgroup predicate comparison
+on:
+  pull_request:
+    paths:
+      - 'formal/lean4/ethereum-consensus/scripts/probe-g1-fast-native.mjs'
+      - '.github/workflows/ethereum-bls-g1-fast-probe.yml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: formal/lean4/ethereum-consensus
+    env:
+      LEAN_NUM_THREADS: '2'
+      LEAN_STACK_SIZE_KB: '65536'
+      LAKE_ARTIFACT_CACHE: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formal/lean4/ethereum-consensus
+          build: false
+          axiom-audit: false
+          test: false
+          use-github-cache: false
+          use-mathlib-cache: false
+      - name: Generate isolated source variants from exact pin
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          lean --version
+          node scripts/probe-g1-fast-native.mjs "$RUNNER_TEMP/g1-probe"
+          sha256sum "$RUNNER_TEMP"/g1-probe/*/*.lean
+          node scripts/check-g1-public-key.mjs --self-test
+      - name: Compile native variants and record actual axiom reports
+        run: |
+          set -euo pipefail
+          ulimit -v 8388608
+          ulimit -c 0
+          for variant in reference candidate wrong-beta; do
+            d="$RUNNER_TEMP/g1-probe/$variant"
+            lean --root="$d" -o "$d/G1PublicKey.olean" -c "$d/g1.c" "$d/G1PublicKey.lean" 2>&1 | tee "$d/axioms.log"
+            LEAN_PATH="$d" lean --root="$d" -c "$d/main.c" "$d/G1PublicKeyMain.lean"
+            "$(lean --print-prefix)/bin/leanc" -O2 -o "$d/g1" "$d/g1.c" "$d/main.c"
+            sha256sum "$d/g1"
+            ldd "$d/g1"
+            nm -u "$d/g1" > "$d/symbols.log"
+            if grep -E ' (EVP_|EC_|BN_|blst_|BLS_|mcl_|Hacl_)' "$d/symbols.log"; then exit 1; fi
+          done
+          python3 - <<'PY'
+          import os, pathlib, re
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"g1-probe"
+          inventories=[]
+          for variant in ("reference","candidate","wrong-beta"):
+              text=(root/variant/"axioms.log").read_text()
+              reports=re.findall(r"'(EthereumConsensus\.BLS\.\w+)' (?:depends on axioms:\s*\[([^]]*)\]|does not depend on any axioms)",text)
+              assert len(reports)==15 and len({n for n,_ in reports})==15
+              for n,a in reports:
+                  assert set(filter(None,(v.strip() for v in a.split(",")))) <= {"propext","Classical.choice","Quot.sound"},n
+              inventories.append({n for n,_ in reports})
+          assert inventories[0]==inventories[1]==inventories[2]
+          print("15 actual linkage reports per variant; not a predicate equivalence proof")
+          PY
+      - name: Compare both native binaries to retained independent affine oracle
+        run: |
+          set -euo pipefail
+          ulimit -v 8388608
+          for variant in reference candidate; do
+            d="$RUNNER_TEMP/g1-probe/$variant"
+            node scripts/check-g1-public-key.mjs "$d/g1" | tee "$d/compare.log"
+          done
+          printf '%s\n' '97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb' | "$RUNNER_TEMP/g1-probe/wrong-beta/g1" | tee "$RUNNER_TEMP/g1-probe/wrong-beta/control.log"
+          grep -Fx 'error not_subgroup' "$RUNNER_TEMP/g1-probe/wrong-beta/control.log"
+          test "$(wc -l < "$RUNNER_TEMP/g1-probe/wrong-beta/control.log")" -eq 1
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: g1-native-probe-evidence
+          path: |
+            ${{ runner.temp }}/g1-probe/*/*.log
+            ${{ runner.temp }}/g1-probe/*/*.lean
