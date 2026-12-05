@@ -1,0 +1,56 @@
+name: Conditional G1 eigenvalue refinement
+on:
+  pull_request:
+    paths:
+      - 'formal/lean4/ethereum-consensus/G1EigenvalueTheorems.lean'
+      - 'formal/lean4/ethereum-consensus/G1PublicKey.lean'
+      - 'formal/lean4/ethereum-consensus/scripts/check-g1-eigenvalue-model.mjs'
+      - '.github/workflows/ethereum-bls-g1-eigenvalue-theorems.yml'
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: formal/lean4/ethereum-consensus
+    env:
+      LEAN_NUM_THREADS: '2'
+      LEAN_STACK_SIZE_KB: '65536'
+      LAKE_ARTIFACT_CACHE: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formal/lean4/ethereum-consensus
+          build: false
+          axiom-audit: false
+          test: false
+          use-github-cache: false
+          use-mathlib-cache: false
+      - name: Model tests and exact-source kernel check
+        run: |
+          set -euo pipefail
+          ulimit -v 8388608
+          ulimit -c 0
+          git rev-parse HEAD HEAD^{tree}
+          lean --version
+          test "$(git hash-object G1PublicKey.lean)" = c046f6d470909b6b65f90d3eebd16eb9fb435806
+          sha256sum G1PublicKey.lean G1EigenvalueTheorems.lean
+          node scripts/check-g1-eigenvalue-model.mjs
+          d="$RUNNER_TEMP/g1-eigenvalue"
+          mkdir -p "$d"
+          lean -o "$d/G1PublicKey.olean" G1PublicKey.lean
+          LEAN_PATH="$d" lean G1EigenvalueTheorems.lean | tee "$d/axioms.log"
+          python3 - "$d/axioms.log" <<'PY'
+          import re, sys, pathlib
+          s=pathlib.Path(sys.argv[1]).read_text()
+          rows=re.findall(r"'EthereumConsensus\.BLS\.Eigenvalue\.(\w+)' (?:depends on axioms:\s*\[([^]]*)\]|does not depend on any axioms)",s)
+          expected={"eigenvalue_order","beta_canonical","beta_cube","beta_cyclotomic","eigenvalue_implies_annihilator","fast_implies_order"}
+          assert len(rows)==len(expected) and {n for n,_ in rows}==expected
+          for n,a in rows:
+              assert set(filter(None,(x.strip() for x in a.split(",")))) <= {"propext","Quot.sound","Classical.choice"},n
+          print("Six actual axiom reports: four closed arithmetic, two conditional refinement")
+          PY
+          git diff --exit-code
