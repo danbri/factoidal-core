@@ -460,15 +460,15 @@ fn browser_presentation_animates_html_and_svg_with_layout_fallback() -> Result<(
         let source = format!(
             "<style>body {{ margin:0 }} @keyframes motion {{ from {{ {from} }} to {{ {to} }} }} #box {{ animation:motion 1s linear forwards }}</style>{content}<a href='/next'>A normal link</a><script>console.log('started')</script>"
         );
-        let document = Document::internal(source, "https://example.test/animation".into());
+        let mut document = Document::internal(source, "https://example.test/animation".into());
         let viewport = Viewport::unscaled([480, 360]);
         let mut page = engine.session()?;
         let mut browser = navigation::Browser::open(&mut page, &document.url, Some(1))?;
         let mut json_page = engine.session()?;
         let mut json_browser = navigation::Browser::open(&mut json_page, &document.url, Some(1))?;
-        let start = start_document(&mut page, &document, 1, false, viewport)?
+        let start = start_document(&mut page, &mut document, 1, false, viewport)?
             .ok_or("animation fixture did not start")?;
-        let json_start = start_document(&mut json_page, &document, 1, false, viewport)?
+        let json_start = start_document(&mut json_page, &mut document, 1, false, viewport)?
             .ok_or("JSON animation fixture did not start")?;
         check_turn(&start)?;
         check_turn(&json_start)?;

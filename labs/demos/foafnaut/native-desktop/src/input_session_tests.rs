@@ -117,11 +117,11 @@ fn default_input_replays_first_press_release_and_text_after_presentation()
         "<script type=application/json>console.log('author code')</script><input id=target>",
     ] {
         let mut page = engine.session()?;
-        let document = input_document(target);
+        let mut document = input_document(target);
         let description = document.describe(&mut page, INPUT_SIZE)?;
         assert_eq!(description.scripts, 0, "{target}");
         assert!(!description.has_form, "{target}");
-        assert!(start_document(&mut page, &document, 0, false, viewport)?.is_none());
+        assert!(start_document(&mut page, &mut document, 0, false, viewport)?.is_none());
 
         let original = vec![
             pointer_event(2, 11),

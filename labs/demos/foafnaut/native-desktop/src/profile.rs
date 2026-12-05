@@ -529,6 +529,193 @@ mod tests {
         Ok(())
     }
 
+    fn runtime_setting_effect(page: &mut Session<'_>, command: &str) -> Result<Value> {
+        let route = page.call(
+            "",
+            &json!({"op":"shellRoute","nativeProfile":true,
+                "document":"foafnaut:settings","base":"https://example.test/",
+                "address":command}),
+            [1, 1],
+        )?;
+        route.get("preference").cloned().ok_or_else(|| {
+            format!("missing native preference effect for {command}: {route}").into()
+        })
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the engine with native runtime Settings"]
+    fn packaged_engine_restores_runtime_settings_before_the_first_page() -> Result<()> {
+        use crate::{Viewport, document::Document, engine::Engine, settings, start_document};
+
+        const SOURCE: &str =
+            "<script>console.log('settings-author-ran')</script><p>Restored settings page</p>";
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let profile = TemporaryProfile::create()?;
+        let store = &profile.0;
+        let unrelated;
+        {
+            let engine = Engine::open(Path::new(&library))?;
+            let mut page = engine.session()?;
+            store.visit(&mut page, "https://example.test/kept", "Kept history", "")?;
+            store.transact(
+                &mut page,
+                json!({"action":"bookmark",
+                "url":"https://example.test/bookmark","title":"Kept bookmark"}),
+            )?;
+            for request in [
+                json!({"action":"theme","argument":"arcade"}),
+                json!({"action":"textZoom","textZoom":215,"textZoomUnit":200}),
+                json!({"action":"search","argument":"https://www.mojeek.com/search?q={query}"}),
+                json!({"action":"encoding","argument":"windows-1252"}),
+            ] {
+                store.transact(&mut page, request)?;
+            }
+            unrelated = store.transact(&mut page, json!({"action":"read"}))?;
+            let (mut preferences, _) = settings::read_window(&mut page, Some(store));
+            let mut source = std::borrow::Cow::Borrowed("");
+            for (command, warning) in [(":scripts None", false), (":permit-audio on", true)] {
+                let effect = runtime_setting_effect(&mut page, command)?;
+                let notices = settings::apply(
+                    &mut page,
+                    Some(store),
+                    &mut preferences,
+                    &mut source,
+                    effect,
+                );
+                let diagnostics = notices["diagnostics"]
+                    .as_array()
+                    .ok_or("missing Settings diagnostics")?;
+                assert_eq!(!diagnostics.is_empty(), warning, "{command}");
+            }
+            assert_eq!(page.runtime_preferences().scripts, "none");
+            assert!(page.runtime_preferences().permit_audio);
+        }
+
+        // A new Engine has no in-memory choice from the old window. The actual
+        // restore path must install the saved choice before any page can start.
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let (mut preferences, zoom) = settings::read_window(&mut page, Some(store));
+        assert_eq!(preferences.theme, "arcade");
+        assert_eq!(
+            preferences.search,
+            "https://www.mojeek.com/search?q={query}"
+        );
+        assert_eq!(page.document_encoding().as_str(), "windows-1252");
+        let zoom = zoom.ok_or("missing preserved text zoom")?;
+        assert_eq!((zoom.percent, zoom.unit), (215, 200));
+        assert_eq!(page.runtime_preferences().scripts, "none");
+        assert!(page.runtime_preferences().permit_audio);
+        assert!(
+            !preferences.take_diagnostics()["diagnostics"]
+                .as_array()
+                .ok_or("missing restore warning")?
+                .is_empty()
+        );
+        assert_eq!(preferences.take_diagnostics()["diagnostics"], json!([]));
+
+        let restored = store.transact(&mut page, json!({"action":"read"}))?;
+        assert_eq!(unrelated["visits"], 1);
+        assert!(
+            unrelated["bookmarks"]
+                .as_array()
+                .is_some_and(|items| items.len() == 1)
+        );
+        for key in ["bookmarks", "visits"] {
+            assert_eq!(
+                restored[key], unrelated[key],
+                "{key} changed with a runtime setting"
+            );
+        }
+        let viewport = Viewport::unscaled([480, 320]);
+        let mut document = Document::embedded(SOURCE, "file:///restored-runtime-settings.html");
+        let details = document.describe(&mut page, viewport.size)?;
+        assert!(
+            details.scripts > 0,
+            "the fixture must contain an actual author source"
+        );
+        assert!(
+            start_document(
+                &mut page,
+                &mut document,
+                details.scripts,
+                details.has_form,
+                viewport
+            )?
+            .is_none()
+        );
+        let rendered = crate::frame_at(&mut page, &document, &json!([]), viewport.size)?;
+        assert!(
+            rendered["webRender"]["boxes"]
+                .as_array()
+                .is_some_and(|boxes| !boxes.is_empty()),
+            "declining scripts must retain the local document: {rendered}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the engine with native runtime Settings"]
+    fn packaged_engine_uses_the_same_runtime_settings_reducer_without_a_profile() -> Result<()> {
+        use crate::{engine::Engine, settings};
+
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let profile = TemporaryProfile::create()?;
+        profile
+            .0
+            .visit(&mut page, "https://example.test/persisted", "Untouched", "")?;
+        let saved = profile.0.read()?;
+        let (mut preferences, _) = settings::read_window(&mut page, None);
+        let mut source = std::borrow::Cow::Borrowed("");
+        assert_eq!(page.runtime_preferences().scripts, "bubblepop");
+        assert!(!page.runtime_preferences().permit_audio);
+        for (command, scripts, permit, warning) in [
+            (":theme arcade", "bubblepop", false, false),
+            (":scripts QuickJS-NG", "quickjs", false, false),
+            (":permit-audio toggle", "quickjs", true, true),
+            (":permit-audio on", "quickjs", true, false),
+            (":permit-audio toggle", "quickjs", false, false),
+            (":scripts BubblePopJS", "bubblepop", false, false),
+        ] {
+            let effect = runtime_setting_effect(&mut page, command)?;
+            let notices = settings::apply(&mut page, None, &mut preferences, &mut source, effect);
+            assert_eq!(page.runtime_preferences().scripts, scripts, "{command}");
+            assert_eq!(page.runtime_preferences().permit_audio, permit, "{command}");
+            assert_eq!(
+                preferences.theme, "arcade",
+                "unrelated memory-only theme was lost"
+            );
+            let diagnostics = notices["diagnostics"]
+                .as_array()
+                .ok_or("missing memory-only diagnostics")?;
+            assert_eq!(!diagnostics.is_empty(), warning, "{command}");
+            assert_eq!(
+                profile.0.read()?,
+                saved,
+                "memory-only mutation wrote the saved profile"
+            );
+        }
+        assert!(source.contains("foafnaut:scripts/bubblepop"));
+        assert!(!source.contains("href=\"foafnaut:history\""));
+        let before = page.runtime_preferences();
+        settings::apply(
+            &mut page,
+            None,
+            &mut preferences,
+            &mut source,
+            json!({"action":"scripts","argument":"unknown-engine"}),
+        );
+        assert_eq!(
+            page.runtime_preferences(),
+            before,
+            "an invalid choice changed host preferences"
+        );
+        assert_eq!(profile.0.read()?, saved);
+        Ok(())
+    }
+
     #[test]
     fn profile_lock_serializes_the_read_and_atomic_replace() -> Result<()> {
         let profile = TemporaryProfile::create()?;

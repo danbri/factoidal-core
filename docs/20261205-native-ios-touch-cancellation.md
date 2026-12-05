@@ -109,7 +109,16 @@ on `7e68e95d007e2657ca1a0a3064f66d52a03eb80b` found an existing unused
 `NSNotification *note` parameter in the memory-warning observer. The new
 warning gate correctly failed before the iOS Rust checks could run. This
 follow-up explicitly discards that unused parameter with `(void)note`; it
-keeps `-Werror` and the observer's behaviour. The corrected SDK run is pending.
+keeps `-Werror` and the observer's behaviour.
+
+The corrected [platform CI run](https://github.com/danbri/factoidal-core/actions/runs/47560768595)
+on `30cb8c247e5806a57e1acdc912aa7950f6399cfc` passed. Its
+[Apple mobile job](https://github.com/danbri/factoidal-core/actions/runs/47560768595/job/145801261585)
+executed the UIKit syntax checks against both device and Simulator SDKs and
+then passed both Rust host/shared-renderer target checks. Ubuntu/macOS Rust
+jobs and Android shared-core/renderer target checks also passed. These are
+compiler and ordinary-test receipts, with no app link, installation or
+UIKit callback execution.
 
 The engine regression likewise does not execute UIKit callbacks. Touch
 identity, weak-reference lifetime and callback ownership remain

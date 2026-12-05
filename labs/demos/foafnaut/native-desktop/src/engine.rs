@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 
 use crate::profile::{CookieProfile, ProfileStore};
 pub use bubblepop_native_core::DeviceLimits;
+use bubblepop_native_core::runtime::RuntimePreferences;
 use bubblepop_native_core::{Session as NativeSession, SessionApi};
 
 impl bubblepop_native_renderer::RenderEngine for Engine {
@@ -117,6 +118,7 @@ pub struct Engine {
     http_cookies: RefCell<Option<String>>,
     cookie_profile: RefCell<Option<CookieProfile>>,
     document_encoding: RefCell<String>,
+    runtime_preferences: RefCell<RuntimePreferences>,
     system_locale: RefCell<String>,
 }
 
@@ -161,6 +163,7 @@ impl Engine {
                 http_cookies: RefCell::new(None),
                 cookie_profile: RefCell::new(None),
                 document_encoding: RefCell::new(String::new()),
+                runtime_preferences: RefCell::new(RuntimePreferences::default()),
                 system_locale: RefCell::new(
                     ["LC_ALL", "LC_MESSAGES", "LANG"]
                         .into_iter()
@@ -298,6 +301,15 @@ impl Session<'_> {
 
     pub(crate) fn document_encoding(&self) -> std::cell::Ref<'_, String> {
         self.engine.document_encoding.borrow()
+    }
+
+    /// Copy the current browser preferences before an engine call or resource wait.
+    pub(crate) fn runtime_preferences(&self) -> RuntimePreferences {
+        self.engine.runtime_preferences.borrow().clone()
+    }
+
+    pub(crate) fn set_runtime_preferences(&self, preferences: RuntimePreferences) {
+        self.engine.runtime_preferences.replace(preferences);
     }
 
     pub(crate) fn system_locale(&self) -> std::cell::Ref<'_, String> {

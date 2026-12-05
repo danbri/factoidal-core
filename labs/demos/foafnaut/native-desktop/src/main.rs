@@ -5,6 +5,7 @@ mod download;
 mod engine;
 mod favicon;
 use bubblepop_native_core::frame_packet;
+use bubblepop_native_core::runtime::{DocumentStartup, plan_for_start};
 #[cfg(test)]
 mod frame_tests;
 mod gpu;
@@ -112,7 +113,7 @@ fn start_fixture(
 ) -> Result<Value, Box<dyn Error>> {
     let turn = start_document(
         page,
-        &Document::embedded(html, URL),
+        &mut Document::embedded(html, URL),
         1,
         false,
         Viewport::unscaled(size),
@@ -122,38 +123,32 @@ fn start_fixture(
     Ok(turn)
 }
 
-fn script_plan_request(scripts: u64, has_form: bool) -> Value {
-    let mut request = json!({"op":"scriptPlan","setting":"","scripts":scripts,"host":"native"});
-    if has_form {
-        request["formInput"] = json!(true);
-    }
-    request
-}
-
 fn start_document(
     page: &mut Session<'_>,
-    document: &Document,
+    document: &mut Document,
     scripts: u64,
     has_form: bool,
     viewport: Viewport,
 ) -> Result<Option<Value>, Box<dyn Error>> {
-    let requested;
-    let plan = if let Some(plan) = document.startup_plan() {
-        plan
-    } else {
-        requested = page.call("", &script_plan_request(scripts, has_form), viewport.size)?;
-        &requested
-    };
-    if !plan["run"]
-        .as_bool()
-        .ok_or("the engine returned no script decision")?
-    {
+    let preferences = page.runtime_preferences();
+    let plan = plan_for_start(
+        page,
+        &preferences,
+        document.startup_plan(),
+        scripts,
+        has_form,
+        viewport.size,
+    )?;
+    let run = plan.run;
+    let engine = json!(&plan.engine);
+    document.set_startup(DocumentStartup { preferences, plan });
+    // The chosen render map can introduce the engine's notice and its glyphs.
+    // Prepare fonts against that layout before the first session/frame.
+    page.font_plan = None;
+    if !run {
         return start_document_runtime_session(page, document, viewport);
     }
-    if plan["engine"] != "bubblepop" {
-        return Err(format!("unexpected fresh page-script setting: {plan}").into());
-    }
-    start_document_session(page, document, &plan["engine"], false, viewport).map(Some)
+    start_document_session(page, document, &engine, false, viewport).map(Some)
 }
 
 fn start_default_input_session(
@@ -218,6 +213,9 @@ fn start_document_session(
         "op":"scriptSession","action":"start","url":document.url,"resources":document.scripts,
         "engine":engine,"tabTitleHint":true
     });
+    // Every newly created session uses the current sound permission. This does
+    // not change the chosen author plan/marker of an already committed page.
+    page.runtime_preferences().apply_start(&mut start)?;
     if input_only {
         start["inputOnly"] = json!(true);
     }
@@ -506,7 +504,7 @@ link.addEventListener("click", event => {
     let mut page = engine.session()?;
     let start = start_document(
         &mut page,
-        &Document::embedded(HTML, URL),
+        &mut Document::embedded(HTML, URL),
         1,
         false,
         Viewport::unscaled(SIZE),
@@ -1578,10 +1576,10 @@ fn begin_navigation<'a>(
         .map(|_| (committed.to_owned(), title.to_owned()));
     let profile = destination.page.as_ref().and(profile).cloned();
     let preferences = match destination.page.as_deref() {
-        Some("settings" | "search") => Some(settings::Preferences {
-            theme: browser.theme.clone(),
-            search: browser.search_provider.clone(),
-        }),
+        Some("settings" | "search") => Some(settings::Preferences::for_shell(
+            browser.theme.clone(),
+            browser.search_provider.clone(),
+        )),
         _ => None,
     };
     Ok(PendingPage {
@@ -1730,12 +1728,12 @@ impl<'a> Tab<'a> {
     fn new(
         engine: &'a Engine,
         mut page: Session<'a>,
-        document: Document,
+        mut document: Document,
         known_scripts: Option<u64>,
         chrome: bool,
         viewport: Viewport,
     ) -> Result<Self, Box<dyn Error>> {
-        let browser = (chrome || document.remote)
+        let mut browser = (chrome || document.remote)
             .then(|| {
                 navigation::Browser::open(
                     &mut page,
@@ -1758,7 +1756,7 @@ impl<'a> Tab<'a> {
         })?;
         let initial = start_document(
             &mut page,
-            &document,
+            &mut document,
             details.scripts,
             details.has_form,
             Viewport {
@@ -1769,7 +1767,21 @@ impl<'a> Tab<'a> {
         if let Some(turn) = &initial {
             update_script_title(&mut details.tab_title, turn);
         }
+        if let Some(browser) = &mut browser {
+            browser.script_marker = document.script_marker().to_owned();
+        }
         let mut console = console::Console::default();
+        if chrome {
+            console.record(
+                engine,
+                &mut page,
+                console::Context {
+                    url: &document.url,
+                    title: &details.tab_title,
+                },
+                &document.startup_diagnostics(),
+            )?;
+        }
         if chrome && let Some(turn) = &initial {
             console.record(
                 engine,
@@ -2054,7 +2066,11 @@ fn apply_tab_intent<'a>(
                 }
             }
             if let TabChange::Reopen { index, .. } = tab.change {
-                let archived = closed.remove(index);
+                let mut archived = closed.remove(index);
+                // History belongs to the archived browser, but its old script
+                // session was closed. Until reload commits, describe the fresh
+                // blank document that actually owns this new session.
+                archived.browser.script_marker = open.document.script_marker().to_owned();
                 open.browser = Some(archived.browser);
                 open.title = archived.title;
             }
@@ -2229,6 +2245,17 @@ fn show_document<'a>(
         viewport,
     )?];
     let start = &mut tabs[active];
+    if chrome {
+        start.console.record(
+            engine,
+            &mut start.page,
+            console::Context {
+                url: &start.document.url,
+                title: &start.title,
+            },
+            &preferences.take_diagnostics(),
+        )?;
+    }
     if start.document.remote
         && let Some(store) = &profile
     {
@@ -2913,13 +2940,22 @@ fn show_document<'a>(
                         continue;
                     }
                     if let Some(effect) = outcome.preference {
-                        settings::apply(
+                        let diagnostics = settings::apply(
                             page,
                             profile.as_ref(),
                             &mut preferences,
                             &mut document.html,
                             effect,
                         );
+                        console.record(
+                            engine,
+                            page,
+                            console::Context {
+                                url: &document.url,
+                                title,
+                            },
+                            &diagnostics,
+                        )?;
                         dirty = true;
                         break;
                     }
@@ -3026,13 +3062,22 @@ fn show_document<'a>(
                             }
                         }
                         Some(navigation::LinkAction::Preference(effect)) if chrome => {
-                            settings::apply(
+                            let diagnostics = settings::apply(
                                 page,
                                 profile.as_ref(),
                                 &mut preferences,
                                 &mut document.html,
                                 effect,
                             );
+                            console.record(
+                                engine,
+                                page,
+                                console::Context {
+                                    url: &document.url,
+                                    title,
+                                },
+                                &diagnostics,
+                            )?;
                             dirty = true;
                             break;
                         }
@@ -3308,13 +3353,22 @@ fn show_document<'a>(
                 }
                 Some(navigation::LinkAction::Tab(intent)) => tab_intent = Some(intent),
                 Some(navigation::LinkAction::Preference(effect)) if chrome => {
-                    settings::apply(
+                    let diagnostics = settings::apply(
                         page,
                         profile.as_ref(),
                         &mut preferences,
                         &mut document.html,
                         effect,
                     );
+                    console.record(
+                        engine,
+                        page,
+                        console::Context {
+                            url: &document.url,
+                            title,
+                        },
+                        &diagnostics,
+                    )?;
                     dirty = true;
                 }
                 Some(navigation::LinkAction::Console) if chrome => {
@@ -3396,7 +3450,7 @@ fn show_document<'a>(
                 };
                 let scripting = start_document(
                     &mut next.session,
-                    &next.document,
+                    &mut next.document,
                     details.scripts,
                     details.has_form,
                     viewport,
@@ -3405,6 +3459,17 @@ fn show_document<'a>(
                     update_script_title(&mut details.tab_title, turn);
                 }
                 let mut next_console = console::Console::default();
+                if chrome {
+                    next_console.record(
+                        engine,
+                        &mut next.session,
+                        console::Context {
+                            url: &next.document.url,
+                            title: &details.tab_title,
+                        },
+                        &next.document.startup_diagnostics(),
+                    )?;
+                }
                 if chrome && let Some(turn) = &scripting {
                     next_console.record(
                         engine,
@@ -3437,6 +3502,7 @@ fn show_document<'a>(
                     }
                     let new_visit = next.destination.history.is_none() && next.document.remote;
                     browser.committed(&mut next.session, &next.document.url, next.destination)?;
+                    browser.script_marker = next.document.script_marker().to_owned();
                     browser.rendered_scroll(restore_scroll);
                     if new_visit && let Some(store) = &profile {
                         record_profile_visit(
@@ -3620,7 +3686,7 @@ fn load_initial_url(
 fn show_or_check<'a>(
     engine: &'a Engine,
     mut page: Session<'a>,
-    document: Document,
+    mut document: Document,
     window: Option<&Path>,
     chrome: bool,
 ) -> Result<(), Box<dyn Error>> {
@@ -3630,7 +3696,7 @@ fn show_or_check<'a>(
     let description = document.describe(&mut page, SIZE)?;
     let mut first = start_document(
         &mut page,
-        &document,
+        &mut document,
         description.scripts,
         description.has_form,
         Viewport::unscaled(SIZE),
@@ -5320,8 +5386,8 @@ for(const k of ['keydown','keyup'])
 </script>"#;
         let engine = Engine::open(Path::new(&std::env::var("FOAFNAUT_TEST_ENGINE")?))?;
         let mut page = engine.session()?;
-        let document = Document::embedded(KEYS, URL);
-        let initial = start_document(&mut page, &document, 1, false, Viewport::unscaled(SIZE))?
+        let mut document = Document::embedded(KEYS, URL);
+        let initial = start_document(&mut page, &mut document, 1, false, Viewport::unscaled(SIZE))?
             .ok_or("missing script fixture session")?;
         let session = &initial["session"];
         let (down, up, w) = if cfg!(target_os = "macos") {
@@ -5382,8 +5448,8 @@ throw new Error('startup fixture');
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let engine = Engine::open(Path::new(&library))?;
         let mut page = engine.session()?;
-        let document = Document::embedded(THROWING_PAGE, URL);
-        let initial = start_document(&mut page, &document, 1, false, Viewport::unscaled(SIZE))?
+        let mut document = Document::embedded(THROWING_PAGE, URL);
+        let initial = start_document(&mut page, &mut document, 1, false, Viewport::unscaled(SIZE))?
             .expect("fixture is scripted");
         let has_diagnostic = |turn: &Value, field: &str, message: &str| {
             turn[field]
@@ -5496,7 +5562,7 @@ throw new Error('startup fixture');
         let engine = Engine::open(Path::new(&library))?;
         let mut page = engine.session()?;
         let viewport = Viewport::unscaled(SIZE);
-        let document = Document::embedded(
+        let mut document = Document::embedded(
             "<!doctype html><style>body{margin:0}input{width:160px;height:28px}button{width:160px;height:28px}</style><form method=get action='https://example.test/result'><input name=q><button>Go</button></form>",
             URL,
         );
@@ -5508,7 +5574,7 @@ throw new Error('startup fixture');
             URL,
         );
         assert!(!empty.describe(&mut page, SIZE)?.has_form);
-        let first = start_document(&mut page, &document, 0, true, viewport)?
+        let first = start_document(&mut page, &mut document, 0, true, viewport)?
             .ok_or("scriptless form has no input session")?;
         assert!(first["nextWake"].is_null());
         let session = &first["session"];
@@ -5622,10 +5688,7 @@ throw new Error('startup fixture');
         let html = settings::source(
             &mut page,
             true,
-            &settings::Preferences {
-                theme: resumed["shell"]["theme"].clone(),
-                ..settings::Preferences::default()
-            },
+            &settings::Preferences::for_shell(resumed["shell"]["theme"].clone(), String::new()),
         )?;
         assert!(html.contains("<strong aria-current=\"true\">Dark</strong>"));
         assert!(html.contains("href=\"foafnaut:theme/classic\""));

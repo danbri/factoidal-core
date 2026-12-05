@@ -43,8 +43,12 @@ with browser chrome. The first matching engine built successfully, but its
 browser suite reported 72 passes and three failures: SVG documents did not
 receive the shared CSS cascade, and the JSON scene writer lost negative zero
 in two exact binary comparisons. The source now repairs those boundaries;
-the next matching-engine run must establish the result without relaxing the
-comparisons. A separate UIKit adapter fix carries touch cancellation through
+the matching engine now passes the preceding three failures with exact
+comparisons retained. The first expanded suite passed 75/77; correcting two
+new SVG fixture assumptions produced a separate 2/2 URL/file pass, including
+painted-shape hits and animation reuse. Five isolated paired measurements
+show lower binary layout decoding costs on long HTML, together with a measured
+static-page startup cost that still needs reduction. A separate UIKit adapter fix carries touch cancellation through
 the existing engine cancellation action; its engine replay passed 20 checks.
 Implementation boundaries, results and remaining work are recorded in
 [the common browser record](../20261205-native-browser-core.md),
@@ -53,9 +57,13 @@ Implementation boundaries, results and remaining work are recorded in
 [the binary-layout record](../20261205-native-browser-layout-sections.md).
 The [iOS cancellation record](../20261205-native-ios-touch-cancellation.md)
 distinguishes the behavioural engine test, Apple SDK compilation and installed
-callback acceptance. Missing scripting and sound Settings transport is the
-next ordinary browser UX implementation; the remaining acceptance register
-still includes platform wiring and device evidence.
+callback acceptance. The next source checkpoint adds
+[scripting and sound Settings](../20261205-native-runtime-settings.md), with
+Lean choice/authority/refusal policy, portable Rust runtime transport, actual
+profile and memory adapters, and document-owned startup status. Its Lean
+preflight and Rust compiler/data tests pass; matching-engine execution is
+pending. The remaining acceptance register still includes the wider
+scripting-disabled interaction policy, platform wiring and device evidence.
 
 Check shared-machine coordination before builds; do not duplicate another
 worker's changes. The current source work uses an isolated Linux checkout.

@@ -578,10 +578,24 @@ SDK syntax check failed on an existing unused Objective-C notification block
 parameter (`note`, `BubblePopView.m:558`) with warnings denied. The following
 iOS Rust target checks were therefore skipped in that run. Their earlier
 successful receipts above remain attached to their earlier commits. The scoped
-one-line source correction has been applied for the follow-up candidate; its
-CI result is pending and the SDK warning gate is unchanged.
+one-line source correction was applied for the follow-up candidate; the SDK
+warning gate is unchanged.
+
+The follow-up [platform run](https://github.com/danbri/factoidal-core/actions/runs/47560768595)
+on `30cb8c247e5806a57e1acdc912aa7950f6399cfc` subsequently passed all three
+jobs. The Apple mobile job executed both UIKit SDK syntax checks and the
+device/Simulator Rust checks. Linux and macOS checks passed, including the
+Android shared-crate target checks on Linux. This resolves the compiler
+warning failure; it does not establish installed touch behaviour.
 
 ## Remaining reconciliation work
+
+The next source checkpoint adds [script and sound Settings](20261205-native-runtime-settings.md):
+one Lean preference reducer, portable typed runtime plans, profile/memory
+restore, pending-plan invalidation and per-document markers. Its bounded Lean
+preflight and Rust checks pass; matching-engine execution is pending. The
+broader interactive scripting-disabled policy and platform adapters remain
+separate obligations.
 
 1. **Complete page/chrome composition.** `WebDocument.compositeLayersFrame`
    currently receives the page scene. A native link-frame request forces a
@@ -590,22 +604,24 @@ CI result is pending and the SDK warning gate is unchanged.
    would lose browser behaviour. Extend the Lean composition contract to
    retain page, chrome and overlays together, then compare pictures and hit
    regions through navigation, resize, scrolling, selection and Find.
-2. **Validate the browser layout transport.** The combined source enables binary
-   boxes/glyph-run sections for frames with chrome. Complete its matching-engine
-   differential and long-text measurements, then include it in installed browser
-   checks. Source compilation alone is not evidence of lower frame time.
+2. **Validate layout transport on installed browsers.** The binary layout
+   differential and five isolated long-text measurements now pass on the
+   matching Linux engine. Include the same contract in installed browser
+   checks. Host decoding measurements do not establish displayed frame time.
 3. **Finish host orchestration convergence.** Move reusable tab/document/effect
    coordination behind the shared core while platform adapters retain windows,
    touch/IME, file grants, accessibility and lifecycle. Continue the entire
    [48-case acceptance register](20261201-foafnaut-parity-acceptance.md), using
    its historical TypeScript paths and fixtures. Source presence does not
    change an installed verification status.
-4. **Validate CSS startup and complete general scripting-off policy.** Standalone
+4. **Complete CSS lifecycle and general scripting-off policy.** Standalone
    editing has a Lean-admitted lazy session and matching-engine regressions.
    CSS startup now has a decision using completed stylesheets and the current
-   page viewport; its linked-engine tests are next. The strict input-only mode
+   page viewport; its six linked-engine cases pass, including actual URL and
+   selected-file SVG at both scales. Reduce the measured static-startup cost
+   through Lean-owned retained decisions. The strict input-only mode
    deliberately refuses author code and frame owners, so it does not yet implement
-   general browsing with scripting disabled. Hover/state changes that introduce
+   general interactive browsing with scripting disabled. Hover/state changes that introduce
    the first animation also need a runtime lifecycle decision.
 5. **Installed platform and performance checks.** Use the existing browsers
    on iPhone, iPad and macOS, and the common Linux path; add the Android surface,

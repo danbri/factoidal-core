@@ -1,3 +1,4 @@
+import WebRuntimeSettings
 import L4Factoidal.JSON.Parser
 import L4Factoidal.JSON.Serialize
 import L4Factoidal.WHATWG.Encoding.Sniff
@@ -385,6 +386,28 @@ structure Settings where
   modified : Nat := 0
   deriving BEq, Repr
 
+/-- Change only the runtime choices of a settings value. Other fields, including
+its timestamp, are supplied by the existing stateSettings transaction. -/
+def Settings.runtimeEdit (settings : Settings) (scripts : Option String)
+    (permitAudio : Option Bool) : Settings :=
+  { settings with
+    scripts := scripts.getD settings.scripts
+    permitAudio := permitAudio.getD settings.permitAudio }
+
+/-- Kind: preservation.
+Says: a runtime-choice edit changes no other Settings field; putting the old two
+runtime fields back recovers the entire original value.
+Does not say: that a native profile write is atomic, or that it preserves unknown
+JSON-LD properties outside the Settings schema. -/
+theorem Settings.runtimeEdit_preserves (settings : Settings) (scripts : Option String)
+    (permitAudio : Option Bool) :
+    { (settings.runtimeEdit scripts permitAudio) with
+      scripts := settings.scripts, permitAudio := settings.permitAudio } = settings := by
+  cases settings
+  rfl
+
+#print axioms Settings.runtimeEdit_preserves
+
 /-- A search setting as stored: printable ASCII, at most 512 characters, else "". The engine
 reads it again with `WebRoute.searchSetting` before any use. -/
 def searchStored (v : String) : String :=
@@ -408,7 +431,7 @@ def Settings.ofDoc (j : Json) : Settings :=
     classicUI := (match j.field? "foafnaut:classicUI" with | some (.bool b) => b | _ => true),
     scripts := str j "foafnaut:scripts",
     liberal := j.field? "foafnaut:liberal" != some (.bool false), encoding := str j "foafnaut:defaultEncoding",
-    permitAudio := j.field? "foafnaut:permitAudio" == some (.bool true),
+    permitAudio := WebRuntimeSettings.permitAudioIn j "foafnaut:permitAudio",
     search := searchStored (str j "foafnaut:searchEngine"),
     fonts := strings j "foafnaut:font", fallback := strings j "foafnaut:fontFallback",
     remotePod := str j "foafnaut:remotePod", modified := (millisOf (str j "dateModified")).getD 0 }
@@ -713,11 +736,9 @@ def op (name : String) (request : Json) : Except String (Option String) := do
         (some (natField request "textZoomUnit")).filter (· > 0)
         else old.textZoomUnit,
       classicUI := (match request.field? "classicUI" with | some (.bool b) => b | _ => old.classicUI),
-      scripts := (match request.field? "scripts" with
-        | some (.string v) => if v.isEmpty || ["bubblepop", "quickjs", "none"].contains v then v else old.scripts
-        | _ => old.scripts),
+      scripts := old.scripts,
       liberal := (match request.field? "liberal" with | some (.bool b) => b | _ => old.liberal),
-      permitAudio := (match request.field? "permitAudio" with | some (.bool b) => b | _ => old.permitAudio),
+      permitAudio := old.permitAudio,
       encoding := (match request.field? "encoding" with
         | some (.string v) => encodingSetting v
         | _ => old.encoding),
@@ -725,6 +746,13 @@ def op (name : String) (request : Json) : Except String (Option String) := do
         | some (.string v) => searchStored v
         | _ => old.search),
       fonts := fonts, fallback := fallback, remotePod := str request "remotePod" old.remotePod, modified := now }
+    let scripts := match request.field? "scripts" with
+      | some (.string value) => if value.isEmpty then some "" else WebRuntimeSettings.setting? value
+      | _ => none
+    let audio := match request.field? "permitAudio" with
+      | some (.bool value) => some value
+      | _ => none
+    let s := s.runtimeEdit scripts audio
     return some (write base settingsPath s.doc.toString)
   if name == "stateSession" then
     let tabs := match request.field? "tabs" with
@@ -888,6 +916,12 @@ private def runProfileOp (name : String) (request : Json) : Except String Json :
   let some result := parse answer | throw "browser profile operation returned invalid JSON"
   return result
 
+/-- Canonical runtime values accompany every native settings read/write. Hosts
+need no independent default, alias or permission parser. -/
+def desktopRuntimeFields (settings : Settings) : List (String × Json) :=
+  [("scripts",.string (WebRuntimeSettings.storedScriptSetting settings.scripts)),
+    ("permitAudio",.bool settings.permitAudio)]
+
 /-- A whole profile transaction, using the existing WebState operations and
 the original JSON-LD bodies. Reads and skipped visits give no new snapshot. -/
 def profileTransaction (request : Json) : Except String String := do
@@ -903,7 +937,9 @@ def profileTransaction (request : Json) : Except String String := do
       [("textZoom", num settings.textZoom), ("textZoomUnit", num unit)]
     let search := if settings.search.isEmpty then [] else [("search", .string settings.search)]
     let encoding := if settings.encoding.isEmpty then [] else [("encoding", .string (encodingSetting settings.encoding))]
-    return (Json.object (themeShell ((themeChoice settings.theme).getD "next") :: (zoom ++ search ++ encoding))).toString
+    return (Json.object (themeShell ((themeChoice settings.theme).getD "next") ::
+      (zoom ++ search ++ encoding ++ desktopRuntimeFields settings ++
+        [("diagnostics",WebRuntimeSettings.audioDiagnostics settings.permitAudio true)]))).toString
   if action == "show" then return (← pageAnswer resources).toString
   if action == "read" then
     return (← runProfileOp "stateRead" (.object [("resources", profileResources resources)])).toString
@@ -916,8 +952,20 @@ def profileTransaction (request : Json) : Except String String := do
     [("search", .string (searchStored (str request "argument")))] else []
   let encoding := if action == "encoding" then
     [("encoding", .string (encodingSetting (str request "argument")))] else []
+  let scripts ← if action == "scripts" then do
+    let some (.string argument) := request.field? "argument" | throw "page script engine choice required"
+    let some choice := WebRuntimeSettings.setting? argument | throw "unknown page script engine"
+    pure [("scripts", Json.string choice)]
+    else pure []
+  let audio ← if action == "permitAudio" then do
+    let some (.string argument) := request.field? "argument" | throw "sound permission choice required"
+    let some choice := WebRuntimeSettings.chooseAudio (storedSettings resources).permitAudio argument |
+      throw "sound permission must be on, off or toggle"
+    pure [("permitAudio", Json.bool choice)]
+    else pure []
   let stateAction ←
-    if theme.isSome || action == "textZoom" || action == "search" || action == "encoding" then pure "stateSettings"
+    if theme.isSome || action == "textZoom" || action == "search" || action == "encoding" ||
+        action == "scripts" || action == "permitAudio" then pure "stateSettings"
     else if action == "visit" then pure "stateVisit"
     else if action == "bookmark" then pure "stateBookmark"
     else if action == "unbookmark" then pure "stateUnbookmark"
@@ -927,7 +975,7 @@ def profileTransaction (request : Json) : Except String String := do
     ("from", .string (str request "from")), ("now", num (natField request "now"))] ++
     (if tags.isEmpty then [] else [("tags", .array (tags.map .string))]) ++
     (theme.toList.map fun choice => ("theme", .string choice)) ++
-    search ++ encoding ++
+    search ++ encoding ++ scripts ++ audio ++
     (if action == "textZoom" then
       [("textZoom", num (natField request "textZoom")), ("textZoomUnit", num (natField request "textZoomUnit"))] else [])
   let plan ← runProfileOp stateAction (.object fields)
@@ -944,8 +992,14 @@ def profileTransaction (request : Json) : Except String String := do
   let response ← if page.isEmpty then pure [] else do
     let .object response ← pageAnswer next | throw "browser profile page returned no document"
     pure response
+  let runtime := if stateAction == "stateSettings" then
+    let before := storedSettings resources
+    let after := storedSettings next
+    desktopRuntimeFields after ++ [("diagnostics",
+      WebRuntimeSettings.audioDiagnostics (!before.permitAudio && after.permitAudio))]
+    else []
   return (Json.object (("snapshot", .string snapshot) ::
-    (theme.toList.map themeShell ++ search ++ encoding ++ response))).toString
+    (theme.toList.map themeShell ++ search ++ encoding ++ runtime ++ response))).toString
 
 #guard let saved := profileTransaction (.object [("action",.string "visit"),
     ("url",.string "https://example.test/steel"),("title",.string "Steel Archive"),("now",num 4000)])
@@ -990,7 +1044,8 @@ def profileTransaction (request : Json) : Except String String := do
   match write.toOption >>= parse >>= (·.field? "snapshot") with
   | some (.string saved) =>
     (profileTransaction (.object [("action", .string "desktopSettingsRead"), ("snapshot", .string saved)])).toOption ==
-      some (Json.object [themeShell "arcade", ("textZoom", num 265), ("textZoomUnit", num 200)]).toString &&
+      some (Json.object [themeShell "arcade", ("textZoom", num 265), ("textZoomUnit", num 200),
+        ("scripts",.string "quickjs"),("permitAudio",.bool false),("diagnostics",.array [])]).toString &&
     ((readProfile saved).toOption.bind (·.lookup settingsPath) >>= parse).map
       (fun json => let next := Settings.ofDoc json; (next.theme, next.scripts)) == some ("arcade", "quickjs")
   | _ => false

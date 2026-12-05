@@ -33,7 +33,7 @@ fn assert_scriptless(
 
 /// Drive the same engine wake and sampled-frame contracts as the host. Cadence
 /// matters: a single jump coalesces callbacks for layout-affecting animations.
-fn assert_runtime_motion(tab: &mut Tab<'_>, label: &str) -> Result<()> {
+pub(super) fn assert_runtime_motion(tab: &mut Tab<'_>, label: &str) -> Result<()> {
     let page_size = tab
         .browser
         .as_ref()
@@ -299,6 +299,25 @@ fn svg_url_document(
     page: &mut Session<'_>,
     viewport: Viewport,
 ) -> Result<Document> {
+    url_document(
+        engine,
+        page,
+        viewport,
+        "/css-only.svg",
+        "image/svg+xml",
+        STANDALONE_SVG,
+    )
+}
+
+/// Exercise the production URL loader against one bounded loopback response.
+pub(super) fn url_document(
+    engine: &Engine,
+    page: &mut Session<'_>,
+    viewport: Viewport,
+    path: &'static str,
+    content_type: &'static str,
+    source: &'static str,
+) -> Result<Document> {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
 
@@ -314,7 +333,7 @@ fn svg_url_document(
                     if Instant::now() >= deadline {
                         return Err(std::io::Error::new(
                             std::io::ErrorKind::TimedOut,
-                            "SVG fixture received no request",
+                            "document fixture received no request",
                         ));
                     }
                     std::thread::sleep(Duration::from_millis(2));
@@ -327,7 +346,7 @@ fn svg_url_document(
         let mut wire = BufReader::new(socket);
         let mut line = String::new();
         wire.read_line(&mut line)?;
-        assert_eq!(line, "GET /css-only.svg HTTP/1.1\r\n");
+        assert_eq!(line, format!("GET {path} HTTP/1.1\r\n"));
         loop {
             line.clear();
             if wire.read_line(&mut line)? == 0 || line == "\r\n" {
@@ -336,13 +355,13 @@ fn svg_url_document(
         }
         write!(
             wire.get_mut(),
-            "HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            STANDALONE_SVG.len(),
-            STANDALONE_SVG,
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            source.len(),
+            source,
         )?;
         wire.get_mut().flush()
     });
-    let url = format!("http://{address}/css-only.svg");
+    let url = format!("http://{address}{path}");
     let result = pollster::block_on(Document::navigate(
         engine,
         page,
@@ -356,12 +375,12 @@ fn svg_url_document(
         Some((viewport, 1)),
         false,
     ));
-    server.join().expect("SVG fixture server panicked")?;
+    server.join().expect("document fixture server panicked")?;
     let Navigation::Page(document) = result? else {
-        return Err("SVG URL became a download".into());
+        return Err("document URL became a download".into());
     };
     assert!(document.remote);
-    assert!(document.url.ends_with("/css-only.svg"));
+    assert_eq!(document.url, url);
     Ok(document)
 }
 
@@ -468,7 +487,7 @@ fn css_runtime_waits_for_final_linked_and_imported_styles_at_two_x() -> Result<(
         let mut page = engine.session()?;
         assert_scriptless(&mut page, &document, viewport)?;
         assert!(
-            start_document(&mut page, &document, 0, false, viewport)?.is_none(),
+            start_document(&mut page, &mut document, 0, false, viewport)?.is_none(),
             "a missing sheet must not be treated as an installed animation"
         );
         pollster::block_on(document.load_external(&mut page, false, None))?;
@@ -550,10 +569,10 @@ fn css_runtime_keeps_static_unknown_and_transition_only_documents_session_free()
         "<style>@keyframes motion{to{opacity:0.5}}#absent{animation:motion 1s linear infinite}</style><p>Unmatched selector</p>",
     ] {
         let mut page = engine.session()?;
-        let document = Document::embedded(source, "https://example.test/static-css");
+        let mut document = Document::embedded(source, "https://example.test/static-css");
         assert_scriptless(&mut page, &document, viewport)?;
         assert!(
-            start_document(&mut page, &document, 0, false, viewport)?.is_none(),
+            start_document(&mut page, &mut document, 0, false, viewport)?.is_none(),
             "{source}"
         );
     }
@@ -569,19 +588,17 @@ fn legacy_no_session_plan(
     description: &Description,
     viewport: Viewport,
 ) -> Result<()> {
-    let requested;
-    let plan = if let Some(plan) = document.startup_plan() {
-        plan
-    } else {
-        requested = page.call(
-            "",
-            &crate::script_plan_request(description.scripts, description.has_form),
-            viewport.size,
-        )?;
-        &requested
-    };
-    assert_eq!(
-        plan["run"], false,
+    let preferences = page.runtime_preferences();
+    let plan = crate::plan_for_start(
+        page,
+        &preferences,
+        document.startup_plan(),
+        description.scripts,
+        description.has_form,
+        viewport.size,
+    )?;
+    assert!(
+        !plan.run,
         "the cost fixture must take the no-session branch"
     );
     Ok(())
@@ -589,7 +606,7 @@ fn legacy_no_session_plan(
 
 fn decision_sample(
     page: &mut Session<'_>,
-    document: &Document,
+    document: &mut Document,
     description: &Description,
     viewport: Viewport,
     include_runtime_plan: bool,
@@ -667,19 +684,23 @@ fn css_runtime_measure_static_startup_decision_cost() -> Result<()> {
                     &json!({"op":"inspect","url":document.url}),
                     viewport.size,
                 )?;
-                let mut request =
-                    crate::script_plan_request(description.scripts, description.has_form);
+                let mut request = page
+                    .runtime_preferences()
+                    .script_plan_request(description.scripts, description.has_form);
                 request["windowImageGeneration"] = json!(7);
                 request["windowImages"] = inspected["images"].clone();
                 let mut plan = page.call("", &request, viewport.size)?;
                 assert!(plan["deferredImages"].is_object());
                 let _ = plan["deferredImages"].take();
-                document.startup_plan = Some(plan);
+                document.startup_plan = Some(CachedScriptPlan::new(
+                    &page.runtime_preferences(),
+                    ScriptPlan::from_reply(&plan)?,
+                ));
             }
             let first_ordinary =
-                decision_sample(&mut page, &document, &description, viewport, false)?;
+                decision_sample(&mut page, &mut document, &description, viewport, false)?;
             let first_runtime =
-                decision_sample(&mut page, &document, &description, viewport, true)?;
+                decision_sample(&mut page, &mut document, &description, viewport, true)?;
             let mut ordinary = Vec::with_capacity(WARM_SAMPLES);
             let mut runtime = Vec::with_capacity(WARM_SAMPLES);
             for i in 0..WARM_SAMPLES {
@@ -692,7 +713,7 @@ fn css_runtime_measure_static_startup_decision_cost() -> Result<()> {
                 } {
                     let elapsed = decision_sample(
                         &mut page,
-                        &document,
+                        &mut document,
                         &description,
                         viewport,
                         include_runtime_plan,
@@ -743,7 +764,9 @@ fn css_runtime_measure_static_startup_decision_cost() -> Result<()> {
     assert!(description.has_form);
     let plan = page.call(
         "",
-        &crate::script_plan_request(description.scripts, description.has_form),
+        &page
+            .runtime_preferences()
+            .script_plan_request(description.scripts, description.has_form),
         [480, 360],
     )?;
     assert_eq!(plan["run"], true);

@@ -1,4 +1,5 @@
 import WebRender
+import WebRuntimeSettings
 import L4Factoidal.JSON.Parser
 import L4Factoidal.JSON.Serialize
 import L4Factoidal.WasmVM.Hosts.Dom
@@ -260,7 +261,7 @@ what it means (ops `scriptSetting`, `scriptPlan`, `scriptChoices`). VerifiedJS i
 choice: it cannot run the script fixtures (issue 1252). -/
 
 /-- The engines and their names, in the order of the settings page. -/
-def engines : List (String × String) := [("bubblepop","BubblePopJS"),("quickjs","QuickJS-NG"),("none","None")]
+def engines : List (String × String) := WebRuntimeSettings.engines
 
 /-- The chrome marker of an engine that runs a page's scripts. -/
 def engineMarker (setting : String) : String :=
@@ -270,7 +271,7 @@ def engineMarker (setting : String) : String :=
 Hub, the engine's WebAssembly build, a test runner). QuickJS-NG runs a page only when the
 setting names it. (Until 2026-11-14 the names "hub" and "wasm" gave QuickJS-NG; every host
 asked as "native", so no host took that branch.) -/
-def defaultEngine (_host : String) : String := "bubblepop"
+def defaultEngine (host : String) : String := WebRuntimeSettings.defaultEngine host
 
 /-- Kind: policy theorem (script engine default). Says: no host name changes the default
 engine: it is BubblePopJS for every host. Does not say: that a host asks Lean for the default
@@ -280,10 +281,7 @@ theorem defaultEngine_eq (host : String) : defaultEngine host = "bubblepop" := r
 def engineName (setting : String) : String := ((engines.find? (·.1 == setting)).map (·.2)).getD setting
 
 /-- A setting from a link or a command (`foafnaut:scripts/bubblepop`, `:scripts none`). -/
-def setting? (value : String) : Option String :=
-  let key := value.trimAscii.toString.toLower
-  let key := if key == "quickjs-ng" then "quickjs" else if key == "bubblepopjs" then "bubblepop" else key
-  (engines.find? (·.1 == key)).map (·.1)
+def setting? (value : String) : Option String := WebRuntimeSettings.setting? value
 
 /-- What a page with `scripts` classic scripts does under `setting` on `host` (an empty
 or unknown setting is the host's default). `unavailable` is the host's reason why the
@@ -297,10 +295,14 @@ structure Plan where
   notice : String
   deriving Repr, BEq
 
-def plan (setting : String) (scripts : Nat) (host : String := "native") (unavailable failure : String := "") : Plan :=
+/-- An author-capable runtime need is separate from its script-element count.
+Forms can need a runtime without author sources, but retain the selected engine,
+None and unavailable decisions. Source-admitted input-only plans remain separate. -/
+def planNeeded (setting : String) (needed : Bool) (host : String := "native")
+    (unavailable failure : String := "") : Plan :=
   let setting := (setting? setting).getD (defaultEngine host)
   let name := engineName setting
-  if scripts == 0 then ⟨setting,false,"",""⟩
+  if !needed then ⟨setting,false,"",""⟩
   else if setting == "none" then ⟨setting,false,"JS OFF",""⟩
   else if !failure.isEmpty then
     ⟨setting,false,"JS STOPPED",s!"Page scripts stopped ({name}): {failure}"⟩
@@ -308,7 +310,76 @@ def plan (setting : String) (scripts : Nat) (host : String := "native") (unavail
     ⟨setting,false,"JS REFUSED",s!"Page scripts refused ({name}): {unavailable}"⟩
   else ⟨setting,true,engineMarker setting,""⟩
 
-/-- Use the existing input dispatcher for default actions on an inspected scriptless form. -/
+def plan (setting : String) (scripts : Nat) (host : String := "native")
+    (unavailable failure : String := "") : Plan :=
+  planNeeded setting (scripts != 0) host unavailable failure
+
+def documentPlan (setting : String) (scripts : Nat) (formInput : Bool)
+    (host : String := "native") (unavailable failure : String := "") : Plan :=
+  planNeeded setting (scripts != 0 || formInput) host unavailable failure
+
+/-- Kind: policy invariant.
+Says: canonical None never requests an author-capable session, including a form
+hint with no script count or a stale count.
+Does not say: that a host obeys the plan, or grant input-only source admission. -/
+theorem documentPlan_none (setting host unavailable failure : String)
+    (scripts : Nat) (formInput : Bool) (selected : setting? setting = some "none") :
+    (documentPlan setting scripts formInput host unavailable failure).run = false := by
+  cases needed : (scripts != 0 || formInput) <;>
+    simp [documentPlan, planNeeded, selected, needed]
+
+/-- Kind: selection invariant.
+Says: every plan retains its selected canonical engine, whether it starts or
+refuses; a form-only request cannot silently select BubblePopJS instead.
+Does not say: that the selected engine exists in a native host. -/
+theorem documentPlan_selected (setting engine host unavailable failure : String)
+    (scripts : Nat) (formInput : Bool) (selected : setting? setting = some engine) :
+    (documentPlan setting scripts formInput host unavailable failure).engine = engine := by
+  simp only [documentPlan, planNeeded, selected, Option.getD]
+  split
+  · rfl
+  · split
+    · rfl
+    · split
+      · rfl
+      · split <;> rfl
+
+/-- Kind: availability invariant.
+Says: a nonempty unavailable reason cannot produce an author-capable start.
+Does not say: that the host capability receipt or reason describes its real I/O. -/
+theorem documentPlan_unavailable (setting host unavailable failure : String)
+    (scripts : Nat) (formInput : Bool) (missing : unavailable.isEmpty = false) :
+    (documentPlan setting scripts formInput host unavailable failure).run = false := by
+  cases needed : (scripts != 0 || formInput) <;>
+    cases disabled : ((setting? setting).getD (defaultEngine host) == "none") <;>
+    cases stopped : failure.isEmpty <;>
+    simp [documentPlan, planNeeded, missing, needed, disabled, stopped]
+
+/-- The native caller may supply the actual `scriptSession info` answer. Missing
+capability is reported in Lean, with no host-selected fallback or invented UI
+wording. AOT sessions require a host exchange that this native starter does not
+provide. Legacy callers without this optional receipt retain their own checks. -/
+def nativeUnavailable (setting host : String) (availability : Option JSON.Json) : String :=
+  let selected := (setting? setting).getD (defaultEngine host)
+  if selected == "none" then "" else
+  match availability with
+  | none => ""
+  | some info =>
+    let engines := match info.field? "engines" with
+      | some (.array values) => values
+      | _ => []
+    if !engines.contains (.string selected) then "the selected engine is not available in this build"
+    else if selected == "quickjs" && info.field? "module" != some (.bool true) then
+      "the QuickJS guest module is not loaded"
+    else if selected == "quickjs" && info.field? "aotLoaded" == some (.bool true) then
+      "this native starter does not provide the external QuickJS AOT host"
+    else ""
+
+#print axioms documentPlan_none
+#print axioms documentPlan_selected
+#print axioms documentPlan_unavailable
+
+/-- The built-in input dispatcher, used only by source-admitted input-only plans. -/
 def formInputPlan : Plan := ⟨"bubblepop", true, "", ""⟩
 
 
@@ -459,9 +530,24 @@ theorem cssSessionPlan_input (dom : DOM.Dom) (hasAnimation : Bool) (p : Plan)
 #guard (defaultInputPlanJSON (DOM.parseHtmlDocument "<input>") 2 0 false).field? "runPageScripts" == some (.bool false)
 #guard (defaultInputPlanJSON (DOM.parseHtmlDocument "<input>") 2 0 true).field? "startSession" == some (.bool false)
 
+/-- An explicit browser decision to keep the document visible with author scripts
+skipped is distinct from the old raw `scripting:false` strict-refusal profile. -/
+def Plan.render (p : Plan) : JSON.Json :=
+  if p.engine == "none" || !p.notice.isEmpty then
+    .object [("scripting",.bool false),("scriptDisposition",.string "skipped"),
+      ("scriptNotice",.string p.notice)]
+  else .object [("scripting",.bool true)]
+
+def Plan.diagnostics (p : Plan) : JSON.Json :=
+  .array (if p.notice.isEmpty then [] else [.object [
+    ("source",.string "System"),("severity",.string "warning"),
+    ("feature",.string "page scripts"),("action",.string "scripts not run"),
+    ("message",.string p.notice)]])
+
 def Plan.json (p : Plan) : JSON.Json :=
   .object [("engine",.string p.engine),("name",.string (engineName p.engine)),("run",.bool p.run),
-    ("marker",.string p.marker),("notice",.string p.notice)]
+    ("marker",.string p.marker),("notice",.string p.notice),
+    ("diagnostics",p.diagnostics),("render",p.render)]
 
 /-- The rows of the settings page for the setting: one large link for each engine, the
 current one ticked (the boxes of the classic UI row). A host puts them in place of the

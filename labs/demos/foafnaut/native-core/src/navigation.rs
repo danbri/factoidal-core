@@ -157,6 +157,9 @@ pub struct Browser<G, H> {
     find_shell: Value,
     pub theme: Value,
     pub search_provider: String,
+    /// Engine-provided marker for the committed document, independent of the
+    /// global preference that a later document may choose.
+    pub script_marker: String,
     press: Option<(i32, i32, u32, u32, Value, bool)>,
     pub selection: selection::State,
     tabs: Value,
@@ -184,6 +187,7 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
             find_shell: Value::Null,
             theme: Value::Null,
             search_provider: String::new(),
+            script_marker: String::new(),
             press: None,
             selection: selection::State::default(),
             tabs: json!([{}]),
@@ -239,6 +243,7 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
         data["loading"] = self.navigation["loading"].clone();
         data["loadFailed"] = self.navigation["failed"].clone();
         data["nativeConsole"] = json!(H::NATIVE_CONSOLE);
+        data["script"] = json!(self.script_marker);
         if let Some(fields) = self.find_shell.as_object() {
             data.as_object_mut()
                 .expect("shell fields")

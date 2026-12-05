@@ -130,9 +130,50 @@ private def fetchSheetIn (m : WebAccept.Mode) (n : DOM.Node) (id : Nat) : Except
       Rendering.MediaQuery.typeMatches {medium := "screen"} q.type || Rendering.MediaQuery.typeMatches {medium := "print"} q.type),[])
   | none => WebAccept.skip m .mediaCondition (sheetWhere n id) mediaRefusal false
 
-/-- The request's scripting: `scripting:false` when the host runs no page scripts. Only a
-liberal request carries it. -/
+/-- The request's author-script inspection flag. Raw false keeps its historical
+strict refusal; an explicit browser disposition below acknowledges that choice. -/
 def scripting (request : JSON.Json) : Bool := request.field? "scripting" != some (.bool false)
+
+/-- A native startup plan may keep a document visible with author scripts skipped.
+Both fields are required; the disposition alone does not change inspection. -/
+def explicitScriptSkip (request : JSON.Json) : Bool :=
+  request.field? "scripting" == some (.bool false) &&
+    request.field? "scriptDisposition" == some (.string "skipped")
+
+/-- Kind: admission invariant.
+Says: acknowledging skipped scripts requires the exact JSON false flag.
+Does not say: that the host obtained the disposition from a startup plan. -/
+theorem explicitScriptSkip_requires_false (request : JSON.Json)
+    (accepted : explicitScriptSkip request = true) :
+    (request.field? "scripting" == some (.bool false)) = true := by
+  simp only [explicitScriptSkip, Bool.and_eq_true] at accepted
+  exact accepted.1
+
+/-- Kind: compatibility invariant.
+Says: requests without the new disposition retain the old inspection boundary.
+Does not say: that an unrelated unsupported document feature is accepted. -/
+theorem explicitScriptSkip_absent (request : JSON.Json)
+    (absent : request.field? "scriptDisposition" = none) :
+    explicitScriptSkip request = false := by
+  simp [explicitScriptSkip, absent]
+
+/-- The presentation DOM includes the browser's refusal notice, with freshly
+appended arena IDs. Raw inspection and input-only source admission never call
+this helper. Layout, style measurements and font discovery use the same copy. -/
+def withScriptNotice (dom : DOM.Dom) (request : JSON.Json) : DOM.Dom :=
+  if explicitScriptSkip request then WebRenderScript.withNotice dom (str request "scriptNotice")
+  else dom
+
+/-- Kind: cost/identity.
+Says: a request without the explicit skip acknowledgement returns the same DOM.
+Does not say: that inspecting the request takes no execution time. -/
+theorem withScriptNotice_unchanged (dom : DOM.Dom) (request : JSON.Json)
+    (ordinary : explicitScriptSkip request = false) : withScriptNotice dom request = dom := by
+  simp [withScriptNotice, ordinary]
+
+#print axioms explicitScriptSkip_requires_false
+#print axioms explicitScriptSkip_absent
+#print axioms withScriptNotice_unchanged
 
 /-- The reason the host gives for a stylesheet it could not fetch (`resourceFailures`). -/
 private def failure (request : JSON.Json) (id : Nat) : Option String :=
@@ -876,9 +917,34 @@ private def classicScriptsIn (m : WebAccept.Mode) (scripting : Bool) (scripts : 
     return ([],d)
   return (classic,[])
 
+/-- An explicit browser policy may acknowledge that author sources are skipped.
+It changes no DOM nodes and bypasses no non-script acceptance check. -/
+def scriptInspection (m : WebAccept.Mode) (enabled skipped : Bool)
+    (scripts : List JSON.Json) : Except String (List JSON.Json × List WebAccept.Diagnostic) :=
+  if !enabled && skipped then .ok ([],[]) else classicScriptsIn m enabled scripts
+
+/-- Kind: compatibility invariant.
+Says: without the explicit skip receipt, inspection is exactly the former
+classic/module inspection, including its strict scripts-off refusal.
+Does not say: that an input-only start is authorised by either rendering mode. -/
+theorem scriptInspection_legacy (m : WebAccept.Mode) (enabled : Bool)
+    (scripts : List JSON.Json) :
+    scriptInspection m enabled false scripts = classicScriptsIn m enabled scripts := by
+  simp [scriptInspection]
+
+/-- Kind: policy invariant.
+Says: acknowledged disabled sources produce no fetch descriptors in either mode.
+Does not say: that source nodes disappear or a session may execute them. -/
+theorem scriptInspection_skipped (m : WebAccept.Mode) (scripts : List JSON.Json) :
+    scriptInspection m false true scripts = .ok ([],[]) := rfl
+
+#print axioms scriptInspection_legacy
+#print axioms scriptInspection_skipped
+
 /-- The classic scripts of a request, in its mode. -/
 private def classicScripts (request : JSON.Json) (scripts : List JSON.Json) : Except String (List JSON.Json) :=
-  (WebAccept.accept (WebAccept.mode request) fun m => classicScriptsIn m (scripting request) scripts).map (·.1)
+  (WebAccept.accept (WebAccept.mode request) fun m =>
+    scriptInspection m (scripting request) (explicitScriptSkip request) scripts).map (·.1)
 
 /-- Whether an element of the page has an attribute with no namespace whose name is `on` and
 one or more letters: the names of the event handler content attributes (HTML §8.1.8.1). -/
@@ -903,8 +969,8 @@ theorem sheetMayHaveWebFonts_noAtRule (source : String) (h : source.contains '@'
 #guard !(sheetMayHaveWebFonts "@media screen { p { font-family: F } }")
 
 def inspectIn (m : WebAccept.Mode) (dom : DOM.Dom) (url : String) (scripting : Bool)
-    (webFontHint : Bool := false) (env : HTML.ImageSource.Env := WebRender.sourceEnv) :
-    Except String (JSON.Json × List WebAccept.Diagnostic) := do
+    (webFontHint : Bool := false) (env : HTML.ImageSource.Env := WebRender.sourceEnv)
+    (skipped : Bool := false) : Except String (JSON.Json × List WebAccept.Diagnostic) := do
   let base := baseURL dom url
   let snapshot := WebRenderScript.snapshot dom
   let mut sheets : List JSON.Json := []
@@ -927,7 +993,7 @@ def inspectIn (m : WebAccept.Mode) (dom : DOM.Dom) (url : String) (scripting : B
         sheets := .object [("nodeId",.number (toString id)),("href",.string (attr n "href")),
           ("url",.string (Syntax.resolveIri base (attr n "href")))]::sheets
   let records := WebRenderScript.scriptRecords dom
-  let (scripts,d) ← classicScriptsIn m scripting records
+  let (scripts,d) ← scriptInspection m scripting skipped records
   -- Module scripts: the script session fetches them (`LeanJSModules`), so they are not in
   -- `scripts`; their count tells the host to start a session at load (issue 1161: a page whose
   -- only script was a module ran it only after the first press).
@@ -1011,7 +1077,7 @@ when the document has an enabled, visible-kind form control. -/
 def inspect (dom : DOM.Dom) (url : String) (request : JSON.Json := .object []) : Except String JSON.Json := do
   let webFontHint := request.field? "webFontHint" == some (.bool true)
   let (answer,ds) ← WebAccept.accept (WebAccept.mode request) fun m =>
-    inspectIn m dom url (scripting request) webFontHint (imageSourceEnv request)
+    inspectIn m dom url (scripting request) webFontHint (imageSourceEnv request) (explicitScriptSkip request)
   let needsHint := webFontHint && answer.field? "mayHaveWebFonts" != some (.bool true)
   let lacking := importsLacking dom url request
   let backgrounds := backgroundImageRequests dom url request
@@ -1393,10 +1459,14 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     return some (JSON.Json.object [("setting",.string value),("name",.string (WebRenderScript.engineName value))]).toString
   if op == "scriptPlan" then
     let scripts := match request.field? "scripts" with | some (.number n) => n.toNat?.getD 0 | _ => 0
-    let inputOnly := scripts == 0 && request.field? "formInput" == some (.bool true)
-    let startup := (if inputOnly then WebRenderScript.formInputPlan
-      else WebRenderScript.plan (str request "setting") scripts (str request "host" "native")
-        (str request "unavailable") (str request "failure")).json
+    let formInput := request.field? "formInput" == some (.bool true)
+    let host := str request "host" "native"
+    let unavailable := str request "unavailable"
+    let unavailable := if unavailable.isEmpty then
+      WebRenderScript.nativeUnavailable (str request "setting") host (request.field? "availability")
+      else unavailable
+    let startup := (WebRenderScript.documentPlan (str request "setting") scripts formInput host
+      unavailable (str request "failure")).json
     let answer := match startupImages startup scripts request, startup with
       | [], _ => startup
       | late, .object fields => JSON.Json.object (fields ++ late)
@@ -1416,8 +1486,12 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let form := request.field? "storageRootForm" == some (.bool true)
     let choices := WebShell.searchChoicesHTML (str request "search")
     let encoding := WebState.encodingChoicesHTML (str request "encoding") (str request "locale")
+    let runtime := "<h2>Page scripts</h2><p>Choose the author-script engine for pages started after this change. " ++
+      "Existing page sessions keep their previous choice.</p>" ++
+      WebRenderScript.choicesHTML (str request "scripts") "native" ++
+      WebRuntimeSettings.audioChoicesHTML (WebRuntimeSettings.permitAudioIn request "permitAudio")
     let html := Net.TorSetting.withIsolationNote
-      (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices encoding)
+      (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices encoding runtime)
     return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"
@@ -1641,6 +1715,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         if let some effect := WebState.themeCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some effect := WebState.encodingCommand typed onSettings name argument then
+          return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
+        if let some effect := WebRuntimeSettings.command typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some choice := WebRoute.nativeSearchChoice typed onSettings name argument then
           let effect : JSON.Json := .object [("action", .string "search"), ("argument", .string choice),
@@ -2986,7 +3062,7 @@ page with no animation sends no such field and its key is as before. `partialNot
 no "Partial page" note, `layOutDOMIn`) is the WPT reftest runner's; it was missing from this
 list on 2026-11-22 and the note stayed in its pictures. -/
 def layoutFields : List String := ["commands","resources","images","heldImages","url","syntax","fontData","textScalePercent","graphModel",
-  "visited","media","liberal","scripting","resourceFailures","zoomUnit","imageViewport","webFonts","animated","imported","partialNote"]
+  "visited","media","liberal","scripting","scriptDisposition","scriptNotice","resourceFailures","zoomUnit","imageViewport","webFonts","animated","imported","partialNote"]
 
 /-- The request with only `layoutFields`, in that order. -/
 def layoutRequest (request : JSON.Json) : JSON.Json :=
@@ -3619,7 +3695,7 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   let (dom,paint) := WebPaint.prepare dom (slots ++ cssNodes.filter (!slots.contains ·))
   let paint := {paint with unpaintable := cssNodes.filter slots.contains ++ paint.unpaintable}
   validateResources dom request
-  let (_,d1) ← classicScriptsIn m (scripting request) (WebRenderScript.scriptRecords dom)
+  let (_,d1) ← scriptInspection m (scripting request) (explicitScriptSkip request) (WebRenderScript.scriptRecords dom)
   let percent ← scalePercent request
   -- `width` and `rows` are CSS pixels; the zoom is device pixels of text (Device pixels).
   let unit := zoomUnit request
@@ -3633,6 +3709,11 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   -- own content, and the note is the browser's (it moved each such page down 34 px and failed
   -- 92 of 322 failing SVG reftests, issue 747). The window and the Hub still show it.
   let dom := if m == .liberal && graph.isNone && request.field? "partialNote" != some (.bool false) then partialNote dom else dom
+  -- The notice uses newly appended arena nodes, after author commands. Render,
+  -- measurement and hit testing all see this same DOM through layOutDOM, and the
+  -- request's notice/disposition are part of the layout key. The original source
+  -- DOM used by input-only admission has not been changed.
+  let dom := withScriptNotice dom request
   -- Shadow trees (CSS Scoping 1): the layout is of the flat tree, and the selectors match
   -- on the node tree. A page with no shadow host takes none of this (`flatView`).
   let (dom,rules,treeScope) := flatView kept dom env rules
@@ -4407,8 +4488,13 @@ attribute as one text, or with "names" the longhands they declare, with "rules" 
 rules' declarations alone, with "style" the longhands of the `style` attribute. -/
 def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts.Page.Measure := fun dom width height overrides carry =>
   let request := withAnimated (layoutRequest request) overrides
+  -- Style selectors and geometry see the same presentation DOM. The geometry
+  -- thunk passes the original arena to layOutDOM, which inserts the notice once;
+  -- it must not pass the already-transformed copy and insert it a second time.
+  let sourceDOM := dom
+  let dom := withScriptNotice dom request
   let held := heldNamed h ((namedImages request).toOption.getD [])
-  let laid : Thunk (Except String Laid) := Thunk.mk fun _ => layOutDOM h request none dom width height held (none,none) kept
+  let laid : Thunk (Except String Laid) := Thunk.mk fun _ => layOutDOM h request none sourceDOM width height held (none,none) kept
   -- what the cascade reads: the flat tree, the rules, the tree scopes, the element state
   let inputs : Thunk (Except String (DOM.Dom × List Rendering.CSS.Rule × Option Rendering.CSS.TreeScope × Rendering.CSS.ElementState × Float)) :=
     Thunk.mk fun _ =>
@@ -5715,6 +5801,11 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       let (cssWidth,cssRows,_) := layoutInputs width rows 0 (zoomUnit request)
       let e ← get
       return ((documentRuntimePlan e.holds request e.kept dom cssWidth cssRows).toString, #[])
+    -- These presentation queries need the same notice text/styles as layout,
+    -- including text-free documents and fallback-only font discovery. The raw
+    -- inspect/default-input/runtime-plan branches above retain the source DOM.
+    let dom := if ["bundledFonts", "fontFaces", "droppedCSS"].contains op then
+      withScriptNotice dom request else dom
     let svgText := fun (d : DOM.Dom) => d.nodes.any fun n =>
       n.type == .element && n.ns == some DOM.svgNS && n.lname == "text"
     if op == "bundledFonts" && request.field? "fallbackOnly" == some (.bool true) then

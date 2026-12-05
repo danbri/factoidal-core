@@ -10,6 +10,7 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use bubblepop_native_core::runtime::{CachedScriptPlan, DocumentStartup, ScriptPlan};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -286,7 +287,8 @@ pub struct Document {
     web_fonts: Vec<Value>,
     description: Option<Description>,
     image_viewport: Option<Viewport>,
-    startup_plan: Option<Value>,
+    startup_plan: Option<CachedScriptPlan>,
+    startup: Option<DocumentStartup>,
     late_image_plan: Option<ImagePlan>,
 }
 
@@ -331,6 +333,7 @@ impl Document {
             description: None,
             image_viewport: None,
             startup_plan: None,
+            startup: None,
             late_image_plan: None,
         }
     }
@@ -409,6 +412,7 @@ impl Document {
             description: None,
             image_viewport: window.map(|(viewport, _)| viewport),
             startup_plan: None,
+            startup: None,
             late_image_plan: None,
         };
         document
@@ -520,7 +524,9 @@ impl Document {
                 && Instant::now() < deadline
             {
                 let details = self.description.as_ref().ok_or("missing page inspection")?;
-                let mut request = crate::script_plan_request(details.scripts, details.has_form);
+                let preferences = session.runtime_preferences();
+                let mut request =
+                    preferences.script_plan_request(details.scripts, details.has_form);
                 request["windowImageGeneration"] = json!(generation);
                 request["windowImages"] = json!(images);
                 let mut startup = session.call("", &request, [1, 1])?;
@@ -534,7 +540,10 @@ impl Document {
                     late_phase = Some((generation, phase.requests));
                     images.clear();
                 }
-                self.startup_plan = Some(startup);
+                self.startup_plan = Some(CachedScriptPlan::new(
+                    &preferences,
+                    ScriptPlan::from_reply(&startup)?,
+                ));
             }
             for image in images {
                 if remaining == 0 || Instant::now() >= deadline {
@@ -581,8 +590,27 @@ impl Document {
         true
     }
 
-    pub fn startup_plan(&self) -> Option<&Value> {
+    pub fn startup_plan(&self) -> Option<&CachedScriptPlan> {
         self.startup_plan.as_ref()
+    }
+
+    pub fn startup(&self) -> Option<&DocumentStartup> {
+        self.startup.as_ref()
+    }
+
+    pub fn set_startup(&mut self, startup: DocumentStartup) {
+        self.startup = Some(startup);
+    }
+
+    pub fn script_marker(&self) -> &str {
+        self.startup()
+            .map_or("", |startup| startup.plan.marker.as_str())
+    }
+
+    pub fn startup_diagnostics(&self) -> Value {
+        json!({"diagnostics": self.startup().map_or(&[][..], |startup| {
+            startup.plan.diagnostics.as_slice()
+        })})
     }
 
     pub fn presented_images<'engine>(
@@ -734,14 +762,20 @@ impl Document {
     }
 
     pub fn layout_options(&self) -> Option<Value> {
-        if !self.remote {
+        if !self.remote && self.startup.is_none() {
             return None;
         }
-        let mut options = json!({"url":self.url,"resources":self.stylesheets,"heldImages":self.images,
-                                 "resourceFailures":self.stylesheet_failures,"liberal":true});
-        self.add_imported_stylesheets(&mut options);
-        self.add_web_fonts(&mut options);
-        self.add_image_viewport(&mut options);
+        let mut options = if self.remote {
+            let mut fields = json!({"url":self.url,"resources":self.stylesheets,"heldImages":self.images,
+                                    "resourceFailures":self.stylesheet_failures,"liberal":true});
+            self.add_imported_stylesheets(&mut fields);
+            self.add_web_fonts(&mut fields);
+            self.add_image_viewport(&mut fields);
+            fields
+        } else {
+            json!({})
+        };
+        self.add_runtime_render(&mut options);
         Some(options)
     }
 
@@ -783,27 +817,45 @@ impl Document {
 
     /// Resource and syntax fields must be identical on the JSON and binary ABI.
     fn prepared_request<'a>(&self, request: &'a Value) -> Cow<'a, Value> {
-        if !self.remote || request["op"] == "scriptSession" {
-            if let Some(syntax) = &self.syntax {
-                let mut request = request.clone();
-                request["syntax"] = json!(syntax);
-                return Cow::Owned(request);
+        let mut prepared = Cow::Borrowed(request);
+        if let Some(syntax) = &self.syntax {
+            prepared.to_mut()["syntax"] = json!(syntax);
+        }
+        if self.remote && request["op"] != "scriptSession" {
+            let fields = prepared.to_mut();
+            fields["liberal"] = json!(true);
+            fields["resources"] = json!(self.stylesheets);
+            if !self.stylesheet_failures.is_empty() {
+                fields["resourceFailures"] = json!(self.stylesheet_failures);
             }
-            return Cow::Borrowed(request);
+            if !self.images.is_empty() {
+                fields["heldImages"] = json!(self.images);
+            }
+            self.add_imported_stylesheets(fields);
+            self.add_web_fonts(fields);
+            self.add_image_viewport(fields);
         }
-        let mut request = request.clone();
-        request["liberal"] = json!(true);
-        request["resources"] = json!(self.stylesheets);
-        if !self.stylesheet_failures.is_empty() {
-            request["resourceFailures"] = json!(self.stylesheet_failures);
+        // Raw inspection and source admission must keep seeing every author
+        // script/handler. Session measurements receive the same fields through
+        // layout_options instead of changing the original startup document.
+        if self.startup.is_some()
+            && !matches!(
+                request["op"].as_str(),
+                Some("inspect" | "defaultInputSessionPlan" | "scriptSession")
+            )
+        {
+            self.add_runtime_render(prepared.to_mut());
         }
-        if !self.images.is_empty() {
-            request["heldImages"] = json!(self.images);
+        prepared
+    }
+
+    fn add_runtime_render(&self, request: &mut Value) {
+        if let Some(startup) = &self.startup {
+            request
+                .as_object_mut()
+                .expect("document request fields")
+                .extend(startup.plan.render.clone());
         }
-        self.add_imported_stylesheets(&mut request);
-        self.add_web_fonts(&mut request);
-        self.add_image_viewport(&mut request);
-        Cow::Owned(request)
     }
 
     fn add_image_viewport(&self, request: &mut Value) {
@@ -872,6 +924,9 @@ mod css_runtime_tests;
 
 #[cfg(test)]
 mod late_image_session_tests;
+
+#[cfg(test)]
+mod runtime_settings_tests;
 
 #[cfg(test)]
 mod tests {
@@ -992,7 +1047,7 @@ mod tests {
         pollster::block_on(document.load_external(&mut session, false, None))?;
         assert_eq!(document.scripts.len(), 1);
         let viewport = Viewport::unscaled([480, 240]);
-        let turn = crate::start_document(&mut session, &document, 3, false, viewport)?
+        let turn = crate::start_document(&mut session, &mut document, 3, false, viewport)?
             .ok_or("document did not start its script session")?;
         assert_eq!(turn["logs"], json!(["café", "inline still ran"]));
         assert_eq!(turn["errors"].as_array().map(Vec::len), Some(1));
@@ -1135,8 +1190,11 @@ mod tests {
             // Lean refuses the fixture's private address in the eager lane.
             assert_eq!(document.image_count(), 0);
             assert_eq!(
-                document.startup_plan().map(|plan| &plan["run"]),
-                generation.map(|_| &Value::Bool(true))
+                document
+                    .startup_plan()
+                    .and_then(|cached| cached.for_preferences(&session.runtime_preferences()))
+                    .map(|plan| plan.run),
+                generation.map(|_| true)
             );
             assert!(document.late_image_plan.is_none());
         }
