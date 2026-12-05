@@ -114,3 +114,93 @@ impl<'a> Console<'a> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE to the branch's matching libweb-render"]
+    fn console_deduplicates_system_diagnostics_and_retains_per_tab_page_logs() -> Result<()> {
+        let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
+        let engine = Engine::open(Path::new(&library))?;
+        let mut page = engine.session()?;
+        let mut other_page = engine.session()?;
+        let mut console = Console::default();
+        let mut other = Console::default();
+        let context = Context {
+            url: "https://example.test/one",
+            title: "First tab",
+        };
+        let other_context = Context {
+            url: "https://example.test/two",
+            title: "Second tab",
+        };
+        let entries = json!({
+            "logs":["repeated page log"], "errors":["repeated page error"],
+            "diagnostics":[
+                {"message":"unsupported paint", "feature":"paint"},
+                {"message":"unsupported paint", "feature":"paint"}
+            ]
+        });
+        for _ in 0..2 {
+            assert!(!console.record(&engine, &mut page, context, &entries)?);
+        }
+        let recorded = console.state["entries"]
+            .as_array()
+            .ok_or("missing entries")?;
+        assert_eq!(recorded.len(), 5);
+        let diagnostics: Vec<_> = recorded
+            .iter()
+            .filter(|entry| entry["source"] == "System")
+            .collect();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0]["severity"], "warning");
+        assert_eq!(diagnostics[0]["feature"], "paint");
+        assert!(diagnostics[0].get("where").is_none());
+        assert_eq!(
+            recorded
+                .iter()
+                .filter(|entry| entry["source"] == "page")
+                .count(),
+            4
+        );
+
+        other.record(
+            &engine,
+            &mut other_page,
+            other_context,
+            &json!({"logs":["second tab only"]}),
+        )?;
+        console.show(&engine, &mut page, context, "open")?;
+        other.show(&engine, &mut other_page, other_context, "open")?;
+        let source = &console
+            .view
+            .as_ref()
+            .ok_or("Console did not open")?
+            .document
+            .html;
+        assert!(source.contains("Console (1 System, 4 page)"));
+        assert!(source.contains("First tab"));
+        assert!(!source.contains("second tab only"));
+        let other_source = &other
+            .view
+            .as_ref()
+            .ok_or("other Console did not open")?
+            .document
+            .html;
+        assert!(other_source.contains("second tab only"));
+        assert!(!other_source.contains("unsupported paint"));
+
+        // The native menu/toolbar closes the open Console with Lean's toggle
+        // action; "close" is not part of the native state-reducer contract.
+        console.show(&engine, &mut page, context, "toggle")?;
+        assert!(console.view.is_none());
+        assert_eq!(console.state["entries"].as_array().map(Vec::len), Some(5));
+        console.show(&engine, &mut page, context, "open")?;
+        assert!(console.view.is_some());
+        assert_eq!(other.state["entries"].as_array().map(Vec::len), Some(1));
+        Ok(())
+    }
+}

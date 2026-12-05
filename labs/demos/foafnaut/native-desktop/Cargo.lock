@@ -126,6 +126,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "bubblepop-native-core"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "bubblepop-native-renderer"
+version = "0.1.0"
+dependencies = [
+ "bubblepop-native-core",
+ "bytemuck",
+ "pollster",
+ "serde",
+ "serde_json",
+ "wgpu",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -306,6 +327,8 @@ name = "foafnaut-native-desktop"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "bubblepop-native-core",
+ "bubblepop-native-renderer",
  "bytemuck",
  "libc",
  "naga",

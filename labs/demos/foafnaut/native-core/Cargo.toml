@@ -1,0 +1,11 @@
+[package]
+name = "bubblepop-native-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+base64 = "0.23"
+serde = { version = "1", features = ["derive"] }
+# Preserve the engine's exact binary64 decimals before converting scene words to f32.
+serde_json = { version = "1", features = ["float_roundtrip"] }

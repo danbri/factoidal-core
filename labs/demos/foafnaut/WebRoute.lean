@@ -62,17 +62,18 @@ def graphURL : String := "foafnaut:graph"
 def commands : List String :=
   ["back","forward","reload","new","close","home","source","theme","zoom",
    "bookmark","unbookmark","pod","sync","sparql-step","classic","liberal","encoding","search-engine",
-   "permit-audio"]
+   "permit-audio", "scripts"]
 
 /-- Commands a link may give only on the Settings page; the address bar may type them
 (`:search-engine ...`). A page of any site could otherwise choose the search engine, or let
 every page make sound before it is used (`permit-audio`: owner, 2026-11-26, "with a Settings or
 CLI setting --dangerously-permit-audio"; `Risk.audioWithoutActivation`). -/
-def settingsOnly : List String := ["search-engine", "permit-audio", "encoding"]
+def settingsOnly : List String := ["search-engine", "permit-audio", "encoding", "scripts"]
 
 /-- Why a link on another page may not give the settings-only command `name`. -/
 def settingsOnlyReason (name : String) : String :=
   if name == "permit-audio" then "only the Settings page, or the address bar, lets pages make sound before they are used"
+  else if name == "scripts" then "only the Settings page, or the address bar, chooses the page script engine"
   else if name == "encoding" then "only the Settings page, or the address bar, chooses the default encoding"
   else "only the Settings page, or the address bar, chooses a search engine"
 

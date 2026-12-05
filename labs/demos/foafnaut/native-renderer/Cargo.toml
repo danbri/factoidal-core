@@ -1,0 +1,23 @@
+[package]
+name = "bubblepop-native-renderer"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = []
+metal = ["wgpu/metal"]
+vulkan = ["wgpu/vulkan"]
+gles = ["wgpu/gles"]
+dx12 = ["wgpu/dx12"]
+
+[dependencies]
+bubblepop-native-core = { path = "../native-core" }
+bytemuck = "1"
+pollster = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wgpu = { version = "29.0.4", default-features = false, features = ["std", "wgsl"] }
+
+[dev-dependencies]
+naga = { version = "29.0.4", features = ["wgsl-in"] }

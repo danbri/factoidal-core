@@ -262,6 +262,85 @@ def test_host(repo, c1, c2, work, tree_for_print):
     check("host refuses a branch name", rc != 0 and "40-character" in out, out)
 
 
+def test_host_portable_crates(root):
+    """The portable iOS host follows Cargo crates and their modules at one commit."""
+    lib = load_lib()
+    repo = os.path.join(root, "portable-host")
+    work = os.path.join(root, "portable-work")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main")
+    core = "labs/demos/foafnaut/native-core"
+    renderer = "labs/demos/foafnaut/native-renderer"
+    files = dict(HOST_FILES)
+    files.update({
+        "tools/ios/view-host/Cargo.toml": (
+            '[package]\nname="bubblepop-ios-view-host"\n[dependencies]\n'
+            'bubblepop-native-core = { path = "../../../labs/demos/foafnaut/native-core" }\n'
+            'bubblepop-native-renderer = { path = "../../../labs/demos/foafnaut/native-renderer", features = ["metal"] }\n'
+            'bubblepop-wd-listener = { path = "../wd-listener" }\n'),
+        "tools/ios/view-host/src/lib.rs": "mod helper;\n",
+        core + "/Cargo.toml": '[package]\nname="bubblepop-native-core"\n',
+        core + "/Cargo.lock": "# core lock\n",
+        core + "/src/lib.rs": "pub mod runtime;\npub mod frame_packet;\n",
+        core + "/src/runtime.rs": "pub struct RuntimePreferences;\n",
+        core + "/src/frame_packet.rs": "pub struct Scene;\n",
+        renderer + "/Cargo.toml": (
+            '[package]\nname="bubblepop-native-renderer"\n[dependencies]\n'
+            'bubblepop-native-core = { path = "../native-core" }\n'),
+        renderer + "/Cargo.lock": "# renderer lock\n",
+        renderer + "/src/lib.rs": "pub mod gpu;\npub mod layers;\n",
+        renderer + "/src/gpu.rs": 'const SHADER: &str = include_str!("../tests/fixtures/paint.wgsl");\n',
+        renderer + "/src/layers.rs": "pub struct Layers;\n",
+        renderer + "/tests/fixtures/paint.wgsl": "// renderer shader\n",
+    })
+    for path, data in files.items():
+        write(repo, path, data)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "portable host fixture")
+    commit = git(repo, "rev-parse", "HEAD", out=True)
+    page = "tools/ios/pages/foafnaut-ident-sound-noconv.html"
+    cfg = lib.Config({"BUBBLEPOP_PHONE_REPO": repo, "BUBBLEPOP_PHONE_WORK": work})
+    required, optional, notes = lib.host_files(cfg, commit, page)
+    needed = [core + "/" + name for name in
+              ("Cargo.toml", "Cargo.lock", "src/lib.rs", "src/runtime.rs", "src/frame_packet.rs")]
+    needed += [renderer + "/" + name for name in
+               ("Cargo.toml", "Cargo.lock", "src/lib.rs", "src/gpu.rs", "src/layers.rs", "tests/fixtures/paint.wgsl")]
+    check("portable host: both shared crates, runtime module and shader are collected",
+          all(path in required for path in needed), (required, optional))
+    check("portable host: Cargo dependency traversal reaches the shared core through both hosts",
+          ("path dependency %s of tools/ios/view-host" % core) in notes
+          and ("path dependency %s of %s" % (core, renderer)) in notes, notes)
+    check("portable host: the shared core is included only once",
+          all(required.count(path) == 1 for path in needed), required)
+    check("portable host: unrelated desktop files in the commit are excluded",
+          not any("native-desktop/" in path for path in required + optional), (required, optional))
+
+    runtime = core + "/src/runtime.rs"
+    write(repo, runtime, "// uncommitted local edit\n")
+    check("portable host: runtime bytes are pinned to the requested commit",
+          lib.blob(cfg, commit, runtime) == files[runtime].encode())
+    env = {"BUBBLEPOP_PHONE_WORK": work, "BUBBLEPOP_PHONE_REPO": repo, "BUBBLEPOP_PHONE_TREE": REPO_ROOT}
+    page_sha = hashlib.sha256(files[page].encode()).hexdigest()
+    rc, out, err = run(["--print-commands", "host", "--sha", commit, "--page-sha256", page_sha], env)
+    host = os.path.join(work, "host-tree")
+    expected = ["git -C %s cat-file blob %s:%s > %s" %
+                (repo, commit, path, os.path.join(host, path)) for path in needed]
+    check("portable host: the dry-run plan copies shared sources without writing the host tree",
+          rc == 0 and all(line in out.splitlines() for line in expected)
+          and not os.path.exists(host), out + err)
+
+    git(repo, "rm", "-q", "-f", runtime)
+    git(repo, "commit", "-q", "-m", "missing runtime fixture")
+    missing_commit = git(repo, "rev-parse", "HEAD", out=True)
+    failure = ""
+    try:
+        lib.host_files(cfg, missing_commit, page)
+    except lib.Fail as exc:
+        failure = str(exc)
+    check("portable host: a declared runtime module missing from the commit is rejected",
+          runtime in failure and "mod runtime" in failure, failure)
+
+
 def test_host_headers(root):
     """Objective-C headers come from the #import lines of the commit; the compile check has the
     defines of the app build."""
@@ -530,6 +609,7 @@ def main():
         repo, c1, c2, _work = test_review_apply(ra, lib)
         test_host(repo, c1, c2, os.path.join(root, "hostwork"), REPO_ROOT)
         test_host_headers(root)
+        test_host_portable_crates(root)
         test_print_modes(root)
         test_real_device_steps(root)
         test_env_file(root)

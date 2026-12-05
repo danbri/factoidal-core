@@ -45,6 +45,7 @@ import WebRenderFont
 import WebRenderFontRequests
 import WebBundledFontCatalogue
 import WebBundledFonts
+import WebRuntimeSettings
 import WebRenderScript
 import WebSelection
 import WebHistory

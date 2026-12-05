@@ -14,7 +14,7 @@ BUILD="$LAB/.build/web-state"
 mkdir -p "$BUILD/olean" "$BUILD/obj"
 cd "$PROJECT"
 export LEAN_PATH="$BUILD/olean:$CORE/lib/lean"
-for module in WebState WebStateCLI; do
+for module in WebRuntimeSettings WebState WebStateCLI; do
   lean -R "$LAB" -o "$BUILD/olean/$module.olean" -c "$BUILD/$module.c" "$LAB/$module.lean"
 done
 OBJECTS=()
@@ -24,7 +24,7 @@ for module in Encoding/Hex JSON/Value JSON/Serialize JSON/Parser WHATWG/Encoding
   leanc -O2 -c "$CORE/ir/L4Factoidal/$module.c" -o "$object"
   OBJECTS+=("$object")
 done
-for module in WebState WebStateCLI; do
+for module in WebRuntimeSettings WebState WebStateCLI; do
   leanc -O2 -c "$BUILD/$module.c" -o "$BUILD/obj/$module.o"
   OBJECTS+=("$BUILD/obj/$module.o")
 done
