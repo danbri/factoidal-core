@@ -321,6 +321,48 @@ theorem aggregatePublicKeys_ok (keys : List ByteArray) (result : AffinePoint)
 #print axioms EthereumConsensus.BLS.finishAggregate_ok
 #print axioms EthereumConsensus.BLS.aggregatePublicKeys_ok
 
+
+/-- Electra maximum indexed-attestation size: 2048 validators per committee
+times 64 committees per slot. The standalone API retains its smaller limit. -/
+def maxBeaconAggregateKeys : Nat := 131072
+
+/-- Bounded beacon aggregation. The projective identity remains internal
+throughout the entire tail-recursive fold; only the final sum is admitted
+as a public key. The small-input path is unchanged. -/
+def aggregateBeaconPublicKeys (keys : List ByteArray) : Except AggregateError AffinePoint :=
+  if keys.length ≤ maxAggregateKeys then aggregatePublicKeys keys
+  else if keys.length > maxBeaconAggregateKeys then .error .resourceLimit
+  else
+    match aggregateLoop keys infinity with
+    | .error e => .error e
+    | .ok p => finishAggregate p
+
+/-- Kind: compatibility. Says: the beacon and standalone paths agree on
+every list within the original limit. Does not say: group-law refinement. -/
+theorem aggregateBeaconPublicKeys_eq_small (keys : List ByteArray)
+    (h : keys.length ≤ maxAggregateKeys) :
+    aggregateBeaconPublicKeys keys = aggregatePublicKeys keys := by
+  simp only [aggregateBeaconPublicKeys, if_pos h]
+
+/-- Kind: resource bound. Says: the extended bound refuses before point
+arithmetic. Does not say: the transport allocates no memory. -/
+theorem aggregateBeaconPublicKeys_over_limit (keys : List ByteArray)
+    (h : keys.length > maxBeaconAggregateKeys) :
+    aggregateBeaconPublicKeys keys = .error .resourceLimit := by
+  have hsmall : ¬ keys.length ≤ maxAggregateKeys :=
+    Nat.not_le.mpr (Nat.lt_of_le_of_lt (by decide : maxAggregateKeys ≤ maxBeaconAggregateKeys) h)
+  simp only [aggregateBeaconPublicKeys, if_neg hsmall, if_pos h]
+
+/-- Kind: rejection. Says: the first invalid key in a large in-bound list
+propagates unchanged. Does not say: decoder completeness. -/
+theorem aggregateBeaconPublicKeys_bad_first_large (bytes : ByteArray) (rest : List ByteArray)
+    (e : KeyError) (h : decodePublicKey bytes = .error e)
+    (hs : (bytes :: rest).length > maxAggregateKeys)
+    (hl : (bytes :: rest).length ≤ maxBeaconAggregateKeys) :
+    aggregateBeaconPublicKeys (bytes :: rest) = .error (.invalidKey e) := by
+  simp only [aggregateBeaconPublicKeys, if_neg (Nat.not_le.mpr hs),
+    if_neg (Nat.not_lt.mpr hl), aggregateLoop, h]
+
 end EthereumConsensus.BLS
 
 -- Test transport only; the native verdict and coordinates are emitted by Lean.
