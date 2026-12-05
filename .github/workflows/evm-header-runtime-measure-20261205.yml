@@ -1,0 +1,110 @@
+name: Measure existing Ethereum header verifier runtime
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/evm-header-runtime-measure-20261205.yml'
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: evm-header-chain
+            config: lakefile-london-chain.toml
+            module: HeaderChainCLI
+            entries: HeaderChain_check
+          - target: evm-header-rlp
+            config: lakefile-header-rlp.toml
+            module: HeaderRLPCLI
+            entries: HeaderRLP_hash HeaderRLP_checkPair
+    env:
+      LEAN_NUM_THREADS: '1'
+      LEAN_STACK_SIZE_KB: '32768'
+      MIMALLOC_ARENA_RESERVE: '64M'
+      TARGET: ${{ matrix.target }}
+      CONFIG: ${{ matrix.config }}
+      MODULE: ${{ matrix.module }}
+      ENTRIES: ${{ matrix.entries }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 54bd7d162a1a5630a06a3da1e623529da1505428
+      - name: Pin actual source identity
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 54bd7d162a1a5630a06a3da1e623529da1505428
+          test "$(git rev-parse 'HEAD^{tree}')" = 3506117c648d33913d150d49f7263b46431ea238
+          test "$(cat formal/lean4/evm-cleanroom/lean-toolchain)" = leanprover/lean4:v4.33.1
+          git rev-parse HEAD 'HEAD^{tree}'
+          git ls-tree -r HEAD -- "formal/lean4/evm-cleanroom/$CONFIG" formal/lean4/evm-cleanroom/EVMCleanroom/HeaderChain.lean formal/lean4/evm-cleanroom/EVMCleanroom/HeaderRLP.lean "formal/lean4/evm-cleanroom/EVMCleanroom/$MODULE.lean" formal/lean4/evm-cleanroom/scripts/check-witness-runtime.py | tee "$RUNNER_TEMP/source-pins.txt"
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formal/lean4/evm-cleanroom
+          auto-config: false
+          build: false
+          test: false
+          lint: false
+          use-mathlib-cache: false
+          use-github-cache: false
+      - name: Build exact unmodified executable
+        working-directory: formal/lean4
+        run: |
+          set -euo pipefail
+          ulimit -v 4194304
+          flock /tmp/ethereum-header-runtime.lock lake -d evm-cleanroom -f "$CONFIG" build "$TARGET"
+          sha256sum "evm-cleanroom/.lake/build/bin/$TARGET" | tee "$RUNNER_TEMP/native-sha256.txt"
+      - name: Inspect actual ELF and falsify the audit
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, importlib.util, json, os, re, subprocess
+          from pathlib import Path
+          root = Path("formal/lean4/evm-cleanroom")
+          out = Path(os.environ["RUNNER_TEMP"])
+          name = os.environ["TARGET"]
+          binary = root / ".lake/build/bin" / name
+          sha = hashlib.sha256(binary.read_bytes()).hexdigest()
+          assert sha == (out / "native-sha256.txt").read_text().split()[0]
+          spec = importlib.util.spec_from_file_location("runtime_audit", root / "scripts/check-witness-runtime.py")
+          audit = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(audit)
+          controls = audit.selftest()
+          assert controls["rejected"] == 17
+          try:
+              audit.inspect_binary(name, binary, "0" * 64)
+          except ValueError as exc:
+              assert "binary differs" in str(exc), exc
+          else:
+              raise AssertionError("wrong hash accepted")
+          init = "initialize_evm__cleanroom_EVMCleanroom_" + os.environ["MODULE"]
+          audit.REQUIRED_SYMBOLS[name] = {"main", "run_main", "lean_initialize_runtime_module", init}
+          report = audit.inspect_binary(name, binary, sha)
+          symbols, _ = audit.command(["nm", "--no-sort", str(binary)])
+          defs = {n for n, kind in audit.symbols_from_nm(symbols) if kind in ("T", "t")}
+          required = ["lp_evm__cleanroom_EVMCleanroom_" + item for item in os.environ["ENTRIES"].split()]
+          found = {entry: sorted(n for n in defs if n == entry or n in {entry+"___redArg", entry+"___rarg"}) for entry in required}
+          missing = [entry for entry in required if not found[entry]]
+          foreign = [lib for lib in report["neededLibraries"] if re.match(r"lib(?:crypto|ssl|secp256k1|blst|kzg)", lib, re.I)]
+          report.update(candidate=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
+                        tree=subprocess.check_output(["git","rev-parse","HEAD^{tree}"],text=True).strip(),
+                        checkerSha256=hashlib.sha256((root/"scripts/check-witness-runtime.py").read_bytes()).hexdigest(),
+                        nativeEntrySymbols=found, missingProtocolEntries=missing,
+                        forbiddenForeignCryptoLibraries=foreign,
+                        controls=controls, wrongHashRejected=True)
+          report["passed"] = report["passed"] and not missing and not foreign
+          (out/"header-runtime.json").write_text(json.dumps(report,indent=2,sort_keys=True)+"\n")
+          print(json.dumps(report,sort_keys=True))
+          assert report["passed"], "Runtime boundary not established; inspect preserved report"
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.target }}-runtime-measurement
+          path: |
+            ${{ runner.temp }}/source-pins.txt
+            ${{ runner.temp }}/native-sha256.txt
+            ${{ runner.temp }}/header-runtime.json
