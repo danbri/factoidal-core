@@ -5,8 +5,9 @@ use bubblepop_wd_listener as wd;
 
 use serde_json::Value;
 
-use bubblepop_native_core::frame_packet::{decode_packet, scene_from_frame};
 use bubblepop_native_core::{Session, SessionApi};
+use bubblepop_native_core::render::{FrameOwner, LayerDeviceState, LayerLimits, LayerRequest, RequestKind};
+use bubblepop_native_renderer::frame::{Frame, Payload};
 
 use bubblepop_native_renderer::{gpu, layers};
 
@@ -116,10 +117,6 @@ struct DeviceState {
     thermal: u32,
 }
 
-/// Fallback reasons after which the engine has forgotten all its rasters (a fallback reply
-/// has no release list): the host frees all layer textures and sends compositeHave [] next.
-const FORGET_ALL_REASONS: [&str; 3] = ["memory-constrained", "thermal", "texture-constrained"];
-
 /// The WebDriver endpoint (https://github.com/danbri/factoidal-core/issues/1386): the listener
 /// thread and the script session whose `webdriver` action answers its requests. Every decision
 /// (secret, Host, Origin, peer, lock after 16 refusals, the commands) is the engine's Lean gate
@@ -210,77 +207,54 @@ unsafe extern "C" fn bpk_view_presented(view: &mut ViewHost) {
     view.first_presentation.get_or_insert_with(Instant::now);
 }
 
+/// Additive lifecycle ABI: the main-runloop UIKit adapter reports exposure or
+/// foregrounding without changing existing render/query signatures or clocks.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_invalidate_surface(view: &mut ViewHost) {
+    if let Some(gpu) = view.gpu.as_mut() { gpu.invalidate_surface(); }
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn bpk_view_elapsed(view: &ViewHost) -> u64 {
     let elapsed = view.first_presentation.map_or(0, |start| start.elapsed().as_millis());
     u64::try_from(elapsed).unwrap_or(u64::MAX)
 }
 
-/// What a request is for (`layer_request`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RequestKind {
-    /// An op other than a render (`nodeAt`, `actions`, ...): the layer fields, but it takes
-    /// neither `compositeRefused` nor `memoryWarning`.
-    Query,
-    /// A render: the layer fields, with `compositeRefused` (once) and `memoryWarning`.
-    Render,
-    /// The plain render call of a refused composite frame: `compositeLayers: 0`.
-    Plain,
+/// Shared compositor facts; platform state is reported without choosing policy.
+fn layer_facts(view: &ViewHost) -> LayerRequest {
+    let device = view.device.map(|device| LayerDeviceState {
+        memory_available_bytes: device.memory_available,
+        memory_warning: view.memory_warning,
+        low_power_mode: device.low_power,
+        thermal_state: device.thermal,
+    });
+    if let Some(gpu) = &view.gpu {
+        return gpu.layer_request(view.layers, device);
+    }
+    LayerRequest {
+        enabled: view.layers, have: Vec::new(), shaders: 0,
+        limits: LayerLimits {
+            texture_dimension: None,
+            layer_bytes: layers::LAYER_BUDGET_BYTES,
+            page_bytes: layers::PAGE_BUDGET_BYTES,
+            device,
+        },
+    }
 }
 
-/// The request of an op with the fields of contract 9.1 when layers are on
-/// (`compositeLayers: 1`, `compositeHave`, `compositeShaders`, `layerLimits`, and
-/// `compositeRefused` once after a refused frame), or with `compositeLayers: 0` for the plain
-/// render call of a refused frame. None: send `request` as it is (layers off). The same
-/// fields go with every op of the session (`render`, `nodeAt` and the others), so that the
-/// layout key does not change between ops. `refused`: the ids that a render request sends as
-/// `compositeRefused` (the caller took them from the compositor).
+/// Use the same request augmentation as other native hosts. Queries carry no
+/// one-shot refusal; a plain retry preserves the original browser/time inputs.
 fn layer_request(
     view: &ViewHost,
     request: *const c_char,
     kind: RequestKind,
     refused: Option<&[u32]>,
 ) -> Result<Option<std::ffi::CString>> {
-    if !view.layers {
-        return Ok(None);
-    }
+    if !view.layers { return Ok(None); }
     let text = unsafe { std::ffi::CStr::from_ptr(request) };
     let mut value: Value = serde_json::from_slice(text.to_bytes())?;
-    let fields = value.as_object_mut().ok_or("request is not a JSON object")?;
-    if kind == RequestKind::Plain {
-        fields.insert("compositeLayers".into(), Value::from(0));
-    } else {
-        let compositor = view.gpu.as_ref().and_then(|gpu| gpu.layers.as_ref());
-        let have = compositor.map(|c| c.cache.have()).unwrap_or_default();
-        let shaders = compositor.map_or(0, |c| c.shader_version());
-        fields.insert("compositeLayers".into(), Value::from(1));
-        fields.insert("compositeHave".into(), Value::from(have));
-        fields.insert("compositeShaders".into(), Value::from(shaders));
-        if let Some(ids) = refused.filter(|_| kind == RequestKind::Render) {
-            fields.insert("compositeRefused".into(), Value::from(ids.to_vec()));
-        }
-        fields.insert("layerLimits".into(), Value::Object(layer_limits(view)));
-    }
+    layer_facts(view).augment(&mut value, kind, refused)?;
     Ok(Some(std::ffi::CString::new(serde_json::to_vec(&value)?)?))
-}
-
-/// `layerLimits` (record 8.6): textureDimension (once the GPU is made), the host budgets
-/// layerBytes and pageBytes, and, once the app has set the device state, memoryAvailableBytes,
-/// memoryWarning, lowPowerMode and thermalState.
-fn layer_limits(view: &ViewHost) -> serde_json::Map<String, Value> {
-    let mut limits = serde_json::Map::new();
-    if let Some(gpu) = view.gpu.as_ref() {
-        limits.insert("textureDimension".into(), Value::from(gpu.texture_dimension()));
-    }
-    limits.insert("layerBytes".into(), Value::from(layers::LAYER_BUDGET_BYTES));
-    limits.insert("pageBytes".into(), Value::from(layers::PAGE_BUDGET_BYTES));
-    if let Some(device) = view.device {
-        limits.insert("memoryAvailableBytes".into(), Value::from(device.memory_available));
-        limits.insert("memoryWarning".into(), Value::from(view.memory_warning));
-        limits.insert("lowPowerMode".into(), Value::from(device.low_power));
-        limits.insert("thermalState".into(), Value::from(device.thermal));
-    }
-    limits
 }
 
 /// The return codes of `bpk_view_render` and `bpk_view_redraw`.
@@ -311,7 +285,10 @@ unsafe fn render_frame(
         gpu.set_texture_pool(u64::from(view.texture_pool_mib) << 20);
         view.gpu = Some(gpu);
     }
-    let refused = view.gpu.as_mut().and_then(|gpu| gpu.layers.as_mut()).and_then(|c| c.take_refused());
+    if let Some(gpu) = view.gpu.as_mut() {
+        gpu.bind_frame_owner(FrameOwner::new(view.session.id(), 0));
+    }
+    let refused = view.gpu.as_mut().and_then(gpu::Gpu::take_composite_refused);
     let rewritten = layer_request(view, request, RequestKind::Render, refused.as_deref())?;
     view.memory_warning = false;
     let sent = rewritten.as_ref().map_or(request, |text| text.as_ptr());
@@ -368,7 +345,15 @@ unsafe fn call_and_draw(
     let packet = answer.as_bytes();
     (|| {
         let decode_start = Instant::now();
-        let (header, sections) = decode_packet(packet)?;
+        let frame = match Frame::decode(packet) {
+            Ok(frame) => frame,
+            Err(error) if error.downcast_ref::<layers::FrameRefusal>().is_some() => {
+                if let Some(gpu) = view.gpu.as_mut() { gpu.refuse_composite_decode(); }
+                return Ok(Drawn::Refused(error.to_string()));
+            }
+            Err(error) => return Err(error),
+        };
+        let header = &frame.header;
         if let Some(out) = unsafe { animating.as_mut() } {
             *out = u8::from(header["nativeAnimation"].as_bool().unwrap_or(false));
         }
@@ -378,76 +363,38 @@ unsafe fn call_and_draw(
             serde_json::Value::Null => Vec::new(),
             value => value.to_string().into_bytes(),
         };
-        let engine = engine::Engine;
-        if layers::is_composite(&header) {
+        if matches!(&frame.payload, Payload::Composite(_)) {
             if let Some(policy) = header["compositePolicy"].as_str() {
-                if view.composite_policy != policy {
-                    view.composite_policy = policy.to_owned();
-                }
+                if view.composite_policy != policy { view.composite_policy = policy.to_owned(); }
             }
-            return composite_frame(view, &engine, &header, &sections, decode_start);
-        }
-        if let Some(reasons) = layers::fallback_reasons(&header) {
+        } else if let Some(reasons) = layers::fallback_reasons(header) {
             view.fallback_frames += 1;
-            let forget = reasons.iter().find(|r| FORGET_ALL_REASONS.contains(&r.as_str())).cloned();
-            for reason in reasons {
-                *view.fallback_reasons.entry(reason).or_insert(0) += 1;
-            }
+            let forget = reasons.iter().find(|r| layers::FORGET_ALL_REASONS.contains(&r.as_str())).cloned();
+            for reason in reasons { *view.fallback_reasons.entry(reason).or_insert(0) += 1; }
             if let Some(reason) = forget {
-                // The engine has released all its rasters: free all layer textures, so that
-                // the next compositeHave is [].
-                if let Some(compositor) = view.gpu.as_mut().and_then(|gpu| gpu.layers.as_mut()) {
-                    compositor.forget_all();
-                }
+                // The shared dispatcher also drops the engine-released rasters.
                 view.forgot_all += 1;
                 view.composite_policy = format!("plain: {reason}");
             }
         }
-        let scene = scene_from_frame(&header, &sections)?;
         view.timing[1] = ms_since(decode_start);
         let gpu = view.gpu.as_mut().ok_or("iOS GPU was not created")?;
         gpu.shader_test = view.shader_test;
         gpu.set_frame_latency(view.frame_latency);
-        let presented = gpu.present(&engine, scene);
+        let outcome = gpu.present_frame(&engine::Engine, frame);
         let split = gpu.last_timing;
         set_gpu_timing(&mut view.timing, &split);
-        presented.map(|shown| Drawn::Code(if shown { FRAME_PRESENTED } else { FRAME_NO_DRAWABLE }))
-    })()
-}
-
-/// Draws a composite reply (contract 9). A frame that the host cannot draw is refused
-/// (record 8.5): nothing is presented, the compositor forgets the frame's rasters and keeps
-/// `compositeRefused` for the next render request (`gpu::Gpu::present_composite`); the
-/// caller draws the frame from a plain render call. A reply that does not decode is refused
-/// with no raster id: `compositeRefused` [].
-fn composite_frame(
-    view: &mut ViewHost,
-    engine: &engine::Engine,
-    header: &Value,
-    sections: &[&[u8]],
-    decode_start: Instant,
-) -> Result<Drawn> {
-    let frame = match layers::CompositeFrame::decode(header, sections) {
-        Ok(frame) => frame,
-        Err(error) => {
-            if let Some(compositor) = view.gpu.as_mut().and_then(|gpu| gpu.layers.as_mut()) {
-                compositor.refuse_frame(false);
-            }
-            return Ok(Drawn::Refused(error.to_string()));
+        match outcome {
+            Ok(frame) => Ok(Drawn::Code(match frame.outcome {
+                gpu::CompositeOutcome::Presented => FRAME_PRESENTED,
+                gpu::CompositeOutcome::NoDrawable => FRAME_NO_DRAWABLE,
+                gpu::CompositeOutcome::Same => FRAME_SAME,
+            })),
+            Err(error) if error.downcast_ref::<layers::FrameRefusal>().is_some() =>
+                Ok(Drawn::Refused(error.to_string())),
+            Err(error) => Err(error),
         }
-    };
-    view.timing[1] = ms_since(decode_start);
-    let gpu = view.gpu.as_mut().ok_or("iOS GPU was not created")?;
-    gpu.set_frame_latency(view.frame_latency);
-    let outcome = gpu.present_composite(engine, &frame);
-    let split = gpu.last_timing;
-    set_gpu_timing(&mut view.timing, &split);
-    match outcome {
-        Ok(gpu::CompositeOutcome::Presented) => Ok(Drawn::Code(FRAME_PRESENTED)),
-        Ok(gpu::CompositeOutcome::NoDrawable) => Ok(Drawn::Code(FRAME_NO_DRAWABLE)),
-        Ok(gpu::CompositeOutcome::Same) => Ok(Drawn::Code(FRAME_SAME)),
-        Err(error) => Ok(Drawn::Refused(error.to_string())),
-    }
+    })()
 }
 
 /// Writes the GPU stages of `split` to `timing[2..]` (all but engine and decode).
@@ -504,9 +451,9 @@ unsafe extern "C" fn bpk_view_render(
     frame_status(view, outcome)
 }
 
-/// Test only (`-BubblePopGpuLoop`): draws the last scene of `bpk_view_render` again from
-/// the GPU buffers, pipeline and bind group that the host holds, and presents it
-/// (`gpu::Gpu::redraw`). No engine call and no upload. Returns 1 when a frame was presented,
+/// Test only (`-BubblePopGpuLoop`): redraws the last successfully shown plain buffers
+/// or exact composite ops/held textures (`gpu::Gpu::redraw`). No new scene/raster
+/// upload; composite uniforms are supplied again. Returns 1 when a frame was presented,
 /// 0 when the surface gave no drawable (outdated, occluded, timeout), -1 on an error (no
 /// scene drawn yet included). `bpk_view_timing` then gives engine 0, decode 0, upload 0 and
 /// the measured plan (error scope only), acquire, encode, submit and present times.
@@ -517,7 +464,7 @@ unsafe extern "C" fn bpk_view_redraw(view: &mut ViewHost) -> i32 {
         let gpu = view.gpu.as_mut().ok_or("no scene to redraw")?;
         gpu.shader_test = view.shader_test;
         gpu.set_frame_latency(view.frame_latency);
-        let presented = gpu.redraw();
+        let presented = gpu.redraw(&engine::Engine);
         let split = gpu.last_timing;
         set_gpu_timing(&mut view.timing, &split);
         presented.map(|shown| if shown { FRAME_PRESENTED } else { FRAME_NO_DRAWABLE })
@@ -537,7 +484,7 @@ unsafe extern "C" fn bpk_view_redraw(view: &mut ViewHost) -> i32 {
 /// (`gpu::PassTimerCounts`); gpuPassRejects is the sum of
 /// gpuPassRejectZero, gpuPassRejectMax and gpuPassRejectOrder.
 /// The stages are defined on `gpu::FrameTiming`; engine is `web_session_call_bin`, decode is
-/// `decode_packet` and `scene_from_frame`. Returns the number of values written: the smaller of
+/// the shared `Frame::decode`. Returns the number of values written: the smaller of
 /// `count` and the number of values this library has, or 0 when `out` is null.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_timing(view: &ViewHost, out: *mut f64, count: u32) -> u32 {

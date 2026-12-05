@@ -3,6 +3,7 @@
 //! not an independent reference for its cache and frame-token behaviour.
 use crate::*;
 
+pub(crate) mod composite;
 mod layout;
 mod measure;
 

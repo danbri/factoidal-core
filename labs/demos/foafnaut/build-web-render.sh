@@ -231,7 +231,7 @@ done
 # interpreter. One TEST line each, so the build log names the work (these steps took about 310 s
 # with no line of their own; issue 1390). IncrementalProofs: incremental equals full (issue 513),
 # theorems about the tile edge lists and the retained compile; no runtime code.
-LAB_TEST_FILES=(WebRenderTests WebRenderFontRequestsTests WebRenderScriptTests WebDocumentTests WebRuntimePlanTests WebNativeSettingsTests WebRenderCurveTests
+LAB_TEST_FILES=(WebRenderTests WebRenderFontRequestsTests WebRenderScriptTests WebDocumentTests WebBrowserLayersTests WebRuntimePlanTests WebNativeSettingsTests WebRenderCurveTests
   SVGForgivingTests WebHitTests SVGTextTests SVGScriptTests IncrementalProofs SVGGradientTests SVGProfileTests
   SVGAnimateTests ImageTests ImageGIFTests SVGImageTests WebSparqlTests)
 rm -f "$BUILD/ir/SVGRasterChecks.c"

@@ -10,6 +10,7 @@ use std::ffi::CStr;
 use bubblepop_native_core::{DeviceLimits, Result};
 use serde_json::Value;
 
+pub mod frame;
 pub mod gpu;
 pub mod layers;
 

@@ -32,10 +32,16 @@ fn ms_since(start: Instant) -> f64 {
 /// directory for the RGBA images of both paths at each sample).
 /// One JSON line for each sample and one for the run, on standard output.
 #[cfg(test)]
-mod layers_run {
+pub(crate) mod layers_run {
     use super::*;
     use serde_json::{Value, json};
     use std::collections::BTreeMap;
+
+    #[test]
+    #[ignore = "set FOAFNAUT_TEST_ENGINE; requires a real GPU adapter for the browser picture gate"]
+    fn browser_compositor_picture_gate() -> Result<()> {
+        crate::frame_tests::composite::check_browser_compositor_pixels()
+    }
 
     fn env(name: &str) -> Option<String> {
         std::env::var(name).ok().filter(|v| !v.is_empty())
@@ -67,7 +73,11 @@ mod layers_run {
 
     use bubblepop_native_core::frame_packet::decode_packet as split;
 
-    fn read(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<u8> {
+    pub(crate) fn read(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        texture: &wgpu::Texture,
+    ) -> Vec<u8> {
         let (width, height) = (texture.width(), texture.height());
         let row = (width * 4).next_multiple_of(256);
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -164,7 +174,7 @@ mod layers_run {
         result
     }
 
-    fn compare(a: &[u8], b: &[u8], width: u32) -> Value {
+    pub(crate) fn compare(a: &[u8], b: &[u8], width: u32) -> Value {
         let mut over = [0u64; 3];
         let mut largest = 0u8;
         let (mut run, mut longest) = (0u64, 0u64);

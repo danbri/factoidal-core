@@ -91,6 +91,17 @@ result and its test-only event-envelope correction remain in the record.
 The phone collector's 93 fixtures also pass. Full mobile controller and
 cookie-aware loading adapters remain to be connected to this common path.
 
+The [browser compositor integration](2026-12-05-browser-compositor-integration.md)
+records its model and statements before the engine implementation:
+page layers retain chrome and native hit metadata, a separate view identity
+protects same-layout chrome/scroll changes, and the shared renderer skips
+drawing only after a matching successful presentation. Existing overlay,
+isolation, clip and resource fallbacks remain. Its focused Lean checks and
+ordinary Rust/Android checks pass; the matching engine, browser pictures,
+paired timings and Apple SDK checks remain separate gates. Pure HTML transforms
+still require the layout path. The fixture matrix preserves that limitation
+alongside supported SVG targets within an ordinary HTML page.
+
 Check shared-machine coordination before builds; do not duplicate another
 worker's changes. The current source work uses an isolated Linux checkout.
 No merge or release is authorised by this record.

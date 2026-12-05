@@ -1,0 +1,480 @@
+{
+  "schema": "factoidal-browser-compositor-rust-checks-v1",
+  "date": "2026-12-05",
+  "base_revision": "9224b04bb721bdd6e2a7b0dbdac67e845c44ac41",
+  "status": "ordinary_rust_and_android_compiler_checks_passed; gpu_adapter_unavailable; matching_engine_and_apple_sdk_checks_pending",
+  "scope": "Shared frame/request/receipt transport, desktop compositor dispatch and retry, UIKit shared dispatcher and lifecycle source review. No Lean build or matching-engine browser execution is represented by this receipt.",
+  "environment": {
+    "CARGO_TARGET_DIR": "/workspace/scratch/8ef2949b0563/rust-target",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0"
+  },
+  "source_sha256": {
+    "labs/demos/foafnaut/native-core/Cargo.lock": "1a0cbfeb10013fb332fb7ac331db56d2cc53181e4c0b519200d90ea71c81d615",
+    "labs/demos/foafnaut/native-core/Cargo.toml": "c7ad8d75a0c1599407505797a28bf80165d32bca6b426888dc47039edca31d34",
+    "labs/demos/foafnaut/native-core/src/context_menu.rs": "d1c9fc08850c3dac5418ea7544ee6ac0d0700a5a9c4b29aef55418960d393dd2",
+    "labs/demos/foafnaut/native-core/src/document.rs": "702ae0f6c3be47279b3f99ad9d7504328d28f28ddab7ac5b76c99ec1e9cae0ba",
+    "labs/demos/foafnaut/native-core/src/frame_packet.rs": "ab731cc13b61e9308fc818049f9137252a508541711fb60bcc57ab4d3a17da23",
+    "labs/demos/foafnaut/native-core/src/input.rs": "7893397e0ba1aa497ec53d8dbf3143568514b5f40d1f7a84d0ce7c41d5726bbe",
+    "labs/demos/foafnaut/native-core/src/lib.rs": "268d8ceb429772040ed879b9f54b2a5790c30eb28dbddbff1d2a6e81ebdd8506",
+    "labs/demos/foafnaut/native-core/src/loading.rs": "36d0935aeab26519a3be2d852774940c34ecffecc8916e2e0d3c9c991b5d9788",
+    "labs/demos/foafnaut/native-core/src/navigation/tests.rs": "f861257840f01fbd2154e2473f035e93540c1b3bfa8cb6b5a7ebafe00d7dddca",
+    "labs/demos/foafnaut/native-core/src/navigation.rs": "467242cb277fe1b0cf07e4ff928720095691abc78f6f9e4fa79500138c2f5bbf",
+    "labs/demos/foafnaut/native-core/src/presentation.rs": "8b2d1a40cb68599916716e59834d45a8ffd25afdc51dfca6bf3dfe37e0a2f505",
+    "labs/demos/foafnaut/native-core/src/query.rs": "153bd4a100ef744cb8876f3907461d264a2ffce432dea66c293c418c62d2deee",
+    "labs/demos/foafnaut/native-core/src/render.rs": "7eebd5f473338404a76ad17a8ef663aba0bf7c638c2a46a2f64b7cfea6891189",
+    "labs/demos/foafnaut/native-core/src/runtime.rs": "006cf4f322530f52405b723cf5cf74ad53e7ca30df87e4b560291d755c726a0f",
+    "labs/demos/foafnaut/native-core/src/selection.rs": "7a72d40fd35f8014cbad6876094ceac9464b6aa17f5b91fc63e319665ded85cb",
+    "labs/demos/foafnaut/native-core/src/session.rs": "faa08e5baea9db83892723ed196d7ed4f973f2a726186fa7b3bc60e714b8a151",
+    "labs/demos/foafnaut/native-desktop/Cargo.lock": "6ddf2755ba1021895d68962767f0af259a1d164c8ff99db8306975e908a573d9",
+    "labs/demos/foafnaut/native-desktop/Cargo.toml": "35caa02ac3745cfe7e32e91524d46723bc2c61e23bd1c09520c8249d1e84b25a",
+    "labs/demos/foafnaut/native-desktop/src/console.rs": "809262e6f0dae42290fd1b0af0da463c0d4d9f17235215a1f1ae581a62dab935",
+    "labs/demos/foafnaut/native-desktop/src/context_menu.rs": "69261beb99110b2c7bcbdc21ddf7818be2d9071235541f0640071d63f17500e5",
+    "labs/demos/foafnaut/native-desktop/src/document/css_runtime_tests.rs": "1be4c0d0697eed19203a535d857268d8672c99fdce166c611ab646bc70e7941c",
+    "labs/demos/foafnaut/native-desktop/src/document/late_image_session_tests.rs": "360b06820a35970f3a42eb1c88dd9c7b19c86995c0634baf47e2a06cbadedfcc",
+    "labs/demos/foafnaut/native-desktop/src/document/runtime_settings_tests.rs": "3fa6c0dbaa369bc1262d497ea53900fa685c0cdef8046fcb4c99e2267dc8bd38",
+    "labs/demos/foafnaut/native-desktop/src/document.rs": "bb70fcc50980f3f280eb211025f90a609f1e60a22b20c4a1a5ff31b59c21dfec",
+    "labs/demos/foafnaut/native-desktop/src/download.rs": "a82b5bd00f864e524556d25c266408827f45491bd12059f0cafbe1c2fcbfaf09",
+    "labs/demos/foafnaut/native-desktop/src/engine.rs": "04283826ae30461dda874ccdac8ba70a579004ffb312f84528ecb3667e6355af",
+    "labs/demos/foafnaut/native-desktop/src/favicon.rs": "e48b790f189ca5045d98b4a0d35dfa350a8e43077f637fe7a1afabeaefd8ad25",
+    "labs/demos/foafnaut/native-desktop/src/frame_tests/composite.rs": "297d58cea3cbc21300b30f03365697e7e857e311df15c4af115de0b79e4966bd",
+    "labs/demos/foafnaut/native-desktop/src/frame_tests/layout.rs": "a30d15666519712350681cc0ef91ec6266cdb47d53e6870df301748b21293634",
+    "labs/demos/foafnaut/native-desktop/src/frame_tests/measure.rs": "e455b534ff4a303ace8194ee80e102235f58951d6b15800403ff17977269ebfe",
+    "labs/demos/foafnaut/native-desktop/src/frame_tests.rs": "62752851296aa8b6d96120aa7555269f3fac444b65dcbac13ea45bde5a5d3781",
+    "labs/demos/foafnaut/native-desktop/src/gpu.rs": "e7f702ecf7ca206ca445f75e191268af389c990e511eccd07fd48771e908d9e8",
+    "labs/demos/foafnaut/native-desktop/src/http1/stream.rs": "38e24461348f474edf6ab787915d98f4b96d9b4585789db040f070973b5941fd",
+    "labs/demos/foafnaut/native-desktop/src/http1.rs": "78b002e78ba1e171a6975847e980c8f343c398b1ea82583f9b33412040c6516a",
+    "labs/demos/foafnaut/native-desktop/src/input_session_tests.rs": "d23c9a38ed0f7aaa23eba9e25de86a070bac59cacb19a73f185c39a2e329f338",
+    "labs/demos/foafnaut/native-desktop/src/layers.rs": "9af04d792126f4c31168edc47ac53f76a9926cd94b7fce017a411bcb4b11752d",
+    "labs/demos/foafnaut/native-desktop/src/main.rs": "f8b6891c135c7d5f27d54aa8c9ed7710727d910c24edcc7d6e403e946c3bbb7d",
+    "labs/demos/foafnaut/native-desktop/src/navigation.rs": "9ef65ec944a1326f6aac91947a6496397581754a544b6029ad57b451196ba15d",
+    "labs/demos/foafnaut/native-desktop/src/network.rs": "93d2489d73c49683c1a937baac310af6b1425f0d0bc9d1a6ec979bb1cb7541ea",
+    "labs/demos/foafnaut/native-desktop/src/profile.rs": "4ab37006182b1452f831531ebb65e5f74174772441bf2142761d2bad61259694",
+    "labs/demos/foafnaut/native-desktop/src/save_page.rs": "597330bc0e1fd7e47f6e80fe1dd15664593ea1ae6ca36d3f5e3dd329293e57d8",
+    "labs/demos/foafnaut/native-desktop/src/script_network.rs": "ac093ed324ca1b97773aa908ed0693475581f8dd2490679bfebfe566e06db14c",
+    "labs/demos/foafnaut/native-desktop/src/selection.rs": "28558629e013a12161e8d3ae1e343a16344b757b13f1629b03ea4122b0dbd9de",
+    "labs/demos/foafnaut/native-desktop/src/settings.rs": "1e038eea565c530b3509f76c3aea489bdb846368e496ea153c679fac23573c79",
+    "labs/demos/foafnaut/native-desktop/src/socket_http1.rs": "935d16a83960ab44f7e0c85d8696fcea287aa1124a2f6a057866dc372f439601",
+    "labs/demos/foafnaut/native-desktop/src/tls.rs": "309fbfa5b9a25ed4592538f19249cae5e5a6ab7606b08f4e80c295551db6f492",
+    "labs/demos/foafnaut/native-desktop/src/trackpad.rs": "5e7de3d6665e20ef0d7edafe70da0f68a017cea8a7185b04ebfd07b7691594a8",
+    "labs/demos/foafnaut/native-desktop/src/window.rs": "af2fea1e90684764d40e7d1b0244e0ec3779c3a431b2d4f47c967173edb292e0",
+    "labs/demos/foafnaut/native-renderer/Cargo.lock": "6b3888f23df1f8232c046eaf8a5c64ba5719655e5546457d6ff2b521402e140d",
+    "labs/demos/foafnaut/native-renderer/Cargo.toml": "8c921b1b91d8d82ea1c531a1b8cad95c4a339d41fd6b5aebb3fdaddd80f7811d",
+    "labs/demos/foafnaut/native-renderer/src/frame.rs": "fb014ee8988efd97867a36a5878ad6fe6bcc1656f42dd935675278504e8a92ad",
+    "labs/demos/foafnaut/native-renderer/src/gpu.rs": "68616065ab9f7b61947fa20675d9f64a29c720f7093b553b532147b7ed0f65d7",
+    "labs/demos/foafnaut/native-renderer/src/layers.rs": "3ecd7a1dfa2a043378432d41a0667ac0272b8a2ab2256b6fa4131aa2911227ed",
+    "labs/demos/foafnaut/native-renderer/src/lib.rs": "75151f6075a7991cb4bca063f3e8605ca3e04d17065c7d355f5579a0b8f2fe1a",
+    "tools/ios/BubblePopView.m": "8ee0d0f190ccc94a70a95e83ca3d3b331e58c9e2af797847a403cbd4e1c6d57f",
+    "tools/ios/view-host/Cargo.lock": "cdbb26652f2b26ca9911b44f3b26bca6b129c55244324e1fc7ddfe4a9caf5eb4",
+    "tools/ios/view-host/Cargo.toml": "fdd298de933fbc80b1aedb5d2beb3349f67a2e9a4129ba3918a86cf756c3ef6d",
+    "tools/ios/view-host/src/lib.rs": "6911e1878126aef2c828f5f161728283342729a5f037ab84396bf6ceda2b79a7"
+  },
+  "source_stability": "Each final source hash was rechecked when this receipt was written. Common core/renderer inputs are byte-identical to their earlier successful unit/Clippy/Android checks; final desktop inputs match the last post-retry-extraction checks. UIKit sources are hashed but not compiled locally.",
+  "final_successful_checks": [
+    {
+      "name": "core-format",
+      "command": [
+        "/home/agent/.cargo/bin/cargo",
+        "fmt",
+        "--manifest-path",
+        "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-core/Cargo.toml",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.087137,
+      "raw_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "raw_log_workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-1/core-format.log"
+    },
+    {
+      "name": "core-clippy",
+      "command": [
+        "/home/agent/.cargo/bin/cargo",
+        "--config",
+        "target.\"cfg(unix)\".runner = [\"env\",\"-u\",\"SSL_CERT_FILE\",\"-u\",\"SSL_CERT_DIR\"]",
+        "clippy",
+        "--manifest-path",
+        "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-core/Cargo.toml",
+        "--locked",
+        "--offline",
+        "-j",
+        "2",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 1.056884,
+      "raw_log_sha256": "1282d4b867c2c6dd8c639ae6fb4943d6fb0a1edb72dffd11476e98e47734ca5b",
+      "raw_log_workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-1/core-clippy.log"
+    },
+    {
+      "name": "core-tests",
+      "command": [
+        "/home/agent/.cargo/bin/cargo",
+        "--config",
+        "target.\"cfg(unix)\".runner = [\"env\",\"-u\",\"SSL_CERT_FILE\",\"-u\",\"SSL_CERT_DIR\"]",
+        "test",
+        "--manifest-path",
+        "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-core/Cargo.toml",
+        "--locked",
+        "--offline",
+        "-j",
+        "2",
+        "--",
+        "--test-threads=1"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 1.268825,
+      "raw_log_sha256": "812de04acef2df42281cad0d68424a91c6138d4cbac229e3b12406047554b190",
+      "raw_log_workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-1/core-tests.log",
+      "test_results": [
+        "test result: ok. 54 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+      ]
+    },
+    {
+      "name": "renderer-format",
+      "command": [
+        "/home/agent/.cargo/bin/cargo",
+        "fmt",
+        "--manifest-path",
+        "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-renderer/Cargo.toml",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.158451,
+      "raw_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "raw_log_workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-2/renderer-format.log"
+    },
+    {
+      "name": "renderer-clippy",
+      "command": [
+        "/home/agent/.cargo/bin/cargo",
+        "--config",
+        "target.\"cfg(unix)\".runner = [\"env\",\"-u\",\"SSL_CERT_FILE\",\"-u\",\"SSL_CERT_DIR\"]",
+        "clippy",
+        "--manifest-path",
+        "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-renderer/Cargo.toml",
+        "--locked",
+        "--offline",
+        "-j",
+        "2",
+        "--features",
+        "vulkan",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.693057,
+      "raw_log_sha256": "09fd70840d2e7c77163ae32277fdc8aeb66ce09617c6378f73c113173d8e8e24",
+      "raw_log_workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-2/renderer-clippy.log"
+    },
+    {
+      "name": "renderer-tests",
+      "command": [
+        "/home/agent/.cargo/bin/cargo",
+        "--config",
+        "target.\"cfg(unix)\".runner = [\"env\",\"-u\",\"SSL_CERT_FILE\",\"-u\",\"SSL_CERT_DIR\"]",
+        "test",
+        "--manifest-path",
+        "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-renderer/Cargo.toml",
+        "--locked",
+        "--offline",
+        "-j",
+        "2",
+        "--features",
+        "vulkan",
+        "--",
+        "--test-threads=1"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 13.513924,
+      "raw_log_sha256": "d6ec6c661a8ccf90f651447dae8e7c57869391dc10de52ad5ff6c1a4858acad6",
+      "raw_log_workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-2/renderer-tests.log",
+      "test_results": [
+        "test result: ok. 33 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 2.52s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+      ]
+    },
+    {
+      "name": "desktop-format",
+      "command": [
+        "/home/agent/.cargo/bin/cargo",
+        "fmt",
+        "--manifest-path",
+        "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-desktop/Cargo.toml",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.335619,
+      "raw_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "raw_log_workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-5/desktop-format.log"
+    },
+    {
+      "name": "desktop-clippy",
+      "command": [
+        "/home/agent/.cargo/bin/cargo",
+        "--config",
+        "target.\"cfg(unix)\".runner = [\"env\",\"-u\",\"SSL_CERT_FILE\",\"-u\",\"SSL_CERT_DIR\"]",
+        "clippy",
+        "--manifest-path",
+        "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-desktop/Cargo.toml",
+        "--locked",
+        "--offline",
+        "-j",
+        "2",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 2.264935,
+      "raw_log_sha256": "71ef80854511d4768ffd88ff98f89ea8c715dab8140366162b1c6f8491e1cd60",
+      "raw_log_workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-5/desktop-clippy.log"
+    },
+    {
+      "name": "desktop-tests",
+      "command": [
+        "/home/agent/.cargo/bin/cargo",
+        "--config",
+        "target.\"cfg(unix)\".runner = [\"env\",\"-u\",\"SSL_CERT_FILE\",\"-u\",\"SSL_CERT_DIR\"]",
+        "test",
+        "--manifest-path",
+        "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-desktop/Cargo.toml",
+        "--locked",
+        "--offline",
+        "-j",
+        "2",
+        "--",
+        "--test-threads=1"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 3.739139,
+      "raw_log_sha256": "957f4759dd072833f02c37ed0b81863a7b7ffeadb503bddee62c261876ca7175",
+      "raw_log_workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-5/desktop-tests.log",
+      "test_results": [
+        "test result: ok. 49 passed; 0 failed; 92 ignored; 0 measured; 0 filtered out; finished in 0.26s"
+      ]
+    },
+    {
+      "name": "core-android",
+      "command": [
+        "/home/agent/.cargo/bin/cargo",
+        "check",
+        "--manifest-path",
+        "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-core/Cargo.toml",
+        "--locked",
+        "--offline",
+        "-j",
+        "2",
+        "--target",
+        "aarch64-linux-android"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.568051,
+      "raw_log_sha256": "8524c84b0fb619aa919135c164e8959c6a15fd6b3198355a8ac1b10c81e1c92d",
+      "raw_log_workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-4/core-android.log"
+    },
+    {
+      "name": "renderer-android",
+      "command": [
+        "/home/agent/.cargo/bin/cargo",
+        "check",
+        "--manifest-path",
+        "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-renderer/Cargo.toml",
+        "--locked",
+        "--offline",
+        "-j",
+        "2",
+        "--target",
+        "aarch64-linux-android",
+        "--features",
+        "vulkan"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 18.331451,
+      "raw_log_sha256": "c5fd1546e97b5c3532415ab4abfa8fa11a2500a25f9a81963dfa915c30d91339",
+      "raw_log_workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-4/renderer-android.log"
+    }
+  ],
+  "ordinary_test_counts": {
+    "native-core": {
+      "passed": 54,
+      "failed": 0,
+      "ignored": 0
+    },
+    "native-renderer": {
+      "passed": 33,
+      "failed": 0,
+      "ignored": 10
+    },
+    "native-desktop": {
+      "passed": 49,
+      "failed": 0,
+      "ignored": 92
+    }
+  },
+  "initial_failures_and_repairs": [
+    {
+      "name": "renderer-clippy",
+      "command": [
+        "/home/agent/.cargo/bin/cargo",
+        "--config",
+        "target.\"cfg(unix)\".runner = [\"env\",\"-u\",\"SSL_CERT_FILE\",\"-u\",\"SSL_CERT_DIR\"]",
+        "clippy",
+        "--manifest-path",
+        "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-renderer/Cargo.toml",
+        "--locked",
+        "--offline",
+        "-j",
+        "2",
+        "--features",
+        "vulkan",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit_code": 101,
+      "elapsed_seconds": 6.651407,
+      "raw_log_sha256": "16d54629d50e59a5c3786cdf0d77ad043641702fe652b2e7f69b06c91395c18c",
+      "raw_log_workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-1/renderer-clippy.log",
+      "diagnostic": "    Checking wgpu-types v29.0.4\n   Compiling wgpu-core v29.0.4\n   Compiling wgpu v29.0.4\n    Checking bubblepop-native-core v0.1.0 (/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-core)\n    Checking wgpu-naga-bridge v29.0.4\n    Checking wgpu-hal v29.0.4\n    Checking wgpu-core-deps-windows-linux-android v29.0.4\n    Checking bubblepop-native-renderer v0.1.0 (/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-renderer)\nerror: unused import: `self`\n --> src/frame.rs:8:21\n  |\n8 | use crate::layers::{self, CompositeFrame};\n  |                     ^^^^\n  |\n  = note: `-D unused-imports` implied by `-D warnings`\n  = help: to override `-D warnings` add `#[allow(unused_imports)]`\n\nerror: could not compile `bubblepop-native-renderer` (lib) due to 1 previous error\nwarning: build failed, waiting for other jobs to finish...\n",
+      "repair": "Removed the unused layers self-import after ABI dispatch became field-presence based; the test module imports layers explicitly."
+    },
+    {
+      "name": "desktop-clippy",
+      "command": [
+        "/home/agent/.cargo/bin/cargo",
+        "--config",
+        "target.\"cfg(unix)\".runner = [\"env\",\"-u\",\"SSL_CERT_FILE\",\"-u\",\"SSL_CERT_DIR\"]",
+        "clippy",
+        "--manifest-path",
+        "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-desktop/Cargo.toml",
+        "--locked",
+        "--offline",
+        "-j",
+        "2",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit_code": 101,
+      "elapsed_seconds": 4.037541,
+      "raw_log_sha256": "63ee8b0cfc87e8f34cf560278bdb0577f76a98507b7f40fe85c30b652f2082b0",
+      "raw_log_workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-2/desktop-clippy.log",
+      "diagnostic": "    Checking bubblepop-native-renderer v0.1.0 (/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-renderer)\n    Checking foafnaut-native-desktop v0.1.0 (/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-desktop)\nerror[E0308]: mismatched types\n   --> src/frame_tests/composite.rs:376:28\n    |\n376 |             uniform_bytes: limits.max_uniform_buffer_binding_size,\n    |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `u32`, found `u64`\n\nerror[E0308]: mismatched types\n   --> src/frame_tests/composite.rs:378:28\n    |\n378 |             storage_bytes: limits.max_storage_buffer_binding_size,\n    |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `u32`, found `u64`\n\nerror[E0597]: `source` does not live long enough\n   --> src/frame_tests/composite.rs:152:41\n    |\n140 |             let source = format!(\n    |                 ------ binding `source` declared here\n...\n148 |             let make = || {\n    |                        -- value captured here\n...\n152 |                     Document::embedded(&source, \"https://example.test/composite\"),\n    |                     --------------------^^^^^^-----------------------------------\n    |                     |                   |\n    |                     |                   borrowed value does not live long enough\n    |                     argument requires that `source` is borrowed for `'static`\n...\n348 |         }\n    |         - `source` dropped here while still borrowed\n\nSome errors have detailed explanations: E0308, E0597.\nFor more information about an error, try `rustc --explain E0308`.\nerror: could not compile `foafnaut-native-desktop` (bin \"foafnaut-native-desktop\" test) due to 3 previous errors\n",
+      "repair": "The new picture fixture now converts wgpu u64 limits to u32 explicitly and uses Document::internal for its owned generated source instead of the static embedded-source constructor."
+    }
+  ],
+  "gpu_probe": {
+    "name": "gpu-adapter-probe",
+    "command": [
+      "/home/agent/.cargo/bin/cargo",
+      "test",
+      "--manifest-path",
+      "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-renderer/Cargo.toml",
+      "--locked",
+      "--offline",
+      "-j",
+      "2",
+      "--features",
+      "vulkan",
+      "layers::gpu_tests::translated_raster_lands_on_its_pixels",
+      "--",
+      "--ignored",
+      "--exact",
+      "--nocapture",
+      "--test-threads=1"
+    ],
+    "exit_code": 101,
+    "elapsed_seconds": 0.058505,
+    "raw_log_sha256": "05c3ef42107db2972a47ee63d79aae54f2f20381d4229101a803be7558460186",
+    "raw_log_workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-4/gpu-adapter-probe.log",
+    "test_results": [
+      "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s"
+    ],
+    "status": "unavailable_adapter; execution attempted and failed, not passed or skipped",
+    "actual_adapter_name": null,
+    "raw_log": "    Finished `test` profile [unoptimized] target(s) in 0.03s\n     Running unittests src/lib.rs (/workspace/scratch/8ef2949b0563/rust-target/debug/build/bubblepop-native-renderer/6b931036bcc37823/out/bubblepop_native_renderer-6b931036bcc37823)\n\nrunning 1 test\ntest layers::gpu_tests::translated_raster_lands_on_its_pixels ... \nthread 'layers::gpu_tests::translated_raster_lands_on_its_pixels' (317) panicked at src/layers.rs:2346:18:\nno adapter: NotFound { active_backends: Backends(0x0), requested_backends: Backends(NOOP | VULKAN | GL | METAL | DX12 | BROWSER_WEBGPU), supported_backends: Backends(VULKAN), no_fallback_backends: Backends(0x0), no_adapter_backends: Backends(0x0), incompatible_surface_backends: Backends(0x0) }\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\nFAILED\n\nfailures:\n\nfailures:\n    layers::gpu_tests::translated_raster_lands_on_its_pixels\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--lib`\n",
+    "followup": "No further adapter probes or GPU pixel execution performed in this environment."
+  },
+  "compiled_not_executed_engine_fixtures": [
+    "frame_tests::composite::browser_composites_preserve_metadata_layout_hits_and_plain_fallbacks",
+    "frame_tests::composite::browser_host_refusal_retries_once_with_frozen_request_and_final_token",
+    "gpu::layers_run::browser_compositor_picture_gate"
+  ],
+  "tested_contracts": [
+    "Generated compositeSame cannot skip an image that was never presented; owner changes, invalid targets, plain presentation, missing held rasters and shader-text changes retire the receipt.",
+    "Replay retains the last successful payload kind and small composite op data, never falls back to older plain buffers after a composite, and marks replaced shaders unavailable.",
+    "Unknown or malformed composite ABI fields become typed refusal; extra layout sections are decoded only while their packet is held, without unconditional production copying.",
+    "Core request augmentation preserves frozen browser fields, clears stale refusal from queries, and carries refusal only on the owning render.",
+    "The actual desktop retry helper does not retry unrelated errors. Its real-packet first/second refusal, final-header and frozen-input fixture is compiled but awaits the matching engine."
+  ],
+  "apple_scope": {
+    "objective_c_source_sha256": "8ee0d0f190ccc94a70a95e83ca3d3b331e58c9e2af797847a403cbd4e1c6d57f",
+    "rust_static_host_source_sha256": "6911e1878126aef2c828f5f161728283342729a5f037ab84396bf6ceda2b79a7",
+    "source_review": "Independent Apple adapter review accepted the main-queue weak foreground observer and teardown, target invalidation, result-0-only drawable retry, permanent-error stop, GPU-loop reattachment restart, and result-1-only shown clocks.",
+    "not_executed": [
+      "iphoneos SDK syntax compilation",
+      "iphonesimulator SDK syntax compilation",
+      "iOS Rust target compilation",
+      "installed UIKit surface loss/reattachment/foreground callbacks",
+      "device or simulator browser interaction"
+    ],
+    "gate": "Existing branch CI owns Apple SDK and Rust-target checks. No local Apple toolchain was installed."
+  },
+  "limits": [
+    "Android checks compile shared libraries only; they do not link or run an Android application.",
+    "Ordinary unit tests do not inject a real wgpu surface NoDrawable.",
+    "No new compositor engine fixture was run against the older library.",
+    "No GPU pixel pass, physical presentation result, phone frame-rate result or performance claim follows from these checks.",
+    "Check elapsed times are command durations, not renderer benchmarks."
+  ],
+  "diff_whitespace_check": {
+    "command": [
+      "git",
+      "diff",
+      "--check"
+    ],
+    "exit_code": 0
+  },
+  "attempt_receipts": [
+    {
+      "run": 1,
+      "sha256": "355ec2efac5ae905fe661c7eccbd25648a16d0461d91b685dbff03e39e20ef7e",
+      "workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-1/receipt.json"
+    },
+    {
+      "run": 2,
+      "sha256": "59f093e97cdcf5f1317a9087bd05a643c64a42a391086c5d6b0d2cc861610661",
+      "workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-2/receipt.json"
+    },
+    {
+      "run": 3,
+      "sha256": "4efe9cdbb4ecc663c1d9e5d9e87a6d5809092b87a4c99f6c14d79ad84b551ca6",
+      "workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-3/receipt.json"
+    },
+    {
+      "run": 4,
+      "sha256": "6d78f5e1723c3e90a6cd840eed3f3d83b783668150227bea39a4bb6559c3811d",
+      "workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-4/receipt.json"
+    },
+    {
+      "run": 5,
+      "sha256": "1339730bf9482597db84e5fd2f2ed8d53616071bb76644763ea4c2863495b7fc",
+      "workspace_path": "/workspace/scratch/8ef2949b0563/browser-compositor-rust-checks-5/receipt.json"
+    }
+  ]
+}

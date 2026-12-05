@@ -19,9 +19,8 @@
 //!
 //! The surface, the error scopes and the present are in `gpu::Gpu::present_composite`.
 
-// The desktop host does not draw composite frames yet (stage 5); the iOS view host does,
-// and does not read every accessor (`serial`, `evictions`, ...) or the contract shader copy,
-// which the tests use.
+// Platform adapters do not read every accessor (`serial`, `evictions`, ...)
+// or the contract shader copy, which the tests use.
 #![allow(dead_code)]
 
 use std::collections::HashMap;
@@ -564,7 +563,7 @@ pub struct CompositeFrame {
 }
 
 /// A composite frame that the host must refuse with the steps of contract 9.4 (no
-/// present, `compositeErrors` plus one, `compositeLayers: 0` for the rest of the session).
+/// present, `compositeErrors` plus one, and one plain retry of the same frame).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameRefusal(pub String);
 
@@ -584,6 +583,9 @@ fn refuse<T>(text: impl Into<String>) -> std::result::Result<T, FrameRefusal> {
 pub fn is_composite(header: &Value) -> bool {
     header["compositeAbi"].as_str() == Some(COMPOSITE_ABI)
 }
+
+/// These engine policy fallbacks release all rasters without a release list.
+pub const FORGET_ALL_REASONS: [&str; 3] = ["memory-constrained", "thermal", "texture-constrained"];
 
 /// The `compositeFallback` reasons of a reply, or None when it has no such field.
 pub fn fallback_reasons(header: &Value) -> Option<Vec<String>> {
@@ -682,6 +684,28 @@ pub fn decode_ops(
 }
 
 impl CompositeFrame {
+    pub(crate) fn changes_shaders(&self, held: Option<&Shaders>) -> bool {
+        self.shaders
+            .as_ref()
+            .is_some_and(|shaders| held != Some(shaders))
+    }
+
+    /// The already shown picture for GPU-only replay. Retain only its small
+    /// op list; rasters stay in the GPU cache and shader texts in the compositor.
+    pub(crate) fn retained(&self) -> Self {
+        Self {
+            width: self.width,
+            height: self.height,
+            clear: self.clear,
+            rasters: Vec::new(),
+            release: Vec::new(),
+            ops: self.ops.clone(),
+            same: false,
+            shader_version: self.shader_version,
+            shaders: None,
+        }
+    }
+
     /// Decodes the head and sections of a reply for which `is_composite` holds.
     pub fn decode(header: &Value, sections: &[&[u8]]) -> std::result::Result<Self, FrameRefusal> {
         if !is_composite(header) {
@@ -1154,6 +1178,10 @@ impl Compositor {
         self.shaders.as_ref().map_or(0, |shaders| shaders.version)
     }
 
+    pub(crate) fn changes_shaders(&self, frame: &CompositeFrame) -> bool {
+        frame.changes_shaders(self.shaders.as_ref())
+    }
+
     /// Starts a frame: takes new shader texts, deletes the released textures, marks every
     /// raster id of the frame's ops as used (so that no raster of this frame evicts one),
     /// and reads finished GPU time samples (no wait). Answers whether this frame's raster
@@ -1162,6 +1190,17 @@ impl Compositor {
         &mut self,
         device: &wgpu::Device,
         frame: &CompositeFrame,
+    ) -> std::result::Result<(bool, bool), FrameRefusal> {
+        self.prepare_with_same(device, frame, frame.same)
+    }
+
+    /// The surface executor confirms Same against its actual shown receipt.
+    /// A generated Same answer which was never shown still needs GPU timing.
+    pub(crate) fn prepare_with_same(
+        &mut self,
+        device: &wgpu::Device,
+        frame: &CompositeFrame,
+        same: bool,
     ) -> std::result::Result<(bool, bool), FrameRefusal> {
         self.frame_made.clear();
         self.failed_raster = None;
@@ -1202,7 +1241,7 @@ impl Compositor {
                 .raster_timer
                 .as_mut()
                 .is_some_and(|timer| timer.collect_and_choose(device, now));
-        let composite = !frame.same
+        let composite = !same
             && self
                 .composite_timer
                 .as_mut()

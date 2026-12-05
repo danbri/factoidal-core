@@ -9,8 +9,10 @@ use std::time::Instant;
 compile_error!("the lean-svg-v1 scene upload assumes a little-endian target");
 
 use crate::RenderEngine;
+use crate::frame::{Frame, FrameResult, Payload, PresentationReceipt};
 use crate::layers;
 use bubblepop_native_core::DeviceLimits;
+use bubblepop_native_core::render::{FrameOwner, LayerDeviceState, LayerLimits, LayerRequest};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -662,6 +664,10 @@ pub struct Gpu<'window> {
     pool_budget: u64,
     /// The layer render plans from Lean, by their inputs (`layer_plan`).
     layer_plans: Vec<(LayerPlanKey, Plan)>,
+    /// The last composite actually submitted on this owner's current surface.
+    presented_composite: PresentationReceipt,
+    /// A malformed composite can be refused before a compositor exists.
+    decode_refused: bool,
 }
 
 /// What `Gpu::present_composite` did.
@@ -671,8 +677,20 @@ pub enum CompositeOutcome {
     Presented,
     /// The surface gave no drawable; nothing was encoded (as `present` answering false).
     NoDrawable,
-    /// `compositeSame`: no submit; the shown image stays (contract 9.10, code 2).
+    /// The exact composite is already shown on this owner/target; no submit.
     Same,
+}
+
+impl CompositeOutcome {
+    /// This request's image is visible, including an exact held presentation.
+    pub fn satisfied(self) -> bool {
+        self != Self::NoDrawable
+    }
+
+    /// A physical frame was submitted and presented during this call.
+    pub fn submitted(self) -> bool {
+        self == Self::Presented
+    }
 }
 
 /// The inputs of one layer render plan: mode, width, height, floatCount.
@@ -887,7 +905,7 @@ impl<'window> Gpu<'window> {
         }
         if latency != self.frame_latency {
             self.frame_latency = latency;
-            self.config = None;
+            self.invalidate_surface();
         }
         true
     }
@@ -959,6 +977,117 @@ impl<'window> Gpu<'window> {
             layers: None,
             pool_budget: layers::POOL_BUDGET_BYTES,
             layer_plans: Vec::new(),
+            presented_composite: PresentationReceipt::default(),
+            decode_refused: false,
+        })
+    }
+
+    /// Bind the engine session/document which owns raster IDs before supplying
+    /// cache feedback. A tab, Console or document change must not advertise the
+    /// previous owner's identically numbered rasters or refusal receipts.
+    pub fn bind_frame_owner(&mut self, owner: FrameOwner) {
+        if self.presented_composite.bind(owner) {
+            self.layers = None;
+            self.decode_refused = false;
+        }
+    }
+
+    /// An exposure, resize or platform surface replacement needs a real draw,
+    /// even when the engine's next generated frame has unchanged ops.
+    pub fn invalidate_surface(&mut self) {
+        self.config = None;
+        self.presented_composite.invalidate();
+    }
+
+    /// Snapshot the actual cache and explicit platform device facts. The
+    /// engine retains responsibility for layer budgets and fallback policy.
+    pub fn layer_request(&self, enabled: bool, device: Option<LayerDeviceState>) -> LayerRequest {
+        LayerRequest {
+            enabled,
+            have: self
+                .layers
+                .as_ref()
+                .map_or_else(Vec::new, |layers| layers.cache.have()),
+            shaders: self
+                .layers
+                .as_ref()
+                .map_or(0, layers::Compositor::shader_version),
+            limits: LayerLimits {
+                texture_dimension: Some(self.texture_dimension()),
+                layer_bytes: layers::LAYER_BUDGET_BYTES,
+                page_bytes: layers::PAGE_BUDGET_BYTES,
+                device,
+            },
+        }
+    }
+
+    pub fn take_composite_refused(&mut self) -> Option<Vec<u32>> {
+        let prepared = self
+            .layers
+            .as_mut()
+            .and_then(layers::Compositor::take_refused);
+        if std::mem::take(&mut self.decode_refused) {
+            Some(prepared.unwrap_or_default())
+        } else {
+            prepared
+        }
+    }
+
+    /// No prepare/encode happened, so do not discard textures from the last
+    /// successfully submitted frame. The next render reports refusal once.
+    pub fn refuse_composite_decode(&mut self) {
+        self.decode_refused = true;
+    }
+
+    /// Execute the engine's payload; browser metadata is retained by its host.
+    pub fn present_payload(
+        &mut self,
+        engine: &dyn RenderEngine,
+        payload: Payload,
+    ) -> Result<CompositeOutcome> {
+        match payload {
+            Payload::Plain(scene) => self.present(engine, scene).map(|shown| {
+                if shown {
+                    CompositeOutcome::Presented
+                } else {
+                    CompositeOutcome::NoDrawable
+                }
+            }),
+            Payload::Composite(frame) => self.present_composite(engine, &frame),
+        }
+    }
+
+    /// Execute either existing frame wire while retaining its complete header.
+    /// Composite execution errors are refusals for one plain retry; a plain
+    /// error remains an error. The previous surface is not cleared by a refusal.
+    pub fn present_frame(
+        &mut self,
+        engine: &dyn RenderEngine,
+        frame: Frame,
+    ) -> Result<FrameResult> {
+        if layers::fallback_reasons(&frame.header).is_some_and(|reasons| {
+            reasons
+                .iter()
+                .any(|reason| layers::FORGET_ALL_REASONS.contains(&reason.as_str()))
+        }) {
+            if let Some(layers) = self.layers.as_mut() {
+                layers.forget_all();
+            }
+            self.presented_composite.invalidate();
+        }
+        let composite = matches!(&frame.payload, Payload::Composite(_));
+        let outcome = self
+            .present_payload(engine, frame.payload)
+            .map_err(|error| {
+                if composite {
+                    Box::new(layers::FrameRefusal(error.to_string())) as Box<dyn std::error::Error>
+                } else {
+                    error
+                }
+            })?;
+        Ok(FrameResult {
+            header: frame.header,
+            outcome,
         })
     }
 
@@ -995,6 +1124,7 @@ impl<'window> Gpu<'window> {
     }
 
     pub fn present(&mut self, engine: &dyn RenderEngine, scene: Scene) -> Result<bool> {
+        self.presented_composite.uploading_plain();
         self.last_timing = FrameTiming::default().with_timer(self.timer.as_ref());
         let plan_start = Instant::now();
         self.trace("checking frame plan");
@@ -1078,6 +1208,9 @@ impl<'window> Gpu<'window> {
         if let Some(error) = popped {
             return Err(error.into());
         }
+        if matches!(&result, Ok(true)) {
+            self.presented_composite.presented_plain();
+        }
         result
     }
 
@@ -1103,19 +1236,28 @@ impl<'window> Gpu<'window> {
                 view_formats: vec![],
             };
             self.trace("configuring surface");
+            self.presented_composite.invalidate();
             self.surface.configure(&self.device, &config);
             self.config = Some(config);
         }
     }
 
-    /// Test only (iOS launch argument `-BubblePopGpuLoop`): draws the last scene
-    /// again from the buffers, pipeline and bind group that this `Gpu` holds, and
-    /// presents it. No engine call, no plan request, no upload: `upload_ms` is 0
-    /// and `data_bytes`, `tile_bytes` give the bound lengths of the kept scene.
-    /// The surface configuration is the one `present` uses. An error when no
-    /// scene was drawn yet.
+    /// Test only (iOS `-BubblePopGpuLoop`): replay the last successfully shown
+    /// plain buffers or exact composite ops/held textures. Never substitute an
+    /// older plain scene after a composite. No new scene or raster upload; the
+    /// composite pass still supplies its op uniforms and reuses its cached plan.
     #[allow(dead_code)] // called by the iOS view host only
-    pub fn redraw(&mut self) -> Result<bool> {
+    pub fn redraw(&mut self, engine: &dyn RenderEngine) -> Result<bool> {
+        if let Some(frame) = self.presented_composite.take_composite_replay() {
+            let result = self
+                .present_composite(engine, &frame)
+                .map(CompositeOutcome::submitted);
+            self.presented_composite.restore_composite_replay(frame);
+            return result;
+        }
+        if !self.presented_composite.plain_replayable() {
+            return Err("no successfully presented scene to redraw".into());
+        }
         self.last_timing = FrameTiming::default().with_timer(self.timer.as_ref());
         let plan_start = Instant::now();
         let Some((key, plan)) = self.plan.take() else {
@@ -1141,6 +1283,9 @@ impl<'window> Gpu<'window> {
             result
         })();
         self.plan = Some((key, plan));
+        if matches!(&result, Ok(true)) {
+            self.presented_composite.invalidate();
+        }
         result
     }
 
@@ -1214,7 +1359,8 @@ impl<'window> Gpu<'window> {
     /// present. An error is a frame that the host refuses (contract 9.4, record 8.5): nothing
     /// is presented, the compositor forgets the frame's rasters and keeps `compositeRefused`
     /// for the next request; the caller draws the frame from a plain render call.
-    /// With `compositeSame`, no GPU work is done.
+    /// `compositeSame` skips GPU work only when an exact successful presentation
+    /// receipt still matches this owner, target, shader and held raster set.
     ///
     /// Order: the plans and the drawable are got before any raster is encoded, so that a
     /// frame with no drawable keeps no texture that was never drawn.
@@ -1259,8 +1405,20 @@ impl<'window> Gpu<'window> {
         compositor: &mut layers::Compositor,
         plan_start: Instant,
     ) -> Result<CompositeOutcome> {
-        let (raster_timed, composite_timed) = compositor.prepare(&self.device, frame)?;
-        if frame.same {
+        if compositor.changes_shaders(frame) {
+            self.presented_composite.replacing_shaders();
+        }
+        let target_valid = self.config.as_ref().is_some_and(|config| {
+            config.width == frame.width
+                && config.height == frame.height
+                && config.desired_maximum_frame_latency == self.frame_latency
+        });
+        let same = self
+            .presented_composite
+            .can_skip(frame, target_valid, |id| compositor.cache.contains(id));
+        let (raster_timed, composite_timed) =
+            compositor.prepare_with_same(&self.device, frame, same)?;
+        if same {
             compositor.stats.composite_same_frames += 1;
             self.last_timing.plan_ms = ms_since(plan_start);
             return Ok(CompositeOutcome::Same);
@@ -1294,11 +1452,11 @@ impl<'window> Gpu<'window> {
         let texture = match acquired {
             wgpu::CurrentSurfaceTexture::Success(texture) => texture,
             wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
-                self.config = None;
+                self.invalidate_surface();
                 texture
             }
             wgpu::CurrentSurfaceTexture::Outdated => {
-                self.config = None;
+                self.invalidate_surface();
                 return Ok(CompositeOutcome::NoDrawable);
             }
             wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Timeout => {
@@ -1363,6 +1521,7 @@ impl<'window> Gpu<'window> {
         let present_start = Instant::now();
         texture.present();
         self.last_timing.present_ms = ms_since(present_start);
+        self.presented_composite.presented(frame);
         Ok(CompositeOutcome::Presented)
     }
 
@@ -1493,12 +1652,12 @@ impl<'window> Gpu<'window> {
     /// and bind group, submits and presents. Sets the acquire, encode, submit and
     /// present times of `last_timing`.
     fn encode_and_present(&mut self, plan: &Plan) -> Result<bool> {
-        let pipeline = &self
-            .pipeline
-            .as_ref()
-            .ok_or("pipeline not initialised")?
-            .handle;
-        let group = &self.group.as_ref().ok_or("bind group not kept")?.group;
+        if self.pipeline.is_none() {
+            return Err("pipeline not initialised".into());
+        }
+        if self.group.is_none() {
+            return Err("bind group not kept".into());
+        }
         self.trace("acquiring surface texture");
         let acquire_start = Instant::now();
         let acquired = self.surface.get_current_texture();
@@ -1506,11 +1665,11 @@ impl<'window> Gpu<'window> {
         let mut texture = Some(match acquired {
             wgpu::CurrentSurfaceTexture::Success(texture) => texture,
             wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
-                self.config = None;
+                self.invalidate_surface();
                 texture
             }
             wgpu::CurrentSurfaceTexture::Outdated => {
-                self.config = None;
+                self.invalidate_surface();
                 return Ok(false);
             }
             wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Timeout => {
@@ -1518,6 +1677,8 @@ impl<'window> Gpu<'window> {
             }
             status => return Err(format!("native surface acquisition failed: {status:?}").into()),
         });
+        let pipeline = &self.pipeline.as_ref().expect("pipeline checked").handle;
+        let group = &self.group.as_ref().expect("bind group checked").group;
         let encode_start = Instant::now();
         let measure = match self.timer.as_mut() {
             Some(timer) => timer.collect_and_choose(&self.device, Instant::now()),

@@ -19,7 +19,9 @@ use sha2::{Digest, Sha256};
 use crate::Viewport;
 use crate::download::Navigation;
 use crate::engine::{Engine, Session};
+#[cfg(test)]
 use crate::frame_packet;
+#[cfg(test)]
 use crate::gpu::Scene;
 use crate::network;
 
@@ -797,6 +799,7 @@ impl Document {
 
     /// The same document inputs as a JSON request, with scene arrays carried in
     /// binary sections. Keep the header intact for scroll, links and browser UI.
+    #[cfg(test)]
     pub fn frame(
         &self,
         page: &mut Session<'_>,
@@ -808,6 +811,22 @@ impl Document {
             let scene = frame_packet::scene_from_frame(&header, &sections)?;
             Ok((header, scene))
         })
+    }
+
+    /// Browser header and either checked GPU wire, without copying layout
+    /// arrays. Consumers of those sections use `with_frame` while bytes live.
+    pub fn render_frame(
+        &self,
+        page: &mut Session<'_>,
+        request: &Value,
+        size: [u32; 2],
+    ) -> Result<bubblepop_native_renderer::frame::Frame> {
+        self.with_frame(
+            page,
+            request,
+            size,
+            bubblepop_native_renderer::frame::Frame::decode,
+        )
     }
 
     /// Inspect a borrowed packet before the engine answer is released. Both

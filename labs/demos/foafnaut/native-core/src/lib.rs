@@ -16,6 +16,7 @@ pub mod loading;
 pub mod navigation;
 pub mod presentation;
 pub mod query;
+pub mod render;
 pub mod runtime;
 pub mod selection;
 pub mod session;

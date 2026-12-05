@@ -1903,3 +1903,15 @@ Checks (library of b997522b2, lab build with `tools/buildslot.sh -p 2`, 281 s):
   `test_layers_hidden_release.py` (CPU composite with the edge word): 10 pass, 0 fail (out of 10).
 - A host that holds the version 1 shader text sends `compositeShaders` 1; the engine then sends
   the version 2 texts with the next frame (contract 9.6). No host change.
+
+### 13.13 Ordinary browser frames (5 December 2026, implementation in progress)
+
+The [browser integration record](2026-12-05-browser-compositor-integration.md)
+states the model, proposed lemmas and test boundary before extending this path
+to ordinary browser chrome and native hit frames. A separate internal view
+identity distinguishes chrome and scroll changes under one layout serial;
+the public raster serial and v1 wire contract remain unchanged. Desktop and
+UIKit share frame transport, and a successful-presentation receipt controls
+whether `compositeSame` may skip drawing. Selection, Find, splash and existing
+isolation/clip/resource fallbacks retain the plain path. This entry does not
+establish a new measured frame rate or installed browser acceptance.

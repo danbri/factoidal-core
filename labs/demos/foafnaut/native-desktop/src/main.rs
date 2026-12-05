@@ -4,8 +4,12 @@ mod document;
 mod download;
 mod engine;
 mod favicon;
+#[cfg(test)]
 use bubblepop_native_core::frame_packet;
+use bubblepop_native_core::render::{FrameOwner, LayerRequest, RequestKind};
 use bubblepop_native_core::runtime::{DocumentStartup, plan_for_start};
+use bubblepop_native_renderer::frame::{FrameResult, Payload};
+use bubblepop_native_renderer::layers::FrameRefusal;
 #[cfg(test)]
 mod frame_tests;
 mod gpu;
@@ -37,7 +41,9 @@ use std::time::{Duration, Instant};
 use document::{Document, LocalFile};
 use download::Navigation;
 use engine::{DeviceLimits, Engine, FontRequest, Session};
-use gpu::{Gpu, Scene};
+use gpu::Gpu;
+#[cfg(test)]
+use gpu::Scene;
 use profile::ProfileStore;
 use serde_json::{Value, json};
 use window::Window;
@@ -873,6 +879,7 @@ fn frame_with_shell(
     Ok(answer)
 }
 
+#[cfg(test)]
 fn binary_frame_with_shell(
     page: &mut Session<'_>,
     document: &Document,
@@ -883,6 +890,32 @@ fn binary_frame_with_shell(
     details: FrameDetails<'_>,
 ) -> Result<(Value, Scene), Box<dyn Error>> {
     let link_frame = details.link_frame;
+    let request = browser_frame_request(
+        page,
+        document,
+        commands,
+        viewport,
+        shell,
+        wheel_motion,
+        details,
+    )?;
+    let (answer, scene) = document.frame(page, &request, viewport.size)?;
+    if scene.data.is_empty() {
+        return Err("native engine returned no scene data".into());
+    }
+    check_frame_links(&answer, link_frame)?;
+    Ok((answer, scene))
+}
+
+fn browser_frame_request(
+    page: &mut Session<'_>,
+    document: &Document,
+    commands: &Value,
+    viewport: Viewport,
+    shell: Option<Value>,
+    wheel_motion: Option<i32>,
+    details: FrameDetails<'_>,
+) -> Result<Value, Box<dyn Error>> {
     let mut request = frame_request(
         page,
         document,
@@ -893,12 +926,7 @@ fn binary_frame_with_shell(
         details,
     )?;
     request["layoutSections"] = json!(true);
-    let (answer, scene) = document.frame(page, &request, viewport.size)?;
-    if scene.data.is_empty() {
-        return Err("native engine returned no scene data".into());
-    }
-    check_frame_links(&answer, link_frame)?;
-    Ok((answer, scene))
+    Ok(request)
 }
 
 fn check_frame_links(answer: &Value, requested: Option<u64>) -> Result<(), Box<dyn Error>> {
@@ -910,6 +938,101 @@ fn check_frame_links(answer: &Value, requested: Option<u64>) -> Result<(), Box<d
         return Err("native engine returned no link frame token".into());
     }
     Ok(())
+}
+
+/// Build one complete request, then draw its engine-chosen payload. A refused
+/// composite gets one plain retry with the same sampled clock, shell and wheel;
+/// only that final attempt's answer can update browser state.
+#[allow(clippy::too_many_arguments)]
+fn present_browser_frame(
+    engine: &Engine,
+    gpu: &mut Gpu<'_>,
+    page: &mut Session<'_>,
+    document: &Document,
+    commands: &Value,
+    viewport: Viewport,
+    shell: Option<Value>,
+    wheel_motion: Option<i32>,
+    details: FrameDetails<'_>,
+    generation: u64,
+) -> Result<(FrameResult, Instant), Box<dyn Error>> {
+    gpu.bind_frame_owner(FrameOwner::new(page.identity(), generation));
+    let facts = gpu.layer_request(true, None);
+    page.set_layer_request(facts.clone());
+    let link_frame = details.link_frame;
+    let original = browser_frame_request(
+        page,
+        document,
+        commands,
+        viewport,
+        shell,
+        wheel_motion,
+        details,
+    )?;
+    let refused = gpu.take_composite_refused();
+    let result =
+        with_browser_frame_retry(original, &facts, refused.as_deref(), |request, plain| {
+            draw_browser_request(
+                engine,
+                gpu,
+                page,
+                document,
+                request,
+                viewport.size,
+                link_frame,
+                plain,
+            )
+        });
+    page.set_layer_request(gpu.layer_request(true, None));
+    result
+}
+
+/// The actual production retry boundary, also exercised with real engine
+/// packets and an injected refusal without claiming a GPU presentation.
+fn with_browser_frame_retry<T>(
+    mut original: Value,
+    facts: &LayerRequest,
+    refused: Option<&[u32]>,
+    mut draw: impl FnMut(&Value, bool) -> Result<T, Box<dyn Error>>,
+) -> Result<T, Box<dyn Error>> {
+    let mut request = original.clone();
+    facts.augment(&mut request, RequestKind::Render, refused)?;
+    match draw(&request, false) {
+        Err(error) if error.downcast_ref::<FrameRefusal>().is_some() => {
+            facts.augment(&mut original, RequestKind::Plain, None)?;
+            eprintln!("Foafnaut composite frame refused, retrying plain: {error}");
+            draw(&original, true)
+        }
+        result => result,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_browser_request(
+    engine: &Engine,
+    gpu: &mut Gpu<'_>,
+    page: &mut Session<'_>,
+    document: &Document,
+    request: &Value,
+    size: [u32; 2],
+    link_frame: Option<u64>,
+    plain: bool,
+) -> Result<(FrameResult, Instant), Box<dyn Error>> {
+    let frame = match document.render_frame(page, request, size) {
+        Ok(frame) => frame,
+        Err(error) => {
+            if error.downcast_ref::<FrameRefusal>().is_some() {
+                gpu.refuse_composite_decode();
+            }
+            return Err(error);
+        }
+    };
+    if plain && matches!(&frame.payload, Payload::Composite(_)) {
+        return Err("plain retry returned a composite frame".into());
+    }
+    check_frame_links(&frame.header, link_frame)?;
+    let prepared = Instant::now();
+    Ok((gpu.present_frame(engine, frame)?, prepared))
 }
 
 fn frame_request(
@@ -2454,12 +2577,20 @@ fn show_document<'a>(
             sampled_animation.animation_clicks = animation
                 .as_ref()
                 .map_or_else(Vec::new, |clock| clock.clicks.clone());
-            let (frame_answer, scene) = if let Some(view) = &mut console.view {
+            let (
+                FrameResult {
+                    header: frame_answer,
+                    outcome,
+                },
+                prepared,
+            ) = if let Some(view) = &mut console.view {
                 let shell = shell.map(|mut shell| {
                     shell["scroll"] = json!(view.scroll);
                     shell
                 });
-                binary_frame_with_shell(
+                present_browser_frame(
+                    engine,
+                    &mut gpu,
                     &mut view.page,
                     &view.document,
                     &json!([]),
@@ -2471,9 +2602,12 @@ fn show_document<'a>(
                         splash,
                         ..FrameDetails::default()
                     },
+                    0,
                 )?
             } else {
-                binary_frame_with_shell(
+                present_browser_frame(
+                    engine,
+                    &mut gpu,
                     page,
                     document,
                     commands,
@@ -2494,6 +2628,7 @@ fn show_document<'a>(
                         animation_clicks: None,
                         presented_animation: Some(&sampled_animation),
                     },
+                    *generation,
                 )?
             };
             let scroll = frame_answer["scrollPosition"].as_u64();
@@ -2524,9 +2659,10 @@ fn show_document<'a>(
             let splash_drawn = splash.is_some() && frame_answer["nativeSplash"] == true;
             let prepared_at = frame_start
                 .filter(|_| queued_wheel.is_some())
-                .map(|_| Instant::now());
-            let presented = gpu.present(engine, scene)?;
-            presented_once |= presented;
+                .map(|_| prepared);
+            let presented = outcome.satisfied();
+            let submitted = outcome.submitted();
+            presented_once |= submitted;
             if presented && console.view.is_none() {
                 *shown_animation = sampled_animation;
                 PageAnimation::presented(animation, animation_receipt);
@@ -2581,7 +2717,7 @@ fn show_document<'a>(
                     accessibility = None;
                 }
             }
-            if presented && let Some(frame_start) = frame_start {
+            if submitted && let Some(frame_start) = frame_start {
                 let total_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
                 let presented_at = window.event_time().ok_or("missing window event clock")?;
                 frame += 1;
@@ -2614,6 +2750,12 @@ fn show_document<'a>(
                         })
                     );
                 }
+            }
+            if presented && !submitted {
+                // The exact image already satisfies this input. Do not attach
+                // these timestamps to an unrelated later physical submission.
+                queued_wheel = None;
+                queued_releases.clear();
             }
             dirty = !presented;
             retry_present = !presented;
@@ -2713,6 +2855,7 @@ fn show_document<'a>(
             }
             // The platform may expose the window after its first presentation.
             if event.kind == 8 && event.a != 0 {
+                gpu.invalidate_surface();
                 dirty = true;
                 continue;
             }
@@ -2720,6 +2863,7 @@ fn show_document<'a>(
                 let next = [u32::try_from(event.a)?, u32::try_from(event.b)?];
                 let next_scale = window.backing_scale();
                 if next != size || next_scale != backing_scale {
+                    gpu.invalidate_surface();
                     size = next;
                     if backing_scale != next_scale {
                         trackpad = trackpad::Trackpad::default();

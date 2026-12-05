@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::os::unix::ffi::OsStrExt;
@@ -11,6 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::profile::{CookieProfile, ProfileStore};
 pub use bubblepop_native_core::DeviceLimits;
+use bubblepop_native_core::render::{LayerRequest, RequestKind};
 use bubblepop_native_core::runtime::RuntimePreferences;
 use bubblepop_native_core::{Session as NativeSession, SessionApi};
 
@@ -266,6 +268,7 @@ impl Engine {
             engine: self,
             native: self.session_api.session()?,
             font_plan: None,
+            layer_request: None,
         })
     }
 }
@@ -274,6 +277,7 @@ pub struct Session<'a> {
     engine: &'a Engine,
     native: NativeSession<'a>,
     pub(crate) font_plan: Option<(bool, crate::Viewport, Value)>,
+    layer_request: Option<LayerRequest>,
 }
 
 #[derive(Deserialize)]
@@ -297,6 +301,24 @@ impl<'engine> Session<'engine> {
 impl Session<'_> {
     pub fn identity(&self) -> bubblepop_native_core::SessionId {
         self.native.id()
+    }
+
+    pub fn set_layer_request(&mut self, request: LayerRequest) {
+        self.layer_request = Some(request);
+    }
+
+    fn request_with_layers<'a>(&self, request: &'a Value) -> Result<Cow<'a, Value>> {
+        let Some(facts) = &self.layer_request else {
+            return Ok(Cow::Borrowed(request));
+        };
+        // A render owns its precise snapshot and one-shot fields. In particular
+        // the frozen plain retry must keep its explicit compositeLayers:0.
+        if request.get("compositeLayers").is_some() {
+            return Ok(Cow::Borrowed(request));
+        }
+        let mut request = request.clone();
+        facts.augment(&mut request, RequestKind::Query, None)?;
+        Ok(Cow::Owned(request))
     }
 
     pub(crate) fn document_encoding(&self) -> std::cell::Ref<'_, String> {
@@ -496,7 +518,8 @@ impl Session<'_> {
     }
 
     pub fn call(&mut self, html: &str, request: &Value, size: [u32; 2]) -> Result<Value> {
-        self.native.call(html, request, size)
+        let request = self.request_with_layers(request)?;
+        self.native.call(html, &request, size)
     }
 
     /// The same session transport as the iOS view. Decode borrowed sections before
@@ -508,7 +531,8 @@ impl Session<'_> {
         size: [u32; 2],
         consume: impl FnOnce(&[u8]) -> Result<T>,
     ) -> Result<T> {
-        self.native.with_frame(html, request, size, consume)
+        let request = self.request_with_layers(request)?;
+        self.native.with_frame(html, &request, size, consume)
     }
 
     /// An owned packet for compositor replay tests that retain several frames.

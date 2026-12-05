@@ -1225,7 +1225,7 @@ theorem pickIn_eq (links : Option (String × List Rendering.LinkRegion)) (valid 
   · revert h; cases decodeKept links regions with
     | mk l r => cases r <;> intro h <;> simp only at h <;> rw [← h] <;> rfl
 
-/-- A native plain frame's typed links in window coordinates. -/
+/-- A native frame's typed links in window coordinates. -/
 structure NativeLinkFrame where
   token : Nat
   width : Nat
@@ -1241,7 +1241,7 @@ def NativeLinkFrames.find (frames : NativeLinkFrames) (token : Nat) : Option Nat
   (frames.latest.filter (·.token == token)).orElse fun _ =>
     frames.presented.filter (·.token == token)
 
-/-- Issue a token after a plain render succeeds. A render tells us which
+/-- Issue a token after making a render answer. A render tells us which
 previous frame the window actually presented, so the last visible frame
 survives even when this new frame cannot be presented. -/
 def NativeLinkFrames.issue (frames : NativeLinkFrames) (previous width height : Nat)
@@ -2268,6 +2268,85 @@ theorem plainLayoutSections_compose (scene : Rendering.Scene) (shell : WebShell.
 
 #print axioms plainLayoutSections_compose
 
+/-- Decorate the supplied page, then place it below the browser chrome. This
+helper never prunes or patches its page: plain rendering supplies its painted
+nearby tree; compositor layers supply the whole unpatched base tree. -/
+def browserScene (page : Rendering.Scene) (marks : List Rendering.Node)
+    (shell : Option WebShell.Shell) (width height : Nat) (font : WebShell.AddressFont)
+    (content : Nat) : Rendering.Scene :=
+  let indicator := if content == 0 then [] else
+    (shell.map fun s => WebShell.scrollIndicator s width (height - WebShell.height s width) content).getD []
+  let page := {page with tree := page.tree ++ marks ++ indicator}
+  match shell with
+  | some value => WebShell.compose value page width height font
+  | none => page
+
+/-- Kind: transport equality. Says: browser decoration has exactly the plain
+frame's link motion. Does not say: links are clipped or a host uses the frame
+that was actually presented; those are separate input contracts. -/
+theorem browserScene_links (page : Rendering.Scene) (marks : List Rendering.Node)
+    (shell : Option WebShell.Shell) (width height : Nat)
+    (font : WebShell.AddressFont) (content : Nat) :
+    (browserScene page marks shell width height font content).links =
+      plainLinkRegions page shell width := by
+  cases shell <;> rfl
+
+/-- Kind: transport equality. Says: browser decoration leaves the supplied
+page-relative glyph runs intact. Does not say: plain and layered animated
+pixels are equal; raster sampling and Float composition need comparison. -/
+theorem browserScene_glyphRuns (page : Rendering.Scene) (marks : List Rendering.Node)
+    (shell : Option WebShell.Shell) (width height : Nat)
+    (font : WebShell.AddressFont) (content : Nat) :
+    (browserScene page marks shell width height font content).glyphRuns = page.glyphRuns := by
+  cases shell <;> rfl
+
+#print axioms browserScene_links
+#print axioms browserScene_glyphRuns
+
+/-- Append layout records after every existing raster, pixel and op section. -/
+def appendLayoutSections (sections : Array ByteArray) (nums text : ByteArray) : Array ByteArray :=
+  sections ++ #[nums,text]
+
+/-- Kind: packet bound. Says: layout adds exactly two sections. Does not say:
+the head's JSON parser or the native binary transport is correct. -/
+theorem appendLayoutSections_size (sections : Array ByteArray) (nums text : ByteArray) :
+    (appendLayoutSections sections nums text).size = sections.size + 2 := by
+  simp [appendLayoutSections]
+
+/-- Kind: packet-index invariant. Says: appending layout preserves every old
+section at its old index. Does not say: the old section describes valid GPU work. -/
+theorem appendLayoutSections_prefix (sections : Array ByteArray) (nums text : ByteArray)
+    (i : Nat) (h : i < sections.size) :
+    (appendLayoutSections sections nums text)[i]? = sections[i]? := by
+  exact Array.getElem?_append_left h
+
+/-- Kind: packet-index invariant. Says: the numbers occupy the old section
+count. Does not say: a host decodes the numeric records correctly. -/
+theorem appendLayoutSections_numbers (sections : Array ByteArray) (nums text : ByteArray) :
+    (appendLayoutSections sections nums text)[sections.size]? = some nums := by
+  simp [appendLayoutSections]
+
+/-- Kind: packet-index invariant. Says: strings occupy old count plus one.
+Does not say: their UTF-8 slices or the JSON descriptors are decoded correctly. -/
+theorem appendLayoutSections_strings (sections : Array ByteArray) (nums text : ByteArray) :
+    (appendLayoutSections sections nums text)[sections.size + 1]? = some text := by
+  simp [appendLayoutSections]
+
+#print axioms appendLayoutSections_size
+#print axioms appendLayoutSections_prefix
+#print axioms appendLayoutSections_numbers
+#print axioms appendLayoutSections_strings
+
+private def withLayoutSections (answer : String × Array ByteArray)
+    (layout : Option (ByteArray × ByteArray)) (first : Nat := 0) : String × Array ByteArray :=
+  match layout with
+  | none => answer
+  | some (nums,text) =>
+    let (value,sections) := answer
+    let at_ := first+sections.size
+    ((value.dropEnd 1).toString ++ ",\"layout\":{\"section\":" ++ toString at_ ++ ",\"strings\":" ++
+      toString (at_+1) ++ "}}",appendLayoutSections sections nums text)
+
 /-- The answer of a render with no layers: the page near the scroll with the marks, under the
 chrome when there is a shell. -/
 def plainArtifact (scene : Rendering.Scene) (marks : List Rendering.Node) (shell : Option WebShell.Shell)
@@ -2278,24 +2357,87 @@ def plainArtifact (scene : Rendering.Scene) (marks : List Rendering.Node) (shell
     Except String (String × Array ByteArray) := do
   let scrolled := Float.ofNat ((shell.map (·.scroll)).getD 0)
   let near := nearNodes (scrolled-512) (scrolled+Float.ofNat height+512) scene.tree
-  let indicator := if scrollContent == 0 then [] else
-    (shell.map fun s => WebShell.scrollIndicator s width (height - WebShell.height s width) scrollContent).getD []
-  let page := {scene with tree := near ++ marks ++ indicator, links := if nativeLinks then #[] else scene.links}
-  let (value,sections) ← WebRender.artifactWith (WebPaint.cull (match shell with
-    | some value => WebShell.compose value page width height addressFont
-    | none => page)) boxes face live form checks tree layout.isSome
+  let page := {scene with tree := near, links := if nativeLinks then #[] else scene.links}
+  let answer ← WebRender.artifactWith
+    (WebPaint.cull (browserScene page marks shell width height addressFont scrollContent))
+    boxes face live form checks tree layout.isSome
   -- `layout` (request field `layoutSections`, `plainLayoutSections`): the boxes, glyph runs and
   -- links as the two sections of `WebRender.layoutSections`, after the scene's sections; the answer
   -- names them as a layers answer does (`"layout":{"section":N,"strings":N+1}`).
-  match layout with
-  | none => return (value,sections)
-  | some (nums,text) =>
-    let first := match form with
-      | .sections k | .sectionsCpu k => k
-      | _ => 0
-    let at_ := first+sections.size
-    return ((value.dropEnd 1).toString ++ ",\"layout\":{\"section\":" ++ toString at_ ++ ",\"strings\":" ++
-      toString (at_+1) ++ "}}",sections ++ #[nums,text])
+  let first := match form with
+    | .sections k | .sectionsCpu k => k
+    | _ => 0
+  return withLayoutSections answer layout first
+
+/-- A layered browser frame has the same page-relative layout metadata and
+translated links as a plain frame. Extra layout sections follow all compositor
+sections; the raster and op section indices stay untouched. -/
+def withCompositeLayout (scene : Rendering.Scene) (shell : Option WebShell.Shell)
+    (width : Nat) (boxes : Array Rendering.Layout.Box) (face : Option Rendering.FontProvider.Face)
+    (nativeLinks sections : Bool) (answer : String × Array ByteArray) : String × Array ByteArray :=
+  let links := if nativeLinks then #[] else plainLinkRegions scene shell width
+  let metadata := {scene with links}
+  let (text,old) := answer
+  let answer := ((text.dropEnd 1).toString ++ ",\"webRender\":" ++
+    (if sections then WebRender.layoutHeadOnly face else WebRender.layoutJSON metadata boxes face) ++ "}",old)
+  let layout := if sections then some (WebRender.layoutSections boxes scene.glyphRuns
+    (Rendering.moveLinks (· - Float.ofNat 0) links)) else none
+  withLayoutSections answer layout
+
+/-- Everything the unpatched browser composition reads beyond its page layout.
+The complete shell is retained, not a hash or a subset of visible controls. -/
+structure BrowserLayersKey where
+  layout : Nat
+  shell : WebShell.Shell
+  width : Nat
+  height : Nat
+  content : Nat
+  fonts : List (String × String)
+  deriving BEq
+
+structure BrowserLayers where
+  serial : Nat := 0
+  kept : Option (BrowserLayersKey × Nat × Rendering.Scene) := none
+
+/-- A hit retains its view; a miss gets the next nonzero lifetime identity. -/
+def nextBrowserView (serial : Nat) (kept : Option Nat) : Nat × Nat :=
+  match kept with
+  | some id => (id,serial)
+  | none => (serial+1,serial+1)
+
+/-- Kind: lifetime bookkeeping. Says: a miss gets a larger ID. Does not say:
+the caller's presentation key contains every dependency. -/
+theorem nextBrowserView_miss (serial : Nat) : (nextBrowserView serial none).1 > serial := by
+  simp [nextBrowserView]
+
+/-- Kind: lifetime bookkeeping. Says: a cache hit changes neither its ID nor
+the counter. Does not say: the host retains that view's textures. -/
+theorem nextBrowserView_hit (serial id : Nat) :
+    nextBrowserView serial (some id) = (id,serial) := rfl
+
+/-- Kind: lifetime bound. Says: with retained IDs within the counter, the
+result is within the returned counter. Does not say: how many frames a host
+will request or that a saved ID represents a successful presentation. -/
+theorem nextBrowserView_bound (serial : Nat) (kept : Option Nat)
+    (h : ∀ id, kept = some id → id ≤ serial) :
+    (nextBrowserView serial kept).1 ≤ (nextBrowserView serial kept).2 := by
+  cases kept with
+  | none => simp [nextBrowserView]
+  | some id => exact h id rfl
+
+#print axioms nextBrowserView_miss
+#print axioms nextBrowserView_hit
+#print axioms nextBrowserView_bound
+
+def BrowserLayers.resolve (state : BrowserLayers) (key : BrowserLayersKey)
+    (make : Unit → Rendering.Scene) : (Nat × Rendering.Scene) × BrowserLayers :=
+  let kept := state.kept.filter fun (old,_,_) => key.layout != 0 && old == key
+  let (id,serial) := nextBrowserView state.serial (kept.map (·.2.1))
+  match kept with
+  | some (_,_,scene) => ((id,scene),state)
+  | none =>
+    let scene := make ()
+    ((id,scene),{serial,kept := some (key,id,scene)})
 
 /-- The `damage.id` that a retained page layer answer ends with (`pageArtifact`: its text ends
 `"damage":{"id":N,...}}`); `none` for an answer with no damage (the plain path). The pattern
@@ -4966,6 +5108,9 @@ structure Engine where
   /-- The GPU compositor layers of the last frames (`WebLayers.State`): the layer tree, the
   rasters sent and not released. Only a request with `compositeLayers: 1` uses it. -/
   layers : WebLayers.State := {}
+  /-- One complete unpatched browser composition, with a lifetime independent
+  of the page layout. Shell-free frames use view zero and clear this entry. -/
+  browserLayers : BrowserLayers := {}
   /-- The live regions of the last accessibility tree given (`accessibilityAnswer`); none
   until a host asks for a tree. -/
   axLive : Option (String × List HTML.AccessibleTree.Region) := none
@@ -5537,7 +5682,7 @@ def compositorTransformMoving (held : WebScripts.Held) (request : JSON.Json) : O
 `compositeHave`, `compositeShaders` and `layerLimits`, then `WebLayers.frameOf`. -/
 def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Json)
     (values : Std.TreeMap Nat (Rendering.Transform × Option Float)) (marks : Bool) (width height : Nat)
-    (transformMoving : List Nat := []) :
+    (transformMoving : List Nat := []) (scene : Option Rendering.Scene := none) (view : Nat := 0) :
     WebLayers.Outcome × WebLayers.State :=
   let hostHas := match request.field? "compositeHave" with
     | some (.array xs) => xs.filterMap fun x => match x with
@@ -5566,8 +5711,8 @@ def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Js
       | _ => none
     | _ => []
   let input : WebLayers.Input := {
-    scene := laid.scene, plan := laid.paint, values := values, transformMoving := transformMoving,
-    serial := laid.serial, width := width, height := height,
+    scene := scene.getD laid.scene, plan := laid.paint, values := values, transformMoving := transformMoving,
+    serial := laid.serial, view, width := width, height := height,
     deviceScale := Float.ofNat (zoomUnit request) / 100, hostHas := hostHas, shaders := shaders,
     maxDim := maxDim, marks := marks, cpu := request.field? "compositeCpu" == some (.bool true),
     layerBytes := limit "layerBytes", pageBytes := limit "pageBytes", refusedIds := refusedIds,
@@ -6127,73 +6272,98 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       let moving := if laid.paint.empty then [] else
         WebPaint.transformMoving laid.paint laid.dom slotValues now clicks
           (if composited.isSome then compositorTransformMoving scriptsNow request else none)
+      -- The whole unpatched base is composed once per complete browser view.
+      -- Never near-prune it: an offscreen base target can move into this frame.
+      -- Marks still fall back, but retain this view identity so that they cannot
+      -- erase a raster refusal for the same browser scene.
+      let browserBase ← match shell with
+        | some value =>
+          if laid.paint.empty then do
+            modify fun e => {e with browserLayers := {e.browserLayers with kept := none}}
+            pure none
+          else do
+            let key : BrowserLayersKey := ⟨laid.serial,value,width,height,scrollContent,holds.fontNames⟩
+            modifyGet fun e =>
+              let (base,state) := e.browserLayers.resolve key fun _ =>
+                browserScene laid.scene [] (some value) width height holds.addressFont scrollContent
+              (some base,{e with browserLayers := state})
+        | none => do
+          modify fun e => {e with browserLayers := {e.browserLayers with kept := none}}
+          pure none
       let (outcome,st) := compositeLayersFrame (← get).layers laid request paintValues
-        (!marks.isEmpty || nativeFrame.isSome) width height moving
+        (!marks.isEmpty) width height moving (browserBase.map (·.2)) ((browserBase.map (·.1)).getD 0)
       modify fun e => {e with layers := st}
       pure (some outcome)
     else pure none
-  if let some (.composite answer) := composite then
-    return withNativeAnimation (request.field? "nativeAnimation" == some (.bool true))
-      hasAnimations animating <| withCompositorNext compositorNext <| withWants laid answer
-  let fallbackReasons := match composite with
-    | some (.fallback reasons) => reasons
-    | _ => []
-  let plainSections := request.field? "layoutSections" == some (.bool true) &&
-    (match form with | .sections _ | .sectionsCpu _ => true | _ => false)
-  let plainKey : Option PlainKey :=
-    if laid.paint.empty && laid.serial != 0 && marks.isEmpty then
-      some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree,nativeFrame.isSome,
-        fallbackReasons,plainSections⟩
-    else none
-  let keptHit := match plainKey,(← get).plainKept with
-    | some key,some (k,_) => k == key
-    | _,_ => false
-  -- `layoutSections:true`: the boxes, glyph runs and links as two sections, with or without
-  -- chrome. The non-native links have the same translation as the composed plain scene
-  -- (`plainLinkRegions_compose`, `plainLayoutSections_compose`). Native frames carry no links
-  -- here: their frame token owns the hit map.
-  -- Only a shell-free, non-native layout shares the layers path's `(serial, band top 0)`
-  -- entry. Shell links also depend on chrome height and scroll, absent from that key.
-  -- A whole plain answer is still kept under `PlainKey`, which includes the shell and size.
-  -- Made only when the answer is made, never on a whole-answer cache hit.
-  let plainLayout ← if !plainSections || keptHit then pure none else do
-      let links := if nativeFrame.isSome then #[] else plainLinkRegions scene shell width
-      let made := fun (_ : Unit) => WebRender.layoutSections boxes scene.glyphRuns
-        (Rendering.moveLinks (· - Float.ofNat 0) links)
-      if laid.serial == 0 || !laid.paint.empty || nativeFrame.isSome || shell.isSome then
-        pure (some (made ()))
-      else
-        let key := (laid.serial,0)
-        match (← get).layoutKept with
-        | some (k,sections) => if k == key then pure (some sections) else
-            let sections := made ()
-            modify fun e => {e with layoutKept := some (key,sections)}
-            pure (some sections)
-        | none =>
-          let sections := made ()
-          modify fun e => {e with layoutKept := some (key,sections)}
-          pure (some sections)
-  -- the fallback reasons go into the answer when it is made and kept with it: on a page with no
-  -- layer, a kept frame then costs the same with layers asked as without (record section 11.6:
-  -- the copy of the head in each frame was 2.8 M instructions on status.html)
-  let answer ← match plainKey,(← get).plainKept with
-    | some key,some (k,answer) =>
-      if k == key then
-        modify fun e => {e with keptWhole := (e.keptWhole.1,e.keptWhole.2+1)}
-        pure answer
-      else
-        let answer := withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
-          holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
-        modify fun e => {e with plainKept := some (key,answer)}
-        pure answer
-    | some key,none =>
-      let answer := withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
-        holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
-      modify fun e => {e with plainKept := some (key,answer)}
+  let answer ← if let some (.composite answer) := composite then
+      -- Keep the raw phone packet lean when it asks for no browser/layout
+      -- metadata. Browser fields come from the painted reference scene, never
+      -- the unpatched layer base or a reconstruction from GPU textures.
+      if shell.isSome || nativeFrame.isSome || request.field? "layoutSections" == some (.bool true) then
+        pure (withCompositeLayout scene shell width boxes face nativeFrame.isSome
+          (request.field? "layoutSections" == some (.bool true)) answer)
+      else pure answer
+    else do
+      let fallbackReasons := match composite with
+        | some (.fallback reasons) => reasons
+        | _ => []
+      let plainSections := request.field? "layoutSections" == some (.bool true) &&
+        (match form with | .sections _ | .sectionsCpu _ => true | _ => false)
+      let plainKey : Option PlainKey :=
+        if laid.paint.empty && laid.serial != 0 && marks.isEmpty then
+          some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree,nativeFrame.isSome,
+            fallbackReasons,plainSections⟩
+        else none
+      let keptHit := match plainKey,(← get).plainKept with
+        | some key,some (k,_) => k == key
+        | _,_ => false
+      -- `layoutSections:true`: the boxes, glyph runs and links as two sections, with or without
+      -- chrome. The non-native links have the same translation as the composed plain scene
+      -- (`plainLinkRegions_compose`, `plainLayoutSections_compose`). Native frames carry no links
+      -- here: their frame token owns the hit map.
+      -- Only a shell-free, non-native layout shares the layers path's `(serial, band top 0)`
+      -- entry. Shell links also depend on chrome height and scroll, absent from that key.
+      -- A whole plain answer is still kept under `PlainKey`, which includes the shell and size.
+      -- Made only when the answer is made, never on a whole-answer cache hit.
+      let plainLayout ← if !plainSections || keptHit then pure none else do
+          let links := if nativeFrame.isSome then #[] else plainLinkRegions scene shell width
+          let made := fun (_ : Unit) => WebRender.layoutSections boxes scene.glyphRuns
+            (Rendering.moveLinks (· - Float.ofNat 0) links)
+          if laid.serial == 0 || !laid.paint.empty || nativeFrame.isSome || shell.isSome then
+            pure (some (made ()))
+          else
+            let key := (laid.serial,0)
+            match (← get).layoutKept with
+            | some (k,sections) => if k == key then pure (some sections) else
+                let sections := made ()
+                modify fun e => {e with layoutKept := some (key,sections)}
+                pure (some sections)
+            | none =>
+              let sections := made ()
+              modify fun e => {e with layoutKept := some (key,sections)}
+              pure (some sections)
+      -- the fallback reasons go into the answer when it is made and kept with it: on a page with no
+      -- layer, a kept frame then costs the same with layers asked as without (record section 11.6:
+      -- the copy of the head in each frame was 2.8 M instructions on status.html)
+      let answer ← match plainKey,(← get).plainKept with
+        | some key,some (k,answer) =>
+          if k == key then
+            modify fun e => {e with keptWhole := (e.keptWhole.1,e.keptWhole.2+1)}
+            pure answer
+          else
+            let answer := withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
+              holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
+            modify fun e => {e with plainKept := some (key,answer)}
+            pure answer
+        | some key,none =>
+          let answer := withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
+            holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
+          modify fun e => {e with plainKept := some (key,answer)}
+          pure answer
+        | none,_ =>
+          pure <| withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
+            holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
       pure answer
-    | none,_ =>
-      pure <| withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
-        holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
   let answer ← match nativeFrame with
     | none => pure answer
     | some previous =>

@@ -10,8 +10,8 @@ module; every other request gets today's packet.
 
 For one frame the engine:
 
-1. splits the layout's scene tree into layers (`Rendering.Layers.split`, kept for each layout
-   serial), with the paint targets of the layout as the layers (`WebLayerCount.isLayer`);
+1. splits the scene tree into layers (`Rendering.Layers.split`, kept by layout serial and
+   browser view), with the paint targets of the layout as the layers (`WebLayerCount.isLayer`);
 2. makes the composite plan of the frame's values (`Rendering.Layers.frame`);
 3. checks the fallback rules of record section 9.7 (any one gives today's packet);
 4. for each op, finds a raster that the host holds and that is valid for the op
@@ -103,6 +103,9 @@ texture's, with the edge pixels. -/
 structure Raster where
   id : Nat
   serial : Nat
+  /-- Internal composition identity. Zero retains the shell-free page path;
+  browser chrome/scroll changes get another view without changing `serial`. -/
+  view : Nat := 0
   layer : Nat
   slice : Nat
   step : Int
@@ -125,6 +128,31 @@ structure Raster where
 
 def Raster.bytes (r : Raster) : Nat := r.width * r.height * 4
 
+/-- Layout and browser composition must both match before direct raster reuse. -/
+def Raster.sameScene (r : Raster) (serial view : Nat) : Bool :=
+  r.serial == serial && r.view == view
+
+def Raster.sameSlice (r : Raster) (serial view layer slice : Nat) : Bool :=
+  r.sameScene serial view && r.layer == layer && r.slice == slice
+
+/-- Kind: cache admission. Says: unchecked same-slice reuse requires the same
+layout, view, layer and slice. Does not say: the caller assigned those identities
+to the right scene or that the raster covers the requested viewport. -/
+theorem Raster.sameSlice_identity (r : Raster) (serial view layer slice : Nat)
+    (h : r.sameSlice serial view layer slice = true) :
+    r.serial = serial ∧ r.view = view ∧ r.layer = layer ∧ r.slice = slice := by
+  simpa [Raster.sameSlice, Raster.sameScene, Bool.and_eq_true, and_assoc] using h
+
+/-- Kind: compatibility. Says: the shell-free default view reduces the scene
+identity check to its original layout serial check. Does not say: all host
+presentation or raster-cache behaviour is established by this predicate. -/
+theorem Raster.sameScene_default (r : Raster) (serial : Nat) (h : r.view = 0) :
+    r.sameScene serial 0 = (r.serial == serial) := by
+  simp [Raster.sameScene, h]
+
+#print axioms Raster.sameSlice_identity
+#print axioms Raster.sameScene_default
+
 /-- The reasons for a new raster, sent as the `reason` of each raster of a reply (record section
 11.10). `new`: no raster of the layer is held. `host`: a held raster fits, but the host does not
 have it. `region`: a held raster does not cover the region that the op needs. `scale`: a held
@@ -138,15 +166,15 @@ structure State where
   nextId : Nat := 1
   /-- The rasters sent and not released. -/
   held : Array Raster := #[]
-  /-- The layer tree of the last layout, by its serial. -/
-  tree : Option (Nat × LayerTree) := none
+  /-- The layer tree by layout serial and internal browser view identity. -/
+  tree : Option ((Nat × Nat) × LayerTree) := none
   /-- The layout serial of the last frame (composite or not). -/
   lastSerial : Option Nat := none
   /-- The composite section, width and height of the last composite frame. -/
   lastFrame : Option (ByteArray × Nat × Nat) := none
-  /-- The layers whose raster the host refused (`compositeRefused`), with the layout serial;
-  cleared by a new serial (record section 8.5). -/
-  refused : List (Nat × Nat) := []
+  /-- Refused layers by (layout serial, view). A view can change layer indices
+  without changing the page layout; marks keep this identity (record 8.5). -/
+  refused : List ((Nat × Nat) × Nat) := []
   /-- The frames each layer (by name) has been at rest without a break, up to the last frame
   (`settleAfter`). -/
   rest : Std.TreeMap String Nat := {}
@@ -162,6 +190,8 @@ structure Input where
   A layer moves only when it or a layer above it is one of them (`movesOf`). -/
   transformMoving : List Nat := []
   serial : Nat
+  /-- Internal browser composition identity; the existing shell-free path is zero. -/
+  view : Nat := 0
   width : Nat
   height : Nat
   /-- Device pixels per CSS pixel (`zoomUnit / 100`). -/
@@ -414,14 +444,17 @@ def policy (input : Input) (heldBytes : Nat) : Policy :=
 and the layer tree). -/
 def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
   let ix := WebLayerCount.index input.plan input.values
+  let sceneKey := (input.serial,input.view)
   let lt := match st.tree with
-    | some (s, t) => if s == input.serial then t else split (WebLayerCount.isLayer ix) input.scene.tree
+    | some (key, t) => if key == sceneKey then t else split (WebLayerCount.isLayer ix) input.scene.tree
     | none => split (WebLayerCount.isLayer ix) input.scene.tree
-  -- refused rasters (record section 8.5): record their layers for this serial, forget them
-  let refusedNow := (st.held.toList.filter fun r => input.refusedIds.contains r.id).map fun r => (r.serial, r.layer)
-  let refused := (st.refused ++ refusedNow).filter (·.1 == input.serial)
+  -- Refused rasters (record section 8.5): remember their layers only for this
+  -- exact layout/view, and forget the corresponding held raster bytes.
+  let refusedNow := (st.held.toList.filter fun r => input.refusedIds.contains r.id).map fun r =>
+    ((r.serial,r.view), r.layer)
+  let refused := (st.refused ++ refusedNow).filter (·.1 == sceneKey)
   let keep := st.held.filter fun r => !input.refusedIds.contains r.id
-  let st := {st with tree := some (input.serial, lt), lastSerial := some input.serial, refused := refused, held := keep}
+  let st := {st with tree := some (sceneKey, lt), lastSerial := some input.serial, refused := refused, held := keep}
   let capLayer := match input.layerBytes with | some b => min b layerCap | none => layerCap
   let heldBytes := st.held.foldl (fun n r => n + r.bytes) 0
   let pol := policy input heldBytes
@@ -436,8 +469,8 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
   let mut reasons : List String := []
   if lt.layers.size ≤ 1 then reasons := reasons ++ ["no-layers"]
   if input.marks then reasons := reasons ++ ["marks"]
-  -- a new layout serial is not a fallback (record section 8.2): its rasters are found again by
-  -- the bytes of their sub-scenes
+  -- A new layout or browser view is not a fallback (record section 8.2): its
+  -- rasters may be found again by exact equality of their sub-scene bytes.
   -- an opacity slot is word 8 of the op (record section 10); a layer with child layers and an
   -- opacity in (0, 1) gives `isolation` below
   let m := input.scene.mapping
@@ -480,33 +513,34 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
       | some (_, w, h) => w + 2 ≤ input.maxDim && h + 2 ≤ input.maxDim && (w + 2) * (h + 2) * 4 ≤ capLayer
       | none => false
     let settle := fun (r : Raster) => restN ≥ settleAfter && restFits && settles moves r op.matrix
-    let sameSlice := fun (r : Raster) => r.serial == input.serial && r.layer == op.layer && r.slice == op.start
+    let sameSlice := fun (r : Raster) => r.sameSlice input.serial input.view op.layer op.start
     let heldFit := st.held.find? fun r => sameSlice r && fitsOp r
     let held := heldFit.filter (!settle ·)
-    -- a raster of another layout serial, for a layer of the same name, whose sub-scene in the
-    -- new layout gives the same scene bytes
+    -- A raster of another layout or browser view is reused only after the
+    -- same-name sub-scene gives exactly the same bytes in the new scene.
     let sameBytes := fun (r : Raster) =>
-      let moved := {r with serial := input.serial, layer := op.layer, slice := op.start}
+      let moved := {r with serial := input.serial, view := input.view, layer := op.layer, slice := op.start}
       match WebRenderSVG.toScene (WebPaint.cull (subScene lt moved)) with
       | .ok n => match n.layerSections with
         | .ok (data, tiles, _) => data == r.data && tiles == r.tiles
         | .error _ => false
       | .error _ => false
-    let otherSerial := fun (r : Raster) => r.serial != input.serial && r.name == name &&
+    let otherScene := fun (r : Raster) => !r.sameScene input.serial input.view && r.name == name &&
       !(planned.any (·.raster.id == r.id))
     let again := if held.isSome || heldFit.isSome then none else
-      st.held.find? fun r => otherSerial r && fitsOp r && !settle r && sameBytes r
-    match held.orElse fun _ => again.map fun r => {r with serial := input.serial, layer := op.layer, slice := op.start} with
+      st.held.find? fun r => otherScene r && fitsOp r && !settle r && sameBytes r
+    match held.orElse fun _ => again.map fun r =>
+        {r with serial := input.serial, view := input.view, layer := op.layer, slice := op.start} with
     | some r => planned := planned.push ⟨r, false, textureToTarget r op.matrix, op.opacity, scissor⟩
     | none =>
       -- why a new raster is made (`rasterReasons`)
       let scaleOk := fun (r : Raster) =>
         if r.exact then (r.scale - σ).abs ≤ 1e-6 * σ else scaleValid r.scale op.matrix
       let covers := fun (r : Raster) => Rect.contains r.region needed
-      let related := st.held.toList.filter fun r => sameSlice r || otherSerial r
+      let related := st.held.toList.filter fun r => sameSlice r || otherScene r
       let why :=
         if heldFit.isSome ||
-           related.any (fun r => otherSerial r && fitsOp r && settle r && sameBytes r) then "settle"
+           related.any (fun r => otherScene r && fitsOp r && settle r && sameBytes r) then "settle"
         else if related.isEmpty then "new"
         else if related.any (fun r => !hostHas.contains r.id && covers r && scaleOk r) then "host"
         else if related.any (fun r => covers r && scaleOk r) then "layout"
@@ -543,7 +577,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
         let (rw, rh) := match snapped with
           | some (_, w, h) => (w, h)
           | none => rasterSize (region.2.2.1 - region.1) (region.2.2.2 - region.2.1) scale
-        ({ id := nextId, serial := input.serial, layer := op.layer,
+        ({ id := nextId, serial := input.serial, view := input.view, layer := op.layer,
            slice := op.start, step := step, scale := scale, exact := !moves, region := region,
            width := rw + 2, height := rh + 2, grouped := false, name := name, reason := why } : WebLayers.Raster)
       let fits := fun (r : WebLayers.Raster) =>
