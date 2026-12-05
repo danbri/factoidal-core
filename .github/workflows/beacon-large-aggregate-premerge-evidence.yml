@@ -1,0 +1,50 @@
+name: Beacon aggregation exact candidate premerge evidence
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/beacon-large-aggregate-premerge-evidence.yml'
+permissions:
+  contents: read
+jobs:
+  exact-premerge:
+    if: github.head_ref == 'wip/beacon-large-aggregate-premerge-evidence-20261205'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - candidate: 2332761b6f22f9da717529e320b2ffaec8cb83b8
+            tree: 71efabb2b244ed5511f5004ebf2e0997144b25fa
+            paths: 8
+          - candidate: 5882a77bcadfdb8a4acda17617475a93a195f9a1
+            tree: ac6e6cf3a6eb6bab945707cad625aded25a6d5eb
+            paths: 9
+    env:
+      BASE: 73ff37dea4a803b937bdfbfb84ea6f49ad49c8d3
+      CANDIDATE: ${{ matrix.candidate }}
+      TREE: ${{ matrix.tree }}
+      PATHS: ${{ matrix.paths }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.candidate }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pin candidate and run unchanged premerge script
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git merge-base "$BASE" "$CANDIDATE")" = "$BASE"
+          test -z "$(git status --porcelain)"
+          test "$(git rev-parse "$BASE:tools/premerge.sh")" = "$(git rev-parse "$CANDIDATE:tools/premerge.sh")"
+          git rev-parse HEAD HEAD^{tree}
+          git diff --name-status "$BASE" "$CANDIDATE"
+          test "$(git diff --name-only "$BASE" "$CANDIDATE" | wc -l)" -eq "$PATHS"
+          printf 'premerge script blob: %s\n' "$(git rev-parse "$CANDIDATE:tools/premerge.sh")"
+          bash tools/premerge.sh --changed --base "$BASE" --rev "$CANDIDATE"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test -z "$(git status --porcelain)"
+          echo "EXACT_CANDIDATE_CHANGED_PREMERGE_PASSED $CANDIDATE $TREE"
