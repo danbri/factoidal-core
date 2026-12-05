@@ -104,6 +104,13 @@ YAML parsing and shell syntax validation passed locally. The Apple SDK
 compiler step has **not run in this Linux workspace**. It checks Objective-C
 compilation only; it does not link, sign, install or launch an app.
 
+The first [Apple SDK CI run](https://github.com/danbri/factoidal-core/actions/runs/47558139930)
+on `7e68e95d007e2657ca1a0a3064f66d52a03eb80b` found an existing unused
+`NSNotification *note` parameter in the memory-warning observer. The new
+warning gate correctly failed before the iOS Rust checks could run. This
+follow-up explicitly discards that unused parameter with `(void)note`; it
+keeps `-Werror` and the observer's behaviour. The corrected SDK run is pending.
+
 The engine regression likewise does not execute UIKit callbacks. Touch
 identity, weak-reference lifetime and callback ownership remain
 source-reviewed until platform execution. Remaining device acceptance is a

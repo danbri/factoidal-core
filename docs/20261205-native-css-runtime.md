@@ -12,16 +12,17 @@ does not fabricate a script count, parse CSS in Rust, or add a new interpreter.
 The subsequent startup rechecks the actual source under the existing narrow
 input-only admission rule.
 
-**Validation status at this source checkpoint:** the clean `7291cd24` engine
-passed all 23 runtime-plan guards and the linked/imported CSS, real-resize and
-static-page native regressions. The normal-load regression failed on standalone
-SVG: its CSS animation had a runtime, but the browser did not hand the computed
-document cascade to the SVG reader. The actual URL-loaded path confirmed the
-same omission at both scales. The bounded document-cascade repair and additional
-URL/local-file regressions are now applied. The combined Lean preflight passed
-all 35 runtime-plan guards; matching engine execution is pending. The failed
-receipt is retained below. No CSS-only
-browser frame-rate or zero-overhead claim is made here.
+**Validation status at this source checkpoint:** the clean `7e68e95d` engine
+passes the original four CSS behavior tests and the added actual URL-loaded and
+selected-file SVG tests, including both scales, painted-shape hits and opacity
+layout reuse. The first full native suite reported 75 passing and two failing
+tests; both new SVG cases contained incorrect assumptions about omitted empty
+diagnostics and page-relative box coordinates. Their corrected targeted rerun
+passed 2/2 against the same engine. The earlier `7291cd24` SVG rendering failure
+and both harness corrections are retained below. Five isolated startup
+measurements also passed: static pages stayed session-free, but the extra check
+has a measurable cost, including about 0.52 ms for the 91,520-byte text fixture.
+No browser frame-rate, zero-overhead or installed Apple-device claim is made.
 
 ## Statements before implementation
 
@@ -147,14 +148,103 @@ document. The cached image plan is returned by the real engine; the test opens
 no image transfer. Existing form startup is a positive ordinary-plan control,
 not a session-free static case.
 
-There is no generic time threshold and no Rust CSS shortcut. Actual figures
-are pending the new engine and an otherwise idle measurement slot. They will
-be query-path observations on this host, not first-paint, display cadence,
-startup guarantees or measurements of an installed Apple browser.
+### Measured query cost on the matching engine
 
-The measurement compiled with all-target Clippy and `-D warnings` in 1.45
-seconds; it has not executed. After the matching engine is ready, run from
-`labs/demos/foafnaut/native-desktop`:
+Five isolated paired runs used the clean host and engine revision
+`7e68e95d007e2657ca1a0a3064f66d52a03eb80b`, with library SHA-256
+`74d6deaa0b1004c0ad3f22e12b6cbf6e995eb677e6c6206588975170d4d111f1`.
+Each run recorded 21 warm observations per path per fixture/scale, alternating
+ordinary-only and production-starter order. The first decision after document
+description was recorded separately, always ordinary-only first. All eight
+static fixture/scale combinations remained session-free in all five runs; the
+existing form-startup positive control passed too.
+
+These are elapsed query-path times in **microseconds**. “Typical” is the median
+of five run medians, not a pooled median. The parenthesized range spans those
+five medians. Added cost is the median of the five paired differences between
+run medians, rather than a subtraction of unpaired extremes.
+
+| Fixture | Scale | Source bytes | Ordinary-only typical | Production typical (run-median range) | Added cost |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Short static HTML | 1x | 67 | 11.70 | 29.04 (28.63–29.12) | +17.30 |
+| Long text | 1x | 91,520 | 18.29 | 537.63 (527.08–541.36) | +518.58 |
+| Standalone editors | 1x | 68 | 11.63 | 29.05 (28.71–29.23) | +17.42 |
+| Cached image plan | 1x | 80 | 0.15 | 21.08 (20.75–22.00) | +20.95 |
+| Short static HTML | 2x | 67 | 11.67 | 33.18 (32.74–33.29) | +21.51 |
+| Long text | 2x | 91,520 | 18.25 | 538.00 (536.49–574.19) | +519.75 |
+| Standalone editors | 2x | 68 | 11.61 | 33.28 (33.16–35.53) | +21.70 |
+| Cached image plan | 2x | 80 | 0.15 | 25.26 (24.87–25.89) | +25.11 |
+
+The additional production-path distributions are below. “Observed range” spans
+all recorded sample minima and maxima, while “p95 range” spans the five
+individual 21-sample p95 summaries. Neither is a population-tail estimate.
+
+| Fixture | Scale | Warm observed range | Per-run p95 range | First after description: median (range of five) |
+| --- | --- | ---: | ---: | ---: |
+| Short static HTML | 1x | 27.85–80.77 | 34.05–38.44 | 75.39 (72.04–114.69) |
+| Long text | 1x | 491.19–692.62 | 567.51–646.41 | 1127.03 (1121.82–1164.82) |
+| Standalone editors | 1x | 27.99–66.20 | 34.30–41.00 | 46.27 (44.77–81.32) |
+| Cached image plan | 1x | 19.90–113.31 | 22.60–55.00 | 33.87 (32.36–43.16) |
+| Short static HTML | 2x | 31.76–153.87 | 35.61–38.01 | 48.76 (45.61–76.97) |
+| Long text | 2x | 502.91–1646.38 | 571.04–802.02 | 643.84 (606.03–775.20) |
+| Standalone editors | 2x | 32.18–329.57 | 38.53–139.08 | 50.47 (49.14–53.13) |
+| Cached image plan | 2x | 24.33–137.14 | 29.33–49.17 | 37.74 (37.02–40.81) |
+
+The harness retained per-run distributions, not all raw observations. Although
+there were 105 warm observations per fixture/path across the five runs, those
+summaries cannot reconstruct a pooled p95 or p99. Each run's reported p99 is just
+its maximum because it has only 21 observations; it is not used as a reliable
+p99 claim here. The first-after-description figures start after document preparation; they
+are not cold-process startup timings. Fixed ordering also limits their use
+as a controlled before/after comparison.
+
+The host was Linux x86-64 with nine visible/affinity CPUs. CPU quota and
+power/thermal state were not exposed. One-minute load before the five runs
+ranged from 0.16 to 0.66; no other project build or engine benchmark ran in the
+measurement slot. The production Lean library used its native optimized build;
+the Rust test harness used the development/test profile with debug information
+disabled. Each complete measurement test took 0.218–0.268 seconds including
+Cargo and recorded a peak child RSS of 94,080 KiB. These observations include
+Rust serialization, FFI and the Lean decision. They exclude a window, GPU,
+presentation and real network transfers; they establish neither first paint nor
+display cadence.
+
+The source/hash/host receipts and test logs are in
+`repaired-browser-measurements/css_measure.{json,log}` and the corresponding
+`repaired-browser-measurements-run2` through `-run5` directories of this work
+session. `css-runtime-validation/five-startup-runs-summary.json` retains the
+per-run records used for these tables. All five receipts record a clean source
+at start, unchanged source during execution and exit status zero.
+
+### Next cost reduction, not yet implemented
+
+The long-text increase is substantive: roughly 0.51–0.55 ms across the paired
+warm run medians, with a maximum observed production sample of 1.65 ms. The new
+path performs a full document request where the old script plan sent no document
+source. In Lean, `initialCssAnimations` reaches `measure` operation 28, which
+obtains the animation rules and walks the connected tree to test inline styles
+and rule matches. `rulesWith` and sheet access also inspect the final document
+resources. The timing does not isolate how much belongs to transport, cache
+comparisons, sheet collection or candidate traversal; attributing the entire
+increase to one scan would require a stage-level measurement.
+
+A contained next change is to reuse the parsed document's Lean-owned animation
+candidate metadata and final stylesheet identity. A conservative negative receipt
+could avoid rebuilding candidate data for a document with no inline animation
+candidates and no animation-bearing rules, while retaining the existing
+`Animation.Css` parser and `Animation.styleChange` decision for all positive or
+uncertain cases. A retained result must be keyed by the actual prepared DOM and
+commands, final loaded/imported CSS, media environment and viewport/scale; a
+cached early image plan alone does not identify those final inputs. A soundness
+statement should show that every negative fast path agrees with the current
+`documentRuntimePlan`, with regression cases for late stylesheet completion,
+media resize and source admission. This is a proposed Lean optimization, not an
+implemented speedup. A Rust substring check or a second CSS parser would not
+meet that boundary.
+
+There is no generic time threshold in the measurement. The existing compiled
+test can be rerun from `labs/demos/foafnaut/native-desktop` against a matching
+library on an otherwise idle host:
 
 ```sh
 FOAFNAUT_TEST_ENGINE=/absolute/path/to/libweb-render.so \
@@ -162,7 +252,7 @@ FOAFNAUT_TEST_ENGINE=/absolute/path/to/libweb-render.so \
     -- --ignored --test-threads=1 --nocapture
 ```
 
-## Prepared regressions
+## Behavior regressions
 
 [`WebRuntimePlanTests.lean`](../labs/demos/foafnaut/WebRuntimePlanTests.lean)
 contains the engine guards for negative candidates, positive/paused/
@@ -199,12 +289,13 @@ contains six real-engine behavior tests:
 The motion helper drives existing `Wake`/`ScriptPresentation` and production
 frame transports at 16ms engine-time intervals, comparing scenes at 0, 512 and
 1024ms. That cadence models the engine's wake/callback ordering; it is not a
-measurement of physical screen updates. The SVG checks also require an empty
-diagnostic list and the actual SVG box at its CSS size below the engine-derived
-chrome area. Consecutive opacity samples must increase the existing paint-only
-counter without increasing the layout counter. The new assertions have compiled
-but require the engine containing the document-cascade repair. `e7f83b8` predates
-`documentRuntimePlan`; `7291cd24` predates the SVG repair.
+measurement of physical screen updates. The SVG checks also require no reported
+diagnostics, the actual page-relative SVG box at its CSS size, and a hit on the
+painted source rectangle below the engine-derived chrome area in window
+coordinates. Consecutive opacity samples must increase the existing paint-only
+counter without increasing the layout counter. These assertions pass on
+`7e68e95d`; `e7f83b8` predates `documentRuntimePlan` and `7291cd24` predates the SVG
+repair.
 
 ## Standalone SVG finding and repair
 
@@ -268,16 +359,65 @@ closure. The three new root-predicate theorems report only standard Lean axioms,
 with no `sorryAx`. One proof needed an explicit reflexive equality for the
 `NodeType.element` boolean comparison; its statement and implementation did not
 change. The successful final preflight reported 28.52 seconds and a peak
-2,299,220 KiB, preserving the 7,218 production cache artifacts. The matching native rerun must
-then establish actual drawing, geometry, animation and layout reuse for the URL
-and selected-file paths; those outcomes are not inferred from these source
-theorems.
+2,299,220 KiB, preserving the 7,218 production cache artifacts. The subsequent
+matching native tests below establish the tested scene geometry, painted-shape
+hit, animation and layout reuse for the URL and selected-file paths. Those
+outcomes are not inferred from the source theorems.
 
 For the expanded Rust fixture source, desktop formatting and all-target Clippy
 with `-D warnings` passed; Clippy reported 2.04 seconds. The ordinary desktop
 suite passed 48 tests with 81 ignored and no failures (0.26 seconds of test time,
 3.43 seconds of compilation). This compiles the ignored engine tests; it does
 not execute their SVG assertions or the startup measurement.
+
+## Matching-engine execution and corrected test assumptions
+
+The exact `7e68e95d` production build passed all 18 Lean lab test files, including
+35 runtime-plan guards, and its build gates. The package's source witness was
+clean and the 38 adjacent font files were hash-verified. The matching native
+suite then passed **75 of 77** applicable tests in 29.05 seconds. The original
+four CSS behavior cases passed, including standalone SVG animation; the two new
+URL/local-file cases stopped at a diagnostic-shape assertion. That result is
+retained rather than reported as an initially green suite.
+
+The first incorrect assumption was that requesting diagnostics always produces
+`diagnostics:[]`. In fact,
+[`WebDocument.withDiagnostics`](../labs/demos/foafnaut/WebDocument.lean) omits the
+member when both diagnostics and limits are empty. Indexing an absent member in
+Rust produced `Null`, causing the fixture failure. The corrected assertion
+accepts an absent member or an explicitly empty array, and still rejects a
+nonempty array, present null or other wrong type.
+
+The next targeted rerun exposed the second assumption: the test expected the
+SVG's layout box to include browser chrome. `WebRender.layoutHead`/`boxesJSON`
+serializes page-relative boxes, and `WebDocument.plainArtifact` composes chrome
+into the scene without translating that metadata. At 1x the observed SVG box
+was correctly `[1,0,0,160,100]`. The test now checks the exact page-relative
+rectangle and separately checks window-coordinate hit testing at
+`(10*scale, chromeTop + 10*scale)`.
+
+That hit must identify the original source rectangle with `id="box"`, whose
+node ID comes from raw document inspection. The existing `WebHit.svgTarget`
+uses the rendered SVG primitives to resolve it. An occupied replaced-element
+box alone therefore cannot satisfy the test when the SVG paint was omitted.
+No production rendering policy was relaxed to repair either harness assumption.
+
+After those corrections, the actual URL-load and selected-file tests passed
+**2/2** against the same engine, exercising both 1x and 2x. This includes scene
+changes at 512 and 1024 ms, exact box scale, the positive rectangle hit and
+consecutive opacity paint reuse without a new layout. The focused test harness
+reported 1.28 seconds, with 1.92 seconds of compilation and 3.36 seconds including
+Cargo; peak child RSS was 402,892 KiB. These are validation-run receipts, not
+frame-rate measurements. The final focused test source SHA-256 is
+`faa2a6a2b883c6f2d541189bdf928876698f4916b3f20dce595b136bbbc558f8`.
+
+The full failed suite receipt is `repaired-browser-validation/suite.log`; the
+intermediate coordinate failure is `svg-corrected-two-tests.log`. The passing
+focused receipts are
+`css-runtime-validation/url-local-svg-7e68e95.{log,json}`. Across the original
+full run and the corrected targeted rerun, all six CSS behavior cases now have
+passing evidence; the complete suite was not repeated solely to replace the
+historical failure record.
 
 The shared Lean operation is available to the iPhone, iPad and macOS engine
 hosts. This slice connects the Rust desktop startup/resize path. It does not

@@ -507,6 +507,80 @@ the successful build and platform checks do not make this an all-green
 browser-runtime receipt. GPU/picture tests and the two measurements were
 excluded from that run, and no installed-device frame-rate result is recorded.
 
+### Published candidate 7e68e95: SVG repair and exact engine receipt
+
+The repair candidate was published as
+`7e68e95d007e2657ca1a0a3064f66d52a03eb80b`, tree
+`5e3c0449691e20b7c1e6b271f175a841e840fe93`. A focused scratch preflight
+checked its 18 affected lab modules and all 35 runtime-plan guards. The final
+retry reused the 17 completed modules whose source and import hashes were
+unchanged, then checked the corrected SVG-root proof and guard file. The new
+signed-zero formatter and SVG-root theorem reports contain only the standard
+`propext`, `Classical.choice` and `Quot.sound` axioms. All 7,218 protected
+production build files retained their bytes and timestamps during the preflight.
+
+The complete native engine build then passed on 2026-12-05 from 19:12:15 to
+19:22:15 UTC: **10 minutes**. It used the same pinned Lean 4.33.1 toolchain,
+8 GiB address-space cap, 16 MiB stacks, two C workers, `LAB_SKIP=1` and
+`LAB_TESTS=1`. The build reused 641 unchanged C objects. All 18 lab test files
+passed, including all 35 runtime-plan guards. Both hygiene ratchets retained
+their previous counts; all 16 native CPU raster checks and both HTTP
+exchange/lifetime transcripts passed. No-GMP, self-contained library and
+paint-budget checks passed.
+
+The library is **84,908,968 bytes**. Its build facts name `7e68e95d…`,
+`dirty=false` and `release=false`; the source witness records an empty working
+tree and `nativeProducedAfterCurrentC=true`. After the build, all 2,832 source
+snapshot hashes, 707 witness source hashes and 692 generated-C hashes matched.
+
+```
+libweb-render.so SHA-256
+74d6deaa0b1004c0ad3f22e12b6cbf6e995eb677e6c6206588975170d4d111f1
+
+source-witness.json SHA-256
+189ab493bfcefed930cb816f6d97857a015126007b24232dcbf95356da52dcc2
+
+source-start.json SHA-256
+5855294535dc4252358e90a88d93ece5aa973e0eb5f8c8b6ac6959c8b4a7e9c5
+
+complete build.log SHA-256
+078f9af282b4fb9d7de490f06194aa1164fcbf47e4a771bff5baca26ed24e8a6
+```
+
+The separate package is
+`/workspace/scratch/8ef2949b0563/branch-engine-7e68e95/`. It contains the
+library, all 38 adjacent bundled font files checked by SHA-256, build facts,
+start snapshot, source witness, complete build log, focused preflight and
+verification receipts. The preceding packages are preserved.
+
+The first desktop integration suite against this exact package reported
+**75 passed and 2 failed**. The preceding standalone SVG animation failure and
+both strict JSON/binary scene-number comparisons now pass. Two new URL/local
+SVG tests fail at the diagnostic assertion in `css_runtime_tests.rs:192`:
+they require an empty array while the response field is absent or `Null`.
+The diagnostic assertions were corrected to honour the optional response field
+while retaining mandatory source-rectangle hits, frame motion and paint/layout
+reuse checks. Both targeted URL/local SVG tests then passed against this exact
+engine at 1x and 2x. The receipt is the initial **75/77 run plus a corrected 2/2
+targeted rerun**, not a fresh complete 77-test run. Its test source SHA-256 is
+`faa2a6a2b883c6f2d541189bdf928876698f4916b3f20dce595b136bbbc558f8`;
+the local log and JSON receipt are `css-runtime-validation/url-local-svg-7e68e95.log`
+and `css-runtime-validation/url-local-svg-7e68e95.json`.
+GPU/picture checks and the isolated layout/CSS measurements were excluded from
+the original suite run. The separate measurement receipts belong to the
+[layout-sections](20261205-native-browser-layout-sections.md) and
+[CSS-runtime](20261205-native-css-runtime.md) worknotes; no installed-device
+frame-rate result is asserted here.
+
+The first platform CI run for this candidate passed the Ubuntu/macOS Rust
+checks and locked Android compilation of both shared crates. Its new UIKit
+SDK syntax check failed on an existing unused Objective-C notification block
+parameter (`note`, `BubblePopView.m:558`) with warnings denied. The following
+iOS Rust target checks were therefore skipped in that run. Their earlier
+successful receipts above remain attached to their earlier commits. The scoped
+one-line source correction has been applied for the follow-up candidate; its
+CI result is pending and the SDK warning gate is unchanged.
+
 ## Remaining reconciliation work
 
 1. **Complete page/chrome composition.** `WebDocument.compositeLayersFrame`

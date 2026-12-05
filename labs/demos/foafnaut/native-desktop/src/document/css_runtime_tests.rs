@@ -163,8 +163,8 @@ fn assert_runtime_motion(tab: &mut Tab<'_>, label: &str) -> Result<()> {
     Ok(())
 }
 
-/// The SVG's page box retains its CSS size and is placed below the actual shell.
-/// A liberal omission is a failure even if it preserves an empty replaced box.
+/// The SVG's page-relative box retains its CSS size. A separate window-space hit
+/// below the actual shell must reach a painted primitive, not an empty box.
 fn assert_svg_browser_layout(tab: &mut Tab<'_>) -> Result<()> {
     let page_size = tab
         .browser
@@ -189,21 +189,55 @@ fn assert_svg_browser_layout(tab: &mut Tab<'_>) -> Result<()> {
     let rendered = tab
         .document
         .request(&mut tab.page, &request, tab.viewport.size)?;
-    assert_eq!(
-        rendered["diagnostics"],
-        json!([]),
-        "SVG must actually be drawn"
-    );
+    // WebDocument.withDiagnostics omits the member when both diagnostics and
+    // limits are empty, even for diagnostics:true. A present malformed value
+    // or any diagnostic remains a failure.
+    match rendered.get("diagnostics") {
+        None => {}
+        Some(Value::Array(diagnostics)) if diagnostics.is_empty() => {}
+        Some(diagnostics) => return Err(format!("SVG render diagnostics: {diagnostics}").into()),
+    }
     let scale = f64::from(tab.viewport.backing_scale);
     let boxes = rendered["webRender"]["boxes"]
         .as_array()
         .ok_or("missing SVG layout boxes")?;
+    // WebRender.layoutHead serialises the original page boxes. plainArtifact
+    // composes chrome into the scene but passes those boxes through unchanged.
     assert!(
         boxes.iter().any(|record| record[1].as_f64() == Some(0.0)
-            && record[2].as_f64() == Some(f64::from(top))
+            && record[2].as_f64() == Some(0.0)
             && record[3].as_f64() == Some(160.0 * scale)
             && record[4].as_f64() == Some(100.0 * scale)),
-        "SVG page box does not match its CSS viewport below chrome: {boxes:?}"
+        "SVG page-relative box does not retain its CSS viewport: {boxes:?}"
+    );
+    // WebHit.svgTarget resolves a shape from painted scene primitives. An
+    // omitted SVG can retain its outer layout box, but cannot hit this rect.
+    let inspected = tab.document.request(
+        &mut tab.page,
+        &json!({"op":"inspect", "url":tab.document.url}),
+        tab.viewport.size,
+    )?;
+    let rect = inspected["nodes"]
+        .as_array()
+        .ok_or("missing SVG inspection nodes")?
+        .iter()
+        .find(|node| node["attributes"]["id"] == "box")
+        .and_then(|node| node["id"].as_u64())
+        .ok_or("missing source SVG rect")?;
+    let inset = i32::try_from(10 * tab.viewport.backing_scale)?;
+    let hit = crate::presented_node_at(
+        &mut tab.page,
+        &tab.document,
+        &tab.commands,
+        tab.viewport,
+        tab.browser.as_ref().and_then(|browser| browser.shell()),
+        [inset, i32::try_from(top)? + inset],
+        &Default::default(),
+    )?;
+    assert_eq!(
+        hit["node"].as_u64(),
+        Some(rect),
+        "the actual SVG scene must paint the source rectangle below chrome"
     );
     Ok(())
 }

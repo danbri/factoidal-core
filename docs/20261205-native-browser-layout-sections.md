@@ -233,8 +233,8 @@ The three new axiom reports contained only
 1,181,740 KiB peak child RSS; the 7,216 protected production build artifacts
 were unchanged. The shared-core midpoint regression now also checks parsed
 `-0.0`/`0` and their binary32 words exactly, and passed with all 29 core tests,
-formatting and all-target Clippy. A newly linked engine and the full
-differential against this repair remain pending.
+formatting and all-target Clippy. The subsequently linked exact-source engine
+and repaired layout comparisons passed, as recorded below.
 
 ## Evidence as of 5 December 2026
 
@@ -248,16 +248,29 @@ differential against this repair remain pending.
 | New Lean transport theorem and actual axiom output | Focused `WebDocument` compilation passed; `[propext, Classical.choice, Quot.sound]` |
 | First exact-source layout engine | Built and checked at `7291cd24`; integrated browser suite 72/75, with the two signed-zero failures detailed above |
 | Scene-local signed-zero properties and literal transport regression | Focused SVG compile/guards/axiom checks and all 29 shared-core tests passed |
-| Newly linked engine and full layout differential after signed-zero repair | Pending |
-| Isolated transport measurement | Prepared and compiled, not run |
+| Repaired exact-source engine and all five frame/layout integration checks | Passed at `7e68e95d`, with the exact bit comparator retained; all layout records and cache/link transitions checked |
+| Isolated transport measurement | Five invocations passed; 180 observations, 15 per phase and layout mode; results below |
 | Installed iPhone, iPad and macOS browser frame-rate/interaction acceptance | Not measured by this change |
 
+The repaired engine was built from exact commit
+`7e68e95d007e2657ca1a0a3064f66d52a03eb80b`; its library SHA-256 is
+`74d6deaa0b1004c0ad3f22e12b6cbf6e995eb677e6c6206588975170d4d111f1`.
+The complete native build, 35 runtime guards, 18 lab test files and native
+engine gates passed. The applicable ignored desktop suite then passed 75 of
+77 checks, including all five frame/layout integration checks in the table
+above. Both failures stopped at the new standalone-SVG diagnostic assertion:
+an omitted `diagnostics` member was incorrectly required to be an empty array.
+The first targeted rerun then exposed a second test assumption: page-relative
+box metadata was incorrectly expected to include browser chrome. After those
+test-only contract corrections, both selected-local and URL-loaded SVG checks passed
+against the same engine, retaining the separate on-screen source-rectangle
+hit assertion. These are a 75/77 full-suite receipt plus a 2/2 targeted receipt,
+not a claim that a second complete suite was run.
+
 The ordinary suite compiles the ignored harness but does not execute its engine
-calls. The first exact-source layout engine exposed the scene-writer defect;
-its partial suite result does not stand in for a completed repaired-engine
-comparison.
-After that 48/78 run, a separate ignored CSS startup-cost measurement was added
-and passed all-target Clippy. It is not part of the measured transport results.
+calls. The repaired-engine checks above executed them. The separate CSS
+startup-cost measurement is recorded independently and is not included in the
+layout transport numbers below.
 
 ## Transport measurement
 
@@ -276,10 +289,141 @@ construction precede it. Decode time includes envelope/JSON parsing and normal
 GPU scene materialisation, with no test-only layout decoding.
 
 Assertions concern shape, header reduction, equal GPU word counts and
-whole-answer reuse on repeated requests. There are no timing thresholds. Run
-the measurement separately while other build and engine work is idle, and
-record the exact engine hash and load conditions with its output. No timing
-result is available yet.
+whole-answer reuse on repeated requests. There are no timing thresholds.
+
+### Exact measured source and environment
+
+Five isolated invocations ran against the `7e68e95d` engine and host commit
+above. Every invocation began with a clean working tree, exited successfully,
+and verified that all captured Rust source hashes stayed unchanged. Each
+invocation used three fresh-session trials per mode, for **180 total rows and
+15 observations per phase/mode cell**. The fixture is the existing
+[`long-text.html`](../tools/ios/fixtures/long-text.html), 91,520 bytes, SHA-256
+`e995152785f48d34d7a3c8e145097ab3871bde34042af5cd2caaf0dceb0af812`.
+The first four phases use an 800 × 600 viewport; the final two use 640 × 600.
+The chrome-only change sets the existing shell `loading` field to `true`.
+
+The host was a Linux x86-64 container, kernel 6.18.64 with glibc 2.41, reporting
+nine logical/affinity CPUs. One-minute load averages before the five invocations
+were 0.021, 0.175, 0.439, 0.526 and 0.599; the last post-run value was 0.661.
+No other project build or engine workload ran concurrently. CPU quota,
+power and thermal state were not exposed by the recorded host probe.
+Cargo explicitly reported the **unoptimized test profile**, with Rust debug
+information disabled. These are host transport measurements, not release-host,
+GPU, browser presentation or device measurements.
+
+`callMs` ends when the borrowed packet callback begins. It includes the
+Document's request preparation, JSON request serialization, FFI render call
+and answer handoff, but excludes font installation, browser request
+construction and the subsequent decoding. `decodeMs` ends after the ordinary
+packet-envelope/JSON parser and GPU scene materializer complete. It does not
+decode the binary layout records for comparison, draw a frame, load a URL,
+present a window or wait for a display. The combined path still performs
+other unmeasured work, so these values must not be converted into a browser
+frame-rate estimate.
+
+### Packet bytes and cache observations
+
+All 15 observations at each endpoint had exactly the byte counts below.
+The two repeated endpoints have the same bytes as their preceding initial,
+chrome-only or new-layout request. Section bytes exclude per-section padding;
+packet bytes include the length table and padding.
+
+| Endpoint | Layout mode | Padded JSON bytes | Section bytes | Complete packet bytes | Sections |
+| --- | --- | ---: | ---: | ---: | ---: |
+| initial | JSON arrays | 6,147,376 | 1,609,540 | 7,756,936 | 2 |
+| initial | Sections | 21,960 | 7,537,457 | 7,559,448 | 4 |
+| chrome-only | JSON arrays | 6,147,376 | 1,611,472 | 7,758,868 | 2 |
+| chrome-only | Sections | 21,960 | 7,539,389 | 7,561,380 | 4 |
+| new-layout | JSON arrays | 6,138,444 | 1,411,528 | 7,549,992 | 2 |
+| new-layout | Sections | 21,960 | 7,329,565 | 7,351,556 | 4 |
+
+At the initial endpoint, moving layout records out of JSON reduces the header
+by **99.64%** and the complete packet by **2.55%**. Most bytes move into
+binary sections; the much larger decode reduction below comes from avoiding
+construction of the decimal layout arrays in the normal browser decoder.
+It does not imply a comparable reduction in all transmitted or stored bytes.
+
+Every trial and mode reported the same cache-work result for each phase:
+initial and new-width requests performed one layout; chrome-only performed
+no layout and kept the existing page layout; all three repeated requests
+reported `framesKept:1`, `layouts:0` and `kept:1`. Both modes produced identical
+GPU word counts: 310,876 scene / 91,509 tile words initially, 311,344 / 91,524
+with loading chrome, and 273,796 / 79,086 at the new width. These observations
+confirm that the section opt-in retained the exercised whole-answer cache
+hits. They do not establish cache behaviour for inputs absent from this fixture.
+
+### Observed timings
+
+Each p50 below is the median of 15 observations. The empirical p95 uses the
+nearest-rank definition; with only 15 observations it is the **same observed
+value as the maximum**. No p99 is reported. Across-run CV is the sample
+standard deviation divided by the mean of the **five per-invocation medians**,
+expressed as a percentage; it is separate from variation among individual
+calls. The raw summary also retains those five medians. Values are descriptive
+observations, with no timing acceptance threshold or statistical confidence
+claim.
+
+**Render-call and packet handoff (milliseconds)**
+
+| Phase | JSON arrays p50 | Sections p50 | JSON arrays p95 / max | Sections p95 / max | JSON arrays across-run CV | Sections across-run CV |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| initial | 310.070 | 205.731 | 367.780 | 233.187 | 3.2% | 4.9% |
+| repeat | 5.781 | 1.194 | 7.780 | 5.113 | 5.2% | 12.1% |
+| chrome-only | 153.763 | 52.622 | 187.640 | 62.226 | 7.4% | 6.8% |
+| repeat-chrome | 5.738 | 1.136 | 9.144 | 3.389 | 11.8% | 2.8% |
+| new-layout | 251.832 | 160.107 | 267.424 | 268.053 | 2.2% | 11.6% |
+| repeat-new-layout | 4.510 | 1.303 | 6.743 | 5.689 | 6.7% | 7.9% |
+
+**Production packet and GPU scene decoding (milliseconds)**
+
+| Phase | JSON arrays p50 | Sections p50 | JSON arrays p95 / max | Sections p95 / max | JSON arrays across-run CV | Sections across-run CV |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| initial | 287.577 | 4.207 | 486.995 | 4.741 | 6.9% | 5.7% |
+| repeat | 281.908 | 3.921 | 305.983 | 5.073 | 2.9% | 6.5% |
+| chrome-only | 272.396 | 3.971 | 323.698 | 7.026 | 5.6% | 3.6% |
+| repeat-chrome | 270.375 | 3.983 | 304.612 | 5.837 | 1.2% | 4.1% |
+| new-layout | 278.593 | 3.551 | 293.444 | 5.970 | 2.8% | 8.1% |
+| repeat-new-layout | 271.800 | 3.484 | 323.671 | 5.665 | 4.4% | 1.9% |
+
+The initial median render-call time fell from 310.070 to 205.731 ms, and normal
+decode from 287.577 to 4.207 ms, for this long-text fixture and host. An
+identical repeated answer fell from 5.781 to 1.194 ms for the call and from
+281.908 to 3.921 ms for decoding. The repeated answer still needs decoding on
+each call in this harness. Chrome-only and width-changing requests retain
+substantial rendering work; their section-mode median calls were 52.622 ms
+and 160.107 ms. The packet transport improvement therefore does not remove
+layout, chrome construction or rendering costs.
+
+Several across-run call CVs exceed 5%, and the section-mode new-layout maximum
+was 268.053 ms. These data support the measured header/decoder improvement;
+they do not establish stable release latency or a mobile cadence target.
+There was no installed iPhone, iPad, macOS or Android browser execution in
+these measurements.
+
+### Reproducible receipts
+
+The five original runner directories are
+`/workspace/scratch/8ef2949b0563/repaired-browser-measurements` and the same
+path with suffixes `-run2` through `-run5`. Each contains the complete
+`layout_measure.log` and `layout_measure.json`, recording command, exact engine
+hash, host/source hashes, before/after host facts, exit status and log hash.
+No failing-candidate receipt was overwritten. Their log SHA-256 values are:
+
+| Invocation | Log SHA-256 |
+| --- | --- |
+| 1 | `e38fa529662d94dbc3179b115c6f4a78a4fb8e02c3f5214f1ad65860fa71cbfe` |
+| 2 | `73f34b0ec5a6e0cd5e95dfa46f33d4abf70803e230ef4b72376478b32411f7b4` |
+| 3 | `345e591375f9b62c0d7be37a92abf9f156aed35002d01662d4ecd5816102ac2c` |
+| 4 | `0a7a73d796e259e8ae53a5334dc5019a6dd85fa9da88be04127cbf0b40eecb79` |
+| 5 | `68e61b6fbfa42d9ec6bcb4baed4fd8579f342dc61e47f0d290ce564fb5c6809f` |
+
+The derived 180-row collection and statistics are saved as `raw-rows.json`
+and `summary.json` under
+`/workspace/scratch/8ef2949b0563/browser-layout-sections/measurement-7e68e95`.
+The exact repaired frame-check receipt remains in
+`/workspace/scratch/8ef2949b0563/repaired-browser-validation/suite.log`.
+The ordinary Cargo entry points remain:
 
 ```sh
 # From the repository root, with FOAFNAUT_TEST_ENGINE naming the new exact-source

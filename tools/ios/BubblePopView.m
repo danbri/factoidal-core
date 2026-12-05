@@ -556,6 +556,7 @@ static void prepareAudio(void) {
     _memoryObserver = [NSNotificationCenter.defaultCenter
         addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil
         queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            (void)note;
             BubblePopView *view = weakSelf;
             if (view) view->_memoryWarning = YES;
         }];
