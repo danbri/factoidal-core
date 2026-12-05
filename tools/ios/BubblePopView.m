@@ -333,8 +333,9 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     NSArray *_lastAnimated;
     NSArray *_lastCommands;
     // The touch that is down, as a WebDriver pointer input source of the page (Lean does the hit
-    // test and decides user activation: WebScripts.performInput).
-    BOOL _pointerDown;
+    // test and decides user activation: WebScripts.performInput). UIKit owns its lifetime;
+    // this weak identity keeps other or late callbacks out of the active sequence.
+    __weak UITouch *_pointerTouch;
     // The events of kTapsKey ({ms, phase, x, y}, sorted), nil without the argument or after a
     // refusal; _scriptedTouch is YES while one of them is sent (reportTouch adds "scripted").
     NSArray<NSDictionary *> *_touchScript;
@@ -716,9 +717,12 @@ static NSString *jsonString(NSDictionary *request) {
     CGFloat scale = [self renderScale];
     uint32_t width = (uint32_t)ceil(self.bounds.size.width * scale);
     uint32_t height = (uint32_t)ceil(self.bounds.size.height * scale);
-    NSMutableArray *actions = [NSMutableArray arrayWithObject:@{@"type": @"pointerMove",
-        @"x": @(lround(point.x)), @"y": @(lround(point.y)), @"origin": @"viewport"}];
-    [actions addObjectsFromArray:steps];
+    NSMutableArray *actions = [steps mutableCopy];
+    // A cancellation uses the pointer's last engine position. Do not turn it into a
+    // final move or release: Lean dispatches pointercancel and releases capture.
+    if (![phase isEqualToString:@"cancel"])
+        [actions insertObject:@{@"type": @"pointerMove", @"x": @(lround(point.x)),
+            @"y": @(lround(point.y)), @"origin": @"viewport"} atIndex:0];
     NSDictionary *turn = [self query:@{@"op": @"scriptSession", @"action": @"actions",
         @"session": _scriptSession, @"zoomUnit": @((uint32_t)lround(scale * 100.0)),
         @"actions": @[@{@"type": @"pointer", @"id": @"touch1",
@@ -1032,25 +1036,34 @@ static void printLine(NSDictionary *fields) {
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
-    if (_pointerDown) return;
-    _pointerDown = YES;
-    [self pointer:@[@{@"type": @"pointerDown", @"button": @0}] phase:@"down" at:[touches.anyObject locationInView:self]];
+    if (_pointerTouch) return;
+    UITouch *touch = touches.anyObject;
+    if (!touch) return;
+    _pointerTouch = touch;
+    [self pointer:@[@{@"type": @"pointerDown", @"button": @0}] phase:@"down" at:[touch locationInView:self]];
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
-    if (_pointerDown) [self pointer:@[] phase:@"move" at:[touches.anyObject locationInView:self]];
+    UITouch *touch = _pointerTouch;
+    if (!touch || ![touches containsObject:touch]) return;
+    [self pointer:@[] phase:@"move" at:[touch locationInView:self]];
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
-    if (!_pointerDown) return;
-    _pointerDown = NO;
-    [self pointer:@[@{@"type": @"pointerUp", @"button": @0}] phase:@"up" at:[touches.anyObject locationInView:self]];
+    UITouch *touch = _pointerTouch;
+    if (!touch || ![touches containsObject:touch]) return;
+    _pointerTouch = nil;
+    [self pointer:@[@{@"type": @"pointerUp", @"button": @0}] phase:@"up" at:[touch locationInView:self]];
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    [self touchesEnded:touches withEvent:event];
+    (void)event;
+    UITouch *touch = _pointerTouch;
+    if (!touch || ![touches containsObject:touch]) return;
+    _pointerTouch = nil;
+    [self pointer:@[@{@"type": @"pointerCancel"}] phase:@"cancel" at:[touch locationInView:self]];
 }
 
 - (void)updatePresentationAt:(uint64_t)time width:(uint32_t)width height:(uint32_t)height

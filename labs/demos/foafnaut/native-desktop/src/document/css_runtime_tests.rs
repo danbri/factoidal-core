@@ -8,6 +8,13 @@ use crate::{
     start_document,
 };
 
+const STANDALONE_SVG: &str = concat!(
+    "<svg xmlns='http://www.w3.org/2000/svg' width='160' height='100'>",
+    "<style>@keyframes motion{from{opacity:1}to{opacity:0.25}}",
+    "#box{animation:motion 1s linear forwards}</style>",
+    "<rect id='box' width='80' height='60' fill='blue'/></svg>",
+);
+
 fn runtime_engine() -> Result<Engine> {
     let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
     Engine::open(Path::new(&library))
@@ -45,6 +52,7 @@ fn assert_runtime_motion(tab: &mut Tab<'_>, label: &str) -> Result<()> {
         .clock;
     let mut frames = Vec::new();
     let mut initial_target = Value::Null;
+    let mut svg_work = None;
     for elapsed in (0u64..=1024).step_by(16) {
         let now = start_clock + elapsed;
         let (session, wake) = tab.scripting.as_mut().ok_or("CSS runtime disappeared")?;
@@ -129,9 +137,74 @@ fn assert_runtime_motion(tab: &mut Tab<'_>, label: &str) -> Result<()> {
         if elapsed % 512 == 0 {
             frames.push(scene.data);
         }
+        if label.contains("SVG") && matches!(elapsed, 16 | 32) {
+            let work = tab.page.call("", &json!({"op":"frameWork"}), page_size)?;
+            let layouts = work["layouts"].as_u64().ok_or("missing layout counter")?;
+            let paints = work["paintOnly"].as_u64().ok_or("missing paint counter")?;
+            if let Some((previous_layouts, previous_paints)) = svg_work {
+                assert_eq!(
+                    layouts, previous_layouts,
+                    "{label}: opacity caused a layout"
+                );
+                assert!(
+                    paints > previous_paints,
+                    "{label}: opacity did not use its paint slot"
+                );
+            }
+            svg_work = Some((layouts, paints));
+        }
     }
-    assert_ne!(frames[0], frames[1], "{label}: no change at 512ms");
-    assert_ne!(frames[1], frames[2], "{label}: no later change at 1024ms");
+    if frames[0] == frames[1] {
+        return Err(format!("{label}: no change at 512ms").into());
+    }
+    if frames[1] == frames[2] {
+        return Err(format!("{label}: no later change at 1024ms").into());
+    }
+    Ok(())
+}
+
+/// The SVG's page box retains its CSS size and is placed below the actual shell.
+/// A liberal omission is a failure even if it preserves an empty replaced box.
+fn assert_svg_browser_layout(tab: &mut Tab<'_>) -> Result<()> {
+    let page_size = tab
+        .browser
+        .as_ref()
+        .ok_or("SVG test needs browser chrome")?
+        .page_size(&mut tab.page, tab.viewport.size)?;
+    let top = tab.viewport.size[1]
+        .checked_sub(page_size[1])
+        .ok_or("invalid SVG page viewport")?;
+    let request = frame_request(
+        &mut tab.page,
+        &tab.document,
+        &tab.commands,
+        tab.viewport,
+        tab.browser.as_ref().and_then(|browser| browser.shell()),
+        None,
+        FrameDetails {
+            diagnostics: true,
+            ..Default::default()
+        },
+    )?;
+    let rendered = tab
+        .document
+        .request(&mut tab.page, &request, tab.viewport.size)?;
+    assert_eq!(
+        rendered["diagnostics"],
+        json!([]),
+        "SVG must actually be drawn"
+    );
+    let scale = f64::from(tab.viewport.backing_scale);
+    let boxes = rendered["webRender"]["boxes"]
+        .as_array()
+        .ok_or("missing SVG layout boxes")?;
+    assert!(
+        boxes.iter().any(|record| record[1].as_f64() == Some(0.0)
+            && record[2].as_f64() == Some(f64::from(top))
+            && record[3].as_f64() == Some(160.0 * scale)
+            && record[4].as_f64() == Some(100.0 * scale)),
+        "SVG page box does not match its CSS viewport below chrome: {boxes:?}"
+    );
     Ok(())
 }
 
@@ -161,12 +234,7 @@ fn css_runtime_starts_scriptless_html_and_standalone_svg_through_normal_load() -
         (
             "standalone SVG opacity",
             "https://example.test/css-only.svg",
-            concat!(
-                "<svg xmlns='http://www.w3.org/2000/svg' width='160' height='100'>",
-                "<style>@keyframes motion{from{opacity:1}to{opacity:0.25}}",
-                "#box{animation:motion 1s linear forwards}</style>",
-                "<rect id='box' width='80' height='60' fill='blue'/></svg>",
-            ),
+            STANDALONE_SVG,
         ),
     ];
     for scale in [1, 2] {
@@ -183,10 +251,157 @@ fn css_runtime_starts_scriptless_html_and_standalone_svg_through_normal_load() -
             // author-script count. No test-only or fabricated script is added.
             let mut tab = Tab::new(&engine, page, document, None, true, viewport)?;
             assert!(tab.scripting.is_some(), "{name} at {scale}x");
-            assert_runtime_motion(&mut tab, name)?;
+            assert_runtime_motion(&mut tab, name)
+                .map_err(|error| format!("{name} at {scale}x: {error}"))?;
         }
     }
     Ok(())
+}
+
+/// Load the actual SVG URL path, including the host's liberal document mode.
+/// The fixture uses a loopback response; no public service is contacted.
+fn svg_url_document(
+    engine: &Engine,
+    page: &mut Session<'_>,
+    viewport: Viewport,
+) -> Result<Document> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    listener.set_nonblocking(true)?;
+    let address = listener.local_addr()?;
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let socket = loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "SVG fixture received no request",
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+        socket.set_write_timeout(Some(Duration::from_secs(3)))?;
+        let mut wire = BufReader::new(socket);
+        let mut line = String::new();
+        wire.read_line(&mut line)?;
+        assert_eq!(line, "GET /css-only.svg HTTP/1.1\r\n");
+        loop {
+            line.clear();
+            if wire.read_line(&mut line)? == 0 || line == "\r\n" {
+                break;
+            }
+        }
+        write!(
+            wire.get_mut(),
+            "HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            STANDALONE_SVG.len(),
+            STANDALONE_SVG,
+        )?;
+        wire.get_mut().flush()
+    });
+    let url = format!("http://{address}/css-only.svg");
+    let result = pollster::block_on(Document::navigate(
+        engine,
+        page,
+        network::NavigationRequest {
+            url: &url,
+            initiator: "",
+            post: None,
+        },
+        false,
+        false,
+        Some((viewport, 1)),
+        false,
+    ));
+    server.join().expect("SVG fixture server panicked")?;
+    let Navigation::Page(document) = result? else {
+        return Err("SVG URL became a download".into());
+    };
+    assert!(document.remote);
+    assert!(document.url.ends_with("/css-only.svg"));
+    Ok(document)
+}
+
+#[test]
+#[ignore = "set FOAFNAUT_TEST_ENGINE to the engine with standalone SVG CSS runtime support"]
+fn css_runtime_animates_url_loaded_standalone_svg_at_both_scales() -> Result<()> {
+    let engine = runtime_engine()?;
+    let mut failures = Vec::new();
+    for scale in [1, 2] {
+        let viewport = Viewport {
+            size: [480 * scale, 360 * scale],
+            backing_scale: scale,
+            text_scale: None,
+        };
+        let mut page = engine.session()?;
+        let document = svg_url_document(&engine, &mut page, viewport)?;
+        assert_scriptless(&mut page, &document, viewport)?;
+        let mut tab = Tab::new(&engine, page, document, None, true, viewport)?;
+        assert!(tab.scripting.is_some(), "URL-loaded SVG at {scale}x");
+        assert_svg_browser_layout(&mut tab)?;
+        if let Err(error) = assert_runtime_motion(&mut tab, "URL-loaded standalone SVG") {
+            failures.push(format!("{scale}x: {error}"));
+        }
+    }
+    if !failures.is_empty() {
+        return Err(failures.join("; ").into());
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "set FOAFNAUT_TEST_ENGINE to the engine with standalone SVG CSS runtime support"]
+fn css_runtime_animates_selected_local_svg_at_both_scales() -> Result<()> {
+    use std::io::Write;
+    let engine = runtime_engine()?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "foafnaut-css-only-{}-{nonce}.svg",
+        std::process::id()
+    ));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    file.write_all(STANDALONE_SVG.as_bytes())?;
+    drop(file);
+    let checked = (|| -> Result<()> {
+        let grant = LocalFile::select(&path)?;
+        for scale in [1, 2] {
+            let viewport = Viewport {
+                size: [480 * scale, 360 * scale],
+                backing_scale: scale,
+                text_scale: None,
+            };
+            // Read the actual selected bytes through the production local-file
+            // path on each scale. The original file remains available, and no
+            // reconstructed document or liberal override is substituted.
+            let document = grant.read(&engine, false)?;
+            assert!(!document.remote);
+            assert!(document.url.starts_with("file://") && document.url.ends_with(".svg"));
+            let mut page = engine.session()?;
+            assert_scriptless(&mut page, &document, viewport)?;
+            let mut tab = Tab::new(&engine, page, document, None, true, viewport)?;
+            assert!(tab.scripting.is_some(), "selected local SVG at {scale}x");
+            assert_svg_browser_layout(&mut tab)?;
+            assert_runtime_motion(&mut tab, "selected local SVG")
+                .map_err(|error| format!("selected local SVG at {scale}x: {error}"))?;
+        }
+        Ok(())
+    })();
+    std::fs::remove_file(path)?;
+    checked
 }
 
 #[test]
@@ -366,8 +581,12 @@ fn decision_sample(
 
 fn decision_distribution(mut samples: Vec<u128>) -> Value {
     samples.sort_unstable();
+    // Nearest-rank percentiles describe these 21 observations only. In
+    // particular, p99 is their maximum, not a reliable tail-latency estimate.
+    let percentile = |percent: usize| samples[(samples.len() * percent).div_ceil(100) - 1];
     json!({"samples":samples.len(),"min":samples[0],
-        "median":samples[samples.len()/2],"max":samples[samples.len()-1]})
+        "median":samples[samples.len()/2],"p95":percentile(95),
+        "p99":percentile(99),"max":samples[samples.len()-1]})
 }
 
 #[test]

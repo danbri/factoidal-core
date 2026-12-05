@@ -3557,6 +3557,49 @@ private def importantFixture (css : String) (property : String := "transform") :
 #guard importantFixture ".x{opacity:.5!important}" "opacity" == ["a"]
 #guard importantFixture ".x{opacity:.5}" "opacity" == []
 
+/-- Browser documents with an HTML or SVG root hand their already-computed CSS
+to the SVG adapter. An SVG document therefore uses the same author cascade and
+animation values as inline SVG, without asking the restricted raw SVG stylesheet
+reader to parse those rules again. Other XML roots keep their existing path. -/
+def usesDocumentSvgCascade (dom : DOM.Dom) : Bool :=
+  (WebRender.documentElement dom).any fun id =>
+    let root := dom.get id
+    DOM.Dom.isHtmlElement root "html" ||
+      (root.type == .element && root.ns == some DOM.svgNS && root.lname == "svg")
+
+/-- Kind: preservation.
+Says: an HTML document root retains the existing document-cascade handoff.
+Does not say: that the supplied computed values implement every CSS feature. -/
+theorem usesDocumentSvgCascade_html (dom : DOM.Dom) (id : Nat)
+    (root : WebRender.documentElement dom = some id)
+    (html : DOM.Dom.isHtmlElement (dom.get id) "html" = true) :
+    usesDocumentSvgCascade dom = true := by
+  simp [usesDocumentSvgCascade, root, html]
+
+/-- Kind: admission.
+Says: an element root named svg in the SVG namespace uses the document cascade.
+Does not say: that arbitrary XML roots or raw NativeSVG.parse gain this policy. -/
+theorem usesDocumentSvgCascade_svg (dom : DOM.Dom) (id : Nat)
+    (root : WebRender.documentElement dom = some id)
+    (element : (dom.get id).type = .element)
+    (namespace_ : (dom.get id).ns = some DOM.svgNS)
+    (name : (dom.get id).lname = "svg") :
+    usesDocumentSvgCascade dom = true := by
+  have sameElement : (DOM.NodeType.element == DOM.NodeType.element) = true := rfl
+  simp [usesDocumentSvgCascade, root, element, namespace_, name, sameElement]
+
+/-- Kind: admission.
+Says: a document with no element root does not acquire the cascade handoff.
+Does not say: why the parser or layout refused a particular source. -/
+theorem usesDocumentSvgCascade_noRoot (dom : DOM.Dom)
+    (root : WebRender.documentElement dom = none) :
+    usesDocumentSvgCascade dom = false := by
+  simp [usesDocumentSvgCascade, root]
+
+#print axioms usesDocumentSvgCascade_html
+#print axioms usesDocumentSvgCascade_svg
+#print axioms usesDocumentSvgCascade_noRoot
+
 /-- `layOutDOM` in mode `m`, with its skip points. A liberal run is made only after a strict
 run refused (`WebAccept.accept`), so it puts `partialNote` on the page. -/
 def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : Option NativeFoafNaut.Model) (dom : DOM.Dom)
@@ -3620,13 +3663,12 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   let state := withPointer dom (← elementState dom url request) pointer
   let dom := styleAttributesAbsolute dom url
   let made := Rendering.Generated.styled treeScope dom rules textScale state
-  let cascade := if (WebRender.documentElement dom).any (fun id =>
-    DOM.Dom.isHtmlElement (dom.get id) "html") then
+  let cascade := if usesDocumentSvgCascade dom then
     made.toOption.map (fun frame => svgOpacitySlots fadeNodes (svgAnimatedCascade dom rules treeScope state width rows frame.2)) else none
   let unpaintable := importantOverAnimation dom rules treeScope state cssSlots ++
     importantOverAnimation dom rules treeScope state fadeSlots "opacity" ++ paint.unpaintable
   let paint := {paint with unpaintable}
-  -- with no HTML cascade the reader takes the element's own `opacity`: such a slot is laid out
+  -- Without a document cascade the reader takes the element's own `opacity`: such a slot is laid out
   -- with its value
   let paint := if cascade.isNone && !fadeNodes.isEmpty then {paint with unpaintable := fadeNodes ++ paint.unpaintable} else paint
   let (embedding,pictures,dom,d0,madeStore,madeWords) ← match graph with
@@ -4016,7 +4058,7 @@ structure CompositedFrame where
   /-- The slots' matrices, by node (`WebPaint.Slots.matrices`). -/
   matrices : Std.TreeMap Nat Rendering.Transform
   /-- The `opacity` slots' values, by node (`WebPaint.Slots.alphas`): the SVG elements of an
-  HTML page that `WebPaint.fadeTag` takes, with the value the SVG reader would draw for the
+  HTML or SVG browser document that `WebPaint.fadeTag` takes, with the value the SVG reader would draw for the
   value's text (`WebPaint.animatedOpacity`). -/
   opacities : Std.TreeMap Nat Float := {}
   /-- The request with every value as text (`Compositor.overridesAt`): for a layout that
@@ -4067,15 +4109,14 @@ def htmlNodeOf (page : DOM.Dom) (node : Nat) : Bool :=
   node < page.size && (let ns := (page.get node).ns; ns == some DOM.htmlNS || ns.isNone)
 
 /-- The `opacity` paint slots of a frame's animated `opacity` values (node, value text) on `page`:
-an SVG `g`, `text`, shape or image of an HTML page (`WebPaint.fadeTag`; the reader of an SVG
-document takes the element's own `opacity`), not one whose `transform` is laid out (`laid`: the
+an SVG `g`, `text`, shape or image of an HTML or SVG browser document (`WebPaint.fadeTag`),
+not one whose `transform` is laid out (`laid`: the
 paint would put its `transform` attribute in place of the laid out value, `WebPaint.state`), each
 with the value that the SVG reader would draw for its text (`WebPaint.animatedOpacity`). One rule
 for the two kinds of frame, values from the compositor (`compositedFrame`) and values from the
 request (`requestSlots`): the same values give the same layout key. -/
 def opacitySlots (page : DOM.Dom) (items : List (Nat × String)) (laid : List Nat) : Std.TreeMap Nat Float :=
-  let html := (WebRender.documentElement page).any fun id => DOM.Dom.isHtmlElement (page.get id) "html"
-  if !html then {} else items.foldl (fun m (node, text) =>
+  if !usesDocumentSvgCascade page then {} else items.foldl (fun m (node, text) =>
     if node < page.size && WebPaint.fadeTag (page.get node) && !laid.contains node then
       match WebPaint.animatedOpacity text with
       | some a => m.insert node a
@@ -4173,8 +4214,8 @@ def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option Comp
           | some a => m.insert node a
           | none => m
         else m) {}
-      -- `opacity` of an SVG `g`, `text`, shape or image of an HTML page: a paint slot (the
-      -- reader of an SVG document takes the element's own `opacity`). Not for an element whose
+      -- `opacity` of an SVG `g`, `text`, shape or image of an HTML or SVG browser document:
+      -- a paint slot. Not for an element whose
       -- `transform` value is laid out (not a slot): the paint would put its `transform`
       -- attribute in place of the laid out value (`WebPaint.state`).
       let page := s.host.dom.dom

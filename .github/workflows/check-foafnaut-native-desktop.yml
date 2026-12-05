@@ -1,4 +1,4 @@
-name: Foafnaut native browser Rust checks
+name: Foafnaut native browser compiler checks
 
 on:
   workflow_dispatch:
@@ -9,6 +9,8 @@ on:
       - 'labs/demos/foafnaut/native-renderer/**'
       - 'tools/ios/view-host/**'
       - 'tools/ios/wd-listener/**'
+      - 'tools/ios/**/*.m'
+      - 'tools/ios/**/*.h'
       - '.github/workflows/check-foafnaut-native-desktop.yml'
   push:
     branches: [wip/1233-native-desktop]
@@ -18,6 +20,8 @@ on:
       - 'labs/demos/foafnaut/native-renderer/**'
       - 'tools/ios/view-host/**'
       - 'tools/ios/wd-listener/**'
+      - 'tools/ios/**/*.m'
+      - 'tools/ios/**/*.h'
       - '.github/workflows/check-foafnaut-native-desktop.yml'
 
 permissions:
@@ -78,11 +82,25 @@ jobs:
           'target."cfg(unix)".runner = ["env", "-u", "SSL_CERT_FILE", "-u", "SSL_CERT_DIR"]'
 
   ios:
-    name: iPhone and iPad Rust target checks
+    name: iPhone and iPad Rust and UIKit SDK compiler checks
     runs-on: macos-15
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Check UIKit syntax for device and Simulator SDKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          for uikit_sdk in iphoneos iphonesimulator; do
+            case "$uikit_sdk" in
+              iphoneos) uikit_target=arm64-apple-ios18.0 ;;
+              iphonesimulator) uikit_target=arm64-apple-ios18.0-simulator ;;
+            esac
+            uikit_sdk_path=$(xcrun --sdk "$uikit_sdk" --show-sdk-path)
+            xcrun --sdk "$uikit_sdk" clang -target "$uikit_target" -isysroot "$uikit_sdk_path" \
+              -fobjc-arc -Wall -Wextra -Werror -fsyntax-only -DBUBBLEPOP_VIEW_PROBE \
+              tools/ios/Probe.m tools/ios/BubblePopView.m
+          done
       - name: Install Apple mobile Rust targets
         run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
       - name: Check device host and shared renderer
@@ -94,8 +112,9 @@ jobs:
 
 # The factoidal-builds Foafnaut host tests exercise the window, click, audio
 # and session isolation using the engine and font files from the tested commit.
-# Apple mobile cargo checks cover Rust target compilation only. Linking the Lean
-# engine, building the UIKit app, and installed iPhone/iPad frame and UI checks
-# remain separate gates in tools/ios/phone.sh and the native acceptance record.
+# Apple mobile checks compile Rust targets and syntax-check Objective-C against
+# both Apple mobile SDKs. They do not link the Lean engine or build/sign an app.
+# App linkage and installed iPhone/iPad frame and UI checks remain separate gates
+# in tools/ios/phone.sh and the native acceptance record.
 # Android checks compile the shared Rust core and renderer only. They do not
 # build an Android application, link an NDK host or establish device parity.

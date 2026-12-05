@@ -426,6 +426,87 @@ All 7,220 protected production build files remained byte- and timestamp-identica
 This verifies the source changes without substituting the scratch outputs for
 the next exact-source native library.
 
+### Published candidate 7291cd2: build, platform and runtime receipts
+
+The combined candidate was published as
+`7291cd24b970f022dec3e950b5b8239c19a40079`, tree
+`cccec1f809f334f975947b22f96f9bb5173e04f8`. Its complete native engine build
+passed on 2026-12-05 from 18:40:32 to 18:48:58 UTC: **8 minutes 26 seconds**.
+It used the same pinned Lean 4.33.1 toolchain, 8 GiB address-space cap,
+16 MiB stacks, two C workers, `LAB_SKIP=1` and `LAB_TESTS=1` as the successful
+preceding build. The log confirms that 656 unchanged C objects were reused,
+including the expensive Layout and JS interpreter objects.
+
+All 18 registered lab test files passed, including all 23 new runtime-plan
+guards. Both hygiene ratchets passed with unchanged counts. Native CPU raster
+checks passed 16/16; native HTTP and streaming HTTP exchange/lifetime
+transcripts passed; no-GMP and self-contained library checks passed. Both
+paint-budget fixtures retained their previous passing counts. The separate
+binary gate found no Lean compiler/meta initializer symbols; Linux still has
+no recorded binary-size ceiling.
+
+The resulting library is **84,907,248 bytes**, with build facts naming
+`7291cd24…`, `dirty=false` and `release=false`. The source witness records an
+empty working tree and `nativeProducedAfterCurrentC=true`. All 2,832 hashes
+in the start snapshot were rechecked after the build; this snapshot covers
+all tracked `.lean` files and the engine's `tools/wasmvm/quickjs/prelude.js`.
+All 707 witness source hashes and 692 generated-C hashes also matched.
+
+```
+libweb-render.so SHA-256
+b1ef2966098a40211861c2de9790f3f724338c81c1500dfb6af57c661adf8e14
+
+source-witness.json SHA-256
+017d58b3361d51e9583f5e095d897c55fb5cac8119e42e5f190e13c544ba6237
+
+source-start.json SHA-256
+dafed911424b12a74a6dfcdb9be2f7912c64a732a37bf151e45f72df069efd51
+
+complete build.log SHA-256
+45e54b358a001d64cc00c925b5856046d85bcda1c434d25395e3d80e43cd6764
+```
+
+The separate local package is
+`/workspace/scratch/8ef2949b0563/branch-engine-7291cd2/`. It contains the
+library, actual copies of all 38 bundled fonts checked against the Lean
+catalogue, build facts, source witness, start snapshot, complete build log,
+verification receipt and the focused preflight receipt. The preceding e7
+package remains available with its original bytes and receipts.
+
+The [native Rust CI workflow](https://github.com/danbri/factoidal-core/actions/runs/47555029935)
+completed successfully for this exact published candidate:
+
+| Platform job | Checks that passed |
+| --- | --- |
+| [Ubuntu 24.04](https://github.com/danbri/factoidal-core/actions/runs/47555029935/job/145783192556) | Core, Vulkan renderer and desktop checks; locked Android target compilation of both shared crates |
+| [macOS 15](https://github.com/danbri/factoidal-core/actions/runs/47555029935/job/145783192656) | Core, Metal renderer and desktop checks |
+| [iPhone/iPad targets](https://github.com/danbri/factoidal-core/actions/runs/47555029935/job/145783192308) | Locked UIKit Rust host compilation for both `aarch64-apple-ios` and `aarch64-apple-ios-sim`, including the shared dependencies |
+
+The candidate's [assurance](https://github.com/danbri/factoidal-core/actions/runs/47555029992)
+and [AES](https://github.com/danbri/factoidal-core/actions/runs/47555029941)
+workflows also passed, as did
+[npm/dataflow](https://github.com/danbri/factoidal-core/actions/runs/47555029948).
+Its [full Lean corpus](https://github.com/danbri/factoidal-core/actions/runs/47555029952)
+workflow was still in progress at the latest observation. These platform
+receipts establish compilation and the workflow's tests, not app installation
+or display timing.
+
+The actual phone source collector read and SHA-256 checked **45 required and
+1 optional committed file** at `7291cd24…`, with no desktop-source dependency.
+Its five added files are the shared core's `context_menu.rs`, `navigation.rs`,
+`navigation/tests.rs`, `query.rs` and `selection.rs`; `native-core/src/lib.rs`
+is the only changed previously collected file. The collector's separate unit
+suite passed **86/86**. This verifies source packaging of the extracted
+controller; it does not build or install the UIKit application.
+
+The first desktop integration run against this exact package reported
+**72 passed and 3 failed**. The failures concern CSS startup for a standalone
+SVG and exact JSON/binary scene comparisons that expose signed-zero
+canonicalization while scrolling. Those failures are under investigation;
+the successful build and platform checks do not make this an all-green
+browser-runtime receipt. GPU/picture tests and the two measurements were
+excluded from that run, and no installed-device frame-rate result is recorded.
+
 ## Remaining reconciliation work
 
 1. **Complete page/chrome composition.** `WebDocument.compositeLayersFrame`

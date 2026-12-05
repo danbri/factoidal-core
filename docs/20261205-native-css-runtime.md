@@ -12,12 +12,16 @@ does not fabricate a script count, parse CSS in Rust, or add a new interpreter.
 The subsequent startup rechecks the actual source under the existing narrow
 input-only admission rule.
 
-**Validation status at this source checkpoint:** the source and Rust regressions
-are applied. Rust compilation and all-target Clippy have passed. The coordinated
-Lean preflight compiled the four affected modules and passed all 23 runtime-plan
-guards; the new theorem axiom reports contain only the standard Lean axioms.
-The next matching engine build and CSS runtime regressions are still pending.
-No CSS-only browser frame-rate or zero-overhead claim is made here.
+**Validation status at this source checkpoint:** the clean `7291cd24` engine
+passed all 23 runtime-plan guards and the linked/imported CSS, real-resize and
+static-page native regressions. The normal-load regression failed on standalone
+SVG: its CSS animation had a runtime, but the browser did not hand the computed
+document cascade to the SVG reader. The actual URL-loaded path confirmed the
+same omission at both scales. The bounded document-cascade repair and additional
+URL/local-file regressions are now applied. The combined Lean preflight passed
+all 35 runtime-plan guards; matching engine execution is pending. The failed
+receipt is retained below. No CSS-only
+browser frame-rate or zero-overhead claim is made here.
 
 ## Statements before implementation
 
@@ -135,8 +139,10 @@ same loaded document. Representative fixtures include short static HTML, the
 existing long-text page, standalone editors and a static image page with an
 engine-produced cached startup plan. The measurement distinguishes the
 first decision after description from 21 repeated warm decisions, reports
-minimum/median/maximum nanoseconds, source size and scale, and verifies that no
-runtime was created. Warm samples alternate path order on the same prepared
+minimum/median/p95/p99/maximum nanoseconds, source size and scale, and verifies
+that no runtime was created. The percentiles use nearest rank; with only 21
+observations, p99 is the maximum sample and does not establish reliable tail
+latency. Warm samples alternate path order on the same prepared
 document. The cached image plan is returned by the real engine; the test opens
 no image transfer. Existing form startup is a positive ordinary-plan control,
 not a session-free static case.
@@ -170,12 +176,18 @@ request, which supplies both fields as 200. No runtime policy was changed to
 make the fixture pass.
 
 [`css_runtime_tests.rs`](../labs/demos/foafnaut/native-desktop/src/document/css_runtime_tests.rs)
-contains four prepared real-engine behavior tests:
+contains six real-engine behavior tests:
 
 - Normal loading of scriptless HTML transform and width animations and a
   URL-inferred standalone SVG opacity animation. All three use ordinary browser
   chrome at 1x and 2x. The width case also checks an expanded-region hit against
   the actual presented animation sample below the engine-reported chrome area.
+- Actual URL-loaded standalone SVG from a bounded loopback HTTP response with
+  `image/svg+xml`, using the ordinary navigation/resource path at 1x and 2x.
+- Actual selected local SVG bytes read through `LocalFile::select` and
+  `LocalFile::read`, preserving the file URL and strict document mode at 1x and
+  2x. The original file remains present through both reads; the test does not
+  substitute a reconstructed document.
 - Linked and imported CSS loaded through the actual resource loader from
   deterministic data URLs, including a media condition at 2x. Missing CSS must
   initially leave the runtime absent; the final installed stylesheet must start it.
@@ -187,9 +199,85 @@ contains four prepared real-engine behavior tests:
 The motion helper drives existing `Wake`/`ScriptPresentation` and production
 frame transports at 16ms engine-time intervals, comparing scenes at 0, 512 and
 1024ms. That cadence models the engine's wake/callback ordering; it is not a
-measurement of physical screen updates. The tests have compiled, including
-the browser chrome/hit variant, but must run against the next matching engine.
-They must not be run against e7f83b8, which predates `documentRuntimePlan`.
+measurement of physical screen updates. The SVG checks also require an empty
+diagnostic list and the actual SVG box at its CSS size below the engine-derived
+chrome area. Consecutive opacity samples must increase the existing paint-only
+counter without increasing the layout counter. The new assertions have compiled
+but require the engine containing the document-cascade repair. `e7f83b8` predates
+`documentRuntimePlan`; `7291cd24` predates the SVG repair.
+
+## Standalone SVG finding and repair
+
+The full native regression run with the clean `7291cd24` library returned three
+passing CSS behavior tests and one failing CSS behavior test. Adding only a
+case/scale label located the first failure at **standalone SVG opacity, 1x**,
+after the two HTML cases at that scale had passed. The strict embedded document
+reported `Lean refused GPU frame: CSS at-rules unsupported`.
+
+An additional test then loaded the SVG through the actual URL navigation path.
+That matters because remote pages use the existing liberal document mode while
+selected files do not. Both 1x and 2x URL loads acquired the CSS runtime, but
+reported a System diagnostic with action `SVG not drawn`, feature `inline SVG`
+and message `CSS at-rules unsupported`. Their 160 by 100 CSS-pixel replaced boxes
+remained in layout, but the omitted SVG produced no animation change at 512ms.
+Thus a successful session start and an occupied box were insufficient evidence
+that the browser could display the animation.
+
+The tested library SHA-256 was
+`b1ef2966098a40211861c2de9790f3f724338c81c1500dfb6af57c661adf8e14`.
+The labelled run failed in 0.73 seconds of test-harness time; the URL-path probe
+failed in 0.63 seconds. These are diagnostic-run durations, not performance
+claims. The source checkpoint was `7291cd24b970f022dec3e950b5b8239c19a40079`;
+the diagnostic reruns changed only their test harness.
+
+The existing browser layout already collected the SVG stylesheet and computed
+its cascade. However,
+[`WebDocument.layOutDOMIn`](../labs/demos/foafnaut/WebDocument.lean) handed that
+cascade to the SVG adapter only for HTML document roots. A standalone SVG root
+therefore fell back to the restricted raw SVG stylesheet reader, which refuses
+at-rules. In the liberal path the same refusal became an omitted SVG and visible
+diagnostic rather than a whole-frame error. The selected-file path has the same
+root distinction and retains strict mode.
+
+The repair introduces `usesDocumentSvgCascade`: an actual HTML root keeps its
+existing handoff; an element named `svg` in the SVG namespace now receives the
+same handoff. Other XML roots retain their prior path. The existing
+`WebRender.documentNamespaceTree` consumes the already-resolved stylesheet nodes
+and computed author properties before the restricted SVG paint reader runs.
+There is no new CSS parser, synthetic author script or liberal override for
+local files. `NativeSVG.parse` retains its independent explicit refusal profile.
+
+The same predicate gates `opacitySlots`. This keeps the layout key and the SVG
+paint reader in agreement: eligible standalone SVG opacity animation can reuse
+the existing paint slots, while an element whose transform is laid out remains
+excluded from that opacity shortcut.
+
+The three accompanying theorems state the precise root boundary:
+
+| Theorem | Property | Limit |
+| --- | --- | --- |
+| `usesDocumentSvgCascade_html` | An actual HTML document root retains the handoff. | It does not prove all CSS values or features. |
+| `usesDocumentSvgCascade_svg` | An actual element root named `svg` in the SVG namespace receives the handoff. | It does not widen arbitrary XML roots or `NativeSVG.parse`. |
+| `usesDocumentSvgCascade_noRoot` | A document with no element root receives no handoff. | It does not explain a parser or layout refusal. |
+
+Additional Lean guards cover namespace/case rejection, normal author and inline
+precedence, `!important`, presentation-attribute fallback, unmatched rules, the
+unchanged raw-reader refusal, and opacity slot marking/exclusion. The combined
+Lean preflight passed all 35 runtime-plan guards against the repaired SVG import
+closure. The three new root-predicate theorems report only standard Lean axioms,
+with no `sorryAx`. One proof needed an explicit reflexive equality for the
+`NodeType.element` boolean comparison; its statement and implementation did not
+change. The successful final preflight reported 28.52 seconds and a peak
+2,299,220 KiB, preserving the 7,218 production cache artifacts. The matching native rerun must
+then establish actual drawing, geometry, animation and layout reuse for the URL
+and selected-file paths; those outcomes are not inferred from these source
+theorems.
+
+For the expanded Rust fixture source, desktop formatting and all-target Clippy
+with `-D warnings` passed; Clippy reported 2.04 seconds. The ordinary desktop
+suite passed 48 tests with 81 ignored and no failures (0.26 seconds of test time,
+3.43 seconds of compilation). This compiles the ignored engine tests; it does
+not execute their SVG assertions or the startup measurement.
 
 The shared Lean operation is available to the iPhone, iPad and macOS engine
 hosts. This slice connects the Rust desktop startup/resize path. It does not

@@ -63,3 +63,50 @@ private def animatedSheet := frames ++ " #box{animation:motion 1s}"
 -- Discovery reads the existing CSS engine; it does not instantiate either JS engine.
 #guard let state := (WebDocument.runIn {} (animationPage "animation:motion 1s") (request []) 480 240).1
        state.scripts.session.isNone && state.scripts.leanSession.isNone
+
+-- The browser cascade is shared with actual SVG documents, not arbitrary XML
+-- elements whose local name resembles an SVG root.
+private def xmlCascade (source : String) : Option Bool :=
+  (DOM.parseXmlDocument source).toOption.map WebDocument.usesDocumentSvgCascade
+
+#guard WebDocument.usesDocumentSvgCascade (DOM.parseHtmlDocument "<p>HTML</p>")
+#guard xmlCascade "<svg xmlns='http://www.w3.org/2000/svg'/>" == some true
+#guard xmlCascade "<svg/>" == some false
+#guard xmlCascade "<svg xmlns='urn:other'/>" == some false
+#guard xmlCascade "<SVG xmlns='http://www.w3.org/2000/svg'/>" == some false
+
+private def svgPage (sheet : String) (attributes : String := "") : String :=
+  "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='30'><style>" ++ sheet ++
+  "</style><rect id='box' width='20' height='20' fill='red' " ++ attributes ++ "/></svg>"
+
+private def svgSample (sheet : String) (attributes : String := "") : Option (List Bool) := do
+  let request := WebDocument.layoutRequest (.object [("url",.string "file:///cascade.svg")])
+  let laid ← (WebDocument.layOut {}
+    ⟨svgPage sheet attributes,request,80,60,0,[],[],(none,none)⟩).toOption
+  let scene ← (WebRenderSVG.toScene laid.scene).toOption
+  let colour ← (scene.samplePixels [(10,10)]).head?
+  return [colour.r == 1 && colour.g == 0 && colour.b == 0,
+    colour.r == 0 && colour.g == 0 && colour.b == 1]
+
+-- The browser already consumed the keyframe rule. Ordinary author precedence
+-- and presentation fallback still reach the SVG paint reader.
+#guard svgSample (frames ++ " #box{fill:blue}") == some [false,true]
+#guard svgSample "#box{fill:red!important}" "style='fill:blue'" == some [true,false]
+#guard svgSample "#box{fill:red}" "style='fill:blue'" == some [false,true]
+#guard svgSample "" == some [true,false]
+#guard svgSample "#absent{fill:blue}" == some [true,false]
+-- The independent raw SVG API retains its explicit refusal profile.
+#guard !(NativeSVG.parse (svgPage frames)).isOk
+
+private def svgSlots : Option (Bool × List (Nat × Float) × Bool) := do
+  let dom ← (DOM.parseXmlDocument (svgPage "")).toOption
+  let id ← dom.getElementById 0 "box"
+  let request := JSON.Json.object [("animated",.array [
+    .array [.number (toString id),.string "opacity",.string "0.25",.bool false]])]
+  let (key,slots) := WebDocument.requestSlots dom request {}
+  return (key == .object [("animated",.array [
+    .array [.number (toString id),.string "opacity",.string WebPaint.opacityMark,.bool false]])],
+    slots.alphas.toList, (WebDocument.opacitySlots dom [(id,"0.25")] [id]).isEmpty)
+
+#guard svgSlots.any fun (marked,values,laidOut) =>
+  marked && values.length == 1 && (values.head?.map (·.2)) == some 0.25 && laidOut

@@ -5065,20 +5065,94 @@ private def Scene.sample (s : Scene) (x y : Nat) : Color :=
   s.sampleWithData s.data x y
 
 private def Color.json (c : Color) : String := jsonArray ([c.r,c.g,c.b].map fun f => toString ((max 0 (min 255 (f*255))).round.toUInt32.toNat))
+/-- Scene storage keeps the sign of zero. The shared formatter's integer shortcut
+    is still used for every other value, and remains unchanged for its CSS callers. -/
 private def floatJSON (x : Float) : String :=
-  let integer := x.toInt64.toInt
-  if Float.ofInt integer == x then toString integer
-  else L4Factoidal.Tdb2.javaDoubleString x.toBits
+  if x.toBits == 0x8000000000000000 then "-0.0"
+  else L4Factoidal.Rendering.FloatFormat.format x
+
+/-- Kind: transport spelling. Says: the exact binary64 negative-zero pattern is
+    written as a floating JSON token with its sign. Does not say: that any parser
+    or GPU preserves that token; those are separate transport checks. -/
+private theorem floatJSON_negative_zero (x : Float) (h : x.toBits = 0x8000000000000000) :
+    floatJSON x = "-0.0" := by
+  simp [floatJSON,h]
+
+/-- Kind: transport equality. Says: every other bit pattern keeps the existing
+    formatter's bytes. Does not say: that positive and negative zero are
+    interchangeable in arithmetic or in a shader. -/
+private theorem floatJSON_other (x : Float) (h : x.toBits ≠ 0x8000000000000000) :
+    floatJSON x = L4Factoidal.Rendering.FloatFormat.format x := by
+  simp [floatJSON,h]
+
+private def floatJSONStep (cache : L4Factoidal.Rendering.FloatFormat.Cache) (x : Float) :
+    String × L4Factoidal.Rendering.FloatFormat.Cache :=
+  if x.toBits == 0x8000000000000000 then ("-0.0",cache)
+  else L4Factoidal.Rendering.FloatFormat.step cache x
+
+/-- Kind: cached transport equality. Says: one local step writes the reference
+    spelling and preserves the existing bit-keyed cache invariant. Does not say:
+    anything about JSON decoding or execution of the generated native code. -/
+private theorem floatJSONStep_correct (cache : L4Factoidal.Rendering.FloatFormat.Cache)
+    (x : Float) (h : L4Factoidal.Rendering.FloatFormat.Valid cache) :
+    (floatJSONStep cache x).1 = floatJSON x ∧
+      L4Factoidal.Rendering.FloatFormat.Valid (floatJSONStep cache x).2 := by
+  by_cases zero : x.toBits = 0x8000000000000000
+  · simpa [floatJSONStep,floatJSON,zero] using (And.intro (rfl : "-0.0" = "-0.0") h)
+  · simpa [floatJSONStep,floatJSON,zero] using
+      L4Factoidal.Rendering.FloatFormat.step_correct cache x h
+
+private def floatJSONLoop : List Float → L4Factoidal.Rendering.FloatFormat.Cache →
+    List String → List String × L4Factoidal.Rendering.FloatFormat.Cache
+  | [],cache,acc => (acc.reverse,cache)
+  | x::rest,cache,acc =>
+    let (text,next) := floatJSONStep cache x
+    floatJSONLoop rest next (text::acc)
+
+/-- Kind: loop invariant. Says: the one-pass loop preserves cache validity and
+    writes the accumulated prefix followed by the reference formatting of the
+    remaining values. Does not say: anything about host allocation or timing. -/
+private theorem floatJSONLoop_correct (xs : List Float) :
+    ∀ cache acc, L4Factoidal.Rendering.FloatFormat.Valid cache →
+      (floatJSONLoop xs cache acc).1 = acc.reverse ++ xs.map floatJSON ∧
+        L4Factoidal.Rendering.FloatFormat.Valid (floatJSONLoop xs cache acc).2 := by
+  induction xs with
+  | nil => intro cache acc h; exact ⟨by simp [floatJSONLoop],h⟩
+  | cons x rest ih =>
+    intro cache acc h
+    cases pair : floatJSONStep cache x with
+    | mk text next =>
+      have correct := floatJSONStep_correct cache x h
+      rw [pair] at correct
+      have textEq : text = floatJSON x := correct.1
+      subst text
+      have tail := ih next (floatJSON x::acc) correct.2
+      constructor
+      · simpa [floatJSONLoop,pair,List.reverse_cons,List.append_assoc] using tail.1
+      · simpa [floatJSONLoop,pair] using tail.2
 
 /-- Reference list formatting stays visible; compilation selects the proved
-    memoized twin, preserving every decimal byte and the original order. -/
+    one-pass memoized twin, including the negative-zero spelling. -/
 private def floatJSONList (xs : List Float) : List String := xs.map floatJSON
 
+private def floatJSONListCached (xs : List Float) : List String := (floatJSONLoop xs {} []).1
+
+/-- Kind: compiled transport equality. Says: the selected cached list writer
+    equals the reference map in every position. Does not say: that a downstream
+    JSON decoder or floating-point conversion preserves the emitted numbers. -/
 @[csimp] private theorem floatJSONList_eq_cached :
-    floatJSONList = L4Factoidal.Rendering.FloatFormat.formatList := by
+    floatJSONList = floatJSONListCached := by
   funext xs
-  change xs.map L4Factoidal.Rendering.FloatFormat.format = _
-  exact (L4Factoidal.Rendering.FloatFormat.formatList_eq_map xs).symm
+  simpa [floatJSONList,floatJSONListCached] using
+    (floatJSONLoop_correct xs {} [] L4Factoidal.Rendering.FloatFormat.valid_empty).1.symm
+
+#guard floatJSON (Float.ofBits 0x8000000000000000) == "-0.0"
+#guard floatJSON (Float.ofBits 0) == "0"
+#guard floatJSONListCached [Float.ofBits 0x8000000000000000,0,1,-1,0.1,
+    Float.ofBits 0x8000000000000000,0.1] == ["-0.0","0","1","-1","0.1","-0.0","0.1"]
+#print axioms floatJSON_negative_zero
+#print axioms floatJSON_other
+#print axioms floatJSONList_eq_cached
 
 private def Geometry.name {contourType : Type} : Geometry contourType → String
   | .rect .. => "rect"

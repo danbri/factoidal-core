@@ -244,17 +244,24 @@ mod tests {
         // serde_json without float_roundtrip rounds the decimal one binary64
         // ULP upwards before the f32 cast, changing the GPU word. Require exact
         // ties-to-even conversion, not a numerical tolerance in the comparator.
+        // The scene formatter also emits -0.0 for exact negative zero; its old
+        // integer shortcut emitted 0 and erased the sign before parsing.
         let reference: Value = serde_json::from_str(
             r#"{"abi":"lean-svg-v1","width":960,"height":720,"wgsl":"shader",
-            "data":[466.18080139160156,-466.18080139160156,466.1808013916016],
+            "data":[466.18080139160156,-466.18080139160156,466.1808013916016,-0.0,0],
             "tiles":[0]}"#,
         )?;
         assert_eq!(
             reference["data"][0].as_f64().unwrap().to_bits(),
             0x407d22e490000000
         );
+        assert_eq!(
+            reference["data"][3].as_f64().unwrap().to_bits(),
+            1_u64 << 63
+        );
+        assert_eq!(reference["data"][4].as_f64().unwrap().to_bits(), 0);
         let expected: Scene = serde_json::from_value(reference)?;
-        let words = [0x43e91724_u32, 0xc3e91724, 0x43e91725];
+        let words = [0x43e91724_u32, 0xc3e91724, 0x43e91725, 0x80000000, 0];
         let data: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
         let tiles = 0_u32.to_le_bytes();
         let header = json!({"abi":"lean-svg-v1","width":960,"height":720,"wgsl":"shader",

@@ -23,8 +23,13 @@ The audit below records the pre-repair source findings. The subsequent shared
 controller and late-image layout repair have engine-level regression results.
 The combined source also implements
 [CSS-only startup after final resource loading](20261205-native-css-runtime.md)
-and [binary layout sections for browser frames](20261205-native-browser-layout-sections.md);
-their matching-engine checks are pending at this checkpoint. General
+and [binary layout sections for browser frames](20261205-native-browser-layout-sections.md).
+Their first matching-engine suite passed 72 of 75 checks and exposed standalone
+SVG cascade and signed-zero serialization defects. The subsequent source
+repairs retain those failure receipts and require another matching-engine run.
+The [iOS touch cancellation repair](20261205-native-ios-touch-cancellation.md)
+has a separate 20-check engine replay and an added Apple SDK compiler gate.
+General
 script-disabled documents and the installed acceptance register remain open.
 These follow-ups do not rewrite the historical findings or close any row below.
 

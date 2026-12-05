@@ -191,6 +191,51 @@ The prepared engine coverage is:
 | Existing 195 animation-frame comparisons | Separate JSON and binary script sessions for transform, opacity and width animation, retaining the displayed-sample hit checks |
 | CPU-pixel packet | A small frame verifies pixel length, layout-section placement and full scene/layout/metadata parity |
 
+## Signed-zero finding and local scene-writer repair
+
+The first exact-source engine for this change was built from commit
+`7291cd24b970f022dec3e950b5b8239c19a40079`. Its library SHA-256 was
+`b1ef2966098a40211861c2de9790f3f724338c81c1500dfb6af57c661adf8e14`.
+The integrated ignored browser suite passed 72 of 75 checks. Two failures
+were in the ordinary frame and cache-transition differentials after scrolling:
+GPU word 30 was negative zero (`0x80000000`) in binary and positive zero
+(`0x00000000`) after JSON decoding. A separate CSS fixture accounted for the
+third failure. The animation, CPU-section and production-wrapper checks
+already passed on that engine. These observations are retained as a failing
+candidate receipt, not a completed differential gate.
+
+The scene-local decimal writer in
+[`SVG.lean`](../labs/demos/foafnaut/SVG.lean) used an integer shortcut:
+`Float.ofInt integer == x`. Floating-point equality accepts negative zero
+as integer zero, so the writer emitted `"0"`. The binary writer preserves
+`value.toFloat32.toBits`. The repair tests the binary64 negative-zero bit
+pattern and emits `"-0.0"`; every other value delegates to the unchanged
+`Rendering.FloatFormat.format`. The existing exact GPU comparator remains
+unchanged. No equivalence between positive and negative zero in shader
+execution is assumed.
+
+The local cached list writer retains one pass, the existing bit-keyed cache
+and its `Valid` invariant. Negative zero emits its literal without changing
+that cache. The source states and proves the negative-zero spelling, exact
+agreement with the old formatter for all other bit patterns, and equality
+between the cached writer and its reference list mapping. These properties
+concern decimal output and cache transport. They do not prove the JSON
+parser, compiled native code, GPU execution or installed pixel output.
+The shared CSS formatter, layout geometry projection and binary scene writer
+are unchanged. Inspector transform and clip numbers supplied by the same
+local SVG formatter also receive the corrected negative-zero spelling.
+
+Focused compilation checked the full SVG module and three new guards at
+source SHA-256
+`8deba2a875deacf35ecb2182cfbaff8cabb46ae1403db65de5de99a06c632545`.
+The three new axiom reports contained only
+`[propext, Classical.choice, Quot.sound]`. That run took 22.98 seconds with
+1,181,740 KiB peak child RSS; the 7,216 protected production build artifacts
+were unchanged. The shared-core midpoint regression now also checks parsed
+`-0.0`/`0` and their binary32 words exactly, and passed with all 29 core tests,
+formatting and all-target Clippy. A newly linked engine and the full
+differential against this repair remain pending.
+
 ## Evidence as of 5 December 2026
 
 | Gate | Result |
@@ -201,13 +246,16 @@ The prepared engine coverage is:
 | Shared core formatting, all-target Clippy and ordinary tests | Passed; 29 tests |
 | Shared core Android `aarch64-linux-android` compiler check | Passed; this is not an Android application/device run |
 | New Lean transport theorem and actual axiom output | Focused `WebDocument` compilation passed; `[propext, Classical.choice, Quot.sound]` |
-| New exact-source engine and full layout differential | Pending; the earlier engine predates these Lean changes |
+| First exact-source layout engine | Built and checked at `7291cd24`; integrated browser suite 72/75, with the two signed-zero failures detailed above |
+| Scene-local signed-zero properties and literal transport regression | Focused SVG compile/guards/axiom checks and all 29 shared-core tests passed |
+| Newly linked engine and full layout differential after signed-zero repair | Pending |
 | Isolated transport measurement | Prepared and compiled, not run |
 | Installed iPhone, iPad and macOS browser frame-rate/interaction acceptance | Not measured by this change |
 
 The ordinary suite compiles the ignored harness but does not execute its engine
-calls. The earlier browser scene/metadata comparisons against the previous
-engine do not stand in for the new full-layout comparisons.
+calls. The first exact-source layout engine exposed the scene-writer defect;
+its partial suite result does not stand in for a completed repaired-engine
+comparison.
 After that 48/78 run, a separate ignored CSS startup-cost measurement was added
 and passed all-target Clippy. It is not part of the measured transport results.
 
