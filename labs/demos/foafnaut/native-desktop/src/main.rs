@@ -985,7 +985,7 @@ fn presented_node_at(
 
 #[derive(Default)]
 struct AccessibilityView {
-    session: Option<std::ptr::NonNull<std::ffi::c_void>>,
+    session: Option<bubblepop_native_core::SessionId>,
     chrome: Option<Value>,
     serial: u64,
 }
@@ -1004,7 +1004,7 @@ impl AccessibilityView {
         if let Some(chrome) = chrome.as_mut().and_then(Value::as_object_mut) {
             chrome.remove("scroll");
         }
-        let same_session = self.session == Some(identity);
+        let same_session = self.session.as_ref() == Some(&identity);
         let since = if same_session && chrome == self.chrome {
             self.serial
         } else {
@@ -4258,7 +4258,6 @@ mod tests {
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let engine = Engine::open(Path::new(&library))?;
         let mut first = engine.session()?;
-        let mut second = engine.session()?;
         let viewport = Viewport::unscaled([900, 360]);
         let commands = json!([]);
         let document = Document::embedded(
@@ -4301,6 +4300,43 @@ mod tests {
         assert_eq!(scrolled["unchanged"], true);
         assert_eq!(scrolled["scroll"], 120);
 
+        // A closed/recreated session can issue the same numeric layout serial.
+        // Retire the old platform objects even for identical source and chrome;
+        // the shared core separately checks deterministic native-handle reuse.
+        let old_identity = first.identity();
+        let old_serial = scrolled["serial"].clone();
+        drop(first);
+        let mut reopened = engine.session()?;
+        assert_ne!(reopened.identity(), old_identity);
+        let shell = browser.displayed_shell();
+        frame_with_shell(
+            &mut reopened,
+            &document,
+            &commands,
+            viewport,
+            shell.clone(),
+            None,
+            FrameDetails::default(),
+        )?;
+        let refreshed =
+            accessibility.request(&mut reopened, &document, &commands, viewport, shell.clone())?;
+        assert_eq!(refreshed["serial"], old_serial);
+        assert_eq!(refreshed["retire"], true);
+        assert_ne!(refreshed["unchanged"], true);
+        assert!(
+            refreshed["nodes"]
+                .as_array()
+                .ok_or("replacement session omitted its full accessibility tree")?
+                .iter()
+                .any(|node| node["ax"]["label"] == "First action")
+        );
+        let unchanged =
+            accessibility.request(&mut reopened, &document, &commands, viewport, shell)?;
+        assert_eq!(unchanged["unchanged"], true);
+        assert_ne!(unchanged["retire"], true);
+        drop(reopened);
+
+        let mut second = engine.session()?;
         let document = Document::embedded(
             "<button>Second action</button>",
             "https://example.test/next",

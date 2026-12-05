@@ -683,6 +683,17 @@ remain identical to the verified Settings build. The
 ownership boundaries, first 84/85 fixture failure, corrected full result,
 Android/compiler/collector checks and remaining platform integration.
 
+The published loading checkpoint also passed the native compiler workflow on
+Linux, macOS, both Apple mobile Rust targets and Android shared crates, with
+both UIKit SDK syntax checks. Its exact phone closure has 48 required and one
+optional file. A subsequent desktop-only follow-up replaces the accessibility
+cache's raw session pointer with the same retained `SessionId`, so a reopened
+page cannot inherit an obsolete AX tree through pointer or numeric-serial
+reuse. Formatting, lint and the affected accessibility/Settings lifetime
+engine regressions pass; all 49 phone files remain byte-identical. The
+[lifetime receipt](20261205-native-browser-session-lifetime-checks.json)
+records the checks separately from the preceding full-suite result.
+
 ## Remaining reconciliation work
 
 The [script and sound Settings](20261205-native-runtime-settings.md) slice

@@ -56,6 +56,13 @@ call a native handle. Native `Session` remains non-`Send` and non-`Sync`, with
 exclusive borrows for calls. Wire tickets contain owned values and identity
 tokens, without native session borrows, sockets or HTTP-codec handles.
 
+The desktop accessibility cache now retains the same `SessionId` instead of
+the native pointer. Closing and replacing a page session therefore asks Lean
+for a complete tree and retires the old platform objects, even when the new
+session reports the same numeric layout serial. Same-session unchanged and
+scroll-only updates keep their previous reuse rules. Retaining the identity
+does not keep a closed native session alive.
+
 Cancellation revokes the local outstanding ticket before attempting the engine
 query. If that query fails, the job stays terminal and retains the exact
 cleanup ID for a retry on its original session. Query errors and malformed
@@ -159,12 +166,33 @@ Lean/C rebuild was needed. The final suite log SHA-256 is
 
 The phone collector's **93/93 fixture tests** passed in 8.35 seconds with
 20,792 KiB peak child RSS and unchanged collector/test inputs. This checks
-dependency traversal, module closure and source pinning; the exact published
-candidate's collected source closure is a separate post-publication receipt.
-The existing native compiler workflow covers the new modules, all four locks,
-Apple device/Simulator Rust targets, UIKit SDK syntax, macOS/Linux and Android
-shared crates. Its result for the published candidate must be read separately
-from these local Linux and core-Android checks.
+dependency traversal, module closure and source pinning. The exact published
+loading commit `b5e35bece4de84fd405d66c709880463f7ffd17f` has **48 required
+and one optional** collected source file. Every SHA-256 and Git blob ID was
+checked. Both new modules and the consistently pinned consumer lockfiles are
+included, without a desktop source dependency.
+
+That commit's [native compiler workflow](https://github.com/danbri/factoidal-core/actions/runs/47565993309)
+passed all three jobs: UIKit syntax against device and Simulator SDKs and
+both Apple mobile Rust targets; Linux core/Vulkan-renderer/desktop checks
+and Android checks of both shared crates; and macOS core/Metal-renderer/desktop
+checks. These results are distinct from local engine execution and from
+installed platform acceptance.
+
+After that checkpoint, the two-file accessibility identity follow-up passed
+desktop formatting, all-target Clippy with warnings denied, the extended
+accessibility engine regression and the existing Settings close/reopen
+lifetime regression. The AX test destroys and recreates a session, confirms
+that its layout serial repeats, requires a full retired tree, and then checks
+that unchanged reuse resumes. Original scroll and distinct-page checks remain.
+The core's earlier pooled-handle test deterministically covers native-address
+reuse; the engine test does not claim to force the allocator. All 49 phone
+source files remain byte-identical after this desktop-only patch. Its
+[separate validation record](20261205-native-browser-session-lifetime-checks.json)
+retains commands, source hashes, logs, baseline CI and exact phone collection.
+The full 85/85 result above belongs to the preceding loading checkpoint;
+the follow-up reruns the two affected lifetime cases. Native AppKit object
+callbacks and installed device interaction still require platform acceptance.
 
 The first desktop lint pass caught a now-test-only `FormPost` import left in
 production scope after extraction. Scoping that import with `cfg(test)` repaired

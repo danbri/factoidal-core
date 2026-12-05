@@ -295,8 +295,8 @@ impl<'engine> Session<'engine> {
 }
 
 impl Session<'_> {
-    pub fn identity(&self) -> NonNull<c_void> {
-        self.native.handle()
+    pub fn identity(&self) -> bubblepop_native_core::SessionId {
+        self.native.id()
     }
 
     pub(crate) fn document_encoding(&self) -> std::cell::Ref<'_, String> {
@@ -558,7 +558,7 @@ impl bubblepop_native_core::query::EngineQuery for Session<'_> {
 
 impl bubblepop_native_core::loading::NetworkSession for Session<'_> {
     fn session_id(&self) -> bubblepop_native_core::SessionId {
-        self.native.id()
+        self.identity()
     }
 
     fn call_network(&mut self, request: Value) -> Result<Value> {

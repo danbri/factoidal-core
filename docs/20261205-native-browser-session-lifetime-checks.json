@@ -1,0 +1,1134 @@
+{
+  "title": "Retained session identity for native browser accessibility",
+  "baseline_commit": "b5e35bece4de84fd405d66c709880463f7ffd17f",
+  "scope": "Desktop-only follow-up to the shared loading checkpoint. The complete 85-case engine suite belongs to the baseline; the two targeted engine cases below were rerun with this patch. No Lean or C engine source changed.",
+  "implementation": {
+    "base_head": "b5e35bece4de84fd405d66c709880463f7ffd17f",
+    "files": [
+      {
+        "path": "labs/demos/foafnaut/native-desktop/src/main.rs",
+        "before_sha256": "f099157fd46298e7143e7cf2a9757dcacb1a5f7ae0ae8f443cdbb751cc4be4fd",
+        "after_sha256": "dfc01279a74067dbf9fb07a8053ac4ff763f83fb05b21bf37f974e126c125682"
+      },
+      {
+        "path": "labs/demos/foafnaut/native-desktop/src/engine.rs",
+        "before_sha256": "55c5f8b6df8ce15f6f6c0f9eb3284b3f29e06a0099640f3244b172bb7c75ebd0",
+        "after_sha256": "e37e12f8e9119263d42f3fd9da988d8a26576218069fdde19ccc4aace50c70af"
+      }
+    ],
+    "patch_sha256": "977cc6542d559c5c8864f281d7e3737e3941478464b6e37e8bb06ef4c2ce8e7a",
+    "patch_bytes": 4112,
+    "diff_check_exit_code": 0,
+    "scope": "Two desktop files only; native SessionId and verified7843 engine unchanged. AX and Settings lifetime targeted regressions passed. Native macOS AX objects/device callbacks were not executed."
+  },
+  "validation": {
+    "head": "b5e35bece4de84fd405d66c709880463f7ffd17f",
+    "engine_source": "7843b009088a929183503532935ca0d6c1a4c535",
+    "engine_sha256": "542c315d99d712569a4d2103dce999026d59ee46b63a4ae41d5cefb7d8beb4ab",
+    "scope": "Two-file stable SessionId follow-up and extended existing accessibility regression. No Lean/source engine changes.",
+    "environment": {
+      "CARGO_TARGET_DIR": "/workspace/scratch/8ef2949b0563/rust-target",
+      "CARGO_PROFILE_DEV_DEBUG": "0",
+      "CARGO_PROFILE_TEST_DEBUG": "0",
+      "FOAFNAUT_TEST_ENGINE": "/workspace/scratch/8ef2949b0563/branch-engine-7843b00/libweb-render.so",
+      "FOAFNAUT_TEST_STREAM_ENGINE": "/workspace/scratch/8ef2949b0563/branch-engine-7843b00/libweb-render.so",
+      "FOAFNAUT_AUDIO_SINK": "null"
+    },
+    "checks": [
+      {
+        "name": "format-files",
+        "command": [
+          "/home/agent/.cargo/bin/rustfmt",
+          "--edition",
+          "2024",
+          "--config",
+          "skip_children=true",
+          "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-desktop/src/main.rs",
+          "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-desktop/src/engine.rs"
+        ],
+        "exit_code": 0,
+        "elapsed_seconds": 0.1646411418914795,
+        "log": "/workspace/scratch/8ef2949b0563/accessibility-session-identity-b5e35be/format-files.log",
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "log_text": ""
+      },
+      {
+        "name": "format-check",
+        "command": [
+          "/home/agent/.cargo/bin/cargo",
+          "fmt",
+          "--manifest-path",
+          "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-desktop/Cargo.toml",
+          "--all",
+          "--",
+          "--check"
+        ],
+        "exit_code": 0,
+        "elapsed_seconds": 0.4150984287261963,
+        "log": "/workspace/scratch/8ef2949b0563/accessibility-session-identity-b5e35be/format-check.log",
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "log_text": ""
+      },
+      {
+        "name": "clippy",
+        "command": [
+          "/home/agent/.cargo/bin/cargo",
+          "--config",
+          "target.\"cfg(unix)\".runner = [\"env\",\"-u\",\"SSL_CERT_FILE\",\"-u\",\"SSL_CERT_DIR\"]",
+          "clippy",
+          "--manifest-path",
+          "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-desktop/Cargo.toml",
+          "--locked",
+          "--offline",
+          "-j",
+          "2",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "elapsed_seconds": 1.6685068607330322,
+        "log": "/workspace/scratch/8ef2949b0563/accessibility-session-identity-b5e35be/clippy.log",
+        "log_sha256": "61a85d086884d63d8b25ff3f9d8731e0a6839c4379436037d849c534a6c8cb5e",
+        "log_text": "    Checking foafnaut-native-desktop v0.1.0 (/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-desktop)\n    Finished `dev` profile [unoptimized] target(s) in 1.62s\n"
+      },
+      {
+        "name": "accessibility",
+        "command": [
+          "/home/agent/.cargo/bin/cargo",
+          "--config",
+          "target.\"cfg(unix)\".runner = [\"env\",\"-u\",\"SSL_CERT_FILE\",\"-u\",\"SSL_CERT_DIR\"]",
+          "test",
+          "--manifest-path",
+          "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-desktop/Cargo.toml",
+          "--locked",
+          "--offline",
+          "-j",
+          "2",
+          "tests::packaged_engine_publishes_accessibility_for_the_presented_document",
+          "--",
+          "--ignored",
+          "--exact",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        "exit_code": 0,
+        "elapsed_seconds": 3.227243661880493,
+        "log": "/workspace/scratch/8ef2949b0563/accessibility-session-identity-b5e35be/accessibility.log",
+        "log_sha256": "0c5265cdd2aa8155c2a4341880e00b07afd2fa270b430da0d196566d10fd2806",
+        "log_text": "   Compiling foafnaut-native-desktop v0.1.0 (/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-desktop)\n    Finished `test` profile [unoptimized] target(s) in 3.00s\n     Running unittests src/main.rs (/workspace/scratch/8ef2949b0563/rust-target/debug/build/foafnaut-native-desktop/be2368b606ddb4b8/out/foafnaut_native_desktop-be2368b606ddb4b8)\n\nrunning 1 test\ntest tests::packaged_engine_publishes_accessibility_for_the_presented_document ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 136 filtered out; finished in 0.17s\n\n"
+      },
+      {
+        "name": "settings-lifetime",
+        "command": [
+          "/home/agent/.cargo/bin/cargo",
+          "--config",
+          "target.\"cfg(unix)\".runner = [\"env\",\"-u\",\"SSL_CERT_FILE\",\"-u\",\"SSL_CERT_DIR\"]",
+          "test",
+          "--manifest-path",
+          "/workspace/scratch/8ef2949b0563/factoidal-core/labs/demos/foafnaut/native-desktop/Cargo.toml",
+          "--locked",
+          "--offline",
+          "-j",
+          "2",
+          "document::runtime_settings_tests::existing_page_keeps_its_session_and_marker_while_a_new_page_uses_none",
+          "--",
+          "--ignored",
+          "--exact",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        "exit_code": 0,
+        "elapsed_seconds": 0.47028374671936035,
+        "log": "/workspace/scratch/8ef2949b0563/accessibility-session-identity-b5e35be/settings-lifetime.log",
+        "log_sha256": "88a08b5ca1dfcc50e9ebb7bf1f8d9a72f436123b52acb3d5f48da74c3725e310",
+        "log_text": "    Finished `test` profile [unoptimized] target(s) in 0.09s\n     Running unittests src/main.rs (/workspace/scratch/8ef2949b0563/rust-target/debug/build/foafnaut-native-desktop/be2368b606ddb4b8/out/foafnaut_native_desktop-be2368b606ddb4b8)\n\nrunning 1 test\ntest document::runtime_settings_tests::existing_page_keeps_its_session_and_marker_while_a_new_page_uses_none ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 136 filtered out; finished in 0.21s\n\n"
+      }
+    ],
+    "source_sha256": {
+      "labs/demos/foafnaut/native-desktop/src/main.rs": "dfc01279a74067dbf9fb07a8053ac4ff763f83fb05b21bf37f974e126c125682",
+      "labs/demos/foafnaut/native-desktop/src/engine.rs": "e37e12f8e9119263d42f3fd9da988d8a26576218069fdde19ccc4aace50c70af"
+    }
+  },
+  "review": {
+    "separate_read_only_review": true,
+    "blocking_findings": [],
+    "checked": [
+      "The retained SessionId keeps identity alive without retaining the native session or engine.",
+      "A replacement session forces since=0 and retire=true, including repeated numeric layout serials.",
+      "Same-session chrome and scroll cache rules are unchanged.",
+      "Native AX objects are replaced on retirement; existing action guards reject obsolete objects.",
+      "The existing regression retains actionable/fixed-node, scroll/unchanged and different-page assertions.",
+      "Deterministic native-address reuse is covered by the existing core pooled-handle test; the engine regression does not claim to force it."
+    ]
+  },
+  "published_baseline_native_ci": {
+    "sha256": "e212d40ab2791cb3178933ea64e1499bc0a22fbbd453a6f66d23dfc3cb719891",
+    "receipt": {
+      "verifiedAt": "2026-12-05T20:39:15.039Z",
+      "repo": "danbri/factoidal-core",
+      "commit": "b5e35bece4de84fd405d66c709880463f7ffd17f",
+      "workflowRun": {
+        "id": 47565993309,
+        "name": "Foafnaut native browser compiler checks",
+        "status": "completed",
+        "conclusion": "success",
+        "run_number": 58,
+        "jobs_url": "https://api.github.com/repos/danbri/factoidal-core/actions/runs/47565993309/jobs",
+        "logs_url": "https://api.github.com/repos/danbri/factoidal-core/actions/runs/47565993309/logs",
+        "workflow_id": 433820130
+      },
+      "url": "https://github.com/danbri/factoidal-core/actions/runs/47565993309",
+      "jobs": [
+        {
+          "id": 145817742051,
+          "name": "iPhone and iPad Rust and UIKit SDK compiler checks",
+          "status": "completed",
+          "conclusion": "success",
+          "run_id": 47565993309,
+          "logs_url": null,
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 1
+            },
+            {
+              "name": "Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 2
+            },
+            {
+              "name": "Check UIKit syntax for device and Simulator SDKs",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 3
+            },
+            {
+              "name": "Install Apple mobile Rust targets",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 4
+            },
+            {
+              "name": "Check device host and shared renderer",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 5
+            },
+            {
+              "name": "Check Simulator host and shared renderer",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 6
+            },
+            {
+              "name": "Post Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 12
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 13
+            }
+          ]
+        },
+        {
+          "id": 145817742309,
+          "name": "Native core and desktop Rust checks on ubuntu-24.04",
+          "status": "completed",
+          "conclusion": "success",
+          "run_id": 47565993309,
+          "logs_url": null,
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 1
+            },
+            {
+              "name": "Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 2
+            },
+            {
+              "name": "Check portable core formatting, lint and tests",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 3
+            },
+            {
+              "name": "Check shared renderer formatting, lint and tests",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 4
+            },
+            {
+              "name": "Install Android Rust target",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 5
+            },
+            {
+              "name": "Check portable core for Android",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 6
+            },
+            {
+              "name": "Check shared renderer for Android",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 7
+            },
+            {
+              "name": "Check Rust formatting and lint",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 8
+            },
+            {
+              "name": "Run tests independent of an engine package",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 9
+            },
+            {
+              "name": "Post Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 18
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 19
+            }
+          ]
+        },
+        {
+          "id": 145817742328,
+          "name": "Native core and desktop Rust checks on macos-15",
+          "status": "completed",
+          "conclusion": "success",
+          "run_id": 47565993309,
+          "logs_url": null,
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 1
+            },
+            {
+              "name": "Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 2
+            },
+            {
+              "name": "Check portable core formatting, lint and tests",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 3
+            },
+            {
+              "name": "Check shared renderer formatting, lint and tests",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 4
+            },
+            {
+              "name": "Install Android Rust target",
+              "status": "completed",
+              "conclusion": "skipped",
+              "number": 5
+            },
+            {
+              "name": "Check portable core for Android",
+              "status": "completed",
+              "conclusion": "skipped",
+              "number": 6
+            },
+            {
+              "name": "Check shared renderer for Android",
+              "status": "completed",
+              "conclusion": "skipped",
+              "number": 7
+            },
+            {
+              "name": "Check Rust formatting and lint",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 8
+            },
+            {
+              "name": "Run tests independent of an engine package",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 9
+            },
+            {
+              "name": "Post Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 18
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 19
+            }
+          ]
+        }
+      ],
+      "scope": {
+        "145817742051": {
+          "platform": "iPhone/iPad",
+          "checks": [
+            "Objective-C UIKit syntax using iphoneos and iphonesimulator SDKs",
+            "Locked Rust host/shared-renderer checks for aarch64-apple-ios",
+            "Locked Rust host/shared-renderer checks for aarch64-apple-ios-sim"
+          ],
+          "limitations": "Compiler gates only; no Lean engine link, complete app build/sign/install, device interaction or frame timing."
+        },
+        "145817742309": {
+          "platform": "Ubuntu 24.04",
+          "checks": [
+            "Portable core formatting, lint and unit tests",
+            "Shared renderer Vulkan formatting, lint and unit tests",
+            "Locked aarch64-linux-android checks for portable core and shared Vulkan renderer",
+            "Desktop formatting, lint and engine-independent unit tests"
+          ],
+          "limitations": "Android shared crates only; no Android app or NDK host. No engine-backed browser or GPU runtime results follow from these steps."
+        },
+        "145817742328": {
+          "platform": "macOS 15",
+          "checks": [
+            "Portable core formatting, lint and unit tests",
+            "Shared renderer Metal formatting, lint and unit tests",
+            "Desktop formatting, lint and engine-independent unit tests"
+          ],
+          "intentionalSkippedSteps": "Android target installation and checks run only on the Linux job.",
+          "limitations": "No installed macOS application interaction, physical audio or display timing."
+        }
+      },
+      "crossCheckedBy": "Commit-filtered workflow run metadata plus all detailed jobs and steps",
+      "scopeWarning": "This receipt is for the published loading candidate b5e35bec. It does not certify a later accessibility follow-up commit or all other repository workflows.",
+      "workflowSource": {
+        "path": ".github/workflows/check-foafnaut-native-desktop.yml",
+        "sha256": "28d2f6e2ea474a6976a98851dae11518fd25e2b9877825171f4bc4646c642a80",
+        "scopesMatchedCommittedCommands": true
+      }
+    }
+  },
+  "published_baseline_phone_closure": {
+    "sha256": "59de01546d02a0c37d5e581ec7dc34a674c4eac1d4cc58ef1e0f2dea0b19b5d9",
+    "receipt": {
+      "commit": "b5e35bece4de84fd405d66c709880463f7ffd17f",
+      "tree": "3c50e22de0a8596811968b1e6c44587ffd2734d6",
+      "verifiedAt": "2026-12-05T20:33:55.983634+00:00",
+      "collectorSource": {
+        "path": "tools/ios/phone_lib.py",
+        "sha256": "9a58a09ae3f8f45c2a50e5d3a61591d755e5d3729d3921e89c9812bae61a00e9",
+        "workingFileMatchesCommit": true
+      },
+      "page": "tools/ios/pages/foafnaut-ident-sound-noconv.html",
+      "required": [
+        "tools/ios/BubblePopView.m",
+        "tools/ios/BubblePopView.h",
+        "tools/ios/Probe.m",
+        "tools/ios/signing/Info.plist",
+        "tools/ios/frame-record.py",
+        "tools/ios/test_frame_record.py",
+        "tools/ios/pages/foafnaut-ident-sound-noconv.html",
+        "tools/ios/view-host/Cargo.toml",
+        "tools/ios/view-host/Cargo.lock",
+        "tools/ios/view-host/src/lib.rs",
+        "tools/ios/view-host/.gitignore",
+        "labs/demos/foafnaut/native-renderer/Cargo.toml",
+        "labs/demos/foafnaut/native-renderer/Cargo.lock",
+        "labs/demos/foafnaut/native-renderer/src/lib.rs",
+        "labs/demos/foafnaut/native-renderer/.gitignore",
+        "labs/demos/foafnaut/native-renderer/README.md",
+        "labs/demos/foafnaut/native-renderer/src/gpu.rs",
+        "labs/demos/foafnaut/native-renderer/src/layers.rs",
+        "labs/demos/foafnaut/native-renderer/tests/fixtures/scene-grouped.wgsl",
+        "labs/demos/foafnaut/native-renderer/tests/fixtures/scene-plain.wgsl",
+        "labs/demos/foafnaut/native-core/Cargo.toml",
+        "labs/demos/foafnaut/native-core/Cargo.lock",
+        "labs/demos/foafnaut/native-core/src/lib.rs",
+        "labs/demos/foafnaut/native-core/.gitignore",
+        "labs/demos/foafnaut/native-core/README.md",
+        "labs/demos/foafnaut/native-core/src/context_menu.rs",
+        "labs/demos/foafnaut/native-core/src/document.rs",
+        "labs/demos/foafnaut/native-core/src/frame_packet.rs",
+        "labs/demos/foafnaut/native-core/src/input.rs",
+        "labs/demos/foafnaut/native-core/src/loading.rs",
+        "labs/demos/foafnaut/native-core/src/navigation.rs",
+        "labs/demos/foafnaut/native-core/src/navigation/tests.rs",
+        "labs/demos/foafnaut/native-core/src/presentation.rs",
+        "labs/demos/foafnaut/native-core/src/query.rs",
+        "labs/demos/foafnaut/native-core/src/runtime.rs",
+        "labs/demos/foafnaut/native-core/src/selection.rs",
+        "labs/demos/foafnaut/native-core/src/session.rs",
+        "tools/ios/wd-listener/Cargo.toml",
+        "tools/ios/wd-listener/Cargo.lock",
+        "tools/ios/wd-listener/src/lib.rs",
+        "tools/ios/wd-listener/.gitignore",
+        "tools/ios/BubblePopStart.h",
+        "tools/ios/BubblePopTrace.h",
+        "tools/ios/BubblePopMemory.h",
+        "tools/ios/BubblePopThreads.h",
+        "tools/ios/BubblePopDisplay.h",
+        "tools/ios/BubblePopFrameTime.h",
+        "tools/ios/BubblePopStartup.h"
+      ],
+      "optional": [
+        "labs/demos/foafnaut/WebLayers.lean"
+      ],
+      "requiredCount": 48,
+      "optionalCount": 1,
+      "notes": [
+        "path dependency labs/demos/foafnaut/native-renderer of tools/ios/view-host",
+        "path dependency labs/demos/foafnaut/native-core of tools/ios/view-host",
+        "path dependency tools/ios/wd-listener of tools/ios/view-host",
+        "path dependency labs/demos/foafnaut/native-core of labs/demos/foafnaut/native-renderer",
+        "#import tools/ios/BubblePopView.h from tools/ios/BubblePopView.m",
+        "#import tools/ios/BubblePopStart.h from tools/ios/BubblePopView.m",
+        "#import tools/ios/BubblePopTrace.h from tools/ios/BubblePopView.m",
+        "#import tools/ios/BubblePopMemory.h from tools/ios/BubblePopView.m",
+        "#import tools/ios/BubblePopThreads.h from tools/ios/BubblePopView.m",
+        "#import tools/ios/BubblePopDisplay.h from tools/ios/BubblePopView.m",
+        "#import tools/ios/BubblePopFrameTime.h from tools/ios/BubblePopView.m",
+        "#import tools/ios/BubblePopStartup.h from tools/ios/BubblePopView.m",
+        "#import tools/ios/BubblePopView.h from tools/ios/Probe.m",
+        "#import tools/ios/BubblePopMemory.h from tools/ios/Probe.m",
+        "#import tools/ios/BubblePopStartup.h from tools/ios/Probe.m"
+      ],
+      "files": {
+        "tools/ios/BubblePopView.m": {
+          "sha256": "8b5900e022082d29441e7492f450fe687802e686bece335c4c7ad835941dda9b",
+          "gitBlob": "5e045898a0cd3ffbc27993ba6abc54718a4cd1bf",
+          "bytes": 105682
+        },
+        "tools/ios/BubblePopView.h": {
+          "sha256": "6cea07e61f003c19abe25f5122fb9c5548f40ddbec8cb677cf86f4b99b08d4d7",
+          "gitBlob": "df91a93cce64d2b829043a6c165dd7971e15c50e",
+          "bytes": 954
+        },
+        "tools/ios/Probe.m": {
+          "sha256": "ca55f939f6c5f8c43f12d76e9ee3a86e068ac90d35377f300a61220d40a42e99",
+          "gitBlob": "976bd1fc11ba22fbefc26d7a2d3b90f1d8f68b0b",
+          "bytes": 4791
+        },
+        "tools/ios/signing/Info.plist": {
+          "sha256": "55f0ac7052db87e0df13a0425b26ecb53db8c11ca07d52cbe9480d3e5d9604d9",
+          "gitBlob": "82b7a4940d29149366058fc2be5839ab017f53a2",
+          "bytes": 1678
+        },
+        "tools/ios/frame-record.py": {
+          "sha256": "fb75469b54d75e5918312c3dc66ad0d5e85bd0fe89cb5b5f1613f14038fa4e1c",
+          "gitBlob": "2c3bfffa8244bacb3e6b256edb31988366e75e1c",
+          "bytes": 31101
+        },
+        "tools/ios/test_frame_record.py": {
+          "sha256": "2d3869516075dcbc1ab90faabd1f301ecfacf11a4389f29e1efc9eba0d341a4f",
+          "gitBlob": "5af25a1d4cbfafde84d55f995a51d6ca905d7090",
+          "bytes": 36295
+        },
+        "tools/ios/pages/foafnaut-ident-sound-noconv.html": {
+          "sha256": "23309a0ca93e9d90e2056cfe6ecc62da8ade440fd392531ac595448fd8a41b65",
+          "gitBlob": "bbc63f1806a5fdf683100a4594f7a64e3961ce89",
+          "bytes": 51873
+        },
+        "tools/ios/view-host/Cargo.toml": {
+          "sha256": "fdd298de933fbc80b1aedb5d2beb3349f67a2e9a4129ba3918a86cf756c3ef6d",
+          "gitBlob": "0378d6b751c54126e16aaf86f49dc3a513dbf7c8",
+          "bytes": 738
+        },
+        "tools/ios/view-host/Cargo.lock": {
+          "sha256": "cdbb26652f2b26ca9911b44f3b26bca6b129c55244324e1fc7ddfe4a9caf5eb4",
+          "gitBlob": "4267939efa431dc2622258558f618f4abef4966b",
+          "bytes": 22519
+        },
+        "tools/ios/view-host/src/lib.rs": {
+          "sha256": "b8d1226029460f68448474f8ae60d03fed61b8cf633828d803ccfba3dd5c810a",
+          "gitBlob": "9d0fa1089a8658ee04be7b4bece0336a6160f4d4",
+          "bytes": 41574
+        },
+        "tools/ios/view-host/.gitignore": {
+          "sha256": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+          "gitBlob": "b83d22266ac8aa2f8df2edef68082c789727841d",
+          "bytes": 9
+        },
+        "labs/demos/foafnaut/native-renderer/Cargo.toml": {
+          "sha256": "8c921b1b91d8d82ea1c531a1b8cad95c4a339d41fd6b5aebb3fdaddd80f7811d",
+          "gitBlob": "89c3e82f06db028ff02439117a646e3a7db5e760",
+          "bytes": 535
+        },
+        "labs/demos/foafnaut/native-renderer/Cargo.lock": {
+          "sha256": "6b3888f23df1f8232c046eaf8a5c64ba5719655e5546457d6ff2b521402e140d",
+          "gitBlob": "da305445604451cc8aeafe0d4c681c55959047de",
+          "bytes": 31625
+        },
+        "labs/demos/foafnaut/native-renderer/src/lib.rs": {
+          "sha256": "801b8ee83873eee63270a4758eb73218a1e77ca237adf8b8efe23a9175168df9",
+          "gitBlob": "8050f38dfcf7b93163bb99f03ffa31ed5cd1c074",
+          "bytes": 863
+        },
+        "labs/demos/foafnaut/native-renderer/.gitignore": {
+          "sha256": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+          "gitBlob": "b83d22266ac8aa2f8df2edef68082c789727841d",
+          "bytes": 9
+        },
+        "labs/demos/foafnaut/native-renderer/README.md": {
+          "sha256": "24edb27b1876c31b01a4dc6e396d80d782f25e7008eac70bf6bf0e6287e6137a",
+          "gitBlob": "ccba22b47dda73dab81963e18524541217f35136",
+          "bytes": 2192
+        },
+        "labs/demos/foafnaut/native-renderer/src/gpu.rs": {
+          "sha256": "8e688b9cf5bf4e573eb5f7c40f374100fae3d03ca54ae96ff9d060f1a53753b2",
+          "gitBlob": "89b05b5cbc1737255b2405298583ad11058cfde1",
+          "bytes": 83917
+        },
+        "labs/demos/foafnaut/native-renderer/src/layers.rs": {
+          "sha256": "a3cd3386264a4852b5c08d48f053e9f50beb068cedf711799a009e189d8777e6",
+          "gitBlob": "97e90eb57b0ee8e91cf1181f3c239f6d1a98e6fc",
+          "bytes": 110317
+        },
+        "labs/demos/foafnaut/native-renderer/tests/fixtures/scene-grouped.wgsl": {
+          "sha256": "eaafc89bd09f1af1acc25b562a995a88d22caaf7b51d618506c28b529d777832",
+          "gitBlob": "0e93f2fca6cd65af72adf11bff1b953f0751e57a",
+          "bytes": 22388
+        },
+        "labs/demos/foafnaut/native-renderer/tests/fixtures/scene-plain.wgsl": {
+          "sha256": "3bcdcab87df955f011667cf0e8b62fc2b0e8ebd0c9b8136e418c5af4407cd709",
+          "gitBlob": "a0e7eba11dcdcbc8dda5f7a1ccff0f4bba620e36",
+          "bytes": 21546
+        },
+        "labs/demos/foafnaut/native-core/Cargo.toml": {
+          "sha256": "c7ad8d75a0c1599407505797a28bf80165d32bca6b426888dc47039edca31d34",
+          "gitBlob": "7ff544b997343993ecae10adf9bd904aa6e41d76",
+          "bytes": 322
+        },
+        "labs/demos/foafnaut/native-core/Cargo.lock": {
+          "sha256": "1a0cbfeb10013fb332fb7ac331db56d2cc53181e4c0b519200d90ea71c81d615",
+          "gitBlob": "9dde97e4662a4fd56d08bef242651a7b24faa2b3",
+          "bytes": 2881
+        },
+        "labs/demos/foafnaut/native-core/src/lib.rs": {
+          "sha256": "f72ec78f2ef8ad45d060ecee4d67d5157fc84f6da2169cd371c5e8ed23a53b36",
+          "gitBlob": "4da045e8848e746cb79b19216f8dc932eacfe151",
+          "bytes": 1359
+        },
+        "labs/demos/foafnaut/native-core/.gitignore": {
+          "sha256": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+          "gitBlob": "b83d22266ac8aa2f8df2edef68082c789727841d",
+          "bytes": 9
+        },
+        "labs/demos/foafnaut/native-core/README.md": {
+          "sha256": "2020fbea6d36dca3a63c4ad51653911b4e626074216c4155c95e4c6c97d85027",
+          "gitBlob": "40f4007a4a519d17eff236d8f2c27880514a99d6",
+          "bytes": 3423
+        },
+        "labs/demos/foafnaut/native-core/src/context_menu.rs": {
+          "sha256": "d1c9fc08850c3dac5418ea7544ee6ac0d0700a5a9c4b29aef55418960d393dd2",
+          "gitBlob": "9a42f1f8274854e9d4ec3d37cb003dd0e7863c62",
+          "bytes": 3066
+        },
+        "labs/demos/foafnaut/native-core/src/document.rs": {
+          "sha256": "702ae0f6c3be47279b3f99ad9d7504328d28f28ddab7ac5b76c99ec1e9cae0ba",
+          "gitBlob": "626daa25db2d49addf99f6ae44d430d6a1bded16",
+          "bytes": 16040
+        },
+        "labs/demos/foafnaut/native-core/src/frame_packet.rs": {
+          "sha256": "ab731cc13b61e9308fc818049f9137252a508541711fb60bcc57ab4d3a17da23",
+          "gitBlob": "a247123512a89e37510cd5fcfadcbe6d7983c9bb",
+          "bytes": 14329
+        },
+        "labs/demos/foafnaut/native-core/src/input.rs": {
+          "sha256": "7893397e0ba1aa497ec53d8dbf3143568514b5f40d1f7a84d0ce7c41d5726bbe",
+          "gitBlob": "a534e44c5540a3c54ec89650e1401e84e538d1d6",
+          "bytes": 5980
+        },
+        "labs/demos/foafnaut/native-core/src/loading.rs": {
+          "sha256": "36d0935aeab26519a3be2d852774940c34ecffecc8916e2e0d3c9c991b5d9788",
+          "gitBlob": "d7c129bc59db72cc35e19388daaec825a32aef73",
+          "bytes": 31476
+        },
+        "labs/demos/foafnaut/native-core/src/navigation.rs": {
+          "sha256": "467242cb277fe1b0cf07e4ff928720095691abc78f6f9e4fa79500138c2f5bbf",
+          "gitBlob": "dd1cb9e97d9c5fcec2f1c05d247453b665fcb2fd",
+          "bytes": 40310
+        },
+        "labs/demos/foafnaut/native-core/src/navigation/tests.rs": {
+          "sha256": "f861257840f01fbd2154e2473f035e93540c1b3bfa8cb6b5a7ebafe00d7dddca",
+          "gitBlob": "5168ceda75344af8cf65ba29ec2e399219bda7e7",
+          "bytes": 9903
+        },
+        "labs/demos/foafnaut/native-core/src/presentation.rs": {
+          "sha256": "8b2d1a40cb68599916716e59834d45a8ffd25afdc51dfca6bf3dfe37e0a2f505",
+          "gitBlob": "5a423bf6a1a8aceb1a9785efb657375a6a237595",
+          "bytes": 11230
+        },
+        "labs/demos/foafnaut/native-core/src/query.rs": {
+          "sha256": "153bd4a100ef744cb8876f3907461d264a2ffce432dea66c293c418c62d2deee",
+          "gitBlob": "9e612a956f76506c71c5df4cd9c7fc23f20709d5",
+          "bytes": 833
+        },
+        "labs/demos/foafnaut/native-core/src/runtime.rs": {
+          "sha256": "006cf4f322530f52405b723cf5cf74ad53e7ca30df87e4b560291d755c726a0f",
+          "gitBlob": "8406876690ca4121d735c56ff2934b096c95632e",
+          "bytes": 10697
+        },
+        "labs/demos/foafnaut/native-core/src/selection.rs": {
+          "sha256": "7a72d40fd35f8014cbad6876094ceac9464b6aa17f5b91fc63e319665ded85cb",
+          "gitBlob": "5f50fa15c7e882f0bbf48fd36cfc9ffb60695e61",
+          "bytes": 4196
+        },
+        "labs/demos/foafnaut/native-core/src/session.rs": {
+          "sha256": "faa08e5baea9db83892723ed196d7ed4f973f2a726186fa7b3bc60e714b8a151",
+          "gitBlob": "682edaa3d28f389f97c7fdf2a96ce916968f4f7f",
+          "bytes": 21814
+        },
+        "tools/ios/wd-listener/Cargo.toml": {
+          "sha256": "9815b8686428f9175ba9ae008495f4ccdde6101e8aeac104cf8e1939b2f7ff06",
+          "gitBlob": "d9afb792fab8d1de408ac2debdd7fd3768e8e84a",
+          "bytes": 196
+        },
+        "tools/ios/wd-listener/Cargo.lock": {
+          "sha256": "2c36f7288ddcef43f7d8b3c5186737f8360a0c7cf331adad7ae2c231893fe98d",
+          "gitBlob": "c0e2def677c23aa15ea5d6b949860d3206f134cf",
+          "bytes": 165
+        },
+        "tools/ios/wd-listener/src/lib.rs": {
+          "sha256": "b978887cccb85659104f3c9528343148590826d0c4e85cc1a48142954cbe0854",
+          "gitBlob": "6ee69e9fc1cc8e174ab7e1f5a8d9640ce6324451",
+          "bytes": 26328
+        },
+        "tools/ios/wd-listener/.gitignore": {
+          "sha256": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+          "gitBlob": "b83d22266ac8aa2f8df2edef68082c789727841d",
+          "bytes": 9
+        },
+        "tools/ios/BubblePopStart.h": {
+          "sha256": "a338580733704cdb23b131a8568d41d981528f927fe4f59e3dda09193400bb89",
+          "gitBlob": "5db4b29e24af7aba14567969dacfc7c1cd3a00fa",
+          "bytes": 1690
+        },
+        "tools/ios/BubblePopTrace.h": {
+          "sha256": "37e6779b6719a3bff52883bcbc518ca3d796ceea0307afe3517fb2eec8ad85c3",
+          "gitBlob": "b5dbe439e536db4eba6b4354bd3e2d93773e1183",
+          "bytes": 3473
+        },
+        "tools/ios/BubblePopMemory.h": {
+          "sha256": "4b2aa3bab9f55876686de7b2974b39dce758cac50941bcf05eb1882c3a31262a",
+          "gitBlob": "902302668e0c7cf1062e058f2d9b910c0c1b0ede",
+          "bytes": 5762
+        },
+        "tools/ios/BubblePopThreads.h": {
+          "sha256": "76134a93ee45511c33715d2b3faa4529e0d4bb872de8580c8ca36df6291b0f0b",
+          "gitBlob": "067bf2be68470cc82f0a88e3ecfd2f6872730ad9",
+          "bytes": 6803
+        },
+        "tools/ios/BubblePopDisplay.h": {
+          "sha256": "36e2072c467473a756f07076e554f1be5a4a6a6e4a03a0b303dbc5a69110a886",
+          "gitBlob": "2da46cea2bb4221262d312d050585ed8bab00537",
+          "bytes": 1481
+        },
+        "tools/ios/BubblePopFrameTime.h": {
+          "sha256": "e643054680b48cd17cf9a613d4d60f6707ab978facf1ca2581b14aac9c2d6217",
+          "gitBlob": "9647bf9e33ed08d4e6ec89bffa63b6978171bbf6",
+          "bytes": 3167
+        },
+        "tools/ios/BubblePopStartup.h": {
+          "sha256": "0902162fcdc9bc088623b29a12b7f70b6f72355e7ab17160912816793c1de67e",
+          "gitBlob": "df4937ef0ceb51921f58b36353bc9ed3c344f1cc",
+          "bytes": 6038
+        },
+        "labs/demos/foafnaut/WebLayers.lean": {
+          "sha256": "cc0b77ca857086b763d622e0382cb9078ca987d9fe53bf032581e7b47e60f897",
+          "gitBlob": "da1d81e7a5ea2ac9d47430b51b9f1a0661b3d833",
+          "bytes": 44367
+        }
+      },
+      "previousCommit": "7843b009088a929183503532935ca0d6c1a4c535",
+      "addedHostFiles": [
+        "labs/demos/foafnaut/native-core/src/document.rs",
+        "labs/demos/foafnaut/native-core/src/loading.rs"
+      ],
+      "removedHostFiles": [],
+      "changedHostFiles": [
+        "labs/demos/foafnaut/native-core/Cargo.lock",
+        "labs/demos/foafnaut/native-core/Cargo.toml",
+        "labs/demos/foafnaut/native-core/src/lib.rs",
+        "labs/demos/foafnaut/native-core/src/session.rs",
+        "labs/demos/foafnaut/native-renderer/Cargo.lock",
+        "tools/ios/view-host/Cargo.lock"
+      ],
+      "noDesktopSourceDependency": true,
+      "gitBlobIdsRecomputed": true,
+      "consumerLockfiles": {
+        "labs/demos/foafnaut/native-core/Cargo.lock": {
+          "sha256": "1a0cbfeb10013fb332fb7ac331db56d2cc53181e4c0b519200d90ea71c81d615",
+          "gitBlob": "9dde97e4662a4fd56d08bef242651a7b24faa2b3",
+          "includedInPhoneClosure": true,
+          "coreDependencies": [
+            "base64",
+            "serde",
+            "serde_json"
+          ],
+          "base64": {
+            "name": "base64",
+            "version": "0.23.1",
+            "source": "registry+https://github.com/rust-lang/crates.io-index",
+            "checksum": "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+          }
+        },
+        "labs/demos/foafnaut/native-renderer/Cargo.lock": {
+          "sha256": "6b3888f23df1f8232c046eaf8a5c64ba5719655e5546457d6ff2b521402e140d",
+          "gitBlob": "da305445604451cc8aeafe0d4c681c55959047de",
+          "includedInPhoneClosure": true,
+          "coreDependencies": [
+            "base64",
+            "serde",
+            "serde_json"
+          ],
+          "base64": {
+            "name": "base64",
+            "version": "0.23.1",
+            "source": "registry+https://github.com/rust-lang/crates.io-index",
+            "checksum": "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+          }
+        },
+        "labs/demos/foafnaut/native-desktop/Cargo.lock": {
+          "sha256": "6ddf2755ba1021895d68962767f0af259a1d164c8ff99db8306975e908a573d9",
+          "gitBlob": "1b5afa12d8b29cbd22a84afd5d76b7c6fa2434ca",
+          "includedInPhoneClosure": false,
+          "coreDependencies": [
+            "base64",
+            "serde",
+            "serde_json"
+          ],
+          "base64": {
+            "name": "base64",
+            "version": "0.23.1",
+            "source": "registry+https://github.com/rust-lang/crates.io-index",
+            "checksum": "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+          }
+        },
+        "tools/ios/view-host/Cargo.lock": {
+          "sha256": "cdbb26652f2b26ca9911b44f3b26bca6b129c55244324e1fc7ddfe4a9caf5eb4",
+          "gitBlob": "4267939efa431dc2622258558f618f4abef4966b",
+          "includedInPhoneClosure": true,
+          "coreDependencies": [
+            "base64",
+            "serde",
+            "serde_json"
+          ],
+          "base64": {
+            "name": "base64",
+            "version": "0.23.1",
+            "source": "registry+https://github.com/rust-lang/crates.io-index",
+            "checksum": "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+          }
+        }
+      },
+      "collectorFixtureReceipt": {
+        "path": "/workspace/scratch/8ef2949b0563/phone-loading-collector-validation/receipt.json",
+        "sha256": "f92a7929b7cc098e2dff861fdb33161e0bbe96380a1c7f795a23da9d89b7008a",
+        "passed": 93,
+        "failed": 0,
+        "executedHead": "22af61b0c3199d249cd168d37f2482fae86df4dd",
+        "allRecordedInputsMatchCommit": true,
+        "rerunPerformed": false
+      },
+      "scope": "Exact committed phone source collection, blob hashing and four consumer lockfile structure checks; no compiler, engine, application build, device install or runtime claim."
+    }
+  },
+  "phone_working_source_equivalence": {
+    "sha256": "577a41ad28854cfd886270290739d48b919ce68bcbf4ebd15eb908559672d426",
+    "receipt": {
+      "checkedAt": "2026-12-05T20:38:42.557113+00:00",
+      "baselineCommit": "b5e35bece4de84fd405d66c709880463f7ffd17f",
+      "baselineTree": "3c50e22de0a8596811968b1e6c44587ffd2734d6",
+      "baselineReceipt": "/workspace/scratch/8ef2949b0563/phone-host-closure-b5e35be.json",
+      "baselineReceiptSha256": "59de01546d02a0c37d5e581ec7dc34a674c4eac1d4cc58ef1e0f2dea0b19b5d9",
+      "workingHead": "b5e35bece4de84fd405d66c709880463f7ffd17f",
+      "workingTree": [
+        " M labs/demos/foafnaut/native-desktop/src/engine.rs",
+        " M labs/demos/foafnaut/native-desktop/src/main.rs"
+      ],
+      "requiredCount": 48,
+      "optionalCount": 1,
+      "checkedFiles": 49,
+      "allByteIdentical": true,
+      "mismatches": [],
+      "files": {
+        "tools/ios/BubblePopView.m": {
+          "expectedSha256": "8b5900e022082d29441e7492f450fe687802e686bece335c4c7ad835941dda9b",
+          "workingSha256": "8b5900e022082d29441e7492f450fe687802e686bece335c4c7ad835941dda9b",
+          "matches": true
+        },
+        "tools/ios/BubblePopView.h": {
+          "expectedSha256": "6cea07e61f003c19abe25f5122fb9c5548f40ddbec8cb677cf86f4b99b08d4d7",
+          "workingSha256": "6cea07e61f003c19abe25f5122fb9c5548f40ddbec8cb677cf86f4b99b08d4d7",
+          "matches": true
+        },
+        "tools/ios/Probe.m": {
+          "expectedSha256": "ca55f939f6c5f8c43f12d76e9ee3a86e068ac90d35377f300a61220d40a42e99",
+          "workingSha256": "ca55f939f6c5f8c43f12d76e9ee3a86e068ac90d35377f300a61220d40a42e99",
+          "matches": true
+        },
+        "tools/ios/signing/Info.plist": {
+          "expectedSha256": "55f0ac7052db87e0df13a0425b26ecb53db8c11ca07d52cbe9480d3e5d9604d9",
+          "workingSha256": "55f0ac7052db87e0df13a0425b26ecb53db8c11ca07d52cbe9480d3e5d9604d9",
+          "matches": true
+        },
+        "tools/ios/frame-record.py": {
+          "expectedSha256": "fb75469b54d75e5918312c3dc66ad0d5e85bd0fe89cb5b5f1613f14038fa4e1c",
+          "workingSha256": "fb75469b54d75e5918312c3dc66ad0d5e85bd0fe89cb5b5f1613f14038fa4e1c",
+          "matches": true
+        },
+        "tools/ios/test_frame_record.py": {
+          "expectedSha256": "2d3869516075dcbc1ab90faabd1f301ecfacf11a4389f29e1efc9eba0d341a4f",
+          "workingSha256": "2d3869516075dcbc1ab90faabd1f301ecfacf11a4389f29e1efc9eba0d341a4f",
+          "matches": true
+        },
+        "tools/ios/pages/foafnaut-ident-sound-noconv.html": {
+          "expectedSha256": "23309a0ca93e9d90e2056cfe6ecc62da8ade440fd392531ac595448fd8a41b65",
+          "workingSha256": "23309a0ca93e9d90e2056cfe6ecc62da8ade440fd392531ac595448fd8a41b65",
+          "matches": true
+        },
+        "tools/ios/view-host/Cargo.toml": {
+          "expectedSha256": "fdd298de933fbc80b1aedb5d2beb3349f67a2e9a4129ba3918a86cf756c3ef6d",
+          "workingSha256": "fdd298de933fbc80b1aedb5d2beb3349f67a2e9a4129ba3918a86cf756c3ef6d",
+          "matches": true
+        },
+        "tools/ios/view-host/Cargo.lock": {
+          "expectedSha256": "cdbb26652f2b26ca9911b44f3b26bca6b129c55244324e1fc7ddfe4a9caf5eb4",
+          "workingSha256": "cdbb26652f2b26ca9911b44f3b26bca6b129c55244324e1fc7ddfe4a9caf5eb4",
+          "matches": true
+        },
+        "tools/ios/view-host/src/lib.rs": {
+          "expectedSha256": "b8d1226029460f68448474f8ae60d03fed61b8cf633828d803ccfba3dd5c810a",
+          "workingSha256": "b8d1226029460f68448474f8ae60d03fed61b8cf633828d803ccfba3dd5c810a",
+          "matches": true
+        },
+        "tools/ios/view-host/.gitignore": {
+          "expectedSha256": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+          "workingSha256": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-renderer/Cargo.toml": {
+          "expectedSha256": "8c921b1b91d8d82ea1c531a1b8cad95c4a339d41fd6b5aebb3fdaddd80f7811d",
+          "workingSha256": "8c921b1b91d8d82ea1c531a1b8cad95c4a339d41fd6b5aebb3fdaddd80f7811d",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-renderer/Cargo.lock": {
+          "expectedSha256": "6b3888f23df1f8232c046eaf8a5c64ba5719655e5546457d6ff2b521402e140d",
+          "workingSha256": "6b3888f23df1f8232c046eaf8a5c64ba5719655e5546457d6ff2b521402e140d",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-renderer/src/lib.rs": {
+          "expectedSha256": "801b8ee83873eee63270a4758eb73218a1e77ca237adf8b8efe23a9175168df9",
+          "workingSha256": "801b8ee83873eee63270a4758eb73218a1e77ca237adf8b8efe23a9175168df9",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-renderer/.gitignore": {
+          "expectedSha256": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+          "workingSha256": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-renderer/README.md": {
+          "expectedSha256": "24edb27b1876c31b01a4dc6e396d80d782f25e7008eac70bf6bf0e6287e6137a",
+          "workingSha256": "24edb27b1876c31b01a4dc6e396d80d782f25e7008eac70bf6bf0e6287e6137a",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-renderer/src/gpu.rs": {
+          "expectedSha256": "8e688b9cf5bf4e573eb5f7c40f374100fae3d03ca54ae96ff9d060f1a53753b2",
+          "workingSha256": "8e688b9cf5bf4e573eb5f7c40f374100fae3d03ca54ae96ff9d060f1a53753b2",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-renderer/src/layers.rs": {
+          "expectedSha256": "a3cd3386264a4852b5c08d48f053e9f50beb068cedf711799a009e189d8777e6",
+          "workingSha256": "a3cd3386264a4852b5c08d48f053e9f50beb068cedf711799a009e189d8777e6",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-renderer/tests/fixtures/scene-grouped.wgsl": {
+          "expectedSha256": "eaafc89bd09f1af1acc25b562a995a88d22caaf7b51d618506c28b529d777832",
+          "workingSha256": "eaafc89bd09f1af1acc25b562a995a88d22caaf7b51d618506c28b529d777832",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-renderer/tests/fixtures/scene-plain.wgsl": {
+          "expectedSha256": "3bcdcab87df955f011667cf0e8b62fc2b0e8ebd0c9b8136e418c5af4407cd709",
+          "workingSha256": "3bcdcab87df955f011667cf0e8b62fc2b0e8ebd0c9b8136e418c5af4407cd709",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-core/Cargo.toml": {
+          "expectedSha256": "c7ad8d75a0c1599407505797a28bf80165d32bca6b426888dc47039edca31d34",
+          "workingSha256": "c7ad8d75a0c1599407505797a28bf80165d32bca6b426888dc47039edca31d34",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-core/Cargo.lock": {
+          "expectedSha256": "1a0cbfeb10013fb332fb7ac331db56d2cc53181e4c0b519200d90ea71c81d615",
+          "workingSha256": "1a0cbfeb10013fb332fb7ac331db56d2cc53181e4c0b519200d90ea71c81d615",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-core/src/lib.rs": {
+          "expectedSha256": "f72ec78f2ef8ad45d060ecee4d67d5157fc84f6da2169cd371c5e8ed23a53b36",
+          "workingSha256": "f72ec78f2ef8ad45d060ecee4d67d5157fc84f6da2169cd371c5e8ed23a53b36",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-core/.gitignore": {
+          "expectedSha256": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+          "workingSha256": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-core/README.md": {
+          "expectedSha256": "2020fbea6d36dca3a63c4ad51653911b4e626074216c4155c95e4c6c97d85027",
+          "workingSha256": "2020fbea6d36dca3a63c4ad51653911b4e626074216c4155c95e4c6c97d85027",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-core/src/context_menu.rs": {
+          "expectedSha256": "d1c9fc08850c3dac5418ea7544ee6ac0d0700a5a9c4b29aef55418960d393dd2",
+          "workingSha256": "d1c9fc08850c3dac5418ea7544ee6ac0d0700a5a9c4b29aef55418960d393dd2",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-core/src/document.rs": {
+          "expectedSha256": "702ae0f6c3be47279b3f99ad9d7504328d28f28ddab7ac5b76c99ec1e9cae0ba",
+          "workingSha256": "702ae0f6c3be47279b3f99ad9d7504328d28f28ddab7ac5b76c99ec1e9cae0ba",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-core/src/frame_packet.rs": {
+          "expectedSha256": "ab731cc13b61e9308fc818049f9137252a508541711fb60bcc57ab4d3a17da23",
+          "workingSha256": "ab731cc13b61e9308fc818049f9137252a508541711fb60bcc57ab4d3a17da23",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-core/src/input.rs": {
+          "expectedSha256": "7893397e0ba1aa497ec53d8dbf3143568514b5f40d1f7a84d0ce7c41d5726bbe",
+          "workingSha256": "7893397e0ba1aa497ec53d8dbf3143568514b5f40d1f7a84d0ce7c41d5726bbe",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-core/src/loading.rs": {
+          "expectedSha256": "36d0935aeab26519a3be2d852774940c34ecffecc8916e2e0d3c9c991b5d9788",
+          "workingSha256": "36d0935aeab26519a3be2d852774940c34ecffecc8916e2e0d3c9c991b5d9788",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-core/src/navigation.rs": {
+          "expectedSha256": "467242cb277fe1b0cf07e4ff928720095691abc78f6f9e4fa79500138c2f5bbf",
+          "workingSha256": "467242cb277fe1b0cf07e4ff928720095691abc78f6f9e4fa79500138c2f5bbf",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-core/src/navigation/tests.rs": {
+          "expectedSha256": "f861257840f01fbd2154e2473f035e93540c1b3bfa8cb6b5a7ebafe00d7dddca",
+          "workingSha256": "f861257840f01fbd2154e2473f035e93540c1b3bfa8cb6b5a7ebafe00d7dddca",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-core/src/presentation.rs": {
+          "expectedSha256": "8b2d1a40cb68599916716e59834d45a8ffd25afdc51dfca6bf3dfe37e0a2f505",
+          "workingSha256": "8b2d1a40cb68599916716e59834d45a8ffd25afdc51dfca6bf3dfe37e0a2f505",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-core/src/query.rs": {
+          "expectedSha256": "153bd4a100ef744cb8876f3907461d264a2ffce432dea66c293c418c62d2deee",
+          "workingSha256": "153bd4a100ef744cb8876f3907461d264a2ffce432dea66c293c418c62d2deee",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-core/src/runtime.rs": {
+          "expectedSha256": "006cf4f322530f52405b723cf5cf74ad53e7ca30df87e4b560291d755c726a0f",
+          "workingSha256": "006cf4f322530f52405b723cf5cf74ad53e7ca30df87e4b560291d755c726a0f",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-core/src/selection.rs": {
+          "expectedSha256": "7a72d40fd35f8014cbad6876094ceac9464b6aa17f5b91fc63e319665ded85cb",
+          "workingSha256": "7a72d40fd35f8014cbad6876094ceac9464b6aa17f5b91fc63e319665ded85cb",
+          "matches": true
+        },
+        "labs/demos/foafnaut/native-core/src/session.rs": {
+          "expectedSha256": "faa08e5baea9db83892723ed196d7ed4f973f2a726186fa7b3bc60e714b8a151",
+          "workingSha256": "faa08e5baea9db83892723ed196d7ed4f973f2a726186fa7b3bc60e714b8a151",
+          "matches": true
+        },
+        "tools/ios/wd-listener/Cargo.toml": {
+          "expectedSha256": "9815b8686428f9175ba9ae008495f4ccdde6101e8aeac104cf8e1939b2f7ff06",
+          "workingSha256": "9815b8686428f9175ba9ae008495f4ccdde6101e8aeac104cf8e1939b2f7ff06",
+          "matches": true
+        },
+        "tools/ios/wd-listener/Cargo.lock": {
+          "expectedSha256": "2c36f7288ddcef43f7d8b3c5186737f8360a0c7cf331adad7ae2c231893fe98d",
+          "workingSha256": "2c36f7288ddcef43f7d8b3c5186737f8360a0c7cf331adad7ae2c231893fe98d",
+          "matches": true
+        },
+        "tools/ios/wd-listener/src/lib.rs": {
+          "expectedSha256": "b978887cccb85659104f3c9528343148590826d0c4e85cc1a48142954cbe0854",
+          "workingSha256": "b978887cccb85659104f3c9528343148590826d0c4e85cc1a48142954cbe0854",
+          "matches": true
+        },
+        "tools/ios/wd-listener/.gitignore": {
+          "expectedSha256": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+          "workingSha256": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+          "matches": true
+        },
+        "tools/ios/BubblePopStart.h": {
+          "expectedSha256": "a338580733704cdb23b131a8568d41d981528f927fe4f59e3dda09193400bb89",
+          "workingSha256": "a338580733704cdb23b131a8568d41d981528f927fe4f59e3dda09193400bb89",
+          "matches": true
+        },
+        "tools/ios/BubblePopTrace.h": {
+          "expectedSha256": "37e6779b6719a3bff52883bcbc518ca3d796ceea0307afe3517fb2eec8ad85c3",
+          "workingSha256": "37e6779b6719a3bff52883bcbc518ca3d796ceea0307afe3517fb2eec8ad85c3",
+          "matches": true
+        },
+        "tools/ios/BubblePopMemory.h": {
+          "expectedSha256": "4b2aa3bab9f55876686de7b2974b39dce758cac50941bcf05eb1882c3a31262a",
+          "workingSha256": "4b2aa3bab9f55876686de7b2974b39dce758cac50941bcf05eb1882c3a31262a",
+          "matches": true
+        },
+        "tools/ios/BubblePopThreads.h": {
+          "expectedSha256": "76134a93ee45511c33715d2b3faa4529e0d4bb872de8580c8ca36df6291b0f0b",
+          "workingSha256": "76134a93ee45511c33715d2b3faa4529e0d4bb872de8580c8ca36df6291b0f0b",
+          "matches": true
+        },
+        "tools/ios/BubblePopDisplay.h": {
+          "expectedSha256": "36e2072c467473a756f07076e554f1be5a4a6a6e4a03a0b303dbc5a69110a886",
+          "workingSha256": "36e2072c467473a756f07076e554f1be5a4a6a6e4a03a0b303dbc5a69110a886",
+          "matches": true
+        },
+        "tools/ios/BubblePopFrameTime.h": {
+          "expectedSha256": "e643054680b48cd17cf9a613d4d60f6707ab978facf1ca2581b14aac9c2d6217",
+          "workingSha256": "e643054680b48cd17cf9a613d4d60f6707ab978facf1ca2581b14aac9c2d6217",
+          "matches": true
+        },
+        "tools/ios/BubblePopStartup.h": {
+          "expectedSha256": "0902162fcdc9bc088623b29a12b7f70b6f72355e7ab17160912816793c1de67e",
+          "workingSha256": "0902162fcdc9bc088623b29a12b7f70b6f72355e7ab17160912816793c1de67e",
+          "matches": true
+        },
+        "labs/demos/foafnaut/WebLayers.lean": {
+          "expectedSha256": "cc0b77ca857086b763d622e0382cb9078ca987d9fe53bf032581e7b47e60f897",
+          "workingSha256": "cc0b77ca857086b763d622e0382cb9078ca987d9fe53bf032581e7b47e60f897",
+          "matches": true
+        }
+      },
+      "scope": "Working source equivalence to the verified b5e35bec phone closure; no compiler, engine, device or fixture test execution."
+    }
+  },
+  "limitations": [
+    "The native CI receipt is for the baseline loading commit, not this subsequent source patch.",
+    "The targeted engine checks run on Linux with the explicit null audio sink, not native AppKit AX objects or device callbacks.",
+    "Phone collection and equivalent source files do not establish an installed application or a completed mobile browser adapter.",
+    "No new timing or GPU presentation result is claimed."
+  ]
+}
