@@ -60,12 +60,18 @@ jobs:
           Path("/tmp/header-rlp-claims.json").write_text(json.dumps(evidence,indent=2))
           print(json.dumps(evidence))
           PY
+      - name: Audit native runtime of the differential executable
+        working-directory: formal/lean4/evm-cleanroom
+        run: python3 -I scripts/check-header-runtime.py evm-header-rlp /tmp/header-rlp-claims.json /tmp/evm-header-rlp-runtime.json
       - name: Independent RLP and Keccak oracle and mutation controls
         working-directory: formal/lean4/evm-cleanroom/scripts/differential
         run: |
           set -o pipefail
           npm ci
           node header-rlp.mjs "$PWD/../../.lake/build/bin/evm-header-rlp" | tee /tmp/header-rlp-results.json
+      - name: Verify oracle executable and evidence identity
+        working-directory: formal/lean4/evm-cleanroom
+        run: python3 -I scripts/check-header-runtime.py evm-header-rlp /tmp/header-rlp-claims.json /tmp/evm-header-rlp-runtime.json --verify
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -75,3 +81,4 @@ jobs:
             /tmp/header-rlp-axioms.txt
             /tmp/header-rlp-claims.json
             /tmp/header-rlp-results.json
+            /tmp/evm-header-rlp-runtime.json
