@@ -1,0 +1,57 @@
+name: Native G1 Jacobian refinement probe
+on:
+  pull_request:
+    paths:
+      - 'formal/lean4/ethereum-consensus/scripts/probe-g1-jacobian.mjs'
+      - 'formal/lean4/ethereum-consensus/scripts/g1-jacobian-probe.lean.txt'
+      - '.github/workflows/ethereum-bls-g1-jacobian-probe.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: formal/lean4/ethereum-consensus
+    env:
+      LEAN_NUM_THREADS: '2'
+      LEAN_STACK_SIZE_KB: '65536'
+      LAKE_ARTIFACT_CACHE: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formal/lean4/ethereum-consensus
+          build: false
+          axiom-audit: false
+          test: false
+          use-github-cache: false
+          use-mathlib-cache: false
+      - name: Compile and execute exact source plus isolated probe
+        run: |
+          set -euo pipefail
+          ulimit -v 8388608
+          ulimit -c 0
+          git rev-parse HEAD HEAD^{tree}
+          lean --version
+          d="$RUNNER_TEMP/g1-jacobian"
+          node scripts/probe-g1-jacobian.mjs "$d"
+          sha256sum G1PublicKey.lean "$d/G1PublicKey.lean"
+          lean --root="$d" -o "$d/G1PublicKey.olean" -c "$d/g1.c" "$d/G1PublicKey.lean" 2>&1 | tee "$d/axioms.log"
+          "$(lean --print-prefix)/bin/leanc" -O2 -o "$d/g1" "$d/g1.c"
+          sha256sum "$d/g1"
+          ldd "$d/g1"
+          nm -u "$d/g1" > "$d/symbols.log"
+          if grep -E ' (EVP_|EC_|BN_|blst_|BLS_|mcl_|Hacl_)' "$d/symbols.log"; then exit 1; fi
+          "$d/g1" | tee "$d/results.log"
+          grep -Fx 'Jacobian rows=260 mutation controls=260' "$d/results.log"
+          test "$(grep -c 'depends on axioms:\|does not depend on any axioms' "$d/axioms.log")" = 15
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: g1-jacobian-probe
+          path: |
+            ${{ runner.temp }}/g1-jacobian/*.log
+            ${{ runner.temp }}/g1-jacobian/*.lean
