@@ -3,6 +3,7 @@
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::ManuallyDrop;
 use std::ptr::NonNull;
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -15,6 +16,36 @@ pub type Call =
 pub type CallBin =
     unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, u32, u32, *mut u32) -> *mut u8;
 pub type FreeAnswer = unsafe extern "C" fn(*mut c_void);
+
+/// Identity of one owned session lifetime, independent of its native address.
+/// Outstanding owners/tickets retain this allocation, so its identity cannot
+/// collide with a later session even when the engine reuses its raw handle.
+#[derive(Clone, Debug)]
+pub struct SessionId(Arc<()>);
+
+impl SessionId {
+    /// Mint one token when a host creates an owned engine session. Native and
+    /// Rust/Wasm adapters retain that token and clone it for every operation
+    /// until the session is destroyed; a replacement must mint a fresh token.
+    /// This is I/O lifetime identity, not authority to access a native handle.
+    pub fn new() -> Self {
+        Self(Arc::new(()))
+    }
+}
+
+impl Default for SessionId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PartialEq for SessionId {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for SessionId {}
 
 /// One engine's session ABI, supplied by static linkage or a platform loader.
 /// Sessions and their answers borrow the table, so the platform must retain the
@@ -57,7 +88,11 @@ impl SessionApi {
         // SAFETY: the table's constructor requires the matching live engine ABI.
         let handle = NonNull::new(unsafe { (self.new_session)() })
             .ok_or("the native engine could not create a session")?;
-        Ok(Session { api: self, handle })
+        Ok(Session {
+            api: self,
+            handle,
+            id: SessionId::new(),
+        })
     }
 
     /// Take ownership of a text answer from another export of the same engine.
@@ -91,9 +126,15 @@ impl SessionApi {
 pub struct Session<'api> {
     api: &'api SessionApi,
     handle: NonNull<c_void>,
+    id: SessionId,
 }
 
 impl<'api> Session<'api> {
+    /// A cloneable identity token, not permission to call the native handle.
+    pub fn id(&self) -> SessionId {
+        self.id.clone()
+    }
+
     /// Borrow the handle for an additional export of the same engine. This does
     /// not transfer ownership. Such calls must finish before the session ends
     /// and must honour the engine's exclusive-access contract.
@@ -367,6 +408,85 @@ mod tests {
     // SAFETY: all five functions above implement this test allocation's ABI.
     static API: SessionApi =
         unsafe { SessionApi::new(new_session, free_session, call, call_bin, free_answer) };
+
+    thread_local! {
+        static POOLED_SESSION: FakeSession = FakeSession(Arc::new(Counts::default()));
+    }
+
+    unsafe extern "C" fn pooled_session() -> *mut c_void {
+        POOLED_SESSION.with(|session| std::ptr::from_ref(session).cast_mut().cast())
+    }
+
+    unsafe extern "C" fn release_pooled_session(_pointer: *mut c_void) {}
+
+    #[test]
+    fn reused_native_handle_cannot_accept_a_retained_transfer_reply() -> Result<()> {
+        use crate::loading::{NetworkSession, TransferJob, TransferStep};
+        use crate::query::EngineQuery;
+
+        struct Network<'a> {
+            session: Session<'a>,
+            queries: usize,
+        }
+        impl EngineQuery for Network<'_> {
+            fn call(&mut self, _html: &str, _request: &Value, _size: [u32; 2]) -> Result<Value> {
+                self.queries += 1;
+                Ok(json!({}))
+            }
+        }
+        impl NetworkSession for Network<'_> {
+            fn session_id(&self) -> SessionId {
+                self.session.id()
+            }
+            fn call_network(&mut self, _request: Value) -> Result<Value> {
+                self.queries += 1;
+                Ok(json!({"id":1,"wire":{"id":1,"url":"https://example.test/"}}))
+            }
+        }
+
+        // SAFETY: pooled_session lends one live test record to each sequential
+        // logical session. Its release returns the handle to that pool; the
+        // normal test calls/answers use the same FakeSession ABI and storage.
+        let api = unsafe {
+            SessionApi::new(
+                pooled_session,
+                release_pooled_session,
+                call,
+                call_bin,
+                free_answer,
+            )
+        };
+        let mut first = Network {
+            session: api.session()?,
+            queries: 0,
+        };
+        let handle = first.session.handle();
+        let retained = first.session.id();
+        let mut job = TransferJob::start(&mut first, 7, "navigation", json!({}), 8)?;
+        let TransferStep::Wire(ticket) = job.next(&mut first, 7, true)? else {
+            return Err("expected a pending first-session ticket".into());
+        };
+        let reply = ticket.reply(json!({"status":200}), vec![42]);
+        drop(first);
+        let mut second = Network {
+            session: api.session()?,
+            queries: 0,
+        };
+        assert_eq!(
+            second.session.handle(),
+            handle,
+            "the fixture must reuse its native address"
+        );
+        assert_ne!(retained, second.session.id());
+        assert!(job.answer(&mut second, 7, reply).is_err());
+        assert!(job.next(&mut second, 7, true).is_err());
+        assert!(job.cancel(&mut second, 7).is_err());
+        assert_eq!(
+            second.queries, 0,
+            "a reused handle reached the new session/cookie envelope"
+        );
+        Ok(())
+    }
 
     fn counts(session: &Session<'_>) -> Arc<Counts> {
         // SAFETY: the session was made by this test's new_session function.

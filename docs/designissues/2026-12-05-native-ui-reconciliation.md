@@ -1,6 +1,7 @@
 # Native UI migration integration
 
-Continue #1233 and #1338 on the existing native browser, including iPhone/iOS,
+Continue [#1233](https://github.com/danbri/factoidal-core/issues/1233) and
+[#1338](https://github.com/danbri/factoidal-core/issues/1338) on the existing native browser, including iPhone/iOS,
 iPadOS, macOS, Android, Linux and further native platforms. The common browser
 codebase is the deliverable. Lean owns browser decisions and UI; Rust is
 permitted for necessary I/O, ABI transport and GPU execution. The pre-demo
@@ -9,13 +10,13 @@ host-side copy of web semantics.
 
 ## Baseline
 
-PR #1336 is merged (da335e65366b2311f0d241986d3a7268102c08ae). The December 1 handover counts (9/48 verified) are historical; reconcile every case against current main and exact installed receipts before changing status. Preserve the full acceptance checklist.
+PR [#1336](https://github.com/danbri/factoidal-core/pull/1336) is merged (da335e65366b2311f0d241986d3a7268102c08ae). The December 1 handover counts (9/48 verified) are historical; reconcile every case against current main and exact installed receipts before changing status. Preserve the full acceptance checklist.
 
 ## Integration order
 
 1. Compare saved early-pointer, scroll look-ahead and animation pacing ports (ae5cf6dfb38edbce961c657deeffde28069ebb8f, eb4c650efcdef1d9ca22401290510c4ec44f16f0) against current main. Reuse only missing work. Wire native input and scrolling through Lean decisions, preserving FIFO, cancellation and first-frame input.
 2. Bring the phone's binary packet, timelineMs, compositor layers and wake/idle behaviour to the existing native browser path. Share the packet decoder and layer request/reply handling between desktop and iOS rather than copy them. Keep native scroll, shell, selection and resource fields intact. Separate host monotonic time from interpreter budgets.
-3. Resume remaining #1233 UI cases: startup, navigation, Stop, tab switching, settings, clipboard, Console, panels, bookmarks/history, session restoration and other open cases. Recover saved Lean implementations before writing replacements. Platform adapters execute effects only.
+3. Resume remaining [#1233](https://github.com/danbri/factoidal-core/issues/1233) UI cases: startup, navigation, Stop, tab switching, settings, clipboard, Console, panels, bookmarks/history, session restoration and other open cases. Recover saved Lean implementations before writing replacements. Platform adapters execute effects only.
 4. Use the existing iOS browser and macOS browser for installed checks; iPadOS viewport/orientation checks are separate. The ident is ordinary URL-loaded content, not a special renderer mode. No autoplay exception for untrusted content.
 
 ## Gates
@@ -79,6 +80,16 @@ loader, wider scripting-disabled interaction policy, full mobile adapter
 wiring and installed device evidence. The native workflow is not a complete
 application installation or a reproduction of 55 Hz; the separate full Lean
 corpus workflow was still in progress when this receipt was checked.
+
+The subsequent [shared loading and document-input extraction](../20261205-native-browser-loading.md)
+is implemented and consumed by the desktop browser. It retains the existing
+streamed-download and cookie adapters, adds session/job lifetime identities,
+and shares source/resource/runtime fields across JSON, binary and session
+layout requests. The current host passes 51 core tests and a fresh 85/85
+engine-backed suite against the byte-matched Settings engine; the first 84/85
+result and its test-only event-envelope correction remain in the record.
+The phone collector's 93 fixtures also pass. Full mobile controller and
+cookie-aware loading adapters remain to be connected to this common path.
 
 Check shared-machine coordination before builds; do not duplicate another
 worker's changes. The current source work uses an isolated Linux checkout.

@@ -40,6 +40,15 @@ General scripting-disabled interaction and the installed acceptance register
 remain open. These follow-ups do not rewrite the historical findings or close
 any row below.
 
+The later [shared loading and document-input extraction](20261205-native-browser-loading.md)
+moves the desktop's actual request/answer/cancel path and prepared resource
+fields into the portable core. The same host passes a fresh 85/85 browser
+suite, including cookie, POST, streamed-download, late-image and Settings
+regressions, plus 51 core tests. It strengthens session/job reply ownership
+and keeps JSON/binary document inputs identical. This removes duplicated
+transport that mobile adapters would otherwise need to recreate; their full
+controller, I/O and installed acceptance remain open.
+
 ## Session startup is the next substantive missing behaviour
 
 The present native loader equates needing a DOM session with having page

@@ -15,7 +15,7 @@ and rendering improvements; its measurements are not browser acceptance.
 | Component | Responsibility | Consumers |
 | --- | --- | --- |
 | Existing Lean `WebDocument`, `WebShell`, `WebGesture`, `WebConsole`, `WebScripts` and imported browser modules | Document semantics, UI, navigation decisions, hit regions, animation eligibility, resource policy and scheduling receipts | Every host through the same engine ABI |
-| `labs/demos/foafnaut/native-core` | Owned engine sessions/replies, binary frames, browser chrome/history/tab/link transport, selection/context-menu transport, first-frame input and presentation receipts | Desktop uses the shared browser controller; desktop and UIKit use the shared session/renderer foundation. No window, network, GPU backend or dynamic loader dependency |
+| `labs/demos/foafnaut/native-core` | Owned engine sessions/replies, loading continuations, document inputs, runtime preferences, binary frames, browser chrome/history/tab/link transport, selection/context-menu transport, first-frame input and presentation receipts | Desktop uses the shared browser controller, loading and document inputs; desktop and UIKit use the shared session/renderer foundation. No window, network backend, GPU backend or dynamic loader dependency |
 | `labs/demos/foafnaut/native-renderer` | The existing GPU executor, compositor, texture cache, shader and device-plan execution | Desktop and UIKit, via explicit backend features |
 | `native-desktop` | Current desktop browser orchestration, dynamic linkage and desktop I/O adapters | Linux and macOS |
 | `tools/ios/view-host` and UIKit adapter | Static linkage, native view/surface, touch, lifecycle and device effects | Existing iPhone/iPad host |
@@ -26,7 +26,8 @@ UIKit no longer imports `gpu.rs` and `layers.rs` from inside the desktop
 application through `#[path]`. The renderer's Metal, Vulkan, GLES and DX12
 features are opt-in; a backend feature alone is not a finished platform port.
 
-The browser controller is shared; document loading, tab application and platform
+The browser controller, loading continuation and document request inputs are
+shared. Complete asynchronous document ownership, tab application and platform
 effects still have further extraction work. The common Lean UI already exists,
 but each host adapter and installed acceptance must be checked separately.
 
@@ -40,8 +41,8 @@ call `web_session_call_bin` through the shared session owner. The packet
 decoder borrows sections under an allocation guard; it supports arbitrary
 section counts and checks lengths before allocating the section table.
 
-`Document::prepared_request` remains the common request augmentation for
-both transports. It preserves syntax, remote resources, failed resources,
+Desktop `Document::prepared_request` delegates to the portable
+`DocumentInputs` augmentation for both transports. It preserves syntax, remote resources, failed resources,
 held images, imported stylesheets, fonts and the image viewport. The complete
 frame header remains available to the browser: chrome, scroll, selection,
 Find, diagnostics, splash, accessibility inputs and native link-frame
@@ -174,11 +175,12 @@ through a media query, so session-free tabs reconsider the same Lean decision at
 their new CSS viewport. The strict input-only source admission still applies.
 
 The extra startup query has a cost even when it returns no session. Its proof
-claims concern admission, not zero processing overhead. The four production-path
-regressions cover HTML transform and width animation, standalone SVG, final linked
-and imported CSS, both backing scales and media-query activation. Their matching
-engine execution and the cost measurement are pending at this source checkpoint;
-see [the CSS-runtime worknote](20261205-native-css-runtime.md).
+claims concern admission, not zero processing overhead. The six production-path
+regressions now pass within the 85-case matching-engine suite, covering HTML
+transform and width animation, actual URL/file SVG, final linked/imported CSS,
+both backing scales and media-query activation. Five paired optimized-host
+measurements retain the measured static startup cost and tails; see
+[the CSS-runtime worknote](20261205-native-css-runtime.md).
 
 ### Binary layout sections include browser chrome
 
@@ -192,9 +194,10 @@ Shell translation depends on chrome height and scroll. These frames therefore
 cannot reuse the layers path's layout-section cache keyed only by layout serial
 and band top. They still use the whole-answer cache, whose key includes the shell
 and viewport. The source includes a composition equality and strict differential
-checks of every layout record, scene word and remaining metadata. New runtime
-comparisons and long-text measurements require the matching engine; details are
-in [the binary-layout worknote](20261205-native-browser-layout-sections.md).
+checks of every layout record, scene word and remaining metadata. Those runtime
+comparisons pass within the matching-engine suite. Five paired optimized-host
+long-text measurements retain both typical decoding gains and adverse tails;
+details are in [the binary-layout worknote](20261205-native-browser-layout-sections.md).
 
 ## Verification and provenance
 
@@ -656,6 +659,30 @@ tail results and limits. No installed iPhone/iPad/macOS/Android interaction,
 physical audio, GPU display timing or reproduction of the reported 55 Hz is
 established by these CPU-side results.
 
+### Shared loading and document inputs
+
+The next host-only extraction moves the existing loading continuation and
+document request preparation into `native-core::loading` and
+`native-core::document`. The desktop buffered and streamed navigation paths
+consume that continuation, while sockets, TLS, file grants, byte decoding,
+stream readers and download writers remain in their adapters. JSON and binary
+frames share the same prepared source/resource/runtime fields.
+
+Retained session identities distinguish reused native handles; separate job
+identities distinguish equal continuation IDs from different Lean tables.
+The shared controller rejects stale replies before querying the existing
+cookie envelope. Cancellation and malformed-reply errors are locally terminal,
+and buffered body limits are checked before accepting a response. This adds no
+Lean page or networking policy.
+
+The combined host passes 51 core tests, 48 ordinary desktop tests and a fresh
+85/85 engine-backed browser suite. It includes independent JSON/binary checks
+for imported CSS and runtime-refusal notices. All 2,844 captured engine inputs
+remain identical to the verified Settings build. The
+[loading worknote](20261205-native-browser-loading.md) records the API,
+ownership boundaries, first 84/85 fixture failure, corrected full result,
+Android/compiler/collector checks and remaining platform integration.
+
 ## Remaining reconciliation work
 
 The [script and sound Settings](20261205-native-runtime-settings.md) slice
@@ -677,8 +704,9 @@ implementation obligations, followed by installed acceptance.
    differential and five isolated long-text measurements now pass on the
    matching Linux engine. Include the same contract in installed browser
    checks. Host decoding measurements do not establish displayed frame time.
-3. **Finish host orchestration convergence.** Move reusable tab/document/effect
-   coordination behind the shared core while platform adapters retain windows,
+3. **Finish host orchestration convergence.** The shared loading continuation
+   and exact document inputs are now consumed by desktop. Move remaining
+   tab/document/effect coordination behind the shared core while platform adapters retain windows,
    touch/IME, file grants, accessibility and lifecycle. Continue the entire
    [48-case acceptance register](20261201-foafnaut-parity-acceptance.md), using
    its historical TypeScript paths and fixtures. Source presence does not

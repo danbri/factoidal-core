@@ -555,3 +555,15 @@ impl bubblepop_native_core::query::EngineQuery for Session<'_> {
         Session::call(self, html, request, size)
     }
 }
+
+impl bubblepop_native_core::loading::NetworkSession for Session<'_> {
+    fn session_id(&self) -> bubblepop_native_core::SessionId {
+        self.native.id()
+    }
+
+    fn call_network(&mut self, request: Value) -> Result<Value> {
+        // Preserve the browser's shared opaque jar, current wall clock and
+        // existing profile persistence handling on every accepted step.
+        Session::call_network(self, request)
+    }
+}

@@ -10,6 +10,7 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use bubblepop_native_core::document::DocumentInputs;
 use bubblepop_native_core::runtime::{CachedScriptPlan, DocumentStartup, ScriptPlan};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -761,22 +762,28 @@ impl Document {
         self.stylesheets.len()
     }
 
-    pub fn layout_options(&self) -> Option<Value> {
-        if !self.remote && self.startup.is_none() {
-            return None;
+    /// Borrow the already loaded inputs; file grants, byte decoding and resource
+    /// ownership remain in this adapter. Both frame ABIs use the shared fields.
+    fn inputs(&self) -> DocumentInputs<'_> {
+        DocumentInputs {
+            source: &self.html,
+            url: &self.url,
+            syntax: self.syntax.as_deref(),
+            remote: self.remote,
+            stylesheets: &self.stylesheets,
+            stylesheet_failures: &self.stylesheet_failures,
+            imported_stylesheets: &self.imported_stylesheets,
+            held_images: &self.images,
+            web_fonts: &self.web_fonts,
+            image_viewport: self
+                .image_viewport
+                .map(|viewport| [viewport.size[0], viewport.size[1], viewport.backing_scale]),
+            runtime_render: self.startup.as_ref().map(|startup| &startup.plan.render),
         }
-        let mut options = if self.remote {
-            let mut fields = json!({"url":self.url,"resources":self.stylesheets,"heldImages":self.images,
-                                    "resourceFailures":self.stylesheet_failures,"liberal":true});
-            self.add_imported_stylesheets(&mut fields);
-            self.add_web_fonts(&mut fields);
-            self.add_image_viewport(&mut fields);
-            fields
-        } else {
-            json!({})
-        };
-        self.add_runtime_render(&mut options);
-        Some(options)
+    }
+
+    pub fn layout_options(&self) -> Option<Value> {
+        self.inputs().layout_options()
     }
 
     pub fn request(
@@ -785,7 +792,7 @@ impl Document {
         request: &Value,
         size: [u32; 2],
     ) -> Result<Value> {
-        page.call(&self.html, &self.prepared_request(request), size)
+        self.inputs().request(page, request, size)
     }
 
     /// The same document inputs as a JSON request, with scene arrays carried in
@@ -815,66 +822,9 @@ impl Document {
         page.with_frame(&self.html, &self.prepared_request(request), size, consume)
     }
 
-    /// Resource and syntax fields must be identical on the JSON and binary ABI.
+    /// JSON and binary requests delegate to the same portable preparation.
     fn prepared_request<'a>(&self, request: &'a Value) -> Cow<'a, Value> {
-        let mut prepared = Cow::Borrowed(request);
-        if let Some(syntax) = &self.syntax {
-            prepared.to_mut()["syntax"] = json!(syntax);
-        }
-        if self.remote && request["op"] != "scriptSession" {
-            let fields = prepared.to_mut();
-            fields["liberal"] = json!(true);
-            fields["resources"] = json!(self.stylesheets);
-            if !self.stylesheet_failures.is_empty() {
-                fields["resourceFailures"] = json!(self.stylesheet_failures);
-            }
-            if !self.images.is_empty() {
-                fields["heldImages"] = json!(self.images);
-            }
-            self.add_imported_stylesheets(fields);
-            self.add_web_fonts(fields);
-            self.add_image_viewport(fields);
-        }
-        // Raw inspection and source admission must keep seeing every author
-        // script/handler. Session measurements receive the same fields through
-        // layout_options instead of changing the original startup document.
-        if self.startup.is_some()
-            && !matches!(
-                request["op"].as_str(),
-                Some("inspect" | "defaultInputSessionPlan" | "scriptSession")
-            )
-        {
-            self.add_runtime_render(prepared.to_mut());
-        }
-        prepared
-    }
-
-    fn add_runtime_render(&self, request: &mut Value) {
-        if let Some(startup) = &self.startup {
-            request
-                .as_object_mut()
-                .expect("document request fields")
-                .extend(startup.plan.render.clone());
-        }
-    }
-
-    fn add_image_viewport(&self, request: &mut Value) {
-        if let Some(viewport) = self.image_viewport {
-            request["imageViewport"] =
-                json!([viewport.size[0], viewport.size[1], viewport.backing_scale]);
-        }
-    }
-
-    fn add_imported_stylesheets(&self, request: &mut Value) {
-        if !self.imported_stylesheets.is_empty() {
-            request["imported"] = json!(self.imported_stylesheets);
-        }
-    }
-
-    fn add_web_fonts(&self, request: &mut Value) {
-        if !self.web_fonts.is_empty() {
-            request["webFonts"] = json!(self.web_fonts);
-        }
+        self.inputs().prepared_request(request)
     }
 
     pub fn describe(&self, page: &mut Session<'_>, size: [u32; 2]) -> Result<Description> {
@@ -931,6 +881,24 @@ mod runtime_settings_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reused by real resource and refused-runtime fixtures. Keep GPU words
+    /// exact, including signed zero; no tolerance can hide a transport drift.
+    pub(super) fn assert_binary_scene(reference: &Value, scene: &Scene) -> Result<()> {
+        let expected: Scene = serde_json::from_value(reference.clone())?;
+        assert_eq!(scene.abi, expected.abi);
+        assert_eq!(
+            [scene.width, scene.height],
+            [expected.width, expected.height]
+        );
+        assert_eq!(scene.wgsl, expected.wgsl);
+        assert_eq!(scene.data.len(), expected.data.len());
+        for (index, (actual, expected)) in scene.data.iter().zip(&expected.data).enumerate() {
+            assert_eq!(actual.to_bits(), expected.to_bits(), "scene word {index}");
+        }
+        assert_eq!(scene.tiles, expected.tiles);
+        Ok(())
+    }
 
     #[test]
     fn frame_transport_keeps_document_resources_and_local_syntax() {
@@ -1084,6 +1052,17 @@ mod tests {
         );
         let after = document.request(&mut session, &render, size)?;
         assert_ne!(before["data"], after["data"]);
+        // An independent session receives the same final resource view through
+        // the binary ABI. No resource or syntax branch is reimplemented there.
+        let mut binary_page = engine.session()?;
+        let (header, scene) = document.frame(&mut binary_page, &render, size)?;
+        assert_binary_scene(&after, &scene)?;
+        for field in ["boxes", "glyphRuns", "links"] {
+            assert_eq!(
+                header["webRender"][field], after["webRender"][field],
+                "{field}"
+            );
+        }
         Ok(())
     }
 

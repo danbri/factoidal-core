@@ -9,8 +9,10 @@
 #![forbid(unsafe_op_in_unsafe_fn)]
 
 pub mod context_menu;
+pub mod document;
 pub mod frame_packet;
 pub mod input;
+pub mod loading;
 pub mod navigation;
 pub mod presentation;
 pub mod query;
@@ -18,7 +20,7 @@ pub mod runtime;
 pub mod selection;
 pub mod session;
 
-pub use session::{FrameAnswer, Session, SessionApi, TextAnswer};
+pub use session::{FrameAnswer, Session, SessionApi, SessionId, TextAnswer};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 

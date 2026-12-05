@@ -620,6 +620,26 @@ fn unavailable_quickjs_keeps_html_and_svg_visible_with_lean_notice_and_no_fallba
                     .ok_or("missing visible scene")?
                     .is_empty()
             );
+            // A second session consumes the committed opaque render receipt
+            // through the binary transport, including HTML notice-only fonts.
+            let mut binary_page = engine.session()?;
+            let request = crate::frame_request(
+                &mut binary_page,
+                &tab.document,
+                &tab.commands,
+                viewport,
+                None,
+                None,
+                crate::FrameDetails::default(),
+            )?;
+            let (header, scene) = tab.document.frame(&mut binary_page, &request, SIZE)?;
+            super::tests::assert_binary_scene(&frame, &scene)?;
+            for field in ["boxes", "glyphRuns", "links"] {
+                assert_eq!(
+                    header["webRender"][field], frame["webRender"][field],
+                    "{field}"
+                );
+            }
             if html {
                 assert!(
                     text(&mut tab.page, &tab.document, &tab.commands)?.contains(&notice),
@@ -648,6 +668,19 @@ fn unavailable_quickjs_keeps_html_and_svg_visible_with_lean_notice_and_no_fallba
                 tab.document
                     .request(&mut tab.page, &json!({"op":"inspect","url":url}), SIZE)?;
             assert_eq!(Document::count_scripts(&inspected)?, 1);
+            let event = crate::window::Event {
+                kind: 2,
+                ..crate::window::Event::default()
+            };
+            let admission = tab.document.request(
+                &mut tab.page,
+                &json!({"op":"defaultInputSessionPlan","url":url,
+                    "event":event,"presentedLink":false}),
+                SIZE,
+            )?;
+            assert_eq!(admission["startSession"], false);
+            assert_eq!(admission["runPageScripts"], false);
+            no_session(&mut tab.page)?;
         }
     }
     Ok(())
