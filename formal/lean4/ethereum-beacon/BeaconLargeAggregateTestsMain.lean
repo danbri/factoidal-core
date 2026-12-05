@@ -17,4 +17,14 @@ def main (args : List String) : IO UInt32 := do
     | none => IO.println "none"
     | some key => IO.println (toString (key.data.foldl (fun a b => a * 256 + b.toNat) (0 : Nat)))
     return 0
+  | [path, "verify"] =>
+    let raw ← IO.FS.readBinFile path
+    if raw.size < 128 || (raw.size - 128) % 48 != 0 then return 2
+    let root := raw.extract 0 32
+    let signature := raw.extract 32 128
+    let keys := (List.range ((raw.size - 128) / 48)).toArray.map fun i =>
+      raw.extract (128 + 48*i) (128 + 48*(i+1))
+    let ctx : Beacon.Ctx := { p := Beacon.mainnet, verifyBls := true, blsOff := false }
+    IO.println (if Beacon.blsFastAggregateVerify ctx keys root signature then "true" else "false")
+    return 0
   | _ => return 2
