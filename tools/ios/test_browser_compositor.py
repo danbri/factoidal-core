@@ -106,12 +106,21 @@ def command(args, cwd=None):
     return subprocess.check_output(args, cwd=cwd, text=True).strip()
 
 
+def runtime_environment():
+    return {name: os.environ.get(name) for name in (
+        "FOAFNAUT_LEAN_THREADS", "FOAFNAUT_AUDIO_SINK", "LEAN_NUM_THREADS",
+        "LEAN_STACK_SIZE_KB", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS", "MALLOC_ARENA_MAX",
+    )}
+
+
 def host_state():
     cpus = Path("/proc/cpuinfo").read_text() if Path("/proc/cpuinfo").exists() else ""
     models = sorted({line.split(":", 1)[1].strip() for line in cpus.splitlines()
                      if line.startswith("model name")})
     return {"at": utc(), "platform": platform.platform(), "python": sys.version,
             "cpuModels": models, "logicalCpuCount": os.cpu_count(),
+            "runtimeEnvironment": runtime_environment(),
             "loadAverage": list(os.getloadavg()),
             "processCpuSnapshot": command(["ps", "-eo", "pid,comm,pcpu,pmem", "--sort=-pcpu"]).splitlines()[:16],
             "procStat": Path("/proc/stat").read_text().splitlines()[:1]}
@@ -136,6 +145,9 @@ def plan(repo, quick=False, case_id=None, selected_scale=None):
             "unsupportedSourceDiagnosticCalls": len(scales) if any(row.get("svg") for row in rows) else 0,
             "unsupportedSource": {"path": str(HERE / "fixtures/browser-standalone-link-unsupported.svg"),
                                   "sha256": file_sha(HERE / "fixtures/browser-standalone-link-unsupported.svg")},
+            "resourceProtocol": {"nativePoolEnvironment": {"FOAFNAUT_LEAN_THREADS": "2"},
+                                 "addressSpaceBytes": 8 * 1024**3,
+                                 "note": "LEAN_NUM_THREADS and LEAN_STACK_SIZE_KB do not configure the loaded native library pool or stack."},
             "timing": {"runsPerEngine": 5, "framesPerMode": 33, "stepMs": 16,
                        "modes": ["plain", "composite"], "renderCallsPerRun": 660,
                        "renderCallsPerEngine": 3300, "pairedRenderCalls": 6600,
@@ -716,7 +728,7 @@ def series(args):
             require(remaining > 0, "whole measurement series exceeded 1200 seconds")
             with target.with_suffix(".log").open("w") as log:
                 process = subprocess.run(invocation, stdout=log, stderr=subprocess.STDOUT, timeout=remaining, check=False,
-                                         env={**os.environ, "FOAFNAUT_AUDIO_SINK": "null", "LEAN_STACK_SIZE_KB": "16384", "LEAN_NUM_THREADS": "2"})
+                                         env={**os.environ, "FOAFNAUT_AUDIO_SINK": "null", "FOAFNAUT_LEAN_THREADS": "2", "LEAN_STACK_SIZE_KB": "16384", "LEAN_NUM_THREADS": "2"})
             record = {"run": run, "label": label, "command": invocation, "exitCode": process.returncode,
                       "receipt": str(target), "receiptSha256": file_sha(target) if target.exists() else None,
                       "logSha256": file_sha(target.with_suffix(".log"))}
@@ -773,7 +785,7 @@ def isolated_series(args, planned):
                 with target.with_suffix(".log").open("w") as log:
                     run = subprocess.run(invocation, stdout=log, stderr=subprocess.STDOUT,
                                          timeout=min(600, remaining), check=False,
-                                         env={**os.environ, "FOAFNAUT_AUDIO_SINK": "null", "LEAN_STACK_SIZE_KB": "16384", "LEAN_NUM_THREADS": "2"})
+                                         env={**os.environ, "FOAFNAUT_AUDIO_SINK": "null", "FOAFNAUT_LEAN_THREADS": "2", "LEAN_STACK_SIZE_KB": "16384", "LEAN_NUM_THREADS": "2"})
                 exit_code = run.returncode
             except Exception as exception:
                 error = f"{type(exception).__name__}: {exception}"
@@ -826,6 +838,10 @@ def main():
     parser.add_argument("--case", choices=["html-transform", "mixed-html-svg", "standalone-svg", "phone-no-shell", "static-html"])
     parser.add_argument("--scale", type=int, choices=SCALES)
     args = parser.parse_args()
+    # web_render_shim.c reads this variable; the Lean CLI variables below do
+    # not size the task pool or worker stacks of a loaded native library.
+    os.environ["FOAFNAUT_LEAN_THREADS"] = "2"
+    os.environ["FOAFNAUT_AUDIO_SINK"] = "null"
     args.repo = args.repo.resolve(strict=True)
     planned = plan(args.repo, args.quick, args.case, args.scale)
     if args.mode == "plan":
@@ -866,7 +882,7 @@ def main():
                   maxRss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                   maxRssUnit="bytes" if sys.platform == "darwin" else "KiB",
                   processMemory=[line for line in Path("/proc/self/status").read_text().splitlines()
-                                 if line.startswith(("VmPeak:", "VmSize:", "VmHWM:", "VmRSS:"))] if Path("/proc/self/status").exists() else [],
+                                 if line.startswith(("VmPeak:", "VmSize:", "VmHWM:", "VmRSS:", "Threads:"))] if Path("/proc/self/status").exists() else [],
                   timingBoundary="render_raw: request JSON encode + ctypes/native call; excludes packet copy/free/decode, CPU reference and GPU")
     write_json(args.output, result)
     print(json.dumps({"receipt": str(args.output), "passed": result["passed"],

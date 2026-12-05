@@ -97,10 +97,21 @@ page layers retain chrome and native hit metadata, a separate view identity
 protects same-layout chrome/scroll changes, and the shared renderer skips
 drawing only after a matching successful presentation. Existing overlay,
 isolation, clip and resource fallbacks remain. Its focused Lean checks and
-ordinary Rust/Android checks pass; the matching engine, browser pictures,
-paired timings and Apple SDK checks remain separate gates. Pure HTML transforms
-still require the layout path. The fixture matrix preserves that limitation
-alongside supported SVG targets within an ordinary HTML page.
+ordinary Rust/Android checks pass. The matching engine at `249f90d0` now passes
+all 20 lab roots and 87 browser runtime tests; the Apple device/simulator,
+macOS/Linux and Android shared-crate compiler gates also pass. The
+[compositor validation record](../20261205-browser-compositor-validation.md)
+retains full CPU picture comparisons, paired call measurements and the resource
+configuration failures and corrections. Pure HTML transforms still require
+the layout path. The fixture matrix preserves that limitation alongside
+supported SVG targets within an ordinary HTML page.
+
+The next common-browser milestone is to make the existing mobile surface
+consume shared loaded-document startup, turn observation and displayed-frame
+input ownership, followed by ordinary URL/resource loading with the existing
+cookie and cancellation boundaries. The native view currently has a separate
+eager session/input path. New HTML layer targets remain a subsequent rendering
+extension; the current source does not complete mobile browser parity.
 
 Check shared-machine coordination before builds; do not duplicate another
 worker's changes. The current source work uses an isolated Linux checkout.

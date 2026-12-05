@@ -185,6 +185,12 @@ run has ten isolated workload/scale children, each running plain and composite
 and after→before runs; within each child plain/composite order alternates by
 run index. Correctness uses the same workload/scale isolation. Each child keeps
 the 8 GiB address-space bound; no two engine libraries are loaded together.
+Every coordinator and worker explicitly sets `FOAFNAUT_LEAN_THREADS=2` before
+loading an engine. This is the pool control read by `web_render_shim.c` in both
+verified libraries. `LEAN_NUM_THREADS` and `LEAN_STACK_SIZE_KB` are Lean compiler
+settings; they do not configure this loaded library's native pool or stack.
+Receipts record the relevant environment, memory counters and whole-process
+`Threads` count, which may also include non-Lean threads.
 The current pre-change run is correctness/eligibility only. Five actual
 alternating old/new timing pairs run after the candidate library exists; five
 early baseline runs are not described later as interleaved observations.
@@ -238,8 +244,22 @@ rows unattempted. Its receipt is retained. All seven phone 2× rows then passed
 in a fresh process under the same cap. Thus all 122 distinct planned rows are
 covered across those two receipts; this is explicitly not a fresh successful
 single-process 122-row run. The per-workload/scale coordinator was added after
-that result. Its subprocess orchestration is source-checked here and awaits
-the next authorized execution; the checks and tolerances are unchanged.
+that result. The first candidate quick run passed 15/15 pairs. Its full isolated
+run passed 97 of 99 attempted pairs out of 122 planned: mixed HTML/SVG 2× failed
+at the initial CPU comparison and standalone SVG 2× at the repeated comparison,
+both unable to allocate a 14.6 MiB NumPy array. All 12 eligibility renders and
+both unsupported-source controls completed. Peak resident memory was below
+392 MiB while virtual memory reached the unchanged 8 GiB limit. Both failed
+workers and all unattempted rows remain in the receipt.
+
+Those earlier attempts set the two Lean compiler environment variables but
+omitted `FOAFNAUT_LEAN_THREADS`; the identical native shim therefore selected
+its default pool of six workers on this host. The corrected protocol explicitly
+sets the native pool to two, records the environment and actual process thread
+count, and reruns the complete baseline and candidate matrices before timing.
+The address-space limit, fixtures, picture tolerance, metadata checks, startup
+plans and sample counts are unchanged. The earlier observations are retained;
+they are not presented as runs under the corrected two-worker protocol.
 
 The durable raw baseline observations and failure history are in
 `docs/20261205-browser-compositor-baseline.json`. They are correctness evidence,

@@ -1,10 +1,13 @@
 # Browser page/chrome compositor: bounded implementation plan
 
 5 December 2026. Statements and design recorded before implementation on the native reconciliation
-branch at `9224b04bb721bdd6e2a7b0dbdac67e845c44ac41`. The Lean focused checks,
-ordinary Rust tests and Android compiler checks now pass. The linked engine,
-browser picture/measurement gates and Apple SDK checks remain in progress.
-Results below identify their source digests.
+branch at `9224b04bb721bdd6e2a7b0dbdac67e845c44ac41`. The implementation at
+`249f90d0fad4123609d9a3a1367f6c06543a7ec6` now has a matching 20-root engine
+build, 87 passing browser runtime tests and passing native platform compiler
+checks. The [validation record](../20261205-browser-compositor-validation.md)
+contains the complete CPU comparison and paired-measurement results, resource
+failures and their corrections. Results identify their exact source digests;
+installed application and GPU presentation evidence remain separate.
 Item: <https://github.com/danbri/factoidal-core/issues/1383>; this advances the
 incremental/full equivalence area of
 [the existing theorem pipeline](https://github.com/danbri/factoidal-core/issues/513).
@@ -395,9 +398,15 @@ The source changes do not establish installed browser acceptance.
 ## Evidence status
 
 The preceding shared-loading and AX checkpoints pass their recorded tests and
-native compiler checks. This browser-layer integration has passed its focused
-Lean and ordinary Rust checks; the complete linked-engine/picture/native-host
-gates are still pending. No speedup is claimed.
+native compiler checks. This integration's matching engine at `249f90d0` also
+passes all 20 lab roots and the 87-case browser runtime suite. Its exact-source
+native compiler workflow passes on Linux, macOS and both Apple mobile targets,
+including Android compilation of the shared crates. The
+[validation worknote](../20261205-browser-compositor-validation.md) and
+[source/build/runtime receipt](../20261205-browser-compositor-validation.json)
+supersede the pending gates recorded during implementation. CPU pictures and
+call measurements retain their separate scope; neither establishes device
+presentation or the reported 55 Hz.
 
 ### Focused Lean preflight
 
@@ -419,8 +428,10 @@ matched the successful module phase.
 
 The build script now includes 20 test roots, including `WebBrowserLayersTests`.
 That full root list and the unchanged hygiene counts are recorded as
-**expectations**, not as executed results of the focused check. The clean
-engine build must run them before browser acceptance tests use its library.
+**expectations**, not as executed results of the focused check. The subsequent
+clean `249f90d0` engine build ran all 20 roots and both unchanged hygiene gates
+before its library was used for browser acceptance tests. The full build and
+the focused preflight are retained as distinct receipts.
 
 ### Baseline eligibility findings
 
@@ -467,9 +478,14 @@ capture results.
 The tracked [harness contract](../../tools/ios/browser-compositor-contract.md)
 keeps the five workloads separate. The coordinator now isolates each workload
 and scale in a subprocess for both correctness and measurement, retaining the
-same memory cap and complete denominator. Five alternating before/after run
-pairs are planned, with 660 render calls per engine per logical run, for 6,600
-calls. No early baseline timing series was performed.
+same memory cap and complete denominator. The corrected protocol explicitly
+sets the native pool through `FOAFNAUT_LEAN_THREADS=2`; the earlier compiler
+environment variables did not size that pool. Fresh complete baseline and
+candidate comparisons precede the five alternating before/after run pairs,
+with 660 render calls per engine per logical run, for 6,600 calls. The
+[validation record](../20261205-browser-compositor-validation.md) retains the
+failed candidate allocation attempts and the corrected results. No early
+baseline timing series is represented as interleaved measurement.
 
 ### Native presentation boundary
 
@@ -478,8 +494,10 @@ calls. No early baseline timing series was performed.
 all three formatting and all-target Clippy checks passing. The core and
 renderer also pass compilation for `aarch64-linux-android`, with Vulkan enabled
 for the renderer. The 10 ignored renderer tests and 92 ignored desktop tests
-are not included in those pass counts. New matching-engine fixtures are
-compiled but await the new library.
+are not included in those pass counts. The new matching-engine fixtures now
+pass within the fresh 87/87 browser suite at `249f90d0`. Its browser composition
+case makes 68 plain/composite comparisons, including 26 mixed SVG composites;
+the refusal fixture exercises actual packets and the production retry boundary.
 
 The desktop retry fixture calls the same closure boundary used by production.
 It decodes actual engine packets, deliberately refuses the first one, and
@@ -502,9 +520,9 @@ and window notifications invalidate the shown-picture receipt on the existing
 main runloop without resetting the document or animation clock. The weak
 notification observer is removed in `dealloc`.
 
-These callback paths have source review and require the two SDK compiler
-checks. There is no actual `BubblePopView` callback-execution harness in this
-checkout, so detach/attach, foreground and drawable recovery on a device remain
+These callback paths have source review and passing checks against both Apple
+mobile SDKs at `249f90d0`. There is no actual `BubblePopView` callback-execution
+harness in this checkout, so detach/attach, foreground and drawable recovery on a device remain
 explicit acceptance gaps. No duplicate lifecycle model is used as a runtime
 substitute.
 
@@ -512,13 +530,20 @@ substitute.
 records **93/93 collector checks** and a working closure of **50 required files
 plus one optional file**. The new common request and frame modules are included;
 no desktop source is needed by that closure. All four consumer lockfiles are
-unchanged from the base. The published commit must still be checked against
-those 51 recorded blobs. This establishes source packaging, not app linkage
-or installed browser parity.
+unchanged from the base. All 51 published blobs at `249f90d0` now match the
+reviewed working closure; the exact check and successful compiler jobs are
+retained in the [validation receipt](../20261205-browser-compositor-validation.json).
+This establishes source packaging, not app linkage or installed browser parity.
 
 ## Next boundary for HTML content
 
-Source review identifies a concrete next slice: retain an ordinary HTML block's
+The immediate browser migration priority is consumption of the common loaded-page
+controller by the existing mobile surface, followed by complete URL/resource
+loading. The [validation worknote](../20261205-browser-compositor-validation.md)
+records that ordering and its concrete startup/input seams. The following
+rendering extension remains a separate proposal.
+
+Source review identifies a concrete HTML rendering slice: retain an ordinary HTML block's
 layout fragment and apply a sampled transform to its paint **and geometry**.
 This is a proposal, not functionality of the current candidate. Text, borders,
 backgrounds and ordinary HTML links would then be eligible content within one
