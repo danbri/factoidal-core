@@ -19,9 +19,14 @@ receipts.
 Follow-up on 5 December 2026: the branch now implements a Lean-admitted,
 lazy default-input session and preserves the triggering native event.
 See [the implementation and current verification record](20261205-native-default-input-session.md).
-The audit below records the pre-repair source findings. This focused repair
-does not yet complete CSS-only startup, general script-disabled documents,
-or the installed acceptance register.
+The audit below records the pre-repair source findings. The subsequent shared
+controller and late-image layout repair have engine-level regression results.
+The combined source also implements
+[CSS-only startup after final resource loading](20261205-native-css-runtime.md)
+and [binary layout sections for browser frames](20261205-native-browser-layout-sections.md);
+their matching-engine checks are pending at this checkpoint. General
+script-disabled documents and the installed acceptance register remain open.
+These follow-ups do not rewrite the historical findings or close any row below.
 
 ## Session startup is the next substantive missing behaviour
 

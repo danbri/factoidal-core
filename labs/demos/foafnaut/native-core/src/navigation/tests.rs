@@ -1,0 +1,306 @@
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+use super::*;
+
+#[derive(Clone)]
+struct Grant {
+    url: &'static str,
+    identity: Rc<()>,
+}
+
+impl FileGrant for Grant {
+    fn url(&self) -> &str {
+        self.url
+    }
+}
+
+struct TestHost;
+
+impl Host for TestHost {
+    const PLATFORM: &'static str = "other";
+    const STORAGE_ROOT_FORM: bool = false;
+
+    fn field_key(_: &Event) -> Option<(i32, i32)> {
+        None
+    }
+
+    fn command_key(_: &Event) -> Option<CommandKey> {
+        None
+    }
+}
+
+struct CapableHost;
+
+impl Host for CapableHost {
+    const PLATFORM: &'static str = "mac";
+    const STORAGE_ROOT_FORM: bool = false;
+    const NATIVE_CONSOLE: bool = true;
+    const NATIVE_PROFILE: bool = true;
+    const NATIVE_OUTSIDE: bool = true;
+
+    fn field_key(_: &Event) -> Option<(i32, i32)> {
+        None
+    }
+
+    fn command_key(event: &Event) -> Option<CommandKey> {
+        match event.kind {
+            5 => Some(CommandKey::Native {
+                key: event.a,
+                modifiers: event.b,
+            }),
+            16 => Some(CommandKey::Named {
+                key: "l",
+                modifier: "Shift+Control".to_owned(),
+            }),
+            _ => None,
+        }
+    }
+}
+
+struct Replies {
+    pending: VecDeque<Value>,
+    requests: Vec<Value>,
+}
+
+impl Replies {
+    fn new(replies: impl IntoIterator<Item = Value>) -> Self {
+        Self {
+            pending: replies.into_iter().collect(),
+            requests: Vec::new(),
+        }
+    }
+
+    fn done(&self) {
+        assert!(self.pending.is_empty(), "unused engine reply");
+    }
+}
+
+impl EngineQuery for Replies {
+    fn call(&mut self, html: &str, request: &Value, size: [u32; 2]) -> Result<Value> {
+        assert_eq!(html, "");
+        assert_eq!(size, [1, 1]);
+        self.requests.push(request.clone());
+        self.pending
+            .pop_front()
+            .ok_or_else(|| "unexpected engine call".into())
+    }
+}
+
+fn history(url: &str, entries: &[&str], index: usize) -> Value {
+    json!({
+        "history":{"entries":entries,"index":index},
+        "url":url,"canBack":index > 0,"canForward":index + 1 < entries.len()
+    })
+}
+
+#[test]
+fn shell_routes_and_startup_report_only_the_hosts_available_services() -> Result<()> {
+    fn trace<H: Host>(enabled: bool) -> Result<()> {
+        const START: &str = "https://example.test/";
+        const NEXT: &str = "https://example.test/next";
+        let mut replies = Replies::new([
+            history(START, &[START], 0),
+            json!({"focus":"page"}),
+            json!({"route":"navigate","url":NEXT}),
+            json!({"route":"navigate","url":START}),
+        ]);
+        let browser = Browser::<Grant, H>::open(&mut replies, START, Some(1))?;
+        assert_eq!(browser.shell().unwrap()["nativeConsole"], enabled);
+        assert!(matches!(
+            browser.follow_link(&mut replies, START, START, &json!(NEXT), None)?,
+            Some(LinkAction::Navigate(_))
+        ));
+        assert_eq!(startup_web_address::<H>(&mut replies, START)?, START);
+        for request in &replies.requests[2..] {
+            assert_eq!(request["op"], "shellRoute");
+            assert_eq!(request["nativeProfile"], enabled);
+            assert_eq!(request["nativeOutside"], enabled);
+            assert_eq!(request["files"], false);
+        }
+        assert_eq!(replies.requests[2]["href"], NEXT);
+        assert_eq!(replies.requests[3]["address"], START);
+        replies.done();
+        Ok(())
+    }
+
+    trace::<TestHost>(false)?;
+    trace::<CapableHost>(true)
+}
+
+#[test]
+fn native_and_named_key_facts_keep_their_original_request_fields() -> Result<()> {
+    let mut replies = Replies::new([json!({"command":17}), json!({"command":19})]);
+    let native = Event {
+        kind: 5,
+        a: 37,
+        b: 1 << 20,
+        ..Event::default()
+    };
+    assert_eq!(command_for::<CapableHost>(&mut replies, &native)?, Some(17));
+    let named = Event {
+        kind: 16,
+        a: 108,
+        ..Event::default()
+    };
+    assert_eq!(command_for::<CapableHost>(&mut replies, &named)?, Some(19));
+    assert_eq!(
+        replies.requests,
+        [
+            json!({"op":"pageKey","key":37,"modifiers":1 << 20}),
+            json!({"op":"keyCommand","platform":"mac","modifier":"Shift+Control","key":"l"}),
+        ]
+    );
+
+    // A native menu command already carries the engine's command number and
+    // therefore must not be queried or remapped through either key ABI.
+    let menu = Event {
+        kind: 10,
+        a: 23,
+        ..native
+    };
+    assert_eq!(command_for::<CapableHost>(&mut replies, &menu)?, Some(23));
+    assert_eq!(command_for::<TestHost>(&mut replies, &native)?, None);
+    assert_eq!(replies.requests.len(), 2);
+    replies.done();
+    Ok(())
+}
+
+#[test]
+fn selected_grant_is_retained_by_identity_only_for_its_history() -> Result<()> {
+    const START: &str = "https://example.test/";
+    const FILE: &str = "file:///picked/page.html";
+    let identity = Rc::new(());
+    let grant = Grant {
+        url: FILE,
+        identity: identity.clone(),
+    };
+    let route = json!({"route":"navigate","url":FILE});
+    let file_history = history(FILE, &[START, FILE], 1);
+    let mut replies = Replies::new([
+        history(START, &[START], 0),
+        route.clone(),
+        file_history.clone(),
+    ]);
+    let mut browser = Browser::<Grant, TestHost>::open(&mut replies, START, None)?;
+    let destination = browser.selected_file(&mut replies, START, grant)?;
+    assert!(Rc::ptr_eq(
+        &destination.local_file.as_ref().unwrap().identity,
+        &identity
+    ));
+    assert_eq!(replies.requests[1]["files"], true);
+    browser.committed(&mut replies, FILE, destination)?;
+
+    // A page/address route with the same URL does not recover the picker's grant.
+    let addressed = route_destination::<Grant>(&route).ok_or("missing test destination")?;
+    assert!(addressed.local_file.is_none());
+    assert!(browser.history_file(&addressed).is_none());
+
+    let mut reload = file_history;
+    reload["action"] = json!("reload");
+    let reload = history_destination::<Grant>(reload)?.ok_or("missing reload")?;
+    let retained = browser
+        .history_file(&reload)
+        .ok_or("missing retained grant")?;
+    assert!(Rc::ptr_eq(&retained.identity, &identity));
+
+    // When the engine's committed history no longer contains the URL, its grant
+    // must leave the controller too. A later matching string cannot restore it.
+    let mut pruned = history(START, &[START], 0);
+    pruned["action"] = json!("back");
+    let pruned = history_destination::<Grant>(pruned)?.ok_or("missing back destination")?;
+    browser.committed(&mut replies, START, pruned)?;
+    assert!(browser.history_file(&reload).is_none());
+    replies.done();
+    Ok(())
+}
+
+#[test]
+fn a_reply_for_another_url_cannot_acquire_the_selected_grant() -> Result<()> {
+    const START: &str = "https://example.test/";
+    let mut replies = Replies::new([
+        history(START, &[START], 0),
+        json!({"route":"navigate","url":"file:///another.html"}),
+    ]);
+    let browser = Browser::<Grant, TestHost>::open(&mut replies, START, None)?;
+    let grant = Grant {
+        url: "file:///picked.html",
+        identity: Rc::new(()),
+    };
+    assert!(browser.selected_file(&mut replies, START, grant).is_err());
+    assert!(browser.local_files.is_empty());
+    replies.done();
+    Ok(())
+}
+
+#[test]
+fn link_release_keeps_the_original_press_owner_across_session_changes() -> Result<()> {
+    const START: &str = "https://example.test/";
+    const NEXT: &str = "https://example.test/next";
+    for (down_scripted, up_scripted) in [(false, true), (true, true), (true, false)] {
+        let page_owns_press = down_scripted && up_scripted;
+        let target = json!({"href":NEXT,"sourceNode":7});
+        let mut answers = vec![
+            history(START, &[START], 0),
+            target.clone(),
+            json!({"action":"click"}),
+        ];
+        if !page_owns_press {
+            answers.push(target);
+        }
+        answers.push(json!({"gesture":"follow"}));
+        if !page_owns_press {
+            answers.push(json!({"route":"navigate","url":NEXT}));
+        }
+        let mut replies = Replies::new(answers);
+        let mut browser = Browser::<Grant, TestHost>::open(&mut replies, START, None)?;
+        browser.shown(41, [320, 480]);
+        let down = Event {
+            kind: 2,
+            a: 10,
+            b: 20,
+            flags: 1 << 8,
+            ..Event::default()
+        };
+        let up = Event { kind: 4, ..down };
+        assert!(
+            browser
+                .input(&mut replies, START, START, &down, down_scripted, None)?
+                .is_none()
+        );
+        let action = browser.input(&mut replies, START, START, &up, up_scripted, None)?;
+        match (page_owns_press, action) {
+            (true, Some(LinkAction::PageClick(click))) => assert_eq!(click.source_node, 7),
+            (false, Some(LinkAction::Navigate(destination))) => {
+                assert_eq!(destination.url, NEXT);
+                assert_eq!(destination.initiator, START);
+            }
+            _ => panic!("release changed ownership of the original press"),
+        }
+        let operations: Vec<_> = replies
+            .requests
+            .iter()
+            .map(|request| request["op"].as_str().unwrap())
+            .collect();
+        if page_owns_press {
+            assert_eq!(
+                operations,
+                ["historyPush", "nativeLinkHit", "pointerUp", "linkGesture"]
+            );
+        } else {
+            assert_eq!(
+                operations,
+                [
+                    "historyPush",
+                    "nativeLinkHit",
+                    "pointerUp",
+                    "nativeLinkHit",
+                    "linkGesture",
+                    "shellRoute"
+                ]
+            );
+        }
+        replies.done();
+    }
+    Ok(())
+}

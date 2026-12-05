@@ -81,12 +81,7 @@ struct Transfer {
     done: Value,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FormPost {
-    body_base64: String,
-    body_type: String,
-}
+pub use bubblepop_native_core::navigation::FormPost;
 
 pub struct NavigationRequest<'a> {
     pub url: &'a str,
@@ -108,8 +103,8 @@ impl<'a> NavigationRequest<'a> {
             "url":self.url,"method":"GET","initiator":self.initiator});
         if let Some(post) = self.post {
             start["method"] = json!("POST");
-            start["bodyBase64"] = json!(post.body_base64);
-            start["bodyType"] = json!(post.body_type);
+            start["bodyBase64"] = json!(post.body_base64());
+            start["bodyType"] = json!(post.body_type());
         }
         start
     }
@@ -913,10 +908,10 @@ mod tests {
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let engine = crate::engine::Engine::open(Path::new(&library))?;
         let mut session = engine.session()?;
-        let post = FormPost {
-            body_base64: STANDARD.encode(b"q=a+%26+b"),
-            body_type: "application/x-www-form-urlencoded".to_owned(),
-        };
+        let post: FormPost = serde_json::from_value(json!({
+            "bodyBase64": STANDARD.encode(b"q=a+%26+b"),
+            "bodyType": "application/x-www-form-urlencoded",
+        }))?;
         let url = format!("http://{address}/submit");
         assert!(session.http1_stream().is_ok());
         let Navigation::Page(result) = pollster::block_on(navigation(

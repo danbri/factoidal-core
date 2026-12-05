@@ -77,11 +77,12 @@ The compiler reported these axiom sets:
 | `WebConsole.downloadEntry_severity` | `propext`, `Classical.choice`, `Quot.sound` |
 
 The new lookup work is bounded by the retained state and admitted diagnostics
-at the reducer; no-diagnostic turns bypass it. Before/after browser timings,
-complete engine builds and installed macOS, iPhone and iPad checks have not run
-for this slice. No performance improvement or complete Console acceptance is
-claimed. Compiler/runtime, JSON transport and the host's per-document state
-ownership remain outside these proofs.
+at the reducer; no-diagnostic turns bypass it. The complete branch engine and
+headless transport regression subsequently passed, as recorded below.
+Before/after browser timings and installed macOS, iPhone and iPad checks have
+not run for this slice. No performance improvement or complete Console
+acceptance is claimed. Compiler/runtime, JSON transport and the host's
+per-document state ownership remain outside these proofs.
 
 The two new theorems establish output length and the no-input identity, not
 a general proof of key uniqueness or first-occurrence order. Those behaviours
@@ -93,11 +94,45 @@ before acceptance item 10 can be closed.
 ## Follow-up transport regression
 
 The branch also adds a real-engine regression in
-`native-desktop/src/console.rs`. It drives the production `Console::record`
+[`native-desktop/src/console.rs`](../labs/demos/foafnaut/native-desktop/src/console.rs).
+It drives the production `Console::record`
 and `Console::show` adapters with two independent document states. It checks
 repeat System suppression, repeated page logs and errors, the default
 severity, absent optional location, generated per-tab Console source, and
-state retained across close/reopen. The Rust test compiles and passes Clippy;
-its execution requires the complete branch engine and is pending at this
-source checkpoint. It does not open a native window or replace visible
-two-tab acceptance on the target platforms.
+state retained across close/reopen. It does not open a native window or
+replace visible two-tab acceptance on the target platforms.
+
+The complete engine build for clean commit
+`e7f83b8b58415bdee803258e8b1551306af577b0` passed all 62 lab modules, both
+hygiene ratchets and all 17 lab guard files. Its source witness, generated C,
+library and 38 adjacent font assets were verified. The library used here has
+SHA-256 `8c591649116033c7a87a7fab7536fcd1b95589ca926fdb52c9a8c17b0f0229a4`.
+
+The first integrated run exposed a test-contract mistake: the test sent
+`action:"close"`. `WebConsole.answer` supports native `record`, `download`,
+`toggle` and `open` actions; an unknown action takes the historical direct
+page-rendering path and therefore returns no native state. The browser's
+actual menu/toolbar closes an open Console through `toggle`. The harness was
+corrected to use that same action, retaining its assertions that the view
+closes, all five entries remain stored, and reopening restores the view.
+Neither the Lean reducer nor the production Rust adapter changed.
+
+The corrected focused test passed: **1 passed, 0 failed** in 0.07 seconds.
+The complete Cargo invocation, including incremental compilation, took
+4.812 seconds. Its two repeated input batches produced one System diagnostic
+and four separate page log/error events; a second document retained only its
+own entry and generated source. These are headless test-suite observations,
+not individual operation latency measurements or visible platform acceptance.
+
+Run from `labs/demos/foafnaut/native-desktop` with the matching library:
+
+```sh
+FOAFNAUT_TEST_ENGINE=/absolute/path/to/libweb-render.so \
+  cargo test --locked --offline \
+    console::tests::console_deduplicates_system_diagnostics_and_retains_per_tab_page_logs \
+    -- --ignored --test-threads=1
+```
+
+The focused run sent only `consolePage` operations. It remained valid against
+the e7f83b8 engine while unrelated CSS-runtime startup changes were being
+prepared in the Rust checkout; its Console Lean source was unchanged.

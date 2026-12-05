@@ -148,7 +148,7 @@ fn start_document(
         .as_bool()
         .ok_or("the engine returned no script decision")?
     {
-        return Ok(None);
+        return start_document_runtime_session(page, document, viewport);
     }
     if plan["engine"] != "bubblepop" {
         return Err(format!("unexpected fresh page-script setting: {plan}").into());
@@ -169,9 +169,33 @@ fn start_default_input_session(
             "event":event, "presentedLink":presented_link}),
         viewport.size,
     )?;
+    start_input_only_plan(page, document, &plan, viewport)
+}
+
+/// Ask only after the ordinary plan declined to create a session. The document
+/// carries its loaded linked/imported CSS and the current page viewport.
+fn start_document_runtime_session(
+    page: &mut Session<'_>,
+    document: &Document,
+    viewport: Viewport,
+) -> Result<Option<Value>, Box<dyn Error>> {
+    let mut request = json!({"op":"documentRuntimePlan", "url":document.url});
+    viewport.apply_scale(&mut request);
+    let plan = document.request(page, &request, viewport.size)?;
+    start_input_only_plan(page, document, &plan, viewport)
+}
+
+/// Validate the engine's session/author-script distinction, then execute its
+/// chosen built-in startup through the existing complete document path.
+fn start_input_only_plan(
+    page: &mut Session<'_>,
+    document: &Document,
+    plan: &Value,
+    viewport: Viewport,
+) -> Result<Option<Value>, Box<dyn Error>> {
     if !plan["startSession"]
         .as_bool()
-        .ok_or("the engine returned no default-input decision")?
+        .ok_or("the engine returned no default session decision")?
     {
         return Ok(None);
     }
@@ -861,7 +885,7 @@ fn binary_frame_with_shell(
     details: FrameDetails<'_>,
 ) -> Result<(Value, Scene), Box<dyn Error>> {
     let link_frame = details.link_frame;
-    let request = frame_request(
+    let mut request = frame_request(
         page,
         document,
         commands,
@@ -870,6 +894,7 @@ fn binary_frame_with_shell(
         wheel_motion,
         details,
     )?;
+    request["layoutSections"] = json!(true);
     let (answer, scene) = document.frame(page, &request, viewport.size)?;
     if scene.data.is_empty() {
         return Err("native engine returned no scene data".into());
@@ -1834,8 +1859,90 @@ impl<'a> Tab<'a> {
             if let Some(updated) = resize.get("commands") {
                 self.commands = updated.clone();
             }
+        } else {
+            // A media query can introduce the first CSS animation after a real
+            // viewport change. Lean decides again using the loaded resources.
+            let page_size = self.browser.as_ref().map_or(Ok(viewport.size), |browser| {
+                browser.page_size(&mut self.page, viewport.size)
+            })?;
+            if let Some(turn) = start_document_runtime_session(
+                &mut self.page,
+                &self.document,
+                Viewport {
+                    size: page_size,
+                    ..viewport
+                },
+            )? {
+                title_changed = update_script_title(&mut self.title, &turn);
+                if self
+                    .browser
+                    .as_ref()
+                    .is_some_and(|browser| browser.chrome.is_some())
+                {
+                    self.console.record(
+                        engine,
+                        &mut self.page,
+                        console::Context {
+                            url: &self.document.url,
+                            title: &self.title,
+                        },
+                        &turn,
+                    )?;
+                }
+                (self.scripting, self.commands) =
+                    page_scripting(Some(turn), &self.document.url, self.document.remote)?;
+            }
         }
         self.viewport = viewport;
+        Ok(title_changed)
+    }
+
+    /// An image may complete after a lazy input session has retained its layout.
+    /// Install the current owning document's resources before its next input read.
+    /// This is a resource update, so it does not dispatch a window resize event.
+    fn refresh_document_layout(&mut self, engine: &'a Engine) -> Result<bool, Box<dyn Error>> {
+        let Some((session, wake)) = &mut self.scripting else {
+            return Ok(false);
+        };
+        let page_size = self
+            .browser
+            .as_ref()
+            .map_or(Ok(self.viewport.size), |browser| {
+                browser.page_size(&mut self.page, self.viewport.size)
+            })?;
+        let viewport = Viewport {
+            size: page_size,
+            ..self.viewport
+        };
+        // Supply no extra host elapsed time for this resource update. Due work
+        // may still run; observe its returned clock below. Regular presentation
+        // continues to map elapsed time from the monotonic host clock.
+        let mut request = wake.presentation.request(session, wake.presentation.clock);
+        viewport.apply_script_layout(&self.document, &mut request);
+        let turn = self.page.call("", &request, page_size)?;
+        let turn = finish_document_turn(&mut self.page, turn, page_size, self.document.remote)?;
+        wake.observe(&turn)?;
+        wake.presentation.presented();
+        let title_changed = update_script_title(&mut self.title, &turn);
+        report_page_errors(&self.document.url, &turn);
+        if self
+            .browser
+            .as_ref()
+            .is_some_and(|browser| browser.chrome.is_some())
+        {
+            self.console.record(
+                engine,
+                &mut self.page,
+                console::Context {
+                    url: &self.document.url,
+                    title: &self.title,
+                },
+                &turn,
+            )?;
+        }
+        if let Some(updated) = turn.get("commands") {
+            self.commands = updated.clone();
+        }
         Ok(title_changed)
     }
 
@@ -2213,6 +2320,12 @@ fn show_document<'a>(
                 );
                 if !more {
                     tab.late_images = None;
+                }
+                if changed && tab.refresh_document_layout(engine)? {
+                    dirty = true;
+                    if image_tab == active {
+                        window.set_title(&tab.title);
+                    }
                 }
                 dirty |= image_tab == active && changed;
                 background_network |= more || image_batches > 1;

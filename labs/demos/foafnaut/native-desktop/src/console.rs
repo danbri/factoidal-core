@@ -193,7 +193,9 @@ mod tests {
         assert!(other_source.contains("second tab only"));
         assert!(!other_source.contains("unsupported paint"));
 
-        console.show(&engine, &mut page, context, "close")?;
+        // The native menu/toolbar closes the open Console with Lean's toggle
+        // action; "close" is not part of the native state-reducer contract.
+        console.show(&engine, &mut page, context, "toggle")?;
         assert!(console.view.is_none());
         assert_eq!(console.state["entries"].as_array().map(Vec::len), Some(5));
         console.show(&engine, &mut page, context, "open")?;

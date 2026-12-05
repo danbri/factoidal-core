@@ -15,6 +15,17 @@ worknote, kept as the record of a decision or a measurement),
 
 | Date | Note | Commit | Status |
 | --- | --- | --- | --- |
+| 2026-12-05 | [Native UI reconciliation design](designissues/2026-12-05-native-ui-reconciliation.md) | 937d36eca18b | current — common Lean/Rust browser, historical Deno UX and platform acceptance order |
+| 2026-12-05 | [Common native browser core](20261205-native-browser-core.md) | 73f4e931e7b1 | current — shared controller, renderer, input, resource and frame contracts with exact-source build evidence |
+| 2026-12-05 | [First-frame input](20261205-native-first-frame-input.md) | 73f4e931e7b1 | current — Lean admission and retained original events; installed replay remains separate |
+| 2026-12-05 | [Console diagnostics](20261205-native-console-diagnostics.md) | 73f4e931e7b1 | current — Lean deduplication and real-engine per-tab transport checks |
+| 2026-12-05 | [Frame number parity](20261205-native-frame-number-parity.md) | 73f4e931e7b1 | record — binary32/JSON conversion finding and exact scene-word comparisons |
+| 2026-12-05 | [Native UX source audit](20261205-native-ux-coverage-audit.md) | 73f4e931e7b1 | current — all 44 open acceptance items mapped to source; follow-ups retain historical findings |
+| 2026-12-05 | [Float16 proof blocks](20261205-float16-proof-blocks.md) | c038a8a0a609 | record — unchanged exhaustive theorem, bounded kernel checks and ordinary Lake build receipt |
+| 2026-12-05 | [Default-input sessions](20261205-native-default-input-session.md) | e7f83b8b5841 | current — actual-source admission, first-event replay and seven matching-engine regressions |
+| 2026-12-05 | [Late-image session layout](20261205-native-late-image-layout.md) | this commit | current — live-session resource refresh with two scale/geometry regressions |
+| 2026-12-05 | [CSS runtime startup](20261205-native-css-runtime.md) | this commit | current — final-resource Lean admission and native startup; source proofs and linked-engine checks distinguished |
+| 2026-12-05 | [Browser binary layout sections](20261205-native-browser-layout-sections.md) | this commit | current — shell translation, cache boundary, strict differential and measurement contracts |
 | 2026-11-27 | [Beacon state transition (Fulu)](designissues/2026-11-27-beacon-state-transition.md) | [issue 725](https://github.com/danbri/factoidal-core/issues/725) | current — independent slot, epoch and block processing checked against the official vectors; pins, limits, what is proved and what is tested |
 | 2026-11-25 | [Execution integration candidate](20261125-evm-main-integration.md) | issue 1085 | candidate — source identity and ancestry audit, fresh build and proof gates pending |
 | 2026-11-25 | [Ethereum witness admission](20261125-evm-witness-admission.md) | [issue 1043](https://github.com/danbri/factoidal-core/issues/1043) | current — independent RLP/trie admission, actual ordered execution and source-bound evidence |

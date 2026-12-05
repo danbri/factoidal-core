@@ -8,9 +8,13 @@
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+pub mod context_menu;
 pub mod frame_packet;
 pub mod input;
+pub mod navigation;
 pub mod presentation;
+pub mod query;
+pub mod selection;
 pub mod session;
 
 pub use session::{FrameAnswer, Session, SessionApi, TextAnswer};

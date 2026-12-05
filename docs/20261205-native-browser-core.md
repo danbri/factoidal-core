@@ -15,7 +15,7 @@ and rendering improvements; its measurements are not browser acceptance.
 | Component | Responsibility | Consumers |
 | --- | --- | --- |
 | Existing Lean `WebDocument`, `WebShell`, `WebGesture`, `WebConsole`, `WebScripts` and imported browser modules | Document semantics, UI, navigation decisions, hit regions, animation eligibility, resource policy and scheduling receipts | Every host through the same engine ABI |
-| `labs/demos/foafnaut/native-core` | Owned C engine sessions/replies, binary frame transport, first-frame input transport, monotonic presentation clock and retained animation receipts | Desktop and UIKit; no window, network, GPU backend or dynamic loader dependency |
+| `labs/demos/foafnaut/native-core` | Owned engine sessions/replies, binary frames, browser chrome/history/tab/link transport, selection/context-menu transport, first-frame input and presentation receipts | Desktop uses the shared browser controller; desktop and UIKit use the shared session/renderer foundation. No window, network, GPU backend or dynamic loader dependency |
 | `labs/demos/foafnaut/native-renderer` | The existing GPU executor, compositor, texture cache, shader and device-plan execution | Desktop and UIKit, via explicit backend features |
 | `native-desktop` | Current desktop browser orchestration, dynamic linkage and desktop I/O adapters | Linux and macOS |
 | `tools/ios/view-host` and UIKit adapter | Static linkage, native view/surface, touch, lifecycle and device effects | Existing iPhone/iPad host |
@@ -26,9 +26,9 @@ UIKit no longer imports `gpu.rs` and `layers.rs` from inside the desktop
 application through `#[path]`. The renderer's Metal, Vulkan, GLES and DX12
 features are opt-in; a backend feature alone is not a finished platform port.
 
-Desktop navigation/tab orchestration and platform effects still have further
-extraction work. The common Lean UI already exists, but the host-specific
-integration and installed acceptance must be checked separately.
+The browser controller is shared; document loading, tab application and platform
+effects still have further extraction work. The common Lean UI already exists,
+but each host adapter and installed acceptance must be checked separately.
 
 ## Divergences addressed in this revision
 
@@ -106,21 +106,120 @@ Proof statements, source provenance, checks and their limits are in
 [the input record](20261205-native-first-frame-input.md) and
 [the Console record](20261205-native-console-diagnostics.md).
 
+### A shared navigation controller, with explicit host capabilities
+
+`native-core::navigation::Browser` now carries the existing native address,
+history, tab routing, pending-navigation generation, presented link-frame,
+selection and press-ownership transport. Context-menu and selection replies
+move with it. Desktop uses the shared implementation through a small adapter;
+its AppKit/SDL key translation and OS effects stay in that adapter. The same
+controller accepts the statically linked core `Session` used by UIKit.
+
+`EngineQuery` abstracts the existing operation transport. `Host` supplies
+platform key facts and supported native effects; Lean still chooses the
+commands and routes. Unsupported hosts do not automatically advertise desktop
+Console, profile or external-application capabilities. Desktop explicitly
+retains those capabilities. A host's selected-file permission is an opaque
+`FileGrant`: the controller can retain an existing grant through the engine's
+history, but cannot construct one from a matching path or URL string.
+
+This extraction preserves the existing requests and controller behaviour.
+It does not yet connect the UIKit view or an Android activity to every returned
+effect. Their touch/IME, surface, lifecycle, clipboard, file picker and
+navigation loaders must call this controller, rather than acquire their own
+copies of its state machine. iOS point coordinates must be converted at the
+adapter boundary to the presented frame's device-coordinate convention.
+
+### Late resources refresh the owning session's layout
+
+A scriptless editor can create its input session before deferred images have
+finished loading. Image completion previously changed the rendered document
+without updating the session's retained `heldImages` layout request. A later
+geometry read could therefore disagree with the page on screen.
+
+After an image batch changes its owning document, `Tab::refresh_document_layout`
+sends a presentation turn with no additional host elapsed time, the current
+document resources and page viewport scale. Lean's existing `takeLayout` invalidation drops stale
+layout reads. The ordinary completed-turn path retains commands, wake and
+animation receipts, title and Console output. The host does not manufacture a
+resize event or supply extra elapsed time for a resource update. Already-due
+work may still advance the engine's clock, which the host observes in the
+returned receipt. The regular presentation path continues to supply monotonic
+elapsed time.
+
+The refresh runs only for changed batches with an existing session. It does
+not add work to idle frames or create a session for a static page. It constructs
+the request at completion, so a previously queued value cannot restore an old
+scale after a real resize. The existing session/generation ownership guard
+still rejects delivery to another tab or replacement document. The shown
+animation snapshot continues to change only after successful GPU presentation.
+
+The matching-engine regression and its exact geometry comparison are recorded
+in [the late-image worknote](20261205-native-late-image-layout.md).
+
+### Scriptless CSS animation uses the same engine runtime
+
+The combined source adds `documentRuntimePlan`, a Lean operation that asks the
+existing CSS animation implementation whether the loaded document has an initial
+animation. The host calls it after the ordinary script/form startup plan declines,
+using the final linked/imported stylesheets and the current page viewport. A
+positive answer starts the existing built-in input-only session. No author script
+count is fabricated, and Rust does not parse or classify CSS.
+
+The initial-animation test distinguishes actual animations from declarations
+that create none: static pages, `animation:none`, unknown names, unmatched
+selectors and initial transition-only rules keep no session. Paused, delayed or
+fill effects may still need state. A real resize can introduce the first animation
+through a media query, so session-free tabs reconsider the same Lean decision at
+their new CSS viewport. The strict input-only source admission still applies.
+
+The extra startup query has a cost even when it returns no session. Its proof
+claims concern admission, not zero processing overhead. The four production-path
+regressions cover HTML transform and width animation, standalone SVG, final linked
+and imported CSS, both backing scales and media-query activation. Their matching
+engine execution and the cost measurement are pending at this source checkpoint;
+see [the CSS-runtime worknote](20261205-native-css-runtime.md).
+
+### Binary layout sections include browser chrome
+
+The phone's binary layout transport now also applies to plain browser frames
+with a shell. It carries boxes, glyph runs and links as numeric and UTF-8 sections,
+avoiding decimal JSON for every layout record. Production scene decoding keeps
+these arrays binary. Lean supplies the same translated link regions as its
+composed scene; native link-frame tokens retain their existing separate hit map.
+
+Shell translation depends on chrome height and scroll. These frames therefore
+cannot reuse the layers path's layout-section cache keyed only by layout serial
+and band top. They still use the whole-answer cache, whose key includes the shell
+and viewport. The source includes a composition equality and strict differential
+checks of every layout record, scene word and remaining metadata. New runtime
+comparisons and long-text measurements require the matching engine; details are
+in [the binary-layout worknote](20261205-native-browser-layout-sections.md).
+
 ## Verification and provenance
+
+The complete native engine build passed on 2026-12-05 at 18:16:24 UTC for
+clean published commit `e7f83b8b58415bdee803258e8b1551306af577b0`, tree
+`78edff911eb86f1b8d53084aa7e835a22a91e303`. That library contains the branch's
+Lean input and Console changes. Its source witness, runtime build gates and
+package hashes are recorded below. The input, Console and controller
+integration results against that library are recorded separately from the
+earlier base-engine results and the subsequent CSS/binary-layout additions.
 
 Source-level checks have run in an isolated Linux checkout with Rust 1.100.1
 and Lean 4.33.1. The initial real-engine transport/animation checks used the
-published engine from the exact base revision above, verified against the
-release build-info file:
+published engine from base revision
+`73ff37dea4a803b937bdfbfb84ea6f49ad49c8d3`, verified against its release
+build-info file:
 
 ```
 libweb-render.so SHA-256
 7879c16bb8b0fc490357432e395952e0e2aca7fe2874182c941fae7a2f5e7b3b
 ```
 
-That engine tests the new Rust caller against the existing ABI. It does not
-contain this branch's new Lean input/Console code; the branch engine build
-and those integration receipts must be recorded independently.
+That base engine tests the new Rust caller against the existing ABI. It does
+not contain this branch's new Lean input/Console code; those results remain
+distinct from the branch engine build and its integration receipts.
 
 The local receipts below record the first published slice. Later proof and
 admission-source checks are recorded separately from that revision's CI.
@@ -144,25 +243,39 @@ existing tab identity; the browser's tab behavior was not changed for it.
 
 ### Published platform CI receipt
 
-The [native Rust workflow run](https://github.com/danbri/factoidal-core/actions/runs/47546315841)
+The [native Rust workflow run](https://github.com/danbri/factoidal-core/actions/runs/47548350038)
 completed successfully on 2026-12-05 for published commit
-`73f4e931e7b18c74e8c0e411720fc49a73fcbc49`, tree
-`9066c14c9e69653550726a1354a974e67cc1df4d`. This is the tree checked locally
-as `fa8b474bd194666a4afe5019d1eb2f844e9a3ca5`; publication changed commit
-metadata, and every collected phone host blob was checked again at the
-published commit.
+`e7f83b8b58415bdee803258e8b1551306af577b0`, including the default-input
+session and final Float16 proof changes.
 
 | Platform job | Checks that actually passed |
 | --- | --- |
-| [Ubuntu 24.04](https://github.com/danbri/factoidal-core/actions/runs/47546315841/job/145755609415) | Core, Vulkan renderer and desktop formatting, lint and tests; locked `aarch64-linux-android` compilation of the core and Vulkan renderer |
-| [macOS 15](https://github.com/danbri/factoidal-core/actions/runs/47546315841/job/145755609723) | Core, Metal renderer and desktop formatting, lint and tests |
-| [iPhone/iPad targets on macOS](https://github.com/danbri/factoidal-core/actions/runs/47546315841/job/145755609665) | Locked UIKit Rust host checks for `aarch64-apple-ios` and `aarch64-apple-ios-sim`, including the shared core and renderer dependencies |
+| [Ubuntu 24.04](https://github.com/danbri/factoidal-core/actions/runs/47548350038/job/145762033328) | Core, Vulkan renderer and desktop formatting, lint and tests; locked `aarch64-linux-android` compilation of the core and Vulkan renderer |
+| [macOS 15](https://github.com/danbri/factoidal-core/actions/runs/47548350038/job/145762033314) | Core, Metal renderer and desktop formatting, lint and tests |
+| [iPhone/iPad targets on macOS](https://github.com/danbri/factoidal-core/actions/runs/47548350038/job/145762032995) | Locked UIKit Rust host checks for `aarch64-apple-ios` and `aarch64-apple-ios-sim`, including the shared core and renderer dependencies |
 
-The [npm/dataflow](https://github.com/danbri/factoidal-core/actions/runs/47546315880),
+The phone host collector was run again at `e7f83b8b`: its 40 required and
+1 optional file were read from committed git blobs and SHA-256 checked.
+All 41 match the previously verified host closure, including both shared
+crates and lockfiles, with no dependency on desktop source files.
+
+The [earlier native Rust run](https://github.com/danbri/factoidal-core/actions/runs/47546315841),
+[npm/dataflow](https://github.com/danbri/factoidal-core/actions/runs/47546315880),
 [assurance](https://github.com/danbri/factoidal-core/actions/runs/47546315878) and
 [AES](https://github.com/danbri/factoidal-core/actions/runs/47546315916) workflows
-also completed successfully for that commit. These receipts precede the
-subsequent default-input session and Float16 proof changes.
+completed successfully for the first published slice,
+`73f4e931e7b18c74e8c0e411720fc49a73fcbc49`, tree
+`9066c14c9e69653550726a1354a974e67cc1df4d`. Its tree equals the local
+`fa8b474bd194666a4afe5019d1eb2f844e9a3ca5` receipt; publication changed
+commit metadata. Those earlier receipts precede the subsequent default-input
+session and Float16 proof changes.
+
+The same-revision
+[full Lean CI job](https://github.com/danbri/factoidal-core/actions/runs/47548350076/job/145762122419)
+completed successfully, as checked at 18:29:41 UTC. The Lean corpus build,
+scoped query-grant check, escape-hatch audit, claims check, safety scan,
+QT4 runner/native-dispatch build, XML routing/date/resource-base regressions,
+compiled recursion/replacement gates and subsequent conformance stages passed.
 
 The Rust checks do not link the Lean engine into a UIKit/Android app, install
 a browser, or measure a display. The real-adapter renderer tests remain
@@ -204,8 +317,8 @@ the guards. Normal `lake build L4Factoidal.Prim.Float16` then passed in
 44.77 s at 846,772 KiB peak child RSS (including Lake), under the same
 4 GiB address-space cap and 16 MiB stacks, with no compiler-worker or
 async command-line override. Both public theorems again reported no axioms
-when imported from that final build. These are proof-build results; the
-complete engine build still needs its own successful receipt.
+when imported from that final build. The successful complete engine build
+below uses this final scoped proof repair.
 
 The exact-source probe of the subsequent default-input admission changes
 passed 20 guards and eight theorem checks in 0.644 s at 858,460 KiB peak
@@ -214,19 +327,104 @@ RSS, under a 4 GiB cap. Its reported axioms were confined to `propext`,
 does not replace compiling the complete lab modules or exercising the
 new operations through the linked engine.
 
-The native runtime prerequisite has separately completed: the matching
+The native runtime prerequisite also completed: the matching
 Lean 4.33.1 GMP-free runtime compiled and linked with clang 19/libc++, passed
 the symbol/TLS checks, and passed the `cstr_to_nat` differential test on
-1,021 texts with zero mismatches. The completed formal/C artifacts and this
-runtime archive are retained for the next full build. The expensive unchanged
-`Rendering.Layout` C object completed in 682 s during the first pass.
+1,021 texts with zero mismatches. The successful full build reused this
+runtime archive and the already completed formal artifacts. The unchanged
+`Rendering.Layout` C object took 682 s in the earlier Lake pass; the distinct
+native object, compiled with the production no-heartbeat flags, completed
+in about 736 s during the successful native pass.
 
-The build environment now exports `LEAN_STACK_SIZE_KB=16384`; otherwise this
+The build environment exported `LEAN_STACK_SIZE_KB=16384`; otherwise this
 Lean release reserves 1 GiB per worker stack, which caused the earlier
-process/thread failures under a virtual-memory cap. The full retry uses
-`COMPILE_JOBS=2`, `LAB_SKIP=1` and `LAB_TESTS=1`, with the lab sources frozen
-for the entire pass. No exact-branch linked engine or installed-browser
-performance result is recorded yet.
+process/thread failures under a virtual-memory cap. The full retry used an
+8 GiB address-space cap, `COMPILE_JOBS=2`, `LAB_SKIP=1` and `LAB_TESTS=1`,
+with the sources frozen for the entire pass. It ran from 17:32:03 to
+18:16:24 UTC: 44 minutes 21 seconds, including previously completed formal
+and runtime artifacts reused from the bounded attempts above. This is build
+elapsed time, not a rendering-performance measurement.
+
+| Complete branch build gate | Observed result |
+| --- | --- |
+| All 62 lab engine modules, including `WebRenderScript`, `WebGesture`, `WebScripts`, `WebConsole` and `WebDocument` | Compiled successfully through the complete production dependency path |
+| Lab and native HTTP hygiene ratchets | Passed; 62 lab modules, with 625 formal modules in the base closure and 627 in the native HTTP closure; counts are included in the witness |
+| Lean lab tests | All 17 test files passed, including `WebDocumentTests` and the SVG/HTML/script/font/image checks |
+| Native CPU raster differential tests | 16 passed, 0 failed |
+| Native HTTP and streaming HTTP ABI transcripts | Both passed, including exchange lifetime checks |
+| Native shared-library linkage | No GNU MP symbols; dynamic dependencies confined to C-library components; no Lean compiler/meta initializer symbols |
+| Paint budgets | `default.html`: 703 items, 19,668 floats; `status.html`: 14,966 items, 418,792 floats; both passed |
+| Linux shared-library size | 84,903,944 bytes; the separate binary gate passed its symbol check, but there is no recorded Linux size ceiling |
+
+The engine's own build facts identify version `0.42.0`, commit
+`e7f83b8b58415bdee803258e8b1551306af577b0`, `dirty=false` and
+`release=false`. The source witness records an empty working tree and
+`nativeProducedAfterCurrentC=true`. After completion, all 2,787 tracked
+source hashes captured before the build still matched; all 707 witness
+source hashes and 692 generated-C hashes were also rechecked.
+
+```
+libweb-render.so SHA-256
+8c591649116033c7a87a7fab7536fcd1b95589ca926fdb52c9a8c17b0f0229a4
+
+source-witness.json SHA-256
+0a88e91fbd191d0a6a73014e7489e2e3bde6a2c96fc8312a5e9de4404bdb6744
+
+complete build.log SHA-256
+78f037535a6849b54d2634f9bab2ab24a8544c6b6d053739b951281d0cd6e43a
+```
+
+The local test package is
+`/workspace/scratch/8ef2949b0563/branch-engine-e7f83b8/`. It contains the
+new library, actual copies of all 38 bundled font files rehashed against the
+Lean catalogue, `engine-build.txt`, `source-witness.json`,
+`verification-receipt.json`, the source-start snapshot and the complete
+build log. It does not substitute the earlier base engine. The separate
+package preserves the adjacent font directory required by the Rust loader
+without placing a directory into the build script's engine-file witness.
+
+After witness generation, one zero-byte temporary olean left by the earlier
+failed build was moved outside the artifact tree. All 2,673 genuine
+olean/trace/hash and native artifact files were checked byte-for-byte and
+timestamp-identical across that move. The formal fingerprint now resolves,
+and the native Layout and JS interpreter objects satisfy the existing
+reuse rules for a later lab-only change. No cache hashes or fingerprint
+records were written by hand.
+
+All seven new input-session tests passed against this exact packaged library.
+The late-image regression then passed both the ordinary and changed-scale
+sequences. With the shared navigation extraction and late-image repair applied,
+the full applicable ignored desktop suite ran 68 tests: 67 passed and the new
+Console test failed. That test requested an unsupported `close` action; the
+production browser uses `toggle`. Correcting that single test request made the
+focused Console test pass, with all deduplication, per-tab and reopen assertions
+retained. No production Console or Lean change was needed. The two GPU/picture
+tests were excluded, and this is a suite plus focused-rerun receipt, not a
+second all-green full run.
+
+The subsequent combined Rust checkout, including CSS startup and binary layout
+sections, passes desktop all-target Clippy with warnings denied and 48 ordinary
+tests; 78 engine/GPU/measurement tests were explicitly ignored by that command.
+One additional ignored startup-cost measurement was then added and passed
+all-target Clippy; it was not executed against the preceding engine.
+The extracted shared controller passes core formatting, all-target Clippy,
+all 29 core tests and a locked offline `aarch64-linux-android` target check.
+The combined checkout still needs a newly built matching engine for the new
+operations and layout contract. Installed iPhone, iPad and macOS behaviour and
+the historical 55 Hz result remain separate acceptance gates.
+
+The combined Lean source passed a focused preflight in a separate output tree:
+`WebRenderScript`, `WebScripts`, `WebAudioRun` and `WebDocument` compiled against
+the unchanged formal dependencies, then all 23 `WebRuntimePlanTests` guards
+passed. The four new CSS theorems and `plainLayoutSections_compose` reported only
+`propext`, `Classical.choice` and `Quot.sound`. The full module pass used an
+8 GiB address-space cap, one compiler worker and 16 MiB stacks; it took 36.55 s
+at 2,301,104 KiB peak child RSS. A test-only retry corrected a scale fixture:
+native 2x supplies both `zoomUnit=200` and `textScalePercent=200`; setting only
+the former also applies 50% relative page zoom. Both meanings now have guards.
+All 7,220 protected production build files remained byte- and timestamp-identical.
+This verifies the source changes without substituting the scratch outputs for
+the next exact-source native library.
 
 ## Remaining reconciliation work
 
@@ -237,24 +435,23 @@ performance result is recorded yet.
    would lose browser behaviour. Extend the Lean composition contract to
    retain page, chrome and overlays together, then compare pictures and hit
    regions through navigation, resize, scrolling, selection and Find.
-2. **Carry the layout metadata improvement to browser frames.** Phone frames
-   use binary boxes/glyph-run sections. The plain frame path currently enables
-   those sections only with no shell. Extending that contract to chrome-bearing
-   browser frames is a direct candidate for long-text/ordinary HTML gains.
+2. **Validate the browser layout transport.** The combined source enables binary
+   boxes/glyph-run sections for frames with chrome. Complete its matching-engine
+   differential and long-text measurements, then include it in installed browser
+   checks. Source compilation alone is not evidence of lower frame time.
 3. **Finish host orchestration convergence.** Move reusable tab/document/effect
    coordination behind the shared core while platform adapters retain windows,
    touch/IME, file grants, accessibility and lifecycle. Continue the entire
    [48-case acceptance register](20261201-foafnaut-parity-acceptance.md), using
    its historical TypeScript paths and fixtures. Source presence does not
    change an installed verification status.
-4. **Default editing and CSS-only document startup.** Native script planning currently starts a
-   session for scripts/handlers or forms. There is no pre-session CSS-animation
-   receipt, and the description is computed before external stylesheets arrive.
-   A Lean-owned document-runtime plan must consider the completed stylesheet
-   set while keeping animation/session need separate from permission to execute
-   scripts. Standalone inputs and editing hosts also fall outside the native
-   form hint. The old Deno path lazily starts their session on first input;
-   its CSS-only initial-load gap is not evidence of correct load-time behaviour.
+4. **Validate CSS startup and complete general scripting-off policy.** Standalone
+   editing has a Lean-admitted lazy session and matching-engine regressions.
+   CSS startup now has a decision using completed stylesheets and the current
+   page viewport; its linked-engine tests are next. The strict input-only mode
+   deliberately refuses author code and frame owners, so it does not yet implement
+   general browsing with scripting disabled. Hover/state changes that introduce
+   the first animation also need a runtime lifecycle decision.
 5. **Installed platform and performance checks.** Use the existing browsers
    on iPhone, iPad and macOS, and the common Linux path; add the Android surface,
    lifecycle and text-input adapter against the same core. Compare the ordinary

@@ -149,6 +149,12 @@ pub struct LocalFile {
     url: String,
 }
 
+impl bubblepop_native_core::navigation::FileGrant for LocalFile {
+    fn url(&self) -> &str {
+        LocalFile::url(self)
+    }
+}
+
 impl LocalFile {
     pub fn select(path: &Path) -> Result<Self> {
         let path = path.canonicalize()?;
@@ -756,16 +762,23 @@ impl Document {
         request: &Value,
         size: [u32; 2],
     ) -> Result<(Value, Scene)> {
-        page.with_frame(
-            &self.html,
-            &self.prepared_request(request),
-            size,
-            |packet| {
-                let (header, sections) = frame_packet::decode_packet(packet)?;
-                let scene = frame_packet::scene_from_frame(&header, &sections)?;
-                Ok((header, scene))
-            },
-        )
+        self.with_frame(page, request, size, |packet| {
+            let (header, sections) = frame_packet::decode_packet(packet)?;
+            let scene = frame_packet::scene_from_frame(&header, &sections)?;
+            Ok((header, scene))
+        })
+    }
+
+    /// Inspect a borrowed packet before the engine answer is released. Both
+    /// scene decoding and packet inspection use the same document preparation.
+    pub fn with_frame<T>(
+        &self,
+        page: &mut Session<'_>,
+        request: &Value,
+        size: [u32; 2],
+        consume: impl FnOnce(&[u8]) -> Result<T>,
+    ) -> Result<T> {
+        page.with_frame(&self.html, &self.prepared_request(request), size, consume)
     }
 
     /// Resource and syntax fields must be identical on the JSON and binary ABI.
@@ -853,6 +866,12 @@ impl Document {
         Ok(u64::try_from(classic)? + modules + u64::from(handlers))
     }
 }
+
+#[cfg(test)]
+mod css_runtime_tests;
+
+#[cfg(test)]
+mod late_image_session_tests;
 
 #[cfg(test)]
 mod tests {

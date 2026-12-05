@@ -537,3 +537,9 @@ impl Session<'_> {
         Ok(())
     }
 }
+
+impl bubblepop_native_core::query::EngineQuery for Session<'_> {
+    fn call(&mut self, html: &str, request: &Value, size: [u32; 2]) -> Result<Value> {
+        Session::call(self, html, request, size)
+    }
+}

@@ -388,9 +388,51 @@ theorem defaultInputPlan_link (dom : DOM.Dom) (flags : Nat) :
 
 /-- Wire contract: starting a DOM session is separate from running page scripts.
 `inputOnly` must accompany the subsequent start; `WebScripts.inputOnlyDocument` validates it. -/
-def defaultInputPlanJSON (dom : DOM.Dom) (kind flags : Nat) (presentedLink : Bool) : JSON.Json :=
-  .object [("startSession", .bool (defaultInputPlan dom kind flags presentedLink).isSome),
+def inputOnlyPlanJSON (startSession : Bool) : JSON.Json :=
+  .object [("startSession", .bool startSession),
     ("engine", .string formInputPlan.engine), ("inputOnly", .bool true), ("runPageScripts", .bool false)]
+
+def defaultInputPlanJSON (dom : DOM.Dom) (kind flags : Nat) (presentedLink : Bool) : JSON.Json :=
+  inputOnlyPlanJSON (defaultInputPlan dom kind flags presentedLink).isSome
+
+/-- The initial CSS animation engine, not a declaration hint, supplies `hasAnimation`.
+A static document keeps no session. A positive plan uses the same initial-source
+admission as default input; general scripting-off documents remain separate. -/
+def cssSessionPlan (dom : DOM.Dom) (hasAnimation : Bool) : Option Plan :=
+  if hasAnimation && inputOnlyAllowed dom then some formInputPlan else none
+
+/-- Kind: admission/cost identity.
+Says: with no initial CSS animation, no session is requested and the DOM admission
+predicate is not needed by this branch.
+Does not say: the caller's CSS discovery or document parsing has zero cost. -/
+theorem cssSessionPlan_static (dom : DOM.Dom) : cssSessionPlan dom false = none := rfl
+
+/-- Kind: admission invariant.
+Says: a positive CSS session decision admits the actual DOM under the input-only predicate.
+Does not say: the host supplied all loaded stylesheets or used the current viewport. -/
+theorem cssSessionPlan_admitted (dom : DOM.Dom) (hasAnimation : Bool) (p : Plan)
+    (h : cssSessionPlan dom hasAnimation = some p) : inputOnlyAllowed dom = true := by
+  cases allowed : inputOnlyAllowed dom <;> simp [cssSessionPlan, allowed] at *
+
+/-- Kind: admission invariant.
+Says: a positive decision requires a positive initial-animation result.
+Does not say: an animation currently moves; paused/delayed/fill effects also need state. -/
+theorem cssSessionPlan_animation (dom : DOM.Dom) (hasAnimation : Bool) (p : Plan)
+    (h : cssSessionPlan dom hasAnimation = some p) : hasAnimation = true := by
+  cases hasAnimation <;> simp_all [cssSessionPlan]
+
+/-- Kind: bookkeeping invariant.
+Says: CSS-only startup uses the existing built-in default session plan.
+Does not say: this decision permits author script sources to execute. -/
+theorem cssSessionPlan_input (dom : DOM.Dom) (hasAnimation : Bool) (p : Plan)
+    (h : cssSessionPlan dom hasAnimation = some p) : p = formInputPlan := by
+  unfold cssSessionPlan at h
+  split at h <;> simp_all
+
+#print axioms cssSessionPlan_static
+#print axioms cssSessionPlan_admitted
+#print axioms cssSessionPlan_animation
+#print axioms cssSessionPlan_input
 
 #print axioms inputOnlyAllowed_nodes
 #print axioms inputOnlyAllowed_noFrames

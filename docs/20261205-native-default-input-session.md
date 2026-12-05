@@ -175,9 +175,9 @@ was added.
 
 All seven Rust tests compile, including the press-ownership interleaving
 regression. All-target Clippy with `-D warnings` passed; the ordinary desktop
-suite reported 47 passed, 69 ignored and no failures. The seven new
-matching-engine tests are among those ignored tests and have **not yet run
-against the new engine** at this checkpoint. `git diff --check` passed.
+suite reported 47 passed, 69 ignored and no failures. `git diff --check` passed.
+The seven new matching-engine tests subsequently ran and all passed, as
+recorded below.
 
 The existing external-program confirmation regression was extended to
 change the current session flag between native down and up. It passed with
@@ -186,18 +186,39 @@ OS-effect grant. This checks the retained press receipt and confirmation
 route, without exercising the new lazy-start operation or opening an
 external application.
 
-## Pending compiled-engine checks
+## Compiled-engine checks
 
 `native-desktop/src/input_session_tests.rs` provides seven headless integration
-tests to run with `FOAFNAUT_TEST_ENGINE` pointing to the exact branch engine:
+tests. All seven passed serially on the clean source checkpoint
+`e7f83b8b58415bdee803258e8b1551306af577b0`, using the engine built from that
+same checkpoint. The library's SHA-256 was
+`8c591649116033c7a87a7fab7536fcd1b95589ca926fdb52c9a8c17b0f0229a4`.
+Its build stamp reports `dirty=false`, and the source witness, generated C,
+library and 38 adjacent font files were verified before the test run.
+
+The complete build checked all 62 lab modules, both hygiene ratchets and all
+17 lab guard files. Its native raster checks passed 16/16, and both HTTP
+transcript checks passed. This supplies the complete-module and native-library
+check that the earlier pure probe deliberately did not claim.
+
+The test command was:
 
 ```sh
 PATH=/home/agent/.cargo/bin:$PATH \
+  CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
   FOAFNAUT_TEST_ENGINE=/absolute/path/to/libweb-render.so \
-  cargo test --locked --offline input_session_tests -- --ignored --test-threads=1
+  cargo test --locked --offline -j2 \
+    --config 'target."cfg(unix)".runner = ["env","-u","SSL_CERT_FILE","-u","SSL_CERT_DIR"]' \
+    input_session_tests -- --ignored --test-threads=1
 ```
 
-Run this command from `labs/demos/foafnaut/native-desktop`. The cases cover:
+Run this command from `labs/demos/foafnaut/native-desktop`. The recorded run
+reused the shared Cargo target cache. It reported **7 passed, 0 failed** in
+1.52 seconds; the complete Cargo invocation took 1.902 seconds and its maximum
+child resident memory was 128,920 KiB. These are test-suite measurements,
+including several sessions and fixture operations, not individual startup or
+frame latency measurements. No fixture or implementation repair was needed
+for this run. The passing cases cover:
 
 - First-frame down/up/text FIFO release, lazy startup and rendered text in
   standalone input, textarea and contenteditable, plus a data-script page.
@@ -214,13 +235,13 @@ Run this command from `labs/demos/foafnaut/native-desktop`. The cases cover:
 - URL-inferred XHTML syntax: uppercase `SCRIPT` is inert XML, lowercase
   `script` is executable and declined, and the admitted page remains editable.
 
-The full engine build and these real-engine tests are pending as this note
-is first saved. The tests replay the shared first-frame reducer, production
-starter and key adapter, and the pointer hit/dispatch contract. They do not
-create a native window or prove physical event order. The native loop only
-queries this plan while there is no session and an eligible raw event has
-reached page input; there is no new query on ordinary pointer movement or
-idle frames. Cold/warm startup latency has not yet been measured.
+The tests replay the shared first-frame reducer, production starter and key
+adapter, and the pointer hit/dispatch contract. They do not create a native
+window or prove physical event order. The native loop only queries this plan
+while there is no session and an eligible raw event has reached page input;
+there is no new query on ordinary pointer movement or idle frames. The
+non-starting-event test executed that refusal boundary against the compiled
+engine. Cold/warm individual startup latency has not yet been measured.
 
 The policy and operation are part of the shared Lean engine available to
 iPhone, iPad and macOS hosts. This slice wires the Rust desktop loop. It does

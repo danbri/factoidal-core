@@ -32,8 +32,20 @@ The initial commit was a planning record. The branch now implements common
 native session/packet and renderer crates, uses the binary transport in the
 desktop browser, restores first-presentation input and Console diagnostic
 deduplication in Lean, and adopts the phone's presentation/timeline contract
-for the desktop browser. Implementation boundaries, results and remaining
-work are recorded in [the common browser record](../20261205-native-browser-core.md).
+for the desktop browser. The next slice extracts the existing navigation,
+history, tab, selection and context-menu controller into the shared core,
+retaining platform key translation and opaque file grants in adapters. It
+also reconciles live-session geometry after deferred image completion.
+
+The combined source now adds Lean admission for scriptless CSS animation
+startup after final stylesheet loading, plus binary text-layout sections for
+frames with browser chrome. Their matching-engine checks are pending at this
+checkpoint; the earlier input/Console engine has been built and tested.
+Implementation boundaries, results and remaining work are recorded in
+[the common browser record](../20261205-native-browser-core.md),
+[the image-layout record](../20261205-native-late-image-layout.md),
+[the CSS-runtime record](../20261205-native-css-runtime.md) and
+[the binary-layout record](../20261205-native-browser-layout-sections.md).
 
 Check shared-machine coordination before builds; do not duplicate another
 worker's changes. The current source work uses an isolated Linux checkout.

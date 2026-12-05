@@ -2177,6 +2177,21 @@ theorem plainLinkRegions_compose (scene : Rendering.Scene) (shell : WebShell.She
     (width height : Nat) (font : WebShell.AddressFont) :
     plainLinkRegions scene (some shell) width = (WebShell.compose shell scene width height font).links := rfl
 
+/-- Kind: transport equality.
+Says: the section encoder receives the same boxes, glyph runs and translated links as
+it would receive from the composed plain scene. The existing zero-band link operation
+is kept on both sides, so this statement needs no floating-point identity assumption.
+Does not say: that binary decoding equals decimal JSON decoding or that a host consumes
+these sections correctly; those boundaries need the differential checks. -/
+theorem plainLayoutSections_compose (scene : Rendering.Scene) (shell : WebShell.Shell)
+    (width height : Nat) (font : WebShell.AddressFont) (boxes : Array Rendering.Layout.Box) :
+    WebRender.layoutSections boxes scene.glyphRuns
+      (Rendering.moveLinks (· - Float.ofNat 0) (plainLinkRegions scene (some shell) width)) =
+    WebRender.layoutSections boxes (WebShell.compose shell scene width height font).glyphRuns
+      (Rendering.moveLinks (· - Float.ofNat 0) (WebShell.compose shell scene width height font).links) := rfl
+
+#print axioms plainLayoutSections_compose
+
 /-- The answer of a render with no layers: the page near the scroll with the marks, under the
 chrome when there is a shell. -/
 def plainArtifact (scene : Rendering.Scene) (marks : List Rendering.Node) (shell : Option WebShell.Shell)
@@ -4596,6 +4611,25 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
     | .error _ => none
   (answers,left)
 
+/-- The same initial CSS style change as `Page.Host.measureNow`, without making a
+script realm. Measure op 28 supplies candidates, op 24 their cascaded declarations,
+and op 25 the admitted linked/imported sheet text. Candidate declarations alone do
+not imply an animation: the existing engine resolves names and keyframes and starts
+no transition without a previous style. No effect stack is sampled by this decision. -/
+def initialCssAnimations (h : Holds) (request : JSON.Json) (kept : Kept)
+    (dom : DOM.Dom) (width height : Nat) : Rendering.Animation.State :=
+  let base := (measure h request kept dom width height [] none).1
+  Rendering.Animation.styleChange {} (WasmVM.Hosts.Page.animationAccess dom base none)
+
+/-- Final-resource-aware, scriptless document runtime decision. The caller supplies
+the current layout request and CSS viewport, after stylesheets/imports were loaded.
+The subsequent start rechecks the actual source with `inputOnly:true`. -/
+def documentRuntimePlan (h : Holds) (request : JSON.Json) (kept : Kept)
+    (dom : DOM.Dom) (width height : Nat) : JSON.Json :=
+  let animations := initialCssAnimations h request kept dom width height
+  WebRenderScript.inputOnlyPlanJSON
+    (WebRenderScript.cssSessionPlan dom (!animations.idle)).isSome
+
 /-! ### The layouts of the last keys, kept
 
 A scroll, a selection or a pointer move sends the same document, width, height,
@@ -5634,6 +5668,12 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       let some flags := rawFlags.toNat? | throw "default input: invalid event flags"
       let some (.bool link) := request.field? "presentedLink" | throw "default input: presented link required"
       return ((WebRenderScript.defaultInputPlanJSON dom kind flags link).toString, #[])
+    if op == "documentRuntimePlan" then
+      let shell := (request.field? "shell").map WebShell.Shell.ofJson
+      let rows := max 1 (height - layoutTop shell width)
+      let (cssWidth,cssRows,_) := layoutInputs width rows 0 (zoomUnit request)
+      let e ← get
+      return ((documentRuntimePlan e.holds request e.kept dom cssWidth cssRows).toString, #[])
     let svgText := fun (d : DOM.Dom) => d.nodes.any fun n =>
       n.type == .element && n.ns == some DOM.svgNS && n.lname == "text"
     if op == "bundledFonts" && request.field? "fallbackOnly" == some (.bool true) then
@@ -5966,7 +6006,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   let fallbackReasons := match composite with
     | some (.fallback reasons) => reasons
     | _ => []
-  let plainSections := request.field? "layoutSections" == some (.bool true) && shell.isNone &&
+  let plainSections := request.field? "layoutSections" == some (.bool true) &&
     (match form with | .sections _ | .sectionsCpu _ => true | _ => false)
   let plainKey : Option PlainKey :=
     if laid.paint.empty && laid.serial != 0 && marks.isEmpty then
@@ -5976,17 +6016,20 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   let keptHit := match plainKey,(← get).plainKept with
     | some key,some (k,_) => k == key
     | _,_ => false
-  -- `layoutSections:true` on a page with no shell (the iOS host, issue 1395): the boxes, glyph runs
-  -- and links as the two sections of `WebRender.layoutSections`, not as decimal text
-  -- (`WebRender.layoutJSON`: 1,345 M of 2,795 M instructions of a layout render of
-  -- long-text.html). Kept by the layout's number with the sections of the layers path
-  -- (`layoutKept`, band top 0: the links moved by 0), so a frame with the same layout does not
-  -- make them again. Made only when the answer is made (not on a kept answer).
+  -- `layoutSections:true`: the boxes, glyph runs and links as two sections, with or without
+  -- chrome. The non-native links have the same translation as the composed plain scene
+  -- (`plainLinkRegions_compose`, `plainLayoutSections_compose`). Native frames carry no links
+  -- here: their frame token owns the hit map.
+  -- Only a shell-free, non-native layout shares the layers path's `(serial, band top 0)`
+  -- entry. Shell links also depend on chrome height and scroll, absent from that key.
+  -- A whole plain answer is still kept under `PlainKey`, which includes the shell and size.
+  -- Made only when the answer is made, never on a whole-answer cache hit.
   let plainLayout ← if !plainSections || keptHit then pure none else do
-      let links := if nativeFrame.isSome then #[] else scene.links
+      let links := if nativeFrame.isSome then #[] else plainLinkRegions scene shell width
       let made := fun (_ : Unit) => WebRender.layoutSections boxes scene.glyphRuns
         (Rendering.moveLinks (· - Float.ofNat 0) links)
-      if laid.serial == 0 || !laid.paint.empty || nativeFrame.isSome then pure (some (made ()))
+      if laid.serial == 0 || !laid.paint.empty || nativeFrame.isSome || shell.isSome then
+        pure (some (made ()))
       else
         let key := (laid.serial,0)
         match (← get).layoutKept with
