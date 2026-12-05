@@ -47,10 +47,10 @@ jobs:
           import re, sys, pathlib
           s=pathlib.Path(sys.argv[1]).read_text()
           rows=re.findall(r"'EthereumConsensus\.BLS\.Eigenvalue\.(\w+)' (?:depends on axioms:\s*\[([^]]*)\]|does not depend on any axioms)",s)
-          expected={"eigenvalue_order","beta_canonical","beta_cube","beta_cyclotomic","eigenvalue_implies_annihilator","fast_implies_order"}
+          expected={"eigenvalue_order","beta_canonical","beta_cube","beta_cyclotomic","eigenvalue_implies_annihilator","fast_implies_order","cubeMod_phi","coordinateChecks_phi","order_implies_fast"}
           assert len(rows)==len(expected) and {n for n,_ in rows}==expected
           for n,a in rows:
               assert set(filter(None,(x.strip() for x in a.split(",")))) <= {"propext","Quot.sound","Classical.choice"},n
-          print("Six actual axiom reports: four closed arithmetic, two conditional refinement")
+          print("Nine actual axiom reports: four closed arithmetic, three conditional refinement, two concrete field/coordinate refinement")
           PY
           git diff --exit-code
