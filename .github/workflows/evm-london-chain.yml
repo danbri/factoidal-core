@@ -58,11 +58,17 @@ jobs:
           Path("/tmp/chain-claims.json").write_text(json.dumps(data,indent=2))
           print(json.dumps(data))
           PY
+      - name: Audit native runtime of the differential executable
+        working-directory: formal/lean4/evm-cleanroom
+        run: python3 -I scripts/check-header-runtime.py evm-header-chain /tmp/chain-claims.json /tmp/evm-header-chain-runtime.json
       - name: Independent native header-pair differential and negative controls
         working-directory: formal/lean4/evm-cleanroom
         run: |
           set -o pipefail
           python3 scripts/check-london-chain.py .lake/build/bin/evm-header-chain | tee /tmp/chain-results.json
+      - name: Verify oracle executable and evidence identity
+        working-directory: formal/lean4/evm-cleanroom
+        run: python3 -I scripts/check-header-runtime.py evm-header-chain /tmp/chain-claims.json /tmp/evm-header-chain-runtime.json --verify
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -71,3 +77,4 @@ jobs:
             /tmp/chain-axioms.txt
             /tmp/chain-claims.json
             /tmp/chain-results.json
+            /tmp/evm-header-chain-runtime.json
