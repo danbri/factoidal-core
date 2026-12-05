@@ -121,6 +121,30 @@ A clean matching native engine build and actual browser/runtime tests remain
 pending at this source checkpoint. Compiler and pure-data checks do not
 establish that Settings govern a real page or sound session.
 
+The first full build from clean published
+`7fee6adb42aa1c7c0d1e62b76a3e0d5118e9d493` ran from 19:48:36 to
+19:50:47 UTC. Its production modules compiled, but the explicit hygiene-import
+coverage gate refused the build: the new `WebRuntimeSettings` module had been
+added to `LAB_MODULES` without its required direct import in `LabHygiene`.
+The source correction adds that one import. No hygiene baseline or build gate
+is relaxed. The failed build log is retained as
+`native-engine-build-7fee6ad.log`; that attempt did not execute the full lab
+test phase or produce a verified Settings library. The earlier verified
+`7e68e95d` package remains intact.
+
+The targeted import/hygiene recheck passed in 5.84 seconds, with
+2,362,596 KiB peak child RSS. `LabHygiene` now covers 63 lab modules; its
+escape counts remain 2 unsafe, 2 implemented-by, 1 partial definition,
+0 extern and 1 opaque. The formal counts remain 0 unsafe, 0 implemented-by,
+153 partial definitions, 38 extern and 2 opaque, across 625 modules (627 with
+the native HTTP imports). Both `lab_ratchet` and `native_ratchet` have no
+axioms. Baseline and gate bytes are unchanged, as are all 7,220 protected
+production artefacts. The log and receipt are
+`native-settings-hygiene-check.log` and `native-settings-hygiene-receipt.json`;
+the corrected `LabHygiene.lean` SHA-256 is
+`c7e138e87d6a983cc43127c80cf546b63f969754592ccc59f39f1fe76d39e558`.
+The full clean build and runtime checks still follow this source repair.
+
 The targeted acceptance covers persisted settings across a new Engine,
 memory-only changes, first-frame preparation, pending-load invalidation,
 old/new sessions and markers, local and remote unavailable-engine notices,
