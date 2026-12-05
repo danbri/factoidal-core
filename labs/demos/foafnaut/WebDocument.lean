@@ -5626,6 +5626,14 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       | .error x => (e,.error x)
     validateResources dom request
     if op == "inspect" then return ((← inspect dom (str request "url") request).toString,#[])
+    if op == "defaultInputSessionPlan" then
+      let some event := request.field? "event" | throw "default input: event required"
+      let some (.number rawKind) := event.field? "kind" | throw "default input: event kind required"
+      let some kind := rawKind.toNat? | throw "default input: invalid event kind"
+      let some (.number rawFlags) := event.field? "flags" | throw "default input: event flags required"
+      let some flags := rawFlags.toNat? | throw "default input: invalid event flags"
+      let some (.bool link) := request.field? "presentedLink" | throw "default input: presented link required"
+      return ((WebRenderScript.defaultInputPlanJSON dom kind flags link).toString, #[])
     let svgText := fun (d : DOM.Dom) => d.nodes.any fun n =>
       n.type == .element && n.ns == some DOM.svgNS && n.lname == "text"
     if op == "bundledFonts" && request.field? "fallbackOnly" == some (.bool true) then

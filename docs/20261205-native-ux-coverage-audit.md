@@ -16,6 +16,13 @@ the same operations. The new `native-core` and `native-renderer` provide
 shared machinery; UI, network and platform wiring still need their own
 receipts.
 
+Follow-up on 5 December 2026: the branch now implements a Lean-admitted,
+lazy default-input session and preserves the triggering native event.
+See [the implementation and current verification record](20261205-native-default-input-session.md).
+The audit below records the pre-repair source findings. This focused repair
+does not yet complete CSS-only startup, general script-disabled documents,
+or the installed acceptance register.
+
 ## Session startup is the next substantive missing behaviour
 
 The present native loader equates needing a DOM session with having page

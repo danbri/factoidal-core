@@ -311,6 +311,112 @@ def plan (setting : String) (scripts : Nat) (host : String := "native") (unavail
 /-- Use the existing input dispatcher for default actions on an inspected scriptless form. -/
 def formInputPlan : Plan := ⟨"bubblepop", true, "", ""⟩
 
+
+/-- A node whose ordinary input handling cannot introduce page script. Use the same
+script classifier as `scriptSources`; data blocks remain data. Inert template contents
+are checked too by `inputOnlyAllowed`'s scan of all arena nodes. -/
+private def inputOnlyNode (node : DOM.Node) : Bool :=
+  !(isScriptElement node && ["classic", "module"].contains (scriptKind node)) &&
+  !(node.type == .element && node.attrs.any fun attr =>
+    attr.ns.isNone && attr.lname.length > 2 && attr.lname.startsWith "on" &&
+      (attr.lname.drop 2).all Char.isAlpha)
+
+/-- Admission for the narrow default-input session. A frame-bearing page is declined,
+not stripped of its frames: `WebScripts.leanTurn` can create sandboxed srcdoc realms
+independently of `Page.Limits.frames`. General script-disabled pages need their own policy. -/
+def inputOnlyAllowed (dom : DOM.Dom) : Bool :=
+  dom.nodes.all inputOnlyNode && !dom.nodes.any L4Factoidal.WasmVM.Hosts.Dom.frameOwner
+
+/-- Kind: admission invariant.
+Says: an admitted input-only DOM has no node with a loader-recognised executable script
+or an event-handler attribute under the conservative node predicate.
+Does not say: arbitrary future host commands cannot introduce executable content. -/
+theorem inputOnlyAllowed_nodes (dom : DOM.Dom) (h : inputOnlyAllowed dom = true) :
+    dom.nodes.all inputOnlyNode = true := by
+  simp only [inputOnlyAllowed, Bool.and_eq_true] at h
+  exact h.1
+
+/-- Kind: admission invariant.
+Says: an admitted input-only DOM contains no frame owner that a turn could start.
+Does not say: input-only sessions implement nested browsing contexts. -/
+theorem inputOnlyAllowed_noFrames (dom : DOM.Dom) (h : inputOnlyAllowed dom = true) :
+    dom.nodes.any L4Factoidal.WasmVM.Hosts.Dom.frameOwner = false := by
+  cases frames : dom.nodes.any L4Factoidal.WasmVM.Hosts.Dom.frameOwner <;>
+    simp_all [inputOnlyAllowed]
+
+/-- Raw window events that may first need default page input. A primary non-link
+press matches Deno's lazy start. A page key also admits keyboard-only focus; chrome
+consumes its own keys before this operation. Flags retain the existing native ABI. -/
+def inputSessionEvent (kind flags : Nat) (presentedLink : Bool) : Bool :=
+  (kind == 2 && flags / 65536 % 4 == 0 && !presentedLink) || [5, 9, 16].contains kind
+
+/-- The default-input session starts only when an actual input event needs it and
+Lean admits the parsed document. This is a session decision, not a script-count override. -/
+def defaultInputPlan (dom : DOM.Dom) (kind flags : Nat) (presentedLink : Bool) : Option Plan :=
+  if inputSessionEvent kind flags presentedLink && inputOnlyAllowed dom then some formInputPlan else none
+
+/-- Kind: admission invariant.
+Says: an ineligible event yields no input plan, independently of the DOM. The event
+predicate is the first branch, before the admission scan.
+Does not say: the host avoids making a request or parsing a document for that event. -/
+theorem defaultInputPlan_ineligible (dom : DOM.Dom) (kind flags : Nat) (link : Bool)
+    (h : inputSessionEvent kind flags link = false) :
+    defaultInputPlan dom kind flags link = none := by
+  simp [defaultInputPlan, h]
+
+/-- Kind: admission invariant.
+Says: a positive lazy-input plan admits the actual parsed DOM.
+Does not say: the host starts the returned plan or replays the triggering event. -/
+theorem defaultInputPlan_admitted (dom : DOM.Dom) (kind flags : Nat) (link : Bool) (p : Plan)
+    (h : defaultInputPlan dom kind flags link = some p) : inputOnlyAllowed dom = true := by
+  cases allowed : inputOnlyAllowed dom <;> simp [defaultInputPlan, allowed] at *
+
+/-- Kind: bookkeeping invariant.
+Says: every positive default-input decision returns the existing input plan.
+Does not say: a normal scripted start has been granted permission by this decision. -/
+theorem defaultInputPlan_input (dom : DOM.Dom) (kind flags : Nat) (link : Bool) (p : Plan)
+    (h : defaultInputPlan dom kind flags link = some p) : p = formInputPlan := by
+  unfold defaultInputPlan at h
+  split at h <;> simp_all
+
+/-- Kind: admission invariant.
+Says: a press on a link in the presented frame never starts a default-input session.
+Does not say: the host's hit token names the frame that was actually presented. -/
+theorem defaultInputPlan_link (dom : DOM.Dom) (flags : Nat) :
+    defaultInputPlan dom 2 flags true = none := by
+  simp [defaultInputPlan, inputSessionEvent]
+
+/-- Wire contract: starting a DOM session is separate from running page scripts.
+`inputOnly` must accompany the subsequent start; `WebScripts.inputOnlyDocument` validates it. -/
+def defaultInputPlanJSON (dom : DOM.Dom) (kind flags : Nat) (presentedLink : Bool) : JSON.Json :=
+  .object [("startSession", .bool (defaultInputPlan dom kind flags presentedLink).isSome),
+    ("engine", .string formInputPlan.engine), ("inputOnly", .bool true), ("runPageScripts", .bool false)]
+
+#print axioms inputOnlyAllowed_nodes
+#print axioms inputOnlyAllowed_noFrames
+#print axioms defaultInputPlan_ineligible
+#print axioms defaultInputPlan_admitted
+#print axioms defaultInputPlan_input
+#print axioms defaultInputPlan_link
+
+#guard inputOnlyAllowed (DOM.parseHtmlDocument "<input><textarea></textarea><div contenteditable></div>")
+#guard inputOnlyAllowed (DOM.parseHtmlDocument "<script type=application/json>{}</script><input>")
+#guard !(inputOnlyAllowed (DOM.parseHtmlDocument "<script>1</script><input>"))
+#guard !(inputOnlyAllowed (DOM.parseHtmlDocument "<script type=' '>1</script><input>"))
+#guard !(inputOnlyAllowed (DOM.parseHtmlDocument "<script type=module>1</script><input>"))
+#guard !(inputOnlyAllowed (DOM.parseHtmlDocument "<input onfocus='f()'>"))
+#guard !(inputOnlyAllowed (DOM.parseHtmlDocument "<svg onload='f()'></svg>"))
+#guard !(inputOnlyAllowed (DOM.parseHtmlDocument "<iframe sandbox=allow-scripts srcdoc='&lt;script>1&lt;/script>'></iframe><input>"))
+#guard !(inputOnlyAllowed (DOM.parseHtmlDocument "<template><script>1</script></template><input>"))
+#guard inputSessionEvent 2 0 false && !(inputSessionEvent 2 0 true)
+#guard !(inputSessionEvent 2 65536 false) && !(inputSessionEvent 2 131072 false)
+#guard [5, 9, 16].all fun kind => inputSessionEvent kind 0 false
+#guard [0, 1, 3, 4, 6, 8, 14, 17, 18].all fun kind => !(inputSessionEvent kind 0 false)
+#guard (defaultInputPlan (DOM.parseHtmlDocument "<textarea></textarea>") 2 0 false).isSome
+#guard (defaultInputPlan (DOM.parseHtmlDocument "<script>1</script><input>") 2 0 false).isNone
+#guard (defaultInputPlanJSON (DOM.parseHtmlDocument "<input>") 2 0 false).field? "runPageScripts" == some (.bool false)
+#guard (defaultInputPlanJSON (DOM.parseHtmlDocument "<input>") 2 0 true).field? "startSession" == some (.bool false)
+
 def Plan.json (p : Plan) : JSON.Json :=
   .object [("engine",.string p.engine),("name",.string (engineName p.engine)),("run",.bool p.run),
     ("marker",.string p.marker),("notice",.string p.notice)]

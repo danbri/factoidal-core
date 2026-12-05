@@ -49,29 +49,46 @@ The source change introduces 64 private closed lemmas,
 already checked lemmas. It neither unfolds all 65,536 computations in one
 reduction nor adds a trusted evaluator.
 
+The helper declarations and the aggregate proof are inside a section with
+`set_option Elab.async false`. It ends before `nan_all` and the guards.
+This serialises construction of the finite blocks during an ordinary Lake
+build. Without that local option the explicit single-worker command passed,
+but an ordinary Lake check failed during parallel declaration creation.
+The local option changes elaboration concurrency, not definitions, theorem
+statements, proof terms or the kernel's trust rules.
+
 Checked on the working tree based on commit
 `73f4e931e7b18c74e8c0e411720fc49a73fcbc49`, using Lean 4.33.1, compiler
-commit `819816b2e0a3bf405af45ae5c7af2491d8f5bee6`. The exact checked
-`Float16.lean` SHA-256 is
-`dcc076be1cb3f6cf662783e4ed282b50a6ce402e084f9d6dee94d04f25c81cbe`.
+commit `819816b2e0a3bf405af45ae5c7af2491d8f5bee6`. The final checked
+`Float16.lean` SHA-256, including the section-scoped elaboration option, is
+`efc20c6999a44ea3685ab0a3929d97ee8b5a31614b48176e095024b1a73f0e51`.
+The first direct checks below preceded that option and used source SHA-256
+`dcc076be1cb3f6cf662783e4ed282b50a6ce402e084f9d6dee94d04f25c81cbe`;
+the final ordinary Lake check and imported axiom report use the final hash.
 
 | Check | Wall time | Peak child RSS | Result |
 | --- | ---: | ---: | --- |
 | Positive and negative subnormal block probes | 2.22 s | 614,036 KiB | Passed; both axiom-free |
 | Complete source plus 66 axiom reports | 41.69 s | 656,820 KiB | Passed; every report axiom-free |
-| Exact production module, with Lake setup and `.olean`, `.ilean`, C outputs | 42.23 s | 666,392 KiB | Passed without warnings |
-| Import the freshly compiled production module and print both public axiom sets | 0.24 s | 478,712 KiB | Passed; both axiom-free |
+| Exact production module, before local option, with Lake setup and `.olean`, `.ilean`, C outputs | 42.23 s | 666,392 KiB | Passed without warnings |
+| Import that freshly compiled production module and print both public axiom sets | 0.24 s | 478,712 KiB | Passed; both axiom-free |
+| Final source: ordinary `lake build L4Factoidal.Prim.Float16` | 44.77 s | 846,772 KiB, including Lake | Passed; two jobs successful |
+| Final source: import the Lake-compiled module and print both public axiom sets | 0.26 s including wrapper | Not separately recorded | Passed; both axiom-free |
 
 These are individual bounded runs, not a throughput distribution. Each
-Lean child had a hard 4 GiB address-space cap, one worker, 16 MiB thread
-stacks and a 180-second deadline or shorter. The successful production
-check peaked at approximately 0.64 GiB resident memory. The earlier
+Lean child had a hard 4 GiB address-space cap and 16 MiB thread stacks.
+The direct checks used one worker and a 180-second deadline or shorter.
+The ordinary Lake check used `LEAN_NUM_THREADS=2`, with no command-line
+worker or elaboration override; it created the valid Lake trace/cache entry
+for this source. Its peak child RSS, including Lake, was approximately
+0.81 GiB. The successful direct production check peaked at approximately
+0.64 GiB resident memory. The earlier
 unchanged proof failed at approximately 4.35 GiB resident memory, plus its
 Lake parent; it supplies no successful baseline completion time from which
 to claim a speedup. The observed memory use is a measurement, not a proved
 bound on Lean's implementation.
 
-The exact production invocation was run with `formal/lean4/` as the working
+The direct production invocation was run with `formal/lean4/` as the working
 directory, while holding `/tmp/factoidal-lean-build.lock`. A Python runner
 set `resource.RLIMIT_AS` to `(4294967296, 4294967296)`, set
 `LEAN_STACK_SIZE_KB=16384`, removed `LEAN_MAIN_USE_THREAD`, and recorded
@@ -88,9 +105,21 @@ was:
   --setup .lake/build/ir/L4Factoidal/Prim/Float16.setup.json
 ```
 
-`LEAN_PATH` named this checkout's `.lake/build/lib/lean`. The subsequent
-audit imported this freshly compiled `L4Factoidal.Prim.Float16`, not another
-checkout's compiled module. Its actual output was:
+The final ordinary Lake check was run by the parallel build audit with
+`formal/lean4/` as its explicit working directory, through the shared build
+slot at priority 5, using the configured native build environment and
+repository cache:
+
+```sh
+ulimit -v 4194304
+export LEAN_STACK_SIZE_KB=16384 LEAN_NUM_THREADS=2
+lake build L4Factoidal.Prim.Float16
+```
+
+`LEAN_PATH` for the import audits named this checkout's
+`.lake/build/lib/lean`. The final audit imported the newly Lake-compiled
+`L4Factoidal.Prim.Float16`, not another checkout's compiled module. It
+recorded the final source hash and this actual output:
 
 ```text
 'L4Factoidal.Prim.Float16.roundTrip_all' does not depend on any axioms
@@ -110,8 +139,10 @@ definitions_byte_identical True
 nan_theorem_and_guards_byte_identical True
 roundTrip_all_statement_identical True
 guards 9
-block_indices [0, 1, ..., 63]
 ```
+
+The helper declaration indices were also checked as the complete ordered
+list from 0 through 63, with no duplicate or omitted block.
 
 All nine original executable guards passed during both complete checks.
 They test runtime Float conversions and rounding examples; they are not

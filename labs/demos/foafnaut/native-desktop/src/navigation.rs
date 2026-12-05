@@ -106,7 +106,7 @@ pub struct Browser {
     find_shell: Value,
     pub theme: Value,
     pub search_provider: String,
-    press: Option<(i32, i32, u32, u32, Value)>,
+    press: Option<(i32, i32, u32, u32, Value, bool)>,
     pub selection: selection::State,
     tabs: Value,
     active: usize,
@@ -546,13 +546,15 @@ impl Browser {
                 button,
                 (event.flags >> 8) & 255,
                 target,
+                scripted,
             ));
             return Ok(None);
         }
         if event.kind != 4 {
             return Ok(None);
         }
-        let Some((x, y, pressed_button, clicks, pressed)) = self.press.take() else {
+        let Some((x, y, pressed_button, clicks, pressed, pressed_scripted)) = self.press.take()
+        else {
             return Ok(None);
         };
         let click = page.call(
@@ -565,8 +567,10 @@ impl Browser {
         if pressed_button != button || click["action"] != "click" {
             return Ok(None);
         }
-        // A scripted primary release instead uses Lean's live activation target.
-        let scripted_primary = scripted && button == 0;
+        // Only a session that owned the press can supply its activation target.
+        // A key may have started a lazy session between a native link down/up;
+        // that new session never received the down, so retain the native route.
+        let scripted_primary = pressed_scripted && scripted && button == 0;
         if !scripted_primary
             && pressed != page.native_link_hit(self.link_frame, event.a, event.b)?
         {
@@ -598,7 +602,7 @@ impl Browser {
             }));
         }
         if let Some((committed, ready)) = outside_confirmation
-            && !scripted
+            && !pressed_scripted
             && button == 0
             && tab.is_none()
             && gesture["gesture"] == "follow"

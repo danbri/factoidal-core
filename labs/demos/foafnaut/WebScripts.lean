@@ -34,6 +34,10 @@ argument for `start`:
   the page between slices): the classic scripts run, then the module scripts, the events and the
   tasks due at once until the start ran that many steps; it stops between two of them, the turn
   has `startMore`, and each `advance` goes on (`LeanJS.startSome`).
+  `inputOnly:true` is the narrow BubblePop default-input start: the actual parsed source must
+  contain no executable script, event-handler attribute or frame owner. It runs the built-in
+  focus/editing prelude and no author script sources; it cannot resume a pending script start.
+  It is not the general policy for disabling scripts in a document containing executable code.
 - `click` (`node`), `advance` (`ms`: move the virtual clock; with `sliceSteps` on BubblePopJS,
   stop between two tasks once the scripts ran that many steps, so the host takes input
   before the rest, which is then due at once), `settle` (`budgetMs`: run
@@ -689,6 +693,38 @@ def parse (html url : String) (kind : String := "") : Except String DOM.Dom :=
   if html.utf8ByteSize > 16777216 then .error "document HTML exceeds 16 MiB"
   else if DOM.xmlSyntax url kind then DOM.parseXmlDocument html
   else .ok (DOM.parseHtmlDocument html)
+
+/-- Validate input-only startup before the generic start can resume a continuation.
+The current document is parsed once and carried into startup. This narrow mode admits
+no author script/handler entry points or child frames; the built-in input prelude still runs. -/
+def inputOnlyDocument (enabled pending : Bool) (html url kind : String) :
+    Except String (Option DOM.Dom) := do
+  if !enabled then return none
+  if pending then throw "scriptSession: default input cannot resume a script startup"
+  let dom ← parse html url kind
+  if !WebRenderScript.inputOnlyAllowed dom then
+    throw "scriptSession: default input requires a scriptless document without frames"
+  return some dom
+
+/-- Kind: compatibility property.
+Says: an ordinary start needs no extra parse or input-only admission check.
+Does not say: ordinary page scripts are permitted by every browser setting. -/
+theorem inputOnlyDocument_normal (pending : Bool) (html url kind : String) :
+    inputOnlyDocument false pending html url kind = .ok none := rfl
+
+/-- Kind: refusal property.
+Says: input-only startup refuses a pending continuation before parsing or running it.
+Does not say: all possible host interleavings are modelled by the supplied pending flag. -/
+theorem inputOnlyDocument_pending (html url kind : String) :
+    inputOnlyDocument true true html url kind =
+      .error "scriptSession: default input cannot resume a script startup" := rfl
+
+#print axioms inputOnlyDocument_normal
+#print axioms inputOnlyDocument_pending
+
+#guard (inputOnlyDocument true false "<input>" "https://example.test/" "").isOk
+#guard !(inputOnlyDocument true false "<input onfocus='1'>" "https://example.test/" "").isOk
+#guard !(inputOnlyDocument true false "<iframe srcdoc='&lt;script>1&lt;/script>'></iframe>" "https://example.test/" "").isOk
 
 /-- The classic scripts in document order, with the sources a host supplied for `src`
 scripts. A `src` script with no source is skipped and reported. `modules`: the engine runs
@@ -1599,6 +1635,11 @@ once), and each page starts from it with its own arena. -/
 def startLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (html : String) (request : JSON.Json) (measure : JSON.Json → Option Page.Measure)
     (canvas : PageCanvas.Env := {}) : M (Held × Except String String) := do
   let url := str request "url"
+  let checkedInput := inputOnlyDocument (boolField request "inputOnly")
+    (held.startPoint.isSome || held.pendingSync.isSome || held.startTodo.isSome)
+    html url (str request "syntax")
+  if let .error message := checkedInput then return (held, .error message)
+  let inputDom := checkedInput.toOption.join
   let commands := min 1048576 ((natField request "commandLimit").getD L4Factoidal.WasmVM.Hosts.Dom.maxCommands)
   let logs := min 1048576 ((natField request "logLimit").getD 1024)
   let id := held.nextSession
@@ -1634,6 +1675,8 @@ def startLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (h
     | some (h, u, sy, p) => if !held.syncCache.isEmpty && h == html && u == url && sy == syn then some p else none
     | none => none
   let made := show Except String (Array (Nat × String) × Array String × Bool × DOM.Dom) from do
+    -- An input-only start uses the checked arena and runs no author script source.
+    if let some dom := inputDom then return (#[], #[], false, dom)
     if let some p := kept then return p
     let dom ← parse html url syn
     let (scripts, missing, hasModule) ← scriptSources dom request (modules := true)
@@ -2112,6 +2155,8 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
   if held.turn.isSome then return (held, .error "scriptSession: a turn waits for the host")
   match action with
   | "start" =>
+    if boolField request "inputOnly" && str request "engine" != "bubblepop" then
+      return (held, .error "scriptSession: default input uses the built-in engine")
     if str request "engine" == "bubblepop" then startLean held html request measure canvas else
     match held.module, held.aot with
     | none, some aot =>

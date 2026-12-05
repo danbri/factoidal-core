@@ -122,6 +122,9 @@ That engine tests the new Rust caller against the existing ABI. It does not
 contain this branch's new Lean input/Console code; the branch engine build
 and those integration receipts must be recorded independently.
 
+The local receipts below record the first published slice. Later proof and
+admission-source checks are recorded separately from that revision's CI.
+
 | Local check | Observed result |
 | --- | --- |
 | Portable core format, Clippy with warnings denied, tests | Pass; 22 tests, none ignored |
@@ -130,7 +133,7 @@ and those integration receipts must be recorded independently.
 | Desktop tests independent of an engine | 47 passed; 61 engine/GPU-dependent tests not run by that command |
 | Desktop engine-dependent tests with the verified base engine and streaming ABI | 59 passed, 0 failed; the 2 GPU/picture-run tests were excluded |
 | Android `aarch64-linux-android`, portable core and Vulkan renderer | Both locked target checks passed; no NDK/app linkage |
-| `tools/ios/test_phone.py` and source collection | 86 checks passed; new Cargo path dependencies found |
+| `tools/ios/test_phone.py` and source collection | 86 checks passed; the published revision's 40 required and 1 optional host files were read from git blobs and hashed; both shared crates and their lockfiles are included, with no desktop-source import |
 | Changed Lean `WebConsole` and `WebGesture` | Typechecked; 21 and 26 guards, respectively; axiom reports recorded in their notes |
 | Host policy audit | 125 host runtime files, 689 recorded policy sites, 0 errors |
 
@@ -139,11 +142,91 @@ it expected `about:blank` for the new-tab page that the same fixture had
 already checked as `foafnaut:newtab`. The assertion now follows that
 existing tab identity; the browser's tab behavior was not changed for it.
 
-The native Rust workflow now includes Linux/macOS core, renderer and desktop
-checks; Android core and Vulkan renderer compilation; and iOS
-device/Simulator Rust host target checks. Target compilation does not establish a linked UIKit/Android app,
-installed browser parity, or mobile performance. The phone source collector
-follows the new Cargo path dependencies without a hand-maintained file list.
+### Published platform CI receipt
+
+The [native Rust workflow run](https://github.com/danbri/factoidal-core/actions/runs/47546315841)
+completed successfully on 2026-12-05 for published commit
+`73f4e931e7b18c74e8c0e411720fc49a73fcbc49`, tree
+`9066c14c9e69653550726a1354a974e67cc1df4d`. This is the tree checked locally
+as `fa8b474bd194666a4afe5019d1eb2f844e9a3ca5`; publication changed commit
+metadata, and every collected phone host blob was checked again at the
+published commit.
+
+| Platform job | Checks that actually passed |
+| --- | --- |
+| [Ubuntu 24.04](https://github.com/danbri/factoidal-core/actions/runs/47546315841/job/145755609415) | Core, Vulkan renderer and desktop formatting, lint and tests; locked `aarch64-linux-android` compilation of the core and Vulkan renderer |
+| [macOS 15](https://github.com/danbri/factoidal-core/actions/runs/47546315841/job/145755609723) | Core, Metal renderer and desktop formatting, lint and tests |
+| [iPhone/iPad targets on macOS](https://github.com/danbri/factoidal-core/actions/runs/47546315841/job/145755609665) | Locked UIKit Rust host checks for `aarch64-apple-ios` and `aarch64-apple-ios-sim`, including the shared core and renderer dependencies |
+
+The [npm/dataflow](https://github.com/danbri/factoidal-core/actions/runs/47546315880),
+[assurance](https://github.com/danbri/factoidal-core/actions/runs/47546315878) and
+[AES](https://github.com/danbri/factoidal-core/actions/runs/47546315916) workflows
+also completed successfully for that commit. These receipts precede the
+subsequent default-input session and Float16 proof changes.
+
+The Rust checks do not link the Lean engine into a UIKit/Android app, install
+a browser, or measure a display. The real-adapter renderer tests remain
+explicitly ignored by the ordinary test command. The phone source collector
+does follow the new Cargo path dependencies without a second manual list of
+renderer/core files. The separate `verify-lean4` workflow does not trigger
+on lab Lean changes, so green Rust jobs leave the exact-branch engine and
+lab-guard build as a separate gate.
+
+### Native engine build receipt
+
+The first full branch engine attempt reached the formal dependency build
+and stopped before the lab pass on the unchanged `Prim.Float16` exhaustive
+kernel proof. Its source at the first published revision has SHA-256
+`5abe61458cadb120bffc7485a175b091fabe3e120d2a6ba3cf72fbce37813706`.
+Isolating that one target established a resource limit, with no theorem
+failure reported:
+
+| Isolated Float16 check | Observed result |
+| --- | --- |
+| 4 GiB virtual cap, 16 MiB thread stacks | Out of memory after 11.7 s; peak child RSS 2,377,564 KiB |
+| 6 GiB virtual cap, 16 MiB thread stacks | `bad_alloc` after 13.2 s; peak child RSS 2,647,980 KiB |
+| 8 GiB virtual cap, 16 MiB thread stacks | Process killed after 27.4 s; peak child RSS 4,556,616 KiB, with Lake itself holding about 844,712 KiB |
+
+Serial elaboration did not resolve the 4 GiB case. A subsequent
+[proof-only repair](20261205-float16-proof-blocks.md) checks the same 65,536
+patterns in separate kernel-checked blocks. Its full source check passed in
+41.69 s at 656,820 KiB peak RSS; all 66 axiom reports were empty and all nine
+original guards passed. The public theorem statements and executable
+conversion definitions are unchanged. Compilation through the repository's
+production setup, including `.olean`, `.ilean` and generated C outputs,
+then passed in 42.23 s at 666,392 KiB peak RSS under a 4 GiB address-space
+cap. Importing that fresh module confirmed empty axiom lists for both
+public theorems. The subsequent stock Lake build also exposed parallel
+declaration creation under the normal compiler settings. A scoped
+`Elab.async=false` option around the 64 blocks and aggregate theorem now
+serializes those reductions, restoring the default before `nan_all` and
+the guards. Normal `lake build L4Factoidal.Prim.Float16` then passed in
+44.77 s at 846,772 KiB peak child RSS (including Lake), under the same
+4 GiB address-space cap and 16 MiB stacks, with no compiler-worker or
+async command-line override. Both public theorems again reported no axioms
+when imported from that final build. These are proof-build results; the
+complete engine build still needs its own successful receipt.
+
+The exact-source probe of the subsequent default-input admission changes
+passed 20 guards and eight theorem checks in 0.644 s at 858,460 KiB peak
+RSS, under a 4 GiB cap. Its reported axioms were confined to `propext`,
+`Classical.choice` and `Quot.sound`. This narrow extracted-source probe
+does not replace compiling the complete lab modules or exercising the
+new operations through the linked engine.
+
+The native runtime prerequisite has separately completed: the matching
+Lean 4.33.1 GMP-free runtime compiled and linked with clang 19/libc++, passed
+the symbol/TLS checks, and passed the `cstr_to_nat` differential test on
+1,021 texts with zero mismatches. The completed formal/C artifacts and this
+runtime archive are retained for the next full build. The expensive unchanged
+`Rendering.Layout` C object completed in 682 s during the first pass.
+
+The build environment now exports `LEAN_STACK_SIZE_KB=16384`; otherwise this
+Lean release reserves 1 GiB per worker stack, which caused the earlier
+process/thread failures under a virtual-memory cap. The full retry uses
+`COMPILE_JOBS=2`, `LAB_SKIP=1` and `LAB_TESTS=1`, with the lab sources frozen
+for the entire pass. No exact-branch linked engine or installed-browser
+performance result is recorded yet.
 
 ## Remaining reconciliation work
 

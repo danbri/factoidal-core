@@ -73,6 +73,11 @@ def roundTripRange (lo n : Nat) : Bool :=
 
 -- Separate declarations bound each kernel reduction to one block. A single
 -- decision over all 65,536 patterns retains a much larger reduction cache.
+-- Serialise their construction too, so a normal Lake build does not retain
+-- several block reductions at once. This option ends before the other checks.
+section
+set_option Elab.async false
+
 /-- Kind: finite check. Says: round-trip block 0 covers its 1,024 bit patterns.
 Does not say: anything about other patterns or the runtime Float conversions. -/
 private theorem roundTrip_block00 : roundTripRange (0 * 1024) 1024 = true := by
@@ -475,6 +480,8 @@ theorem roundTrip_all : (List.range 64).all (fun b => roundTripRange (b * 1024) 
       List.all_cons, roundTrip_block62, Bool.true_and,
       List.all_cons, roundTrip_block63, Bool.true_and]
   rfl
+
+end
 
 /-- Kind: totality of NaN handling. Says: every binary16 NaN bit pattern decodes to a binary64
 NaN bit pattern and encodes back to a binary16 NaN. Does not say: that the payload is kept. -/

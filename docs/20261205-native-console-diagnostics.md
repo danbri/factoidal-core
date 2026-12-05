@@ -36,8 +36,8 @@ Console page. The existing Rust `Console::record`/`Console::update` path
 already sends `consolePage` requests and retains the returned state per tab;
 this change requires no Rust policy or platform-specific implementation.
 The same engine operation can be called by the iPhone, iPad and macOS hosts.
-Only `WebConsole.lean` and this note change for this slice: no Rust file is
-changed by the Console migration. The existing desktop Console transport is
+The reducer migration changes `WebConsole.lean`; it needs no Rust policy.
+The existing desktop Console transport is
 `native-desktop/src/console.rs`; sharing an engine operation does not by itself
 establish that every platform's visible Console has been wired and replayed.
 
@@ -89,3 +89,15 @@ are covered here by executable Lean guards and source inspection. The bounded
 retention theorem also does not prove that two tabs cannot exchange state;
 the visible two-tab isolation and return-to-document replay remains required
 before acceptance item 10 can be closed.
+
+## Follow-up transport regression
+
+The branch also adds a real-engine regression in
+`native-desktop/src/console.rs`. It drives the production `Console::record`
+and `Console::show` adapters with two independent document states. It checks
+repeat System suppression, repeated page logs and errors, the default
+severity, absent optional location, generated per-tab Console source, and
+state retained across close/reopen. The Rust test compiles and passes Clippy;
+its execution requires the complete branch engine and is pending at this
+source checkpoint. It does not open a native window or replace visible
+two-tab acceptance on the target platforms.

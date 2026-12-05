@@ -10,6 +10,8 @@ mod frame_tests;
 mod gpu;
 mod http1;
 #[cfg(test)]
+mod input_session_tests;
+#[cfg(test)]
 mod layers;
 mod navigation;
 mod network;
@@ -151,11 +153,50 @@ fn start_document(
     if plan["engine"] != "bubblepop" {
         return Err(format!("unexpected fresh page-script setting: {plan}").into());
     }
+    start_document_session(page, document, &plan["engine"], false, viewport).map(Some)
+}
+
+fn start_default_input_session(
+    page: &mut Session<'_>,
+    document: &Document,
+    event: &window::Event,
+    presented_link: bool,
+    viewport: Viewport,
+) -> Result<Option<Value>, Box<dyn Error>> {
+    let plan = document.request(
+        page,
+        &json!({"op":"defaultInputSessionPlan", "url":document.url,
+            "event":event, "presentedLink":presented_link}),
+        viewport.size,
+    )?;
+    if !plan["startSession"]
+        .as_bool()
+        .ok_or("the engine returned no default-input decision")?
+    {
+        return Ok(None);
+    }
+    if plan["engine"] != "bubblepop" || plan["inputOnly"] != true || plan["runPageScripts"] != false
+    {
+        return Err(format!("unexpected default-input plan: {plan}").into());
+    }
+    start_document_session(page, document, &plan["engine"], true, viewport).map(Some)
+}
+
+fn start_document_session(
+    page: &mut Session<'_>,
+    document: &Document,
+    engine: &Value,
+    input_only: bool,
+    viewport: Viewport,
+) -> Result<Value, Box<dyn Error>> {
     prepare_fonts(page, document, &json!([]), viewport, None)?;
     let mut start = json!({
         "op":"scriptSession","action":"start","url":document.url,"resources":document.scripts,
-        "engine":plan["engine"],"tabTitleHint":true
+        "engine":engine,"tabTitleHint":true
     });
+    if input_only {
+        start["inputOnly"] = json!(true);
+    }
     if document.remote {
         start["network"] = json!(true);
         start["nativeWorkerScripts"] = json!(true);
@@ -164,7 +205,7 @@ fn start_document(
     viewport.apply_script_viewport(&mut start);
     viewport.apply_script_layout(document, &mut start);
     let turn = document.request(page, &start, viewport.size)?;
-    finish_document_turn(page, turn, viewport.size, document.remote).map(Some)
+    finish_document_turn(page, turn, viewport.size, document.remote)
 }
 
 const MAX_SYNC_EFFECTS: usize = 64;
@@ -2931,6 +2972,51 @@ fn show_document<'a>(
             if let Some(clock) = animation.as_mut() {
                 dirty |= clock.pointer(page, &event, size[0], browser.as_ref())?;
             }
+            if scripting.is_none() && matches!(event.kind, 2 | 5 | 9 | 16) {
+                let presented_link = if event.kind == 2 {
+                    if let Some(browser) = browser.as_ref() {
+                        page.native_link_hit(browser.link_frame(), event.a, event.b)?["href"]
+                            .is_string()
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                let page_size = browser.as_ref().map_or(Ok(viewport.size), |browser| {
+                    browser.page_size(page, viewport.size)
+                })?;
+                if let Some(turn) = start_default_input_session(
+                    page,
+                    document,
+                    &event,
+                    presented_link,
+                    Viewport {
+                        size: page_size,
+                        ..viewport
+                    },
+                )? {
+                    if update_script_title(title, &turn) {
+                        window.set_title(title);
+                    }
+                    if chrome {
+                        console.record(
+                            engine,
+                            page,
+                            console::Context {
+                                url: &document.url,
+                                title,
+                            },
+                            &turn,
+                        )?;
+                    }
+                    (*scripting, *commands) =
+                        page_scripting(Some(turn), &document.url, document.remote)?;
+                    dirty = true;
+                }
+                // Continue with this same event: the first press or Tab must
+                // reach the new session before later queued input is read.
+            }
             let Some((session, wake)) = scripting.as_mut() else {
                 continue;
             };
@@ -3559,7 +3645,8 @@ mod tests {
         let click = |page: &mut Session<'_>,
                      browser: &mut navigation::Browser,
                      document: &Document,
-                     flags: u32|
+                     flags: u32,
+                     scripted_after_press: bool|
          -> Result<_, Box<dyn Error>> {
             let mut options = json!({"url":document.url,"shell":browser.shell(),"checks":false,"nativeScroll":true});
             let reference = page.call(&document.html, &options, CONFIRMATION_VIEWPORT)?;
@@ -3600,7 +3687,7 @@ mod tests {
                     &document.url,
                     &document.base_url,
                     &event(kind),
-                    false,
+                    kind == 4 && scripted_after_press,
                     document.outside_confirmation(),
                 )
             };
@@ -3609,7 +3696,7 @@ mod tests {
         };
         let lookalike = Document::internal(source, PAGE.to_owned());
         let Some(navigation::LinkAction::Navigate(destination)) =
-            click(&mut page, &mut browser, &lookalike, 0)?
+            click(&mut page, &mut browser, &lookalike, 0, false)?
         else {
             return Err("first click did not route to a confirmation".into());
         };
@@ -3631,11 +3718,17 @@ mod tests {
         browser.committed(&mut page, &confirmation.url, loaded.destination)?;
         assert!(confirmation.html.contains("Open in your mail app"));
         assert!(!matches!(
-            click(&mut page, &mut browser, &confirmation, 2 << 16)?,
+            click(&mut page, &mut browser, &confirmation, 2 << 16, false)?,
             Some(navigation::LinkAction::OpenExternal(_))
         ));
+        assert!(matches!(
+            click(&mut page, &mut browser, &confirmation, 0, false)?,
+            Some(navigation::LinkAction::OpenExternal(ref url)) if url == MAIL
+        ));
+        // A newly started input session must not change the ownership of a
+        // native confirmation press or bypass its one-use OS-effect grant.
         let Some(navigation::LinkAction::OpenExternal(url)) =
-            click(&mut page, &mut browser, &confirmation, 0)?
+            click(&mut page, &mut browser, &confirmation, 0, true)?
         else {
             return Err("confirmation click did not yield an OS effect".into());
         };
@@ -3645,7 +3738,7 @@ mod tests {
             true
         }));
         assert_eq!(opened, [MAIL]);
-        assert!(click(&mut page, &mut browser, &confirmation, 0)?.is_none());
+        assert!(click(&mut page, &mut browser, &confirmation, 0, true)?.is_none());
         let back = navigation::history_destination(browser.command(&mut page, 6)?)?
             .ok_or("Back lost the initiating page")?;
         assert_eq!(back.url, PAGE);
