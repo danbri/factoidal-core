@@ -588,14 +588,83 @@ device/Simulator Rust checks. Linux and macOS checks passed, including the
 Android shared-crate target checks on Linux. This resolves the compiler
 warning failure; it does not establish installed touch behaviour.
 
+### Published candidate 7843b00: Settings execution and platform receipt
+
+The [Settings worknote](20261205-native-runtime-settings.md) records the
+complete build, proof, source-package and browser-runtime evidence for
+`7843b009088a929183503532935ca0d6c1a4c535`, tree
+`efb9e50e7915096b3f9a5fa09d2490680be90e9f`. Its first predecessor build at
+`7fee6ad` stopped at the explicit hygiene-import gate. Adding the missing
+`WebRuntimeSettings` import preserved the gate and its baseline; the failed
+attempt and targeted recheck remain in that record.
+
+The clean matching native engine built on 5 December 2026 from 19:55:00 to
+20:01:40 UTC, using pinned Lean 4.33.1, an 8 GiB address-space cap, 16 MiB
+stacks and two native C workers. It reused 57 lab modules and 656 native C
+objects. All 19 registered lab test files passed, including 45 new Settings
+guards and 35 runtime-plan guards; the 12 shared Settings guards retain their
+source-matched module/preflight receipt. The 63-module hygiene counts and
+ratchets, all 16 native CPU raster checks, both HTTP transcripts, native
+linkage checks and paint budgets passed without relaxed gates.
+
+| Artifact | Verified value |
+| --- | --- |
+| `libweb-render.so` | 84,946,488 bytes; SHA-256 `542c315d99d712569a4d2103dce999026d59ee46b63a4ae41d5cefb7d8beb4ab` |
+| Source witness | SHA-256 `07435c7ff3d846f7a79d86f4d4b0323b4d77a6198f26513dccb19ed32fee7a4b` |
+| Source-start snapshot | SHA-256 `7cecccc15833bc2bde8ad1edf504dcdac15db2c908716fc1b2989fc1c547de80` |
+| Complete build log | SHA-256 `be0e4e0c905b4747c767831c6a341dd1024c468df571c8d35ea3323e939bdfdf` |
+
+The separate `branch-engine-7843b00` package contains the verified library,
+38 actual adjacent font files checked by SHA-256, build facts and receipts.
+All 2,834 start-snapshot hashes (tracked Lean plus the engine prelude), 708
+witness source hashes and 693 generated-C hashes matched after the build.
+The focused preflight separately pins both embedded HTML templates. The
+source witness records a clean tree and `nativeProducedAfterCurrentC=true`;
+the engine facts name this exact commit, `dirty=false` and `release=false`.
+
+The first browser suite against these bytes passed 83/85, including all prior
+77 cases. Two new fixtures were invalid: a data-URI image created no pending
+resource plan, and a CSS case omitted its baseline width. Correcting only
+those fixtures, then rerunning the complete applicable suite, passed
+**85/85 in 31.80 seconds**. The host was the exact `7843b009…` production
+source plus `native-desktop/src/document/runtime_settings_tests.rs` at SHA-256
+`781eb5d7e40c5da5aed94a1e59c0f9a3fcf537c34271f3cec0aead1b4ca97d36`.
+The run used `FOAFNAUT_AUDIO_SINK=null`, serial engine-backed tests and the
+unoptimized Rust test profile; GPU and measurement tests were excluded.
+The retained receipt is `settings-browser-validation-corrected/suite.json`;
+its full log SHA-256 is
+`4395dd1e79e5c2f0f13248fb95eb83a0344506f0035fc7e80c0aed4ecf4183a3`.
+The initial 83/85 result remains part of the verification history.
+
+The exact-commit [native compiler workflow](https://github.com/danbri/factoidal-core/actions/runs/47562262550)
+passed all three jobs: UIKit device/Simulator SDK syntax and both Apple mobile
+Rust targets; Linux shared-core/Vulkan-renderer/desktop checks plus Android
+compilation of both shared crates; and macOS shared-core/Metal-renderer/desktop
+checks. The phone collector verified 46 required plus one optional committed
+file, including `native-core/src/runtime.rs`, without a desktop source
+dependency. Its 93-case suite ran at `7fee6ad`; all collector inputs and all
+47 host-source blobs are identical at `7843b00`, as the package records.
+These are compiler and source-packaging receipts, not installed applications.
+The separate [full Lean corpus workflow](https://github.com/danbri/factoidal-core/actions/runs/47562262673)
+was still in progress when this receipt was checked.
+
+Five subsequent paired measurements used an optimized Rust host with this
+same engine. The [retained dataset](20261205-native-browser-optimized-measurements.json)
+and the [layout](20261205-native-browser-layout-sections.md) and
+[CSS](20261205-native-css-runtime.md) worknotes retain the profiles, samples,
+tail results and limits. No installed iPhone/iPad/macOS/Android interaction,
+physical audio, GPU display timing or reproduction of the reported 55 Hz is
+established by these CPU-side results.
+
 ## Remaining reconciliation work
 
-The next source checkpoint adds [script and sound Settings](20261205-native-runtime-settings.md):
-one Lean preference reducer, portable typed runtime plans, profile/memory
-restore, pending-plan invalidation and per-document markers. Its bounded Lean
-preflight and Rust checks pass; matching-engine execution is pending. The
-broader interactive scripting-disabled policy and platform adapters remain
-separate obligations.
+The [script and sound Settings](20261205-native-runtime-settings.md) slice
+now passes the complete 85-case matching-engine browser suite: one Lean
+preference reducer, portable typed runtime plans, profile/memory restore,
+pending-plan invalidation and per-document markers. Its selected-engine
+refusal is tested without fallback. The guest loader, broader interactive
+scripting-disabled policy and full mobile adapter consumption remain separate
+implementation obligations, followed by installed acceptance.
 
 1. **Complete page/chrome composition.** `WebDocument.compositeLayersFrame`
    currently receives the page scene. A native link-frame request forces a

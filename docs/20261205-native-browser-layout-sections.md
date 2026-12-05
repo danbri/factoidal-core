@@ -2,6 +2,9 @@
 
 5 December 2026. Branch: `wip/bubblewrap-native-ui-reconciliation`.
 
+The latest [optimised-host measurements](#optimised-rust-host-five-paired-runs-on-the-settings-engine)
+and matching 85-case browser result follow the historical unoptimised results below.
+
 The ordinary native browser now requests the binary layout transport already
 used by the phone view. This removes the decimal boxes, glyph runs and links
 from the JSON header of a plain browser frame, including frames with browser
@@ -435,3 +438,84 @@ cargo test --locked --manifest-path labs/demos/foafnaut/native-desktop/Cargo.tom
   frame_tests::measure::measure_binary_browser_layout_transport \
   -- --ignored --exact --nocapture --test-threads=1
 ```
+
+## Optimised Rust host: five paired runs on the Settings engine
+
+The final Settings engine at `7843b009088a929183503532935ca0d6c1a4c535`
+passed all **85 applicable browser integration tests** after the two test-only
+Settings fixture repairs described in [the Settings record](20261205-native-runtime-settings.md).
+The exact library SHA-256 is
+`542c315d99d712569a4d2103dce999026d59ee46b63a4ae41d5cefb7d8beb4ab`.
+The five new paired measurements use that same production host and engine,
+with Cargo's **release/optimised** profile and Rust 1.100.1. The only working
+tree change was `document/runtime_settings_tests.rs`, SHA-256
+`781eb5d7e40c5da5aed94a1e59c0f9a3fcf537c34271f3cec0aead1b4ca97d36`.
+That file corrects fixtures and is not a production or measurement change.
+All captured Rust source hashes remained unchanged throughout every run.
+
+The host build took 95.09 seconds including the driver, then exited before
+the isolated measurements began. The timing lock covered all five paired
+invocations. No other project build or engine workload ran concurrently.
+The Linux x86-64 host, fixture, viewports, alternating trial order and measured
+endpoints are those specified above. It reported nine logical/affinity CPUs;
+one-minute load before the ten layout/CSS invocations ranged from 1.39 to 1.65.
+CPU quota, power and thermal state were not exposed. These are observations
+in this container, without a display or GPU presentation.
+
+There are again **180 layout rows, 15 per phase/mode**. Every packet byte count,
+GPU word count and cache-work result matches the earlier table. The initial
+header is 6,147,376 bytes with JSON arrays and 21,960 with binary sections;
+the complete packets are 7,756,936 and 7,559,448 bytes respectively. The
+header reduction remains 99.64%, while the total packet reduction is 2.55%.
+
+Each timing p50 is the median of 15 observations. Nearest-rank p95 is therefore
+the observed maximum; no p99 is reported. CV uses the five per-run medians,
+not individual observations. The [retained measurement data](20261205-native-browser-optimized-measurements.json)
+contains every layout row, source hashes, host facts and exact commands, as
+well as the derived distributions. These measurements are a separate set
+from the preceding unoptimised host results.
+
+### Optimised render call and packet handoff
+
+All times are milliseconds.
+
+| Phase | JSON p50 | Sections p50 | JSON p95 / max | Sections p95 / max | JSON run-median CV | Sections run-median CV |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| initial | 307.825 | 202.657 | 477.919 | 337.567 | 8.1% | 2.0% |
+| repeat | 7.658 | 1.195 | 9.499 | 58.942 | 7.2% | 16.6% |
+| chrome-only | 150.979 | 51.039 | 261.795 | 97.488 | 1.7% | 9.4% |
+| repeat-chrome | 7.489 | 1.159 | 10.335 | 1.412 | 8.8% | 3.6% |
+| new-layout | 241.799 | 153.205 | 268.664 | 237.750 | 2.1% | 4.5% |
+| repeat-new-layout | 5.728 | 1.224 | 15.222 | 1.380 | 12.6% | 2.4% |
+
+### Optimised packet and GPU scene decoding
+
+All times are milliseconds. This endpoint parses the packet and materialises
+the scene; it does not submit GPU work or present a frame.
+
+| Phase | JSON p50 | Sections p50 | JSON p95 / max | Sections p95 / max | JSON run-median CV | Sections run-median CV |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| initial | 37.454 | 0.165 | 95.724 | 17.177 | 11.9% | 30.1% |
+| repeat | 34.957 | 0.135 | 264.240 | 0.659 | 31.6% | 16.0% |
+| chrome-only | 34.827 | 0.176 | 60.792 | 0.241 | 9.0% | 9.6% |
+| repeat-chrome | 34.198 | 0.105 | 172.266 | 0.141 | 2.8% | 13.4% |
+| new-layout | 37.342 | 0.153 | 161.817 | 0.762 | 16.6% | 23.7% |
+| repeat-new-layout | 35.654 | 0.096 | 100.091 | 0.182 | 10.1% | 20.1% |
+
+The optimised host confirms a substantial reduction in typical layout transport
+and decoding cost for ordinary long HTML. Initial normal decoding falls from
+37.454 to 0.165 ms, rather than the much larger absolute times in the
+unoptimised Rust harness. The initial render call falls from 307.825 to
+202.657 ms. A new-width layout still takes a median 153.205 ms with sections,
+and a chrome-only call 51.039 ms. Moving layout metadata does not remove those
+engine costs.
+
+The tail is not uniformly better. One section-mode repeated call took
+58.942 ms, against a 9.499 ms maximum for the JSON comparison. It is retained
+in run 2, trial 1, with `framesKept:1` and `layouts:0`; this measurement does
+not establish its cause. The initial section decode also had a 17.177 ms
+maximum despite its 0.165 ms median. These observations preclude a claim that
+every latency improved or that repeated presentation meets a stable cadence.
+No outlier was removed, and these call/decode intervals cannot be converted
+into browser frame rate. Physical devices, displayed frames, scrolling and
+end-to-end input latency still need their own measurements.

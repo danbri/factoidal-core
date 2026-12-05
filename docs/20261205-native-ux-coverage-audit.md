@@ -26,12 +26,19 @@ The combined source also implements
 and [binary layout sections for browser frames](20261205-native-browser-layout-sections.md).
 Their first matching-engine suite passed 72 of 75 checks and exposed standalone
 SVG cascade and signed-zero serialization defects. The subsequent source
-repairs retain those failure receipts and require another matching-engine run.
-The [iOS touch cancellation repair](20261205-native-ios-touch-cancellation.md)
+repairs retain those failure receipts; the later 7e68 run passed 75/77,
+followed by a corrected 2/2 URL/file SVG fixture rerun. The Settings candidate
+at `7843b009…` subsequently passed all previous 77 cases, first reported 83/85,
+then passed a fresh full 85/85 after correcting two new fixtures without
+changing production code. The [Settings record](20261205-native-runtime-settings.md)
+pins the engine, modified test file, null audio sink and exact native compiler
+CI receipt. Rows 9 and 28 below now distinguish that executed evidence from
+their wider acceptance obligations. The
+[iOS touch cancellation repair](20261205-native-ios-touch-cancellation.md)
 has a separate 20-check engine replay and an added Apple SDK compiler gate.
-General
-script-disabled documents and the installed acceptance register remain open.
-These follow-ups do not rewrite the historical findings or close any row below.
+General scripting-disabled interaction and the installed acceptance register
+remain open. These follow-ups do not rewrite the historical findings or close
+any row below.
 
 ## Session startup is the next substantive missing behaviour
 
@@ -99,7 +106,7 @@ visible editing and animation pages on macOS, iPhone and iPad.
 | 6 | Lean `linkGesture`, closed-tab records and the reopen test are present. | Visible modifier/middle-click and reopen replay must check background/foreground choice and restored state. |
 | 7 | `WindowFind` calls `findWindow` and `findInPage`; the wrap/reveal test is present. | Visible Escape, offscreen reveal and tab-switch ownership remain. Current synchronous calls do not establish the future asynchronous stale-result contract. |
 | 8 | `load_page` routes bundled start/new-tab/Settings pages and uses Lean routes; Home tests are present. | Verify normal and typed Home cause no network request and repeat trusted/untrusted Settings actions through history. |
-| 9 | Native preferences carry theme/search/encoding and restored text zoom. The branch now adds Lean-owned script/audio choices and warnings, portable startup plans, profile and memory adapters, pending-load invalidation and document-owned status. | The [Settings record](20261205-native-runtime-settings.md) separates passing proof/compiler checks from pending real-engine execution. Installed UI, full scripting-disabled interaction, guest loading, provider, exact-consent and Tor isolation remain open. |
+| 9 | Native preferences carry theme/search/encoding and restored text zoom. Lean-owned script/audio choices and warnings, portable startup plans, profile/memory adapters, pending-load invalidation, selected-engine refusal and document-owned status now pass the matching-engine Settings cases within the fresh 85/85 browser suite. | The [Settings record](20261205-native-runtime-settings.md) pins the engine and test-only fixture correction. Installed UI, full scripting-disabled interaction, guest loading, provider, exact-consent and Tor isolation remain open; engine execution does not close this acceptance row. |
 | 10 | Per-tab `Console` uses `consolePage`; this branch restores diagnostic deduplication and optional-field/default-severity semantics in Lean. | Retention differs deliberately: native last 500 versus Deno first 1,000/lifetime diagnostic keys. A visible two-tab log/error/return replay remains; see the dedicated Console note. |
 | 11 | `ProfileStore` locks and atomically replaces a Lean `stateProfile` snapshot; bookmark/history tests are present. | This is not the required in-process Guest LWS store. Legacy import and configured pod client remain; native `STORAGE_ROOT_FORM` is still false. |
 | 12 | `DownloadWriter` stages bytes and `network.rs` consumes Lean download decisions; collision and transfer fixtures exist. | Visible delayed Stop, timeout, truncation, size/storage failures and final owning-Console results remain. Review the existing Rust collision-name and transfer limits against Lean ownership before claiming the entire migration item. |
@@ -115,7 +122,7 @@ visible editing and animation pages on macOS, iPhone and iPad.
 | 25 | Shared browser scene rendering is being reconciled. | No consumer of page `gpu`/`gpuPage` turns or `gpuReplay` capability was found in the production desktop loop/core. Browser scene GPU rendering does not implement page WebGL replay/readback. |
 | 26 | The shared native renderer executes engine browser rendering plans. | The page WebGPU adapter/device/command/reply route still needs to be connected, with per-document ownership and real render/compute readback fixtures. |
 | 27 | Lean page sessions contain canvas behaviour, while the native frame path consumes its scene. | This audit found no native page-GPU effect adapter; full Canvas 2D incremental composition, readback and tab isolation still need identified end-to-end evidence. Do not infer them from scene transport equality. |
-| 28 | Existing native audio fixtures cover activation/sink requests. Script/audio Settings now reach the shared new-session transport, with Lean permission reduction and warnings; new null-sink lifetime cases are compiled. | Execute the matching-engine Settings/audio cases, then verify audible physical output, blocked autoplay and baseline HTML media separately. No physical-device audio claim follows from null-sink delivery. |
+| 28 | Existing native audio fixtures cover activation/sink requests. Script/audio Settings reach the shared new-session transport, with Lean permission reduction and warnings. Default/permitted audio and old/new-session lifetime cases passed in the matching-engine 85/85 suite using an explicit null sink. | Verify audible physical output, blocked autoplay and baseline HTML media separately. Null-sink delivery establishes the tested host/session effects, not physical-device audio or installed UI acceptance. |
 | 29 | Native form startup, route admission and GET/POST fixtures exist. The branch also adds Lean source-admitted lazy sessions for standalone editing and first-event replay, with matching-engine regressions. | Author-bearing scripting-disabled pages need a separate interactive policy. Repeat real receiver method/body/303/cancellation/history cases and installed editing/IME delivery. |
 | 30 | `nativeKey` dispatch and key-phase/repeat/focus-release tests are now present in source; pointer turns honour Lean click defaults. | Verify actual committed composition and platform key delivery. No script `window.open`/popup-effect consumption was found in the inspected desktop loop. |
 | 31 | `script_network.rs` carries async/sync Fetch/XHR wires, cancellations and replies into Lean. | Deno branches `WEBSOCKET` effects into a socket lifecycle; native currently sends every wire through HTTP completion. WebSocket lifecycle and the full origin/CORS/cancellation transcript remain. |
@@ -138,13 +145,15 @@ visible editing and animation pages on macOS, iPhone and iPad.
 
 ## Follow-on ordering
 
-The source-admitted DOM-session and final-resource CSS startup decisions now
-have matching-engine regressions. The new native Settings effects and their
-Lean profile transactions are implemented, with proof/compiler checks passing;
-the next gate is their clean matching engine run. Continue the wider
-scripting-disabled input policy and unavailable guest-loader work without
-weakening original-source admission. The complete historical acceptance rows
-remain open until their required installed evidence exists.
+The source-admitted DOM-session, final-resource CSS startup and native
+Settings effects now have matching-engine regressions. Lean profile
+transactions, pending-plan invalidation, refusal notices and audio permission
+lifetimes pass within the fresh 85/85 suite on the exact `7843b009…` engine,
+alongside successful Apple, Linux/macOS and Android shared-crate compiler
+checks. Continue the wider scripting-disabled input policy, unavailable guest
+loader and mobile adapter consumption without weakening original-source
+admission. The complete historical acceptance rows remain open until their
+required installed evidence exists.
 
 The larger responsiveness step is a shared asynchronous engine lane with
 Lean admission and the existing `FrameCost.ScrollPlan` wired into real

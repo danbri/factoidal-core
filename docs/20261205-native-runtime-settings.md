@@ -117,9 +117,10 @@ passed 93 cases, including seven new portable-module collection and pinning
 cases. These checks use the normal collector; no hand-maintained source list
 was added for `runtime.rs`.
 
-A clean matching native engine build and actual browser/runtime tests remain
-pending at this source checkpoint. Compiler and pure-data checks do not
-establish that Settings govern a real page or sound session.
+The following receipts distinguish the failed first full build, its source
+repair, the successful clean matching engine, and actual browser execution.
+The final full browser suite passed 85/85; compiler and pure-data checks alone
+would not establish that Settings govern a real page or sound session.
 
 The first full build from clean published
 `7fee6adb42aa1c7c0d1e62b76a3e0d5118e9d493` ran from 19:48:36 to
@@ -143,13 +144,127 @@ production artefacts. The log and receipt are
 `native-settings-hygiene-check.log` and `native-settings-hygiene-receipt.json`;
 the corrected `LabHygiene.lean` SHA-256 is
 `c7e138e87d6a983cc43127c80cf546b63f969754592ccc59f39f1fe76d39e558`.
-The full clean build and runtime checks still follow this source repair.
 
-The targeted acceptance covers persisted settings across a new Engine,
-memory-only changes, first-frame preparation, pending-load invalidation,
-old/new sessions and markers, local and remote unavailable-engine notices,
-and default/permitted sound through an explicitly selected null sink. The
-existing browser suite must also remain green.
+### Exact native engine build at 7843b00
+
+The complete native engine build passed from clean published commit
+`7843b009088a929183503532935ca0d6c1a4c535`, tree
+`efb9e50e7915096b3f9a5fa09d2490680be90e9f`, on 2026-12-05 from
+19:55:00 to 20:01:40 UTC (**6 minutes 40 seconds**). It used the pinned
+Lean 4.33.1 toolchain, an 8 GiB address-space limit, 16 MiB stacks, two native
+C compiler workers, the single build slot, `LAB_SKIP=1` and `LAB_TESTS=1`.
+The formal dependency fingerprint was unchanged. The build reused 57 lab
+modules before the regenerated build facts and 656 unchanged native C objects;
+it did not discard the expensive formal Layout/interpreter caches.
+
+Both production hygiene gates passed with the new explicit
+`WebRuntimeSettings` import. The 63 lab modules retain 2 unsafe declarations,
+2 implemented-by declarations, 1 partial definition, 0 extern declarations
+and 1 opaque declaration. The formal closure remains 625 modules, or 627
+with native HTTP, with unchanged escape counts. The separate targeted check
+of this exact hygiene source reported no axioms for either ratchet theorem.
+No baseline, threshold, import-coverage check or test gate was relaxed.
+
+All **19 registered lab test files** passed, including **45 new Settings
+guards** and **35 existing runtime-plan guards**. The **12 guards in
+`WebRuntimeSettings`** are also covered by the source-matched module preflight
+and reused production compilation. All 16 native CPU raster checks passed;
+both native HTTP and streaming HTTP exchange/lifetime transcripts passed.
+The no-GMP, self-contained library and paint-budget checks passed. These
+checks establish the build and its stated tests; they are separate from
+GPU presentation, installed application behaviour and display timing.
+
+The start snapshot captured all tracked `.lean` sources plus the engine's
+`tools/wasmvm/quickjs/prelude.js`: **2,834 source hashes**. After the build,
+every snapshot hash, all **708 source hashes** in the build witness and all
+**693 generated-C hashes** matched. The focused preflight receipt separately
+pins the two embedded browser page templates used by the affected source
+closure. The source witness records an empty working tree and
+`nativeProducedAfterCurrentC=true`. Build facts identify version `0.42.0`,
+this exact commit, `dirty=false`, `release=false`, and the measured hygiene
+counts.
+
+| Artifact | Verified value |
+| --- | --- |
+| Library size | 84,946,488 bytes |
+| `libweb-render.so` SHA-256 | `542c315d99d712569a4d2103dce999026d59ee46b63a4ae41d5cefb7d8beb4ab` |
+| `source-witness.json` SHA-256 | `07435c7ff3d846f7a79d86f4d4b0323b4d77a6198f26513dccb19ed32fee7a4b` |
+| `source-start.json` SHA-256 | `7cecccc15833bc2bde8ad1edf504dcdac15db2c908716fc1b2989fc1c547de80` |
+| Complete `build.log` SHA-256 | `be0e4e0c905b4747c767831c6a341dd1024c468df571c8d35ea3323e939bdfdf` |
+
+The separate local package is
+`/workspace/scratch/8ef2949b0563/branch-engine-7843b00/`. It contains the
+verified library, actual adjacent copies of all **38 bundled font files**
+checked by SHA-256, build facts, source witness, start snapshot, complete
+log, focused preflight, targeted hygiene and final verification receipts.
+The earlier verified `7e68e95d` package remains intact. The failed `7fee6ad`
+attempt remains labelled as a failure, with its log and receipt and no
+packaged library; the missing hygiene-root import stopped it before the
+full test phase and native link.
+
+### Phone source closure and platform compiler checks
+
+The phone collector directly read and verified **46 required and 1 optional
+committed file** at `7843b009…`. The new portable core `runtime.rs` is in
+that closure, with SHA-256
+`006cf4f322530f52405b723cf5cf74ad53e7ca30df87e4b560291d755c726a0f`.
+The closure has no dependency on desktop source files. The collector follows
+the shared Cargo dependencies and Rust modules; no manual source-list
+exception was needed for Settings.
+
+The collector's **93/93 tests** ran on the preceding `7fee6ad` Settings
+commit. The final revision changes only the explicit hygiene import and its
+worknote: all 47 host-source blobs and the collector/test implementation
+inputs are unchanged. The package records that executed commit and source
+equivalence explicitly. These receipts verify source packaging; they do not
+build or install the UIKit application.
+
+The [native compiler workflow](https://github.com/danbri/factoidal-core/actions/runs/47562262550)
+completed successfully for this exact published commit:
+
+| Platform job | Verified checks |
+| --- | --- |
+| [iPhone/iPad targets](https://github.com/danbri/factoidal-core/actions/runs/47562262550/job/145806004518) | UIKit syntax with both device and Simulator SDKs; locked Rust host/shared-renderer checks for `aarch64-apple-ios` and `aarch64-apple-ios-sim` |
+| [Ubuntu 24.04](https://github.com/danbri/factoidal-core/actions/runs/47562262550/job/145806004714) | Shared core, Vulkan renderer and desktop formatting/lint/unit tests; locked Android target checks for both shared crates |
+| [macOS 15](https://github.com/danbri/factoidal-core/actions/runs/47562262550/job/145806004756) | Shared core, Metal renderer and desktop formatting/lint/unit tests |
+
+The platform jobs do not link/install the complete UIKit or Android application.
+The separate [full Lean corpus workflow](https://github.com/danbri/factoidal-core/actions/runs/47562262673)
+was still running when this receipt was checked; the native workflow's success
+is not a claim that every repository workflow had completed.
+
+### Matching-engine browser execution
+
+The first matching-engine browser suite ran against this exact library with
+`FOAFNAUT_AUDIO_SINK=null` and reported **83 passed, 2 failed**. All previous
+77 applicable browser cases passed. The two failures are in new Settings
+fixtures: a data-URI image creates no pending resource-plan work, so that
+fixture did not construct the cached plan it intended to test; the CSS
+fixture omitted its 40-pixel baseline width, leaving `width:auto` and an
+invalid animation/hit negative control. Both fixtures were corrected
+without changing production engine or host code. The corrected fresh full
+suite then passed **85/85 in 31.80 seconds**, against the same engine bytes.
+The host checkout was `7843b009…` with only
+`native-desktop/src/document/runtime_settings_tests.rs` changed. That test
+file's SHA-256 was
+`781eb5d7e40c5da5aed94a1e59c0f9a3fcf537c34271f3cec0aead1b4ca97d36`;
+the runner recorded all relevant Rust source hashes unchanged throughout.
+The exact command used the unoptimized Rust test profile, ran the ignored
+engine-backed cases serially, and excluded `gpu::` and `measure_` tests.
+The full-suite log and JSON receipt are in
+`settings-browser-validation-corrected/suite.{log,json}`; the log SHA-256 is
+`4395dd1e79e5c2f0f13248fb95eb83a0344506f0035fc7e80c0aed4ecf4183a3`.
+The initial 83/85 result remains part of the record rather than being replaced
+by the corrected run.
+
+The passing cases exercise persisted settings across a new Engine,
+memory-only changes, first-frame preparation and pending-load invalidation,
+selected-engine refusal without fallback, document/tab marker ownership,
+old/new session choices, local and remote unavailable-engine notices, and
+default/permitted sound with the explicit null sink. All preceding 77
+applicable browser regressions also passed in the same fresh run. These are
+engine and host execution checks; physical sound and installed interaction
+remain separate gates.
 
 ## Proved statements and limits
 
@@ -210,6 +325,12 @@ execution checks.
 
 Null-sink delivery does not establish physical audio output. No installed
 iPhone, iPad, macOS or Android result, or reproduction of the reported 55 Hz,
-is claimed here. The separate binary-layout and static-startup measurements
-remain tied to their exact source revisions; final Settings timings must use
-the new matching engine.
+is claimed here. Five subsequent paired layout/CSS measurements used an
+optimized Rust host and this exact Settings engine. Their retained samples,
+per-run distributions, source/host receipts and tail limitations are recorded
+in the [measurement dataset](20261205-native-browser-optimized-measurements.json),
+[layout worknote](20261205-native-browser-layout-sections.md) and
+[CSS worknote](20261205-native-css-runtime.md). They measure CPU-side calls and
+decoding, not displayed frame time. The optimized host profile does not alter
+the engine's recorded `release=false` build fact. Earlier unoptimized-host
+measurements remain attached to their earlier source revisions.

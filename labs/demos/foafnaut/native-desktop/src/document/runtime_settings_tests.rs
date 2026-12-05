@@ -9,7 +9,8 @@ use bubblepop_native_core::runtime::RuntimePreferences;
 
 const URL: &str = "file:///runtime-settings.html";
 const SIZE: [u32; 2] = [480, 300];
-const IMAGE: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQCFgAAAGkARElzLOcAAAAAElFTkSuQmCC";
+const IMAGE_PNG: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQCFgAAAGkARElzLOcAAAAAElFTkSuQmCC";
 const AUTHOR: &str = "<!doctype html><p id=content>Original content</p><script>console.log('author started');setTimeout(()=>console.log('old session still runs'),20)</script>";
 
 fn engine() -> Result<Engine> {
@@ -51,6 +52,149 @@ fn no_session(page: &mut Session<'_>) -> Result<()> {
     Ok(())
 }
 
+/// Serve actual page/image responses so inspection creates the production
+/// cached image plan. Data URLs are decoded by Lean and never enter that path.
+struct ImageFixture {
+    url: String,
+    requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    server: Option<std::thread::JoinHandle<std::io::Result<()>>>,
+}
+
+impl ImageFixture {
+    fn new(source: String) -> Result<Self> {
+        use std::io::{self, BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::Ordering;
+        use std::sync::{Arc, Mutex};
+
+        let image = STANDARD.decode(IMAGE_PNG)?;
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        listener.set_nonblocking(true)?;
+        let address = listener.local_addr()?;
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&requests);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let server = std::thread::spawn(move || -> io::Result<()> {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !stopped.load(Ordering::Relaxed) {
+                let (socket, _) = match listener.accept() {
+                    Ok(accepted) => accepted,
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        if Instant::now() >= deadline {
+                            return Err(io::Error::new(
+                                io::ErrorKind::TimedOut,
+                                "image fixture exceeded its deadline",
+                            ));
+                        }
+                        std::thread::sleep(Duration::from_millis(1));
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+                socket.set_write_timeout(Some(Duration::from_secs(3)))?;
+                let mut wire = BufReader::new(socket);
+                let mut line = String::new();
+                wire.read_line(&mut line)?;
+                let path = line
+                    .strip_prefix("GET ")
+                    .and_then(|line| line.strip_suffix(" HTTP/1.1\r\n"))
+                    .ok_or_else(|| io::Error::other("unexpected image fixture request"))?
+                    .to_owned();
+                loop {
+                    line.clear();
+                    if wire.read_line(&mut line)? == 0 {
+                        return Err(io::Error::other("incomplete image fixture request"));
+                    }
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                let (content_type, body) = match path.as_str() {
+                    "/runtime-settings.html" => ("text/html", source.as_bytes()),
+                    "/pixel.png" => ("image/png", image.as_slice()),
+                    _ => return Err(io::Error::other("unexpected image fixture path")),
+                };
+                observed
+                    .lock()
+                    .map_err(|_| io::Error::other("image fixture request lock poisoned"))?
+                    .push(path);
+                write!(
+                    wire.get_mut(),
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len(),
+                )?;
+                wire.get_mut().write_all(body)?;
+                wire.get_mut().flush()?;
+            }
+            Ok(())
+        });
+        Ok(Self {
+            url: format!("http://{address}/runtime-settings.html"),
+            requests,
+            stop,
+            server: Some(server),
+        })
+    }
+
+    fn navigate(
+        &self,
+        engine: &Engine,
+        page: &mut Session<'_>,
+        viewport: Viewport,
+        generation: u64,
+    ) -> Result<Document> {
+        let loaded = pollster::block_on(Document::navigate(
+            engine,
+            page,
+            network::NavigationRequest {
+                url: &self.url,
+                initiator: "",
+                post: None,
+            },
+            false,
+            false,
+            Some((viewport, generation)),
+            false,
+        ))?;
+        let Navigation::Page(document) = loaded else {
+            return Err("image fixture page became a download".into());
+        };
+        assert!(document.remote);
+        assert_eq!(document.url, self.url);
+        Ok(document)
+    }
+
+    fn requests(&self) -> Result<Vec<String>> {
+        Ok(self
+            .requests
+            .lock()
+            .map_err(|_| "image fixture request lock poisoned")?
+            .clone())
+    }
+
+    fn finish(mut self) -> Result<Vec<String>> {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.server
+            .take()
+            .ok_or("image fixture already stopped")?
+            .join()
+            .map_err(|_| "image fixture server panicked")??;
+        self.requests()
+    }
+}
+
+impl Drop for ImageFixture {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(server) = self.server.take() {
+            let _ = server.join();
+        }
+    }
+}
+
 #[test]
 #[ignore = "set FOAFNAUT_TEST_ENGINE to the matching native Settings engine"]
 fn pending_image_plan_uses_the_latest_script_choice_without_repeating_image_effects() -> Result<()>
@@ -60,12 +204,13 @@ fn pending_image_plan_uses_the_latest_script_choice_without_repeating_image_effe
     for (before, after, runs) in [("none", "bubblepop", true), ("bubblepop", "none", false)] {
         let mut page = engine.session()?;
         choose(&page, before, false);
-        let mut document = Document::internal(
-            format!("{AUTHOR}<img src='{IMAGE}' alt='one pixel'>"),
-            "https://example.test/pending-setting".to_owned(),
+        let fixture = ImageFixture::new(format!("{AUTHOR}<img src='/pixel.png' alt='one pixel'>"))?;
+        let mut document = fixture.navigate(&engine, &mut page, viewport, 17)?;
+        assert_eq!(document.image_count(), 1);
+        assert_eq!(
+            fixture.requests()?,
+            ["/runtime-settings.html", "/pixel.png"]
         );
-        document.remote = true;
-        pollster::block_on(document.load_external(&mut page, false, Some(17)))?;
         let description = document.describe(&mut page, SIZE)?;
         assert_eq!(description.scripts, 1);
         assert!(document.startup_plan().is_some());
@@ -107,16 +252,22 @@ fn pending_image_plan_uses_the_latest_script_choice_without_repeating_image_effe
         let inspected =
             document.request(&mut page, &json!({"op":"inspect","url":document.url}), SIZE)?;
         assert_eq!(Document::count_scripts(&inspected)?, 1);
+        assert_eq!(document.image_count(), 1);
+        assert!(document.presented_images(&page, 17).is_none());
+        assert_eq!(
+            fixture.finish()?,
+            ["/runtime-settings.html", "/pixel.png"],
+            "revalidating the script plan must not fetch the initial image again"
+        );
     }
 
     let mut page = engine.session()?;
     choose(&page, "none", false);
-    let mut document = Document::internal(
-        format!("<p>Deferred image</p><img src='{IMAGE}' alt='pending'>"),
-        "https://example.test/deferred-choice".to_owned(),
-    );
-    document.remote = true;
-    pollster::block_on(document.load_external(&mut page, false, Some(19)))?;
+    let fixture =
+        ImageFixture::new("<p>Deferred image</p><img src='/pixel.png' alt='pending'>".to_owned())?;
+    let mut document = fixture.navigate(&engine, &mut page, viewport, 19)?;
+    assert_eq!(document.image_count(), 0);
+    assert_eq!(fixture.requests()?, ["/runtime-settings.html"]);
     let requests = serde_json::to_value(
         &document
             .late_image_plan
@@ -131,10 +282,39 @@ fn pending_image_plan_uses_the_latest_script_choice_without_repeating_image_effe
         serde_json::to_value(&document.late_image_plan.as_ref().unwrap().requests)?,
         requests
     );
-    assert!(document.presented_images(&page, 19).is_some());
+    assert_eq!(document.image_count(), 0);
+    assert_eq!(fixture.requests()?, ["/runtime-settings.html"]);
+    let first_frame = frame_at(&mut page, &document, &json!([]), SIZE)?;
+    assert!(!first_frame["data"].as_array().unwrap().is_empty());
+    let mut images = document
+        .presented_images(&page, 19)
+        .ok_or("missing image effect after the first frame")?;
     assert!(
         document.presented_images(&page, 19).is_none(),
         "the initial image effect must remain one-shot"
+    );
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut context = Context::from_waker(std::task::Waker::noop());
+    let mut changes = 0;
+    loop {
+        let (more, changed) = images.advance(&mut page, 19, &mut document, &mut context);
+        changes += usize::from(changed);
+        if !more {
+            break;
+        }
+        assert!(Instant::now() < deadline, "deferred image did not complete");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(changes, 1);
+    assert_eq!(document.image_count(), 1);
+    assert_eq!(
+        images.advance(&mut page, 19, &mut document, &mut context),
+        (false, false)
+    );
+    assert_eq!(
+        fixture.finish()?,
+        ["/runtime-settings.html", "/pixel.png"],
+        "the deferred effect must make exactly one image request"
     );
     Ok(())
 }
@@ -361,8 +541,8 @@ fn none_retains_source_admitted_editing_and_css_runtime() -> Result<()> {
 
     let css = Document::embedded(
         concat!(
-            "<style>@keyframes move{from{width:40px}to{width:120px}}",
-            "#box{height:24px;background:blue;animation:move 1s linear forwards}</style><div id=box></div>"
+            "<style>body{margin:0}@keyframes move{from{width:40px}to{width:120px}}",
+            "#box{width:40px;height:24px;background:blue;animation:move 1s linear forwards}</style><div id=box></div>"
         ),
         URL,
     );

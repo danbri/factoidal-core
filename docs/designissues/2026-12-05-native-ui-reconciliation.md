@@ -57,13 +57,28 @@ Implementation boundaries, results and remaining work are recorded in
 [the binary-layout record](../20261205-native-browser-layout-sections.md).
 The [iOS cancellation record](../20261205-native-ios-touch-cancellation.md)
 distinguishes the behavioural engine test, Apple SDK compilation and installed
-callback acceptance. The next source checkpoint adds
-[scripting and sound Settings](../20261205-native-runtime-settings.md), with
-Lean choice/authority/refusal policy, portable Rust runtime transport, actual
-profile and memory adapters, and document-owned startup status. Its Lean
-preflight and Rust compiler/data tests pass; matching-engine execution is
-pending. The remaining acceptance register still includes the wider
-scripting-disabled interaction policy, platform wiring and device evidence.
+callback acceptance. The
+[scripting and sound Settings](../20261205-native-runtime-settings.md) slice
+now supplies Lean choice/authority/refusal policy, portable Rust runtime
+transport, profile/memory adapters and document-owned startup status. A clean
+native engine built at `7843b009088a929183503532935ca0d6c1a4c535` with all
+19 lab test files and unchanged hygiene gates passing. The first browser run
+passed 83/85, including all prior 77 cases; correcting two new test fixtures
+without changing production code produced a fresh **85/85 pass**. The
+Settings record retains both results, the earlier missing-import build
+refusal, exact engine/test hashes and the explicit null audio sink.
+
+The [exact-commit native compiler workflow](https://github.com/danbri/factoidal-core/actions/runs/47562262550)
+passed the UIKit device/Simulator SDK gates, both Apple mobile Rust targets,
+Linux/macOS core/renderer/desktop checks and Android compilation of the shared
+crates. Five paired runs with an optimized Rust host and the same engine also
+completed; their [retained samples and receipts](../20261205-native-browser-optimized-measurements.json)
+and the layout/CSS worknotes preserve the measured tails and CPU-only scope.
+The remaining acceptance register still includes the unavailable guest
+loader, wider scripting-disabled interaction policy, full mobile adapter
+wiring and installed device evidence. The native workflow is not a complete
+application installation or a reproduction of 55 Hz; the separate full Lean
+corpus workflow was still in progress when this receipt was checked.
 
 Check shared-machine coordination before builds; do not duplicate another
 worker's changes. The current source work uses an isolated Linux checkout.

@@ -12,7 +12,11 @@ does not fabricate a script count, parse CSS in Rust, or add a new interpreter.
 The subsequent startup rechecks the actual source under the existing narrow
 input-only admission rule.
 
-**Validation status at this source checkpoint:** the clean `7e68e95d` engine
+**Latest validation:** the verified `7843b009` engine passes all 85 applicable
+browser integration tests. Five paired measurements with the optimised Rust
+host are [recorded below](#optimised-host-measurements-on-the-final-settings-engine).
+
+**Earlier `7e68e95d` checkpoint:** the clean `7e68e95d` engine
 passes the original four CSS behavior tests and the added actual URL-loaded and
 selected-file SVG tests, including both scales, painted-shape hits and opacity
 layout reuse. The first full native suite reported 75 passing and two failing
@@ -423,3 +427,72 @@ The shared Lean operation is available to the iPhone, iPad and macOS engine
 hosts. This slice connects the Rust desktop startup/resize path. It does not
 establish complete UIKit wiring, installed-device animation, full migration
 acceptance, or the 55 Hz result sought for normal browser pages.
+
+## Optimised host measurements on the final Settings engine
+
+Five new paired invocations used the verified `7843b009088a929183503532935ca0d6c1a4c535`
+engine, SHA-256
+`542c315d99d712569a4d2103dce999026d59ee46b63a4ae41d5cefb7d8beb4ab`.
+The production host matches that revision; the only source patch corrects two
+Settings fixtures, as recorded in [the Settings verification](20261205-native-runtime-settings.md).
+Rust 1.100.1 used Cargo's **release/optimised profile**. All source hashes stayed
+unchanged. The build finished before the timing lock's measurement phase;
+no other project build or engine workload ran concurrently. Host facts and
+exact commands are retained in the [retained measurement data](20261205-native-browser-optimized-measurements.json).
+
+Each fixture/path/scale has 21 warm observations in each of five invocations.
+The two paths alternate on the same prepared document. All eight static
+fixture/scale combinations remained session-free and all five form-start
+positive controls passed. The ordinary-plan reference and production starter
+both use the current Settings-aware planning transport; this is not a
+before/after benchmark of the Settings change itself.
+
+Times below are **microseconds**. Typical means the median of the five run
+medians. Added cost is the median of their five paired differences. The
+parenthesised range spans the five production run medians. The retained
+per-run distributions cannot reconstruct a pooled p95 or p99; no such
+quantile is claimed.
+
+| Fixture | Scale | Ordinary typical | Production typical (run-median range) | Added typical | Production run-median CV |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Short static HTML | 1x | 6.54 | 19.28 (19.17–19.77) | +12.78 | 1.2% |
+| Long text | 1x | 11.61 | 521.34 (511.26–523.13) | +509.80 | 1.0% |
+| Standalone editors | 1x | 6.47 | 19.45 (19.30–19.55) | +12.94 | 0.5% |
+| Cached image plan | 1x | 0.49 | 14.31 (14.22–14.52) | +13.82 | 0.8% |
+| Short static HTML | 2x | 6.34 | 21.36 (21.22–21.62) | +15.02 | 0.8% |
+| Long text | 2x | 11.05 | 516.79 (512.87–548.66) | +505.74 | 2.9% |
+| Standalone editors | 2x | 6.41 | 21.76 (21.17–22.62) | +15.31 | 2.8% |
+| Cached image plan | 2x | 0.47 | 17.03 (17.01–17.23) | +16.55 | 0.5% |
+
+| Fixture | Scale | Production observed range | Per-run p95 range | First after description: median (range of five) |
+| --- | ---: | ---: | ---: | ---: |
+| Short static HTML | 1x | 18.75–82.08 | 22.20–36.31 | 81.09 (73.27–117.51) |
+| Long text | 1x | 478.91–5122.06 | 538.62–1965.52 | 1156.14 (1104.83–1435.98) |
+| Standalone editors | 1x | 18.67–51.52 | 22.09–43.91 | 34.82 (34.31–40.90) |
+| Cached image plan | 1x | 13.83–40.13 | 15.44–18.18 | 26.47 (25.83–29.32) |
+| Short static HTML | 2x | 20.63–108.76 | 22.98–51.54 | 36.59 (33.17–73.95) |
+| Long text | 2x | 479.66–777.33 | 534.41–664.50 | 592.89 (562.68–641.31) |
+| Standalone editors | 2x | 20.99–119.01 | 23.55–64.77 | 37.29 (36.66–39.07) |
+| Cached image plan | 2x | 16.48–44.71 | 18.19–20.73 | 31.73 (28.87–39.51) |
+
+The first-after-description endpoint excludes document preparation and always
+runs the ordinary path first; it is not a cold-process or first-paint measure.
+Warm distributions describe these 21 samples per invocation. The Linux host
+reported nine logical/affinity CPUs; one-minute load before the CSS invocations
+ranged from 1.39 to 1.59. CPU quota, power and thermal state were not exposed.
+
+Optimising the Rust host does not remove the roughly 0.51 ms added median cost
+for the 91,520-byte text fixture. Its 1x production path reached an observed
+5.122 ms maximum and a per-run p95 of 1.966 ms. Those tails are retained;
+they do not support a zero-overhead claim. This endpoint includes request
+transport, FFI and the Lean decision, so it still cannot attribute all the
+extra time to one CSS walk. The conservative Lean cache proposal above remains
+unimplemented. The separate layout-section optimisation reduces frame
+transport cost and must not be presented as removing startup-query cost.
+
+The final matching-engine suite now passes all 85 applicable browser cases,
+including the earlier CSS, default editing and actual URL/file SVG cases.
+This closes the specific runtime-test gap in this worknote. It does not close
+the wider scripting-disabled interaction policy, mobile adapter wiring or
+installed iPhone/iPad/macOS/Android acceptance, and it provides no displayed
+55 Hz result.
