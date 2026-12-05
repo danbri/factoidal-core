@@ -1,0 +1,39 @@
+name: Precompile regression candidate exact premerge evidence
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/evm-precompile-premerge-evidence.yml'
+permissions:
+  contents: read
+jobs:
+  exact-premerge:
+    if: github.head_ref == 'wip/evm-precompile-premerge-evidence-20261205'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CANDIDATE: d966b176d72fa75c62bbdcca1d8bf39d2f410be0
+      BASE: 73ff37dea4a803b937bdfbfb84ea6f49ad49c8d3
+      TREE: 56896c574ff5d8215e1c07186552ccd971e3984b
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d966b176d72fa75c62bbdcca1d8bf39d2f410be0
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pin candidate and run unchanged premerge script
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git merge-base "$BASE" "$CANDIDATE")" = "$BASE"
+          test -z "$(git status --porcelain)"
+          test "$(git rev-parse "$BASE:tools/premerge.sh")" = "$(git rev-parse "$CANDIDATE:tools/premerge.sh")"
+          git rev-parse HEAD HEAD^{tree}
+          git diff --name-status "$BASE" "$CANDIDATE"
+          test "$(git diff --name-only "$BASE" "$CANDIDATE")" = ".github/workflows/evm-precompiles.yml"
+          printf 'premerge script blob: %s\n' "$(git rev-parse "$CANDIDATE:tools/premerge.sh")"
+          bash tools/premerge.sh --changed --base "$BASE" --rev "$CANDIDATE"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test -z "$(git status --porcelain)"
+          echo "EXACT_CANDIDATE_CHANGED_PREMERGE_PASSED $CANDIDATE $TREE"
