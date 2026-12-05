@@ -48,9 +48,31 @@ dependencies = [
 name = "bubblepop-ios-view-host"
 version = "0.1.0"
 dependencies = [
+ "bubblepop-native-core",
+ "bubblepop-native-renderer",
  "bubblepop-wd-listener",
  "bytemuck",
  "naga",
+ "pollster",
+ "serde",
+ "serde_json",
+ "wgpu",
+]
+
+[[package]]
+name = "bubblepop-native-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "bubblepop-native-renderer"
+version = "0.1.0"
+dependencies = [
+ "bubblepop-native-core",
+ "bytemuck",
  "pollster",
  "serde",
  "serde_json",

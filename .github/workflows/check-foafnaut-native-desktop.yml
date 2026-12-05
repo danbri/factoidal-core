@@ -1,14 +1,23 @@
-name: Foafnaut native desktop Rust checks
+name: Foafnaut native browser Rust checks
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - 'labs/demos/foafnaut/native-desktop/**'
+      - 'labs/demos/foafnaut/native-core/**'
+      - 'labs/demos/foafnaut/native-renderer/**'
+      - 'tools/ios/view-host/**'
+      - 'tools/ios/wd-listener/**'
       - '.github/workflows/check-foafnaut-native-desktop.yml'
   push:
     branches: [wip/1233-native-desktop]
     paths:
       - 'labs/demos/foafnaut/native-desktop/**'
+      - 'labs/demos/foafnaut/native-core/**'
+      - 'labs/demos/foafnaut/native-renderer/**'
+      - 'tools/ios/view-host/**'
+      - 'tools/ios/wd-listener/**'
       - '.github/workflows/check-foafnaut-native-desktop.yml'
 
 permissions:
@@ -16,15 +25,45 @@ permissions:
 
 jobs:
   rust:
-    name: Native desktop Rust checks on ${{ matrix.runner }}
+    name: Native core and desktop Rust checks on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    timeout-minutes: 20
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.cargo-target
     strategy:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, macos-15]
+        include:
+          - runner: ubuntu-24.04
+            gpu-feature: vulkan
+          - runner: macos-15
+            gpu-feature: metal
     steps:
       - uses: actions/checkout@v4
+      - name: Check portable core formatting, lint and tests
+        working-directory: labs/demos/foafnaut/native-core
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: Check shared renderer formatting, lint and tests
+        working-directory: labs/demos/foafnaut/native-renderer
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets --features ${{ matrix.gpu-feature }} -- -D warnings
+          cargo test --locked --features ${{ matrix.gpu-feature }}
+      - name: Install Android Rust target
+        if: runner.os == 'Linux'
+        run: rustup target add aarch64-linux-android
+      - name: Check portable core for Android
+        if: runner.os == 'Linux'
+        working-directory: labs/demos/foafnaut/native-core
+        run: cargo check --locked --target aarch64-linux-android
+      - name: Check shared renderer for Android
+        if: runner.os == 'Linux'
+        working-directory: labs/demos/foafnaut/native-renderer
+        run: cargo check --locked --target aarch64-linux-android --features vulkan
       - name: Check Rust formatting and lint
         working-directory: labs/demos/foafnaut/native-desktop
         run: |
@@ -38,5 +77,25 @@ jobs:
           cargo test --locked --config
           'target."cfg(unix)".runner = ["env", "-u", "SSL_CERT_FILE", "-u", "SSL_CERT_DIR"]'
 
+  ios:
+    name: iPhone and iPad Rust target checks
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Apple mobile Rust targets
+        run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+      - name: Check device host and shared renderer
+        working-directory: tools/ios/view-host
+        run: cargo check --locked --target aarch64-apple-ios
+      - name: Check Simulator host and shared renderer
+        working-directory: tools/ios/view-host
+        run: cargo check --locked --target aarch64-apple-ios-sim
+
 # The factoidal-builds Foafnaut host tests exercise the window, click, audio
 # and session isolation using the engine and font files from the tested commit.
+# Apple mobile cargo checks cover Rust target compilation only. Linking the Lean
+# engine, building the UIKit app, and installed iPhone/iPad frame and UI checks
+# remain separate gates in tools/ios/phone.sh and the native acceptance record.
+# Android checks compile the shared Rust core and renderer only. They do not
+# build an Android application, link an NDK host or establish device parity.

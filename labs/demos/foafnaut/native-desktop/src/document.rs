@@ -17,6 +17,8 @@ use sha2::{Digest, Sha256};
 use crate::Viewport;
 use crate::download::Navigation;
 use crate::engine::{Engine, Session};
+use crate::frame_packet;
+use crate::gpu::Scene;
 use crate::network;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -743,13 +745,38 @@ impl Document {
         request: &Value,
         size: [u32; 2],
     ) -> Result<Value> {
+        page.call(&self.html, &self.prepared_request(request), size)
+    }
+
+    /// The same document inputs as a JSON request, with scene arrays carried in
+    /// binary sections. Keep the header intact for scroll, links and browser UI.
+    pub fn frame(
+        &self,
+        page: &mut Session<'_>,
+        request: &Value,
+        size: [u32; 2],
+    ) -> Result<(Value, Scene)> {
+        page.with_frame(
+            &self.html,
+            &self.prepared_request(request),
+            size,
+            |packet| {
+                let (header, sections) = frame_packet::decode_packet(packet)?;
+                let scene = frame_packet::scene_from_frame(&header, &sections)?;
+                Ok((header, scene))
+            },
+        )
+    }
+
+    /// Resource and syntax fields must be identical on the JSON and binary ABI.
+    fn prepared_request<'a>(&self, request: &'a Value) -> Cow<'a, Value> {
         if !self.remote || request["op"] == "scriptSession" {
             if let Some(syntax) = &self.syntax {
                 let mut request = request.clone();
                 request["syntax"] = json!(syntax);
-                return page.call(&self.html, &request, size);
+                return Cow::Owned(request);
             }
-            return page.call(&self.html, request, size);
+            return Cow::Borrowed(request);
         }
         let mut request = request.clone();
         request["liberal"] = json!(true);
@@ -763,7 +790,7 @@ impl Document {
         self.add_imported_stylesheets(&mut request);
         self.add_web_fonts(&mut request);
         self.add_image_viewport(&mut request);
-        page.call(&self.html, &request, size)
+        Cow::Owned(request)
     }
 
     fn add_image_viewport(&self, request: &mut Value) {
@@ -830,6 +857,60 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_transport_keeps_document_resources_and_local_syntax() {
+        let mut document = Document::embedded("<p>Resources</p>", "https://example.test/");
+        document.remote = true;
+        document.stylesheets =
+            vec![json!({"url":"https://example.test/style.css","source":"p{color:blue}"})];
+        document.stylesheet_failures =
+            vec![json!({"url":"https://example.test/missing.css","error":"refused"})];
+        document.images = vec![json!({"url":"https://example.test/image.png","key":"image-1"})];
+        document.imported_stylesheets =
+            vec![json!({"url":"https://example.test/import.css","source":"p{margin:0}"})];
+        document.web_fonts =
+            vec![json!({"url":"https://example.test/font.ttf","sha256":"font-digest"})];
+        document.image_viewport = Some(Viewport {
+            size: [800, 600],
+            backing_scale: 2,
+            text_scale: None,
+        });
+        let original = json!({"op":"render","url":document.url,"nativeLinkFrame":7,
+            "nativeScroll":true,"shell":{"scroll":120},"commands":[],"checks":false});
+        let prepared = document.prepared_request(&original);
+        assert_eq!(prepared["resources"], json!(document.stylesheets));
+        assert_eq!(
+            prepared["resourceFailures"],
+            json!(document.stylesheet_failures)
+        );
+        assert_eq!(prepared["heldImages"], json!(document.images));
+        assert_eq!(prepared["imported"], json!(document.imported_stylesheets));
+        assert_eq!(prepared["webFonts"], json!(document.web_fonts));
+        assert_eq!(prepared["imageViewport"], json!([800, 600, 2]));
+        for key in [
+            "op",
+            "url",
+            "nativeLinkFrame",
+            "nativeScroll",
+            "shell",
+            "commands",
+            "checks",
+        ] {
+            assert_eq!(prepared[key], original[key]);
+        }
+        // Script sessions receive resources through their layout object, not a
+        // second set added to the turn by a transport choice.
+        let script = json!({"op":"scriptSession","layout":document.layout_options()});
+        assert!(matches!(
+            document.prepared_request(&script),
+            Cow::Borrowed(_)
+        ));
+        document.remote = false;
+        document.syntax = Some("xml".to_owned());
+        assert_eq!(document.prepared_request(&original)["syntax"], "xml");
+        assert!(original.get("syntax").is_none());
+    }
 
     #[test]
     fn external_confirmation_moves_exact_bytes_once_to_the_os_effect() {

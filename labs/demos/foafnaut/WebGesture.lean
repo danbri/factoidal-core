@@ -243,6 +243,134 @@ theorem hold_iff (h : Hold) : hold h = .hold ↔ h.lifted = false ∧ h.still = 
   unfold hold
   cases hl : h.lifted <;> cases hs : h.still <;> simp
 
+/-! ### Pointer input before the first presented frame -/
+
+/-- Resize, close and occlusion can unblock a window's first presentation. -/
+def firstFrameImmediate (kind : Nat) : Bool := [1, 6, 8].contains kind
+
+/-- Drain the waiting events ahead of new events after presentation. Until then,
+the first press starts a queue. Window lifecycle events bypass that queue.
+The event values, including their original timestamps, are carried unchanged. -/
+def beforeFirstFrame {Event : Type} (kind : Event → Nat) (presented : Bool)
+    (waiting batch : List Event) : List Event × List Event :=
+  if presented then (waiting ++ batch, [])
+  else
+    let immediate := fun event => firstFrameImmediate (kind event)
+    match waiting with
+    | [] =>
+      let beforeDown := fun event => kind event != 2
+      let beforePress := batch.takeWhile beforeDown
+      let rest := batch.dropWhile beforeDown
+      (beforePress ++ rest.filter immediate, rest.filter (fun event => !immediate event))
+    | first :: earlier =>
+      (batch.filter immediate, first :: (earlier ++ batch.filter (fun event => !immediate event)))
+
+/-- Ordering invariant.
+Says: presentation releases all waiting events before the new batch, with their payloads unchanged.
+Does not say: the OS supplied every event, or presentation will occur within a deadline. -/
+theorem beforeFirstFrame_presented {Event : Type} (kind : Event → Nat) (waiting batch : List Event) :
+    beforeFirstFrame kind true waiting batch = (waiting ++ batch, []) := rfl
+
+/-- Admission invariant.
+Says: when input is waiting, only resize, close and occlusion bypass the first-presentation queue.
+Does not say: lifecycle events are processed by the OS within a time bound. -/
+theorem beforeFirstFrame_waiting_allows_only_lifecycle {Event : Type} (kind : Event → Nat)
+    (first : Event) (earlier batch : List Event) (event : Event)
+    (ready : event ∈ (beforeFirstFrame kind false (first :: earlier) batch).1) :
+    kind event = 1 ∨ kind event = 6 ∨ kind event = 8 := by
+  change event ∈ batch.filter (fun item => firstFrameImmediate (kind item)) at ready
+  simpa [firstFrameImmediate] using (List.mem_filter.mp ready).2
+
+/-- Resource invariant.
+Says: the two complementary filters contain exactly the number of input entries.
+Does not say: the entries are distinct or the filters execute in a bounded wall-clock time. -/
+private theorem firstFramePartition_length {Event : Type} (p : Event → Bool) (events : List Event) :
+    (events.filter p).length + (events.filter fun event => !p event).length = events.length := by
+  induction events with
+  | nil => rfl
+  | cons event events ih =>
+    cases h : p event <;> simp [h] <;> omega
+
+/-- Resource invariant.
+Says: ready plus waiting has the same event count as the previous queue plus the incoming batch.
+Does not say: a host may retain unbounded input across arbitrarily many calls. -/
+theorem beforeFirstFrame_count {Event : Type} (kind : Event → Nat) (presented : Bool)
+    (waiting batch : List Event) :
+    (beforeFirstFrame kind presented waiting batch).1.length +
+      (beforeFirstFrame kind presented waiting batch).2.length = waiting.length + batch.length := by
+  cases presented with
+  | true => simp [beforeFirstFrame]
+  | false =>
+    cases waiting with
+    | nil =>
+      have partition := firstFramePartition_length (fun event => firstFrameImmediate (kind event))
+        (batch.dropWhile fun event => kind event != 2)
+      have split := congrArg List.length
+        (List.takeWhile_append_dropWhile (p := fun event => kind event != 2) (l := batch))
+      simp only [List.length_append] at split
+      simp only [beforeFirstFrame, Bool.false_eq_true, ↓reduceIte, List.length_append, List.length_nil,
+        Nat.zero_add]
+      omega
+    | cons first earlier =>
+      have partition := firstFramePartition_length (fun event => firstFrameImmediate (kind event)) batch
+      simp only [beforeFirstFrame, Bool.false_eq_true, ↓reduceIte, List.length_append, List.length_cons]
+      omega
+
+/-- The existing native OS event queue's ceiling (`native_window.m`, `enqueueFlags`).
+Keeping a separate early-input list must not turn that bounded queue into an unbounded one. -/
+def maxFirstFrameWaiting : Nat := 65536
+
+structure FirstFrameInput (Event : Type) where
+  ready : List Event
+  waiting : List Event
+  refused : Nat
+  deriving BEq
+
+/-- Keep the oldest waiting input within the supplied capacity; lifecycle bypass is unchanged.
+Refused input is counted explicitly. The production operation uses `maxFirstFrameWaiting`. -/
+def boundedFirstFrame {Event : Type} (capacity : Nat) (kind : Event → Nat) (presented : Bool)
+    (waiting batch : List Event) : FirstFrameInput Event :=
+  let (ready, held) := beforeFirstFrame kind presented waiting batch
+  ⟨ready, held.take capacity, held.length - capacity⟩
+
+/-- Resource invariant.
+Says: the early-input queue returned to the host never exceeds the supplied capacity.
+Does not say: the host's other queues or allocations obey this bound. -/
+theorem boundedFirstFrame_waiting_le {Event : Type} (capacity : Nat) (kind : Event → Nat)
+    (presented : Bool) (waiting batch : List Event) :
+    (boundedFirstFrame capacity kind presented waiting batch).waiting.length ≤ capacity := by
+  simp only [boundedFirstFrame, List.length_take]
+  exact Nat.min_le_left _ _
+
+/-- Resource invariant.
+Says: every input event is counted as ready, waiting or explicitly refused.
+Does not say: a refused event is later replayed or that the host displays the diagnostic. -/
+theorem boundedFirstFrame_count {Event : Type} (capacity : Nat) (kind : Event → Nat)
+    (presented : Bool) (waiting batch : List Event) :
+    let result := boundedFirstFrame capacity kind presented waiting batch
+    result.ready.length + result.waiting.length + result.refused = waiting.length + batch.length := by
+  have count := beforeFirstFrame_count kind presented waiting batch
+  dsimp only [boundedFirstFrame]
+  simp only [List.length_take]
+  omega
+
+#print axioms beforeFirstFrame_presented
+#print axioms beforeFirstFrame_waiting_allows_only_lifecycle
+#print axioms beforeFirstFrame_count
+#print axioms boundedFirstFrame_waiting_le
+#print axioms boundedFirstFrame_count
+
+#guard beforeFirstFrame id false [] [3, 1, 10] == ([3, 1, 10], [])
+#guard beforeFirstFrame Prod.fst false [] [(1, 0), (2, 1), (3, 2), (4, 3), (6, 4), (14, 5)] ==
+  ([(1, 0), (6, 4)], [(2, 1), (3, 2), (4, 3), (14, 5)])
+#guard beforeFirstFrame Prod.fst false [(2, 1), (3, 2)] [(4, 3), (1, 4), (8, 5), (10, 6)] ==
+  ([(1, 4), (8, 5)], [(2, 1), (3, 2), (4, 3), (10, 6)])
+#guard beforeFirstFrame Prod.fst true [(2, 1), (4, 2)] [(10, 3)] == ([(2, 1), (4, 2), (10, 3)], [])
+#guard beforeFirstFrame Prod.fst true [(2, 1), (4, 2)] [] == ([(2, 1), (4, 2)], [])
+#guard boundedFirstFrame 3 id false [2, 3] [4, 6, 14, 1, 8, 5] ==
+  ⟨[6, 1, 8], [2, 3, 4], 2⟩
+#guard boundedFirstFrame 3 id true [2, 3, 4] [] == ⟨[2, 3, 4], [], 0⟩
+
 /-! ### The shell's hint and the op -/
 
 /-- The value of `WebShell.Shell.swipe`: −100 .. 100 in steps of 10, negative for back. -/
@@ -271,15 +399,26 @@ def Decision.json (d : Decision) : JSON.Json :=
     ("direction",match d.direction with | some x => .string x.name | none => .null),
     ("progress",number d.progress),("navigate",.bool d.navigate),("hint",number (hint d))]
 
+private def firstFrameEvents (request : JSON.Json) (field : String) :
+    Except String (List (Nat × JSON.Json)) := do
+  let some (.array items) := request.field? field | throw s!"gesture: {field} must be an array"
+  items.mapM fun item => do
+    let some event := item.field? "event" | throw "gesture: missing host event"
+    let some (.number encoded) := event.field? "kind" | throw "gesture: missing event kind"
+    let some kind := encoded.toNat? | throw "gesture: invalid event kind"
+    return (kind, item)
+
 /-- The thresholds, for a host that asks first whether this engine has the op. -/
 def info : JSON.Json :=
-  .object [("actions",.array [.string "touch",.string "wheel",.string "hold"]),("edgeZone",number edgeZone),("holdMs",number holdMs),
+  .object [("actions",.array [.string "touch",.string "wheel",.string "hold",.string "beforeFirstFrame"]),
+    ("edgeZone",number edgeZone),("holdMs",number holdMs),
     ("tapSlop",number tapSlop),("commitPercent",number commitPercent),("flingSpeed",number flingSpeed),
     ("wheelCommit",number wheelCommit),("dominance",number dominance)]
 
 /-- The op `gesture`. `action` "info" gives the thresholds; "touch" takes `width`,
 `startX`, `startY`, `x`, `y`, `vx`, `fingers`, `ended`; "wheel" takes `dx`, `dy`, `ended`;
-"hold" takes `startX`, `startY`, `x`, `y`, `elapsed`, `lifted` and answers `phase`. -/
+"hold" takes `startX`, `startY`, `x`, `y`, `elapsed`, `lifted` and answers `phase`.
+"beforeFirstFrame" takes `presented`, `waiting` and `batch` and returns `ready` and `waiting`. -/
 def op (name : String) (request : JSON.Json) : Except String (Option String) := do
   if name != "gesture" then return none
   match request.field? "action" with
@@ -309,7 +448,24 @@ def op (name : String) (request : JSON.Json) : Except String (Option String) := 
       elapsed := int request "elapsed"
       lifted := flag request "lifted" }
     return some (JSON.Json.object [("phase",.string (hold h).name)]).toString
-  | _ => throw "gesture: action must be info, touch, wheel or hold"
+  | some (.string "beforeFirstFrame") =>
+    let waiting ← firstFrameEvents request "waiting"
+    let batch ← firstFrameEvents request "batch"
+    let result := boundedFirstFrame maxFirstFrameWaiting Prod.fst (flag request "presented") waiting batch
+    let diagnostics := if result.refused == 0 then [] else [.object [
+      ("severity", .string "warning"), ("feature", .string "input"),
+      ("where", .string "native window"), ("action", .string "input refused"),
+      ("message", .string s!"The browser could not retain {result.refused} input events before its first picture.")]]
+    return some (JSON.Json.object [("ready", .array (result.ready.map Prod.snd)),
+      ("waiting", .array (result.waiting.map Prod.snd)), ("refused", number result.refused),
+      ("diagnostics", .array diagnostics)]).toString
+  | _ => throw "gesture: action must be info, touch, wheel, hold or beforeFirstFrame"
+
+#guard (op "gesture" (.object [
+  ("action", .string "beforeFirstFrame"), ("presented", .bool true),
+  ("waiting", .array [.object [("event", .object [("kind", .number "2")]), ("at", .number "17")]]),
+  ("batch", .array [])])).toOption ==
+  some (some "{\"ready\":[{\"event\":{\"kind\":2},\"at\":17}],\"waiting\":[],\"refused\":0,\"diagnostics\":[]}")
 
 /-! ### Theorems -/
 

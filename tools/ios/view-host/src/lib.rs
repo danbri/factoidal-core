@@ -1,35 +1,28 @@
 use std::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::ptr::NonNull;
 use std::time::Instant;
 use bubblepop_wd_listener as wd;
 
 use serde_json::Value;
 
-#[path = "../../../../labs/demos/foafnaut/native-desktop/src/gpu.rs"]
-mod gpu;
-#[path = "../../../../labs/demos/foafnaut/native-desktop/src/layers.rs"]
-mod layers;
+use bubblepop_native_core::frame_packet::{decode_packet, scene_from_frame};
+use bubblepop_native_core::{Session, SessionApi};
+
+use bubblepop_native_renderer::{gpu, layers};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 mod engine {
-use std::ffi::{CStr, c_char, c_void};
-use std::ptr::NonNull;
+use std::ffi::{CStr, c_char};
 use serde_json::Value;
 use super::Result;
 
-pub struct DeviceLimits {
-    pub uniform_bytes: u32,
-    pub texture_dimension: u32,
-    pub storage_bytes: u32,
-    pub buffer_bytes: u32,
-}
+pub use bubblepop_native_core::DeviceLimits;
 
 pub struct Engine;
 
-impl Engine {
-    pub fn render_plan(
+impl bubblepop_native_renderer::RenderEngine for Engine {
+    fn render_plan(
         &self,
         mode: &CStr,
         format: &CStr,
@@ -49,23 +42,17 @@ impl Engine {
                 storage_bytes: u32,
                 buffer_bytes: u32,
             ) -> *mut c_char;
-            fn web_render_free(pointer: *mut c_void);
         }
 
-        let answer = NonNull::new(unsafe {
+        let answer = unsafe {
             web_render_plan(
                 mode.as_ptr(), format.as_ptr(), size[0], size[1], floats,
                 limits.uniform_bytes, limits.texture_dimension,
                 limits.storage_bytes, limits.buffer_bytes,
             )
-        }).ok_or("Lean returned no WebGPU render plan")?;
-        let decoded = unsafe { serde_json::from_slice(CStr::from_ptr(answer.as_ptr()).to_bytes()) };
-        unsafe { web_render_free(answer.as_ptr().cast()) };
-        let value: Value = decoded?;
-        if let Some(message) = value["error"].as_str() {
-            return Err(message.to_owned().into());
-        }
-        Ok(value)
+        };
+        // SAFETY: the render-plan export uses the same owned JSON answer ABI.
+        unsafe { super::SESSION_API.read_answer(answer) }
     }
 }
 }
@@ -74,7 +61,7 @@ impl Engine {
 const TIMING_VALUES: usize = 19;
 
 struct ViewHost {
-    session: *mut c_void,
+    session: Session<'static>,
     first_presentation: Option<Instant>,
     gpu: Option<gpu::Gpu<'static>>,
     last_error: Option<String>,
@@ -182,12 +169,18 @@ unsafe extern "C" {
     fn web_render_free(pointer: *mut c_void);
 }
 
+// SAFETY: these are the statically linked exports of one BubblePopKit build.
+// BubblePopView initialises the engine runtime before creating its host.
+static SESSION_API: SessionApi = unsafe {
+    SessionApi::new(web_session_new, web_session_free, web_session_call,
+        web_session_call_bin, web_render_free)
+};
+
 #[unsafe(no_mangle)]
 extern "C" fn bpk_view_create() -> *mut ViewHost {
-    let session = unsafe { web_session_new() };
-    if session.is_null() {
+    let Ok(session) = SESSION_API.session() else {
         return std::ptr::null_mut();
-    }
+    };
     Box::into_raw(Box::new(ViewHost {
         session,
         first_presentation: None,
@@ -221,70 +214,6 @@ unsafe extern "C" fn bpk_view_presented(view: &mut ViewHost) {
 extern "C" fn bpk_view_elapsed(view: &ViewHost) -> u64 {
     let elapsed = view.first_presentation.map_or(0, |start| start.elapsed().as_millis());
     u64::try_from(elapsed).unwrap_or(u64::MAX)
-}
-
-fn section_index(value: &Value, name: &str) -> Result<usize> {
-    value[name].as_u64().and_then(|n| usize::try_from(n).ok())
-        .ok_or_else(|| format!("Lean frame has no valid {name}").into())
-}
-
-fn decode_packet(packet: &[u8]) -> Result<(Value, Vec<&[u8]>)> {
-    fn read_u32(bytes: &[u8], offset: usize) -> Result<u32> {
-        let end = offset.checked_add(4).ok_or("frame offset overflow")?;
-        let word: [u8; 4] = bytes.get(offset..end).ok_or("truncated frame header")?
-            .try_into().map_err(|_| "invalid frame word")?;
-        Ok(u32::from_le_bytes(word))
-    }
-
-    let total = usize::try_from(read_u32(packet, 0)?)?;
-    let json_len = usize::try_from(read_u32(packet, 4)?)?;
-    let section_count = usize::try_from(read_u32(packet, 8)?)?;
-    if total != packet.len() || section_count > (total.saturating_sub(12)) / 4 {
-        return Err("invalid Lean frame packet bounds".into());
-    }
-    let mut cursor = 12usize.checked_add(section_count.checked_mul(4).ok_or("section table overflow")?)
-        .ok_or("section table overflow")?;
-    let json_end = cursor.checked_add(json_len).ok_or("frame JSON overflow")?;
-    let json = packet.get(cursor..json_end).ok_or("truncated Lean frame JSON")?;
-    let header: Value = serde_json::from_slice(json)?;
-    cursor = json_end;
-    let mut sections = Vec::with_capacity(section_count);
-    for index in 0..section_count {
-        let len = usize::try_from(read_u32(packet, 12 + 4 * index)?)?;
-        let end = cursor.checked_add(len).ok_or("frame section overflow")?;
-        sections.push(packet.get(cursor..end).ok_or("truncated Lean frame section")?);
-        cursor = end.checked_add((4 - len % 4) % 4).ok_or("frame padding overflow")?;
-    }
-    if cursor != total {
-        return Err("Lean frame packet has trailing or missing bytes".into());
-    }
-    Ok((header, sections))
-}
-
-fn scene_from_frame(header: &Value, sections: &[&[u8]]) -> Result<gpu::Scene> {
-    if !header["dataSection"].is_number() {
-        let keys = header.as_object().map(|fields| fields.keys().cloned().collect::<Vec<_>>());
-        if let Some(error) = header["error"].as_str() {
-            return Err(format!("Lean refused GPU frame: {error}").into());
-        }
-        return Err(format!("Lean GPU frame has no dataSection; fields: {keys:?}").into());
-    }
-    let data_index = section_index(header, "dataSection")?;
-    let tiles_index = section_index(header, "tilesSection")?;
-    let data = *sections.get(data_index).ok_or("invalid Lean data section")?;
-    let tiles = *sections.get(tiles_index).ok_or("invalid Lean tile section")?;
-    if data.len() % 4 != 0 || tiles.len() % 4 != 0 {
-        return Err("Lean GPU sections are not word aligned".into());
-    }
-    let scene = gpu::Scene {
-        abi: header["abi"].as_str().ok_or("Lean frame has no scene ABI")?.to_owned(),
-        width: u32::try_from(header["width"].as_u64().ok_or("Lean frame has no width")?)?,
-        height: u32::try_from(header["height"].as_u64().ok_or("Lean frame has no height")?)?,
-        data: data.chunks_exact(4).map(|b| f32::from_le_bytes([b[0],b[1],b[2],b[3]])).collect(),
-        tiles: tiles.chunks_exact(4).map(|b| u32::from_le_bytes([b[0],b[1],b[2],b[3]])).collect(),
-        wgsl: header["wgsl"].as_str().ok_or("Lean frame has no WGSL shader")?.to_owned(),
-    };
-    Ok(scene)
 }
 
 /// What a request is for (`layer_request`).
@@ -429,14 +358,15 @@ unsafe fn call_and_draw(
     height: u32,
     animating: *mut u8,
 ) -> Result<Drawn> {
-    let mut length = 0u32;
     let engine_start = Instant::now();
-    let pointer = unsafe { web_session_call_bin(view.session, html, request, width, height, &mut length) };
+    // SAFETY: render_frame checked both pointers; the C caller keeps them live.
+    let (html, request) = unsafe {
+        (std::ffi::CStr::from_ptr(html), std::ffi::CStr::from_ptr(request))
+    };
+    let answer = view.session.frame_answer(html, request, [width, height])?;
     view.timing[0] = ms_since(engine_start);
-    let packet = NonNull::new(pointer).ok_or("Lean returned no frame packet")?;
-    let packet_pointer = packet.as_ptr();
-    let packet = unsafe { std::slice::from_raw_parts(packet_pointer, length as usize) };
-    let result = (|| {
+    let packet = answer.as_bytes();
+    (|| {
         let decode_start = Instant::now();
         let (header, sections) = decode_packet(packet)?;
         if let Some(out) = unsafe { animating.as_mut() } {
@@ -482,9 +412,7 @@ unsafe fn call_and_draw(
         let split = gpu.last_timing;
         set_gpu_timing(&mut view.timing, &split);
         presented.map(|shown| Drawn::Code(if shown { FRAME_PRESENTED } else { FRAME_NO_DRAWABLE }))
-    })();
-    unsafe { web_render_free(packet_pointer.cast()) };
-    result
+    })()
 }
 
 /// Draws a composite reply (contract 9). A frame that the host cannot draw is refused
@@ -706,20 +634,27 @@ unsafe extern "C" fn bpk_view_frame_latency(view: &ViewHost) -> u32 {
 /// when the request is null, or is not a JSON object while layers are on.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_query(
-    view: &ViewHost,
+    view: &mut ViewHost,
     html: *const c_char,
     request: *const c_char,
     width: u32,
     height: u32,
 ) -> *mut c_char {
-    if request.is_null() {
+    if html.is_null() || request.is_null() {
         return std::ptr::null_mut();
     }
-    match layer_request(view, request, RequestKind::Query, None) {
-        Ok(Some(text)) => unsafe { web_session_call(view.session, html, text.as_ptr(), width, height) },
-        Ok(None) => unsafe { web_session_call(view.session, html, request, width, height) },
-        Err(_) => std::ptr::null_mut(),
-    }
+    let rewritten = match layer_request(view, request, RequestKind::Query, None) {
+        Ok(text) => text,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let sent = rewritten.as_ref().map_or(request, |text| text.as_ptr());
+    // SAFETY: pointers were checked above; the caller and rewritten text keep
+    // their strings live until the engine returns.
+    let (html, sent) = unsafe {
+        (std::ffi::CStr::from_ptr(html), std::ffi::CStr::from_ptr(sent))
+    };
+    view.session.text_answer(html, sent, [width, height])
+        .map(|answer| answer.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
 /// Turns compositor layers on (`on` not 0) or off for the frames and ops that follow
@@ -830,16 +765,9 @@ fn copy_out(text: &[u8], out: *mut u8, capacity: usize) -> usize {
 
 /// One engine op (`web_session_call`) with the JSON text `request`; the reply as JSON, or the
 /// reason there is none.
-fn engine_op(view: &ViewHost, request: &str, width: u32, height: u32) -> std::result::Result<Value, String> {
+fn engine_op(view: &mut ViewHost, request: &str, width: u32, height: u32) -> std::result::Result<Value, String> {
     let request = std::ffi::CString::new(request).map_err(|_| "the request has a 0 byte".to_owned())?;
-    let reply = unsafe { web_session_call(view.session, c"".as_ptr(), request.as_ptr(), width, height) };
-    if reply.is_null() {
-        return Err("the engine gave no reply".to_owned());
-    }
-    // SAFETY: the engine answers a 0-terminated text that the caller frees with web_render_free.
-    let value = serde_json::from_slice::<Value>(unsafe { std::ffi::CStr::from_ptr(reply) }.to_bytes());
-    unsafe { web_render_free(reply.cast()) };
-    value.map_err(|e| format!("the engine reply is not JSON: {e}"))
+    view.session.call_cstr(c"", &request, [width, height]).map_err(|e| e.to_string())
 }
 
 /// The HTTP answer of one engine reply of action `webdriver`: `{status, body}` (body: the JSON
@@ -992,6 +920,6 @@ unsafe extern "C" fn bpk_view_destroy(view: *mut ViewHost) {
         // The listener thread first: no request reaches the engine after this.
         drop(view.webdriver.take());
         drop(view.gpu.take());
-        unsafe { web_session_free(view.session) };
+        // The owned Session now ends with the view, after listener and GPU teardown.
     }
 }

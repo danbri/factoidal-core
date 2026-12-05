@@ -1,5 +1,6 @@
 import L4Factoidal.JSON.Parser
 import L4Factoidal.JSON.Serialize
+import Std.Data.HashSet
 
 /-! The console tab, `foafnaut:console` (owner, 2026-11-08: "the browser console as another
 tab", with "page problems logged by System").
@@ -159,8 +160,82 @@ private def pageEntry (severity : String) (item : JSON.Json) : Option JSON.Json 
   | _ => none
 
 private def systemEntry (item : JSON.Json) : JSON.Json :=
-  .object ([("source",.string "System")] ++
-    ["severity", "message", "feature", "where", "action"].map fun k => (k,.string (boundedText (str item k))))
+  let optional := ["feature", "where", "action"].filterMap fun key =>
+    match item.field? key with
+    | some (.string value) => some (key, JSON.Json.string (boundedText value))
+    | _ => none
+  .object ([("source", .string "System"),
+    ("severity", .string (boundedText (str item "severity" "warning"))),
+    ("message", .string (boundedText (str item "message")))] ++ optional)
+
+private abbrev DiagnosticKey := Option String × Option String × String
+private abbrev DiagnosticBatch := Std.HashSet DiagnosticKey × List JSON.Json
+
+private def diagnosticKey (entry : JSON.Json) : DiagnosticKey :=
+  let field := fun key => match entry.field? key with
+    | some (.string value) => some value
+    | _ => none
+  (field "feature", field "where", str entry "message")
+
+private def addDiagnostic (batch : DiagnosticBatch) (diagnostic : JSON.Json) : DiagnosticBatch :=
+  let (keys, entries) := batch
+  let entry := systemEntry diagnostic
+  let key := diagnosticKey entry
+  if keys.contains key then batch else (keys.insert key, entry :: entries)
+
+/-- Resource invariant.
+Says: one incoming diagnostic adds at most one entry to the reversed batch.
+Does not say: the hash lookup has a constant wall-clock or allocation cost. -/
+private theorem addDiagnostic_length_le (batch : DiagnosticBatch) (diagnostic : JSON.Json) :
+    (addDiagnostic batch diagnostic).2.length ≤ batch.2.length + 1 := by
+  rcases batch with ⟨keys, entries⟩
+  dsimp only [addDiagnostic]
+  split <;> simp
+
+/-- Resource invariant.
+Says: the diagnostic fold adds no more entries than the input list contains.
+Does not say: the host limits the encoded input before parsing or enforces a time budget. -/
+private theorem diagnosticFold_length_le (diagnostics : List JSON.Json) (batch : DiagnosticBatch) :
+    (diagnostics.foldl addDiagnostic batch).2.length ≤ batch.2.length + diagnostics.length := by
+  induction diagnostics generalizing batch with
+  | nil => simp
+  | cons diagnostic diagnostics ih =>
+    have one := addDiagnostic_length_le batch diagnostic
+    have rest := ih (addDiagnostic batch diagnostic)
+    simp only [List.foldl_cons, List.length_cons]
+    omega
+
+/-- Port of `native_console.ts`'s System diagnostic key. Prior entries and incoming diagnostics
+are bounded by `lastEntries` at the native reducer. Only System entries seed the set; page
+logs remain independent. With no incoming diagnostics this does not inspect previous entries.
+Deduplication covers the retained window and this batch, not evicted document history. -/
+def freshDiagnostics (previous diagnostics : List JSON.Json) : List JSON.Json :=
+  match diagnostics with
+  | [] => []
+  | _ =>
+    let prior := previous.foldl (fun (keys : Std.HashSet DiagnosticKey) entry =>
+      if str entry "source" == "System" then keys.insert (diagnosticKey entry) else keys) {}
+    let (_, fresh) := diagnostics.foldl addDiagnostic (prior, [])
+    fresh.reverse
+
+/-- Resource invariant.
+Says: no incoming diagnostics returns no entries, independently of the prior Console state.
+Does not say: the surrounding host performs no other work for an empty script turn. -/
+theorem freshDiagnostics_no_incoming (previous : List JSON.Json) :
+    freshDiagnostics previous [] = [] := rfl
+
+/-- Resource invariant.
+Says: deduplicating diagnostics never increases their number.
+Does not say: all historical diagnostics remain remembered after native retention evicts them. -/
+theorem freshDiagnostics_length_le (previous diagnostics : List JSON.Json) :
+    (freshDiagnostics previous diagnostics).length ≤ diagnostics.length := by
+  cases diagnostics with
+  | nil => simp [freshDiagnostics]
+  | cons diagnostic diagnostics =>
+    unfold freshDiagnostics
+    simp only [List.length_reverse]
+    apply Nat.le_trans (diagnosticFold_length_le _ _)
+    simp
 
 /-- Convert the filesystem result into a System diagnostic. Only this reducer chooses
 the message and severity. The host supplies the destination name and the raw error. -/
@@ -177,10 +252,10 @@ theorem downloadEntry_severity (name url : String) (failure : Option String) :
       some (.string (if failure.isSome then "error" else "info")) := by
   cases failure <;> rfl
 
-private def entriesOf (request : JSON.Json) : List JSON.Json :=
+private def entriesOf (previous : List JSON.Json) (request : JSON.Json) : List JSON.Json :=
   let logs := (lastEntries (array request "logs")).filterMap (pageEntry "log")
   let errors := (lastEntries (array request "errors")).filterMap (pageEntry "error")
-  let diagnostics := (lastEntries (array request "diagnostics")).map systemEntry
+  let diagnostics := freshDiagnostics previous (lastEntries (array request "diagnostics"))
   logs ++ errors ++ diagnostics
 
 def State.record (s : State) (entries : List JSON.Json) : State :=
@@ -215,7 +290,7 @@ def answer (request : JSON.Json) : String :=
   let s := stateOf request
   let action := str request "action"
   let next := match action with
-    | "record" => some (s.record (entriesOf request))
+    | "record" => some (s.record (entriesOf s.entries request))
     | "download" =>
       let failure := request.field? "failure"
       match failure with
@@ -239,6 +314,47 @@ def answer (request : JSON.Json) : String :=
 #print axioms State.toggle_twice
 #print axioms State.record_visibility
 #print axioms downloadEntry_severity
+#print axioms freshDiagnostics_no_incoming
+#print axioms freshDiagnostics_length_le
+
+-- System diagnostics are kept once, in first-occurrence order. Page events do not seed the key set.
+#guard let warning : JSON.Json := .object [("feature", .string "module"),
+    ("where", .string "a.js"), ("message", .string "skipped")]
+  let other : JSON.Json := .object [("feature", .string "module"),
+    ("where", .string "b.js"), ("message", .string "skipped")]
+  freshDiagnostics [systemEntry warning] [warning, other, other] == [systemEntry other]
+#guard let a : JSON.Json := .object [("message", .string "first")]
+  let b : JSON.Json := .object [("message", .string "second")]
+  freshDiagnostics [] [a, b, a] == [systemEntry a, systemEntry b]
+#guard let warning : JSON.Json := .object [("message", .string "repeat")]
+  let pageLog : JSON.Json := .object [("source", .string "page"), ("message", .string "repeat")]
+  freshDiagnostics [pageLog] [warning] == [systemEntry warning]
+#guard (entriesOf [] (.object [("logs", .array [.string "repeat", .string "repeat"]),
+  ("errors", .array [.string "repeat", .string "repeat"])])).length == 4
+
+-- Undefined optional keys and empty strings stay distinct, as in the TypeScript tuple key.
+#guard let absent : JSON.Json := .object [("message", .string "skipped")]
+  let emptyFeature : JSON.Json := .object [("feature", .string ""), ("message", .string "skipped")]
+  let emptyWhere : JSON.Json := .object [("where", .string ""), ("message", .string "skipped")]
+  (freshDiagnostics [] [absent, emptyFeature, emptyWhere, absent]).length == 3 &&
+    (systemEntry absent).field? "feature" == none &&
+    (systemEntry absent).field? "severity" == some (.string "warning")
+#guard let warning : JSON.Json := .object [("message", .string "skipped"), ("severity", .string "warning")]
+  let changedSeverity : JSON.Json := .object [("message", .string "skipped"),
+    ("severity", .string "error"), ("action", .string "ignored")]
+  freshDiagnostics [] [warning, changedSeverity] == [systemEntry warning]
+
+-- Different document states deduplicate independently; replay the public reducer's returned state.
+#guard let diagnostic : JSON.Json := .object [("message", .string "same"), ("where", .string "a<b.js")]
+  let first := answer (.object [("action", .string "record"), ("diagnostics", .array [diagnostic])])
+  match JSON.parseJson first with
+  | .error _ => false
+  | .ok recorded =>
+    let state := (recorded.field? "state").getD .null
+    let repeated := answer (.object [("action", .string "record"), ("state", state),
+      ("diagnostics", .array [diagnostic, diagnostic])])
+    let separate := answer (.object [("action", .string "record"), ("diagnostics", .array [diagnostic])])
+    first == repeated && separate == first
 
 #guard let source := answer (.object [("action", .string "download"), ("name", .string "a<b.bin"),
     ("downloadURL", .string "https://example.org/file"), ("failure", .null),

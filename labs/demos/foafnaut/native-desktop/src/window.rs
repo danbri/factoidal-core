@@ -13,15 +13,7 @@ use crate::navigation::Clipboard;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-#[repr(C)]
-#[derive(Default)]
-pub struct Event {
-    pub kind: u32,
-    pub a: i32,
-    pub b: i32,
-    pub time: u32,
-    pub flags: u32,
-}
+pub use bubblepop_native_core::input::Event;
 
 struct ClipboardFunctions {
     copy: unsafe extern "C" fn() -> *mut c_char,

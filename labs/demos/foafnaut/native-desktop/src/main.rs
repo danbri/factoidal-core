@@ -4,9 +4,13 @@ mod document;
 mod download;
 mod engine;
 mod favicon;
+use bubblepop_native_core::frame_packet;
+#[cfg(test)]
+mod frame_tests;
 mod gpu;
-mod layers;
 mod http1;
+#[cfg(test)]
+mod layers;
 mod navigation;
 mod network;
 mod profile;
@@ -19,6 +23,7 @@ mod tls;
 mod trackpad;
 mod window;
 
+use std::collections::VecDeque;
 use std::error::Error;
 use std::future::Future;
 use std::path::Path;
@@ -317,10 +322,7 @@ fn report_page_errors(url: &str, turn: &Value) {
 // The engine gives both numbers in its own clock. The host only maps elapsed
 // monotonic time to that clock and reports it back when Lean asks for a turn.
 struct Wake<'engine> {
-    origin: Instant,
-    initial_clock: u64,
-    clock: u64,
-    due: Option<u64>,
+    presentation: bubblepop_native_core::presentation::ScriptPresentation,
     allow_network: bool,
     network: script_network::Pending<'engine>,
 }
@@ -332,25 +334,16 @@ impl<'engine> Wake<'engine> {
 
     fn for_document(turn: &Value, allow_network: bool) -> Result<Self, Box<dyn Error>> {
         let mut wake = Self {
-            origin: Instant::now(),
-            initial_clock: 0,
-            clock: 0,
-            due: None,
+            presentation: bubblepop_native_core::presentation::ScriptPresentation::new(turn)?,
             allow_network,
             network: script_network::Pending::default(),
         };
         wake.observe(turn)?;
-        wake.initial_clock = wake.clock;
         Ok(wake)
     }
 
     fn observe(&mut self, turn: &Value) -> Result<(), Box<dyn Error>> {
-        self.clock = turn["clock"].as_u64().ok_or("script answer has no clock")?;
-        self.due = match turn.get("nextWake") {
-            Some(Value::Null) => None,
-            Some(value) => Some(value.as_u64().ok_or("invalid script wake time")?),
-            None => return Err("script answer has no wake time".into()),
-        };
+        self.presentation.observe(turn)?;
         if self.allow_network {
             self.network.observe(turn);
         }
@@ -358,13 +351,13 @@ impl<'engine> Wake<'engine> {
     }
 
     fn elapsed(&self) -> u64 {
-        self.initial_clock
-            .saturating_add(u64::try_from(self.origin.elapsed().as_millis()).unwrap_or(u64::MAX))
+        self.presentation.now()
     }
 
     fn wait(&self) -> Duration {
         let wait = self
-            .due
+            .presentation
+            .next_wake
             .map_or(250, |due| due.saturating_sub(self.elapsed()).min(250));
         Duration::from_millis(if self.network.pending() {
             wait.min(10)
@@ -379,9 +372,40 @@ impl<'engine> Wake<'engine> {
         session: &Value,
         size: [u32; 2],
     ) -> Result<Option<Value>, Box<dyn Error>> {
+        self.turn(page, session, size, false)
+    }
+
+    fn presentation(
+        &mut self,
+        page: &mut Session<'engine>,
+        session: &Value,
+        size: [u32; 2],
+    ) -> Result<Option<Value>, Box<dyn Error>> {
+        self.turn(page, session, size, true)
+    }
+
+    fn turn(
+        &mut self,
+        page: &mut Session<'engine>,
+        session: &Value,
+        size: [u32; 2],
+        presenting: bool,
+    ) -> Result<Option<Value>, Box<dyn Error>> {
         let elapsed = self.elapsed();
-        let ms = elapsed.saturating_sub(self.clock);
-        let request = if self.due.is_some_and(|due| elapsed >= due) {
+        let ms = elapsed.saturating_sub(self.presentation.clock);
+        let presentation_turn = presenting
+            && (!self.presentation.initialized()
+                || self
+                    .presentation
+                    .next_wake
+                    .is_some_and(|due| elapsed >= due));
+        let request = if presentation_turn {
+            self.presentation.request(session, elapsed)
+        } else if self
+            .presentation
+            .next_wake
+            .is_some_and(|due| elapsed >= due)
+        {
             json!({"op":"scriptSession","action":"advance","session":session,"ms":ms})
         } else {
             let replies = self.network.next(page);
@@ -393,6 +417,9 @@ impl<'engine> Wake<'engine> {
         let turn = page.call("", &request, size)?;
         let turn = finish_document_turn(page, turn, size, self.allow_network)?;
         self.observe(&turn)?;
+        if presentation_turn {
+            self.presentation.presented();
+        }
         Ok(Some(turn))
     }
 }
@@ -512,7 +539,7 @@ fn check_timer(engine: &Engine) -> Result<(), Box<dyn Error>> {
         SIZE,
     )?;
     let mut wake = Wake::new(&start)?;
-    if wake.due.is_none() || start["logs"] != json!([]) {
+    if wake.presentation.next_wake.is_none() || start["logs"] != json!([]) {
         return Err("engine did not schedule the fixture timer".into());
     }
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -520,7 +547,7 @@ fn check_timer(engine: &Engine) -> Result<(), Box<dyn Error>> {
         std::thread::sleep(wake.wait());
         if let Some(turn) = wake.advance(&mut page, &start["session"], SIZE)? {
             check_turn(&turn)?;
-            if turn["logs"] == json!(["timer fired"]) && wake.due.is_none() {
+            if turn["logs"] == json!(["timer fired"]) && wake.presentation.next_wake.is_none() {
                 return Ok(());
             }
             return Err(format!("unexpected timer turn: {turn}").into());
@@ -543,7 +570,7 @@ fn check_audio(library: &Path) -> Result<(), Box<dyn Error>> {
     let mut page = engine.session()?;
     let start = start_fixture(&mut page, AUDIO_PAGE, SIZE)?;
     let mut wake = Wake::new(&start)?;
-    if wake.due.is_some() {
+    if wake.presentation.next_wake.is_some() {
         return Err("audio scheduled a wake before activation".into());
     }
     let target = page.call(
@@ -753,6 +780,7 @@ struct FrameDetails<'a> {
     follow_animation: bool,
     animation_time: Option<u64>,
     animation_clicks: Option<&'a [Value]>,
+    presented_animation: Option<&'a bubblepop_native_core::presentation::AnimationFrame>,
 }
 
 fn frame_with_shell(
@@ -764,8 +792,76 @@ fn frame_with_shell(
     wheel_motion: Option<i32>,
     details: FrameDetails<'_>,
 ) -> Result<Value, Box<dyn Error>> {
+    let link_frame = details.link_frame;
+    let request = frame_request(
+        page,
+        document,
+        commands,
+        viewport,
+        shell,
+        wheel_motion,
+        details,
+    )?;
+    let answer = document.request(page, &request, viewport.size)?;
+    if answer["data"].as_array().is_none_or(Vec::is_empty) {
+        return Err("native engine returned no scene data".into());
+    }
+    check_frame_links(&answer, link_frame)?;
+    Ok(answer)
+}
+
+fn binary_frame_with_shell(
+    page: &mut Session<'_>,
+    document: &Document,
+    commands: &Value,
+    viewport: Viewport,
+    shell: Option<Value>,
+    wheel_motion: Option<i32>,
+    details: FrameDetails<'_>,
+) -> Result<(Value, Scene), Box<dyn Error>> {
+    let link_frame = details.link_frame;
+    let request = frame_request(
+        page,
+        document,
+        commands,
+        viewport,
+        shell,
+        wheel_motion,
+        details,
+    )?;
+    let (answer, scene) = document.frame(page, &request, viewport.size)?;
+    if scene.data.is_empty() {
+        return Err("native engine returned no scene data".into());
+    }
+    check_frame_links(&answer, link_frame)?;
+    Ok((answer, scene))
+}
+
+fn check_frame_links(answer: &Value, requested: Option<u64>) -> Result<(), Box<dyn Error>> {
+    if requested.is_some()
+        && answer["nativeLinkFrame"]
+            .as_u64()
+            .is_none_or(|frame| frame == 0)
+    {
+        return Err("native engine returned no link frame token".into());
+    }
+    Ok(())
+}
+
+fn frame_request(
+    page: &mut Session<'_>,
+    document: &Document,
+    commands: &Value,
+    viewport: Viewport,
+    shell: Option<Value>,
+    wheel_motion: Option<i32>,
+    details: FrameDetails<'_>,
+) -> Result<Value, Box<dyn Error>> {
     prepare_fonts(page, document, commands, viewport, shell.as_ref())?;
     let mut request = json!({"url":document.url,"commands":commands,"checks":false});
+    if let Some(animation) = details.presented_animation {
+        animation.fields(&mut request);
+    }
     if details.follow_animation {
         request["nativeAnimation"] = json!(true);
         if let Some(ms) = details.animation_time {
@@ -801,18 +897,26 @@ fn frame_with_shell(
     if let Some(frame) = details.link_frame {
         request["nativeLinkFrame"] = json!(frame);
     }
-    let answer = document.request(page, &request, viewport.size)?;
-    if answer["data"].as_array().is_none_or(Vec::is_empty) {
-        return Err("native engine returned no scene data".into());
+    Ok(request)
+}
+
+fn presented_node_at(
+    page: &mut Session<'_>,
+    document: &Document,
+    commands: &Value,
+    viewport: Viewport,
+    shell: Option<Value>,
+    point: [i32; 2],
+    animation: &bubblepop_native_core::presentation::AnimationFrame,
+) -> Result<Value, Box<dyn Error>> {
+    let mut request = json!({"op":"nodeAt", "url":document.url, "commands":commands,
+        "x":point[0].max(0), "y":point[1].max(0)});
+    animation.fields(&mut request);
+    viewport.apply_scale(&mut request);
+    if let Some(shell) = shell {
+        request["shell"] = shell;
     }
-    if details.link_frame.is_some()
-        && answer["nativeLinkFrame"]
-            .as_u64()
-            .is_none_or(|frame| frame == 0)
-    {
-        return Err("native engine returned no link frame token".into());
-    }
-    Ok(answer)
+    document.request(page, &request, viewport.size)
 }
 
 #[derive(Default)]
@@ -1510,6 +1614,7 @@ impl PageAnimation {
 
 struct Tab<'a> {
     animation: Option<PageAnimation>,
+    shown_animation: bubblepop_native_core::presentation::AnimationFrame,
     late_images: Option<document::LateImages<'a>>,
     generation: u64,
     page: Session<'a>,
@@ -1614,6 +1719,7 @@ impl<'a> Tab<'a> {
         let icon = favicon::Favicon::selected(details.icon_url, chrome && document.remote);
         Ok(Self {
             animation: None,
+            shown_animation: Default::default(),
             late_images: None,
             generation: 0,
             page,
@@ -1938,11 +2044,14 @@ fn show_document<'a>(
     window.show();
     let mut size = SIZE;
     let mut backing_scale = window.backing_scale();
+    let mut pending_input = Vec::new();
     // Both bridges queue the initial physical backing size on window creation.
     while let Some(event) = window.next() {
         if event.kind == 1 && event.a > 0 && event.b > 0 {
             size = [u32::try_from(event.a)?, u32::try_from(event.b)?];
         }
+        // Retain every event, including a close or press queued during startup.
+        pending_input.push(event);
     }
     #[cfg(target_os = "macos")]
     page.supply_system_locale(|| window.preferred_language());
@@ -1997,6 +2106,9 @@ fn show_document<'a>(
     let mut scroll_command = None;
     let mut trackpad = trackpad::Trackpad::default();
     let mut deferred_input = None;
+    let mut ready_input = VecDeque::new();
+    let mut early_input = bubblepop_native_core::input::FirstFrameInput::default();
+    let mut presented_once = false;
     let mut find = WindowFind::default();
     let mut startup_splash = chrome.then(|| (window.reduced_motion(), None::<Instant>));
     let mut closed_tabs = Vec::new();
@@ -2085,6 +2197,7 @@ fn show_document<'a>(
         };
         let Tab {
             animation,
+            shown_animation,
             late_images,
             generation,
             page,
@@ -2099,6 +2212,33 @@ fn show_document<'a>(
             console,
             ..
         } = current;
+        if let Some((session, wake)) = scripting.as_mut()
+            && let Some(turn) = wake.presentation(page, session, size)?
+        {
+            report_page_errors(&document.url, &turn);
+            if update_script_title(title, &turn) {
+                window.set_title(title);
+                dirty = true;
+            }
+            if chrome {
+                dirty |= console.record(
+                    engine,
+                    page,
+                    console::Context {
+                        url: &document.url,
+                        title,
+                    },
+                    &turn,
+                )?;
+            }
+            if let Some(updated) = turn.get("commands") {
+                *commands = updated.clone();
+                dirty = true;
+            }
+        }
+        if let Some((_, wake)) = scripting.as_mut() {
+            dirty |= wake.presentation.take_changed();
+        }
         let mut retry_present = false;
         if dirty {
             let frame_start = measure.then(Instant::now);
@@ -2124,12 +2264,21 @@ fn show_document<'a>(
                 let elapsed = started.map_or(0, |at| at.elapsed().as_millis());
                 (u64::try_from(elapsed).unwrap_or(u64::MAX), reduced)
             });
-            let frame_answer = if let Some(view) = &mut console.view {
+            let mut sampled_animation = scripting
+                .as_ref()
+                .map_or_else(Default::default, |(_, wake)| {
+                    wake.presentation.frame(wake.presentation.now())
+                });
+            sampled_animation.animation_time = animation.as_mut().map(PageAnimation::sample);
+            sampled_animation.animation_clicks = animation
+                .as_ref()
+                .map_or_else(Vec::new, |clock| clock.clicks.clone());
+            let (frame_answer, scene) = if let Some(view) = &mut console.view {
                 let shell = shell.map(|mut shell| {
                     shell["scroll"] = json!(view.scroll);
                     shell
                 });
-                frame_with_shell(
+                binary_frame_with_shell(
                     &mut view.page,
                     &view.document,
                     &json!([]),
@@ -2143,7 +2292,7 @@ fn show_document<'a>(
                     },
                 )?
             } else {
-                frame_with_shell(
+                binary_frame_with_shell(
                     page,
                     document,
                     commands,
@@ -2160,8 +2309,9 @@ fn show_document<'a>(
                         scroll_command,
                         splash,
                         follow_animation: true,
-                        animation_time: animation.as_mut().map(PageAnimation::sample),
-                        animation_clicks: animation.as_ref().map(|clock| clock.clicks.as_slice()),
+                        animation_time: None,
+                        animation_clicks: None,
+                        presented_animation: Some(&sampled_animation),
                     },
                 )?
             };
@@ -2191,12 +2341,13 @@ fn show_document<'a>(
             let link_frame = frame_answer["nativeLinkFrame"].as_u64().unwrap_or(0);
             let animation_receipt = frame_answer["nativeAnimation"].as_bool();
             let splash_drawn = splash.is_some() && frame_answer["nativeSplash"] == true;
-            let scene: Scene = serde_json::from_value(frame_answer)?;
             let prepared_at = frame_start
                 .filter(|_| queued_wheel.is_some())
                 .map(|_| Instant::now());
             let presented = gpu.present(engine, scene)?;
+            presented_once |= presented;
             if presented && console.view.is_none() {
+                *shown_animation = sampled_animation;
                 PageAnimation::presented(animation, animation_receipt);
             }
             if presented && let Some((_, started)) = startup_splash.as_mut() {
@@ -2307,15 +2458,52 @@ fn show_document<'a>(
         } else {
             wait
         };
-        if deferred_input.is_none() {
+        if deferred_input.is_none()
+            && ready_input.is_empty()
+            && pending_input.is_empty()
+            && !(presented_once && early_input.waiting())
+        {
             window.wait_and_pump(wait);
         }
         dirty |= startup_splash.is_some() || animation_due;
+        // Exhaust already admitted input before draining another native batch.
+        // Once presentation succeeds, drain held input immediately, even if the
+        // OS supplies nothing new. Lean alone decides admission and refusal.
+        if deferred_input.is_none() && ready_input.is_empty() {
+            if pending_input.is_empty() && !(presented_once && early_input.waiting()) {
+                pending_input.extend(std::iter::from_fn(|| window.next()));
+            }
+            let admitted = early_input.admit(
+                presented_once,
+                std::mem::take(&mut pending_input),
+                |request| page.call("", request, [1, 1]),
+            )?;
+            ready_input = admitted.ready;
+            if !admitted.diagnostics.is_empty() {
+                if chrome {
+                    dirty |= console.record(
+                        engine,
+                        page,
+                        console::Context {
+                            url: &document.url,
+                            title,
+                        },
+                        &json!({"diagnostics":admitted.diagnostics}),
+                    )?;
+                } else {
+                    for diagnostic in admitted.diagnostics {
+                        if let Some(message) = diagnostic["message"].as_str() {
+                            eprintln!("Foafnaut input: {message}");
+                        }
+                    }
+                }
+            }
+        }
         let mut tab_intent = None;
         let mut submission = None;
         let mut allowed_link = None;
         while tab_intent.is_none()
-            && let Some(mut event) = deferred_input.take().or_else(|| window.next())
+            && let Some(mut event) = deferred_input.take().or_else(|| ready_input.pop_front())
         {
             if event.kind == 15 {
                 if accessibility.is_none() && window.accessibility_available() {
@@ -2371,7 +2559,8 @@ fn show_document<'a>(
                         queued_wheel.get_or_insert(event.time);
                     }
                     trackpad.vertical(event.a);
-                    let (motion, boundary) = wheel_run(event.a, || window.next(), &mut trackpad);
+                    let (motion, boundary) =
+                        wheel_run(event.a, || ready_input.pop_front(), &mut trackpad);
                     wheel_motion = Some(motion);
                     deferred_input = boundary;
                     dirty = true;
@@ -2815,18 +3004,17 @@ fn show_document<'a>(
             let hit = if kind == "cancel" {
                 last_pointer.take().unwrap_or(Value::Null)
             } else {
-                let mut request = json!({
-                    "op":"nodeAt","url":document.url,"commands":commands,
-                    "x":event.a.max(0),"y":event.b.max(0)
-                });
-                viewport.apply_scale(&mut request);
-                if let Some(shell) = browser
-                    .as_ref()
-                    .and_then(navigation::Browser::displayed_shell)
-                {
-                    request["shell"] = shell;
-                }
-                document.request(page, &request, size)?
+                presented_node_at(
+                    page,
+                    document,
+                    commands,
+                    viewport,
+                    browser
+                        .as_ref()
+                        .and_then(navigation::Browser::displayed_shell),
+                    [event.a, event.b],
+                    shown_animation,
+                )?
             };
             let Some(node) = hit["node"].as_u64() else {
                 continue;
@@ -3071,6 +3259,7 @@ fn show_document<'a>(
                     *late_images = None;
                     *document = next.document;
                     *animation = None;
+                    *shown_animation = Default::default();
                     *page = next.session;
                     *generation = serial;
                     *title = tab_title;
@@ -3096,30 +3285,6 @@ fn show_document<'a>(
                     )?;
                     eprintln!("Foafnaut navigation failed: {error}");
                 }
-            }
-        }
-        if let Some((session, wake)) = scripting.as_mut()
-            && let Some(turn) = wake.advance(page, session, size)?
-        {
-            report_page_errors(&document.url, &turn);
-            if update_script_title(title, &turn) {
-                window.set_title(title);
-                dirty = true;
-            }
-            if chrome {
-                dirty |= console.record(
-                    engine,
-                    page,
-                    console::Context {
-                        url: &document.url,
-                        title,
-                    },
-                    &turn,
-                )?;
-            }
-            if let Some(updated) = turn.get("commands") {
-                *commands = updated.clone();
-                dirty = true;
             }
         }
         if let Some(mut tab) = tab_intent {
@@ -6347,11 +6512,14 @@ throw new Error('startup fixture');
         for expected in [Some("After timer"), None, Some("")] {
             let tab = &mut tabs[1];
             let (session, wake) = tab.scripting.as_mut().expect("scripted tab");
-            let due = wake.due.expect("next title fixture timer");
+            let due = wake
+                .presentation
+                .next_wake
+                .expect("next title fixture timer");
             let turn = tab.page.call(
                 "",
                 &json!({"op":"scriptSession","action":"advance","session":session,
-                    "ms":due.saturating_sub(wake.clock)}),
+                    "ms":due.saturating_sub(wake.presentation.clock)}),
                 viewport.size,
             )?;
             check_turn(&turn)?;
@@ -6709,7 +6877,7 @@ throw new Error('startup fixture');
         )?
         .expect("window still open");
         assert_eq!(active, 0);
-        assert_eq!(tabs[0].document.url, document::BLANK_URL);
+        assert_eq!(tabs[0].document.url, "foafnaut:newtab");
         assert!(tabs[1].pending.is_some());
         publish(&mut tabs, active)?;
         let close = send(&mut tabs[0], command(11))?.expect("close second tab command");

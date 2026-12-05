@@ -1,6 +1,11 @@
 # Native UI migration integration
 
-Continue #1233 and #1338 on the existing native browser, including iOS and iPadOS. Do not create another browser or replace the existing UI with a reduced demo. Lean owns browser decisions and UI; Rust is permitted for necessary I/O, ABI transport and GPU execution. No production TypeScript dependency or host-side copy of web semantics.
+Continue #1233 and #1338 on the existing native browser, including iPhone/iOS,
+iPadOS, macOS, Android, Linux and further native platforms. The common browser
+codebase is the deliverable. Lean owns browser decisions and UI; Rust is
+permitted for necessary I/O, ABI transport and GPU execution. The pre-demo
+Deno browser remains the UX reference. No production TypeScript dependency or
+host-side copy of web semantics.
 
 ## Baseline
 
@@ -23,4 +28,13 @@ PR #1336 is merged (da335e65366b2311f0d241986d3a7268102c08ae). The December 1 ha
 
 ## Status
 
-Planning record only. No source migration or build has been completed by this branch's initial commit. Check shared-machine coordination before builds; do not duplicate another worker's changes. No merge or release authorised by this record.
+The initial commit was a planning record. The branch now implements common
+native session/packet and renderer crates, uses the binary transport in the
+desktop browser, restores first-presentation input and Console diagnostic
+deduplication in Lean, and adopts the phone's presentation/timeline contract
+for the desktop browser. Implementation boundaries, results and remaining
+work are recorded in [the common browser record](../20261205-native-browser-core.md).
+
+Check shared-machine coordination before builds; do not duplicate another
+worker's changes. The current source work uses an isolated Linux checkout.
+No merge or release is authorised by this record.

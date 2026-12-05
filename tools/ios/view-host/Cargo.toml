@@ -8,6 +8,8 @@ publish = false
 crate-type = ["staticlib"]
 
 [dependencies]
+bubblepop-native-renderer = { path = "../../../labs/demos/foafnaut/native-renderer", features = ["metal"] }
+bubblepop-native-core = { path = "../../../labs/demos/foafnaut/native-core" }
 pollster = "=0.4.0"
 bytemuck = "=1.25.2"
 serde = { version = "=1.0.229", features = ["derive"] }

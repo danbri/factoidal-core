@@ -10,13 +10,30 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::profile::{CookieProfile, ProfileStore};
+pub use bubblepop_native_core::DeviceLimits;
+use bubblepop_native_core::{Session as NativeSession, SessionApi};
+
+impl bubblepop_native_renderer::RenderEngine for Engine {
+    fn render_plan(
+        &self,
+        mode: &CStr,
+        format: &CStr,
+        size: [u32; 2],
+        floats: u32,
+        limits: &DeviceLimits,
+    ) -> Result<Value> {
+        Engine::render_plan(self, mode, format, size, floats, limits)
+    }
+}
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type NewSession = unsafe extern "C" fn() -> *mut c_void;
 type FreeSession = unsafe extern "C" fn(*mut c_void);
 type Call =
     unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, u32, u32) -> *mut c_char;
-type FreeAnswer = unsafe extern "C" fn(*mut c_char);
+type CallBin =
+    unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, u32, u32, *mut u32) -> *mut u8;
+type FreeAnswer = unsafe extern "C" fn(*mut c_void);
 type Decode = unsafe extern "C" fn(
     *const u8,
     u32,
@@ -50,13 +67,6 @@ type RenderPlan = unsafe extern "C" fn(
 pub struct TextResource {
     pub encoding: String,
     pub source: String,
-}
-
-pub struct DeviceLimits {
-    pub uniform_bytes: u32,
-    pub texture_dimension: u32,
-    pub storage_bytes: u32,
-    pub buffer_bytes: u32,
 }
 
 pub(crate) struct Library(NonNull<c_void>);
@@ -100,10 +110,8 @@ fn loader_error() -> Box<dyn std::error::Error> {
 
 pub struct Engine {
     library: Library,
-    new_session: NewSession,
+    session_api: SessionApi,
     font_directory: PathBuf,
-    free_session: FreeSession,
-    call: Call,
     free_answer: FreeAnswer,
     // One browser-session jar across tabs. Only Lean reads its format.
     http_cookies: RefCell<Option<String>>,
@@ -128,14 +136,22 @@ impl Engine {
         // The caller supplies the trusted Foafnaut native engine build.
         unsafe {
             Ok(Self {
-                new_session: std::mem::transmute::<*mut c_void, NewSession>(
-                    library.symbol(c"web_session_new")?.as_ptr(),
-                ),
-                free_session: std::mem::transmute::<*mut c_void, FreeSession>(
-                    library.symbol(c"web_session_free")?.as_ptr(),
-                ),
-                call: std::mem::transmute::<*mut c_void, Call>(
-                    library.symbol(c"web_session_call")?.as_ptr(),
+                session_api: SessionApi::new(
+                    std::mem::transmute::<*mut c_void, NewSession>(
+                        library.symbol(c"web_session_new")?.as_ptr(),
+                    ),
+                    std::mem::transmute::<*mut c_void, FreeSession>(
+                        library.symbol(c"web_session_free")?.as_ptr(),
+                    ),
+                    std::mem::transmute::<*mut c_void, Call>(
+                        library.symbol(c"web_session_call")?.as_ptr(),
+                    ),
+                    std::mem::transmute::<*mut c_void, CallBin>(
+                        library.symbol(c"web_session_call_bin")?.as_ptr(),
+                    ),
+                    std::mem::transmute::<*mut c_void, FreeAnswer>(
+                        library.symbol(c"web_render_free")?.as_ptr(),
+                    ),
                 ),
                 free_answer: std::mem::transmute::<*mut c_void, FreeAnswer>(
                     library.symbol(c"web_render_free")?.as_ptr(),
@@ -205,7 +221,7 @@ impl Engine {
                 source: html.to_owned(),
             })
         })();
-        unsafe { (self.free_answer)(result.as_ptr()) };
+        unsafe { (self.free_answer)(result.as_ptr().cast()) };
         html
     }
 
@@ -238,26 +254,14 @@ impl Engine {
     }
 
     fn read_answer(&self, result: *mut c_char) -> Result<Value> {
-        let result = NonNull::new(result).ok_or("the native engine returned no answer")?;
-        // SAFETY: the engine returns an owned, NUL-terminated string. Decode to an
-        // owned result, then free the C allocation even when decoding fails.
-        let decoded =
-            unsafe { serde_json::from_slice::<Value>(CStr::from_ptr(result.as_ptr()).to_bytes()) };
-        unsafe { (self.free_answer)(result.as_ptr()) };
-        let decoded = decoded?;
-        if let Some(message) = decoded["error"].as_str() {
-            return Err(message.to_owned().into());
-        }
-        Ok(decoded)
+        // SAFETY: callers pass an owned reply from this loaded engine's exports.
+        unsafe { self.session_api.read_answer(result) }
     }
 
     pub fn session(&self) -> Result<Session<'_>> {
-        // SAFETY: the engine is loaded and the returned pointer is owned by Session.
-        let handle = NonNull::new(unsafe { (self.new_session)() })
-            .ok_or("the native engine could not create a session")?;
         Ok(Session {
             engine: self,
-            handle,
+            native: self.session_api.session()?,
             font_plan: None,
         })
     }
@@ -265,7 +269,7 @@ impl Engine {
 
 pub struct Session<'a> {
     engine: &'a Engine,
-    handle: NonNull<c_void>,
+    native: NativeSession<'a>,
     pub(crate) font_plan: Option<(bool, crate::Viewport, Value)>,
 }
 
@@ -289,7 +293,7 @@ impl<'engine> Session<'engine> {
 
 impl Session<'_> {
     pub fn identity(&self) -> NonNull<c_void> {
-        self.handle
+        self.native.handle()
     }
 
     pub(crate) fn document_encoding(&self) -> std::cell::Ref<'_, String> {
@@ -404,7 +408,7 @@ impl Session<'_> {
         let answer = unsafe {
             let call = std::mem::transmute::<*mut c_void, LoadFont>(symbol.as_ptr());
             call(
-                self.handle.as_ptr(),
+                self.native.handle().as_ptr(),
                 bytes.as_ptr(),
                 length,
                 family.as_ptr(),
@@ -468,7 +472,7 @@ impl Session<'_> {
         let result = unsafe {
             let load = std::mem::transmute::<*mut c_void, LoadImage>(address.as_ptr());
             load(
-                self.handle.as_ptr(),
+                self.native.handle().as_ptr(),
                 bytes.as_ptr(),
                 length,
                 key.as_ptr(),
@@ -480,44 +484,25 @@ impl Session<'_> {
     }
 
     pub fn call(&mut self, html: &str, request: &Value, size: [u32; 2]) -> Result<Value> {
-        let html = CString::new(html)?;
-        let request = CString::new(serde_json::to_vec(request)?)?;
-        // SAFETY: this session is live and exclusively borrowed. Both strings remain
-        // NUL-terminated and live throughout the call.
-        let result = unsafe {
-            (self.engine.call)(
-                self.handle.as_ptr(),
-                html.as_ptr(),
-                request.as_ptr(),
-                size[0],
-                size[1],
-            )
-        };
-        self.engine.read_answer(result)
+        self.native.call(html, request, size)
     }
 
-    /// `web_session_call_bin`: the frame packet of a render op (contract 9.2 of the layers
-    /// record: total, JSON length, section count, section lengths, JSON head, sections).
-    /// Used by the composite run of the tests; the window uses `call`.
+    /// The same session transport as the iOS view. Decode borrowed sections before
+    /// the shared core releases the answer, without a copy of the whole packet.
+    pub fn with_frame<T>(
+        &mut self,
+        html: &str,
+        request: &Value,
+        size: [u32; 2],
+        consume: impl FnOnce(&[u8]) -> Result<T>,
+    ) -> Result<T> {
+        self.native.with_frame(html, request, size, consume)
+    }
+
+    /// An owned packet for compositor replay tests that retain several frames.
     #[cfg(test)]
     pub fn call_bin(&mut self, html: &str, request: &Value, size: [u32; 2]) -> Result<Vec<u8>> {
-        type CallBin = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, u32, u32, *mut u32) -> *mut u8;
-        let html = CString::new(html)?;
-        let request = CString::new(serde_json::to_vec(request)?)?;
-        let symbol = self.engine.library.symbol(c"web_session_call_bin")?;
-        let mut length = 0u32;
-        // SAFETY: the shim's declared signature; this session is live and exclusively
-        // borrowed; the strings are NUL-terminated and live for the call. The answer is
-        // copied, then freed with web_render_free.
-        let bytes = unsafe {
-            let call = std::mem::transmute::<*mut c_void, CallBin>(symbol.as_ptr());
-            let answer = call(self.handle.as_ptr(), html.as_ptr(), request.as_ptr(), size[0], size[1], &mut length);
-            let answer = NonNull::new(answer).ok_or("the native engine returned no frame packet")?;
-            let bytes = std::slice::from_raw_parts(answer.as_ptr(), length as usize).to_vec();
-            (self.engine.free_answer)(answer.as_ptr().cast());
-            bytes
-        };
-        Ok(bytes)
+        self.with_frame(html, request, size, |bytes| Ok(bytes.to_vec()))
     }
 }
 
@@ -540,7 +525,7 @@ impl Session<'_> {
         let result = unsafe {
             let load = std::mem::transmute::<*mut c_void, LoadWebFont>(address.as_ptr());
             load(
-                self.handle.as_ptr(),
+                self.native.handle().as_ptr(),
                 bytes.as_ptr(),
                 length,
                 c"".as_ptr(),
@@ -550,12 +535,5 @@ impl Session<'_> {
         };
         self.engine.read_answer(result)?;
         Ok(())
-    }
-}
-
-impl Drop for Session<'_> {
-    fn drop(&mut self) {
-        // SAFETY: this is the only owner of the session and the engine is still loaded.
-        unsafe { (self.engine.free_session)(self.handle.as_ptr()) };
     }
 }
