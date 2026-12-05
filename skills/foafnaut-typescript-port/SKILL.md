@@ -31,3 +31,11 @@ For responsiveness, start with work that can delay first paint or input.
 Check whether the old rule compensated for a Deno-specific blocking API
 before carrying it over. Use focused cold-start, scroll or pointer checks
 when the timing would change the next action.
+
+For the common native browser reconciliation, start with
+[the integration design](../../docs/designissues/2026-12-05-native-ui-reconciliation.md)
+and [the shared-core evidence](../../docs/20261205-native-browser-core.md).
+The [source audit](../../docs/20261205-native-ux-coverage-audit.md) preserves its
+pre-repair findings and links subsequent input, CSS and resource repairs.
+Keep source migration, matching-engine checks and installed acceptance separate;
+the existing iPhone/iPad browser is part of this reconciliation.

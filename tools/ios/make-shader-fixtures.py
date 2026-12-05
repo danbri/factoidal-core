@@ -2,7 +2,7 @@
 """Write the two forms of the engine's scene shader (WGSL) as test fixtures.
 
 The iOS host's shader test option (-BubblePopShaderTest) changes this text, and
-the Rust tests in labs/demos/foafnaut/native-desktop/src/shader_test.rs check
+the Rust tests in labs/demos/foafnaut/native-renderer/src/gpu.rs check
 each changed text with naga. The fixtures are copies of the engine reply, so
 the tests need no Lean build.
 
@@ -23,7 +23,7 @@ import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "..", "labs", "demos", "foafnaut", "native-desktop", "tests",
+OUT = os.path.join(HERE, "..", "..", "labs", "demos", "foafnaut", "native-renderer", "tests",
                    "fixtures")
 PLAIN = b"""<!doctype html><html><body style="margin:0;background:#fff">
 <svg width="200" height="120"><rect x="10" y="10" width="80" height="60" fill="#36c"/>

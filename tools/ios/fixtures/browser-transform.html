@@ -1,0 +1,14 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Browser compositor HTML</title>
+<style>
+html,body{margin:0;background:#f4efe6;font:16px sans-serif}
+@keyframes slide{from{transform:translateX(0px)}to{transform:translateX(80px)}}
+#moving{display:block;width:160px;height:48px;background:#287da8;color:#fff;animation:slide 2s linear forwards}
+#next{display:block;width:200px;height:48px;margin-top:40px;background:#d4e4c7;color:#162e25}
+.tail{height:1000px}
+</style></head><body>
+<a id="moving" href="/moving">Moving HTML link</a>
+<a id="next" href="/next">A static browser link</a>
+<p>Ordinary text below an animated element.</p>
+<div class="tail">Scroll destination</div>
+</body></html>

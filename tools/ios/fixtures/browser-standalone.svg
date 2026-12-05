@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="1100" viewBox="0 0 400 1100">
+<style>
+@keyframes fade{from{opacity:1}to{opacity:0.3}}
+@keyframes enter{from{transform:translateY(0px)}to{transform:translateY(-820px)}}
+#fading{animation:fade 2s linear forwards}
+#entering{animation:enter 2s linear forwards}
+text{font:16px sans-serif;fill:#162e25}
+</style>
+<rect width="400" height="1100" fill="#f4efe6"/>
+<text x="12" y="28">Moving SVG document</text>
+<rect x="12" y="110" width="200" height="48" fill="#d4e4c7"/><text x="20" y="138">A static SVG shape</text>
+<rect id="fading" x="12" y="44" width="160" height="48" fill="#287da8"/>
+<!-- This base is outside the plain path's near-page cull band. It enters the view at rest. -->
+<rect id="entering" x="280" y="900" width="64" height="40" fill="#9f3478"/>
+</svg>

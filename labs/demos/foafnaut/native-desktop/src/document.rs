@@ -10,6 +10,8 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use bubblepop_native_core::document::DocumentInputs;
+use bubblepop_native_core::runtime::{CachedScriptPlan, DocumentStartup, ScriptPlan};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -17,6 +19,10 @@ use sha2::{Digest, Sha256};
 use crate::Viewport;
 use crate::download::Navigation;
 use crate::engine::{Engine, Session};
+#[cfg(test)]
+use crate::frame_packet;
+#[cfg(test)]
+use crate::gpu::Scene;
 use crate::network;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -145,6 +151,12 @@ pub struct Description {
 pub struct LocalFile {
     path: PathBuf,
     url: String,
+}
+
+impl bubblepop_native_core::navigation::FileGrant for LocalFile {
+    fn url(&self) -> &str {
+        LocalFile::url(self)
+    }
 }
 
 impl LocalFile {
@@ -278,7 +290,8 @@ pub struct Document {
     web_fonts: Vec<Value>,
     description: Option<Description>,
     image_viewport: Option<Viewport>,
-    startup_plan: Option<Value>,
+    startup_plan: Option<CachedScriptPlan>,
+    startup: Option<DocumentStartup>,
     late_image_plan: Option<ImagePlan>,
 }
 
@@ -323,6 +336,7 @@ impl Document {
             description: None,
             image_viewport: None,
             startup_plan: None,
+            startup: None,
             late_image_plan: None,
         }
     }
@@ -401,6 +415,7 @@ impl Document {
             description: None,
             image_viewport: window.map(|(viewport, _)| viewport),
             startup_plan: None,
+            startup: None,
             late_image_plan: None,
         };
         document
@@ -512,7 +527,9 @@ impl Document {
                 && Instant::now() < deadline
             {
                 let details = self.description.as_ref().ok_or("missing page inspection")?;
-                let mut request = crate::script_plan_request(details.scripts, details.has_form);
+                let preferences = session.runtime_preferences();
+                let mut request =
+                    preferences.script_plan_request(details.scripts, details.has_form);
                 request["windowImageGeneration"] = json!(generation);
                 request["windowImages"] = json!(images);
                 let mut startup = session.call("", &request, [1, 1])?;
@@ -526,7 +543,10 @@ impl Document {
                     late_phase = Some((generation, phase.requests));
                     images.clear();
                 }
-                self.startup_plan = Some(startup);
+                self.startup_plan = Some(CachedScriptPlan::new(
+                    &preferences,
+                    ScriptPlan::from_reply(&startup)?,
+                ));
             }
             for image in images {
                 if remaining == 0 || Instant::now() >= deadline {
@@ -573,8 +593,27 @@ impl Document {
         true
     }
 
-    pub fn startup_plan(&self) -> Option<&Value> {
+    pub fn startup_plan(&self) -> Option<&CachedScriptPlan> {
         self.startup_plan.as_ref()
+    }
+
+    pub fn startup(&self) -> Option<&DocumentStartup> {
+        self.startup.as_ref()
+    }
+
+    pub fn set_startup(&mut self, startup: DocumentStartup) {
+        self.startup = Some(startup);
+    }
+
+    pub fn script_marker(&self) -> &str {
+        self.startup()
+            .map_or("", |startup| startup.plan.marker.as_str())
+    }
+
+    pub fn startup_diagnostics(&self) -> Value {
+        json!({"diagnostics": self.startup().map_or(&[][..], |startup| {
+            startup.plan.diagnostics.as_slice()
+        })})
     }
 
     pub fn presented_images<'engine>(
@@ -725,16 +764,28 @@ impl Document {
         self.stylesheets.len()
     }
 
-    pub fn layout_options(&self) -> Option<Value> {
-        if !self.remote {
-            return None;
+    /// Borrow the already loaded inputs; file grants, byte decoding and resource
+    /// ownership remain in this adapter. Both frame ABIs use the shared fields.
+    fn inputs(&self) -> DocumentInputs<'_> {
+        DocumentInputs {
+            source: &self.html,
+            url: &self.url,
+            syntax: self.syntax.as_deref(),
+            remote: self.remote,
+            stylesheets: &self.stylesheets,
+            stylesheet_failures: &self.stylesheet_failures,
+            imported_stylesheets: &self.imported_stylesheets,
+            held_images: &self.images,
+            web_fonts: &self.web_fonts,
+            image_viewport: self
+                .image_viewport
+                .map(|viewport| [viewport.size[0], viewport.size[1], viewport.backing_scale]),
+            runtime_render: self.startup.as_ref().map(|startup| &startup.plan.render),
         }
-        let mut options = json!({"url":self.url,"resources":self.stylesheets,"heldImages":self.images,
-                                 "resourceFailures":self.stylesheet_failures,"liberal":true});
-        self.add_imported_stylesheets(&mut options);
-        self.add_web_fonts(&mut options);
-        self.add_image_viewport(&mut options);
-        Some(options)
+    }
+
+    pub fn layout_options(&self) -> Option<Value> {
+        self.inputs().layout_options()
     }
 
     pub fn request(
@@ -743,46 +794,56 @@ impl Document {
         request: &Value,
         size: [u32; 2],
     ) -> Result<Value> {
-        if !self.remote || request["op"] == "scriptSession" {
-            if let Some(syntax) = &self.syntax {
-                let mut request = request.clone();
-                request["syntax"] = json!(syntax);
-                return page.call(&self.html, &request, size);
-            }
-            return page.call(&self.html, request, size);
-        }
-        let mut request = request.clone();
-        request["liberal"] = json!(true);
-        request["resources"] = json!(self.stylesheets);
-        if !self.stylesheet_failures.is_empty() {
-            request["resourceFailures"] = json!(self.stylesheet_failures);
-        }
-        if !self.images.is_empty() {
-            request["heldImages"] = json!(self.images);
-        }
-        self.add_imported_stylesheets(&mut request);
-        self.add_web_fonts(&mut request);
-        self.add_image_viewport(&mut request);
-        page.call(&self.html, &request, size)
+        self.inputs().request(page, request, size)
     }
 
-    fn add_image_viewport(&self, request: &mut Value) {
-        if let Some(viewport) = self.image_viewport {
-            request["imageViewport"] =
-                json!([viewport.size[0], viewport.size[1], viewport.backing_scale]);
-        }
+    /// The same document inputs as a JSON request, with scene arrays carried in
+    /// binary sections. Keep the header intact for scroll, links and browser UI.
+    #[cfg(test)]
+    pub fn frame(
+        &self,
+        page: &mut Session<'_>,
+        request: &Value,
+        size: [u32; 2],
+    ) -> Result<(Value, Scene)> {
+        self.with_frame(page, request, size, |packet| {
+            let (header, sections) = frame_packet::decode_packet(packet)?;
+            let scene = frame_packet::scene_from_frame(&header, &sections)?;
+            Ok((header, scene))
+        })
     }
 
-    fn add_imported_stylesheets(&self, request: &mut Value) {
-        if !self.imported_stylesheets.is_empty() {
-            request["imported"] = json!(self.imported_stylesheets);
-        }
+    /// Browser header and either checked GPU wire, without copying layout
+    /// arrays. Consumers of those sections use `with_frame` while bytes live.
+    pub fn render_frame(
+        &self,
+        page: &mut Session<'_>,
+        request: &Value,
+        size: [u32; 2],
+    ) -> Result<bubblepop_native_renderer::frame::Frame> {
+        self.with_frame(
+            page,
+            request,
+            size,
+            bubblepop_native_renderer::frame::Frame::decode,
+        )
     }
 
-    fn add_web_fonts(&self, request: &mut Value) {
-        if !self.web_fonts.is_empty() {
-            request["webFonts"] = json!(self.web_fonts);
-        }
+    /// Inspect a borrowed packet before the engine answer is released. Both
+    /// scene decoding and packet inspection use the same document preparation.
+    pub fn with_frame<T>(
+        &self,
+        page: &mut Session<'_>,
+        request: &Value,
+        size: [u32; 2],
+        consume: impl FnOnce(&[u8]) -> Result<T>,
+    ) -> Result<T> {
+        page.with_frame(&self.html, &self.prepared_request(request), size, consume)
+    }
+
+    /// JSON and binary requests delegate to the same portable preparation.
+    fn prepared_request<'a>(&self, request: &'a Value) -> Cow<'a, Value> {
+        self.inputs().prepared_request(request)
     }
 
     pub fn describe(&self, page: &mut Session<'_>, size: [u32; 2]) -> Result<Description> {
@@ -828,8 +889,89 @@ impl Document {
 }
 
 #[cfg(test)]
+mod css_runtime_tests;
+
+#[cfg(test)]
+mod late_image_session_tests;
+
+#[cfg(test)]
+mod runtime_settings_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reused by real resource and refused-runtime fixtures. Keep GPU words
+    /// exact, including signed zero; no tolerance can hide a transport drift.
+    pub(super) fn assert_binary_scene(reference: &Value, scene: &Scene) -> Result<()> {
+        let expected: Scene = serde_json::from_value(reference.clone())?;
+        assert_eq!(scene.abi, expected.abi);
+        assert_eq!(
+            [scene.width, scene.height],
+            [expected.width, expected.height]
+        );
+        assert_eq!(scene.wgsl, expected.wgsl);
+        assert_eq!(scene.data.len(), expected.data.len());
+        for (index, (actual, expected)) in scene.data.iter().zip(&expected.data).enumerate() {
+            assert_eq!(actual.to_bits(), expected.to_bits(), "scene word {index}");
+        }
+        assert_eq!(scene.tiles, expected.tiles);
+        Ok(())
+    }
+
+    #[test]
+    fn frame_transport_keeps_document_resources_and_local_syntax() {
+        let mut document = Document::embedded("<p>Resources</p>", "https://example.test/");
+        document.remote = true;
+        document.stylesheets =
+            vec![json!({"url":"https://example.test/style.css","source":"p{color:blue}"})];
+        document.stylesheet_failures =
+            vec![json!({"url":"https://example.test/missing.css","error":"refused"})];
+        document.images = vec![json!({"url":"https://example.test/image.png","key":"image-1"})];
+        document.imported_stylesheets =
+            vec![json!({"url":"https://example.test/import.css","source":"p{margin:0}"})];
+        document.web_fonts =
+            vec![json!({"url":"https://example.test/font.ttf","sha256":"font-digest"})];
+        document.image_viewport = Some(Viewport {
+            size: [800, 600],
+            backing_scale: 2,
+            text_scale: None,
+        });
+        let original = json!({"op":"render","url":document.url,"nativeLinkFrame":7,
+            "nativeScroll":true,"shell":{"scroll":120},"commands":[],"checks":false});
+        let prepared = document.prepared_request(&original);
+        assert_eq!(prepared["resources"], json!(document.stylesheets));
+        assert_eq!(
+            prepared["resourceFailures"],
+            json!(document.stylesheet_failures)
+        );
+        assert_eq!(prepared["heldImages"], json!(document.images));
+        assert_eq!(prepared["imported"], json!(document.imported_stylesheets));
+        assert_eq!(prepared["webFonts"], json!(document.web_fonts));
+        assert_eq!(prepared["imageViewport"], json!([800, 600, 2]));
+        for key in [
+            "op",
+            "url",
+            "nativeLinkFrame",
+            "nativeScroll",
+            "shell",
+            "commands",
+            "checks",
+        ] {
+            assert_eq!(prepared[key], original[key]);
+        }
+        // Script sessions receive resources through their layout object, not a
+        // second set added to the turn by a transport choice.
+        let script = json!({"op":"scriptSession","layout":document.layout_options()});
+        assert!(matches!(
+            document.prepared_request(&script),
+            Cow::Borrowed(_)
+        ));
+        document.remote = false;
+        document.syntax = Some("xml".to_owned());
+        assert_eq!(document.prepared_request(&original)["syntax"], "xml");
+        assert!(original.get("syntax").is_none());
+    }
 
     #[test]
     fn external_confirmation_moves_exact_bytes_once_to_the_os_effect() {
@@ -892,7 +1034,7 @@ mod tests {
         pollster::block_on(document.load_external(&mut session, false, None))?;
         assert_eq!(document.scripts.len(), 1);
         let viewport = Viewport::unscaled([480, 240]);
-        let turn = crate::start_document(&mut session, &document, 3, false, viewport)?
+        let turn = crate::start_document(&mut session, &mut document, 3, false, viewport)?
             .ok_or("document did not start its script session")?;
         assert_eq!(turn["logs"], json!(["café", "inline still ran"]));
         assert_eq!(turn["errors"].as_array().map(Vec::len), Some(1));
@@ -929,6 +1071,17 @@ mod tests {
         );
         let after = document.request(&mut session, &render, size)?;
         assert_ne!(before["data"], after["data"]);
+        // An independent session receives the same final resource view through
+        // the binary ABI. No resource or syntax branch is reimplemented there.
+        let mut binary_page = engine.session()?;
+        let (header, scene) = document.frame(&mut binary_page, &render, size)?;
+        assert_binary_scene(&after, &scene)?;
+        for field in ["boxes", "glyphRuns", "links"] {
+            assert_eq!(
+                header["webRender"][field], after["webRender"][field],
+                "{field}"
+            );
+        }
         Ok(())
     }
 
@@ -1035,8 +1188,11 @@ mod tests {
             // Lean refuses the fixture's private address in the eager lane.
             assert_eq!(document.image_count(), 0);
             assert_eq!(
-                document.startup_plan().map(|plan| &plan["run"]),
-                generation.map(|_| &Value::Bool(true))
+                document
+                    .startup_plan()
+                    .and_then(|cached| cached.for_preferences(&session.runtime_preferences()))
+                    .map(|plan| plan.run),
+                generation.map(|_| true)
             );
             assert!(document.late_image_plan.is_none());
         }

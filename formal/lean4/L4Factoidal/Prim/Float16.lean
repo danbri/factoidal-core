@@ -71,6 +71,333 @@ to binary64 and back. -/
 def roundTripRange (lo n : Nat) : Bool :=
   (List.range n).all fun k => isNaNBits (lo + k) || ofDoubleBits (toDoubleBits (lo + k)) == lo + k
 
+-- Separate declarations bound each kernel reduction to one block. A single
+-- decision over all 65,536 patterns retains a much larger reduction cache.
+-- Serialise their construction too, so a normal Lake build does not retain
+-- several block reductions at once. This option ends before the other checks.
+section
+set_option Elab.async false
+
+/-- Kind: finite check. Says: round-trip block 0 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block00 : roundTripRange (0 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 1 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block01 : roundTripRange (1 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 2 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block02 : roundTripRange (2 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 3 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block03 : roundTripRange (3 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 4 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block04 : roundTripRange (4 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 5 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block05 : roundTripRange (5 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 6 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block06 : roundTripRange (6 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 7 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block07 : roundTripRange (7 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 8 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block08 : roundTripRange (8 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 9 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block09 : roundTripRange (9 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 10 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block10 : roundTripRange (10 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 11 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block11 : roundTripRange (11 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 12 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block12 : roundTripRange (12 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 13 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block13 : roundTripRange (13 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 14 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block14 : roundTripRange (14 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 15 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block15 : roundTripRange (15 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 16 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block16 : roundTripRange (16 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 17 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block17 : roundTripRange (17 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 18 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block18 : roundTripRange (18 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 19 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block19 : roundTripRange (19 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 20 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block20 : roundTripRange (20 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 21 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block21 : roundTripRange (21 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 22 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block22 : roundTripRange (22 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 23 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block23 : roundTripRange (23 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 24 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block24 : roundTripRange (24 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 25 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block25 : roundTripRange (25 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 26 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block26 : roundTripRange (26 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 27 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block27 : roundTripRange (27 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 28 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block28 : roundTripRange (28 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 29 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block29 : roundTripRange (29 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 30 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block30 : roundTripRange (30 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 31 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block31 : roundTripRange (31 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 32 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block32 : roundTripRange (32 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 33 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block33 : roundTripRange (33 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 34 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block34 : roundTripRange (34 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 35 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block35 : roundTripRange (35 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 36 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block36 : roundTripRange (36 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 37 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block37 : roundTripRange (37 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 38 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block38 : roundTripRange (38 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 39 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block39 : roundTripRange (39 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 40 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block40 : roundTripRange (40 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 41 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block41 : roundTripRange (41 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 42 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block42 : roundTripRange (42 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 43 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block43 : roundTripRange (43 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 44 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block44 : roundTripRange (44 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 45 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block45 : roundTripRange (45 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 46 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block46 : roundTripRange (46 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 47 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block47 : roundTripRange (47 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 48 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block48 : roundTripRange (48 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 49 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block49 : roundTripRange (49 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 50 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block50 : roundTripRange (50 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 51 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block51 : roundTripRange (51 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 52 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block52 : roundTripRange (52 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 53 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block53 : roundTripRange (53 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 54 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block54 : roundTripRange (54 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 55 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block55 : roundTripRange (55 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 56 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block56 : roundTripRange (56 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 57 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block57 : roundTripRange (57 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 58 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block58 : roundTripRange (58 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 59 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block59 : roundTripRange (59 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 60 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block60 : roundTripRange (60 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 61 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block61 : roundTripRange (61 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 62 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block62 : roundTripRange (62 * 1024) 1024 = true := by
+  decide +kernel
+
+/-- Kind: finite check. Says: round-trip block 63 covers its 1,024 bit patterns.
+Does not say: anything about other patterns or the runtime Float conversions. -/
+private theorem roundTrip_block63 : roundTripRange (63 * 1024) 1024 = true := by
+  decide +kernel
+
 /-- Kind: round trip, by exhaustive kernel evaluation (64 blocks of 1024 patterns). Says:
 every one of the 65,536 binary16 bit patterns that is not a NaN (zeros, subnormals, normals
 and infinities of both signs) is recovered exactly after decoding to a binary64 bit pattern
@@ -78,7 +405,83 @@ and encoding back, so encoding is a left inverse of decoding on numbers. Does no
 anything about `Float.toBits` and `Float.ofBits` (the runtime), nor that encoding rounds
 correctly for binary64 values that are not binary16 values (tested by `#guard`s below). -/
 theorem roundTrip_all : (List.range 64).all (fun b => roundTripRange (b * 1024) 1024) = true := by
-  decide +kernel
+  change ([
+    0, 1, 2, 3, 4, 5, 6, 7,
+    8, 9, 10, 11, 12, 13, 14, 15,
+    16, 17, 18, 19, 20, 21, 22, 23,
+    24, 25, 26, 27, 28, 29, 30, 31,
+    32, 33, 34, 35, 36, 37, 38, 39,
+    40, 41, 42, 43, 44, 45, 46, 47,
+    48, 49, 50, 51, 52, 53, 54, 55,
+    56, 57, 58, 59, 60, 61, 62, 63] : List Nat).all
+    (fun b => roundTripRange (b * 1024) 1024) = true
+  rw [List.all_cons, roundTrip_block00, Bool.true_and,
+      List.all_cons, roundTrip_block01, Bool.true_and,
+      List.all_cons, roundTrip_block02, Bool.true_and,
+      List.all_cons, roundTrip_block03, Bool.true_and,
+      List.all_cons, roundTrip_block04, Bool.true_and,
+      List.all_cons, roundTrip_block05, Bool.true_and,
+      List.all_cons, roundTrip_block06, Bool.true_and,
+      List.all_cons, roundTrip_block07, Bool.true_and,
+      List.all_cons, roundTrip_block08, Bool.true_and,
+      List.all_cons, roundTrip_block09, Bool.true_and,
+      List.all_cons, roundTrip_block10, Bool.true_and,
+      List.all_cons, roundTrip_block11, Bool.true_and,
+      List.all_cons, roundTrip_block12, Bool.true_and,
+      List.all_cons, roundTrip_block13, Bool.true_and,
+      List.all_cons, roundTrip_block14, Bool.true_and,
+      List.all_cons, roundTrip_block15, Bool.true_and,
+      List.all_cons, roundTrip_block16, Bool.true_and,
+      List.all_cons, roundTrip_block17, Bool.true_and,
+      List.all_cons, roundTrip_block18, Bool.true_and,
+      List.all_cons, roundTrip_block19, Bool.true_and,
+      List.all_cons, roundTrip_block20, Bool.true_and,
+      List.all_cons, roundTrip_block21, Bool.true_and,
+      List.all_cons, roundTrip_block22, Bool.true_and,
+      List.all_cons, roundTrip_block23, Bool.true_and,
+      List.all_cons, roundTrip_block24, Bool.true_and,
+      List.all_cons, roundTrip_block25, Bool.true_and,
+      List.all_cons, roundTrip_block26, Bool.true_and,
+      List.all_cons, roundTrip_block27, Bool.true_and,
+      List.all_cons, roundTrip_block28, Bool.true_and,
+      List.all_cons, roundTrip_block29, Bool.true_and,
+      List.all_cons, roundTrip_block30, Bool.true_and,
+      List.all_cons, roundTrip_block31, Bool.true_and,
+      List.all_cons, roundTrip_block32, Bool.true_and,
+      List.all_cons, roundTrip_block33, Bool.true_and,
+      List.all_cons, roundTrip_block34, Bool.true_and,
+      List.all_cons, roundTrip_block35, Bool.true_and,
+      List.all_cons, roundTrip_block36, Bool.true_and,
+      List.all_cons, roundTrip_block37, Bool.true_and,
+      List.all_cons, roundTrip_block38, Bool.true_and,
+      List.all_cons, roundTrip_block39, Bool.true_and,
+      List.all_cons, roundTrip_block40, Bool.true_and,
+      List.all_cons, roundTrip_block41, Bool.true_and,
+      List.all_cons, roundTrip_block42, Bool.true_and,
+      List.all_cons, roundTrip_block43, Bool.true_and,
+      List.all_cons, roundTrip_block44, Bool.true_and,
+      List.all_cons, roundTrip_block45, Bool.true_and,
+      List.all_cons, roundTrip_block46, Bool.true_and,
+      List.all_cons, roundTrip_block47, Bool.true_and,
+      List.all_cons, roundTrip_block48, Bool.true_and,
+      List.all_cons, roundTrip_block49, Bool.true_and,
+      List.all_cons, roundTrip_block50, Bool.true_and,
+      List.all_cons, roundTrip_block51, Bool.true_and,
+      List.all_cons, roundTrip_block52, Bool.true_and,
+      List.all_cons, roundTrip_block53, Bool.true_and,
+      List.all_cons, roundTrip_block54, Bool.true_and,
+      List.all_cons, roundTrip_block55, Bool.true_and,
+      List.all_cons, roundTrip_block56, Bool.true_and,
+      List.all_cons, roundTrip_block57, Bool.true_and,
+      List.all_cons, roundTrip_block58, Bool.true_and,
+      List.all_cons, roundTrip_block59, Bool.true_and,
+      List.all_cons, roundTrip_block60, Bool.true_and,
+      List.all_cons, roundTrip_block61, Bool.true_and,
+      List.all_cons, roundTrip_block62, Bool.true_and,
+      List.all_cons, roundTrip_block63, Bool.true_and]
+  rfl
+
+end
 
 /-- Kind: totality of NaN handling. Says: every binary16 NaN bit pattern decodes to a binary64
 NaN bit pattern and encodes back to a binary16 NaN. Does not say: that the payload is kept. -/

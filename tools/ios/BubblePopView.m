@@ -26,6 +26,8 @@ typedef struct ViewHost ViewHost;
 extern ViewHost *bpk_view_create(void);
 extern void bpk_view_destroy(ViewHost *);
 extern void bpk_view_presented(ViewHost *);
+// Additive lifecycle notification, on the same main runloop as render/query.
+extern void bpk_view_invalidate_surface(ViewHost *);
 extern uint64_t bpk_view_elapsed(const ViewHost *);
 extern int32_t bpk_view_render(ViewHost *, void *, const char *, const char *, uint32_t, uint32_t, uint8_t *);
 extern char *bpk_view_query(const ViewHost *, const char *, const char *, uint32_t, uint32_t);
@@ -37,8 +39,8 @@ extern uint32_t bpk_view_timing(const ViewHost *, double *, uint32_t);
 // its result on the last shader made (1 applied, 0 not applied, -1 none yet) with its note.
 extern int32_t bpk_view_set_shader_test(ViewHost *, const char *);
 extern int32_t bpk_view_shader_test(const ViewHost *, char *, uint32_t);
-// Test only (view-host/src/lib.rs): draw the last scene again from the kept GPU buffers and
-// present it, with no engine call and no upload (1 presented, 0 no drawable, -1 error).
+// Test only: replay the last successful plain buffers or composite ops/held textures.
+// No new scene/raster upload (1 presented, 0 no drawable, -1 error).
 extern int32_t bpk_view_redraw(ViewHost *);
 // desired_maximum_frame_latency of the surface (view-host/src/lib.rs): set 1, 2 or 3 (1 set, 0
 // another value: no change), and read the value that the next frame uses. The view host's default
@@ -333,8 +335,9 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     NSArray *_lastAnimated;
     NSArray *_lastCommands;
     // The touch that is down, as a WebDriver pointer input source of the page (Lean does the hit
-    // test and decides user activation: WebScripts.performInput).
-    BOOL _pointerDown;
+    // test and decides user activation: WebScripts.performInput). UIKit owns its lifetime;
+    // this weak identity keeps other or late callbacks out of the active sequence.
+    __weak UITouch *_pointerTouch;
     // The events of kTapsKey ({ms, phase, x, y}, sorted), nil without the argument or after a
     // refusal; _scriptedTouch is YES while one of them is sent (reportTouch adds "scripted").
     NSArray<NSDictionary *> *_touchScript;
@@ -388,6 +391,7 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     // A memory warning came since the last render call (layerLimits.memoryWarning).
     BOOL _memoryWarning;
     id _memoryObserver;
+    id _surfaceObserver;
     // bpk_view_layer_policy at the start of the record period (plainRedraws, forgotAll).
     double _layerPlainBase;
     double _layerForgotBase;
@@ -489,6 +493,17 @@ static void prepareAudio(void) {
         metal.pixelFormat = MTLPixelFormatBGRA8Unorm;
         metal.framebufferOnly = YES;
         metal.opaque = YES;
+        __weak BubblePopView *weakSelf = self;
+        _surfaceObserver = [NSNotificationCenter.defaultCenter
+            addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
+            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                (void)note;
+                BubblePopView *view = weakSelf;
+                if (view && view->_host && view.window) {
+                    [view invalidatePresentedSurface];
+                    [view setNeedsLayout];
+                }
+            }];
         BubblePopStartupMark(kStartupEngineReady);
     }
     return self;
@@ -555,6 +570,7 @@ static void prepareAudio(void) {
     _memoryObserver = [NSNotificationCenter.defaultCenter
         addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil
         queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            (void)note;
             BubblePopView *view = weakSelf;
             if (view) view->_memoryWarning = YES;
         }];
@@ -572,13 +588,23 @@ static void prepareAudio(void) {
 
 - (void)dealloc {
     if (_memoryObserver) [NSNotificationCenter.defaultCenter removeObserver:_memoryObserver];
+    if (_surfaceObserver) [NSNotificationCenter.defaultCenter removeObserver:_surfaceObserver];
     [_displayLink invalidate];
     [_webdriverTimer invalidate];
     bpk_view_destroy(_host);
 }
 
+/// Invalidate presentation, not the document or its animation clock. UIKit can
+/// expose the same-size layer again after detach or app foregrounding.
+- (void)invalidatePresentedSurface {
+    if (_host) bpk_view_invalidate_surface(_host);
+    _needsRender = YES;
+    _lastRenderOK = NO;
+}
+
 - (void)didMoveToWindow {
     [super didMoveToWindow];
+    [self invalidatePresentedSurface];
     if (!self.window) {
         [_displayLink invalidate];
         _displayLink = nil;
@@ -631,8 +657,11 @@ static void prepareAudio(void) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     [self placeTestLabel];
-    // In the GPU loop only the display link draws: one redraw for each tick.
-    if (_gpuLoop) return;
+    // In the GPU loop only the display link draws. Layout also restarts it after reattachment.
+    if (_gpuLoop) {
+        [self startGpuLoopDisplayLink];
+        return;
+    }
     _needsRender = YES;
     [self drawFrame];
 }
@@ -644,6 +673,12 @@ static void prepareAudio(void) {
     _gpuLoop = YES;
     fprintf(stderr, "{\"bubblepopGpuLoop\":\"start\",\"afterSeconds\":%g}\n", _gpuLoopAfter);
     [self updateTestLabel];
+    [self startGpuLoopDisplayLink];
+    [self resetPeriod];
+}
+
+- (void)startGpuLoopDisplayLink {
+    if (!self.window) return;
     [self endIdle];
     if (!_displayLink) {
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayFrame:)];
@@ -652,7 +687,6 @@ static void prepareAudio(void) {
     }
     _displayLink.preferredFrameRateRange =
         CAFrameRateRangeMake(kDisplayMinimumHz, kDisplayMaximumHz, kDisplayMaximumHz);
-    [self resetPeriod];
 }
 
 /// One tick of the GPU loop: no turn, no engine call, no idle rule; the last scene is drawn again.
@@ -716,9 +750,12 @@ static NSString *jsonString(NSDictionary *request) {
     CGFloat scale = [self renderScale];
     uint32_t width = (uint32_t)ceil(self.bounds.size.width * scale);
     uint32_t height = (uint32_t)ceil(self.bounds.size.height * scale);
-    NSMutableArray *actions = [NSMutableArray arrayWithObject:@{@"type": @"pointerMove",
-        @"x": @(lround(point.x)), @"y": @(lround(point.y)), @"origin": @"viewport"}];
-    [actions addObjectsFromArray:steps];
+    NSMutableArray *actions = [steps mutableCopy];
+    // A cancellation uses the pointer's last engine position. Do not turn it into a
+    // final move or release: Lean dispatches pointercancel and releases capture.
+    if (![phase isEqualToString:@"cancel"])
+        [actions insertObject:@{@"type": @"pointerMove", @"x": @(lround(point.x)),
+            @"y": @(lround(point.y)), @"origin": @"viewport"} atIndex:0];
     NSDictionary *turn = [self query:@{@"op": @"scriptSession", @"action": @"actions",
         @"session": _scriptSession, @"zoomUnit": @((uint32_t)lround(scale * 100.0)),
         @"actions": @[@{@"type": @"pointer", @"id": @"touch1",
@@ -1032,25 +1069,34 @@ static void printLine(NSDictionary *fields) {
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
-    if (_pointerDown) return;
-    _pointerDown = YES;
-    [self pointer:@[@{@"type": @"pointerDown", @"button": @0}] phase:@"down" at:[touches.anyObject locationInView:self]];
+    if (_pointerTouch) return;
+    UITouch *touch = touches.anyObject;
+    if (!touch) return;
+    _pointerTouch = touch;
+    [self pointer:@[@{@"type": @"pointerDown", @"button": @0}] phase:@"down" at:[touch locationInView:self]];
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
-    if (_pointerDown) [self pointer:@[] phase:@"move" at:[touches.anyObject locationInView:self]];
+    UITouch *touch = _pointerTouch;
+    if (!touch || ![touches containsObject:touch]) return;
+    [self pointer:@[] phase:@"move" at:[touch locationInView:self]];
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
-    if (!_pointerDown) return;
-    _pointerDown = NO;
-    [self pointer:@[@{@"type": @"pointerUp", @"button": @0}] phase:@"up" at:[touches.anyObject locationInView:self]];
+    UITouch *touch = _pointerTouch;
+    if (!touch || ![touches containsObject:touch]) return;
+    _pointerTouch = nil;
+    [self pointer:@[@{@"type": @"pointerUp", @"button": @0}] phase:@"up" at:[touch locationInView:self]];
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    [self touchesEnded:touches withEvent:event];
+    (void)event;
+    UITouch *touch = _pointerTouch;
+    if (!touch || ![touches containsObject:touch]) return;
+    _pointerTouch = nil;
+    [self pointer:@[@{@"type": @"pointerCancel"}] phase:@"cancel" at:[touch locationInView:self]];
 }
 
 - (void)updatePresentationAt:(uint64_t)time width:(uint32_t)width height:(uint32_t)height
@@ -1340,7 +1386,10 @@ static void printLine(NSDictionary *fields) {
             _scriptSession ? pageClock : 0, result, scale));
         if (line) fprintf(stderr, "%s\n", line.UTF8String);
     }
-    _needsRender = NO;
+    // A temporarily unavailable drawable keeps a pending frame until a display-link tick can
+    // present it. A permanent render error does not create a retry loop.
+    BOOL retryDrawable = result == 0;
+    _needsRender = retryDrawable;
     _lastRenderOK = rendered;
     _lastNativeAnimation = nativeAnimation;
     _lastWidth = width;
@@ -1366,7 +1415,7 @@ static void printLine(NSDictionary *fields) {
         _shownViewMs = time;
         _shownPageClockMs = _scriptSession ? pageClock : 0;
     }
-    BOOL animating = nativeAnimation || _scriptWake != nil || rescale;
+    BOOL animating = retryDrawable || (rendered && (nativeAnimation || _scriptWake != nil || rescale));
     if (animating && !_displayLink) {
         [self endIdle];
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayFrame:)];

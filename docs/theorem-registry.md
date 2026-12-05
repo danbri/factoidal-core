@@ -3774,3 +3774,20 @@ Each listed theorem was kernel checked with an actual allowed-axiom report.
 These are not cryptographic soundness or zero-knowledge theorems, parser
 conformance claims, or proofs of the compiler/runtime/HACL* FFI. See the
 [protocol and trust boundaries](20261122-ask-attestation-pipeline.md).
+
+## Native browser runtime Settings (Lean 4, 2026-12-05)
+
+The [runtime Settings record](20261205-native-runtime-settings.md#proved-statements-and-limits)
+registers 13 new declarations in `WebRuntimeSettings`, `WebRenderScript`,
+`WebState.Settings` and `WebDocument`, with each statement, its boundary and
+the actual axiom report. They cover typed/committed-Settings command authority,
+strict sound-value decoding, script-engine selection and unavailability,
+preservation of unrelated Settings fields, and the explicit skipped-render
+acknowledgement without changing legacy source inspection.
+
+The bounded preflight checked all affected modules and all new guards. One
+declaration uses no axioms, six use only `propext`, and six use only `propext`,
+`Classical.choice` and `Quot.sound`. These are policy and bookkeeping properties;
+they do not prove native file I/O, host obedience, installed interaction, audio
+output or frame cadence. The linked-engine and platform gates remain separately
+recorded in [the reconciliation PR](https://github.com/danbri/factoidal-core/pull/1437).

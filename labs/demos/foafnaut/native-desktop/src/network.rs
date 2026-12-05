@@ -1,14 +1,19 @@
-use std::ffi::c_void;
 use std::future::Future;
 use std::pin::Pin;
-use std::ptr::NonNull;
 use std::sync::OnceLock;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use serde::Deserialize;
 use serde_json::{Value, json};
+
+#[cfg(test)]
+use bubblepop_native_core::loading::transfer_answer;
+pub use bubblepop_native_core::loading::{DocumentOwner, Fetched, NavigationRequest};
+use bubblepop_native_core::loading::{
+    DownloadDecision, Transfer, TransferHead, TransferJob as Continuation,
+    TransferStep as ContinuationStep, WireReply, WireRequest, download_decision,
+};
 
 use crate::download::{Download, DownloadWriter, Navigation};
 use crate::engine::Session;
@@ -21,7 +26,6 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const MAX_DOCUMENT: usize = 16 * 1024 * 1024;
 const NAVIGATION_TIMEOUT: Duration = Duration::from_secs(10);
-const MAX_STEPS: usize = 64;
 
 fn socket_worker(
     slot: &'static OnceLock<std::io::Result<SocketWorker>>,
@@ -61,59 +65,8 @@ pub(crate) async fn script_wire(
     Ok(answer)
 }
 
-pub struct Fetched {
-    pub url: String,
-    pub content_type: String,
-    pub headers: Vec<(String, String)>,
-    pub bytes: Vec<u8>,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "action", rename_all = "camelCase")]
-enum DownloadDecision {
-    Show,
-    Save { name: String },
-    Refuse { reason: String },
-}
-
-struct Transfer {
-    fetched: Fetched,
-    done: Value,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FormPost {
-    body_base64: String,
-    body_type: String,
-}
-
-pub struct NavigationRequest<'a> {
-    pub url: &'a str,
-    pub initiator: &'a str,
-    pub post: Option<&'a FormPost>,
-}
-
-impl<'a> NavigationRequest<'a> {
-    pub fn get(url: &'a str, initiator: &'a str) -> Self {
-        Self {
-            url,
-            initiator,
-            post: None,
-        }
-    }
-
-    fn start(self) -> Value {
-        let mut start = json!({"op":"navigation","action":"start",
-            "url":self.url,"method":"GET","initiator":self.initiator});
-        if let Some(post) = self.post {
-            start["method"] = json!("POST");
-            start["bodyBase64"] = json!(post.body_base64);
-            start["bodyType"] = json!(post.body_type);
-        }
-        start
-    }
-}
+#[cfg(test)]
+use bubblepop_native_core::navigation::FormPost;
 
 pub async fn navigation(
     session: &mut Session<'_>,
@@ -159,13 +112,6 @@ fn classify_navigation(transfer: Transfer) -> Result<Navigation<Fetched>> {
     }
 }
 
-fn download_decision(done: &Value) -> Result<DownloadDecision> {
-    let effect = done
-        .get("download")
-        .ok_or("navigation reply has no download effect")?;
-    Ok(DownloadDecision::deserialize(effect)?)
-}
-
 async fn stream_navigation(
     session: &mut Session<'_>,
     binding: &Http1Stream<'_>,
@@ -174,87 +120,65 @@ async fn stream_navigation(
     background: bool,
     directory: Option<&Path>,
 ) -> Result<Navigation<Fetched>> {
+    const GENERATION: u64 = 0;
     let deadline = Instant::now() + NAVIGATION_TIMEOUT;
-    let mut answer = session.call_network(request.start())?;
-
-    for _ in 0..MAX_STEPS {
-        if let Some(reason) = answer["fail"].as_str() {
-            return Err(reason.to_owned().into());
-        }
-        if let Some(done) = answer.get("done") {
-            let inline = inline_document(done, MAX_DOCUMENT)?;
-            return classify_navigation(Transfer {
-                fetched: inline,
-                done: done.clone(),
-            });
-        }
-        let id = answer["id"].as_u64().ok_or("transfer result has no ID")?;
-        if Instant::now() >= deadline {
-            break;
-        }
-        let wire = &answer["wire"];
-        match socket_http1::begin_stream(binding, worker, wire, MAX_DOCUMENT, deadline, background)
-            .await
+    let mut job = Continuation::start(
+        session,
+        GENERATION,
+        "navigation",
+        request.start(),
+        MAX_DOCUMENT,
+    )?;
+    loop {
+        let ticket = match job.next(session, GENERATION, Instant::now() < deadline)? {
+            ContinuationStep::Done(done) => return classify_navigation(done.into_inline()?),
+            ContinuationStep::Wire(ticket) => ticket,
+        };
+        match socket_http1::begin_stream(
+            binding,
+            worker,
+            ticket.wire(),
+            ticket.body_limit(),
+            deadline,
+            background,
+        )
+        .await
         {
             Ok(socket_http1::StreamStart::Resolve(head)) => {
-                answer = transfer_answer(session, "navigation", id, &head)?;
+                job.answer(session, GENERATION, ticket.reply(head, Vec::new()))?;
             }
             Ok(socket_http1::StreamStart::Head { response, body }) => {
                 let head = json!({
                     "id":response.id,"status":response.status,"statusText":response.status_text,"headers":response.headers,
                 });
-                answer = transfer_answer(session, "navigation", id, &head)?;
-                if let Some(done) = answer.get("done") {
-                    let decision = download_decision(done)?;
-                    return finish_stream(body, done, decision, directory, response.headers).await;
+                job.answer(session, GENERATION, ticket.reply(head, Vec::new()))?;
+                if let Some(done) = job.take_completed(session, GENERATION)? {
+                    // Only the control exchange has completed. The real body
+                    // stays in the host until the existing reader/writer drains it.
+                    let metadata = done.into_stream_head()?;
+                    let decision = download_decision(&metadata.done)?;
+                    return finish_stream(body, metadata, decision, directory).await;
                 }
                 // A redirect/refusal discards the old codec continuation and closes its socket.
                 drop(body);
             }
-            Err(_) => {
-                let failure = if wire["resolve"] == true {
-                    json!({"id":id,"addresses":[]})
-                } else {
-                    json!({"id":id,"status":0})
-                };
-                answer = transfer_answer(session, "navigation", id, &failure)?;
-            }
+            Err(_) => job.answer(session, GENERATION, ticket.failed())?,
         }
     }
-    if let Some(id) = answer["id"].as_u64() {
-        session.call(
-            "",
-            &json!({"op":"navigation","action":"cancel","id":id}),
-            [1, 1],
-        )?;
-    }
-    Err("transfer exceeded the host time or step limit".into())
-}
-
-fn transfer_answer(
-    session: &mut Session<'_>,
-    operation: &str,
-    id: u64,
-    head: &Value,
-) -> Result<Value> {
-    let mut request = json!({"op":operation,"action":"answer","id":id,"answer":head});
-    if operation == "navigation" {
-        request["nativeDownload"] = json!(true);
-    }
-    session.call_network(request)
 }
 
 async fn finish_stream(
     mut body: socket_http1::StreamBody<'_>,
-    done: &Value,
+    metadata: TransferHead,
     decision: DownloadDecision,
     directory: Option<&Path>,
-    headers: Vec<(String, String)>,
 ) -> Result<Navigation<Fetched>> {
-    let url = done["url"]
-        .as_str()
-        .ok_or("transfer result has no URL")?
-        .to_owned();
+    let TransferHead {
+        url,
+        content_type,
+        headers,
+        ..
+    } = metadata;
     match decision {
         DownloadDecision::Show => {
             let mut bytes = Vec::new();
@@ -264,7 +188,7 @@ async fn finish_stream(
             Ok(Navigation::Page(Fetched {
                 url,
                 bytes,
-                content_type: done["type"].as_str().unwrap_or_default().to_owned(),
+                content_type,
                 headers,
             }))
         }
@@ -292,28 +216,6 @@ async fn finish_stream(
         }
         DownloadDecision::Refuse { reason } => Err(reason.into()),
     }
-}
-
-fn inline_document(done: &Value, limit: usize) -> Result<Fetched> {
-    let encoded = done["bodyBase64"]
-        .as_str()
-        .ok_or("inline navigation has no body")?;
-    if encoded.len() > limit.div_ceil(3) * 4 {
-        return Err("inline resource exceeds the byte limit".into());
-    }
-    let bytes = STANDARD.decode(encoded)?;
-    if bytes.len() > limit {
-        return Err("inline resource exceeds the byte limit".into());
-    }
-    Ok(Fetched {
-        url: done["url"]
-            .as_str()
-            .ok_or("transfer result has no URL")?
-            .to_owned(),
-        content_type: done["type"].as_str().unwrap_or_default().to_owned(),
-        headers: Vec::new(),
-        bytes,
-    })
 }
 
 pub async fn subresource(
@@ -371,42 +273,12 @@ struct TransferOptions {
     worker: fn() -> Result<&'static SocketWorker>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DocumentOwner {
-    session: NonNull<c_void>,
-    generation: u64,
-}
-
-impl DocumentOwner {
-    pub(crate) fn new(session: &Session<'_>, generation: u64) -> Self {
-        Self {
-            session: session.identity(),
-            generation,
-        }
-    }
-
-    pub(crate) fn matches(self, session: &Session<'_>, generation: u64) -> bool {
-        self == Self::new(session, generation)
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct WireKey {
-    owner: DocumentOwner,
-    id: u64,
-    step: usize,
-}
-
+/// The common controller owns requests, replies and lifecycle checks. This
+/// adapter retains only the loaded codec and desktop socket scheduling facts.
 struct TransferJob<'engine> {
-    owner: DocumentOwner,
-    operation: &'static str,
+    continuation: Continuation,
     options: TransferOptions,
-    answer: Value,
-    head: Value,
-    bytes: Vec<u8>,
     binding: Option<Http1<'engine>>,
-    pending: Option<WireKey>,
-    steps: usize,
 }
 
 enum TransferStep<'engine> {
@@ -414,18 +286,10 @@ enum TransferStep<'engine> {
     Done(Transfer),
 }
 
-/// A Lean-issued wire effect can wait without borrowing the document session.
 struct WireEffect<'engine> {
-    key: WireKey,
-    wire: Value,
+    ticket: WireRequest,
     binding: Option<Http1<'engine>>,
     options: TransferOptions,
-}
-
-struct WireReply {
-    key: WireKey,
-    head: Value,
-    bytes: Vec<u8>,
 }
 
 impl WireEffect<'_> {
@@ -436,26 +300,17 @@ impl WireEffect<'_> {
             socket_http1::complete_wire(
                 &binding,
                 (options.worker)()?,
-                &self.wire,
-                options.body_limit,
+                self.ticket.wire(),
+                self.ticket.body_limit(),
                 options.deadline,
                 options.background,
             )
             .await
         }
         .await;
-        let (head, bytes) = result.unwrap_or_else(|_| {
-            let failure = if self.wire["resolve"] == true {
-                json!({"id":self.key.id,"addresses":[]})
-            } else {
-                json!({"id":self.key.id,"status":0})
-            };
-            (failure, Vec::new())
-        });
-        WireReply {
-            key: self.key,
-            head,
-            bytes,
+        match result {
+            Ok((head, bytes)) => self.ticket.reply(head, bytes),
+            Err(_) => self.ticket.failed(),
         }
     }
 }
@@ -465,29 +320,24 @@ impl<'engine> TransferJob<'engine> {
         session: &mut Session<'engine>,
         generation: u64,
         operation: &'static str,
-        mut start: Value,
+        start: Value,
         options: TransferOptions,
     ) -> Result<Self> {
-        start["op"] = json!(operation);
-        start["action"] = json!("start");
         Ok(Self {
-            owner: DocumentOwner::new(session, generation),
-            operation,
+            continuation: Continuation::start(
+                session,
+                generation,
+                operation,
+                start,
+                options.body_limit,
+            )?,
             options,
-            answer: session.call_network(start)?,
-            head: Value::Null,
-            bytes: Vec::new(),
             binding: None,
-            pending: None,
-            steps: 0,
         })
     }
 
     fn check_owner(&self, session: &Session<'_>, generation: u64) -> Result<()> {
-        if !self.owner.matches(session, generation) {
-            return Err("transfer belongs to a different document generation".into());
-        }
-        Ok(())
+        self.continuation.check_owner(session, generation)
     }
 
     fn next(
@@ -495,44 +345,22 @@ impl<'engine> TransferJob<'engine> {
         session: &mut Session<'engine>,
         generation: u64,
     ) -> Result<TransferStep<'engine>> {
-        self.check_owner(session, generation)?;
-        if self.pending.is_some() {
-            return Err("transfer is waiting for a wire reply".into());
-        }
-        if self.steps < MAX_STEPS {
-            if let Some(done) = self.answer.get_mut("done") {
-                let done = done.take();
-                self.answer = Value::Null;
-                return self.finish(done).map(TransferStep::Done);
-            }
-            if let Some(reason) = self.answer["fail"].as_str() {
-                return Err(reason.to_owned().into());
-            }
-            let id = self.answer["id"]
-                .as_u64()
-                .ok_or("transfer result has no ID")?;
-            if Instant::now() < self.options.deadline {
-                self.steps += 1;
-                let key = WireKey {
-                    owner: self.owner,
-                    id,
-                    step: self.steps,
-                };
-                self.pending = Some(key);
-                let wire = self.answer["wire"].take();
+        match self
+            .continuation
+            .next(session, generation, Instant::now() < self.options.deadline)?
+        {
+            ContinuationStep::Done(done) => done.into_buffered().map(TransferStep::Done),
+            ContinuationStep::Wire(ticket) => {
                 if self.binding.is_none() {
                     self.binding = session.http1().ok();
                 }
-                return Ok(TransferStep::Wire(WireEffect {
-                    key,
-                    wire,
+                Ok(TransferStep::Wire(WireEffect {
+                    ticket,
                     binding: self.binding,
                     options: self.options,
-                }));
+                }))
             }
         }
-        self.cancel(session, generation)?;
-        Err("transfer exceeded the host time or step limit".into())
     }
 
     fn answer(
@@ -541,65 +369,12 @@ impl<'engine> TransferJob<'engine> {
         generation: u64,
         reply: WireReply,
     ) -> Result<()> {
-        self.check_owner(session, generation)?;
-        if self.pending != Some(reply.key) {
-            return Err("wire reply does not match the outstanding transfer".into());
-        }
-        self.pending = None;
-        self.answer = transfer_answer(session, self.operation, reply.key.id, &reply.head)?;
-        if self.answer.get("done").is_some() {
-            self.head = reply.head;
-            self.bytes = reply.bytes;
-        }
-        Ok(())
+        self.continuation.answer(session, generation, reply)
     }
 
-    /// A caller keeping this document alive must cancel after dropping its
-    /// outstanding effect. Replacing or closing the document drops its session.
+    #[cfg(test)]
     fn cancel(&mut self, session: &mut Session<'engine>, generation: u64) -> Result<()> {
-        self.check_owner(session, generation)?;
-        if let Some(id) = self.answer["id"].as_u64() {
-            session.call(
-                "",
-                &json!({"op":self.operation,"action":"cancel","id":id}),
-                [1, 1],
-            )?;
-        }
-        self.pending = None;
-        self.answer = Value::Null;
-        Ok(())
-    }
-
-    fn finish(&mut self, done: Value) -> Result<Transfer> {
-        let url = done["url"].as_str().ok_or("transfer result has no URL")?;
-        let content_type = done["type"].as_str().unwrap_or_default();
-        let mut bytes = std::mem::take(&mut self.bytes);
-        if let Some(encoded) = done["bodyBase64"].as_str() {
-            let limit = self.options.body_limit;
-            if encoded.len() > limit.div_ceil(3) * 4 {
-                return Err("inline resource exceeds the byte limit".into());
-            }
-            bytes = STANDARD.decode(encoded)?;
-            if bytes.len() > limit {
-                return Err("inline resource exceeds the byte limit".into());
-            }
-        }
-        let mut head = self.head.take();
-        let headers = head
-            .get_mut("headers")
-            .map(Value::take)
-            .map(serde_json::from_value)
-            .transpose()?
-            .unwrap_or_default();
-        Ok(Transfer {
-            fetched: Fetched {
-                url: url.to_owned(),
-                content_type: content_type.to_owned(),
-                headers,
-                bytes,
-            },
-            done,
-        })
+        self.continuation.cancel(session, generation)
     }
 }
 
@@ -770,7 +545,6 @@ mod tests {
         let TransferStep::Wire(effect) = job.next(&mut owner, generation)? else {
             return Err("image transfer has no network effect".into());
         };
-        let key = effect.key;
         let mut pending = pin!(effect.run());
         let mut cx = Context::from_waker(Waker::noop());
         let mut request_observed = false;
@@ -801,35 +575,14 @@ mod tests {
             assert!(Instant::now() < options.deadline);
             std::thread::sleep(Duration::from_millis(1));
         };
-        let head = reply.head.clone();
-        let bytes = reply.bytes.clone();
-        let misplaced = |key| WireReply {
-            key,
-            head: head.clone(),
-            bytes: bytes.clone(),
-        };
+        let duplicate = reply.clone();
         assert!(
-            job.answer(&mut owner, generation + 1, misplaced(key))
+            job.answer(&mut owner, generation + 1, reply.clone())
                 .is_err()
         );
-        assert!(job.answer(&mut other, generation, misplaced(key)).is_err());
-        let stale_step = WireKey {
-            step: key.step - 1,
-            ..key
-        };
-        assert!(
-            job.answer(&mut owner, generation, misplaced(stale_step))
-                .is_err()
-        );
-        let wrong_tab = WireKey {
-            owner: DocumentOwner::new(&other, generation),
-            ..key
-        };
-        assert!(
-            job.answer(&mut owner, generation, misplaced(wrong_tab))
-                .is_err()
-        );
+        assert!(job.answer(&mut other, generation, reply.clone()).is_err());
         job.answer(&mut owner, generation, reply)?;
+        assert!(job.answer(&mut owner, generation, duplicate).is_err());
         assert!(job.next(&mut owner, generation + 1).is_err());
         let TransferStep::Done(transfer) = job.next(&mut owner, generation)? else {
             return Err("the image effect did not finish".into());
@@ -844,14 +597,13 @@ mod tests {
         let TransferStep::Wire(effect) = abandoned.next(&mut owner, generation)? else {
             return Err("the second image has no network effect".into());
         };
-        let key = effect.key;
-        drop(effect);
+        let abandoned_reply = effect.ticket.failed();
         assert!(abandoned.cancel(&mut other, generation).is_err());
         assert!(abandoned.cancel(&mut owner, generation + 1).is_err());
         abandoned.cancel(&mut owner, generation)?;
         assert!(
             abandoned
-                .answer(&mut owner, generation, misplaced(key))
+                .answer(&mut owner, generation, abandoned_reply)
                 .is_err()
         );
         assert!(abandoned.next(&mut owner, generation).is_err());
@@ -913,10 +665,10 @@ mod tests {
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let engine = crate::engine::Engine::open(Path::new(&library))?;
         let mut session = engine.session()?;
-        let post = FormPost {
-            body_base64: STANDARD.encode(b"q=a+%26+b"),
-            body_type: "application/x-www-form-urlencoded".to_owned(),
-        };
+        let post: FormPost = serde_json::from_value(json!({
+            "bodyBase64": STANDARD.encode(b"q=a+%26+b"),
+            "bodyType": "application/x-www-form-urlencoded",
+        }))?;
         let url = format!("http://{address}/submit");
         assert!(session.http1_stream().is_ok());
         let Navigation::Page(result) = pollster::block_on(navigation(

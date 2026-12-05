@@ -130,9 +130,50 @@ private def fetchSheetIn (m : WebAccept.Mode) (n : DOM.Node) (id : Nat) : Except
       Rendering.MediaQuery.typeMatches {medium := "screen"} q.type || Rendering.MediaQuery.typeMatches {medium := "print"} q.type),[])
   | none => WebAccept.skip m .mediaCondition (sheetWhere n id) mediaRefusal false
 
-/-- The request's scripting: `scripting:false` when the host runs no page scripts. Only a
-liberal request carries it. -/
+/-- The request's author-script inspection flag. Raw false keeps its historical
+strict refusal; an explicit browser disposition below acknowledges that choice. -/
 def scripting (request : JSON.Json) : Bool := request.field? "scripting" != some (.bool false)
+
+/-- A native startup plan may keep a document visible with author scripts skipped.
+Both fields are required; the disposition alone does not change inspection. -/
+def explicitScriptSkip (request : JSON.Json) : Bool :=
+  request.field? "scripting" == some (.bool false) &&
+    request.field? "scriptDisposition" == some (.string "skipped")
+
+/-- Kind: admission invariant.
+Says: acknowledging skipped scripts requires the exact JSON false flag.
+Does not say: that the host obtained the disposition from a startup plan. -/
+theorem explicitScriptSkip_requires_false (request : JSON.Json)
+    (accepted : explicitScriptSkip request = true) :
+    (request.field? "scripting" == some (.bool false)) = true := by
+  simp only [explicitScriptSkip, Bool.and_eq_true] at accepted
+  exact accepted.1
+
+/-- Kind: compatibility invariant.
+Says: requests without the new disposition retain the old inspection boundary.
+Does not say: that an unrelated unsupported document feature is accepted. -/
+theorem explicitScriptSkip_absent (request : JSON.Json)
+    (absent : request.field? "scriptDisposition" = none) :
+    explicitScriptSkip request = false := by
+  simp [explicitScriptSkip, absent]
+
+/-- The presentation DOM includes the browser's refusal notice, with freshly
+appended arena IDs. Raw inspection and input-only source admission never call
+this helper. Layout, style measurements and font discovery use the same copy. -/
+def withScriptNotice (dom : DOM.Dom) (request : JSON.Json) : DOM.Dom :=
+  if explicitScriptSkip request then WebRenderScript.withNotice dom (str request "scriptNotice")
+  else dom
+
+/-- Kind: cost/identity.
+Says: a request without the explicit skip acknowledgement returns the same DOM.
+Does not say: that inspecting the request takes no execution time. -/
+theorem withScriptNotice_unchanged (dom : DOM.Dom) (request : JSON.Json)
+    (ordinary : explicitScriptSkip request = false) : withScriptNotice dom request = dom := by
+  simp [withScriptNotice, ordinary]
+
+#print axioms explicitScriptSkip_requires_false
+#print axioms explicitScriptSkip_absent
+#print axioms withScriptNotice_unchanged
 
 /-- The reason the host gives for a stylesheet it could not fetch (`resourceFailures`). -/
 private def failure (request : JSON.Json) (id : Nat) : Option String :=
@@ -876,9 +917,34 @@ private def classicScriptsIn (m : WebAccept.Mode) (scripting : Bool) (scripts : 
     return ([],d)
   return (classic,[])
 
+/-- An explicit browser policy may acknowledge that author sources are skipped.
+It changes no DOM nodes and bypasses no non-script acceptance check. -/
+def scriptInspection (m : WebAccept.Mode) (enabled skipped : Bool)
+    (scripts : List JSON.Json) : Except String (List JSON.Json × List WebAccept.Diagnostic) :=
+  if !enabled && skipped then .ok ([],[]) else classicScriptsIn m enabled scripts
+
+/-- Kind: compatibility invariant.
+Says: without the explicit skip receipt, inspection is exactly the former
+classic/module inspection, including its strict scripts-off refusal.
+Does not say: that an input-only start is authorised by either rendering mode. -/
+theorem scriptInspection_legacy (m : WebAccept.Mode) (enabled : Bool)
+    (scripts : List JSON.Json) :
+    scriptInspection m enabled false scripts = classicScriptsIn m enabled scripts := by
+  simp [scriptInspection]
+
+/-- Kind: policy invariant.
+Says: acknowledged disabled sources produce no fetch descriptors in either mode.
+Does not say: that source nodes disappear or a session may execute them. -/
+theorem scriptInspection_skipped (m : WebAccept.Mode) (scripts : List JSON.Json) :
+    scriptInspection m false true scripts = .ok ([],[]) := rfl
+
+#print axioms scriptInspection_legacy
+#print axioms scriptInspection_skipped
+
 /-- The classic scripts of a request, in its mode. -/
 private def classicScripts (request : JSON.Json) (scripts : List JSON.Json) : Except String (List JSON.Json) :=
-  (WebAccept.accept (WebAccept.mode request) fun m => classicScriptsIn m (scripting request) scripts).map (·.1)
+  (WebAccept.accept (WebAccept.mode request) fun m =>
+    scriptInspection m (scripting request) (explicitScriptSkip request) scripts).map (·.1)
 
 /-- Whether an element of the page has an attribute with no namespace whose name is `on` and
 one or more letters: the names of the event handler content attributes (HTML §8.1.8.1). -/
@@ -903,8 +969,8 @@ theorem sheetMayHaveWebFonts_noAtRule (source : String) (h : source.contains '@'
 #guard !(sheetMayHaveWebFonts "@media screen { p { font-family: F } }")
 
 def inspectIn (m : WebAccept.Mode) (dom : DOM.Dom) (url : String) (scripting : Bool)
-    (webFontHint : Bool := false) (env : HTML.ImageSource.Env := WebRender.sourceEnv) :
-    Except String (JSON.Json × List WebAccept.Diagnostic) := do
+    (webFontHint : Bool := false) (env : HTML.ImageSource.Env := WebRender.sourceEnv)
+    (skipped : Bool := false) : Except String (JSON.Json × List WebAccept.Diagnostic) := do
   let base := baseURL dom url
   let snapshot := WebRenderScript.snapshot dom
   let mut sheets : List JSON.Json := []
@@ -927,7 +993,7 @@ def inspectIn (m : WebAccept.Mode) (dom : DOM.Dom) (url : String) (scripting : B
         sheets := .object [("nodeId",.number (toString id)),("href",.string (attr n "href")),
           ("url",.string (Syntax.resolveIri base (attr n "href")))]::sheets
   let records := WebRenderScript.scriptRecords dom
-  let (scripts,d) ← classicScriptsIn m scripting records
+  let (scripts,d) ← scriptInspection m scripting skipped records
   -- Module scripts: the script session fetches them (`LeanJSModules`), so they are not in
   -- `scripts`; their count tells the host to start a session at load (issue 1161: a page whose
   -- only script was a module ran it only after the first press).
@@ -1011,7 +1077,7 @@ when the document has an enabled, visible-kind form control. -/
 def inspect (dom : DOM.Dom) (url : String) (request : JSON.Json := .object []) : Except String JSON.Json := do
   let webFontHint := request.field? "webFontHint" == some (.bool true)
   let (answer,ds) ← WebAccept.accept (WebAccept.mode request) fun m =>
-    inspectIn m dom url (scripting request) webFontHint (imageSourceEnv request)
+    inspectIn m dom url (scripting request) webFontHint (imageSourceEnv request) (explicitScriptSkip request)
   let needsHint := webFontHint && answer.field? "mayHaveWebFonts" != some (.bool true)
   let lacking := importsLacking dom url request
   let backgrounds := backgroundImageRequests dom url request
@@ -1159,7 +1225,7 @@ theorem pickIn_eq (links : Option (String × List Rendering.LinkRegion)) (valid 
   · revert h; cases decodeKept links regions with
     | mk l r => cases r <;> intro h <;> simp only at h <;> rw [← h] <;> rfl
 
-/-- A native plain frame's typed links in window coordinates. -/
+/-- A native frame's typed links in window coordinates. -/
 structure NativeLinkFrame where
   token : Nat
   width : Nat
@@ -1175,7 +1241,7 @@ def NativeLinkFrames.find (frames : NativeLinkFrames) (token : Nat) : Option Nat
   (frames.latest.filter (·.token == token)).orElse fun _ =>
     frames.presented.filter (·.token == token)
 
-/-- Issue a token after a plain render succeeds. A render tells us which
+/-- Issue a token after making a render answer. A render tells us which
 previous frame the window actually presented, so the last visible frame
 survives even when this new frame cannot be presented. -/
 def NativeLinkFrames.issue (frames : NativeLinkFrames) (previous width height : Nat)
@@ -1393,10 +1459,14 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     return some (JSON.Json.object [("setting",.string value),("name",.string (WebRenderScript.engineName value))]).toString
   if op == "scriptPlan" then
     let scripts := match request.field? "scripts" with | some (.number n) => n.toNat?.getD 0 | _ => 0
-    let inputOnly := scripts == 0 && request.field? "formInput" == some (.bool true)
-    let startup := (if inputOnly then WebRenderScript.formInputPlan
-      else WebRenderScript.plan (str request "setting") scripts (str request "host" "native")
-        (str request "unavailable") (str request "failure")).json
+    let formInput := request.field? "formInput" == some (.bool true)
+    let host := str request "host" "native"
+    let unavailable := str request "unavailable"
+    let unavailable := if unavailable.isEmpty then
+      WebRenderScript.nativeUnavailable (str request "setting") host (request.field? "availability")
+      else unavailable
+    let startup := (WebRenderScript.documentPlan (str request "setting") scripts formInput host
+      unavailable (str request "failure")).json
     let answer := match startupImages startup scripts request, startup with
       | [], _ => startup
       | late, .object fields => JSON.Json.object (fields ++ late)
@@ -1416,8 +1486,12 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let form := request.field? "storageRootForm" == some (.bool true)
     let choices := WebShell.searchChoicesHTML (str request "search")
     let encoding := WebState.encodingChoicesHTML (str request "encoding") (str request "locale")
+    let runtime := "<h2>Page scripts</h2><p>Choose the author-script engine for pages started after this change. " ++
+      "Existing page sessions keep their previous choice.</p>" ++
+      WebRenderScript.choicesHTML (str request "scripts") "native" ++
+      WebRuntimeSettings.audioChoicesHTML (WebRuntimeSettings.permitAudioIn request "permitAudio")
     let html := Net.TorSetting.withIsolationNote
-      (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices encoding)
+      (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices encoding runtime)
     return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"
@@ -1641,6 +1715,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         if let some effect := WebState.themeCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some effect := WebState.encodingCommand typed onSettings name argument then
+          return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
+        if let some effect := WebRuntimeSettings.command typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some choice := WebRoute.nativeSearchChoice typed onSettings name argument then
           let effect : JSON.Json := .object [("action", .string "search"), ("argument", .string choice),
@@ -2177,6 +2253,100 @@ theorem plainLinkRegions_compose (scene : Rendering.Scene) (shell : WebShell.She
     (width height : Nat) (font : WebShell.AddressFont) :
     plainLinkRegions scene (some shell) width = (WebShell.compose shell scene width height font).links := rfl
 
+/-- Kind: transport equality.
+Says: the section encoder receives the same boxes, glyph runs and translated links as
+it would receive from the composed plain scene. The existing zero-band link operation
+is kept on both sides, so this statement needs no floating-point identity assumption.
+Does not say: that binary decoding equals decimal JSON decoding or that a host consumes
+these sections correctly; those boundaries need the differential checks. -/
+theorem plainLayoutSections_compose (scene : Rendering.Scene) (shell : WebShell.Shell)
+    (width height : Nat) (font : WebShell.AddressFont) (boxes : Array Rendering.Layout.Box) :
+    WebRender.layoutSections boxes scene.glyphRuns
+      (Rendering.moveLinks (· - Float.ofNat 0) (plainLinkRegions scene (some shell) width)) =
+    WebRender.layoutSections boxes (WebShell.compose shell scene width height font).glyphRuns
+      (Rendering.moveLinks (· - Float.ofNat 0) (WebShell.compose shell scene width height font).links) := rfl
+
+#print axioms plainLayoutSections_compose
+
+/-- Decorate the supplied page, then place it below the browser chrome. This
+helper never prunes or patches its page: plain rendering supplies its painted
+nearby tree; compositor layers supply the whole unpatched base tree. -/
+def browserScene (page : Rendering.Scene) (marks : List Rendering.Node)
+    (shell : Option WebShell.Shell) (width height : Nat) (font : WebShell.AddressFont)
+    (content : Nat) : Rendering.Scene :=
+  let indicator := if content == 0 then [] else
+    (shell.map fun s => WebShell.scrollIndicator s width (height - WebShell.height s width) content).getD []
+  let page := {page with tree := page.tree ++ marks ++ indicator}
+  match shell with
+  | some value => WebShell.compose value page width height font
+  | none => page
+
+/-- Kind: transport equality. Says: browser decoration has exactly the plain
+frame's link motion. Does not say: links are clipped or a host uses the frame
+that was actually presented; those are separate input contracts. -/
+theorem browserScene_links (page : Rendering.Scene) (marks : List Rendering.Node)
+    (shell : Option WebShell.Shell) (width height : Nat)
+    (font : WebShell.AddressFont) (content : Nat) :
+    (browserScene page marks shell width height font content).links =
+      plainLinkRegions page shell width := by
+  cases shell <;> rfl
+
+/-- Kind: transport equality. Says: browser decoration leaves the supplied
+page-relative glyph runs intact. Does not say: plain and layered animated
+pixels are equal; raster sampling and Float composition need comparison. -/
+theorem browserScene_glyphRuns (page : Rendering.Scene) (marks : List Rendering.Node)
+    (shell : Option WebShell.Shell) (width height : Nat)
+    (font : WebShell.AddressFont) (content : Nat) :
+    (browserScene page marks shell width height font content).glyphRuns = page.glyphRuns := by
+  cases shell <;> rfl
+
+#print axioms browserScene_links
+#print axioms browserScene_glyphRuns
+
+/-- Append layout records after every existing raster, pixel and op section. -/
+def appendLayoutSections (sections : Array ByteArray) (nums text : ByteArray) : Array ByteArray :=
+  sections ++ #[nums,text]
+
+/-- Kind: packet bound. Says: layout adds exactly two sections. Does not say:
+the head's JSON parser or the native binary transport is correct. -/
+theorem appendLayoutSections_size (sections : Array ByteArray) (nums text : ByteArray) :
+    (appendLayoutSections sections nums text).size = sections.size + 2 := by
+  simp [appendLayoutSections]
+
+/-- Kind: packet-index invariant. Says: appending layout preserves every old
+section at its old index. Does not say: the old section describes valid GPU work. -/
+theorem appendLayoutSections_prefix (sections : Array ByteArray) (nums text : ByteArray)
+    (i : Nat) (h : i < sections.size) :
+    (appendLayoutSections sections nums text)[i]? = sections[i]? := by
+  exact Array.getElem?_append_left h
+
+/-- Kind: packet-index invariant. Says: the numbers occupy the old section
+count. Does not say: a host decodes the numeric records correctly. -/
+theorem appendLayoutSections_numbers (sections : Array ByteArray) (nums text : ByteArray) :
+    (appendLayoutSections sections nums text)[sections.size]? = some nums := by
+  simp [appendLayoutSections]
+
+/-- Kind: packet-index invariant. Says: strings occupy old count plus one.
+Does not say: their UTF-8 slices or the JSON descriptors are decoded correctly. -/
+theorem appendLayoutSections_strings (sections : Array ByteArray) (nums text : ByteArray) :
+    (appendLayoutSections sections nums text)[sections.size + 1]? = some text := by
+  simp [appendLayoutSections]
+
+#print axioms appendLayoutSections_size
+#print axioms appendLayoutSections_prefix
+#print axioms appendLayoutSections_numbers
+#print axioms appendLayoutSections_strings
+
+private def withLayoutSections (answer : String × Array ByteArray)
+    (layout : Option (ByteArray × ByteArray)) (first : Nat := 0) : String × Array ByteArray :=
+  match layout with
+  | none => answer
+  | some (nums,text) =>
+    let (value,sections) := answer
+    let at_ := first+sections.size
+    ((value.dropEnd 1).toString ++ ",\"layout\":{\"section\":" ++ toString at_ ++ ",\"strings\":" ++
+      toString (at_+1) ++ "}}",appendLayoutSections sections nums text)
+
 /-- The answer of a render with no layers: the page near the scroll with the marks, under the
 chrome when there is a shell. -/
 def plainArtifact (scene : Rendering.Scene) (marks : List Rendering.Node) (shell : Option WebShell.Shell)
@@ -2187,24 +2357,87 @@ def plainArtifact (scene : Rendering.Scene) (marks : List Rendering.Node) (shell
     Except String (String × Array ByteArray) := do
   let scrolled := Float.ofNat ((shell.map (·.scroll)).getD 0)
   let near := nearNodes (scrolled-512) (scrolled+Float.ofNat height+512) scene.tree
-  let indicator := if scrollContent == 0 then [] else
-    (shell.map fun s => WebShell.scrollIndicator s width (height - WebShell.height s width) scrollContent).getD []
-  let page := {scene with tree := near ++ marks ++ indicator, links := if nativeLinks then #[] else scene.links}
-  let (value,sections) ← WebRender.artifactWith (WebPaint.cull (match shell with
-    | some value => WebShell.compose value page width height addressFont
-    | none => page)) boxes face live form checks tree layout.isSome
+  let page := {scene with tree := near, links := if nativeLinks then #[] else scene.links}
+  let answer ← WebRender.artifactWith
+    (WebPaint.cull (browserScene page marks shell width height addressFont scrollContent))
+    boxes face live form checks tree layout.isSome
   -- `layout` (request field `layoutSections`, `plainLayoutSections`): the boxes, glyph runs and
   -- links as the two sections of `WebRender.layoutSections`, after the scene's sections; the answer
   -- names them as a layers answer does (`"layout":{"section":N,"strings":N+1}`).
-  match layout with
-  | none => return (value,sections)
-  | some (nums,text) =>
-    let first := match form with
-      | .sections k | .sectionsCpu k => k
-      | _ => 0
-    let at_ := first+sections.size
-    return ((value.dropEnd 1).toString ++ ",\"layout\":{\"section\":" ++ toString at_ ++ ",\"strings\":" ++
-      toString (at_+1) ++ "}}",sections ++ #[nums,text])
+  let first := match form with
+    | .sections k | .sectionsCpu k => k
+    | _ => 0
+  return withLayoutSections answer layout first
+
+/-- A layered browser frame has the same page-relative layout metadata and
+translated links as a plain frame. Extra layout sections follow all compositor
+sections; the raster and op section indices stay untouched. -/
+def withCompositeLayout (scene : Rendering.Scene) (shell : Option WebShell.Shell)
+    (width : Nat) (boxes : Array Rendering.Layout.Box) (face : Option Rendering.FontProvider.Face)
+    (nativeLinks sections : Bool) (answer : String × Array ByteArray) : String × Array ByteArray :=
+  let links := if nativeLinks then #[] else plainLinkRegions scene shell width
+  let metadata := {scene with links}
+  let (text,old) := answer
+  let answer := ((text.dropEnd 1).toString ++ ",\"webRender\":" ++
+    (if sections then WebRender.layoutHeadOnly face else WebRender.layoutJSON metadata boxes face) ++ "}",old)
+  let layout := if sections then some (WebRender.layoutSections boxes scene.glyphRuns
+    (Rendering.moveLinks (· - Float.ofNat 0) links)) else none
+  withLayoutSections answer layout
+
+/-- Everything the unpatched browser composition reads beyond its page layout.
+The complete shell is retained, not a hash or a subset of visible controls. -/
+structure BrowserLayersKey where
+  layout : Nat
+  shell : WebShell.Shell
+  width : Nat
+  height : Nat
+  content : Nat
+  fonts : List (String × String)
+  deriving BEq
+
+structure BrowserLayers where
+  serial : Nat := 0
+  kept : Option (BrowserLayersKey × Nat × Rendering.Scene) := none
+
+/-- A hit retains its view; a miss gets the next nonzero lifetime identity. -/
+def nextBrowserView (serial : Nat) (kept : Option Nat) : Nat × Nat :=
+  match kept with
+  | some id => (id,serial)
+  | none => (serial+1,serial+1)
+
+/-- Kind: lifetime bookkeeping. Says: a miss gets a larger ID. Does not say:
+the caller's presentation key contains every dependency. -/
+theorem nextBrowserView_miss (serial : Nat) : (nextBrowserView serial none).1 > serial := by
+  simp [nextBrowserView]
+
+/-- Kind: lifetime bookkeeping. Says: a cache hit changes neither its ID nor
+the counter. Does not say: the host retains that view's textures. -/
+theorem nextBrowserView_hit (serial id : Nat) :
+    nextBrowserView serial (some id) = (id,serial) := rfl
+
+/-- Kind: lifetime bound. Says: with retained IDs within the counter, the
+result is within the returned counter. Does not say: how many frames a host
+will request or that a saved ID represents a successful presentation. -/
+theorem nextBrowserView_bound (serial : Nat) (kept : Option Nat)
+    (h : ∀ id, kept = some id → id ≤ serial) :
+    (nextBrowserView serial kept).1 ≤ (nextBrowserView serial kept).2 := by
+  cases kept with
+  | none => simp [nextBrowserView]
+  | some id => exact h id rfl
+
+#print axioms nextBrowserView_miss
+#print axioms nextBrowserView_hit
+#print axioms nextBrowserView_bound
+
+def BrowserLayers.resolve (state : BrowserLayers) (key : BrowserLayersKey)
+    (make : Unit → Rendering.Scene) : (Nat × Rendering.Scene) × BrowserLayers :=
+  let kept := state.kept.filter fun (old,_,_) => key.layout != 0 && old == key
+  let (id,serial) := nextBrowserView state.serial (kept.map (·.2.1))
+  match kept with
+  | some (_,_,scene) => ((id,scene),state)
+  | none =>
+    let scene := make ()
+    ((id,scene),{serial,kept := some (key,id,scene)})
 
 /-- The `damage.id` that a retained page layer answer ends with (`pageArtifact`: its text ends
 `"damage":{"id":N,...}}`); `none` for an answer with no damage (the plain path). The pattern
@@ -2971,7 +3204,7 @@ page with no animation sends no such field and its key is as before. `partialNot
 no "Partial page" note, `layOutDOMIn`) is the WPT reftest runner's; it was missing from this
 list on 2026-11-22 and the note stayed in its pictures. -/
 def layoutFields : List String := ["commands","resources","images","heldImages","url","syntax","fontData","textScalePercent","graphModel",
-  "visited","media","liberal","scripting","resourceFailures","zoomUnit","imageViewport","webFonts","animated","imported","partialNote"]
+  "visited","media","liberal","scripting","scriptDisposition","scriptNotice","resourceFailures","zoomUnit","imageViewport","webFonts","animated","imported","partialNote"]
 
 /-- The request with only `layoutFields`, in that order. -/
 def layoutRequest (request : JSON.Json) : JSON.Json :=
@@ -3542,6 +3775,49 @@ private def importantFixture (css : String) (property : String := "transform") :
 #guard importantFixture ".x{opacity:.5!important}" "opacity" == ["a"]
 #guard importantFixture ".x{opacity:.5}" "opacity" == []
 
+/-- Browser documents with an HTML or SVG root hand their already-computed CSS
+to the SVG adapter. An SVG document therefore uses the same author cascade and
+animation values as inline SVG, without asking the restricted raw SVG stylesheet
+reader to parse those rules again. Other XML roots keep their existing path. -/
+def usesDocumentSvgCascade (dom : DOM.Dom) : Bool :=
+  (WebRender.documentElement dom).any fun id =>
+    let root := dom.get id
+    DOM.Dom.isHtmlElement root "html" ||
+      (root.type == .element && root.ns == some DOM.svgNS && root.lname == "svg")
+
+/-- Kind: preservation.
+Says: an HTML document root retains the existing document-cascade handoff.
+Does not say: that the supplied computed values implement every CSS feature. -/
+theorem usesDocumentSvgCascade_html (dom : DOM.Dom) (id : Nat)
+    (root : WebRender.documentElement dom = some id)
+    (html : DOM.Dom.isHtmlElement (dom.get id) "html" = true) :
+    usesDocumentSvgCascade dom = true := by
+  simp [usesDocumentSvgCascade, root, html]
+
+/-- Kind: admission.
+Says: an element root named svg in the SVG namespace uses the document cascade.
+Does not say: that arbitrary XML roots or raw NativeSVG.parse gain this policy. -/
+theorem usesDocumentSvgCascade_svg (dom : DOM.Dom) (id : Nat)
+    (root : WebRender.documentElement dom = some id)
+    (element : (dom.get id).type = .element)
+    (namespace_ : (dom.get id).ns = some DOM.svgNS)
+    (name : (dom.get id).lname = "svg") :
+    usesDocumentSvgCascade dom = true := by
+  have sameElement : (DOM.NodeType.element == DOM.NodeType.element) = true := rfl
+  simp [usesDocumentSvgCascade, root, element, namespace_, name, sameElement]
+
+/-- Kind: admission.
+Says: a document with no element root does not acquire the cascade handoff.
+Does not say: why the parser or layout refused a particular source. -/
+theorem usesDocumentSvgCascade_noRoot (dom : DOM.Dom)
+    (root : WebRender.documentElement dom = none) :
+    usesDocumentSvgCascade dom = false := by
+  simp [usesDocumentSvgCascade, root]
+
+#print axioms usesDocumentSvgCascade_html
+#print axioms usesDocumentSvgCascade_svg
+#print axioms usesDocumentSvgCascade_noRoot
+
 /-- `layOutDOM` in mode `m`, with its skip points. A liberal run is made only after a strict
 run refused (`WebAccept.accept`), so it puts `partialNote` on the page. -/
 def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : Option NativeFoafNaut.Model) (dom : DOM.Dom)
@@ -3561,7 +3837,7 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   let (dom,paint) := WebPaint.prepare dom (slots ++ cssNodes.filter (!slots.contains ·))
   let paint := {paint with unpaintable := cssNodes.filter slots.contains ++ paint.unpaintable}
   validateResources dom request
-  let (_,d1) ← classicScriptsIn m (scripting request) (WebRenderScript.scriptRecords dom)
+  let (_,d1) ← scriptInspection m (scripting request) (explicitScriptSkip request) (WebRenderScript.scriptRecords dom)
   let percent ← scalePercent request
   -- `width` and `rows` are CSS pixels; the zoom is device pixels of text (Device pixels).
   let unit := zoomUnit request
@@ -3575,6 +3851,11 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   -- own content, and the note is the browser's (it moved each such page down 34 px and failed
   -- 92 of 322 failing SVG reftests, issue 747). The window and the Hub still show it.
   let dom := if m == .liberal && graph.isNone && request.field? "partialNote" != some (.bool false) then partialNote dom else dom
+  -- The notice uses newly appended arena nodes, after author commands. Render,
+  -- measurement and hit testing all see this same DOM through layOutDOM, and the
+  -- request's notice/disposition are part of the layout key. The original source
+  -- DOM used by input-only admission has not been changed.
+  let dom := withScriptNotice dom request
   -- Shadow trees (CSS Scoping 1): the layout is of the flat tree, and the selectors match
   -- on the node tree. A page with no shadow host takes none of this (`flatView`).
   let (dom,rules,treeScope) := flatView kept dom env rules
@@ -3605,13 +3886,12 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   let state := withPointer dom (← elementState dom url request) pointer
   let dom := styleAttributesAbsolute dom url
   let made := Rendering.Generated.styled treeScope dom rules textScale state
-  let cascade := if (WebRender.documentElement dom).any (fun id =>
-    DOM.Dom.isHtmlElement (dom.get id) "html") then
+  let cascade := if usesDocumentSvgCascade dom then
     made.toOption.map (fun frame => svgOpacitySlots fadeNodes (svgAnimatedCascade dom rules treeScope state width rows frame.2)) else none
   let unpaintable := importantOverAnimation dom rules treeScope state cssSlots ++
     importantOverAnimation dom rules treeScope state fadeSlots "opacity" ++ paint.unpaintable
   let paint := {paint with unpaintable}
-  -- with no HTML cascade the reader takes the element's own `opacity`: such a slot is laid out
+  -- Without a document cascade the reader takes the element's own `opacity`: such a slot is laid out
   -- with its value
   let paint := if cascade.isNone && !fadeNodes.isEmpty then {paint with unpaintable := fadeNodes ++ paint.unpaintable} else paint
   let (embedding,pictures,dom,d0,madeStore,madeWords) ← match graph with
@@ -4001,7 +4281,7 @@ structure CompositedFrame where
   /-- The slots' matrices, by node (`WebPaint.Slots.matrices`). -/
   matrices : Std.TreeMap Nat Rendering.Transform
   /-- The `opacity` slots' values, by node (`WebPaint.Slots.alphas`): the SVG elements of an
-  HTML page that `WebPaint.fadeTag` takes, with the value the SVG reader would draw for the
+  HTML or SVG browser document that `WebPaint.fadeTag` takes, with the value the SVG reader would draw for the
   value's text (`WebPaint.animatedOpacity`). -/
   opacities : Std.TreeMap Nat Float := {}
   /-- The request with every value as text (`Compositor.overridesAt`): for a layout that
@@ -4052,15 +4332,14 @@ def htmlNodeOf (page : DOM.Dom) (node : Nat) : Bool :=
   node < page.size && (let ns := (page.get node).ns; ns == some DOM.htmlNS || ns.isNone)
 
 /-- The `opacity` paint slots of a frame's animated `opacity` values (node, value text) on `page`:
-an SVG `g`, `text`, shape or image of an HTML page (`WebPaint.fadeTag`; the reader of an SVG
-document takes the element's own `opacity`), not one whose `transform` is laid out (`laid`: the
+an SVG `g`, `text`, shape or image of an HTML or SVG browser document (`WebPaint.fadeTag`),
+not one whose `transform` is laid out (`laid`: the
 paint would put its `transform` attribute in place of the laid out value, `WebPaint.state`), each
 with the value that the SVG reader would draw for its text (`WebPaint.animatedOpacity`). One rule
 for the two kinds of frame, values from the compositor (`compositedFrame`) and values from the
 request (`requestSlots`): the same values give the same layout key. -/
 def opacitySlots (page : DOM.Dom) (items : List (Nat × String)) (laid : List Nat) : Std.TreeMap Nat Float :=
-  let html := (WebRender.documentElement page).any fun id => DOM.Dom.isHtmlElement (page.get id) "html"
-  if !html then {} else items.foldl (fun m (node, text) =>
+  if !usesDocumentSvgCascade page then {} else items.foldl (fun m (node, text) =>
     if node < page.size && WebPaint.fadeTag (page.get node) && !laid.contains node then
       match WebPaint.animatedOpacity text with
       | some a => m.insert node a
@@ -4158,8 +4437,8 @@ def compositedFrame (held : WebScripts.Held) (request : JSON.Json) : Option Comp
           | some a => m.insert node a
           | none => m
         else m) {}
-      -- `opacity` of an SVG `g`, `text`, shape or image of an HTML page: a paint slot (the
-      -- reader of an SVG document takes the element's own `opacity`). Not for an element whose
+      -- `opacity` of an SVG `g`, `text`, shape or image of an HTML or SVG browser document:
+      -- a paint slot. Not for an element whose
       -- `transform` value is laid out (not a slot): the paint would put its `transform`
       -- attribute in place of the laid out value (`WebPaint.state`).
       let page := s.host.dom.dom
@@ -4351,8 +4630,13 @@ attribute as one text, or with "names" the longhands they declare, with "rules" 
 rules' declarations alone, with "style" the longhands of the `style` attribute. -/
 def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts.Page.Measure := fun dom width height overrides carry =>
   let request := withAnimated (layoutRequest request) overrides
+  -- Style selectors and geometry see the same presentation DOM. The geometry
+  -- thunk passes the original arena to layOutDOM, which inserts the notice once;
+  -- it must not pass the already-transformed copy and insert it a second time.
+  let sourceDOM := dom
+  let dom := withScriptNotice dom request
   let held := heldNamed h ((namedImages request).toOption.getD [])
-  let laid : Thunk (Except String Laid) := Thunk.mk fun _ => layOutDOM h request none dom width height held (none,none) kept
+  let laid : Thunk (Except String Laid) := Thunk.mk fun _ => layOutDOM h request none sourceDOM width height held (none,none) kept
   -- what the cascade reads: the flat tree, the rules, the tree scopes, the element state
   let inputs : Thunk (Except String (DOM.Dom × List Rendering.CSS.Rule × Option Rendering.CSS.TreeScope × Rendering.CSS.ElementState × Float)) :=
     Thunk.mk fun _ =>
@@ -4596,6 +4880,25 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
     | .error _ => none
   (answers,left)
 
+/-- The same initial CSS style change as `Page.Host.measureNow`, without making a
+script realm. Measure op 28 supplies candidates, op 24 their cascaded declarations,
+and op 25 the admitted linked/imported sheet text. Candidate declarations alone do
+not imply an animation: the existing engine resolves names and keyframes and starts
+no transition without a previous style. No effect stack is sampled by this decision. -/
+def initialCssAnimations (h : Holds) (request : JSON.Json) (kept : Kept)
+    (dom : DOM.Dom) (width height : Nat) : Rendering.Animation.State :=
+  let base := (measure h request kept dom width height [] none).1
+  Rendering.Animation.styleChange {} (WasmVM.Hosts.Page.animationAccess dom base none)
+
+/-- Final-resource-aware, scriptless document runtime decision. The caller supplies
+the current layout request and CSS viewport, after stylesheets/imports were loaded.
+The subsequent start rechecks the actual source with `inputOnly:true`. -/
+def documentRuntimePlan (h : Holds) (request : JSON.Json) (kept : Kept)
+    (dom : DOM.Dom) (width height : Nat) : JSON.Json :=
+  let animations := initialCssAnimations h request kept dom width height
+  WebRenderScript.inputOnlyPlanJSON
+    (WebRenderScript.cssSessionPlan dom (!animations.idle)).isSome
+
 /-! ### The layouts of the last keys, kept
 
 A scroll, a selection or a pointer move sends the same document, width, height,
@@ -4805,6 +5108,9 @@ structure Engine where
   /-- The GPU compositor layers of the last frames (`WebLayers.State`): the layer tree, the
   rasters sent and not released. Only a request with `compositeLayers: 1` uses it. -/
   layers : WebLayers.State := {}
+  /-- One complete unpatched browser composition, with a lifetime independent
+  of the page layout. Shell-free frames use view zero and clear this entry. -/
+  browserLayers : BrowserLayers := {}
   /-- The live regions of the last accessibility tree given (`accessibilityAnswer`); none
   until a host asks for a tree. -/
   axLive : Option (String × List HTML.AccessibleTree.Region) := none
@@ -5376,7 +5682,7 @@ def compositorTransformMoving (held : WebScripts.Held) (request : JSON.Json) : O
 `compositeHave`, `compositeShaders` and `layerLimits`, then `WebLayers.frameOf`. -/
 def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Json)
     (values : Std.TreeMap Nat (Rendering.Transform × Option Float)) (marks : Bool) (width height : Nat)
-    (transformMoving : List Nat := []) :
+    (transformMoving : List Nat := []) (scene : Option Rendering.Scene := none) (view : Nat := 0) :
     WebLayers.Outcome × WebLayers.State :=
   let hostHas := match request.field? "compositeHave" with
     | some (.array xs) => xs.filterMap fun x => match x with
@@ -5405,8 +5711,8 @@ def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Js
       | _ => none
     | _ => []
   let input : WebLayers.Input := {
-    scene := laid.scene, plan := laid.paint, values := values, transformMoving := transformMoving,
-    serial := laid.serial, width := width, height := height,
+    scene := scene.getD laid.scene, plan := laid.paint, values := values, transformMoving := transformMoving,
+    serial := laid.serial, view, width := width, height := height,
     deviceScale := Float.ofNat (zoomUnit request) / 100, hostHas := hostHas, shaders := shaders,
     maxDim := maxDim, marks := marks, cpu := request.field? "compositeCpu" == some (.bool true),
     layerBytes := limit "layerBytes", pageBytes := limit "pageBytes", refusedIds := refusedIds,
@@ -5626,6 +5932,25 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       | .error x => (e,.error x)
     validateResources dom request
     if op == "inspect" then return ((← inspect dom (str request "url") request).toString,#[])
+    if op == "defaultInputSessionPlan" then
+      let some event := request.field? "event" | throw "default input: event required"
+      let some (.number rawKind) := event.field? "kind" | throw "default input: event kind required"
+      let some kind := rawKind.toNat? | throw "default input: invalid event kind"
+      let some (.number rawFlags) := event.field? "flags" | throw "default input: event flags required"
+      let some flags := rawFlags.toNat? | throw "default input: invalid event flags"
+      let some (.bool link) := request.field? "presentedLink" | throw "default input: presented link required"
+      return ((WebRenderScript.defaultInputPlanJSON dom kind flags link).toString, #[])
+    if op == "documentRuntimePlan" then
+      let shell := (request.field? "shell").map WebShell.Shell.ofJson
+      let rows := max 1 (height - layoutTop shell width)
+      let (cssWidth,cssRows,_) := layoutInputs width rows 0 (zoomUnit request)
+      let e ← get
+      return ((documentRuntimePlan e.holds request e.kept dom cssWidth cssRows).toString, #[])
+    -- These presentation queries need the same notice text/styles as layout,
+    -- including text-free documents and fallback-only font discovery. The raw
+    -- inspect/default-input/runtime-plan branches above retain the source DOM.
+    let dom := if ["bundledFonts", "fontFaces", "droppedCSS"].contains op then
+      withScriptNotice dom request else dom
     let svgText := fun (d : DOM.Dom) => d.nodes.any fun n =>
       n.type == .element && n.ns == some DOM.svgNS && n.lname == "text"
     if op == "bundledFonts" && request.field? "fallbackOnly" == some (.bool true) then
@@ -5947,70 +6272,98 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       let moving := if laid.paint.empty then [] else
         WebPaint.transformMoving laid.paint laid.dom slotValues now clicks
           (if composited.isSome then compositorTransformMoving scriptsNow request else none)
+      -- The whole unpatched base is composed once per complete browser view.
+      -- Never near-prune it: an offscreen base target can move into this frame.
+      -- Marks still fall back, but retain this view identity so that they cannot
+      -- erase a raster refusal for the same browser scene.
+      let browserBase ← match shell with
+        | some value =>
+          if laid.paint.empty then do
+            modify fun e => {e with browserLayers := {e.browserLayers with kept := none}}
+            pure none
+          else do
+            let key : BrowserLayersKey := ⟨laid.serial,value,width,height,scrollContent,holds.fontNames⟩
+            modifyGet fun e =>
+              let (base,state) := e.browserLayers.resolve key fun _ =>
+                browserScene laid.scene [] (some value) width height holds.addressFont scrollContent
+              (some base,{e with browserLayers := state})
+        | none => do
+          modify fun e => {e with browserLayers := {e.browserLayers with kept := none}}
+          pure none
       let (outcome,st) := compositeLayersFrame (← get).layers laid request paintValues
-        (!marks.isEmpty || nativeFrame.isSome) width height moving
+        (!marks.isEmpty) width height moving (browserBase.map (·.2)) ((browserBase.map (·.1)).getD 0)
       modify fun e => {e with layers := st}
       pure (some outcome)
     else pure none
-  if let some (.composite answer) := composite then
-    return withNativeAnimation (request.field? "nativeAnimation" == some (.bool true))
-      hasAnimations animating <| withCompositorNext compositorNext <| withWants laid answer
-  let fallbackReasons := match composite with
-    | some (.fallback reasons) => reasons
-    | _ => []
-  let plainSections := request.field? "layoutSections" == some (.bool true) && shell.isNone &&
-    (match form with | .sections _ | .sectionsCpu _ => true | _ => false)
-  let plainKey : Option PlainKey :=
-    if laid.paint.empty && laid.serial != 0 && marks.isEmpty then
-      some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree,nativeFrame.isSome,
-        fallbackReasons,plainSections⟩
-    else none
-  let keptHit := match plainKey,(← get).plainKept with
-    | some key,some (k,_) => k == key
-    | _,_ => false
-  -- `layoutSections:true` on a page with no shell (the iOS host, issue 1395): the boxes, glyph runs
-  -- and links as the two sections of `WebRender.layoutSections`, not as decimal text
-  -- (`WebRender.layoutJSON`: 1,345 M of 2,795 M instructions of a layout render of
-  -- long-text.html). Kept by the layout's number with the sections of the layers path
-  -- (`layoutKept`, band top 0: the links moved by 0), so a frame with the same layout does not
-  -- make them again. Made only when the answer is made (not on a kept answer).
-  let plainLayout ← if !plainSections || keptHit then pure none else do
-      let links := if nativeFrame.isSome then #[] else scene.links
-      let made := fun (_ : Unit) => WebRender.layoutSections boxes scene.glyphRuns
-        (Rendering.moveLinks (· - Float.ofNat 0) links)
-      if laid.serial == 0 || !laid.paint.empty || nativeFrame.isSome then pure (some (made ()))
-      else
-        let key := (laid.serial,0)
-        match (← get).layoutKept with
-        | some (k,sections) => if k == key then pure (some sections) else
-            let sections := made ()
-            modify fun e => {e with layoutKept := some (key,sections)}
-            pure (some sections)
-        | none =>
-          let sections := made ()
-          modify fun e => {e with layoutKept := some (key,sections)}
-          pure (some sections)
-  -- the fallback reasons go into the answer when it is made and kept with it: on a page with no
-  -- layer, a kept frame then costs the same with layers asked as without (record section 11.6:
-  -- the copy of the head in each frame was 2.8 M instructions on status.html)
-  let answer ← match plainKey,(← get).plainKept with
-    | some key,some (k,answer) =>
-      if k == key then
-        modify fun e => {e with keptWhole := (e.keptWhole.1,e.keptWhole.2+1)}
-        pure answer
-      else
-        let answer := withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
-          holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
-        modify fun e => {e with plainKept := some (key,answer)}
-        pure answer
-    | some key,none =>
-      let answer := withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
-        holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
-      modify fun e => {e with plainKept := some (key,answer)}
+  let answer ← if let some (.composite answer) := composite then
+      -- Keep the raw phone packet lean when it asks for no browser/layout
+      -- metadata. Browser fields come from the painted reference scene, never
+      -- the unpatched layer base or a reconstruction from GPU textures.
+      if shell.isSome || nativeFrame.isSome || request.field? "layoutSections" == some (.bool true) then
+        pure (withCompositeLayout scene shell width boxes face nativeFrame.isSome
+          (request.field? "layoutSections" == some (.bool true)) answer)
+      else pure answer
+    else do
+      let fallbackReasons := match composite with
+        | some (.fallback reasons) => reasons
+        | _ => []
+      let plainSections := request.field? "layoutSections" == some (.bool true) &&
+        (match form with | .sections _ | .sectionsCpu _ => true | _ => false)
+      let plainKey : Option PlainKey :=
+        if laid.paint.empty && laid.serial != 0 && marks.isEmpty then
+          some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree,nativeFrame.isSome,
+            fallbackReasons,plainSections⟩
+        else none
+      let keptHit := match plainKey,(← get).plainKept with
+        | some key,some (k,_) => k == key
+        | _,_ => false
+      -- `layoutSections:true`: the boxes, glyph runs and links as two sections, with or without
+      -- chrome. The non-native links have the same translation as the composed plain scene
+      -- (`plainLinkRegions_compose`, `plainLayoutSections_compose`). Native frames carry no links
+      -- here: their frame token owns the hit map.
+      -- Only a shell-free, non-native layout shares the layers path's `(serial, band top 0)`
+      -- entry. Shell links also depend on chrome height and scroll, absent from that key.
+      -- A whole plain answer is still kept under `PlainKey`, which includes the shell and size.
+      -- Made only when the answer is made, never on a whole-answer cache hit.
+      let plainLayout ← if !plainSections || keptHit then pure none else do
+          let links := if nativeFrame.isSome then #[] else plainLinkRegions scene shell width
+          let made := fun (_ : Unit) => WebRender.layoutSections boxes scene.glyphRuns
+            (Rendering.moveLinks (· - Float.ofNat 0) links)
+          if laid.serial == 0 || !laid.paint.empty || nativeFrame.isSome || shell.isSome then
+            pure (some (made ()))
+          else
+            let key := (laid.serial,0)
+            match (← get).layoutKept with
+            | some (k,sections) => if k == key then pure (some sections) else
+                let sections := made ()
+                modify fun e => {e with layoutKept := some (key,sections)}
+                pure (some sections)
+            | none =>
+              let sections := made ()
+              modify fun e => {e with layoutKept := some (key,sections)}
+              pure (some sections)
+      -- the fallback reasons go into the answer when it is made and kept with it: on a page with no
+      -- layer, a kept frame then costs the same with layers asked as without (record section 11.6:
+      -- the copy of the head in each frame was 2.8 M instructions on status.html)
+      let answer ← match plainKey,(← get).plainKept with
+        | some key,some (k,answer) =>
+          if k == key then
+            modify fun e => {e with keptWhole := (e.keptWhole.1,e.keptWhole.2+1)}
+            pure answer
+          else
+            let answer := withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
+              holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
+            modify fun e => {e with plainKept := some (key,answer)}
+            pure answer
+        | some key,none =>
+          let answer := withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
+            holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
+          modify fun e => {e with plainKept := some (key,answer)}
+          pure answer
+        | none,_ =>
+          pure <| withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
+            holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
       pure answer
-    | none,_ =>
-      pure <| withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
-        holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
   let answer ← match nativeFrame with
     | none => pure answer
     | some previous =>

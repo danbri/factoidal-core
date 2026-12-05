@@ -1,0 +1,233 @@
+{
+  "schema": 1,
+  "subject": "Browser compositor focused Lean preflight",
+  "receipt": {
+    "result": 0,
+    "sourceSha256": {
+      "labs/demos/foafnaut/WebLayers.lean": "cf5949a9384baa4da0d3445ac51ca0f0a689601e33ea3684563f0197a0a1bd20",
+      "labs/demos/foafnaut/WebDocument.lean": "1dbb466b01f438e4c07a707b243c2281a2b1ddc66bec3758badfa137a15d8311",
+      "labs/demos/foafnaut/WebBrowserLayersTests.lean": "b8807e1dc889924e3513cb90834f0ceaada88df93a2492c34aa1d078da7f7a76",
+      "labs/demos/foafnaut/build-web-render.sh": "62db46b38bb3470aeeb147f70ea0252ccd9d9bb540cf0b9ac035021149ed7907"
+    },
+    "baseCommit": "9224b04bb721bdd6e2a7b0dbdac67e845c44ac41",
+    "compiledModules": [
+      "WebLayers",
+      "WebDocument"
+    ],
+    "completedTests": [
+      "WebBrowserLayersTests",
+      "WebDocumentTests"
+    ],
+    "guardCounts": {
+      "WebBrowserLayersTests": 10,
+      "WebDocumentTests": 376
+    },
+    "newTheoremAxioms": {
+      "WebLayers.Raster.sameSlice_identity": [
+        "propext",
+        "Quot.sound"
+      ],
+      "WebLayers.Raster.sameScene_default": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "WebDocument.browserScene_links": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "WebDocument.browserScene_glyphRuns": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "WebDocument.appendLayoutSections_size": [
+        "propext",
+        "Quot.sound"
+      ],
+      "WebDocument.appendLayoutSections_prefix": [
+        "propext",
+        "Quot.sound"
+      ],
+      "WebDocument.appendLayoutSections_numbers": [
+        "propext",
+        "Quot.sound"
+      ],
+      "WebDocument.appendLayoutSections_strings": [
+        "propext",
+        "Quot.sound"
+      ],
+      "WebDocument.nextBrowserView_miss": [
+        "propext"
+      ],
+      "WebDocument.nextBrowserView_hit": [],
+      "WebDocument.nextBrowserView_bound": [
+        "propext",
+        "Quot.sound"
+      ]
+    },
+    "standardAxiomsOnly": true,
+    "productionBytesAndTimesUnchanged": true,
+    "protectedProductionFiles": 7221,
+    "addressSpaceCapBytes": 8589934592,
+    "leanStackSizeKiB": 16384,
+    "compilerWorkers": 1,
+    "moduleRunSeconds": 30.757389690999844,
+    "testRetrySeconds": 164.8471160559966,
+    "peakChildRssKiB": 2328360,
+    "moduleReceipt": {
+      "path": "/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-xl_1cynt/receipt.json",
+      "sha256": "8d83e57ef7d34c267cb32fc7b82cfced3506e13cfb5f4a1906a2ccec1c8193f1",
+      "runResult": 1,
+      "modulePhasePassed": true,
+      "laterFailure": "New test fixture multiline structure-literal indentation; fixed in test retry."
+    },
+    "testReceipt": {
+      "path": "/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-m4jqaotp/receipt.json",
+      "sha256": "49cdbadba7f1d3895f9d495cc2d5722b972f44634ac88aede4adb0fda975d045"
+    },
+    "logs": {
+      "/workspace/scratch/8ef2949b0563/browser-compositor-plan/preflight-1.log": "380bf2216f2c740063afd1bcea0090119006b086cd972c6b3303336c3f759f73",
+      "/workspace/scratch/8ef2949b0563/browser-compositor-plan/preflight-2.log": "ac4a0a2306b04793050d182ad1f7547c1b36b1a1e78bd84ff9d9ee821a9021d7",
+      "/workspace/scratch/8ef2949b0563/browser-compositor-plan/preflight-3.log": "887d99c564878320c2271c90813fcc23c74ad79296237d1a7846a8c087c60ef2",
+      "/workspace/scratch/8ef2949b0563/browser-compositor-plan/preflight-4-eof-only.log": "011793fa44ebfb7065e3a96c704614774a2d17e38b168a93d7843092a378ffbd"
+    },
+    "earlierFailure": "Reserved local name meta in withCompositeLayout; renamed metadata. Two unused simp arguments removed.",
+    "fullBuildExpectations": {
+      "labTestFiles": 20,
+      "labTestRoots": [
+        "WebRenderTests",
+        "WebRenderFontRequestsTests",
+        "WebRenderScriptTests",
+        "WebDocumentTests",
+        "WebBrowserLayersTests",
+        "WebRuntimePlanTests",
+        "WebNativeSettingsTests",
+        "WebRenderCurveTests",
+        "SVGForgivingTests",
+        "WebHitTests",
+        "SVGTextTests",
+        "SVGScriptTests",
+        "IncrementalProofs",
+        "SVGGradientTests",
+        "SVGProfileTests",
+        "SVGAnimateTests",
+        "ImageTests",
+        "ImageGIFTests",
+        "SVGImageTests",
+        "WebSparqlTests"
+      ],
+      "labModules": 63,
+      "hygieneCounts": {
+        "hygiene": {
+          "lab": {
+            "modules": 63,
+            "unsafe": 2,
+            "implemented_by": 2,
+            "partial_def": 1,
+            "extern": 0,
+            "opaque": 1
+          },
+          "formal": {
+            "modules": 625,
+            "unsafe": 0,
+            "implemented_by": 0,
+            "partial_def": 153,
+            "extern": 38,
+            "opaque": 2
+          }
+        },
+        "nativeHttp1Hygiene": {
+          "lab": {
+            "modules": 63,
+            "unsafe": 2,
+            "implemented_by": 2,
+            "partial_def": 1,
+            "extern": 0,
+            "opaque": 1
+          },
+          "formal": {
+            "modules": 627,
+            "unsafe": 0,
+            "implemented_by": 0,
+            "partial_def": 153,
+            "extern": 38,
+            "opaque": 2
+          }
+        }
+      },
+      "hygieneExecutedInFocusedCheck": false
+    },
+    "linkedEngineBuilt": false,
+    "limitations": "Focused Lean source, executable guards and axiom audit. Full clean engine build, all 20 roots/hygiene gates, browser CPU pictures, native integration and device presentation remain separate gates.",
+    "whitespaceOnlyTestRecheck": {
+      "source": "labs/demos/foafnaut/WebBrowserLayersTests.lean",
+      "oldSha256": "c00e023b0afa1c86ce2d6fd73dc7f60aef72b698f53c964d7fe0e366ccf645cb",
+      "newSha256": "b8807e1dc889924e3513cb90834f0ceaada88df93a2492c34aa1d078da7f7a76",
+      "oldBytes": 11966,
+      "newBytes": 11965,
+      "removedBytes": "0a",
+      "change": "Removed exactly the final empty line; retained one LF after the final #guard. No token or other byte changed.",
+      "whitespaceOnly": true,
+      "result": 0,
+      "receipt": {
+        "path": "/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-b3_2ci_r/receipt.json",
+        "sha256": "ce185e80fb4f82c542e7204ae5e4f412041bb78d2e204a653e7ac3253ce99f60"
+      },
+      "priorCombinedReceipt": {
+        "path": "/workspace/scratch/8ef2949b0563/browser-compositor-plan/focused-preflight-before-eof.json",
+        "sha256": "f91a6f5a113cb15ee296d92df2f1af507fe59b10281187307d092408f2048b94"
+      },
+      "log": {
+        "path": "/workspace/scratch/8ef2949b0563/browser-compositor-plan/preflight-4-eof-only.log",
+        "sha256": "011793fa44ebfb7065e3a96c704614774a2d17e38b168a93d7843092a378ffbd"
+      },
+      "command": "python3 /workspace/scratch/8ef2949b0563/browser-compositor-plan/preflight-eof-only.py --reuse-modules /workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-xl_1cynt/receipt.json",
+      "cwd": "/workspace/scratch/8ef2949b0563/factoidal-core/formal/lean4",
+      "compiledProductionModulesThisRun": [],
+      "reusedCheckedModules": [
+        "WebLayers",
+        "WebDocument"
+      ],
+      "checkedTestsThisRun": [
+        "WebBrowserLayersTests"
+      ],
+      "checkedGuardsThisRun": 10,
+      "unchangedWebDocumentGuardsRerun": false,
+      "elapsedSeconds": 3.9418492630029505,
+      "peakChildRssKiB": 1431680,
+      "protectedProductionFiles": 7221,
+      "productionBytesAndTimesUnchanged": true,
+      "workingTreeWhitespaceCheck": {
+        "command": "git diff --check -- labs/demos/foafnaut/WebBrowserLayersTests.lean",
+        "result": 0
+      },
+      "scope": "The existing module, axiom and 376-guard results remain retained in their original receipts; only the ten-guard test source was rechecked after removing one final LF."
+    }
+  },
+  "receiptSha256": "17bfaf31cf82f6b24b5de4b9a4ea660e6f24cc30277165a62d6a7c0452135613",
+  "logs": [
+    {
+      "name": "preflight-1.log",
+      "sha256": "380bf2216f2c740063afd1bcea0090119006b086cd972c6b3303336c3f759f73",
+      "text": "OUTPUT /workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-nql_ykf5\nMODULES [\"WebLayers\", \"WebDocument\"]\nSOURCE_SHA256 {\"labs/demos/foafnaut/WebBrowserLayersTests.lean\": \"a66e120ea72dd8ba7ee9c4af22f36c23486145e2486a98bcbaaa0ba136c82593\", \"labs/demos/foafnaut/WebDocument.lean\": \"97ea05127400af2b7cc5d20a29a5001dbf8f42a04fc67a42a6861d989fff6068\", \"labs/demos/foafnaut/WebLayers.lean\": \"cf5949a9384baa4da0d3445ac51ca0f0a689601e33ea3684563f0197a0a1bd20\", \"labs/demos/foafnaut/build-web-render.sh\": \"62db46b38bb3470aeeb147f70ea0252ccd9d9bb540cf0b9ac035021149ed7907\"}\nCHECK WebLayers\n'WebLayers.Raster.sameSlice_identity' depends on axioms: [propext, Quot.sound]\n'WebLayers.Raster.sameScene_default' depends on axioms: [propext, Classical.choice, Quot.sound]\nCHECK WebDocument\n'WebDocument.pageSaveName_safe' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.explicitScriptSkip_requires_false' depends on axioms: [propext]\n'WebDocument.explicitScriptSkip_absent' depends on axioms: [propext]\n'WebDocument.withScriptNotice_unchanged' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.scriptInspection_legacy' depends on axioms: [propext]\n'WebDocument.scriptInspection_skipped' depends on axioms: [propext]\n'WebDocument.plainLayoutSections_compose' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.browserScene_links' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.browserScene_glyphRuns' depends on axioms: [propext, Classical.choice, Quot.sound]\n/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-nql_ykf5/source/WebDocument.lean:2327:30: warning: This simp argument is unused:\n  Array.getElem?_append_right\n\nHint: Omit it from the simp argument list.\n  [apply] simp [appendLayoutSections]\n\nNote: This linter can be disabled with `set_option linter.unusedSimpArgs false`\n/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-nql_ykf5/source/WebDocument.lean:2333:30: warning: This simp argument is unused:\n  Array.getElem?_append_right\n\nHint: Omit it from the simp argument list.\n  [apply] simp [appendLayoutSections]\n\nNote: This linter can be disabled with `set_option linter.unusedSimpArgs false`\n'WebDocument.appendLayoutSections_size' depends on axioms: [propext, Quot.sound]\n'WebDocument.appendLayoutSections_prefix' depends on axioms: [propext, Quot.sound]\n'WebDocument.appendLayoutSections_numbers' depends on axioms: [propext, Quot.sound]\n'WebDocument.appendLayoutSections_strings' depends on axioms: [propext, Quot.sound]\n/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-nql_ykf5/source/WebDocument.lean:2379:5: error: unexpected token 'meta'; expected '(', ':=', 'rec', '|' or term\n/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-nql_ykf5/source/WebDocument.lean:2379:10: error: unexpected token ':='; expected 'abbrev', 'axiom', 'builtin_initialize', 'class', 'coinductive', 'def', 'example', 'inductive', 'initialize', 'instance', 'opaque', 'section', 'structure' or 'theorem'\n/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-nql_ykf5/source/WebDocument.lean:2382:82: error: unexpected identifier; expected 'abbrev', 'axiom', 'builtin_initialize', 'class', 'coinductive', 'def', 'example', 'inductive', 'initialize', 'instance', 'opaque', 'section', 'structure' or 'theorem'\n'WebDocument.nextBrowserView_miss' depends on axioms: [propext]\n'WebDocument.nextBrowserView_hit' does not depend on any axioms\n'WebDocument.nextBrowserView_bound' depends on axioms: [propext, Quot.sound]\n'WebDocument.attachBackgroundPictures_eq' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.usesDocumentSvgCascade_html' depends on axioms: [propext]\n'WebDocument.usesDocumentSvgCascade_svg' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.usesDocumentSvgCascade_noRoot' depends on axioms: [propext]\n'WebDocument.RuleMatcher.keysMemo_matched' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.startupSplash_finished' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.withNativeAnimation_static' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.nativePointer_without_frame' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.nativeEpubLimit_requires_file' depends on axioms: [propext, Classical.choice, Quot.sound]\nRESULT {\"addressSpaceCapBytes\": 8589934592, \"baseCommit\": \"9224b04bb721bdd6e2a7b0dbdac67e845c44ac41\", \"compilerWorkers\": 1, \"completedModules\": [\"WebLayers\"], \"completedTests\": [], \"elapsedSeconds\": 28.16043792599885, \"failedModule\": \"WebDocument\", \"guardCounts\": {\"WebBrowserLayersTests\": 10, \"WebDocumentTests\": 376}, \"labTestFiles\": 20, \"leanStackSizeKiB\": 16384, \"linkedEngineBuilt\": false, \"output\": \"/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-nql_ykf5\", \"peakChildRssKiB\": 2142464, \"plannedModules\": [\"WebLayers\", \"WebDocument\"], \"plannedTests\": [\"WebBrowserLayersTests\", \"WebDocumentTests\"], \"productionBytesAndTimesUnchanged\": true, \"protectedProductionFiles\": 7221, \"result\": 1, \"snapshotAndCheckedSourceUnchanged\": true, \"sourceSha256\": {\"labs/demos/foafnaut/WebBrowserLayersTests.lean\": \"a66e120ea72dd8ba7ee9c4af22f36c23486145e2486a98bcbaaa0ba136c82593\", \"labs/demos/foafnaut/WebDocument.lean\": \"97ea05127400af2b7cc5d20a29a5001dbf8f42a04fc67a42a6861d989fff6068\", \"labs/demos/foafnaut/WebLayers.lean\": \"cf5949a9384baa4da0d3445ac51ca0f0a689601e33ea3684563f0197a0a1bd20\", \"labs/demos/foafnaut/build-web-render.sh\": \"62db46b38bb3470aeeb147f70ea0252ccd9d9bb540cf0b9ac035021149ed7907\"}}\n"
+    },
+    {
+      "name": "preflight-2.log",
+      "sha256": "ac4a0a2306b04793050d182ad1f7547c1b36b1a1e78bd84ff9d9ee821a9021d7",
+      "text": "OUTPUT /workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-xl_1cynt\nMODULES [\"WebLayers\", \"WebDocument\"]\nSOURCE_SHA256 {\"labs/demos/foafnaut/WebBrowserLayersTests.lean\": \"a66e120ea72dd8ba7ee9c4af22f36c23486145e2486a98bcbaaa0ba136c82593\", \"labs/demos/foafnaut/WebDocument.lean\": \"1dbb466b01f438e4c07a707b243c2281a2b1ddc66bec3758badfa137a15d8311\", \"labs/demos/foafnaut/WebLayers.lean\": \"cf5949a9384baa4da0d3445ac51ca0f0a689601e33ea3684563f0197a0a1bd20\", \"labs/demos/foafnaut/build-web-render.sh\": \"62db46b38bb3470aeeb147f70ea0252ccd9d9bb540cf0b9ac035021149ed7907\"}\nCHECK WebLayers\n'WebLayers.Raster.sameSlice_identity' depends on axioms: [propext, Quot.sound]\n'WebLayers.Raster.sameScene_default' depends on axioms: [propext, Classical.choice, Quot.sound]\nCHECK WebDocument\n'WebDocument.pageSaveName_safe' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.explicitScriptSkip_requires_false' depends on axioms: [propext]\n'WebDocument.explicitScriptSkip_absent' depends on axioms: [propext]\n'WebDocument.withScriptNotice_unchanged' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.scriptInspection_legacy' depends on axioms: [propext]\n'WebDocument.scriptInspection_skipped' depends on axioms: [propext]\n'WebDocument.plainLayoutSections_compose' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.browserScene_links' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.browserScene_glyphRuns' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.appendLayoutSections_size' depends on axioms: [propext, Quot.sound]\n'WebDocument.appendLayoutSections_prefix' depends on axioms: [propext, Quot.sound]\n'WebDocument.appendLayoutSections_numbers' depends on axioms: [propext, Quot.sound]\n'WebDocument.appendLayoutSections_strings' depends on axioms: [propext, Quot.sound]\n'WebDocument.nextBrowserView_miss' depends on axioms: [propext]\n'WebDocument.nextBrowserView_hit' does not depend on any axioms\n'WebDocument.nextBrowserView_bound' depends on axioms: [propext, Quot.sound]\n'WebDocument.attachBackgroundPictures_eq' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.usesDocumentSvgCascade_html' depends on axioms: [propext]\n'WebDocument.usesDocumentSvgCascade_svg' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.usesDocumentSvgCascade_noRoot' depends on axioms: [propext]\n'WebDocument.RuleMatcher.keysMemo_matched' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.startupSplash_finished' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.withNativeAnimation_static' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.nativePointer_without_frame' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.nativeEpubLimit_requires_file' depends on axioms: [propext, Classical.choice, Quot.sound]\nCHECK WebBrowserLayersTests\n/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-xl_1cynt/source/WebBrowserLayersTests.lean:76:35: error: unexpected identifier; expected '}'\n/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-xl_1cynt/source/WebBrowserLayersTests.lean:104:0: error: cannot evaluate code because '_private.WebBrowserLayersTests.0.layerInput._redArg' uses 'sorry' and/or contains errors\n/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-xl_1cynt/source/WebBrowserLayersTests.lean:107:0: error: cannot evaluate code because '_private.WebBrowserLayersTests.0.layerInput._redArg' uses 'sorry' and/or contains errors\n/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-xl_1cynt/source/WebBrowserLayersTests.lean:125:0: error: cannot evaluate code because '_private.WebBrowserLayersTests.0.layerInput._redArg' uses 'sorry' and/or contains errors\n/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-xl_1cynt/source/WebBrowserLayersTests.lean:142:0: error: cannot evaluate code because '_private.WebBrowserLayersTests.0.layerInput._redArg' uses 'sorry' and/or contains errors\n/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-xl_1cynt/source/WebBrowserLayersTests.lean:143:0: error: cannot evaluate code because '_private.WebBrowserLayersTests.0.layerInput._redArg' uses 'sorry' and/or contains errors\nRESULT {\"addressSpaceCapBytes\": 8589934592, \"baseCommit\": \"9224b04bb721bdd6e2a7b0dbdac67e845c44ac41\", \"compilerWorkers\": 1, \"completedModules\": [\"WebLayers\", \"WebDocument\"], \"completedTests\": [], \"elapsedSeconds\": 30.757389690999844, \"failedModule\": \"WebBrowserLayersTests\", \"guardCounts\": {\"WebBrowserLayersTests\": 10, \"WebDocumentTests\": 376}, \"labTestFiles\": 20, \"leanStackSizeKiB\": 16384, \"linkedEngineBuilt\": false, \"output\": \"/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-xl_1cynt\", \"peakChildRssKiB\": 2328360, \"plannedModules\": [\"WebLayers\", \"WebDocument\"], \"plannedTests\": [\"WebBrowserLayersTests\", \"WebDocumentTests\"], \"productionBytesAndTimesUnchanged\": true, \"protectedProductionFiles\": 7221, \"result\": 1, \"snapshotAndCheckedSourceUnchanged\": true, \"sourceSha256\": {\"labs/demos/foafnaut/WebBrowserLayersTests.lean\": \"a66e120ea72dd8ba7ee9c4af22f36c23486145e2486a98bcbaaa0ba136c82593\", \"labs/demos/foafnaut/WebDocument.lean\": \"1dbb466b01f438e4c07a707b243c2281a2b1ddc66bec3758badfa137a15d8311\", \"labs/demos/foafnaut/WebLayers.lean\": \"cf5949a9384baa4da0d3445ac51ca0f0a689601e33ea3684563f0197a0a1bd20\", \"labs/demos/foafnaut/build-web-render.sh\": \"62db46b38bb3470aeeb147f70ea0252ccd9d9bb540cf0b9ac035021149ed7907\"}}\n"
+    },
+    {
+      "name": "preflight-3.log",
+      "sha256": "887d99c564878320c2271c90813fcc23c74ad79296237d1a7846a8c087c60ef2",
+      "text": "OUTPUT /workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-m4jqaotp\nMODULES [\"WebLayers\", \"WebDocument\"]\nSOURCE_SHA256 {\"labs/demos/foafnaut/WebBrowserLayersTests.lean\": \"c00e023b0afa1c86ce2d6fd73dc7f60aef72b698f53c964d7fe0e366ccf645cb\", \"labs/demos/foafnaut/WebDocument.lean\": \"1dbb466b01f438e4c07a707b243c2281a2b1ddc66bec3758badfa137a15d8311\", \"labs/demos/foafnaut/WebLayers.lean\": \"cf5949a9384baa4da0d3445ac51ca0f0a689601e33ea3684563f0197a0a1bd20\", \"labs/demos/foafnaut/build-web-render.sh\": \"62db46b38bb3470aeeb147f70ea0252ccd9d9bb540cf0b9ac035021149ed7907\"}\nCHECK WebBrowserLayersTests\nCHECK WebDocumentTests\n'WebDocument.run' depends on axioms: [propext, Classical.choice, Quot.sound]\n'WebDocument.compile' depends on axioms: [propext, Classical.choice, Quot.sound]\nRESULT {\"addressSpaceCapBytes\": 8589934592, \"baseCommit\": \"9224b04bb721bdd6e2a7b0dbdac67e845c44ac41\", \"compilerWorkers\": 1, \"completedModules\": [\"WebLayers\", \"WebDocument\"], \"completedTests\": [\"WebBrowserLayersTests\", \"WebDocumentTests\"], \"elapsedSeconds\": 164.8471160559966, \"failedModule\": null, \"guardCounts\": {\"WebBrowserLayersTests\": 10, \"WebDocumentTests\": 376}, \"labTestFiles\": 20, \"leanStackSizeKiB\": 16384, \"linkedEngineBuilt\": false, \"moduleCheckReceipt\": \"/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-xl_1cynt/receipt.json\", \"moduleCheckReceiptSha256\": \"8d83e57ef7d34c267cb32fc7b82cfced3506e13cfb5f4a1906a2ccec1c8193f1\", \"output\": \"/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-m4jqaotp\", \"peakChildRssKiB\": 1751400, \"plannedModules\": [\"WebLayers\", \"WebDocument\"], \"plannedTests\": [\"WebBrowserLayersTests\", \"WebDocumentTests\"], \"productionBytesAndTimesUnchanged\": true, \"protectedProductionFiles\": 7221, \"result\": 0, \"reusedModuleOleanSha256\": {\"/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-xl_1cynt/olean/WebDocument.olean\": \"f20be198cd26eb67e233de533dfa122c5cd4d106185fd796388dedcc39fac53f\", \"/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-xl_1cynt/olean/WebLayers.olean\": \"2f9a600f26564f9ad89de488ccee5d5be495c617ffbeda6b4aff22e87c8191bb\"}, \"snapshotAndCheckedSourceUnchanged\": true, \"sourceSha256\": {\"labs/demos/foafnaut/WebBrowserLayersTests.lean\": \"c00e023b0afa1c86ce2d6fd73dc7f60aef72b698f53c964d7fe0e366ccf645cb\", \"labs/demos/foafnaut/WebDocument.lean\": \"1dbb466b01f438e4c07a707b243c2281a2b1ddc66bec3758badfa137a15d8311\", \"labs/demos/foafnaut/WebLayers.lean\": \"cf5949a9384baa4da0d3445ac51ca0f0a689601e33ea3684563f0197a0a1bd20\", \"labs/demos/foafnaut/build-web-render.sh\": \"62db46b38bb3470aeeb147f70ea0252ccd9d9bb540cf0b9ac035021149ed7907\"}}\n"
+    },
+    {
+      "name": "preflight-4-eof-only.log",
+      "sha256": "011793fa44ebfb7065e3a96c704614774a2d17e38b168a93d7843092a378ffbd",
+      "text": "OUTPUT /workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-b3_2ci_r\nMODULES [\"WebLayers\", \"WebDocument\"]\nSOURCE_SHA256 {\"labs/demos/foafnaut/WebBrowserLayersTests.lean\": \"b8807e1dc889924e3513cb90834f0ceaada88df93a2492c34aa1d078da7f7a76\", \"labs/demos/foafnaut/WebDocument.lean\": \"1dbb466b01f438e4c07a707b243c2281a2b1ddc66bec3758badfa137a15d8311\", \"labs/demos/foafnaut/WebLayers.lean\": \"cf5949a9384baa4da0d3445ac51ca0f0a689601e33ea3684563f0197a0a1bd20\", \"labs/demos/foafnaut/build-web-render.sh\": \"62db46b38bb3470aeeb147f70ea0252ccd9d9bb540cf0b9ac035021149ed7907\"}\nCHECK WebBrowserLayersTests\nRESULT {\"addressSpaceCapBytes\": 8589934592, \"baseCommit\": \"9224b04bb721bdd6e2a7b0dbdac67e845c44ac41\", \"compilerWorkers\": 1, \"completedModules\": [\"WebLayers\", \"WebDocument\"], \"completedTests\": [\"WebBrowserLayersTests\"], \"elapsedSeconds\": 3.9418492630029505, \"failedModule\": null, \"guardCounts\": {\"WebBrowserLayersTests\": 10}, \"labTestFiles\": 20, \"leanStackSizeKiB\": 16384, \"linkedEngineBuilt\": false, \"moduleCheckReceipt\": \"/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-xl_1cynt/receipt.json\", \"moduleCheckReceiptSha256\": \"8d83e57ef7d34c267cb32fc7b82cfced3506e13cfb5f4a1906a2ccec1c8193f1\", \"output\": \"/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-b3_2ci_r\", \"peakChildRssKiB\": 1431680, \"plannedModules\": [\"WebLayers\", \"WebDocument\"], \"plannedTests\": [\"WebBrowserLayersTests\"], \"productionBytesAndTimesUnchanged\": true, \"protectedProductionFiles\": 7221, \"result\": 0, \"reusedModuleOleanSha256\": {\"/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-xl_1cynt/olean/WebDocument.olean\": \"f20be198cd26eb67e233de533dfa122c5cd4d106185fd796388dedcc39fac53f\", \"/workspace/scratch/8ef2949b0563/lean-browser-compositor-preflight-xl_1cynt/olean/WebLayers.olean\": \"2f9a600f26564f9ad89de488ccee5d5be495c617ffbeda6b4aff22e87c8191bb\"}, \"snapshotAndCheckedSourceUnchanged\": true, \"sourceSha256\": {\"labs/demos/foafnaut/WebBrowserLayersTests.lean\": \"b8807e1dc889924e3513cb90834f0ceaada88df93a2492c34aa1d078da7f7a76\", \"labs/demos/foafnaut/WebDocument.lean\": \"1dbb466b01f438e4c07a707b243c2281a2b1ddc66bec3758badfa137a15d8311\", \"labs/demos/foafnaut/WebLayers.lean\": \"cf5949a9384baa4da0d3445ac51ca0f0a689601e33ea3684563f0197a0a1bd20\", \"labs/demos/foafnaut/build-web-render.sh\": \"62db46b38bb3470aeeb147f70ea0252ccd9d9bb540cf0b9ac035021149ed7907\"}}\n"
+    }
+  ],
+  "publicationBoundary": "Checked source digests identify this result. The clean linked engine and its full test/hygiene gates are separate receipts."
+}
