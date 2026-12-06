@@ -863,28 +863,13 @@ impl Document {
             .as_str()
             .ok_or("the engine returned no tab title")?;
         Ok(Description {
-            scripts: Self::count_scripts(reply)?,
+            scripts: reply["startupScripts"]
+                .as_u64()
+                .ok_or("the engine returned no startup script count")?,
             has_form: reply["hasForm"] == true,
             tab_title: tab_title.to_owned(),
             icon_url: reply["icon"].as_str().map(str::to_owned),
         })
-    }
-
-    fn count_scripts(reply: &Value) -> Result<u64> {
-        let scripts = reply["scripts"]
-            .as_array()
-            .ok_or("the engine returned no script descriptors")?;
-        let modules = reply["modules"]
-            .as_u64()
-            .ok_or("the engine returned no module script count")?;
-        let handlers = reply["handlers"]
-            .as_bool()
-            .ok_or("the engine returned no event handler flag")?;
-        let classic = scripts
-            .iter()
-            .filter(|script| script["kind"] != "data")
-            .count();
-        Ok(u64::try_from(classic)? + modules + u64::from(handlers))
     }
 }
 
@@ -900,6 +885,27 @@ mod runtime_settings_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn description_requires_the_engine_startup_script_count() -> Result<()> {
+        let mut inspection = json!({
+            "tabTitle": "Script page",
+            "scripts": [{"kind": "classic"}, {"kind": "data"}],
+            "modules": 1,
+            "handlers": true,
+        });
+        let Err(error) = Document::describe_inspection(&inspection) else {
+            panic!("inspection accepted without startupScripts");
+        };
+        assert_eq!(
+            error.to_string(),
+            "the engine returned no startup script count"
+        );
+
+        inspection["startupScripts"] = json!(7);
+        assert_eq!(Document::describe_inspection(&inspection)?.scripts, 7);
+        Ok(())
+    }
 
     /// Reused by real resource and refused-runtime fixtures. Keep GPU words
     /// exact, including signed zero; no tolerance can hide a transport drift.

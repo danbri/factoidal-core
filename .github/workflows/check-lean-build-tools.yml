@@ -1,0 +1,38 @@
+name: Lean build tool checks
+
+on:
+  pull_request:
+    paths:
+      - 'labs/demos/foafnaut/build-web-render.sh'
+      - 'labs/demos/foafnaut/formal-fingerprint.py'
+      - 'tools/test_web_render_build_record.sh'
+      - 'tools/test_lab_skip_rule.sh'
+      - '.github/workflows/check-lean-build-tools.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'labs/demos/foafnaut/build-web-render.sh'
+      - 'labs/demos/foafnaut/formal-fingerprint.py'
+      - 'tools/test_web_render_build_record.sh'
+      - 'tools/test_lab_skip_rule.sh'
+      - '.github/workflows/check-lean-build-tools.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  build-tools:
+    name: Renderer build record and invalidation checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check shell syntax and build regression fixtures
+        shell: bash
+        run: |
+          bash -n labs/demos/foafnaut/build-web-render.sh
+          bash -n tools/test_web_render_build_record.sh
+          bash -n tools/test_lab_skip_rule.sh
+          bash tools/test_web_render_build_record.sh
+          bash tools/test_lab_skip_rule.sh

@@ -6,9 +6,10 @@ its text into this module when it compiles. So the facts are in the engine's cod
 file is read for them when the engine runs, and an engine says which build it is whatever
 program loads it. One `key=value` line each: `version`, `commit` (full), `builtAt` (UTC),
 `dirty` (`true` when the working tree had uncommitted changes) and `release` (`true` for a
-clean commit tagged `v<version>`). After the hygiene ratchet (`LabHygiene.lean`, theorem
-`lab_ratchet`) has run in the same build, `hygieneLab` and `hygieneFormal` hold its counts,
-and this module and those after it are compiled again. -/
+clean commit tagged `v<version>`). The first compile can use the previous `hygieneLab`
+and `hygieneFormal` counts. The hygiene ratchet (`LabHygiene.lean`, theorem `lab_ratchet`)
+checks fresh counts in the same build. If the record changes, the build compiles this
+module and those after it again with the fresh counts. -/
 namespace WebBuild
 
 /-- The record as the build wrote it. -/

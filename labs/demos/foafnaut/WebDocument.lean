@@ -941,6 +941,52 @@ theorem scriptInspection_skipped (m : WebAccept.Mode) (scripts : List JSON.Json)
 #print axioms scriptInspection_legacy
 #print axioms scriptInspection_skipped
 
+/-- Startup script work reported by inspection. Count the non-data descriptors and
+modules, with one more when there are enabled handler attributes. -/
+def startupScriptCount (scripts : List JSON.Json) (modules : Nat) (handlers : Bool) : Nat :=
+  scripts.countP (fun script => str script "kind" != "data") + modules + (if handlers then 1 else 0)
+
+/-- Kind: inspection invariant.
+Says: the startup count is zero exactly when there are no non-data descriptors,
+no modules and no enabled handlers.
+Does not say: whether the document can start an input-only session. -/
+theorem startupScriptCount_eq_zero_iff (scripts : List JSON.Json) (modules : Nat) (handlers : Bool) :
+    startupScriptCount scripts modules handlers = 0 ↔
+      scripts.filter (fun script => str script "kind" != "data") = [] ∧
+      modules = 0 ∧ handlers = false := by
+  cases handlers <;> simp [startupScriptCount, List.countP_eq_length_filter, Nat.add_eq_zero_iff]
+
+/-- Kind: inspection invariant.
+Says: a positive module count makes the startup count positive.
+Does not say: whether a module can be fetched or executed. -/
+theorem startupScriptCount_pos_of_modules (scripts : List JSON.Json) (modules : Nat) (handlers : Bool)
+    (hasModules : 0 < modules) : 0 < startupScriptCount scripts modules handlers := by
+  unfold startupScriptCount
+  omega
+
+/-- Kind: inspection invariant.
+Says: an enabled handler makes the startup count positive.
+Does not say: whether an event dispatch will run a handler. -/
+theorem startupScriptCount_pos_of_handlers (scripts : List JSON.Json) (modules : Nat) :
+    0 < startupScriptCount scripts modules true := by
+  simp [startupScriptCount]
+
+/-- Kind: inspection invariant.
+Says: data-only descriptors with no modules or enabled handlers give a startup count of zero.
+Does not say: whether script MIME classification conforms to HTML. -/
+theorem startupScriptCount_of_data_only (scripts : List JSON.Json)
+    (dataOnly : ∀ script ∈ scripts, str script "kind" = "data") :
+    startupScriptCount scripts 0 false = 0 := by
+  apply (startupScriptCount_eq_zero_iff scripts 0 false).2
+  refine ⟨List.filter_eq_nil_iff.mpr ?_, rfl, rfl⟩
+  intro script member
+  simp [dataOnly script member]
+
+#print axioms startupScriptCount_eq_zero_iff
+#print axioms startupScriptCount_pos_of_modules
+#print axioms startupScriptCount_pos_of_handlers
+#print axioms startupScriptCount_of_data_only
+
 /-- The classic scripts of a request, in its mode. -/
 private def classicScripts (request : JSON.Json) (scripts : List JSON.Json) : Except String (List JSON.Json) :=
   (WebAccept.accept (WebAccept.mode request) fun m =>
@@ -1002,14 +1048,15 @@ def inspectIn (m : WebAccept.Mode) (dom : DOM.Dom) (url : String) (scripting : B
     match script with
     | .object fields => JSON.Json.object (fields ++ [("url",.string (Syntax.resolveIri base (str script "src")))])
     | other => other
+  -- A handler attribute, such as <body onload>, can require a session without a script element.
+  let handlers := scripting && hasHandlerAttributes dom
+  let startupScripts := startupScriptCount scripts modules handlers
   let fontHint : List (String × JSON.Json) :=
     if mayHaveWebFonts then [("mayHaveWebFonts",.bool true)] else []
   let formHint : List (String × JSON.Json) := if hasForm then [("hasForm",.bool true)] else []
   return (JSON.Json.object ([("nodes",(snapshot.field? "nodes").getD (.array [])),
     ("scripts",.array scripts),("modules",.number (toString modules)),
-    -- An event handler content attribute (HTML §8.1.8.1) is page script too: `<body onload>`
-    -- runs with no script element, so the host starts a script session for it.
-    ("handlers",.bool (scripting && hasHandlerAttributes dom)),
+    ("handlers",.bool handlers),("startupScripts",.number (toString startupScripts)),
     ("stylesheets",.array sheets.reverse),("images",.array (← imageRequests dom base env)),
     ("baseURL",.string base),("title",.string (documentTitle dom)),
     ("icon",match iconURL dom base with | some url => .string url | none => .null)] ++ fontHint ++ formHint),ds ++ d)
@@ -1073,7 +1120,8 @@ that import others, `imports`: the URLs of the imported sheets the request does 
 With background images in its sheets or styles, `backgroundImages` (`{key,url}`).
 With `webFontHint: true`, `mayHaveWebFonts` says whether a sheet could contain a font-face rule.
 `tabTitleHint` asks for the bounded title used by a tab strip. `hasForm` is included
-when the document has an enabled, visible-kind form control. -/
+when the document has an enabled, visible-kind form control. `startupScripts` gives
+the aggregate count of inspected script work for startup. -/
 def inspect (dom : DOM.Dom) (url : String) (request : JSON.Json := .object []) : Except String JSON.Json := do
   let webFontHint := request.field? "webFontHint" == some (.bool true)
   let (answer,ds) ← WebAccept.accept (WebAccept.mode request) fun m =>

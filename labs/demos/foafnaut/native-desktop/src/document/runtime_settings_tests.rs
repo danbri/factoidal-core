@@ -251,7 +251,7 @@ fn pending_image_plan_uses_the_latest_script_choice_without_repeating_image_effe
         // by a later description/start decision.
         let inspected =
             document.request(&mut page, &json!({"op":"inspect","url":document.url}), SIZE)?;
-        assert_eq!(Document::count_scripts(&inspected)?, 1);
+        assert_eq!(inspected["startupScripts"].as_u64(), Some(1));
         assert_eq!(document.image_count(), 1);
         assert!(document.presented_images(&page, 17).is_none());
         assert_eq!(
@@ -667,7 +667,7 @@ fn unavailable_quickjs_keeps_html_and_svg_visible_with_lean_notice_and_no_fallba
             let inspected =
                 tab.document
                     .request(&mut tab.page, &json!({"op":"inspect","url":url}), SIZE)?;
-            assert_eq!(Document::count_scripts(&inspected)?, 1);
+            assert_eq!(inspected["startupScripts"].as_u64(), Some(1));
             let event = crate::window::Event {
                 kind: 2,
                 ..crate::window::Event::default()

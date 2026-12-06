@@ -110,16 +110,43 @@ if [ "$MODE" = --native ]; then lake build "${NATIVE_HTTP_MODULES[@]}"; fi
 LAB_MODULES=(Graphics GraphicsPrepared Font SVGPathData SVGCurves SVGPath SVGReferences SVGCSS SVGDash SVGDashUnits SVGStroke ImagePNG ImageJPEG ImageGIF ImageData SVG SVGAnimate SVGRaster SVGText SVGScript SVGForgiving SVGCssColour WebRenderSVG WebRender WebHit WebRenderRDF WebRenderFont WebRenderFontRequests WebBundledFontCatalogue WebBundledFonts WebRuntimeSettings WebRenderScript WebSelection WebHistory WebRoute WebGesture WebShell WebPrint Geometry SceneSVG FoafGraph FoafNaut WebGraph WebXslt WebWasmSample WebWasm WebEventLoop WebScripts WebAudioRun WebState WebSparql WebRepaint WebAccept WebConsole WebPaint WebLayerCount WebLayers WebBuild WebAbout WebHostContract WebDocument WebSession RenderPlan)
 # The engine's own build facts (WebBuild.lean reads this file with include_str when it
 # compiles): the release number of npm/factoidal/package.json, the full commit, the build
-# time, uncommitted changes, and whether the commit is the tagged release. Made here from
-# git, never typed. After the hygiene ratchet below runs, its counts are added and the
-# modules from WebBuild on are compiled again, so the engine states them too.
+# time, uncommitted changes, and whether the commit is the tagged release.
 ENGINE_VERSION=$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' "$ROOT/npm/factoidal/package.json" | head -1)
 ENGINE_COMMIT=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)
 ENGINE_DIRTY=false
 [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null)" ] && ENGINE_DIRTY=true
 ENGINE_RELEASE=false
 if [ "$ENGINE_DIRTY" = false ] && [ -n "$ENGINE_VERSION" ] && git -C "$ROOT" tag --points-at HEAD 2>/dev/null | grep -qx "v$ENGINE_VERSION"; then ENGINE_RELEASE=true; fi
-printf 'version=%s\ncommit=%s\nbuiltAt=%s\ndirty=%s\nrelease=%s\n' "$ENGINE_VERSION" "$ENGINE_COMMIT" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ENGINE_DIRTY" "$ENGINE_RELEASE" > "$BUILD/engine-build.txt"
+ENGINE_IDENTITY=$(printf 'version=%s\ncommit=%s\nbuiltAt=%s\ndirty=%s\nrelease=%s\n' "$ENGINE_VERSION" "$ENGINE_COMMIT" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ENGINE_DIRTY" "$ENGINE_RELEASE")
+ENGINE_BUILD="$BUILD/engine-build.txt"
+HYGIENE_JSON="$BUILD/hygiene.json"
+format_hygiene_counts(){
+  python3 - "$1" <<'PY'
+import json
+import sys
+
+try:
+    with open(sys.argv[1]) as source:
+        counts = json.load(source)
+    for part, key in (("lab", "hygieneLab"), ("formal", "hygieneFormal")):
+        c = counts[part]
+        fields = ("modules", "unsafe", "implemented_by", "partial_def", "extern", "opaque")
+        if any(type(c[field]) is not int or c[field] < 0 for field in fields):
+            raise ValueError(f"{part} counts must be non-negative integers")
+        print(f"{key}={c['modules']} modules: {c['unsafe']} unsafe, {c['implemented_by']} implemented_by, {c['partial_def']} partial def, {c['extern']} extern, {c['opaque']} opaque")
+except (OSError, KeyError, TypeError, ValueError) as error:
+    sys.exit(f"{sys.argv[1]}: {error}")
+PY
+}
+write_engine_build(){
+  printf '%s\n' "$ENGINE_IDENTITY"
+  if [ -n "$1" ]; then printf '%s\n' "$1"; fi
+}
+# LabHygiene imports WebBuild. Use previous counts for the first compile if available;
+# only the freshly checked counts below can confirm those bytes for this build.
+PREVIOUS_COUNTS=$(format_hygiene_counts "$HYGIENE_JSON" 2>/dev/null) || PREVIOUS_COUNTS=
+rm -f "$HYGIENE_JSON"
+write_engine_build "$PREVIOUS_COUNTS" > "$ENGINE_BUILD"
 # Skip rule, only with LAB_SKIP=1 (https://github.com/danbri/factoidal-core/issues/1390). Without
 # it, each build compiles every lab module (SVGRaster alone: 6 to 12 minutes) and every C file,
 # also when one late module changed: on 2026-12-03 a one-module fix of the GPU layers cost 55
@@ -131,8 +158,8 @@ printf 'version=%s\ncommit=%s\nbuiltAt=%s\ndirty=%s\nrelease=%s\n' "$ENGINE_VERS
 #   - its .olean is not older than the .olean of a module before it (a build that stopped after
 #     it compiled an earlier module leaves the later ones stale);
 #   - no .olean of formal/lean4 is newer than its .olean (the `lake build` above ran first).
-# WebBuild is always compiled: engine-build.txt above is new in each run. The default (LAB_SKIP
-# not set) is the full build; CI and release builds do not set it.
+# WebBuild always compiles to embed this invocation's engine-build.txt. The default
+# (LAB_SKIP not set) is the full build; CI and release builds do not set it.
 LAB_SKIP=${LAB_SKIP:-0}
 LAB_REBUILD=0
 LAB_NEWEST=
@@ -177,29 +204,30 @@ rm -f "$BUILD/formal-fingerprint.txt"
 # 2026-12-03 23:39, a kill, a Lean error): that module and every module after it compile again.
 LAB_INTERRUPTED=$(cat "$BUILD/lab-compiling.txt" 2>/dev/null || printf '')
 [ -z "$LAB_INTERRUPTED" ] || echo "LAB_SKIP: the compile of $LAB_INTERRUPTED did not end in the last run: it and the modules after it compile again"
+compile_lab_module(){
+  local module="$1"
+  printf 'LEAN %s %s%s\n' "$module" "$(date -u)" "${2:-}"
+  printf '%s\n' "$module" > "$BUILD/lab-compiling.txt"
+  lean -R "$LAB" -o "$BUILD/olean/$module.olean" -c "$BUILD/ir/$module.c" "$LAB/$module.lean"
+  rm -f "$BUILD/lab-compiling.txt"
+}
 LAB_SKIPPED=0
 for module in "${LAB_MODULES[@]}"; do
-  if [ "$LAB_SKIP" = 1 ] && [ "$LAB_REBUILD" = 0 ] && lab_module_current "$module"; then
+  if [ "$LAB_SKIP" = 1 ] && [ "$LAB_REBUILD" = 0 ] && [ "$module" != WebBuild ] && lab_module_current "$module"; then
     LAB_NEWEST="$BUILD/olean/$module.olean"
     LAB_SKIPPED=$((LAB_SKIPPED + 1))
     continue
   fi
   [ "$LAB_SKIP" = 1 ] && [ "$LAB_REBUILD" = 0 ] && printf 'LAB_SKIP: %s modules before %s were not compiled again\n' "$LAB_SKIPPED" "$module"
   LAB_REBUILD=1
-  printf 'LEAN %s %s\n' "$module" "$(date -u)"
-  printf '%s\n' "$module" > "$BUILD/lab-compiling.txt"
-  lean -R "$LAB" -o "$BUILD/olean/$module.olean" -c "$BUILD/ir/$module.c" "$LAB/$module.lean"
-  rm -f "$BUILD/lab-compiling.txt"
+  compile_lab_module "$module"
 done
-# Every lab module is now compiled against this formal tree (or was, and was not out of date).
-[ "$FORMAL_FP" = none ] || printf '%s\n' "$FORMAL_FP" > "$BUILD/formal-fingerprint.txt"
 # Lean hygiene ratchet (issue 390; docs/designissues/2026-11-11-lean-hygiene-ratchet.md).
 # LabHygiene.lean counts the unsafe, implemented_by, partial def, extern and opaque
 # declarations Lean recorded for these modules and the L4Factoidal modules they import;
 # its theorem lab_ratchet fails to compile when a count is above its baseline. It must
 # import every module above; its counts become the build record's hygiene field.
 # Not linked: no runtime code.
-rm -f "$BUILD/hygiene.json"
 for module in "${LAB_MODULES[@]}"; do
   grep -qx "import $module" "$LAB/LabHygiene.lean" 2>/dev/null || { echo "LabHygiene.lean does not import $module: the hygiene ratchet would not see it; build refused" >&2; exit 1; }
 done
@@ -210,23 +238,25 @@ if [ "$MODE" = --native ]; then
 else
   lean -R "$LAB" "$LAB/LabHygiene.lean" | tee "$BUILD/hygiene.log"
 fi
-sed -n 's/^HYGIENE_JSON //p' "$BUILD/hygiene.log" > "$BUILD/hygiene.json"
-[ -s "$BUILD/hygiene.json" ] || { echo 'LabHygiene.lean printed no HYGIENE_JSON line; build refused' >&2; exit 1; }
-# The ratchet's counts into the engine's build facts, then WebBuild and the modules after it again.
-python3 - "$BUILD/hygiene.json" >> "$BUILD/engine-build.txt" <<'PY'
-import json,sys
-counts=json.load(open(sys.argv[1]))
-for part,key in (("lab","hygieneLab"),("formal","hygieneFormal")):
-    c=counts[part]
-    print(f"{key}={c['modules']} modules: {c['unsafe']} unsafe, {c['implemented_by']} implemented_by, {c['partial_def']} partial def, {c['extern']} extern, {c['opaque']} opaque")
-PY
-AFTER=0
-for module in "${LAB_MODULES[@]}"; do
-  [ "$module" = WebBuild ] && AFTER=1
-  [ "$AFTER" = 1 ] || continue
-  printf 'LEAN %s %s (with hygiene counts)\n' "$module" "$(date -u)"
-  lean -R "$LAB" -o "$BUILD/olean/$module.olean" -c "$BUILD/ir/$module.c" "$LAB/$module.lean"
-done
+sed -n 's/^HYGIENE_JSON //p' "$BUILD/hygiene.log" > "$HYGIENE_JSON.tmp"
+[ -s "$HYGIENE_JSON.tmp" ] || { echo 'LabHygiene.lean printed no HYGIENE_JSON line; build refused' >&2; exit 1; }
+FRESH_COUNTS=$(format_hygiene_counts "$HYGIENE_JSON.tmp") || { echo 'LabHygiene.lean printed invalid HYGIENE_JSON; build refused' >&2; exit 1; }
+write_engine_build "$FRESH_COUNTS" > "$ENGINE_BUILD.tmp"
+if cmp -s "$ENGINE_BUILD" "$ENGINE_BUILD.tmp"; then
+  rm -f "$ENGINE_BUILD.tmp"
+  echo 'Fresh hygiene counts match the build record; no second Lean pass needed'
+else
+  mv "$ENGINE_BUILD.tmp" "$ENGINE_BUILD"
+  AFTER=0
+  for module in "${LAB_MODULES[@]}"; do
+    [ "$module" = WebBuild ] && AFTER=1
+    [ "$AFTER" = 1 ] || continue
+    compile_lab_module "$module" ' (with hygiene counts)'
+  done
+fi
+mv "$HYGIENE_JSON.tmp" "$HYGIENE_JSON"
+# Every lab module is now compiled against this formal tree and the final build record.
+[ "$FORMAL_FP" = none ] || printf '%s\n' "$FORMAL_FP" > "$BUILD/formal-fingerprint.txt"
 # Test files: each is compiled with no output, so its #guard and #print axioms lines run in the
 # interpreter. One TEST line each, so the build log names the work (these steps took about 310 s
 # with no line of their own; issue 1390). IncrementalProofs: incremental equals full (issue 513),
