@@ -9,7 +9,7 @@ The parser cases always run. With --lib, the host's frame loop runs on the nativ
 in page time (25 ms steps, no wall clock), on tools/ios/pages/foafnaut-ident-sound-noconv.html,
 with the text "60,300>340,480@21000+600;201,389@24000": a drag at 21 s (after the 20 s story: the
 eyes follow the pointer) and a tap at 24 s (the picture plays again). Each touch event is the
-host's actions turn (`pointer:phase:at:` of BubblePopView.m). The checks: no touch turn answers an
+host's touch actions turn (see BubblePopTouch.h). The checks: no touch turn answers an
 error; a move turn of the drag changes the page; a turn after the tap changes the page.
 
 The drag comes before the tap. The page's `pointermove` listener does nothing until 20 s after

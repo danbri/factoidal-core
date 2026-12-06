@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bubblepop_native_core::document::DocumentInputs;
-use bubblepop_native_core::runtime::{CachedScriptPlan, DocumentStartup, ScriptPlan};
+use bubblepop_native_core::runtime::{
+    CachedScriptPlan, DocumentStartup, ScriptPlan, StartupInspection,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -766,7 +768,7 @@ impl Document {
 
     /// Borrow the already loaded inputs; file grants, byte decoding and resource
     /// ownership remain in this adapter. Both frame ABIs use the shared fields.
-    fn inputs(&self) -> DocumentInputs<'_> {
+    pub(crate) fn inputs(&self) -> DocumentInputs<'_> {
         DocumentInputs {
             source: &self.html,
             url: &self.url,
@@ -784,6 +786,7 @@ impl Document {
         }
     }
 
+    #[cfg(test)]
     pub fn layout_options(&self) -> Option<Value> {
         self.inputs().layout_options()
     }
@@ -862,29 +865,13 @@ impl Document {
         let tab_title = reply["tabTitle"]
             .as_str()
             .ok_or("the engine returned no tab title")?;
+        let StartupInspection { scripts, has_form } = StartupInspection::from_reply(reply)?;
         Ok(Description {
-            scripts: Self::count_scripts(reply)?,
-            has_form: reply["hasForm"] == true,
+            scripts,
+            has_form,
             tab_title: tab_title.to_owned(),
             icon_url: reply["icon"].as_str().map(str::to_owned),
         })
-    }
-
-    fn count_scripts(reply: &Value) -> Result<u64> {
-        let scripts = reply["scripts"]
-            .as_array()
-            .ok_or("the engine returned no script descriptors")?;
-        let modules = reply["modules"]
-            .as_u64()
-            .ok_or("the engine returned no module script count")?;
-        let handlers = reply["handlers"]
-            .as_bool()
-            .ok_or("the engine returned no event handler flag")?;
-        let classic = scripts
-            .iter()
-            .filter(|script| script["kind"] != "data")
-            .count();
-        Ok(u64::try_from(classic)? + modules + u64::from(handlers))
     }
 }
 
@@ -900,6 +887,27 @@ mod runtime_settings_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn description_requires_the_engine_startup_script_count() -> Result<()> {
+        let mut inspection = json!({
+            "tabTitle": "Script page",
+            "scripts": [{"kind": "classic"}, {"kind": "data"}],
+            "modules": 1,
+            "handlers": true,
+        });
+        let Err(error) = Document::describe_inspection(&inspection) else {
+            panic!("inspection accepted without startupScripts");
+        };
+        assert_eq!(
+            error.to_string(),
+            "the engine returned no startup script count"
+        );
+
+        inspection["startupScripts"] = json!(7);
+        assert_eq!(Document::describe_inspection(&inspection)?.scripts, 7);
+        Ok(())
+    }
 
     /// Reused by real resource and refused-runtime fixtures. Keep GPU words
     /// exact, including signed zero; no tolerance can hide a transport drift.

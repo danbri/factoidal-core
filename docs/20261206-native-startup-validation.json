@@ -1,0 +1,395 @@
+{
+  "format": "factoidal-native-startup-validation-v1",
+  "recorded_date": "2026-12-06",
+  "scope": "Engine and runtime checkpoint. Later PR changes repair build gating and record evidence; no Lean/Rust implementation changes after this checkpoint.",
+  "tested_commit": "5e193b5abe6221d3a4d90b3899767c7a1d6d0068",
+  "engine": {
+    "size_bytes": 84960480,
+    "sha256": "88a7938e1780135cfc79e77c2ad9401a08d1467d195b6b3331c7a3167e21b9f6",
+    "engine_build": {
+      "version": "0.42.0",
+      "commit": "5e193b5abe6221d3a4d90b3899767c7a1d6d0068",
+      "builtAt": "2026-12-06T11:01:51Z",
+      "dirty": false,
+      "release": false,
+      "line": "foafnaut 0.42.0 (development build), commit 5e193b5abe6221d3a4d90b3899767c7a1d6d0068, built 2026-12-06T11:01:51Z"
+    }
+  },
+  "source_witness": {
+    "commit": "5e193b5abe6221d3a4d90b3899767c7a1d6d0068",
+    "working_tree": [],
+    "sha256": "6f969297d98b3f1dd69e486c7108c4a69f83ea12783c3f6d0abf88d6a36110bb",
+    "native_produced_after_current_c": true
+  },
+  "implementation_sha256": {
+    "labs/demos/foafnaut/WebDocument.lean": "ade9858d00cca68ce8a83e085e574e294d5e327c9041c5a31c147d894912d3f8",
+    "labs/demos/foafnaut/WebDocumentTests.lean": "d62699734a6e445547c30fb771e9663e26344911d08dc18af95252251852fcfb",
+    "labs/demos/foafnaut/WebBuild.lean": "b1bbecc7e6659caa267f0bd5e3d4aaee45fc784a078862113e4bef50a2e0d60f",
+    "labs/demos/foafnaut/native-desktop/src/document.rs": "b3070d90c6260632777181ac2f069f769d7f37efe8c136ed0f7dfdf7876ae5f9",
+    "labs/demos/foafnaut/native-desktop/src/document/runtime_settings_tests.rs": "aceb3502b88d4c6543cbd109156fe593c19d1e6ad45890eb1f1d5e1db4aa4ae4"
+  },
+  "toolchains": {
+    "lean": "4.33.1",
+    "rust": "1.100.1",
+    "ccache": "4.14.4",
+    "premerge_deno": "2.9.8",
+    "premerge_wabt": "1.0.42",
+    "native_runtime_compiler": "Lean-bundled Clang22.1.4, using locally extracted Debian libc++19.1.7 development headers"
+  },
+  "lean": {
+    "startup_axioms": {
+      "WebDocument.startupScriptCount_eq_zero_iff": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "WebDocument.startupScriptCount_pos_of_modules": [
+        "propext",
+        "Quot.sound"
+      ],
+      "WebDocument.startupScriptCount_pos_of_handlers": [
+        "propext"
+      ],
+      "WebDocument.startupScriptCount_of_data_only": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    "axiom_scope": "Checked both in isolation and in the integrated WebDocument module; no claim of HTML conformance or FFI/device correctness from these statements.",
+    "lab_hygiene": {
+      "lab": {
+        "modules": 63,
+        "unsafe": 2,
+        "implemented_by": 2,
+        "partial_def": 1,
+        "extern": 0,
+        "opaque": 1
+      },
+      "formal": {
+        "modules": 625,
+        "unsafe": 0,
+        "implemented_by": 0,
+        "partial_def": 153,
+        "extern": 38,
+        "opaque": 2
+      }
+    },
+    "native_http_hygiene": {
+      "lab": {
+        "modules": 63,
+        "unsafe": 2,
+        "implemented_by": 2,
+        "partial_def": 1,
+        "extern": 0,
+        "opaque": 1
+      },
+      "formal": {
+        "modules": 627,
+        "unsafe": 0,
+        "implemented_by": 0,
+        "partial_def": 153,
+        "extern": 38,
+        "opaque": 2
+      }
+    },
+    "lab_test_modules_passed": [
+      "WebRenderTests",
+      "WebRenderFontRequestsTests",
+      "WebRenderScriptTests",
+      "WebDocumentTests",
+      "WebBrowserLayersTests",
+      "WebRuntimePlanTests",
+      "WebNativeSettingsTests",
+      "WebRenderCurveTests",
+      "SVGForgivingTests",
+      "WebHitTests",
+      "SVGTextTests",
+      "SVGScriptTests",
+      "IncrementalProofs",
+      "SVGGradientTests",
+      "SVGProfileTests",
+      "SVGAnimateTests",
+      "ImageTests",
+      "ImageGIFTests",
+      "SVGImageTests",
+      "WebSparqlTests"
+    ],
+    "native_raster_checks": {
+      "passed": 16,
+      "failed": 0
+    }
+  },
+  "rust": {
+    "ordinary_desktop_tests": {
+      "passed": 50,
+      "failed": 0,
+      "ignored": 92
+    },
+    "retained_runtime": {
+      "passed": 87,
+      "failed": 0,
+      "filtered_out": 55,
+      "test_seconds": 38.5,
+      "command_wall_seconds": 38.971,
+      "test_threads": 1,
+      "native_threads": 2,
+      "virtual_memory_limit_bytes": 8589934592,
+      "lean_stack_size_kib": 131072,
+      "audio_sink": "null",
+      "selection": [
+        "--ignored",
+        "--test-threads=1",
+        "--skip",
+        "gpu::",
+        "--skip",
+        "measure_"
+      ],
+      "runner": "env -u SSL_CERT_FILE -u SSL_CERT_DIR",
+      "engine_and_stream_engine_same": true,
+      "font_manifest_entries": 56,
+      "font_files": 38,
+      "passed_tests": [
+        "console::tests::console_deduplicates_system_diagnostics_and_retains_per_tab_page_logs",
+        "document::css_runtime_tests::css_runtime_animates_selected_local_svg_at_both_scales",
+        "document::css_runtime_tests::css_runtime_animates_url_loaded_standalone_svg_at_both_scales",
+        "document::css_runtime_tests::css_runtime_keeps_static_unknown_and_transition_only_documents_session_free",
+        "document::css_runtime_tests::css_runtime_starts_scriptless_html_and_standalone_svg_through_normal_load",
+        "document::css_runtime_tests::css_runtime_starts_when_a_real_scaled_resize_enables_the_first_animation",
+        "document::css_runtime_tests::css_runtime_waits_for_final_linked_and_imported_styles_at_two_x",
+        "document::late_image_session_tests::packaged_late_images_refresh_default_input_geometry_and_current_scale",
+        "document::runtime_settings_tests::audio_permission_applies_to_new_sessions_and_keeps_trusted_activation",
+        "document::runtime_settings_tests::existing_page_keeps_its_session_and_marker_while_a_new_page_uses_none",
+        "document::runtime_settings_tests::none_keeps_author_evidence_and_cannot_be_bypassed_by_a_stale_zero_form_count",
+        "document::runtime_settings_tests::none_retains_source_admitted_editing_and_css_runtime",
+        "document::runtime_settings_tests::pending_image_plan_uses_the_latest_script_choice_without_repeating_image_effects",
+        "document::runtime_settings_tests::unavailable_quickjs_keeps_html_and_svg_visible_with_lean_notice_and_no_fallback",
+        "document::tests::packaged_engine_applies_nested_stylesheet_imports",
+        "document::tests::packaged_engine_decodes_resource_bytes_and_reports_missing_scripts",
+        "document::tests::packaged_late_images_replace_the_fallback_on_the_owning_document",
+        "document::tests::packaged_lean_initial_image_plan_keeps_script_form_and_headless_eager",
+        "frame_tests::browser_binary_frames_preserve_html_svg_chrome_and_hit_state",
+        "frame_tests::browser_cpu_layout_sections_follow_the_pixel_section",
+        "frame_tests::browser_layout_sections_survive_cache_shell_and_link_mode_changes",
+        "frame_tests::browser_presentation_animates_html_and_svg_with_layout_fallback",
+        "frame_tests::composite::browser_composites_preserve_metadata_layout_hits_and_plain_fallbacks",
+        "frame_tests::composite::browser_host_refusal_retries_once_with_frozen_request_and_final_token",
+        "frame_tests::production_browser_binary_frames_request_layout_sections",
+        "http1::stream::tests::native_stream_effects_keep_headers_and_binary_body_separate",
+        "http1::tests::packaged_engine_parses_a_binary_transcript",
+        "input_session_tests::default_input_keeps_link_press_owner_across_lazy_key_start",
+        "input_session_tests::default_input_keeps_script_urls_and_data_blocks_inert",
+        "input_session_tests::default_input_plan_and_start_share_url_inferred_xml_syntax",
+        "input_session_tests::default_input_preserves_link_presses_and_ignores_non_starting_events",
+        "input_session_tests::default_input_rechecks_author_code_and_child_frames_at_start",
+        "input_session_tests::default_input_replays_first_press_release_and_text_after_presentation",
+        "input_session_tests::default_input_replays_first_tab_from_both_native_key_bridges",
+        "network::tests::packaged_download_decision_distinguishes_page_attachment_and_error",
+        "network::tests::packaged_engine_merges_interleaved_cookie_updates_across_tabs",
+        "network::tests::packaged_engine_transports_form_post_and_redirects_without_a_body",
+        "network::tests::packaged_image_transfer_resumes_only_on_its_document_generation",
+        "network::tests::packaged_streamed_download_staging_failure_stays_a_download",
+        "network::tests::streamed_download_checks_redirect_then_publishes_only_complete_body",
+        "profile::tests::packaged_cookie_profile_restarts_with_deno_cookie_wire",
+        "profile::tests::packaged_default_encoding_restores_and_yields_to_declared_charset",
+        "profile::tests::packaged_engine_preserves_profile_visits_bookmarks_and_tombstones",
+        "profile::tests::packaged_engine_restores_explicit_text_zoom_from_the_profile",
+        "profile::tests::packaged_engine_restores_runtime_settings_before_the_first_page",
+        "profile::tests::packaged_engine_searches_the_private_profile_without_writing",
+        "profile::tests::packaged_engine_uses_the_same_runtime_settings_reducer_without_a_profile",
+        "save_page::tests::packaged_engine_preserves_original_and_generated_source",
+        "socket_http1::tests::packaged_engine_drives_a_plain_socket",
+        "tests::packaged_about_renders_the_same_build_as_the_version_line",
+        "tests::packaged_browser_launch_uses_the_address_bar_router",
+        "tests::packaged_engine_admits_only_network_form_posts",
+        "tests::packaged_engine_clicks_through_a_large_native_link_frame",
+        "tests::packaged_engine_console_draws_diagnostics_and_restores_page",
+        "tests::packaged_engine_console_words_download_results",
+        "tests::packaged_engine_delivers_window_key_phases",
+        "tests::packaged_engine_dispatches_scriptless_get_forms",
+        "tests::packaged_engine_draws_and_routes_address_chrome",
+        "tests::packaged_engine_ends_the_startup_splash_at_the_lean_deadline",
+        "tests::packaged_engine_external_program_requires_a_committed_confirmation",
+        "tests::packaged_engine_find_wraps_and_reveals_a_match_in_the_frame",
+        "tests::packaged_engine_finishes_a_start_with_an_unavailable_module",
+        "tests::packaged_engine_keeps_css_pixels_at_native_backing_scales",
+        "tests::packaged_engine_keeps_history_and_scrolled_links_per_tab",
+        "tests::packaged_engine_keeps_pending_navigation_out_of_history",
+        "tests::packaged_engine_keyboard_scroll_uses_the_current_layout",
+        "tests::packaged_engine_offers_authorised_context_actions_from_the_presented_frame",
+        "tests::packaged_engine_opens_only_the_selected_local_file_and_replays_history",
+        "tests::packaged_engine_opens_selects_and_closes_real_tabs",
+        "tests::packaged_engine_opens_settings_and_reloads_it_from_history",
+        "tests::packaged_engine_opens_typed_search_and_keeps_it_in_history",
+        "tests::packaged_engine_page_errors_preserve_render_timers_and_pointer",
+        "tests::packaged_engine_paints_and_copies_page_selection_without_activating_a_link",
+        "tests::packaged_engine_persists_trusted_chrome_theme",
+        "tests::packaged_engine_publishes_accessibility_for_the_presented_document",
+        "tests::packaged_engine_reopens_a_tab_with_its_own_navigation_state",
+        "tests::packaged_engine_reports_live_title_for_its_own_tab",
+        "tests::packaged_engine_routes_built_in_demo_pages",
+        "tests::packaged_engine_schedules_only_live_native_animations",
+        "tests::packaged_engine_source_page_displays_held_markup_without_loading_it",
+        "tests::packaged_engine_view_source_opens_a_local_tab_and_reloads_its_snapshot",
+        "tests::packaged_engine_wheel_moves_the_scene_and_its_hit_regions",
+        "tests::packaged_engine_zoom_routes_shortcuts_at_fixed_backing_scale",
+        "tests::packaged_favicons_are_lean_selected_prepared_and_tab_owned",
+        "tests::packaged_start_page_and_home_use_the_bundled_document",
+        "tls::tests::packaged_engine_drives_https_and_returns_the_redirect",
+        "trackpad::tests::packaged_engine_trackpad_gestures_follow_lean_history"
+      ],
+      "excluded_scope": "Three GPU/picture cases and two timing cases; no installed UI or device interaction."
+    }
+  },
+  "build_controls": {
+    "build_record_and_real_elf_controls_passed": 11,
+    "incremental_skip_controls_passed": 7,
+    "pre_fix_elf_controls": "Both controls failed against the previous Linux branch: no size receipt, and forbidden compiler symbol accepted.",
+    "native_runtime_differential": {
+      "texts": 1021,
+      "mismatches": 0
+    }
+  },
+  "premerge_checkpoint": {
+    "base": "73ff37dea4a803b937bdfbfb84ea6f49ad49c8d3",
+    "changed_files": 121,
+    "checks": 6,
+    "failed": 0,
+    "not_run": 0,
+    "seconds": 38.3,
+    "scope": "--changed without --with-lean; separate Lean checks above.",
+    "commit": "5e193b5abe6221d3a4d90b3899767c7a1d6d0068"
+  },
+  "checkpoint_workflows": [
+    {
+      "name": "Verify Lean 4 corpus",
+      "run_id": 47635550987,
+      "conclusion": "success",
+      "url": "https://github.com/danbri/factoidal-core/actions/runs/47635550987"
+    },
+    {
+      "name": "Lean build tool checks",
+      "run_id": 47635550935,
+      "conclusion": "success",
+      "url": "https://github.com/danbri/factoidal-core/actions/runs/47635550935"
+    },
+    {
+      "name": "Assurance registers",
+      "run_id": 47635550854,
+      "conclusion": "success",
+      "url": "https://github.com/danbri/factoidal-core/actions/runs/47635550854"
+    },
+    {
+      "name": "Check AES",
+      "run_id": 47635550834,
+      "conclusion": "success",
+      "url": "https://github.com/danbri/factoidal-core/actions/runs/47635550834"
+    },
+    {
+      "name": "Native browser compiler checks",
+      "run_id": 47635550939,
+      "conclusion": "success",
+      "url": "https://github.com/danbri/factoidal-core/actions/runs/47635550939"
+    },
+    {
+      "name": "npm package suite and dataflow gate",
+      "run_id": 47635550950,
+      "conclusion": "success",
+      "url": "https://github.com/danbri/factoidal-core/actions/runs/47635550950"
+    }
+  ],
+  "measurements": {
+    "realm_cold": {
+      "command": "lake build bubblepop-realm",
+      "jobs": 829,
+      "wall_seconds": 1169.483
+    },
+    "realm_fresh_checkout_restore": {
+      "command": "lake build -v bubblepop-realm",
+      "wall_seconds": 15.739,
+      "peak_rss_kib": 1102320,
+      "jobs": 829,
+      "Built": 0,
+      "Replayed": 0,
+      "Reused": 820,
+      "Ran": 9,
+      "artifact_checks": {
+        ".lake/build/lib/lean/L4Factoidal/Rendering/Layout.olean": {
+          "sha256": "2571f0c6cc3d810f97048fa5284c5e6b870c9f1d62d62a580d156dc35a72f8a2",
+          "same_device_and_inode": true,
+          "same_bytes": true,
+          "links_during_trial": 3,
+          "mode": "0o444"
+        },
+        ".lake/build/ir/L4Factoidal/Rendering/Layout.c.o.export": {
+          "sha256": "8945c3d240dc5a0d3b4017728149c22af546f1152bb2e135392317ee50c8d28c",
+          "same_device_and_inode": true,
+          "same_bytes": true,
+          "links_during_trial": 3,
+          "mode": "0o444"
+        },
+        ".lake/build/bin/bubblepop-realm": {
+          "sha256": "a6d87f1080e6475bea5cb70abb0e4e531db56c58914c22125852554850c888bd",
+          "same_device_and_inode": true,
+          "same_bytes": true,
+          "links_during_trial": 3,
+          "mode": "0o555"
+        }
+      },
+      "temporary_worktree_removed": true,
+      "scope": "Same target and toolchain in a fresh detached checkout using shared Lake cache; not a full renderer build."
+    },
+    "realm_generator_trial": {
+      "native_wall_seconds": 0.682,
+      "native_peak_rss_kib": 111884,
+      "interpreted_wall_seconds": 24.894,
+      "interpreted_peak_rss_kib": 1199316,
+      "generated_bytes": 3076449,
+      "sha256": "835fe0c120922f84af128e89ae11849d2d39921e9f3ba3cdcc4656bbd319bdc5",
+      "native_interpreted_and_actual_source_identical": true,
+      "scope": "One paired generator run with existing imports; not an end-to-end cold build trial."
+    },
+    "native_first_attempt": {
+      "wall_seconds": 2666.874,
+      "exit_code": 1,
+      "failure": "Missing system clang++ and libc++ development headers at the native runtime stage.",
+      "completed_before_failure": "20 Lean test modules,16 native raster checks,generated C compilation.",
+      "ccache_hits": 1,
+      "ccache_misses": 712
+    },
+    "native_recovery": {
+      "wall_seconds": 53.301,
+      "exit_code": 0,
+      "lab_skip": 1,
+      "lab_ccache": 1,
+      "lab_tests": 0,
+      "lean_modules_skipped": 57,
+      "c_objects_skipped": 683,
+      "ccache_hits": 28,
+      "ccache_misses": 1,
+      "fresh_hygiene_checks": true,
+      "second_lean_pass_skipped": true,
+      "scope": "Same clean commit, reusing the already-passed Lean/raster tests. Runtime repair performed separately; recovery completed shared-library checks, HTTP transcripts and render budgets."
+    }
+  },
+  "linux_size_gate": {
+    "baseline_commit": "73ff37dea4a803b937bdfbfb84ea6f49ad49c8d3",
+    "baseline_run_id": 47630491276,
+    "baseline_artifact_id": 15979504028,
+    "baseline_sha256": "d3901b220706b6df0e0639adfc84c1ea35724eb5aab76ecc692414cd777ba303",
+    "baseline_bytes": 84855760,
+    "candidate_bytes": 84960480,
+    "growth_bytes": 104720,
+    "growth_percent": 0.12340941852386766,
+    "ceiling_bytes": 86552875,
+    "remaining_bytes": 1592395,
+    "compiler_symbol_scan": "passed",
+    "existing_platform_budgets_raised": false,
+    "scope": "The size comparison includes the parent reconciliation branch. The new Linux reference uses the earlier published main artifact."
+  },
+  "open_gates": [
+    "Exact-final-commit factoidal-builds Linux workflow before merge.",
+    "Installed Linux/macOS package acceptance and signed Apple device replay.",
+    "Remaining shared desktop/UIKit lifecycle and ex-Deno UI acceptance work; Android shared-crate checks are not application acceptance."
+  ]
+}

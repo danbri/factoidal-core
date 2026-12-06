@@ -11,6 +11,7 @@ on:
       - 'tools/ios/wd-listener/**'
       - 'tools/ios/**/*.m'
       - 'tools/ios/**/*.h'
+      - 'tools/ios/test_start_request.py'
       - '.github/workflows/check-foafnaut-native-desktop.yml'
   push:
     branches: [wip/1233-native-desktop]
@@ -22,6 +23,7 @@ on:
       - 'tools/ios/wd-listener/**'
       - 'tools/ios/**/*.m'
       - 'tools/ios/**/*.h'
+      - 'tools/ios/test_start_request.py'
       - '.github/workflows/check-foafnaut-native-desktop.yml'
 
 permissions:
@@ -80,6 +82,9 @@ jobs:
         run: >-
           cargo test --locked --config
           'target."cfg(unix)".runner = ["env", "-u", "SSL_CERT_FILE", "-u", "SSL_CERT_DIR"]'
+      - name: Test UIKit document runtime transport and clocks
+        if: runner.os == 'Linux'
+        run: python3 tools/ios/test_start_request.py --runtime
 
   ios:
     name: iPhone and iPad Rust and UIKit SDK compiler checks
@@ -87,6 +92,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Test Foundation touch wire and frame clocks
+        run: python3 tools/ios/test_start_request.py
       - name: Check UIKit syntax for device and Simulator SDKs
         shell: bash
         run: |

@@ -72,6 +72,8 @@ jobs:
   build:
     name: Lake build (full Lean corpus)
     runs-on: ubuntu-latest
+    env:
+      LAKE_ARTIFACT_CACHE: 'false' # Compile so the audit sees the #print axioms output.
     steps:
       - uses: actions/checkout@v4
 
@@ -83,6 +85,8 @@ jobs:
           build: false
           test: false
           lint: false
+          use-github-cache: false
+          use-mathlib-cache: false
           lake-package-directory: formal/lean4
 
       - name: Build library, proofs, and build-time guards

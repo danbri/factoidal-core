@@ -12,6 +12,87 @@ if [ "$AVAILABLE" -lt 3145728 ]; then echo 'Need at least 3 GiB free before buil
 mkdir -p "$BUILD/olean" "$BUILD/ir" "$BUILD/obj-native" "$BUILD/obj-wasm" "$BUILD/engines"
 if ! mkdir "$BUILD/lock"; then echo 'Web renderer build already running' >&2; exit 1; fi
 trap 'rmdir "$BUILD/lock"' EXIT
+# Optional receipt for the formal Lake targets of a completed native or source build.
+# Resolve the caller's path before entering the Lake project, and invalidate an old receipt.
+LAKE_TARGETS_FILE=${FOAFNAUT_LAKE_TARGETS_FILE:-}
+LAKE_TARGETS=()
+warn_lake_targets(){
+  printf 'WARNING: optional Lake targets receipt %s (%s)\n' "$1" "$LAKE_TARGETS_FILE" >&2
+}
+if [ -n "$LAKE_TARGETS_FILE" ]; then
+  case "$LAKE_TARGETS_FILE" in /*) ;; *) LAKE_TARGETS_FILE="$PWD/$LAKE_TARGETS_FILE";; esac
+  if ! rm -f -- "$LAKE_TARGETS_FILE"; then
+    warn_lake_targets 'could not clear the previous path; receipt disabled for this build'
+    LAKE_TARGETS_FILE=
+  elif [ ! -d "$(dirname "$LAKE_TARGETS_FILE")" ]; then
+    warn_lake_targets 'has no parent directory; receipt disabled for this build'
+    LAKE_TARGETS_FILE=
+  elif [ "$MODE" = --wasm ]; then
+    warn_lake_targets 'supports --native and --source-only; receipt disabled for this build'
+    LAKE_TARGETS_FILE=
+  fi
+fi
+# Record the arguments of each successful call without maintaining a second target list.
+lake_build(){
+  lake build "$@" || return $?
+  if [ -n "$LAKE_TARGETS_FILE" ]; then LAKE_TARGETS+=("$@"); fi
+}
+publish_lake_targets(){
+  [ -n "$LAKE_TARGETS_FILE" ] || return 0
+  local lean_version leanc_version= cc_version= hacl_cc_version=
+  if ! lean_version=$(lean --version) || [ -z "$lean_version" ]; then
+    warn_lake_targets 'could not query the Lean version; receipt skipped'
+    return 0
+  fi
+  if [ "$MODE" = --native ] && {
+    ! leanc_version=$(leanc --version) || [ -z "$leanc_version" ] ||
+    ! cc_version=$("${CC:-cc}" --version) || [ -z "$cc_version" ] ||
+    ! hacl_cc_version=$("$HACL_CC" --version) || [ -z "$hacl_cc_version" ]
+  }; then
+    warn_lake_targets 'could not query the native C compiler versions; receipt skipped'
+    return 0
+  fi
+  if ! python3 - "$LAKE_TARGETS_FILE" "$MODE" "$ENGINE_COMMIT" "$ENGINE_BUILD" "$LAB_TESTS" "$lean_version" \
+    "$leanc_version" "$cc_version" "$hacl_cc_version" "${LAKE_TARGETS[@]}" <<'PY'
+import hashlib
+import json
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+path, mode, commit, build_record, lab_tests, lean, leanc, cc, hacl_cc, *targets = sys.argv[1:]
+path = Path(path)
+build_record = Path(build_record)
+
+def digest(file):
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+receipt = {
+    'format': 'foafnaut-lake-targets-v1',
+    'mode': mode,
+    'coreSha': commit,
+    'leanToolchain': Path('lean-toolchain').read_text().strip(),
+    'leanVersion': lean,
+    'compilers': {'leanc': leanc, 'cc': cc, 'haclCc': hacl_cc} if mode == '--native' else None,
+    'labTests': lab_tests == '1',
+    'buildRecordSha256': digest(build_record),
+    'sourceWitnessSha256': (
+        digest(build_record.with_name('source-witness.json')) if mode == '--native' else None
+    ),
+    'targets': targets,
+}
+with TemporaryDirectory(prefix='.lake-targets-', dir=path.parent) as temp:
+    pending = Path(temp) / path.name
+    pending.write_text(json.dumps(receipt, indent=2) + '\n')
+    pending.replace(path)
+PY
+  then
+    warn_lake_targets 'could not publish; receipt skipped'
+    if ! rm -f -- "$LAKE_TARGETS_FILE"; then
+      warn_lake_targets 'could not clear the failed path'
+    fi
+  fi
+}
 # Lake always runs from this explicit project directory; no second Lean package.
 cd "$PROJECT"
 export LEAN_NUM_THREADS=2
@@ -93,33 +174,60 @@ fi
 # LeanJS's include_str inputs (prelude.js, webassembly.js) are Lake input_files its library
 # needs (lakefile.lean), so a newer prelude rebuilds LeanJS, and the realm, in this lake build.
 PRELUDE="$ROOT/tools/wasmvm/quickjs/prelude.js"
-lake build bubblepop-realm
+lake_build bubblepop-realm
 # BubblePopJS is the default on the Hub too, so the Wasm build carries the realm as data
 # (+598 KB, +140 KB gzipped, 2026-11-09 figures): the first page does not lex and run prelude.js.
 REALM_SOURCE="$PRELUDE"
 .lake/build/bin/bubblepop-realm L4Factoidal/WasmVM/Hosts/LeanJSRealmData.lean "$REALM_SOURCE"
 CORE=(L4Factoidal.Epub L4Factoidal.Par.Chunked L4Factoidal.Codec.Inflate L4Factoidal.Codec.VP8Alpha L4Factoidal.WHATWG.URL.PercentDecode L4Factoidal.DOM.OfXml L4Factoidal.Rendering.Layout L4Factoidal.Rendering.SfntProfile L4Factoidal.Rendering.Links L4Factoidal.Rendering.Layers L4Factoidal.XML.NamespaceView L4Factoidal.Tdb2.Format L4Factoidal.Rendering.FloatFormat L4Factoidal.Syntax.IriResolve L4Factoidal.Rendering.RdfView L4Factoidal.Rendering.FontRequests L4Factoidal.Unicode.BidiData L4Factoidal.Unicode.Bidi L4Factoidal.XSLT.Transform L4Factoidal.XSLT4.Transform L4Factoidal.UI.PolicyProtocol L4Factoidal.UI.Presentation L4Factoidal.UI.Geometry L4Factoidal.UI.LayoutPolicy L4Factoidal.Syntax.Turtle L4Factoidal.JSON.Parser L4Factoidal.JSON.Serialize L4Factoidal.WasmVM.Api L4Factoidal.WasmVM.Bench.Engine L4Factoidal.WasmVM.Tests.Proposals L4Factoidal.WasmVM.Wasi L4Factoidal.WasmVM.Hosts.Page L4Factoidal.WasmVM.Hosts.PageAot L4Factoidal.WHATWG.Encoding.Sniff L4Factoidal.WHATWG.Encoding.Resource L4Factoidal.WasmVM.Hosts.LeanJS L4Factoidal.WasmVM.Hosts.LeanJSRealm L4Factoidal.WasmVM.Hosts.LeanJSWorkers L4Factoidal.EventLoop.Model L4Factoidal.EventLoop.Dispatch L4Factoidal.SPARQL.Query L4Factoidal.SPARQL.Parser L4Factoidal.SPARQL.StorePlan L4Factoidal.Planner.Kinds.Memory L4Factoidal.Planner.FromQuery L4Factoidal.RDF.Pretty L4Factoidal.FrameCost.Band L4Factoidal.FrameCost.Lru L4Factoidal.Rendering.ComputedValues L4Factoidal.Rendering.FontFaceRule L4Factoidal.Rendering.Smil L4Factoidal.Rendering.ClipTheorems L4Factoidal.Rendering.InkBound L4Factoidal.HTML.CspSource L4Factoidal.Net.Subresource L4Factoidal.Net.Navigation L4Factoidal.Net.NativeHttpCookies L4Factoidal.Net.NavigationTheorems L4Factoidal.Net.TorSetting L4Factoidal.Net.TlsSetting L4Factoidal.Rendering.GridResolved L4Factoidal.Rendering.ImportTree L4Factoidal.Rendering.InitialImagePhase L4Factoidal.HostContract.Trace L4Factoidal.HTML.AccessibleTree L4Factoidal.WebAudio.RenderSide L4Factoidal.WebAudio.Sink L4Factoidal.WebAudio.Decode)
-lake build "${CORE[@]}" L4Factoidal.Rendering.Tests L4Factoidal.Rendering.CascadeTests L4Factoidal.Rendering.TableLayoutTests L4Factoidal.Rendering.FlexLayoutTests L4Factoidal.Rendering.PositionLayoutTests L4Factoidal.Rendering.GridLayoutTests L4Factoidal.Rendering.ReplacedTests L4Factoidal.Rendering.RdfViewTests L4Factoidal.Rendering.FontLayoutTests L4Factoidal.Rendering.FontFaceTests L4Factoidal.Rendering.FontProviderTests L4Factoidal.Rendering.FontDataTests L4Factoidal.Rendering.FontFaceRuleTests L4Factoidal.Rendering.SfntMarkTheorems L4Factoidal.Rendering.SmilTests L4Factoidal.Rendering.InkBoundTests L4Factoidal.WasmVM.Tests.LeanJSRealm L4Factoidal.WasmVM.Tests.LeanJSWorkers L4Factoidal.DOM.XPath.Theorems L4Factoidal.FrameCost.Cull
+lake_build "${CORE[@]}" L4Factoidal.Rendering.Tests L4Factoidal.Rendering.CascadeTests L4Factoidal.Rendering.TableLayoutTests L4Factoidal.Rendering.FlexLayoutTests L4Factoidal.Rendering.PositionLayoutTests L4Factoidal.Rendering.GridLayoutTests L4Factoidal.Rendering.ReplacedTests L4Factoidal.Rendering.RdfViewTests L4Factoidal.Rendering.FontLayoutTests L4Factoidal.Rendering.FontFaceTests L4Factoidal.Rendering.FontProviderTests L4Factoidal.Rendering.FontDataTests L4Factoidal.Rendering.FontFaceRuleTests L4Factoidal.Rendering.SfntMarkTheorems L4Factoidal.Rendering.SmilTests L4Factoidal.Rendering.InkBoundTests L4Factoidal.WasmVM.Tests.LeanJSRealm L4Factoidal.WasmVM.Tests.LeanJSWorkers L4Factoidal.DOM.XPath.Theorems L4Factoidal.FrameCost.Cull
 export LEAN_PATH="$BUILD/olean:$PROJECT/.lake/build/lib/lean"
 # The HTTP codec of the native library, built here, before the lab modules: a module that Lake
 # builds or restores from its cache after the lab pass gets a .trace newer than every lab .olean, and
 # the next LAB_SKIP=1 run then compiled every lab module again (2026-12-03, these two modules,
 # restored from the shared cache at the end of a lab pass; issue 1390).
 NATIVE_HTTP_MODULES=(L4Factoidal.HTTP.ClientH1 L4Factoidal.HTTP.ClientH1Wire)
-if [ "$MODE" = --native ]; then lake build "${NATIVE_HTTP_MODULES[@]}"; fi
+if [ "$MODE" = --native ]; then lake_build "${NATIVE_HTTP_MODULES[@]}"; fi
 LAB_MODULES=(Graphics GraphicsPrepared Font SVGPathData SVGCurves SVGPath SVGReferences SVGCSS SVGDash SVGDashUnits SVGStroke ImagePNG ImageJPEG ImageGIF ImageData SVG SVGAnimate SVGRaster SVGText SVGScript SVGForgiving SVGCssColour WebRenderSVG WebRender WebHit WebRenderRDF WebRenderFont WebRenderFontRequests WebBundledFontCatalogue WebBundledFonts WebRuntimeSettings WebRenderScript WebSelection WebHistory WebRoute WebGesture WebShell WebPrint Geometry SceneSVG FoafGraph FoafNaut WebGraph WebXslt WebWasmSample WebWasm WebEventLoop WebScripts WebAudioRun WebState WebSparql WebRepaint WebAccept WebConsole WebPaint WebLayerCount WebLayers WebBuild WebAbout WebHostContract WebDocument WebSession RenderPlan)
 # The engine's own build facts (WebBuild.lean reads this file with include_str when it
 # compiles): the release number of npm/factoidal/package.json, the full commit, the build
-# time, uncommitted changes, and whether the commit is the tagged release. Made here from
-# git, never typed. After the hygiene ratchet below runs, its counts are added and the
-# modules from WebBuild on are compiled again, so the engine states them too.
+# time, uncommitted changes, and whether the commit is the tagged release.
 ENGINE_VERSION=$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' "$ROOT/npm/factoidal/package.json" | head -1)
 ENGINE_COMMIT=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)
 ENGINE_DIRTY=false
 [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null)" ] && ENGINE_DIRTY=true
 ENGINE_RELEASE=false
 if [ "$ENGINE_DIRTY" = false ] && [ -n "$ENGINE_VERSION" ] && git -C "$ROOT" tag --points-at HEAD 2>/dev/null | grep -qx "v$ENGINE_VERSION"; then ENGINE_RELEASE=true; fi
-printf 'version=%s\ncommit=%s\nbuiltAt=%s\ndirty=%s\nrelease=%s\n' "$ENGINE_VERSION" "$ENGINE_COMMIT" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ENGINE_DIRTY" "$ENGINE_RELEASE" > "$BUILD/engine-build.txt"
+ENGINE_IDENTITY=$(printf 'version=%s\ncommit=%s\nbuiltAt=%s\ndirty=%s\nrelease=%s\n' "$ENGINE_VERSION" "$ENGINE_COMMIT" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ENGINE_DIRTY" "$ENGINE_RELEASE")
+ENGINE_BUILD="$BUILD/engine-build.txt"
+HYGIENE_JSON="$BUILD/hygiene.json"
+format_hygiene_counts(){
+  python3 - "$1" <<'PY'
+import json
+import sys
+
+try:
+    with open(sys.argv[1]) as source:
+        counts = json.load(source)
+    for part, key in (("lab", "hygieneLab"), ("formal", "hygieneFormal")):
+        c = counts[part]
+        fields = ("modules", "unsafe", "implemented_by", "partial_def", "extern", "opaque")
+        if any(type(c[field]) is not int or c[field] < 0 for field in fields):
+            raise ValueError(f"{part} counts must be non-negative integers")
+        print(f"{key}={c['modules']} modules: {c['unsafe']} unsafe, {c['implemented_by']} implemented_by, {c['partial_def']} partial def, {c['extern']} extern, {c['opaque']} opaque")
+except (OSError, KeyError, TypeError, ValueError) as error:
+    sys.exit(f"{sys.argv[1]}: {error}")
+PY
+}
+write_engine_build(){
+  printf '%s\n' "$ENGINE_IDENTITY"
+  if [ -n "$1" ]; then printf '%s\n' "$1"; fi
+}
+# LabHygiene imports WebBuild. Use previous counts for the first compile if available;
+# only the freshly checked counts below can confirm those bytes for this build.
+PREVIOUS_COUNTS=$(format_hygiene_counts "$HYGIENE_JSON" 2>/dev/null) || PREVIOUS_COUNTS=
+rm -f "$HYGIENE_JSON"
+write_engine_build "$PREVIOUS_COUNTS" > "$ENGINE_BUILD"
 # Skip rule, only with LAB_SKIP=1 (https://github.com/danbri/factoidal-core/issues/1390). Without
 # it, each build compiles every lab module (SVGRaster alone: 6 to 12 minutes) and every C file,
 # also when one late module changed: on 2026-12-03 a one-module fix of the GPU layers cost 55
@@ -131,8 +239,8 @@ printf 'version=%s\ncommit=%s\nbuiltAt=%s\ndirty=%s\nrelease=%s\n' "$ENGINE_VERS
 #   - its .olean is not older than the .olean of a module before it (a build that stopped after
 #     it compiled an earlier module leaves the later ones stale);
 #   - no .olean of formal/lean4 is newer than its .olean (the `lake build` above ran first).
-# WebBuild is always compiled: engine-build.txt above is new in each run. The default (LAB_SKIP
-# not set) is the full build; CI and release builds do not set it.
+# WebBuild always compiles to embed this invocation's engine-build.txt. The default
+# (LAB_SKIP not set) is the full build; CI and release builds do not set it.
 LAB_SKIP=${LAB_SKIP:-0}
 LAB_REBUILD=0
 LAB_NEWEST=
@@ -177,29 +285,30 @@ rm -f "$BUILD/formal-fingerprint.txt"
 # 2026-12-03 23:39, a kill, a Lean error): that module and every module after it compile again.
 LAB_INTERRUPTED=$(cat "$BUILD/lab-compiling.txt" 2>/dev/null || printf '')
 [ -z "$LAB_INTERRUPTED" ] || echo "LAB_SKIP: the compile of $LAB_INTERRUPTED did not end in the last run: it and the modules after it compile again"
+compile_lab_module(){
+  local module="$1"
+  printf 'LEAN %s %s%s\n' "$module" "$(date -u)" "${2:-}"
+  printf '%s\n' "$module" > "$BUILD/lab-compiling.txt"
+  lean -R "$LAB" -o "$BUILD/olean/$module.olean" -c "$BUILD/ir/$module.c" "$LAB/$module.lean"
+  rm -f "$BUILD/lab-compiling.txt"
+}
 LAB_SKIPPED=0
 for module in "${LAB_MODULES[@]}"; do
-  if [ "$LAB_SKIP" = 1 ] && [ "$LAB_REBUILD" = 0 ] && lab_module_current "$module"; then
+  if [ "$LAB_SKIP" = 1 ] && [ "$LAB_REBUILD" = 0 ] && [ "$module" != WebBuild ] && lab_module_current "$module"; then
     LAB_NEWEST="$BUILD/olean/$module.olean"
     LAB_SKIPPED=$((LAB_SKIPPED + 1))
     continue
   fi
   [ "$LAB_SKIP" = 1 ] && [ "$LAB_REBUILD" = 0 ] && printf 'LAB_SKIP: %s modules before %s were not compiled again\n' "$LAB_SKIPPED" "$module"
   LAB_REBUILD=1
-  printf 'LEAN %s %s\n' "$module" "$(date -u)"
-  printf '%s\n' "$module" > "$BUILD/lab-compiling.txt"
-  lean -R "$LAB" -o "$BUILD/olean/$module.olean" -c "$BUILD/ir/$module.c" "$LAB/$module.lean"
-  rm -f "$BUILD/lab-compiling.txt"
+  compile_lab_module "$module"
 done
-# Every lab module is now compiled against this formal tree (or was, and was not out of date).
-[ "$FORMAL_FP" = none ] || printf '%s\n' "$FORMAL_FP" > "$BUILD/formal-fingerprint.txt"
 # Lean hygiene ratchet (issue 390; docs/designissues/2026-11-11-lean-hygiene-ratchet.md).
 # LabHygiene.lean counts the unsafe, implemented_by, partial def, extern and opaque
 # declarations Lean recorded for these modules and the L4Factoidal modules they import;
 # its theorem lab_ratchet fails to compile when a count is above its baseline. It must
 # import every module above; its counts become the build record's hygiene field.
 # Not linked: no runtime code.
-rm -f "$BUILD/hygiene.json"
 for module in "${LAB_MODULES[@]}"; do
   grep -qx "import $module" "$LAB/LabHygiene.lean" 2>/dev/null || { echo "LabHygiene.lean does not import $module: the hygiene ratchet would not see it; build refused" >&2; exit 1; }
 done
@@ -210,23 +319,25 @@ if [ "$MODE" = --native ]; then
 else
   lean -R "$LAB" "$LAB/LabHygiene.lean" | tee "$BUILD/hygiene.log"
 fi
-sed -n 's/^HYGIENE_JSON //p' "$BUILD/hygiene.log" > "$BUILD/hygiene.json"
-[ -s "$BUILD/hygiene.json" ] || { echo 'LabHygiene.lean printed no HYGIENE_JSON line; build refused' >&2; exit 1; }
-# The ratchet's counts into the engine's build facts, then WebBuild and the modules after it again.
-python3 - "$BUILD/hygiene.json" >> "$BUILD/engine-build.txt" <<'PY'
-import json,sys
-counts=json.load(open(sys.argv[1]))
-for part,key in (("lab","hygieneLab"),("formal","hygieneFormal")):
-    c=counts[part]
-    print(f"{key}={c['modules']} modules: {c['unsafe']} unsafe, {c['implemented_by']} implemented_by, {c['partial_def']} partial def, {c['extern']} extern, {c['opaque']} opaque")
-PY
-AFTER=0
-for module in "${LAB_MODULES[@]}"; do
-  [ "$module" = WebBuild ] && AFTER=1
-  [ "$AFTER" = 1 ] || continue
-  printf 'LEAN %s %s (with hygiene counts)\n' "$module" "$(date -u)"
-  lean -R "$LAB" -o "$BUILD/olean/$module.olean" -c "$BUILD/ir/$module.c" "$LAB/$module.lean"
-done
+sed -n 's/^HYGIENE_JSON //p' "$BUILD/hygiene.log" > "$HYGIENE_JSON.tmp"
+[ -s "$HYGIENE_JSON.tmp" ] || { echo 'LabHygiene.lean printed no HYGIENE_JSON line; build refused' >&2; exit 1; }
+FRESH_COUNTS=$(format_hygiene_counts "$HYGIENE_JSON.tmp") || { echo 'LabHygiene.lean printed invalid HYGIENE_JSON; build refused' >&2; exit 1; }
+write_engine_build "$FRESH_COUNTS" > "$ENGINE_BUILD.tmp"
+if cmp -s "$ENGINE_BUILD" "$ENGINE_BUILD.tmp"; then
+  rm -f "$ENGINE_BUILD.tmp"
+  echo 'Fresh hygiene counts match the build record; no second Lean pass needed'
+else
+  mv "$ENGINE_BUILD.tmp" "$ENGINE_BUILD"
+  AFTER=0
+  for module in "${LAB_MODULES[@]}"; do
+    [ "$module" = WebBuild ] && AFTER=1
+    [ "$AFTER" = 1 ] || continue
+    compile_lab_module "$module" ' (with hygiene counts)'
+  done
+fi
+mv "$HYGIENE_JSON.tmp" "$HYGIENE_JSON"
+# Every lab module is now compiled against this formal tree and the final build record.
+[ "$FORMAL_FP" = none ] || printf '%s\n' "$FORMAL_FP" > "$BUILD/formal-fingerprint.txt"
 # Test files: each is compiled with no output, so its #guard and #print axioms lines run in the
 # interpreter. One TEST line each, so the build log names the work (these steps took about 310 s
 # with no line of their own; issue 1390). IncrementalProofs: incremental equals full (issue 513),
@@ -298,7 +409,11 @@ EXTRA_LIST="$BUILD/native-extra-c-files.txt"
 for module in "${NATIVE_HTTP_MODULES[@]}"; do printf 'lean\t%s\n' "$PROJECT/.lake/build/ir/${module//.//}.c" >> "$EXTRA_LIST"; done
 for source in "${HACL_SOURCES[@]}"; do printf 'hand\t%s\t-I\t%s\n' "$source" "$HACL/include" >> "$EXTRA_LIST"; done
 printf 'hand\t%s\n' "$LAB/web_http1_shim.c" "$LAB/web_render_shim.c" >> "$EXTRA_LIST"
-if [ "$MODE" = --source-only ]; then echo 'WEB_RENDER_SOURCE_RC=0'; exit 0; fi
+if [ "$MODE" = --source-only ]; then
+  publish_lake_targets
+  echo 'WEB_RENDER_SOURCE_RC=0'
+  exit 0
+fi
 TOOLCHAIN=$(lean --print-prefix)
 # Public C entry points of web_render_shim.c, with the linker's leading underscores.
 SHIM_EXPORTS=(
@@ -508,10 +623,7 @@ if [ "$MODE" = --native ]; then
   echo "SELF_CONTAINED $(basename "$LIBRARY"): NEEDED $NEEDED"
   native_http1_test "$LIBRARY"
   echo "WEB_RENDER_LIBRARY=$LIBRARY"
-  LIBRARY=""
-  fi
-  # The desktop app is macOS only, so other hosts make no library.
-  if [ -n "$LIBRARY" ]; then
+  elif [ "$(uname -s)" = Darwin ]; then
   "${CC:-cc}" -O3 -DNDEBUG -I "$TOOLCHAIN/include" -c "$LAB/web_render_shim.c" -o "$BUILD/obj-native/web_render_shim.o"
   # Static Lean runtime from the same toolchain: the library needs no Lean at run time.
   "${CC:-cc}" -O2 ${LTO_LINK[@]+"${LTO_LINK[@]}"} -o "$LIBRARY" "${LIBRARY_OBJECTS[@]}" "$BUILD/obj-native/web_render_shim.o" \
@@ -608,6 +720,7 @@ elif [ "$MODE" = --wasm ]; then
   python3 "$ROOT/tools/binary-budget.py" check "web-render.wasm=$BUILD/engines/web-render.wasm"
 fi
 python3 "$LAB/web-render/write-witness.py" "$MODE"
+publish_lake_targets
 if [ "$LAB_TESTS" = 1 ]; then
   printf 'WEB_RENDER_BUILD_RC=0 %s\n' "$(date -u)"
 else

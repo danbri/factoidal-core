@@ -98,16 +98,26 @@ private def inspected := (WebDocument.inspect urlDOM "https://example.test/a/pag
 #guard match inspected.field? "scripts" with
   | some (.array [script]) => script.field? "url" == some (.string "https://example.test/a/assets/scripts/app.js")
   | _ => false
+#guard inspected.field? "startupScripts" == some (.number "1")
+
+private def startupScriptsOf (html : String) (request : JSON.Json := json []) : Option JSON.Json :=
+  (WebDocument.inspect (DOM.parseHtmlDocument html) "https://example.test/" request).toOption.bind
+    (·.field? "startupScripts")
+
+#guard startupScriptsOf "<p>Static document</p>" == some (.number "0")
+#guard startupScriptsOf "<script type=application/json>{}</script>" == some (.number "0")
 
 -- A page whose only script is an event handler content attribute says so (`handlers`).
 #guard WebDocument.hasHandlerAttributes (DOM.parseHtmlDocument "<body onload='f()'><p>A</p>")
 #guard !WebDocument.hasHandlerAttributes (DOM.parseHtmlDocument "<body one-x=1 on=1><p>A</p>")
 #guard inspected.field? "handlers" == some (.bool false)
-#guard ((WebDocument.inspect (DOM.parseHtmlDocument "<body onload='f()'>") "https://example.test/").toOption.bind
-  (·.field? "handlers")) == some (.bool true)
+#guard match WebDocument.inspect (DOM.parseHtmlDocument "<body onload='f()'>") "https://example.test/" with
+  | .ok value => value.field? "handlers" == some (.bool true) &&
+      value.field? "startupScripts" == some (.number "1")
+  | .error _ => false
 
 -- The scripting snapshot is the authoritative MIME classifier. Legacy classic
--- types survive inspection; data blocks remain inert; padded modules refuse.
+-- types survive inspection and data blocks remain inert.
 private def ecmaInspection := WebDocument.inspect
   (DOM.parseHtmlDocument "<script type=' text/ecmascript '>classic()</script><script type='application/json'>{}</script>")
   "https://example.test/"
@@ -120,8 +130,17 @@ private def ecmaInspection := WebDocument.inspect
 -- A module script is the script session's to fetch and run (`LeanJSModules`): the page is
 -- accepted, and the host is given no script for it.
 #guard match WebDocument.inspect (DOM.parseHtmlDocument "<script type=' module '>export{}</script>") "https://example.test/" with
-  | .ok value => value.field? "scripts" == some (.array []) && value.field? "modules" == some (.number "1")
+  | .ok value => value.field? "scripts" == some (.array []) && value.field? "modules" == some (.number "1") &&
+      value.field? "startupScripts" == some (.number "1")
   | .error _ => false
+
+private def mixedScriptHTML :=
+  "<body onload='f()' onresize='g()'><script>const a=1</script><script src='b.js'></script>" ++
+  "<script type=module>export{}</script><script type=application/json>{}</script>"
+#guard startupScriptsOf mixedScriptHTML == some (.number "4")
+#guard startupScriptsOf mixedScriptHTML
+  (json [("scripting",.bool false),("scriptDisposition",.string "skipped")]) == some (.number "0")
+
 -- With scripting off there is no module to start a session for (issue 1161)
 #guard (((WebDocument.inspect (DOM.parseHtmlDocument "<p>x</p>") "https://example.test/").toOption.bind
   (·.field? "modules")) == some (.number "0"))
