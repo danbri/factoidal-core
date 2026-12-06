@@ -1,0 +1,94 @@
+name: G1 projective normalisation refinement
+on:
+  pull_request:
+    paths:
+      - 'formal/lean4/ethereum-consensus/G1PublicKey.lean'
+      - 'formal/lean4/ethereum-consensus/scripts/g1-order-decoder-theorems.lean.txt'
+      - 'formal/lean4/ethereum-consensus/scripts/check-g1-order-decoder.mjs'
+      - 'formal/lean4/ethereum-consensus/scripts/g1-projective-canonicality.lean.txt'
+      - 'formal/lean4/ethereum-consensus/scripts/check-g1-projective-canonicality.mjs'
+      - 'formal/lean4/ethereum-consensus/scripts/g1-mixed-branch-theorems.lean.txt'
+      - 'formal/lean4/ethereum-consensus/scripts/check-g1-mixed-branch.mjs'
+      - 'formal/lean4/ethereum-consensus/scripts/g1-finite-branch-theorems.lean.txt'
+      - 'formal/lean4/ethereum-consensus/scripts/check-g1-finite-branch.mjs'
+      - 'formal/lean4/ethereum-consensus/scripts/g1-powloop-theorems.lean.txt'
+      - 'formal/lean4/ethereum-consensus/scripts/check-g1-powloop.mjs'
+      - 'formal/lean4/ethereum-consensus/scripts/g1-normalise-theorems.lean.txt'
+      - 'formal/lean4/ethereum-consensus/scripts/check-g1-normalise.mjs'
+      - '.github/workflows/ethereum-bls-g1-normalise.yml'
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: formal/lean4/ethereum-consensus
+    env:
+      LEAN_NUM_THREADS: '2'
+      LEAN_STACK_SIZE_KB: '65536'
+      LAKE_ARTIFACT_CACHE: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formal/lean4/ethereum-consensus
+          build: false
+          axiom-audit: false
+          test: false
+          use-github-cache: false
+          use-mathlib-cache: false
+      - name: Check independent scalar model and actual private loop theorem
+        run: |
+          set -euo pipefail
+          ulimit -v 8388608
+          ulimit -c 0
+          git rev-parse HEAD HEAD^{tree}
+          lean --version
+          test "$(git hash-object G1PublicKey.lean)" = a6322101021b55d13930e0b5771ebe226c3b735e
+          node scripts/check-g1-order-decoder.mjs
+          node scripts/check-g1-projective-canonicality.mjs
+          node scripts/check-g1-mixed-branch.mjs
+          node scripts/check-g1-finite-branch.mjs
+          node scripts/check-g1-powloop.mjs
+          node scripts/check-g1-normalise.mjs
+          d="$RUNNER_TEMP/g1-normalise"
+          mkdir -p "$d"
+          cat G1PublicKey.lean > "$d/G1PublicKey.lean"
+          printf '\n' >> "$d/G1PublicKey.lean"
+          cat scripts/g1-order-decoder-theorems.lean.txt >> "$d/G1PublicKey.lean"
+          printf '\n' >> "$d/G1PublicKey.lean"
+          cat scripts/g1-projective-canonicality.lean.txt >> "$d/G1PublicKey.lean"
+          printf '\n' >> "$d/G1PublicKey.lean"
+          cat scripts/g1-mixed-branch-theorems.lean.txt >> "$d/G1PublicKey.lean"
+          printf '\n' >> "$d/G1PublicKey.lean"
+          cat scripts/g1-finite-branch-theorems.lean.txt >> "$d/G1PublicKey.lean"
+          printf '\n' >> "$d/G1PublicKey.lean"
+          cat scripts/g1-powloop-theorems.lean.txt >> "$d/G1PublicKey.lean"
+          printf '\n' >> "$d/G1PublicKey.lean"
+          cat scripts/g1-normalise-theorems.lean.txt >> "$d/G1PublicKey.lean"
+          sha256sum G1PublicKey.lean "$d/G1PublicKey.lean"
+          lean --root="$d" -o "$d/G1PublicKey.olean" "$d/G1PublicKey.lean" 2>&1 | tee "$d/axioms.log"
+          python3 - "$d/axioms.log" <<'PY'
+          import re,sys,pathlib
+          s=pathlib.Path(sys.argv[1]).read_text()
+          rows=re.findall(r"'EthereumConsensus\.BLS\.(\w+)' (?:depends on axioms:\s*\[([^]]*)\]|does not depend on any axioms)",s)
+          assert len(rows)==48 and len({n for n,_ in rows})==48
+          assert {"orderLoop_refines_suffix","scalarSuffix_order","orderLoop_refines_order","subgroupCheck_model_iff","decodePublicKey_model_member","decodePublicKey_model_reject","aggregateBeaconPublicKeys_eq_small","aggregateBeaconPublicKeys_over_limit","aggregateBeaconPublicKeys_bad_first_large"} <= {n for n,_ in rows}
+          assert {"g1_one_lt_modulus","g1_mulF_lt","g1_subF_lt","g1_infinity_canonical","g1_double_canonical","g1_addMixed_canonical","g1_orderLoop_canonical","g1_orderLoop_zero_residue"} <= {n for n,_ in rows}
+          assert {"g1_mod_sub_zero","g1_subF_zero_iff","g1_addMixed_equal_scaled","g1_addMixed_distinct_scaled_y"} <= {n for n,_ in rows}
+          assert {"g1_double_z_generic","g1_addMixed_z_generic","g1_double_z_nonzero","g1_addMixed_z_nonzero"} <= {n for n,_ in rows}
+          assert {"g1_powLoop_refines","g1_powLoop_recovery","g1_powLoop_inverse"} <= {n for n,_ in rows}
+          assert {"g1_mulF_assoc","g1_mulF_comm","g1_mulF_pair","g1_inverse_of_fermat","g1_normalise_cross"} <= {n for n,_ in rows}
+          for n,a in rows:
+              assert set(filter(None,(x.strip() for x in a.split(",")))) <= {"propext","Quot.sound","Classical.choice"},n
+          print("48 actual axiom reports, including 5 normalisation statements")
+          PY
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: g1-normalise-axioms
+          path: ${{ runner.temp }}/g1-normalise/axioms.log
+          if-no-files-found: error
