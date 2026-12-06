@@ -7,6 +7,9 @@ on:
       - 'labs/demos/foafnaut/formal-fingerprint.py'
       - 'tools/test_web_render_build_record.sh'
       - 'tools/test_lab_skip_rule.sh'
+      - 'tools/binary-budget.py'
+      - 'tools/binary-budget.json'
+      - 'tools/hacl-cc.sh'
       - '.github/workflows/check-lean-build-tools.yml'
   push:
     branches: [main]
@@ -15,6 +18,9 @@ on:
       - 'labs/demos/foafnaut/formal-fingerprint.py'
       - 'tools/test_web_render_build_record.sh'
       - 'tools/test_lab_skip_rule.sh'
+      - 'tools/binary-budget.py'
+      - 'tools/binary-budget.json'
+      - 'tools/hacl-cc.sh'
       - '.github/workflows/check-lean-build-tools.yml'
   workflow_dispatch: {}
 

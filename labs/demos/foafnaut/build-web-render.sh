@@ -538,10 +538,7 @@ if [ "$MODE" = --native ]; then
   echo "SELF_CONTAINED $(basename "$LIBRARY"): NEEDED $NEEDED"
   native_http1_test "$LIBRARY"
   echo "WEB_RENDER_LIBRARY=$LIBRARY"
-  LIBRARY=""
-  fi
-  # The desktop app is macOS only, so other hosts make no library.
-  if [ -n "$LIBRARY" ]; then
+  elif [ "$(uname -s)" = Darwin ]; then
   "${CC:-cc}" -O3 -DNDEBUG -I "$TOOLCHAIN/include" -c "$LAB/web_render_shim.c" -o "$BUILD/obj-native/web_render_shim.o"
   # Static Lean runtime from the same toolchain: the library needs no Lean at run time.
   "${CC:-cc}" -O2 ${LTO_LINK[@]+"${LTO_LINK[@]}"} -o "$LIBRARY" "${LIBRARY_OBJECTS[@]}" "$BUILD/obj-native/web_render_shim.o" \

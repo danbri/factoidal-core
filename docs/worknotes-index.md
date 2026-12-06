@@ -15,7 +15,7 @@ worknote, kept as the record of a decision or a measurement),
 
 | Date | Note | Commit | Status |
 | --- | --- | --- | --- |
-| 2026-12-06 | [Native startup and incremental builds](20261206-native-startup-and-incremental-builds.md) | this commit | current — Lean-owned inspection count, fresh hygiene with fewer repeated compiles, Lake research and native release continuation |
+| 2026-12-06 | [Native startup and incremental builds](20261206-native-startup-and-incremental-builds.md) | this commit | current — Lean-owned inspection count, measured Lake reuse, Linux binary gate, 87 runtime checks and [validation receipt](20261206-native-startup-validation.json) |
 | 2026-12-05 | [Native UI reconciliation design](designissues/2026-12-05-native-ui-reconciliation.md) | 937d36eca18b | current — common Lean/Rust browser, historical Deno UX and platform acceptance order |
 | 2026-12-05 | [Common native browser core](20261205-native-browser-core.md) | 73f4e931e7b1 | current — shared controller, renderer, input, resource and frame contracts with exact-source build evidence |
 | 2026-12-05 | [First-frame input](20261205-native-first-frame-input.md) | 73f4e931e7b1 | current — Lean admission and retained original events; installed replay remains separate |

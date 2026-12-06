@@ -46,8 +46,12 @@ SH
 cat > "$T/bin/lean" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
-# Native mode has finished the phase under test when it asks for the C toolchain.
-[ "$1" != --print-prefix ] || exit 73
+if [ "$1" = --print-prefix ]; then
+  # Stop after the Lean phase unless the test supplies a library for the link.
+  [ -n "${FIXTURE_LIBRARY:-}" ] || exit 73
+  printf '%s\n' "$BUILD/fixture-toolchain"
+  exit 0
+fi
 module=$(basename "${@: -1}" .lean)
 printf '%s\n' "$module" >> "$TRACE"
 [ "$module" != "${FAIL_MODULE:-}" ] || exit 75
@@ -196,3 +200,50 @@ calls WebHttp1Hygiene 1
 late_compiles 1
 field "$BUILD/hygiene-http1.log" "HYGIENE_JSON $COUNTS3"
 echo 'PASS native HTTP hygiene runs on the warm path'
+
+if [ "$(uname -s)" = Linux ]; then
+  # Keep the real ELF readers and budget checker. Stand in for engine objects and
+  # the linker, using the system C compiler to make two small, real libraries.
+  mkdir -p "$FIXTURE/tools" "$LAB/web-render"
+  cp "$ROOT/tools/"{binary-budget.py,binary-budget.json,hacl-cc.sh} "$FIXTURE/tools/"
+  printf 'void l4_audio_sink_open(void) {}\n' > "$T/clean.c"
+  printf 'void initialize_Lean_Elab_BudgetFixture(void) {}\n' > "$T/forbidden.c"
+  cc -c "$T/clean.c" -o "$T/audio.o"
+  cc -shared -fPIC "$T/clean.c" -o "$T/clean.so"
+  cc -shared -fPIC "$T/clean.c" "$T/forbidden.c" -o "$T/forbidden.so"
+  cat > "$T/bin/leanc" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+while [ "$1" != -o ]; do shift; done
+output=$2
+case "$output" in
+  */hacl_audio_sink.o) cp "$FIXTURE_AUDIO" "$output" ;;
+  *.o) touch "$output" ;;
+  *.so) cp "$FIXTURE_LIBRARY" "$output" ;;
+  *) printf '#!/bin/sh\nexit 0\n' > "$output"; chmod +x "$output" ;;
+esac
+SH
+  printf '#!/bin/sh\nexit 0\n' > "$T/bin/node"
+  printf '#!/bin/sh\necho fixture-runtime.a\n' > "$LAB/build-leanrt-no-gmp.sh"
+  printf 'print("FIXTURE_WITNESS_WRITTEN")\n' > "$LAB/web-render/write-witness.py"
+  chmod +x "$T/bin/leanc" "$T/bin/node" "$LAB/build-leanrt-no-gmp.sh"
+  export CC="$T/bin/leanc" L4_HACL_CC="$T/bin/leanc" FIXTURE_AUDIO="$T/audio.o"
+
+  status=0
+  (
+    FIXTURE_LIBRARY="$T/clean.so" run_build native-budget-clean 2026-12-06T10:00:08Z --native 0 1
+    cmp -s "$T/clean.so" "$BUILD/engines/libweb-render.so" || fail 'wrong library linked'
+    bytes=$(stat -c '%s' "$BUILD/engines/libweb-render.so")
+    grep -Eq "^(note|ok) libweb-render\.so: measured_bytes=$bytes " "$T/build.log" || fail 'missing real binary budget receipt'
+    field "$T/build.log" FIXTURE_WITNESS_WRITTEN
+    echo 'PASS Linux binary budget scans and measures the linked library'
+  ) || status=1
+  (
+    FIXTURE_LIBRARY="$T/forbidden.so" run_build native-budget-forbidden 2026-12-06T10:00:09Z --native 1 1
+    cmp -s "$T/forbidden.so" "$BUILD/engines/libweb-render.so" || fail 'wrong library linked'
+    grep -Eq '^FAIL libweb-render\.so: links 1 modules .*initialize_Lean_Elab_BudgetFixture' "$T/build.log" || fail 'missing compiler-symbol rejection'
+    if grep -qxF FIXTURE_WITNESS_WRITTEN "$T/build.log"; then fail 'published a witness for the rejected library'; fi
+    echo 'PASS Linux binary budget refuses the library with a compiler symbol'
+  ) || status=1
+  [ "$status" = 0 ]
+fi
