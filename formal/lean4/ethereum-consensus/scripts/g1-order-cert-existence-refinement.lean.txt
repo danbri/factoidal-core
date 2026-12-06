@@ -1,0 +1,45 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: mathematical consequence. Says: any nonempty bounded set of
+positive residue-one exponents contains a least one.
+Does not say: such an exponent exists for arbitrary bases. -/
+theorem g1_order_cert_period_exists (a d b : Nat) :
+    (∃ e : Nat, 0 < e ∧ e ≤ b ∧ a^e % d = 1) →
+    ∃ m : Nat, 0 < m ∧ m ≤ b ∧ a^m % d = 1 ∧
+      (∀ j : Nat, 0 < j → j < m → a^j % d ≠ 1) := by
+  classical
+  induction b with
+  | zero =>
+    intro h
+    obtain ⟨e, hp, hb, _⟩ := h
+    omega
+  | succ b ih =>
+    intro h
+    by_cases hs : ∃ e : Nat, 0 < e ∧ e ≤ b ∧ a^e % d = 1
+    · obtain ⟨m, hp, hb, hr, hm⟩ := ih hs
+      exact ⟨m, hp, by omega, hr, hm⟩
+    · obtain ⟨e, hp, hb, hr⟩ := h
+      refine ⟨e, hp, hb, hr, ?_⟩
+      intro j hj hje hjr
+      exact hs ⟨j, hj, by omega, hjr⟩
+
+/-- Kind: executable refinement. Says: an actual accepted certificate
+witness supplies a least positive period modulo every nontrivial divisor,
+with full-exponent divisibility and reduced-exponent nondivisibility.
+Does not say: this period divides d-1, or n is prime. -/
+theorem g1_order_cert_witness_period_exists (n q a d : Nat)
+    (hn : 1 < n) (hb : n < 2^255) (hd : d ∣ n) (hd2 : 1 < d)
+    (hw : orderCertWitness n q a = true) :
+    ∃ m : Nat, 0 < m ∧ m ≤ n-1 ∧ a^m % d = 1 ∧
+      (∀ j : Nat, 0 < j → j < m → a^j % d ≠ 1) ∧
+      m ∣ n-1 ∧ ¬ m ∣ (n-1)/q := by
+  obtain ⟨hfull, _⟩ := g1_order_cert_witness_divisor n q a d hn hb hd hd2 hw
+  obtain ⟨m, hp, hm, hr, hmin⟩ :=
+    g1_order_cert_period_exists a d (n-1) ⟨n-1, by omega, Nat.le_refl _, hfull⟩
+  obtain ⟨hdiv, hnot⟩ :=
+    g1_order_cert_witness_period n q a d m hn hb hd hd2 hw hp hr hmin
+  exact ⟨m, hp, hm, hr, hmin, hdiv, hnot⟩
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_period_exists
+#print axioms EthereumConsensus.BLS.g1_order_cert_witness_period_exists
+end EthereumConsensus.BLS
