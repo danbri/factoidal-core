@@ -1,0 +1,55 @@
+-- Development-only text appended to the exact private G1 arithmetic.
+namespace EthereumConsensus.BLS
+
+/-- Kind: arithmetic. Says: subtraction in canonical residues detects equality
+for any positive modulus. Does not say: the modulus is prime. -/
+theorem g1_mod_sub_zero (a b m : Nat) (ha : a < m) (hb : b < m) :
+    (a + m - b % m) % m = 0 ↔ a = b := by
+  rw [Nat.mod_eq_of_lt hb]
+  by_cases h : b ≤ a
+  · have he : a + m - b = (a-b)+m := by omega
+    rw [he, Nat.add_mod]
+    simp only [Nat.mod_self, Nat.add_zero, Nat.mod_mod]
+    rw [Nat.mod_eq_of_lt (show a-b < m by omega)]
+    omega
+  · have he : a + m - b < m := by omega
+    rw [Nat.mod_eq_of_lt he]
+    omega
+
+/-- Kind: arithmetic refinement. Says: the actual field subtraction detects
+canonical-coordinate equality. Does not say: field multiplication is invertible. -/
+theorem g1_subF_zero_iff (a b : Nat) (ha : a < modulus) (hb : b < modulus) :
+    subF a b = 0 ↔ a = b :=
+  g1_mod_sub_zero a b modulus ha hb
+
+/-- Kind: executable branch refinement. Says: equality of both scaled affine
+coordinates selects the actual doubling branch. Does not say: doubling refines
+the group law, or that the input triples are on the curve. -/
+theorem g1_addMixed_equal_scaled (p : Projective) (q : AffinePoint)
+    (hp : canonicalProjective p) (hz : p.z ≠ 0)
+    (hx : mulF q.x (sq p.z) = p.x)
+    (hy : mulF q.y (mulF (sq p.z) p.z) = p.y) :
+    addMixed p q = double p := by
+  have hh := (g1_subF_zero_iff _ _ (g1_mulF_lt _ _) hp.1).mpr hx
+  have hr := (g1_subF_zero_iff _ _ (g1_mulF_lt _ _) hp.2.1).mpr hy
+  simp only [addMixed, if_neg hz, if_pos hh, if_pos hr]
+
+/-- Kind: executable branch refinement. Says: matching scaled X and different
+scaled Y select the actual internal infinity sentinel. Does not say: those
+coordinates represent opposite curve points without the curve and field laws. -/
+theorem g1_addMixed_distinct_scaled_y (p : Projective) (q : AffinePoint)
+    (hp : canonicalProjective p) (hz : p.z ≠ 0)
+    (hx : mulF q.x (sq p.z) = p.x)
+    (hy : mulF q.y (mulF (sq p.z) p.z) ≠ p.y) :
+    addMixed p q = infinity := by
+  have hh := (g1_subF_zero_iff _ _ (g1_mulF_lt _ _) hp.1).mpr hx
+  have hr : subF (mulF q.y (mulF (sq p.z) p.z)) p.y ≠ 0 :=
+    fun h => hy ((g1_subF_zero_iff _ _ (g1_mulF_lt _ _) hp.2.1).mp h)
+  simp only [addMixed, if_neg hz, if_pos hh, if_neg hr]
+
+#print axioms EthereumConsensus.BLS.g1_mod_sub_zero
+#print axioms EthereumConsensus.BLS.g1_subF_zero_iff
+#print axioms EthereumConsensus.BLS.g1_addMixed_equal_scaled
+#print axioms EthereumConsensus.BLS.g1_addMixed_distinct_scaled_y
+
+end EthereumConsensus.BLS
