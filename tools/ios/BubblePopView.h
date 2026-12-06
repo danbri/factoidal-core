@@ -12,4 +12,9 @@
 /// about:blank. Set it before the view enters a window. The first frame captures the URL for
 /// this document and any session that starts later.
 @property(nonatomic, copy) NSString *documentURL;
+/// The engine draws the browser chrome above the page, as on the desktop host: address bar,
+/// back, forward and reload (issue 1473). The address field takes text from the software
+/// keyboard. The engine decides every action; a navigation loads a built-in page or the bundled
+/// document again (no network yet). Set it before the view enters a window. Default NO.
+@property(nonatomic) BOOL browserChrome;
 @end

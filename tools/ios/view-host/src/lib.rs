@@ -14,6 +14,8 @@ use bubblepop_native_renderer::{gpu, layers};
 
 mod document_runtime;
 use document_runtime::{DocumentRuntime, LinkFrame, PresentedLinks, TouchInput, validate_turn};
+mod browser_host;
+use browser_host::{BrowserView, Navigated};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -111,6 +113,12 @@ struct ViewHost {
     composite_errors: u64,
     /// The WebDriver endpoint of the test app (`bpk_view_webdriver_start`), when it runs.
     webdriver: Option<WebDriverEndpoint>,
+    /// The engine draws the browser chrome (`bpk_view_set_browser`; issue 1473).
+    browser_enabled: bool,
+    /// The shared browser controller, opened at the first document start in browser mode.
+    browser: Option<BrowserView>,
+    /// The document that a navigation committed, until the app takes it (`bpk_view_document`).
+    next_document: Option<(String, String)>,
 }
 
 /// The device state that the app gives for `layerLimits` (record 8.6 of the layers record).
@@ -207,6 +215,9 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         fallback_reasons: std::collections::BTreeMap::new(),
         composite_errors: 0,
         webdriver: None,
+        browser_enabled: false,
+        browser: None,
+        next_document: None,
     }))
 }
 
@@ -288,6 +299,9 @@ unsafe fn render_frame(
     let html = unsafe { required_text(html)? };
     let raw_request = unsafe { required_text(request)? };
     let mut request = view.runtime.frame_request(serde_json::from_slice(raw_request.to_bytes())?, &view.presented_links)?;
+    if let Some(browser) = view.browser.as_mut() {
+        browser.frame_fields(&mut request, device_scale);
+    }
     if view.gpu.is_none() {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let surface = unsafe {
@@ -315,6 +329,9 @@ unsafe fn render_frame(
             view.plain_redraws += 1;
             let first_engine_ms = view.timing[0];
             let mut plain = view.runtime.frame_request(serde_json::from_slice(raw_request.to_bytes())?, &view.presented_links)?;
+            if let Some(browser) = view.browser.as_mut() {
+                browser.frame_fields(&mut plain, device_scale);
+            }
             facts.augment(&mut plain, RequestKind::Plain, None)?;
             let sent = CString::new(serde_json::to_vec(&plain)?)?;
             let result = match call_and_draw(view, html, &sent, [width, height], device_scale, unsafe { animating.as_mut() })? {
@@ -372,6 +389,7 @@ fn call_and_draw(
         if let Some(out) = animating {
             *out = u8::from(header["nativeAnimation"].as_bool().unwrap_or(false));
         }
+        let scroll = header["scrollPosition"].as_u64();
         view.next_zoom_unit = header["nextZoomUnit"].as_u64()
             .and_then(|unit| u32::try_from(unit).ok()).unwrap_or(0);
         view.frame_class = match &header["frameClass"] {
@@ -404,6 +422,12 @@ fn call_and_draw(
                 let outcome = frame.outcome;
                 let shown = view.presented_links.shown();
                 view.presented_links.observe(link_frame, outcome.submitted(), outcome.satisfied());
+                if let Some(browser) = view.browser.as_mut() {
+                    // The desktop host's order: the scroll position of every frame, the link
+                    // frame and size of a frame that is on the screen.
+                    browser.frame_done(link_frame.token, scroll, size,
+                        outcome.submitted() || (outcome.satisfied() && shown));
+                }
                 Ok(Drawn::Code(match outcome {
                     gpu::CompositeOutcome::Presented => FRAME_PRESENTED,
                     gpu::CompositeOutcome::Same if shown => FRAME_SAME,
@@ -637,6 +661,16 @@ fn runtime_viewport(width: u32, height: u32, zoom: u32) -> RuntimeViewport {
     RuntimeViewport { size: [width, height], zoom_unit: Some(zoom), text_scale_percent: None }
 }
 
+/// The viewport of the page's runtime: the view size, less the engine chrome (`shellInfo`) in
+/// browser mode. Script starts, turns and touches use it; frames use the whole view.
+fn page_viewport(view: &mut ViewHost, width: u32, height: u32, zoom: u32) -> Result<RuntimeViewport> {
+    let size = match view.browser.as_mut() {
+        Some(browser) => browser.page_size(&mut view.session, [width, height])?,
+        None => [width, height],
+    };
+    Ok(runtime_viewport(size[0], size[1], zoom))
+}
+
 fn runtime_answer<T: serde::Serialize>(operation: impl FnOnce() -> Result<Option<T>>) -> *mut c_char {
     let answer = match catch_unwind(AssertUnwindSafe(operation)) {
         Ok(Ok(None)) => return std::ptr::null_mut(),
@@ -664,15 +698,28 @@ unsafe extern "C" fn bpk_view_document_start(
     runtime_answer(|| {
         let source = unsafe { required_text(html)? }.to_str()?;
         let url = if url.is_null() { "" } else { unsafe { required_text(url)? }.to_str()? };
+        if view.browser_enabled && view.browser.is_none() {
+            // The bundled document is the first one; its URL loads it again (history, reload).
+            let bundled = if url.is_empty() { "about:blank" } else { url };
+            let scale = zoom.saturating_add(50) / 100;
+            view.browser = Some(BrowserView::open(&mut view.session, bundled, source, scale)?);
+        }
+        let viewport = page_viewport(view, width, height, zoom)?;
         view.runtime.load(&mut view.session, source, url, permit_audio != 0,
-            instructions_per_ms, runtime_viewport(width, height, zoom))
+            instructions_per_ms, viewport)
     })
 }
 
 /// Check scalar viewport facts before the caller obtains the document's UTF-8 text.
 #[unsafe(no_mangle)]
-extern "C" fn bpk_view_needs_runtime_resize(view: &ViewHost, width: u32, height: u32, zoom: u32) -> u8 {
-    u8::from(view.runtime.needs_resize(runtime_viewport(width, height, zoom)))
+extern "C" fn bpk_view_needs_runtime_resize(view: &mut ViewHost, width: u32, height: u32, zoom: u32) -> u8 {
+    match page_viewport(view, width, height, zoom) {
+        Ok(viewport) => u8::from(view.runtime.needs_resize(viewport)),
+        Err(error) => {
+            eprintln!("BubblePopView page viewport: {error}");
+            0
+        }
+    }
 }
 
 /// Ask Lean about CSS runtime needs at a new viewport of a loaded, sessionless document.
@@ -687,7 +734,8 @@ unsafe extern "C" fn bpk_view_resize_start(
 ) -> *mut c_char {
     runtime_answer(|| {
         let source = || Ok(unsafe { required_text(html)? }.to_str()?);
-        view.runtime.resize(&mut view.session, source, runtime_viewport(width, height, zoom), permit_audio != 0)
+        let viewport = page_viewport(view, width, height, zoom)?;
+        view.runtime.resize(&mut view.session, source, viewport, permit_audio != 0)
     })
 }
 
@@ -704,14 +752,145 @@ unsafe extern "C" fn bpk_view_touch(
     permit_audio: u8,
 ) -> *mut c_char {
     runtime_answer(|| {
+        let viewport = page_viewport(view, width, height, zoom)?;
+        // Below the engine chrome, the page's viewport starts at the chrome height.
+        let chrome_points = f64::from(height.saturating_sub(viewport.size[1])) * 100.0 / f64::from(zoom.max(1));
         let touch = if event.is_null() { None } else {
-            Some(serde_json::from_slice::<TouchInput>(unsafe { required_text(event)? }.to_bytes())?)
+            Some(serde_json::from_slice::<TouchInput>(unsafe { required_text(event)? }.to_bytes())?
+                .below_chrome(chrome_points))
         };
         let source = || Ok(unsafe { required_text(html)? }.to_str()?);
         let turns = view.runtime.admit(&mut view.session, source, touch, &view.presented_links,
-            runtime_viewport(width, height, zoom), permit_audio != 0)?;
+            viewport, permit_audio != 0)?;
         Ok((!turns.is_empty()).then_some(turns))
     })
+}
+
+/// Turns the engine-drawn browser chrome on (`on` not 0) or off: address bar, back, forward
+/// and reload, as on the desktop host (issue 1473, step 1). Call it before the first document
+/// start. Answers 1, or 0 when the browser is already open (no change).
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_browser(view: &mut ViewHost, on: u32) -> i32 {
+    if view.browser.is_some() {
+        return 0;
+    }
+    view.browser_enabled = on != 0;
+    1
+}
+
+/// The bits of the answer of `bpk_view_input`.
+const INPUT_CONSUMED: u32 = 1;
+const INPUT_ADDRESS_FOCUSED: u32 = 2;
+const INPUT_NAVIGATED: u32 = 4;
+const INPUT_REDRAW: u32 = 8;
+const INPUT_NAVIGATION_FAILED: u32 = 16;
+const INPUT_ERROR: u32 = 32;
+
+/// One UIKit input for the browser chrome and the page's links, before the page's own touch
+/// transport (`bpk_view_touch`). `kind`: 2 touch down, 3 move, 4 up, 14 cancel (`x`, `y` in
+/// UIKit points; the host gives the engine device pixels of the presented frame); 9 one typed
+/// code point in `key`; 16 a key down, `key` the USB HID usage (`UIKeyboardHIDUsage`) and
+/// `flags` the modifiers. The engine decides what the input does. A navigation that it starts
+/// is done in this call (no network in step 1): a built-in page or the bundled document loads
+/// in a new engine session; take it with `bpk_view_document`.
+/// Answers bits: 1 the chrome took the input (do not send it to the page), 2 the address field
+/// has the focus (show the keyboard), 4 a new document is ready, 8 draw again, 16 a navigation
+/// failed (the chrome shows it), 32 an error (written to standard error). 0 when the browser is
+/// not open.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_input(
+    view: &mut ViewHost,
+    kind: u32,
+    x: f64,
+    y: f64,
+    key: i32,
+    flags: u32,
+) -> u32 {
+    let outcome = catch_unwind(AssertUnwindSafe(|| browser_input(view, kind, x, y, key, flags)));
+    let focused = view.browser.as_ref().is_some_and(BrowserView::address_focused);
+    let focus = if focused { INPUT_ADDRESS_FOCUSED } else { 0 };
+    match outcome {
+        Ok(Ok(bits)) => bits | focus,
+        Ok(Err(error)) => {
+            eprintln!("{}", json!({"bubblepopBrowser":"error","error":error.to_string()}));
+            INPUT_ERROR | INPUT_REDRAW | focus
+        }
+        Err(_) => {
+            eprintln!("{}", json!({"bubblepopBrowser":"error","error":"browser input panicked"}));
+            INPUT_ERROR | focus
+        }
+    }
+}
+
+fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags: u32) -> Result<u32> {
+    use bubblepop_native_core::input::Event;
+    if view.browser.is_none() {
+        return Ok(0);
+    }
+    let event = match kind {
+        2 | 3 | 4 | 14 => {
+            if !(x.is_finite() && y.is_finite()) {
+                return Err("touch position is not finite".into());
+            }
+            // Device pixels of the frame on the screen, as the link frame and shellHit read them.
+            let scale = view.presented_links.scale().unwrap_or(1.0);
+            let pixel = |value: f64| (value * scale).round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
+            // One press: click count 1 in bits 8 to 15, primary button (bits 16 and 17 are 0).
+            let clicks = if matches!(kind, browser_host::TOUCH_DOWN | browser_host::TOUCH_UP) { 1 << 8 } else { 0 };
+            Event { kind, a: pixel(x), b: pixel(y), time: 0, flags: clicks }
+        }
+        browser_host::TEXT => Event { kind, a: key, b: 0, time: 0, flags: 0 },
+        browser_host::KEY => Event { kind, a: key, b: i32::try_from(flags & 15)?, time: 0, flags: 0 },
+        _ => return Err(format!("unknown browser input kind {kind}").into()),
+    };
+    let browser = view.browser.as_mut().ok_or("no browser")?;
+    let input = browser.input(&mut view.session, &event)?;
+    let mut bits = 0;
+    if input.consumed {
+        bits |= INPUT_CONSUMED;
+    }
+    if input.redraw {
+        bits |= INPUT_REDRAW;
+    }
+    if let Some(action) = input.unsupported {
+        eprintln!("{}", json!({"bubblepopBrowser":"notCarriedOut","action":action,
+            "issue":"https://github.com/danbri/factoidal-core/issues/1473"}));
+    }
+    let Some(destination) = input.destination else {
+        return Ok(bits);
+    };
+    let target = destination.url.clone();
+    match browser.navigate(&mut view.session, || SESSION_API.session(), destination)? {
+        Navigated::Loaded { session, url, source } => {
+            let old = std::mem::replace(&mut view.session, session);
+            view.runtime = DocumentRuntime::default();
+            view.presented_links = PresentedLinks::default();
+            eprintln!("{}", json!({"bubblepopBrowser":"committed","url":url}));
+            view.next_document = Some((url, source));
+            drop(old);
+            Ok(bits | INPUT_NAVIGATED | INPUT_REDRAW)
+        }
+        Navigated::Failed(reason) => {
+            eprintln!("{}", json!({"bubblepopBrowser":"failed","url":target,
+                "committed":browser.committed(),"reason":reason}));
+            Ok(bits | INPUT_NAVIGATION_FAILED | INPUT_REDRAW)
+        }
+        Navigated::Stale => Ok(bits | INPUT_REDRAW),
+    }
+}
+
+/// The document that the last navigation committed, as `{"url","source"}` (once; null when
+/// there is none). The app then starts it as a new document (`bpk_view_document_start`).
+/// Release the answer with `bpk_view_runtime_free`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_document(view: &mut ViewHost) -> *mut c_char {
+    runtime_answer(|| Ok(view.next_document.take().map(|(url, source)| json!({"url":url,"source":source}))))
+}
+
+/// 1 when the address field of the browser chrome has the focus, else 0.
+#[unsafe(no_mangle)]
+extern "C" fn bpk_view_address_focused(view: &ViewHost) -> u8 {
+    u8::from(view.browser.as_ref().is_some_and(BrowserView::address_focused))
 }
 
 /// Releases a JSON string made by Rust. Engine answers use web_render_free.
@@ -734,6 +913,7 @@ unsafe extern "C" fn bpk_view_script_presentation(
 ) -> *mut c_char {
     let Some(session) = view.runtime.session() else { return std::ptr::null_mut() };
     let run = || -> Result<*mut c_char> {
+        let [width, height] = page_viewport(view, width, height, zoom)?.size;
         let mut request = json!({
             "op":"scriptSession", "action":"presentation", "session":session,
             "ms":advance, "full":full != 0, "zoomUnit":zoom, "compositor":true,

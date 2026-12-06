@@ -35,11 +35,28 @@ extern char *bpk_view_query(ViewHost *, const char *, const char *, uint32_t, ui
 // Startup, resize and touch answers are Rust strings. Presentation and query answers belong to Lean.
 extern char *bpk_view_document_start(ViewHost *, const char *, const char *, uint32_t, uint32_t,
                                      uint32_t, uint32_t, uint8_t);
-extern uint8_t bpk_view_needs_runtime_resize(const ViewHost *, uint32_t, uint32_t, uint32_t);
+extern uint8_t bpk_view_needs_runtime_resize(ViewHost *, uint32_t, uint32_t, uint32_t);
 extern char *bpk_view_resize_start(ViewHost *, const char *, uint32_t, uint32_t, uint32_t, uint8_t);
 extern char *bpk_view_touch(ViewHost *, const char *, const char *, uint32_t, uint32_t, uint32_t, uint8_t);
 extern void bpk_view_runtime_free(void *);
 extern char *bpk_view_script_presentation(ViewHost *, uint64_t, uint8_t, uint32_t, uint32_t, uint32_t);
+// The engine-drawn browser chrome (issue 1473, step 1; view-host/src/lib.rs). bpk_view_input takes
+// a touch (kinds 2, 3, 4, 14; UIKit points), a typed code point (kind 9) or a key down (kind 16, USB
+// HID usage, modifiers in flags) and answers the kBrowser* bits. bpk_view_document answers the
+// committed document {"url","source"} once; release it with bpk_view_runtime_free.
+extern int32_t bpk_view_set_browser(ViewHost *, uint32_t);
+extern uint32_t bpk_view_input(ViewHost *, uint32_t kind, double x, double y, int32_t key, uint32_t flags);
+extern char *bpk_view_document(ViewHost *);
+extern uint8_t bpk_view_address_focused(const ViewHost *);
+static const uint32_t kBrowserConsumed = 1;
+static const uint32_t kBrowserAddressFocused = 2;
+static const uint32_t kBrowserNavigated = 4;
+static const uint32_t kBrowserRedraw = 8;
+static const uint32_t kBrowserText = 9;
+static const uint32_t kBrowserKey = 16;
+// USB HID keyboard usages (UIKeyboardHIDUsage) that the view sends as key facts.
+static const int32_t kHIDReturn = 0x28;
+static const int32_t kHIDBackspace = 0x2A;
 // The time split of the last bpk_view_render call (view-host/src/lib.rs): engine, decode, plan,
 // upload, acquire, encode, submit, present (ms), dataBytes, tileBytes, gpuPass (ms, or -1), then
 // the seven counts of the GPU pass timer. Returns the count written.
@@ -290,9 +307,16 @@ static NSString *const kThreadCpuKey = @"BubblePopThreadCpu";
 // and poolMb, so that one run with the option and one without compare raster time and footprint.
 static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
 
+// The software keyboard types into the engine's address field (UIKeyInput).
+@interface BubblePopView () <UIKeyInput>
+@end
+
 @implementation BubblePopView {
     ViewHost *_host;
     NSString *_document;
+    // The engine says the address field has the focus: the view is first responder and UIKit
+    // shows the software keyboard.
+    BOOL _addressFocused;
     CADisplayLink *_displayLink;
     BOOL _started;
     NSNumber *_scriptSession;
@@ -799,8 +823,133 @@ static void logRuntimeError(NSString *problem) {
     CGFloat scale = [self renderScale];
     uint32_t width = (uint32_t)ceil(self.bounds.size.width * scale);
     uint32_t height = (uint32_t)ceil(self.bounds.size.height * scale);
+    // The browser chrome first (address_input, then the page's links): the engine decides.
+    if (self.browserChrome && [self browserInput:kind x:point.x y:point.y key:0 flags:0]) return;
     NSDictionary *event = BubblePopTouchInput(kind, point.x, point.y, timestamp, scripted);
     if (event) [self submitTouch:event width:width height:height zoomUnit:(uint32_t)lround(scale * 100.0)];
+}
+
+- (void)setBrowserChrome:(BOOL)browserChrome {
+    _browserChrome = browserChrome;
+    if (_host) bpk_view_set_browser(_host, browserChrome ? 1 : 0);
+}
+
+/// One input for the engine's browser chrome (bpk_view_input). Answers YES when the page must
+/// not get it: the chrome took it, or a navigation replaced the document.
+- (BOOL)browserInput:(uint32_t)kind x:(double)x y:(double)y key:(int32_t)key flags:(uint32_t)flags {
+    if (!_host || !self.browserChrome) return NO;
+    uint32_t bits = bpk_view_input(_host, kind, x, y, key, flags);
+    if (bits & kBrowserNavigated) [self takeNavigatedDocument];
+    if (bits & (kBrowserRedraw | kBrowserNavigated)) {
+        _needsRender = YES;
+        [self setNeedsLayout];
+    }
+    [self showKeyboard:(bits & kBrowserAddressFocused) != 0];
+    return (bits & (kBrowserConsumed | kBrowserNavigated)) != 0;
+}
+
+/// The document that the navigation committed replaces the old one. The next frame starts it
+/// (bpk_view_document_start), with a new realm and a new clock.
+- (void)takeNavigatedDocument {
+    NSDictionary *next = takeJSONReply(bpk_view_document(_host), bpk_view_runtime_free);
+    if (![next isKindOfClass:NSDictionary.class] || ![next[@"source"] isKindOfClass:NSString.class] ||
+        ![next[@"url"] isKindOfClass:NSString.class]) {
+        logRuntimeError(@"the navigation gave no document");
+        return;
+    }
+    _document = [next[@"source"] copy];
+    self.documentURL = next[@"url"];
+    _started = NO;
+    _scriptSession = nil;
+    _scriptWake = nil;
+    _scriptInitialClock = 0;
+    _scriptClock = 0;
+    _scriptStartViewTimeMs = 0;
+    _animated = nil;
+    _commands = nil;
+    _audio = nil;
+    _fullTurnSent = NO;
+    _pointerTouch = nil;
+    _lastRenderOK = NO;
+}
+
+/// UIKit shows the software keyboard while the engine's address field has the focus.
+- (void)showKeyboard:(BOOL)focused {
+    _addressFocused = focused;
+    if (focused && !self.isFirstResponder) [self becomeFirstResponder];
+    else if (!focused && self.isFirstResponder) [self resignFirstResponder];
+}
+
+- (BOOL)canBecomeFirstResponder {
+    return _addressFocused;
+}
+
+// UIKeyInput: each code point goes as one text event (shellText); a new line is the Return key;
+// deleteBackward is the Backspace key. The engine edits the field.
+- (BOOL)hasText {
+    return YES;
+}
+
+- (void)insertText:(NSString *)text {
+    NSData *utf32 = [text dataUsingEncoding:NSUTF32LittleEndianStringEncoding];
+    const uint8_t *bytes = utf32.bytes;
+    for (NSUInteger i = 0; i + 4 <= utf32.length; i += 4) {
+        uint32_t point;
+        memcpy(&point, bytes + i, 4);
+        point = CFSwapInt32LittleToHost(point);
+        if (point == '\n' || point == '\r') [self browserInput:kBrowserKey x:0 y:0 key:kHIDReturn flags:0];
+        else [self browserInput:kBrowserText x:0 y:0 key:(int32_t)point flags:0];
+    }
+}
+
+- (void)deleteBackward {
+    [self browserInput:kBrowserKey x:0 y:0 key:kHIDBackspace flags:0];
+}
+
+- (UIKeyboardType)keyboardType {
+    return UIKeyboardTypeURL;
+}
+
+- (UITextAutocapitalizationType)autocapitalizationType {
+    return UITextAutocapitalizationTypeNone;
+}
+
+- (UITextAutocorrectionType)autocorrectionType {
+    return UITextAutocorrectionTypeNo;
+}
+
+- (UIReturnKeyType)returnKeyType {
+    return UIReturnKeyGo;
+}
+
+/// A hardware keyboard: the keys that UIKeyInput does not give (arrows, Home, End, forward Delete,
+/// Escape) go as key facts with their modifiers (bit 0 Shift, 1 Command, 2 Option, 3 Control).
+- (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    BOOL handled = NO;
+    if (self.browserChrome && _addressFocused) {
+        for (UIPress *press in presses) {
+            UIKey *key = press.key;
+            if (!key) continue;
+            switch (key.keyCode) {
+                case UIKeyboardHIDUsageKeyboardLeftArrow:
+                case UIKeyboardHIDUsageKeyboardRightArrow:
+                case UIKeyboardHIDUsageKeyboardHome:
+                case UIKeyboardHIDUsageKeyboardEnd:
+                case UIKeyboardHIDUsageKeyboardDeleteForward:
+                case UIKeyboardHIDUsageKeyboardEscape: {
+                    UIKeyModifierFlags m = key.modifierFlags;
+                    uint32_t flags = ((m & UIKeyModifierShift) ? 1 : 0) | ((m & UIKeyModifierCommand) ? 2 : 0) |
+                        ((m & UIKeyModifierAlternate) ? 4 : 0) | ((m & UIKeyModifierControl) ? 8 : 0);
+                    [self browserInput:kBrowserKey x:0 y:0 key:(int32_t)key.keyCode flags:flags];
+                    handled = YES;
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+    }
+    if (!handled) [super pressesBegan:presses withEvent:event];
 }
 
 /// The BubblePopJS steps of a turn ("instructions" of the reply) and their rate in steps per ms of
@@ -1142,6 +1291,8 @@ static void printLine(NSDictionary *fields) {
         self.permitAudioWithoutActivation), bpk_view_runtime_free);
     if (start[@"error"]) logRuntimeError(start[@"error"]);
     else if (start) [self installScriptStart:start viewTime:[self turnTimeMs]];
+    // The engine may give the address field the focus when a document commits (about:blank).
+    if (self.browserChrome) [self showKeyboard:bpk_view_address_focused(_host) != 0];
     [self scheduleTouchScript];
 }
 

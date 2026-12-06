@@ -105,7 +105,11 @@ pub(super) struct Input {
 /// The end of a navigation.
 pub(super) enum Navigated<Q> {
     /// The new document, its URL and its engine session; the browser has committed it.
-    Loaded { session: Q, url: String, source: String },
+    Loaded {
+        session: Q,
+        url: String,
+        source: String,
+    },
     /// The load failed; the engine's navigation state says so (`loadFailed` of the shell).
     Failed(String),
     /// The engine did not apply the end (a later navigation replaced this one).
@@ -124,12 +128,7 @@ pub(super) struct BrowserView {
 impl BrowserView {
     /// Opens the browser on the bundled document (`url`, `source`) with chrome at `scale`
     /// device pixels per CSS pixel.
-    pub fn open(
-        page: &mut impl EngineQuery,
-        url: &str,
-        source: &str,
-        scale: u32,
-    ) -> Result<Self> {
+    pub fn open(page: &mut impl EngineQuery, url: &str, source: &str, scale: u32) -> Result<Self> {
         Ok(Self {
             browser: Browser::open(page, url, Some(scale.max(1)))?,
             committed: url.to_owned(),
@@ -177,12 +176,18 @@ impl BrowserView {
         }
     }
 
-    /// After a frame: the engine's scroll position, and the link frame when it was shown.
-    pub fn frame_done(&mut self, header: &Value, size: [u32; 2], shown: bool) {
-        self.browser
-            .rendered_scroll(header["scrollPosition"].as_u64());
-        if shown && let Some(token) = header["nativeLinkFrame"].as_u64() {
-            self.browser.shown(token, size);
+    /// After a frame: the engine's scroll position (`scrollPosition` of the frame header), and
+    /// the link frame (`nativeLinkFrame`) when the frame was shown.
+    pub fn frame_done(
+        &mut self,
+        link_frame: u64,
+        scroll: Option<u64>,
+        size: [u32; 2],
+        shown: bool,
+    ) {
+        self.browser.rendered_scroll(scroll);
+        if shown {
+            self.browser.shown(link_frame, size);
         }
     }
 
@@ -243,7 +248,11 @@ impl BrowserView {
                 self.browser.committed(&mut session, &url, destination)?;
                 url.clone_into(&mut self.committed);
                 self.page_size = None;
-                Ok(Navigated::Loaded { session, url, source })
+                Ok(Navigated::Loaded {
+                    session,
+                    url,
+                    source,
+                })
             }
             Err(error) => {
                 self.browser
@@ -429,7 +438,11 @@ mod tests {
             a,
             b,
             time: 0,
-            flags: if matches!(kind, TOUCH_DOWN | TOUCH_UP) { 1 << 8 } else { 0 },
+            flags: if matches!(kind, TOUCH_DOWN | TOUCH_UP) {
+                1 << 8
+            } else {
+                0
+            },
         }
     }
 
@@ -486,7 +499,7 @@ mod tests {
         let before = log.borrow().len();
         assert_eq!(view.page_size(&mut page, [1206, 2334])?, [1206, 2214]);
         assert_eq!(log.borrow().len(), before);
-        view.frame_done(&json!({"nativeLinkFrame":5,"scrollPosition":40}), [1206, 2334], true);
+        view.frame_done(5, Some(40), [1206, 2334], true);
         assert_eq!(view.browser.link_frame(), 5);
         assert_eq!(view.browser.shell().ok_or("no shell")?["scroll"], 40);
         Ok(())
@@ -496,7 +509,7 @@ mod tests {
     fn the_chrome_takes_input_before_the_page() -> Result<()> {
         let log = Rc::new(RefCell::new(Vec::new()));
         let (mut view, mut page) = open(&log)?;
-        view.frame_done(&json!({"nativeLinkFrame":5}), [1206, 2334], true);
+        view.frame_done(5, None, [1206, 2334], true);
         log.borrow_mut().clear();
         let down = view.input(&mut page, &event(TOUCH_DOWN, 300, 60))?;
         let up = view.input(&mut page, &event(TOUCH_UP, 300, 60))?;
@@ -521,8 +534,9 @@ mod tests {
         assert_eq!(destination.page.as_deref(), Some("start"));
         // A touch on the page goes to the page's links, not to the chrome.
         log.borrow_mut().clear();
-        view.browser.committed(&mut page, "about:blank", destination)?;
-        view.frame_done(&json!({"nativeLinkFrame":6}), [1206, 2334], true);
+        view.browser
+            .committed(&mut page, "about:blank", destination)?;
+        view.frame_done(6, None, [1206, 2334], true);
         log.borrow_mut().clear();
         let page_touch = view.input(&mut page, &event(TOUCH_DOWN, 300, 900))?;
         assert!(!page_touch.consumed);
@@ -553,7 +567,10 @@ mod tests {
         let Navigated::Loaded { url, source, .. } = done else {
             return Err("the start page did not load".into());
         };
-        assert_eq!((url.as_str(), source.as_str()), ("foafnaut:start", "<p>Start</p>"));
+        assert_eq!(
+            (url.as_str(), source.as_str()),
+            ("foafnaut:start", "<p>Start</p>")
+        );
         assert_eq!(view.committed(), "foafnaut:start");
         assert_eq!(
             ops(&log),

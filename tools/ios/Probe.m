@@ -58,8 +58,14 @@
     // is our browser engine, so we can suspend the rule about needing a touch or click before
     // audio engages." A host that shows other web content leaves this NO.
     view.permitAudioWithoutActivation = YES;
-    // The bundled page is inline text with no URL of its own.
+    // The bundled page is inline text with no URL of its own. The engine has no URL form for
+    // content bundled in an app, so the page keeps about:blank; with the browser chrome, that URL
+    // loads the bundled page again (history, reload).
     view.documentURL = @"about:blank";
+    // The engine-drawn browser chrome (issue 1473, step 1): on unless -BubblePopBrowser 0, which
+    // keeps the plain ident page for comparison runs.
+    NSNumber *browser = [NSUserDefaults.standardUserDefaults objectForKey:@"BubblePopBrowser"];
+    view.browserChrome = browser == nil || [NSUserDefaults.standardUserDefaults integerForKey:@"BubblePopBrowser"] != 0;
     controller.view.backgroundColor = UIColor.blackColor;
     controller.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     view.translatesAutoresizingMaskIntoConstraints = NO;
