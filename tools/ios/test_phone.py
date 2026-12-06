@@ -67,6 +67,7 @@ HOST_FILES = {
     "tools/ios/BubblePopView.m": "// view\n", "tools/ios/BubblePopView.h": "// header\n",
     "tools/ios/Probe.m": "// probe\n", "tools/ios/signing/Info.plist": "<plist/>\n",
     "tools/ios/frame-record.py": "# reader\n", "tools/ios/test_frame_record.py": "# test\n",
+    "tools/ios/perf/phone-records.py": "# phone records\n",
     "tools/ios/pages/foafnaut-ident-sound-noconv.html": "<html>page</html>\n",
     "tools/ios/view-host/Cargo.toml": '[package]\nname="h"\n[dependencies]\nl = { path = "../wd-listener" }\n',
     "tools/ios/view-host/Cargo.lock": "# lock\n",
@@ -601,6 +602,23 @@ def test_strip(lib, root):
     check("source: the copy is valid bash (bash -n)", r.returncode == 0, r.stderr)
 
 
+def test_host_fixed_covers_frame_test(lib):
+    """The host step runs test_frame_record.py from the host tree: every tools/ios file that test
+    reads must be staged. Cost of the gap: phone run of 8dd60bea, 2026-12-06, 3 failures in the
+    host tree (perf/phone-records.py missing) while the full checkout passed 94 of 94."""
+    import re
+    text = open(os.path.join(HERE, "test_frame_record.py"), encoding="utf-8").read()
+    wanted = set()
+    for m in re.finditer(r'os\.path\.join\(([^()]*(?:\([^()]*\)[^()]*)*)\)', text):
+        parts = re.findall(r'"([^"]+)"', m.group(1))
+        if parts and parts[-1].endswith((".py", ".m", ".h")):
+            rel = "/".join(parts)
+            if os.path.isfile(os.path.join(HERE, rel)):
+                wanted.add("tools/ios/" + rel)
+    missing = sorted(w for w in wanted if w not in lib.HOST_FIXED and not w.endswith(".m") and not w.endswith(".h"))
+    check("host: every tools/ios script that test_frame_record.py runs is in HOST_FIXED", not missing, missing)
+
+
 def main():
     lib = load_lib()
     with tempfile.TemporaryDirectory() as root:
@@ -614,6 +632,7 @@ def main():
         test_real_device_steps(root)
         test_env_file(root)
         test_strip(lib, root)
+        test_host_fixed_covers_frame_test(lib)
     passed = sum(RESULTS)
     failed = len(RESULTS) - passed
     print("%d pass, %d fail (out of %d)" % (passed, failed, len(RESULTS)))

@@ -67,7 +67,7 @@ REVIEW_PATHSPECS = [":(top,glob,icase)**/" + n for n in REVIEW_NAMES]
 # Host files that every host build needs; more are derived from the commit (see host_files).
 HOST_FIXED = ["tools/ios/BubblePopView.m", "tools/ios/BubblePopView.h", "tools/ios/Probe.m",
               "tools/ios/signing/Info.plist", "tools/ios/frame-record.py",
-              "tools/ios/test_frame_record.py"]
+              "tools/ios/test_frame_record.py", "tools/ios/perf/phone-records.py"]
 HOST_CRATE = "tools/ios/view-host"
 # Files of HOST_TREE that the app step copies into the Xcode project's sources in TREE: these,
 # and every header that the Objective-C files import (project_sources derives them from the commit).
