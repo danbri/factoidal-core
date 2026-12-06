@@ -1,0 +1,59 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: mathematical consequence.
+Says: the canonical enumeration contains exactly the nonzero residues.
+Does not say: its elements are invertible for composite moduli. -/
+theorem g1_order_cert_canonical_mem (d x : Nat) (hd : 1 < d) :
+    x ∈ List.range' 1 (d-1) ↔ 0 < x ∧ x < d := by
+  rw [List.mem_range'_1]
+  omega
+
+/-- Kind: mathematical consequence.
+Says: a positive residue-one exponent induces a permutation of the
+entire canonical nonzero residue list, with multiplicity preserved.
+Does not say: prime-modulus product cancellation. -/
+theorem g1_order_cert_canonical_perm (a d k : Nat)
+    (hd : 1 < d) (hk : 0 < k) (hr : a^k % d = 1) :
+    List.Perm ((List.range' 1 (d-1)).map (fun x => (a*x)%d))
+      (List.range' 1 (d-1)) := by
+  obtain ⟨b, hb⟩ := g1_order_cert_residue_permutation a d k hd hk hr
+  have hn : (List.range' 1 (d-1)).Nodup := List.nodup_range'
+  have hm : ((List.range' 1 (d-1)).map (fun x => (a*x)%d)).Nodup := by
+    rw [List.nodup_iff_pairwise_ne, List.pairwise_map]
+    refine List.Pairwise.imp_of_mem ?_ hn
+    intro x y hx hy hne he
+    obtain ⟨hx0, hxd⟩ := (g1_order_cert_canonical_mem d x hd).mp hx
+    obtain ⟨hy0, hyd⟩ := (g1_order_cert_canonical_mem d y hd).mp hy
+    have hix := (hb x hx0 hxd).2.2.1
+    have hiy := (hb y hy0 hyd).2.2.1
+    rw [he, hiy] at hix
+    exact hne hix.symm
+  apply (List.perm_ext_iff_of_nodup hm hn).2
+  intro y
+  constructor
+  · intro hy
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hy
+    obtain ⟨hx0, hxd⟩ := (g1_order_cert_canonical_mem d x hd).mp hx
+    exact (g1_order_cert_canonical_mem d _ hd).mpr (hb x hx0 hxd).1
+  · intro hy
+    obtain ⟨hy0, hyd⟩ := (g1_order_cert_canonical_mem d y hd).mp hy
+    obtain ⟨_, hby, _, hiy⟩ := hb y hy0 hyd
+    exact List.mem_map.mpr ⟨(b*y)%d,
+      (g1_order_cert_canonical_mem d _ hd).mpr hby, hiy⟩
+
+/-- Kind: mathematical consequence.
+Says: the actual canonical list product satisfies the modular exponent
+identity for a positive residue-one exponent.
+Does not say: that the common product can be cancelled. -/
+theorem g1_order_cert_canonical_product (a d k : Nat)
+    (hd : 1 < d) (hk : 0 < k) (hr : a^k % d = 1) :
+    (a^(d-1) * orderCertProduct (List.range' 1 (d-1))) % d =
+      orderCertProduct (List.range' 1 (d-1)) % d := by
+  simpa only [List.length_range'] using
+    g1_order_cert_permutation_product a d (List.range' 1 (d-1))
+      (g1_order_cert_canonical_perm a d k hd hk hr)
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_canonical_mem
+#print axioms EthereumConsensus.BLS.g1_order_cert_canonical_perm
+#print axioms EthereumConsensus.BLS.g1_order_cert_canonical_product
+end EthereumConsensus.BLS
