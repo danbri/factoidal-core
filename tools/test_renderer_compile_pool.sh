@@ -3,6 +3,8 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT="$ROOT/labs/demos/foafnaut/build-web-render.sh"
+# Apple Bash 3.2 can replace an asynchronous function's shell on `command sleep`.
+SLEEP=$(type -P sleep)
 POOL=$(awk '/^compile_bg\(\)\{/{p=1} p{print} /^compile_wait\(\)\{/{last=1} last&&/^\}/{exit}' "$SCRIPT")
 [ -n "$POOL" ]
 eval "$POOL"
@@ -14,7 +16,7 @@ await_file(){
       echo "Timed out waiting for $path" >&2
       return 1
     fi
-    command sleep 0.02
+    "$SLEEP" 0.02
   done
 }
 
@@ -60,7 +62,7 @@ capacity(){
   done
   # Occupied workers are released by the pool's idle wait. An early launch
   # is detected before the final drain can wake them instead.
-  sleep(){ : > "$TRIAL/pool-waiting"; command sleep "$@"; }
+  sleep(){ : > "$TRIAL/pool-waiting"; "$SLEEP" "$@"; }
   compile_bg next_worker
   unset -f sleep
   compile_wait
@@ -77,14 +79,14 @@ stopped(){
   trap 'if [ ! -e "$TRIAL/resumed" ]; then kill -CONT "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true; fi' EXIT
   while [ "$(jobs -ps)" != "$child" ]; do
     [ "$SECONDS" -lt "$deadline" ]
-    command sleep 0.02
+    "$SLEEP" 0.02
   done
   sleep(){
     if [ ! -e "$TRIAL/released" ]; then
       : > "$TRIAL/released"
       kill -CONT "$child"
     fi
-    command sleep "$@"
+    "$SLEEP" "$@"
   }
   compile_bg test -e "$TRIAL/resumed"
   unset -f sleep
