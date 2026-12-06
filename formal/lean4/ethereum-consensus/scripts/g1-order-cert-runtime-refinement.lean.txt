@@ -18,8 +18,7 @@ theorem g1_order_cert_runtime_equiv (fuel base exponent acc : Nat) :
   | zero => rfl
   | succ n ih =>
     by_cases hz : exponent = 0
-    · rw [hz, g1_order_cert_runtime_zero]
-      simp [orderCertPow]
+    · simp [hz, g1_order_cert_runtime_zero, orderCertPow]
     · simp only [powLoop, orderCertPow, if_neg hz, sq, mulF]
       exact ih _ _ _
 
