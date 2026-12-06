@@ -35,8 +35,9 @@ directory (a few small .olean files, removed after) and checks that each one get
 class in fixtures/expected.json. Each fixture plants one kind of hatch, so a scanner
 that stops seeing a kind fails the test.
 
-The default --lean-path is formal/lean4/.lake/build/lib/lean of this checkout. It needs
-the olean files of every root; the scan itself writes nothing into the build.
+The default --lean-path is formal/lean4/.lake/build/lib/lean of this checkout. Relative
+entries are interpreted from the caller's directory. The scan needs the olean files
+of every root and writes nothing into the build.
 
 Exit 0 on success, 1 on a self-test mismatch, 2 on a usage error or an empty walk.
 Report-only: no class count fails the run yet (issue 427, step S3 adds the gate).
@@ -68,10 +69,18 @@ def load_strip():
     return mod.strip_comments_and_strings
 
 
-def run_scan(lean_path: str, roots, out_json: pathlib.Path):
-    env = dict(os.environ, LEAN_PATH=lean_path)
-    cmd = ["lean", "--run", str(SCANNER), str(out_json), *roots]
-    p = subprocess.run(cmd, env=env, capture_output=True, text=True)
+def run_lean(lean: pathlib.Path, lean_path: str, *args: str):
+    # Elan selects the project's checked-in toolchain from this directory.
+    absolute_path = os.pathsep.join(
+        str(pathlib.Path(entry).absolute()) for entry in lean_path.split(os.pathsep)
+    )
+    return subprocess.run([lean, *args], cwd=LEAN_ROOT,
+                          env=dict(os.environ, LEAN_PATH=absolute_path),
+                          capture_output=True, text=True)
+
+
+def run_scan(lean: pathlib.Path, lean_path: str, roots, out_json: pathlib.Path):
+    p = run_lean(lean, lean_path, "--run", str(SCANNER), str(out_json), *roots)
     msg = [l for l in (p.stdout + p.stderr).splitlines() if "warning" not in l.lower()]
     if p.returncode != 0 or not out_json.exists():
         sys.stderr.write("\n".join(msg) + "\n")
@@ -79,7 +88,7 @@ def run_scan(lean_path: str, roots, out_json: pathlib.Path):
     return json.loads(out_json.read_text())
 
 
-def self_test() -> int:
+def self_test(lean: pathlib.Path) -> int:
     expected = json.loads((HERE / "fixtures" / "expected.json").read_text())
     with tempfile.TemporaryDirectory(prefix="safety-scan-") as tmp:
         tmp = pathlib.Path(tmp)
@@ -87,14 +96,12 @@ def self_test() -> int:
         for name in FIXTURE_ORDER:
             mod = f"SafetyFixture/{name}"
             (tmp / "SafetyFixture").mkdir(exist_ok=True)
-            p = subprocess.run(["lean", "-R", str(src), "-o", str(tmp / f"{mod}.olean"),
-                                str(src / f"{mod}.lean")],
-                               env=dict(os.environ, LEAN_PATH=str(tmp)),
-                               capture_output=True, text=True)
+            p = run_lean(lean, str(tmp), "-R", str(src), "-o", str(tmp / f"{mod}.olean"),
+                         str(src / f"{mod}.lean"))
             if p.returncode != 0:
                 sys.stderr.write(f"fixture {mod} did not compile:\n{p.stdout}{p.stderr}")
                 return 2
-        data = run_scan(str(tmp), ["SafetyFixture.Main"], tmp / "out.json")
+        data = run_scan(lean, str(tmp), ["SafetyFixture.Main"], tmp / "out.json")
     got = {m["module"]: m["class"] for m in data["modules"]}
     bad = 0
     for mod, cls in sorted(expected.items()):
@@ -216,15 +223,17 @@ def main() -> int:
     ap.add_argument("--json", type=pathlib.Path)
     ap.add_argument("--md", type=pathlib.Path)
     args = ap.parse_args()
-    if shutil.which("lean") is None:
+    lean_executable = shutil.which("lean")
+    if lean_executable is None:
         print("safety-scan: `lean` is not on PATH", file=sys.stderr)
         return 2
+    lean = pathlib.Path(lean_executable).absolute()
     if args.self_test:
-        return self_test()
+        return self_test(lean)
     global SRC_LEAN, SRC_LAB
     SRC_LEAN = args.source_root / "formal" / "lean4"
     SRC_LAB = args.source_root / "labs" / "demos" / "foafnaut"
-    dirs = [pathlib.Path(d) for d in args.lean_path.split(":") if d]
+    dirs = [pathlib.Path(d) for d in args.lean_path.split(os.pathsep) if d]
     has_olean = lambda m: any((d / (m.replace(".", "/") + ".olean")).exists() for d in dirs)
     if args.roots:
         roots = args.roots
@@ -251,7 +260,7 @@ def main() -> int:
                   ", ".join(sorted(set(lab) - set(have))), file=sys.stderr)
         roots += have
     with tempfile.TemporaryDirectory(prefix="safety-scan-") as tmp:
-        data = run_scan(args.lean_path, roots, pathlib.Path(tmp) / "scan.json")
+        data = run_scan(lean, args.lean_path, roots, pathlib.Path(tmp) / "scan.json")
     areas, hatches, metrics = report(data, load_strip())
     data["metrics"] = metrics
     if args.json:
