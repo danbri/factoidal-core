@@ -106,25 +106,36 @@ fi
 
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
+fail_case(){
+  local name="$1" message="$2"
+  printf 'FAIL %s on Bash %s: %s\n' "$name" "$BASH_VERSION" "$message" >&2
+  ls -l "$T/$name" >&2
+  cat "$T/$name/log" "$T/$name/commands" >&2
+  exit 1
+}
 run_case(){
   local name="$1" expected="$2" status=0
   shift 2
   mkdir "$T/$name"
-  "$BASH" "$0" "$T/$name" "$@" > "$T/$name/log" 2>&1 || status=$?
+  "$BASH" -x "$0" "$T/$name" "$@" > "$T/$name/log" 2>&1 || status=$?
   if [ "$status" != "$expected" ]; then
-    echo "FAIL $name: expected exit $expected, got $status" >&2
-    cat "$T/$name/log" >&2
-    exit 1
+    fail_case "$name" "expected exit $expected, got $status"
   fi
-  echo "PASS $name"
 }
 
 run_case refill 0 refill 0
-[ -e "$T/refill/first-finished" ]
-printf '%s\n' 'blocked_compile ' 'short_compile 0 ' 'release_compile file\ with\ spaces.c ' | cmp - "$T/refill/commands"
+[ -e "$T/refill/first-finished" ] || fail_case refill 'first compiler had not finished at drain'
+printf '%s\n' 'blocked_compile ' 'short_compile 0 ' 'release_compile file\ with\ spaces.c ' | cmp - "$T/refill/commands" ||
+  fail_case refill "quoted compile log comparison failed (pipeline statuses ${PIPESTATUS[*]})"
+echo 'PASS refill'
 run_case failed-compile 1 refill 17
-[ -e "$T/failed-compile/first-finished" ]
-grep -qxF 'A C compile failed (its error is above); build refused' "$T/failed-compile/log"
+[ -e "$T/failed-compile/first-finished" ] || fail_case failed-compile 'first compiler had not finished at drain'
+grep -qxF 'A C compile failed (its error is above); build refused' "$T/failed-compile/log" ||
+  fail_case failed-compile 'aggregate build refusal was missing'
+echo 'PASS failed-compile'
 run_case two-worker-cap 0 capacity 2
+echo 'PASS two-worker-cap'
 run_case one-worker-serial 0 capacity 1
+echo 'PASS one-worker-serial'
 run_case stopped-worker-retains-slot 0 stopped
+echo 'PASS stopped-worker-retains-slot'
