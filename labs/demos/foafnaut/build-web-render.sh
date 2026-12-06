@@ -16,12 +16,21 @@ trap 'rmdir "$BUILD/lock"' EXIT
 # Resolve the caller's path before entering the Lake project, and invalidate an old receipt.
 LAKE_TARGETS_FILE=${FOAFNAUT_LAKE_TARGETS_FILE:-}
 LAKE_TARGETS=()
+warn_lake_targets(){
+  printf 'WARNING: optional Lake targets receipt %s (%s)\n' "$1" "$LAKE_TARGETS_FILE" >&2
+}
 if [ -n "$LAKE_TARGETS_FILE" ]; then
   case "$LAKE_TARGETS_FILE" in /*) ;; *) LAKE_TARGETS_FILE="$PWD/$LAKE_TARGETS_FILE";; esac
-  rm -f -- "$LAKE_TARGETS_FILE"
-  case "$MODE" in
-    --wasm) echo 'FOAFNAUT_LAKE_TARGETS_FILE supports --native and --source-only' >&2; exit 2;;
-  esac
+  if ! rm -f -- "$LAKE_TARGETS_FILE"; then
+    warn_lake_targets 'could not clear the previous path; receipt disabled for this build'
+    LAKE_TARGETS_FILE=
+  elif [ ! -d "$(dirname "$LAKE_TARGETS_FILE")" ]; then
+    warn_lake_targets 'has no parent directory; receipt disabled for this build'
+    LAKE_TARGETS_FILE=
+  elif [ "$MODE" = --wasm ]; then
+    warn_lake_targets 'supports --native and --source-only; receipt disabled for this build'
+    LAKE_TARGETS_FILE=
+  fi
 fi
 # Record the arguments of each successful call without maintaining a second target list.
 lake_build(){
@@ -31,13 +40,19 @@ lake_build(){
 publish_lake_targets(){
   [ -n "$LAKE_TARGETS_FILE" ] || return 0
   local lean_version leanc_version= cc_version= hacl_cc_version=
-  lean_version=$(lean --version)
-  if [ "$MODE" = --native ]; then
-    leanc_version=$(leanc --version)
-    cc_version=$("${CC:-cc}" --version)
-    hacl_cc_version=$("$HACL_CC" --version)
+  if ! lean_version=$(lean --version) || [ -z "$lean_version" ]; then
+    warn_lake_targets 'could not query the Lean version; receipt skipped'
+    return 0
   fi
-  python3 - "$LAKE_TARGETS_FILE" "$MODE" "$ENGINE_COMMIT" "$ENGINE_BUILD" "$LAB_TESTS" "$lean_version" \
+  if [ "$MODE" = --native ] && {
+    ! leanc_version=$(leanc --version) || [ -z "$leanc_version" ] ||
+    ! cc_version=$("${CC:-cc}" --version) || [ -z "$cc_version" ] ||
+    ! hacl_cc_version=$("$HACL_CC" --version) || [ -z "$hacl_cc_version" ]
+  }; then
+    warn_lake_targets 'could not query the native C compiler versions; receipt skipped'
+    return 0
+  fi
+  if ! python3 - "$LAKE_TARGETS_FILE" "$MODE" "$ENGINE_COMMIT" "$ENGINE_BUILD" "$LAB_TESTS" "$lean_version" \
     "$leanc_version" "$cc_version" "$hacl_cc_version" "${LAKE_TARGETS[@]}" <<'PY'
 import hashlib
 import json
@@ -71,6 +86,12 @@ with TemporaryDirectory(prefix='.lake-targets-', dir=path.parent) as temp:
     pending.write_text(json.dumps(receipt, indent=2) + '\n')
     pending.replace(path)
 PY
+  then
+    warn_lake_targets 'could not publish; receipt skipped'
+    if ! rm -f -- "$LAKE_TARGETS_FILE"; then
+      warn_lake_targets 'could not clear the failed path'
+    fi
+  fi
 }
 # Lake always runs from this explicit project directory; no second Lean package.
 cd "$PROJECT"

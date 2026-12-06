@@ -55,6 +55,7 @@ cat > "$T/bin/lean" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 if [ "$1" = --version ]; then
+  if [ -n "${REMOVE_RECEIPT_PARENT:-}" ]; then rmdir -- "$REMOVE_RECEIPT_PARENT"; fi
   printf 'Lean (version 4.33.1, fixture, commit 819816b, Release)\n'
   exit 0
 fi
@@ -177,6 +178,7 @@ field "$BUILD/engine-build.txt" dirty=false
 field "$BUILD/engine-build.txt" release=true
 [ "$(wc -l < "$LAKE_CALLS" | tr -d ' ')" = 2 ] || fail 'no-receipt run did not make the two original Lake calls'
 [ ! -e "$T/lake-targets.json" ] || fail 'published an unrequested receipt'
+if grep -q 'WARNING: optional Lake targets receipt' "$T/build.log"; then fail 'warned about an unrequested receipt'; fi
 echo 'PASS cold record and tests'
 
 package_version 0.0.2
@@ -252,6 +254,28 @@ FOAFNAUT_LAKE_TARGETS_FILE=lake-targets.json FAIL_LAKE_CALL=3 run_build lake-tar
 [ ! -e "$T/lake-targets.json" ] || fail 'failed Lake request left a receipt'
 echo 'PASS failed Lake request invalidates an earlier receipt'
 
+FOAFNAUT_LAKE_TARGETS_FILE=missing-parent/receipt.json run_build receipt-missing-parent 2026-12-06T10:00:08Z --source-only 0 1
+successful_source_build "$COUNTS3"
+field "$T/build.log" "WARNING: optional Lake targets receipt has no parent directory; receipt disabled for this build ($T/missing-parent/receipt.json)"
+[ ! -e "$T/missing-parent" ] || fail 'created a destination for the missing receipt parent'
+echo 'PASS missing receipt parent preserves the successful source build'
+
+mkdir "$T/occupied-receipt"
+printf 'preserve me\n' > "$T/occupied-receipt/marker"
+FOAFNAUT_LAKE_TARGETS_FILE=occupied-receipt run_build receipt-invalidation-failure 2026-12-06T10:00:09Z --source-only 0 1
+successful_source_build "$COUNTS3"
+field "$T/build.log" "WARNING: optional Lake targets receipt could not clear the previous path; receipt disabled for this build ($T/occupied-receipt)"
+field "$T/occupied-receipt/marker" 'preserve me'
+echo 'PASS receipt invalidation failure preserves the occupied path and source build'
+
+mkdir "$T/disappearing-parent"
+FOAFNAUT_LAKE_TARGETS_FILE=disappearing-parent/receipt.json REMOVE_RECEIPT_PARENT="$T/disappearing-parent" \
+  run_build receipt-publication-failure 2026-12-06T10:00:10Z --source-only 0 1
+successful_source_build "$COUNTS3"
+field "$T/build.log" "WARNING: optional Lake targets receipt could not publish; receipt skipped ($T/disappearing-parent/receipt.json)"
+[ ! -e "$T/disappearing-parent/receipt.json" ] || fail 'publication failure left a receipt'
+echo 'PASS receipt publication failure preserves the successful source build'
+
 if [ "$(uname -s)" = Linux ]; then
   # Keep the real ELF readers and budget checker. Stand in for engine objects and
   # the linker, using the system C compiler to make two small, real libraries.
@@ -266,6 +290,7 @@ if [ "$(uname -s)" = Linux ]; then
 #!/usr/bin/env bash
 set -euo pipefail
 if [ "$1" = --version ]; then
+  if [ "${FAIL_COMPILER_VERSION:-0}" = 1 ]; then exit 74; fi
   printf 'fixture compiler\n'
   exit 0
 fi
@@ -292,17 +317,29 @@ PY
 
   status=0
   (
-    FOAFNAUT_LAKE_TARGETS_FILE=lake-targets.json FIXTURE_LIBRARY="$T/clean.so" run_build native-budget-clean 2026-12-06T10:00:08Z --native 0 1
+    FOAFNAUT_LAKE_TARGETS_FILE=lake-targets.json FIXTURE_LIBRARY="$T/clean.so" run_build native-budget-clean 2026-12-06T10:00:11Z --native 0 1
     cmp -s "$T/clean.so" "$BUILD/engines/libweb-render.so" || fail 'wrong library linked'
     bytes=$(stat -c '%s' "$BUILD/engines/libweb-render.so")
     grep -Eq "^(note|ok) libweb-render\.so: measured_bytes=$bytes " "$T/build.log" || fail 'missing real binary budget receipt'
     field "$T/build.log" FIXTURE_WITNESS_WRITTEN
     check_targets --native 3
+    cp "$T/lake-targets.json" "$T/prior-native-targets.json"
     echo 'PASS Linux binary budget scans and measures the linked library'
     echo 'PASS native receipt covers the three Lake calls and names the completed build witness'
   ) || status=1
   (
-    FOAFNAUT_LAKE_TARGETS_FILE=lake-targets.json FIXTURE_LIBRARY="$T/forbidden.so" run_build native-budget-forbidden 2026-12-06T10:00:09Z --native 1 1
+    FOAFNAUT_LAKE_TARGETS_FILE=lake-targets.json FAIL_COMPILER_VERSION=1 FIXTURE_LIBRARY="$T/clean.so" \
+      run_build native-receipt-compiler-failure 2026-12-06T10:00:12Z --native 0 1
+    cmp -s "$T/clean.so" "$BUILD/engines/libweb-render.so" || fail 'wrong library linked'
+    field "$T/build.log" FIXTURE_WITNESS_WRITTEN
+    field "$T/build.log" 'WEB_RENDER_BUILD_RC=0 2026-12-06T10:00:12Z'
+    field "$T/build.log" "WARNING: optional Lake targets receipt could not query the native C compiler versions; receipt skipped ($T/lake-targets.json)"
+    [ ! -e "$T/lake-targets.json" ] || fail 'compiler query failure left an earlier receipt'
+    echo 'PASS failed compiler version query preserves the successful native build and witness'
+  ) || status=1
+  (
+    cp "$T/prior-native-targets.json" "$T/lake-targets.json"
+    FOAFNAUT_LAKE_TARGETS_FILE=lake-targets.json FIXTURE_LIBRARY="$T/forbidden.so" run_build native-budget-forbidden 2026-12-06T10:00:13Z --native 1 1
     cmp -s "$T/forbidden.so" "$BUILD/engines/libweb-render.so" || fail 'wrong library linked'
     grep -Eq '^FAIL libweb-render\.so: links 1 modules .*initialize_Lean_Elab_BudgetFixture' "$T/build.log" || fail 'missing compiler-symbol rejection'
     if grep -qxF FIXTURE_WITNESS_WRITTEN "$T/build.log"; then fail 'published a witness for the rejected library'; fi
