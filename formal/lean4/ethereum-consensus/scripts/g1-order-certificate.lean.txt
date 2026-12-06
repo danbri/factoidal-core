@@ -19,6 +19,16 @@ set_option maxHeartbeats 2000000 in
 /-- Kind: closed arithmetic. Says: factor product and witness residues meet the numeric checks.
 Does not say: the Pocklington criterion is proved in Lean. -/
 theorem g1_order_cert_root :
+    ((2 : Nat)^32 * (906349 : Nat)^2 * (52437899 : Nat)^1 * (254760293 : Nat)^2) = 12007692098914813156957407318437874572875268096 ∧
+    order < 2^255 ∧
+    (order - 1) % 2 = 0 ∧
+    2 ≤ (5 : Nat) ∧ 5 < order ∧
+    (order - 1) % 906349 = 0 ∧
+    2 ≤ (2 : Nat) ∧ 2 < order ∧
+    (order - 1) % 52437899 = 0 ∧
+    2 ≤ (2 : Nat) ∧ 2 < order ∧
+    (order - 1) % 254760293 = 0 ∧
+    2 ≤ (2 : Nat) ∧ 2 < order ∧
     (order - 1) % 12007692098914813156957407318437874572875268096 = 0 ∧
     (12007692098914813156957407318437874572875268096 : Nat) * 12007692098914813156957407318437874572875268096 > order ∧
     orderCertWitness order 2 5 = true ∧
@@ -31,6 +41,10 @@ set_option maxHeartbeats 2000000 in
 /-- Kind: closed arithmetic. Says: factor product and witness residues meet the numeric checks.
 Does not say: the Pocklington criterion is proved in Lean. -/
 theorem g1_order_cert_node_906349 :
+    ((1607 : Nat)^1) = 1607 ∧
+    906349 < 2^255 ∧
+    (906349 - 1) % 1607 = 0 ∧
+    2 ≤ (2 : Nat) ∧ 2 < 906349 ∧
     (906349 - 1) % 1607 = 0 ∧
     (1607 : Nat) * 1607 > 906349 ∧
     orderCertWitness 906349 1607 2 = true := by decide
@@ -40,6 +54,10 @@ set_option maxHeartbeats 2000000 in
 /-- Kind: closed arithmetic. Says: factor product and witness residues meet the numeric checks.
 Does not say: the Pocklington criterion is proved in Lean. -/
 theorem g1_order_cert_node_1607 :
+    ((73 : Nat)^1) = 73 ∧
+    1607 < 2^255 ∧
+    (1607 - 1) % 73 = 0 ∧
+    2 ≤ (2 : Nat) ∧ 2 < 1607 ∧
     (1607 - 1) % 73 = 0 ∧
     (73 : Nat) * 73 > 1607 ∧
     orderCertWitness 1607 73 2 = true := by decide
@@ -49,6 +67,10 @@ set_option maxHeartbeats 2000000 in
 /-- Kind: closed arithmetic. Says: factor product and witness residues meet the numeric checks.
 Does not say: the Pocklington criterion is proved in Lean. -/
 theorem g1_order_cert_node_52437899 :
+    ((609743 : Nat)^1) = 609743 ∧
+    52437899 < 2^255 ∧
+    (52437899 - 1) % 609743 = 0 ∧
+    2 ≤ (2 : Nat) ∧ 2 < 52437899 ∧
     (52437899 - 1) % 609743 = 0 ∧
     (609743 : Nat) * 609743 > 52437899 ∧
     orderCertWitness 52437899 609743 2 = true := by decide
@@ -58,6 +80,12 @@ set_option maxHeartbeats 2000000 in
 /-- Kind: closed arithmetic. Says: factor product and witness residues meet the numeric checks.
 Does not say: the Pocklington criterion is proved in Lean. -/
 theorem g1_order_cert_node_609743 :
+    ((449 : Nat)^1 * (97 : Nat)^1) = 43553 ∧
+    609743 < 2^255 ∧
+    (609743 - 1) % 449 = 0 ∧
+    2 ≤ (2 : Nat) ∧ 2 < 609743 ∧
+    (609743 - 1) % 97 = 0 ∧
+    2 ≤ (2 : Nat) ∧ 2 < 609743 ∧
     (609743 - 1) % 43553 = 0 ∧
     (43553 : Nat) * 43553 > 609743 ∧
     orderCertWitness 609743 449 2 = true ∧
@@ -68,6 +96,10 @@ set_option maxHeartbeats 2000000 in
 /-- Kind: closed arithmetic. Says: factor product and witness residues meet the numeric checks.
 Does not say: the Pocklington criterion is proved in Lean. -/
 theorem g1_order_cert_node_449 :
+    ((2 : Nat)^6) = 64 ∧
+    449 < 2^255 ∧
+    (449 - 1) % 2 = 0 ∧
+    2 ≤ (3 : Nat) ∧ 3 < 449 ∧
     (449 - 1) % 64 = 0 ∧
     (64 : Nat) * 64 > 449 ∧
     orderCertWitness 449 2 3 = true := by decide
@@ -77,6 +109,10 @@ set_option maxHeartbeats 2000000 in
 /-- Kind: closed arithmetic. Says: factor product and witness residues meet the numeric checks.
 Does not say: the Pocklington criterion is proved in Lean. -/
 theorem g1_order_cert_node_254760293 :
+    ((63690073 : Nat)^1) = 63690073 ∧
+    254760293 < 2^255 ∧
+    (254760293 - 1) % 63690073 = 0 ∧
+    2 ≤ (2 : Nat) ∧ 2 < 254760293 ∧
     (254760293 - 1) % 63690073 = 0 ∧
     (63690073 : Nat) * 63690073 > 254760293 ∧
     orderCertWitness 254760293 63690073 2 = true := by decide
@@ -86,6 +122,10 @@ set_option maxHeartbeats 2000000 in
 /-- Kind: closed arithmetic. Says: factor product and witness residues meet the numeric checks.
 Does not say: the Pocklington criterion is proved in Lean. -/
 theorem g1_order_cert_node_63690073 :
+    ((2653753 : Nat)^1) = 2653753 ∧
+    63690073 < 2^255 ∧
+    (63690073 - 1) % 2653753 = 0 ∧
+    2 ≤ (2 : Nat) ∧ 2 < 63690073 ∧
     (63690073 - 1) % 2653753 = 0 ∧
     (2653753 : Nat) * 2653753 > 63690073 ∧
     orderCertWitness 63690073 2653753 2 = true := by decide
@@ -95,6 +135,10 @@ set_option maxHeartbeats 2000000 in
 /-- Kind: closed arithmetic. Says: factor product and witness residues meet the numeric checks.
 Does not say: the Pocklington criterion is proved in Lean. -/
 theorem g1_order_cert_node_2653753 :
+    ((110573 : Nat)^1) = 110573 ∧
+    2653753 < 2^255 ∧
+    (2653753 - 1) % 110573 = 0 ∧
+    2 ≤ (2 : Nat) ∧ 2 < 2653753 ∧
     (2653753 - 1) % 110573 = 0 ∧
     (110573 : Nat) * 110573 > 2653753 ∧
     orderCertWitness 2653753 110573 2 = true := by decide
@@ -104,6 +148,10 @@ set_option maxHeartbeats 2000000 in
 /-- Kind: closed arithmetic. Says: factor product and witness residues meet the numeric checks.
 Does not say: the Pocklington criterion is proved in Lean. -/
 theorem g1_order_cert_node_110573 :
+    ((359 : Nat)^1) = 359 ∧
+    110573 < 2^255 ∧
+    (110573 - 1) % 359 = 0 ∧
+    2 ≤ (2 : Nat) ∧ 2 < 110573 ∧
     (110573 - 1) % 359 = 0 ∧
     (359 : Nat) * 359 > 110573 ∧
     orderCertWitness 110573 359 2 = true := by decide
@@ -113,6 +161,10 @@ set_option maxHeartbeats 2000000 in
 /-- Kind: closed arithmetic. Says: factor product and witness residues meet the numeric checks.
 Does not say: the Pocklington criterion is proved in Lean. -/
 theorem g1_order_cert_node_359 :
+    ((179 : Nat)^1) = 179 ∧
+    359 < 2^255 ∧
+    (359 - 1) % 179 = 0 ∧
+    2 ≤ (2 : Nat) ∧ 2 < 359 ∧
     (359 - 1) % 179 = 0 ∧
     (179 : Nat) * 179 > 359 ∧
     orderCertWitness 359 179 2 = true := by decide
@@ -122,6 +174,10 @@ set_option maxHeartbeats 2000000 in
 /-- Kind: closed arithmetic. Says: factor product and witness residues meet the numeric checks.
 Does not say: the Pocklington criterion is proved in Lean. -/
 theorem g1_order_cert_node_179 :
+    ((89 : Nat)^1) = 89 ∧
+    179 < 2^255 ∧
+    (179 - 1) % 89 = 0 ∧
+    2 ≤ (2 : Nat) ∧ 2 < 179 ∧
     (179 - 1) % 89 = 0 ∧
     (89 : Nat) * 89 > 179 ∧
     orderCertWitness 179 89 2 = true := by decide
