@@ -1,0 +1,73 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: executable refinement. Says: the actual bounded binary exponentiation
+computes the canonical residue of acc * base^exponent when the accumulator
+is canonical and fuel covers all exponent bits.
+Does not say: the modulus is prime or the result is an inverse. -/
+theorem g1_powLoop_refines (fuel base exponent acc : Nat)
+    (ha : acc < modulus) (he : exponent < 2^fuel) :
+    powLoop fuel base exponent acc = (acc * base^exponent) % modulus := by
+  induction fuel generalizing base exponent acc with
+  | zero =>
+    have hz : exponent = 0 := by
+      simp only [Nat.pow_zero] at he
+      omega
+    simp [powLoop, hz, Nat.mod_eq_of_lt ha]
+  | succ n ih =>
+    have hd : exponent / 2 < 2^n := by
+      rw [Nat.two_pow_succ] at he
+      omega
+    have hs : (sq base ^ (exponent / 2)) % modulus =
+        (base ^ (2 * (exponent / 2))) % modulus := by
+      unfold sq mulF
+      rw [← Nat.pow_mod (base * base) (exponent / 2) modulus,
+        ← Nat.pow_two base, ← Nat.pow_mul]
+    have hm (a : Nat) :
+        (a * sq base ^ (exponent / 2)) % modulus =
+        (a * base ^ (2 * (exponent / 2))) % modulus := by
+      calc
+        _ = (a * ((sq base ^ (exponent / 2)) % modulus)) % modulus :=
+          (Nat.mul_mod_mod _ _ _).symm
+        _ = (a * ((base ^ (2 * (exponent / 2))) % modulus)) % modulus := by rw [hs]
+        _ = _ := Nat.mul_mod_mod _ _ _
+    by_cases hb : exponent % 2 = 1
+    · have hbits : exponent = 2 * (exponent / 2) + 1 := by omega
+      have hp : base ^ exponent = base ^ (2 * (exponent / 2)) * base := by
+        calc
+          _ = base ^ (2 * (exponent / 2) + 1) := congrArg (fun k : Nat => base^k) hbits
+          _ = _ := by rw [Nat.pow_add, Nat.pow_one]
+      simp only [powLoop, if_pos hb]
+      rw [ih _ _ _ (g1_mulF_lt _ _) hd]
+      calc
+        _ = ((acc * base) * sq base ^ (exponent / 2)) % modulus := by
+          simp only [mulF, Nat.mod_mul_mod]
+        _ = ((acc * base) * base ^ (2 * (exponent / 2))) % modulus := hm _
+        _ = _ := by rw [hp, Nat.mul_assoc, Nat.mul_comm base (base ^ (2 * (exponent / 2)))]
+    · have hbits : exponent = 2 * (exponent / 2) := by omega
+      have hp : base ^ exponent = base ^ (2 * (exponent / 2)) :=
+        congrArg (fun k : Nat => base^k) hbits
+      simp only [powLoop, if_neg hb]
+      rw [ih _ _ _ ha hd, hm, ← hp]
+
+/-- Kind: executable refinement. Says: the actual recovery exponent is
+computed as a canonical modular power.
+Does not say: a root exists or is selected completely. -/
+theorem g1_powLoop_recovery (base : Nat) :
+    powLoop 381 base ((modulus + 1) / 4) 1 =
+      base ^ ((modulus + 1) / 4) % modulus := by
+  simpa only [Nat.one_mul] using
+    (g1_powLoop_refines 381 base ((modulus + 1) / 4) 1 (by decide) (by decide))
+
+/-- Kind: executable refinement. Says: the exponentiation in normalise
+computes the canonical modular power.
+Does not say: a nonzero base has a multiplicative inverse. -/
+theorem g1_powLoop_inverse (base : Nat) :
+    powLoop 381 base (modulus - 2) 1 = base ^ (modulus - 2) % modulus := by
+  simpa only [Nat.one_mul] using
+    (g1_powLoop_refines 381 base (modulus - 2) 1 (by decide) (by decide))
+
+#print axioms EthereumConsensus.BLS.g1_powLoop_refines
+#print axioms EthereumConsensus.BLS.g1_powLoop_recovery
+#print axioms EthereumConsensus.BLS.g1_powLoop_inverse
+
+end EthereumConsensus.BLS
