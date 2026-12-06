@@ -1,0 +1,57 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: mathematical consequence. Says: a positive residue-one exponent
+gives an explicit two-sided inverse modulo d. Does not say: d is prime. -/
+theorem g1_order_cert_inverse_witness (a d k : Nat)
+    (hk : 0 < k) (hr : a^k % d = 1) :
+    ∃ b : Nat, (b*a)%d = 1 ∧ (a*b)%d = 1 := by
+  have he : k-1+1 = k := by omega
+  have h : (a^(k-1)*a)%d = 1 := by
+    rw [← Nat.pow_succ, he]
+    exact hr
+  exact ⟨a^(k-1), h, by simpa only [Nat.mul_comm a (a^(k-1))] using h⟩
+
+/-- Kind: mathematical consequence. Says: modular multiplication by an
+inverse undoes multiplication on canonical residues. Does not say:
+the residue product over a permutation is invariant. -/
+theorem g1_order_cert_inverse_action (a b d x : Nat)
+    (hx : x < d) (hba : (b*a)%d = 1) :
+    (b*((a*x)%d))%d = x := by
+  calc
+    (b*((a*x)%d))%d = ((b%d)*(((a*x)%d)%d))%d := Nat.mul_mod _ _ _
+    _ = ((b%d)*((a*x)%d))%d := by rw [Nat.mod_mod]
+    _ = (b*(a*x))%d := (Nat.mul_mod _ _ _).symm
+    _ = ((b*a)*x)%d := by rw [Nat.mul_assoc]
+    _ = (((b*a)%d)*(x%d))%d := Nat.mul_mod _ _ _
+    _ = x := by simp [hba, Nat.mod_eq_of_lt hx]
+
+/-- Kind: mathematical consequence. Says: a residue-one exponent induces
+mutually inverse maps of the nonzero canonical residues, including for
+composite d. Does not say: Fermat's residue law or primality. -/
+theorem g1_order_cert_residue_permutation (a d k : Nat)
+    (hd : 1 < d) (hk : 0 < k) (hr : a^k % d = 1) :
+    ∃ b : Nat, ∀ x : Nat, 0 < x → x < d →
+      (0 < (a*x)%d ∧ (a*x)%d < d) ∧
+      (0 < (b*x)%d ∧ (b*x)%d < d) ∧
+      (b*((a*x)%d))%d = x ∧ (a*((b*x)%d))%d = x := by
+  obtain ⟨b, hba, hab⟩ := g1_order_cert_inverse_witness a d k hk hr
+  refine ⟨b, ?_⟩
+  intro x hp hx
+  have hl := g1_order_cert_inverse_action a b d x hx hba
+  have hh := g1_order_cert_inverse_action b a d x hx hab
+  have ha : 0 < (a*x)%d := by
+    by_cases hz : (a*x)%d = 0
+    · simp [hz] at hl
+      omega
+    · omega
+  have hb : 0 < (b*x)%d := by
+    by_cases hz : (b*x)%d = 0
+    · simp [hz] at hh
+      omega
+    · omega
+  exact ⟨⟨ha, Nat.mod_lt _ (by omega)⟩, ⟨hb, Nat.mod_lt _ (by omega)⟩, hl, hh⟩
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_inverse_witness
+#print axioms EthereumConsensus.BLS.g1_order_cert_inverse_action
+#print axioms EthereumConsensus.BLS.g1_order_cert_residue_permutation
+end EthereumConsensus.BLS
