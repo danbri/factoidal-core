@@ -15,6 +15,12 @@ mkdir -p "$out"
 page=${BUBBLEPOP_FIRST_PAGE:-$source_dir/pages/foafnaut-ident-sound-noconv.html}
 cp -- "$page" "$out/FirstPage.html"
 echo "first page: $page sha256 $(shasum -a 256 "$out/FirstPage.html" | cut -d' ' -f1)"
+# The bundled fonts: the whole pinned OFL set with its licences and README (issue 1473). The app
+# copies this folder into its bundle as `fonts`; BubblePopView gives it to the view host, and the
+# engine chooses the files (bundledFonts) whose SHA-256 the host checks.
+rm -rf -- "$out/fonts"
+cp -R -- "$source_dir/../../third_party/fonts" "$out/fonts"
+echo "fonts: $(find "$out/fonts" -type f | wc -l | tr -d ' ') files"
 cp -c -- "${BUBBLEPOP_RENDERER:?}" "$out/libweb_render.a"
 cp -c -- "${BUBBLEPOP_STD_TIME:?}" "$out/liblean_time.a"
 cp -c -- "${BUBBLEPOP_LEAN_CORE:?}" "$out/liblean_core.a"

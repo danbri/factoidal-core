@@ -20,7 +20,7 @@
   A10000000000000000000002 = {
    isa = PBXNativeTarget;
    buildConfigurationList = A10000000000000000000011;
-   buildPhases = (A10000000000000000000007, A10000000000000000000018, A10000000000000000000008);
+   buildPhases = (A10000000000000000000007, A10000000000000000000018, A10000000000000000000008, A10000000000000000000019);
    buildRules = ();
    dependencies = ();
    name = BubblePopView;
@@ -47,6 +47,17 @@
    runOnlyForDeploymentPostprocessing = 0;
    shellPath = /bin/bash;
    shellScript = "set -euo pipefail\nmkdir -p \"$(dirname \"$SCRIPT_OUTPUT_FILE_0\")\"\ncp \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+  };
+  A10000000000000000000019 = {
+   isa = PBXShellScriptBuildPhase;
+   buildActionMask = 2147483647;
+   name = "Bundle fonts";
+   files = ();
+   inputPaths = ("$(BUBBLEPOP_INPUTS)/fonts");
+   outputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/fonts");
+   runOnlyForDeploymentPostprocessing = 0;
+   shellPath = /bin/bash;
+   shellScript = "set -euo pipefail\ntest -d \"$SCRIPT_INPUT_FILE_0\"\nrm -rf \"$SCRIPT_OUTPUT_FILE_0\"\nmkdir -p \"$(dirname \"$SCRIPT_OUTPUT_FILE_0\")\"\ncp -R \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
   };
   A10000000000000000000009 = { isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BubblePopView.app; sourceTree = BUILT_PRODUCTS_DIR; };
   A1000000000000000000000A = { isa = PBXBuildFile; fileRef = A10000000000000000000005; };

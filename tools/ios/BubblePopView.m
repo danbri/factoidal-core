@@ -48,6 +48,10 @@ extern int32_t bpk_view_set_browser(ViewHost *, uint32_t);
 extern uint32_t bpk_view_input(ViewHost *, uint32_t kind, double x, double y, int32_t key, uint32_t flags);
 extern char *bpk_view_document(ViewHost *);
 extern uint8_t bpk_view_address_focused(const ViewHost *);
+// The bundled font directory (view-host/src/lib.rs): the app's `fonts` resource folder, the pinned
+// OFL set of third_party/fonts. The engine chooses fonts from it before frames (bundledFonts).
+// Answers 1 when set, 0 when the path is not a directory, -1 for a null or non-UTF-8 path.
+extern int32_t bpk_view_set_font_dir(ViewHost *, const char *);
 static const uint32_t kBrowserConsumed = 1;
 static const uint32_t kBrowserAddressFocused = 2;
 static const uint32_t kBrowserNavigated = 4;
@@ -505,6 +509,10 @@ static void prepareAudio(void) {
         self.multipleTouchEnabled = NO;
         _host = bpk_view_create();
         if (!_host) return nil;
+        // Fonts for page text and the browser chrome (issue 1473): without them the engine draws
+        // all text with its built-in font. The host writes a JSON line when the folder is missing.
+        NSString *fonts = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"fonts"];
+        if (fonts) bpk_view_set_font_dir(_host, fonts.fileSystemRepresentation);
         _shaderTestState = -1;
         [self setShaderTest];
         _frameLatencyRequested = [NSUserDefaults.standardUserDefaults integerForKey:kFrameLatencyKey];

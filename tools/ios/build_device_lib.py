@@ -721,6 +721,10 @@ def step_inputs(ctx):
     r = subprocess.run(cmd, env=env)
     if r.returncode:
         raise Fail("prepare-inputs.sh failed (exit %d)" % r.returncode)
+    # The app bundles this folder as `fonts` (Xcode phase "Bundle fonts"); without it the engine
+    # draws all text with its built-in font (issue 1473).
+    if not os.path.isfile(os.path.join(out, "fonts", "README.md")):
+        raise Fail("prepare-inputs.sh made no fonts folder in %s" % out)
     info = build_info(ctx)
     info["firstPage"] = page
     with open(os.path.join(out, "build-info.json"), "w") as f:
