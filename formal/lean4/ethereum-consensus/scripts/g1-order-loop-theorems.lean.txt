@@ -24,11 +24,11 @@ theorem orderLoop_refines_suffix (q : AffinePoint) (R : Projective → Nat → P
     · simp only [orderLoop, scalarSuffix, if_neg hb]
       exact ih _ _ (hd _ _ h)
 
+set_option maxRecDepth 4096 in
+set_option maxHeartbeats 2000000 in
 /-- Kind: closed scalar arithmetic. Says: the actual 255-bit loop schedule
 starting at zero encodes the published subgroup order.
 Does not say: point arithmetic or subgroup admission is correct. -/
-set_option maxRecDepth 4096 in
-set_option maxHeartbeats 2000000 in
 theorem scalarSuffix_order : scalarSuffix 255 0 = order := by
   decide
 
