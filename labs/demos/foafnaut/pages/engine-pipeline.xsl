@@ -139,7 +139,7 @@ th{{padding:6px 8px;background:#173a6b;color:white;font-size:13px}}td{{padding:6
 td.stage{{color:#173a6b}}td.host{{color:#6b6458}}code{{color:#7a3e12}}
 .about{{margin-top:22px;padding:10px 14px;background:#e9e3d6;color:#5b6876;font-size:13px;line-height:19px}}.about p{{padding-top:4px}}</style></head>
   <body><main>
-   <p><a href="index.html">Demo index</a> · <a href="foafnaut:wasm">WebAssembly run by Lean (WasmVM)</a> · <a href="architecture.html">How foafnaut is built</a></p>
+   <p><a href="index.html">Demo index</a> · <a href="foafnaut://wasm">WebAssembly run by Lean (WasmVM)</a> · <a href="architecture.html">How foafnaut is built</a></p>
    <h1>The engine explains itself</h1>
    <p>The stages that turn a page into pixels, and the Lean files and proofs behind each.</p>
    <div class="panel">

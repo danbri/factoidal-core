@@ -5,7 +5,7 @@ export function createRouter(call){
   let lean;
   const hasLean=()=>{
     if(lean===undefined){
-      try{lean=call({op:'shellRoute',href:'foafnaut:graph',base:'',origin:'',pages:'',files:false}).route==='graph';}
+      try{lean=call({op:'shellRoute',href:'foafnaut://graph',base:'',origin:'',pages:'',files:false}).route==='graph';}
       catch{lean=false;}
     }
     return lean;

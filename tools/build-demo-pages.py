@@ -43,9 +43,9 @@ def svg(path, title):
 # the sweeps press links[0] of this page.
 SVG_TINY_SCORES = 'https://danbri.github.io/factoidal/web/hub/render-scores/#svg-tiny-pixels'
 GAMES_TEST = 'https://danbri.github.io/glitchcan-minigam/'
-BUILT_IN = {GAMES_TEST: 'Testing JavaScript games (on the web)', 'foafnaut:graph': 'Interactive FOAF graph', 'foafnaut:wasm': 'WebAssembly, run by the built-in engine (WasmVM)',
+BUILT_IN = {GAMES_TEST: 'Testing JavaScript games (on the web)', 'foafnaut://graph': 'Interactive FOAF graph', 'foafnaut://wasm': 'WebAssembly, run by the built-in engine (WasmVM)',
             SVG_TINY_SCORES: 'SVG Tiny 1.2 test suite results (on the web)'}
-START = ['foafnaut:graph', 'start.html', 'raymarch.html', 'showcase.html', 'showcase-dataviz.html', 'showcase-scripts.html',
+START = ['foafnaut://graph', 'start.html', 'raymarch.html', 'showcase.html', 'showcase-dataviz.html', 'showcase-scripts.html',
          'stress.html']
 # The stress tests (owner, 2026-11-15): pages that are heavy on purpose or by nature, kept out of the
 # start of the index and listed on stress.html (written below) with what makes each one heavy. Their
@@ -70,13 +70,13 @@ GROUPS = [
                                'showcase-image-formats.html', 'print-showcase.html', 'print-poster.html', 'markdown-sample.html']),
     ('XML, XSLT and data', ['foaf-people.xml', 'sparql-results.xml', 'feed.xml', 'sitemap.xml', 'lab-files.xml',
                             'engine-pipeline.xml', 'books-svg.xml', 'books-xslt4.xml', 'books-xslt1.xml']),
-    ('About the engine', ['status.html', 'js-status.html', 'architecture.html', 'settings.html', 'newtab.html', 'foafnaut:wasm', SVG_TINY_SCORES]),
+    ('About the engine', ['status.html', 'js-status.html', 'architecture.html', 'settings.html', 'newtab.html', 'foafnaut://wasm', SVG_TINY_SCORES]),
     ('Stress tests: heavy pages, slow to open or to scroll', STRESS),
 ]
 # One line for each link. A page with none here uses the start of its manifest "shows".
 BLURBS = {
     GAMES_TEST: 'A collection of JavaScript games, as a test. It does not work yet: the games need module scripts.',
-    'foafnaut:graph': 'Drag and explore a network of people, laid out by the browser.',
+    'foafnaut://graph': 'Drag and explore a network of people, laid out by the browser.',
     'spinal-tap-sparql.html': 'Ask Wikidata about the band through QLever, from the page. Heavy.',
     'stress.html': 'Heavy pages kept apart: the Spinal Tap page, the shader gallery, WebGPU compute and more.',
     'raymarch.html': 'A small ray-marched scene in WebGPU or WebGL 2, light by default.',
@@ -122,7 +122,7 @@ BLURBS = {
     'js-status.html': 'The two JavaScript engines and their test scores.',
     'architecture.html': 'How the engine is put together.',
     'settings.html': 'Text size, theme and the page script engine.',
-    'foafnaut:wasm': 'Run a WebAssembly module in the browser\'s built-in WebAssembly engine.',
+    'foafnaut://wasm': 'Run a WebAssembly module in the browser\'s built-in WebAssembly engine.',
     SVG_TINY_SCORES: 'How the engine draws the W3C SVG Tiny 1.2 tests.',
 }
 INDEX_STYLE = ('h2{margin:0;padding-top:22px;font-size:17px;line-height:24px;color:#184078}'

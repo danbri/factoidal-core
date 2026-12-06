@@ -40,7 +40,7 @@ const shots:[string,string][]=engine.sparqlInfo().examples.map(e=>[e.name.toLowe
 shots.push(["bgp-join-step-3","q="+encode(engine.sparqlInfo().examples[0].query)+"&step=3"]);
 for(const [name,argument] of shots){
   const page=engine.sparqlPage(argument);
-  const doc=await prepareHTML(engine,"foafnaut:sparql/"+argument,undefined,page.source);
+  const doc=await prepareHTML(engine,"foafnaut://sparql/"+argument,undefined,page.source);
   const frame=engine.compile(page.source,W,H,doc.request(W,H).options);
   // The storage-buffer mode: a whole page is more than a uniform buffer holds.
   const rgba=await render(frame as unknown as Parameters<typeof render>[0],"svg-offscreen");

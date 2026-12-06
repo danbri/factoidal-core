@@ -5,7 +5,7 @@
 //
 // For each link: it goes where the link rules say, in the tab; none is handed to the host
 // browser; none is refused. A link to another origin opens in the tab (a Hub copy or a read
-// the site allows) or shows the "Another site" page, whose button alone opens a host tab. Back after it returns to the index, and after foafnaut:graph forward
+// the site allows) or shows the "Another site" page, whose button alone opens a host tab. Back after it returns to the index, and after foafnaut://graph forward
 // returns to the graph (history_roundtrip). The published engine predates the shellRoute op,
 // so (a) checks the fallback rules of link-route.mjs and (b) Lean's.
 //
@@ -101,7 +101,7 @@ try{
     const hrefs=[...new Set(st.frame.links.map(l=>l[1]))];
     console.log(JSON.stringify({run:run.name,routes:st.frame.routes,links:hrefs.length}));
     if(hrefs.length<30)fail(run.name,'the index has',hrefs.length,'links');
-    if(!hrefs.includes('foafnaut:graph'))fail(run.name,'foafnaut:graph is not a link of the index');
+    if(!hrefs.includes('foafnaut://graph'))fail(run.name,'foafnaut://graph is not a link of the index');
     const results={navigated:0,host:0,refused:0,other:0};
     for(const href of hrefs){
       st=await page.until(atIndex,20000);
@@ -154,10 +154,10 @@ try{
       await page.key('ArrowLeft','ArrowLeft',37);
       let back=await page.until(atIndex,20000);
       if(!back||!atIndex(back)){fail(run.name,href,'back did not return to the index',back?.frame?.url);await page.close();break;}
-      if(href==='foafnaut:graph'){
+      if(href==='foafnaut://graph'){
         await page.key('ArrowRight','ArrowRight',39);
-        const forward=await page.until(s=>s.frame?.url==='foafnaut:graph',20000);
-        if(forward?.frame?.url!=='foafnaut:graph')fail(run.name,'forward did not return to foafnaut:graph',forward?.frame?.url);
+        const forward=await page.until(s=>s.frame?.url==='foafnaut://graph',20000);
+        if(forward?.frame?.url!=='foafnaut://graph')fail(run.name,'forward did not return to foafnaut://graph',forward?.frame?.url);
         await page.key('ArrowLeft','ArrowLeft',37);
         back=await page.until(atIndex,20000);
         if(!back||!atIndex(back))fail(run.name,'back from the graph again did not return to the index');

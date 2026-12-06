@@ -141,7 +141,7 @@ export async function startLocalState({call,dir=defaultStateDir(),log=()=>{},cli
 }
 
 /** Pages and commands of the browser state, for the host's address bar. */
-export const STATE_PAGES=["foafnaut:bookmarks","foafnaut:history"];
+export const STATE_PAGES=["foafnaut://bookmarks","foafnaut://history"];
 export const STATE_COMMANDS=["bookmark","unbookmark","bookmarks","history","sync","pod"];
 
 /** The state ops: the engine's when it carries them, else `web-state` when it is built. */
@@ -186,24 +186,24 @@ export function hostState({engineState,dir,log}:{engineState:Call;dir?:string;lo
     async read(){const s=await need();return await s.read();},
     /** The stored resources, for the browser's search page (op searchPage). */
     async resources(){const s=await need();return await s.resources();},
-    /** Lean's HTML of foafnaut:bookmarks or foafnaut:history. */
-    async page(url:string){const s=await need();return (await s.page(url.slice("foafnaut:".length))).source as string;},
+    /** Lean's HTML of foafnaut://bookmarks or foafnaut://history. */
+    async page(url:string){const s=await need();return (await s.page(url.replace(/^foafnaut:(\/\/)?/i,""))).source as string;},
     /**
      * An address-bar command. The answer names a page to open, when there is one.
      * `:bookmark [tag,tag]`, `:unbookmark`, `:bookmarks`, `:history`, `:pod URL`, `:sync`.
      */
     async command(name:string,argument:string,page:{url:string;title:string}):Promise<string|undefined>{
-      if(name==="bookmarks"||name==="history")return "foafnaut:"+name;
+      if(name==="bookmarks"||name==="history")return "foafnaut://"+name;
       const s=await need();
-      if(name==="bookmark"){await s.bookmark(page.url,page.title,argument?argument.split(",").map(t=>t.trim()).filter(Boolean):undefined);return "foafnaut:bookmarks";}
-      if(name==="unbookmark"){await s.unbookmark(page.url);return "foafnaut:bookmarks";}
+      if(name==="bookmark"){await s.bookmark(page.url,page.title,argument?argument.split(",").map(t=>t.trim()).filter(Boolean):undefined);return "foafnaut://bookmarks";}
+      if(name==="unbookmark"){await s.unbookmark(page.url);return "foafnaut://bookmarks";}
       if(name==="pod"){await s.settings({remotePod:argument});return undefined;}
       if(name==="sync"){
         const pod=(await s.read()).settings?.remotePod;
         if(!pod)throw new Error("No pod is set. Type :pod https://your.pod.example/ first; the pod must give this browser's did:key access.");
         const result=await s.sync(await s.remote(pod));
         log({type:"browser-state",state:"synced",pod:new URL(pod).origin,...result});
-        return "foafnaut:bookmarks";
+        return "foafnaut://bookmarks";
       }
       return undefined;
     },

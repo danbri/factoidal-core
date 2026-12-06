@@ -149,7 +149,7 @@ mod tests {
             Some(archived.clone())
         })?);
         assert_eq!(fs::read(&archived)?, exact);
-        let built_in = Document::internal("<p>Foafnaut 設</p>".into(), "foafnaut:settings".into());
+        let built_in = Document::internal("<p>Foafnaut 設</p>".into(), "foafnaut://settings".into());
         assert!(save(&mut page, &built_in, |_| Some(generated.clone()))?);
         assert_eq!(fs::read(&generated)?, built_in.html.as_bytes());
         Ok(())

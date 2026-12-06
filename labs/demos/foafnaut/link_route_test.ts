@@ -25,6 +25,10 @@ function routeDecisions(engine:HTMLEngine){
     }
     if(link.origin===""&&/^https?:$/.test((()=>{try{return new URL(lean.url??"").protocol;}catch{return "";}})()))
       assert(lean.route==="navigate"||lean.route==="refuse",`native web address not in the tab: ${JSON.stringify(lean)}`);
+    // One canonical address for each built-in page: `foafnaut://NAME` (owner, 2026-12-06), or
+    // the site's own settings.html; `about:blank` and `about:srcdoc` never name such a page.
+    if(lean.route==="page")assert(lean.url.startsWith("foafnaut://")||lean.url.endsWith("/settings.html"),`page not canonical: ${lean.url}`);
+    if(/^about:(blank|srcdoc)$/.test(link.href))assert(lean.route==="refuse",`${link.href}: ${JSON.stringify(lean)}`);
     if(lean.route==="command"&&["search-engine","permit-audio","encoding"].includes(lean.name))
       assert(link.base.endsWith("/settings.html"),`${lean.name} given outside Settings: ${link.base}`);
   }
@@ -46,11 +50,11 @@ function routeDecisions(engine:HTMLEngine){
   assert.equal(oldRequests.length,1,"older-engine detection must not run a JavaScript router");
 
   const site={origin:"https://danbri.github.io",pages:"https://danbri.github.io/p/",files:false,base:"https://danbri.github.io/p/index.html"};
-  assert.deepEqual(leanRouter.address({...site,address:":graph"}),{route:"graph",url:"foafnaut:graph"});
-  assert.deepEqual(leanRouter.address({...site,address:"foafnaut:sparql/q=ASK"}),{route:"page",name:"sparql",url:"foafnaut:sparql/q=ASK"});
+  assert.deepEqual(leanRouter.address({...site,address:":graph"}),{route:"graph",url:"foafnaut://graph"});
+  assert.deepEqual(leanRouter.address({...site,address:"foafnaut://sparql/q=ASK"}),{route:"page",name:"sparql",url:"foafnaut://sparql/q=ASK"});
   // With no default search engine, words open the browser's own search page.
-  assert.deepEqual(leanRouter.address({...site,address:"lean browser"}),{route:"page",name:"search",url:"foafnaut:search/lean+browser"});
-  assert.deepEqual(leanRouter.address({...site,address:"lean browser",search:"none"}),{route:"page",name:"search",url:"foafnaut:search/lean+browser"});
+  assert.deepEqual(leanRouter.address({...site,address:"lean browser"}),{route:"page",name:"search",url:"foafnaut://search/lean+browser"});
+  assert.deepEqual(leanRouter.address({...site,address:"lean browser",search:"none"}),{route:"page",name:"search",url:"foafnaut://search/lean+browser"});
   assert.deepEqual(leanRouter.address({...site,address:"lean browser",search:"mojeek"}),{route:"outside",url:"https://www.mojeek.com/search?q=lean+browser"});
   assert.deepEqual(leanRouter.address({origin:"",pages:"file:///p/",files:true,base:"file:///p/index.html",address:"lean browser",search:"https://example.org/s?q=%s"}),
     {route:"navigate",url:"https://example.org/s?q=lean+browser"});
@@ -73,16 +77,16 @@ async function wordsStayLocal(engine:HTMLEngine){
       {origin:"",pages:"file:///p/",files:true,base:"file:///p/index.html"}]){
       for(const words of ["lean browser","privacy","caf\u00e9 au lait","what is 2+2?","a <b> & \"c\""]){
         const route=engine.shellRoute({...site,address:words});
-        assert(route.route==="page"&&route.url.startsWith("foafnaut:search/"),`${words}: ${JSON.stringify(route)}`);
-        const page=engine.searchPage({argument:route.url.slice("foafnaut:search/".length),tabs:[{url:"https://example.org/privacy",title:"Privacy notes"}],resources:[],state:false,search:""});
+        assert(route.route==="page"&&route.url.startsWith("foafnaut://search/"),`${words}: ${JSON.stringify(route)}`);
+        const page=engine.searchPage({argument:route.url.slice("foafnaut://search/".length),tabs:[{url:"https://example.org/privacy",title:"Privacy notes"}],resources:[],state:false,search:""});
         assert(page.source.includes("You typed: "),page.source.slice(0,200));
         assert(!/duckduckgo|google\.com|bing\.com/i.test(page.source),"a search engine on the page with none chosen");
-        assert(page.source.includes("foafnaut:settings"),"no way to Settings");
+        assert(page.source.includes("foafnaut://settings"),"no way to Settings");
         if(words==="privacy")assert(page.source.includes("https://example.org/privacy"),"open tab not found");
       }
     }
     const choices=engine.searchChoices("")??"";
-    assert(choices.includes('class="chosen" href="foafnaut:search-engine/none"'),"an engine is preselected");
+    assert(choices.includes('class="chosen" href="foafnaut://search-engine/none"'),"an engine is preselected");
   }finally{
     globalThis.fetch=saved.fetch;(Deno as unknown as Record<string,unknown>).connect=saved.connect;(Deno as unknown as Record<string,unknown>).connectTls=saved.connectTls;
     (globalThis as Record<string,unknown>).XMLHttpRequest=saved.XHR;globalThis.WebSocket=saved.WS;

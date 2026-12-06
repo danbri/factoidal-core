@@ -283,19 +283,19 @@ Deno.test("the interactive FOAF graph runs as a browser page through Lean",async
   assert.notDeepEqual(position(freed.model)[3],stopped);
   const page=engine.graphPage(crowded);
   assert.match(page,/<svg/);
-  const fromText=engine.compile(page,1000,680,{url:"foafnaut:graph",resources:[],shell});
+  const fromText=engine.compile(page,1000,680,{url:"foafnaut://graph",resources:[],shell});
   assert.ok(fromText.primitiveCount>100);
   // The frame from the model with no SVG text (`graphModel`) is the frame of the page text.
   for(const model of [crowded,held.model,freed.model]){
     for(const options of [{shell},{shell,checks:false,binary:true},{shell:{...shell,scroll:200},checks:false,binary:true}]){
-      const text=engine.compile(engine.graphPage(model),1000,680,{url:"foafnaut:graph",resources:[],...options});
-      const direct=engine.compile("",1000,680,{url:"foafnaut:graph",resources:[],graphModel:model,...options});
+      const text=engine.compile(engine.graphPage(model),1000,680,{url:"foafnaut://graph",resources:[],...options});
+      const direct=engine.compile("",1000,680,{url:"foafnaut://graph",resources:[],graphModel:model,...options});
       assert.equal(JSON.stringify(direct),JSON.stringify(text));
     }
   }
   // The graph is a page of the session history (issue 1268).
-  assert.deepEqual(engine.shellLink("foafnaut:graph"),{go:"page",url:"foafnaut:graph"});
-  assert.deepEqual(engine.shellSubmit(":graph"),{go:"page",url:"foafnaut:graph"});
+  assert.deepEqual(engine.shellLink("foafnaut://graph"),{go:"page",url:"foafnaut://graph"});
+  assert.deepEqual(engine.shellSubmit(":graph"),{go:"page",url:"foafnaut://graph"});
   // The pointer (issue 1268): the hand over a person, the arrow over the empty canvas.
   assert.equal(engine.pointerCursor({shell,x,y:screenY(y),width:1000,model:start.model}),"hand");
   assert.equal(engine.pointerCursor({shell,x:3,y:676,width:1000,model:start.model}),"arrow");

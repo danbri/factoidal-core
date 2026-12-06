@@ -8,7 +8,7 @@ resources (design record: docs/designissues/2026-11-08-browser-state-lws.md).
 
 Lean decides every resource: its path in the storage, its JSON-LD text, how two copies
 merge, what a sync sends each way, which origins a sync may reach, and the pages
-`foafnaut:bookmarks` and `foafnaut:history`. The host only carries bytes: to a local LWS
+`foafnaut://bookmarks` and `foafnaut://history`. The host only carries bytes: to a local LWS
 server on 127.0.0.1 (the native browser), to IndexedDB (the Hub), and to a remote pod.
 
 Vocabulary: schema.org where it fits (`BookmarkAction`, `ViewAction`, `WebPage`, `url`,
@@ -481,7 +481,7 @@ def encodingChoicesHTML (setting locale : String) : String :=
     | .fixed e => e.name
   let button := fun (f : Sniff.Fallback) =>
     let cls := if f == current then " class=\"chosen\"" else ""
-    s!"<a{cls} href=\"foafnaut:encoding/{f.setting}\">{label f}</a>"
+    s!"<a{cls} href=\"foafnaut://encoding/{f.setting}\">{label f}</a>"
   let fixed := Encoding.all.filter (· != .replacement)
   s!"<h2 class=\"size\">Default encoding: {label current}</h2>" ++
   "<p class=\"presets\">" ++ button .detect ++ " " ++ button .locale ++ "</p>" ++

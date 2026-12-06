@@ -1,6 +1,6 @@
 import WebBuild
 
-/-! about:foafnaut (`foafnaut:about`): which build this is, and the specifications this
+/-! about:foafnaut (`foafnaut://about`): which build this is, and the specifications this
 repository implements in part.
 
 A browser describing itself is a page a person may trust, so the engine writes all of it:

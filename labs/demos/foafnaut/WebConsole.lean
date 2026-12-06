@@ -2,7 +2,7 @@ import L4Factoidal.JSON.Parser
 import L4Factoidal.JSON.Serialize
 import Std.Data.HashSet
 
-/-! The console tab, `foafnaut:console` (owner, 2026-11-08: "the browser console as another
+/-! The console tab, `foafnaut://console` (owner, 2026-11-08: "the browser console as another
 tab", with "page problems logged by System").
 
 The hosts keep, for each page they show, the entries of its console: the lines that its
@@ -15,7 +15,7 @@ as HTML, which this engine then lays out and draws like any other page.
 Request: `tab` (1-based, the tab whose page the entries are of), `title`, `url`, `entries`
 (objects with `source`, `severity`, `message`, and optional `feature`, `where`, `action`),
 and `tabs` (`{title,url}` of each open tab), so the page can link to the console of the
-others (`foafnaut:console/N`). At most `maxEntries` entries are shown, the last ones. -/
+others (`foafnaut://console/N`). At most `maxEntries` entries are shown, the last ones. -/
 namespace WebConsole
 open L4Factoidal
 
@@ -118,7 +118,7 @@ def page (request : JSON.Json) : String × String := Id.run do
     (if shown.length < entries.length then s!" The last {shown.length} are shown." else "") ++ "</p>"
   let others := tabs.zipIdx.filterMap fun (t,i) =>
     if toString (i+1) == tab then none
-    else some ("<a href=\"foafnaut:console/" ++ toString (i+1) ++ "\">" ++ toString (i+1) ++ ": " ++
+    else some ("<a href=\"foafnaut://console/" ++ toString (i+1) ++ "\">" ++ toString (i+1) ++ ": " ++
       escape (let t' := str t "title"; if t'.isEmpty then str t "url" else t') ++ "</a>")
   let nativeView := request.field? "nativeView" == some (.bool true)
   let tabLabel := if nativeView then "" else "Tab " ++ escape tab ++ ": "

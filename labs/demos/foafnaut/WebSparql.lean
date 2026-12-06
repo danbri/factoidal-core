@@ -24,8 +24,8 @@ query, calls them, and writes the answer as JSON or as HTML with SVG.
   its kind, its text, its children, the planner's estimate, the rows it gave and its time, and
   why the planner chose it; the capability planner's plan for each basic graph pattern; and the
   first rows of the result.
-- `sparqlPage`: the page `foafnaut:sparql`, as HTML that this engine lays out. `argument` is the
-  part of the address after `foafnaut:sparql/`: `q=QUERY&step=N` with percent-encoding. With a
+- `sparqlPage`: the page `foafnaut://sparql`, as HTML that this engine lays out. `argument` is the
+  part of the address after `foafnaut://sparql/`: `q=QUERY&step=N` with percent-encoding. With a
   step, only the first N operators have run; operator N is marked, and its rows are shown.
 
 What each planner fact is:
@@ -612,9 +612,9 @@ def param (argument key : String) : Option String :=
     | [] => none
 
 def pageURL (query : String) (step : Option Nat := none) : String :=
-  "foafnaut:sparql/q=" ++ encode query ++ (match step with | some n => s!"&step={n}" | none => "")
+  "foafnaut://sparql/q=" ++ encode query ++ (match step with | some n => s!"&step={n}" | none => "")
 
-/-! ## The page `foafnaut:sparql` -/
+/-! ## The page `foafnaut://sparql` -/
 
 structure Example where
   name : String
@@ -842,7 +842,7 @@ def intro : String :=
   "This engine parses it, plans it with Factoidal's planners, runs it over a small FOAF sample and draws the plan. " ++
   "Every number below comes from the engine's own functions, run now.</p>"
 
-/-- The page for `argument`, the part of the address after `foafnaut:sparql/`. -/
+/-- The page for `argument`, the part of the address after `foafnaut://sparql/`. -/
 def page {M : Type → Type} [Monad M] [WebWasm.Machine M] (argument : String) (g : Graph) : M (String × String × String) := do
   let query := (param argument "q").getD (if argument.isEmpty || argument.contains '=' then defaultQuery else decode argument)
   let step := (param argument "step").bind String.toNat?

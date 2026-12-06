@@ -8,7 +8,7 @@ Strict mode, the default, refuses a page at the first feature that this engine d
 support. Liberal mode (`liberal:true` in a document request; the command-line option
 `--be-liberal-in-what-we-accept` and the Settings checkbox set it) skips some of those
 features and reports each skip as a `Diagnostic`, which the hosts show in the console tab
-(`foafnaut:console`) with the source "System".
+(`foafnaut://console`) with the source "System".
 
 The features that may be skipped are exactly `Skip` below. Each has the action that a
 browser without the feature takes. Anything else stays a refusal in both modes, because a

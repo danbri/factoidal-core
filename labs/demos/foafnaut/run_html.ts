@@ -58,7 +58,7 @@ async function main() {
     return;
   }
   if(args.includes("--help")){
-    console.log("Native HTML: --html FILE | --url HTTP_OR_HTTPS_URL [--font FONT_FILE] [--bitmap-font] [--follow-links] [--check-engine] [--trace-input] [--resize-sweep] [--command-sweep] [--history-sweep] [--back-sweep] [--graph-sweep] [--edit-sweep] [--shortcut-sweep] [--print-pdf FILE] [--scroll-sweep] [--watch-sweep SECONDS] [--single-frame] [--offscreen] [--window-size WIDTHxHEIGHT] [--check-pixels] [--perf-summary] [--log-all] [--fail-on-flood] [--shot FILE [--shot-at-end]] [--liberal-report json] [--idle-checks-only] [--native-engine DYLIB | --wasm-engine] [--one-engine-worker | --engine-workers N] [--engine-mode copies|sessions|tasks|pooled [--host-workers 1|2] [--warming-spare take|new]] [--hidden-tabs stopped|throttled|running] [--no-spare-engine-worker] [--no-state] [--state-dir DIR] [--restore-session] [--dangerously-permit-audio] [--quickjs-wasm FILE | --no-scripts] [--strict | --be-liberal-in-what-we-accept] [--no-splash | --splash] [--find-sweep]\nCommand-Q quits; Command-R and R reload; Command-T, Command-W and Shift-Command-T open, close and reopen tabs; Command-1 to 9, Control-Tab and Shift-Command-[ ] change tab; Space, Page Up, Page Down, Home, End and arrows scroll; Escape stops loading; Command-Left and Command-[ go back; Command-Right and Command-] go forward; Command-= and Command-- zoom text; Command-0 resets; drag selects; Command-A, Command-C, Command-X, Command-V and Command-Z edit the address bar when it has the focus, else select and copy page text; Command-P prints; Command-F finds in the page, Command-G and Shift-Command-G go to the next and previous match, Escape closes find; Command-O opens a file and Command-S saves the page as fetched; Option-Command-J opens the console tab (foafnaut:console). A splash with the release shows over the first page in a window; --no-splash leaves it out (it is always off screen off, and in sweeps and checks). By default the browser draws a page without what the built-in engine may skip (module scripts, media conditions it can not read, stylesheets not fetched, scripts when they are off, inline SVG it can not draw) and lists each skip in the console; --strict refuses such a page. HTML/CSS/layout/link picking run in published Lean WASM. Page scripts run in QuickJS-NG inside Lean's WasmVM, with Lean's DOM and event loop, when the guest module is found (--quickjs-wasm FILE, default ~/working/qjs-wasm/qjs-wasmvm.wasm); else a page with scripts is refused. No WebView.");return;
+    console.log("Native HTML: --html FILE | --url HTTP_OR_HTTPS_URL [--font FONT_FILE] [--bitmap-font] [--follow-links] [--check-engine] [--trace-input] [--resize-sweep] [--command-sweep] [--history-sweep] [--back-sweep] [--graph-sweep] [--edit-sweep] [--shortcut-sweep] [--print-pdf FILE] [--scroll-sweep] [--watch-sweep SECONDS] [--single-frame] [--offscreen] [--window-size WIDTHxHEIGHT] [--check-pixels] [--perf-summary] [--log-all] [--fail-on-flood] [--shot FILE [--shot-at-end]] [--liberal-report json] [--idle-checks-only] [--native-engine DYLIB | --wasm-engine] [--one-engine-worker | --engine-workers N] [--engine-mode copies|sessions|tasks|pooled [--host-workers 1|2] [--warming-spare take|new]] [--hidden-tabs stopped|throttled|running] [--no-spare-engine-worker] [--no-state] [--state-dir DIR] [--restore-session] [--dangerously-permit-audio] [--quickjs-wasm FILE | --no-scripts] [--strict | --be-liberal-in-what-we-accept] [--no-splash | --splash] [--find-sweep]\nCommand-Q quits; Command-R and R reload; Command-T, Command-W and Shift-Command-T open, close and reopen tabs; Command-1 to 9, Control-Tab and Shift-Command-[ ] change tab; Space, Page Up, Page Down, Home, End and arrows scroll; Escape stops loading; Command-Left and Command-[ go back; Command-Right and Command-] go forward; Command-= and Command-- zoom text; Command-0 resets; drag selects; Command-A, Command-C, Command-X, Command-V and Command-Z edit the address bar when it has the focus, else select and copy page text; Command-P prints; Command-F finds in the page, Command-G and Shift-Command-G go to the next and previous match, Escape closes find; Command-O opens a file and Command-S saves the page as fetched; Option-Command-J opens the console tab (foafnaut://console). A splash with the release shows over the first page in a window; --no-splash leaves it out (it is always off screen off, and in sweeps and checks). By default the browser draws a page without what the built-in engine may skip (module scripts, media conditions it can not read, stylesheets not fetched, scripts when they are off, inline SVG it can not draw) and lists each skip in the console; --strict refuses such a page. HTML/CSS/layout/link picking run in published Lean WASM. Page scripts run in QuickJS-NG inside Lean's WasmVM, with Lean's DOM and event loop, when the guest module is found (--quickjs-wasm FILE, default ~/working/qjs-wasm/qjs-wasmvm.wasm); else a page with scripts is refused. No WebView.");return;
   }
   let pollIdle=false,prefetchHoldOn=true,scrollFirstOn=true,inputFirstOn=true,startSlicesOn=true,scrollSweep=false,watchSeconds=0,framesInFlight=1,splashArg:"on"|"off"|undefined;
   let shotAtEnd=false,logAll=false,failOnFlood=false;
@@ -199,7 +199,7 @@ async function main() {
     // Find in page and About through the real menu (Command-F, G, Shift-Command-G, the About
     // item's command): "find=N:C" checks N matches with match C current, "find=closed" a closed field.
     else if(arg==="--find-sweep")commands=["f",[9,113,0],[9,117,0],[9,105,0],[9,99,0],[9,107,0],"find=3:1","g","find=3:2","G","find=3:1","G","find=3:3",
-      [5,51,0],[5,51,0],[5,51,0],[5,51,0],[5,51,0],"find=0:0",[9,76,0],[9,65,0],[9,90,0],[9,89,0],"find=1:1",[5,53,0],"find=closed",[10,41,0],"url:foafnaut:about","tabs=2:1"];
+      [5,51,0],[5,51,0],[5,51,0],[5,51,0],[5,51,0],"find=0:0",[9,76,0],[9,65,0],[9,90,0],[9,89,0],"find=1:1",[5,53,0],"find=closed",[10,41,0],"url:foafnaut://about","tabs=2:1"];
     // Steps from a JSON file (an array in the language of the sweeps above), for host tests of
     // everyday use (daily_use_check.ts). Two more forms: "type:TEXT" types each character as a
     // key of the window; "tap:X,Y" presses and releases at X,Y in page rows (layout units, as a
@@ -239,13 +239,13 @@ async function main() {
     else if(arg==="--press-sweep")commands=["press-link","hold","release","hold","press-reload","hold","release","hold"];
     // Back and forward to and from the FOAF graph page (issue 1268): the index's first link opens it;
     // "url:X" fails the run unless the page shown ends with X; "back" presses the chrome's back button.
-    else if(arg==="--back-sweep")commands=["overLink","pointer:hand",[3,640,780],"pointer:arrow","link","url:foafnaut:graph",[2,640,500],[4,640,500],"[","url:index.html","]","url:foafnaut:graph",
-      [2,700,450],[3,720,470],[4,720,470],"back","url:index.html","right","url:foafnaut:graph","left","url:index.html"];
+    else if(arg==="--back-sweep")commands=["overLink","pointer:hand",[3,640,780],"pointer:arrow","link","url:foafnaut://graph",[2,640,500],[4,640,500],"[","url:index.html","]","url:foafnaut://graph",
+      [2,700,450],[3,720,470],[4,720,470],"back","url:index.html","right","url:foafnaut://graph","left","url:index.html"];
     // A trackpad swipe back and one forward (WebGesture.lean), as kind 12 events: began,
     // 400 backing px across, ended. A vertical one and a short one go nowhere.
-    else if(arg==="--swipe-sweep"&&(swipeSweep=true))commands=["link","url:foafnaut:graph",[12,0,65537],[12,400,65540],[12,0,65544],"url:index.html",
-      [12,0,65537],[12,-400,65540],[12,0,65544],"url:foafnaut:graph",[12,0,65537],[11,-600,0],[12,-60,65540],[12,0,65544],"url:foafnaut:graph",
-      [12,0,65537],[12,100,65540],[12,0,65544],"url:foafnaut:graph"];
+    else if(arg==="--swipe-sweep"&&(swipeSweep=true))commands=["link","url:foafnaut://graph",[12,0,65537],[12,400,65540],[12,0,65544],"url:index.html",
+      [12,0,65537],[12,-400,65540],[12,0,65544],"url:foafnaut://graph",[12,0,65537],[11,-600,0],[12,-60,65540],[12,0,65544],"url:foafnaut://graph",
+      [12,0,65537],[12,100,65540],[12,0,65544],"url:foafnaut://graph"];
     else throw new Error(`Unknown native HTML argument: ${arg}`);
   }
   // The log gate (log-gate.mjs): every console line of this program goes through it, so a
@@ -904,7 +904,7 @@ async function main() {
       if(blocked)addEntries(page,[{source:"System",severity:"warning",feature:"form submission",where:nav.url,message:"a new tab that no press or key asked for",action:"not opened"}]);
       else{
         if(nav.target==="_blank"){newTab();leaveAddress();}
-        // A GET to a page of this browser (foafnaut:sparql?q=..., the new tab page's forms) goes
+        // A GET to a page of this browser (foafnaut://sparql?q=..., the new tab page's forms) goes
         // where Lean routes it as a link from this page (WebRoute): no more than a link may do.
         if(/^foafnaut:/i.test(nav.url))formRoute?formRoute(nav.url,page):refuse(nav.url,"the router is not ready");
         else navigate(nav.url,true,nav.method==="post"?{method:"POST",body:nav.body??"",bodyType:nav.contentType}:undefined,page.url);
@@ -1116,7 +1116,7 @@ async function main() {
   };
   // Lean's link and address rules make the graph a page (`WebShell.graphURL`): it opens in the
   // tab and goes into its history like any page, so back leaves it (issue 1268).
-  const graphURL="foafnaut:graph";
+  const graphURL="foafnaut://graph";
   const graphPage=async()=>{
     const rdf=await Deno.readTextFile(new URL("./pages/foaf-demo.ttl",import.meta.url));
     const frame=await lean.graphStart(rdf,width,height,shell());
@@ -1128,9 +1128,9 @@ async function main() {
     await graphFrame(page,frame);
     return page as typeof document;
   };
-  // foafnaut:wasm (issue 1244): WebAssembly run by WasmVM, Lean's engine, inside this engine. The page is
+  // foafnaut://wasm (issue 1244): WebAssembly run by WasmVM, Lean's engine, inside this engine. The page is
   // Lean's HTML; `:wasm NAME.wasm#export` adds a module from the pages folder, read here and run by Lean.
-  const wasmURL="foafnaut:wasm",pagesURL=new URL("./pages/",import.meta.url);
+  const wasmURL="foafnaut://wasm",pagesURL=new URL("./pages/",import.meta.url);
   const wasmPage=async(target:string)=>{
     const argument=target.slice(wasmURL.length+1),request:Record<string,unknown>={};
     if(argument){
@@ -1144,14 +1144,14 @@ async function main() {
     const answer=await lean.wasmPage(request);
     return await prepareHTML(lean,target,undefined,answer.source);
   };
-  // foafnaut:sparql (owner, 2026-11-08): the SPARQL planner drawn as live debug. Lean parses, plans and
-  // runs the query and writes the page; the address after `foafnaut:sparql/` is `q=QUERY&step=N`.
+  // foafnaut://sparql (owner, 2026-11-08): the SPARQL planner drawn as live debug. Lean parses, plans and
+  // runs the query and writes the page; the address after `foafnaut://sparql/` is `q=QUERY&step=N`.
   // `:sparql-step` goes to the address Lean gives as the next step.
-  const sparqlURL="foafnaut:sparql";let sparqlNext=sparqlURL;
+  const sparqlURL="foafnaut://sparql";let sparqlNext=sparqlURL;
   const isSparql=(target:string)=>target===sparqlURL||target.startsWith(sparqlURL+"/");
   // about:foafnaut: the engine that renders pages writes it (WebAbout), from its own build
   // facts. This program only reports what it knows, as data the page labels as reported.
-  const aboutURL="foafnaut:about";
+  const aboutURL="foafnaut://about";
   const aboutPage=async()=>{
     const info=await buildInfo(),library=await engineInfo;
     const rows:[string,string][]=[
@@ -1176,10 +1176,10 @@ async function main() {
     sparqlNext=answer.next??sparqlURL;
     return await prepareHTML(lean,target,undefined,answer.source);
   };
-  // foafnaut:console (WebConsole.lean): the console of a tab as a page, written and drawn by Lean
-  // from the entries this host kept (native_console.ts). `foafnaut:console/N` is the console of tab
+  // foafnaut://console (WebConsole.lean): the console of a tab as a page, written and drawn by Lean
+  // from the entries this host kept (native_console.ts). `foafnaut://console/N` is the console of tab
   // N; with no number, of the page shown when it was asked for (or that a console tab showed).
-  const consoleURL="foafnaut:console",consoleSources=new WeakMap<object,typeof document>();
+  const consoleURL="foafnaut://console",consoleSources=new WeakMap<object,typeof document>();
   let consoleFrom:typeof document|undefined;
   const isConsole=(target:string)=>target===consoleURL||target.startsWith(consoleURL+"/");
   const tabPage=(index:number)=>index===active?document:tabs[index]?.document;
@@ -1200,10 +1200,10 @@ async function main() {
     consoleSources.set(page,source);
     return page;
   };
-  // foafnaut:search/WORDS (WebShell.searchPage): words typed in the address bar, with no search
+  // foafnaut://search/WORDS (WebShell.searchPage): words typed in the address bar, with no search
   // engine chosen. Lean writes it from the open tabs and the stored bookmarks and history,
   // which are read from the local store; nothing is fetched from anywhere to show it.
-  const searchURL="foafnaut:search";
+  const searchURL="foafnaut://search";
   const searchPage=async(target:string)=>{
     const resources=browserState?await browserState.resources().catch(()=>undefined):undefined;
     const open=tabs.map((_,i)=>tabPage(i)!).map(page=>({url:page.url,title:page.title??""}));
@@ -1221,9 +1221,9 @@ async function main() {
     outsideDocs.set(page,target);
     return page;
   };
-  // foafnaut:accessibility: the accessibility tree of the page shown, as a page the engine
+  // foafnaut://accessibility: the accessibility tree of the page shown, as a page the engine
   // writes (HTML/AccessibleTree.lean viewPage), for a person who checks what a screen reader gets.
-  const accessibilityURL="foafnaut:accessibility";
+  const accessibilityURL="foafnaut://accessibility";
   const accessibilityPage=async(target:string)=>{
     const source=document,hit=scriptHitRequest(source),options={...hit.options,view:true,url:source.url};
     const answer=(worker?.alive?await worker.engine.accessibilityTree(source.source,hit.width,hit.height,options)
@@ -1444,10 +1444,10 @@ async function main() {
     // Sound before a page is used: the switch of --dangerously-permit-audio, a settings-only
     // command (WebRoute.settingsOnly), so a link on another page can not turn it on.
     const audioBox=`<span class="box${permitAudio?" boxon":""}"></span>`;
-    source=source.replace("<!--foafnaut:permit-audio-->",`<p class="check"><a href="foafnaut:permit-audio/${permitAudio?"off":"on"}">${audioBox} Let pages start sound before I use them</a></p>`+
+    source=source.replace("<!--foafnaut:permit-audio-->",`<p class="check"><a href="foafnaut://permit-audio/${permitAudio?"off":"on"}">${audioBox} Let pages start sound before I use them</a></p>`+
       "<p>Off (the default): a page plays sound only after you click or type in it, as in Chrome and Safari. On: any page may start sound as it loads. The same as starting the browser with --dangerously-permit-audio. Pages opened after the change use it."+
       (cliPermitAudio?" This window was started with --dangerously-permit-audio, so it is on until the browser is started without it.":"")+"</p>");
-    return source.replace("<!--foafnaut:liberal-->",`<p class="check"><a href="foafnaut:liberal/${liberal?"off":"on"}">${box} Be liberal in what we accept</a></p>`+
+    return source.replace("<!--foafnaut:liberal-->",`<p class="check"><a href="foafnaut://liberal/${liberal?"off":"on"}">${box} Be liberal in what we accept</a></p>`+
       "<p>On (the default): a page with a feature this browser does not support is drawn without it (a module script, a stylesheet that did not load, a media condition or inline SVG it can not read), and the console (Option-Command-J) lists what was skipped. Off: strict, such a page is refused.</p>")
       .replace("<!--foafnaut:text-size-->",size
       ?`<h2 class="size">Text size: ${size.shown}%</h2>`
@@ -1470,16 +1470,16 @@ async function main() {
         scriptSetting=chosen.setting;browserState?.settings({scripts:scriptSetting});
         trace("native-html-script-setting",{setting:scriptSetting});
         if(document.url===settingsURL)navigate(settingsURL,false);else dirty=true;
-      }).catch(error=>refuse(`foafnaut:scripts/${argument}`,error));
+      }).catch(error=>refuse(`foafnaut://scripts/${argument}`,error));
     }
     else if(name==="liberal"){
-      // The Settings checkbox: foafnaut:liberal/on, /off, or a toggle. Pages load in the new mode from now on.
+      // The Settings checkbox: foafnaut://liberal/on, /off, or a toggle. Pages load in the new mode from now on.
       liberal=argument==="on"?true:argument==="off"?false:!liberal;
       browserState?.settings({liberal});trace("native-html-liberal",{liberal});
       if(document.url===settingsURL)navigate(settingsURL,false);
     }
     else if(name==="permit-audio"){
-      // The Settings switch of --dangerously-permit-audio: foafnaut:permit-audio/on, /off, or a
+      // The Settings switch of --dangerously-permit-audio: foafnaut://permit-audio/on, /off, or a
       // toggle; only the Settings page or the address bar gives it (WebRoute.settingsOnly). Pages
       // started after it use it. With the command-line option it stays on for this run.
       const next=cliPermitAudio||(argument==="on"?true:argument==="off"?false:!permitAudio);
@@ -1492,24 +1492,24 @@ async function main() {
     else if(name==="encoding"){
       // The default for pages that declare no encoding: Lean checks the value; pages opened after it use it.
       Promise.resolve(lean.encodingSetting(argument)).then(chosen=>{
-        if(chosen===undefined){refuse(`foafnaut:encoding/${argument}`,"this engine has no encoding setting");return;}
+        if(chosen===undefined){refuse(`foafnaut://encoding/${argument}`,"this engine has no encoding setting");return;}
         encodingSetting=chosen;setPageDecoding({fallback:chosen});browserState?.settings({encoding:chosen});
         trace("native-html-encoding-setting",{setting:chosen});
         if(document.url===settingsURL)navigate(settingsURL,false);else dirty=true;
-      }).catch(error=>refuse(`foafnaut:encoding/${argument}`,error));
+      }).catch(error=>refuse(`foafnaut://encoding/${argument}`,error));
     }
     else if(name==="search-engine"){
       // Lean reads the choice (an engine of its list, an address with %s, or none); a link
       // gives this command only on the Settings page (WebRoute.settingsOnly).
       const chosen=engine.searchSetting(argument);
-      if(!chosen){refuse(`foafnaut:search-engine/${argument}`,"this engine has no search engine setting");return;}
+      if(!chosen){refuse(`foafnaut://search-engine/${argument}`,"this engine has no search engine setting");return;}
       searchSetting=chosen.setting;browserState?.settings({search:searchSetting});
       trace("native-html-search-setting",{setting:searchSetting===""?"none":searchSetting});
       if(document.url===settingsURL)navigate(settingsURL,false);else dirty=true;
     }
     else if(STATE_COMMANDS.includes(name)){
-      if(!browserState){refuse(`foafnaut:${name}`,"Browser state is off (--no-state, a sweep or a check)");return;}
-      browserState.command(name,argument,{url:document.url,title:document.title??""}).then(page=>{if(page)navigate(page);}).catch(error=>refuse(`foafnaut:${name}`,error));
+      if(!browserState){refuse(`foafnaut://${name}`,"Browser state is off (--no-state, a sweep or a check)");return;}
+      browserState.command(name,argument,{url:document.url,title:document.title??""}).then(page=>{if(page)navigate(page);}).catch(error=>refuse(`foafnaut://${name}`,error));
     }
     else if(name==="wasm")navigate(wasmURL+(argument?"/"+argument:""));
     else if(name==="sparql")navigate(sparqlURL+(argument?"/"+argument:""));

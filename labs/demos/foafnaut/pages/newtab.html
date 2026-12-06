@@ -44,16 +44,16 @@ h2{color:#9cc4ff}
 <h1>New tab</h1>
 <p class="sub">Type an address or words in the bar above, or start here.</p>
 </div>
-<p class="tiles"><a class="main" href="foafnaut:settings">Settings</a> <a class="main" href="foafnaut:console">Console</a> <a href="start.html">Start page</a> <a href="index.html">Demos</a> <a href="foafnaut:graph">FOAF graph</a> <a href="foafnaut:sparql">SPARQL planner</a> <a href="foafnaut:bookmarks">Bookmarks</a> <a href="foafnaut:history">History</a> <a href="foafnaut:about">About</a></p>
+<p class="tiles"><a class="main" href="foafnaut://settings">Settings</a> <a class="main" href="foafnaut://console">Console</a> <a href="start.html">Start page</a> <a href="index.html">Demos</a> <a href="foafnaut://graph">FOAF graph</a> <a href="foafnaut://sparql">SPARQL planner</a> <a href="foafnaut://bookmarks">Bookmarks</a> <a href="foafnaut://history">History</a> <a href="foafnaut://about">About</a></p>
 <div class="card">
 <h2>Search</h2>
 <p class="note">As words typed in the address bar: they open this browser's search page (your open tabs, bookmarks and history) and go to no one until you press a button there.</p>
-<form action="foafnaut:search" method="get"><input class="field" type="text" name="q" value="" aria-label="Words to search for"> <button class="go" type="submit">Search</button></form>
+<form action="foafnaut://search" method="get"><input class="field" type="text" name="q" value="" aria-label="Words to search for"> <button class="go" type="submit">Search</button></form>
 </div>
 <div class="card">
 <h2>Ask the FOAF sample (SPARQL)</h2>
 <p class="note">Runs in the built-in engine over its FOAF sample (eight people, their ages and friends), and draws the query plan.</p>
-<form action="foafnaut:sparql" method="get"><textarea class="query" name="q" aria-label="SPARQL query">PREFIX foaf: &lt;http://xmlns.com/foaf/0.1/&gt;
+<form action="foafnaut://sparql" method="get"><textarea class="query" name="q" aria-label="SPARQL query">PREFIX foaf: &lt;http://xmlns.com/foaf/0.1/&gt;
 SELECT ?name ?age WHERE {
   ?p foaf:name ?name ; foaf:age ?age .
   FILTER(?age &gt; 30)

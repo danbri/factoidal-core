@@ -1,4 +1,4 @@
-;; A module for the page foafnaut:wasm (issue 1244): run by WasmVM, the WebAssembly
+;; A module for the page foafnaut://wasm (issue 1244): run by WasmVM, the WebAssembly
 ;; engine written in Lean, inside the Foafnaut engine. Address bar: :wasm hello-wasm.wasm#main
 ;; Made with: wasm-tools parse hello-wasm.wat -o hello-wasm.wasm
 (module

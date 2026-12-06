@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write WebWasmSample.lean: a few files of the official WebAssembly core tests,
-for the engine's in-place check (`wasmSpecSample`, page foafnaut:wasm).
+for the engine's in-place check (`wasmSpecSample`, page foafnaut://wasm).
 
 Input: the JSON command lists and .wasm files under
 third_party/wasm-spec/test/core-json/ (made by `wasm-tools json-from-wast`; the same

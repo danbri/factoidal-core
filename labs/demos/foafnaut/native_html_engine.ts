@@ -603,7 +603,7 @@ export type RemoteEngine={
   graphEvent(model:string,kind:number,a:number,b:number,width:number,shell:unknown):GraphFrame;
   graphPage(model:string):string;
   sourcePage(kind:string,url:string,source:string):string;
-  /** The page foafnaut:wasm, as HTML that Lean then lays out. */
+  /** The page foafnaut://wasm, as HTML that Lean then lays out. */
   wasmPage(request?:Partial<WasmRequest>&{url?:string}):{source:string;title:string};
   sparqlPage(argument:string):{source:string;title:string;next:string};
   scriptInfo():{ops:string[];module:boolean;bytes:number;engine:string;engines?:string[]};
@@ -850,12 +850,12 @@ export async function loadHTML(nativeEngine?:string,answers:"bytes"|"text"="byte
     wasmInfo:()=>documentCall("",{op:"wasmInfo"}) as WasmInfo,
     wasmRun:(request:WasmRequest)=>documentCall("",{...request,op:"wasmRun"}) as WasmRun,
     wasmSpecSample:()=>documentCall("",{op:"wasmSpecSample"}) as WasmSpecSample,
-    /** The page foafnaut:wasm, as HTML that Lean then lays out. */
+    /** The page foafnaut://wasm, as HTML that Lean then lays out. */
     // The SPARQL planner drawn as live debug (WebSparql.lean). An older engine answers
     // "unknown document operation".
     sparqlInfo:()=>documentCall("",{op:"sparqlInfo"}) as {engine:string;ops:string[];datasets:string[];examples:{name:string;query:string}[]},
     sparqlExplain:(request:{query:string;dataset?:string;data?:string;run?:boolean})=>documentCall("",{...request,op:"sparqlExplain"}) as SparqlExplain,
-    /** The page foafnaut:sparql; `argument` is the address after `foafnaut:sparql/`. */
+    /** The page foafnaut://sparql; `argument` is the address after `foafnaut://sparql/`. */
     /** The console tab of a page (WebConsole): Lean writes the page from the entries the host kept. */
     consolePage:(request:Record<string,unknown>)=>documentCall("",{...request,op:"consolePage"}) as {source:string;title:string},
     shellLink:(href:string)=>documentCall("",{op:"shellLink",href}) as ShellGo,

@@ -405,13 +405,13 @@ mod tests {
                 page.call(
                     "",
                     &json!({"op":"shellRoute","nativeProfile":true,
-                    "href":"foafnaut:encoding/windows-1251","base":"foafnaut:settings",
+                    "href":"foafnaut://encoding/windows-1251","base":"foafnaut://settings",
                     "document":document}),
                     [1, 1],
                 )
             };
             assert!(route(&mut page, "https://a.example")?["preference"].is_null());
-            let mut reply = route(&mut page, "foafnaut:settings")?;
+            let mut reply = route(&mut page, "foafnaut://settings")?;
             let effect = reply["preference"].take();
             assert_eq!(effect["argument"], "windows-1251");
             let (mut preferences, _) = settings::read_window(&mut page, Some(&profile.0));
@@ -466,9 +466,9 @@ mod tests {
         profile
             .0
             .visit(&mut page, "https://example.test/other", "Unrelated", "")?;
-        let settings = "foafnaut:settings";
+        let settings = "foafnaut://settings";
         let provider = "mojeek";
-        let href = "foafnaut:search-engine/mojeek";
+        let href = "foafnaut://search-engine/mojeek";
         let denied = page.call(
             "",
             &json!({"op":"shellRoute","nativeProfile":true,
@@ -493,7 +493,7 @@ mod tests {
         let original = profile.0.read()?;
         let result = profile.0.search(
             &mut page,
-            json!({"op":"searchPage","url":"foafnaut:search/steel+archive"}),
+            json!({"op":"searchPage","url":"foafnaut://search/steel+archive"}),
         )?;
         let source = result["source"].as_str().ok_or("missing search document")?;
         assert!(source.contains("You typed: steel archive"));
@@ -511,7 +511,7 @@ mod tests {
             "https://www.mojeek.com/search?q=steel+archive"
         );
         let rendered = crate::settings::source(&mut page, true, &preferences)?;
-        assert!(rendered.contains("class=\"chosen\" href=\"foafnaut:search-engine/mojeek\""));
+        assert!(rendered.contains("class=\"chosen\" href=\"foafnaut://search-engine/mojeek\""));
         assert_eq!(profile.0.read()?, original);
         let mut session_only = crate::settings::Preferences::default();
         let mut settings_html = std::borrow::Cow::Borrowed("");
@@ -523,8 +523,8 @@ mod tests {
             trusted["preference"].clone(),
         );
         assert_eq!(session_only.search, provider);
-        assert!(settings_html.contains("class=\"chosen\" href=\"foafnaut:search-engine/mojeek\""));
-        assert!(!settings_html.contains("href=\"foafnaut:history\""));
+        assert!(settings_html.contains("class=\"chosen\" href=\"foafnaut://search-engine/mojeek\""));
+        assert!(!settings_html.contains("href=\"foafnaut://history\""));
         assert_eq!(profile.0.read()?, original);
         Ok(())
     }
@@ -533,7 +533,7 @@ mod tests {
         let route = page.call(
             "",
             &json!({"op":"shellRoute","nativeProfile":true,
-                "document":"foafnaut:settings","base":"https://example.test/",
+                "document":"foafnaut://settings","base":"https://example.test/",
                 "address":command}),
             [1, 1],
         )?;
@@ -697,8 +697,8 @@ mod tests {
                 "memory-only mutation wrote the saved profile"
             );
         }
-        assert!(source.contains("foafnaut:scripts/bubblepop"));
-        assert!(!source.contains("href=\"foafnaut:history\""));
+        assert!(source.contains("foafnaut://scripts/bubblepop"));
+        assert!(!source.contains("href=\"foafnaut://history\""));
         let before = page.runtime_preferences();
         settings::apply(
             &mut page,
@@ -780,7 +780,7 @@ mod tests {
         let link = page.call(
             "",
             &json!({
-                "op":"shellRoute", "nativeProfile":true, "href":"foafnaut:bookmark/a",
+                "op":"shellRoute", "nativeProfile":true, "href":"foafnaut://bookmark/a",
                 "base":"https://example.org/"
             }),
             [1, 1],
@@ -791,7 +791,7 @@ mod tests {
         let store = &profile.0;
         store.visit(&mut page, first, "First page", "")?;
         store.visit(&mut page, second, "Second page", first)?;
-        store.visit(&mut page, "foafnaut:history", "History", second)?;
+        store.visit(&mut page, "foafnaut://history", "History", second)?;
         let first_mark = store.transact(
             &mut page,
             json!({

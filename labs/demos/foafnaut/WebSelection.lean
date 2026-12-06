@@ -447,7 +447,7 @@ def stepUp (s : Nat) : Nat := clampShown ((s/textStep + 1)*textStep)
 /-- A−: the multiple of `textStep` below. -/
 def stepDown (s : Nat) : Nat := clampShown ((s + textStep - 1)/textStep*textStep - textStep)
 
-/-- What a `foafnaut:zoom/ARGUMENT` link asks. -/
+/-- What a `foafnaut://zoom/ARGUMENT` link asks. -/
 inductive ZoomAsk where
   | up
   | down

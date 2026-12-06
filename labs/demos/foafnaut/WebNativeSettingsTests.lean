@@ -95,20 +95,20 @@ private def route (document base href : String) : Option JSON.Json :=
   ask "shellRoute" [("document",.string document),("base",.string base),
     ("href",.string href),("nativeProfile",.bool true)]
 
-#guard (route "foafnaut:settings" "foafnaut:settings" "foafnaut:scripts/QuickJS-NG" >>=
+#guard (route "foafnaut://settings" "foafnaut://settings" "foafnaut://scripts/QuickJS-NG" >>=
   (·.field? "preference")).any fun effect =>
     effect.field? "action" == some (.string "scripts") && effect.field? "argument" == some (.string "quickjs")
-#guard (route "foafnaut:settings" "foafnaut:settings" "foafnaut:permit-audio/on" >>=
+#guard (route "foafnaut://settings" "foafnaut://settings" "foafnaut://permit-audio/on" >>=
   (·.field? "preference")).any fun effect => effect.field? "action" == some (.string "permitAudio")
-#guard (route "https://example.test/" "foafnaut:settings" "foafnaut:permit-audio/on" >>=
+#guard (route "https://example.test/" "foafnaut://settings" "foafnaut://permit-audio/on" >>=
   (·.field? "preference")).isNone
-#guard (route "https://example.test/" "foafnaut:settings" "foafnaut:scripts/none" >>=
+#guard (route "https://example.test/" "foafnaut://settings" "foafnaut://scripts/none" >>=
   (·.field? "preference")).isNone
 #guard (ask "shellRoute" [("document",.string "https://example.test/"),
   ("address",.string ":scripts none"),("nativeProfile",.bool true)] >>=
   (·.field? "preference")).any fun effect => effect.field? "argument" == some (.string "none")
-#guard (WebRoute.nativeFormRoute {} "foafnaut:settings" "foafnaut:settings"
-  "foafnaut:permit-audio/on" "get" "" true 0 1).isNone
+#guard (WebRoute.nativeFormRoute {} "foafnaut://settings" "foafnaut://settings"
+  "foafnaut://permit-audio/on" "get" "" true 0 1).isNone
 
 private def startup (setting : String) (scripts : Nat) (form : Bool)
     (availability : Option JSON.Json := none) : Option JSON.Json :=
@@ -188,8 +188,8 @@ private def noticeGeometry : Option (List Bool) := do
 
 #guard (ask "desktopSettingsPage" [("scripts",.string "quickjs"),("permitAudio",.bool true)]).any fun reply =>
   match reply.field? "source" with
-  | some (.string source) => source.contains "foafnaut:scripts/quickjs" &&
-      source.contains "Sound permission: on" && source.contains "foafnaut:permit-audio/off"
+  | some (.string source) => source.contains "foafnaut://scripts/quickjs" &&
+      source.contains "Sound permission: on" && source.contains "foafnaut://permit-audio/off"
   | _ => false
 
 
