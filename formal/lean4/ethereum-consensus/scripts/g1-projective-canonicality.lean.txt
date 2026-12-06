@@ -1,0 +1,86 @@
+-- Development-only proof text appended after the exact G1 order/decoder harness.
+namespace EthereumConsensus.BLS
+
+private def canonicalProjective (p : Projective) : Prop :=
+  p.x < modulus ∧ p.y < modulus ∧ p.z < modulus
+
+/-- Kind: arithmetic. Says: 1 is a canonical field element.
+Does not say: the field modulus is prime. -/
+theorem g1_one_lt_modulus : 1 < modulus := by decide
+
+/-- Kind: arithmetic. Says: the actual modular product has a canonical residue.
+Does not say: nonzero factors imply a nonzero result. -/
+theorem g1_mulF_lt (a b : Nat) : mulF a b < modulus := by
+  exact Nat.mod_lt _ (Nat.lt_trans (by decide : 0 < 1) g1_one_lt_modulus)
+
+/-- Kind: arithmetic. Says: the actual modular subtraction has a canonical residue.
+Does not say: subtraction is the field group inverse. -/
+theorem g1_subF_lt (a b : Nat) : subF a b < modulus := by
+  exact Nat.mod_lt _ (Nat.lt_trans (by decide : 0 < 1) g1_one_lt_modulus)
+
+/-- Kind: representation. Says: the internal infinity sentinel is canonical.
+Does not say: it satisfies the finite Jacobian curve equation. -/
+theorem g1_infinity_canonical : canonicalProjective infinity := by
+  exact ⟨Nat.lt_trans (by decide : 0 < 1) g1_one_lt_modulus,
+    g1_one_lt_modulus, Nat.lt_trans (by decide : 0 < 1) g1_one_lt_modulus⟩
+
+/-- Kind: representation. Says: actual doubling produces canonical coordinates
+even for arbitrary input triples. Does not say: it computes the curve group law. -/
+theorem g1_double_canonical (p : Projective) : canonicalProjective (double p) := by
+  by_cases h : p.z = 0 ∨ p.y = 0
+  · simpa only [double, if_pos h] using g1_infinity_canonical
+  · simp only [double, if_neg h, canonicalProjective]
+    exact ⟨g1_subF_lt _ _, g1_subF_lt _ _, g1_mulF_lt _ _⟩
+
+/-- Kind: representation. Says: actual mixed addition produces canonical
+coordinates when the lifted affine input is canonical.
+Does not say: the inputs or result lie on the curve. -/
+theorem g1_addMixed_canonical (p : Projective) (q : AffinePoint)
+    (hx : q.x < modulus) (hy : q.y < modulus) :
+    canonicalProjective (addMixed p q) := by
+  by_cases hz : p.z = 0
+  · simp only [addMixed, if_pos hz, lift, canonicalProjective]
+    exact ⟨hx, hy, g1_one_lt_modulus⟩
+  · simp only [addMixed, if_neg hz]
+    split
+    · split
+      · exact g1_double_canonical p
+      · exact g1_infinity_canonical
+    · exact ⟨g1_subF_lt _ _, g1_subF_lt _ _, g1_mulF_lt _ _⟩
+
+/-- Kind: executable invariant. Says: the actual order loop preserves canonical
+coordinates for every fuel and canonical initial accumulator.
+Does not say: the result represents the mathematical scalar multiple. -/
+theorem g1_orderLoop_canonical (q : AffinePoint) (hx : q.x < modulus)
+    (hy : q.y < modulus) (n : Nat) (acc : Projective)
+    (ha : canonicalProjective acc) : canonicalProjective (orderLoop q n acc) := by
+  induction n generalizing acc with
+  | zero => simpa only [orderLoop] using ha
+  | succ n ih =>
+    by_cases hb : (order / 2^n) % 2 = 1
+    · simp only [orderLoop, if_pos hb]
+      exact ih _ (g1_addMixed_canonical (double acc) q hx hy)
+    · simp only [orderLoop, if_neg hb]
+      exact ih _ (g1_double_canonical acc)
+
+/-- Kind: executable representation. Says: for canonical affine coordinates,
+the order-loop final Z is zero exactly when its residue is zero.
+Does not say: zero-Z represents the mathematical group identity. -/
+theorem g1_orderLoop_zero_residue (q : AffinePoint)
+    (hx : q.x < modulus) (hy : q.y < modulus) :
+    (orderLoop q 255 infinity).z = 0 ↔
+      (orderLoop q 255 infinity).z % modulus = 0 := by
+  have h := g1_orderLoop_canonical q hx hy 255 infinity g1_infinity_canonical
+  have hz : (orderLoop q 255 infinity).z < modulus := h.2.2
+  rw [Nat.mod_eq_of_lt hz]
+
+#print axioms EthereumConsensus.BLS.g1_one_lt_modulus
+#print axioms EthereumConsensus.BLS.g1_mulF_lt
+#print axioms EthereumConsensus.BLS.g1_subF_lt
+#print axioms EthereumConsensus.BLS.g1_infinity_canonical
+#print axioms EthereumConsensus.BLS.g1_double_canonical
+#print axioms EthereumConsensus.BLS.g1_addMixed_canonical
+#print axioms EthereumConsensus.BLS.g1_orderLoop_canonical
+#print axioms EthereumConsensus.BLS.g1_orderLoop_zero_residue
+
+end EthereumConsensus.BLS
