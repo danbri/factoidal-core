@@ -7,6 +7,7 @@ on:
       - 'labs/demos/foafnaut/formal-fingerprint.py'
       - 'tools/test_web_render_build_record.sh'
       - 'tools/test_lab_skip_rule.sh'
+      - 'tools/test_renderer_compile_pool.sh'
       - 'tools/export-foafnaut-lake-cache.py'
       - 'tools/test_export_foafnaut_lake_cache.py'
       - 'tools/binary-budget.py'
@@ -20,6 +21,7 @@ on:
       - 'labs/demos/foafnaut/formal-fingerprint.py'
       - 'tools/test_web_render_build_record.sh'
       - 'tools/test_lab_skip_rule.sh'
+      - 'tools/test_renderer_compile_pool.sh'
       - 'tools/export-foafnaut-lake-cache.py'
       - 'tools/test_export_foafnaut_lake_cache.py'
       - 'tools/binary-budget.py'
@@ -44,6 +46,17 @@ jobs:
           bash -n labs/demos/foafnaut/build-web-render.sh
           bash -n tools/test_web_render_build_record.sh
           bash -n tools/test_lab_skip_rule.sh
+          bash -n tools/test_renderer_compile_pool.sh
           bash tools/test_web_render_build_record.sh
           bash tools/test_lab_skip_rule.sh
+          bash tools/test_renderer_compile_pool.sh
           python3 tools/test_export_foafnaut_lake_cache.py
+
+  compile-pool-macos:
+    name: Renderer compile pool on macOS system Bash
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check compile pool on system Bash
+        run: /bin/bash tools/test_renderer_compile_pool.sh
