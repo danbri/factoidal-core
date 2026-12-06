@@ -57,6 +57,7 @@ static const uint32_t kBrowserKey = 16;
 // USB HID keyboard usages (UIKeyboardHIDUsage) that the view sends as key facts.
 static const int32_t kHIDReturn = 0x28;
 static const int32_t kHIDBackspace = 0x2A;
+static const int32_t kHIDEscape = 0x29;
 // The time split of the last bpk_view_render call (view-host/src/lib.rs): engine, decode, plan,
 // upload, acquire, encode, submit, present (ms), dataBytes, tileBytes, gpuPass (ms, or -1), then
 // the seven counts of the GPU pass timer. Returns the count written.
@@ -317,6 +318,8 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     // The engine says the address field has the focus: the view is first responder and UIKit
     // shows the software keyboard.
     BOOL _addressFocused;
+    // The bar above the software keyboard (inputAccessoryView), made once.
+    UIToolbar *_keyboardBar;
     CADisplayLink *_displayLink;
     BOOL _started;
     NSNumber *_scriptSession;
@@ -920,6 +923,33 @@ static void logRuntimeError(NSString *problem) {
 
 - (UIReturnKeyType)returnKeyType {
     return UIReturnKeyGo;
+}
+
+/// The bar above the software keyboard: the iOS hide-keyboard button. It sends the Escape key; the
+/// engine ends the address focus (and restores the address, as Escape does on the desktop), and
+/// showKeyboard: then hides the keyboard. UIKit decides nothing here.
+- (UIView *)inputAccessoryView {
+    if (!_keyboardBar) {
+        UIToolbar *bar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
+        UIImage *icon = [UIImage systemImageNamed:@"keyboard.chevron.compact.down"];
+        UIBarButtonItem *hide = [[UIBarButtonItem alloc] initWithImage:icon
+                                                                 style:UIBarButtonItemStylePlain
+                                                                target:self
+                                                                action:@selector(hideKeyboardPressed)];
+        hide.accessibilityLabel = @"Hide keyboard";
+        UIBarButtonItem *space =
+            [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace
+                                                          target:nil
+                                                          action:nil];
+        bar.items = @[ space, hide ];
+        [bar sizeToFit];
+        _keyboardBar = bar;
+    }
+    return _keyboardBar;
+}
+
+- (void)hideKeyboardPressed {
+    [self browserInput:kBrowserKey x:0 y:0 key:kHIDEscape flags:0];
 }
 
 /// A hardware keyboard: the keys that UIKeyInput does not give (arrows, Home, End, forward Delete,
