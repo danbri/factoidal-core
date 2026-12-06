@@ -1,0 +1,50 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: executable refinement. Says: nonexceptional doubling gives the
+stated projective Z. Does not say: Z is nonzero in a general residue ring. -/
+theorem g1_double_z_generic (p : Projective) (hz : p.z ≠ 0) (hy : p.y ≠ 0) :
+    (double p).z = mulF 2 (mulF p.y p.z) := by
+  have h : ¬ (p.z = 0 ∨ p.y = 0) := fun h => h.elim hz hy
+  simp only [double, if_neg h]
+
+/-- Kind: executable refinement. Says: differing scaled X selects the
+generic Z expression. Does not say: the result is the mathematical sum. -/
+theorem g1_addMixed_z_generic (p : Projective) (q : AffinePoint)
+    (hp : canonicalProjective p) (hz : p.z ≠ 0)
+    (hx : mulF q.x (sq p.z) ≠ p.x) :
+    (addMixed p q).z = mulF p.z (subF (mulF q.x (sq p.z)) p.x) := by
+  have hh : subF (mulF q.x (sq p.z)) p.x ≠ 0 :=
+    fun h => hx ((g1_subF_zero_iff _ _ (g1_mulF_lt _ _) hp.1).mp h)
+  simp only [addMixed, if_neg hz, if_neg hh]
+
+/-- Kind: conditional field refinement. Says: a canonical finite point
+with nonzero Y doubles to a nonzero Z if nonzero canonical products
+stay nonzero. Does not say: the modulus is prime or the curve law holds. -/
+theorem g1_double_z_nonzero (p : Projective) (hp : canonicalProjective p)
+    (hz : p.z ≠ 0) (hy : p.y ≠ 0)
+    (hf : ∀ a b : Nat, a < modulus → b < modulus →
+      a ≠ 0 → b ≠ 0 → mulF a b ≠ 0) :
+    (double p).z ≠ 0 := by
+  rw [g1_double_z_generic p hz hy]
+  exact hf 2 _ (by decide) (g1_mulF_lt _ _) (by decide)
+    (hf p.y p.z hp.2.1 hp.2.2 hy hz)
+
+/-- Kind: conditional field refinement. Says: generic mixed addition
+on canonical coordinates gives nonzero Z under the nonzero-product law.
+Does not say: the field law is proved or the output is on curve. -/
+theorem g1_addMixed_z_nonzero (p : Projective) (q : AffinePoint)
+    (hp : canonicalProjective p) (hz : p.z ≠ 0)
+    (hx : mulF q.x (sq p.z) ≠ p.x)
+    (hf : ∀ a b : Nat, a < modulus → b < modulus →
+      a ≠ 0 → b ≠ 0 → mulF a b ≠ 0) :
+    (addMixed p q).z ≠ 0 := by
+  rw [g1_addMixed_z_generic p q hp hz hx]
+  exact hf _ _ hp.2.2 (g1_subF_lt _ _) hz
+    (fun h => hx ((g1_subF_zero_iff _ _ (g1_mulF_lt _ _) hp.1).mp h))
+
+#print axioms EthereumConsensus.BLS.g1_double_z_generic
+#print axioms EthereumConsensus.BLS.g1_addMixed_z_generic
+#print axioms EthereumConsensus.BLS.g1_double_z_nonzero
+#print axioms EthereumConsensus.BLS.g1_addMixed_z_nonzero
+
+end EthereumConsensus.BLS
