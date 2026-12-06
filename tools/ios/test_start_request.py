@@ -305,11 +305,15 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
 {serde_lines}
 ''', encoding="utf-8")
         source = json.dumps(str(host / "src" / "document_runtime.rs"))
+        browser = json.dumps(str(host / "src" / "browser_host.rs"))
+        # The browser adapter (issue 1473) has no GPU or C ABI part either: the same
+        # transport crate compiles and tests it.
         (root / "lib.rs").write_text(f"use bubblepop_native_core::Result;\n"
-                                    f"#[path = {source}]\nmod document_runtime;\n", encoding="utf-8")
+                                    f"#[path = {source}]\nmod document_runtime;\n"
+                                    f"#[path = {browser}]\nmod browser_host;\n", encoding="utf-8")
         run = subprocess.run(["cargo", "test", "--lib", "--offline", "-j2", "--manifest-path",
                               str(root / "Cargo.toml")])
-        check("UIKit runtime transport tests pass", run.returncode == 0)
+        check("UIKit runtime and browser adapter transport tests pass", run.returncode == 0)
 
 print(f"{sum(results)} pass, {len(results) - sum(results)} fail (out of {len(results)})")
 sys.exit(0 if all(results) else 1)

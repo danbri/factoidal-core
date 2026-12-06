@@ -28,6 +28,31 @@ pub(super) struct TouchInput {
     actions: Vec<Value>,
 }
 
+impl TouchInput {
+    /// The page viewport starts `points` CSS pixels below the view when the engine draws the
+    /// browser chrome above it (`shellInfo` `full`, divided by the zoom). The action steps with
+    /// origin `viewport` are moved up by that height; `x` and `y` stay view positions, as the
+    /// presented link frame uses them.
+    pub fn below_chrome(mut self, points: f64) -> Self {
+        if !(points.is_finite() && points > 0.0) {
+            return self;
+        }
+        for source in &mut self.actions {
+            let Some(steps) = source["actions"].as_array_mut() else {
+                continue;
+            };
+            for step in steps {
+                if step["origin"] == "viewport"
+                    && let Some(y) = step["y"].as_f64()
+                {
+                    step["y"] = json!((y - points).round() as i64);
+                }
+            }
+        }
+        self
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct LinkFrame {
     pub token: u64,
@@ -45,6 +70,11 @@ impl PresentedLinks {
 
     pub fn shown(&self) -> bool {
         self.0.is_some()
+    }
+
+    /// Device pixels per UIKit point of the presented frame.
+    pub fn scale(&self) -> Option<f64> {
+        self.0.map(|frame| frame.scale)
     }
 
     pub fn observe(&mut self, candidate: LinkFrame, submitted: bool, satisfied: bool) {
@@ -947,6 +977,20 @@ mod tests {
             malformed[key] = bad;
             assert!(validate_turn(&malformed, Some(4), true).is_err(), "{key}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_touch_below_the_chrome_moves_only_its_viewport_steps() -> Result<()> {
+        let input: TouchInput = serde_json::from_value(down())?;
+        let moved = serde_json::from_value::<TouchInput>(down())?.below_chrome(4.4);
+        assert_eq!((moved.x, moved.y), (input.x, input.y));
+        let steps = &moved.actions[0]["actions"];
+        assert_eq!(steps[0]["y"], 17);
+        assert_eq!(steps[0]["x"], 10);
+        assert_eq!(steps[1], json!({"type":"pointerDown","button":0}));
+        let same = serde_json::from_value::<TouchInput>(down())?.below_chrome(0.0);
+        assert_eq!(same, input);
         Ok(())
     }
 }

@@ -1,0 +1,611 @@
+//! The iOS adapter of the shared browser controller (`native-core` `navigation::Browser`).
+//!
+//! Issue https://github.com/danbri/factoidal-core/issues/1473, step 1 (no network). The engine
+//! draws the chrome and decides every browser action: hit tests, address edits, routes, history
+//! and the pending navigation (`shellHit`, `shellText`, `shellKey`, `shellRoute`, `command`,
+//! `shellPendingNavigation`, `historyPush`). This module gives the controller UIKit facts (touch
+//! positions in device pixels, typed characters, HID key usages) and does the loads that need no
+//! network: the engine's built-in pages and the page bundled in the app.
+
+use std::cell::RefCell;
+
+use bubblepop_native_core::input::Event;
+use bubblepop_native_core::navigation::{
+    self as shared, Clipboard, CommandKey, FileGrant, Host, LinkAction, NavigationEnd,
+};
+use bubblepop_native_core::query::EngineQuery;
+use serde_json::{Value, json};
+
+use crate::Result;
+
+/// Event kinds of the native event ABI (`native-core` `input::Event`) that UIKit sends.
+pub(super) const TOUCH_DOWN: u32 = 2;
+pub(super) const TOUCH_UP: u32 = 4;
+/// One typed code point in `a` (`shellText`).
+pub(super) const TEXT: u32 = 9;
+/// A key down: `a` is the USB HID keyboard usage (`UIKeyboardHIDUsage`), `b` the modifiers.
+pub(super) const KEY: u32 = 16;
+
+/// UIKit has no file picker in this host: no grant can be made.
+#[derive(Clone)]
+pub(super) enum NoFile {}
+
+impl FileGrant for NoFile {
+    fn url(&self) -> &str {
+        match *self {}
+    }
+}
+
+pub(super) struct IosHost;
+
+impl Host for IosHost {
+    const PLATFORM: &'static str = "ios";
+    const STORAGE_ROOT_FORM: bool = false;
+
+    fn field_key(event: &Event) -> Option<(i32, i32)> {
+        field_key(event)
+    }
+
+    fn command_key(_: &Event) -> Option<CommandKey> {
+        None
+    }
+}
+
+/// Translates a UIKit key fact (HID usage) to the key code of the existing `shellKey` wire, the
+/// codes that the desktop hosts send. The engine decides what each key does.
+pub(super) fn field_key(event: &Event) -> Option<(i32, i32)> {
+    if event.kind != KEY {
+        return None;
+    }
+    let key = match event.a {
+        0x28 | 0x58 => 36, // Return, keypad Enter
+        0x2B => 48,        // Tab
+        0x29 => 53,        // Escape
+        0x2A => 51,        // Backspace (UIKeyInput deleteBackward)
+        0x4C => 117,       // Delete forward
+        0x50 => 123,       // Left arrow
+        0x4F => 124,       // Right arrow
+        0x4A => 115,       // Home
+        0x4D => 119,       // End
+        _ => return None,
+    };
+    Some((key, event.b))
+}
+
+pub(super) type Browser = shared::Browser<NoFile, IosHost>;
+pub(super) type Destination = shared::Destination<NoFile>;
+
+/// The address field's clipboard. UIKit's pasteboard is not connected yet: the copy and paste
+/// commands of the field use this text.
+#[derive(Default)]
+pub(super) struct MemoryClipboard(RefCell<String>);
+
+impl Clipboard for MemoryClipboard {
+    fn read(&self) -> String {
+        self.0.borrow().clone()
+    }
+
+    fn write(&self, text: &str) {
+        text.clone_into(&mut self.0.borrow_mut());
+    }
+}
+
+/// What one input did.
+#[derive(Default)]
+pub(super) struct Input {
+    /// The chrome took the input: the page gets no touch.
+    pub consumed: bool,
+    pub redraw: bool,
+    /// A destination that the engine chose (address bar, chrome control, link).
+    pub destination: Option<Destination>,
+    /// An action of the engine that this host does not carry out yet (tabs, console, find...).
+    pub unsupported: Option<&'static str>,
+}
+
+/// The end of a navigation.
+pub(super) enum Navigated<Q> {
+    /// The new document, its URL and its engine session; the browser has committed it.
+    Loaded { session: Q, url: String, source: String },
+    /// The load failed; the engine's navigation state says so (`loadFailed` of the shell).
+    Failed(String),
+    /// The engine did not apply the end (a later navigation replaced this one).
+    Stale,
+}
+
+pub(super) struct BrowserView {
+    pub browser: Browser,
+    committed: String,
+    bundled_url: String,
+    bundled_source: String,
+    clipboard: MemoryClipboard,
+    page_size: Option<([u32; 2], Value, [u32; 2])>,
+}
+
+impl BrowserView {
+    /// Opens the browser on the bundled document (`url`, `source`) with chrome at `scale`
+    /// device pixels per CSS pixel.
+    pub fn open(
+        page: &mut impl EngineQuery,
+        url: &str,
+        source: &str,
+        scale: u32,
+    ) -> Result<Self> {
+        Ok(Self {
+            browser: Browser::open(page, url, Some(scale.max(1)))?,
+            committed: url.to_owned(),
+            bundled_url: url.to_owned(),
+            bundled_source: source.to_owned(),
+            clipboard: MemoryClipboard::default(),
+            page_size: None,
+        })
+    }
+
+    pub fn committed(&self) -> &str {
+        &self.committed
+    }
+
+    pub fn address_focused(&self) -> bool {
+        self.browser.address_focused()
+    }
+
+    /// The page viewport below the chrome (`shellInfo`), for the window size `size`.
+    pub fn page_size(&mut self, page: &mut impl EngineQuery, size: [u32; 2]) -> Result<[u32; 2]> {
+        let shell = self.browser.shell().unwrap_or(Value::Null);
+        if let Some((known, known_shell, answer)) = &self.page_size
+            && *known == size
+            && *known_shell == shell
+        {
+            return Ok(*answer);
+        }
+        let answer = self.browser.page_size(page, size)?;
+        self.page_size = Some((size, shell, answer));
+        Ok(answer)
+    }
+
+    /// Adds the chrome fields of a frame request, as the desktop host does: `shell` and
+    /// `nativeScroll`. `scale` is the device scale of this frame.
+    pub fn frame_fields(&mut self, request: &mut Value, scale: f64) {
+        if let Some(chrome) = &mut self.browser.chrome
+            && scale.is_finite()
+            && scale >= 1.0
+        {
+            chrome.set_scale(scale.round() as u32);
+        }
+        if let Some(shell) = self.browser.shell() {
+            request["shell"] = shell;
+            request["nativeScroll"] = json!(true);
+        }
+    }
+
+    /// After a frame: the engine's scroll position, and the link frame when it was shown.
+    pub fn frame_done(&mut self, header: &Value, size: [u32; 2], shown: bool) {
+        self.browser
+            .rendered_scroll(header["scrollPosition"].as_u64());
+        if shown && let Some(token) = header["nativeLinkFrame"].as_u64() {
+            self.browser.shown(token, size);
+        }
+    }
+
+    /// One input: to the chrome (`address_input`) first, then to the page's links (`input`).
+    pub fn input(&mut self, page: &mut impl EngineQuery, event: &Event) -> Result<Input> {
+        let url = self.committed.clone();
+        let mut input = Input::default();
+        if let Some(outcome) =
+            self.browser
+                .address_input(page, &url, &url, event, &self.clipboard)?
+        {
+            input.redraw = outcome.redraw;
+            input.unsupported = chrome_unsupported(&outcome);
+            input.destination = outcome.destination;
+            if outcome.consumed {
+                input.consumed = true;
+                return Ok(input);
+            }
+        }
+        match self.browser.input(page, &url, &url, event, false, None)? {
+            Some(LinkAction::Navigate(destination)) => input.destination = Some(destination),
+            Some(LinkAction::PageClick(_)) => input.unsupported = Some("page click"),
+            Some(LinkAction::OpenExternal(_)) => input.unsupported = Some("open outside"),
+            Some(LinkAction::Console) => input.unsupported = Some("console"),
+            Some(LinkAction::Preference(_)) => input.unsupported = Some("preference"),
+            Some(LinkAction::Tab(_)) => input.unsupported = Some("tab"),
+            None => {}
+        }
+        Ok(input)
+    }
+
+    /// The whole navigation of step 1: the pending state in the old session, the load in a new
+    /// session, the end in the old session and the commit in the new one (desktop order).
+    pub fn navigate<Q: EngineQuery>(
+        &mut self,
+        old: &mut Q,
+        new_session: impl FnOnce() -> Result<Q>,
+        destination: Destination,
+    ) -> Result<Navigated<Q>> {
+        let committed = self.committed.clone();
+        let serial = self
+            .browser
+            .begin_navigation(old, &committed, &destination.url)?;
+        let loaded = new_session().and_then(|mut session| {
+            let (url, source) = self.load(&mut session, &destination)?;
+            Ok((session, url, source))
+        });
+        match loaded {
+            Ok((mut session, url, source)) => {
+                if !self.browser.finish_navigation(
+                    old,
+                    serial,
+                    &committed,
+                    NavigationEnd::Loaded(&url),
+                )? {
+                    return Ok(Navigated::Stale);
+                }
+                self.browser.committed(&mut session, &url, destination)?;
+                url.clone_into(&mut self.committed);
+                self.page_size = None;
+                Ok(Navigated::Loaded { session, url, source })
+            }
+            Err(error) => {
+                self.browser
+                    .finish_navigation(old, serial, &committed, NavigationEnd::Failed)?;
+                Ok(Navigated::Failed(error.to_string()))
+            }
+        }
+    }
+
+    /// The document of `destination`, from the new session: a built-in page that an engine op
+    /// makes, or the bundled document. Other addresses need the network (step 2).
+    fn load(
+        &self,
+        session: &mut impl EngineQuery,
+        destination: &Destination,
+    ) -> Result<(String, String)> {
+        let url = destination.url.clone();
+        let source = |reply: Value| -> Result<String> {
+            Ok(reply["source"]
+                .as_str()
+                .ok_or("missing built-in page source")?
+                .to_owned())
+        };
+        match destination.page.as_deref() {
+            Some(op @ ("start" | "newtab")) => {
+                let op = if op == "start" {
+                    "nativeStartPage"
+                } else {
+                    "nativeNewTabPage"
+                };
+                let reply = session.call("", &json!({"op":op}), [1, 1])?;
+                let url = reply["url"]
+                    .as_str()
+                    .ok_or("missing built-in page URL")?
+                    .to_owned();
+                Ok((url, source(reply)?))
+            }
+            Some("search") => {
+                let reply = session.call("", &json!({"op":"searchPage","url":url}), [1, 1])?;
+                Ok((url, source(reply)?))
+            }
+            Some("sparql") => {
+                let reply =
+                    session.call("", &json!({"op":"nativeSparqlPage","url":url}), [1, 1])?;
+                Ok((url, source(reply)?))
+            }
+            Some("about") => {
+                let request = json!({"op":"aboutPage","host":{"version":null,"commit":null,
+                    "rows":[["iOS host","BubblePopView"]]}});
+                let reply = session.call("", &request, [1, 1])?;
+                Ok((url, source(reply)?))
+            }
+            Some(page) => Err(format!(
+                "the iOS host does not load the built-in page {page} yet \
+                 (https://github.com/danbri/factoidal-core/issues/1473)"
+            )
+            .into()),
+            None if url == self.bundled_url => Ok((url, self.bundled_source.clone())),
+            None => Err(format!(
+                "the iOS host has no network yet: {url} \
+                 (https://github.com/danbri/factoidal-core/issues/1473, step 2)"
+            )
+            .into()),
+        }
+    }
+}
+
+fn chrome_unsupported(outcome: &shared::ChromeOutcome<NoFile>) -> Option<&'static str> {
+    if outcome.tab.is_some() {
+        Some("tab")
+    } else if outcome.console.is_some() {
+        Some("console")
+    } else if outcome.find.is_some() {
+        Some("find")
+    } else if outcome.view_source {
+        Some("view source")
+    } else if outcome.open_file || outcome.save_page {
+        Some("file")
+    } else if outcome.preference.is_some() {
+        Some("preference")
+    } else if outcome.stop {
+        Some("stop")
+    } else if outcome.text_scale.is_some() || outcome.scroll_command.is_some() {
+        Some("view command")
+    } else if outcome.page_edit.is_some() {
+        Some("page edit")
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::rc::Rc;
+
+    /// A recording engine: each session writes (session number, request) to one shared log, and
+    /// answers by op with the minimum fields that the shared controller reads.
+    struct Fake {
+        id: usize,
+        log: Rc<RefCell<Vec<(usize, Value)>>>,
+        field: String,
+    }
+
+    const CHROME: u64 = 120;
+
+    impl Fake {
+        fn new(id: usize, log: &Rc<RefCell<Vec<(usize, Value)>>>) -> Self {
+            Self {
+                id,
+                log: Rc::clone(log),
+                field: String::new(),
+            }
+        }
+    }
+
+    impl EngineQuery for Fake {
+        fn call(&mut self, _: &str, request: &Value, _: [u32; 2]) -> Result<Value> {
+            self.log.borrow_mut().push((self.id, request.clone()));
+            let op = request["op"].as_str().unwrap_or("");
+            Ok(match op {
+                "historyPush" => {
+                    let url = request["url"].clone();
+                    json!({"history":{"entries":[url],"index":0},"url":url,
+                        "canBack":false,"canForward":false})
+                }
+                "shellCommitFocus" => json!({"focus":"page"}),
+                "shellInfo" => json!({"full":CHROME}),
+                "shellEdit" => {
+                    self.field = request["text"].as_str().unwrap_or("").to_owned();
+                    json!({"address":self.field})
+                }
+                "shellText" => {
+                    self.field.push_str(request["text"].as_str().unwrap_or(""));
+                    json!({"address":self.field})
+                }
+                "shellKey" => json!({"address":self.field,"key":request["key"]}),
+                "shellHit" => {
+                    if request["y"].as_u64().is_some_and(|y| y < CHROME) {
+                        json!({"control":"address"})
+                    } else {
+                        json!({})
+                    }
+                }
+                "shellRoute" => {
+                    let address = request["address"].as_str().unwrap_or("");
+                    if address.starts_with("http") {
+                        json!({"route":"navigate","url":address})
+                    } else {
+                        json!({"route":"page","name":"start","url":"foafnaut:start"})
+                    }
+                }
+                "shellPendingNavigation" => match request["action"].as_str() {
+                    Some("start") => json!({"applied":true,"serial":7,"loading":true,
+                        "display":request["url"]}),
+                    Some("failed") => json!({"applied":true,"failed":true,"resetField":true,
+                        "display":request["committed"]}),
+                    _ => json!({"applied":true,"display":request["url"]}),
+                },
+                "nativeStartPage" => json!({"url":"foafnaut:start","source":"<p>Start</p>"}),
+                "nativeLinkHit" => Value::Null,
+                _ => json!({}),
+            })
+        }
+    }
+
+    fn ops(log: &Rc<RefCell<Vec<(usize, Value)>>>) -> Vec<(usize, String)> {
+        log.borrow()
+            .iter()
+            .map(|(id, request)| {
+                let op = request["op"].as_str().unwrap_or("").to_owned();
+                match request["action"].as_str() {
+                    Some(action) => (*id, format!("{op}:{action}")),
+                    None => (*id, op),
+                }
+            })
+            .collect()
+    }
+
+    fn event(kind: u32, a: i32, b: i32) -> Event {
+        Event {
+            kind,
+            a,
+            b,
+            time: 0,
+            flags: if matches!(kind, TOUCH_DOWN | TOUCH_UP) { 1 << 8 } else { 0 },
+        }
+    }
+
+    fn open(log: &Rc<RefCell<Vec<(usize, Value)>>>) -> Result<(BrowserView, Fake)> {
+        let mut page = Fake::new(0, log);
+        let view = BrowserView::open(&mut page, "about:blank", "<p>Bundled</p>", 3)?;
+        Ok((view, page))
+    }
+
+    #[test]
+    fn ios_key_facts_map_to_the_desktop_wire_codes() {
+        let cases = [
+            (0x28, Some(36)),
+            (0x58, Some(36)),
+            (0x2B, Some(48)),
+            (0x29, Some(53)),
+            (0x2A, Some(51)),
+            (0x4C, Some(117)),
+            (0x50, Some(123)),
+            (0x4F, Some(124)),
+            (0x4A, Some(115)),
+            (0x4D, Some(119)),
+            (0x04, None),
+        ];
+        for (usage, code) in cases {
+            assert_eq!(
+                IosHost::field_key(&event(KEY, usage, 2)).map(|(key, _)| key),
+                code,
+                "usage {usage:#x}"
+            );
+        }
+        assert_eq!(IosHost::field_key(&event(KEY, 0x28, 2)), Some((36, 2)));
+        // A typed character is not a key code; another kind is not a key down.
+        assert_eq!(IosHost::field_key(&event(TEXT, 0x28, 0)), None);
+        assert_eq!(IosHost::field_key(&event(5, 0x28, 0)), None);
+        assert!(IosHost::command_key(&event(KEY, 0x28, 0)).is_none());
+        assert_eq!(IosHost::PLATFORM, "ios");
+    }
+
+    #[test]
+    fn frames_carry_the_shell_and_native_scroll() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        let mut request = json!({"url":"about:blank"});
+        view.frame_fields(&mut request, 3.0);
+        assert_eq!(request["nativeScroll"], true);
+        assert_eq!(request["shell"]["address"], "about:blank");
+        assert_eq!(request["shell"]["scale"], 3);
+        // The animation scale rule draws some frames at scale 2: the chrome follows.
+        view.frame_fields(&mut request, 2.0);
+        assert_eq!(request["shell"]["scale"], 2);
+        assert_eq!(view.page_size(&mut page, [1206, 2334])?, [1206, 2334 - 120]);
+        // The second call at the same size and shell uses the known answer.
+        let before = log.borrow().len();
+        assert_eq!(view.page_size(&mut page, [1206, 2334])?, [1206, 2214]);
+        assert_eq!(log.borrow().len(), before);
+        view.frame_done(&json!({"nativeLinkFrame":5,"scrollPosition":40}), [1206, 2334], true);
+        assert_eq!(view.browser.link_frame(), 5);
+        assert_eq!(view.browser.shell().ok_or("no shell")?["scroll"], 40);
+        Ok(())
+    }
+
+    #[test]
+    fn the_chrome_takes_input_before_the_page() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        view.frame_done(&json!({"nativeLinkFrame":5}), [1206, 2334], true);
+        log.borrow_mut().clear();
+        let down = view.input(&mut page, &event(TOUCH_DOWN, 300, 60))?;
+        let up = view.input(&mut page, &event(TOUCH_UP, 300, 60))?;
+        assert!(down.consumed && up.consumed);
+        assert!(view.address_focused());
+        let seen = ops(&log);
+        assert!(seen.iter().all(|(_, op)| op != "nativeLinkHit"), "{seen:?}");
+        assert_eq!(seen[0].1, "shellHit");
+        // Typing: one code point per event, through shellText.
+        log.borrow_mut().clear();
+        let typed = view.input(&mut page, &event(TEXT, i32::from(b'x'), 0))?;
+        assert!(typed.consumed && typed.redraw);
+        assert_eq!(ops(&log), vec![(0, "shellText".to_owned())]);
+        log.borrow_mut().clear();
+        let back = view.input(&mut page, &event(KEY, 0x2A, 0))?;
+        assert!(back.consumed);
+        assert_eq!(log.borrow()[0].1["op"], "shellKey");
+        assert_eq!(log.borrow()[0].1["key"], 51);
+        // Return routes the field; the engine chose the start page.
+        let enter = view.input(&mut page, &event(KEY, 0x28, 0))?;
+        let destination = enter.destination.ok_or("no destination")?;
+        assert_eq!(destination.page.as_deref(), Some("start"));
+        // A touch on the page goes to the page's links, not to the chrome.
+        log.borrow_mut().clear();
+        view.browser.committed(&mut page, "about:blank", destination)?;
+        view.frame_done(&json!({"nativeLinkFrame":6}), [1206, 2334], true);
+        log.borrow_mut().clear();
+        let page_touch = view.input(&mut page, &event(TOUCH_DOWN, 300, 900))?;
+        assert!(!page_touch.consumed);
+        let seen = ops(&log);
+        assert_eq!(
+            seen.iter().map(|(_, op)| op.as_str()).collect::<Vec<_>>(),
+            ["shellHit", "nativeLinkHit"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn navigation_begins_loads_in_a_new_session_finishes_and_commits() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        log.borrow_mut().clear();
+        let destination = Destination {
+            url: "foafnaut:start".to_owned(),
+            page: Some("start".to_owned()),
+            profile_edit: None,
+            history: None,
+            initiator: String::new(),
+            post: None,
+            local_file: None,
+            prepared_page: None,
+        };
+        let done = view.navigate(&mut page, || Ok(Fake::new(1, &log)), destination)?;
+        let Navigated::Loaded { url, source, .. } = done else {
+            return Err("the start page did not load".into());
+        };
+        assert_eq!((url.as_str(), source.as_str()), ("foafnaut:start", "<p>Start</p>"));
+        assert_eq!(view.committed(), "foafnaut:start");
+        assert_eq!(
+            ops(&log),
+            vec![
+                (0, "shellPendingNavigation:start".to_owned()),
+                (1, "nativeStartPage".to_owned()),
+                (0, "shellPendingNavigation:done".to_owned()),
+                (1, "historyPush".to_owned()),
+                (1, "shellCommitFocus".to_owned()),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_web_address_fails_until_the_network_step_and_the_bundled_page_loads() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        let web = Destination {
+            url: "https://example.org/".to_owned(),
+            page: None,
+            profile_edit: None,
+            history: None,
+            initiator: String::new(),
+            post: None,
+            local_file: None,
+            prepared_page: None,
+        };
+        log.borrow_mut().clear();
+        let done = view.navigate(&mut page, || Ok(Fake::new(1, &log)), web)?;
+        assert!(matches!(done, Navigated::Failed(ref reason) if reason.contains("step 2")));
+        assert_eq!(view.committed(), "about:blank");
+        assert_eq!(
+            ops(&log),
+            vec![
+                (0, "shellPendingNavigation:start".to_owned()),
+                (0, "shellPendingNavigation:failed".to_owned()),
+            ]
+        );
+        assert_eq!(view.browser.shell().ok_or("no shell")?["loadFailed"], true);
+        let bundled = Destination {
+            url: "about:blank".to_owned(),
+            page: None,
+            profile_edit: None,
+            history: None,
+            initiator: String::new(),
+            post: None,
+            local_file: None,
+            prepared_page: None,
+        };
+        let done = view.navigate(&mut page, || Ok(Fake::new(2, &log)), bundled)?;
+        assert!(matches!(done, Navigated::Loaded { ref source, .. } if source == "<p>Bundled</p>"));
+        Ok(())
+    }
+}
