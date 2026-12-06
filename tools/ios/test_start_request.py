@@ -289,9 +289,9 @@ if args.runtime:
     host_manifest = (host / "Cargo.toml").read_text(encoding="utf-8")
     dependencies = tomllib.loads(host_manifest)["dependencies"]
     core = (host / dependencies["bubblepop-native-core"]["path"]).resolve()
-    # Use the host's pinned Serde declarations and the actual production module.
+    # Use the host's pinned Serde and SHA-2 declarations and the actual production modules.
     serde_lines = "\n".join(line for line in host_manifest.splitlines()
-                            if line.startswith(("serde = ", "serde_json = ")))
+                            if line.startswith(("serde = ", "serde_json = ", "sha2 = ")))
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "Cargo.toml").write_text(f'''[package]
@@ -306,14 +306,18 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
 ''', encoding="utf-8")
         source = json.dumps(str(host / "src" / "document_runtime.rs"))
         browser = json.dumps(str(host / "src" / "browser_host.rs"))
+        fonts = json.dumps(str(host / "src" / "fonts.rs"))
         # The browser adapter (issue 1473) has no GPU or C ABI part either: the same
-        # transport crate compiles and tests it.
+        # transport crate compiles and tests it. So do the bundled font files: bundledFonts is
+        # asked with the chrome, files load from the directory with the SHA-256 check, a wrong
+        # checksum is refused and the plan is kept (fonts.rs tests).
         (root / "lib.rs").write_text(f"use bubblepop_native_core::Result;\n"
                                     f"#[path = {source}]\nmod document_runtime;\n"
-                                    f"#[path = {browser}]\nmod browser_host;\n", encoding="utf-8")
+                                    f"#[path = {browser}]\nmod browser_host;\n"
+                                    f"#[path = {fonts}]\nmod fonts;\n", encoding="utf-8")
         run = subprocess.run(["cargo", "test", "--lib", "--offline", "-j2", "--manifest-path",
                               str(root / "Cargo.toml")])
-        check("UIKit runtime and browser adapter transport tests pass", run.returncode == 0)
+        check("UIKit runtime, browser adapter and bundled font tests pass", run.returncode == 0)
 
 print(f"{sum(results)} pass, {len(results) - sum(results)} fail (out of {len(results)})")
 sys.exit(0 if all(results) else 1)

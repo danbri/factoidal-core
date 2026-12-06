@@ -16,6 +16,8 @@ mod document_runtime;
 use document_runtime::{DocumentRuntime, LinkFrame, PresentedLinks, TouchInput, validate_turn};
 mod browser_host;
 use browser_host::{BrowserView, Navigated};
+mod fonts;
+use bubblepop_native_core::fonts::{FontPlan, FontRequest};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -119,6 +121,12 @@ struct ViewHost {
     browser: Option<BrowserView>,
     /// The document that a navigation committed, until the app takes it (`bpk_view_document`).
     next_document: Option<(String, String)>,
+    /// The bundled font directory (`bpk_view_set_font_dir`); None until the app sets it.
+    font_files: Option<fonts::FontFiles>,
+    /// The fonts that `bundledFonts` chose for this session and document (desktop `font_plan`).
+    font_plan: FontPlan,
+    /// A frame came with no font directory, and that was written to standard error.
+    font_dir_missing_reported: bool,
 }
 
 /// The device state that the app gives for `layerLimits` (record 8.6 of the layers record).
@@ -178,6 +186,14 @@ unsafe extern "C" {
         length: *mut u32,
     ) -> *mut u8;
     fn web_render_free(pointer: *mut c_void);
+    fn web_session_font_call_bin(
+        session: *mut c_void,
+        bytes: *const u8,
+        length: u32,
+        family: *const c_char,
+        sha256: *const c_char,
+        fallback: u32,
+    ) -> *mut c_char;
 }
 
 // SAFETY: these are the statically linked exports of one BubblePopKit build.
@@ -218,6 +234,9 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         browser_enabled: false,
         browser: None,
         next_document: None,
+        font_files: None,
+        font_plan: FontPlan::default(),
+        font_dir_missing_reported: false,
     }))
 }
 
@@ -302,6 +321,7 @@ unsafe fn render_frame(
     if let Some(browser) = view.browser.as_mut() {
         browser.frame_fields(&mut request, device_scale);
     }
+    prepare_fonts(view, html, &request, [width, height]);
     if view.gpu.is_none() {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let surface = unsafe {
@@ -347,6 +367,63 @@ unsafe fn render_frame(
             result
         }
     }
+}
+
+/// Before a frame: the bundled fonts that the engine chooses for this request (`bundledFonts`,
+/// asked when the commands, the size, the scale or the presence of the chrome change; desktop
+/// `prepare_fonts`). Each chosen file is read from the font directory, its SHA-256 is checked
+/// here (the engine does not hash the bytes) and the engine reads it with its font policy.
+/// A failure gives one JSON line on standard error and the frame is drawn (with the fonts that
+/// loaded, else the engine's built-in font).
+fn prepare_fonts(view: &mut ViewHost, html: &CStr, frame: &Value, size: [u32; 2]) {
+    let Some(files) = view.font_files.as_ref() else {
+        if !view.font_dir_missing_reported {
+            view.font_dir_missing_reported = true;
+            eprintln!("{}", json!({"bubblepopFonts":"noDirectory",
+                "note":"bpk_view_set_font_dir was not called: text uses the engine's built-in font"}));
+        }
+        return;
+    };
+    let start = Instant::now();
+    let runtime = &view.runtime;
+    let outcome = view.font_plan.prepare(
+        &mut view.session,
+        || Ok(runtime.inputs(html.to_str()?)),
+        frame,
+        size,
+        |session, font| {
+            let bytes = files.read_checked(font)?;
+            load_font(session, &bytes, font)
+        },
+    );
+    match outcome {
+        Ok(None) => {}
+        Ok(Some(outcome)) => {
+            for failure in &outcome.failures {
+                eprintln!("{}", json!({"bubblepopFonts":"loadFailed","path":failure.path,
+                    "family":failure.family,"error":failure.error}));
+            }
+            eprintln!("{}", json!({"bubblepopFonts":"prepared","loaded":outcome.loaded,
+                "failed":outcome.failures.len(),"ms":ms_since(start)}));
+        }
+        Err(error) => eprintln!("{}", json!({"bubblepopFonts":"planFailed",
+            "error":error.to_string(),"ms":ms_since(start)})),
+    }
+}
+
+/// The engine's load of one checked font file (`web_session_font_call_bin`); answers its JSON.
+fn load_font(session: &mut Session<'static>, bytes: &[u8], font: &FontRequest) -> Result<Value> {
+    let family = CString::new(font.family.as_str())?;
+    let sha256 = CString::new(font.sha256.as_str())?;
+    let length = u32::try_from(bytes.len())?;
+    // SAFETY: the shim copies the bytes and both strings during the call; the session is live
+    // and exclusively borrowed.
+    let answer = unsafe {
+        web_session_font_call_bin(session.handle().as_ptr(), bytes.as_ptr(), length,
+            family.as_ptr(), sha256.as_ptr(), font.mode)
+    };
+    // SAFETY: the export answers an owned text allocation of this engine (or null).
+    unsafe { SESSION_API.read_answer(answer) }
 }
 
 /// The result of one engine call and its drawing.
@@ -705,9 +782,31 @@ unsafe extern "C" fn bpk_view_document_start(
             view.browser = Some(BrowserView::open(&mut view.session, bundled, source, scale)?);
         }
         let viewport = page_viewport(view, width, height, zoom)?;
+        // A new document: its fonts are chosen again before its first frame (desktop order).
+        view.font_plan.forget();
         view.runtime.load(&mut view.session, source, url, permit_audio != 0,
             instructions_per_ms, viewport)
     })
+}
+
+/// Sets the directory of the bundled fonts (the app's `fonts` resource folder: the pinned OFL
+/// set of `third_party/fonts`). Before each frame the engine chooses fonts from it
+/// (`bundledFonts`). Answers 1 when `path` is a directory, 0 when it is not (nothing is set),
+/// -1 when `path` is null or not UTF-8.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_font_dir(view: &mut ViewHost, path: *const c_char) -> i32 {
+    if path.is_null() {
+        return -1;
+    }
+    // SAFETY: the caller gives a NUL-terminated string that is live for this call.
+    let Ok(path) = unsafe { CStr::from_ptr(path) }.to_str() else { return -1 };
+    if !std::path::Path::new(path).is_dir() {
+        eprintln!("{}", json!({"bubblepopFonts":"noDirectory","path":path}));
+        return 0;
+    }
+    view.font_files = Some(fonts::FontFiles::new(path));
+    view.font_plan.forget();
+    1
 }
 
 /// Check scalar viewport facts before the caller obtains the document's UTF-8 text.
@@ -865,6 +964,8 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
             let old = std::mem::replace(&mut view.session, session);
             view.runtime = DocumentRuntime::default();
             view.presented_links = PresentedLinks::default();
+            // A new engine session holds no fonts.
+            view.font_plan.forget();
             eprintln!("{}", json!({"bubblepopBrowser":"committed","url":url}));
             view.next_document = Some((url, source));
             drop(old);
