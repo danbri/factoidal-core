@@ -5,7 +5,7 @@ gives an explicit two-sided inverse modulo d. Does not say: d is prime. -/
 theorem g1_order_cert_inverse_witness (a d k : Nat)
     (hk : 0 < k) (hr : a^k % d = 1) :
     ∃ b : Nat, (b*a)%d = 1 ∧ (a*b)%d = 1 := by
-  have he : k-1+1 = k := by omega
+  have he : (k-1).succ = k := by omega
   have h : (a^(k-1)*a)%d = 1 := by
     rw [← Nat.pow_succ, he]
     exact hr
