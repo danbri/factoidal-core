@@ -77,8 +77,12 @@ stopped(){
   compile_bg "$BASH" -c 'kill -STOP "$$"; : > "$1/resumed"' bash "$TRIAL"
   child=${COMPILE_PIDS[0]}
   trap 'if [ ! -e "$TRIAL/resumed" ]; then kill -CONT "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true; fi' EXIT
-  while [ "$(jobs -ps)" != "$child" ]; do
-    [ "$SECONDS" -lt "$deadline" ]
+  # Check the OS stop independently of the scheduler's Bash job table.
+  while [[ $(ps -o stat= -p "$child") != *T* ]]; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo 'Timed out waiting for the compiler to stop' >&2
+      return 1
+    fi
     "$SLEEP" 0.02
   done
   sleep(){

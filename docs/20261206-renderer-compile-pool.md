@@ -28,3 +28,17 @@ both worker limits, preservation of an unrelated child's exit status and a
 stopped child retaining its slot. The lightweight workflow runs the suite on
 Linux and system Bash on macOS. The measured native build used the previous
 scheduler. Native build speed with refill remains unmeasured.
+
+On macOS, Apple Bash 3.2 replaced the refill fixture's asynchronous worker
+with `sleep` when it ran `command sleep`, so the worker exited successfully
+without writing its completion marker. Apple's `command` source reproduced
+that failure when built into GNU Bash 3.2.57. The fixture now resolves the
+`sleep` executable once and calls it directly.
+[Apple Bash `command` implementation](https://github.com/apple-oss-distributions/bash/blob/main/bash-3.2/builtins/command.def#L148-L165)
+
+Apple Bash also asks `waitpid` for stopped child statuses only in interactive
+shells. The stopped-worker fixture now checks the OS process state with
+`ps` before exercising the scheduler. A GNU Bash 3.2.57 build with Apple's
+`jobs.c` reproduced the earlier setup timeout and passed the revised test.
+Both compatibility fixes affect the fixture alone.
+[Apple Bash child status handling](https://github.com/apple-oss-distributions/bash/blob/main/bash-3.2/jobs.c#L3005-L3014)
