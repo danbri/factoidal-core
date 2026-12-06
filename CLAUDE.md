@@ -1783,6 +1783,24 @@ Context for the owner's question "Can chrome/firefox do that remotely??" (coordi
 the owner's words): Chrome DevTools attaches to any Chrome DevTools Protocol server over WebSocket;
 Firefox's remote debugger speaks its own protocol, not Chrome's, and supports WebDriver BiDi.
 
+### Foafnaut on iOS: navigation glue approved; TLS trust on iOS (owner, 2026-12-06)
+
+Owner, 2026-12-06, verbatim, to two questions on stage 4 (navigation and network) of
+`docs/designissues/2026-12-03-foafnaut-ios-browser-foundation.md`: "1 yes" and "2A with B also
+implemented and selectable in Settings".
+
+- Question 1 was the Rust glue that https://github.com/danbri/factoidal-core/issues/1338 says needs
+  approval: an iOS adapter in `tools/ios/view-host` for `native-core`'s `Browser`; the desktop
+  socket, HTTP/1 and TLS code moved to a crate that the iOS host can use; a static table of the
+  engine's `web_http1_*` functions for iOS. Approved. The glue moves bytes and passes facts; browser
+  decisions stay in Lean.
+- Question 2 was the source of TLS trust anchors on iOS, where `rustls-native-certs` 0.8.5 finds none
+  (its `unix, not macos` branch reads OpenSSL file paths). Default: A, `rustls-platform-verifier`
+  (Apple's SecTrust and the system trust store). Also implemented: B, `webpki-roots` (Mozilla's root
+  list in the app), chosen in Settings. Coordinator's reading, not the owner's words: the choice is a
+  Lean setting value, as the other network settings are (`L4Factoidal.Net.TlsSetting`); Settings
+  shows which source is in use.
+
 ### Remote debugging applies to the webview case too (owner, 2026-12-03)
 
 Owner, 2026-12-03, verbatim: "Also consider looking at our implementation of remote debugging

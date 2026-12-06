@@ -436,6 +436,15 @@ URL load through the shared network code, links, history, address field, subreso
 Exit: the offline fixture set and 10 `realpages` snapshots (`skills/realpages-survey`) load on the
 phone with a verdict for each; a navigation trace passes the `HostContract/Trace.lean` checker.
 
+**Stage 4 plan and decisions (2026-12-06).** Owner: "1 yes" (the Rust glue of section 8,
+decision 1, for navigation and network) and "2A with B also implemented and selectable in
+Settings" (TLS trust on iOS: `rustls-platform-verifier` by default, `webpki-roots` as a choice). The
+chrome, address editing, history and link routing are already Lean operations (`shellHit`,
+`shellText`, `shellKey`, `shellRoute`, `historyPush`) that `native-core` `Browser` calls; the iOS
+host gets them through an iOS `navigation::Host`. On iOS, `rustls-native-certs` 0.8.5 finds no
+trust anchors (it reads OpenSSL file paths). Steps and checks:
+https://github.com/danbri/factoidal-core/issues/1473.
+
 **Stage 5: text, forms, accessibility.**
 `UITextInput` to the engine's text input, selection, clipboard, fonts, VoiceOver from the engine's
 accessibility tree.
