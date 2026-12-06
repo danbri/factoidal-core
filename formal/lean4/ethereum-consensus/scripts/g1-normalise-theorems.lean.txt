@@ -1,0 +1,70 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: modular algebra. Says: the actual multiplication is associative.
+Does not say: modulus is prime. -/
+theorem g1_mulF_assoc (a b c : Nat) :
+    mulF (mulF a b) c = mulF a (mulF b c) := by
+  simp only [mulF, Nat.mod_mul_mod, Nat.mul_mod_mod, Nat.mul_assoc]
+
+/-- Kind: modular algebra. Says: the actual multiplication is commutative.
+Does not say: all nonzero elements are invertible. -/
+theorem g1_mulF_comm (a b : Nat) : mulF a b = mulF b a := by
+  rw [mulF, mulF, Nat.mul_comm a b]
+
+/-- Kind: modular algebra. Says: products can be paired across the two factors.
+Does not say: a factor can be cancelled without an inverse. -/
+theorem g1_mulF_pair (a b c d : Nat) :
+    mulF (mulF a b) (mulF c d) = mulF (mulF a c) (mulF b d) := by
+  calc
+    _ = mulF a (mulF b (mulF c d)) := g1_mulF_assoc _ _ _
+    _ = mulF a (mulF (mulF b c) d) :=
+      congrArg (mulF a) (g1_mulF_assoc b c d).symm
+    _ = mulF a (mulF (mulF c b) d) := by rw [g1_mulF_comm b c]
+    _ = mulF a (mulF c (mulF b d)) :=
+      congrArg (mulF a) (g1_mulF_assoc c b d)
+    _ = _ := (g1_mulF_assoc _ _ _).symm
+
+/-- Kind: executable refinement. Says: the computed inverse exponent yields
+a multiplicative inverse under the explicit Fermat residue hypothesis.
+Does not say: the field primality or Fermat hypothesis is established. -/
+theorem g1_inverse_of_fermat (z : Nat)
+    (hf : z ^ (modulus - 1) % modulus = 1) :
+    mulF (powLoop 381 z (modulus - 2) 1) z = 1 := by
+  rw [g1_powLoop_inverse]
+  simp only [mulF, Nat.mod_mul_mod]
+  rw [← Nat.pow_succ]
+  have he : modulus - 2 + 1 = modulus - 1 := by decide
+  rw [he]
+  exact hf
+
+/-- Kind: executable refinement. Says: actual normalise returns affine
+coordinates whose rescaling recovers the input residues, under Fermat's
+residue hypothesis. Does not say: all projective points are on the curve,
+the field is prime, or the group law is implemented correctly. -/
+theorem g1_normalise_cross (p : Projective)
+    (hf : p.z ^ (modulus - 1) % modulus = 1) :
+    mulF (normalise p).x (sq p.z) = p.x % modulus ∧
+    mulF (normalise p).y (mulF (sq p.z) p.z) = p.y % modulus := by
+  let zi := powLoop 381 p.z (modulus - 2) 1
+  have hi : mulF zi p.z = 1 := g1_inverse_of_fermat p.z hf
+  have h2 : mulF (mulF zi zi) (mulF p.z p.z) = 1 := by
+    rw [g1_mulF_pair, hi]
+    decide
+  have h3 : mulF (mulF (mulF zi zi) zi) (mulF (mulF p.z p.z) p.z) = 1 := by
+    rw [g1_mulF_pair, h2, hi]
+    decide
+  constructor
+  · change mulF (mulF p.x (mulF zi zi)) (mulF p.z p.z) = _
+    rw [g1_mulF_assoc, h2]
+    simp [mulF]
+  · change mulF (mulF p.y (mulF (mulF zi zi) zi)) (mulF (mulF p.z p.z) p.z) = _
+    rw [g1_mulF_assoc, h3]
+    simp [mulF]
+
+#print axioms EthereumConsensus.BLS.g1_mulF_assoc
+#print axioms EthereumConsensus.BLS.g1_mulF_comm
+#print axioms EthereumConsensus.BLS.g1_mulF_pair
+#print axioms EthereumConsensus.BLS.g1_inverse_of_fermat
+#print axioms EthereumConsensus.BLS.g1_normalise_cross
+
+end EthereumConsensus.BLS
