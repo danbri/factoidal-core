@@ -60,10 +60,71 @@ the existing single handler contribution. The native transport test rejects a
 missing count and accepts the authoritative count even when legacy component
 fields disagree. Two existing runtime Settings tests now inspect the field directly.
 
-This is the first part of issue 1454. UIKit's eager demo startup, the desktop's
-fixed-fixture/empty-tab shortcuts, and the compositor test adapter's descriptor
-recount still need the subsequent shared-lifecycle work. No claim is made that
-this change alone connects UIKit to that lifecycle.
+This count was the first part of issue 1454, at `5e193b5a`. The subsequent
+shared desktop/UIKit transport is recorded below. The desktop's fixed-fixture/
+empty-tab shortcuts and the compositor test adapter's descriptor recount remain
+separate work; the count alone does not establish mobile application parity.
+
+## Shared desktop and UIKit startup
+
+The next slice reuses the existing Lean `scriptPlan`, `documentRuntimePlan` and
+`defaultInputSessionPlan` operations through `native-core::runtime`. It adds no
+Lean policy function, dependency or second document/resource owner. Desktop
+consumes the shared helpers for loaded startup, CSS viewport changes and lazy
+input. Its existing font preparation, resource lists, response headers and
+synchronous network continuation handling stay in that adapter.
+
+UIKit now consumes the same startup decisions and sends the retained
+`ScriptPlan.render` fields to real frames. A static document can remain without
+a script session. First-frame admission carries the exact touch action sequence,
+original UIKit timestamp and cancellation through the existing `{event: ...}`
+wire envelope. The generic Lean queue already retains that complete envelope;
+Rust no longer restricts it to desktop mouse-shaped events. Only an actually
+submitted first frame releases queued touches. Link admission uses the token
+and scale of the displayed frame, including across a drawable retry.
+
+Completed runtime receipts are checked before replacing the displayed commands,
+animation, audio, clock or wake state. Rust-created reply strings have their own
+paired free function; raw Lean answers retain `web_render_free`. A late-created
+session uses its own start offset relative to the existing first-frame clock.
+The transport does not count time spent viewing a static page as runtime time.
+
+A sessionless UIKit document also asks the existing CSS-runtime operation when
+its actual viewport changes. Repeated frames and drawable retries at the same
+viewport do not obtain the source or repeat that query. The focused control
+covers 320 pixels at 1x, 640 pixels at 2x (still static), then 960 pixels at 2x
+(first animation admitted). A failed initial inspection cannot be bypassed by
+touch or resize. Touch and resize starts use the current trusted native audio
+permission, so a revocation before lazy startup removes the grant. The original
+author-startup preference snapshot and marker remain unchanged.
+
+Review removed two avoidable costs before publication. An existing realm's touch
+path does not decode or scan the document source. Owned frame requests use the
+same `DocumentInputs` preparation logic without cloning the cumulative command
+array. The allocation regression checks that the array's backing pointer stays
+the same and that both preparation paths produce identical request fields.
+Desktop still prepares fonts before allocating the outgoing start request.
+
+The existing Lean statements remain the semantic basis: `beforeFirstFrame_presented`,
+`beforeFirstFrame_waiting_allows_only_lifecycle`, `beforeFirstFrame_count`,
+`boundedFirstFrame_waiting_le`, `boundedFirstFrame_count`, the `defaultInputPlan_*`
+statements and the `cssSessionPlan_*` statements. This transport change adds no
+new theorem. Those statements do not prove Rust/Objective-C memory safety, SDK
+integration, presentation or physical-device interaction.
+
+The portable core passes 62 tests and the ordinary desktop suite passes 50,
+with all 92 ignored cases still separately accounted for. Formatting and
+all-target Clippy pass. Initial Apple device and Simulator Rust target checks
+passed on Linux in 20.063 s and 17.165 s; subsequent checks reused the common
+Cargo target directory. These are compiler checks, not UIKit SDK linkage or an
+installed application result. UIKit's nine Rust transport cases and 28 portable
+source/C checks pass, including the responsive-viewport and current-permission
+transitions. The final combined run took 1.068 s; warm Apple target checks took
+0.444 s for device and 0.381 s for Simulator. Phone-tooling, touch-script and
+render-request controls passed 93, 25 and 15 checks respectively. Foundation
+execution and the actual UIKit SDK checks are unavailable on this Linux host.
+Matching-engine replay and installed-device results remain separate. No ex-Deno
+acceptance row is closed by these transport checks.
 
 ## Less repeated compilation, with current hygiene evidence
 
@@ -91,6 +152,58 @@ This makes the workflow match its stated fresh-compilation contract. Ordinary
 saved Lake traces can replay their logs, whereas artifact-only restoration may
 have no compilation log; the configuration mismatch does not establish that
 historical checks missed a particular proof.
+
+## Exporting the native build's formal Lake cache
+
+Set `FOAFNAUT_LAKE_TARGETS_FILE` to a receipt path with an existing parent
+directory when running `build-web-render.sh --native`. The builder records the
+arguments from the realm executable, formal browser and test modules, and native
+HTTP codec Lake calls. After the engine checks and source witness succeed, the
+builder publishes the receipt with the core SHA, toolchain and compiler
+identities, engine build record hash and witness hash. A build that acquires the
+build lock clears the previous receipt before making its first Lake call.
+`--source-only` writes a receipt for its own completed scope.
+
+From the core checkout with the same toolchain and build environment as the
+native build, use the receipt and shared library from that build.
+
+```bash
+python3 tools/export-foafnaut-lake-cache.py \
+  --targets-file "$FOAFNAUT_LAKE_TARGETS_FILE" \
+  --engine labs/demos/foafnaut/.build/web-render/engines/libweb-render.so \
+  --core-sha "$(git rev-parse HEAD)" \
+  --output-dir /path/to/new-export
+```
+
+The exporter accepts a native receipt and checks the engine against the source
+witness for the selected commit. It runs from `formal/lean4` with the existing
+shared-cache settings. Lake 5.0.0 under Lean 4.33.1 collects mappings with
+`lake --no-build build <recorded targets> -o mappings.jsonl` and then stages
+the files with `lake cache stage mappings.jsonl stage`. A required compilation
+fails export. The directory is published after packaging and checksumming
+finish. It contains `lake-cache.tar.gz`, `manifest.json`, `SHA256SUMS` and
+`export.log`. The manifest reports the staged and compressed byte counts.
+
+For a matching trusted export, check `SHA256SUMS` and extract the archive to a
+scratch directory. From the receiving checkout's `formal/lean4`, with the same
+Lean toolchain and the receiver's shared-cache settings, run
+`lake cache unstage /path/to/extracted/stage`. This cache covers the formal
+browser targets and the realm generator. The lab's manually compiled modules,
+native renderer C objects and fresh CI axiom evidence remain outside that
+archive.
+
+The Linux x86-64 fixture used Lean 4.33.1 commit
+`819816b2e0a3bf405af45ae5c7af2491d8f5bee6` and Lake
+`5.0.0-src+819816b`, with two Lean threads and the existing 8 GiB build
+cap. In the scratch donor's `formal/lean4`, `lake build bubblepop-realm
+CacheFixture` took 1.254 s with the artifact cache disabled. The exporter
+replayed those two fixture targets without compilation and staged five
+artifacts in 0.827 s total, yielding 4,360,785 staged bytes and a 1,278,069-byte
+archive. All three checksums passed. In the separate receiver's `formal/lean4`,
+`lake --no-build build bubblepop-realm CacheFixture` first exited 3 with an
+empty cache. After `lake cache unstage`, those targets were current in 0.147 s
+and the restored fixture executable printed `42`. The 91-target Foafnaut
+donor and hosted upload are separate qualification runs.
 
 ## Linux binary checking
 
@@ -151,7 +264,8 @@ lake cache unstage /path/to/factoidal-cache-stage
 lake build <targets>
 ```
 
-A remote distribution pipeline for those artifacts is still to be wired. The
+A remote distribution pipeline for those artifacts is prepared in the existing
+Linux native-worker job; its hosted production still needs qualification. The
 existing F* checked-cache is not a Lean cache. Mathlib's `lake exe cache get` is
 specific to Mathlib dependencies; adding Mathlib to this browser for caching would
 add an unrelated dependency. Preserve compiler, platform and native flag identity.
@@ -210,18 +324,23 @@ artifacts contain binaries and provenance, not the Lean development closure.
 The Linux native worker restores those caches but does not save its expanded
 `.lake` tree after building the additional browser targets.
 
-The next useful addition is an export after an existing successful native build:
-record that built target/facet closure with Lake's mappings output, stage it with
-`lake cache stage`, and publish a checksummed artifact plus producer/toolchain/
-platform manifest. A developer can verify it and use `lake cache unstage` with the
-existing shared-cache helper. This does not need a new builder or cache service.
+The implemented exporter records the successful builder's actual Lake arguments,
+replays them with `--no-build`, stages the official mappings and artifacts, and
+packages checksums and producer/toolchain/platform metadata. The companion
+`factoidal-builds` change adds this product after the native engine artifact has
+already been uploaded. Older core revisions skip the optional capability. Cache
+export/upload failures are reported and do not remove the engine artifact or
+prevent its package job. Retention is seven days and Actions does not recompress
+the already compressed archive. Hosted production remains unqualified here.
 
-The export must include nondefault `bubblepop-realm` and `BubblePopRealm` targets;
-exporting only the default library build would miss the measured cold work. Lab
-modules remain outside Lake's graph and need the separate migration described
-above. CI's custom native C cache and local ccache also have different formats;
-enabling both blindly would introduce another cache layer rather than a supported
-artifact handoff.
+At the current builder, the receipt covers 91 requests: `bubblepop-realm`, 68
+formal module roots, 20 existing formal checks and two native HTTP roots. The
+realm executable brings its native dependencies; the `LeanJSRealm` and
+`Tests.LeanJSRealm` module roots already cover the realm consumer library. Do not
+add `BubblePopRealm:static` or `L4Factoidal:static`: those can request new work.
+The exporter keeps no second target inventory. Lab modules remain outside Lake's
+graph. CI's custom native C cache and local ccache have different formats and
+are not silently added to this formal development archive.
 
 ## Online research and useful skills
 
@@ -251,12 +370,13 @@ build comparisons are acceptance requirements for that migration.
 
 ## Validation and exact scope
 
-The engine and Rust runtime checkpoint is
-`5e193b5abe6221d3a4d90b3899767c7a1d6d0068`. Subsequent changes in this PR repair the
-Linux build gate, add its regression controls and size reference, and record this
-evidence. They do not change the Lean or Rust implementation tested at that
-checkpoint. The separate exact-commit hosted Linux gate is still required before
-merging the final PR head.
+The initial engine and Rust runtime checkpoint is
+`5e193b5abe6221d3a4d90b3899767c7a1d6d0068`. Its follow-up `d891c280` repairs the
+Linux build gate, adds its regression controls and size reference, and records
+this evidence without changing the tested Lean or Rust implementation. The later
+shared UIKit transport described above changes Rust and Objective-C and needs
+its own validation. The separate exact-commit hosted Linux gate is required
+before merging the final PR head.
 
 | Check | Result |
 | --- | --- |

@@ -4,6 +4,12 @@ Tracking: https://github.com/danbri/factoidal-core/issues/1337 (Build Foafnaut f
 BubblePopView). Status: a record of the code as it is, and a proposal. The owner approves the
 stages (section 6) and the decisions (section 8).
 
+The [6 December shared-startup continuation](2026-12-05-native-ui-reconciliation.md#shared-startup-and-first-input-6-december)
+replaces the separate eager UIKit startup/input path with consumed shared
+transport around the existing Lean decisions. Its dated checks and remaining
+application/device limits are in the [worknote](../20261206-native-startup-and-incremental-builds.md).
+The inventory below remains the historical 3 December baseline.
+
 Base of this record: `main` at `0f41ad4d6`. Where a part is only on a branch, the record names the
 branch. The branch of phone build 9 is `wip/ios-build-9-candidate` (head `7f0cbd270`, 91 commits
 not on `main`).

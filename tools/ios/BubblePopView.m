@@ -1,5 +1,5 @@
 #import "BubblePopView.h"
-#import "BubblePopStart.h"
+#import "BubblePopTouch.h"
 #import "BubblePopTrace.h"
 #import "BubblePopMemory.h"
 #import "BubblePopThreads.h"
@@ -29,8 +29,17 @@ extern void bpk_view_presented(ViewHost *);
 // Additive lifecycle notification, on the same main runloop as render/query.
 extern void bpk_view_invalidate_surface(ViewHost *);
 extern uint64_t bpk_view_elapsed(const ViewHost *);
-extern int32_t bpk_view_render(ViewHost *, void *, const char *, const char *, uint32_t, uint32_t, uint8_t *);
-extern char *bpk_view_query(const ViewHost *, const char *, const char *, uint32_t, uint32_t);
+extern int32_t bpk_view_render(ViewHost *, void *, const char *, const char *, uint32_t, uint32_t,
+                               double, uint8_t *);
+extern char *bpk_view_query(ViewHost *, const char *, const char *, uint32_t, uint32_t);
+// Startup, resize and touch answers are Rust strings. Presentation and query answers belong to Lean.
+extern char *bpk_view_document_start(ViewHost *, const char *, const char *, uint32_t, uint32_t,
+                                     uint32_t, uint32_t, uint8_t);
+extern uint8_t bpk_view_needs_runtime_resize(const ViewHost *, uint32_t, uint32_t, uint32_t);
+extern char *bpk_view_resize_start(ViewHost *, const char *, uint32_t, uint32_t, uint32_t, uint8_t);
+extern char *bpk_view_touch(ViewHost *, const char *, const char *, uint32_t, uint32_t, uint32_t, uint8_t);
+extern void bpk_view_runtime_free(void *);
+extern char *bpk_view_script_presentation(ViewHost *, uint64_t, uint8_t, uint32_t, uint32_t, uint32_t);
 // The time split of the last bpk_view_render call (view-host/src/lib.rs): engine, decode, plan,
 // upload, acquire, encode, submit, present (ms), dataBytes, tileBytes, gpuPass (ms, or -1), then
 // the seven counts of the GPU pass timer. Returns the count written.
@@ -91,7 +100,7 @@ extern void *lean_internal_set_thread_stack_size(size_t);
 // the ident page that builds its score (5.3 M steps) moves the page clock 10 s, so the picture
 // jumps. Measured on Linux x86-64 with the same engine: 7,972 to 8,007 steps per ms on an idle
 // machine. The touch lines below give the rate of each turn on the phone.
-static const NSUInteger kBubblePopStepsPerMs = 7000;
+static const uint32_t kBubblePopStepsPerMs = 7000;
 
 // A presentation turn that takes longer than this gets one line on standard error.
 static const double kSlowTurnMs = 100.0;
@@ -220,8 +229,8 @@ static NSString *const kLayersKey = @"BubblePopLayers";
 static const NSInteger kDefaultAnimationScaleWithLayers = 0;
 
 // The launch argument -BubblePopTaps "X,Y@MS;X1,Y1>X2,Y2@MS+DUR": scripted taps and drags, sent
-// as the touches of touchesBegan/Moved/Ended are sent (pointer:phase:at:), MS after the script
-// session starts. Read from the launch arguments only (NSArgumentDomain), never from stored
+// as the touches of touchesBegan/Moved/Ended are sent, MS after document startup. Read from
+// the launch arguments only (NSArgumentDomain), never from stored
 // defaults, so an old run cannot leave taps behind. Grammar, limits and event times: tools/ios/
 // touch_script.py and its tests (test_touch_script.py); parseTouchScript is the same parser.
 static NSString *const kTapsKey = @"BubblePopTaps";
@@ -289,6 +298,7 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     NSNumber *_scriptSession;
     NSNumber *_scriptWake;
     uint64_t _scriptInitialClock;
+    uint64_t _scriptStartViewTimeMs;
     uint64_t _scriptClock;
     NSArray *_animated;
     NSArray *_commands;
@@ -338,10 +348,8 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     // test and decides user activation: WebScripts.performInput). UIKit owns its lifetime;
     // this weak identity keeps other or late callbacks out of the active sequence.
     __weak UITouch *_pointerTouch;
-    // The events of kTapsKey ({ms, phase, x, y}, sorted), nil without the argument or after a
-    // refusal; _scriptedTouch is YES while one of them is sent (reportTouch adds "scripted").
+    // The events of kTapsKey ({ms, phase, x, y}, sorted), nil without the argument or after a refusal.
     NSArray<NSDictionary *> *_touchScript;
-    BOOL _scriptedTouch;
     // kWebDriverNetworkKey: the client address and the port asked for; _webdriverMode is the mode
     // of the running endpoint ("network"), nil when none runs. The timer answers its requests.
     NSString *_webdriverClient;
@@ -703,67 +711,96 @@ static NSString *jsonString(NSDictionary *request) {
     return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
 }
 
+static id takeJSONReply(char *reply, void (*releaseReply)(void *)) {
+    if (!reply) return nil;
+    NSData *data = [NSData dataWithBytes:reply length:strlen(reply)];
+    releaseReply(reply);
+    return [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+}
+
 - (NSDictionary *)query:(NSDictionary *)request html:(NSString *)html
                    width:(uint32_t)width height:(uint32_t)height {
     NSString *encoded = jsonString(request);
     if (!encoded) return nil;
-    char *reply = bpk_view_query(_host, html.UTF8String, encoded.UTF8String, width, height);
-    if (!reply) return nil;
-    NSData *data = [NSData dataWithBytes:reply length:strlen(reply)];
-    web_render_free(reply);
-    id result = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    id result = takeJSONReply(bpk_view_query(_host, html.UTF8String, encoded.UTF8String, width, height),
+        web_render_free);
     return [result isKindOfClass:NSDictionary.class] ? result : nil;
 }
 
-/// The fields of a script turn that the frame loop keeps (an `actions` turn as for a presentation turn).
-/// The page's commands are taken only from a turn that says `changed: true`, or from the one turn
-/// sent with `full` (the first presentation turn): a turn that changed nothing keeps the commands
-/// array of before, so the render request and the idle rule see no change.
+/// Apply the already validated reply. Full start and initial presentation turns
+/// carry all commands. Other turns replace them only when `changed` is true.
 - (void)takeTurn:(NSDictionary *)turn full:(BOOL)full {
-    _needsRender = YES;
     if (!turn) return;
+    _needsRender = YES;
     _scriptWake = [turn[@"nextWake"] isKindOfClass:NSNumber.class] ? turn[@"nextWake"] : nil;
-    if ([turn[@"clock"] isKindOfClass:NSNumber.class]) _scriptClock = [turn[@"clock"] unsignedLongLongValue];
-    if ([turn[@"animated"] isKindOfClass:NSArray.class]) _animated = turn[@"animated"];
-    if ([turn[@"audio"] isKindOfClass:NSArray.class]) _audio = turn[@"audio"];
-    BOOL changed = [turn[@"changed"] isKindOfClass:NSNumber.class] && [turn[@"changed"] boolValue];
-    if ((changed || full) && [turn[@"commands"] isKindOfClass:NSArray.class]) _commands = turn[@"commands"];
-    NSArray *logs = [turn[@"logs"] isKindOfClass:NSArray.class] ? turn[@"logs"] : nil;
-    for (id line in logs)
-        if ([line isKindOfClass:NSString.class]) fprintf(stderr, "{\"bubblepopLog\":%s}\n", jsonString(@{@"l": line}).UTF8String);
+    _scriptClock = [turn[@"clock"] unsignedLongLongValue];
+    if (turn[@"animated"]) _animated = turn[@"animated"];
+    if (turn[@"audio"]) _audio = turn[@"audio"];
+    if (full || [turn[@"changed"] boolValue]) _commands = turn[@"commands"];
+    for (NSString *line in turn[@"logs"])
+        fprintf(stderr, "{\"bubblepopLog\":%s}\n", jsonString(@{@"l": line}).UTF8String);
 }
 
-/// One touch step as WebDriver Perform Actions on the page's touch input source, at the point in
-/// CSS pixels (UIKit points are CSS pixels: zoomUnit is the screen scale). The engine's Lean code
-/// hit-tests the point, dispatches pointer and click events and gives the page user activation
-/// (which a page needs to start an AudioContext, unless the start request has
-/// dangerouslyPermitAudio: permitAudioWithoutActivation).
-- (void)pointer:(NSArray *)steps phase:(NSString *)phase at:(CGPoint)point {
-    // The GPU loop (kGpuLoopKey) runs no script turn, touch turns included.
-    if (_gpuLoop) return;
-    if (!_host || !_scriptSession) {
-        fprintf(stderr, "{\"bubblepopTouch\":\"%s\",\"dropped\":\"%s\"}\n", phase.UTF8String,
-            _host ? "no script session" : "no host");
+/// The validated start belongs to a new realm. Keep its clock offset separate
+/// from the first-frame origin, which also serves the view's animation clock.
+- (void)installScriptStart:(NSDictionary *)start viewTime:(uint64_t)viewTime {
+    _scriptStartViewTimeMs = viewTime;
+    _scriptSession = start[@"session"];
+    _scriptInitialClock = [start[@"clock"] unsignedLongLongValue];
+    _fullTurnSent = NO;
+    [self takeTurn:start full:YES];
+    if (!(_frameOrigin > 0)) BubblePopStartupMark(kStartupSessionStarted);
+    [self startWebDriver];
+}
+
+static void logRuntimeError(NSString *problem) {
+    NSString *line = jsonString(@{@"bubblepopRuntime": problem});
+    if (line) fprintf(stderr, "%s\n", line.UTF8String);
+}
+
+/// A nil event drains the bounded queue after the first successful presentation.
+- (void)submitTouch:(NSDictionary *)event width:(uint32_t)width height:(uint32_t)height
+            zoomUnit:(uint32_t)zoomUnit {
+    NSString *encoded = event ? jsonString(event) : nil;
+    if (event && !encoded) return;
+    uint64_t admittedAt = [self turnTimeMs];
+    const char *html = _scriptSession ? NULL : _document.UTF8String;
+    id answer = takeJSONReply(bpk_view_touch(_host, html, encoded.UTF8String,
+        width, height, zoomUnit, self.permitAudioWithoutActivation), bpk_view_runtime_free);
+    if ([answer isKindOfClass:NSDictionary.class] && answer[@"error"]) {
+        logRuntimeError(answer[@"error"]);
         return;
     }
-    CFTimeInterval begin = CACurrentMediaTime();
+    if (![answer isKindOfClass:NSArray.class]) return;
+    BOOL update = NO;
+    for (NSDictionary *receipt in answer) {
+        NSDictionary *touch = receipt[@"event"];
+        NSDictionary *start = receipt[@"start"];
+        NSDictionary *turn = receipt[@"turn"];
+        if (start) {
+            uint64_t after = [start[@"afterMs"] unsignedLongLongValue];
+            uint64_t viewTime = after > UINT64_MAX - admittedAt ? UINT64_MAX : admittedAt + after;
+            [self installScriptStart:start[@"turn"] viewTime:viewTime];
+        }
+        if (turn) [self takeTurn:turn full:NO];
+        update |= start != nil || turn != nil;
+        NSString *problem = receipt[@"error"];
+        [self reportTouch:touch turn:turn ?: (problem ? @{@"error": problem} : nil)
+            ms:[receipt[@"ms"] doubleValue]];
+    }
+    if (update) [self setNeedsLayout];
+}
+
+/// Send UIKit's ordered touch actions and the original callback timestamp to
+/// the document's first-frame transport, even when the document has no realm.
+- (void)pointer:(BubblePopTouchKind)kind at:(CGPoint)point timestamp:(NSTimeInterval)timestamp
+       scripted:(BOOL)scripted {
+    if (_gpuLoop || !_host) return;
     CGFloat scale = [self renderScale];
     uint32_t width = (uint32_t)ceil(self.bounds.size.width * scale);
     uint32_t height = (uint32_t)ceil(self.bounds.size.height * scale);
-    NSMutableArray *actions = [steps mutableCopy];
-    // A cancellation uses the pointer's last engine position. Do not turn it into a
-    // final move or release: Lean dispatches pointercancel and releases capture.
-    if (![phase isEqualToString:@"cancel"])
-        [actions insertObject:@{@"type": @"pointerMove", @"x": @(lround(point.x)),
-            @"y": @(lround(point.y)), @"origin": @"viewport"} atIndex:0];
-    NSDictionary *turn = [self query:@{@"op": @"scriptSession", @"action": @"actions",
-        @"session": _scriptSession, @"zoomUnit": @((uint32_t)lround(scale * 100.0)),
-        @"actions": @[@{@"type": @"pointer", @"id": @"touch1",
-            @"parameters": @{@"pointerType": @"touch"}, @"actions": actions}]}
-        html:@"" width:width height:height];
-    [self reportTouch:phase at:point turn:turn ms:(CACurrentMediaTime() - begin) * 1000.0];
-    [self takeTurn:turn full:NO];
-    [self setNeedsLayout];
+    NSDictionary *event = BubblePopTouchInput(kind, point.x, point.y, timestamp, scripted);
+    if (event) [self submitTouch:event width:width height:height zoomUnit:(uint32_t)lround(scale * 100.0)];
 }
 
 /// The BubblePopJS steps of a turn ("instructions" of the reply) and their rate in steps per ms of
@@ -781,14 +818,14 @@ static void addRate(NSMutableDictionary *line, NSDictionary *turn, double ms) {
 /// that the turn made); instructions and
 /// stepsPerMs, the BubblePopJS steps of the turn and their rate}. The reply has
 /// no field for user activation or for the events dispatched (WebScripts.turnAnswerOf).
-- (void)reportTouch:(NSString *)phase at:(CGPoint)point turn:(NSDictionary *)turn ms:(double)ms {
-    NSMutableDictionary *line = [@{@"bubblepopTouch": phase, @"x": @(point.x), @"y": @(point.y),
-        @"ms": @(round(ms * 10.0) / 10.0)} mutableCopy];
+- (void)reportTouch:(NSDictionary *)touch turn:(NSDictionary *)turn ms:(double)ms {
+    NSMutableDictionary *line = [@{@"bubblepopTouch": touch[@"phase"], @"x": touch[@"x"], @"y": touch[@"y"],
+        @"timestamp": touch[@"timestamp"], @"ms": @(round(ms * 10.0) / 10.0)} mutableCopy];
+    if ([touch[@"scripted"] boolValue]) line[@"scripted"] = @YES;
     if (!turn) {
         line[@"reply"] = @"none";
     } else {
         line[@"keys"] = [turn.allKeys sortedArrayUsingSelector:@selector(compare:)];
-        if (_scriptedTouch) line[@"scripted"] = @YES;
         for (NSString *key in @[@"error", @"inputError", @"errors", @"logs", @"clickDefault",
                                 @"clickHref", @"changed", @"nextWake", @"layouts"])
             if (turn[key]) line[key] = turn[key];
@@ -935,9 +972,9 @@ static NSArray<NSDictionary *> *parseTouchScript(NSString *spec, NSString **erro
     fflush(stderr);
 }
 
-/// Schedules the events of kTapsKey on the main queue, MS after now (the script session start).
+/// Schedules the events of kTapsKey after the initial document startup decision.
 - (void)scheduleTouchScript {
-    if (!_touchScript || !_scriptSession) return;
+    if (!_touchScript) return;
     NSArray<NSDictionary *> *events = _touchScript;
     _touchScript = nil;
     __weak BubblePopView *weakSelf = self;
@@ -950,11 +987,10 @@ static NSArray<NSDictionary *> *parseTouchScript(NSString *spec, NSString **erro
 /// One event of kTapsKey, sent as touchesBegan/Moved/Ended send a touch.
 - (void)scriptedTouch:(NSDictionary *)e {
     NSString *phase = e[@"phase"];
-    NSArray *steps = [phase isEqualToString:@"down"] ? @[@{@"type": @"pointerDown", @"button": @0}]
-        : [phase isEqualToString:@"up"] ? @[@{@"type": @"pointerUp", @"button": @0}] : @[];
-    _scriptedTouch = YES;
-    [self pointer:steps phase:phase at:CGPointMake([e[@"x"] doubleValue], [e[@"y"] doubleValue])];
-    _scriptedTouch = NO;
+    BubblePopTouchKind kind = [phase isEqualToString:@"down"] ? BubblePopTouchDown
+        : [phase isEqualToString:@"up"] ? BubblePopTouchUp : BubblePopTouchMove;
+    [self pointer:kind at:CGPointMake([e[@"x"] doubleValue], [e[@"y"] doubleValue])
+        timestamp:CACurrentMediaTime() scripted:YES];
 }
 
 /// The IPv4 address of the Wi-Fi interface (en0), or nil.
@@ -1073,14 +1109,14 @@ static void printLine(NSDictionary *fields) {
     UITouch *touch = touches.anyObject;
     if (!touch) return;
     _pointerTouch = touch;
-    [self pointer:@[@{@"type": @"pointerDown", @"button": @0}] phase:@"down" at:[touch locationInView:self]];
+    [self pointer:BubblePopTouchDown at:[touch locationInView:self] timestamp:touch.timestamp scripted:NO];
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
     UITouch *touch = _pointerTouch;
     if (!touch || ![touches containsObject:touch]) return;
-    [self pointer:@[] phase:@"move" at:[touch locationInView:self]];
+    [self pointer:BubblePopTouchMove at:[touch locationInView:self] timestamp:touch.timestamp scripted:NO];
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -1088,7 +1124,7 @@ static void printLine(NSDictionary *fields) {
     UITouch *touch = _pointerTouch;
     if (!touch || ![touches containsObject:touch]) return;
     _pointerTouch = nil;
-    [self pointer:@[@{@"type": @"pointerUp", @"button": @0}] phase:@"up" at:[touch locationInView:self]];
+    [self pointer:BubblePopTouchUp at:[touch locationInView:self] timestamp:touch.timestamp scripted:NO];
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -1096,43 +1132,39 @@ static void printLine(NSDictionary *fields) {
     UITouch *touch = _pointerTouch;
     if (!touch || ![touches containsObject:touch]) return;
     _pointerTouch = nil;
-    [self pointer:@[@{@"type": @"pointerCancel"}] phase:@"cancel" at:[touch locationInView:self]];
+    [self pointer:BubblePopTouchCancel at:[touch locationInView:self] timestamp:touch.timestamp scripted:NO];
+}
+
+- (void)startDocumentWidth:(uint32_t)width height:(uint32_t)height zoomUnit:(uint32_t)zoomUnit {
+    _started = YES;
+    NSDictionary *start = takeJSONReply(bpk_view_document_start(_host, _document.UTF8String,
+        self.documentURL.UTF8String, width, height, zoomUnit, kBubblePopStepsPerMs,
+        self.permitAudioWithoutActivation), bpk_view_runtime_free);
+    if (start[@"error"]) logRuntimeError(start[@"error"]);
+    else if (start) [self installScriptStart:start viewTime:[self turnTimeMs]];
+    [self scheduleTouchScript];
+}
+
+- (void)updateRuntimeViewportWidth:(uint32_t)width height:(uint32_t)height zoomUnit:(uint32_t)zoomUnit {
+    if (_scriptSession || !bpk_view_needs_runtime_resize(_host, width, height, zoomUnit)) return;
+    NSDictionary *start = takeJSONReply(bpk_view_resize_start(_host, _document.UTF8String,
+        width, height, zoomUnit, self.permitAudioWithoutActivation), bpk_view_runtime_free);
+    if (start[@"error"]) logRuntimeError(start[@"error"]);
+    else if (start) [self installScriptStart:start viewTime:[self turnTimeMs]];
 }
 
 - (void)updatePresentationAt:(uint64_t)time width:(uint32_t)width height:(uint32_t)height
                    zoomUnit:(uint32_t)zoomUnit {
-    BOOL first = !_started;
-    if (first) {
-        _started = YES;
-        // permitAudioWithoutActivation (BubblePopStart.h): the app sets it for its own bundled page
-        // only. The risk rule asks for a warning when the permit is on.
-        if (self.permitAudioWithoutActivation)
-            fprintf(stderr, "{\"bubblepopAudio\":\"permit\",\"warning\":\"pages start real-time audio with no user activation\"}\n");
-        NSDictionary *start = [self query:BubblePopStartRequest(self.documentURL, width, height, zoomUnit,
-                kBubblePopStepsPerMs, self.permitAudioWithoutActivation)
-            html:_document width:width height:height];
-        if ([start[@"session"] isKindOfClass:NSNumber.class]) _scriptSession = start[@"session"];
-        [self scheduleTouchScript];
-        [self startWebDriver];
-        if ([start[@"commands"] isKindOfClass:NSArray.class]) _commands = start[@"commands"];
-        if ([start[@"clock"] isKindOfClass:NSNumber.class]) _scriptClock = [start[@"clock"] unsignedLongLongValue];
-        _scriptInitialClock = _scriptClock;
-        BubblePopStartupMark(kStartupSessionStarted);
-    }
-    uint64_t elapsed = time > UINT64_MAX - _scriptInitialClock
-        ? UINT64_MAX : time + _scriptInitialClock;
-    if (!_scriptSession || (!first && (!_scriptWake || elapsed < _scriptWake.unsignedLongLongValue))) return;
+    uint64_t elapsed = BubblePopPageTimeMs(time, _scriptStartViewTimeMs, _scriptInitialClock);
+    if (!_scriptSession || (_fullTurnSent && (!_scriptWake || elapsed < _scriptWake.unsignedLongLongValue))) return;
     uint64_t advance = elapsed > _scriptClock ? elapsed - _scriptClock : 0;
     CFTimeInterval begin = CACurrentMediaTime();
     // `full` only for the first presentation turn: its answer carries all the page's commands.
     // Later answers carry them only when the page changed (`changed: true`); with `full` on every
     // turn each answer carried them and replaced _commands, so every turn looked like a change.
     BOOL full = !_fullTurnSent;
-    NSDictionary *turn = [self query:@{@"op": @"scriptSession", @"action": @"presentation",
-        @"session": _scriptSession, @"ms": @(advance), @"full": @(full), @"zoomUnit": @(zoomUnit),
-        @"compositor": @YES}
-        html:@"" width:width height:height];
-    if (turn) _fullTurnSent = YES;
+    NSDictionary *turn = takeJSONReply(bpk_view_script_presentation(_host, advance, full, width, height,
+        zoomUnit), web_render_free);
     double ms = (CACurrentMediaTime() - begin) * 1000.0;
     if (ms > kSlowTurnMs) {
         NSMutableDictionary *line = [@{@"bubblepopTurn": @"presentation",
@@ -1149,15 +1181,18 @@ static void printLine(NSDictionary *fields) {
         if (text) fprintf(stderr, "%s\n", text.UTF8String);
     }
     _statTurns++;
-    _turnThisTick = YES;
     if (_trace) {
         NSString *line = jsonString(@{@"type": @"native-html-script", @"cause": @"presentation",
             @"t": @(round((CACurrentMediaTime() - _wallStart) * 100000.0) / 100.0),
             @"leanMs": @(round(ms * 100.0) / 100.0), @"advanceMs": @(advance)});
         if (line) fprintf(stderr, "%s\n", line.UTF8String);
     }
-    [self takeTurn:turn full:full];
-    BubblePopStartupMark(kStartupFirstTurnDone);
+    if (turn) {
+        _fullTurnSent = YES;
+        _turnThisTick = YES;
+        [self takeTurn:turn full:full];
+        if (!(_frameOrigin > 0)) BubblePopStartupMark(kStartupFirstTurnDone);
+    }
 }
 
 /// Reads the launch argument kAnimationScaleKey: 0 (rule off), 1, 2 or 3; absent or another value:
@@ -1306,6 +1341,8 @@ static void printLine(NSDictionary *fields) {
     uint64_t turnTime = [self turnTimeMs];
     uint64_t time = [self frameTimeMs];
     CFTimeInterval frameStart = CACurrentMediaTime();
+    if (_started) [self updateRuntimeViewportWidth:width height:height zoomUnit:zoomUnit];
+    else [self startDocumentWidth:width height:height zoomUnit:zoomUnit];
     [self updatePresentationAt:turnTime width:width height:height zoomUnit:zoomUnit];
     CFTimeInterval presented = CACurrentMediaTime();
     // No work when nothing changes: the last render call presented its frame and said that nothing
@@ -1336,7 +1373,7 @@ static void printLine(NSDictionary *fields) {
     // The script clock of this frame: the engine computes the values of CSS animations of
     // transform and opacity at this time itself, with no presentation turn
     // (docs/designissues/2026-12-03-css-compositor.md).
-    uint64_t pageClock = time > UINT64_MAX - _scriptInitialClock ? UINT64_MAX : time + _scriptInitialClock;
+    uint64_t pageClock = BubblePopPageTimeMs(time, _scriptStartViewTimeMs, _scriptInitialClock);
     if (_scriptSession) request[@"timelineMs"] = @(pageClock);
     NSString *encoded = jsonString(request);
     if (!encoded) return;
@@ -1345,11 +1382,12 @@ static void printLine(NSDictionary *fields) {
     CFTimeInterval renderStart = CACurrentMediaTime();
     BubblePopStartupMark(kStartupRenderCall);
     int32_t result = bpk_view_render(_host, (__bridge void *)metal, _document.UTF8String,
-        encoded.UTF8String, width, height, &nativeAnimation);
+        encoded.UTF8String, width, height, scale, &nativeAnimation);
     double renderMs = (CACurrentMediaTime() - renderStart) * 1000.0;
     // 1: presented. 2: compositeSame, no submit, the shown image stays (a render call that shows
     // no new frame: it is not in the frame times; the record counts it as compositeSameFrames).
     BOOL shown = result == 1;
+    BOOL firstShown = shown && !(_frameOrigin > 0);
     BOOL rendered = result == 1 || result == 2;
     if (_layers) [self countLayers];
     if (result == 2) {
@@ -1415,7 +1453,8 @@ static void printLine(NSDictionary *fields) {
         _shownViewMs = time;
         _shownPageClockMs = _scriptSession ? pageClock : 0;
     }
-    BOOL animating = retryDrawable || (rendered && (nativeAnimation || _scriptWake != nil || rescale));
+    if (firstShown) [self submitTouch:nil width:width height:height zoomUnit:zoomUnit];
+    BOOL animating = _needsRender || (rendered && (nativeAnimation || _scriptWake != nil || rescale));
     if (animating && !_displayLink) {
         [self endIdle];
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayFrame:)];

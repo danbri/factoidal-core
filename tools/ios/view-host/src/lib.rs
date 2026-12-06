@@ -1,15 +1,19 @@
-use std::ffi::{c_char, c_void};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Instant;
 use bubblepop_wd_listener as wd;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use bubblepop_native_core::{Session, SessionApi};
 use bubblepop_native_core::render::{FrameOwner, LayerDeviceState, LayerLimits, LayerRequest, RequestKind};
+use bubblepop_native_core::runtime::RuntimeViewport;
 use bubblepop_native_renderer::frame::{Frame, Payload};
 
 use bubblepop_native_renderer::{gpu, layers};
+
+mod document_runtime;
+use document_runtime::{DocumentRuntime, LinkFrame, PresentedLinks, TouchInput, validate_turn};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -63,6 +67,8 @@ const TIMING_VALUES: usize = 19;
 
 struct ViewHost {
     session: Session<'static>,
+    runtime: DocumentRuntime,
+    presented_links: PresentedLinks,
     first_presentation: Option<Instant>,
     gpu: Option<gpu::Gpu<'static>>,
     last_error: Option<String>,
@@ -180,6 +186,8 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
     };
     Box::into_raw(Box::new(ViewHost {
         session,
+        runtime: DocumentRuntime::default(),
+        presented_links: PresentedLinks::default(),
         first_presentation: None,
         gpu: None,
         last_error: None,
@@ -270,12 +278,16 @@ unsafe fn render_frame(
     request: *const c_char,
     width: u32,
     height: u32,
+    device_scale: f64,
     animating: *mut u8,
 ) -> Result<i32> {
     view.timing = [0.0; TIMING_VALUES];
-    if layer.is_null() || html.is_null() || request.is_null() || width == 0 || height == 0 {
+    if layer.is_null() || width == 0 || height == 0 || !device_scale.is_finite() || device_scale <= 0.0 {
         return Err("invalid iOS frame arguments".into());
     }
+    let html = unsafe { required_text(html)? };
+    let raw_request = unsafe { required_text(request)? };
+    let mut request = view.runtime.frame_request(serde_json::from_slice(raw_request.to_bytes())?, &view.presented_links)?;
     if view.gpu.is_none() {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let surface = unsafe {
@@ -289,10 +301,11 @@ unsafe fn render_frame(
         gpu.bind_frame_owner(FrameOwner::new(view.session.id(), 0));
     }
     let refused = view.gpu.as_mut().and_then(gpu::Gpu::take_composite_refused);
-    let rewritten = layer_request(view, request, RequestKind::Render, refused.as_deref())?;
+    let facts = layer_facts(view);
+    facts.augment(&mut request, RequestKind::Render, refused.as_deref())?;
     view.memory_warning = false;
-    let sent = rewritten.as_ref().map_or(request, |text| text.as_ptr());
-    match unsafe { call_and_draw(view, html, sent, width, height, animating)? } {
+    let sent = CString::new(serde_json::to_vec(&request)?)?;
+    match call_and_draw(view, html, &sent, [width, height], device_scale, unsafe { animating.as_mut() })? {
         Drawn::Code(code) => Ok(code),
         Drawn::Refused(error) => {
             // Record 8.5: the composite reply is dropped (nothing was presented), the same
@@ -301,9 +314,10 @@ unsafe fn render_frame(
             view.composite_errors += 1;
             view.plain_redraws += 1;
             let first_engine_ms = view.timing[0];
-            let plain = layer_request(view, request, RequestKind::Plain, None)?;
-            let sent = plain.as_ref().map_or(request, |text| text.as_ptr());
-            let result = match unsafe { call_and_draw(view, html, sent, width, height, animating)? } {
+            let mut plain = view.runtime.frame_request(serde_json::from_slice(raw_request.to_bytes())?, &view.presented_links)?;
+            facts.augment(&mut plain, RequestKind::Plain, None)?;
+            let sent = CString::new(serde_json::to_vec(&plain)?)?;
+            let result = match call_and_draw(view, html, &sent, [width, height], device_scale, unsafe { animating.as_mut() })? {
                 Drawn::Code(code) => Ok(code),
                 Drawn::Refused(again) => Err(format!("plain render call gave a composite reply: {again}").into()),
             };
@@ -327,20 +341,16 @@ enum Drawn {
 }
 
 /// One render call of the engine with `request`, and the drawing of its reply.
-unsafe fn call_and_draw(
+fn call_and_draw(
     view: &mut ViewHost,
-    html: *const c_char,
-    request: *const c_char,
-    width: u32,
-    height: u32,
-    animating: *mut u8,
+    html: &CStr,
+    request: &CStr,
+    size: [u32; 2],
+    device_scale: f64,
+    animating: Option<&mut u8>,
 ) -> Result<Drawn> {
     let engine_start = Instant::now();
-    // SAFETY: render_frame checked both pointers; the C caller keeps them live.
-    let (html, request) = unsafe {
-        (std::ffi::CStr::from_ptr(html), std::ffi::CStr::from_ptr(request))
-    };
-    let answer = view.session.frame_answer(html, request, [width, height])?;
+    let answer = view.session.frame_answer(html, request, size)?;
     view.timing[0] = ms_since(engine_start);
     let packet = answer.as_bytes();
     (|| {
@@ -354,7 +364,12 @@ unsafe fn call_and_draw(
             Err(error) => return Err(error),
         };
         let header = &frame.header;
-        if let Some(out) = unsafe { animating.as_mut() } {
+        let link_frame = LinkFrame {
+            token: header["nativeLinkFrame"].as_u64().filter(|token| *token != 0)
+                .ok_or("engine frame is missing its link token")?,
+            scale: device_scale,
+        };
+        if let Some(out) = animating {
             *out = u8::from(header["nativeAnimation"].as_bool().unwrap_or(false));
         }
         view.next_zoom_unit = header["nextZoomUnit"].as_u64()
@@ -385,11 +400,16 @@ unsafe fn call_and_draw(
         let split = gpu.last_timing;
         set_gpu_timing(&mut view.timing, &split);
         match outcome {
-            Ok(frame) => Ok(Drawn::Code(match frame.outcome {
-                gpu::CompositeOutcome::Presented => FRAME_PRESENTED,
-                gpu::CompositeOutcome::NoDrawable => FRAME_NO_DRAWABLE,
-                gpu::CompositeOutcome::Same => FRAME_SAME,
-            })),
+            Ok(frame) => {
+                let outcome = frame.outcome;
+                let shown = view.presented_links.shown();
+                view.presented_links.observe(link_frame, outcome.submitted(), outcome.satisfied());
+                Ok(Drawn::Code(match outcome {
+                    gpu::CompositeOutcome::Presented => FRAME_PRESENTED,
+                    gpu::CompositeOutcome::Same if shown => FRAME_SAME,
+                    gpu::CompositeOutcome::NoDrawable | gpu::CompositeOutcome::Same => FRAME_NO_DRAWABLE,
+                }))
+            }
             Err(error) if error.downcast_ref::<layers::FrameRefusal>().is_some() =>
                 Ok(Drawn::Refused(error.to_string())),
             Err(error) => Err(error),
@@ -443,10 +463,11 @@ unsafe extern "C" fn bpk_view_render(
     request: *const c_char,
     width: u32,
     height: u32,
+    device_scale: f64,
     animating: *mut u8,
 ) -> i32 {
     let outcome = catch_unwind(AssertUnwindSafe(|| unsafe {
-        render_frame(view, layer, html, request, width, height, animating)
+        render_frame(view, layer, html, request, width, height, device_scale, animating)
     }));
     frame_status(view, outcome)
 }
@@ -602,6 +623,135 @@ unsafe extern "C" fn bpk_view_query(
     };
     view.session.text_answer(html, sent, [width, height])
         .map(|answer| answer.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+unsafe fn required_text<'a>(text: *const c_char) -> Result<&'a CStr> {
+    if text.is_null() {
+        return Err("missing iOS request text".into());
+    }
+    // SAFETY: the caller keeps the NUL-terminated string live for this call.
+    Ok(unsafe { CStr::from_ptr(text) })
+}
+
+fn runtime_viewport(width: u32, height: u32, zoom: u32) -> RuntimeViewport {
+    RuntimeViewport { size: [width, height], zoom_unit: Some(zoom), text_scale_percent: None }
+}
+
+fn runtime_answer<T: serde::Serialize>(operation: impl FnOnce() -> Result<Option<T>>) -> *mut c_char {
+    let answer = match catch_unwind(AssertUnwindSafe(operation)) {
+        Ok(Ok(None)) => return std::ptr::null_mut(),
+        Ok(Ok(Some(value))) => serde_json::to_vec(&value),
+        Ok(Err(error)) => serde_json::to_vec(&json!({"error":error.to_string()})),
+        Err(_) => serde_json::to_vec(&json!({"error":"BubblePopView runtime call panicked"})),
+    };
+    answer.ok().and_then(|bytes| CString::new(bytes).ok())
+        .map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// The loaded document's validated start turn, or null for a document without a realm.
+/// Non-null startup, resize and touch answers belong to bpk_view_runtime_free.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_document_start(
+    view: &mut ViewHost,
+    html: *const c_char,
+    url: *const c_char,
+    width: u32,
+    height: u32,
+    zoom: u32,
+    instructions_per_ms: u32,
+    permit_audio: u8,
+) -> *mut c_char {
+    runtime_answer(|| {
+        let source = unsafe { required_text(html)? }.to_str()?;
+        let url = if url.is_null() { "" } else { unsafe { required_text(url)? }.to_str()? };
+        view.runtime.load(&mut view.session, source, url, permit_audio != 0,
+            instructions_per_ms, runtime_viewport(width, height, zoom))
+    })
+}
+
+/// Check scalar viewport facts before the caller obtains the document's UTF-8 text.
+#[unsafe(no_mangle)]
+extern "C" fn bpk_view_needs_runtime_resize(view: &ViewHost, width: u32, height: u32, zoom: u32) -> u8 {
+    u8::from(view.runtime.needs_resize(runtime_viewport(width, height, zoom)))
+}
+
+/// Ask Lean about CSS runtime needs at a new viewport of a loaded, sessionless document.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_resize_start(
+    view: &mut ViewHost,
+    html: *const c_char,
+    width: u32,
+    height: u32,
+    zoom: u32,
+    permit_audio: u8,
+) -> *mut c_char {
+    runtime_answer(|| {
+        let source = || Ok(unsafe { required_text(html)? }.to_str()?);
+        view.runtime.resize(&mut view.session, source, runtime_viewport(width, height, zoom), permit_audio != 0)
+    })
+}
+
+/// Submit one native touch, or a null input to drain the first-frame queue.
+/// The answer carries ready touches in order with their validated turns.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_touch(
+    view: &mut ViewHost,
+    html: *const c_char,
+    event: *const c_char,
+    width: u32,
+    height: u32,
+    zoom: u32,
+    permit_audio: u8,
+) -> *mut c_char {
+    runtime_answer(|| {
+        let touch = if event.is_null() { None } else {
+            Some(serde_json::from_slice::<TouchInput>(unsafe { required_text(event)? }.to_bytes())?)
+        };
+        let source = || Ok(unsafe { required_text(html)? }.to_str()?);
+        let turns = view.runtime.admit(&mut view.session, source, touch, &view.presented_links,
+            runtime_viewport(width, height, zoom), permit_audio != 0)?;
+        Ok((!turns.is_empty()).then_some(turns))
+    })
+}
+
+/// Releases a JSON string made by Rust. Engine answers use web_render_free.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_runtime_free(reply: *mut c_void) {
+    if !reply.is_null() {
+        drop(unsafe { CString::from_raw(reply.cast()) });
+    }
+}
+
+/// A validated presentation turn with the existing Lean-answer allocation contract.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_script_presentation(
+    view: &mut ViewHost,
+    advance: u64,
+    full: u8,
+    width: u32,
+    height: u32,
+    zoom: u32,
+) -> *mut c_char {
+    let Some(session) = view.runtime.session() else { return std::ptr::null_mut() };
+    let run = || -> Result<*mut c_char> {
+        let mut request = json!({
+            "op":"scriptSession", "action":"presentation", "session":session,
+            "ms":advance, "full":full != 0, "zoomUnit":zoom, "compositor":true,
+        });
+        layer_facts(view).augment(&mut request, RequestKind::Query, None)?;
+        let text = CString::new(serde_json::to_vec(&request)?)?;
+        let reply = view.session.text_answer(c"", &text, [width, height])?;
+        validate_turn(&reply.json()?, Some(session), full != 0)?;
+        Ok(reply.into_raw())
+    };
+    match catch_unwind(AssertUnwindSafe(run)) {
+        Ok(Ok(reply)) => reply,
+        Ok(Err(error)) => {
+            eprintln!("BubblePopView presentation turn: {error}");
+            std::ptr::null_mut()
+        }
+        Err(_) => std::ptr::null_mut(),
+    }
 }
 
 /// Turns compositor layers on (`on` not 0) or off for the frames and ops that follow

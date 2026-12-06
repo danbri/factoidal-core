@@ -590,3 +590,23 @@ C6: 277 s with `LAB_TESTS=0`).
   already built fills it in seconds with no compile.
 - ccache: `LAB_CCACHE=1` for agent builds once B5 has passed; it stays off by default in the
   script until then.
+
+## Completed-build export, 6 December
+
+The [native startup/build worknote](../20261206-native-startup-and-incremental-builds.md#remote-handoff-using-the-existing-builder)
+records the next cache boundary. The existing renderer builder can write an
+optional receipt of the Lake targets it actually built. A separate exporter
+binds that receipt to the native engine's source witness, commit and compiler
+versions, then uses pinned Lake's `--no-build` mappings output and official
+`lake cache stage` layout. A required compilation fails export; the exporter
+never falls back to a cold build. The recipient uses `lake cache unstage` and
+the existing shared-cache helper.
+
+There is no second module inventory or cache database. The current 91 requests
+include the realm executable and existing realm module roots, without adding
+new static-library targets. Lab modules and native renderer C objects remain
+outside this archive. Fresh axiom/hygiene checks remain separate from restored
+development artifacts. The companion builds workflow uploads this optional
+seven-day cache product only after the native worker artifact is preserved;
+older source revisions skip the capability. The small real-Lake transfer check
+and full-browser/hosted qualification are distinct results in the worknote.

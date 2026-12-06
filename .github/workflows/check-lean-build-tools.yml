@@ -7,6 +7,8 @@ on:
       - 'labs/demos/foafnaut/formal-fingerprint.py'
       - 'tools/test_web_render_build_record.sh'
       - 'tools/test_lab_skip_rule.sh'
+      - 'tools/export-foafnaut-lake-cache.py'
+      - 'tools/test_export_foafnaut_lake_cache.py'
       - 'tools/binary-budget.py'
       - 'tools/binary-budget.json'
       - 'tools/hacl-cc.sh'
@@ -18,6 +20,8 @@ on:
       - 'labs/demos/foafnaut/formal-fingerprint.py'
       - 'tools/test_web_render_build_record.sh'
       - 'tools/test_lab_skip_rule.sh'
+      - 'tools/export-foafnaut-lake-cache.py'
+      - 'tools/test_export_foafnaut_lake_cache.py'
       - 'tools/binary-budget.py'
       - 'tools/binary-budget.json'
       - 'tools/hacl-cc.sh'
@@ -42,3 +46,4 @@ jobs:
           bash -n tools/test_lab_skip_rule.sh
           bash tools/test_web_render_build_record.sh
           bash tools/test_lab_skip_rule.sh
+          python3 tools/test_export_foafnaut_lake_cache.py

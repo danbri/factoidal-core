@@ -8,8 +8,11 @@ FIXTURE="$T/fixture"
 LAB="$FIXTURE/labs/demos/foafnaut"
 PROJECT="$FIXTURE/formal/lean4"
 export BUILD="$LAB/.build/web-render" TRACE="$T/lean.log" FRESH="$T/fresh.log" FIRST="$T/first-record"
+export LAKE_TRACE="$T/lake.log" LAKE_CALLS="$T/lake-calls.log"
+unset FOAFNAUT_LAKE_TARGETS_FILE
 mkdir -p "$LAB" "$PROJECT/.lake/build/bin" "$PROJECT/.lake/build/lib/lean" "$FIXTURE/npm/factoidal" "$T/bin"
 cp "$ROOT/labs/demos/foafnaut/"{build-web-render.sh,formal-fingerprint.py} "$LAB/"
+cp "$ROOT/formal/lean4/lean-toolchain" "$PROJECT/"
 SCRIPT="$LAB/build-web-render.sh"
 
 # Read the production lists so the fixture exercises the actual compile order and all tests.
@@ -33,7 +36,12 @@ chmod +x "$PROJECT/.lake/build/bin/bubblepop-realm"
 
 cat > "$T/bin/lake" <<'SH'
 #!/usr/bin/env bash
+set -euo pipefail
 [[ "$PWD" == */formal/lean4 && "$1" == build ]]
+shift
+printf '%s\n' "$@" >> "$LAKE_TRACE"
+printf 'build\n' >> "$LAKE_CALLS"
+if [ "$(wc -l < "$LAKE_CALLS" | tr -d ' ')" = "${FAIL_LAKE_CALL:-0}" ]; then exit 76; fi
 SH
 cat > "$T/bin/date" <<'SH'
 #!/usr/bin/env bash
@@ -46,6 +54,10 @@ SH
 cat > "$T/bin/lean" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
+if [ "$1" = --version ]; then
+  printf 'Lean (version 4.33.1, fixture, commit 819816b, Release)\n'
+  exit 0
+fi
 if [ "$1" = --print-prefix ]; then
   # Stop after the Lean phase unless the test supplies a library for the link.
   [ -n "${FIXTURE_LIBRARY:-}" ] || exit 73
@@ -94,8 +106,10 @@ run_build(){
   CASE=$1
   local status=0
   : > "$TRACE"
+  : > "$LAKE_TRACE"
+  : > "$LAKE_CALLS"
   rm -f "$FIRST"
-  (unset LAB_TESTS; LAB_SKIP="${5:-0}" LAB_CCACHE=0 FOAFNAUT_CC_LAUNCHER= BUILD_TIME="$2" bash "$SCRIPT" "$3") > "$T/build.log" 2>&1 || status=$?
+  (cd "$T" && unset LAB_TESTS && LAB_SKIP="${5:-0}" LAB_CCACHE=0 FOAFNAUT_CC_LAUNCHER= BUILD_TIME="$2" bash "$SCRIPT" "$3") > "$T/build.log" 2>&1 || status=$?
   [ "$status" = "$4" ] || fail "expected exit $4, got $status"
 }
 calls(){
@@ -123,6 +137,33 @@ successful_source_build(){
   field "$BUILD/hygiene.json" "$expected"
   cmp -s "$BUILD/engine-build.txt" "$BUILD/ir/WebBuild.c" || fail 'compiled record differs from final record'
 }
+check_targets(){
+  local call_count
+  call_count=$(wc -l < "$LAKE_CALLS" | tr -d ' ')
+  [ "$call_count" = "$2" ] || fail "expected $2 Lake calls, got $call_count"
+  python3 - "$T/lake-targets.json" "$LAKE_TRACE" "$1" "$COMMIT2" "$BUILD" <<'PY' || fail 'incorrect Lake targets receipt'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+receipt_path, trace, mode, commit, build = sys.argv[1:]
+receipt = json.loads(Path(receipt_path).read_text())
+assert receipt['format'] == 'foafnaut-lake-targets-v1'
+assert receipt['targets'] == Path(trace).read_text().splitlines()
+assert receipt['mode'] == mode
+assert receipt['coreSha'] == commit
+assert receipt['labTests'] is True
+assert receipt['leanToolchain'] == 'leanprover/lean4:v4.33.1'
+assert receipt['buildRecordSha256'] == hashlib.sha256((Path(build) / 'engine-build.txt').read_bytes()).hexdigest()
+if mode == '--native':
+    assert receipt['sourceWitnessSha256'] == hashlib.sha256((Path(build) / 'source-witness.json').read_bytes()).hexdigest()
+    assert receipt['compilers'] == {name: 'fixture compiler' for name in ('leanc', 'cc', 'haclCc')}
+else:
+    assert receipt['sourceWitnessSha256'] is None
+    assert receipt['compilers'] is None
+PY
+}
 
 fresh "$COUNTS4"
 run_build cold 2026-12-06T10:00:00Z --source-only 0
@@ -134,6 +175,8 @@ field "$BUILD/engine-build.txt" "commit=$COMMIT1"
 field "$BUILD/engine-build.txt" builtAt=2026-12-06T10:00:00Z
 field "$BUILD/engine-build.txt" dirty=false
 field "$BUILD/engine-build.txt" release=true
+[ "$(wc -l < "$LAKE_CALLS" | tr -d ' ')" = 2 ] || fail 'no-receipt run did not make the two original Lake calls'
+[ ! -e "$T/lake-targets.json" ] || fail 'published an unrequested receipt'
 echo 'PASS cold record and tests'
 
 package_version 0.0.2
@@ -201,6 +244,14 @@ late_compiles 1
 field "$BUILD/hygiene-http1.log" "HYGIENE_JSON $COUNTS3"
 echo 'PASS native HTTP hygiene runs on the warm path'
 
+FOAFNAUT_LAKE_TARGETS_FILE=lake-targets.json run_build source-targets 2026-12-06T10:00:07Z --source-only 0 1
+successful_source_build "$COUNTS3"
+check_targets --source-only 2
+echo 'PASS source-only receipt records the exact Lake target arguments at the caller-relative path'
+FOAFNAUT_LAKE_TARGETS_FILE=lake-targets.json FAIL_LAKE_CALL=3 run_build lake-target-failure 2026-12-06T10:00:07Z --native 76 1
+[ ! -e "$T/lake-targets.json" ] || fail 'failed Lake request left a receipt'
+echo 'PASS failed Lake request invalidates an earlier receipt'
+
 if [ "$(uname -s)" = Linux ]; then
   # Keep the real ELF readers and budget checker. Stand in for engine objects and
   # the linker, using the system C compiler to make two small, real libraries.
@@ -214,6 +265,10 @@ if [ "$(uname -s)" = Linux ]; then
   cat > "$T/bin/leanc" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
+if [ "$1" = --version ]; then
+  printf 'fixture compiler\n'
+  exit 0
+fi
 while [ "$1" != -o ]; do shift; done
 output=$2
 case "$output" in
@@ -225,24 +280,33 @@ esac
 SH
   printf '#!/bin/sh\nexit 0\n' > "$T/bin/node"
   printf '#!/bin/sh\necho fixture-runtime.a\n' > "$LAB/build-leanrt-no-gmp.sh"
-  printf 'print("FIXTURE_WITNESS_WRITTEN")\n' > "$LAB/web-render/write-witness.py"
+  cat > "$LAB/web-render/write-witness.py" <<'PY'
+import os
+from pathlib import Path
+
+(Path(os.environ["BUILD"]) / "source-witness.json").write_text("{}\n")
+print("FIXTURE_WITNESS_WRITTEN")
+PY
   chmod +x "$T/bin/leanc" "$T/bin/node" "$LAB/build-leanrt-no-gmp.sh"
   export CC="$T/bin/leanc" L4_HACL_CC="$T/bin/leanc" FIXTURE_AUDIO="$T/audio.o"
 
   status=0
   (
-    FIXTURE_LIBRARY="$T/clean.so" run_build native-budget-clean 2026-12-06T10:00:08Z --native 0 1
+    FOAFNAUT_LAKE_TARGETS_FILE=lake-targets.json FIXTURE_LIBRARY="$T/clean.so" run_build native-budget-clean 2026-12-06T10:00:08Z --native 0 1
     cmp -s "$T/clean.so" "$BUILD/engines/libweb-render.so" || fail 'wrong library linked'
     bytes=$(stat -c '%s' "$BUILD/engines/libweb-render.so")
     grep -Eq "^(note|ok) libweb-render\.so: measured_bytes=$bytes " "$T/build.log" || fail 'missing real binary budget receipt'
     field "$T/build.log" FIXTURE_WITNESS_WRITTEN
+    check_targets --native 3
     echo 'PASS Linux binary budget scans and measures the linked library'
+    echo 'PASS native receipt covers the three Lake calls and names the completed build witness'
   ) || status=1
   (
-    FIXTURE_LIBRARY="$T/forbidden.so" run_build native-budget-forbidden 2026-12-06T10:00:09Z --native 1 1
+    FOAFNAUT_LAKE_TARGETS_FILE=lake-targets.json FIXTURE_LIBRARY="$T/forbidden.so" run_build native-budget-forbidden 2026-12-06T10:00:09Z --native 1 1
     cmp -s "$T/forbidden.so" "$BUILD/engines/libweb-render.so" || fail 'wrong library linked'
     grep -Eq '^FAIL libweb-render\.so: links 1 modules .*initialize_Lean_Elab_BudgetFixture' "$T/build.log" || fail 'missing compiler-symbol rejection'
     if grep -qxF FIXTURE_WITNESS_WRITTEN "$T/build.log"; then fail 'published a witness for the rejected library'; fi
+    [ ! -e "$T/lake-targets.json" ] || fail 'rejected library left a receipt'
     echo 'PASS Linux binary budget refuses the library with a compiler symbol'
   ) || status=1
   [ "$status" = 0 ]

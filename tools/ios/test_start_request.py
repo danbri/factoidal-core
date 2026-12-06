@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
-"""Checks of the script session start request of BubblePopView.
+"""BubblePopView startup, clock, and touch transport checks.
 
-On any machine: the view builds the start request only with BubblePopStartRequest
-(BubblePopStart.h), passes permitAudioWithoutActivation and documentURL to it, and has no literal
-dangerouslyPermitAudio; the test app (Probe.m) sets the permit for its bundled page. The display
-rate option -BubblePopDisplayHz: the view reads it through BubblePopDisplay.h, uses it for the
-animation display link and the record; the header is compiled with cc and run on every machine.
-The same for the frame time rule (BubblePopFrameTime.h) and the start line (BubblePopStartup.h).
-On a Mac (clang with Foundation): compiles and runs test_start_request.m, which checks the
-request with the permit off and on, and the document URL.
-Prints one line per check and "N pass, M fail (out of T)"; exit 1 when a check fails.
+The default checks compile the display, clock and startup-marker code as C.
+On macOS, Foundation also exercises the native touch action builder.
+Use --runtime to also test the production Rust document runtime against a
+recording engine transport, with Cargo dependencies already cached.
 """
+import argparse
+import json
 import os
+from pathlib import Path
 import platform
 import subprocess
 import sys
@@ -19,6 +17,9 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 results = []
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--runtime", action="store_true", help="run the portable Rust transport tests")
+args = parser.parse_args()
 
 
 def check(what, ok, detail=""):
@@ -28,11 +29,6 @@ def check(what, ok, detail=""):
 
 view = open(os.path.join(HERE, "BubblePopView.m"), encoding="utf-8").read()
 probe = open(os.path.join(HERE, "Probe.m"), encoding="utf-8").read()
-check("the view builds the start request with BubblePopStartRequest", "BubblePopStartRequest(" in view)
-check("the view passes permitAudioWithoutActivation", "self.permitAudioWithoutActivation)" in view)
-check("the view has no literal dangerouslyPermitAudio value", '@"dangerouslyPermitAudio"' not in view)
-check("the view sends its documentURL", "BubblePopStartRequest(self.documentURL," in view)
-check("the view has no fixed start URL", 'BubblePopStartRequest(@"about:blank"' not in view)
 check("the test app sets the permit for its bundled page",
       "view.permitAudioWithoutActivation = YES;" in probe)
 
@@ -139,6 +135,11 @@ int main(void) {
     eq("target past: now", BubblePopFrameTimeMs(kBubblePopFrameTimeTarget, o, o + 0.0506, o + 0.0333, 0), 51);
     /* never back */
     eq("floor", BubblePopFrameTimeMs(kBubblePopFrameTimeTarget, o, o + 0.0100, o + 0.0120, 30), 30);
+    /* a lazy session begins after a static document has been visible for five seconds */
+    eq("late start", BubblePopPageTimeMs(5000, 5000, 7), 7);
+    eq("late start, next frame", BubblePopPageTimeMs(5025, 5000, 7), 32);
+    eq("late start, earlier frame sample", BubblePopPageTimeMs(4999, 5000, 7), 7);
+    eq("page clock saturates", BubblePopPageTimeMs(UINT64_MAX, 5000, 6000), UINT64_MAX);
     /* 120 Hz targets: steps of 8 or 9 ms, never 0 and never 16 */
     unsigned long long last = 0; int steps = 0;
     for (int k = 1; k <= 240; k++) {
@@ -171,7 +172,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("BubblePopFrameTime.h compiles as plain C", built.returncode == 0)
     if built.returncode == 0:
         run = subprocess.run([exe], capture_output=True, text=True)
-        check("BubblePopFrameTime: modes, refusal, rounding, late callback, floor; 120 Hz target steps"
+        check("BubblePopFrameTime: modes, rounding, late session origin, floor; 120 Hz target steps"
               " 8 or 9 ms, callback rule uneven (" + run.stdout.strip().replace("\n", "; ") + ")",
               run.returncode == 0)
 
@@ -226,7 +227,6 @@ int main(int argc, char **argv) {
     return 0;
 }
 """
-import json
 with tempfile.TemporaryDirectory() as tmp:
     src = os.path.join(tmp, "startup_test.c")
     with open(src, "w", encoding="utf-8") as handle:
@@ -272,15 +272,44 @@ with tempfile.TemporaryDirectory() as tmp:
 
 if platform.system() == "Darwin":
     with tempfile.TemporaryDirectory() as tmp:
-        exe = os.path.join(tmp, "test_start_request")
-        built = subprocess.run(["clang", "-fobjc-arc", "-framework", "Foundation", "-I", HERE,
-                                os.path.join(HERE, "test_start_request.m"), "-o", exe])
-        check("test_start_request.m compiles", built.returncode == 0)
+        exe = os.path.join(tmp, "test_touch_input")
+        built = subprocess.run(["clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-framework",
+                                "Foundation", "-I", HERE, os.path.join(HERE, "test_touch_input.m"), "-o", exe])
+        check("the Foundation touch wire test compiles", built.returncode == 0)
         if built.returncode == 0:
             run = subprocess.run([exe])
-            check("test_start_request.m passes", run.returncode == 0)
+            check("the Foundation touch wire cases pass", run.returncode == 0)
 else:
-    print("SKIP test_start_request.m (needs a Mac: clang with Foundation)")
+    print("SKIP Foundation touch wire test (requires macOS)")
+
+if args.runtime:
+    import tomllib
+
+    host = Path(HERE) / "view-host"
+    host_manifest = (host / "Cargo.toml").read_text(encoding="utf-8")
+    dependencies = tomllib.loads(host_manifest)["dependencies"]
+    core = (host / dependencies["bubblepop-native-core"]["path"]).resolve()
+    # Use the host's pinned Serde declarations and the actual production module.
+    serde_lines = "\n".join(line for line in host_manifest.splitlines()
+                            if line.startswith(("serde = ", "serde_json = ")))
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "Cargo.toml").write_text(f'''[package]
+name = "bubblepop-ios-runtime-transport-tests"
+version = "0.0.0"
+edition = "2024"
+[lib]
+path = "lib.rs"
+[dependencies]
+bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
+{serde_lines}
+''', encoding="utf-8")
+        source = json.dumps(str(host / "src" / "document_runtime.rs"))
+        (root / "lib.rs").write_text(f"use bubblepop_native_core::Result;\n"
+                                    f"#[path = {source}]\nmod document_runtime;\n", encoding="utf-8")
+        run = subprocess.run(["cargo", "test", "--lib", "--offline", "-j2", "--manifest-path",
+                              str(root / "Cargo.toml")])
+        check("UIKit runtime transport tests pass", run.returncode == 0)
 
 print(f"{sum(results)} pass, {len(results) - sum(results)} fail (out of {len(results)})")
 sys.exit(0 if all(results) else 1)

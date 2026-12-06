@@ -64,12 +64,21 @@ impl DocumentInputs<'_> {
     /// Browser requests are JSON objects, as required by the existing callers;
     /// this transport does not add a separate request-schema validator.
     pub fn prepared_request<'request>(&self, request: &'request Value) -> Cow<'request, Value> {
-        let mut prepared = Cow::Borrowed(request);
+        self.prepare(Cow::Borrowed(request))
+    }
+
+    /// Apply the same fields to a request the caller already owns, without
+    /// cloning the values it carries, such as its command array.
+    pub fn prepare_owned_request(&self, request: Value) -> Value {
+        self.prepare(Cow::Owned(request)).into_owned()
+    }
+
+    fn prepare<'request>(&self, mut request: Cow<'request, Value>) -> Cow<'request, Value> {
         if let Some(syntax) = self.syntax {
-            prepared.to_mut()["syntax"] = json!(syntax);
+            request.to_mut()["syntax"] = json!(syntax);
         }
         if self.remote && request["op"] != "scriptSession" {
-            let fields = prepared.to_mut();
+            let fields = request.to_mut();
             fields["liberal"] = json!(true);
             fields["resources"] = json!(self.stylesheets);
             if !self.stylesheet_failures.is_empty() {
@@ -88,9 +97,9 @@ impl DocumentInputs<'_> {
                 Some("inspect" | "defaultInputSessionPlan" | "scriptSession")
             )
         {
-            self.add_runtime_render(prepared.to_mut());
+            self.add_runtime_render(request.to_mut());
         }
-        prepared
+        request
     }
 
     /// JSON transport through either a statically or dynamically linked engine.
@@ -155,6 +164,64 @@ mod tests {
         assert_eq!(prepared["syntax"], "xml");
         assert!(request.get("syntax").is_none());
         assert_eq!(inputs.layout_options(), None);
+    }
+
+    #[test]
+    fn owned_preparation_reuses_command_storage_and_matches_the_borrowed_wire() {
+        let styles = [json!({"nodeId":3,"url":"https://example.test/style.css","source":"p{}"})];
+        let imports = [json!({"url":"https://example.test/import.css","source":"p{margin:0}"})];
+        let render = Map::from_iter([
+            ("scripting".to_owned(), json!(false)),
+            ("scriptNotice".to_owned(), json!("Runtime unavailable")),
+        ]);
+        let inputs = DocumentInputs {
+            syntax: Some("html"),
+            remote: true,
+            stylesheets: &styles,
+            imported_stylesheets: &imports,
+            image_viewport: Some([800, 600, 1]),
+            runtime_render: Some(&render),
+            ..DocumentInputs::default()
+        };
+        for op in [
+            "render",
+            "inspect",
+            "defaultInputSessionPlan",
+            "scriptSession",
+        ] {
+            let request = json!({
+                "op":op, "syntax":"old", "scripting":true, "resources":["caller resource"],
+                "zoomUnit":200, "textScalePercent":125,
+                "commands":[{"op":"text","node":3,"text":"retained"}]
+            });
+            let commands = request["commands"].as_array().unwrap().as_ptr();
+            let borrowed_wire = inputs.prepared_request(&request).into_owned();
+            let prepared = inputs.prepare_owned_request(request);
+            assert_eq!(
+                prepared["commands"].as_array().unwrap().as_ptr(),
+                commands,
+                "{op}"
+            );
+            assert_eq!(prepared, borrowed_wire, "{op}");
+            assert_eq!(prepared["syntax"], "html", "{op}");
+            assert_eq!(prepared["zoomUnit"], 200, "{op}");
+            assert_eq!(prepared["textScalePercent"], 125, "{op}");
+            assert_eq!(prepared["scripting"], op != "render", "{op}");
+            assert_eq!(
+                prepared.get("scriptNotice").is_some(),
+                op == "render",
+                "{op}"
+            );
+            if op == "scriptSession" {
+                assert_eq!(prepared["resources"], json!(["caller resource"]));
+                assert!(prepared.get("imported").is_none());
+                assert!(prepared.get("imageViewport").is_none());
+            } else {
+                assert_eq!(prepared["resources"], json!(styles), "{op}");
+                assert_eq!(prepared["imported"], json!(imports), "{op}");
+                assert_eq!(prepared["imageViewport"], json!([800, 600, 1]), "{op}");
+            }
+        }
     }
 
     #[test]

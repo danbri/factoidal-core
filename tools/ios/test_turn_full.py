@@ -6,8 +6,9 @@ Usage (after `labs/demos/foafnaut/build-web-render.sh --native`):
     python3 tools/ios/test_turn_full.py --lib labs/demos/foafnaut/.build/web-render/engines/libweb-render.so \
         [--html tools/ios/pages/foafnaut-ident-sound-noconv.html] [--ticks 40] [--step 25] [--zoom 100]
 
-It runs the host's frame loop (as `BubblePopView.m`: a `scriptSession` start with
-`dangerouslyPermitAudio`, a presentation turn when `nextWake` is due, then a render call) two
+It replays the host's frame loop (as `BubblePopView.m`: the shared loaded-document
+startup for the bundled script and sound page, a presentation turn when `nextWake`
+is due, then a render call) two
 times: with `full` on every turn and each answer's commands taken (the host before 2026-12-03), and
 with `full` on the first turn only and commands taken only from a turn that says `changed: true`
 (the host now). Each render call is sorted by the engine's `frameWork` counts of that call (reset
@@ -61,17 +62,37 @@ T0 = time.perf_counter()
 def run(replay, lib, document, ticks, step, every_full, zoom, points=(402, 778)):
     width, height = points[0] * zoom // 100, points[1] * zoom // 100
     session = lib.web_session_new()
-    start, _ = replay.query(lib, session, document, {
-        "op": "scriptSession", "action": "start", "engine": "bubblepop", "url": "about:blank",
+    url = "about:blank"
+
+    def query(html, fields):
+        answer, _ = replay.query(lib, session, html, fields, width, height)
+        if not isinstance(answer, dict) or "error" in answer:
+            raise RuntimeError(f"engine refused {fields.get('action', fields['op'])}: {answer}")
+        return answer
+
+    inspected = query(document, {"op": "inspect", "url": url, "zoomUnit": zoom})
+    plan_request = {"op": "scriptPlan", "host": "native", "setting": "",
+                    "scripts": inspected["startupScripts"]}
+    if inspected.get("hasForm") is True:
+        plan_request["formInput"] = True
+    plan = query(b"", plan_request)
+    if not plan["run"]:
+        raise RuntimeError("the sound fixture requires a script runtime")
+    availability = query(b"", {"op": "scriptSession", "action": "info"})
+    plan = query(b"", {**plan_request, "availability": availability})
+    if not plan["run"]:
+        raise RuntimeError(f"the sound fixture's runtime is unavailable: {plan['notice']}")
+    render_fields = plan["render"]
+    start = query(document, {
+        "op": "scriptSession", "action": "start", "engine": plan["engine"], "url": url,
         "width": width, "height": height, "zoomUnit": zoom, "instructionsPerMs": 7000,
-        "dangerouslyPermitAudio": True}, width, height)
-    start = start or {}
+        "layout": {**render_fields, "zoomUnit": zoom}, "dangerouslyPermitAudio": True})
     progress("start", sorted(start.keys())[:12])
     script = start.get("session")
     commands = start.get("commands")
     clock = start.get("clock", 0) or 0
     initial = clock
-    wake, animated, full_sent, last_audio = None, None, False, None
+    wake, animated, full_sent, last_audio = start["nextWake"], start.get("animated"), False, start.get("audio")
     taken, answer_bytes = 0, 0
     rows = []
     for index in range(ticks):
@@ -98,7 +119,7 @@ def run(replay, lib, document, ticks, step, every_full, zoom, points=(402, 778))
                 commands = turn["commands"]
                 taken += 1
         request = {"cpu": False, "nativeAnimation": True, "animationTime": index * step, "checks": False,
-                   "zoomUnit": zoom, "timelineMs": elapsed}
+                   "url": url, "zoomUnit": zoom, "timelineMs": elapsed, **render_fields}
         if animated is not None:
             request["animated"] = animated
         if commands is not None:

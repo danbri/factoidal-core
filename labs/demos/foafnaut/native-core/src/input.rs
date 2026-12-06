@@ -6,7 +6,7 @@
 
 use std::collections::VecDeque;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::Result;
@@ -23,30 +23,37 @@ pub struct Event {
 }
 
 #[derive(Deserialize, Serialize)]
-struct QueuedEvent {
-    event: Event,
+struct QueuedEvent<E> {
+    event: E,
 }
 
 #[derive(Deserialize)]
-struct Reply {
-    ready: Vec<QueuedEvent>,
-    waiting: Vec<QueuedEvent>,
+struct Reply<E> {
+    ready: Vec<QueuedEvent<E>>,
+    waiting: Vec<QueuedEvent<E>>,
     refused: u64,
     diagnostics: Vec<Value>,
 }
 
-pub struct Admission {
-    pub ready: VecDeque<Event>,
+pub struct Admission<E = Event> {
+    pub ready: VecDeque<E>,
     pub refused: u64,
     pub diagnostics: Vec<Value>,
 }
 
-#[derive(Default)]
-pub struct FirstFrameInput {
-    waiting: Vec<QueuedEvent>,
+pub struct FirstFrameInput<E = Event> {
+    waiting: Vec<QueuedEvent<E>>,
 }
 
-impl FirstFrameInput {
+impl<E> Default for FirstFrameInput<E> {
+    fn default() -> Self {
+        Self {
+            waiting: Vec::new(),
+        }
+    }
+}
+
+impl<E> FirstFrameInput<E> {
     pub fn waiting(&self) -> bool {
         !self.waiting.is_empty()
     }
@@ -56,12 +63,16 @@ impl FirstFrameInput {
     /// with no waiting input, a presented window admits the batch unchanged.
     /// Before presentation, an empty batch leaves the already bounded waiting
     /// queue unchanged, so drawable retries need no engine call or queue copy.
+    /// The serialized event must expose a numeric `kind` for the reducer.
     pub fn admit(
         &mut self,
         presented: bool,
-        batch: Vec<Event>,
+        batch: Vec<E>,
         query: impl FnOnce(&Value) -> Result<Value>,
-    ) -> Result<Admission> {
+    ) -> Result<Admission<E>>
+    where
+        E: Serialize + DeserializeOwned,
+    {
         if (presented && self.waiting.is_empty()) || (!presented && batch.is_empty()) {
             return Ok(Admission {
                 ready: batch.into(),
@@ -69,12 +80,17 @@ impl FirstFrameInput {
                 diagnostics: Vec::new(),
             });
         }
-        let request = json!({
-            "op":"gesture", "action":"beforeFirstFrame", "presented":presented,
-            "waiting":&self.waiting,
-            "batch":batch.into_iter().map(|event| QueuedEvent { event }).collect::<Vec<_>>()
+        let mut request = json!({
+            "op":"gesture", "action":"beforeFirstFrame", "presented":presented
         });
-        let reply: Reply = serde_json::from_value(query(&request)?)?;
+        request["waiting"] = serde_json::to_value(&self.waiting)?;
+        request["batch"] = serde_json::to_value(
+            batch
+                .into_iter()
+                .map(|event| QueuedEvent { event })
+                .collect::<Vec<_>>(),
+        )?;
+        let reply: Reply<E> = serde_json::from_value(query(&request)?)?;
         self.waiting = reply.waiting;
         Ok(Admission {
             ready: reply.ready.into_iter().map(|queued| queued.event).collect(),
@@ -173,6 +189,90 @@ mod tests {
         })?;
         assert_eq!(answer.refused, 1);
         assert_eq!(serde_json::to_value(answer.diagnostics)?, diagnostics);
+        Ok(())
+    }
+
+    #[test]
+    fn touch_payloads_keep_their_original_actions_timestamps_and_extra_fields() -> Result<()> {
+        #[derive(Debug, Deserialize, Serialize)]
+        struct TouchInput {
+            kind: u32,
+            flags: u32,
+            actions: Value,
+            timestamp: f64,
+            #[serde(flatten)]
+            extra: serde_json::Map<String, Value>,
+        }
+
+        let position = json!({"type":"pointerMove","origin":"viewport","x":46,"y":73});
+        let mut expected = Vec::new();
+        let mut events = Vec::new();
+        for (kind, phase, timestamp, actions) in [
+            (
+                2,
+                "down",
+                10_001.000_000_000_004,
+                json!([position, {"type":"pointerDown","button":0}]),
+            ),
+            (3, "move", 10_001.123_456_789_012, json!([position])),
+            (
+                4,
+                "up",
+                10_001.345_678_901_234,
+                json!([position, {"type":"pointerUp","button":0}]),
+            ),
+            (
+                14,
+                "cancel",
+                10_001.456_789_012_345,
+                json!([{"type":"pointerCancel"}]),
+            ),
+        ] {
+            let payload = json!({
+                "kind":kind, "flags":0, "phase":phase, "timestamp":timestamp, "scale":2.75,
+                "point":{"x":46.25,"y":72.625},
+                "actions":[{"type":"pointer","id":"touch1","parameters":{"pointerType":"touch"},"actions":actions}]
+            });
+            events.push(serde_json::from_value::<TouchInput>(payload.clone())?);
+            expected.push(json!({"event":payload}));
+        }
+
+        let mut input = FirstFrameInput::default();
+        let held = input.admit(false, events, |request| {
+            assert_eq!(
+                *request,
+                json!({"op":"gesture","action":"beforeFirstFrame","presented":false,"batch":expected,"waiting":[]}),
+            );
+            let reply = json!({"ready":[],"waiting":expected,"refused":0,"diagnostics":[]});
+            Ok(serde_json::from_str(&serde_json::to_string(&reply)?)?)
+        })?;
+        assert!(held.ready.is_empty());
+        let retry = input.admit(false, Vec::new(), |_| panic!("drawable retry queried Lean"))?;
+        assert!(retry.ready.is_empty());
+        assert!(input.waiting());
+
+        let shown = input.admit(true, Vec::new(), |request| {
+            assert_eq!(
+                *request,
+                json!({"op":"gesture","action":"beforeFirstFrame","presented":true,"batch":[],"waiting":expected}),
+            );
+            Ok(json!({"ready":expected,"waiting":[],"refused":0,"diagnostics":[]}))
+        })?;
+        assert!(!input.waiting());
+        assert_eq!(shown.ready.len(), expected.len());
+        for (replayed, original) in shown.ready.iter().zip(&expected) {
+            assert_eq!(
+                replayed.timestamp.to_bits(),
+                original["event"]["timestamp"].as_f64().unwrap().to_bits()
+            );
+            assert_eq!(serde_json::to_value(replayed)?, original["event"]);
+        }
+        let next = input.admit(true, shown.ready.into(), |_| {
+            panic!("steady state queried Lean")
+        })?;
+        assert_eq!(next.ready.len(), expected.len());
+        let empty = input.admit(true, Vec::new(), |_| panic!("second drain queried Lean"))?;
+        assert!(empty.ready.is_empty());
         Ok(())
     }
 }

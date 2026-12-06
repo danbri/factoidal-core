@@ -12,6 +12,66 @@ if [ "$AVAILABLE" -lt 3145728 ]; then echo 'Need at least 3 GiB free before buil
 mkdir -p "$BUILD/olean" "$BUILD/ir" "$BUILD/obj-native" "$BUILD/obj-wasm" "$BUILD/engines"
 if ! mkdir "$BUILD/lock"; then echo 'Web renderer build already running' >&2; exit 1; fi
 trap 'rmdir "$BUILD/lock"' EXIT
+# Optional receipt for the formal Lake targets of a completed native or source build.
+# Resolve the caller's path before entering the Lake project, and invalidate an old receipt.
+LAKE_TARGETS_FILE=${FOAFNAUT_LAKE_TARGETS_FILE:-}
+LAKE_TARGETS=()
+if [ -n "$LAKE_TARGETS_FILE" ]; then
+  case "$LAKE_TARGETS_FILE" in /*) ;; *) LAKE_TARGETS_FILE="$PWD/$LAKE_TARGETS_FILE";; esac
+  rm -f -- "$LAKE_TARGETS_FILE"
+  case "$MODE" in
+    --wasm) echo 'FOAFNAUT_LAKE_TARGETS_FILE supports --native and --source-only' >&2; exit 2;;
+  esac
+fi
+# Record the arguments of each successful call without maintaining a second target list.
+lake_build(){
+  lake build "$@" || return $?
+  if [ -n "$LAKE_TARGETS_FILE" ]; then LAKE_TARGETS+=("$@"); fi
+}
+publish_lake_targets(){
+  [ -n "$LAKE_TARGETS_FILE" ] || return 0
+  local lean_version leanc_version= cc_version= hacl_cc_version=
+  lean_version=$(lean --version)
+  if [ "$MODE" = --native ]; then
+    leanc_version=$(leanc --version)
+    cc_version=$("${CC:-cc}" --version)
+    hacl_cc_version=$("$HACL_CC" --version)
+  fi
+  python3 - "$LAKE_TARGETS_FILE" "$MODE" "$ENGINE_COMMIT" "$ENGINE_BUILD" "$LAB_TESTS" "$lean_version" \
+    "$leanc_version" "$cc_version" "$hacl_cc_version" "${LAKE_TARGETS[@]}" <<'PY'
+import hashlib
+import json
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+path, mode, commit, build_record, lab_tests, lean, leanc, cc, hacl_cc, *targets = sys.argv[1:]
+path = Path(path)
+build_record = Path(build_record)
+
+def digest(file):
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+receipt = {
+    'format': 'foafnaut-lake-targets-v1',
+    'mode': mode,
+    'coreSha': commit,
+    'leanToolchain': Path('lean-toolchain').read_text().strip(),
+    'leanVersion': lean,
+    'compilers': {'leanc': leanc, 'cc': cc, 'haclCc': hacl_cc} if mode == '--native' else None,
+    'labTests': lab_tests == '1',
+    'buildRecordSha256': digest(build_record),
+    'sourceWitnessSha256': (
+        digest(build_record.with_name('source-witness.json')) if mode == '--native' else None
+    ),
+    'targets': targets,
+}
+with TemporaryDirectory(prefix='.lake-targets-', dir=path.parent) as temp:
+    pending = Path(temp) / path.name
+    pending.write_text(json.dumps(receipt, indent=2) + '\n')
+    pending.replace(path)
+PY
+}
 # Lake always runs from this explicit project directory; no second Lean package.
 cd "$PROJECT"
 export LEAN_NUM_THREADS=2
@@ -93,20 +153,20 @@ fi
 # LeanJS's include_str inputs (prelude.js, webassembly.js) are Lake input_files its library
 # needs (lakefile.lean), so a newer prelude rebuilds LeanJS, and the realm, in this lake build.
 PRELUDE="$ROOT/tools/wasmvm/quickjs/prelude.js"
-lake build bubblepop-realm
+lake_build bubblepop-realm
 # BubblePopJS is the default on the Hub too, so the Wasm build carries the realm as data
 # (+598 KB, +140 KB gzipped, 2026-11-09 figures): the first page does not lex and run prelude.js.
 REALM_SOURCE="$PRELUDE"
 .lake/build/bin/bubblepop-realm L4Factoidal/WasmVM/Hosts/LeanJSRealmData.lean "$REALM_SOURCE"
 CORE=(L4Factoidal.Epub L4Factoidal.Par.Chunked L4Factoidal.Codec.Inflate L4Factoidal.Codec.VP8Alpha L4Factoidal.WHATWG.URL.PercentDecode L4Factoidal.DOM.OfXml L4Factoidal.Rendering.Layout L4Factoidal.Rendering.SfntProfile L4Factoidal.Rendering.Links L4Factoidal.Rendering.Layers L4Factoidal.XML.NamespaceView L4Factoidal.Tdb2.Format L4Factoidal.Rendering.FloatFormat L4Factoidal.Syntax.IriResolve L4Factoidal.Rendering.RdfView L4Factoidal.Rendering.FontRequests L4Factoidal.Unicode.BidiData L4Factoidal.Unicode.Bidi L4Factoidal.XSLT.Transform L4Factoidal.XSLT4.Transform L4Factoidal.UI.PolicyProtocol L4Factoidal.UI.Presentation L4Factoidal.UI.Geometry L4Factoidal.UI.LayoutPolicy L4Factoidal.Syntax.Turtle L4Factoidal.JSON.Parser L4Factoidal.JSON.Serialize L4Factoidal.WasmVM.Api L4Factoidal.WasmVM.Bench.Engine L4Factoidal.WasmVM.Tests.Proposals L4Factoidal.WasmVM.Wasi L4Factoidal.WasmVM.Hosts.Page L4Factoidal.WasmVM.Hosts.PageAot L4Factoidal.WHATWG.Encoding.Sniff L4Factoidal.WHATWG.Encoding.Resource L4Factoidal.WasmVM.Hosts.LeanJS L4Factoidal.WasmVM.Hosts.LeanJSRealm L4Factoidal.WasmVM.Hosts.LeanJSWorkers L4Factoidal.EventLoop.Model L4Factoidal.EventLoop.Dispatch L4Factoidal.SPARQL.Query L4Factoidal.SPARQL.Parser L4Factoidal.SPARQL.StorePlan L4Factoidal.Planner.Kinds.Memory L4Factoidal.Planner.FromQuery L4Factoidal.RDF.Pretty L4Factoidal.FrameCost.Band L4Factoidal.FrameCost.Lru L4Factoidal.Rendering.ComputedValues L4Factoidal.Rendering.FontFaceRule L4Factoidal.Rendering.Smil L4Factoidal.Rendering.ClipTheorems L4Factoidal.Rendering.InkBound L4Factoidal.HTML.CspSource L4Factoidal.Net.Subresource L4Factoidal.Net.Navigation L4Factoidal.Net.NativeHttpCookies L4Factoidal.Net.NavigationTheorems L4Factoidal.Net.TorSetting L4Factoidal.Net.TlsSetting L4Factoidal.Rendering.GridResolved L4Factoidal.Rendering.ImportTree L4Factoidal.Rendering.InitialImagePhase L4Factoidal.HostContract.Trace L4Factoidal.HTML.AccessibleTree L4Factoidal.WebAudio.RenderSide L4Factoidal.WebAudio.Sink L4Factoidal.WebAudio.Decode)
-lake build "${CORE[@]}" L4Factoidal.Rendering.Tests L4Factoidal.Rendering.CascadeTests L4Factoidal.Rendering.TableLayoutTests L4Factoidal.Rendering.FlexLayoutTests L4Factoidal.Rendering.PositionLayoutTests L4Factoidal.Rendering.GridLayoutTests L4Factoidal.Rendering.ReplacedTests L4Factoidal.Rendering.RdfViewTests L4Factoidal.Rendering.FontLayoutTests L4Factoidal.Rendering.FontFaceTests L4Factoidal.Rendering.FontProviderTests L4Factoidal.Rendering.FontDataTests L4Factoidal.Rendering.FontFaceRuleTests L4Factoidal.Rendering.SfntMarkTheorems L4Factoidal.Rendering.SmilTests L4Factoidal.Rendering.InkBoundTests L4Factoidal.WasmVM.Tests.LeanJSRealm L4Factoidal.WasmVM.Tests.LeanJSWorkers L4Factoidal.DOM.XPath.Theorems L4Factoidal.FrameCost.Cull
+lake_build "${CORE[@]}" L4Factoidal.Rendering.Tests L4Factoidal.Rendering.CascadeTests L4Factoidal.Rendering.TableLayoutTests L4Factoidal.Rendering.FlexLayoutTests L4Factoidal.Rendering.PositionLayoutTests L4Factoidal.Rendering.GridLayoutTests L4Factoidal.Rendering.ReplacedTests L4Factoidal.Rendering.RdfViewTests L4Factoidal.Rendering.FontLayoutTests L4Factoidal.Rendering.FontFaceTests L4Factoidal.Rendering.FontProviderTests L4Factoidal.Rendering.FontDataTests L4Factoidal.Rendering.FontFaceRuleTests L4Factoidal.Rendering.SfntMarkTheorems L4Factoidal.Rendering.SmilTests L4Factoidal.Rendering.InkBoundTests L4Factoidal.WasmVM.Tests.LeanJSRealm L4Factoidal.WasmVM.Tests.LeanJSWorkers L4Factoidal.DOM.XPath.Theorems L4Factoidal.FrameCost.Cull
 export LEAN_PATH="$BUILD/olean:$PROJECT/.lake/build/lib/lean"
 # The HTTP codec of the native library, built here, before the lab modules: a module that Lake
 # builds or restores from its cache after the lab pass gets a .trace newer than every lab .olean, and
 # the next LAB_SKIP=1 run then compiled every lab module again (2026-12-03, these two modules,
 # restored from the shared cache at the end of a lab pass; issue 1390).
 NATIVE_HTTP_MODULES=(L4Factoidal.HTTP.ClientH1 L4Factoidal.HTTP.ClientH1Wire)
-if [ "$MODE" = --native ]; then lake build "${NATIVE_HTTP_MODULES[@]}"; fi
+if [ "$MODE" = --native ]; then lake_build "${NATIVE_HTTP_MODULES[@]}"; fi
 LAB_MODULES=(Graphics GraphicsPrepared Font SVGPathData SVGCurves SVGPath SVGReferences SVGCSS SVGDash SVGDashUnits SVGStroke ImagePNG ImageJPEG ImageGIF ImageData SVG SVGAnimate SVGRaster SVGText SVGScript SVGForgiving SVGCssColour WebRenderSVG WebRender WebHit WebRenderRDF WebRenderFont WebRenderFontRequests WebBundledFontCatalogue WebBundledFonts WebRuntimeSettings WebRenderScript WebSelection WebHistory WebRoute WebGesture WebShell WebPrint Geometry SceneSVG FoafGraph FoafNaut WebGraph WebXslt WebWasmSample WebWasm WebEventLoop WebScripts WebAudioRun WebState WebSparql WebRepaint WebAccept WebConsole WebPaint WebLayerCount WebLayers WebBuild WebAbout WebHostContract WebDocument WebSession RenderPlan)
 # The engine's own build facts (WebBuild.lean reads this file with include_str when it
 # compiles): the release number of npm/factoidal/package.json, the full commit, the build
@@ -328,7 +388,11 @@ EXTRA_LIST="$BUILD/native-extra-c-files.txt"
 for module in "${NATIVE_HTTP_MODULES[@]}"; do printf 'lean\t%s\n' "$PROJECT/.lake/build/ir/${module//.//}.c" >> "$EXTRA_LIST"; done
 for source in "${HACL_SOURCES[@]}"; do printf 'hand\t%s\t-I\t%s\n' "$source" "$HACL/include" >> "$EXTRA_LIST"; done
 printf 'hand\t%s\n' "$LAB/web_http1_shim.c" "$LAB/web_render_shim.c" >> "$EXTRA_LIST"
-if [ "$MODE" = --source-only ]; then echo 'WEB_RENDER_SOURCE_RC=0'; exit 0; fi
+if [ "$MODE" = --source-only ]; then
+  publish_lake_targets
+  echo 'WEB_RENDER_SOURCE_RC=0'
+  exit 0
+fi
 TOOLCHAIN=$(lean --print-prefix)
 # Public C entry points of web_render_shim.c, with the linker's leading underscores.
 SHIM_EXPORTS=(
@@ -635,6 +699,7 @@ elif [ "$MODE" = --wasm ]; then
   python3 "$ROOT/tools/binary-budget.py" check "web-render.wasm=$BUILD/engines/web-render.wasm"
 fi
 python3 "$LAB/web-render/write-witness.py" "$MODE"
+publish_lake_targets
 if [ "$LAB_TESTS" = 1 ]; then
   printf 'WEB_RENDER_BUILD_RC=0 %s\n' "$(date -u)"
 else

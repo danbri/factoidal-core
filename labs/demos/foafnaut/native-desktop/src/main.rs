@@ -7,7 +7,11 @@ mod favicon;
 #[cfg(test)]
 use bubblepop_native_core::frame_packet;
 use bubblepop_native_core::render::{FrameOwner, LayerRequest, RequestKind};
-use bubblepop_native_core::runtime::{DocumentStartup, plan_for_start};
+use bubblepop_native_core::runtime::{
+    LoadedDocumentStart, RuntimeViewport, SessionStartPlan, StartupInspection, default_input_start,
+    document_runtime_start, loaded_document_start, session_start_request,
+    validate_complete_turn as validate_turn,
+};
 use bubblepop_native_renderer::frame::{FrameResult, Payload};
 use bubblepop_native_renderer::layers::FrameRefusal;
 #[cfg(test)]
@@ -83,28 +87,27 @@ impl Viewport {
     }
 
     fn apply_scale(self, request: &mut Value) {
-        if self.backing_scale != 1 {
-            // The engine's device ratio and default text zoom use percent units.
-            let percent = self.backing_scale * 100;
-            request["zoomUnit"] = json!(percent);
-            request["textScalePercent"] = json!(percent);
-        }
-        if let Some(percent) = self.text_scale {
-            request["textScalePercent"] = json!(percent);
-        }
+        RuntimeViewport::from(self).apply_scale(request);
     }
 
     fn apply_script_viewport(self, request: &mut Value) {
-        request["width"] = json!(self.size[0]);
-        request["height"] = json!(self.size[1]);
-        self.apply_scale(request);
+        RuntimeViewport::from(self).apply_viewport(request);
     }
 
     fn apply_script_layout(self, document: &Document, request: &mut Value) {
-        let mut layout = document.layout_options().unwrap_or_else(|| json!({}));
-        self.apply_scale(&mut layout);
-        // An empty object also clears a retained layout when moving from 2x to 1x.
-        request["layout"] = layout;
+        RuntimeViewport::from(self).apply_layout(document.inputs(), request);
+    }
+}
+
+impl From<Viewport> for RuntimeViewport {
+    fn from(viewport: Viewport) -> Self {
+        // The engine's device ratio and default text zoom use percent units.
+        let zoom_unit = (viewport.backing_scale != 1).then(|| viewport.backing_scale * 100);
+        Self {
+            size: viewport.size,
+            zoom_unit,
+            text_scale_percent: viewport.text_scale.or(zoom_unit.map(u64::from)),
+        }
     }
 }
 
@@ -137,24 +140,21 @@ fn start_document(
     viewport: Viewport,
 ) -> Result<Option<Value>, Box<dyn Error>> {
     let preferences = page.runtime_preferences();
-    let plan = plan_for_start(
+    let LoadedDocumentStart { startup, session } = loaded_document_start(
         page,
-        &preferences,
+        document.inputs(),
+        preferences,
         document.startup_plan(),
-        scripts,
-        has_form,
-        viewport.size,
+        StartupInspection { scripts, has_form },
+        viewport.into(),
     )?;
-    let run = plan.run;
-    let engine = json!(&plan.engine);
-    document.set_startup(DocumentStartup { preferences, plan });
+    document.set_startup(startup);
     // The chosen render map can introduce the engine's notice and its glyphs.
     // Prepare fonts against that layout before the first session/frame.
     page.font_plan = None;
-    if !run {
-        return start_document_runtime_session(page, document, viewport);
-    }
-    start_document_session(page, document, &engine, false, viewport).map(Some)
+    session
+        .map(|plan| start_document_session(page, document, &plan, viewport))
+        .transpose()
 }
 
 fn start_default_input_session(
@@ -164,13 +164,15 @@ fn start_default_input_session(
     presented_link: bool,
     viewport: Viewport,
 ) -> Result<Option<Value>, Box<dyn Error>> {
-    let plan = document.request(
+    default_input_start(
         page,
-        &json!({"op":"defaultInputSessionPlan", "url":document.url,
-            "event":event, "presentedLink":presented_link}),
-        viewport.size,
-    )?;
-    start_input_only_plan(page, document, &plan, viewport)
+        document.inputs(),
+        &json!(event),
+        presented_link,
+        viewport.into(),
+    )?
+    .map(|plan| start_document_session(page, document, &plan, viewport))
+    .transpose()
 }
 
 /// Ask only after the ordinary plan declined to create a session. The document
@@ -180,58 +182,31 @@ fn start_document_runtime_session(
     document: &Document,
     viewport: Viewport,
 ) -> Result<Option<Value>, Box<dyn Error>> {
-    let mut request = json!({"op":"documentRuntimePlan", "url":document.url});
-    viewport.apply_scale(&mut request);
-    let plan = document.request(page, &request, viewport.size)?;
-    start_input_only_plan(page, document, &plan, viewport)
-}
-
-/// Validate the engine's session/author-script distinction, then execute its
-/// chosen built-in startup through the existing complete document path.
-fn start_input_only_plan(
-    page: &mut Session<'_>,
-    document: &Document,
-    plan: &Value,
-    viewport: Viewport,
-) -> Result<Option<Value>, Box<dyn Error>> {
-    if !plan["startSession"]
-        .as_bool()
-        .ok_or("the engine returned no default session decision")?
-    {
-        return Ok(None);
-    }
-    if plan["engine"] != "bubblepop" || plan["inputOnly"] != true || plan["runPageScripts"] != false
-    {
-        return Err(format!("unexpected default-input plan: {plan}").into());
-    }
-    start_document_session(page, document, &plan["engine"], true, viewport).map(Some)
+    document_runtime_start(page, document.inputs(), viewport.into())?
+        .map(|plan| start_document_session(page, document, &plan, viewport))
+        .transpose()
 }
 
 fn start_document_session(
     page: &mut Session<'_>,
     document: &Document,
-    engine: &Value,
-    input_only: bool,
+    plan: &SessionStartPlan,
     viewport: Viewport,
 ) -> Result<Value, Box<dyn Error>> {
     prepare_fonts(page, document, &json!([]), viewport, None)?;
-    let mut start = json!({
-        "op":"scriptSession","action":"start","url":document.url,"resources":document.scripts,
-        "engine":engine,"tabTitleHint":true
-    });
-    // Every newly created session uses the current sound permission. This does
-    // not change the chosen author plan/marker of an already committed page.
-    page.runtime_preferences().apply_start(&mut start)?;
-    if input_only {
-        start["inputOnly"] = json!(true);
-    }
+    let mut start = session_start_request(
+        document.inputs(),
+        plan,
+        &page.runtime_preferences(),
+        viewport.into(),
+    )?;
+    start["resources"] = json!(document.scripts);
+    start["tabTitleHint"] = json!(true);
     if document.remote {
         start["network"] = json!(true);
         start["nativeWorkerScripts"] = json!(true);
         document.script_response_headers(&mut start);
     }
-    viewport.apply_script_viewport(&mut start);
-    viewport.apply_script_layout(document, &mut start);
     let turn = document.request(page, &start, viewport.size)?;
     finish_document_turn(page, turn, viewport.size, document.remote)
 }
@@ -338,33 +313,6 @@ fn finish_script_turn(
         }))?;
     }
     Err("engine script turn exceeded the continuation limit".into())
-}
-
-fn validate_turn(turn: &Value) -> Result<(), Box<dyn Error>> {
-    let string_list = |key: &str| {
-        turn[key]
-            .as_array()
-            .is_some_and(|items| items.iter().all(Value::is_string))
-    };
-    let changed = turn["changed"].as_bool();
-    if turn.get("error").is_some()
-        || turn.get("netSync").is_some()
-        || turn["session"].as_u64().is_none()
-        || turn["clock"].as_u64().is_none()
-        || !turn
-            .get("nextWake")
-            .is_some_and(|wake| wake.is_null() || wake.as_u64().is_some())
-        || changed.is_none()
-        || !string_list("logs")
-        || !string_list("errors")
-        || match turn.get("commands") {
-            Some(commands) => !commands.is_array(),
-            None => changed == Some(true),
-        }
-    {
-        return Err("malformed engine script turn".into());
-    }
-    Ok(())
 }
 
 // Explicit smoke fixtures require the page script to finish without an error.

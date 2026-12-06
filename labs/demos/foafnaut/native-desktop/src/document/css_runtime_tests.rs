@@ -7,6 +7,7 @@ use crate::{
     FrameDetails, Tab, check_frame_links, check_turn, finish_document_turn, frame_request,
     start_document,
 };
+use bubblepop_native_core::runtime::plan_for_start;
 
 const STANDALONE_SVG: &str = concat!(
     "<svg xmlns='http://www.w3.org/2000/svg' width='160' height='100'>",
@@ -589,7 +590,7 @@ fn legacy_no_session_plan(
     viewport: Viewport,
 ) -> Result<()> {
     let preferences = page.runtime_preferences();
-    let plan = crate::plan_for_start(
+    let plan = plan_for_start(
         page,
         &preferences,
         document.startup_plan(),

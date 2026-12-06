@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bubblepop_native_core::document::DocumentInputs;
-use bubblepop_native_core::runtime::{CachedScriptPlan, DocumentStartup, ScriptPlan};
+use bubblepop_native_core::runtime::{
+    CachedScriptPlan, DocumentStartup, ScriptPlan, StartupInspection,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -766,7 +768,7 @@ impl Document {
 
     /// Borrow the already loaded inputs; file grants, byte decoding and resource
     /// ownership remain in this adapter. Both frame ABIs use the shared fields.
-    fn inputs(&self) -> DocumentInputs<'_> {
+    pub(crate) fn inputs(&self) -> DocumentInputs<'_> {
         DocumentInputs {
             source: &self.html,
             url: &self.url,
@@ -784,6 +786,7 @@ impl Document {
         }
     }
 
+    #[cfg(test)]
     pub fn layout_options(&self) -> Option<Value> {
         self.inputs().layout_options()
     }
@@ -862,11 +865,10 @@ impl Document {
         let tab_title = reply["tabTitle"]
             .as_str()
             .ok_or("the engine returned no tab title")?;
+        let StartupInspection { scripts, has_form } = StartupInspection::from_reply(reply)?;
         Ok(Description {
-            scripts: reply["startupScripts"]
-                .as_u64()
-                .ok_or("the engine returned no startup script count")?,
-            has_form: reply["hasForm"] == true,
+            scripts,
+            has_form,
             tab_title: tab_title.to_owned(),
             icon_url: reply["icon"].as_str().map(str::to_owned),
         })

@@ -59,4 +59,12 @@ static inline uint64_t BubblePopFrameTimeMs(int mode, double origin, double now,
     return ms < last ? last : ms;
 }
 
+/// Page time is measured from the session's own start, including lazy starts
+/// after a view has already displayed the document for a while.
+static inline uint64_t BubblePopPageTimeMs(uint64_t viewTime, uint64_t startViewTime,
+                                         uint64_t startClock) {
+    uint64_t elapsed = viewTime > startViewTime ? viewTime - startViewTime : 0;
+    return elapsed > UINT64_MAX - startClock ? UINT64_MAX : startClock + elapsed;
+}
+
 #endif

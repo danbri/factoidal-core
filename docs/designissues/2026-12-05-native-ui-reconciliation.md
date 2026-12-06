@@ -106,12 +106,56 @@ configuration failures and corrections. Pure HTML transforms still require
 the layout path. The fixture matrix preserves that limitation alongside
 supported SVG targets within an ordinary HTML page.
 
-The next common-browser milestone is to make the existing mobile surface
-consume shared loaded-document startup, turn observation and displayed-frame
-input ownership, followed by ordinary URL/resource loading with the existing
-cookie and cancellation boundaries. The native view currently has a separate
-eager session/input path. New HTML layer targets remain a subsequent rendering
-extension; the current source does not complete mobile browser parity.
+## Shared startup and first input, 6 December
+
+[Issue 1454](https://github.com/danbri/factoidal-core/issues/1454) records the
+next boundary before implementation. The [dated worknote](../20261206-native-startup-and-incremental-builds.md)
+separates its original Lean count checkpoint from the subsequent host changes.
+
+`native-core::runtime` now accepts the existing borrowed `DocumentInputs`,
+runtime preferences, authoritative inspection count and current viewport. It
+transports Lean's author-runtime decision, then asks `documentRuntimePlan` only
+when the author plan did not start a realm. `defaultInputSessionPlan` admits a
+later input-only start. The original author marker, notice and render fields
+remain attached to the document; a new-start audio permission does not replace
+that receipt. Desktop consumes these helpers and keeps its font, resource,
+header and network-effect plumbing.
+
+The UIKit adapter owns a bounded first-frame queue and scalar session/viewport
+state, borrowing its existing Objective-C document string when needed. The queue
+uses the existing Lean algorithm with a generic serialized payload. It retains
+the touch's action sequence and original timestamp; cancellation contains only
+`pointerCancel`. A successfully submitted frame commits the link token and
+scale used for hit admission. A missing drawable or an initial `compositeSame`
+does not release the first input. A valid start is applied before the same
+queued event is sent to the new session.
+
+A late-created session maps the view clock as `startClock +
+saturating_sub(viewTime, startViewTime)`, with saturating addition. The view's
+first-presentation origin remains separate. Whole completed-turn envelopes are
+validated before displayed state changes. Rust-owned serialized answers and
+Lean-owned answers retain different, paired deallocators.
+
+Sessionless viewport changes re-use `documentRuntimePlan`, without repeating
+author startup or querying on an unchanged frame. A failed initial inspection
+cannot enter this path. Touch and resize starts take the current native audio
+permission as a separate argument, so event JSON cannot grant it and revocation
+before a lazy start removes it. The committed author preference snapshot is
+preserved. The desktop's existing 320@1x to 640@2x to 960@2x CSS transition is
+also covered by the mobile transport control.
+
+Two costs found during review are prevented by regression controls: active
+touches do not scan the document source, and owned frame preparation does not
+clone the cumulative commands array. `DocumentInputs` shares one augmentation
+implementation between borrowed and owned callers. Static retries do not cause
+first-input queue copies or engine admission queries.
+
+These are consumed host changes around existing Lean decisions and proofs.
+The transport checks and Apple Rust target checks do not establish SDK linkage
+or installed-device interaction. Ordinary mobile URL/resource loading, cookie
+and cancellation adapters, mobile chrome/navigation and the full acceptance
+matrix remain subsequent milestones. New HTML layer targets remain a separate
+rendering extension; this source does not complete mobile browser parity.
 
 Check shared-machine coordination before builds; do not duplicate another
 worker's changes. The current source work uses an isolated Linux checkout.

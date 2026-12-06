@@ -5,11 +5,11 @@
 /// The script session start sends dangerouslyPermitAudio: a real-time AudioContext of the page
 /// starts with no user activation (Risk.audioWithoutActivation; the view prints a warning at
 /// start). Default NO: the autoplay rule holds. Only an app that shows its own bundled page sets
-/// it (owner, 2026-12-03; CLAUDE.md, "Our own app: audio with no tap"). Set it before the view
-/// is in a window: the start request is sent at the first frame.
+/// it (owner, 2026-12-03; CLAUDE.md, "Our own app: audio with no tap"). Each new session reads
+/// the current value at start, including a session created after the first frame.
 @property(nonatomic) BOOL permitAudioWithoutActivation;
-/// The URL of the document (the `url` of the script session start: the base for its relative
-/// URLs and its origin). nil or empty: about:blank, for an inline page such as the test app's.
-/// Set it before the view is in a window: the start request is sent at the first frame.
+/// The document URL gives its origin and resolves relative URLs. An empty or nil value uses
+/// about:blank. Set it before the view enters a window. The first frame captures the URL for
+/// this document and any session that starts later.
 @property(nonatomic, copy) NSString *documentURL;
 @end
