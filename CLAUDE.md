@@ -1801,6 +1801,16 @@ implemented and selectable in Settings".
   Lean setting value, as the other network settings are (`L4Factoidal.Net.TlsSetting`); Settings
   shows which source is in use.
 
+### Addresses of the browser's own pages: foafnaut:// (owner, 2026-12-06)
+
+Owner, 2026-12-06, verbatim: "A, but lets use foafnaut://", to the question whether the address
+bar shows the browser's canonical address (A, then `foafnaut:about`) or the typed `about:foafnaut`
+(B). So each built-in page has one canonical address, in the form `foafnaut://NAME[/ARG]` (for
+example `foafnaut://about`, `foafnaut://search/hello`), and Lean routes a typed `about:foafnaut` or
+`foafnaut:NAME` to it. `about:blank` and `about:srcdoc` keep the meaning that WHATWG HTML and Fetch
+give them (RFC 6694 registers the `about` scheme). Work:
+https://github.com/danbri/factoidal-core/issues/1473.
+
 ### Remote debugging applies to the webview case too (owner, 2026-12-03)
 
 Owner, 2026-12-03, verbatim: "Also consider looking at our implementation of remote debugging
