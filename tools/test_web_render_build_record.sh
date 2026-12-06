@@ -176,7 +176,7 @@ field "$BUILD/engine-build.txt" "commit=$COMMIT1"
 field "$BUILD/engine-build.txt" builtAt=2026-12-06T10:00:00Z
 field "$BUILD/engine-build.txt" dirty=false
 field "$BUILD/engine-build.txt" release=true
-[ "$(wc -l < "$LAKE_CALLS" | tr -d ' ')" = 2 ] || fail 'no-receipt run did not make the two original Lake calls'
+[ "$(wc -l < "$LAKE_CALLS" | tr -d ' ')" = 3 ] || fail 'no-receipt run did not make the three Lake calls (realm, core, HTTP codec of native-extra-c-files.txt)'
 [ ! -e "$T/lake-targets.json" ] || fail 'published an unrequested receipt'
 if grep -q 'WARNING: optional Lake targets receipt' "$T/build.log"; then fail 'warned about an unrequested receipt'; fi
 echo 'PASS cold record and tests'
@@ -248,7 +248,7 @@ echo 'PASS native HTTP hygiene runs on the warm path'
 
 FOAFNAUT_LAKE_TARGETS_FILE=lake-targets.json run_build source-targets 2026-12-06T10:00:07Z --source-only 0 1
 successful_source_build "$COUNTS3"
-check_targets --source-only 2
+check_targets --source-only 3
 echo 'PASS source-only receipt records the exact Lake target arguments at the caller-relative path'
 FOAFNAUT_LAKE_TARGETS_FILE=lake-targets.json FAIL_LAKE_CALL=3 run_build lake-target-failure 2026-12-06T10:00:07Z --native 76 1
 [ ! -e "$T/lake-targets.json" ] || fail 'failed Lake request left a receipt'
