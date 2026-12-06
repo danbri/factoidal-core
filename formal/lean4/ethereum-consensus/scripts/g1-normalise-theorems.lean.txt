@@ -33,7 +33,7 @@ theorem g1_inverse_of_fermat (z : Nat)
   rw [g1_powLoop_inverse]
   simp only [mulF, Nat.mod_mul_mod]
   rw [← Nat.pow_succ]
-  have he : modulus - 2 + 1 = modulus - 1 := by decide
+  have he : (modulus - 2).succ = modulus - 1 := by decide
   rw [he]
   exact hf
 
