@@ -105,6 +105,7 @@ export BINARYEN_CORES=2
 # Wasm, Emscripten's own EM_COMPILER_WRAPPER does the same.
 CPUS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)
 COMPILE_JOBS=${COMPILE_JOBS:-$(( CPUS < 4 ? CPUS : 4 ))}
+[ "$COMPILE_JOBS" -gt 0 ] 2>/dev/null || { echo 'COMPILE_JOBS must be a positive integer; build refused' >&2; exit 2; }
 LAUNCH=()
 [ -n "${FOAFNAUT_CC_LAUNCHER:-}" ] && LAUNCH=("$FOAFNAUT_CC_LAUNCHER")
 # LAB_CCACHE=1 (off by default; https://github.com/danbri/factoidal-core/issues/1390): ccache in
@@ -137,17 +138,36 @@ COMPILE_FAILED=0
 # and compares the objects (factoidal-builds scripts/cache-audit.sh).
 COMPILE_LOG="$BUILD/compile-commands.txt"
 : > "$COMPILE_LOG"
-# compile_bg COMMAND...: start one compile, after waiting for the oldest when COMPILE_JOBS run.
+# compile_bg COMMAND...: start one compile when any slot is available.
 compile_bg(){
+  local delay=0.02
   printf '%q ' "$@" >> "$COMPILE_LOG"; printf '\n' >> "$COMPILE_LOG"
-  if [ "${#COMPILE_PIDS[@]}" -ge "$COMPILE_JOBS" ]; then
-    wait "${COMPILE_PIDS[0]}" || COMPILE_FAILED=1
-    COMPILE_PIDS=(${COMPILE_PIDS[@]+"${COMPILE_PIDS[@]:1}"})
-  fi
+  while [ "${#COMPILE_PIDS[@]}" -ge "$COMPILE_JOBS" ]; do
+    compile_reap
+    if [ "${#COMPILE_PIDS[@]}" -ge "$COMPILE_JOBS" ]; then
+      # Give cache hits a short first wait, then check long jobs less often.
+      sleep "$delay"
+      delay=0.1
+    fi
+  done
   "$@" &
-  COMPILE_PIDS+=($!)
+  COMPILE_PIDS+=("$!")
 }
-# compile_wait: wait for every started compile; any failure stops the build.
+# Both queries inspect one inherited job table. A stopped child still owns its
+# slot. Collect completed statuses with wait in this shell (also on Bash 3.2).
+compile_reap(){
+  local active pid remaining=()
+  active=$(jobs -pr; jobs -ps)
+  active=$'\n'"$active"$'\n'
+  for pid in ${COMPILE_PIDS[@]+"${COMPILE_PIDS[@]}"}; do
+    case "$active" in
+      *$'\n'"$pid"$'\n'*) remaining+=("$pid") ;;
+      *) wait "$pid" || COMPILE_FAILED=1 ;;
+    esac
+  done
+  COMPILE_PIDS=(${remaining[@]+"${remaining[@]}"})
+}
+# All jobs have been queued. Drain the remaining children without polling.
 compile_wait(){
   local pid
   for pid in ${COMPILE_PIDS[@]+"${COMPILE_PIDS[@]}"}; do wait "$pid" || COMPILE_FAILED=1; done
