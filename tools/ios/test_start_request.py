@@ -447,6 +447,9 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
         offline_page = json.dumps(str(host / "src" / "offline_page.rs"))
         # The facts of a failed network wire (kind, raw error number, resolver text).
         wire_fact = json.dumps(str(host / "src" / "wire_fact.rs"))
+        # The engine thread (crash of 2026-12-07): engine calls run on a thread with a large
+        # stack; its tests run a call deeper than an iOS thread stack from a 512 KiB caller.
+        engine_thread = json.dumps(str(host / "src" / "engine_thread.rs"))
         # The browser adapter (issue 1473) has no GPU or C ABI part either: the same
         # transport crate compiles and tests it. So do the bundled font files: bundledFonts is
         # asked with the chrome, files load from the directory with the SHA-256 check, a wrong
@@ -462,7 +465,8 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
                                     f"#[path = {tabs}]\nmod tabs;\n"
                                     f"#[path = {build_id}]\nmod build_id;\n"
                                     f"#[path = {offline_page}]\nmod offline_page;\n"
-                                    f"#[path = {wire_fact}]\nmod wire_fact;\n",
+                                    f"#[path = {wire_fact}]\nmod wire_fact;\n"
+                                    f"#[allow(dead_code)]\n#[path = {engine_thread}]\nmod engine_thread;\n",
                                     encoding="utf-8")
         run = subprocess.run(["cargo", "test", "--lib", "--offline", "-j2", "--manifest-path",
                               str(root / "Cargo.toml")])
