@@ -252,3 +252,199 @@ statement_sha256 = "4088529a796f87d7395faab7b4e314d1c016c653d193ca34cc5a157046aa
 spec_defs = [
   { name = "L4Factoidal.RDF.Source.SetOf", file = "formal/lean4/L4Factoidal/RDF/Source.lean", sha256 = "dec56d18f7ea95a4fdb4ca169e780411ad1c927b257bb5e020cdffe81001b14b" },
 ]
+
+[[claim]]
+id = "http1-field-name-token"
+theorem = "L4Factoidal.HTTP.ClientH1Theorems.fieldName_token"
+file = "formal/lean4/L4Factoidal/HTTP/ClientH1Theorems.lean"
+about = "Header.Name and its toString (the field name the toolchain's Std.Http HTTP/1.1 codec writes)"
+says = """The field name that the codec writes for any Header.Name is a nonempty string of RFC 9110 tchar characters: an RFC 9110 section 5.1 token."""
+does_not_say = """It says nothing of HTTP/2, where names are written in lower case, nor that the name is the one the caller asked for. Issue https://github.com/danbri/factoidal-core/issues/1480."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "14513741431cf2ed09bfc00d7d9238d2a21e3bf5303c4ac1be6e475d01f02c82"
+
+[[claim]]
+id = "http1-field-line-no-injection"
+theorem = "L4Factoidal.HTTP.ClientH1Theorems.fieldLine_safe"
+file = "formal/lean4/L4Factoidal/HTTP/ClientH1Theorems.lean"
+about = "fieldLine, the text the Std.Http HTTP/1.1 codec writes for one request field"
+says = """The line written for any field is name, colon, space, value, CR LF; the name is a nonempty token (no CR, LF, NUL, colon or white space) and the value has no CR, LF or NUL. So no field of a request can end its line, add a field or start the body (header injection)."""
+does_not_say = """It does not say that the value is what the page asked for (Header.Value.ofString? trims white space and refuses control characters), nor anything of the request target. The proof is about the types Header.Name and Header.Value of the pinned toolchain. Issue https://github.com/danbri/factoidal-core/issues/1480."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "ba1552455a5e99077c00e0f630e9b1a9f71d7ab84e51f2953c207027ba325dc8"
+spec_defs = [
+  { name = "L4Factoidal.HTTP.ClientH1Theorems.fieldLine", file = "formal/lean4/L4Factoidal/HTTP/ClientH1Theorems.lean", sha256 = "1bd7f542427034c06a37cb77c7500b2025159fe91407621af70404a6b050de5f" },
+]
+
+[[claim]]
+id = "http1-request-fields-safe"
+theorem = "L4Factoidal.HTTP.ClientH1Theorems.request_fields_safe"
+file = "formal/lean4/L4Factoidal/HTTP/ClientH1Theorems.lean"
+about = "every field of a Request.Head given to the codec"
+says = """Every field of any request head has a token name and a value with no CR, LF or NUL."""
+does_not_say = """It says nothing of fields that the codec's machine adds (Content-Length, Connection). Issue https://github.com/danbri/factoidal-core/issues/1480."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "6d496fbe7ebd28b2cbfb1e60fbce929ffb8ad117813b860a66ed703241962043"
+
+[[claim]]
+id = "http1-request-encoding"
+theorem = "L4Factoidal.HTTP.ClientH1Theorems.encode_request_head"
+file = "formal/lean4/L4Factoidal/HTTP/ClientH1Theorems.lean"
+about = "the Std.Http encoding of a Request.Head (Encode .v11)"
+says = """The codec encodes a request head as the request line, then the fieldLine of each field in order, then CR LF. So the field lines of a serialised request are exactly the fieldLines of its fields."""
+does_not_say = """It holds by definition (rfl) for the pinned toolchain; a toolchain change can break it, and the build then fails. It says nothing of the fields the codec's machine adds before it encodes, nor of the body. Issue https://github.com/danbri/factoidal-core/issues/1480."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "ac62b1c92d039665d108e82516e0655fc635259d6dcf3844cd589db2b2481fd0"
+spec_defs = [
+  { name = "L4Factoidal.HTTP.ClientH1Theorems.fieldLine", file = "formal/lean4/L4Factoidal/HTTP/ClientH1Theorems.lean", sha256 = "1bd7f542427034c06a37cb77c7500b2025159fe91407621af70404a6b050de5f" },
+  { name = "L4Factoidal.HTTP.ClientH1Theorems.requestLine", file = "formal/lean4/L4Factoidal/HTTP/ClientH1Theorems.lean", sha256 = "1dab98b75d1298b68a53ca23e3099e91de84839e8c8f3196506b3303334d1693" },
+]
+
+[[claim]]
+id = "http1-te-and-cl-refused"
+theorem = "L4Factoidal.HTTP.ClientH1Theorems.getSize_te_cl"
+file = "formal/lean4/L4Factoidal/HTTP/ClientH1Theorems.lean"
+about = "Message.Head.getSize, the framing function of the Std.Http HTTP/1.1 codec"
+says = """A message with both a Transfer-Encoding field and a Content-Length field gets no body length, so it is refused (RFC 9112 sections 6.1 and 6.3 rule 3; request smuggling)."""
+does_not_say = """The codec's step function is a partial def, so no theorem connects getSize to the bytes that ClientH1.receive gives; guards in the same file run the exchange instead. Issue https://github.com/danbri/factoidal-core/issues/1480."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "220527d5210acc2a2b169ca7b3c1596e42924ade2266be7dee7da2e751c205a9"
+
+[[claim]]
+id = "http1-content-length-count"
+theorem = "L4Factoidal.HTTP.ClientH1Theorems.getSize_cl_count"
+file = "formal/lean4/L4Factoidal/HTTP/ClientH1Theorems.lean"
+about = "Message.Head.getSize with no Transfer-Encoding"
+says = """A message with no Transfer-Encoding and a number of Content-Length fields other than one gets no body length: differing Content-Length values are refused (RFC 9112 section 6.3 rule 5). Two equal values are refused too, which is stricter than RFC 9110 section 8.6 requires."""
+does_not_say = """As http1-te-and-cl-refused. One field with a list value is not covered here; a guard shows it is refused. Issue https://github.com/danbri/factoidal-core/issues/1480."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "500be4b121e3a93e8d574d639b6ef4a045c5a18720698a7bd091133cf586229d"
+
+[[claim]]
+id = "http1-chunked-only-when"
+theorem = "L4Factoidal.HTTP.ClientH1Theorems.getSize_chunked"
+file = "formal/lean4/L4Factoidal/HTTP/ClientH1Theorems.lean"
+about = "Message.Head.getSize giving chunked"
+says = """The codec reads a chunked body only when there is exactly one Transfer-Encoding field whose codings end in chunked, no Content-Length field, and the message is not HTTP/1.0."""
+does_not_say = """It does not say that TransferEncoding.parse reads the RFC 9112 grammar exactly. RFC 9112 section 6.3 rule 4 also says to read to close when the last coding is not chunked; the codec refuses that response instead (expected failure te-not-chunked-read-to-close in the same file). Issue https://github.com/danbri/factoidal-core/issues/1480."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "0c2548b83260ea2c4fb8fb6c22763f50102a3950952e21350e4d9e51850f7ead"
+
+[[claim]]
+id = "http1-single-host"
+theorem = "L4Factoidal.HTTP.ClientH1Wire.requestHead_host"
+file = "formal/lean4/L4Factoidal/HTTP/ClientH1Wire.lean"
+about = "requestHead, the request head the native HTTP/1.1 wire builds from the policy wire and the URL"
+says = """A request head that the native HTTP/1.1 wire builds has exactly one Host field, whose value is the codec form of the URL's host getter (host, and port when it is not the scheme default): the target URI's authority without user information (RFC 9112 section 3.2). A Host field from the policy wire is refused."""
+does_not_say = """It does not say that the codec's machine adds no Host field when it encodes, nor that the socket goes to that host. Issue https://github.com/danbri/factoidal-core/issues/1480."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "0c754171714da1ac1bd9e21c05b612a147f33a1b0f62791341a6be77e0b76113"
+spec_defs = [
+  { name = "L4Factoidal.HTTP.ClientH1Wire.hostFields", file = "formal/lean4/L4Factoidal/HTTP/ClientH1Wire.lean", sha256 = "847b60ecab7daba8adc7b6cc67b2e0ff4fdbb369b23c505f5cd78bb243f5332a" },
+]
+
+[[claim]]
+id = "fetch-redirect-limit"
+theorem = "L4Factoidal.Net.WebFetchTheorems.onAnswer_redirects"
+file = "formal/lean4/L4Factoidal/Net/WebFetchTheorems.lean"
+about = "PageFetch.onAnswer, the step of every navigation and subresource hop"
+says = """Every request that onAnswer sends keeps the transfer's redirect count or adds one to a count below maxRedirects (20). So a transfer that starts at 0 never has a count above 20, and a 21st redirect fails (Fetch section 4.4)."""
+does_not_say = """It does not by itself say that the count goes up on each redirect that is followed (afterRedirect adds one: afterRedirect_redirects), nor anything of the Hub, where the browser that runs it follows redirects. Issue https://github.com/danbri/factoidal-core/issues/1480."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "15a111de5c740b8927b88748ef5667f3dd5776f72b661ceab790e7ab34c07221"
+spec_defs = [
+  { name = "L4Factoidal.Net.PageFetch.maxRedirects", file = "formal/lean4/L4Factoidal/Net/PageFetch.lean", sha256 = "1d5f694b9b7c2bed5afec401e81be2198d1d3bcef3a27ceb50fee0de2f6a190e" },
+]
+
+[[claim]]
+id = "fetch-redirect-authorization"
+theorem = "L4Factoidal.Net.WebFetchTheorems.afterRedirect_authorization"
+file = "formal/lean4/L4Factoidal/Net/WebFetchTheorems.lean"
+about = "PageFetch.afterRedirect, the transfer after a redirect"
+says = """When a redirect's target is not of the current URL's origin, no field of the next hop's field list is named Authorization, in any letter case (Fetch section 4.4 step 13)."""
+does_not_say = """It says nothing of a redirect within one origin, where the field stays. Issue https://github.com/danbri/factoidal-core/issues/1480."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "350f0422007d885c88b14680b54cd86d20d45741128617de563d80e0748d47bf"
+
+[[claim]]
+id = "fetch-redirect-method"
+theorem = "L4Factoidal.Net.WebFetchTheorems.afterRedirect_method"
+file = "formal/lean4/L4Factoidal/Net/WebFetchTheorems.lean"
+about = "PageFetch.afterRedirect, method and body"
+says = """After a redirect the method is GET with no body when the status is 301 or 302 and the method was POST, or the status is 303 and the method was neither GET nor HEAD; otherwise method and body are kept (Fetch section 4.4 step 12)."""
+does_not_say = """It holds by definition (rfl): it records the rule as written in the code for review. Issue https://github.com/danbri/factoidal-core/issues/1480."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "2daa3e50878a562fdd9a63f28a5a514fedb0262e0c6ba2b2b750bcec73b2c2c6"
+
+[[claim]]
+id = "cookies-sent-match"
+theorem = "L4Factoidal.Net.WebFetchTheorems.sent_matches"
+file = "formal/lean4/L4Factoidal/Net/WebFetchTheorems.lean"
+about = "Cookies.sentCookies, the cookies a request carries"
+says = """A cookie that a request carries is stored for exactly the request site's host, path-matches the request path, has not expired, and is Secure only when the site is secure (RFC 6265bis section 5.8.3)."""
+does_not_say = """The host match is exact: a Domain attribute does not widen it, which is narrower than RFC 6265bis. It does not say what the jar holds. Issue https://github.com/danbri/factoidal-core/issues/1480."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "d91701391ea34223e34f22d8eb6e3dd64580bdd96f23773a744b77ef9dcc853d"
+
+[[claim]]
+id = "cookies-page-hop-site"
+theorem = "L4Factoidal.Net.WebFetchTheorems.cookieValue_matches"
+file = "formal/lean4/L4Factoidal/Net/WebFetchTheorems.lean"
+about = "Transfer.cookieValue, the Cookie field of a page-script or subresource hop"
+says = """A non-empty Cookie value of a hop is Cookies.forRequest of the jar for the cookie site of the hop's URL, and that site is secure exactly when the URL is https; with cookies-sent-match, a Secure cookie never goes over http."""
+does_not_say = """It says nothing of the navigation path (cookies-native-navigation). Issue https://github.com/danbri/factoidal-core/issues/1480."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "aecc0812caca552d1132f244a68266f267a50a078004fd4b325cd997306e8980"
+
+[[claim]]
+id = "cookies-native-navigation"
+theorem = "L4Factoidal.Net.WebFetchTheorems.navigationWire_cookies"
+file = "formal/lean4/L4Factoidal/Net/WebFetchTheorems.lean"
+about = "NativeHttpCookies.navigationWire, the Cookie field of a native navigation hop"
+says = """The wire sent for a navigation hop is the policy's wire, or that wire with one Cookie field whose cookies are each for the URL's own host, path-match its path, have not expired, and are Secure only when the site is secure; the site is secure exactly when the URL is https (siteOfUrl_spec)."""
+does_not_say = """It does not say which same-site judgement the hop uses, nor that the host sends the wire it is given. Issue https://github.com/danbri/factoidal-core/issues/1480."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "764928ac0c3a08ad031d29426d55a5c3b7b9c89733f6fe210870d21844767675"
+
+[[claim]]
+id = "fetch-public-page-address"
+theorem = "L4Factoidal.Net.WebFetchTheorems.onAnswer_public_address"
+file = "formal/lean4/L4Factoidal/Net/WebFetchTheorems.lean"
+about = "PageFetch.onAnswer, for a page that is not local, in direct mode, on a native host"
+says = """Every request that onAnswer sends and that is not resolve-only connects to an address that is not special-purpose (loopback, private, link-local and the other special-purpose ranges): the URL's IP literal, or else the address the wire names."""
+does_not_say = """It does not say that the host connects to that address and no other (tested, not proved), nor anything of a local page, which the policy lets reach local addresses. Issue https://github.com/danbri/factoidal-core/issues/1480."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "9643e0b1b14af7f1103e4dfc612020ba1da0aaea5f8663811bceabda32d8cb0b"
+spec_defs = [
+  { name = "L4Factoidal.Net.WebFetchTheorems.PublicAddress", file = "formal/lean4/L4Factoidal/Net/WebFetchTheorems.lean", sha256 = "d0171a27cbf5539a19de824a6a853b34f089d8fb378e186e0ca3216c1c6ff039" },
+]
+
+[[claim]]
+id = "fetch-public-page-target"
+theorem = "L4Factoidal.Net.WebFetchTheorems.plan_public_target"
+file = "formal/lean4/L4Factoidal/Net/WebFetchTheorems.lean"
+about = "PageFetch.plan, for a page that is not local, in direct mode, on a native host"
+says = """Every request that plan sends and that is not resolve-only goes to a URL whose host is not local by name (localhost, a .localhost name or a special-purpose IP literal) and connects to an address that is not special-purpose."""
+does_not_say = """As fetch-public-page-address. Issue https://github.com/danbri/factoidal-core/issues/1480."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "a0e0cd670b8facda8c7fa1ecb1302c2963a6ee5647e5ebd50025120a4c774489"
+spec_defs = [
+  { name = "L4Factoidal.Net.WebFetchTheorems.PublicAddress", file = "formal/lean4/L4Factoidal/Net/WebFetchTheorems.lean", sha256 = "d0171a27cbf5539a19de824a6a853b34f089d8fb378e186e0ca3216c1c6ff039" },
+  { name = "L4Factoidal.Net.PageFetch.privateHost", file = "formal/lean4/L4Factoidal/Net/PageFetch.lean", sha256 = "895c55047619821b58ad9d7c0d5ff0ea4dca52b555365f2becd964d3f61f88a5" },
+]
