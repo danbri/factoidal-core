@@ -275,6 +275,15 @@ private def sentFrames (sent : ByteArray) : Array Frame :=
 -- A GOAWAY that covers stream 1 lets the response finish.
 #guard completes (run [serverSettings ++ f 0 (.goaway 1 ErrorCode.noError ByteArray.empty) ++
     okResponse.extract serverSettings.size okResponse.size]) 200 "hello world"
+-- CONTINUATION flood: 33 empty CONTINUATION frames end the connection (§10.5).
+#guard failsConnection (run [serverSettings ++
+    f 1 (.headers (respBlock [(":status", "200")]) false false none) ++
+    (List.range 33).foldl (fun acc _ => acc ++ f 1 (.continuation ByteArray.empty false)) ByteArray.empty])
+  ErrorCode.enhanceYourCalm
+#guard completes (run [serverSettings ++
+    f 1 (.headers (respBlock [(":status", "200")]) true false none) ++
+    (List.range 31).foldl (fun acc _ => acc ++ f 1 (.continuation ByteArray.empty false)) ByteArray.empty ++
+    f 1 (.continuation ByteArray.empty true)]) 200 ""
 -- A connection error sends GOAWAY with its code.
 #guard (sentFrames (run [serverSettings ++ f 1 (.pushPromise 2 ByteArray.empty true)]).2).any
   fun fr => match fr.payload with | .goaway 0 code _ => code == ErrorCode.protocolError | _ => false

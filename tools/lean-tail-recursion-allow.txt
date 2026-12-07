@@ -2502,3 +2502,5 @@ L4Factoidal_WebAudio_Oscillator_maxDiff  # (s) test helper of the #guard lines i
 L4Factoidal_WebAudio_Oscillator_renderBlocks  # (s) test helper of the #guard lines in Oscillator.lean (render)
 L4Factoidal_WebAudio_RenderSide_quanta  # (s) the quanta of a fill as a list, only in the theorem fill_frames; the engine's task runs fill, a tail call
 L4Factoidal_WebAudio_Ring_run  # (s) a list of ring operations run in order, the specification of Ring.lean's theorems, only in theorems and #guard lines; tests/audio/RingReplay.lean steps one operation at a time (step)
+L4Factoidal_HTTP_H2_HPACK_tailOctets  # (c) depth at most 5: intOctets calls it with fuel 5 (HPACK integers up to 2^32-1, issue 1330)
+L4Factoidal_HTTP_H2_HPACK_listSize  # (s) specification only: the statement of decode_bounded in HPACKTheorems; the decoder keeps a running size (issue 1330)
