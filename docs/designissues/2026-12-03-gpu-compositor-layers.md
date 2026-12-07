@@ -1956,3 +1956,25 @@ Not changed: a page with a paint target (animations) keeps `frameOf` and the pla
 scrolls as before and shows no rubber band; selection, find and the splash fall back (`marks`).
 Tiles do not prefetch more than one tile; at 1,024 rows (341 points at scale 3) a fast fling at
 3,000 points a second needs a new tile about every 7 frames at 60 Hz.
+
+Measured (Linux, 4 vCPU shared with three other Lean builds, load about 25; same page and size,
+`replay-frame-loop.py --scroll-step 8 --step 16 --wheel --native-links --composite`, 40 frames;
+library of `d89cb3046` against the library of this branch, commit 5188c2b48):
+
+| | first frame | render p50 | p90 | max | frames above 16 ms (of 39) |
+|---|---|---|---|---|---|
+| before (plain, `no-layers`) | 626 ms | 176.1 ms | 223.2 ms | 313.7 ms | 39 |
+| after (fixed composite) | 809 ms | 1.5 ms | 5.8 ms | 65.2 ms | 2 (new tiles) |
+
+`status.html`: max render 280.6 ms before, 0.3 ms after. The first frame makes 3 tiles and the
+chrome (3,072 rows for a view of 2,557). Textures held: 20.1 MB (4 tiles of 4.9 MB, chrome, thumb).
+
+Picture check (`--composite-check 7`, scroll step 40, 5 frames): the CPU composite of the rasters
+against the CPU plain frame differs by more than 8 levels in 5.2% to 5.4% of pixels, by more than
+16 in 1.9%, by more than 64 in 110 to 135 pixels (0.004%). The differences are text and line edges
+in the chrome and the page alike, also at scroll 0: the CPU reference of a layer raster
+(`NativeSVG.Scene.rgbaLayer`) averages all sample offsets at each pixel, the plain CPU frame
+samples adaptively (doc of `rgbaLayer`). A wrong tile row would give large differences in whole
+rows. Not checked: the GPU picture (Metal) on the phone, and the gate rule of section 11.8 on this
+page (it needs the GPU compare).
+
