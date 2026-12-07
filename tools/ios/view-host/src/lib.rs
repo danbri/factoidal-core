@@ -381,7 +381,7 @@ unsafe fn render_frame(
     let raw_request = unsafe { required_text(request)? };
     let mut request = view.runtime.frame_request(serde_json::from_slice(raw_request.to_bytes())?, &view.presented_links)?;
     if let Some(browser) = view.browser.as_mut() {
-        browser.frame_fields(&mut request, device_scale);
+        browser.frame_fields(&mut view.session, &mut request, device_scale)?;
     }
     prepare_fonts(view, html, &request, [width, height]);
     if view.gpu.is_none() {
@@ -412,7 +412,7 @@ unsafe fn render_frame(
             let first_engine_ms = view.timing[0];
             let mut plain = view.runtime.frame_request(serde_json::from_slice(raw_request.to_bytes())?, &view.presented_links)?;
             if let Some(browser) = view.browser.as_mut() {
-                browser.frame_fields(&mut plain, device_scale);
+                browser.frame_fields(&mut view.session, &mut plain, device_scale)?;
             }
             facts.augment(&mut plain, RequestKind::Plain, None)?;
             let sent = CString::new(serde_json::to_vec(&plain)?)?;
@@ -802,12 +802,55 @@ fn runtime_viewport(width: u32, height: u32, zoom: u32) -> RuntimeViewport {
 
 /// The viewport of the page's runtime: the view size, less the engine chrome (`shellInfo`) in
 /// browser mode. Script starts, turns and touches use it; frames use the whole view.
+/// In browser mode it carries the text zoom of the frames (`BrowserView::text_scale`), so that
+/// script layout, touches and frames agree.
 fn page_viewport(view: &mut ViewHost, width: u32, height: u32, zoom: u32) -> Result<RuntimeViewport> {
-    let size = match view.browser.as_mut() {
-        Some(browser) => browser.page_size(&mut view.session, [width, height])?,
-        None => [width, height],
+    let Some(browser) = view.browser.as_mut() else {
+        return Ok(runtime_viewport(width, height, zoom));
     };
-    Ok(runtime_viewport(size[0], size[1], zoom))
+    let size = browser.page_size(&mut view.session, [width, height])?;
+    let mut viewport = runtime_viewport(size[0], size[1], zoom);
+    viewport.text_scale_percent = Some(browser.text_scale(&mut view.session, zoom)?);
+    Ok(viewport)
+}
+
+/// One step of a one-finger pan or fling on the page (browser mode): `dy` UIKit points of
+/// content movement, positive when the content moves down with the finger; `zoom` the zoom
+/// unit of the frames. The next frame sends it as `wheelMotion` (device pixels), as the
+/// desktop trackpad does; the engine decides the scroll position. Answers 1, or 0 when the
+/// browser is off.
+#[unsafe(no_mangle)]
+extern "C" fn bpk_view_scroll_by(view: &mut ViewHost, dy: f64, zoom: u32) -> u32 {
+    let Some(browser) = view.browser.as_mut() else { return 0 };
+    if !dy.is_finite() {
+        return 0;
+    }
+    let motion = (dy * f64::from(zoom.max(1)) / 100.0).round().clamp(-1.0e6, 1.0e6) as i32;
+    browser.scroll_by(motion);
+    1
+}
+
+/// The end of a pinch on the page (browser mode): `factor` the pinch scale, `focus_y` the
+/// fingers' centre in UIKit points from the top of the view. The engine chooses the new text
+/// zoom (`textZoom`). Answers 1 when it changed (draw a frame), 0 when not, -1 on an error.
+#[unsafe(no_mangle)]
+extern "C" fn bpk_view_pinch(view: &mut ViewHost, factor: f64, focus_y: f64, width: u32, height: u32,
+    zoom: u32) -> i32 {
+    let run = || -> Result<bool> {
+        let page_height = page_viewport(view, width, height, zoom)?.size[1];
+        let chrome = f64::from(height.saturating_sub(page_height));
+        let Some(browser) = view.browser.as_mut() else { return Ok(false) };
+        let focus = if focus_y.is_finite() { focus_y * f64::from(zoom.max(1)) / 100.0 - chrome } else { 0.0 };
+        browser.pinch(&mut view.session, factor, focus.round() as i64, zoom)
+    };
+    match catch_unwind(AssertUnwindSafe(run)) {
+        Ok(Ok(changed)) => i32::from(changed),
+        Ok(Err(error)) => {
+            eprintln!("{}", json!({"bubblepopPinch":"failed","error":error.to_string()}));
+            -1
+        }
+        Err(_) => -1,
+    }
 }
 
 fn runtime_answer<T: serde::Serialize>(operation: impl FnOnce() -> Result<Option<T>>) -> *mut c_char {
@@ -1235,11 +1278,13 @@ unsafe extern "C" fn bpk_view_script_presentation(
 ) -> *mut c_char {
     let Some(session) = view.runtime.session() else { return std::ptr::null_mut() };
     let run = || -> Result<*mut c_char> {
-        let [width, height] = page_viewport(view, width, height, zoom)?.size;
+        let viewport = page_viewport(view, width, height, zoom)?;
+        let [width, height] = viewport.size;
         let mut request = json!({
             "op":"scriptSession", "action":"presentation", "session":session,
             "ms":advance, "full":full != 0, "zoomUnit":zoom, "compositor":true,
         });
+        viewport.apply_scale(&mut request);
         layer_facts(view).augment(&mut request, RequestKind::Query, None)?;
         let text = CString::new(serde_json::to_vec(&request)?)?;
         let reply = view.session.text_answer(c"", &text, [width, height])?;

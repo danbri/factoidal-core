@@ -80,7 +80,8 @@ mod tests {
             ]),
         };
         let inputs = DocumentInputs { url: "app:page", ..DocumentInputs::default() };
-        let frame = json!({"zoomUnit":300,"commands":[],"shell":{"address":"🙂"}});
+        // The frame fields of BrowserView::frame_fields: zoomUnit and textScalePercent.
+        let frame = json!({"zoomUnit":300,"textScalePercent":300,"commands":[],"shell":{"address":"🙂"}});
         let mut plan = FontPlan::default();
         let mut load = |page: &mut Fake, font: &FontRequest| -> Result<Value> {
             let bytes = files.read_checked(font)?;
@@ -96,6 +97,8 @@ mod tests {
         assert_eq!(page.asked[0]["op"], "bundledFonts");
         assert_eq!(page.asked[0]["shell"], json!({"address":"🙂"}));
         assert_eq!(page.asked[0]["zoomUnit"], 300);
+        // The text zoom goes to bundledFonts too, as on the desktop host.
+        assert_eq!(page.asked[0]["textScalePercent"], 300);
         // The good file loads; the changed file is refused before the engine; the missing file fails.
         assert_eq!(page.loaded, [("Good".to_owned(), 9, hex(b"good font"), 1)]);
         assert_eq!(failures.len(), 2);
