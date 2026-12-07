@@ -1656,7 +1656,14 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
       | some name => [("popupAction",JSON.Json.object ([("action",.string "tab")] ++
           tabChangeFields (WebHistory.controlTabChange name shell.active shell.tabs.size) true))]
       | none => []
+    -- A row of the address field's menus (`WebShell.fieldAction`): an edit, a paste for which
+    -- the host reads its pasteboard, or Copy of the whole address.
+    let popupField : List (String × JSON.Json) := match control.bind WebShell.fieldAction with
+      | some ("copy",_) => [("popupAction",JSON.Json.object [("action",.string "copy"),("text",.string (WebShell.copyText shell))])]
+      | some (action,edit) => [("popupAction",JSON.Json.object [("action",.string action),("edit",.string edit)])]
+      | none => []
     let popup : List (String × JSON.Json) := if !popupTab.isEmpty then popupTab else
+      if !popupField.isEmpty then popupField else
       match control.bind WebShell.popupAction with
       | some action =>
         let href := shell.contextLink
@@ -1685,7 +1692,10 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         | some (.string href) => if href.isEmpty then none else some href
         | _ => none
       let (width,height,x,y) := (natField request "width",natField request "height",natField request "x",natField request "y")
-      if WebShell.popupAccepts shell link width height x y then
+      -- A long press on the address field: its edit menu (focused) or address menu (issue 1473).
+      if WebShell.fieldPopupAccepts shell (WebShell.hit shell width x y) then
+        (shell.openFieldPopup (request.field? "boringMode" != some (.bool false)) width x,true)
+      else if WebShell.popupAccepts shell link width height x y then
         (shell.openPopup (link.getD "") (request.field? "boringMode" != some (.bool false)) width height x y,true)
       else (shell,false)
     let .object fields := next.editJson | throw "edit state"
@@ -6221,8 +6231,11 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     let shell := WebShell.Shell.ofJson ((request.field? "shell").getD .null)
     let font ← chromeAddressFont (some shell)
     -- `clicks`: the count of taps or clicks (2 selects a word, 3 all; `Shell.placeClicks`).
-    let next := shell.placeClicks font (natField request "width") (natField request "x")
+    -- `touch`: a finger on a touch screen; a tap on the caret or the selection then opens the
+    -- edit menu (`Shell.placeTouch`, issue 1473), with Safari's labels unless `boringMode` is false.
+    let next := shell.placeTouch font (natField request "width") (natField request "x")
       (max 1 (natField request "clicks")) (request.field? "extend" == some (.bool true))
+      (request.field? "touch" == some (.bool true)) (request.field? "boringMode" != some (.bool false))
     return (next.editJson.toString,#[])
   -- The chrome layer alone at the shell's fold, `width` wide: no layout, no page band.
   if str request "op" == "chromeLayer" then

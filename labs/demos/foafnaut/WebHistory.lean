@@ -662,7 +662,10 @@ def undoCommand : Nat := 16
 def redoCommand : Nat := 17
 def printCommand : Nat := 18
 
+/-- iOS and iPadOS with a hardware keyboard take the macOS keys (Safari on iPad: Command-C,
+Command-V, Command-L...; Apple, "Keyboard shortcuts in Safari on iPad"). -/
 def keyCommand (platform modifier key : String) : Option Nat :=
+  let platform := if platform == "ios" then "mac" else platform
   (keyTable.find? (fun (p,m,k,_) => p == platform && m == modifier && k == key)).map (·.2.2.2)
 
 /-- A key that the macOS menu did not take: the key code and modifier bits of the window library. -/
@@ -690,6 +693,8 @@ private def toGraph : History := (({} : History).push "file:///pages/index.html"
 #guard toGraph.canBack && (apply backCommand toGraph).2 == some "file:///pages/index.html"
 #guard (apply forwardCommand (apply backCommand toGraph).1).2 == some "foafnaut://graph"
 #guard keyCommand "mac" "command" "ArrowLeft" == some 6 && keyCommand "mac" "command" "]" == some 7
+-- The iPad keyboard: Command-V and the other edit keys are the macOS ones (issue 1473).
+#guard keyCommand "ios" "command" "v" == some 14 && keyCommand "ios" "command" "c" == some 4
 #guard keyCommand "mac" "command" "x" == some cutCommand && keyCommand "mac" "shift+command" "z" == some redoCommand
 #guard keyCommand "other" "control" "p" == some printCommand && keyCommand "other" "control" "y" == some redoCommand
 #guard keyCommand "other" "alt" "ArrowRight" == some 7 && keyCommand "other" "command" "ArrowLeft" == none

@@ -851,6 +851,35 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
         )
     }
 
+    /// The clipboard's text for a paste that the engine asked for (`ChromeOutcome::paste`):
+    /// `mode` "paste" puts it in the focused field, cleaned by the engine; "pasteGo" puts it in
+    /// the field and goes to it, as Return does (`WebShell.Shell.edit`).
+    pub fn paste(
+        &mut self,
+        page: &mut impl EngineQuery,
+        url: &str,
+        base: &str,
+        mode: &str,
+        text: &str,
+    ) -> Result<ChromeOutcome<G>> {
+        let display = self.navigation["display"].as_str().unwrap_or(url).to_owned();
+        let mut outcome = ChromeOutcome {
+            consumed: true,
+            ..ChromeOutcome::default()
+        };
+        let Some(shell) = self.shell() else {
+            return Ok(outcome);
+        };
+        let chrome = self.chrome.as_mut().expect("a shell has chrome");
+        if mode == "paste" && !chrome.focused {
+            chrome.focus(page, &shell, &display)?;
+        }
+        paste_into::<G, H>(
+            page, chrome, url, base, mode, text, &self.home, &self.search_provider, &display, &mut outcome,
+        )?;
+        Ok(outcome)
+    }
+
     pub fn address_input(
         &mut self,
         page: &mut impl EngineQuery,
@@ -931,6 +960,10 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
                         chrome.focus(page, &shell, display)?;
                     }
                     outcome.address_focused = true;
+                    if action == "paste" && clipboard.defers_read() {
+                        outcome.paste = Some("paste");
+                        return Ok(Some(outcome));
+                    }
                     let text = if action == "paste" {
                         clipboard.read()
                     } else {
@@ -968,7 +1001,8 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
                 chrome.field = page.call(
                     "",
                     &json!({"op":"shellPlace","shell":shell,"width":self.viewport[0],"x":event.a,
-                        "extend":false,"clicks":clicks}),
+                        "extend":false,"clicks":clicks,"touch":H::PLATFORM == "ios",
+                        "boringMode":self.boring_mode}),
                     [1, 1],
                 )?;
                 chrome.pressed = None;
@@ -990,7 +1024,32 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
                         Some(name) if name == "popupOutside" || hit.get("popupAction").is_some() => {
                             chrome.field = popup_close(page, &chrome.field)?;
                             outcome.redraw = true;
-                            popup_item(&hit["popupAction"], url, &mut outcome)?;
+                            let action = &hit["popupAction"];
+                            match (action["action"].as_str(), action["edit"].as_str()) {
+                                // The address field's edit menu (issue 1473): Cut, Copy, Select All.
+                                (Some("edit"), Some(name)) => {
+                                    let reply = edit(page, &chrome.field, name, "")?;
+                                    if let Some(text) = reply["clipboard"].as_str() {
+                                        clipboard.write(text);
+                                    }
+                                    chrome.field = reply;
+                                    chrome.typed = true;
+                                }
+                                // Paste, Paste and Go: the clipboard's text, now or from the host.
+                                (Some("paste"), Some(name)) => {
+                                    let name = if name == "pasteGo" { "pasteGo" } else { "paste" };
+                                    if clipboard.defers_read() {
+                                        outcome.paste = Some(name);
+                                    } else {
+                                        let text = clipboard.read();
+                                        paste_into::<G, H>(
+                                            page, chrome, url, base, name, &text, &self.home,
+                                            &self.search_provider, display, &mut outcome,
+                                        )?;
+                                    }
+                                }
+                                _ => popup_item(action, url, &mut outcome)?,
+                            }
                         }
                         Some("reload") if hit["navigationAction"] == "stop" => {
                             outcome.stop = true;
@@ -1144,6 +1203,10 @@ pub struct ChromeOutcome<G> {
     pub copy: Option<String>,
     /// An address that a row of the touch menu shares: the host shows its share sheet.
     pub share: Option<String>,
+    /// The engine asks for the clipboard's text (a deferred clipboard, `Clipboard::defers_read`):
+    /// "paste" (into the focused field) or "pasteGo" (Paste and Go). The host reads it and calls
+    /// `Browser::paste` with the same name.
+    pub paste: Option<&'static str>,
 }
 
 impl<G> Default for ChromeOutcome<G> {
@@ -1167,6 +1230,7 @@ impl<G> Default for ChromeOutcome<G> {
             bookmark: None,
             copy: None,
             share: None,
+            paste: None,
         }
     }
 }
@@ -1174,6 +1238,12 @@ impl<G> Default for ChromeOutcome<G> {
 pub trait Clipboard {
     fn read(&self) -> String;
     fn write(&self, text: &str);
+    /// The host reads its clipboard only after the engine asks for a paste, and gives the text
+    /// back with `Browser::paste` (iOS: each read of `UIPasteboard` shows a paste notice).
+    /// Then `read` is not called, and the outcome carries `paste`.
+    fn defers_read(&self) -> bool {
+        false
+    }
 }
 
 pub struct Chrome {
@@ -1257,6 +1327,49 @@ fn popup_item<G>(action: &Value, from: &str, outcome: &mut ChromeOutcome<G>) -> 
         Some("copy") => outcome.copy = text,
         Some("share") => outcome.share = text,
         _ => {}
+    }
+    Ok(())
+}
+
+/// A paste of `text` into the field (`mode` "paste"), or Paste and Go ("pasteGo": the engine's
+/// `go` answer is routed as the field's address is on Return).
+#[allow(clippy::too_many_arguments)]
+fn paste_into<G, H: Host>(
+    page: &mut impl EngineQuery,
+    chrome: &mut Chrome,
+    url: &str,
+    base: &str,
+    mode: &str,
+    text: &str,
+    home: &str,
+    search: &str,
+    display: &str,
+    outcome: &mut ChromeOutcome<G>,
+) -> Result<()> {
+    let mode = if mode == "pasteGo" { "pasteGo" } else { "paste" };
+    let reply = edit(page, &chrome.field, mode, text)?;
+    let go = reply["go"].as_str().map(str::to_owned);
+    chrome.field = reply;
+    chrome.typed = true;
+    outcome.redraw = true;
+    if mode == "paste" {
+        outcome.address_focused = chrome.focused;
+        return Ok(());
+    }
+    let Some(go) = go else {
+        return Ok(());
+    };
+    match route::<G, H>(page, url, base, "address", &json!(go), home, search)? {
+        Some(Route::Navigate(destination)) => outcome.destination = Some(destination),
+        Some(Route::Preference(effect)) => {
+            chrome.reset(display);
+            outcome.preference = Some(effect);
+        }
+        Some(Route::Console) => {
+            chrome.reset(display);
+            outcome.console = Some("open");
+        }
+        None => {}
     }
     Ok(())
 }

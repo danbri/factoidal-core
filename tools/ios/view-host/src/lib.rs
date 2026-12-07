@@ -1339,6 +1339,10 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
     } else if let Some(url) = input.share {
         view.host_action = Some(json!({"share":url}));
         bits |= INPUT_HOST_ACTION;
+    } else if let Some(mode) = input.paste {
+        // The engine asks for the pasteboard (issue 1473): the app reads it now, not before.
+        view.host_action = Some(json!({"paste":mode}));
+        bits |= INPUT_HOST_ACTION;
     }
     let stopping = input.unsupported == Some("stop") && view.loading.is_some();
     if let Some(action) = input.unsupported.filter(|_| !stopping) {
@@ -1841,6 +1845,46 @@ unsafe extern "C" fn bpk_view_address_select(
         }
         Err(_) => {
             eprintln!("{}", json!({"bubblepopBrowser":"error","error":"address select panicked"}));
+            INPUT_ERROR | focus
+        }
+    }
+}
+
+/// The pasteboard's text for the host action `{"paste":MODE}` (issue 1473): `mode` "paste" or
+/// "pasteGo" as the action gave it, `text` the `UIPasteboard` string (UTF-8, NUL-terminated;
+/// null when the pasteboard has no text). The engine cleans it and puts it in the address field,
+/// or goes to it. Answers the bits of `bpk_view_input` (4 a document is ready, 64 a network load
+/// runs, 8 draw again, 2 the field has the focus).
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_paste(view: &mut ViewHost, mode: *const c_char, text: *const c_char) -> u32 {
+    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<u32> {
+        if mode.is_null() || view.browser.is_none() {
+            return Ok(0);
+        }
+        // SAFETY: non-null strings are NUL-terminated and live for the call.
+        let mode = unsafe { CStr::from_ptr(mode) }.to_str()?;
+        let text = if text.is_null() { "" } else { unsafe { CStr::from_ptr(text) }.to_str()? };
+        if !matches!(mode, "paste" | "pasteGo") {
+            return Err(format!("unknown paste mode {mode}").into());
+        }
+        let browser = view.browser.as_mut().ok_or("no browser")?;
+        let input = browser.paste(&mut view.session, mode, text)?;
+        let bits = INPUT_CONSUMED | if input.redraw { INPUT_REDRAW } else { 0 };
+        let Some(destination) = input.destination else {
+            return Ok(bits);
+        };
+        Ok(bits | go(view, destination)?)
+    }));
+    let focused = view.browser.as_ref().is_some_and(BrowserView::address_focused);
+    let focus = if focused { INPUT_ADDRESS_FOCUSED } else { 0 };
+    match outcome {
+        Ok(Ok(bits)) => bits | focus,
+        Ok(Err(error)) => {
+            eprintln!("{}", json!({"bubblepopBrowser":"error","error":error.to_string()}));
+            INPUT_ERROR | INPUT_REDRAW | focus
+        }
+        Err(_) => {
+            eprintln!("{}", json!({"bubblepopBrowser":"error","error":"paste panicked"}));
             INPUT_ERROR | focus
         }
     }

@@ -53,9 +53,32 @@ impl Host for IosHost {
         field_key(event)
     }
 
-    fn command_key(_: &Event) -> Option<CommandKey> {
-        None
+    fn command_key(event: &Event) -> Option<CommandKey> {
+        command_key(event)
     }
+}
+
+/// A hardware keyboard's edit keys with Command (an iPad keyboard; UIKit's `paste:`, `copy:`,
+/// `cut:` and `selectAll:` come here as the same key facts): the key name of the engine's key
+/// table (`WebHistory.keyCommand`, which gives iOS the macOS keys). Other keys: none.
+pub(super) fn command_key(event: &Event) -> Option<CommandKey> {
+    if event.kind != KEY || event.b & 2 == 0 {
+        return None;
+    }
+    let key = match event.a {
+        0x04 => "a",
+        0x06 => "c",
+        0x19 => "v",
+        0x1B => "x",
+        0x1D => "z",
+        _ => return None,
+    };
+    let modifier = [(1, "shift"), (8, "control"), (4, "alt"), (2, "command")]
+        .into_iter()
+        .filter_map(|(mask, token)| (event.b & mask != 0).then_some(token))
+        .collect::<Vec<_>>()
+        .join("+");
+    Some(CommandKey::Named { key, modifier })
 }
 
 /// Translates a UIKit key fact (HID usage) to the key code of the existing `shellKey` wire, the
@@ -82,18 +105,31 @@ pub(super) fn field_key(event: &Event) -> Option<(i32, i32)> {
 pub(super) type Browser = shared::Browser<NoFile, IosHost>;
 pub(super) type Destination = shared::Destination<NoFile>;
 
-/// The address field's clipboard. UIKit's pasteboard is not connected yet: the copy and paste
-/// commands of the field use this text.
+/// The address field's clipboard is UIKit's general pasteboard, reached through the app (issue
+/// 1473). A write is kept here until the input ends, then goes out as the host action
+/// `{"copy":TEXT}`. A read is never made here: the engine asks for a paste (`Input::paste`),
+/// the app reads `UIPasteboard` then (each read shows the person a paste notice on iOS) and
+/// gives the text back with `bpk_view_paste`.
 #[derive(Default)]
-pub(super) struct MemoryClipboard(RefCell<String>);
+pub(super) struct Pasteboard(RefCell<Option<String>>);
 
-impl Clipboard for MemoryClipboard {
+impl Pasteboard {
+    fn take_written(&self) -> Option<String> {
+        self.0.borrow_mut().take()
+    }
+}
+
+impl Clipboard for Pasteboard {
     fn read(&self) -> String {
-        self.0.borrow().clone()
+        String::new()
     }
 
     fn write(&self, text: &str) {
-        text.clone_into(&mut self.0.borrow_mut());
+        *self.0.borrow_mut() = Some(text.to_owned());
+    }
+
+    fn defers_read(&self) -> bool {
+        true
     }
 }
 
@@ -115,6 +151,9 @@ pub(super) struct Input {
     pub copy: Option<String>,
     /// An address that the engine's touch menu shares; the host shows the system share sheet.
     pub share: Option<String>,
+    /// The engine asks for the pasteboard's text: "paste" or "pasteGo". The app reads
+    /// `UIPasteboard` and calls `bpk_view_paste` with the same name.
+    pub paste: Option<&'static str>,
     /// The pod's access token that Settings saved ("" removes it); the app keeps it in the
     /// Keychain. Never logged.
     pub pod_token: Option<String>,
@@ -229,7 +268,7 @@ pub(super) struct BrowserView {
     committed: String,
     bundled_url: String,
     bundled_source: String,
-    clipboard: MemoryClipboard,
+    clipboard: Pasteboard,
     page_size: Option<([u32; 2], Value, PageViewport)>,
     /// Content movement of one-finger pans and flings not yet sent (`wheelMotion`: device
     /// pixels, positive when the content moves down, as the desktop trackpad sends it).
@@ -293,7 +332,7 @@ impl BrowserView {
             committed: url.to_owned(),
             bundled_url: url.to_owned(),
             bundled_source: source.to_owned(),
-            clipboard: MemoryClipboard::default(),
+            clipboard: Pasteboard::default(),
             page_size: None,
             wheel: 0,
             text_zoom: None,
@@ -725,6 +764,19 @@ impl BrowserView {
         }
     }
 
+    /// The pasteboard's text for the paste that the engine asked for (`Input::paste`): into the
+    /// field ("paste") or Paste and Go ("pasteGo"). The engine cleans the text.
+    pub fn paste(&mut self, page: &mut impl EngineQuery, mode: &str, text: &str) -> Result<Input> {
+        let url = self.committed.clone();
+        let outcome = self.browser.paste(page, &url, &url, mode, text)?;
+        let mut input = Input { consumed: true, redraw: outcome.redraw, ..Input::default() };
+        input.destination = outcome.destination;
+        if let Some(effect) = outcome.preference {
+            self.apply_preference(page, effect, &mut input)?;
+        }
+        Ok(input)
+    }
+
     /// One input: to the chrome (`address_input`) first, then to the page's links (`input`).
     pub fn input(&mut self, page: &mut impl EngineQuery, event: &Event) -> Result<Input> {
         let url = self.committed.clone();
@@ -737,8 +789,9 @@ impl BrowserView {
             input.unsupported = chrome_unsupported(&outcome);
             input.destination = outcome.destination;
             input.tab = outcome.tab;
-            input.copy = outcome.copy;
+            input.copy = outcome.copy.or_else(|| self.clipboard.take_written());
             input.share = outcome.share;
+            input.paste = outcome.paste;
             if let Some(action) = &outcome.bookmark {
                 self.toggle_bookmark(page, action)?;
                 input.redraw = true;
@@ -1030,16 +1083,33 @@ mod tests {
                     json!({"full":CHROME,"pageViewport":{"x":0,"y":CHROME,"width":width,
                         "height":height.saturating_sub(CHROME).max(1)}})
                 }
-                "shellEdit" => {
-                    self.field = request["text"].as_str().unwrap_or("").to_owned();
-                    json!({"address":self.field})
-                }
+                // `Shell.edit` in small: Cut and Copy give the field to the clipboard; Paste and Go
+                // answers the text in `go`.
+                "shellEdit" => match request["action"].as_str() {
+                    Some("cut" | "copy") => json!({"address":"","clipboard":self.field}),
+                    Some("pasteGo") => {
+                        self.field = request["text"].as_str().unwrap_or("").trim().to_owned();
+                        json!({"address":self.field,"go":self.field})
+                    }
+                    _ => {
+                        self.field = request["text"].as_str().unwrap_or("").to_owned();
+                        json!({"address":self.field})
+                    }
+                },
+                // Command-V is the paste command (14), on the address while it has the focus.
+                "keyCommand" => json!({"command":if request["key"] == "v" && request["modifier"] == "command" {
+                    json!(14) } else { Value::Null }}),
+                "command" if request["command"] == 14 && request["focused"] == true =>
+                    json!({"action":"paste","target":"address"}),
                 "shellText" => {
                     self.field.push_str(request["text"].as_str().unwrap_or(""));
                     json!({"address":self.field})
                 }
                 "shellKey" => json!({"address":self.field,"key":request["key"]}),
                 // `Shell.placeClicks` in small: 2 taps select 0..4, 3 taps all, 1 a caret at 2.
+                // A touch tap at x 900 or more is on the caret: the edit menu (`Shell.placeTouch`).
+                "shellPlace" if request["touch"] == true && request["x"].as_u64().is_some_and(|x| x >= 900) =>
+                    json!({"address":self.field,"popup":true,"popupField":"edit"}),
                 "shellPlace" => match request["clicks"].as_u64() {
                     Some(2) => json!({"address":self.field,"sel":[0,4]}),
                     Some(n) if n >= 3 => json!({"address":self.field,"sel":[0,self.field.chars().count()]}),
@@ -1048,6 +1118,14 @@ mod tests {
                 // The touch menu in small (`WebShell.popupHit`): four rows of 44 pixels from row
                 // 1300, else outside; the actions of `shellHit` `popupAction`.
                 // The list of tabs in small: row 0 selects tab 0, row 1 opens a tab.
+                // The edit menu in small: row 0 Cut, row 1 Paste.
+                "shellHit" if request["shell"]["popupField"] == "edit" => {
+                    match request["y"].as_u64().unwrap_or(0) {
+                        1300..1344 => json!({"control":"fieldCut","popupAction":{"action":"edit","edit":"cut"}}),
+                        1344..1388 => json!({"control":"fieldPaste","popupAction":{"action":"paste","edit":"paste"}}),
+                        _ => json!({"control":"popupOutside"}),
+                    }
+                }
                 "shellHit" if request["shell"]["popupTabs"] == true => {
                     match request["y"].as_u64().unwrap_or(0) {
                         1300..1344 => json!({"control":"popupTab:0","popupAction":{"action":"tab",
@@ -1409,6 +1487,69 @@ mod tests {
             assert_eq!(view.browser.shell().ok_or("no shell")?["sel"], sel);
             view.input(&mut page, &Event { flags: taps << 8, ..event(TOUCH_UP, 300, 60) })?;
         }
+        Ok(())
+    }
+
+    /// Paste on iOS (issue 1473; owner, 2026-12-07: "well I can't paste your giant url into the
+    /// textarea"): Command-V asks the app for the pasteboard (host action), and only then the
+    /// text goes to the engine; the host never reads the pasteboard on its own.
+    #[test]
+    fn command_v_asks_for_the_pasteboard_and_the_text_goes_to_the_engine() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        view.frame_done(5, None, [1206, 2334], true);
+        view.input(&mut page, &event(TOUCH_DOWN, 300, 60))?;
+        view.input(&mut page, &event(TOUCH_UP, 300, 60))?;
+        assert!(view.address_focused());
+        log.borrow_mut().clear();
+        let input = view.input(&mut page, &event(KEY, 0x19, 2))?;
+        assert_eq!(input.paste, Some("paste"));
+        assert!(!log.borrow().iter().any(|(_, r)| r["op"] == "shellEdit"), "no edit before the text");
+        // A long address that the pasteboard wraps: the engine gets it whole and cleans it.
+        let long = format!("https://example.test/{}\n   {}", "q".repeat(1200), "r".repeat(1200));
+        let pasted = view.paste(&mut page, "paste", &long)?;
+        assert!(pasted.redraw && pasted.destination.is_none());
+        let edit = log.borrow().iter().rev().find(|(_, r)| r["op"] == "shellEdit").map(|(_, r)| r.clone())
+            .ok_or("no shellEdit")?;
+        assert_eq!((edit["action"].as_str(), edit["text"].as_str()), (Some("paste"), Some(long.as_str())));
+        assert!(view.address_focused());
+        Ok(())
+    }
+
+    #[test]
+    fn paste_and_go_navigates_to_the_cleaned_address() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        view.frame_done(5, None, [1206, 2334], true);
+        let input = view.paste(&mut page, "pasteGo", "  https://example.test/b\n")?;
+        assert_eq!(input.destination.map(|d| d.url).as_deref(), Some("https://example.test/b"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_tap_on_the_caret_opens_the_edit_menu_whose_rows_cut_and_paste() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        view.frame_done(5, None, [1206, 2334], true);
+        view.input(&mut page, &event(TOUCH_DOWN, 300, 60))?;
+        view.input(&mut page, &event(TOUCH_UP, 300, 60))?;
+        let tap = |view: &mut BrowserView, page: &mut Fake, x: i32, y: i32| -> Result<Input> {
+            view.input(page, &event(TOUCH_DOWN, x, y))?;
+            view.input(page, &event(TOUCH_UP, x, y))
+        };
+        // The tap on the caret: the engine's edit menu (`shellPlace` with `touch`).
+        tap(&mut view, &mut page, 950, 60)?;
+        let place = log.borrow().iter().rev().find(|(_, r)| r["op"] == "shellPlace").map(|(_, r)| r.clone())
+            .ok_or("no shellPlace")?;
+        assert_eq!((place["touch"].clone(), place["boringMode"].clone()), (json!(true), json!(true)));
+        assert_eq!(view.browser.shell().ok_or("no shell")?["popupField"], "edit");
+        // Cut: the engine's clipboard text goes to the pasteboard (host action copy).
+        let cut = tap(&mut view, &mut page, 300, 1310)?;
+        assert!(cut.copy.is_some() && cut.paste.is_none());
+        // Paste: the host is asked for the pasteboard.
+        tap(&mut view, &mut page, 950, 60)?;
+        let paste = tap(&mut view, &mut page, 300, 1350)?;
+        assert_eq!(paste.paste, Some("paste"));
         Ok(())
     }
 
