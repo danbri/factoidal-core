@@ -1338,7 +1338,7 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
     if let Some(token) = input.pod_token {
         // The app saves it (or removes it when empty) where Lean says (`podTokenStore`): the
         // Keychain on iOS; on Android a file of the app's private storage (`Risk.podTokenInPlainFile`).
-        let store = view.session.call("", &json!({"op":"podTokenStore","platform":browser_host::PLATFORM}), [1, 1])
+        let store = view.session.call("", &json!({"op":"podTokenStore","platform":browser_host::HOST_OS}), [1, 1])
             .ok().and_then(|answer| answer["store"].as_str().map(str::to_owned)).unwrap_or_else(|| "keychain".to_owned());
         view.host_action = Some(json!({"podToken":token,"store":store}));
         bits |= INPUT_HOST_ACTION;

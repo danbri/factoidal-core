@@ -402,18 +402,101 @@ syncing or copying until that works." Work: https://github.com/danbri/factoidal-
   token to the app, which keeps it in the iOS Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`)
   and gives it back at start (`bpk_view_set_pod_token`). It is never in the profile file and never
   in a console line.
-- Not done: the transport (writes and reads of bookmarks in the pod). Until it lands, the state
-  line says that bookmarks are on this device and that the pod is saved but not used; the expected
-  failure `xfail_1500_bookmarks_are_not_kept_in_the_remote_pod_yet` (`browser_host.rs`) names the
-  issue.
+- The transport (2026-12-07, branch `wip/1500-pod`): bookmarks and history are read from the pod and
+  written to it when Settings has a pod address. The decisions of issue 1500 that the coordinator took
+  under the owner goal of 2026-12-07 (`CLAUDE.md`): a bearer token typed in Settings is the first login;
+  bookmarks and history kept on the device before the pod was set are not copied to it; history goes to
+  the same pod in its own container.
 
-Open decisions (for the owner, in https://github.com/danbri/factoidal-core/issues/1500):
+Owner, 2026-12-07, verbatim, relayed by the coordinator: "I look fwd to being able to save bookmarks
+into cloud from either phone or from laptops, and to them build AI enrichments against that pod 🙂
+(later...)".
 
-1. Login: a typed bearer token (now), the project's authorization server (`authz-serve`, RFC 8693
-   token exchange), or Solid-OIDC.
-2. Earlier local bookmarks when a pod is set: leave them (now), copy them once, or sync both ways
-   (`stateSync` exists in Lean).
-3. History in the pod too, or bookmarks only.
+### 3c.1 Layout and vocabulary in the pod
+
+The pod holds the same resources as the device's local pod layout, under the pod address:
+
+- `<pod>foafnaut/bookmarks/<16 hex digits>.jsonld`: one resource per bookmarked URL. The name is
+  FNV-1a (64 bits) of the URL's UTF-8 bytes (`WebState.bookmarkPath`), so the same URL has the same
+  IRI on every device.
+- `<pod>foafnaut/history/<YYYY-MM-DD>.jsonld`: one resource per UTC day of history.
+
+Each resource is a JSON-LD 1.1 document with its `@context` inline (no remote context to fetch), so any
+JSON-LD processor reads it as RDF with no app code. `"@id": ""` makes the subject the resource's own
+URL: the stable IRI of the bookmark or of the day. Vocabulary: schema.org where it fits, a small
+`foafnaut:` namespace (`https://danbri.github.io/factoidal/ns/foafnaut#`) for the rest.
+
+- A bookmark: `schema:BookmarkAction` with `schema:object` a `schema:WebPage` (`schema:url`,
+  `schema:name`), `schema:keywords` (tags), `schema:startTime` (when it was added) and
+  `schema:dateModified`, both `xsd:dateTime`. A removed bookmark keeps its resource with
+  `foafnaut:deleted true`, so that a removal reaches every copy (last writer wins on
+  `dateModified`).
+- A day of history: `foafnaut:HistoryDay` with `foafnaut:day` and a set of `foafnaut:visit` nodes
+  (each a `schema:ViewAction` with `schema:startTime`, `schema:object` a `schema:WebPage` with
+  `schema:url` and `schema:name`, and `foafnaut:from`); two copies merge by set union.
+
+Choice, the coordinator's: schema.org, because the local layout already uses it
+(`docs/designissues/2026-11-08-browser-state-lws.md`) and it has the action vocabulary for "this person
+bookmarked this page". The W3C Web Annotation vocabulary (`oa:Annotation` with motivation
+`oa:bookmarking`) is the other standard fit; an enrichment tool can add annotations that target the
+bookmark's IRI without a change here. AI enrichment is later.
+
+### 3c.2 Sync
+
+- Lean (`labs/demos/foafnaut/WebState.lean`, section "The remote pod's copy"): `PodCopy` is the
+  device's copy of the pod (each resource's text, its entity tag, queued or not). `profileTransaction`
+  reads bookmarks and history from the copy when a pod is set (`pod` field of the request); a
+  change goes to the copy, queued; at most 512 resources wait (`record_bound`; a change past it is
+  refused, not dropped). `PodCopy.due`: a bookmark is due at once, history after 10 visits or 5
+  minutes (a visit is not one request), a full read when the copy was never read and every 15
+  minutes; after a failure the next try waits 30 s, doubled to at most 10 minutes. `PodCopy.settle`
+  merges a change made during the sync with the pod's text (`WebState.merge`).
+- Lean (`labs/demos/foafnaut/WebPod.lean`): one sync is a list of LWS operations, each run by the
+  project's LWS client (`L4Factoidal.LWS.Client.Machine`, issue
+  https://github.com/danbri/factoidal/issues/917): `list` of the two containers then `read` of each
+  bookmark and of the newest 31 days; or `update` (PUT) of each queued resource with `If-Match` and
+  the known entity tag, or `If-None-Match: *` for a new one. A 412 reads the pod's copy, merges and
+  writes the merge, twice at most. Each request of the client is one wire of the browser's network
+  code (`Net.PageFetch.Wire` as JSON): a DNS lookup, then one exchange to the first address. The
+  client signs nothing (`noCrypto`): `Authz/KeysCore.lean` was split from `Authz/Keys.lean` so that
+  the engine library links no HACL\* unit through the client.
+- Host (`native-core/src/pod.rs`, shared by every native host): `run_sync` (the loop: give Lean each
+  reply, carry each wire) and `PodHost` (the copy's text and file `pod.json`, when to ask Lean
+  again). iOS and Android (`tools/ios/view-host/src/pod.rs`): the wires go through the socket worker,
+  HTTP/1.1 and HTTP/2 codec and TLS stream of page loads, with the trust anchors of Settings, on a
+  thread of their own; the display link calls `bpk_view_poll_pod` at most every 0.5 s.
+- Settings shows `Bookmarks: stored at <host>` and `Pod: reachable` or `Pod: not reachable
+  (<reason>)` from the last sync (`HTTP 401`, `no connection: ...`).
+
+### 3c.3 Invariants of https://github.com/danbri/factoidal/issues/1120 that this client touches
+
+| Invariant | Where it holds | Check |
+|---|---|---|
+| The token goes to no other origin than the pod, and to no path outside the pod address | every wire leaves through `WebPod.emitWire`, which checks the URL last; the client's session holds the token for the pod's root only (`TokenEntry.covers`) | theorem `emitWire_under`; `#guard` with a URL of another origin |
+| No redirect carries the token off the pod | the host's HTTP code follows no redirect; the LWS client ends a read or write on a 3xx | `#guard` (a 307 to another origin gives `HTTP 307` and no wire) |
+| https only, except a host of the local network | `emitWire` (`transportOk`), `WebState.podAddress`, `Session.requireHttps` for an https pod | theorem `emitWire_transport`; `#guard`s of `transportOk` and `podAddress` |
+| The token is never logged and never in the profile or the copy | the token goes only in `podSync` `begin`; `Sync.result` has no token; the host logs method, URL without query, status, size, time | `#guard` (result has no token); `native-core` test `a_sync_carries_each_wire_and_gives_the_body_back`; view host test `a_due_pod_sync_runs_on_its_own_thread_and_settles` |
+
+### 3c.4 Token store
+
+iOS: the Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`). Android: a file of the app's
+private storage, `files/Foafnaut/pod-token`, a named risk (`Risk.podTokenInPlainFile`, accepted in
+`WebPod.tokenStore`; Settings says so before a token is saved). The Android Keystore is the way out:
+https://github.com/danbri/factoidal-core/issues/1504 (expected failure in
+`tools/android/test_build_android.py`).
+
+### 3c.5 What is not done
+
+- The desktop browser (`native-desktop`): the seam is `native-core` `pod` (the same loop and copy) and
+  the same Lean ops. What remains: `PodHost` in `native-desktop/src/profile.rs` `transact`, a call of
+  `PodHost::due` and `run_sync` from the window loop on a thread (its `socket_http1` is the same code),
+  the Settings pod form (`STORAGE_ROOT_FORM` is false on the desktop), and the macOS Keychain for the
+  token. Tracked in https://github.com/danbri/factoidal-core/issues/1500.
+- Login other than a typed bearer token (the project's authorization server, Solid-OIDC): issue 1500.
+- A pod that has no PUT-to-create (LWS servers that create only with POST): the write fails with the
+  server's status and Settings shows it. `factoidal lws-serve` creates on PUT, with the containers
+  (Solid Protocol section 5.3).
+- Not run on a phone yet.
 
 ## 4. Request contract: desktop host against iOS host
 

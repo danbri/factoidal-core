@@ -192,7 +192,7 @@ pub(crate) type PodRunner =
     std::sync::Arc<dyn Fn(String, String, String) -> std::result::Result<Value, String> + Send + Sync>;
 
 /// The platform of this build for Lean's choice of the token store (`WebPod.tokenStore`).
-pub(crate) const PLATFORM: &str = if cfg!(target_os = "android") { "android" } else { "ios" };
+pub(crate) const HOST_OS: &str = if cfg!(target_os = "android") { "android" } else { "ios" };
 
 
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
@@ -639,7 +639,7 @@ impl BrowserView {
             "boringMode":read["boringMode"],
             // The last fact about the pod (issue 1500), and where the token is kept (Lean:
             // `WebPod.tokenStore`, from the platform).
-            "podState":self.profile.borrow().pod.reach(),"podInUse":POD_TRANSPORT,"platform":PLATFORM});
+            "podState":self.profile.borrow().pod.reach(),"podInUse":POD_TRANSPORT,"platform":HOST_OS});
         // The build's source commit, a fact from the app (`build_id.rs`); absent when none was given.
         if let Some(commit) = crate::build_id::get() {
             request["buildCommit"] = json!(commit);
@@ -2190,7 +2190,7 @@ mod tests {
         // The pod facts: whether a token is set, the transport is on, the platform (issue 1500).
         assert!(asked[0]["podToken"].is_boolean());
         assert_eq!(asked[0]["podInUse"], true);
-        assert_eq!(asked[0]["platform"], PLATFORM);
+        assert_eq!(asked[0]["platform"], HOST_OS);
         // The build commit is a fact from the app: absent until it is set, then passed as given.
         let _guard = crate::build_id::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         crate::build_id::set("");

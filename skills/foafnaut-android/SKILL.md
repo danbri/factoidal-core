@@ -160,6 +160,15 @@ after that merge of `main` 64 engine files compiled again):
   actions), `PageView.java` (touch, pan after the touch slop with fling speed, long press,
   keyboard for the address field).
 - `tools/android/mac-setup.sh`, `mac-build.sh`: the Mac toolchain and the build with install.
+- Bookmarks pod (https://github.com/danbri/factoidal-core/issues/1500): the sync is the view
+  host's (`pod.rs`, `bpk_view_poll_pod` from `frame_loop.rs`), the same as on iOS. The access
+  token is kept in `files/Foafnaut/pod-token` of the app's private storage, written by
+  `FoafnautActivity.writePodToken` when the host action `{"podToken","store":"file"}` comes (Lean
+  chooses the store: `WebPod.tokenStore`, risk `Risk.podTokenInPlainFile`), and given back at start
+  with `BubblePopNative.setPodToken`. Not the Android Keystore yet:
+  https://github.com/danbri/factoidal-core/issues/1504 (expected failure in
+  `test_build_android.py`). The Java side is not compiled in the Linux container (no SDK): build
+  it on the Mac before a phone run.
 - Shared: `tools/ios/view-host/src/surface.rs` (the surface for each platform),
   `frame_policy.rs` and `frame_loop.rs` (the frame loop), `tls_roots.rs` (Android system store).
 

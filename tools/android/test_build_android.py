@@ -316,6 +316,22 @@ def main():
     check("expected failure (issue 1495): the platform fact on Android is still \"ios\"",
           android_platform is None)
 
+    # Expected failure, https://github.com/danbri/factoidal-core/issues/1504: the pod's access
+    # token is kept in a file of the app's private storage (Risk.podTokenInPlainFile), not with the
+    # Android Keystore. When the Keystore lands, this check fails: turn it into a plain check.
+    activity = open(os.path.join(REPO, "tools", "android", "app", "java", "org", "factoidal", "foafnaut",
+                                 "android", "FoafnautActivity.java")).read()
+    check("expected failure (issue 1504): the pod token is not kept with the Android Keystore",
+          "AndroidKeyStore" not in activity and "pod-token" in activity)
+    # The pod token reaches the view host through JNI, and the Java side never logs it.
+    jni = open(os.path.join(REPO, "tools", "android", "jni-host", "src", "lib.rs")).read()
+    check("setPodToken links Java, the JNI crate and bpk_view_set_pod_token (issue 1500)",
+          "static native int setPodToken(String token);" in open(os.path.join(REPO, "tools", "android", "app",
+              "java", "org", "factoidal", "foafnaut", "android", "BubblePopNative.java")).read()
+          and "Java_org_factoidal_foafnaut_android_BubblePopNative_setPodToken" in jni
+          and "bpk_view_set_pod_token(t.as_ptr())" in jni
+          and not re.search(r'Log\.\w\(TAG,[^;]*podToken\s*\+', activity))
+
     passed = sum(T.RESULTS)
     print("%d pass, %d fail (out of %d)" % (passed, len(T.RESULTS) - passed, len(T.RESULTS)))
     sys.exit(0 if passed == len(T.RESULTS) else 1)
