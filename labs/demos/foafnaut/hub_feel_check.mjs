@@ -99,11 +99,11 @@ try{
     const set=await open('page=settings.html&stats=1&layers=0',width,height);
     await set.until(f=>f.url===settingsURL,60000);await settle(set);
     let links=await linksOf(set);
-    let box=links?.find(l=>l[1]==='foafnaut:classic/off');
+    let box=links?.find(l=>l[1]==='foafnaut://classic/off');
     // The checkbox is below the text size controls: a finger brings it into the view.
     for(let i=0;box&&i<6&&box[3]+box[5]/2>height-60;i++){
       await set.drag(200,600,600-Math.min(450,Math.round(box[3]+box[5]/2-height/2)),8,16,200);await settle(set);
-      links=await linksOf(set);box=links?.find(l=>l[1]==='foafnaut:classic/off');
+      links=await linksOf(set);box=links?.find(l=>l[1]==='foafnaut://classic/off');
     }
     if(!box){console.log(`NOT RUN: ${run.name}: the folding chrome (this engine keeps the classic chrome)`);await set.close();return;}
     if(shots)await set.shot(path.join(shots,`${run.name}-settings-classic.png`));
@@ -111,7 +111,7 @@ try{
     const n0=await set.count();
     await set.until(async()=>true,500);await settle(set);
     links=await linksOf(set);
-    if(!links?.some(l=>l[1]==='foafnaut:classic/on'))fail(run.name,'the checkbox did not turn the classic UI off',JSON.stringify(links?.filter(l=>l[1].startsWith('foafnaut:'))));
+    if(!links?.some(l=>l[1]==='foafnaut://classic/on'))fail(run.name,'the checkbox did not turn the classic UI off',JSON.stringify(links?.filter(l=>l[1].startsWith('foafnaut:'))));
     if(shots)await set.shot(path.join(shots,`${run.name}-settings-folding.png`));
     void n0;await set.close();
     // The setting is kept (IndexedDB): a new window folds.

@@ -1094,9 +1094,10 @@ private def fade (t : Theme) (p : Nat) : Theme :=
   let m := fun c => mix c t.base p
   ⟨t.base,m t.light,m t.dark,m t.ink,m t.well,m t.wellInk,m t.back,m t.muted,m t.accent,m t.coin,m t.selected,m t.selectedInk,t.flat⟩
 
-/-- The site part of an address: the host of `scheme://host/...`; other addresses
-(`foafnaut:graph`) whole. -/
+/-- The site part of an address: the host of `scheme://host/...`; a page of the browser
+(`foafnaut://graph`, as `chrome://version`) and other addresses whole. -/
 def domainOf (address : String) : String :=
+  if (address.toList.take 9).map Char.toLower == WebRoute.foafnautPrefix then address else
   match address.splitOn "://" with
   | [_,rest] =>
     let host := (rest.splitOn "/").headD rest
@@ -1489,7 +1490,7 @@ inductive Go where
 
 /-- The FOAF graph is a page of the browser, so it goes into the session history of the
 tab it opens in, and back leaves it (issue 1268). The host draws this URL with the graph app. -/
-def graphURL : String := "foafnaut:graph"
+def graphURL : String := "foafnaut://graph"
 
 /-- Where the keyboard focus goes when a page commits in a tab (issue 1077), as Chrome,
 Firefox and Safari do it: to the page, so a game or a page with keyboard shortcuts takes keys
@@ -1523,10 +1524,11 @@ theorem focusOnCommit_typing (url : String) (newTab : Bool) :
 def command (name argument : String) : Go :=
   if name == "graph" && argument.isEmpty then .page graphURL else .command name argument
 
-/-- An href: a `foafnaut:` command, or a page. No host goes to the system (WebRoute). -/
+/-- An href: a `foafnaut://` command, or a page. No host goes to the system (WebRoute). -/
 def link (href : String) : Go :=
   if href.startsWith "foafnaut:" then
-    match ((href.drop 9).toString.splitOn "/") with
+    -- the canonical `foafnaut://NAME/ARGUMENT` and the older `foafnaut:NAME/ARGUMENT`
+    match ((String.ofList (WebRoute.pageRest (href.drop 9).toString.toList)).splitOn "/") with
     | [name,argument] => command name argument
     | [name] => command name ""
     | _ => .command "help" ""
@@ -1567,7 +1569,7 @@ def searchRoute (site : WebRoute.Site) (base search words : String) : WebRoute.R
   | none => .page "search" (WebRoute.searchPageURL words)
 
 /-- Where an address typed in the bar goes (WebRoute): a URL as a link would, a
-`:command` as `foafnaut:command/argument`, words by `searchRoute` with the search engine
+`:command` as `foafnaut://command/argument`, words by `searchRoute` with the search engine
 `search` chosen in Settings ("" for none), and `:open URL` to the system: the one typed
 command that asks for it. -/
 def routeAddress (site : WebRoute.Site) (base input : String) (search : String := "") : WebRoute.Route :=
@@ -1611,9 +1613,9 @@ def desktopPageName (url : String) : Option String :=
     ["search", "sparql", "wasm"].find? (fun page => url.startsWith (WebRoute.pageURL {} page) &&
       (WebRoute.pageArgument page url).isSome)
 
-#guard desktopPageName "foafnaut:about" == some "about"
-#guard desktopPageName "foafnaut:search/lean+browser" == some "search"
-#guard desktopPageName "foafnaut:source" == some "source"
+#guard desktopPageName "foafnaut://about" == some "about"
+#guard desktopPageName "foafnaut://search/lean+browser" == some "search"
+#guard desktopPageName "foafnaut://source" == some "source"
 #guard desktopPageName "https://example.test/foafnaut:settings" == none
 
 def desktopPageFields (url : String) : List (String × JSON.Json) :=
@@ -1634,8 +1636,8 @@ private def publishedDemoLink (source file : String) : String :=
 Relative file addresses grant no access from a built-in page. -/
 def desktopNewTabSource : String :=
   let source := include_str "pages/newtab.html"
-  let source := (source.replace "href=\"start.html\"" "href=\"foafnaut:start\"").replace
-    "href=\"newtab.html\"" "href=\"foafnaut:newtab\""
+  let source := (source.replace "href=\"start.html\"" "href=\"foafnaut://start\"").replace
+    "href=\"newtab.html\"" "href=\"foafnaut://newtab\""
   ["index.html", "particle-rex.html", "tone.html", "foafnaut-ident.html"].foldl publishedDemoLink source
 
 -- Each demo link of the new tab page goes to its published address; no relative demo link is left.
@@ -1654,7 +1656,7 @@ theorem desktopNewTab_replay :
 
 #print axioms desktopNewTab_replay
 
-#guard desktopPageName "foafnaut:sparql/q=ASK+%7B%7D" == some "sparql"
+#guard desktopPageName "foafnaut://sparql/q=ASK+%7B%7D" == some "sparql"
 #guard desktopPageName "https://example.test/foafnaut:sparql" == none
 
 /-- Reuse the bundled desktop and Hub start page. The browser Settings link
@@ -1662,7 +1664,7 @@ uses the native route. The two demo indexes use their published addresses. -/
 def desktopStartSource : String :=
   let source := include_str "pages/start.html"
   ["index.html", "stress.html"].foldl publishedDemoLink
-    (source.replace "href=\"settings.html\"" "href=\"foafnaut:settings\"")
+    (source.replace "href=\"settings.html\"" "href=\"foafnaut://settings\"")
 
 /-- The default window stays on the bundled route. An explicit launch address
 continues to be the Home destination for its window. -/
@@ -1679,15 +1681,15 @@ def desktopControlRoute (control : Option String) (home : String) : Option WebRo
   | _ => none
 
 theorem desktopSettingsRoute_local (home : String) :
-    desktopControlRoute (some "settings") home = some (.page "settings" "foafnaut:settings") ∧
-    desktopPageName "foafnaut:settings" = some "settings" := by
+    desktopControlRoute (some "settings") home = some (.page "settings" "foafnaut://settings") ∧
+    desktopPageName "foafnaut://settings" = some "settings" := by
   constructor
   · rfl
   · decide
 
 /-- The toolbar Console always resolves to the local Console page. -/
 theorem desktopConsoleRoute_local (home : String) :
-    desktopControlRoute (some "console") home = some (.page "console" "foafnaut:console") := rfl
+    desktopControlRoute (some "console") home = some (.page "console" "foafnaut://console") := rfl
 
 #print axioms desktopConsoleRoute_local
 
@@ -1731,18 +1733,18 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   let appearance := if profile then
     let links := choices.map fun (id,label) =>
       if id == theme then s!"<strong aria-current=\"true\">{label}</strong>"
-      else s!"<a href=\"foafnaut:theme/{id}\">{label}</a>"
+      else s!"<a href=\"foafnaut://theme/{id}\">{label}</a>"
     "<h2>Appearance</h2><p>" ++ " · ".intercalate links ++ "</p>"
     else ""
   let storage := if profile && storageRootForm then
     "<h2>Storage</h2><p>Built-in Guest</p>" ++
-    "<form method=\"get\" action=\"foafnaut:settings\">" ++
+    "<form method=\"get\" action=\"foafnaut://settings\">" ++
     "<label for=\"pod\">LWS storage root</label><input id=\"pod\" name=\"pod\" type=\"url\" maxlength=\"4096\"> " ++
     "<button type=\"submit\">Apply storage root</button></form>"
     else ""
   let browsingData := if profile then
-    "<h2>Browsing data</h2><p><a href=\"foafnaut:bookmarks\">Bookmarks</a> · " ++
-    "<a href=\"foafnaut:history\">Saved history</a></p>"
+    "<h2>Browsing data</h2><p><a href=\"foafnaut://bookmarks\">Bookmarks</a> · " ++
+    "<a href=\"foafnaut://history\">Saved history</a></p>"
     else ""
   "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Settings</title>" ++
   "<style>body{font:16px/1.5 sans-serif;margin:24px;color:#1c2938;background:white}" ++
@@ -1758,13 +1760,13 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   "<!--foafnaut:tor-note--><p>Tor is off in this build.</p>" ++ storage ++ browsingData ++
   searchChoices ++ encodingChoices ++ runtimeChoices ++ "</main></html>"
 
-#guard (desktopSettingsHTML {nativeRustls := true} true "next" []).contains "href=\"foafnaut:bookmarks\""
-#guard !(desktopSettingsHTML {nativeRustls := true} false "next" []).contains "href=\"foafnaut:history\""
+#guard (desktopSettingsHTML {nativeRustls := true} true "next" []).contains "href=\"foafnaut://bookmarks\""
+#guard !(desktopSettingsHTML {nativeRustls := true} false "next" []).contains "href=\"foafnaut://history\""
 
 #guard (desktopSettingsHTML {} true "dark" [("dark","Dark"),("light","Light")]).contains
   "<strong aria-current=\"true\">Dark</strong>"
 #guard (desktopSettingsHTML {} true "dark" [("dark","Dark"),("light","Light")]).contains
-  "href=\"foafnaut:theme/light\""
+  "href=\"foafnaut://theme/light\""
 
 /-- The answer of the older op `shellSubmit`: words are the browser's search page. -/
 def Go.json : Go → JSON.Json
@@ -1886,7 +1888,7 @@ theorem nativeSourceView_atLimit (active count : Nat) (url source : String)
 
 #guard (nativeSourceView 0 1 "https://example.test/" "<script>bad()</script>").any fun (change, html) =>
   change == .openTab 1 && (html.splitOn "&lt;script&gt;bad()&lt;/script&gt;").length == 2
-#guard desktopPageName "foafnaut:source" == some "source"
+#guard desktopPageName "foafnaut://source" == some "source"
 
 /-! ### The browser's own pages for words and for other programs
 
@@ -1908,7 +1910,7 @@ def ownPageStyle : String :=
 through the Wikimedia REST API, which allows it; the native browser reads it directly). -/
 def wikipediaURL (words : String) : String := "https://en.wikipedia.org/wiki/" ++ WebRoute.encodeTitle words
 
-/-- The page `foafnaut:search/WORDS`: what was typed, and the choices. `found` is (kind,
+/-- The page `foafnaut://search/WORDS`: what was typed, and the choices. `found` is (kind,
 url, title) from the browser's own data (`WebState.searchFound` and the open tabs);
 `stateOn` says whether history and bookmarks are kept in this window; `search` is the
 search engine chosen in Settings. Nothing on this page is fetched to show it; each link
@@ -1925,10 +1927,10 @@ def searchPage (words : String) (found : List (String × String × String)) (sta
   let engine := match WebRoute.searchTemplate search with
     | some template =>
       s!"<p><a class=\"go\" href=\"{htmlText (WebRoute.expandSearch template words)}\">Search with {htmlText (WebRoute.searchName search)}</a></p>" ++
-      "<p>The search engine you chose in <a href=\"foafnaut:settings\">Settings</a> gets the words when you press the button.</p>"
+      "<p>The search engine you chose in <a href=\"foafnaut://settings\">Settings</a> gets the words when you press the button.</p>"
     | none =>
       "<p>No search engine is chosen, so the words were sent to no one. " ++
-      "<a href=\"foafnaut:settings\">Choose a search engine in Settings</a>; until you do, words typed in the address bar open this page.</p>"
+      "<a href=\"foafnaut://settings\">Choose a search engine in Settings</a>; until you do, words typed in the address bar open this page.</p>"
   "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>" ++ shown ++ " (search)</title>" ++ ownPageStyle ++ "</head><body>" ++
   s!"<h1>You typed: {shown}</h1>" ++
   "<p>This page was made inside Foafnaut. The words have not left this browser.</p>" ++
@@ -1945,7 +1947,7 @@ def searchChoicesHTML (setting : String) : String :=
   let chosen := WebRoute.searchSetting setting
   let button := fun (id label : String) =>
     let cls := if id == chosen || (id == "none" && chosen.isEmpty) then " class=\"chosen\"" else ""
-    s!"<a{cls} href=\"foafnaut:search-engine/{id}\">{htmlText label}</a>"
+    s!"<a{cls} href=\"foafnaut://search-engine/{id}\">{htmlText label}</a>"
   s!"<h2 class=\"size\">Search engine: {htmlText (WebRoute.searchName chosen)}</h2>" ++
   "<p>Words typed in the address bar that are not an address go to no one until you choose a search engine here. " ++
   "Until then they open a page of this browser that looks in your open tabs, bookmarks and history, and offers Wikipedia. " ++
@@ -1982,7 +1984,7 @@ def outsidePage (url : String) (hub textnaut : Bool) : String :=
 #guard ((searchPage "a <b>" [] true "").splitOn "&lt;b&gt;").length == 3
 #guard ((searchPage "lean browser" [] true "").splitOn "duckduckgo").length == 1
 #guard ((searchPage "lean browser" [] true "").splitOn "https://en.wikipedia.org/wiki/lean_browser").length == 2
-#guard ((searchChoicesHTML "").splitOn "class=\"chosen\" href=\"foafnaut:search-engine/none\"").length == 2
+#guard ((searchChoicesHTML "").splitOn "class=\"chosen\" href=\"foafnaut://search-engine/none\"").length == 2
 #guard ((searchChoicesHTML "mojeek").splitOn "class=\"chosen\"").length == 2
 #guard ((outsidePage "mailto:a@example.org" false false).splitOn "Open in your mail app").length == 2
 
@@ -2329,30 +2331,30 @@ def Shell.editJson (s : Shell) : JSON.Json :=
 #guard submit "example.org" == .page "https://example.org"
 #guard submit "github.com/danbri" == .page "https://github.com/danbri"
 #guard submit "lean browser" == .search "lean browser"
-#guard (submit "lean browser").json.toString == "{\"go\":\"page\",\"url\":\"foafnaut:search/lean+browser\"}"
+#guard (submit "lean browser").json.toString == "{\"go\":\"page\",\"url\":\"foafnaut://search/lean+browser\"}"
 #guard submit ":zoom 150" == .command "zoom" "150"
 #guard submit ":source" == .command "source" ""
 #guard submit ":sparql SELECT ?s WHERE { ?s a <x:y> }" == .command "sparql" "q=SELECT+%3Fs+WHERE+%7B+%3Fs+a+%3Cx%3Ay%3E+%7D"
-#guard link "foafnaut:sparql/q=ASK+%7B%7D" == .command "sparql" "q=ASK+%7B%7D"
+#guard link "foafnaut://sparql/q=ASK+%7B%7D" == .command "sparql" "q=ASK+%7B%7D"
 #guard (sourcePage "Source" "file:///a.html" "<p>\n  x</p>").contains '&'
 #guard ((sourcePage "Source" "a" (String.ofList (List.replicate 8001 'x'))).splitOn "first 8000").length == 2
 #guard submit ":open https://x.org" == .system "https://x.org"
 #guard link "https://github.com/danbri/factoidal-core" == .page "https://github.com/danbri/factoidal-core"
-#guard link "foafnaut:theme/arcade" == .command "theme" "arcade"
+#guard link "foafnaut://theme/arcade" == .command "theme" "arcade"
 #guard link "status.html" == .page "status.html"
 -- The graph is a page: a link or `:graph` loads it in the tab and pushes it on the history.
-#guard link "foafnaut:graph" == .page graphURL && submit ":graph" == .page graphURL
-#guard link "foafnaut:settings" == .command "settings" ""
+#guard link "foafnaut://graph" == .page graphURL && submit ":graph" == .page graphURL
+#guard link "foafnaut://settings" == .command "settings" ""
 -- The address bar routes as a link does (WebRoute).
 private def hubSite : WebRoute.Site := {origin := "https://x.org",pages := "https://x.org/p/"}
 #guard routeAddress hubSite "https://x.org/p/index.html" ":graph" == .graph
-#guard routeAddress hubSite "https://x.org/p/index.html" "foafnaut:graph" == .graph
+#guard routeAddress hubSite "https://x.org/p/index.html" "foafnaut://graph" == .graph
 #guard routeAddress hubSite "https://x.org/p/index.html" ":settings" == .page "settings" "https://x.org/p/settings.html"
 #guard routeAddress hubSite "https://x.org/p/index.html" ":zoom 150" == .command "zoom" "150"
 #guard routeAddress hubSite "https://x.org/p/index.html" "x.org/p/a.html" == .navigate "https://x.org/p/a.html"
 -- Words: the browser's own search page, with no search engine chosen; the chosen one's address otherwise.
-#guard routeAddress hubSite "https://x.org/p/index.html" "lean browser" == .page "search" "foafnaut:search/lean+browser"
-#guard routeAddress hubSite "https://x.org/p/index.html" "lean browser" "none" == .page "search" "foafnaut:search/lean+browser"
+#guard routeAddress hubSite "https://x.org/p/index.html" "lean browser" == .page "search" "foafnaut://search/lean+browser"
+#guard routeAddress hubSite "https://x.org/p/index.html" "lean browser" "none" == .page "search" "foafnaut://search/lean+browser"
 #guard routeAddress hubSite "https://x.org/p/index.html" "lean browser" "mojeek" == .outside "https://www.mojeek.com/search?q=lean+browser"
 #guard routeAddress {} "file:///p/index.html" "lean browser" "mojeek" == .navigate "https://www.mojeek.com/search?q=lean+browser"
 #guard routeAddress {} "file:///p/index.html" "lean browser" "https://example.org/s?q=%s" == .navigate "https://example.org/s?q=lean+browser"
@@ -2436,7 +2438,7 @@ private def deep : Shell := (({} : Shell).edit "focus" "http://x.org/one/two").1
 #guard hit {collapse := 100} 400 10 5 == some "expand" && hit {collapse := 100} 400 10 (stripHeight {}) == none
 #guard reprStr (nodes {collapse := 0} 1000) == reprStr (nodes {} 1000)
 #guard reprStr (nodes {collapse := 40,address := "https://x.org/a"} 1000) != reprStr (nodes {address := "https://x.org/a"} 1000)
-#guard domainOf "https://danbri.github.io/factoidal/web/hub/" == "danbri.github.io" && domainOf "foafnaut:graph" == "foafnaut:graph"
+#guard domainOf "https://danbri.github.io/factoidal/web/hub/" == "danbri.github.io" && domainOf "foafnaut://graph" == "foafnaut://graph"
 #guard domainOf "http://u@x.org:8080?q#f" == "x.org:8080"
 #guard (Shell.ofJson (.object [("collapse",.number "250"),("collapsible",.bool true)])).collapse == 100
 -- A swipe's hint (WebGesture): kept from the host's shell, drawn only while it is not 0.

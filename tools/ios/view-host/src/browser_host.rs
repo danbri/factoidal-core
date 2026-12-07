@@ -402,7 +402,7 @@ mod tests {
                     if address.starts_with("http") {
                         json!({"route":"navigate","url":address})
                     } else {
-                        json!({"route":"page","name":"start","url":"foafnaut:start"})
+                        json!({"route":"page","name":"start","url":"foafnaut://start"})
                     }
                 }
                 "shellPendingNavigation" => match request["action"].as_str() {
@@ -412,7 +412,7 @@ mod tests {
                         "display":request["committed"]}),
                     _ => json!({"applied":true,"display":request["url"]}),
                 },
-                "nativeStartPage" => json!({"url":"foafnaut:start","source":"<p>Start</p>"}),
+                "nativeStartPage" => json!({"url":"foafnaut://start","source":"<p>Start</p>"}),
                 "nativeLinkHit" => Value::Null,
                 _ => json!({}),
             })
@@ -554,7 +554,7 @@ mod tests {
         let (mut view, mut page) = open(&log)?;
         log.borrow_mut().clear();
         let destination = Destination {
-            url: "foafnaut:start".to_owned(),
+            url: "foafnaut://start".to_owned(),
             page: Some("start".to_owned()),
             profile_edit: None,
             history: None,
@@ -569,9 +569,9 @@ mod tests {
         };
         assert_eq!(
             (url.as_str(), source.as_str()),
-            ("foafnaut:start", "<p>Start</p>")
+            ("foafnaut://start", "<p>Start</p>")
         );
-        assert_eq!(view.committed(), "foafnaut:start");
+        assert_eq!(view.committed(), "foafnaut://start");
         assert_eq!(
             ops(&log),
             vec![

@@ -3,7 +3,7 @@
 //
 // Lean decides everything (labs/demos/foafnaut/WebState.lean): the path and the JSON-LD
 // text of each resource, how two copies merge, what a sync sends each way, which origins
-// a sync may reach, and the pages foafnaut:bookmarks and foafnaut:history. This file only
+// a sync may reach, and the pages foafnaut://bookmarks and foafnaut://history. This file only
 // moves the texts Lean wrote between Lean and a store. It reads no resource.
 //
 // One code path for both hosts. A store is {base, where, get(path), put(plan), list()}:

@@ -71,6 +71,12 @@ def planOf (src url : String) : Option Plan :=
 #guard (planOf "<form action='foafnaut:sparql'><textarea name=q>ASK {}</textarea></form>" "file:///p.html") == none
 #guard (let d := L4Factoidal.DOM.parseHtmlDocument "<form action='foafnaut:sparql'><textarea name=q>ASK {}</textarea></form>"
   (plan d (formIn d) none "file:///p.html" .utf_8 "" ["foafnaut"]).map (·.url)) == some "foafnaut:sparql?q=ASK+%7B%7D"
+-- The canonical form of those pages, `foafnaut://NAME` (a URL with NAME as its host): the GET
+-- query goes after the name, and the browser routes it (WebRoute).
+#guard (let d := L4Factoidal.DOM.parseHtmlDocument "<form action='foafnaut://sparql'><textarea name=q>ASK {}</textarea></form>"
+  (plan d (formIn d) none "file:///p.html" .utf_8 "" ["foafnaut"]).map (·.url)) == some "foafnaut://sparql?q=ASK+%7B%7D"
+#guard (let d := L4Factoidal.DOM.parseHtmlDocument "<form action='foafnaut://settings'><input name=pod value='https://p.example/a b'></form>"
+  (plan d (formIn d) none "foafnaut://settings" .utf_8 "" ["foafnaut"]).map (·.url)) == some "foafnaut://settings?pod=https%3A%2F%2Fp.example%2Fa+b"
 #guard (let d := L4Factoidal.DOM.parseHtmlDocument "<form method=post action='foafnaut:sparql'><input name=q value=x></form>"
   plan d (formIn d) none "file:///p.html" .utf_8 "" ["foafnaut"]) == none
 

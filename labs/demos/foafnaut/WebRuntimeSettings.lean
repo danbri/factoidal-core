@@ -98,7 +98,7 @@ def audioChoicesHTML (enabled : Bool) : String :=
   let state := if enabled then "on" else "off"
   let action := if enabled then "off" else "on"
   "<h2>Sound before interaction</h2><p>Sound permission: " ++ state ++ "</p>" ++
-  "<p><a href=\"foafnaut:permit-audio/" ++ action ++ "\">" ++
+  "<p><a href=\"foafnaut://permit-audio/" ++ action ++ "\">" ++
   (if enabled then "Require a click or key before sound" else "Let pages start sound before I use them") ++
   "</a></p><p>Off by default: real-time sound waits until you click or type in the page. " ++
   "When permitted, any new page may start sound as it loads. Pages started after the change use it; " ++

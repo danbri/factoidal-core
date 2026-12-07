@@ -4163,7 +4163,7 @@ mod tests {
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let engine = Engine::open(Path::new(&library))?;
         let viewport = Viewport::unscaled([900, 360]);
-        let settings = "foafnaut:settings";
+        let settings = "foafnaut://settings";
         let blank = document::BLANK_URL;
         let new_tab = |url| {
             Tab::new(
@@ -4472,7 +4472,7 @@ mod tests {
             return Err("missing packaged source page".into());
         };
         let destination = navigation::Destination {
-            url: "foafnaut:source".to_owned(),
+            url: "foafnaut://source".to_owned(),
             page: Some("source".to_owned()),
             profile_edit: None,
             history: None,
@@ -4608,7 +4608,7 @@ mod tests {
         let Navigation::Page(mut loaded) = pollster::block_on(pending.load)? else {
             return Err("source tab unexpectedly attempted a download".into());
         };
-        assert_eq!(loaded.document.url, "foafnaut:source");
+        assert_eq!(loaded.document.url, "foafnaut://source");
         let viewer_browser = viewer
             .browser
             .as_mut()
@@ -5415,7 +5415,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|link| link[1] == "foafnaut:console")
+            .find(|link| link[1] == "foafnaut://console")
             .ok_or("partial page has no console link")?;
         let (x, y) = (
             link[2].as_f64().unwrap() as i32 + 2,
@@ -5666,7 +5666,7 @@ throw new Error('startup fixture');
         };
         assert_eq!(destination.url, "https://example.test/result");
         assert!(destination.post.is_some());
-        for target in ["foafnaut:settings", "file:///tmp/not-selected.html"] {
+        for target in ["foafnaut://settings", "file:///tmp/not-selected.html"] {
             assert!(
                 browser
                     .form_input(&mut page, URL, URL, form(target), true)?
@@ -5760,14 +5760,14 @@ throw new Error('startup fixture');
         assert!(source.contains("Built-in Guest"));
         let ask = |page: &mut Session<'_>, document, active| {
             page.call("", &json!({
-            "op":"shellRoute","document":document,"base":"foafnaut:settings","activated":active,
+            "op":"shellRoute","document":document,"base":"foafnaut://settings","activated":active,
             "storageRootForm":true,"active":0,"tabs":1,
-            "form":{"url":"foafnaut:settings?pod=https%3A%2F%2Fpod.example%2Fguest%2F","method":"get"}
+            "form":{"url":"foafnaut://settings?pod=https%3A%2F%2Fpod.example%2Fguest%2F","method":"get"}
         }), SIZE)
         };
         assert!(ask(&mut page, URL, true)?["preference"].is_null());
-        assert!(ask(&mut page, "foafnaut:settings", false)?["preference"].is_null());
-        let effect = ask(&mut page, "foafnaut:settings", true)?;
+        assert!(ask(&mut page, "foafnaut://settings", false)?["preference"].is_null());
+        let effect = ask(&mut page, "foafnaut://settings", true)?;
         assert_eq!(
             effect["preference"],
             json!({"action":"storageRoot","argument":"https://pod.example/guest/",
@@ -5794,12 +5794,12 @@ throw new Error('startup fixture');
             page.call(
                 "",
                 &json!({"op":"shellRoute","nativeProfile":true,"href":"FoAfNaUt:theme/classic",
-                       "base":"foafnaut:settings","document":document}),
+                       "base":"foafnaut://settings","document":document}),
                 [1, 1],
             )
         };
         assert!(settings_link(&mut page, URL)?["preference"].is_null());
-        let link = settings_link(&mut page, "foafnaut:settings")?;
+        let link = settings_link(&mut page, "foafnaut://settings")?;
         assert_eq!(link["preference"]["argument"], "classic");
         assert_eq!(link["preference"]["refreshSettings"], true);
         let mut request = accepted["preference"].clone();
@@ -5819,7 +5819,7 @@ throw new Error('startup fixture');
             &settings::Preferences::for_shell(resumed["shell"]["theme"].clone(), String::new()),
         )?;
         assert!(html.contains("<strong aria-current=\"true\">Dark</strong>"));
-        assert!(html.contains("href=\"foafnaut:theme/classic\""));
+        assert!(html.contains("href=\"foafnaut://theme/classic\""));
         let mut browser = navigation::Browser::open(&mut page, URL, Some(1))?;
         let document = Document::embedded(FIXTURE, URL);
         let viewport = Viewport::unscaled(SIZE);
@@ -5888,7 +5888,7 @@ throw new Error('startup fixture');
             .address_input(&mut page, url, url, &submit, &clipboard)?
             .and_then(|action| action.destination)
             .ok_or("search words did not route")?;
-        assert_eq!(destination.url, "foafnaut:search/steel+archive");
+        assert_eq!(destination.url, "foafnaut://search/steel+archive");
         assert_eq!(destination.page.as_deref(), Some("search"));
         let destination = search_context(
             destination,
@@ -5962,7 +5962,7 @@ throw new Error('startup fixture');
             )?
             .and_then(|outcome| outcome.destination)
             .expect("Settings release");
-        assert_eq!(destination.url, "foafnaut:settings");
+        assert_eq!(destination.url, "foafnaut://settings");
         assert_eq!(destination.page.as_deref(), Some("settings"));
 
         let menu_command = |code| Event {
@@ -6032,8 +6032,8 @@ throw new Error('startup fixture');
             let outcome = browser
                 .address_input(
                     &mut loaded.session,
-                    "foafnaut:settings",
-                    "foafnaut:settings",
+                    "foafnaut://settings",
+                    "foafnaut://settings",
                     &Event {
                         kind,
                         a: 104,
@@ -6049,7 +6049,7 @@ throw new Error('startup fixture');
         }
         let home = loaded.session.call(
             "",
-            &json!({"op":"shellRoute","address":":home","home":URL,"base":"foafnaut:settings"}),
+            &json!({"op":"shellRoute","address":":home","home":URL,"base":"foafnaut://settings"}),
             [1, 1],
         )?;
         assert_eq!(home["url"], URL);
@@ -6160,7 +6160,7 @@ throw new Error('startup fixture');
     {
         let engine = Engine::open(Path::new(&std::env::var("FOAFNAUT_TEST_ENGINE")?))?;
         let mut page = engine.session()?;
-        let document = Document::internal("<h1>Foafnaut</h1>".into(), "foafnaut:start".into());
+        let document = Document::internal("<h1>Foafnaut</h1>".into(), "foafnaut://start".into());
         let browser = navigation::Browser::open(&mut page, &document.url, Some(1))?;
         let mut render = |splash| {
             frame_with_shell(
@@ -6197,10 +6197,10 @@ throw new Error('startup fixture');
         let engine = Engine::open(Path::new(&std::env::var("FOAFNAUT_TEST_ENGINE")?))?;
         let mut page = engine.session()?;
         let start = start_page(&mut page)?;
-        assert_eq!(start.url, "foafnaut:start");
+        assert_eq!(start.url, "foafnaut://start");
         assert!(!start.remote);
         assert!(start.html.contains("<h1>Foafnaut</h1>"));
-        assert!(start.html.contains("href=\"foafnaut:settings\""));
+        assert!(start.html.contains("href=\"foafnaut://settings\""));
         assert!(start.html.contains("/pages/index.html\""));
         assert!(start.html.contains("/pages/stress.html\""));
         assert!(
@@ -6230,12 +6230,12 @@ throw new Error('startup fixture');
 
         let home = page.call(
             "",
-            &json!({"op":"shellRoute","address":":home","home":start.url,"base":"foafnaut:settings"}),
+            &json!({"op":"shellRoute","address":":home","home":start.url,"base":"foafnaut://settings"}),
             [1, 1],
         )?;
         assert_eq!(home["route"], "page");
         assert_eq!(home["name"], "start");
-        assert_eq!(home["url"], "foafnaut:start");
+        assert_eq!(home["url"], "foafnaut://start");
         Ok(())
     }
 
@@ -6246,7 +6246,7 @@ throw new Error('startup fixture');
         let mut page = engine.session()?;
         let new_tab = bundled_page(&mut page, "nativeNewTabPage")?;
         let mut browser = navigation::Browser::open(&mut page, &new_tab.url, Some(1))?;
-        let form = json!({"url":"foafnaut:sparql?q=ASK+%7B%7D","method":"get"});
+        let form = json!({"url":"foafnaut://sparql?q=ASK+%7B%7D","method":"get"});
         let Some(navigation::LinkAction::Navigate(destination)) =
             browser.form_input(&mut page, &new_tab.url, &new_tab.url, form, true)?
         else {
@@ -6287,12 +6287,12 @@ throw new Error('startup fixture');
         let plan = |page: &mut Session<'_>, url| {
             page.call("", &json!({"op":"nativeWasmPlan","url":url}), [1, 1])
         };
-        let addr = "foafnaut:wasm/hello-wasm.wasm#main";
+        let addr = "foafnaut://wasm/hello-wasm.wasm#main";
         assert_eq!(
             plan(&mut page, addr)?,
             json!({"module":"hello-wasm.wasm","export":"main"}),
         );
-        assert!(plan(&mut page, "foafnaut:wasm/../hello-wasm.wasm").is_err());
+        assert!(plan(&mut page, "foafnaut://wasm/../hello-wasm.wasm").is_err());
         assert!(plan(&mut page, "https://example.test/foafnaut:wasm").is_err());
         let demo = wasm_page(&mut page, addr)?;
         assert_eq!(demo.url, addr);
@@ -7183,9 +7183,9 @@ throw new Error('startup fixture');
         )?
         .expect("window still open");
         assert_eq!(active, 1);
-        assert_eq!(tabs[1].document.url, "foafnaut:newtab");
-        assert!(tabs[1].document.html.contains("href=\"foafnaut:settings\""));
-        assert!(tabs[1].document.html.contains("action=\"foafnaut:sparql\""));
+        assert_eq!(tabs[1].document.url, "foafnaut://newtab");
+        assert!(tabs[1].document.html.contains("href=\"foafnaut://settings\""));
+        assert!(tabs[1].document.html.contains("action=\"foafnaut://sparql\""));
         let shell = tabs[1].browser.as_ref().unwrap().shell().unwrap();
         assert_eq!(shell["focused"], true);
         assert_eq!(shell["canBack"], false);
@@ -7274,7 +7274,7 @@ throw new Error('startup fixture');
         )?
         .expect("window still open");
         assert_eq!(active, 0);
-        assert_eq!(tabs[0].document.url, "foafnaut:newtab");
+        assert_eq!(tabs[0].document.url, "foafnaut://newtab");
         assert!(tabs[1].pending.is_some());
         publish(&mut tabs, active)?;
         let close = send(&mut tabs[0], command(11))?.expect("close second tab command");

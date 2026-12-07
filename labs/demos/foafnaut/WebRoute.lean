@@ -47,18 +47,30 @@ hosts that go to the system: an earlier list (github.com, duckduckgo.com) sent t
 out of the browser without asking, and is gone (owner, 2026-11-16). -/
 def systemSchemes : List String := ["mailto","tel","sms"]
 
-/-- The pages of the browser itself, `foafnaut:NAME`, and whether a page takes an
-argument after a slash (`foafnaut:sparql/q=...`, `foafnaut:wasm/NAME.wasm#export`).
+/-- The canonical address of a page or command of the browser: `foafnaut://NAME[/ARGUMENT]`,
+as `chrome://version` (owner, 2026-12-06, verbatim: "A, but lets use foafnaut://"). One
+canonical address for each built-in page. The older form `foafnaut:NAME` and `about:foafnaut`
+are still read (`pageRest`, `routeAddress`) and route to the canonical address. -/
+def pageAddress (rest : String) : String := "foafnaut://" ++ rest
+
+/-- What follows `foafnaut:` in an address, without the `//` of the canonical form: the
+canonical `foafnaut://NAME` and the older `foafnaut:NAME` name the same page. -/
+def pageRest : List Char → List Char
+  | '/' :: '/' :: rest => rest
+  | rest => rest
+
+/-- The pages of the browser itself, `foafnaut://NAME`, and whether a page takes an
+argument after a slash (`foafnaut://sparql/q=...`, `foafnaut://wasm/NAME.wasm#export`).
 The graph page is `graphURL`: the graph app draws it. -/
 def builtinPages : List (String × Bool) :=
   [("bookmarks",false),("history",false),("settings",false),("wasm",true),("sparql",true),("console",true),("about",false),
    ("search",true),("accessibility",false),("start",false),("newtab",false)]
 
 /-- The FOAF graph is a page of the browser, drawn by the graph app (issue 1268). -/
-def graphURL : String := "foafnaut:graph"
+def graphURL : String := "foafnaut://graph"
 
 /-- Browser commands a `foafnaut:` link may name, with an argument after a slash
-(`foafnaut:theme/arcade`, `foafnaut:zoom/150`). -/
+(`foafnaut://theme/arcade`, `foafnaut://zoom/150`). -/
 def commands : List String :=
   ["back","forward","reload","new","close","home","source","theme","zoom",
    "bookmark","unbookmark","pod","sync","sparql-step","classic","liberal","encoding","search-engine",
@@ -254,7 +266,7 @@ def expandSearch (template words : String) : String :=
 
 /-- The browser's own page for words typed in the address bar, made by the browser from
 its own data: nothing is sent anywhere to show it. -/
-def searchPageURL (words : String) : String := "foafnaut:search/" ++ encodeQuery words
+def searchPageURL (words : String) : String := pageAddress ("search/" ++ encodeQuery words)
 
 #guard searchSetting "" == "" && searchSetting "none" == "" && searchSetting "mojeek" == "mojeek"
 #guard searchSetting "https://example.org/?q=%s" == "https://example.org/?q=%s"
@@ -262,7 +274,7 @@ def searchPageURL (words : String) : String := "foafnaut:search/" ++ encodeQuery
 #guard searchSetting "https://exa mple.org/?q=%s" == ""
 #guard searchTemplate "" == none && searchTemplate "none" == none
 #guard expandSearch "https://example.org/?q=%s&x=%s" "a b&c" == "https://example.org/?q=a+b%26c&x=a+b%26c"
-#guard searchPageURL "lean browser" == "foafnaut:search/lean+browser"
+#guard searchPageURL "lean browser" == "foafnaut://search/lean+browser"
 #guard decodeQuery (encodeQuery "lean browser é&%") == "lean browser é&%" && decodeQuery "a%zz+b%" == "a%zz b%" && decodeQuery "%%41%4" == "%A%4"
 #guard encodeTitle " Lean (prover) " == "Lean_%28prover%29"
 -- No engine is chosen by default: an empty setting has no template.
@@ -400,7 +412,7 @@ def readAbsolute (address : String) : Except String Target :=
   | some "http" => .web <$> readWeb false p
   | some "https" => .web <$> readWeb true p
   | some "file" => .file <$> readFile p
-  | some "foafnaut" => .ok (.foafnaut ((address.toList.dropWhile (· != ':')).drop 1))
+  | some "foafnaut" => .ok (.foafnaut (pageRest ((address.toList.dropWhile (· != ':')).drop 1)))
   | some scheme =>
     -- The system gets the address as a URL parser writes it; a refused one is shown as written.
     if systemSchemes.contains scheme then
@@ -415,10 +427,10 @@ def baseScheme (base : String) : Option String := schemeOf (clean base.toList)
 /-- What `href`, on the page at `base`, points at. -/
 def analyze (base href : String) : Except String Target :=
   let cs := clean href.toList
-  if foafnautPrefix.isPrefixOf cs then .ok (.foafnaut (cs.drop 9)) else
+  if foafnautPrefix.isPrefixOf cs then .ok (.foafnaut (pageRest (cs.drop 9))) else
   match schemeOf cs with
   | some scheme =>
-    if scheme == "foafnaut" then .ok (.foafnaut ((cs.dropWhile (· != ':')).drop 1))
+    if scheme == "foafnaut" then .ok (.foafnaut (pageRest ((cs.dropWhile (· != ':')).drop 1)))
     else if isSpecial scheme then
       -- `http:x` and `http:/x` mean other things to other parsers: a web address needs `//`.
       let prepared := slashes cs
@@ -436,9 +448,10 @@ def analyze (base href : String) : Except String Target :=
 
 /-- The address the tab shows for a built-in page. Settings is a page of the site. -/
 def pageURL (site : Site) (name : String) : String :=
-  if name == "settings" && !site.pages.isEmpty then resolveIri site.pages "settings.html" else "foafnaut:" ++ name
+  if name == "settings" && !site.pages.isEmpty then resolveIri site.pages "settings.html" else pageAddress name
 
-/-- What a `foafnaut:` address names, by what follows the colon. -/
+/-- What a `foafnaut://` address names, by what follows `foafnaut://` (or the colon of the
+older form). -/
 inductive Builtin where
   /-- A built-in page, with its argument. -/
   | page (name : String) (argument : Option String)
@@ -471,12 +484,12 @@ def nameAndArgument (rest : List Char) : List Char × List Char × List Char :=
 def builtin (rest : List Char) : Builtin :=
   let (name, after, argument) := nameAndArgument rest
   if name == "graph".toList then
-    if after.isEmpty then .graph else .refuse "foafnaut:graph takes no argument"
+    if after.isEmpty then .graph else .refuse "foafnaut://graph takes no argument"
   else match builtinPages.find? (·.1.toList == name) with
   | some (page,takes) =>
     if argument.isEmpty then .page page none
     else if takes then .page page (some (String.ofList argument))
-    else .refuse s!"foafnaut:{page} takes no argument"
+    else .refuse s!"foafnaut://{page} takes no argument"
   | none =>
     match commands.find? (·.toList == name) with
     | some command => .command command (String.ofList argument)
@@ -494,20 +507,20 @@ def pageArgument (name url : String) : Option String :=
 /-- The encoded search words in a browser-generated page URL. -/
 def searchArgument (url : String) : Option String := pageArgument "search" url
 
-#guard searchArgument "foafnaut:search/lean+browser" == some "lean+browser"
-#guard searchArgument "foafnaut:search?q=lean+browser" == some "lean+browser"
+#guard searchArgument "foafnaut://search/lean+browser" == some "lean+browser"
+#guard searchArgument "foafnaut://search?q=lean+browser" == some "lean+browser"
 #guard searchArgument "https://example.test/foafnaut:search/lean" == none
 
 def Builtin.route (site : Site) (url : String) : Builtin → Route
   | .page name none => .page name (pageURL site name)
-  | .page name (some argument) => .page name ("foafnaut:" ++ name ++ "/" ++ argument)
+  | .page name (some argument) => .page name (pageAddress (name ++ "/" ++ argument))
   | .graph => .graph
   | .command name argument => .command name argument
   | .refuse reason => .refuse url reason
 
 /-- A `foafnaut:` address, by what follows the colon. Never the system, never a load. -/
 def foafnautRoute (site : Site) (rest : List Char) : Route :=
-  (builtin rest).route site (String.ofList (foafnautPrefix ++ rest))
+  (builtin rest).route site (pageAddress (String.ofList rest))
 
 /-- Same origin as the site. -/
 def sameSite (site : Site) (w : Web) : Bool := !site.origin.isEmpty && w.origin == site.origin
@@ -524,7 +537,7 @@ def outsideOrPress (site : Site) (url : String) : Route :=
 def fromPage (site : Site) (base : String) : Route → Route
   | .command name argument =>
     if settingsOnly.contains name && base != pageURL site "settings" then
-      .refuse ("foafnaut:" ++ name ++ (if argument.isEmpty then "" else "/" ++ argument))
+      .refuse (pageAddress (name ++ (if argument.isEmpty then "" else "/" ++ argument)))
         (settingsOnlyReason name)
     else .command name argument
   | r => r
@@ -607,7 +620,9 @@ theorem routeFromDocument_same (site : Site) (base href : String) :
   | error _ => simp [routeFromDocument, route, h]
   | ok target => cases target <;> simp [routeFromDocument, route, decide, h]
 
-/-- `route`, with `about:foafnaut` (version and build) as the page `foafnaut:about`. -/
+/-- `route`, with `about:foafnaut` (version and build) as the page `foafnaut://about`. Other
+`about:` addresses keep their standard meaning (`about:blank`, `about:srcdoc`: HTML
+§7.4 and Fetch §4.2) and never name a page of the browser. -/
 def routeAddress (site : Site) (base href : String) : Route :=
   if clean href.toList == "about:foafnaut".toList then foafnautRoute site "about".toList
   else route site base href
@@ -693,15 +708,15 @@ theorem nativeFormDestination_post_page (name url : String) :
   (fun (_,c) => c == some (.openTab 1))
 #guard (nativeFormRoute {} "" "" "https://example.test/" "get" "_blank" false 0 1).isNone
 #guard (nativeFormRoute {} "" "" "https://example.test/" "get" "_blank" true 0 WebHistory.tabLimit).isNone
-#guard (storageRootForm {} "foafnaut:settings" "https://example.test/"
+#guard (storageRootForm {} "foafnaut://settings" "https://example.test/"
   "FOAFNAUT:settings?pod=https%3A%2F%2Fpod.example%2Fguest%2F" "get" "" true) ==
   some "https://pod.example/guest/"
-#guard (storageRootForm {} "foafnaut:settings" "" "foafnaut:settings?pod=" "get" "" true) == some ""
-#guard (storageRootForm {} "https://example.test/" "foafnaut:settings"
-  "foafnaut:settings?pod=guest" "get" "" true).isNone
-#guard (storageRootForm {} "foafnaut:settings" "" "foafnaut:settings?pod=x&pod=y" "get" "" true).isNone
+#guard (storageRootForm {} "foafnaut://settings" "" "foafnaut://settings?pod=" "get" "" true) == some ""
+#guard (storageRootForm {} "https://example.test/" "foafnaut://settings"
+  "foafnaut://settings?pod=guest" "get" "" true).isNone
+#guard (storageRootForm {} "foafnaut://settings" "" "foafnaut://settings?pod=x&pod=y" "get" "" true).isNone
 
-/-- A browser command or page typed as `:NAME ARGUMENT` routes as `foafnaut:NAME/ARGUMENT`. -/
+/-- A browser command or page typed as `:NAME ARGUMENT` routes as `foafnaut://NAME/ARGUMENT`. -/
 def commandRoute (site : Site) (name argument : String) : Route :=
   foafnautRoute site (name.toList ++ (if argument.isEmpty then [] else '/' :: argument.toList))
 
@@ -710,32 +725,32 @@ def commandRoute (site : Site) (name argument : String) : Route :=
 private def hub : Site := {origin := "https://danbri.github.io",pages := "https://danbri.github.io/factoidal-core/web/hub/foafnaut/pages/"}
 private def here : String := "https://danbri.github.io/factoidal-core/web/hub/foafnaut/pages/index.html"
 private def native : Site := {pages := "file:///lab/pages/",files := true}
-#guard route hub here "foafnaut:graph" == .graph
-#guard routeAddress native "file:///lab/pages/index.html" "about:foafnaut" == .page "about" "foafnaut:about"
-#guard routeAddress native "file:///lab/pages/index.html" "foafnaut:graph" == route native "file:///lab/pages/index.html" "foafnaut:graph"
+#guard route hub here "foafnaut://graph" == .graph
+#guard routeAddress native "file:///lab/pages/index.html" "about:foafnaut" == .page "about" "foafnaut://about"
+#guard routeAddress native "file:///lab/pages/index.html" "foafnaut://graph" == route native "file:///lab/pages/index.html" "foafnaut://graph"
 #guard route hub here "FOAFNAUT:graph" == .graph && route hub here " foafnaut:graph\n" == .graph
-#guard route hub here "foafnaut:settings" == .page "settings" "https://danbri.github.io/factoidal-core/web/hub/foafnaut/pages/settings.html"
-#guard routeFromDocument {} "foafnaut:settings" "https://example.com/" "foafnaut:permit-audio/on" ==
+#guard route hub here "foafnaut://settings" == .page "settings" "https://danbri.github.io/factoidal-core/web/hub/foafnaut/pages/settings.html"
+#guard routeFromDocument {} "foafnaut://settings" "https://example.com/" "foafnaut://permit-audio/on" ==
   .command "permit-audio" "on"
 #guard routeFromDocument {} "https://example.com/" "https://example.org/dir/" "next" ==
   .navigate "https://example.org/dir/next"
-#guard route hub here "foafnaut:sparql/q=ASK+%7B%7D" == .page "sparql" "foafnaut:sparql/q=ASK+%7B%7D"
-#guard route hub here "foafnaut:wasm" == .page "wasm" "foafnaut:wasm"
-#guard route hub here "foafnaut:console" == .page "console" "foafnaut:console"
-#guard route hub here "foafnaut:accessibility" == .page "accessibility" "foafnaut:accessibility"
-#guard route hub here "foafnaut:console/2" == .page "console" "foafnaut:console/2"
+#guard route hub here "foafnaut://sparql/q=ASK+%7B%7D" == .page "sparql" "foafnaut://sparql/q=ASK+%7B%7D"
+#guard route hub here "foafnaut://wasm" == .page "wasm" "foafnaut://wasm"
+#guard route hub here "foafnaut://console" == .page "console" "foafnaut://console"
+#guard route hub here "foafnaut://accessibility" == .page "accessibility" "foafnaut://accessibility"
+#guard route hub here "foafnaut://console/2" == .page "console" "foafnaut://console/2"
 -- A form's GET (the new tab page): the query is the page's argument; search takes field q.
-#guard route hub here "foafnaut:sparql?q=ASK+%7B%7D" == .page "sparql" "foafnaut:sparql/q=ASK+%7B%7D"
-#guard route hub here "foafnaut:search?q=lean+browser" == .page "search" "foafnaut:search/lean+browser"
-#guard route hub here "foafnaut:search?x=1&q=a" == .page "search" "foafnaut:search/a"
-#guard route hub here "foafnaut:search?q=" == .page "search" "foafnaut:search"
-#guard route hub here "foafnaut:settings?x=1" == .refuse "foafnaut:settings?x=1" "this browser has no such page"
-#guard route hub here "foafnaut:theme?x=dark" == .refuse "foafnaut:theme?x=dark" "this browser has no such page"
-#guard route hub here "foafnaut:search-engine?q=x" == .refuse "foafnaut:search-engine?q=x" "this browser has no such page"
-#guard route hub here "foafnaut:liberal/on" == .command "liberal" "on"
-#guard route hub here "foafnaut:theme/arcade" == .command "theme" "arcade"
-#guard route hub here "foafnaut:classic/off" == .command "classic" "off"
-#guard route hub here "foafnaut:nothing" == .refuse "foafnaut:nothing" "this browser has no such page"
+#guard route hub here "foafnaut://sparql?q=ASK+%7B%7D" == .page "sparql" "foafnaut://sparql/q=ASK+%7B%7D"
+#guard route hub here "foafnaut://search?q=lean+browser" == .page "search" "foafnaut://search/lean+browser"
+#guard route hub here "foafnaut://search?x=1&q=a" == .page "search" "foafnaut://search/a"
+#guard route hub here "foafnaut://search?q=" == .page "search" "foafnaut://search"
+#guard route hub here "foafnaut://settings?x=1" == .refuse "foafnaut://settings?x=1" "this browser has no such page"
+#guard route hub here "foafnaut://theme?x=dark" == .refuse "foafnaut://theme?x=dark" "this browser has no such page"
+#guard route hub here "foafnaut://search-engine?q=x" == .refuse "foafnaut://search-engine?q=x" "this browser has no such page"
+#guard route hub here "foafnaut://liberal/on" == .command "liberal" "on"
+#guard route hub here "foafnaut://theme/arcade" == .command "theme" "arcade"
+#guard route hub here "foafnaut://classic/off" == .command "classic" "off"
+#guard route hub here "foafnaut://nothing" == .refuse "foafnaut://nothing" "this browser has no such page"
 #guard route hub here "status.html" == .navigate "https://danbri.github.io/factoidal-core/web/hub/foafnaut/pages/status.html"
 #guard route hub here "../x/./y.html?a b#c d" == .navigate "https://danbri.github.io/factoidal-core/web/hub/foafnaut/x/y.html?a%20b#c%20d"
 #guard route hub here "HTTPS://DANBRI.github.io:443" == .navigate "https://danbri.github.io/"
@@ -749,20 +764,20 @@ private def native : Site := {pages := "file:///lab/pages/",files := true}
 #guard route {native with outside := "mailto:a@example.org"} "mailto:a@example.org" "mailto:a@example.org" == .system "mailto:a@example.org"
 #guard route native "https://example.org/" "tel:+44" == .outside "tel:+44"
 -- The search engine is chosen on Settings, or typed; a link elsewhere can not choose it.
-#guard route hub here "foafnaut:search-engine/mojeek" == .refuse "foafnaut:search-engine/mojeek" "only the Settings page, or the address bar, chooses a search engine"
-#guard route hub (pageURL hub "settings") "foafnaut:search-engine/mojeek" == .command "search-engine" "mojeek"
-#guard route native (pageURL native "settings") "foafnaut:search-engine/none" == .command "search-engine" "none"
+#guard route hub here "foafnaut://search-engine/mojeek" == .refuse "foafnaut://search-engine/mojeek" "only the Settings page, or the address bar, chooses a search engine"
+#guard route hub (pageURL hub "settings") "foafnaut://search-engine/mojeek" == .command "search-engine" "mojeek"
+#guard route native (pageURL native "settings") "foafnaut://search-engine/none" == .command "search-engine" "none"
 -- Sound before a page is used is permitted only from Settings, or typed.
-#guard route native here "foafnaut:permit-audio/on" == .refuse "foafnaut:permit-audio/on" "only the Settings page, or the address bar, lets pages make sound before they are used"
-#guard route native (pageURL native "settings") "foafnaut:permit-audio/on" == .command "permit-audio" "on"
+#guard route native here "foafnaut://permit-audio/on" == .refuse "foafnaut://permit-audio/on" "only the Settings page, or the address bar, lets pages make sound before they are used"
+#guard route native (pageURL native "settings") "foafnaut://permit-audio/on" == .command "permit-audio" "on"
 #guard commandRoute native "permit-audio" "off" == .command "permit-audio" "off"
 #guard commandRoute hub "search-engine" "mojeek" == .command "search-engine" "mojeek"
-#guard route hub here "foafnaut:search/lean+browser" == .page "search" "foafnaut:search/lean+browser"
+#guard route hub here "foafnaut://search/lean+browser" == .page "search" "foafnaut://search/lean+browser"
 #guard (route hub here "javascript:alert(1)").isSystem == false
 #guard route hub here "file:///etc/passwd" == .refuse "file:///etc/passwd" "a web page can not open local files"
 #guard route hub here "https://user@danbri.github.io/" == .refuse "https://user@danbri.github.io/" "addresses with a user name are not followed"
 #guard route hub here "http:x" == .refuse "http:x" "a web address needs // and a host"
-#guard route hub "foafnaut:sparql/x" "a.html" == .refuse "a.html" "a relative link needs a web page or a local file around it"
+#guard route hub "foafnaut://sparql/x" "a.html" == .refuse "a.html" "a relative link needs a web page or a local file around it"
 #guard route native "file:///lab/pages/index.html" "showcase.html" == .navigate "file:///lab/pages/showcase.html"
 #guard route native "https://example.org/" "https://example.org/b" == .navigate "https://example.org/b"
 #guard route native "https://example.org/" "file:///etc/hosts" == .refuse "file:///etc/hosts" "a web page can not open local files"
@@ -770,7 +785,22 @@ private def native : Site := {pages := "file:///lab/pages/",files := true}
 #guard route native "https://example.org/" "https://duckduckgo.com/" == .navigate "https://duckduckgo.com/"
 #guard route native "https://example.org/" "http://127.0.0.1:8080/x" == .navigate "http://127.0.0.1:8080/x"
 #guard route native "https://example.org/" "http://0x7f.1/" == .refuse "http://0x7f.1/" "numeric hosts other than a dotted quad are not opened"
-#guard commandRoute hub "zoom" "150" == .command "zoom" "150" && commandRoute hub "help" "" == route hub here "foafnaut:settings"
+#guard commandRoute hub "zoom" "150" == .command "zoom" "150" && commandRoute hub "help" "" == route hub here "foafnaut://settings"
+-- The older form `foafnaut:NAME` is still read, and routes to the canonical `foafnaut://NAME`.
+#guard route native here "foafnaut:about" == .page "about" "foafnaut://about"
+#guard route native here "foafnaut:search/hello" == .page "search" "foafnaut://search/hello"
+#guard route native here "foafnaut:settings" == .page "settings" (pageURL native "settings")
+#guard route {} "" "foafnaut:settings" == .page "settings" "foafnaut://settings"
+#guard route native here "Foafnaut://About" == .refuse "foafnaut://About" "this browser has no such page"
+#guard route native here "foafnaut:nothing" == .refuse "foafnaut://nothing" "this browser has no such page"
+#guard route native here "foafnaut:///about" == .refuse "foafnaut:///about" "this browser has no such page"
+#guard route hub here "foafnaut:graph" == .graph && route hub here "FOAFNAUT://graph" == .graph
+#guard (storageRootForm {} "foafnaut://settings" "" "foafnaut:settings?pod=x" "get" "" true) == some "x"
+#guard routeAddress native "" "about:foafnaut" == routeAddress native "" "foafnaut:about"
+-- `about:blank` and `about:srcdoc` keep their standard meaning: never a page of the browser.
+#guard (routeAddress native "" "about:blank" matches .refuse _ _)
+#guard (routeAddress native "" "about:srcdoc" matches .refuse _ _)
+#guard (routeAddress hub here "about:blank" matches .refuse _ _)
 
 /-! ### Theorems -/
 
@@ -837,15 +867,26 @@ private theorem prefix_self (rest : List Char) : foafnautPrefix.isPrefixOf (foaf
 
 private theorem foafnaut_toList : "foafnaut:".toList = foafnautPrefix := by decide
 
-/-- An href that starts with `foafnaut:` points at a page of the browser, by what follows. -/
+/-- An href that starts with `foafnaut:` points at a page of the browser, by what follows
+(without the `//` of the canonical form). -/
 theorem analyze_foafnaut (base rest : String) :
-    analyze base ("foafnaut:" ++ rest) = .ok (.foafnaut ((trimEnd rest.toList).filter (!isTabOrNewline ·))) := by
+    analyze base ("foafnaut:" ++ rest) = .ok (.foafnaut (pageRest ((trimEnd rest.toList).filter (!isTabOrNewline ·)))) := by
   have hl : ("foafnaut:" ++ rest).toList = foafnautPrefix ++ rest.toList := by
     rw [String.toList_append, foafnaut_toList]
   simp only [analyze, hl, clean_foafnaut, prefix_self, if_true]
   simp [foafnautPrefix]
 
-/-- No `foafnaut:` href is ever handed to the system. -/
+/-- The canonical form `foafnaut://NAME` names the same page as the older `foafnaut:NAME`. -/
+theorem analyze_canonical (base rest : String) :
+    analyze base (pageAddress rest) = .ok (.foafnaut ((trimEnd rest.toList).filter (!isTabOrNewline ·))) := by
+  have h : pageAddress rest = "foafnaut:" ++ ("//" ++ rest) := by
+    rw [← String.append_assoc]; rfl
+  have hs : "//".toList = ['/','/'] := by decide
+  rw [h, analyze_foafnaut, String.toList_append, hs,
+    trimEnd_append ['/','/'] rest.toList (by decide)]
+  simp [pageRest, isTabOrNewline]
+
+/-- No `foafnaut:` href (the canonical `foafnaut://` form included) is ever handed to the system. -/
 theorem foafnaut_never_system (site : Site) (base rest u : String) :
     route site base ("foafnaut:" ++ rest) ≠ .system u := by
   simp only [route, analyze_foafnaut]
@@ -1005,11 +1046,11 @@ theorem relative_resolves_against_base (base href : String)
 
 /-- Every built-in page name routes to its page, on every page and site. -/
 theorem builtin_resolves (site : Site) (base : String) :
-    ∀ p ∈ builtinPages, route site base ("foafnaut:" ++ p.1) = .page p.1 (pageURL site p.1) := by
+    ∀ p ∈ builtinPages, route site base (pageAddress p.1) = .page p.1 (pageURL site p.1) := by
   intro p hp
   simp only [builtinPages, List.mem_cons, List.not_mem_nil, or_false] at hp
   rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-    simp only [route, analyze_foafnaut, decide, foafnautRoute]
+    simp only [route, analyze_canonical, decide, foafnautRoute]
   · rw [show builtin ((trimEnd "bookmarks".toList).filter (!isTabOrNewline ·)) = .page "bookmarks" none by decide]; rfl
   · rw [show builtin ((trimEnd "history".toList).filter (!isTabOrNewline ·)) = .page "history" none by decide]; rfl
   · rw [show builtin ((trimEnd "settings".toList).filter (!isTabOrNewline ·)) = .page "settings" none by decide]; rfl
@@ -1022,10 +1063,10 @@ theorem builtin_resolves (site : Site) (base : String) :
   · rw [show builtin ((trimEnd "start".toList).filter (!isTabOrNewline ·)) = .page "start" none by decide]; rfl
   · rw [show builtin ((trimEnd "newtab".toList).filter (!isTabOrNewline ·)) = .page "newtab" none by decide]; rfl
 
-/-- `foafnaut:graph` runs the graph app. -/
+/-- `foafnaut://graph` runs the graph app. -/
 theorem graph_resolves (site : Site) (base : String) : route site base graphURL = .graph := by
-  have : graphURL = "foafnaut:" ++ "graph" := rfl
-  rw [this]; simp only [route, analyze_foafnaut, decide, foafnautRoute]
+  have : graphURL = pageAddress "graph" := rfl
+  rw [this]; simp only [route, analyze_canonical, decide, foafnautRoute]
   rw [show builtin ((trimEnd "graph".toList).filter (!isTabOrNewline ·)) = .graph by decide]; rfl
 
 /-! ### History
@@ -1091,7 +1132,7 @@ open WebHistory in
 returns to the built-in page. -/
 theorem history_roundtrip (site : Site) (base : String) (p : String × Bool) (hp : p ∈ builtinPages)
     (h : History) (prev : String) (hc : h.current = some prev) (hn : prev ≠ pageURL site p.1) :
-    ∃ u, (route site base ("foafnaut:" ++ p.1)).url? = some u ∧
+    ∃ u, (route site base (pageAddress p.1)).url? = some u ∧
       (apply backCommand (h.push u)).2 = some prev ∧
       (apply forwardCommand (apply backCommand (h.push u)).1).2 = some u := by
   refine ⟨pageURL site p.1, by rw [builtin_resolves site base p hp]; rfl, ?_⟩

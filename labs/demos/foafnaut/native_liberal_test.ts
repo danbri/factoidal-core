@@ -2,7 +2,7 @@
 // 2026-11-08-liberal-mode-and-console.md) through the host path of the native browser
 // (prepareHTML: Lean inspects, the host fetches, Lean lays out and draws), on the original
 // fixtures of fixtures/liberal/. For each fixture: strict mode refuses it, liberal mode draws
-// it with the System entries Lean gave and the note that links to foafnaut:console; on the
+// it with the System entries Lean gave and the note that links to foafnaut://console; on the
 // demo pages, which strict mode accepts, liberal mode draws the same frame with no entries.
 // Run on the Wasm engine and, when it is built, the native library. --allow-read --allow-ffi --allow-env.
 import {strict as assert} from "node:assert";
@@ -29,12 +29,12 @@ async function runs(engine:HTMLEngine){
     const system=consoleOf(doc).filter(e=>e.source==="System");
     for(const feature of c.features)assert(system.some(e=>e.feature===feature),`${c.name}: no System entry for ${feature}: ${JSON.stringify(system)}`);
     assert(system.every(e=>e.action&&e.message),`${c.name}: an entry without action or message`);
-    assert(frame.webRender.links.some(link=>link[1]==="foafnaut:console"),`${c.name}: no note linking to foafnaut:console`);
+    assert(frame.webRender.links.some(link=>link[1]==="foafnaut://console"),`${c.name}: no note linking to foafnaut://console`);
     // The console page: Lean writes it from the entries and draws it.
     const consolePage=engine.consolePage(consoleRequest(doc,0,[doc]));
     assert.match(consolePage.title,new RegExp(`Console \\(${system.length} System`));
     for(const feature of c.features)assert(consolePage.source.includes(feature),`${c.name}: console page lacks ${feature}`);
-    const shown=await prepareHTML(engine,"foafnaut:console",undefined,consolePage.source);
+    const shown=await prepareHTML(engine,"foafnaut://console",undefined,consolePage.source);
     assert(engine.compile(shown.source,800,600,shown.request(800,600).options).primitiveCount>20);
     out.push({name:c.name,features:system.map(e=>e.feature),primitives:frame.primitiveCount});
   }

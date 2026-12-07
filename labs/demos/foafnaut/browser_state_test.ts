@@ -171,13 +171,13 @@ Deno.test("The window's view: an engine without the state ops falls back to web-
     assert(await host.ready,"the state starts through web-state");
     assert(log.some(r=>r.type==="browser-state"&&r.via==="web-state"));
     host.visit("https://a.example/","Page A","");
-    host.visit("foafnaut:bookmarks","Bookmarks","");
-    assert.equal(await host.command("bookmark","demo, lws",{url:"https://a.example/",title:"Page A"}),"foafnaut:bookmarks");
-    const bookmarks=await host.page("foafnaut:bookmarks");
+    host.visit("foafnaut://bookmarks","Bookmarks","");
+    assert.equal(await host.command("bookmark","demo, lws",{url:"https://a.example/",title:"Page A"}),"foafnaut://bookmarks");
+    const bookmarks=await host.page("foafnaut://bookmarks");
     assert.match(bookmarks,/Page A/);assert.match(bookmarks,/demo, lws/);
-    const history=await host.page("foafnaut:history");
+    const history=await host.page("foafnaut://history");
     assert.match(history,/Page A/);
-    assert(!history.includes("foafnaut:bookmarks"),"foafnaut: pages are not history");
+    assert(!history.includes("foafnaut://bookmarks"),"foafnaut: pages are not history");
     await assert.rejects(host.command("sync","",{url:"",title:""}),/No pod is set/);
     await assert.rejects(host.command("pod","http://pod.example/",{url:"",title:""}),/https/);
     await host.command("pod","https://pod.example/",{url:"",title:""});

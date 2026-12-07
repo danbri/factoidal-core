@@ -54,7 +54,7 @@ def bottomCommand : Nat := 36
 def lineDownCommand : Nat := 37
 def lineUpCommand : Nat := 38
 def stopCommand : Nat := 39
-/-- The console tab (`foafnaut:console`): Option-Command-J, as Safari and Chrome on macOS;
+/-- The console tab (`foafnaut://console`): Option-Command-J, as Safari and Chrome on macOS;
 Control-Alt-J elsewhere (Control-Shift-J belongs to the host browser on the Hub). -/
 def consoleCommand : Nat := 40
 /-- About Foafnaut (the app menu): `about:foafnaut` in a new tab (issue 416). -/
@@ -365,9 +365,9 @@ private def three : History := ((({} : History).push "a").push "b").push "c"
 #guard ((List.range 150).foldl (fun h i => h.push (toString i)) ({} : History)).current == some "149"
 -- The graph page is an entry like any other: back from it loads the page before it,
 -- forward loads it again (issue 1268).
-private def toGraph : History := (({} : History).push "file:///pages/index.html").push "foafnaut:graph"
+private def toGraph : History := (({} : History).push "file:///pages/index.html").push "foafnaut://graph"
 #guard toGraph.canBack && (apply backCommand toGraph).2 == some "file:///pages/index.html"
-#guard (apply forwardCommand (apply backCommand toGraph).1).2 == some "foafnaut:graph"
+#guard (apply forwardCommand (apply backCommand toGraph).1).2 == some "foafnaut://graph"
 #guard keyCommand "mac" "command" "ArrowLeft" == some 6 && keyCommand "mac" "command" "]" == some 7
 #guard keyCommand "mac" "command" "x" == some cutCommand && keyCommand "mac" "shift+command" "z" == some redoCommand
 #guard keyCommand "other" "control" "p" == some printCommand && keyCommand "other" "control" "y" == some redoCommand

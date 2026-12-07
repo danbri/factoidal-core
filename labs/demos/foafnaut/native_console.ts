@@ -1,4 +1,4 @@
-// The console of a page (foafnaut:console). The host keeps the entries of each page it
+// The console of a page (foafnaut://console). The host keeps the entries of each page it
 // shows; Lean writes the console page from them (WebConsole.lean, op consolePage) and
 // draws it as any page. Entries: what the page's scripts wrote (logs and errors of the
 // script session), and System entries: Lean's diagnostics of liberal mode (WebAccept),

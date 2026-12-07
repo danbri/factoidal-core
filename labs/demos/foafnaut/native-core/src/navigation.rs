@@ -1141,7 +1141,7 @@ fn route<G, H: Host>(
 }
 
 fn console_route(answer: &Value) -> bool {
-    answer["route"] == "page" && answer["name"] == "console" && answer["url"] == "foafnaut:console"
+    answer["route"] == "page" && answer["name"] == "console" && answer["url"] == "foafnaut://console"
 }
 
 fn route_destination<G>(answer: &Value) -> Option<Destination<G>> {

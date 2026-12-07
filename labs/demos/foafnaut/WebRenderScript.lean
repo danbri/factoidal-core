@@ -255,7 +255,7 @@ def snapshotJSON (dom : DOM.Dom) : String := (snapshot dom).toString
 Which engine runs a page's classic scripts: BubblePopJS, the JavaScript engine written in
 Lean (`L4Factoidal.JS`, run by `WasmVM.Hosts.LeanJS`), QuickJS-NG in WasmVM
 (`WasmVM.Hosts.Page`), or none. The settings page links each choice
-(`foafnaut:scripts/bubblepop`, `/quickjs`, `/none`, a `scripts` command of `WebShell.link`);
+(`foafnaut://scripts/bubblepop`, `/quickjs`, `/none`, a `scripts` command of `WebShell.link`);
 the host keeps the value in its browser state (`WebState.Settings.scripts`) and asks Lean
 what it means (ops `scriptSetting`, `scriptPlan`, `scriptChoices`). VerifiedJS is not a
 choice: it cannot run the script fixtures (issue 1252). -/
@@ -280,7 +280,7 @@ theorem defaultEngine_eq (host : String) : defaultEngine host = "bubblepop" := r
 
 def engineName (setting : String) : String := ((engines.find? (·.1 == setting)).map (·.2)).getD setting
 
-/-- A setting from a link or a command (`foafnaut:scripts/bubblepop`, `:scripts none`). -/
+/-- A setting from a link or a command (`foafnaut://scripts/bubblepop`, `:scripts none`). -/
 def setting? (value : String) : Option String := WebRuntimeSettings.setting? value
 
 /-- What a page with `scripts` classic scripts does under `setting` on `host` (an empty
@@ -559,7 +559,7 @@ def choicesHTML (setting : String) (host : String := "native") : String :=
     -- not painted yet (https://github.com/danbri/factoidal-core/issues/369).
     let box := if e.1 == current then "<span class=\"box boxon\"></span>" else "<span class=\"box\"></span>"
     let note := if e.1 == defaultEngine host then " (default here)" else ""
-    s!"<p class=\"check\"><a href=\"foafnaut:scripts/{e.1}\">{box} {e.2}{note}</a></p>"
+    s!"<p class=\"check\"><a href=\"foafnaut://scripts/{e.1}\">{box} {e.2}{note}</a></p>"
   String.join (engines.map row)
 
 /-- A notice at the top of the body, as the page's first element. It is made after the

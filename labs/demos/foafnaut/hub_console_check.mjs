@@ -4,8 +4,8 @@
 // not published), and a local engine build (.build/web-render/engines, or --runtime DIR).
 //
 // 1. Strict mode (?strict=1, as every check) refuses the sample page.
-// 2. foafnaut:liberal/on (the Settings checkbox), then the sample page again: it is drawn, with
-//    the note that links to foafnaut:console.
+// 2. foafnaut://liberal/on (the Settings checkbox), then the sample page again: it is drawn, with
+//    the note that links to foafnaut://console.
 // 3. The console key (Option-Command-J on a Mac, Control-Alt-J elsewhere) opens the console tab,
 //    whose title counts its entries: at least one System entry.
 // 4. The note's link opens the console too.
@@ -82,32 +82,32 @@ try{
   if(!/Page refused/.test(st?.title??''))fail('strict mode did not refuse the sample page:',st?.title);
   else console.log(JSON.stringify({step:'strict',title:st.title}));
   // 2. Liberal: drawn, with the note.
-  await go('foafnaut:liberal/on');await sleep(500);
+  await go('foafnaut://liberal/on');await sleep(500);
   await go(base+'pages/index.html');await until(at(base+'pages/index.html'),20000);
   await go(sampleURL);
   st=await until(st=>at(sampleURL)(st)&&!/Page refused/.test(st.title)&&/Liberal mode sample/.test(st.title),30000);
   if(!/Liberal mode sample/.test(st?.title??''))fail('liberal mode did not draw the sample page:',st?.title);
-  const note=st?.frame?.links?.find(l=>l[1]==='foafnaut:console');
-  if(!note)fail('the page has no note that links to foafnaut:console');
+  const note=st?.frame?.links?.find(l=>l[1]==='foafnaut://console');
+  if(!note)fail('the page has no note that links to foafnaut://console');
   else console.log(JSON.stringify({step:'liberal',title:st.title,note:note.slice(2)}));
   // 3. The console key: a new tab with the console of the sample page.
   const mac=await evaluate(`/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent)`);
   await s('Page.bringToFront');
   for(const type of ['keyDown','keyUp'])await s('Input.dispatchKeyEvent',{type,key:'j',code:'KeyJ',windowsVirtualKeyCode:74,modifiers:mac?1|4:1|2});
-  st=await until(st=>at('foafnaut:console')(st)&&/Console/.test(st.title),20000);
+  st=await until(st=>at('foafnaut://console')(st)&&/Console/.test(st.title),20000);
   const system=Number(/\((\d+) System/.exec(st?.title??'')?.[1]??0);
-  if(!at('foafnaut:console')(st??{}))fail('the console key did not open foafnaut:console:',st?.frame?.url,st?.title);
+  if(!at('foafnaut://console')(st??{}))fail('the console key did not open foafnaut://console:',st?.frame?.url,st?.title);
   else if(system<1)fail('the console tab shows no System entry:',st.title);
   else console.log(JSON.stringify({step:'console key',title:st.title}));
   // 4. The note's link, in the sample page's tab.
   await go(sampleURL);
   st=await until(st=>at(sampleURL)(st)&&/Liberal mode sample/.test(st.title),30000);
-  const link=st?.frame?.links?.find(l=>l[1]==='foafnaut:console');
+  const link=st?.frame?.links?.find(l=>l[1]==='foafnaut://console');
   if(link){
     const [,,x,y,w,h]=link;
     for(const type of ['mouseMoved','mousePressed','mouseReleased'])await s('Input.dispatchMouseEvent',{type,x:Math.round(x+w/2),y:Math.round(y+h/2),button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});
-    st=await until(st=>at('foafnaut:console')(st),20000);
-    if(!at('foafnaut:console')(st??{})||!/[1-9]\d* System/.test(st.title))fail('the note did not open a console with a System entry:',st?.title);
+    st=await until(st=>at('foafnaut://console')(st),20000);
+    if(!at('foafnaut://console')(st??{})||!/[1-9]\d* System/.test(st.title))fail('the note did not open a console with a System entry:',st?.title);
     else console.log(JSON.stringify({step:'note link',title:st.title}));
   }
 }catch(error){fail(String(error?.stack??error));}

@@ -99,7 +99,7 @@ impl<'a> Console<'a> {
             if let Some(view) = &mut self.view {
                 view.document.html = source.to_owned().into();
             } else {
-                let mut document = Document::embedded("", "foafnaut:console");
+                let mut document = Document::embedded("", "foafnaut://console");
                 document.html = source.to_owned().into();
                 self.view = Some(View {
                     page: engine.session()?,

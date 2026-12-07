@@ -3,7 +3,7 @@ import WebSparql
 /-!
 # WebSparqlTests: the page's plan is the planners' own
 
-For each example query of `foafnaut:sparql`, `WebSparql.explain` must report what the engine's
+For each example query of `foafnaut://sparql`, `WebSparql.explain` must report what the engine's
 planners do, not a parallel account:
 
 - the first step of each basic graph pattern is the pattern `chooseBestTpBackend` picks with

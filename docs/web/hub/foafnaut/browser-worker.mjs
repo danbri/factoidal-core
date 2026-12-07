@@ -18,15 +18,15 @@ import {fetchOutside} from './copies.mjs';
 // The worker's console lines go through the log gate (log-gate.mjs): a flood is summarised and named.
 const logGate=gateConsole(console,{name:'foafnaut'});
 let browserState,stateReason='starting';
-const statePages=['foafnaut:bookmarks','foafnaut:history'];
+const statePages=['foafnaut://bookmarks','foafnaut://history'];
 // Liberal mode (WebAccept.lean, the Settings checkbox "Be liberal in what we accept"), the
 // default (owner, 2026-11-09): a page is prepared with liberal:true; the built-in engine skips
 // what it may skip and says so in the console. ?strict=1 (the checks) is strict, whatever the
 // saved setting says.
 let liberal=true,strictParam=false;
-// The console of each page (foafnaut:console, WebConsole.lean): what its scripts wrote, and
+// The console of each page (foafnaut://console, WebConsole.lean): what its scripts wrote, and
 // System entries: Lean's diagnostics, refusals and fetches that failed. Lean writes the page.
-const consoleURL='foafnaut:console',MAX_CONSOLE=1000;
+const consoleURL='foafnaut://console',MAX_CONSOLE=1000;
 function addEntries(page,list){
   if(!page)return;
   page.console??=[];page.consoleKeys??=new Set();
@@ -161,7 +161,7 @@ const shell=()=>({tabs:tabs.map((tab,i)=>{const page=i===active?doc:tab.doc;retu
   ...(folding()?{collapsible:true,collapse:foldPercent()}:{}),...(swipeHint?{swipe:swipeHint}:{}),...scriptMarker()});
 /** This engine draws a folding chrome: it answers shellInfo with the op chromeLayer. */
 // The text size of the settings page (WebSelection.textZoom, op textZoom): Lean answers the
-// zoom for foafnaut:zoom/up, /down, /reset and /PERCENT, and the text size the reader sees,
+// zoom for foafnaut://zoom/up, /down, /reset and /PERCENT, and the text size the reader sees,
 // on a screen of this pixel ratio (zoomUnit: device pixels for each CSS pixel, in percent).
 // An engine without the op (asked once) keeps the zoom of before: a number is the zoom, and
 // up, down and reset are window commands 1, 2 and 3 (Lean's zoom in, out and reset).
@@ -415,7 +415,7 @@ function settingsSource(source){
   }
   // Liberal mode: the checkbox, in the state of now. Lean draws it as the rest of the page.
   const liberalBox=`<span class="box">${liberal?'<span class="tick"></span>':''}</span>`;
-  source=source.replace('<!--foafnaut:liberal-->',`<p class="check"><a href="foafnaut:liberal/${liberal?'off':'on'}">${liberalBox} Be liberal in what we accept</a></p>`+
+  source=source.replace('<!--foafnaut:liberal-->',`<p class="check"><a href="foafnaut://liberal/${liberal?'off':'on'}">${liberalBox} Be liberal in what we accept</a></p>`+
     '<p>On (the default): a page with a feature this browser does not support is drawn without it (a module script, a stylesheet it did not load, a media condition or inline SVG it can not read), and the console (:console, or Control-Alt-J) lists what was skipped. Off: strict, such a page is refused.</p>');
   // Sound: the browser in this page has no audio output of its own (the Wasm build), so a page's
   // real-time AudioContext is refused here; the Foafnaut window has the switch of
@@ -424,7 +424,7 @@ function settingsSource(source){
   if(!source.includes(classicMark))return source;
   const box=`<span class="box">${classicUI?'<span class="tick"></span>':''}</span>`;
   const row=canFold()
-    ?`<p class="check"><a href="foafnaut:classic/${classicUI?'off':'on'}">${box} Classic browser UI</a></p>`+
+    ?`<p class="check"><a href="foafnaut://classic/${classicUI?'off':'on'}">${box} Classic browser UI</a></p>`+
       `<p>On: the whole chrome stays at the top. Off: scrolling down folds it away to the site's name at the very top, and scrolling up brings it back.</p>`
     :`<p class="check">${box} Classic browser UI</p><p>The engine this page loaded is older and always shows the whole chrome. The next engine release can fold it as you scroll.</p>`;
   source=source.replace(classicMark,row);
@@ -1065,12 +1065,12 @@ function scriptResize(){
   try{scriptTurn(doc,scriptCall('',{op:'scriptSession',action:'resize',session:script.session,width,height,zoomUnit:zoomUnit(),shell:shell()}));}
   catch(error){scriptFailed(doc,error,'resize');}
 }
-// foafnaut:wasm (issue 1244): WebAssembly run by WasmVM, the engine written in Lean, inside this
+// foafnaut://wasm (issue 1244): WebAssembly run by WasmVM, the engine written in Lean, inside this
 // Lean engine. The host browser's WebAssembly never runs the module: the page only fetches its
 // bytes (same origin, .wasm only) and Lean decodes, checks and runs them. Lean draws the page.
 // An engine from before these ops answers wasmInfo with "unknown document operation" (no new
 // export is called, issue 1274), and the page then says that it needs a newer engine.
-const wasmURL='foafnaut:wasm',maxWasmBytes=1048576;
+const wasmURL='foafnaut://wasm',maxWasmBytes=1048576;
 let engineWasm;
 function hasWasm(){
   if(engineWasm===undefined){try{engineWasm=call('',{op:'wasmInfo'}).engine==='WasmVM';}catch{engineWasm=false;}}
@@ -1097,10 +1097,10 @@ async function wasmPage(url){
   const answer=call('',{op:'wasmPage',...(argument?await wasmModule(argument):{})});
   return {url,title:answer.title,source:answer.source,sources:[{kind:'Generated page',url,source:answer.source}]};
 }
-// foafnaut:search/WORDS (WebShell.searchPage): words typed in the address bar with no search
+// foafnaut://search/WORDS (WebShell.searchPage): words typed in the address bar with no search
 // engine chosen. Lean writes it from the open tabs and the stored bookmarks and history (the
 // page's own IndexedDB or memory store); nothing is fetched to show it.
-const searchURL='foafnaut:search';
+const searchURL='foafnaut://search';
 async function searchPage(url){
   const resources=browserState?await browserState.resources().catch(()=>undefined):undefined;
   const open=tabs.map((tab,i)=>i===active?doc:tab.doc).filter(Boolean).map(page=>({url:page.url,title:page.title??''}));
@@ -1114,12 +1114,12 @@ async function statePage(url){
   const answer=await browserState.page(url.slice(9));
   return {url,title:answer.title,source:answer.source,sources:[{kind:'Generated page',url,source:answer.source}]};
 }
-// foafnaut:sparql (owner, 2026-11-08): the SPARQL planner drawn as live debug. Lean parses,
-// plans and runs the query and writes the page; the address after `foafnaut:sparql/` is
+// foafnaut://sparql (owner, 2026-11-08): the SPARQL planner drawn as live debug. Lean parses,
+// plans and runs the query and writes the page; the address after `foafnaut://sparql/` is
 // `q=QUERY&step=N`. An engine from before these ops answers sparqlInfo with "unknown document
 // operation" (no new export is called, issue 1274), and the page then says that it needs a
 // newer engine.
-const sparqlURL='foafnaut:sparql';
+const sparqlURL='foafnaut://sparql';
 let engineSparql;
 function hasSparql(){
   if(engineSparql===undefined){try{engineSparql=Array.isArray(call('',{op:'sparqlInfo'}).ops);}catch{engineSparql=false;}}
@@ -1156,7 +1156,7 @@ function visit(address){
   else if(route.route==='refuse')show(refusal(route.url,route.reason),false);
   else navigate(route.url,false);
 }
-// foafnaut:console: the console of a tab, as Lean writes it (op consolePage). `/N` is tab N; with
+// foafnaut://console: the console of a tab, as Lean writes it (op consolePage). `/N` is tab N; with
 // no number, the page shown when it was asked for, or the page that a console tab shows.
 let consoleFrom;
 function consolePage(url){
@@ -1171,9 +1171,9 @@ function consolePage(url){
   catch{return {...sparqlNeedsEngine(url),source:'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Needs a newer engine</title></head><body><h1>The console needs a newer engine</h1><p>The engine this page loaded does not have the console op.</p></body></html>'};}
   return {url,title:answer.title,source:answer.source,sources:[{kind:'Generated page',url,source:answer.source}],consoleSource:source};
 }
-// foafnaut:accessibility: the accessibility tree of the page shown, as a page the engine writes
+// foafnaut://accessibility: the accessibility tree of the page shown, as a page the engine writes
 // (HTML/AccessibleTree.lean viewPage), for a person who checks what a screen reader gets.
-const accessibilityURL='foafnaut:accessibility';
+const accessibilityURL='foafnaut://accessibility';
 function accessibilityPage(url){
   const answer=call(doc.source,{...renderOptions(scroll),op:'accessibilityTree',view:true,url:doc.url},width,height);
   return {url,title:'Accessibility tree',source:answer.source,sources:[{kind:'Generated page',url,source:answer.source}]};
@@ -1304,7 +1304,7 @@ function tick(){
 }
 // The FOAF graph is a page of the tab (issue 1268): it goes into the tab's history like any
 // page, so back leaves it and forward comes back to it (WebRoute.history_roundtrip).
-const graphURL='foafnaut:graph';
+const graphURL='foafnaut://graph';
 async function graphPage(){
   const {source:rdf}=await fetchText(pagesBase+'foaf-demo.ttl');
   const frame=call('',{op:'graphStart',rdf,width,height,shell:shell()});
@@ -1434,7 +1434,7 @@ function shellCommand(name,argument){
   else if(name==='graph')navigate(graphURL);
   else if(name==='theme'){theme=argument||(theme==='dark'||(theme==='next'&&systemDark)?'light':'dark');request();browserState?.settings({theme}).catch(()=>{});}
   else if(name==='classic'){
-    // The settings checkbox: foafnaut:classic/on, /off, or a toggle with no argument.
+    // The settings checkbox: foafnaut://classic/on, /off, or a toggle with no argument.
     classicUI=argument==='on'?true:argument==='off'?false:!classicUI;folded=0;
     browserState?.settings({classicUI}).catch(()=>{});
     if(doc?.url===settingsURL)navigate(settingsURL,false);else request();
@@ -1444,10 +1444,10 @@ function shellCommand(name,argument){
     // The page script engine: Lean checks the name; pages opened after it use it.
     try{scriptSetting=call('',{op:'scriptSetting',setting:argument}).setting;browserState?.settings({scripts:scriptSetting}).catch(()=>{});
       if(doc?.url===settingsURL)navigate(settingsURL,false);else request();}
-    catch(error){doc=refusal('foafnaut:scripts/'+argument,String(error.message??error));request();}
+    catch(error){doc=refusal('foafnaut://scripts/'+argument,String(error.message??error));request();}
   }
   else if(name==='liberal'){
-    // The settings checkbox: foafnaut:liberal/on, /off, or a toggle. Pages load in the new mode from now on.
+    // The settings checkbox: foafnaut://liberal/on, /off, or a toggle. Pages load in the new mode from now on.
     liberal=argument==='on'?true:argument==='off'?false:!liberal;
     browserState?.settings({liberal}).catch(()=>{});
     if(doc?.url===settingsURL)navigate(settingsURL,false);
@@ -1456,16 +1456,16 @@ function shellCommand(name,argument){
     // The default for pages that declare no encoding: Lean checks the value; pages opened after it use it.
     try{encodingSetting=call('',{op:'encodingSetting',setting:argument}).setting;browserState?.settings({encoding:encodingSetting}).catch(()=>{});
       if(doc?.url===settingsURL)navigate(settingsURL,false);else request();}
-    catch(error){doc=refusal('foafnaut:encoding/'+argument,String(error.message??error));request();}
+    catch(error){doc=refusal('foafnaut://encoding/'+argument,String(error.message??error));request();}
   }
   else if(name==='search-engine'){
     // Lean reads the choice (an engine of its list, an address with %s, or none). A link gives
     // this command only on the Settings page (WebRoute.settingsOnly); the bar may type it.
     try{searchSetting=call('',{op:'searchSetting',setting:argument}).setting;browserState?.settings({search:searchSetting}).catch(()=>{});
       if(doc?.url===settingsURL)navigate(settingsURL,false);else request();}
-    catch(error){doc=refusal('foafnaut:search-engine/'+argument,String(error.message??error));request();}
+    catch(error){doc=refusal('foafnaut://search-engine/'+argument,String(error.message??error));request();}
   }
-  else if(['bookmarks','history'].includes(name))navigate('foafnaut:'+name);
+  else if(['bookmarks','history'].includes(name))navigate('foafnaut://'+name);
   else if(['bookmark','unbookmark','pod','sync'].includes(name))stateCommand(name,argument);
   else if(name==='wasm')navigate(wasmURL+(argument?'/'+argument:''));
   else if(name==='sparql')navigate(sparqlURL+(argument?'/'+argument:''));
@@ -1481,8 +1481,8 @@ async function stateCommand(name,argument){
     else if(name==='unbookmark')await browserState.unbookmark(doc.url);
     else if(name==='pod'){await browserState.settings({remotePod:argument});return;}
     else throw Error('Sync with a pod runs in the native browser; the Hub keeps its state in this browser only.');
-    navigate('foafnaut:bookmarks');
-  }catch(error){doc=refusal('foafnaut:'+name,String(error.message??error));request();}
+    navigate('foafnaut://bookmarks');
+  }catch(error){doc=refusal('foafnaut://'+name,String(error.message??error));request();}
 }
 async function openState(){
   const stateCall=(op,request)=>call('',{...request,op});
@@ -1731,7 +1731,7 @@ async function start(data){
   // ?layers=0: one Lean frame for each scroll, as before the two-layer view.
   if(data.layers===false)layered=false;
   const gpuReady=gpuAdapter();
-  const wanted=pageURL(data.page)??(data.page==='sparql'?sparqlURL:undefined)??(data.page==='wasm'||/^wasm\/[a-z0-9-]+\.wasm(#[A-Za-z0-9_-]+)?$/.test(data.page??'')?'foafnaut:'+data.page:undefined);
+  const wanted=pageURL(data.page)??(data.page==='sparql'?sparqlURL:undefined)??(data.page==='wasm'||/^wasm\/[a-z0-9-]+\.wasm(#[A-Za-z0-9_-]+)?$/.test(data.page??'')?'foafnaut://'+data.page:undefined);
   // The page's fallback fonts start to come with the page, beside the engine.
   if(wanted?.startsWith('http'))fetchEarly(wanted,'text').then(page=>fontsWanted(page.source)).catch(()=>{});
   const [{default:createModule},transport]=await Promise.all(runtimeModules);

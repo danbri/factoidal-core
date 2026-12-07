@@ -1,4 +1,4 @@
-;; A WASI Preview 1 module for the page foafnaut:wasm (issue 1244): run by WasmVM, the
+;; A WASI Preview 1 module for the page foafnaut://wasm (issue 1244): run by WasmVM, the
 ;; WebAssembly engine written in Lean, with its deny-by-default WASI host (fd_write to
 ;; stdout is the only grant it uses). Address bar: :wasm hello-wasi.wasm#_start
 ;; Made with: wasm-tools parse hello-wasi.wat -o hello-wasi.wasm

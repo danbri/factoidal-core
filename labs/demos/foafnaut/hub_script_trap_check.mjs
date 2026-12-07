@@ -86,7 +86,7 @@ try{
   const mac=await evaluate(`/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent)`);
   await s('Page.bringToFront');
   for(const type of ['keyDown','keyUp'])await s('Input.dispatchKeyEvent',{type,key:'j',code:'KeyJ',windowsVirtualKeyCode:74,modifiers:mac?1|4:1|2});
-  st=await until(st=>at('foafnaut:console')(st)&&/Console/.test(st.title),20000);
+  st=await until(st=>at('foafnaut://console')(st)&&/Console/.test(st.title),20000);
   const system=Number(/\((\d+) System/.exec(st?.title??'')?.[1]??0);
   if(system<1)fail('the console tab shows no System entry:',st?.title);
   else console.log(JSON.stringify({step:'console',title:st.title}));

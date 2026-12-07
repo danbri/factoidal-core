@@ -177,7 +177,7 @@ th{{padding:6px 10px;background:#1d3557;color:white;font-size:13px}}td{{padding:
 td.name{{font-size:16px;color:#1d3557}}td.num{{color:#8a4fb8}}code{{color:#7a3e12}}
 .about{{margin-top:22px;padding:10px 14px;background:#e3e8ef;color:#5b6876;font-size:13px;line-height:19px}}.about p{{padding-top:4px}}</style></head>
   <body><main>
-   <p><a href="index.html">Demo index</a> · <a href="foafnaut:graph">Interactive FOAF graph</a></p>
+   <p><a href="index.html">Demo index</a> · <a href="foafnaut://graph">Interactive FOAF graph</a></p>
    <h1>FOAF to SVG through XSLT</h1>
    <p>{$n} invented people, who knows whom, and their interests.</p>
    <div class="panel">
@@ -265,7 +265,7 @@ td.name{{font-size:16px;color:#1d3557}}td.num{{color:#8a4fb8}}code{{color:#7a3e1
     <p>The RDF/XML file <code>foaf-people.xml</code>, drawn by its XSLT 4.0 stylesheet: people on a circle (<code>math:sin</code>, <code>math:cos</code>),
      each <code>foaf:knows</code> link as a curve, mutual links found and interests counted. XSLT 4 at work: chart points are records of a named
      <code>xsl:record-type</code>; also <code>fn {{ }}</code>, string templates and the <code>=&gt;</code> arrow. Names in Armenian come from a fallback font.</p>
-    <p>The stylesheet reads only this RDF/XML layout; the <a href="foafnaut:graph">interactive FOAF graph</a> reads Turtle with Factoidal's RDF stack.</p>
+    <p>The stylesheet reads only this RDF/XML layout; the <a href="foafnaut://graph">interactive FOAF graph</a> reads Turtle with Factoidal's RDF stack.</p>
    </div>
   </main></body></html>
  </xsl:template>

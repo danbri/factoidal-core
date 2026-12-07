@@ -763,7 +763,7 @@ private def sameSceneAsText (m : NativeFoafNaut.Model) : Bool :=
 #guard foafModels.length == 3
 #guard foafModels.all sameSceneAsText
 private def graphRequest (m : Option NativeFoafNaut.Model) : JSON.Json :=
-  .object ([("op",.string "render"),("url",.string "foafnaut:graph"),("checks",.bool false)] ++
+  .object ([("op",.string "render"),("url",.string "foafnaut://graph"),("checks",.bool false)] ++
     (match m with | some m => [("graphModel",.string m.encode)] | none => []))
 #guard foafModels.all fun m =>
   match WebGraph.page m.encode with
@@ -1015,7 +1015,7 @@ private def mediaPage := "<!doctype html><title>M</title><style media='screen or
 #guard renderText mediaPage [] == ""
 #guard mentions (renderText mediaPage [liberal,asks]) "\"diagnostics\"" == 1
 #guard mentions (renderText mediaPage [liberal]) "\"diagnostics\"" == 0
-#guard mentions (renderText mediaPage [liberal]) "foafnaut:console" ≥ 1
+#guard mentions (renderText mediaPage [liberal]) "foafnaut://console" ≥ 1
 #guard mentions (renderText mediaPage [liberal,asks]) "\"feature\":\"stylesheet media condition\"" ≥ 1
 private def plainPage := "<!doctype html><title>P</title><style media='(min-width: 100px)'>p{color:red}</style><p>Words <a href=x.html>link</a></p>"
 #guard renderText plainPage [] != ""
@@ -1084,7 +1084,7 @@ private def gridStyleOf (cols : String) : Array Rendering.CSS.Computed :=
 #guard (WebDocument.gridLimits (gridStyleOf "repeat(200000, 10px)")).map (fun h => (h.name,h.limit,h.wanted)) == [("maxTracks",100000,200000)]
 #guard (WebDocument.gridLimits (gridStyleOf "repeat(100000, 10px)")).isEmpty
 #guard (WebDocument.gridLimits (gridStyleOf "repeat(auto-fill, 10px)")).isEmpty
-#guard mentions (renderText deepPage [liberal]) "foafnaut:console" ≥ 1
+#guard mentions (renderText deepPage [liberal]) "foafnaut://console" ≥ 1
 -- Inline SVG the SVG reader refuses (here the attribute `filter`): strict refuses the page,
 -- liberal draws it without that svg.
 private def svgPage := "<!doctype html><title>S</title><p>Icon <svg width=\"16\" height=\"16\" viewBox=\"0 0 32 32\" filter=\"url(#f)\"><path d=\"M0 0h32v32H0z\"/></svg> here</p>"

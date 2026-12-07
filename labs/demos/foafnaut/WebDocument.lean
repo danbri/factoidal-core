@@ -1406,7 +1406,7 @@ theorem layoutInputs_unit (width rows percent : Nat) :
     layoutInputs width rows percent 100 = (width,rows,percent) := by
   simp [layoutInputs]
 
-/-- The text size of the settings page (`foafnaut:zoom/up`, `/down`, `/reset`, `/150`): from
+/-- The text size of the settings page (`foafnaut://zoom/up`, `/down`, `/reset`, `/150`): from
 `zoom` (absent or empty: no change), `textScalePercent` and `zoomUnit`, the zoom to use and
 the text size the reader sees, with the default, the range and the step as zooms on this
 screen. A `zoom` that is not a size is refused and changes nothing. -/
@@ -1776,7 +1776,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
             ("profileEdit", .object [("action", .string action), ("argument", .string argument)])]).toString
     return some (WebShell.routeJson route).toString
   -- Words typed in the address bar (owner, 2026-11-16: no default search engine). The page
-  -- `foafnaut:search/WORDS`, from the stored `resources` and the open `tabs` the host passes:
+  -- `foafnaut://search/WORDS`, from the stored `resources` and the open `tabs` the host passes:
   -- no request is made to show it.
   if op == "searchPage" then
     let argument := str request "argument" ((WebRoute.searchArgument (str request "url")).getD "")
@@ -3460,14 +3460,14 @@ def pruneDeep (dom : DOM.Dom) (limit : Nat) : DOM.Dom × Nat := Id.run do
   return (d,cut)
 
 /-- The note that liberal mode puts at the top of a page it drew with skips: a link to the
-console tab (`foafnaut:console`), drawn by this engine as page content. A document with no
+console tab (`foafnaut://console`), drawn by this engine as page content. A document with no
 `body` gets no note. -/
 def partialNote (dom : DOM.Dom) : DOM.Dom := Id.run do
   let some body := (dom.treeOrder 0).find? (fun id => DOM.Dom.isHtmlElement (dom.get id) "body") | return dom
   let doc := (dom.get body).doc
   let style := "display:block;margin:0;padding:6px 12px;background-color:#fff1b8;color:#4a3300;" ++
     "border:2px solid #b08a1e;font-size:14px;line-height:20px;text-decoration:none;text-align:left"
-  let attrs : Array DOM.Attr := #[{lname := "href", value := "foafnaut:console"},{lname := "style", value := style}]
+  let attrs : Array DOM.Attr := #[{lname := "href", value := "foafnaut://console"},{lname := "style", value := style}]
   let html := some DOM.htmlNS
   let link : DOM.Node := {type := .element, doc := doc, ns := html, lname := "a", attrs := attrs}
   let text : DOM.Node := {type := .text, doc := doc, data := "Partial page \u2014 see console"}

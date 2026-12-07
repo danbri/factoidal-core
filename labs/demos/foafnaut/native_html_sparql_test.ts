@@ -1,4 +1,4 @@
-// The SPARQL planner page foafnaut:sparql (WebSparql.lean; owner, 2026-11-08): the ops
+// The SPARQL planner page foafnaut://sparql (WebSparql.lean; owner, 2026-11-08): the ops
 // sparqlInfo, sparqlExplain and sparqlPage, and the page laid out and drawn by Lean with no
 // refusal, for each example query and for a step of the run. Run on the Wasm engine and, when
 // it is built, the native library; the two must give the same plans and rows.
@@ -33,7 +33,7 @@ async function runs(engine:HTMLEngine){
       assert(!page.source.includes('class="bad"'),`${example.name}: the page has an error`);
       if(step)assert.match(page.next,new RegExp(`step=${step+1}$`));
       // Lean lays the page out and draws it: a refusal throws here.
-      const doc=await prepareHTML(engine,"foafnaut:sparql/"+argument,undefined,page.source);
+      const doc=await prepareHTML(engine,"foafnaut://sparql/"+argument,undefined,page.source);
       const frame=engine.compile(page.source,900,2000,doc.request(900,2000).options);
       assert(frame.primitiveCount>100,`${example.name}: ${frame.primitiveCount} paint items`);
     }

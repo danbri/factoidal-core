@@ -23,7 +23,7 @@ for the Hub or native for the Mac app, holds the WasmVM interpreter and runs it.
   exception, with the instructions run and the time.
 - `wasmSpecSample`: a sample of the official core tests (`WebWasmSample`), and the
   legacy exception cases of `Tests.Proposals`; pass and fail counts.
-- `wasmPage`: the page `foafnaut:wasm`, as HTML that this engine then lays out: the
+- `wasmPage`: the page `foafnaut://wasm`, as HTML that this engine then lays out: the
   demo modules, their results, instruction counts and speed, the spec sample, and a
   given module when the request has one.
 
@@ -675,7 +675,7 @@ def specSampleJSON {M : Type → Type} [Monad M] [Machine M] (_ : Unit) : Except
   return (JSON.Json.object [("pass", num total.1), ("fail", num total.2.1), ("notRun", num total.2.2),
     ("files", .array (rows.map fun (n, t) => tallyJSON n t))]).toString
 
-/-! ## The page `foafnaut:wasm` -/
+/-! ## The page `foafnaut://wasm` -/
 
 def escape (value : String) : String :=
   String.join (value.toList.map fun c =>
@@ -760,7 +760,7 @@ def page {M : Type → Type} [Monad M] [Machine M] (request : JSON.Json) : M Str
   s!"<h2>Limits</h2><p>Module {maxModuleBytes / 1048576} MiB; fuel {defaultFuel} instructions by default, at most {maxFuel}; " ++
   s!"memory {pageLimit} pages ({pageLimit / 16} MiB); call depth {runLimits.maxDepth}; {maxHostCalls} host calls.</p>" ++
   (if request.field? "native" == some (.bool true) then
-    "<p class=\"dim\">Address bar: :wasm opens this page. <a href=\"foafnaut:wasm/hello-wasm.wasm#main\">Try the bundled Wasm sample</a> or <a href=\"foafnaut:wasm/hello-wasi.wasm#_start\">the bundled WASI sample</a>.</p>"
+    "<p class=\"dim\">Address bar: :wasm opens this page. <a href=\"foafnaut://wasm/hello-wasm.wasm#main\">Try the bundled Wasm sample</a> or <a href=\"foafnaut://wasm/hello-wasi.wasm#_start\">the bundled WASI sample</a>.</p>"
   else "<p class=\"dim\">Address bar: :wasm opens this page; :wasm NAME.wasm runs a module from the Foafnaut pages folder (same origin only).</p>") ++
   "</body></html>"
 
