@@ -1,5 +1,6 @@
 import WebRenderFontRequests
 import WebBundledFonts
+import WebSystemFonts
 import L4Factoidal.Epub
 import L4Factoidal.DOM.OfXml
 import L4Factoidal.DOM.Forms
@@ -2772,9 +2773,23 @@ holds it by SHA-256, apart from the fallback list: a web font draws only the tex
 /-- Most web fonts held at once; the oldest goes first. -/
 def maxWebFonts : Nat := 16
 
+/-- Read a font file that a host gives. A font named by a system token (`WebSystemFonts.nameOf`,
+https://github.com/danbri/factoidal-core/issues/1233) is first made into an sfnt when the host gave
+its tables (CoreText), read at the face index of the token, and checked by
+`FontPolicy.systemFormat` (sbix-only and variable CFF2 faces are refused); then it goes through
+the same reader and policy as every other font. -/
+def readHeldFont (bytes : ByteArray) (family sha256 : String) : Except String Rendering.SfntProfile.Font :=
+  match WebSystemFonts.bytesFor bytes sha256 with
+  | none => Rendering.SfntProfile.Font.read bytes family sha256
+  | some prepared => do
+    let (sfnt,face) ← prepared
+    let dir ← Rendering.FontPolicy.readDirectory sfnt face
+    let _ ← Rendering.FontPolicy.systemFormat dir
+    Rendering.SfntProfile.Font.read sfnt family sha256 face
+
 /-- Read a web font; the policy refuses it or the store holds it. -/
 private def loadWebFont (h : Holds) (bytes : ByteArray) (sha256 : String) : Holds × Except String String :=
-  match Rendering.SfntProfile.Font.read bytes "" sha256 with
+  match readHeldFont bytes "" sha256 with
   | .error e => (h, .error e)
   | .ok font =>
     let held := if h.webFonts.any (·.sha256 == font.sha256) then h.webFonts else
@@ -2787,7 +2802,7 @@ private def loadWebFont (h : Holds) (bytes : ByteArray) (sha256 : String) : Hold
 held. Layouts draw with it the text whose family list resolves to `serif`
 (`FontFaceRule.genericOf`). -/
 private def loadSerifFont (h : Holds) (bytes : ByteArray) (family sha256 : String) : Holds × Except String String :=
-  match Rendering.SfntProfile.Font.read bytes family sha256 with
+  match readHeldFont bytes family sha256 with
   | .error e => (h, .error e)
   | .ok font =>
     ({h with serif := #[font]}, .ok (JSON.Json.object [("serif",.string font.family),
@@ -2811,7 +2826,7 @@ def addressFontOf (font : Rendering.SfntProfile.Font) : WebShell.AddressFont := 
 held. Layouts draw with it the text whose family list resolves to `monospace`
 (`FontFaceRule.genericOf`). -/
 private def loadMonoFont (h : Holds) (bytes : ByteArray) (family sha256 : String) : Holds × Except String String :=
-  match Rendering.SfntProfile.Font.read bytes family sha256 with
+  match readHeldFont bytes family sha256 with
   | .error e => (h, .error e)
   | .ok font =>
     ({h with mono := #[font], addressFont := addressFontOf font}, .ok (JSON.Json.object [("mono",.string font.family),
@@ -3039,10 +3054,18 @@ def bundledFontRuns (dom : DOM.Dom) : Array String := Id.run do
       runs := runs.push node.data
   return runs
 
-private def bundledFontAnswer (requested : Array WebBundledFonts.Resource) : String :=
-  (JSON.Json.object [("fonts",.array (requested.toList.map fun resource =>
+/-- The `bundledFonts` answer: `fonts`, the pinned files, and `systemFonts`, the installed faces
+(`WebSystemFonts.plan`). A system face has `after`: the host loads it after that many items of
+`fonts` and before the next one. A generic face (mode 0, 3, 4) comes first; a script face comes
+after the `standard` items (`afterStandard`), so it is in the held fallback list before the
+bundled fallbacks and a mode 0 load does not remove it. -/
+private def bundledFontAnswer (requested : Array WebBundledFonts.Resource)
+    (system : Array WebSystemFonts.Choice := #[]) (afterStandard : Nat := 0) : String :=
+  (JSON.Json.object ([("fonts",.array (requested.toList.map fun resource =>
     JSON.Json.object [("path",.string resource.path),("family",.string resource.family),
-      ("sha256",.string resource.sha256),("mode",.number (toString resource.mode))]))]).toString
+      ("sha256",.string resource.sha256),("mode",.number (toString resource.mode))]))] ++
+    (if system.isEmpty then [] else [("systemFonts",.array (system.toList.map fun c =>
+      c.json (if c.mode == 1 then afterStandard else 0)))]))).toString
 
 /-- The layout of `dom` with a cascade already made for it (`made`, from
 `Generated.styled`): what `Layout.renderWithStyles` does after its own cascade. -/
@@ -3117,7 +3140,7 @@ with the same SHA-256 is not added twice); otherwise it replaces the list. Eithe
 way the word memo starts again, as words may now draw differently. -/
 private def loadFontBytes (h : Holds) (bytes : ByteArray) (family sha256 : String) (fallback : Bool) :
     Holds × Except String String :=
-  match Rendering.SfntProfile.Font.read bytes family sha256 with
+  match readHeldFont bytes family sha256 with
   | .error e => (h, .error e)
   | .ok font =>
     let fonts := match fallback,h.font with
@@ -6050,7 +6073,12 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       n.type == .element && n.ns == some DOM.svgNS && n.lname == "text"
     if op == "bundledFonts" && request.field? "fallbackOnly" == some (.bool true) then
       let held := ((← get).holds.font.map (fun h => h.fonts.toList.map (·.family))).getD []
-      return (bundledFontAnswer (WebBundledFonts.requests (bundledFontRuns dom) (svgText dom) held),#[])
+      let runs := bundledFontRuns dom
+      let system := match WebSystemFonts.inventory? Rendering.FontPolicy.Policy.standard request with
+        | some inv => WebSystemFonts.plan inv runs held false false false
+        | none => {}
+      return (bundledFontAnswer (WebBundledFonts.requests runs (svgText dom) (held ++ system.replaced))
+        system.choices,#[])
     if op != "bundledFonts" then
       discard <| classicScripts request (WebRenderScript.scriptRecords dom)
     let scale ← scalePercent request
@@ -6076,11 +6104,17 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       let (drawn,styles) ← Rendering.Generated.styled none (styleAttributesAbsolute dom url) rules textScale state
       let drawn := Rendering.Generated.flattenContents drawn styles
       let runs := bundledFontRuns drawn
-      let standard := WebBundledFonts.standardRequests
-        (holds.font.isNone && !runs.isEmpty)
-        (holds.serif.isEmpty && textWantsSerif held drawn styles)
-        (holds.mono.isEmpty && (shell.isSome || textWants .monospace held drawn styles)) []
-      return (bundledFontAnswer (standard ++ WebBundledFonts.requests runs (svgText drawn) held),#[])
+      let wantSans := holds.font.isNone && !runs.isEmpty
+      let wantSerif := holds.serif.isEmpty && textWantsSerif held drawn styles
+      let wantMono := holds.mono.isEmpty && (shell.isSome || textWants .monospace held drawn styles)
+      -- System fonts first, then the pinned set for what they do not give (WebSystemFonts).
+      let system := match WebSystemFonts.inventory? Rendering.FontPolicy.Policy.standard request with
+        | some inv => WebSystemFonts.plan inv runs held wantSans wantSerif wantMono
+        | none => {}
+      let standard := WebBundledFonts.standardRequests (wantSans && !system.sans)
+        (wantSerif && !system.serif) (wantMono && !system.mono) []
+      return (bundledFontAnswer (standard ++ WebBundledFonts.requests runs (svgText drawn) (held ++ system.replaced))
+        system.choices standard.size,#[])
     if op == "droppedCSS" then
       return ((JSON.Json.object [("dropped",.array ((Rendering.CSS.droppedDeclarations dom rules).toList.map .string))]).toString,#[])
     -- The `@font-face` faces that the rendered text uses (CSS Fonts 4 §4.8), with the

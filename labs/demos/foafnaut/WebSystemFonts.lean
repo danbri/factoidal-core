@@ -249,9 +249,11 @@ def plan (inv : Inventory) (runs : Array String) (held : List String)
     p := { p with choices := p.choices.push c }
   return p
 
-def Choice.json (c : Choice) : JSON.Json :=
+/-- The answer item; `after` is the load position (`WebDocument.bundledFontAnswer`). -/
+def Choice.json (c : Choice) (after : Nat := 0) : JSON.Json :=
   .object [("id", .string c.id), ("family", .string c.family), ("name", .string c.name),
-    ("mode", .number (toString c.mode)), ("reason", .string c.reason)]
+    ("mode", .number (toString c.mode)), ("reason", .string c.reason),
+    ("after", .number (toString after))]
 
 /-! ## Bytes -/
 
