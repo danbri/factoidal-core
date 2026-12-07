@@ -13,7 +13,9 @@
 // Variant: {name,width,height,scale,text} with width and height in CSS px. The engine is asked as
 // a window of width*scale x height*scale device px with zoomUnit = scale*100 and
 // textScalePercent = text*scale (WebDocument.lean, "Device pixels": text zoom is device px of
-// text for each CSS px). The picture is the first screen, device px.
+// text for each CSS px). The picture is the first screen, device px. A mobile variant sends
+// viewportMeta:true: the page is laid out at the width of its viewport meta element (980 CSS px
+// with none), as Mobile Safari does (WebDocument.viewportRequest).
 import {loadHTML,nativeBackends,unpackAnswer} from "../../labs/demos/foafnaut/native_html_engine.ts";
 import {inputURL,loadFontFile,prepareHTML,readSource,setFontHost,setScriptHost,setImagesAfterFirstFrame} from "../../labs/demos/foafnaut/native_html_document.ts";
 import {fallbackFontHost,loadFallbackFonts} from "../../labs/demos/foafnaut/native_html_fonts.ts";
@@ -26,7 +28,7 @@ import {fetchedAnswer} from "../../docs/web/hub/foafnaut/page-load.mjs";
 const args=Deno.args,opt=(n:string,d="")=>{const i=args.indexOf(n);return i<0?d:args[i+1];};
 const library=opt("--native-engine"),pageId=opt("--page"),pageURL=opt("--url"),outDir=opt("--out");
 if(!library||!pageId||!pageURL||!outDir){console.error("--native-engine LIB --page ID --url URL --variants JSON --out DIR");Deno.exit(2);}
-type Variant={name:string;width:number;height:number;scale:number;text?:number};
+type Variant={name:string;width:number;height:number;scale:number;text?:number;mobile?:boolean};
 const variants=JSON.parse(opt("--variants","[]")) as Variant[];
 const advanceSteps=Number(opt("--steps","3000"));
 const fontFile=decodeURIComponent(new URL("../../third_party/fonts/noto-sans/NotoSans-Regular.ttf",import.meta.url).pathname);
@@ -51,7 +53,7 @@ const fallbacks=fallbackFontHost(fonts=>loadFallbackFonts(engine,fonts),source=>
 setFontHost(async(source:string)=>{await fallbacks.page(source);});
 setImagesAfterFirstFrame(false);
 const faces={serif:false,mono:false};
-let win={width:390,height:844,unit:100,text:100};
+let win={width:390,height:844,unit:100,text:100,mobile:false};
 const call=(source:string,request:Record<string,unknown>)=>engine.scriptSession(source,request) as unknown as Turn;
 const synced=async(turn:Turn):Promise<Turn>=>{
   for(let i=0;turn.netSync&&i<4096;i++)turn=call("",{action:"syncAnswer",session:turn.session,answer:await netAnswer(turn.netSync as never)});
@@ -61,7 +63,7 @@ const synced=async(turn:Turn):Promise<Turn>=>{
 // are no boxes: they come from a page script).
 const noScripts=args.includes("--no-scripts");
 if(!noScripts)setScriptHost({start:async(source,url,resources,encoding,mode={})=>synced(call(source,{action:"start",url,resources,
-  width:win.width,height:win.height,zoomUnit:win.unit,layout:{url,textScalePercent:win.text,zoomUnit:win.unit,...mode},engine:"bubblepop",
+  width:win.width,height:win.height,zoomUnit:win.unit,layout:{url,textScalePercent:win.text,zoomUnit:win.unit,...(win.mobile?{viewportMeta:true}:{}),...mode},engine:"bubblepop",
   ...(encoding?{encoding}:{}),network:true}))});
 
 function withBoxes(source:string):string {
@@ -72,7 +74,7 @@ function withBoxes(source:string):string {
 async function draw(v:Variant) {
   const unit=Math.round(v.scale*100),text=Math.round((v.text??100)*v.scale);
   const W=Math.round(v.width*v.scale),H=Math.round(v.height*v.scale);
-  win={width:W,height:H,unit,text};
+  win={width:W,height:H,unit,text,mobile:!!v.mobile};
   const decode=(b:Uint8Array,c:string)=>(engine as {decodeDocument?:(b:Uint8Array,c:string)=>{encoding:string;source:string}|undefined}).decodeDocument?.(b,c);
   const read=await readSource(inputURL(pageURL,!/^(https?|file):/.test(pageURL)),undefined,decode);
   const page=await prepareHTML(engine,read.url,undefined,withBoxes(read.source),{liberal:true});
@@ -100,7 +102,7 @@ async function draw(v:Variant) {
     for(let i=0;i<2;i++)await take(await synced(call("",{action:"advance",session:script.session,ms:16})));
   }
   const {source,options}=page.request(W,H,{textScalePercent:text,zoomUnit:unit});
-  const request=JSON.stringify({...options,op:"render",checks:false,cpu:true,partialNote:false});
+  const request=JSON.stringify({...options,...(v.mobile?{viewportMeta:true}:{}),op:"render",checks:false,cpu:true,partialNote:false});
   let buffer=bytesBackend(source,request,W,H);
   const wants=unpackAnswer(buffer).head as {wantsSerif?:unknown;wantsMono?:unknown};
   let again=false;

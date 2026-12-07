@@ -44,7 +44,10 @@ CLASSES = {
 
 
 def drawn(e):
-    return e is not None and e.get("w", 0) > 0 and e.get("h", 0) > 0 and e.get("visibility") not in ("hidden", "collapse")
+    """Drawn: a box above 0x0, visibility not hidden, and not content of a closed <details>
+    (boxes.js closedDetails: Chromium lays such content out for a script that asks)."""
+    return (e is not None and e.get("w", 0) > 0 and e.get("h", 0) > 0 and e.get("visibility") not in ("hidden", "collapse")
+            and not e.get("closedDetails"))
 
 
 def classify(r, o, tol):
@@ -271,7 +274,7 @@ def run(a):
                 b = json.load(open(bp))
                 if b.get("viewport") and b.get("scale"):
                     vs.append({"name": name, "width": b["viewport"]["width"], "height": b["viewport"]["height"],
-                               "scale": b["scale"], "text": b.get("text", 100)})
+                               "scale": b["scale"], "text": b.get("text", 100), "mobile": True})
         if not vs:
             continue
         env = dict(os.environ)
