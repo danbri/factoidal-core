@@ -1,0 +1,84 @@
+namespace EthereumConsensus.BLS
+
+-- Development-only checks on the actual private projective arithmetic.
+private def tracePointOK (a : Projective) : Bool :=
+  decide (a.x < modulus) && decide (a.y < modulus) &&
+  decide (a.z < modulus) &&
+  (if a.z = 0 then a.x == 0 && a.y == 1
+   else Nat.gcd a.z modulus == 1 &&
+     sq a.y == addF (mulF (sq a.x) a.x)
+       (mulF 4 (mulF (sq a.z) (sq (sq a.z)))))
+
+private def traceDoubleGuard (a : Projective) : Bool :=
+  if a.z = 0 ∨ a.y = 0 then true
+  else Nat.gcd a.y modulus == 1
+
+private def traceMixedGuard (a : Projective) (q : AffinePoint) : Bool :=
+  if a.z = 0 then true
+  else
+    let zz := sq a.z
+    let u := mulF q.x zz
+    let s := mulF q.y (mulF zz a.z)
+    let h := subF u a.x
+    let t := subF s a.y
+    if h = 0 then
+      if t = 0 then traceDoubleGuard a
+      else Nat.gcd t modulus == 1 && addF s a.y == 0
+    else Nat.gcd h modulus == 1
+
+private def traceStep (q : AffinePoint) (n : Nat) (a : Projective) : Projective :=
+  let d := double a
+  if (order / 2^n) % 2 = 1 then addMixed d q else d
+
+private def traceGuard (q : AffinePoint) (n : Nat) (a : Projective) : Bool :=
+  let d := double a
+  tracePointOK a && traceDoubleGuard a && tracePointOK d &&
+  (if (order / 2^n) % 2 = 1 then
+     traceMixedGuard d q && tracePointOK (addMixed d q)
+   else true)
+
+private def traceAudit (q : AffinePoint) : Nat → Projective → Bool
+  | 0, a => tracePointOK a && a.z == 0
+  | n+1, a => traceGuard q n a && traceAudit q n (traceStep q n a)
+
+private def traceGenerator : AffinePoint :=
+  ⟨0x17f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb,
+   0x08b3f481e3aaa0f1a09e30ed741d8ae4fcf5e095d5d00af600db18cb2c04b3edd03cc744a2888ae40caa232946c5e7e1⟩
+
+/-- Kind: executable linkage. Says: an accepted development trace entails
+the actual runtime loop returns projective Z zero. Does not say: the guard
+implies reduction to a group over a prime divisor, or that every key passes. -/
+theorem g1_order_cert_trace_refines (q : AffinePoint) (fuel : Nat) (a : Projective)
+    (h : traceAudit q fuel a = true) : (orderLoop q fuel a).z = 0 := by
+  induction fuel generalizing a with
+  | zero =>
+    simp only [traceAudit, Bool.and_eq_true, beq_iff_eq] at h
+    simpa only [orderLoop] using h.2
+  | succ n ih =>
+    simp only [traceAudit, Bool.and_eq_true] at h
+    simpa only [orderLoop, traceStep] using ih (traceStep q n a) h.2
+
+/-- Kind: closed arithmetic. Says: the concrete generator is canonical,
+non-infinity and satisfies the curve equation, 2 and 3 are units, and the
+actual order loop passes the development trace checks at each step.
+Does not say: these checks prove the field or group laws. -/
+set_option maxRecDepth 8192 in
+set_option maxHeartbeats 12000000 in
+theorem g1_order_cert_trace_generator :
+    tracePointOK (lift traceGenerator) = true ∧
+    Nat.gcd 6 modulus = 1 ∧
+    traceAudit traceGenerator 255 infinity = true := by decide
+
+/-- Kind: executable linkage. Says: the concrete admitted generator's
+actual subgroup check is true. Does not say: subgroup-check soundness
+or completeness for arbitrary points. -/
+theorem g1_order_cert_trace_subgroup :
+    subgroupCheck traceGenerator = true := by
+  have h := g1_order_cert_trace_refines traceGenerator 255 infinity
+    g1_order_cert_trace_generator.2.2
+  simp only [subgroupCheck, h, beq_self_eq_true]
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_trace_refines
+#print axioms EthereumConsensus.BLS.g1_order_cert_trace_generator
+#print axioms EthereumConsensus.BLS.g1_order_cert_trace_subgroup
+end EthereumConsensus.BLS
