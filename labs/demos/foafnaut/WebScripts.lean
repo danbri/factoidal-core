@@ -8,7 +8,6 @@ import L4Factoidal.HTML.CspSource
 import WebRenderScript
 import WebWasm
 import WebShell
-import L4Factoidal.WebDriver.Carry
 
 /-!
 # WebScripts: page scripts run by Lean in the Foafnaut engine
