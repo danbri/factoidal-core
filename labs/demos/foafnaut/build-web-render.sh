@@ -188,7 +188,7 @@ export LEAN_PATH="$BUILD/olean:$PROJECT/.lake/build/lib/lean"
 # restored from the shared cache at the end of a lab pass; issue 1390).
 NATIVE_HTTP_MODULES=(L4Factoidal.HTTP.ClientH1 L4Factoidal.HTTP.ClientH1Wire L4Factoidal.HTTP.H2.HuffmanTable L4Factoidal.HTTP.H2.Huffman L4Factoidal.HTTP.H2.HPACK L4Factoidal.HTTP.H2.Frame L4Factoidal.HTTP.H2.Client L4Factoidal.HTTP.ClientH2Wire)
 if [ "$MODE" = --native ] || [ "$MODE" = --source-only ]; then lake_build "${NATIVE_HTTP_MODULES[@]}"; fi
-LAB_MODULES=(Graphics GraphicsPrepared Font SVGPathData SVGCurves SVGPath SVGReferences SVGCSS SVGDash SVGDashUnits SVGStroke ImagePNG ImageJPEG ImageGIF ImageData SVG SVGAnimate SVGRaster SVGText SVGScript SVGForgiving SVGCssColour WebRenderSVG WebRender WebHit WebRenderRDF WebRenderFont WebRenderFontRequests WebBundledFontCatalogue WebBundledFonts WebRuntimeSettings WebRenderScript WebSelection WebHistory WebRoute WebGesture WebShell WebPrint Geometry SceneSVG FoafGraph FoafNaut WebGraph WebXslt WebWasmSample WebWasm WebEventLoop WebScripts WebAudioRun WebState WebSparql WebRepaint WebAccept WebConsole WebPaint WebLayerCount WebLayers WebBuild WebAbout WebHostContract WebDocument WebSession RenderPlan)
+LAB_MODULES=(Graphics GraphicsPrepared Font SVGPathData SVGCurves SVGPath SVGReferences SVGCSS SVGDash SVGDashUnits SVGStroke ImagePNG ImageJPEG ImageGIF ImageData SVG SVGAnimate SVGRaster SVGText SVGScript SVGForgiving SVGCssColour WebRenderSVG WebRender WebHit WebRenderRDF WebRenderFont WebRenderFontRequests WebBundledFontCatalogue WebBundledFonts WebSystemFonts WebRuntimeSettings WebRenderScript WebSelection WebHistory WebRoute WebGesture WebShell WebPrint Geometry SceneSVG FoafGraph FoafNaut WebGraph WebXslt WebWasmSample WebWasm WebEventLoop WebScripts WebAudioRun WebState WebSparql WebRepaint WebAccept WebConsole WebPaint WebLayerCount WebLayers WebBuild WebAbout WebHostContract WebDocument WebSession RenderPlan)
 # The engine's own build facts (WebBuild.lean reads this file with include_str when it
 # compiles): the release number of npm/factoidal/package.json, the full commit, the build
 # time, uncommitted changes, and whether the commit is the tagged release.
@@ -342,7 +342,7 @@ mv "$HYGIENE_JSON.tmp" "$HYGIENE_JSON"
 # interpreter. One TEST line each, so the build log names the work (these steps took about 310 s
 # with no line of their own; issue 1390). IncrementalProofs: incremental equals full (issue 513),
 # theorems about the tile edge lists and the retained compile; no runtime code.
-LAB_TEST_FILES=(WebRenderTests WebRenderFontRequestsTests WebRenderScriptTests WebDocumentTests WebBrowserLayersTests WebRuntimePlanTests WebNativeSettingsTests WebRenderCurveTests
+LAB_TEST_FILES=(WebRenderTests WebRenderFontRequestsTests WebSystemFontsTests WebRenderScriptTests WebDocumentTests WebBrowserLayersTests WebRuntimePlanTests WebNativeSettingsTests WebRenderCurveTests
   SVGForgivingTests WebHitTests SVGTextTests SVGScriptTests IncrementalProofs SVGGradientTests SVGProfileTests
   SVGAnimateTests ImageTests ImageGIFTests SVGImageTests WebSparqlTests)
 rm -f "$BUILD/ir/SVGRasterChecks.c"

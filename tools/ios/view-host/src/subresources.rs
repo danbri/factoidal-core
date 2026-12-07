@@ -66,6 +66,8 @@ pub(crate) struct Resources {
     pub scripts: Vec<Value>,
     pub images: Vec<Value>,
     pub web_fonts: Vec<Value>,
+    /// The fields of the document's final response (`loading::Fetched::headers`).
+    pub response_headers: Vec<(String, String)>,
 }
 
 impl Resources {
@@ -81,6 +83,26 @@ impl Resources {
             held_images: &self.images,
             web_fonts: &self.web_fonts,
             ..DocumentInputs::default()
+        }
+    }
+
+    /// The raw policy fields of the document response in the script session start, as the
+    /// desktop's `Document::script_response_headers`; Lean parses them and decides the policies.
+    pub fn script_response_headers(&self, request: &mut Value) {
+        for (name, field) in [
+            ("content-security-policy", "csp"),
+            ("content-security-policy-report-only", "cspReportOnly"),
+            ("referrer-policy", "referrerPolicy"),
+        ] {
+            let values: Vec<&str> = self
+                .response_headers
+                .iter()
+                .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.as_str())
+                .collect();
+            if !values.is_empty() {
+                request[field] = serde_json::json!(values.join(", "));
+            }
         }
     }
 }

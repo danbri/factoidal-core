@@ -647,6 +647,179 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
   let st := {st with nextId, held := kept ++ made, rest := restNext, lastFrame := some (opsBytes, input.width, input.height)}
   return (.composite (head, sections.push opsBytes), st)
 
+/-! ## Fixed rasters: scroll tiles, the chrome and the scroll indicator
+
+Record section 14 of `docs/designissues/2026-12-03-gpu-compositor-layers.md` (issue
+https://github.com/danbri/factoidal-core/issues/1473): a browser page with no paint target scrolls
+as a composite of rasters that do not depend on the scroll. The caller (`WebDocument`) names each
+raster by a key of its content and gives its scene; a raster that the host holds under the same
+key is used again, so a scroll inside the held tiles makes no raster and no scene: only the op
+translations change. -/
+
+/-- The `view` of a fixed raster: no browser view of `frameOf` has this number (browser views
+count up from 1, one for each new browser composition), so `frameOf` never takes a fixed raster
+for one of its slices (`Raster.sameScene`). Below 2^32: a larger `Nat` literal is parsed from
+decimal text at each use in the generated C (`tools/lean-literal-parse-audit.py`). -/
+def fixedView : Nat := 2^31 - 1
+
+/-- One raster of a fixed frame. `key` names its content: two items with the same key must have
+the same scene. `dx`, `dy`: the op translation in whole target pixels (texture pixel `(u, v)` to
+target pixel `(u + dx, v + dy)`). `draw` false: the raster is held (made if absent and `make`)
+but no op draws it (a tile ahead of the scroll). `make` false: used only when held. -/
+structure Fixed where
+  key : String
+  width : Nat
+  height : Nat
+  scene : Unit → Scene
+  dx : Nat := 0
+  dy : Int := 0
+  scissor : Option (Nat × Nat × Nat × Nat × UInt32) := none
+  draw : Bool := true
+  make : Bool := true
+
+/-- The raster name of a fixed key. -/
+def fixedName (key : String) : String := "fixed:" ++ key
+
+/-- A composite frame of fixed rasters (see the section doc). The policy, cap and refusal rules
+are those of `frameOf`; every held raster that no item names is released. Items that are not
+drawn and are not held are made only while the frame makes no raster of a drawn item and at most
+one of them (a tile ahead costs one scene in a frame that makes no other). -/
+def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × State := Id.run do
+  let refusedNow := st.held.toList.filter fun r => input.refusedIds.contains r.id
+  let keep := st.held.filter fun r => !input.refusedIds.contains r.id
+  let st := {st with held := keep}
+  let heldBytes := st.held.foldl (fun n r => n + r.bytes) 0
+  let pol := policy input heldBytes
+  if let .plain why := pol then
+    return (.fallback [why], {st with held := #[], lastFrame := none})
+  if !refusedNow.isEmpty then return (.fallback ["raster-refused"], st)
+  if input.marks then return (.fallback ["marks"], st)
+  let capLayer := match input.layerBytes with | some b => min b layerCap | none => layerCap
+  let capPage := match input.pageBytes with | some b => min b pageCap | none => pageCap
+  let heldOf := fun (key : String) =>
+    st.held.find? fun r => r.name == fixedName key && r.view == fixedView && input.hostHas.contains r.id
+  let mut nextId := st.nextId
+  let mut sections : Array ByteArray := #[]
+  let mut rasterJson : List JSON.Json := []
+  let mut made : Array Raster := #[]
+  let mut used : Array Raster := #[]
+  let mut ops := ByteArray.emptyWithCapacity (items.length * 64)
+  let mut opCount := 0
+  let mut madeDrawn := false
+  let mut madeAhead := false
+  -- drawn items first, so that a tile ahead is made only in a frame that makes no drawn raster
+  for item in items.filter (·.draw) ++ items.filter (!·.draw) do
+    let mut found : Option Raster := used.find? (·.name == fixedName item.key)
+    if found.isNone then found := heldOf item.key
+    if found.isNone && item.make && (item.draw || (!madeDrawn && !madeAhead)) &&
+        item.width > 0 && item.height > 0 then
+      let tooBig := item.width > input.maxDim || item.height > input.maxDim ||
+        item.width * item.height * 4 > capLayer
+      if tooBig && item.draw then return (.fallback ["raster-above-cap"], st)
+      if !tooBig then
+        match WebRenderSVG.toScene (WebPaint.cull (item.scene ())) with
+        | .error x => return (.fallback ["raster-error: " ++ x], st)
+        | .ok n =>
+          match n.layerSections with
+          | .error x => return (.fallback ["raster-error: " ++ x], st)
+          | .ok (data, tiles, nesting) =>
+            if nesting > groupedDepth then return (.fallback ["raster-nesting"], st)
+            let r : Raster := {
+              id := nextId, serial := 0, view := fixedView, layer := 0, slice := 0,
+              step := 0, scale := 1, exact := true,
+              region := (0, 0, Float.ofNat item.width, Float.ofNat item.height),
+              width := item.width, height := item.height, grouped := nesting > 0,
+              name := fixedName item.key, data := data, tiles := tiles,
+              reason := if st.held.any (·.name == fixedName item.key) then "host" else "new" }
+            nextId := nextId + 1
+            let k := sections.size
+            sections := (sections.push data).push tiles
+            -- `compositeCpu` (tests): the raster's CPU pixels, as `frameOf` gives them
+            let mut cpuField : List (String × JSON.Json) := []
+            if input.cpu then
+              cpuField := [("pixelsSection", JSON.Json.number (toString sections.size))]
+              sections := sections.push n.rgbaLayer
+            made := made.push r
+            if item.draw then madeDrawn := true else madeAhead := true
+            rasterJson := rasterJson ++ [.object ([("id", .number (toString r.id)),
+              ("serial", .number "0"), ("width", .number (toString r.width)),
+              ("height", .number (toString r.height)), ("dataSection", .number (toString k)),
+              ("tilesSection", .number (toString (k+1))), ("grouped", .bool r.grouped),
+              ("reason", .string r.reason)] ++ cpuField)]
+            found := some r
+    match found with
+    | none => if item.draw then return (.fallback ["raster-missing"], st)
+    | some r =>
+      if !used.any (·.id == r.id) then used := used.push r
+      if item.draw then
+        let m : Transform := ⟨1, 0, 0, 1, Float.ofNat item.dx, Float.ofInt item.dy⟩
+        ops := opRecord ops r.id m 1 item.scissor 0
+        opCount := opCount + 1
+  let total := used.foldl (fun (n : Nat) r => n + r.bytes) 0
+  if total > capPage then return (.fallback ["raster-above-cap"], st)
+  let usedIds := used.toList.map (·.id)
+  let release := st.held.toList.filter (fun r => !usedIds.contains r.id) |>.map (·.id)
+  let same := made.isEmpty && release.isEmpty && st.lastFrame.any fun (b, w, h) =>
+    b == ops && w == input.width && h == input.height
+  let shaders := if input.shaders == shaderVersion then "" else
+    ",\"rasterWgsl\":" ++ NativeSVG.layerShaderJSON false ++
+    ",\"rasterGroupedWgsl\":" ++ NativeSVG.layerShaderJSON true ++
+    ",\"compositeWgsl\":" ++ quote compositeWgsl
+  let num := fun (n : Nat) => toString n
+  let head := "{\"compositeAbi\":\"lean-composite-v1\",\"width\":" ++ num input.width ++ ",\"height\":" ++ num input.height ++
+    ",\"clear\":[1,1,1,1],\"rasters\":" ++ (JSON.Json.array rasterJson).toString ++
+    ",\"release\":" ++ (JSON.Json.array (release.map fun i => .number (toString i))).toString ++
+    ",\"compositeSection\":" ++ num sections.size ++ ",\"compositeOps\":" ++ num opCount ++
+    ",\"compositeSame\":" ++ toString same ++ ",\"compositePolicy\":\"fixed\"" ++
+    ",\"shaderVersion\":" ++ num shaderVersion ++ shaders ++ "}"
+  let st := {st with nextId, held := used, lastFrame := some (ops, input.width, input.height)}
+  return (.composite (head, sections.push ops), st)
+
+/-- The scroll tiles of a page: tile `k` holds page rows `k * rows .. (k+1) * rows`. -/
+def tileRowsFor (width capLayer : Nat) : Nat :=
+  max 1 (min 1024 (capLayer / (4 * max 1 width)))
+
+/-- The tiles that the view `scroll .. scroll + view` needs (`drawn`), and the tiles to hold
+ahead: one before and one after, or with a direction of motion (`motion`: the request's
+`wheelMotion`, positive when the content moves down, so the scroll goes up) only the one in that
+direction. `last` is the last tile of the page. -/
+def scrollTiles (scroll view rows last : Nat) (motion : Int) : List Nat × List Nat :=
+  let rows := max 1 rows
+  let first := scroll / rows
+  let lastShown := min last ((scroll + max 1 view - 1) / rows)
+  let drawn := (List.range (lastShown + 1 - first)).map (first + ·)
+  let before := if first > 0 && motion ≥ 0 then [first - 1] else []
+  let after := if lastShown < last && motion ≤ 0 then [lastShown + 1] else []
+  (drawn, before ++ after)
+
+-- a view of 2,300 rows at scroll 1,500 with tiles of 1,024 rows: tiles 1 to 3; ahead 0 and 4
+#guard scrollTiles 1500 2300 1024 10 0 == ([1, 2, 3], [0, 4])
+-- moving down the page (wheelMotion < 0): only the tile after
+#guard scrollTiles 1500 2300 1024 10 (-24) == ([1, 2, 3], [4])
+-- at the top, moving up: no tile before 0
+#guard scrollTiles 0 2300 1024 10 24 == ([0, 1, 2], [])
+-- the last tile is not passed
+#guard scrollTiles 9000 2300 1024 10 0 == ([8, 9, 10], [7])
+
+/-- Kind: coverage. Says: the drawn tiles are consecutive from the tile of `scroll`. Does not
+say: that they reach the bottom of the view when the page ends before it (the composite clear,
+white, shows there, as the plain frame's scene shows its own background). -/
+theorem scrollTiles_first (scroll view rows last : Nat) (motion : Int) (h : scroll / max 1 rows ≤ last) :
+    (scrollTiles scroll view rows last motion).1.head? = some (scroll / max 1 rows) := by
+  unfold scrollTiles
+  simp only
+  have : scroll / max 1 rows ≤ min last ((scroll + max 1 view - 1) / max 1 rows) := by
+    apply Nat.le_min.mpr
+    refine ⟨h, Nat.div_le_div_right ?_⟩
+    have := Nat.le_max_left 1 view
+    omega
+  have hpos : 0 < min last ((scroll + max 1 view - 1) / max 1 rows) + 1 - scroll / max 1 rows := by omega
+  cases hk : min last ((scroll + max 1 view - 1) / max 1 rows) + 1 - scroll / max 1 rows with
+  | zero => omega
+  | succ n => simp [List.range_succ_eq_map]
+
+#print axioms scrollTiles_first
+
 /-! ## Checks of `snapRegion` (record section 11.8)
 
 A layer that does not move, at bounds origin (79.5945, 0.3125) in CSS pixels, at scale 2, with a
@@ -813,5 +986,40 @@ private def none' (n : Nat) (unit : Bool) : List (List String × Bool) := List.r
 #guard !settles false snapR snapM
 #guard settles false {snapR with scale := 4} snapM
 #guard rasterReasons.contains "settle" && settleAfter == 30
+
+/-! ## Checks of `fixedFrameOf` (record section 14)
+
+Two rasters of the 48 × 40 test scene: `a` drawn, `b` held ahead. Frame 1 makes `a` only (a tile
+ahead waits for a frame that makes no drawn raster); frame 2 makes `b`; frame 3 makes nothing and
+is `compositeSame`; frame 4 moves `a` by 5 rows: no raster, not same; frame 5 names `a` only:
+`b` is released. -/
+
+private def fixedRun (frames : List (List (Scene → Fixed))) : Option (List (Nat × Bool × List Nat × Nat)) := do
+  let scene ← settleScene
+  let mut st : State := {}
+  let mut out : List (Nat × Bool × List Nat × Nat) := []
+  for items in frames do
+    let input : Input := {
+      scene := scene, plan := settlePlan, values := {}, serial := 1, width := 48,
+      height := 40, deviceScale := 1, hostHas := st.held.toList.map (·.id) }
+    match fixedFrameOf st input (items.map (· scene)) with
+    | (.composite (head, _), st') =>
+      let fresh := st'.held.toList.filter fun r => !(st.held.any (·.id == r.id))
+      let released := st.held.toList.filter (fun r => !(st'.held.any (·.id == r.id))) |>.map (·.id)
+      let same : Bool := (head.splitOn "\"compositeSame\":true").length > 1
+      out := out ++ [(fresh.length, same, released, st'.held.size)]
+      st := st'
+    | (.fallback _, _) => none
+  return out
+
+private def fixedItem (key : String) (dy : Int) (draw : Bool) (sc : Scene) : Fixed :=
+  { key, width := 48, height := 40, scene := fun _ => sc, dy, draw }
+
+#guard fixedRun [[fixedItem "a" 0 true, fixedItem "b" 0 false], [fixedItem "a" 0 true, fixedItem "b" 0 false],
+    [fixedItem "a" 0 true, fixedItem "b" 0 false], [fixedItem "a" 5 true, fixedItem "b" 0 false],
+    [fixedItem "a" 5 true]] ==
+  some [(1, false, [], 1), (1, false, [], 2), (0, true, [], 2), (0, false, [], 2), (0, false, [2], 1)]
+-- a fixed raster is never taken by `frameOf` for a slice: its view is `fixedView`
+#guard fixedView == 2147483647
 
 end WebLayers

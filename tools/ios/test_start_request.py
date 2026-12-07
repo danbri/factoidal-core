@@ -45,11 +45,39 @@ check("a pan sends its movement to the engine (bpk_view_scroll_by)",
       "bpk_view_scroll_by(_host, dy, [self gestureZoomUnit])" in view
       and "[pan setTranslation:CGPointZero inView:self];" in view)
 check("a fling decelerates at 0.998 per ms and keeps the display link running",
-      "kFlingRatePerMs = 0.998" in view and "[self stepFling];" in view
+      "kFlingRatePerMs = 0.998" in view and "[self stepFlingTo:link.targetTimestamp];" in view
       and "_navigationLoading || _flingVelocity != 0 ||" in view)
+# UIScrollView conventions (boring mode; foundation record section 3a).
+check("each fling step is timed to the tick's targetTimestamp, not to the callback time",
+      "- (void)stepFlingTo:(CFTimeInterval)target {" in view
+      and "double ms = MIN(MAX((target - _flingLast) * 1000.0, 0.0), 100.0);" in view
+      and "_flingLast = _tickTarget > 0 ? _tickTarget : CACurrentMediaTime();" in view
+      and "CFTimeInterval now = CACurrentMediaTime();\n    double ms = MIN((now - _flingLast)" not in view)
+check("a touch during a fling stops it and is not sent to the page",
+      "if (_flingVelocity != 0) {\n        _flingVelocity = 0;\n        if (_host) bpk_view_scroll_phase(_host, 3);\n        _flingStopTouch = touch;" in view
+      and view.count("if (_flingStopTouch && [touches containsObject:_flingStopTouch])") == 3)
+check("a pan or fling asks for 120 Hz and the animation rate comes back after it",
+      "kScrollPreferredHz = 120;" in view
+      and "CAFrameRateRangeMake(kScrollMinimumHz, kScrollPreferredHz, kScrollPreferredHz)" in view
+      and "[self setScrollRate:YES];" in view and view.count("[self setScrollRate:NO];") >= 3)
+check("the rubber band: the view sends the gesture phase and keeps frames while the page is pulled",
+      "bpk_view_scroll_phase(_host, 1);" in view and "bpk_view_scroll_phase(_host, 2);" in view
+      and view.count("bpk_view_scroll_phase(_host, 3);") >= 4 and "[self endFlingAtEdge];" in view
+      and "if (_host && bpk_view_pulled(_host) && _flingVelocity == 0 &&" in view)
 check("the end of a pinch asks the engine for the text zoom (bpk_view_pinch)",
       "bpk_view_pinch(_host, pinch.scale, focusY, width, height, [self gestureZoomUnit])" in view
       and "UIGestureRecognizerStateEnded || !_host" in view)
+
+# Script network of a network page (fetch, XMLHttpRequest; issue 1473): each drawn frame gives the
+# replies to the engine in a net turn, and a pending request keeps the display link running.
+check("each frame asks bpk_view_script_network after the presentation turn",
+      "[self updateScriptNetworkAt:turnTime width:width height:height zoomUnit:zoomUnit];" in view
+      and "bpk_view_script_network(_host, advance, width, height, zoomUnit, &pending)" in view)
+check("a pending script request keeps the display link running",
+      "_flingVelocity != 0 || _scriptNetworkPending ||" in view
+      and "_scriptNetworkPending = pending != 0;" in view)
+check("a committed document forgets the pending bit",
+      "_scriptSession = nil;\n    _scriptNetworkPending = NO;" in view)
 
 # The display rate option -BubblePopDisplayHz (BubblePopDisplay.h).
 check("the view reads the launch argument BubblePopDisplayHz",
@@ -60,7 +88,8 @@ check("the view prints the start line bubblepopDisplayHz with requested, used an
       '{\\"bubblepopDisplayHz\\":{\\"requested\\":%ld,\\"used\\":%d%s}}\\n' in view
       and '",\\"refused\\":true,\\"allowed\\":[60,80,90,120]"' in view)
 check("the animation display link asks for _displayHz",
-      "CAFrameRateRangeMake(kDisplayMinimumHz, kDisplayMaximumHz, (float)_displayHz)" in view)
+      "CAFrameRateRangeMake(kDisplayMinimumHz, kDisplayMaximumHz, (float)_displayHz)" in view
+      and "_displayLink.preferredFrameRateRange = [self frameRateRange];" in view)
 check("the GPU loop still asks for the maximum",
       "CAFrameRateRangeMake(kDisplayMinimumHz, kDisplayMaximumHz, kDisplayMaximumHz)" in view)
 check("no fixed preferred rate is left (kDisplayPreferredHz)", "kDisplayPreferredHz" not in view)
@@ -369,6 +398,11 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
         fonts = json.dumps(str(host / "src" / "fonts.rs"))
         subresources = json.dumps(str(host / "src" / "subresources.rs"))
         cookies = json.dumps(str(host / "src" / "cookies.rs"))
+        # Script network (fetch, XMLHttpRequest; issue 1473): the queue, the threads and the
+        # net turns, with a fake byte transport in place of network.rs.
+        script_network = json.dumps(str(host / "src" / "script_network.rs"))
+        profile = json.dumps(str(host / "src" / "profile.rs"))
+        tabs = json.dumps(str(host / "src" / "tabs.rs"))
         # The browser adapter (issue 1473) has no GPU or C ABI part either: the same
         # transport crate compiles and tests it. So do the bundled font files: bundledFonts is
         # asked with the chrome, files load from the directory with the SHA-256 check, a wrong
@@ -378,11 +412,15 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
                                     f"#[path = {browser}]\nmod browser_host;\n"
                                     f"#[path = {fonts}]\nmod fonts;\n"
                                     f"#[path = {subresources}]\nmod subresources;\n"
-                                    f"#[path = {cookies}]\nmod cookies;\n",
+                                    f"#[path = {cookies}]\nmod cookies;\n"
+                                    f"#[path = {script_network}]\nmod script_network;\n"
+                                    f"#[path = {profile}]\nmod profile;\n"
+                                    f"#[path = {tabs}]\nmod tabs;\n",
                                     encoding="utf-8")
         run = subprocess.run(["cargo", "test", "--lib", "--offline", "-j2", "--manifest-path",
                               str(root / "Cargo.toml")])
-        check("UIKit runtime, browser adapter, bundled font and persistent cookie tests pass", run.returncode == 0)
+        check("UIKit runtime, browser adapter, profile, tabs, bundled font, persistent cookie and "
+              "script network tests pass", run.returncode == 0)
 
 print(f"{sum(results)} pass, {len(results) - sum(results)} fail (out of {len(results)})")
 sys.exit(0 if all(results) else 1)

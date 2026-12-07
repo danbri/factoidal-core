@@ -73,7 +73,7 @@ if [[ -n ${BUBBLEPOP_FIRST_PAGE:-} ]]; then
 fi
 
 xcrun --sdk "$1" clang -target "$triple" -isysroot "$sdk_path" -fobjc-arc \
-  -Wall -Wextra -Werror "${sources[@]}" "${link[@]}" -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework Metal -framework Security -framework CoreFoundation -o "$binary"
+  -Wall -Wextra -Werror "${sources[@]}" "${link[@]}" -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework Metal -framework Security -framework CoreFoundation -framework CoreText -o "$binary"
 
 cat > "$bundle/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

@@ -10,14 +10,17 @@
 
 use std::cell::RefCell;
 
+use bubblepop_native_core::context_menu::{Action, Menu};
 use bubblepop_native_core::input::Event;
 use bubblepop_native_core::navigation::{
     self as shared, Clipboard, CommandKey, FileGrant, Host, LinkAction, NavigationEnd, PageViewport,
+    TabIntent,
 };
 use bubblepop_native_core::query::EngineQuery;
 use serde_json::{Value, json};
 
 use crate::Result;
+use crate::profile::{Profile, SharedProfile};
 
 /// Event kinds of the native event ABI (`native-core` `input::Event`) that UIKit sends.
 pub(super) const TOUCH_DOWN: u32 = 2;
@@ -41,7 +44,10 @@ pub(super) struct IosHost;
 
 impl Host for IosHost {
     const PLATFORM: &'static str = "ios";
-    const STORAGE_ROOT_FORM: bool = false;
+    /// Settings has the field for the remote LWS pod (`WebRoute.storageRootForm`).
+    const STORAGE_ROOT_FORM: bool = true;
+    /// The engine answers settings, bookmark and history commands as profile edits.
+    const NATIVE_PROFILE: bool = true;
 
     fn field_key(event: &Event) -> Option<(i32, i32)> {
         field_key(event)
@@ -99,8 +105,16 @@ pub(super) struct Input {
     pub redraw: bool,
     /// A destination that the engine chose (address bar, chrome control, link).
     pub destination: Option<Destination>,
-    /// An action of the engine that this host does not carry out yet (tabs, console, find...).
+    /// An action of the engine that this host does not carry out yet (console, find...).
     pub unsupported: Option<&'static str>,
+    /// A tab change that the engine chose (new tab, select, close), with its destination.
+    pub tab: Option<TabIntent<NoFile>>,
+    /// The tabs control asks for the list of tabs (`tabList`): the host shows it.
+    pub tab_list: bool,
+    /// The committed document again with a new source (Settings after a change): restart it.
+    pub reload: Option<(String, String)>,
+    /// Text that an engine menu item copies; the host puts it on the system pasteboard.
+    pub copy: Option<String>,
 }
 
 /// The end of a navigation.
@@ -180,13 +194,46 @@ pub(super) struct BrowserView {
     text_zoom: Option<(u64, u32)>,
     /// The last `restoreTextZoom` answer: (percent, its unit, the frame's unit) and the zoom.
     text_restored: Option<((u64, u32, u32), u64)>,
+    /// The rubber band (boring mode, UIScrollView): the pull past an edge that the engine gave
+    /// (`overscroll`, rows; positive past the top), whether a finger or a fling moves the page
+    /// (`overscrollElastic`), and the time the finger lifted with a pull (`overscrollMs`). The
+    /// engine decides the pull, the rows shown and the end of the return.
+    pull: i64,
+    elastic: bool,
+    released: Option<std::time::Instant>,
+    /// Bookmarks, history and settings (`profile.rs`); one for all tabs.
+    profile: SharedProfile,
+    /// The source of the committed document, to start it again (tab switch, Settings refresh).
+    source: String,
+    /// The built-in page kind of the committed document (`settings`, `bookmarks`, ...).
+    page: Option<String>,
+    /// The page script engine chosen in Settings ("" for the engine's default).
+    pub scripts: String,
+    /// The menu of the last long press, until the person chooses an item.
+    menu: Option<Menu>,
 }
+
+/// The phases of a scroll gesture (`bpk_view_scroll_phase`).
+pub const SCROLL_TOUCHING: u32 = 1;
+pub const SCROLL_FLINGING: u32 = 2;
+pub const SCROLL_ENDED: u32 = 3;
 
 impl BrowserView {
     /// Opens the browser on the bundled document (`url`, `source`) with chrome at `scale`
     /// device pixels per CSS pixel.
     pub fn open(page: &mut impl EngineQuery, url: &str, source: &str, scale: u32) -> Result<Self> {
-        Ok(Self {
+        Self::open_with(page, url, source, scale, Profile::shared())
+    }
+
+    /// `open` with the profile `profile` (shared by the tabs of one view).
+    pub fn open_with(
+        page: &mut impl EngineQuery,
+        url: &str,
+        source: &str,
+        scale: u32,
+        profile: SharedProfile,
+    ) -> Result<Self> {
+        let mut view = Self {
             browser: Browser::open(page, url, Some(scale.max(1)))?,
             committed: url.to_owned(),
             bundled_url: url.to_owned(),
@@ -196,7 +243,168 @@ impl BrowserView {
             wheel: 0,
             text_zoom: None,
             text_restored: None,
-        })
+            pull: 0,
+            elastic: false,
+            released: None,
+            profile,
+            source: source.to_owned(),
+            page: None,
+            scripts: String::new(),
+            menu: None,
+        };
+        view.read_settings(page);
+        view.refresh_bookmarked(page);
+        Ok(view)
+    }
+
+    /// A new tab of the same view: its own engine session `page`, the engine's new tab page
+    /// (`nativeNewTabPage`), the same bundled document, profile and chrome scale.
+    pub fn new_tab(&self, page: &mut impl EngineQuery) -> Result<Self> {
+        let reply = page.call("", &json!({"op":"nativeNewTabPage"}), [1, 1])?;
+        let url = reply["url"].as_str().ok_or("missing new tab page URL")?;
+        let source = reply["source"].as_str().ok_or("missing new tab page source")?;
+        let scale = self.browser.shell().and_then(|shell| shell["scale"].as_u64()).unwrap_or(1);
+        let mut tab = Self::open_with(page, url, source, u32::try_from(scale)?, self.profile.clone())?;
+        tab.bundled_url.clone_from(&self.bundled_url);
+        tab.bundled_source.clone_from(&self.bundled_source);
+        tab.page = Some("newtab".to_owned());
+        Ok(tab)
+    }
+
+    /// The committed document, as `bpk_view_document` gives it: its URL and source.
+    pub fn document(&self) -> (String, String) {
+        (self.committed.clone(), self.source.clone())
+    }
+
+    /// The tab list of the shell (`tabs`, `active`): all tabs of the view share it.
+    pub fn set_tabs(&mut self, tabs: Value, active: usize) {
+        self.browser.set_tabs(tabs, active);
+    }
+
+    /// Settings that the host uses: the search engine, the chrome theme, the page script
+    /// engine (`desktopSettingsRead`). Written to standard error when the profile is unusable.
+    fn read_settings(&mut self, page: &mut impl EngineQuery) {
+        let read = self.profile.borrow_mut().transact(page, json!({"action":"desktopSettingsRead"}));
+        match read {
+            Ok(answer) => self.absorb(&answer),
+            Err(error) => eprintln!("{}", json!({"bubblepopProfile":"unreadable","error":error.to_string()})),
+        }
+    }
+
+    fn absorb(&mut self, answer: &Value) {
+        if let Some(search) = answer["search"].as_str() {
+            search.clone_into(&mut self.browser.search_provider);
+        }
+        if answer["shell"]["theme"].is_string() {
+            self.browser.theme = answer["shell"]["theme"].clone();
+        }
+        if let Some(scripts) = answer["scripts"].as_str() {
+            scripts.clone_into(&mut self.scripts);
+        }
+        if let Some(boring) = answer["boringMode"].as_bool() {
+            self.browser.boring_mode = boring;
+        }
+    }
+
+    /// The engine's answer whether the committed page is bookmarked: the star of the chrome.
+    fn refresh_bookmarked(&mut self, page: &mut impl EngineQuery) {
+        let request = json!({"action":"bookmarked","url":self.committed});
+        match self.profile.borrow_mut().transact(page, request) {
+            Ok(answer) => self.browser.bookmarked = Some(answer["bookmarked"] == true),
+            Err(error) => {
+                self.browser.bookmarked = None;
+                eprintln!("{}", json!({"bubblepopProfile":"unreadable","error":error.to_string()}));
+            }
+        }
+    }
+
+    /// After a commit in session `page`: the history entry (the engine keeps only web pages)
+    /// and the bookmark star.
+    fn after_commit(&mut self, page: &mut impl EngineQuery, from: &str) {
+        let visit = json!({"action":"visit","url":self.committed,"title":"","from":from});
+        if let Err(error) = self.profile.borrow_mut().transact(page, visit) {
+            eprintln!("{}", json!({"bubblepopProfile":"visitNotSaved","error":error.to_string()}));
+        }
+        self.refresh_bookmarked(page);
+    }
+
+    /// A press on the bookmark star: the engine's action (`bookmark` or `unbookmark`) for the
+    /// committed page, kept in the profile's pod layout.
+    fn toggle_bookmark(&mut self, page: &mut impl EngineQuery, action: &str) -> Result<()> {
+        let request = json!({"action":action,"url":self.committed,"title":""});
+        self.profile.borrow_mut().transact(page, request)?;
+        eprintln!("{}", json!({"bubblepopBookmark":action,"url":self.committed}));
+        self.refresh_bookmarked(page);
+        Ok(())
+    }
+
+    /// A settings change that the engine chose (`preference`): the profile keeps it; Settings
+    /// shown now is made again with the new values (`refreshSettings`).
+    fn apply_preference(&mut self, page: &mut impl EngineQuery, effect: Value, input: &mut Input) -> Result<()> {
+        let refresh = effect["refreshSettings"] == true;
+        let answer = self.profile.borrow_mut().transact(page, effect)?;
+        self.absorb(&answer);
+        if let Some(roots) = answer["tlsRoots"].as_str() {
+            eprintln!("{}", json!({"bubblepopTlsRoots":{"saved":roots,"applies":"next start"}}));
+        }
+        if refresh && self.page.as_deref() == Some("settings") {
+            let source = self.settings_source(page)?;
+            self.source.clone_from(&source);
+            input.reload = Some((self.committed.clone(), source));
+        }
+        input.redraw = true;
+        Ok(())
+    }
+
+    /// The engine's Settings page with the saved values (`desktopSettingsPage`).
+    fn settings_source(&mut self, page: &mut impl EngineQuery) -> Result<String> {
+        let read = self.profile.borrow_mut().transact(page, json!({"action":"desktopSettingsRead"}))?;
+        let request = json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":true,
+            "theme":read["shell"]["theme"],"search":read["search"],"scripts":read["scripts"],
+            "permitAudio":read["permitAudio"],"encoding":read["encoding"],"locale":"",
+            "storageRootForm":IosHost::STORAGE_ROOT_FORM,"tlsRoots":read["tlsRoots"]});
+        let reply = page.call("", &request, [1, 1])?;
+        Ok(reply["source"].as_str().ok_or("missing Settings source")?.to_owned())
+    }
+
+    /// A long press at (`x`, `y`) device pixels: the link under it (`nativeLinkHit`) and the
+    /// engine's menu (`shellNativeMenu`, secondary button). Answers `{"href","handled","items"}`;
+    /// the menu waits for `context_choose`.
+    pub fn context_menu(&mut self, page: &mut impl EngineQuery, x: i32, y: i32) -> Result<Value> {
+        self.menu = None;
+        let frame = self.browser.link_frame();
+        let href = if frame == 0 || x < 0 || y < 0 {
+            Value::Null
+        } else {
+            page.native_link_hit(frame, x, y)?["href"].clone()
+        };
+        let event = Event { kind: 13, a: x, b: y, time: 0, flags: 0 };
+        let committed = self.committed.clone();
+        let menu = self.browser.popup_menu(page, &committed, &committed, &event)?;
+        let answer = json!({"href":href,"handled":menu.handled,"items":menu.labels()});
+        if menu.handled {
+            self.menu = Some(menu);
+        }
+        Ok(answer)
+    }
+
+    /// The person chose item `index` of the long press menu (None: dismissed).
+    pub fn context_choose(&mut self, index: Option<usize>) -> Result<Input> {
+        let mut input = Input::default();
+        let Some(menu) = self.menu.take() else { return Ok(input) };
+        match menu.choose(index) {
+            Some(Action::Copy { text }) => input.copy = Some(text),
+            Some(Action::Open { destination }) => {
+                input.destination = Some(shared::popup_open(&destination, &self.committed)?);
+            }
+            Some(Action::OpenTab { destination, change }) => {
+                input.tab = Some(Browser::popup_tab(change, &destination, &self.committed)?);
+            }
+            Some(Action::ViewSource) => input.unsupported = Some("view source"),
+            Some(Action::CopySelection) => input.unsupported = Some("copy selection"),
+            None => {}
+        }
+        Ok(input)
     }
 
     pub fn committed(&self) -> &str {
@@ -241,6 +449,14 @@ impl BrowserView {
             request["nativeScroll"] = json!(true);
             if self.wheel != 0 {
                 request["wheelMotion"] = json!(self.wheel.clamp(i64::from(i32::MIN), i64::from(i32::MAX)));
+            }
+            if self.pull != 0 {
+                request["overscroll"] = json!(self.pull);
+            }
+            if let Some(at) = self.released {
+                request["overscrollMs"] = json!(u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX));
+            } else if self.elastic {
+                request["overscrollElastic"] = json!(true);
             }
         }
         Ok(())
@@ -307,6 +523,38 @@ impl BrowserView {
         Ok(true)
     }
 
+    /// A phase of the scroll gesture: a finger on the page or a fling (the pull follows the
+    /// motion), or the end (a pull returns to the edge from now).
+    pub fn scroll_phase(&mut self, phase: u32) {
+        // Any value other than the two moving phases ends the gesture, as SCROLL_ENDED does.
+        let moving = phase == SCROLL_TOUCHING || phase == SCROLL_FLINGING;
+        debug_assert!(moving || phase == SCROLL_ENDED);
+        if moving {
+            self.elastic = true;
+            self.released = None;
+        } else {
+            self.elastic = false;
+            if self.pull != 0 && self.released.is_none() {
+                self.released = Some(std::time::Instant::now());
+            }
+        }
+    }
+
+    /// True while the page is pulled past an edge (frames must go on until the return ends).
+    pub fn pulled(&self) -> bool {
+        self.pull != 0
+    }
+
+    /// After a frame: the engine's pull (`overscroll` of the frame header). 0 ends a return.
+    pub fn overscroll_done(&mut self, pull: Option<i64>) {
+        if let Some(pull) = pull {
+            self.pull = pull;
+            if pull == 0 {
+                self.released = None;
+            }
+        }
+    }
+
     /// After a frame: the engine's scroll position (`scrollPosition` of the frame header), and
     /// the link frame (`nativeLinkFrame`) when the frame was shown.
     pub fn frame_done(
@@ -337,6 +585,15 @@ impl BrowserView {
             input.redraw = outcome.redraw;
             input.unsupported = chrome_unsupported(&outcome);
             input.destination = outcome.destination;
+            input.tab = outcome.tab;
+            input.tab_list = outcome.tab_list;
+            if let Some(action) = &outcome.bookmark {
+                self.toggle_bookmark(page, action)?;
+                input.redraw = true;
+            }
+            if let Some(effect) = outcome.preference {
+                self.apply_preference(page, effect, &mut input)?;
+            }
             if outcome.consumed {
                 input.consumed = true;
                 return Ok(input);
@@ -347,8 +604,8 @@ impl BrowserView {
             Some(LinkAction::PageClick(_)) => input.unsupported = Some("page click"),
             Some(LinkAction::OpenExternal(_)) => input.unsupported = Some("open outside"),
             Some(LinkAction::Console) => input.unsupported = Some("console"),
-            Some(LinkAction::Preference(_)) => input.unsupported = Some("preference"),
-            Some(LinkAction::Tab(_)) => input.unsupported = Some("tab"),
+            Some(LinkAction::Preference(effect)) => self.apply_preference(page, effect, &mut input)?,
+            Some(LinkAction::Tab(intent)) => input.tab = Some(intent),
             None => {}
         }
         Ok(input)
@@ -407,9 +664,13 @@ impl BrowserView {
                 )? {
                     return Ok(Navigated::Stale);
                 }
+                let kind = destination.page.clone();
                 self.browser.committed(&mut session, &url, destination)?;
-                url.clone_into(&mut self.committed);
+                let from = std::mem::replace(&mut self.committed, url.clone());
+                self.source.clone_from(&source);
+                self.page = kind;
                 self.page_size = None;
+                self.after_commit(&mut session, &from);
                 Ok(Navigated::Loaded {
                     session,
                     url,
@@ -433,7 +694,7 @@ impl BrowserView {
     /// The document of `destination`, from the new session: a built-in page that an engine op
     /// makes, the bundled document, or else the network (`web`).
     fn load<Q: EngineQuery>(
-        &self,
+        &mut self,
         session: &mut Q,
         destination: &Destination,
         web: impl FnOnce(&mut Q, &Destination) -> Result<(String, String)>,
@@ -476,6 +737,18 @@ impl BrowserView {
             }
             // A page that the app bundles (`appPageURL`): only the one that the app declared.
             Some("app") if url == self.bundled_url => Ok((url, self.bundled_source.clone())),
+            Some("settings") => Ok((url, self.settings_source(session)?)),
+            Some(page @ ("bookmarks" | "history")) => {
+                // The engine's profile page; an address-bar `:bookmark` edits the page shown now.
+                let mut request = destination.profile_edit.clone().unwrap_or_else(|| json!({"action":"show"}));
+                request["page"] = json!(page);
+                if destination.profile_edit.is_some() {
+                    request["url"] = json!(self.committed);
+                    request["title"] = json!("");
+                }
+                let reply = self.profile.borrow_mut().transact(session, request)?;
+                Ok((url, source(reply)?))
+            }
             Some(page) => Err(format!(
                 "the iOS host does not load the built-in page {page} yet \
                  (https://github.com/danbri/factoidal-core/issues/1473)"
@@ -488,9 +761,7 @@ impl BrowserView {
 }
 
 fn chrome_unsupported(outcome: &shared::ChromeOutcome<NoFile>) -> Option<&'static str> {
-    if outcome.tab.is_some() {
-        Some("tab")
-    } else if outcome.console.is_some() {
+    if outcome.console.is_some() {
         Some("console")
     } else if outcome.find.is_some() {
         Some("find")
@@ -498,8 +769,6 @@ fn chrome_unsupported(outcome: &shared::ChromeOutcome<NoFile>) -> Option<&'stati
         Some("view source")
     } else if outcome.open_file || outcome.save_page {
         Some("file")
-    } else if outcome.preference.is_some() {
-        Some("preference")
     } else if outcome.stop {
         Some("stop")
     } else if outcome.text_scale.is_some() || outcome.scroll_command.is_some() {
@@ -584,7 +853,36 @@ mod tests {
                     _ => json!({"applied":true,"display":request["url"]}),
                 },
                 "nativeStartPage" => json!({"url":"foafnaut://start","source":"<p>Start</p>"}),
-                "nativeLinkHit" => Value::Null,
+                "nativeNewTabPage" => json!({"url":"foafnaut://newtab","source":"<p>New tab</p>"}),
+                "nativeLinkHit" => if request["y"].as_i64().is_some_and(|y| y >= 1000) {
+                    json!({"href":"https://example.org/linked","sourceNode":4})
+                } else {
+                    Value::Null
+                },
+                "shellNativeMenu" if !request["link"].is_string() =>
+                    json!({"handled":true,"items":[{"label":"View source","action":"viewSource"}]}),
+                "shellNativeMenu" => json!({"handled":request["button"] == 1,"items":[
+                    {"label":"Open","action":"open","destination":{"route":"navigate","url":request["link"]}},
+                    {"label":"Open in New Tab","action":"openTab","destination":{"route":"navigate","url":request["link"]},
+                        "tabChange":{"action":"open","active":1}},
+                    {"label":"Copy Link","action":"copy","text":request["link"]}]}),
+                // The profile in small: a bookmark adds `|URL` to the snapshot, an unbookmark
+                // removes it; a settings read gives a search engine and the trust anchors.
+                "stateProfile" => {
+                    let snapshot = request["snapshot"].as_str().unwrap_or("").to_owned();
+                    let url = format!("|{}", request["url"].as_str().unwrap_or(""));
+                    match request["action"].as_str().unwrap_or("") {
+                        "bookmark" => json!({"snapshot":format!("{snapshot}{url}")}),
+                        "unbookmark" => json!({"snapshot":snapshot.replace(&url, "")}),
+                        "bookmarked" => json!({"bookmarked":snapshot.contains(&url)}),
+                        "desktopSettingsRead" => json!({"search":"mojeek","tlsRoots":"webpki","shell":{"theme":"next"},
+                            "scripts":"bubblepop","permitAudio":false,"boringMode":true}),
+                        "search" => json!({"snapshot":snapshot,"search":request["argument"]}),
+                        "show" => json!({"source":format!("<p>{}</p>", request["page"].as_str().unwrap_or(""))}),
+                        _ => json!({}),
+                    }
+                }
+                "desktopSettingsPage" => json!({"source":format!("<p>Settings {}</p>", request["tlsRoots"].as_str().unwrap_or(""))}),
                 // Lean's arithmetic in small (WebSelection.shownPercent, unitPercent,
                 // scaleAtUnit), without the rounding to 5 and the clamps.
                 "textZoom" => {
@@ -743,6 +1041,38 @@ mod tests {
     }
 
     #[test]
+    fn a_pull_past_an_edge_follows_the_engine_and_returns_after_the_lift() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        view.scroll_phase(SCROLL_TOUCHING);
+        view.scroll_by(90);
+        let mut request = json!({"url":"about:blank","zoomUnit":300});
+        view.frame_fields(&mut page, &mut request, 3.0)?;
+        assert_eq!(request["overscrollElastic"], true);
+        assert!(request.get("overscroll").is_none());
+        // The engine kept the page at the top and gave a pull of 90 rows.
+        view.frame_done(6, Some(0), [1206, 2334], true);
+        view.overscroll_done(Some(90));
+        assert!(view.pulled());
+        let mut next = json!({"url":"about:blank","zoomUnit":300});
+        view.frame_fields(&mut page, &mut next, 3.0)?;
+        assert_eq!(next["overscroll"], 90);
+        // The finger lifts: the return is timed; no elastic motion.
+        view.scroll_phase(SCROLL_ENDED);
+        let mut back = json!({"url":"about:blank","zoomUnit":300});
+        view.frame_fields(&mut page, &mut back, 3.0)?;
+        assert!(back["overscrollMs"].is_u64());
+        assert!(back.get("overscrollElastic").is_none());
+        // The engine ends the return with a pull of 0.
+        view.overscroll_done(Some(0));
+        assert!(!view.pulled());
+        let mut last = json!({"url":"about:blank","zoomUnit":300});
+        view.frame_fields(&mut page, &mut last, 3.0)?;
+        assert!(last.get("overscroll").is_none() && last.get("overscrollMs").is_none());
+        Ok(())
+    }
+
+    #[test]
     fn a_pinch_asks_the_engine_for_the_text_zoom() -> Result<()> {
         let log = Rc::new(RefCell::new(Vec::new()));
         let (mut view, mut page) = open(&log)?;
@@ -846,6 +1176,8 @@ mod tests {
                 (0, "shellPendingNavigation:done".to_owned()),
                 (1, "historyPush".to_owned()),
                 (1, "shellCommitFocus".to_owned()),
+                (1, "stateProfile:visit".to_owned()),
+                (1, "stateProfile:bookmarked".to_owned()),
             ]
         );
         Ok(())
@@ -901,6 +1233,8 @@ mod tests {
                 (0, "shellPendingNavigation:done".to_owned()),
                 (3, "historyPush".to_owned()),
                 (3, "shellCommitFocus".to_owned()),
+                (3, "stateProfile:visit".to_owned()),
+                (3, "stateProfile:bookmarked".to_owned()),
             ]
         );
         let bundled = Destination {
@@ -1017,6 +1351,92 @@ mod tests {
         )?;
         assert!(matches!(result, Navigated::Loaded { .. }));
         assert_eq!(view.committed(), "https://b.example/");
+        Ok(())
+    }
+
+    #[test]
+    fn the_bookmark_star_writes_the_profile_and_shows_its_state() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let mut page = Fake::new(0, &log);
+        let mut view = BrowserView::open_with(&mut page, "https://example.org/", "<p>B</p>", 3, Profile::memory())?;
+        assert_eq!(view.browser.shell().ok_or("no shell")?["bookmarks"], true);
+        assert_eq!(view.browser.shell().ok_or("no shell")?["bookmarked"], false);
+        view.toggle_bookmark(&mut page, "bookmark")?;
+        assert_eq!(view.browser.shell().ok_or("no shell")?["bookmarked"], true);
+        view.toggle_bookmark(&mut page, "unbookmark")?;
+        assert_eq!(view.browser.bookmarked, Some(false));
+        // The saved settings reach the controller: the search engine for the address bar.
+        assert_eq!(view.browser.search_provider, "mojeek");
+        assert_eq!(view.scripts, "bubblepop");
+        Ok(())
+    }
+
+    #[test]
+    fn settings_load_from_the_engine_and_a_change_reloads_them() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        let destination = Destination {
+            url: "foafnaut://settings".to_owned(),
+            page: Some("settings".to_owned()),
+            profile_edit: None,
+            history: None,
+            initiator: String::new(),
+            post: None,
+            local_file: None,
+            prepared_page: None,
+        };
+        log.borrow_mut().clear();
+        let done = view.navigate(&mut page, || Ok(Fake::new(1, &log)), destination, no_web)?;
+        let Navigated::Loaded { source, mut session, .. } = done else {
+            return Err("Settings did not load".into());
+        };
+        assert_eq!(source, "<p>Settings webpki</p>");
+        let asked: Vec<Value> = log.borrow().iter().filter(|(_, r)| r["op"] == "desktopSettingsPage")
+            .map(|(_, r)| r.clone()).collect();
+        assert_eq!(asked[0]["storageRootForm"], true);
+        assert_eq!(asked[0]["tlsRoots"], "webpki");
+        let mut input = Input::default();
+        view.apply_preference(&mut session, json!({"action":"search","argument":"duckduckgo","refreshSettings":true}), &mut input)?;
+        assert_eq!(input.reload.map(|(url, _)| url).as_deref(), Some("foafnaut://settings"));
+        assert_eq!(view.browser.search_provider, "duckduckgo");
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_press_gives_the_link_and_the_engines_menu() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        view.frame_done(5, None, [1206, 2334], true);
+        let menu = view.context_menu(&mut page, 300, 1200)?;
+        assert_eq!(menu["href"], "https://example.org/linked");
+        assert_eq!(menu["items"], json!(["Open", "Open in New Tab", "Copy Link"]));
+        let asked = log.borrow().iter().rev().find(|(_, r)| r["op"] == "shellNativeMenu").map(|(_, r)| r.clone())
+            .ok_or("no menu request")?;
+        assert_eq!((asked["platform"].clone(), asked["button"].clone()), (json!("ios"), json!(1)));
+        assert_eq!(asked["boringMode"], true);
+        let copied = view.context_choose(Some(2))?;
+        assert_eq!(copied.copy.as_deref(), Some("https://example.org/linked"));
+        // The menu is used once; a second choice does nothing.
+        assert!(view.context_choose(Some(0))?.destination.is_none());
+        view.context_menu(&mut page, 300, 1200)?;
+        let open = view.context_choose(Some(0))?;
+        assert_eq!(open.destination.map(|to| to.url).as_deref(), Some("https://example.org/linked"));
+        view.context_menu(&mut page, 300, 1200)?;
+        let tab = view.context_choose(Some(1))?.tab.ok_or("no tab")?;
+        assert!(matches!(tab.change, shared::TabChange::Open { active: 1, .. }));
+        // A press with no link: no href; the menu is the engine's.
+        assert_eq!(view.context_menu(&mut page, 300, 300)?["href"], Value::Null);
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_tab_has_its_own_session_and_the_new_tab_page() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (view, _) = open(&log)?;
+        let mut second = Fake::new(9, &log);
+        let tab = view.new_tab(&mut second)?;
+        assert_eq!(tab.document(), ("foafnaut://newtab".to_owned(), "<p>New tab</p>".to_owned()));
+        assert_eq!(tab.bundled_url, "about:blank");
         Ok(())
     }
 }

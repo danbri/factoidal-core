@@ -9,8 +9,10 @@
 //! subresources that the engine asks for (`subresources.rs`): stylesheets, imports, classic
 //! scripts, images and web fonts, with the desktop's limits.
 //!
-//! Open items of issue 1473: downloads are refused; script
-//! network (fetch, XMLHttpRequest) and the late image phase are not connected.
+//! Script network (fetch, XMLHttpRequest) uses the same worker and TLS stream through
+//! `script_answer` (`script_network.rs`).
+//!
+//! Open items of issue 1473: downloads are refused; the late image phase is not connected.
 
 use std::ffi::{CStr, CString, c_char};
 use std::ptr::NonNull;
@@ -184,7 +186,7 @@ pub(crate) fn load_page(
     let (encoding, source) = decode_document(&fetched.bytes, &fetched.content_type)?;
     let document_ms = started.elapsed().as_secs_f64() * 1000.0;
     let mut transport = IosTransport { jar, codec: &codec, fetches: 0, bytes: 0 };
-    let resources =
+    let mut resources =
         match subresources::load(session, &mut transport, &source, &fetched.url, &encoding) {
             Ok(resources) => resources,
             Err(error) => {
@@ -196,6 +198,7 @@ pub(crate) fn load_page(
                 Resources::default()
             }
         };
+    resources.response_headers = fetched.headers.clone();
     eprintln!(
         "{}",
         json!({"bubblepopNetwork":"document","url":fetched.url,"bytes":fetched.bytes.len(),
@@ -212,6 +215,53 @@ pub(crate) fn load_page(
         url: fetched.url,
         source,
         resources,
+    })
+}
+
+/// Socket workers of script network: one for each thread that `script_network` may run
+/// (`MAX_LIVE_TRANSFERS`) and one for a synchronous effect of the main thread. A worker
+/// resolves and connects one job at a time (`socket_http1`: one queue slot); a wire holds its
+/// worker for the whole exchange, so wires never refuse each other as "busy".
+const SCRIPT_WORKERS: usize = crate::script_network::MAX_LIVE_TRANSFERS + 1;
+
+static SCRIPT_LANES: [std::sync::Mutex<Option<SocketWorker>>; SCRIPT_WORKERS] =
+    [const { std::sync::Mutex::new(None) }; SCRIPT_WORKERS];
+
+/// The byte transport of script network wires (`script_network::Answer`): one DNS lookup or
+/// one HTTP exchange through a socket worker of `SCRIPT_LANES` with the TLS stream of the
+/// navigation path, as the desktop's `network::script_wire`. It blocks until the reply or the
+/// deadline: the script network threads call it, and the main thread only for a synchronous
+/// effect (`netSync`). A wire that finds no free worker gets the failure reply.
+pub(crate) fn script_answer() -> crate::script_network::Answer {
+    std::sync::Arc::new(|wire: &Value, deadline: Instant| {
+        let reply = (|| -> Result<Value> {
+            let mut lane = SCRIPT_LANES
+                .iter()
+                .find_map(|lane| match lane.try_lock() {
+                    Ok(lane) => Some(lane),
+                    // A panic during an earlier wire: the worker value stays usable.
+                    Err(std::sync::TryLockError::Poisoned(lane)) => Some(lane.into_inner()),
+                    Err(std::sync::TryLockError::WouldBlock) => None,
+                })
+                .ok_or("every script network worker is in use")?;
+            if lane.is_none() {
+                *lane = Some(SocketWorker::launch(crate::tls::connect_stream)?);
+            }
+            let worker = lane.as_ref().ok_or("no script network worker")?;
+            let codec = Http1::load(&LIBRARY)?;
+            let (head, body) = pollster::block_on(socket_http1::complete_wire(
+                &codec, worker, wire, MAX_DOCUMENT, deadline, false,
+            ))?;
+            Ok(bubblepop_native_core::script_network::exchange_reply(head, &body))
+        })();
+        reply.unwrap_or_else(|error| {
+            eprintln!(
+                "{}",
+                json!({"bubblepopNetwork":"scriptWireFailed","id":wire["id"],
+                    "error":error.to_string()})
+            );
+            bubblepop_native_core::script_network::failure(wire)
+        })
     })
 }
 

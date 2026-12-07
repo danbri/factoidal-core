@@ -42,6 +42,10 @@ extern char *bpk_view_resize_start(ViewHost *, const char *, uint32_t, uint32_t,
 extern char *bpk_view_touch(ViewHost *, const char *, const char *, uint32_t, uint32_t, uint32_t, uint8_t);
 extern void bpk_view_runtime_free(void *);
 extern char *bpk_view_script_presentation(ViewHost *, uint64_t, uint8_t, uint32_t, uint32_t, uint32_t);
+// Script network of a network page (fetch, XMLHttpRequest; issue 1473; view-host/src/script_network.rs):
+// the `net` turn with the replies that came, or NULL; writes 1 to the last argument while a request
+// waits or runs. Release the answer with bpk_view_runtime_free.
+extern char *bpk_view_script_network(ViewHost *, uint64_t, uint32_t, uint32_t, uint32_t, uint8_t *);
 // The engine-drawn browser chrome (issue 1473, step 1; view-host/src/lib.rs). bpk_view_input takes
 // a touch (kinds 2, 3, 4, 14; UIKit points), a typed code point (kind 9) or a key down (kind 16, USB
 // HID usage, modifiers in flags) and answers the kBrowser* bits. bpk_view_document answers the
@@ -56,16 +60,42 @@ extern uint32_t bpk_view_poll_navigation(ViewHost *);
 // "2A with B also implemented"): "platform" (Apple SecTrust, the default) or "webpki" (the
 // Mozilla roots in the app). Answers 1, 0 after the first TLS load (no change), -1 unknown name.
 extern int32_t bpk_view_set_tls_roots(const char *);
+// Long press, tabs (issue 1473; owner, 2026-12-07). bpk_view_context_menu answers the link under
+// the press and the engine's menu {"href","handled","items":[label...]}; bpk_view_context_choose
+// answers {"bits","copy"}. bpk_view_tabs answers {"tabs":[title...],"active"}; bpk_view_tab_control
+// takes "tab:N", "close:N" or "newTab" and answers the kBrowser* bits. Lean decides every item.
+extern char *bpk_view_context_menu(ViewHost *, double x, double y);
+extern char *bpk_view_context_choose(ViewHost *, int32_t index);
+extern char *bpk_view_tabs(ViewHost *);
+extern uint32_t bpk_view_tab_control(ViewHost *, const char *control);
 extern uint8_t bpk_view_address_focused(const ViewHost *);
 // Pan and pinch on the page in browser mode (issue 1473): content movement in UIKit points (the
 // next frame sends wheelMotion), and the end of a pinch (the engine chooses the text zoom).
 extern uint32_t bpk_view_scroll_by(ViewHost *, double dy, uint32_t zoomUnit);
+// The phases of a scroll gesture for the rubber band (1 finger, 2 fling, 3 end), and 1 while the
+// page is pulled past an edge (the engine decides the pull and its return: WebHistory.rubberBand).
+extern uint32_t bpk_view_scroll_phase(ViewHost *, uint32_t phase);
+extern uint8_t bpk_view_pulled(const ViewHost *);
 extern int32_t bpk_view_pinch(ViewHost *, double factor, double focusY, uint32_t width, uint32_t height,
     uint32_t zoomUnit);
-// UIScrollViewDecelerationRateNormal: the fling speed falls to 0.998 of itself each ms. A fling
-// stops below 0.02 points per ms (20 points per second).
+// Scroll conventions of UIScrollView (boring mode, owner 2026-12-07; sources in section 3a of
+// docs/designissues/2026-12-03-foafnaut-ios-browser-foundation.md):
+// - UIScrollView.DecelerationRate.normal: the fling speed falls to 0.998 of itself each ms
+//   (Apple, UIScrollView.DecelerationRate; the rawValue of .normal is 0.998, of .fast 0.99).
+// - The speed at release is the pan recognizer's velocityInView: (Apple, UIPanGestureRecognizer).
+// - Each step is the distance of that decay up to the display link's targetTimestamp, the time at
+//   which the frame is shown (Apple, CADisplayLink.targetTimestamp), so the motion does not depend
+//   on the tick rate or on a late callback.
+// - A fling stops below 0.02 points per ms (20 points per second). Apple documents no value; ours.
+// - A touch during a fling stops it and goes no further (UIScrollView: a touch on a decelerating
+//   scroll view stops the scroll and is not a tap on the content).
+// - While a pan or fling runs the display link asks for 120 Hz (Apple, "Optimizing ProMotion
+//   refresh rates for iPhone 13 Pro and iPad Pro": CAFrameRateRange with preferred 120 for
+//   tracking content; Info.plist CADisableMinimumFrameDurationOnPhone).
 static const double kFlingRatePerMs = 0.998;
 static const double kFlingStopPointsPerMs = 0.02;
+static const float kScrollMinimumHz = 80;
+static const float kScrollPreferredHz = 120;
 // The address field for UITextInput (issue 1473): its edit state as JSON {"address","cursor",
 // "anchor","focused",...} (indexes in Unicode scalar values; release with bpk_view_runtime_free),
 // and the selection set by index or, with text not NULL, that range replaced (answers kBrowser* bits).
@@ -81,6 +111,9 @@ static const uint32_t kBrowserAddressFocused = 2;
 static const uint32_t kBrowserNavigated = 4;
 static const uint32_t kBrowserRedraw = 8;
 static const uint32_t kBrowserLoading = 64;
+static const uint32_t kBrowserTabList = 128;
+// UIKit's default press time for a long press (UILongPressGestureRecognizer).
+static const NSTimeInterval kLongPressSeconds = 0.5;
 static const uint32_t kBrowserText = 9;
 static const uint32_t kBrowserKey = 16;
 // USB HID keyboard usages (UIKeyboardHIDUsage) that the view sends as key facts.
@@ -451,6 +484,8 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     BOOL _needsRender;
     // A network navigation loads on its thread: the display link runs and polls it.
     BOOL _navigationLoading;
+    // A script request of the page waits or runs (bpk_view_script_network): the display link runs.
+    BOOL _scriptNetworkPending;
     BOOL _turnThisTick;
     BOOL _lastRenderOK;
     uint8_t _lastNativeAnimation;
@@ -468,6 +503,10 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     UIPinchGestureRecognizer *_pagePinch;
     double _flingVelocity;
     CFTimeInterval _flingLast;
+    // A touch that stopped a fling (it goes no further), and whether the frame rate is the scroll
+    // rate (kScrollPreferredHz) now.
+    __weak UITouch *_flingStopTouch;
+    BOOL _scrollRate;
     // The events of kTapsKey ({ms, phase, x, y}, sorted), nil without the argument or after a refusal.
     NSArray<NSDictionary *> *_touchScript;
     // kWebDriverNetworkKey: the client address and the port asked for; _webdriverMode is the mode
@@ -681,7 +720,12 @@ static void prepareAudio(void) {
 /// Reads kTlsRootsKey and gives it to the view host before any network load.
 - (void)readTlsRoots {
     NSString *requested = [NSUserDefaults.standardUserDefaults stringForKey:kTlsRootsKey];
-    const char *name = requested.length ? requested.UTF8String : "platform";
+    // With no launch argument the saved Settings choice (read with the profile) stays in use.
+    if (!requested.length) {
+        fprintf(stderr, "{\"bubblepopTlsRoots\":{\"requested\":\"\",\"used\":\"settings\"}}\n");
+        return;
+    }
+    const char *name = requested.UTF8String;
     int32_t answer = bpk_view_set_tls_roots(name);
     if (answer < 0) {
         name = "platform";
@@ -957,6 +1001,7 @@ static void logRuntimeError(NSString *problem) {
     _browserChrome = browserChrome;
     if (_host) bpk_view_set_browser(_host, browserChrome ? 1 : 0);
     [self installPageGestures:browserChrome];
+    [self installLongPress:browserChrome];
 }
 
 /// One input for the engine's browser chrome (bpk_view_input). Answers YES when the page must
@@ -979,6 +1024,7 @@ static void logRuntimeError(NSString *problem) {
         [self setNeedsLayout];
     }
     [self showKeyboard:(bits & kBrowserAddressFocused) != 0];
+    if (bits & kBrowserTabList) [self showTabList];
     return (bits & (kBrowserConsumed | kBrowserNavigated)) != 0;
 }
 
@@ -995,6 +1041,7 @@ static void logRuntimeError(NSString *problem) {
     self.documentURL = next[@"url"];
     _started = NO;
     _scriptSession = nil;
+    _scriptNetworkPending = NO;
     _scriptWake = nil;
     _scriptInitialClock = 0;
     _scriptClock = 0;
@@ -1682,12 +1729,21 @@ static void printLine(NSDictionary *fields) {
     if (_pointerTouch) return;
     UITouch *touch = touches.anyObject;
     if (!touch) return;
+    // UIScrollView: a touch on a page that is in a fling stops the fling; it is not a tap.
+    if (_flingVelocity != 0) {
+        _flingVelocity = 0;
+        if (_host) bpk_view_scroll_phase(_host, 3);
+        _flingStopTouch = touch;
+        fprintf(stderr, "{\"bubblepopFling\":\"stoppedByTouch\"}\n");
+        return;
+    }
     _pointerTouch = touch;
     [self pointer:BubblePopTouchDown at:[touch locationInView:self] timestamp:touch.timestamp scripted:NO];
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
+    if (_flingStopTouch && [touches containsObject:_flingStopTouch]) return;
     UITouch *touch = _pointerTouch;
     if (!touch || ![touches containsObject:touch]) return;
     [self pointer:BubblePopTouchMove at:[touch locationInView:self] timestamp:touch.timestamp scripted:NO];
@@ -1695,6 +1751,10 @@ static void printLine(NSDictionary *fields) {
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
+    if (_flingStopTouch && [touches containsObject:_flingStopTouch]) {
+        _flingStopTouch = nil;
+        return;
+    }
     UITouch *touch = _pointerTouch;
     if (!touch || ![touches containsObject:touch]) return;
     _pointerTouch = nil;
@@ -1703,6 +1763,10 @@ static void printLine(NSDictionary *fields) {
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
+    if (_flingStopTouch && [touches containsObject:_flingStopTouch]) {
+        _flingStopTouch = nil;
+        return;
+    }
     UITouch *touch = _pointerTouch;
     if (!touch || ![touches containsObject:touch]) return;
     _pointerTouch = nil;
@@ -1738,40 +1802,81 @@ static void printLine(NSDictionary *fields) {
     if (!_host || dy == 0) return;
     if (bpk_view_scroll_by(_host, dy, [self gestureZoomUnit])) {
         _needsRender = YES;
+        [self setScrollRate:YES];
         [self setNeedsLayout];
     }
 }
 
+/// The display rate while a pan or fling runs (kScrollPreferredHz), and the animation rate
+/// (_displayHz) after it.
+- (void)setScrollRate:(BOOL)on {
+    if (_scrollRate == on) return;
+    _scrollRate = on;
+    if (_displayLink) _displayLink.preferredFrameRateRange = [self frameRateRange];
+}
+
+- (CAFrameRateRange)frameRateRange {
+    return _scrollRate ? CAFrameRateRangeMake(kScrollMinimumHz, kScrollPreferredHz, kScrollPreferredHz)
+        : CAFrameRateRangeMake(kDisplayMinimumHz, kDisplayMaximumHz, (float)_displayHz);
+}
+
 - (void)pagePan:(UIPanGestureRecognizer *)pan {
-    if (pan.state == UIGestureRecognizerStateBegan) _flingVelocity = 0;
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        _flingVelocity = 0;
+        if (_host) bpk_view_scroll_phase(_host, 1);
+    }
     if (pan.state == UIGestureRecognizerStateBegan || pan.state == UIGestureRecognizerStateChanged) {
         double dy = [pan translationInView:self].y;
         [pan setTranslation:CGPointZero inView:self];
         [self scrollPageBy:dy];
     } else if (pan.state == UIGestureRecognizerStateEnded) {
-        // The fling: UIScrollViewDecelerationRateNormal, 0.998 of the speed each ms.
+        // The fling: UIScrollView.DecelerationRate.normal, 0.998 of the speed each ms, from the
+        // recognizer's velocity at release. Steps are timed from the last tick's target time.
         _flingVelocity = [pan velocityInView:self].y / 1000.0;
-        _flingLast = CACurrentMediaTime();
-        if (fabs(_flingVelocity) < kFlingStopPointsPerMs) _flingVelocity = 0;
-        else {
-            _needsRender = YES;
-            [self setNeedsLayout];
+        _flingLast = _tickTarget > 0 ? _tickTarget : CACurrentMediaTime();
+        // UIScrollView: a release while the page is pulled past an edge returns it, no fling.
+        if (fabs(_flingVelocity) < kFlingStopPointsPerMs || (_host && bpk_view_pulled(_host))) {
+            _flingVelocity = 0;
+            if (_host) bpk_view_scroll_phase(_host, 3);
+            [self setScrollRate:NO];
+        } else if (_host) {
+            bpk_view_scroll_phase(_host, 2);
         }
+        _needsRender = YES;
+        [self setNeedsLayout];
+    } else if (pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed) {
+        if (_host) bpk_view_scroll_phase(_host, 3);
+        [self setScrollRate:NO];
     }
 }
 
-/// One step of the fling at the time of a display link tick: the distance that the speed,
-/// falling by 0.998 each ms, covers since the last step.
-- (void)stepFling {
+/// One step of the fling for the frame of a display link tick: the distance that the speed,
+/// falling by 0.998 each ms, covers from the last step's time to `target`, the tick's
+/// targetTimestamp (the time the frame is shown). A tick that comes late or a rate of 60, 80 or
+/// 120 Hz gives the same path; a gap longer than 100 ms counts as 100 ms.
+- (void)stepFlingTo:(CFTimeInterval)target {
     if (_flingVelocity == 0) return;
-    CFTimeInterval now = CACurrentMediaTime();
-    double ms = MIN((now - _flingLast) * 1000.0, 100.0);
-    _flingLast = now;
+    double ms = MIN(MAX((target - _flingLast) * 1000.0, 0.0), 100.0);
+    _flingLast = target;
     double decay = pow(kFlingRatePerMs, ms);
     double distance = _flingVelocity * (decay - 1.0) / log(kFlingRatePerMs);
     _flingVelocity *= decay;
-    if (fabs(_flingVelocity) < kFlingStopPointsPerMs) _flingVelocity = 0;
     [self scrollPageBy:distance];
+    if (fabs(_flingVelocity) < kFlingStopPointsPerMs) {
+        _flingVelocity = 0;
+        if (_host) bpk_view_scroll_phase(_host, 3);
+        [self setScrollRate:NO];
+    }
+}
+
+/// After a frame of a fling: a fling that reached an edge (the engine gave a pull) stops there and
+/// the pull returns (UIScrollView bounces at the edge). Its bounce is the pull of one step, not a
+/// height from the speed (record section 3a, open item).
+- (void)endFlingAtEdge {
+    if (_flingVelocity == 0 || !_host || !bpk_view_pulled(_host)) return;
+    _flingVelocity = 0;
+    bpk_view_scroll_phase(_host, 3);
+    _needsRender = YES;
 }
 
 /// The end of a pinch: the engine chooses the new text zoom from the pinch scale; the scroll
@@ -1853,6 +1958,29 @@ static void printLine(NSDictionary *fields) {
         [self takeTurn:turn full:full];
         if (!(_frameOrigin > 0)) BubblePopStartupMark(kStartupFirstTurnDone);
     }
+}
+
+/// The replies of the page's script requests go to the engine in a `net` turn (the desktop's
+/// ScriptWake::turn); the requests run on threads of the view host, off the main thread.
+- (void)updateScriptNetworkAt:(uint64_t)time width:(uint32_t)width height:(uint32_t)height
+                    zoomUnit:(uint32_t)zoomUnit {
+    uint8_t pending = 0;
+    if (!_scriptSession) {
+        _scriptNetworkPending = NO;
+        return;
+    }
+    uint64_t elapsed = BubblePopPageTimeMs(time, _scriptStartViewTimeMs, _scriptInitialClock);
+    uint64_t advance = elapsed > _scriptClock ? elapsed - _scriptClock : 0;
+    id turn = takeJSONReply(bpk_view_script_network(_host, advance, width, height, zoomUnit, &pending),
+        bpk_view_runtime_free);
+    _scriptNetworkPending = pending != 0;
+    if (![turn isKindOfClass:NSDictionary.class]) return;
+    if (turn[@"error"]) {
+        logRuntimeError(turn[@"error"]);
+        return;
+    }
+    _turnThisTick = YES;
+    [self takeTurn:turn full:NO];
 }
 
 /// Reads the launch argument kAnimationScaleKey: 0 (rule off), 1, 2 or 3; absent or another value:
@@ -2004,6 +2132,7 @@ static void printLine(NSDictionary *fields) {
     if (_started) [self updateRuntimeViewportWidth:width height:height zoomUnit:zoomUnit];
     else [self startDocumentWidth:width height:height zoomUnit:zoomUnit];
     [self updatePresentationAt:turnTime width:width height:height zoomUnit:zoomUnit];
+    [self updateScriptNetworkAt:turnTime width:width height:height zoomUnit:zoomUnit];
     CFTimeInterval presented = CACurrentMediaTime();
     // No work when nothing changes: the last render call presented its frame and said that nothing
     // animates natively, and no turn, touch, layout or size change has come since. The tick makes
@@ -2114,13 +2243,16 @@ static void printLine(NSDictionary *fields) {
         _shownPageClockMs = _scriptSession ? pageClock : 0;
     }
     if (firstShown) [self submitTouch:nil width:width height:height zoomUnit:zoomUnit];
-    BOOL animating = _needsRender || _navigationLoading || _flingVelocity != 0 ||
+    // (a pull past an edge animates until the engine ends its return: bpk_view_pulled)
+    if (_host && bpk_view_pulled(_host) && _flingVelocity == 0 &&
+        _pagePan.state != UIGestureRecognizerStateBegan && _pagePan.state != UIGestureRecognizerStateChanged)
+        _needsRender = YES;
+    BOOL animating = _needsRender || _navigationLoading || _flingVelocity != 0 || _scriptNetworkPending ||
         (rendered && (nativeAnimation || _scriptWake != nil || rescale));
     if (animating && !_displayLink) {
         [self endIdle];
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayFrame:)];
-        _displayLink.preferredFrameRateRange =
-            CAFrameRateRangeMake(kDisplayMinimumHz, kDisplayMaximumHz, (float)_displayHz);
+        _displayLink.preferredFrameRateRange = [self frameRateRange];
         _lastTickTimestamp = 0;
         [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     } else if (!animating) {
@@ -2625,8 +2757,9 @@ static double median(double *values, int count) {
         _statTickMs[_statTickCount++] = (link.timestamp - _lastTickTimestamp) * 1000.0;
     _lastTickTimestamp = link.timestamp;
     if (_navigationLoading && _host) [self pollNavigation];
-    [self stepFling];
+    [self stepFlingTo:link.targetTimestamp];
     [self drawFrame];
+    [self endFlingAtEdge];
 }
 
 /// The end of a network navigation (bpk_view_poll_navigation): the new document, or the failure
@@ -2638,5 +2771,106 @@ static double median(double *values, int count) {
         fprintf(stderr, "{\"bubblepopNavigation\":\"end\",\"bits\":%u}\n", bits);
     if (bits & kBrowserNavigated) [self takeNavigatedDocument];
     if (bits & (kBrowserRedraw | kBrowserNavigated)) _needsRender = YES;
+}
+
+#pragma mark - Long press and tabs (issue 1473)
+
+/// Browser mode only: a long press (0.5 s, UIKit's default) asks the engine for its menu.
+- (void)installLongPress:(BOOL)on {
+    for (UIGestureRecognizer *recognizer in self.gestureRecognizers)
+        if ([recognizer.name isEqualToString:@"BubblePopLongPress"]) [self removeGestureRecognizer:recognizer];
+    if (!on) return;
+    UILongPressGestureRecognizer *press =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(pageLongPress:)];
+    press.name = @"BubblePopLongPress";
+    press.minimumPressDuration = kLongPressSeconds;
+    [self addGestureRecognizer:press];
+}
+
+/// The view controller that presents a sheet: the top one of the window.
+- (UIViewController *)presenter {
+    UIViewController *top = self.window.rootViewController;
+    while (top.presentedViewController) top = top.presentedViewController;
+    return top;
+}
+
+/// Shows the engine's long-press menu: the title is the link's URL; the actions are the engine's
+/// items in its order. A press that the engine does not take shows nothing.
+- (void)pageLongPress:(UILongPressGestureRecognizer *)press {
+    if (press.state != UIGestureRecognizerStateBegan || !_host) return;
+    CGPoint at = [press locationInView:self];
+    NSDictionary *menu = takeJSONReply(bpk_view_context_menu(_host, at.x, at.y), bpk_view_runtime_free);
+    if (![menu isKindOfClass:NSDictionary.class] || ![menu[@"handled"] boolValue]) return;
+    NSArray *items = [menu[@"items"] isKindOfClass:NSArray.class] ? menu[@"items"] : @[];
+    if (items.count == 0) return;
+    NSString *href = [menu[@"href"] isKindOfClass:NSString.class] ? menu[@"href"] : nil;
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:href message:nil
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak BubblePopView *weakSelf = self;
+    [items enumerateObjectsUsingBlock:^(id label, NSUInteger index, BOOL *stop) {
+        (void)stop;
+        if (![label isKindOfClass:NSString.class]) return;
+        [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *action) { (void)action; [weakSelf chooseMenuItem:(int32_t)index]; }]];
+    }];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel
+        handler:^(UIAlertAction *action) { (void)action; [weakSelf chooseMenuItem:-1]; }]];
+    sheet.popoverPresentationController.sourceView = self;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(at.x, at.y, 1, 1);
+    [[self presenter] presentViewController:sheet animated:YES completion:nil];
+}
+
+/// The person chose a menu item (-1: Cancel). A copy goes to the system pasteboard.
+- (void)chooseMenuItem:(int32_t)index {
+    if (!_host) return;
+    NSDictionary *answer = takeJSONReply(bpk_view_context_choose(_host, index), bpk_view_runtime_free);
+    if (![answer isKindOfClass:NSDictionary.class]) return;
+    if ([answer[@"copy"] isKindOfClass:NSString.class]) UIPasteboard.generalPasteboard.string = answer[@"copy"];
+    [self takeBrowserBits:(uint32_t)[answer[@"bits"] unsignedIntValue]];
+}
+
+/// The kBrowser* bits of a menu or tab choice.
+- (void)takeBrowserBits:(uint32_t)bits {
+    if (bits & kBrowserLoading) _navigationLoading = YES;
+    if (bits & kBrowserNavigated) [self takeNavigatedDocument];
+    if (bits & (kBrowserRedraw | kBrowserNavigated | kBrowserLoading)) {
+        _needsRender = YES;
+        [self setNeedsLayout];
+    }
+}
+
+/// The tabs control: a sheet that lists the engine's tabs (select one), New tab and Close this
+/// tab. The engine answers each choice (bpk_view_tab_control). A tab strip drawn by the engine on
+/// the phone is an open item of issue 1473.
+- (void)showTabList {
+    if (!_host) return;
+    NSDictionary *list = takeJSONReply(bpk_view_tabs(_host), bpk_view_runtime_free);
+    if (![list isKindOfClass:NSDictionary.class]) return;
+    NSArray *titles = [list[@"tabs"] isKindOfClass:NSArray.class] ? list[@"tabs"] : @[];
+    NSUInteger active = [list[@"active"] unsignedIntegerValue];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Tabs" message:nil
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak BubblePopView *weakSelf = self;
+    void (^add)(NSString *, NSString *) = ^(NSString *label, NSString *control) {
+        [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *action) { (void)action; [weakSelf tabControl:control]; }]];
+    };
+    [titles enumerateObjectsUsingBlock:^(id title, NSUInteger index, BOOL *stop) {
+        (void)stop;
+        NSString *text = [title isKindOfClass:NSString.class] && [title length] ? title : @"New tab";
+        add(index == active ? [@"Shown: " stringByAppendingString:text] : text,
+            [NSString stringWithFormat:@"tab:%lu", (unsigned long)index]);
+    }];
+    add(@"New tab", @"newTab");
+    add(@"Close this tab", [NSString stringWithFormat:@"close:%lu", (unsigned long)active]);
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(self.bounds.size.width - 40, 40, 1, 1);
+    [[self presenter] presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)tabControl:(NSString *)control {
+    if (!_host) return;
+    [self takeBrowserBits:bpk_view_tab_control(_host, control.UTF8String)];
 }
 @end

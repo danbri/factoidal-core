@@ -2218,7 +2218,11 @@ at once filled the disk on 2026-09-03 and every tool call failed, including
 the one that would have diagnosed it. Before deleting a worktree, check it
 for unlanded commits (`git -C <path> log --oneline origin/main..HEAD`)
 — that sweep rescued a 301-line design document written twelve days
-earlier. Full recovery procedure: hazard #36 in
+earlier. Also check it for uncommitted files (`git -C <path> status --short`):
+on 2026-12-07 a subagent ended while it waited for a build, with 14 files
+of edits not committed; the coordinator checked only commits and started
+`git worktree remove --force`, which was stopped before it reached that
+worktree. Commit such edits to a `wip/` branch and push before removal. Full recovery procedure: hazard #36 in
 `skills/workflow-gotchas-debugging`.
 
 **Worktree agents start with `tools/ensure-test-env.sh`** — worktrees

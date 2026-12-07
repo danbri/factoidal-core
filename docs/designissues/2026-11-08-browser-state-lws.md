@@ -168,3 +168,24 @@ after the next engine build.
 - A version vector for bookmarks and settings.
 - History retention: days are kept for ever; a limit is a setting to add.
 - `visitSet` inserts one visit at a time (quadratic in the visits of one day).
+
+## 10. The iOS host (2026-12-07)
+
+Owner, 2026-12-07, verbatim: "Plus we need a star icon unfilled vs filled to left of url bar
+representing bookmarking of page. Bookmarks/history should be in lws pods which could be remote."
+Work: https://github.com/danbri/factoidal-core/issues/1473 (Foafnaut on iOS: chrome and navigation).
+
+- Store: the same engine transaction as the desktop (`WebState.profileTransaction`, op
+  `stateProfile`). The resources have the pod layout of section 2 (`/foafnaut/bookmarks/<FNV-1a of
+  the URL>.jsonld`, `/foafnaut/history/<day>.jsonld`, `/foafnaut/settings.jsonld`), JSON-LD with
+  schema.org (`BookmarkAction` with an `object` `WebPage`). The local pod is one snapshot file,
+  `<Application Support>/Foafnaut/profile.json` (format `foafnaut-profile-1`), written by
+  `tools/ios/view-host/src/profile.rs`; with no directory the snapshot stays in memory.
+- Each commit adds a history entry (`visit`; the engine keeps web pages only) and asks the
+  engine `bookmarked` for the star. A press on the star sends the engine's `bookmarkAction`
+  (`WebShell.bookmarkAction`).
+- Remote pod: Settings has the LWS storage root field on iOS (`STORAGE_ROOT_FORM`); the engine
+  checks the URL (`fetchAllowed`: https, or loopback http, ending in `/`) and saves it as
+  `remotePod`. The iOS host does not run the sync (`stateSync`) yet, and has no credentials for a
+  pod: open items of issue 1473.
+- Titles: the iOS host sends no page title yet (the title of a bookmark is empty).

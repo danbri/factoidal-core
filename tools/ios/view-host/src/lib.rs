@@ -18,7 +18,7 @@ mod browser_host;
 use browser_host::{Background, BrowserView, Navigated};
 mod fonts;
 mod cookies;
-use bubblepop_native_core::fonts::{FontPlan, FontRequest};
+use bubblepop_native_core::fonts::FontPlan;
 // The network of the browser (issue 1473, step 2): the desktop host's HTTP codec binding (HTTP/1.1,
 // and HTTP/2 after TLS ALPN, issue 1330),
 // socket worker and TLS stream, compiled here as they are. `engine::Library` gives them the
@@ -33,8 +33,11 @@ mod socket_http1;
 #[path = "../../../../labs/demos/foafnaut/native-desktop/src/tls.rs"]
 mod tls;
 mod network;
+mod script_network;
 mod subresources;
 mod tls_roots;
+mod profile;
+mod tabs;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -198,6 +201,15 @@ struct ViewHost {
     font_plan: FontPlan,
     /// A frame came with no font directory, and that was written to standard error.
     font_dir_missing_reported: bool,
+    /// The tabs that are not shown, each with its own engine session (issue 1473).
+    tabs: tabs::Tabs<KeptTab, browser_host::Destination>,
+}
+
+/// The state of a tab that is not shown: its session, its document runtime and its browser.
+struct KeptTab {
+    session: Session<'static>,
+    runtime: DocumentRuntime,
+    browser: BrowserView,
 }
 
 /// The device state that the app gives for `layerLimits` (record 8.6 of the layers record).
@@ -318,6 +330,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         font_files: None,
         font_plan: FontPlan::default(),
         font_dir_missing_reported: false,
+        tabs: tabs::Tabs::new(""),
     }))
 }
 
@@ -467,14 +480,22 @@ fn prepare_fonts(view: &mut ViewHost, html: &CStr, frame: &Value, size: [u32; 2]
     };
     let start = Instant::now();
     let runtime = &view.runtime;
-    let outcome = view.font_plan.prepare(
+    // The installed faces (CoreText); the engine chooses among them and names each face it
+    // wants (https://github.com/danbri/factoidal/issues/1233).
+    let system = bubblepop_native_core::system_fonts::installed();
+    let outcome = view.font_plan.prepare_with_system(
         &mut view.session,
         || Ok(runtime.inputs(html.to_str()?)),
         frame,
         size,
+        system,
         |session, font| {
             let bytes = files.read_checked(font)?;
-            load_font(session, &bytes, font)
+            load_font(session, &bytes, &font.family, &font.sha256, font.mode)
+        },
+        |session, face| {
+            let bytes = system.ok_or("no system font inventory")?.bytes(&face.id)?;
+            load_font(session, &bytes, &face.family, &face.name, face.mode)
         },
     );
     match outcome {
@@ -493,15 +514,17 @@ fn prepare_fonts(view: &mut ViewHost, html: &CStr, frame: &Value, size: [u32; 2]
 }
 
 /// The engine's load of one checked font file (`web_session_font_call_bin`); answers its JSON.
-fn load_font(session: &mut Session<'static>, bytes: &[u8], font: &FontRequest) -> Result<Value> {
-    let family = CString::new(font.family.as_str())?;
-    let sha256 = CString::new(font.sha256.as_str())?;
+/// `name` is the SHA-256 of a bundled file or the token of a system face.
+fn load_font(session: &mut Session<'static>, bytes: &[u8], family: &str, name: &str, mode: u32)
+    -> Result<Value> {
+    let family = CString::new(family)?;
+    let sha256 = CString::new(name)?;
     let length = u32::try_from(bytes.len())?;
     // SAFETY: the shim copies the bytes and both strings during the call; the session is live
     // and exclusively borrowed.
     let answer = unsafe {
         web_session_font_call_bin(session.handle().as_ptr(), bytes.as_ptr(), length,
-            family.as_ptr(), sha256.as_ptr(), font.mode)
+            family.as_ptr(), sha256.as_ptr(), mode)
     };
     // SAFETY: the export answers an owned text allocation of this engine (or null).
     unsafe { SESSION_API.read_answer(answer) }
@@ -548,6 +571,7 @@ fn call_and_draw(
             *out = u8::from(header["nativeAnimation"].as_bool().unwrap_or(false));
         }
         let scroll = header["scrollPosition"].as_u64();
+        let over = header["overscroll"].as_i64();
         view.next_zoom_unit = header["nextZoomUnit"].as_u64()
             .and_then(|unit| u32::try_from(unit).ok()).unwrap_or(0);
         view.frame_class = match &header["frameClass"] {
@@ -585,6 +609,7 @@ fn call_and_draw(
                     // frame and size of a frame that is on the screen.
                     browser.frame_done(link_frame.token, scroll, size,
                         outcome.submitted() || (outcome.satisfied() && shown));
+                    browser.overscroll_done(over);
                 }
                 Ok(Drawn::Code(match outcome {
                     gpu::CompositeOutcome::Presented => FRAME_PRESENTED,
@@ -855,6 +880,22 @@ extern "C" fn bpk_view_scroll_by(view: &mut ViewHost, dy: f64, zoom: u32) -> u32
     1
 }
 
+/// A phase of the scroll gesture (browser mode): 1 a finger moves the page, 2 a fling moves it
+/// (a pull past an edge follows the motion: the rubber band), 3 the end (a pull returns to the
+/// edge). Answers 1, or 0 when the browser is off.
+#[unsafe(no_mangle)]
+extern "C" fn bpk_view_scroll_phase(view: &mut ViewHost, phase: u32) -> u32 {
+    let Some(browser) = view.browser.as_mut() else { return 0 };
+    browser.scroll_phase(phase);
+    1
+}
+
+/// 1 while the page is pulled past an edge (the display link runs until the return ends).
+#[unsafe(no_mangle)]
+extern "C" fn bpk_view_pulled(view: &ViewHost) -> u8 {
+    u8::from(view.browser.as_ref().is_some_and(|browser| browser.pulled()))
+}
+
 /// The end of a pinch on the page (browser mode): `factor` the pinch scale, `focus_y` the
 /// fingers' centre in UIKit points from the top of the view. The engine chooses the new text
 /// zoom (`textZoom`). Answers 1 when it changed (draw a frame), 0 when not, -1 on an error.
@@ -917,6 +958,9 @@ unsafe extern "C" fn bpk_view_document_start(
             let bundled = if url.is_empty() { "about:blank" } else { url };
             let scale = zoom.saturating_add(50) / 100;
             view.browser = Some(BrowserView::open(&mut view.session, bundled, source, scale)?);
+        }
+        if let Some(browser) = &view.browser {
+            view.runtime.set_scripts(&browser.scripts);
         }
         let viewport = page_viewport(view, width, height, zoom)?;
         // A new document: its fonts are chosen again before its first frame (desktop order).
@@ -995,6 +1039,8 @@ unsafe extern "C" fn bpk_view_set_profile_dir(view: &mut ViewHost, path: *const 
     let Ok(path) = unsafe { CStr::from_ptr(path) }.to_str() else { return -1 };
     let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<Option<String>> {
         let store = cookies::CookieStore::open(path)?;
+        profile::set_directory(std::path::PathBuf::from(path));
+        apply_saved_tls_roots(&mut view.session);
         let jar = store.load(&mut view.session)?;
         view.cookie_store = Some(store);
         Ok(jar)
@@ -1012,6 +1058,22 @@ unsafe extern "C" fn bpk_view_set_profile_dir(view: &mut ViewHost, path: *const 
             -1
         }
         Err(_) => -1,
+    }
+}
+
+/// The TLS trust anchors saved in Settings (`WebState.Settings.tlsRoots`), unless the launch
+/// argument chose them (`bpk_view_set_tls_roots`). Read once, before the first network load.
+fn apply_saved_tls_roots(session: &mut Session<'static>) {
+    let read = profile::Profile::shared().borrow_mut()
+        .transact(session, json!({"action":"desktopSettingsRead"}));
+    match read {
+        Ok(answer) => {
+            let saved = answer["tlsRoots"].as_str().unwrap_or("platform");
+            let applied = !tls_roots::explicit() && tls_roots::parse(saved).is_some_and(tls_roots::set);
+            eprintln!("{}", json!({"bubblepopTlsRoots":{"saved":saved,"applied":applied,
+                "launchArgument":tls_roots::explicit()}}));
+        }
+        Err(error) => eprintln!("{}", json!({"bubblepopProfile":"unreadable","error":error.to_string()})),
     }
 }
 
@@ -1092,6 +1154,8 @@ const INPUT_NAVIGATION_FAILED: u32 = 16;
 const INPUT_ERROR: u32 = 32;
 /// A network load runs on its own thread: call `bpk_view_poll_navigation` from the display link.
 const INPUT_LOADING: u32 = 64;
+/// The engine asks for the list of tabs (the tabs control): show it (`bpk_view_tabs`).
+const INPUT_TAB_LIST: u32 = 128;
 
 /// One UIKit input for the browser chrome and the page's links, before the page's own touch
 /// transport (`bpk_view_touch`). `kind`: 2 touch down, 3 move, 4 up, 14 cancel (`x`, `y` in
@@ -1161,6 +1225,9 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
     if input.redraw {
         bits |= INPUT_REDRAW;
     }
+    if input.tab_list {
+        bits |= INPUT_TAB_LIST;
+    }
     let stopping = input.unsupported == Some("stop") && view.loading.is_some();
     if let Some(action) = input.unsupported.filter(|_| !stopping) {
         eprintln!("{}", json!({"bubblepopBrowser":"notCarriedOut","action":action,
@@ -1174,9 +1241,26 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
         eprintln!("{}", json!({"bubblepopBrowser":"stopped"}));
         return Ok(bits | INPUT_REDRAW);
     }
-    let Some(mut destination) = input.destination else {
+    if let Some((url, source)) = input.reload {
+        // The same document with a new source (Settings after a change): start it again.
+        view.runtime = DocumentRuntime::default();
+        view.presented_links = PresentedLinks::default();
+        view.next_document = Some((url, source));
+        return Ok(bits | INPUT_NAVIGATED | INPUT_REDRAW);
+    }
+    if let Some(intent) = input.tab {
+        return Ok(bits | tab_change(view, intent.change, intent.destination)?);
+    }
+    let Some(destination) = input.destination else {
         return Ok(bits);
     };
+    Ok(bits | go(view, destination)?)
+}
+
+/// Starts the navigation to `destination` in the shown tab. Answers the input bits.
+fn go(view: &mut ViewHost, mut destination: browser_host::Destination) -> Result<u32> {
+    let bits = 0;
+    let browser = view.browser.as_mut().ok_or("no browser")?;
     // A newer navigation supersedes a load in progress: its result is dropped.
     view.loading = None;
     if browser.is_web(&destination) {
@@ -1219,13 +1303,17 @@ fn commit(
             let mut old = std::mem::replace(&mut view.session, session);
             carry_webdriver(view, &mut old, &url);
             view.runtime = match resources {
-                Some(resources) => DocumentRuntime::with_resources(resources),
+                // A network document offers script network (fetch, XMLHttpRequest).
+                Some(resources) => DocumentRuntime::with_resources(resources)
+                    .with_network(script_network::ScriptNetwork::new(network::script_answer())),
                 None => DocumentRuntime::default(),
             };
             view.presented_links = PresentedLinks::default();
             // A new engine session holds no fonts.
             view.font_plan.forget();
             eprintln!("{}", json!({"bubblepopBrowser":"committed","url":url}));
+            view.tabs.set_title(&url);
+            sync_tabs(view);
             view.next_document = Some((url, source));
             drop(old);
             INPUT_NAVIGATED | INPUT_REDRAW
@@ -1326,6 +1414,185 @@ fn poll_navigation(view: &mut ViewHost) -> Result<u32> {
     Ok(commit(view, navigated, &target, resources))
 }
 
+/// The tab list of the shell: the titles and the shown tab (the same for all tabs).
+fn sync_tabs(view: &mut ViewHost) {
+    let (tabs, active) = (view.tabs.json(), view.tabs.active());
+    if let Some(browser) = view.browser.as_mut() {
+        browser.set_tabs(tabs, active);
+    }
+}
+
+/// Shows tab `index`. The shown tab's session, document runtime and browser are kept; the
+/// selected tab's go into the view host, and its document starts again from its source (its
+/// scripts run again; the network is not asked again). A tab that has not loaded gets a new
+/// session with the engine's new tab page, then its destination. Answers the input bits.
+fn show_tab(view: &mut ViewHost, index: usize) -> Result<u32> {
+    if view.browser.is_none() {
+        return Ok(0);
+    }
+    let Some(slot) = view.tabs.take(index) else { return Ok(0) };
+    if let Some(load) = view.loading.take() {
+        // The pending navigation of the tab that is hidden ends as stopped.
+        let browser = view.browser.as_mut().ok_or("no browser")?;
+        browser.stop(&mut view.session, load.pending)?;
+    }
+    let (mut incoming, destination) = match slot {
+        tabs::Slot::Kept(tab) => (tab, None),
+        tabs::Slot::Waiting(destination) => {
+            let mut session = SESSION_API.session()?;
+            let browser = view.browser.as_ref().ok_or("no browser")?.new_tab(&mut session)?;
+            (KeptTab { session, runtime: DocumentRuntime::default(), browser }, destination)
+        }
+        tabs::Slot::Shown => return Err("the selected tab is shown".into()),
+    };
+    std::mem::swap(&mut view.session, &mut incoming.session);
+    std::mem::swap(&mut view.runtime, &mut incoming.runtime);
+    let browser = view.browser.as_mut().ok_or("no browser")?;
+    std::mem::swap(browser, &mut incoming.browser);
+    view.tabs.keep_shown(incoming, index);
+    view.presented_links = PresentedLinks::default();
+    view.font_plan.forget();
+    let document = view.browser.as_ref().ok_or("no browser")?.document();
+    view.tabs.set_title(&document.0);
+    sync_tabs(view);
+    eprintln!("{}", json!({"bubblepopTabs":"shown","index":index,"url":document.0,
+        "count":view.tabs.count()}));
+    view.next_document = Some(document);
+    let mut bits = INPUT_NAVIGATED | INPUT_REDRAW;
+    if let Some(destination) = destination {
+        bits |= go(view, destination)?;
+    }
+    Ok(bits)
+}
+
+/// A tab change that the engine chose (`TabChange`), with the destination of a new tab.
+/// Answers the input bits.
+fn tab_change(
+    view: &mut ViewHost,
+    change: bubblepop_native_core::navigation::TabChange,
+    destination: Option<browser_host::Destination>,
+) -> Result<u32> {
+    use bubblepop_native_core::navigation::TabChange;
+    match change {
+        TabChange::Open { active, .. } => {
+            let title = destination.as_ref().map_or("foafnaut://newtab", |to| to.url.as_str()).to_owned();
+            let index = view.tabs.push(destination, &title);
+            sync_tabs(view);
+            if active == index {
+                return show_tab(view, index);
+            }
+            eprintln!("{}", json!({"bubblepopTabs":"openedInBackground","index":index}));
+            Ok(INPUT_REDRAW)
+        }
+        TabChange::Select { active } => show_tab(view, active),
+        TabChange::Close { index, active, .. } => {
+            let bits = if index == view.tabs.active() {
+                // Show the tab that the engine chose (its index after the removal), then remove.
+                show_tab(view, if active >= index { active + 1 } else { active })?
+            } else {
+                INPUT_REDRAW
+            };
+            view.tabs.remove(index);
+            sync_tabs(view);
+            eprintln!("{}", json!({"bubblepopTabs":"closed","index":index,"count":view.tabs.count()}));
+            Ok(bits | INPUT_REDRAW)
+        }
+        TabChange::CloseWindow | TabChange::Reopen { .. } => {
+            let what = if matches!(change, TabChange::CloseWindow) { "closeWindow" } else { "reopen" };
+            eprintln!("{}", json!({"bubblepopBrowser":"notCarriedOut","action":"tab","change":what,
+                "issue":"https://github.com/danbri/factoidal-core/issues/1473"}));
+            Ok(0)
+        }
+    }
+}
+
+/// The tabs, as `{"tabs":[TITLE...],"active":N}`, for the host's list of tabs. Release the
+/// answer with `bpk_view_runtime_free`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_tabs(view: &mut ViewHost) -> *mut c_char {
+    runtime_answer(|| Ok(Some(json!({"tabs":view.tabs.titles(),"active":view.tabs.active()}))))
+}
+
+/// A choice in the host's list of tabs: `control` is `tab:N`, `close:N` or `newTab`. The engine
+/// answers the tab change (`tabControl`). Answers the bits of `bpk_view_input`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_tab_control(view: &mut ViewHost, control: *const c_char) -> u32 {
+    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<u32> {
+        let control = unsafe { required_text(control)? }.to_str()?;
+        let answer = view.session.call("", &json!({"op":"tabControl","control":control,
+            "active":view.tabs.active(),"tabs":view.tabs.count()}), [1, 1])?;
+        let change: Option<bubblepop_native_core::navigation::TabChange> =
+            serde_json::from_value(answer["tabChange"].clone())?;
+        match change {
+            Some(change) => tab_change(view, change, None),
+            None => Ok(0),
+        }
+    }));
+    input_bits(view, outcome)
+}
+
+fn input_bits(view: &ViewHost, outcome: std::thread::Result<Result<u32>>) -> u32 {
+    let focused = view.browser.as_ref().is_some_and(BrowserView::address_focused);
+    let focus = if focused { INPUT_ADDRESS_FOCUSED } else { 0 };
+    match outcome {
+        Ok(Ok(bits)) => bits | focus,
+        Ok(Err(error)) => {
+            eprintln!("{}", json!({"bubblepopBrowser":"error","error":error.to_string()}));
+            INPUT_ERROR | INPUT_REDRAW | focus
+        }
+        Err(_) => {
+            eprintln!("{}", json!({"bubblepopBrowser":"error","error":"browser call panicked"}));
+            INPUT_ERROR | focus
+        }
+    }
+}
+
+/// A long press at (`x`, `y`) UIKit points. Writes `{"bubblepopLinkInfo":{"href","items"}}` to
+/// standard error and answers `{"href","handled","items":[LABEL...]}`: the link under the press
+/// and the engine's menu (Lean chooses the items and their labels). Release the answer with
+/// `bpk_view_runtime_free`; null when the browser is not open.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_context_menu(view: &mut ViewHost, x: f64, y: f64) -> *mut c_char {
+    runtime_answer(|| {
+        if view.browser.is_none() || !(x.is_finite() && y.is_finite()) {
+            return Ok(None);
+        }
+        // Device pixels of the frame on the screen, as browser_input gives them.
+        let scale = view.presented_links.scale().unwrap_or(1.0);
+        let pixel = |value: f64| (value * scale).round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
+        let browser = view.browser.as_mut().ok_or("no browser")?;
+        let menu = browser.context_menu(&mut view.session, pixel(x), pixel(y))?;
+        eprintln!("{}", json!({"bubblepopLinkInfo":{"href":menu["href"],"items":menu["items"]}}));
+        Ok(Some(menu))
+    })
+}
+
+/// The person chose item `index` of the long-press menu (-1: dismissed). Answers
+/// `{"bits":N,"copy":TEXT}`: the bits of `bpk_view_input`, and the text to put on the system
+/// pasteboard when the item copies. Release the answer with `bpk_view_runtime_free`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_context_choose(view: &mut ViewHost, index: i32) -> *mut c_char {
+    let mut copy = None;
+    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<u32> {
+        let browser = view.browser.as_mut().ok_or("no browser")?;
+        let input = browser.context_choose(usize::try_from(index).ok())?;
+        if let Some(action) = input.unsupported {
+            eprintln!("{}", json!({"bubblepopBrowser":"notCarriedOut","action":action,
+                "issue":"https://github.com/danbri/factoidal-core/issues/1473"}));
+        }
+        copy = input.copy;
+        if let Some(intent) = input.tab {
+            return tab_change(view, intent.change, intent.destination);
+        }
+        match input.destination {
+            Some(destination) => go(view, destination),
+            None => Ok(0),
+        }
+    }));
+    let bits = input_bits(view, outcome);
+    runtime_answer(|| Ok(Some(json!({"bits":bits,"copy":copy}))))
+}
+
 /// The source of TLS trust anchors (`tls_roots.rs`): `platform` (Apple SecTrust, the default)
 /// or `webpki` (the Mozilla roots in the app). Set it before the first network load. Answers 1,
 /// 0 when a TLS configuration was already made (no change), -1 for an unknown name.
@@ -1337,7 +1604,13 @@ unsafe extern "C" fn bpk_view_set_tls_roots(name: *const c_char) -> i32 {
     // SAFETY: the app passes a NUL-terminated string that lives for the call.
     let name = unsafe { CStr::from_ptr(name) }.to_string_lossy();
     match tls_roots::parse(&name) {
-        Some(source) => i32::from(tls_roots::set(source)),
+        Some(source) => {
+            let set = tls_roots::set(source);
+            if set {
+                tls_roots::mark_explicit();
+            }
+            i32::from(set)
+        }
         None => -1,
     }
 }
@@ -1431,7 +1704,18 @@ unsafe extern "C" fn bpk_view_script_presentation(
         layer_facts(view).augment(&mut request, RequestKind::Query, None)?;
         let text = CString::new(serde_json::to_vec(&request)?)?;
         let reply = view.session.text_answer(c"", &text, [width, height])?;
-        validate_turn(&reply.json()?, Some(session), full != 0)?;
+        let turn = reply.json()?;
+        if turn.get("netSync").is_some() || turn.get("netRequests").is_some()
+            || turn.get("netCancels").is_some()
+        {
+            // Script network effects (`script_network.rs`): the turn after its synchronous
+            // effects, in an allocation that web_render_free releases, as the engine's answer.
+            drop(reply);
+            let turn = view.runtime.finish_turn(&mut view.session, turn, [width, height])?;
+            validate_turn(&turn, Some(session), full != 0)?;
+            return engine_owned(&serde_json::to_vec(&turn)?);
+        }
+        validate_turn(&turn, Some(session), full != 0)?;
         Ok(reply.into_raw())
     };
     match catch_unwind(AssertUnwindSafe(run)) {
@@ -1442,6 +1726,54 @@ unsafe extern "C" fn bpk_view_script_presentation(
         }
         Err(_) => std::ptr::null_mut(),
     }
+}
+
+/// A copy of `text` with a NUL in a `malloc` allocation: `web_render_free` (`free`) releases it,
+/// as it releases the engine's own answers.
+fn engine_owned(text: &[u8]) -> Result<*mut c_char> {
+    unsafe extern "C" {
+        fn malloc(size: usize) -> *mut c_void;
+    }
+    if text.contains(&0) {
+        return Err("a script turn answer has a NUL byte".into());
+    }
+    // SAFETY: a new allocation of text.len() + 1 bytes, written in full below.
+    let pointer = unsafe { malloc(text.len() + 1) }.cast::<u8>();
+    if pointer.is_null() {
+        return Err("no memory for a script turn answer".into());
+    }
+    // SAFETY: the allocation holds text.len() + 1 bytes and does not overlap `text`.
+    unsafe {
+        std::ptr::copy_nonoverlapping(text.as_ptr(), pointer, text.len());
+        *pointer.add(text.len()) = 0;
+    }
+    Ok(pointer.cast())
+}
+
+/// The script network turn of the display link (issue 1473): gives the replies of the page's
+/// script requests (fetch, XMLHttpRequest) to the engine in a `net` turn, as the desktop's
+/// `ScriptWake::turn`. `advance` is the page time since the session's clock, as for
+/// `bpk_view_script_presentation`. Writes 1 to `pending` while a request waits or runs (the
+/// display link must keep running), else 0. Answers the validated turn, or null when no reply
+/// came or on an error; release it with `bpk_view_runtime_free`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_script_network(
+    view: &mut ViewHost,
+    advance: u64,
+    width: u32,
+    height: u32,
+    zoom: u32,
+    pending: *mut u8,
+) -> *mut c_char {
+    let answer = runtime_answer(|| {
+        let viewport = page_viewport(view, width, height, zoom)?;
+        view.runtime.network_turn(&mut view.session, advance, viewport.size)
+    });
+    if !pending.is_null() {
+        // SAFETY: the caller gives a writable byte or null.
+        unsafe { *pending = u8::from(view.runtime.network_pending()) };
+    }
+    answer
 }
 
 /// Turns compositor layers on (`on` not 0) or off for the frames and ops that follow

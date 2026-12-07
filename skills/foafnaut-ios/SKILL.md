@@ -90,6 +90,18 @@ Use one BubblePopKit session per view. Keep the raw engine JSON ABI and GPU hand
 
 The public API can begin with navigation, supplied HTML plus a base URL, stop, and delegate events for commit, completion and failure. Add history and script evaluation only after their lifecycle and resource rules have tests.
 
+## Browser chrome on iOS (issue 1473)
+
+The engine decides every item; UIKit only shows platform sheets from the engine's answers.
+Long press (0.5 s): `bpk_view_context_menu` (link from `nativeLinkHit`, items from
+`shellNativeMenu` with platform `ios`; console line `{"bubblepopLinkInfo":{"href"}}`), then
+`bpk_view_context_choose`. Tabs: one engine session per tab (`view-host/src/tabs.rs`); the tabs
+control answers `tabList` and the host shows a sheet; choices go through `tabControl`. Bookmarks,
+history and Settings: the engine's profile in `<Application Support>/Foafnaut/profile.json`
+(`view-host/src/profile.rs`; record: section 10 of
+`docs/designissues/2026-11-08-browser-state-lws.md`). Tests: `tools/ios/test_start_request.py
+--runtime`. The Objective-C is not compiled by any Linux gate: run the Mac syntax check (trap 16).
+
 ## Physical iPhone: traps that cost time
 
 Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
@@ -328,6 +340,7 @@ Tell the owner before a run: the phone is unlocked and lies on a table (trap 2, 
 6. **No signing team in the repository.** `xcodebuild -allowProvisioningUpdates` needs `DEVELOPMENT_TEAM`. Give it through `XCODE_XCCONFIG_FILE` pointing at a one-line file outside the repository (`DEVELOPMENT_TEAM = <team>`), not by editing the project.
 7. **A background load must start the display link that polls it.** The view polls the navigation thread only from display-link ticks, and the idle rule stops the link. A Go press that gave the loading bit but no redraw bit left the link off, so the loaded page was never taken and nothing showed (owner: "These are now accepted, and yet nothing loads"; fixed in `6205f6b4`). Rule: any bit that means "work in progress" (loading, fling, scroll) restarts the link.
 8. **Objective-C that no Linux check compiles fails on the Mac first.** A class extension redeclared `inputDelegate` and `markedTextStyle`, which `UITextInput` declares (`illegal redeclaration of property in class extension`; fixed in `09f5a0c8` with `@synthesize`). Run `phone.sh host` (the clang syntax check) for every commit that changes `BubblePopView.m`, before the long steps, as trap 16 says.
+9. **A framework that a new host source uses must be in both link lines.** The system font inventory (`system_fonts`, commit 302bb4b06) calls CoreText; the app link failed on the Mac with undefined `CTFont*` symbols. Fix 6a09b66ba: `-framework CoreText` in `OTHER_LDFLAGS` of `tools/ios/signing/BubblePopView.xcconfig` and in `tools/ios/build-probe.sh`. Cost: one app build cycle. Check: when a host source adds an Apple framework call, grep both files for the framework before the Mac build.
 
 ## Evidence record
 
