@@ -2774,7 +2774,7 @@ holds it by SHA-256, apart from the fallback list: a web font draws only the tex
 def maxWebFonts : Nat := 16
 
 /-- Read a font file that a host gives. A font named by a system token (`WebSystemFonts.nameOf`,
-https://github.com/danbri/factoidal-core/issues/1233) is first made into an sfnt when the host gave
+https://github.com/danbri/factoidal/issues/1233) is first made into an sfnt when the host gave
 its tables (CoreText), read at the face index of the token, and checked by
 `FontPolicy.systemFormat` (sbix-only and variable CFF2 faces are refused); then it goes through
 the same reader and policy as every other font. -/

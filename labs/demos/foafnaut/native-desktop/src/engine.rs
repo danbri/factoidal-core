@@ -439,7 +439,7 @@ impl Session<'_> {
     /// Loads an installed face that the engine chose (`systemFonts` of `bundledFonts`): its
     /// bytes from the inventory, and its token as the name. The engine reads the face index
     /// and the form of the bytes from the token and checks the format
-    /// (https://github.com/danbri/factoidal-core/issues/1233).
+    /// (https://github.com/danbri/factoidal/issues/1233).
     pub fn load_system_font(
         &mut self,
         inventory: &bubblepop_native_core::system_fonts::SystemInventory,

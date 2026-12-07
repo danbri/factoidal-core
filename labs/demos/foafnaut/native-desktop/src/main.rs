@@ -707,7 +707,7 @@ fn prepare_fonts(
         request["shell"] = shell.clone();
     }
     // The installed faces of the device; the engine chooses among them
-    // (https://github.com/danbri/factoidal-core/issues/1233).
+    // (https://github.com/danbri/factoidal/issues/1233).
     let system = bubblepop_native_core::system_fonts::installed();
     if let Some(system) = system {
         system.add_to(&mut request);

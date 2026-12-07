@@ -449,7 +449,7 @@ fn prepare_fonts(view: &mut ViewHost, html: &CStr, frame: &Value, size: [u32; 2]
     let start = Instant::now();
     let runtime = &view.runtime;
     // The installed faces (CoreText); the engine chooses among them and names each face it
-    // wants (https://github.com/danbri/factoidal-core/issues/1233).
+    // wants (https://github.com/danbri/factoidal/issues/1233).
     let system = bubblepop_native_core::system_fonts::installed();
     let outcome = view.font_plan.prepare_with_system(
         &mut view.session,
