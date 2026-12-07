@@ -64,10 +64,18 @@ structure FontProfile where
   serif or the monospace face): CSS 2.1 §10.8.1, the inline box of text is the content area
   of its font, with the half-leading of that font. `none`: the profile's own metrics. -/
   familyMetrics : String → Option (Float × Float) := fun _ => none
+  /-- The line gap of the font (`hhea` lineGap), in this profile's units, and that of the
+  first font of a `font-family` value when `familyMetrics` gives its ascent and descent. -/
+  lineGap : Float := 0
+  familyLineGap : String → Option Float := fun _ => none
+  /-- The profile's metrics are those of a real font (its `hhea` table): `line-height: normal`
+  is then the font's line spacing (`normalLineHeight`). The bitmap and test profiles keep
+  1.2 em. -/
+  metricLineHeight : Bool := false
 
 def FontProfile.ofFace (face : FontProvider.Face) : FontProfile :=
   {family := face.family,unitsPerEm := face.unitsPerEm,advance := 0,
-   ascent := face.ascent,descent := face.descent,outline := fun _ => [],admits := fun _ => false,
+   ascent := face.ascent,descent := face.descent,lineGap := face.lineGap,metricLineHeight := true,outline := fun _ => [],admits := fun _ => false,
    cssFamilies := [face.family],fontSha256 := some face.fontSha256,faceIndex := face.faceIndex,
    shapedWord := some face.lookup}
 
@@ -147,6 +155,29 @@ profile's (Noto Sans: 1.069 and 0.293 em), so a line of `font: 20px/1 Ahem` put 
 0.088 em too low and failed the CSS2 reftests drawn with Ahem by 2 px. -/
 def FontProfile.metricsOf (font : FontProfile) (style : Computed) : Float × Float :=
   (font.familyMetrics style.fontFamily).getD (font.ascent,font.descent)
+
+/-- The used value of `line-height: normal` (https://github.com/danbri/factoidal-core/issues/1485):
+the ascent, the descent and the line gap of the first available font of the text (`metricsOf`,
+`hhea`), each scaled to the font size and rounded to whole pixels, then added. This is WebKit's
+`FontMetrics::lineSpacing` (`lroundf(ascent) + lroundf(descent) + lroundf(lineGap)`) and
+Chromium's `SimpleFontData` line spacing; CSS 2.1 §10.8.1 leaves `normal` to the user agent
+("a reasonable value based on the font of the element"). For Noto Sans
+(1069, 293, 0 at 1000 units) at 13.33 px: 14 + 4 + 0 = 18 px, where 1.2 em gave 16.
+Fonts that a fallback run uses do not add their metrics here: the fallback faces are shaped in
+the primary font's units and metrics (`SfntProfile.wordWith`). Rule followed: the first
+available font only. A profile without real metrics (`metricLineHeight` false: the bitmap
+font, the test profiles) keeps the cascade's 1.2 em. Another `line-height` value is kept. -/
+def FontProfile.normalLineHeight (font : FontProfile) (style : Computed) : Float :=
+  if !style.lineHeightNormal || !font.metricLineHeight || font.unitsPerEm <= 0 then style.lineHeight else
+  let k := style.fontSize/font.unitsPerEm
+  let (a,d) := font.metricsOf style
+  let g := (font.familyLineGap style.fontFamily).getD font.lineGap
+  (a*k).round+(d*k).round+(max 0 g*k).round
+
+/-- The styles with their used `line-height: normal` (`normalLineHeight`). -/
+def FontProfile.usedLineHeights (font : FontProfile) (styles : Array Computed) : Array Computed :=
+  if !font.metricLineHeight then styles else
+  styles.map fun s => if s.lineHeightNormal then {s with lineHeight := font.normalLineHeight s} else s
 
 /-- CSS leading surrounds the actual ascent+descent metric box, which need
 not equal one em (ordinary real fonts often differ). -/
@@ -3895,6 +3926,8 @@ def layoutRoot (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
     (pictures : Pictures) (vw vh : Float) : Except String Result := do
   -- CSS 2.1 §10.5: percentage heights against heights that the styles make definite.
   let styles := percentHeights dom styles
+  -- `line-height: normal` from the font's metrics (issue 1485).
+  let styles := font.usedLineHeights styles
   let mut laid ← block dom styles font embedding pictures 64 0 0 0 vw
   for _ in [0:4] do
     if laid.pending.isEmpty then break

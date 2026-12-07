@@ -1842,6 +1842,16 @@ later."
 - Coordinator's reading, not the owner's words: the same Lean menu serves the desktop browser's
   context menu. A native menu can come back later as a host option, not as the default.
 
+### Apple Developer Program (owner, 2026-12-07)
+
+Owner, 2026-12-07, verbatim, after the install from a page inside the tailnet gave no clear result
+and could not give frame records: "I think i should set up apple developer account". This answers
+the open question of stage R5 of https://github.com/danbri/factoidal-core/issues/1406 (a channel
+to other iPhones, TestFlight). Coordinator's reading, not the owner's words: after enrolment,
+phone builds go through TestFlight (any network; friends' phones); measured phone runs still use
+`devicectl` on one network or the cable. Signing keys and the App Store Connect API key stay in
+the owner's keychain or in CI secrets, never in a chat or in the repository.
+
 ### Settings: "Boring mode: on" first (owner, 2026-12-07)
 
 Owner, 2026-12-07, verbatim: "First option in Settings should be: Boring mode: on. This will try to

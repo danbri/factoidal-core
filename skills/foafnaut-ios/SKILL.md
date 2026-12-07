@@ -262,6 +262,15 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
     read the step times with `status` of the last chain's script before you give a time, and
     tell the owner that the runs start when the install ends.
 
+### A new view-host module is added to the runtime test crate
+
+The view-host crate as a whole does not build on Linux, but `python3 tools/ios/test_start_request.py
+--runtime` builds its Rust modules on Linux in a test crate, one `#[path]` line for each module.
+A new module under `tools/ios/view-host/src/` needs its own line there, and the gate is the
+`--runtime` run, not the plain run. Cost: on 2026-12-07 commit c7c78a43e added `build_id.rs`; its
+agent ran the plain test (45 pass), reported the crate as "not compilable on Linux", and `main`
+failed the runtime test (45 pass, 1 fail) until the line was added.
+
 ## Speed work
 
 Checklist for any change to the frame path, the host frame loop or the device build: [`rendering-performance`](../rendering-performance/SKILL.md) (its "Checklist 3: on a device" is for this host). Tracking: [core issue 1381](https://github.com/danbri/factoidal-core/issues/1381) (frame path, 60 to 90 Hz, frame budget gate).
@@ -325,6 +334,8 @@ Steps in order, one command each:
 6. `tools/ios/phone.sh install`: install a kept copy of the app (`OUT/apps/`). It refuses when the app step did not finish, and never removes the app from the phone (trap 1).
 7. `tools/ios/phone.sh lockstate`, then `tools/ios/phone.sh run NAME SECONDS [--window] [-- LAUNCH ARGUMENTS]`, or `tools/ios/phone.sh runs FILE` (one run for each line: `NAME SECONDS [--window] ARGS...`). A run refuses when the phone is locked, saves `OUT/console-NAME.txt`, prints the count of `bubblepopFrames` records and the first 6 error lines, pulls the window picture with `--window`, and runs `tools/ios/perf/phone-records.py`. Exit 124 of the time limit is the normal end.
 8. `tools/ios/phone.sh wait-for LOG 'PHONE_ENGINE_DONE rc=' SECONDS`: the Mac stops a background command after 30 minutes and does not tell the session (trap 5, trap 12); start long steps in the background and poll the log for the marker.
+
+Build identity (2026-12-07, https://github.com/danbri/factoidal-core/issues/1473): Settings ends with the read-only line `Build: <first 9 characters of the source commit>` (`-dirty` after it when the tree had changes; `Build: unknown` with no fact). The commit comes from `source_commit` in `tools/ios/build_device_lib.py` (`BUBBLEPOP_SOURCE_COMMIT` of a plain tree, else `git rev-parse HEAD`); `step_app` passes it to xcodebuild as `FOAFNAUT_SOURCE_COMMIT`, `tools/ios/signing/Info.plist` stores it as `FoafnautSourceCommit`, `BubblePopView.m` (`readBuildCommit`) gives it to `bpk_view_set_build_commit` (`view-host/src/build_id.rs`), the host adds `buildCommit` to the `desktopSettingsPage` request, and Lean (`WebShell.buildLabel`) words the line. Check on the phone: open `foafnaut://settings`; the console prints `{"bubblepopBuild":{"commit":...}}` at start. Tests on Linux: `python3 tools/ios/test_build_device.py` (checks f), `python3 tools/ios/test_phone.py`, the `#guard`s of `WebShell.lean`. The view host's own `cargo test` runs on the Mac only (it needs `xcrun`); the Objective-C is not compiled on Linux.
 
 **Trap, phone routine (2026-12-04, phone build 10).** The build chain stopped at a compile check after the Lean source build (14.5 minutes), with no person at the Mac. Cause 1: the check compiled `Probe.m` without the define `BUBBLEPOP_VIEW_PROBE` that the app build sets in `tools/ios/signing/BubblePopView.xcconfig`. Cause 2: the host file list was a fixed list and did not have three new headers. Rule: a compile check of a host file uses the defines of the app build, read from the xcconfig of the commit. The host headers are found from the `#import` lines of the commit, not from a fixed list. Check: `python3 tools/ios/test_phone.py`. Rule for an unattended chain: do the cheap checks of every later step (file lists, compile checks of host files, page hash) before the first long step. So run `host` before `source`.
 

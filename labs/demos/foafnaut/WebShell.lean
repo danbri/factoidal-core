@@ -2200,12 +2200,34 @@ private def desktopTlsChoices (available : Net.TlsSetting.Availability) : String
     let disabled := if available.supports provider then "" else " disabled"
     s!"<label><input type=\"radio\" name=\"tls\" value=\"{provider.id}\"{checked}{disabled}> {tlsChoiceLabel provider}</label>")
 
+/-- The read-only "Build:" line of Settings (issue 1473): the first 9 characters of the source commit
+that the host reads from the app's Info.plist (`FoafnautSourceCommit`) and passes as the fact
+`buildCommit`, then "-dirty" when the value ends with it. Only ASCII letters and digits are kept,
+so no host value changes the markup. No fact, or none left: "Build: unknown". A state label
+with a colon (owner, 2026-12-03). -/
+def buildLabel (commit : Option String) : String :=
+  let keep := fun (c : Char) => c.isAlphanum && c.toNat < 128
+  let id := match commit with
+    | some v => String.ofList ((v.toList.take 9).filter keep)
+    | none => ""
+  let dirty := match commit with
+    | some v => if v.endsWith "-dirty" && !id.isEmpty then "-dirty" else ""
+    | none => ""
+  "Build: " ++ (if id.isEmpty then "unknown" else id ++ dirty)
+
+#guard buildLabel none == "Build: unknown"
+#guard buildLabel (some "") == "Build: unknown"
+#guard buildLabel (some "0123456789abcdef0123456789abcdef01234567") == "Build: 012345678"
+#guard buildLabel (some "0123456789abcdef0123456789abcdef01234567-dirty") == "Build: 012345678-dirty"
+#guard buildLabel (some "<b>x</b>0123456789") == "Build: bxb0"
+
 /-- Settings for the native renderer. Lean supplies the selected TLS choice and
 the choices offered by the reported transport capabilities. -/
 def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Bool)
     (theme : String) (choices : List (String × String)) (storageRootForm : Bool := false)
     (searchChoices : String := "") (encodingChoices : String := "") (runtimeChoices : String := "")
-    (tlsRoots : Option String := none) (boringMode : Bool := true) : String :=
+    (tlsRoots : Option String := none) (boringMode : Bool := true)
+    (buildCommit : Option String := none) : String :=
   -- The first item (owner, 2026-12-07): the state with a colon, then the change as a link.
   let boring := "<p><strong>" ++ (if boringMode then "Boring mode: on" else "Boring mode: off") ++
     "</strong> · <a href=\"foafnaut://boring-mode/" ++ (if boringMode then "off" else "on") ++ "\">Turn boring mode " ++
@@ -2248,7 +2270,8 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   "<p>The Lean TLS choices require entering <code>" ++ Net.TlsSetting.confirmText ++ "</code>.</p>" ++
   "<label>Lean TLS confirmation <input type=\"text\" disabled></label></fieldset>" ++
   "<!--foafnaut:tor-note--><p>Tor is off in this build.</p>" ++ trust ++ storage ++ browsingData ++
-  searchChoices ++ encodingChoices ++ runtimeChoices ++ "</main></html>"
+  searchChoices ++ encodingChoices ++ runtimeChoices ++
+  "<p class=\"dim\"><strong>" ++ buildLabel buildCommit ++ "</strong></p></main></html>"
 
 #guard (desktopSettingsHTML {nativeRustls := true} true "next" []).contains "href=\"foafnaut://bookmarks\""
 -- The iOS host's TLS trust anchors: shown only when the host gives its choice; the other is a link.
@@ -2261,6 +2284,11 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     html.contains "href=\"foafnaut://boring-mode/off\""
 #guard (desktopSettingsHTML {nativeRustls := true} true "next" [] (boringMode := false)).contains "Boring mode: off"
 #guard !(desktopSettingsHTML {nativeRustls := true} false "next" []).contains "href=\"foafnaut://history\""
+-- The Build line is the last item of Settings and read-only (no link); no fact: unknown.
+#guard let html := desktopSettingsHTML {nativeRustls := true} true "next" []
+  html.endsWith "<p class=\"dim\"><strong>Build: unknown</strong></p></main></html>"
+#guard let html := desktopSettingsHTML {nativeRustls := true} true "next" [] (buildCommit := some "0123456789abcdef0123456789abcdef01234567")
+  html.endsWith "<strong>Build: 012345678</strong></p></main></html>" && !html.contains "href=\"foafnaut://build"
 
 #guard (desktopSettingsHTML {} true "dark" [("dark","Dark"),("light","Light")]).contains
   "<strong aria-current=\"true\">Dark</strong>"

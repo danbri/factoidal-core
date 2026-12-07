@@ -357,10 +357,14 @@ impl BrowserView {
     /// The engine's Settings page with the saved values (`desktopSettingsPage`).
     fn settings_source(&mut self, page: &mut impl EngineQuery) -> Result<String> {
         let read = self.profile.borrow_mut().transact(page, json!({"action":"desktopSettingsRead"}))?;
-        let request = json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":true,
+        let mut request = json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":true,
             "theme":read["shell"]["theme"],"search":read["search"],"scripts":read["scripts"],
             "permitAudio":read["permitAudio"],"encoding":read["encoding"],"locale":"",
             "storageRootForm":IosHost::STORAGE_ROOT_FORM,"tlsRoots":read["tlsRoots"]});
+        // The build's source commit, a fact from the app (`build_id.rs`); absent when none was given.
+        if let Some(commit) = crate::build_id::get() {
+            request["buildCommit"] = json!(commit);
+        }
         let reply = page.call("", &request, [1, 1])?;
         Ok(reply["source"].as_str().ok_or("missing Settings source")?.to_owned())
     }
@@ -410,6 +414,9 @@ impl BrowserView {
         let zoom = request["zoomUnit"].as_u64().and_then(|unit| u32::try_from(unit).ok())
             .unwrap_or_else(|| (scale * 100.0).round().clamp(100.0, 1000.0) as u32);
         request["textScalePercent"] = json!(self.text_scale(page, zoom)?);
+        // Facts for the engine's layout decisions (the viewport `meta` width in Boring mode:
+        // `WebScripts.viewportMetaOn`); the host decides nothing from them.
+        crate::document_runtime::layout_facts(request, self.browser.boring_mode);
         if let Some(shell) = self.browser.shell() {
             request["shell"] = shell;
             request["nativeScroll"] = json!(true);
@@ -982,6 +989,10 @@ mod tests {
         assert_eq!(request["shell"]["scale"], 3);
         // The desktop host's text zoom: the zoom unit (device pixels of text per CSS pixel).
         assert_eq!(request["textScalePercent"], 300);
+        // The facts of the engine's viewport decision; no decision of the host.
+        assert_eq!(request["platform"], "ios");
+        assert_eq!(request["boringMode"], true);
+        assert!(request.get("viewportMeta").is_none());
         assert!(request.get("wheelMotion").is_none());
         // The animation scale rule draws some frames at scale 2: the chrome follows.
         let mut request = json!({"url":"about:blank","zoomUnit":200});
@@ -1378,6 +1389,18 @@ mod tests {
             .map(|(_, r)| r.clone()).collect();
         assert_eq!(asked[0]["storageRootForm"], true);
         assert_eq!(asked[0]["tlsRoots"], "webpki");
+        // The build commit is a fact from the app: absent until it is set, then passed as given.
+        let _guard = crate::build_id::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::build_id::set("");
+        let none = view.settings_source(&mut session)?;
+        assert_eq!(none, "<p>Settings webpki</p>");
+        crate::build_id::set("0123456789abcdef-dirty");
+        view.settings_source(&mut session)?;
+        let asked_now: Vec<Value> = log.borrow().iter().filter(|(_, r)| r["op"] == "desktopSettingsPage")
+            .map(|(_, r)| r.clone()).collect();
+        assert!(asked_now[1].get("buildCommit").is_none());
+        assert_eq!(asked_now[2]["buildCommit"], "0123456789abcdef-dirty");
+        crate::build_id::set("");
         let mut input = Input::default();
         view.apply_preference(&mut session, json!({"action":"search","argument":"duckduckgo","refreshSettings":true}), &mut input)?;
         assert_eq!(input.reload.map(|(url, _)| url).as_deref(), Some("foafnaut://settings"));

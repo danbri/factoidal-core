@@ -426,6 +426,7 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
         script_network = json.dumps(str(host / "src" / "script_network.rs"))
         profile = json.dumps(str(host / "src" / "profile.rs"))
         tabs = json.dumps(str(host / "src" / "tabs.rs"))
+        build_id = json.dumps(str(host / "src" / "build_id.rs"))
         # The browser adapter (issue 1473) has no GPU or C ABI part either: the same
         # transport crate compiles and tests it. So do the bundled font files: bundledFonts is
         # asked with the chrome, files load from the directory with the SHA-256 check, a wrong
@@ -438,7 +439,8 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
                                     f"#[path = {cookies}]\nmod cookies;\n"
                                     f"#[path = {script_network}]\nmod script_network;\n"
                                     f"#[path = {profile}]\nmod profile;\n"
-                                    f"#[path = {tabs}]\nmod tabs;\n",
+                                    f"#[path = {tabs}]\nmod tabs;\n"
+                                    f"#[path = {build_id}]\nmod build_id;\n",
                                     encoding="utf-8")
         run = subprocess.run(["cargo", "test", "--lib", "--offline", "-j2", "--manifest-path",
                               str(root / "Cargo.toml")])

@@ -219,6 +219,11 @@ structure Computed where
   fontFamily : String := "serif"
   lineHeight : Float := 19.2
   lineHeightFactor : Option Float := some 1.2
+  /-- `line-height: normal` (inherited; any other `line-height` value clears it). The cascade
+  keeps 1.2 times the font size in `lineHeight`; layout replaces it with the font's line
+  spacing when the font has real metrics (`Layout.FontProfile.normalLineHeight`, issue
+  https://github.com/danbri/factoidal-core/issues/1485). -/
+  lineHeightNormal : Bool := true
   visible : Bool := true
   clipOverflow : Bool := false
   /-- Unlike `overflow: hidden`, `clip` does not make the box a scroll container. -/
@@ -2276,12 +2281,12 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
     return {s with fontSize := v, lineHeight := s.lineHeightFactor.map (v*·) |>.getD s.lineHeight}
   | "line-height" =>
     if d.value == "0px" then
-      return {s with lineHeight := 0, lineHeightFactor := none}
+      return {s with lineHeight := 0, lineHeightFactor := none, lineHeightNormal := false}
     let factor ← if d.value.endsWith "px" then pure none
       else some <$> (if d.value == "normal" then pure 1.2 else number d.value)
     let v ← match factor with | none => pixels d.value | some n => pure (n*s.fontSize)
     if v < 0 then throw "line-height must be non-negative"
-    return {s with lineHeight := v, lineHeightFactor := factor}
+    return {s with lineHeight := v, lineHeightFactor := factor, lineHeightNormal := d.value == "normal"}
   | "text-wrap-style" =>
     match CssValues.specified d.property d.value with
     | some value => return {s with balanceText := value == "balance"}
@@ -2838,10 +2843,11 @@ def copyProperty (property : String) (source s : Computed) : Option Computed :=
   | "font-weight" => some {s with fontWeight := source.fontWeight}
   | "font-style" => some {s with oblique := source.oblique}
   | "line-height" =>
-    some {s with lineHeightFactor := source.lineHeightFactor,
+    some {s with lineHeightFactor := source.lineHeightFactor, lineHeightNormal := source.lineHeightNormal,
                  lineHeight := lineHeightOf s.fontSize source.lineHeightFactor source.lineHeight}
   | "font" =>
     some {s with fontSize := source.fontSize, fontFamily := source.fontFamily, lineHeightFactor := source.lineHeightFactor,
+                 lineHeightNormal := source.lineHeightNormal,
                  lineHeight := lineHeightOf source.fontSize source.lineHeightFactor source.lineHeight,
                  fontWeight := source.fontWeight, oblique := source.oblique}
   | "visibility" => some {s with visible := source.visible}
@@ -2936,16 +2942,16 @@ private theorem applyWinnerM_make_eq (parent start s : Computed) (d d0 : Declara
   | none => exact applyOrKeepM_make_eq s d d0 hp hv
 
 /-- The ordinary winning-declaration path sets a zero pixel line height and
-clears the inherited unitless factor, preserving the remaining style fields. -/
+clears the inherited unitless factor and `normal`, preserving the remaining style fields. -/
 theorem applyWinner_lineHeight_zeroPx (parent start s : Computed) :
     applyWinner parent start s ⟨"line-height", "0px", false⟩ =
-      {s with lineHeight := 0, lineHeightFactor := none} := by
+      {s with lineHeight := 0, lineHeightFactor := none, lineHeightNormal := false} := by
   have wide : wideSource parent start ⟨"line-height", "0px", false⟩ = none := by
     have spelling : (trim "0px").toLower = "0px" := by cbv
     simp [wideSource, spelling]
   have supported : appliedName "line-height" = true := by simp [appliedName, ownProperties]
   have value : apply s ⟨"line-height", "0px", false⟩ =
-      .ok {s with lineHeight := 0, lineHeightFactor := none} := rfl
+      .ok {s with lineHeight := 0, lineHeightFactor := none, lineHeightNormal := false} := rfl
   simp only [applyWinner, wide, applyOrKeep, supported, if_true, applyOrKeepSlow, value]
 
 #print axioms applyWinner_lineHeight_zeroPx
@@ -4603,7 +4609,7 @@ def computedFrom (dom : Dom) (id : Nat) (matched : List Match) (parent : Compute
     clipOverflow := svgViewport && svgOverflow != "visible", fontSize,
     fontFamily := if html && monospaceTags.contains n.lname then "monospace" else parent.fontFamily,
     lineHeight := parent.lineHeightFactor.map (fontSize*·) |>.getD parent.lineHeight,
-    lineHeightFactor := parent.lineHeightFactor, visible := parent.visible,
+    lineHeightFactor := parent.lineHeightFactor, lineHeightNormal := parent.lineHeightNormal, visible := parent.visible,
     rise := parent.rise, centerBlocks := parent.centerBlocks,
     -- HTML §15.3.6: `sub { vertical-align: sub }`, `sup { vertical-align: super }`
     shift := if html && n.lname == "sup" then 1 else if html && n.lname == "sub" then -1 else 0,

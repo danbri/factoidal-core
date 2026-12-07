@@ -602,12 +602,28 @@ def step_engine(ctx):
     archive(ctx, objs, os.path.join(ctx.dirs["lib"], "libweb_render.a"))
 
 
+def git_out(*a):
+    r = subprocess.run(["git", "-C", REPO] + list(a), capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else "unknown"
+
+
+def source_commit(ctx):
+    """(commit, dirty) of the source tree of this build: BUBBLEPOP_SOURCE_COMMIT when a plain
+    tree names its commit (dirty then "unknown"), else git HEAD and the tracked-file status."""
+    given = ctx.env.get("BUBBLEPOP_SOURCE_COMMIT")
+    if given:
+        return given, "unknown"
+    return git_out("rev-parse", "HEAD"), bool(git_out("status", "--porcelain", "--untracked-files=no"))
+
+
+def plist_commit(commit, dirty):
+    """The value of the Info.plist key FoafnautSourceCommit: the full commit id, with "-dirty"
+    appended when the tracked files differ from it (issue 1473, the Build line of Settings)."""
+    return commit + ("-dirty" if dirty is True else "")
+
+
 def build_info(ctx):
     groups = flag_groups(ctx)
-
-    def git(*a):
-        r = subprocess.run(["git", "-C", REPO] + list(a), capture_output=True, text=True)
-        return r.stdout.strip() if r.returncode == 0 else "unknown"
     sdk_version = "unknown"
     lean_version = "unknown"
     if not ctx.override:
@@ -617,10 +633,10 @@ def build_info(ctx):
         lean_version = r.stdout.strip() or "unknown"
     # A build tree that is not a git checkout (tools/ios/phone.sh writes the files of one commit
     # into a plain directory) names its commit in BUBBLEPOP_SOURCE_COMMIT.
-    given = ctx.env.get("BUBBLEPOP_SOURCE_COMMIT")
+    commit, dirty = source_commit(ctx)
     return {
-        "sourceCommit": given or git("rev-parse", "HEAD"),
-        "sourceDirty": "unknown" if given else bool(git("status", "--porcelain", "--untracked-files=no")),
+        "sourceCommit": commit,
+        "sourceDirty": dirty,
         "toolchain": ctx.lean_tag(),
         "leanVersion": lean_version,
         "sdk": ctx.sdk,
@@ -752,7 +768,10 @@ def step_app(ctx):
     else:
         # The signing team is chosen in the developer's own Xcode settings; none is set here.
         cmd += ["-allowProvisioningUpdates"]
-    cmd += ["BUBBLEPOP_INPUTS=" + ctx.dirs["inputs"], "build"]
+    # Info.plist key FoafnautSourceCommit = $(FOAFNAUT_SOURCE_COMMIT): the Build line of Settings.
+    commit, dirty = source_commit(ctx)
+    cmd += ["BUBBLEPOP_INPUTS=" + ctx.dirs["inputs"],
+            "FOAFNAUT_SOURCE_COMMIT=" + plist_commit(commit, dirty), "build"]
     run_cmd(ctx, cmd)
     print("app: " + app_path(ctx))
 
