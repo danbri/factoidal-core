@@ -1,0 +1,414 @@
+//! The frame-loop policy of a BubblePopView host, as pure functions and plain state
+//! (https://github.com/danbri/factoidal-core/issues/1495, Foafnaut for Android).
+//!
+//! These are the host rules of `tools/ios/BubblePopView.m` (`drawFrame`, `renderScale`,
+//! `flushRecordAt:`), written once in Rust so that a second host does not write them again:
+//! - no engine call when nothing changes (the skip rule);
+//! - the scale rule (the engine's `nextZoomUnit` chooses the scale of the next frame);
+//! - when the frame loop keeps running and when it stops;
+//! - the page clock of script turns;
+//! - one frame record each second or more.
+//! The Android host (`frame_loop.rs`, through `tools/android/jni-host`) uses this module today.
+//! The iOS host still has its Objective-C copy; moving it here is the next step of the issue.
+//!
+//! Standard library only: `tools/android/test_build_android.py` compiles and tests this file
+//! alone with `rustc --test`, with no engine and no GPU.
+
+/// The bits of the answer of `bpk_view_render` (and of `bpk_loop_tick`, see `frame_loop.rs`).
+pub const RENDER_PRESENTED: i32 = 1;
+pub const RENDER_SAME: i32 = 2;
+
+/// What the host knows about one frame before its render call.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameFacts {
+    /// Drawable size in device pixels.
+    pub width: u32,
+    pub height: u32,
+    /// Generation of the `animated` list and of the `commands` of the last script turn that
+    /// changed them (a new turn with new values gives a new generation).
+    pub animated: u64,
+    pub commands: u64,
+    /// A script turn, a touch turn or a network turn came in this tick.
+    pub turn_this_tick: bool,
+}
+
+/// The state of the skip rule and of the scale rule between frames.
+#[derive(Clone, Debug, Default)]
+pub struct FramePolicy {
+    /// A frame must be made (a touch, a scroll, a navigation, a failed drawable, a turn).
+    pub needs_render: bool,
+    last_render_ok: bool,
+    last_native_animation: bool,
+    last: FrameFacts,
+    /// The engine's `nextZoomUnit` of the last reply that had one (0: none yet).
+    pub next_zoom_unit: u32,
+}
+
+/// What the loop learned from one render call.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AfterRender {
+    /// The frame was presented (result 1).
+    pub shown: bool,
+    /// The engine answered (result 1, or 2: the same frame, nothing submitted).
+    pub rendered: bool,
+    /// The engine asked for another scale: one more frame at that scale.
+    pub rescale: bool,
+}
+
+impl FramePolicy {
+    /// The state before the first frame: a frame is needed.
+    pub fn starting() -> Self {
+        FramePolicy { needs_render: true, ..FramePolicy::default() }
+    }
+
+    /// The skip rule of `drawFrame`: the last render call presented its frame and said that
+    /// nothing animates natively, and no turn, touch, layout or size change came since. Then the
+    /// tick makes no engine call and no GPU submit.
+    pub fn skip(&self, frame: &FrameFacts) -> bool {
+        !self.needs_render && !frame.turn_this_tick && self.last_render_ok
+            && !self.last_native_animation
+            && self.last.width == frame.width && self.last.height == frame.height
+            && self.last.animated == frame.animated && self.last.commands == frame.commands
+    }
+
+    /// Takes the answer of one render call. `zoom_unit` is the zoom unit of this frame;
+    /// `scale_rule` says whether the request carried the scale rule; `reply_next_zoom` is the
+    /// engine's `nextZoomUnit` (0 when the reply had none: the last one is kept).
+    pub fn after_render(&mut self, frame: &FrameFacts, result: i32, native_animation: bool,
+        zoom_unit: u32, scale_rule: bool, reply_next_zoom: u32) -> AfterRender {
+        let shown = result == RENDER_PRESENTED;
+        let rendered = result == RENDER_PRESENTED || result == RENDER_SAME;
+        // A drawable that is not available now (result 0) keeps the frame pending; an error
+        // (negative) does not start a retry loop.
+        self.needs_render = result == 0;
+        self.last_render_ok = rendered;
+        self.last_native_animation = native_animation;
+        self.last = *frame;
+        if scale_rule && reply_next_zoom != 0 {
+            self.next_zoom_unit = reply_next_zoom;
+        }
+        let rescale = scale_rule && self.next_zoom_unit != 0 && self.next_zoom_unit != zoom_unit;
+        AfterRender { shown, rendered, rescale }
+    }
+
+    /// A new document: the first frame is never skipped.
+    pub fn reset_document(&mut self) {
+        self.needs_render = true;
+        self.last_render_ok = false;
+    }
+}
+
+/// The scale of the drawable in device pixels per view unit (`renderScale` of the iOS host):
+/// a fixed test scale (1, 2 or 3) when given; else, while the scale rule is on
+/// (`animation_zoom_unit` not 0), the engine's last `nextZoomUnit` / 100; else the screen scale.
+pub fn render_scale(fixed: f64, animation_zoom_unit: u32, next_zoom_unit: u32, screen: f64) -> f64 {
+    if fixed == 1.0 || fixed == 2.0 || fixed == 3.0 {
+        return fixed;
+    }
+    if animation_zoom_unit != 0 && next_zoom_unit != 0 {
+        return f64::from(next_zoom_unit) / 100.0;
+    }
+    if screen.is_finite() && screen > 0.0 { screen } else { 1.0 }
+}
+
+/// The zoom unit (scale × 100, rounded) of a scale.
+pub fn zoom_unit(scale: f64) -> u32 {
+    (scale * 100.0).round().clamp(1.0, 10_000.0) as u32
+}
+
+/// Device pixels of a length in view units at a scale (rounded up, at least 1).
+pub fn pixels(units: f64, scale: f64) -> u32 {
+    let v = (units * scale).ceil();
+    if v.is_finite() && v >= 1.0 { v.min(16_384.0) as u32 } else { 1 }
+}
+
+/// Why the loop asks for the next display tick.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Activity {
+    pub needs_render: bool,
+    pub navigation_loading: bool,
+    pub flinging: bool,
+    pub network_pending: bool,
+    /// The page is pulled past an edge and the engine animates its return.
+    pub pulled: bool,
+    pub rendered: bool,
+    pub native_animation: bool,
+    pub script_wake: bool,
+    pub rescale: bool,
+}
+
+/// The loop runs while one of these holds (`drawFrame`, the display link rule). When it stops,
+/// no timer runs until an input comes.
+pub fn keep_ticking(a: &Activity) -> bool {
+    a.needs_render || a.navigation_loading || a.flinging || a.network_pending || a.pulled
+        || (a.rendered && (a.native_animation || a.script_wake || a.rescale))
+}
+
+/// Page time of a script session (`BubblePopPageTimeMs`): the session's start clock plus the
+/// view time since the session started, measured from the session's own start.
+pub fn page_time_ms(view_ms: u64, start_view_ms: u64, start_clock: u64) -> u64 {
+    start_clock.saturating_add(view_ms.saturating_sub(start_view_ms))
+}
+
+/// Whole ms from `origin` to `now` (seconds on one monotonic clock), truncated; 0 with no
+/// origin or before it; never less than `last` (the callback rule of `BubblePopFrameTime.h`).
+pub fn view_time_ms(origin: f64, now: f64, last: u64) -> u64 {
+    if !(origin > 0.0) || !(now > origin) {
+        return last;
+    }
+    let ms = ((now - origin) * 1000.0).floor();
+    let ms = if ms >= 1.8e19 { u64::MAX } else { ms as u64 };
+    ms.max(last)
+}
+
+/// Facts of the device for the record (the Android host gives them from `PowerManager`).
+#[derive(Clone, Debug, Default)]
+pub struct DeviceFacts {
+    /// `PowerManager.getCurrentThermalStatus` name ("none", "light", "moderate", "severe",
+    /// "critical", "emergency", "shutdown"), or empty when not known.
+    pub thermal: String,
+    pub low_power: bool,
+    /// The display's refresh rate in Hz (0: not known).
+    pub display_hz: f64,
+}
+
+/// Process facts for the record, read once for each record (not for each frame).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ProcessFacts {
+    /// CPU time of the process (user and system), ms.
+    pub cpu_ms: f64,
+    /// Resident memory and its peak (MB), threads; 0 when not known.
+    pub rss_mb: f64,
+    pub rss_peak_mb: f64,
+    pub threads: u32,
+}
+
+/// One record period (`flushRecordAt:` of the iOS host): frames, the longest frame, CPU time of
+/// the process, memory. Printed when the period is 1 s or longer.
+#[derive(Clone, Debug, Default)]
+pub struct Period {
+    start: f64,
+    cpu_start_ms: f64,
+    frame_ms: Vec<f64>,
+    render_ms: f64,
+    pub ticks: u32,
+    pub renders: u32,
+    pub turns: u32,
+    pub skipped: u32,
+}
+
+const PERIOD_FRAMES: usize = 512;
+
+impl Period {
+    /// Opens a period at `now` (seconds) when none is open.
+    pub fn begin(&mut self, now: f64, cpu_ms: f64) {
+        if self.start == 0.0 {
+            self.start = now;
+            self.cpu_start_ms = cpu_ms;
+        }
+    }
+
+    pub fn open(&self) -> bool {
+        self.start != 0.0
+    }
+
+    /// One presented or attempted frame: `frame_ms` from the start of the tick's work to the end
+    /// of the render call, `render_ms` the render call alone.
+    pub fn frame(&mut self, frame_ms: f64, render_ms: f64) {
+        if self.frame_ms.len() < PERIOD_FRAMES {
+            self.frame_ms.push(frame_ms);
+        }
+        self.render_ms += render_ms;
+    }
+
+    /// The record line when the period is 1 s or longer (then a new period starts at `now`),
+    /// else None. Field names are those of the iOS record (`bubblepopFrames`, `frameMsMax`,
+    /// `cpuMs`, `cpuShare`, ...), so that one reader serves both hosts.
+    pub fn record(&mut self, now: f64, p: &ProcessFacts, d: &DeviceFacts, width: u32, height: u32,
+        scale: f64, platform: &str) -> Option<String> {
+        if !self.open() {
+            return None;
+        }
+        let seconds = now - self.start;
+        if !(seconds >= 1.0) {
+            return None;
+        }
+        let mut frames = self.frame_ms.clone();
+        frames.sort_by(|a, b| a.total_cmp(b));
+        let count = frames.len();
+        let median = if count > 0 { frames[count / 2] } else { 0.0 };
+        let max = frames.last().copied().unwrap_or(0.0);
+        let cpu = (p.cpu_ms - self.cpu_start_ms).max(0.0);
+        let renders = self.renders.max(1);
+        let line = format!(
+            "{{\"bubblepopFrames\":{count},\"platform\":\"{platform}\",\"seconds\":{seconds:.3},\
+\"fps\":{fps:.1},\"frameMsMedian\":{median:.1},\"frameMsMax\":{max:.1},\"renderMsMean\":{rmean:.1},\
+\"width\":{width},\"height\":{height},\"scale\":{scale:.2},\"ticks\":{ticks},\"renders\":{r},\
+\"turns\":{turns},\"skipped\":{skipped},\"cpuMs\":{cpu:.1},\"cpuShare\":{share:.2},\
+\"rssMb\":{rss:.1},\"rssPeakMb\":{peak:.1},\"threads\":{threads},\"thermal\":\"{thermal}\",\
+\"lowPower\":{low},\"displayHz\":{hz:.0}}}",
+            fps = count as f64 / seconds,
+            rmean = self.render_ms / f64::from(renders),
+            ticks = self.ticks, r = self.renders, turns = self.turns, skipped = self.skipped,
+            share = cpu / (seconds * 1000.0), rss = p.rss_mb, peak = p.rss_peak_mb,
+            threads = p.threads, thermal = json_text(&d.thermal), low = d.low_power,
+            hz = d.display_hz);
+        *self = Period::default();
+        self.begin(now, p.cpu_ms);
+        Some(line)
+    }
+
+    /// The loop stops: the idle line for the open period (seconds and CPU ms), then no period.
+    pub fn idle(&mut self, now: f64, cpu_ms: f64) -> String {
+        let (seconds, cpu) = if self.open() {
+            (now - self.start, (cpu_ms - self.cpu_start_ms).max(0.0))
+        } else {
+            (0.0, 0.0)
+        };
+        *self = Period::default();
+        format!("{{\"bubblepopIdle\":{{\"seconds\":{seconds:.3},\"cpuMs\":{cpu:.1}}}}}")
+    }
+}
+
+/// A text for a JSON string: only letters, digits and a few signs are kept.
+fn json_text(text: &str) -> String {
+    text.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')).collect()
+}
+
+/// Facts of `/proc/self/status` (Linux and Android): `VmRSS`, `VmHWM` and `Threads`.
+pub fn parse_proc_status(text: &str) -> (f64, f64, u32) {
+    let mut rss = 0.0;
+    let mut peak = 0.0;
+    let mut threads = 0;
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        let (Some(key), Some(value)) = (words.next(), words.next()) else { continue };
+        let kb = value.parse::<f64>().unwrap_or(0.0);
+        match key {
+            "VmRSS:" => rss = kb / 1024.0,
+            "VmHWM:" => peak = kb / 1024.0,
+            "Threads:" => threads = value.parse().unwrap_or(0),
+            _ => {}
+        }
+    }
+    (rss, peak, threads)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts(w: u32, h: u32) -> FrameFacts {
+        FrameFacts { width: w, height: h, ..FrameFacts::default() }
+    }
+
+    #[test]
+    fn first_frame_is_not_skipped() {
+        let p = FramePolicy::default();
+        assert!(!p.skip(&facts(720, 1600)));
+    }
+
+    #[test]
+    fn a_still_frame_is_skipped_until_something_changes() {
+        let mut p = FramePolicy::default();
+        let f = facts(720, 1600);
+        let a = p.after_render(&f, 1, false, 200, false, 0);
+        assert!(a.shown && a.rendered && !a.rescale);
+        assert!(p.skip(&f));
+        assert!(!p.skip(&facts(720, 1500)), "a new size is drawn");
+        assert!(!p.skip(&FrameFacts { turn_this_tick: true, ..f }), "a turn is drawn");
+        assert!(!p.skip(&FrameFacts { commands: 1, ..f }), "new commands are drawn");
+        assert!(!p.skip(&FrameFacts { animated: 1, ..f }), "a new animated list is drawn");
+        p.needs_render = true;
+        assert!(!p.skip(&f));
+    }
+
+    #[test]
+    fn native_animation_and_errors_are_not_skipped() {
+        let mut p = FramePolicy::default();
+        let f = facts(10, 10);
+        p.after_render(&f, 1, true, 100, false, 0);
+        assert!(!p.skip(&f), "an animating frame keeps running");
+        p.after_render(&f, -3, false, 100, false, 0);
+        assert!(!p.skip(&f), "after an error the last render was not ok");
+        assert!(!p.needs_render, "an error does not start a retry loop");
+        p.after_render(&f, 0, false, 100, false, 0);
+        assert!(p.needs_render, "a missing drawable keeps the frame pending");
+        let same = p.after_render(&f, 2, false, 100, false, 0);
+        assert!(same.rendered && !same.shown);
+        assert!(p.skip(&f));
+    }
+
+    #[test]
+    fn scale_rule() {
+        assert_eq!(render_scale(2.0, 200, 300, 1.75), 2.0, "a fixed test scale wins");
+        assert_eq!(render_scale(0.0, 200, 0, 1.75), 1.75, "no nextZoomUnit yet: the screen");
+        assert_eq!(render_scale(0.0, 200, 150, 1.75), 1.5);
+        assert_eq!(render_scale(0.0, 0, 150, 1.75), 1.75, "rule off");
+        assert_eq!(render_scale(5.0, 0, 0, f64::NAN), 1.0);
+        let mut p = FramePolicy::default();
+        let f = facts(1, 1);
+        let a = p.after_render(&f, 1, false, 175, true, 100);
+        assert!(a.rescale, "the engine asked for another scale: one more frame");
+        let b = p.after_render(&f, 1, false, 100, true, 0);
+        assert!(!b.rescale, "a reply without nextZoomUnit keeps the last one");
+        assert_eq!(p.next_zoom_unit, 100);
+        assert_eq!(zoom_unit(1.75), 175);
+        assert_eq!(pixels(360.0, 2.0), 720);
+        assert_eq!(pixels(0.0, 2.0), 1);
+    }
+
+    #[test]
+    fn loop_stops_when_nothing_moves() {
+        assert!(!keep_ticking(&Activity { rendered: true, ..Activity::default() }));
+        assert!(keep_ticking(&Activity { rendered: true, native_animation: true, ..Activity::default() }));
+        assert!(!keep_ticking(&Activity { rendered: false, native_animation: true, ..Activity::default() }));
+        assert!(keep_ticking(&Activity { navigation_loading: true, ..Activity::default() }));
+        assert!(keep_ticking(&Activity { flinging: true, ..Activity::default() }));
+        assert!(keep_ticking(&Activity { rendered: true, script_wake: true, ..Activity::default() }));
+        assert!(keep_ticking(&Activity { rendered: true, rescale: true, ..Activity::default() }));
+    }
+
+    #[test]
+    fn clocks() {
+        assert_eq!(page_time_ms(1500, 1000, 20), 520);
+        assert_eq!(page_time_ms(900, 1000, 20), 20);
+        assert_eq!(page_time_ms(u64::MAX, 0, 5), u64::MAX);
+        assert_eq!(view_time_ms(0.0, 5.0, 0), 0);
+        assert_eq!(view_time_ms(1.0, 1.0129, 0), 12);
+        assert_eq!(view_time_ms(1.0, 1.005, 12), 12, "never goes back");
+    }
+
+    #[test]
+    fn record_once_per_second() {
+        let mut period = Period::default();
+        let d = DeviceFacts { thermal: "none\"x".into(), low_power: false, display_hz: 90.0 };
+        let p0 = ProcessFacts { cpu_ms: 100.0, ..ProcessFacts::default() };
+        assert!(period.record(10.0, &p0, &d, 1, 1, 1.0, "android").is_none(), "no open period");
+        period.begin(10.0, 100.0);
+        period.frame(8.0, 5.0);
+        period.frame(30.0, 20.0);
+        period.frame(12.0, 6.0);
+        period.renders = 3;
+        assert!(period.record(10.5, &p0, &d, 1, 1, 1.0, "android").is_none());
+        let p1 = ProcessFacts { cpu_ms: 400.0, rss_mb: 180.25, rss_peak_mb: 200.0, threads: 30 };
+        let line = period.record(11.0, &p1, &d, 720, 1600, 2.0, "android").expect("a record");
+        assert!(line.contains("\"bubblepopFrames\":3"), "{line}");
+        assert!(line.contains("\"frameMsMax\":30.0"), "{line}");
+        assert!(line.contains("\"frameMsMedian\":12.0"), "{line}");
+        assert!(line.contains("\"cpuMs\":300.0"), "{line}");
+        assert!(line.contains("\"cpuShare\":0.30"), "{line}");
+        assert!(line.contains("\"rssMb\":180.2") || line.contains("\"rssMb\":180.3"), "{line}");
+        assert!(line.contains("\"thermal\":\"nonex\""), "{line}");
+        assert!(line.contains("\"displayHz\":90"), "{line}");
+        assert!(period.open(), "a new period starts at once");
+        assert!(period.idle(11.5, 450.0).contains("\"cpuMs\":50.0"));
+        assert!(!period.open());
+    }
+
+    #[test]
+    fn proc_status() {
+        let text = "Name:\tx\nVmHWM:\t  204800 kB\nVmRSS:\t  102400 kB\nThreads:\t17\n";
+        assert_eq!(parse_proc_status(text), (100.0, 200.0, 17));
+    }
+}
