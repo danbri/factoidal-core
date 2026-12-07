@@ -362,7 +362,8 @@ def step_core_c(ctx):
         print(fmt(lean_gen_cmd(ctx, tc_src, core_c + "/NAME.c", tc_src + "/Init/NAME.lean")))
         print(fmt(["python3", closure, "--toolchain", ctx.prefix(), "--c-dir", core_c, "Lean.Data.Json"]))
         print("# time-c: the same tool from the root Std.Time, in a copy of core-c; new files go to time-c")
-        print(fmt(["python3", closure, "--toolchain", ctx.prefix(), "--c-dir", stage, "Std.Time"]))
+        print(fmt(["python3", closure, "--toolchain", ctx.prefix(), "--c-dir", stage, "Std.Time",
+                   "Std.Http.Protocol.H1"]))
         return
     tag = ctx.lean_tag()
     prefix = ctx.prefix()
@@ -405,7 +406,10 @@ def step_core_c(ctx):
     for n in os.listdir(core_c):
         if n.endswith(".c") and not os.path.exists(os.path.join(stage, n)):
             shutil.copy2(os.path.join(core_c, n), os.path.join(stage, n))
-    run_cmd(ctx, ["python3", closure, "--toolchain", prefix, "--c-dir", stage, "Std.Time"])
+    # Std.Http.Protocol.H1: the HTTP/1 codec that L4Factoidal.HTTP.ClientH1 imports (native
+    # network, issue 1473). Its C goes into the same archive as Std.Time.
+    run_cmd(ctx, ["python3", closure, "--toolchain", prefix, "--c-dir", stage, "Std.Time",
+                  "Std.Http.Protocol.H1"])
     os.makedirs(time_c, exist_ok=True)
     core_names = set(n for n in os.listdir(core_c) if n.endswith(".c"))
     count = 0
