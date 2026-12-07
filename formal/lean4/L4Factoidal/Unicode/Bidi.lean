@@ -180,6 +180,24 @@ def BracketInfo.ofChars (cs : Array Char) : BracketInfo := Id.run do
       key := key.push 0
   pure { kind, key }
 
+/-- The directionality of an auto-directionality form-associated element (a `textarea`, or
+an `input` in a text-like state) with `dir=auto` (HTML, "the directionality"): right to left
+when its value has a character of bidi class R or AL and no character of class L before it;
+else left to right. True: right to left. A tail call over the value. -/
+def valueIsRtl : List Char → Bool
+  | [] => false
+  | c :: cs =>
+    match bidiClassOf c with
+    | .L => false
+    | .R | .AL => true
+    | _ => valueIsRtl cs
+
+#guard valueIsRtl "שלום".toList
+#guard !valueIsRtl "abc שלום".toList
+#guard valueIsRtl "123 שלום abc".toList
+#guard !valueIsRtl "123".toList
+#guard !valueIsRtl []
+
 /-! ## The algorithm -/
 
 /-- P2 over `[start, stop)`: the direction of the first L, R or AL that is

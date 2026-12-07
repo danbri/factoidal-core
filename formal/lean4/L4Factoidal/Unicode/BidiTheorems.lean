@@ -171,4 +171,45 @@ theorem visualOrder_nodup (lv : Array (Option Nat)) : (visualOrder lv).toList.No
   unfold keptPositions
   exact (List.nodup_range).filter _
 
+/-- Kind: equivalence with the specification text. Says: `valueIsRtl` is true exactly when
+the value has a character of bidi class R or AL with no character of class L anywhere before
+it (HTML, "the directionality", auto-directionality form-associated elements with
+`dir=auto`). Does not say: which elements are auto-directionality form-associated elements,
+nor that every caller passes the element's current value (the DOM path passes the value
+attribute or the text content). Issue https://github.com/danbri/factoidal-core/issues/1481. -/
+theorem valueIsRtl_iff (cs : List Char) :
+    valueIsRtl cs = true ↔
+      ∃ (i : Nat) (c : Char), cs[i]? = some c ∧ (bidiClassOf c = .R ∨ bidiClassOf c = .AL) ∧
+        ∀ (j : Nat) (d : Char), j < i → cs[j]? = some d → bidiClassOf d ≠ .L := by
+  induction cs with
+  | nil => simp [valueIsRtl]
+  | cons c cs ih =>
+    simp only [valueIsRtl]
+    constructor
+    · intro h
+      split at h
+      · exact absurd h (by simp)
+      · rename_i hc; exact ⟨0, c, rfl, Or.inl hc, fun j _ hj => absurd hj (Nat.not_lt_zero j)⟩
+      · rename_i hc; exact ⟨0, c, rfl, Or.inr hc, fun j _ hj => absurd hj (Nat.not_lt_zero j)⟩
+      · rename_i hL hR hAL
+        obtain ⟨i, d, hd, hcls, hb⟩ := ih.mp h
+        refine ⟨i + 1, d, by simpa using hd, hcls, ?_⟩
+        intro j e hj he
+        cases j with
+        | zero => simp at he; subst he; exact hL
+        | succ j => exact hb j e (by omega) (by simpa using he)
+    · rintro ⟨i, d, hd, hcls, hb⟩
+      split
+      · rename_i hc
+        cases i with
+        | zero => simp at hd; subst hd; rw [hc] at hcls; simp at hcls
+        | succ i => exact absurd hc (hb 0 c (by omega) rfl)
+      · rfl
+      · rfl
+      · rename_i hL hR hAL
+        cases i with
+        | zero => simp at hd; subst hd; rcases hcls with h | h <;> simp_all
+        | succ i =>
+          exact ih.mpr ⟨i, d, by simpa using hd, hcls, fun j e hj he => hb (j + 1) e (by omega) (by simpa using he)⟩
+
 end L4Factoidal.Unicode

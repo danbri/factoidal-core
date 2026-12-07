@@ -491,3 +491,29 @@ spec_defs = [
   { name = "L4Factoidal.Unicode.urlPieces", file = "formal/lean4/L4Factoidal/Unicode/BidiIsolate.lean", sha256 = "e0e1f9620729d65593475fb508fa9f1eca2110f425d10df0b380047aa8916b2d" },
   { name = "L4Factoidal.Unicode.urlDelimiter", file = "formal/lean4/L4Factoidal/Unicode/BidiIsolate.lean", sha256 = "a3f103345755b3946df29af84ea2c2c88f0374840c2fc8d2ca06f0f604f39fe2" },
 ]
+
+[[claim]]
+id = "dir-auto-form-control-value"
+theorem = "L4Factoidal.Unicode.valueIsRtl_iff"
+file = "formal/lean4/L4Factoidal/Unicode/BidiTheorems.lean"
+about = "Unicode.valueIsRtl, the direction of a textarea or text-like input with dir=auto (used by DOM.Selectors.isRtl and HTML.FormEntries.dirnameEntry)"
+says = """valueIsRtl of a value is true exactly when the value has a character of bidi class R or AL and no character of class L anywhere before it: the HTML rule for the directionality of an auto-directionality form-associated element."""
+does_not_say = """It does not say which elements are auto-directionality form-associated elements (autoDirInputTypes, checked by #guard in DOM/Tests.lean), that callers pass the current value (the DOM path passes the value attribute of an input and the text of a textarea), nor anything of a control with no dir (dirnameEntry gives ltr there). Issue https://github.com/danbri/factoidal-core/issues/1481."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "e222b3bda10cd5fb1b57d01a3132b4a190de16a3813c649710fd528a4d60e68c"
+spec_defs = [
+  { name = "L4Factoidal.Unicode.valueIsRtl", file = "formal/lean4/L4Factoidal/Unicode/Bidi.lean", sha256 = "cc1ad3ae34351db58681a9ad9a6efb16acdcbd8d0f976032f9a2bc87023e6425" },
+]
+
+[[claim]]
+id = "text-control-backspace-logical"
+theorem = "L4Factoidal.DOM.Editing.textEdit_delete_caret"
+file = "formal/lean4/L4Factoidal/DOM/Editing/TextControl.lean"
+about = "DOM.Editing.textEdit, command delete (Backspace) at a collapsed caret in a text control"
+says = """Backspace at a collapsed caret after position 0 removes the one character before the caret in logical order (index start - 1 of the stored value) and puts the caret there. textEdit takes no direction, so this holds in left-to-right, right-to-left and mixed text alike."""
+does_not_say = """It does not say that the caret a person sees in mixed text is placed at the logical caret (visual caret placement is not done), nor that a grapheme cluster is kept whole. Issue https://github.com/danbri/factoidal-core/issues/1481."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "e59829dbcd818b65f025c2c5618445bf4245476c6bff09e30c15654911a0fbec"
+spec_defs = []
