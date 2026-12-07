@@ -123,7 +123,7 @@ is `foafnaut://offline` (its stylesheet and fonts load from the folder, `offline
 address field, the history entry and reload keep the failed address, and `loadFailed` stays true.
 Typing `foafnaut://offline` shows it with no network. Tests: `tools/ios/test_start_request.py
 --runtime` (`a_server_that_cannot_be_reached_shows_the_offline_page_under_the_failed_address`).
-Pixel check on Linux: `python3 tools/ios/test_offline_page_draws.py --lib LIB [--png DIR]` (the view host's engine requests: `inspect`, the folder's stylesheet, `fontFaces`, the fonts, the script session, turns, a `render` with no `layers`; the frame at 2 s must not be one colour; trap 10). The desktop host does not show it yet. Linux `cargo check --target aarch64-apple-ios` of the view
+Pixel check on Linux: `python3 tools/ios/test_offline_page_draws.py --lib LIB [--png DIR]` (also run by `tools/ios/test_start_request.py --lib LIB`) (the view host's engine requests: `inspect`, the folder's stylesheet, `fontFaces`, the fonts, the script session, turns, a `render` with no `layers`; the frame at 2 s must not be one colour; trap 10). The desktop host does not show it yet. Linux `cargo check --target aarch64-apple-ios` of the view
 host needs no Mac: `SDKROOT=<an empty folder with usr/include> IPHONEOS_DEPLOYMENT_TARGET=17.0
 CC_aarch64_apple_ios=clang AR_aarch64_apple_ios=llvm-ar` (ring's build script asks `xcrun` for
 the SDK otherwise). Since ring 0.17.14 compiles its C there, the folder's `usr/include` also needs
