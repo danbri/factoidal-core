@@ -26,9 +26,12 @@ theorem g1_order_cert_recovery_square (rhs y : Nat)
 /-- Kind: executable refinement. Zero has a recovered square root of zero. -/
 theorem g1_order_cert_recovery_zero :
     sq (powLoop 381 0 ((modulus+1)/4) 1) = 0 := by
-  have hn : (modulus+1)/4 ≠ 0 := by decide
-  rw [g1_order_cert_runtime_recovery_pow]
-  simp [Nat.zero_pow hn, sq, mulF]
+  have zeroSquare (n : Nat) (hn : 0 < n) : sq ((0 : Nat)^n % modulus) = 0 := by
+    rw [Nat.zero_pow hn]
+    simp [sq, mulF]
+  have hn : 0 < (modulus+1)/4 := by decide
+  exact (congrArg sq (g1_order_cert_runtime_recovery_pow 0)).trans
+    (zeroSquare ((modulus+1)/4) hn)
 
 /-- Kind: mathematical consequence. A successful square check supplies a
 canonical square witness, without assuming that the modulus is prime. -/
