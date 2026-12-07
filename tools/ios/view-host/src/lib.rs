@@ -18,17 +18,67 @@ mod browser_host;
 use browser_host::{BrowserView, Navigated};
 mod fonts;
 use bubblepop_native_core::fonts::{FontPlan, FontRequest};
+// The network of the browser (issue 1473, step 2): the desktop host's HTTP/1.1 codec binding,
+// socket worker and TLS stream, compiled here as they are. `engine::Library` gives them the
+// statically linked `web_http1_*` exports in place of the desktop's dlopen handle.
+#[allow(dead_code)]
+#[path = "../../../../labs/demos/foafnaut/native-desktop/src/http1.rs"]
+mod http1;
+#[allow(dead_code)]
+#[path = "../../../../labs/demos/foafnaut/native-desktop/src/socket_http1.rs"]
+mod socket_http1;
+#[allow(dead_code)]
+#[path = "../../../../labs/demos/foafnaut/native-desktop/src/tls.rs"]
+mod tls;
+mod network;
+mod tls_roots;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 mod engine {
-use std::ffi::{CStr, c_char};
+use std::ffi::{CStr, c_char, c_void};
+use std::ptr::NonNull;
 use serde_json::Value;
 use super::Result;
 
 pub use bubblepop_native_core::DeviceLimits;
 
 pub struct Engine;
+
+/// The engine exports that the desktop host finds with `dlsym`, here linked statically from the
+/// engine archive (`web_http1_shim.c`, `web_render_shim.c`). The signatures are those of
+/// `native-desktop/src/http1.rs` and `http1/stream.rs`.
+pub(crate) struct Library;
+
+/// The one library of this process.
+pub(crate) static LIBRARY: Library = Library;
+
+unsafe extern "C" {
+    fn web_http1_start(wire: *const c_char, limit: u32, handle: *mut *mut c_void,
+        packet: *mut *mut u8, length: *mut u32) -> *mut c_char;
+    fn web_http1_receive(handle: *mut c_void, bytes: *const u8, length: u32, eof: u32,
+        packet: *mut *mut u8, out: *mut u32) -> *mut c_char;
+    fn web_http1_stream_start(wire: *const c_char, limit: u32, handle: *mut *mut c_void,
+        packet: *mut *mut u8, length: *mut u32) -> *mut c_char;
+    fn web_http1_stream_step(handle: *mut c_void, bytes: *const u8, length: u32, action: u32,
+        packet: *mut *mut u8, out: *mut u32) -> *mut c_char;
+    fn web_http1_free(handle: *mut c_void);
+}
+
+impl Library {
+    pub(crate) fn symbol(&self, name: &CStr) -> Result<NonNull<c_void>> {
+        let address: *mut c_void = match name.to_bytes() {
+            b"web_http1_start" => web_http1_start as *mut c_void,
+            b"web_http1_receive" => web_http1_receive as *mut c_void,
+            b"web_http1_stream_start" => web_http1_stream_start as *mut c_void,
+            b"web_http1_stream_step" => web_http1_stream_step as *mut c_void,
+            b"web_http1_free" => web_http1_free as *mut c_void,
+            b"web_render_free" => super::web_render_free as *mut c_void,
+            _ => return Err(format!("the iOS engine table has no symbol {name:?}").into()),
+        };
+        NonNull::new(address).ok_or_else(|| "null engine symbol".into())
+    }
+}
 
 impl bubblepop_native_renderer::RenderEngine for Engine {
     fn render_plan(
@@ -121,6 +171,8 @@ struct ViewHost {
     browser: Option<BrowserView>,
     /// The document that a navigation committed, until the app takes it (`bpk_view_document`).
     next_document: Option<(String, String)>,
+    /// The engine's cookie jar of the browser (opaque text; in memory only, issue 1473).
+    cookie_jar: Option<String>,
     /// The bundled font directory (`bpk_view_set_font_dir`); None until the app sets it.
     font_files: Option<fonts::FontFiles>,
     /// The fonts that `bundledFonts` chose for this session and document (desktop `font_plan`).
@@ -234,6 +286,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         browser_enabled: false,
         browser: None,
         next_document: None,
+        cookie_jar: None,
         font_files: None,
         font_plan: FontPlan::default(),
         font_dir_missing_reported: false,
@@ -890,8 +943,9 @@ const INPUT_ERROR: u32 = 32;
 /// UIKit points; the host gives the engine device pixels of the presented frame); 9 one typed
 /// code point in `key`; 16 a key down, `key` the USB HID usage (`UIKeyboardHIDUsage`) and
 /// `flags` the modifiers. The engine decides what the input does. A navigation that it starts
-/// is done in this call (no network in step 1): a built-in page or the bundled document loads
-/// in a new engine session; take it with `bpk_view_document`.
+/// is done in this call: a built-in page, the bundled document, or a page from the network
+/// (`network.rs`; the call blocks for at most the 10 s navigation deadline) loads in a new engine
+/// session; take it with `bpk_view_document`.
 /// Answers bits: 1 the chrome took the input (do not send it to the page), 2 the address field
 /// has the focus (show the keyboard), 4 a new document is ready, 8 draw again, 16 a navigation
 /// failed (the chrome shows it), 32 an error (written to standard error). 0 when the browser is
@@ -959,7 +1013,11 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
         return Ok(bits);
     };
     let target = destination.url.clone();
-    match browser.navigate(&mut view.session, || SESSION_API.session(), destination)? {
+    let jar = &mut view.cookie_jar;
+    let web = |session: &mut Session<'static>, to: &browser_host::Destination| {
+        network::load_document(session, jar, &to.url, &to.initiator, to.post.as_deref())
+    };
+    match browser.navigate(&mut view.session, || SESSION_API.session(), destination, web)? {
         Navigated::Loaded { session, url, source } => {
             let old = std::mem::replace(&mut view.session, session);
             view.runtime = DocumentRuntime::default();
@@ -977,6 +1035,22 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
             Ok(bits | INPUT_NAVIGATION_FAILED | INPUT_REDRAW)
         }
         Navigated::Stale => Ok(bits | INPUT_REDRAW),
+    }
+}
+
+/// The source of TLS trust anchors (`tls_roots.rs`): `platform` (Apple SecTrust, the default)
+/// or `webpki` (the Mozilla roots in the app). Set it before the first network load. Answers 1,
+/// 0 when a TLS configuration was already made (no change), -1 for an unknown name.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_tls_roots(name: *const c_char) -> i32 {
+    if name.is_null() {
+        return -1;
+    }
+    // SAFETY: the app passes a NUL-terminated string that lives for the call.
+    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy();
+    match tls_roots::parse(&name) {
+        Some(source) => i32::from(tls_roots::set(source)),
+        None => -1,
     }
 }
 

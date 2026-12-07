@@ -2,6 +2,9 @@
 //! The engine session lane calls the ABI. Socket workers receive ordinary Rust values
 //! and bytes, never the ABI binding, handle or pointers. The borrowed library is not Send.
 
+// An explicit path: the iOS host (`tools/ios/view-host`) includes this file with `#[path]`, and
+// a nested module of a file loaded that way is found next to it, not in `http1/`.
+#[path = "http1/stream.rs"]
 pub(crate) mod stream;
 
 use std::ffi::{CStr, CString, c_char, c_void};

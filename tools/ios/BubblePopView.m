@@ -47,6 +47,10 @@ extern char *bpk_view_script_presentation(ViewHost *, uint64_t, uint8_t, uint32_
 extern int32_t bpk_view_set_browser(ViewHost *, uint32_t);
 extern uint32_t bpk_view_input(ViewHost *, uint32_t kind, double x, double y, int32_t key, uint32_t flags);
 extern char *bpk_view_document(ViewHost *);
+// The source of TLS trust anchors for network pages (issue 1473, step 2; owner, 2026-12-06:
+// "2A with B also implemented"): "platform" (Apple SecTrust, the default) or "webpki" (the
+// Mozilla roots in the app). Answers 1, 0 after the first TLS load (no change), -1 unknown name.
+extern int32_t bpk_view_set_tls_roots(const char *);
 extern uint8_t bpk_view_address_focused(const ViewHost *);
 // The bundled font directory (view-host/src/lib.rs): the app's `fonts` resource folder, the pinned
 // OFL set of third_party/fonts. The engine chooses fonts from it before frames (bundledFonts).
@@ -245,6 +249,11 @@ static NSString *const kFrameStatsKey = @"BubblePopFrameStats";
 // render call; layers stay on. Console line at start:
 // {"bubblepopLayers":{"requested":r,"used":u,"path":"layers"|"plain","why":...}}.
 static NSString *const kLayersKey = @"BubblePopLayers";
+// The launch argument -BubblePopTlsRoots platform|webpki: the TLS trust anchors of network pages
+// (view-host/src/tls_roots.rs). No argument: platform. Console line at start:
+// {"bubblepopTlsRoots":{"requested":...,"used":...}}. A Settings switch is an open item of
+// https://github.com/danbri/factoidal-core/issues/1473.
+static NSString *const kTlsRootsKey = @"BubblePopTlsRoots";
 // The scale rule default with layers: 0 (off), so frames are drawn at the screen's own scale (full
 // resolution, 3 on the iPhone). Phone runs of build 8: layers at full resolution serve as many
 // frames as the plain path at scale 2. Without layers the default stays kDefaultAnimationScale.
@@ -519,6 +528,7 @@ static void prepareAudio(void) {
         if (_frameLatencyRequested >= 1 && _frameLatencyRequested <= 3)
             bpk_view_set_frame_latency(_host, (uint32_t)_frameLatencyRequested);
         [self readLayers];
+        [self readTlsRoots];
         [self readAnimationScale];
         [self readDisplayHz];
         [self readFrameTime];
@@ -577,6 +587,20 @@ static void prepareAudio(void) {
     NSString *line = jsonString(@{@"bubblepopShaderTest": _shaderTest, @"applied": @(state == 1),
         @"reason": [NSString stringWithUTF8String:note] ?: @""});
     fprintf(stderr, "%s\n", line ? line.UTF8String : "{\"bubblepopShaderTest\":\"unencodable\"}");
+}
+
+/// Reads kTlsRootsKey and gives it to the view host before any network load.
+- (void)readTlsRoots {
+    NSString *requested = [NSUserDefaults.standardUserDefaults stringForKey:kTlsRootsKey];
+    const char *name = requested.length ? requested.UTF8String : "platform";
+    int32_t answer = bpk_view_set_tls_roots(name);
+    if (answer < 0) {
+        name = "platform";
+        bpk_view_set_tls_roots(name);
+    }
+    fprintf(stderr, "{\"bubblepopTlsRoots\":{\"requested\":\"%s\",\"used\":\"%s\",\"answer\":%d}}\n",
+        requested.length ? requested.UTF8String : "", name, answer);
+    fflush(stderr);
 }
 
 /// Reads kLayersKey: absent → layers (the default), 0 → the plain path, 1 → layers, another

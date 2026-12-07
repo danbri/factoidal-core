@@ -1,11 +1,12 @@
 //! The iOS adapter of the shared browser controller (`native-core` `navigation::Browser`).
 //!
-//! Issue https://github.com/danbri/factoidal-core/issues/1473, step 1 (no network). The engine
+//! Issue https://github.com/danbri/factoidal-core/issues/1473, steps 1 and 2. The engine
 //! draws the chrome and decides every browser action: hit tests, address edits, routes, history
 //! and the pending navigation (`shellHit`, `shellText`, `shellKey`, `shellRoute`, `command`,
 //! `shellPendingNavigation`, `historyPush`). This module gives the controller UIKit facts (touch
-//! positions in device pixels, typed characters, HID key usages) and does the loads that need no
-//! network: the engine's built-in pages and the page bundled in the app.
+//! positions in device pixels, typed characters, HID key usages) and does the loads: the
+//! engine's built-in pages and the page bundled in the app here, other addresses through the
+//! network loader that the caller gives (`network.rs`).
 
 use std::cell::RefCell;
 
@@ -219,20 +220,23 @@ impl BrowserView {
         Ok(input)
     }
 
-    /// The whole navigation of step 1: the pending state in the old session, the load in a new
-    /// session, the end in the old session and the commit in the new one (desktop order).
+    /// The whole navigation: the pending state in the old session, the load in a new session,
+    /// the end in the old session and the commit in the new one (desktop order). `web` loads an
+    /// address that is not a built-in page and not the bundled document through the network, in
+    /// the new session, and answers the final URL and the HTML source (`network::load_document`).
     pub fn navigate<Q: EngineQuery>(
         &mut self,
         old: &mut Q,
         new_session: impl FnOnce() -> Result<Q>,
         destination: Destination,
+        web: impl FnOnce(&mut Q, &Destination) -> Result<(String, String)>,
     ) -> Result<Navigated<Q>> {
         let committed = self.committed.clone();
         let serial = self
             .browser
             .begin_navigation(old, &committed, &destination.url)?;
         let loaded = new_session().and_then(|mut session| {
-            let (url, source) = self.load(&mut session, &destination)?;
+            let (url, source) = self.load(&mut session, &destination, web)?;
             Ok((session, url, source))
         });
         match loaded {
@@ -263,11 +267,12 @@ impl BrowserView {
     }
 
     /// The document of `destination`, from the new session: a built-in page that an engine op
-    /// makes, or the bundled document. Other addresses need the network (step 2).
-    fn load(
+    /// makes, the bundled document, or else the network (`web`).
+    fn load<Q: EngineQuery>(
         &self,
-        session: &mut impl EngineQuery,
+        session: &mut Q,
         destination: &Destination,
+        web: impl FnOnce(&mut Q, &Destination) -> Result<(String, String)>,
     ) -> Result<(String, String)> {
         let url = destination.url.clone();
         let source = |reply: Value| -> Result<String> {
@@ -311,11 +316,7 @@ impl BrowserView {
             )
             .into()),
             None if url == self.bundled_url => Ok((url, self.bundled_source.clone())),
-            None => Err(format!(
-                "the iOS host has no network yet: {url} \
-                 (https://github.com/danbri/factoidal-core/issues/1473, step 2)"
-            )
-            .into()),
+            None => web(session, destination),
         }
     }
 }
@@ -446,6 +447,30 @@ mod tests {
         }
     }
 
+    /// A web loader that a test does not expect to be called.
+    fn no_web(_: &mut Fake, to: &Destination) -> Result<(String, String)> {
+        Err(format!("unexpected network load of {}", to.url).into())
+    }
+
+    trait CloneForTest {
+        fn clone_for_test(&self) -> Self;
+    }
+
+    impl CloneForTest for Destination {
+        fn clone_for_test(&self) -> Self {
+            Destination {
+                url: self.url.clone(),
+                page: self.page.clone(),
+                profile_edit: None,
+                history: None,
+                initiator: self.initiator.clone(),
+                post: None,
+                local_file: None,
+                prepared_page: None,
+            }
+        }
+    }
+
     fn open(log: &Rc<RefCell<Vec<(usize, Value)>>>) -> Result<(BrowserView, Fake)> {
         let mut page = Fake::new(0, log);
         let view = BrowserView::open(&mut page, "about:blank", "<p>Bundled</p>", 3)?;
@@ -563,7 +588,7 @@ mod tests {
             local_file: None,
             prepared_page: None,
         };
-        let done = view.navigate(&mut page, || Ok(Fake::new(1, &log)), destination)?;
+        let done = view.navigate(&mut page, || Ok(Fake::new(1, &log)), destination, no_web)?;
         let Navigated::Loaded { url, source, .. } = done else {
             return Err("the start page did not load".into());
         };
@@ -586,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn a_web_address_fails_until_the_network_step_and_the_bundled_page_loads() -> Result<()> {
+    fn a_web_address_goes_to_the_network_loader_and_the_bundled_page_does_not() -> Result<()> {
         let log = Rc::new(RefCell::new(Vec::new()));
         let (mut view, mut page) = open(&log)?;
         let web = Destination {
@@ -599,9 +624,13 @@ mod tests {
             local_file: None,
             prepared_page: None,
         };
+        // A failed network load: the engine's navigation state says so; nothing is committed.
         log.borrow_mut().clear();
-        let done = view.navigate(&mut page, || Ok(Fake::new(1, &log)), web)?;
-        assert!(matches!(done, Navigated::Failed(ref reason) if reason.contains("step 2")));
+        let failing = web.clone_for_test();
+        let done = view.navigate(&mut page, || Ok(Fake::new(1, &log)), failing, |_, _| {
+            Err("connection refused".into())
+        })?;
+        assert!(matches!(done, Navigated::Failed(ref reason) if reason == "connection refused"));
         assert_eq!(view.committed(), "about:blank");
         assert_eq!(
             ops(&log),
@@ -611,6 +640,28 @@ mod tests {
             ]
         );
         assert_eq!(view.browser.shell().ok_or("no shell")?["loadFailed"], true);
+        // A network load in the new session: the final URL (after a redirect) is committed.
+        log.borrow_mut().clear();
+        let mut asked = None;
+        let done = view.navigate(&mut page, || Ok(Fake::new(3, &log)), web, |session, to| {
+            asked = Some((session.id, to.url.clone()));
+            Ok(("https://example.org/home".to_owned(), "<p>Web</p>".to_owned()))
+        })?;
+        assert_eq!(asked, Some((3, "https://example.org/".to_owned())));
+        let Navigated::Loaded { url, source, .. } = done else {
+            return Err("the web page did not load".into());
+        };
+        assert_eq!((url.as_str(), source.as_str()), ("https://example.org/home", "<p>Web</p>"));
+        assert_eq!(view.committed(), "https://example.org/home");
+        assert_eq!(
+            ops(&log),
+            vec![
+                (0, "shellPendingNavigation:start".to_owned()),
+                (0, "shellPendingNavigation:done".to_owned()),
+                (3, "historyPush".to_owned()),
+                (3, "shellCommitFocus".to_owned()),
+            ]
+        );
         let bundled = Destination {
             url: "about:blank".to_owned(),
             page: None,
@@ -621,7 +672,7 @@ mod tests {
             local_file: None,
             prepared_page: None,
         };
-        let done = view.navigate(&mut page, || Ok(Fake::new(2, &log)), bundled)?;
+        let done = view.navigate(&mut page, || Ok(Fake::new(2, &log)), bundled, no_web)?;
         assert!(matches!(done, Navigated::Loaded { ref source, .. } if source == "<p>Bundled</p>"));
         Ok(())
     }

@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 
 use rustls::client::Resumption;
 use rustls::pki_types::ServerName;
-use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+#[cfg(not(target_os = "ios"))]
+use rustls::RootCertStore;
+use rustls::{ClientConfig, ClientConnection, StreamOwned};
 
 const HTTP_1_1: &[u8] = b"http/1.1";
 
@@ -17,16 +19,33 @@ fn client_config() -> io::Result<Arc<ClientConfig>> {
     CONFIG
         .get_or_init(|| {
             let provider = Arc::new(rustls::crypto::ring::default_provider());
-            let config = ClientConfig::builder_with_provider(provider)
-                .with_safe_default_protocol_versions()?
-                .with_root_certificates(system_roots()?)
-                .with_no_client_auth();
-            Ok(stream_config(config))
+            Ok(stream_config(trusted_config(provider)?))
         })
         .clone()
         .map_err(io::Error::other)
 }
 
+#[cfg(not(target_os = "ios"))]
+fn trusted_config(
+    provider: Arc<rustls::crypto::CryptoProvider>,
+) -> Result<ClientConfig, rustls::Error> {
+    Ok(ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(system_roots()?)
+        .with_no_client_auth())
+}
+
+/// iOS has no OpenSSL trust files for rustls-native-certs: the iOS host (BubblePopView,
+/// `tools/ios/view-host/src/tls_roots.rs`) chooses Apple's SecTrust or the WebPKI roots
+/// (owner, 2026-12-06, https://github.com/danbri/factoidal-core/issues/1473).
+#[cfg(target_os = "ios")]
+fn trusted_config(
+    provider: Arc<rustls::crypto::CryptoProvider>,
+) -> Result<ClientConfig, rustls::Error> {
+    crate::tls_roots::client_config(provider)
+}
+
+#[cfg(not(target_os = "ios"))]
 fn system_roots() -> Result<RootCertStore, rustls::Error> {
     // rustls-native-certs would otherwise replace the operating system's trust store.
     for variable in ["SSL_CERT_FILE", "SSL_CERT_DIR"] {
