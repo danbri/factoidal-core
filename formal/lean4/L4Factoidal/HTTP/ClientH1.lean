@@ -71,32 +71,39 @@ def transferCodings (values : Array Header.Value) : Option (List String) :=
 def bodyForbidden (method : Method) (code : UInt16) : Bool :=
   method == .head || (100 ≤ code && code < 200) || code == 204 || code == 304
 
+/-- RFC 9112 §6.3 rules 5 and 6: exactly one Content-Length field with one decimal length.
+Two fields with the same value are refused, which is stricter than RFC 9110 §8.6 requires. -/
+def contentLengthFraming (values : Array Header.Value) : Framing :=
+  if h : values.size = 1 then
+    match Header.ContentLength.parse values[0] with
+    | some length => .fixed length.length
+    | none => .invalid
+  else .invalid
+
+/-- RFC 9112 §6.3 rule 4 for a response, and §6.1 (Transfer-Encoding in HTTP/1.0 is faulty). -/
+def transferFraming (version : Version) (values : Array Header.Value) : Framing :=
+  if version = .v10 then .invalid
+  else match transferCodings values with
+    | some codings =>
+      if codings.getLast? == some "chunked" then .chunked
+      else if codings.isEmpty then .invalid
+      else .untilClose
+    | none => .invalid
+
 /-- RFC 9112 §6.3 rules 3 to 8, from the framing fields of a response that can have a body. -/
 def framingFields (head : Response.Head) : Framing :=
   match head.headers.getAll? .transferEncoding, head.headers.getAll? .contentLength with
   | some _, some _ => .invalid
-  | some te, none =>
-    if head.version == .v10 then .invalid
-    else match transferCodings te with
-      | some codings =>
-        if codings.getLast? == some "chunked" then .chunked
-        else if codings.isEmpty then .invalid
-        else .untilClose
-      | none => .invalid
-  | none, some #[cl] =>
-    match Header.ContentLength.parse cl with
-    | some length => .fixed length.length
-    | none => .invalid
-  | none, some _ => .invalid
+  | some te, none => transferFraming head.version te
+  | none, some cl => contentLengthFraming cl
   | none, none => .untilClose
 
 /-- The framing of a response to a request with `method` (RFC 9112 §6.3, in the order of its
 rules). Rule 3 is applied as the refusal that it permits: a response with both
 Transfer-Encoding and Content-Length gets `invalid`. -/
 def framing (method : Method) (head : Response.Head) : Framing :=
-  let code := head.status.toCode
-  if bodyForbidden method code then .noBody
-  else if method == .connect && 200 ≤ code && code < 300 then .tunnel
+  if bodyForbidden method head.status.toCode then .noBody
+  else if method == .connect && 200 ≤ head.status.toCode && head.status.toCode < 300 then .tunnel
   else framingFields head
 
 /-- Bytes of one response head that the adapter scans before it gives the bytes to the codec,
@@ -141,10 +148,14 @@ inductive Sniff where
   | wait (pending : ByteArray)
   | codec (pending : ByteArray)
   | close (head : Response.Head) (rest : ByteArray)
+  | noBody (head : Response.Head)
   | invalid
 
 /-- Skip interim (1xx, not 101) heads, then decide the final head's framing. A head that the
-scan cannot read, or that is too long, goes to the codec, which gives its own error. -/
+scan cannot read, or that is too long, goes to the codec, which gives its own error, as does a
+101 head (the adapter refuses an upgrade). A response with no body (RFC 9112 §6.3 rule 1) is
+complete at its head, whatever its framing fields say; the codec refuses a 204 or 304 with a
+Transfer-Encoding that is not chunked, and it does not know the request method. -/
 def sniff (method : Method) : Nat → ByteArray → Sniff
   | 0, pending => .codec pending
   | fuel + 1, pending =>
@@ -155,10 +166,12 @@ def sniff (method : Method) : Nat → ByteArray → Sniff
       if used > headScanBytes || used == 0 then .codec pending
       else
         let code := head.status.toCode
-        if 100 ≤ code && code < 200 && code != 101 then
+        if code == 101 then .codec pending
+        else if 100 ≤ code && code < 200 then
           sniff method fuel (pending.extract used pending.size)
         else match framing method head with
           | .untilClose => .close head (pending.extract used pending.size)
+          | .noBody => .noBody head
           | .invalid => .invalid
           | _ => .codec pending
 
@@ -311,6 +324,7 @@ private def afterSniff (client : Client) (pending : ByteArray) : Progress :=
   | .close head rest =>
     if rest.size > client.limits.maxBodyBytes then .failed .bodyLimit
     else .needBytes { client with mode := .untilClose, head := some head, body := rest }
+  | .noBody head => .complete ⟨head, ByteArray.empty⟩
   | .invalid => .failed .framing
 
 /-- Handle one receive. An empty receive does not signal EOF. -/
@@ -507,6 +521,9 @@ private def sniffStream (input : StreamInput) (pending : ByteArray) : StreamProg
   | .close head rest =>
     .headers head ⟨{ input with client :=
       { input.client with mode := .untilClose, head := some head, body := rest } }, false, false⟩
+  | .noBody head =>
+    .headers head ⟨{ input with client := { input.client with mode := .codec, head := some head } },
+      false, true⟩
   | .invalid => .failed .framing
 
 private theorem sniffStream_noBody (input : StreamInput) (pending bytes : ByteArray)
@@ -518,6 +535,7 @@ private theorem sniffStream_noBody (input : StreamInput) (pending bytes : ByteAr
   · contradiction
   · simp [driveStream, toCodec, beforeHead] at effect
     exact streamHead_noBody _ _ _ _ _ effect
+  · contradiction
   · contradiction
   · contradiction
 
@@ -549,7 +567,7 @@ theorem receiveStream_noBody_beforeHead (input : StreamInput) (buffer bytes : By
     · split at effect
       · simp [driveStream, beforeHead] at effect
         split at effect
-        · simp [pullClose, beforeHead] at effect
+        · simp [pullClose] at effect
         · exact streamHead_noBody _ _ _ _ _ effect
       · rename_i hm
         simp [driveStream, pullClose, beforeHead, hm] at effect
