@@ -1795,6 +1795,53 @@ def wordEnd (value : String) (i : Nat) : Nat :=
   let word := ((after.drop gap).takeWhile wordChar).length
   min value.length (i+gap+word)
 
+/-- The run of characters around index `i` that a double tap or a double click selects: the
+characters of the same class as the one at `i` (a word character, or a separator), or as the
+one before `i` when `i` is at the end. Answers (start, end); (i, i) for an empty address. -/
+def wordRunAt (value : String) (i : Nat) : Nat × Nat :=
+  let chars := value.toList
+  let i := min i chars.length
+  match chars[i]? <|> (if i > 0 then chars[i-1]? else none) with
+  | none => (i, i)
+  | some c =>
+    let k := wordChar c
+    let here := if i < chars.length then i else i-1
+    let before := ((chars.take here).reverse.takeWhile (fun d => wordChar d == k)).length
+    let after := ((chars.drop here).takeWhile (fun d => wordChar d == k)).length
+    (here-before, here+after)
+
+#guard wordRunAt "https://www.w3.org/" 10 == (8, 11)
+#guard wordRunAt "https://www.w3.org/" 5 == (5, 8)
+#guard wordRunAt "https://www.w3.org/" 19 == (18, 19)
+#guard wordRunAt "" 3 == (0, 0)
+
+/-- A press in the address field of a field that has the focus, with `clicks` the number of
+taps or clicks in the sequence (UIKit `UITouch.tapCount`; the click count of a mouse press).
+Boring mode follows the platform convention (CLAUDE.md, owner, 2026-12-07: "Boring mode: on"):
+- 1: the caret goes to the press (`placeAt`). The first tap or click on a field without the
+  focus selects all of its text; that is the focus step (`Shell.focus`), not this function.
+  Safari on iOS and Firefox on the desktop do both.
+- 2: the word at the press is selected (UIKit text interaction: a double tap selects a word;
+  Firefox: a double click selects a word, `layout.word_select`).
+- 3 or more: all the text is selected (UIKit: a triple tap selects the paragraph, which is the
+  whole one-line field; Firefox: a triple click selects the line).
+`extend` (Shift) applies to one click only. -/
+def Shell.placeClicks (s : Shell) (font : AddressFont) (width x clicks : Nat) (extend : Bool := false) : Shell :=
+  if clicks ≥ 3 then
+    {s with anchor := 0, cursor := s.address.length, typing := false, menu := false, context := ""}
+  else if clicks == 2 then
+    let (lo, hi) := wordRunAt s.address (addressIndexAt font s width x)
+    {s with anchor := lo, cursor := hi, typing := false, menu := false, context := ""}
+  else s.placeAt font width x extend
+
+/-- Says: a triple tap selects the whole address. Does not say: anything of the drawing. -/
+theorem Shell.placeClicks_three (s : Shell) (font : AddressFont) (width x : Nat) (extend : Bool) :
+    (s.placeClicks font width x 3 extend).anchor = 0 ∧
+      (s.placeClicks font width x 3 extend).cursor = s.address.length := by
+  simp [Shell.placeClicks]
+
+#print axioms Shell.placeClicks_three
+
 /-- Left and Right move, and Delete removes, one extended grapheme cluster (UAX #29): an
 emoji sequence (ZWJ, skin tone, flag, keycap) or a letter with its marks is one step. -/
 def graphemeBefore (value : String) (i : Nat) : Nat :=

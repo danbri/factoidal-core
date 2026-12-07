@@ -961,10 +961,14 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
             let control = hit["control"].as_str();
             if event.kind == 2 && control == Some("address") && chrome.focused {
                 // A press in the focused field places the caret (issue 1473); the first
-                // press (not focused) still focuses and selects all, on release.
+                // press (not focused) still focuses and selects all, on release. The click
+                // count (bits 8 to 15: UIKit's tap count, a mouse's click count) goes to the
+                // engine: 2 selects a word, 3 selects all (`WebShell.Shell.placeClicks`).
+                let clicks = ((event.flags >> 8) & 255).max(1);
                 chrome.field = page.call(
                     "",
-                    &json!({"op":"shellPlace","shell":shell,"width":self.viewport[0],"x":event.a,"extend":false}),
+                    &json!({"op":"shellPlace","shell":shell,"width":self.viewport[0],"x":event.a,
+                        "extend":false,"clicks":clicks}),
                     [1, 1],
                 )?;
                 chrome.pressed = None;

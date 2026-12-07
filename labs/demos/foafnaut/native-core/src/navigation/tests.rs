@@ -348,7 +348,42 @@ fn second_press_in_the_focused_address_field_places_the_caret() -> Result<()> {
     assert_eq!(place["x"], 77);
     assert_eq!(place["width"], 320);
     assert_eq!(place["extend"], false);
+    assert_eq!(place["clicks"], 1);
     assert_eq!(browser.shell().unwrap()["sel"], json!([5, 5]));
+    replies.done();
+    Ok(())
+}
+
+#[test]
+fn a_double_and_a_triple_tap_in_the_focused_field_give_their_count_to_the_engine() -> Result<()> {
+    // iOS Safari and Firefox: a double tap or click selects a word, a triple one all the text.
+    // The host gives the count in bits 8 to 15; the engine decides (`Shell.placeClicks`).
+    const START: &str = "https://example.test/";
+    let mut replies = Replies::new([
+        history(START, &[START], 0),
+        json!({"focus":null}),
+        json!({"control":"address"}),
+        json!({"address":START,"sel":[8,15]}),
+        json!({"control":"address"}),
+        json!({"address":START,"sel":[0,21]}),
+    ]);
+    let mut browser = Browser::<Grant, TestHost>::open(&mut replies, START, Some(2))?;
+    browser.shown(1, [320, 480]);
+    browser.chrome.as_mut().unwrap().focused = true;
+    struct NoClipboard;
+    impl Clipboard for NoClipboard {
+        fn read(&self) -> String {
+            String::new()
+        }
+        fn write(&self, _: &str) {}
+    }
+    for (clicks, sel) in [(2, json!([8, 15])), (3, json!([0, 21]))] {
+        let press = Event { kind: 2, a: 90, b: 10, flags: clicks << 8, ..Event::default() };
+        browser.address_input(&mut replies, START, START, &press, &NoClipboard)?;
+        let place = replies.requests.last().unwrap();
+        assert_eq!((place["op"].as_str(), place["clicks"].as_u64()), (Some("shellPlace"), Some(u64::from(clicks))));
+        assert_eq!(browser.shell().unwrap()["sel"], sel);
+    }
     replies.done();
     Ok(())
 }

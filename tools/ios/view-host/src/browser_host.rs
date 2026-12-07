@@ -1012,6 +1012,12 @@ mod tests {
                     json!({"address":self.field})
                 }
                 "shellKey" => json!({"address":self.field,"key":request["key"]}),
+                // `Shell.placeClicks` in small: 2 taps select 0..4, 3 taps all, 1 a caret at 2.
+                "shellPlace" => match request["clicks"].as_u64() {
+                    Some(2) => json!({"address":self.field,"sel":[0,4]}),
+                    Some(n) if n >= 3 => json!({"address":self.field,"sel":[0,self.field.chars().count()]}),
+                    _ => json!({"address":self.field,"sel":[2,2]}),
+                },
                 // The touch menu in small (`WebShell.popupHit`): four rows of 44 pixels from row
                 // 1300, else outside; the actions of `shellHit` `popupAction`.
                 // The list of tabs in small: row 0 selects tab 0, row 1 opens a tab.
@@ -1353,6 +1359,29 @@ mod tests {
         assert_eq!(ops(&log), vec![(0, "restoreTextZoom".to_owned())]);
         // A pinch that the engine answers with the same zoom changes nothing.
         assert!(!view.pinch(&mut page, 1.0, 0, 300)?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_double_and_a_triple_tap_in_the_focused_address_select_a_word_and_all() -> Result<()> {
+        // iOS Safari: a tap that focuses the field selects all; then a double tap selects a
+        // word and a triple tap all. The host gives the tap count; the engine decides.
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        view.frame_done(5, None, [1206, 2334], true);
+        view.input(&mut page, &event(TOUCH_DOWN, 300, 60))?;
+        view.input(&mut page, &event(TOUCH_UP, 300, 60))?;
+        assert!(view.address_focused());
+        for (taps, sel) in [(2, json!([0, 4])), (3, json!([0, 11]))] {
+            log.borrow_mut().clear();
+            let down = Event { flags: taps << 8, ..event(TOUCH_DOWN, 300, 60) };
+            assert!(view.input(&mut page, &down)?.consumed);
+            let place = log.borrow().iter().rev().find(|(_, r)| r["op"] == "shellPlace").map(|(_, r)| r.clone())
+                .ok_or("no shellPlace")?;
+            assert_eq!(place["clicks"], taps);
+            assert_eq!(view.browser.shell().ok_or("no shell")?["sel"], sel);
+            view.input(&mut page, &Event { flags: taps << 8, ..event(TOUCH_UP, 300, 60) })?;
+        }
         Ok(())
     }
 

@@ -1259,7 +1259,8 @@ const INPUT_HOST_ACTION: u32 = 256;
 
 /// One UIKit input for the browser chrome and the page's links, before the page's own touch
 /// transport (`bpk_view_touch`). `kind`: 2 touch down, 3 move, 4 up, 14 cancel (`x`, `y` in
-/// UIKit points; the host gives the engine device pixels of the presented frame); 9 one typed
+/// UIKit points; the host gives the engine device pixels of the presented frame; `flags` of a
+/// down or up is the tap count, `UITouch.tapCount`, 0 for 1); 9 one typed
 /// code point in `key`; 16 a key down, `key` the USB HID usage (`UIKeyboardHIDUsage`) and
 /// `flags` the modifiers. The engine decides what the input does. A built-in page or the bundled
 /// document that it starts loads in this call, in a new engine session; take it with
@@ -1308,8 +1309,11 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
             // Device pixels of the frame on the screen, as the link frame and shellHit read them.
             let scale = view.presented_links.scale().unwrap_or(1.0);
             let pixel = |value: f64| (value * scale).round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
-            // One press: click count 1 in bits 8 to 15, primary button (bits 16 and 17 are 0).
-            let clicks = if matches!(kind, browser_host::TOUCH_DOWN | browser_host::TOUCH_UP) { 1 << 8 } else { 0 };
+            // A press: its tap count in bits 8 to 15 (`flags` of a touch is UIKit's
+            // `UITouch.tapCount`, 1 to 255; 0 from an older host is 1), primary button (bits 16
+            // and 17 are 0). The engine decides what 2 and 3 taps do (`Shell.placeClicks`).
+            let taps = if (1..=255).contains(&flags) { flags } else { 1 };
+            let clicks = if matches!(kind, browser_host::TOUCH_DOWN | browser_host::TOUCH_UP) { taps << 8 } else { 0 };
             Event { kind, a: pixel(x), b: pixel(y), time: 0, flags: clicks }
         }
         browser_host::TEXT => Event { kind, a: key, b: 0, time: 0, flags: 0 },

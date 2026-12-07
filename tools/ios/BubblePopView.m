@@ -604,6 +604,8 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     uint64_t _statStepMax;
     double _statLateMax;
     double _tickIntervalMs;
+    // UITouch.tapCount of the touch that pointer:at: sends next (touchesBegan, touchesEnded).
+    NSUInteger _touchTapCount;
 }
 // The UITextInput protocol declares these two properties; the view stores them.
 @synthesize inputDelegate = _inputDelegate;
@@ -1019,8 +1021,12 @@ static void logRuntimeError(NSString *problem) {
     CGFloat scale = [self renderScale];
     uint32_t width = (uint32_t)ceil(self.bounds.size.width * scale);
     uint32_t height = (uint32_t)ceil(self.bounds.size.height * scale);
-    // The browser chrome first (address_input, then the page's links): the engine decides.
-    if (self.browserChrome && [self browserInput:kind x:point.x y:point.y key:0 flags:0]) return;
+    // The browser chrome first (address_input, then the page's links): the engine decides. A
+    // down or up carries UIKit's tap count (a double tap selects a word in the address field, a
+    // triple tap all of it: WebShell.Shell.placeClicks). A scripted touch is one tap.
+    uint32_t taps = scripted ? 1 : (uint32_t)MIN(_touchTapCount, (NSUInteger)255);
+    _touchTapCount = 0;
+    if (self.browserChrome && [self browserInput:kind x:point.x y:point.y key:0 flags:taps]) return;
     NSDictionary *event = BubblePopTouchInput(kind, point.x, point.y, timestamp, scripted);
     if (event) [self submitTouch:event width:width height:height zoomUnit:(uint32_t)lround(scale * 100.0)];
 }
@@ -1767,6 +1773,7 @@ static void printLine(NSDictionary *fields) {
         return;
     }
     _pointerTouch = touch;
+    _touchTapCount = touch.tapCount;
     [self pointer:BubblePopTouchDown at:[touch locationInView:self] timestamp:touch.timestamp scripted:NO];
 }
 
@@ -1787,6 +1794,7 @@ static void printLine(NSDictionary *fields) {
     UITouch *touch = _pointerTouch;
     if (!touch || ![touches containsObject:touch]) return;
     _pointerTouch = nil;
+    _touchTapCount = touch.tapCount;
     [self pointer:BubblePopTouchUp at:[touch locationInView:self] timestamp:touch.timestamp scripted:NO];
 }
 

@@ -6214,8 +6214,9 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   if str request "op" == "shellPlace" then
     let shell := WebShell.Shell.ofJson ((request.field? "shell").getD .null)
     let font ← chromeAddressFont (some shell)
-    let next := shell.placeAt font (natField request "width") (natField request "x")
-      (request.field? "extend" == some (.bool true))
+    -- `clicks`: the count of taps or clicks (2 selects a word, 3 all; `Shell.placeClicks`).
+    let next := shell.placeClicks font (natField request "width") (natField request "x")
+      (max 1 (natField request "clicks")) (request.field? "extend" == some (.bool true))
     return (next.editJson.toString,#[])
   -- The chrome layer alone at the shell's fold, `width` wide: no layout, no page band.
   if str request "op" == "chromeLayer" then
