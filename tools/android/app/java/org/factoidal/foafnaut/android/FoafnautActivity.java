@@ -65,7 +65,7 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
 
     // Render thread only.
     private long host;
-    private boolean surfaceReady, scheduled, resumed;
+    private boolean surfaceReady, scheduled, resumed, keyboardShown;
     private int surfaceWidth, surfaceHeight;
     private long lastDeviceMs;
     private boolean memoryWarning;
@@ -229,7 +229,10 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
             main.post(() -> hostAction(action));
         }
         boolean keyboard = (bits & BubblePopNative.KEYBOARD) != 0;
-        main.post(() -> page.showKeyboard(keyboard));
+        if (keyboard != keyboardShown) {
+            keyboardShown = keyboard;
+            main.post(() -> page.showKeyboard(keyboard));
+        }
         if ((bits & BubblePopNative.TICK_AGAIN) != 0) schedule();
     }
 
