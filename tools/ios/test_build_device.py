@@ -205,6 +205,24 @@ def main():
               not any(define in w for w in cx) and not any("fast" in os.path.basename(src_of(w)) for w in cx)
               and out.count("lean_cstr_to_nat fast path: not in this checkout") == 1)
 
+        # The Build line of Settings: the app step passes the commit and the plist reads it.
+        rc, out, err = run(["--print-commands", "app"], env_for(root, {"BUBBLEPOP_SOURCE_COMMIT": "0123456789abcdef0123456789abcdef01234567"}))
+        check("(f) app: xcodebuild gets FOAFNAUT_SOURCE_COMMIT=<full commit>",
+              rc == 0 and "FOAFNAUT_SOURCE_COMMIT=0123456789abcdef0123456789abcdef01234567" in out, out[-300:] + err)
+        with open(os.path.join(HERE, "signing", "Info.plist")) as handle:
+            plist = handle.read()
+        with open(os.path.join(HERE, "signing", "BubblePopView.xcconfig")) as handle:
+            xcconfig = handle.read()
+        check("(f) Info.plist key FoafnautSourceCommit reads the build setting; xcconfig default unknown",
+              "<key>FoafnautSourceCommit</key><string>$(FOAFNAUT_SOURCE_COMMIT)</string>" in plist
+              and "FOAFNAUT_SOURCE_COMMIT = unknown" in xcconfig)
+        spec0 = importlib.util.spec_from_file_location("bdl0", os.path.join(HERE, "build_device_lib.py"))
+        lib0 = importlib.util.module_from_spec(spec0)
+        spec0.loader.exec_module(lib0)
+        check("(f) plist value: dirty tree gets -dirty, clean and unknown do not",
+              lib0.plist_commit("abc", True) == "abc-dirty" and lib0.plist_commit("abc", False) == "abc"
+              and lib0.plist_commit("abc", "unknown") == "abc")
+
         # build-info content, in process
         spec = importlib.util.spec_from_file_location("bdl", os.path.join(HERE, "build_device_lib.py"))
         lib = importlib.util.module_from_spec(spec)

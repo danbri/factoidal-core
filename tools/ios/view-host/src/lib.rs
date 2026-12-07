@@ -36,6 +36,7 @@ mod network;
 mod script_network;
 mod subresources;
 mod tls_roots;
+mod build_id;
 mod profile;
 mod tabs;
 
@@ -1613,6 +1614,24 @@ unsafe extern "C" fn bpk_view_set_tls_roots(name: *const c_char) -> i32 {
             i32::from(set)
         }
         None => -1,
+    }
+}
+
+/// The source commit of the installed build (Info.plist key `FoafnautSourceCommit`), a fact for
+/// the engine's Settings page ("Build: " line, `build_id.rs`). Answers 1, or -1 for a null or
+/// non-UTF-8 value.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_build_commit(value: *const c_char) -> i32 {
+    if value.is_null() {
+        return -1;
+    }
+    // SAFETY: the app passes a NUL-terminated string that lives for the call.
+    match unsafe { CStr::from_ptr(value) }.to_str() {
+        Ok(text) => {
+            build_id::set(text);
+            1
+        }
+        Err(_) => -1,
     }
 }
 

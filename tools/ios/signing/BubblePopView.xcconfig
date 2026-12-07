@@ -13,3 +13,6 @@ CODE_SIGN_STYLE = Automatic
 LIBRARY_SEARCH_PATHS = $(inherited) "$(BUBBLEPOP_INPUTS)"
 OTHER_LDFLAGS = $(inherited) -lview_host -lweb_render -llean_time -llean_core -lleanrt -luv -lc++ -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework Metal -framework AVFoundation -framework AudioToolbox -framework Security -framework CoreFoundation -framework CoreText
 ALWAYS_SEARCH_USER_PATHS = NO
+// The source commit of the build (full id, "-dirty" appended for a changed tree). tools/ios/build_device_lib.py
+// step_app passes the real value on the xcodebuild command line; a build with no value shows "unknown".
+FOAFNAUT_SOURCE_COMMIT = unknown

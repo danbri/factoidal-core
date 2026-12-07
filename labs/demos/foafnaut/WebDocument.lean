@@ -1542,7 +1542,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let html := Net.TorSetting.withIsolationNote
       (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices encoding runtime
         (match request.field? "tlsRoots" with | some (.string v) => some (WebState.tlsRootsUsed v) | _ => none)
-        (request.field? "boringMode" != some (.bool false)))
+        (request.field? "boringMode" != some (.bool false))
+        (match request.field? "buildCommit" with | some (.string v) => some v | _ => none))
     return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"
