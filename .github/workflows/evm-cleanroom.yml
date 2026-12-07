@@ -418,7 +418,8 @@ jobs:
       - name: Install state-test transaction/trie dependencies
         working-directory: formal/lean4/evm-cleanroom
         run: |
-          npm install --prefix scripts/eels --ignore-scripts --no-audit --no-fund
+          printf '2f5caf7dd31ee1d2b36290788e509110955005c28302ed0f038dadbc2bf6c6c7  scripts/eels/package-lock.json\n' | sha256sum --check
+          npm ci --prefix scripts/eels --ignore-scripts --no-audit --no-fund
           npm ls --prefix scripts/eels --depth=0
           printf '2f5caf7dd31ee1d2b36290788e509110955005c28302ed0f038dadbc2bf6c6c7  scripts/eels/package-lock.json\n' | sha256sum --check
       - name: Build native EVM and transaction entry points
