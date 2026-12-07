@@ -367,6 +367,19 @@ code down." Work: https://github.com/danbri/factoidal-core/issues/1473.
   bytes and the same `navigationFailure` call); the Objective-C change (`bpk_view_set_offline_page`
   at view start) is not compiled by a Linux gate.
 
+- Phone result, 2026-12-07 (build 257debf84), owner, verbatim: "Re foafnaut://offline I tried
+  that url directly and it fails - nothing happens, not obviously attempting to load. I tried
+  turning off wifi and 5G and going to w3.org but I get only "load failed"". Causes found on
+  Linux (the phone's console lines were not read): `native-core` `route_destination` dropped
+  page names outside a list of nine, so the typed address gave no destination; the host gave
+  only a fact named from Rust's error kind, and Rust gives some Darwin socket errors
+  (`EHOSTDOWN`) and resolver text as `Uncategorized`. Repair: every page route reaches the host,
+  which loads it or fails visibly; the host gives the raw error number and its family with the
+  fact, and the engine classes the number (`WebShell.errnoTransport`, `navigationTransport`;
+  the answer of `navigationFailure` names the class). Each failed wire, transfer and navigation
+  writes one console line with the facts. Trap 20 of `skills/foafnaut-ios/SKILL.md`. The exact
+  error of an iPhone with no network is not measured yet.
+
 ## 4. Request contract: desktop host against iOS host
 
 Result: the two Rust hosts share only `gpu.rs` (and `layers.rs` on the branch). Each builds its
