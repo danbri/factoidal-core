@@ -10,6 +10,10 @@
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
     <application android:label="Foafnaut" android:hasCode="true" android:extractNativeLibs="false"
         android:allowBackup="false">
+        <!-- Profiling from the shell (simpleperf over adb) without making the app debuggable:
+             2026-12-07, the first moto g06 run spent 25 s in each frame and simpleperf answered
+             "Permission denied" for the non-profileable app (issue 1495). -->
+        <profileable android:shell="true"/>
         <activity android:name=".FoafnautActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|density|smallestScreenSize|uiMode"
