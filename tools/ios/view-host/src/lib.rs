@@ -34,6 +34,7 @@ mod socket_http1;
 mod tls;
 mod network;
 mod offline_page;
+mod wire_fact;
 mod script_network;
 mod subresources;
 mod tls_roots;
@@ -1260,7 +1261,8 @@ const INPUT_HOST_ACTION: u32 = 256;
 
 /// One UIKit input for the browser chrome and the page's links, before the page's own touch
 /// transport (`bpk_view_touch`). `kind`: 2 touch down, 3 move, 4 up, 14 cancel (`x`, `y` in
-/// UIKit points; the host gives the engine device pixels of the presented frame); 9 one typed
+/// UIKit points; the host gives the engine device pixels of the presented frame; `flags` of a
+/// down or up is the tap count, `UITouch.tapCount`, 0 for 1); 9 one typed
 /// code point in `key`; 16 a key down, `key` the USB HID usage (`UIKeyboardHIDUsage`) and
 /// `flags` the modifiers. The engine decides what the input does. A built-in page or the bundled
 /// document that it starts loads in this call, in a new engine session; take it with
@@ -1309,8 +1311,11 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
             // Device pixels of the frame on the screen, as the link frame and shellHit read them.
             let scale = view.presented_links.scale().unwrap_or(1.0);
             let pixel = |value: f64| (value * scale).round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
-            // One press: click count 1 in bits 8 to 15, primary button (bits 16 and 17 are 0).
-            let clicks = if matches!(kind, browser_host::TOUCH_DOWN | browser_host::TOUCH_UP) { 1 << 8 } else { 0 };
+            // A press: its tap count in bits 8 to 15 (`flags` of a touch is UIKit's
+            // `UITouch.tapCount`, 1 to 255; 0 from an older host is 1), primary button (bits 16
+            // and 17 are 0). The engine decides what 2 and 3 taps do (`Shell.placeClicks`).
+            let taps = if (1..=255).contains(&flags) { flags } else { 1 };
+            let clicks = if matches!(kind, browser_host::TOUCH_DOWN | browser_host::TOUCH_UP) { taps << 8 } else { 0 };
             Event { kind, a: pixel(x), b: pixel(y), time: 0, flags: clicks }
         }
         browser_host::TEXT => Event { kind, a: key, b: 0, time: 0, flags: 0 },
@@ -1326,7 +1331,11 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
     if input.redraw {
         bits |= INPUT_REDRAW;
     }
-    if let Some(text) = input.copy {
+    if let Some(token) = input.pod_token {
+        // The app saves it in the Keychain (or removes it when empty).
+        view.host_action = Some(json!({"podToken":token}));
+        bits |= INPUT_HOST_ACTION;
+    } else if let Some(text) = input.copy {
         view.host_action = Some(json!({"copy":text}));
         bits |= INPUT_HOST_ACTION;
     } else if let Some(url) = input.share {
@@ -1712,12 +1721,32 @@ unsafe extern "C" fn bpk_view_context_menu(view: &mut ViewHost, x: f64, y: f64) 
 }
 
 /// The platform action that the last input asked for (bit 256 of `bpk_view_input`), once:
-/// `{"copy":TEXT}` (put it on the system pasteboard) or `{"share":URL}` (show the share sheet).
+/// `{"copy":TEXT}` (put it on the system pasteboard), `{"share":URL}` (show the share sheet) or
+/// `{"podToken":TOKEN}` (save the pod's access token in the Keychain; "" deletes it).
 /// Null when there is none. Release the answer with `bpk_view_runtime_free`.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_host_action(view: &mut ViewHost) -> *mut c_char {
     let action = view.host_action.take();
     runtime_answer(|| Ok(action))
+}
+
+/// The bookmarks pod's access token that the app read from the iOS Keychain at start (Settings,
+/// "Access token"; `profile::set_pod_token`). Null or "" removes it. Answers 1, -1 when the text
+/// is not UTF-8. The token is never logged.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_pod_token(token: *const c_char) -> i32 {
+    if token.is_null() {
+        profile::set_pod_token("");
+        return 1;
+    }
+    // SAFETY: the app passes a NUL-terminated string that lives for the call.
+    match unsafe { CStr::from_ptr(token) }.to_str() {
+        Ok(token) => {
+            profile::set_pod_token(token);
+            1
+        }
+        Err(_) => -1,
+    }
 }
 
 /// The source of TLS trust anchors (`tls_roots.rs`): `platform` (Apple SecTrust, the default)

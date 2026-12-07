@@ -102,32 +102,11 @@ pub(crate) struct Loaded {
 }
 
 /// The host's fact about a wire that failed before a response, for the engine's
-/// `navigationFailure` (`WebShell.offlineTransports`): the operating system's error kind, named.
-/// The engine decides which facts show the offline page.
-pub(crate) fn wire_fact(wire: &Value, error: &(dyn std::error::Error + 'static)) -> &'static str {
-    use std::io::ErrorKind;
-    if wire["resolve"] == true {
-        return "dns";
-    }
-    let Some(io) = error.downcast_ref::<std::io::Error>() else { return "other" };
-    if io.get_ref().is_some_and(|inner| inner.downcast_ref::<rustls::Error>().is_some()) {
-        return "tls";
-    }
-    match io.kind() {
-        ErrorKind::ConnectionRefused => "refused",
-        ErrorKind::ConnectionReset
-        | ErrorKind::ConnectionAborted
-        | ErrorKind::BrokenPipe
-        | ErrorKind::NotConnected
-        | ErrorKind::UnexpectedEof => "reset",
-        ErrorKind::TimedOut | ErrorKind::WouldBlock => "timeout",
-        ErrorKind::NetworkUnreachable
-        | ErrorKind::HostUnreachable
-        | ErrorKind::NetworkDown
-        | ErrorKind::AddrNotAvailable => "unreachable",
-        ErrorKind::InvalidData | ErrorKind::InvalidInput => "protocol",
-        _ => "other",
-    }
+/// `navigationFailure` (`wire_fact.rs`): the operating system's error kind, named, and its raw
+/// error number. The engine decides which facts show the offline page.
+pub(crate) fn wire_fact(wire: &Value, error: &(dyn std::error::Error + 'static)) -> crate::wire_fact::WireFact {
+    crate::wire_fact::wire_fact(wire["resolve"] == true, error,
+        |inner| inner.downcast_ref::<rustls::Error>().is_some())
 }
 
 /// One transfer through the engine's controller (`TransferJob`): the engine decides each
@@ -143,10 +122,20 @@ fn transfer(
     limit: usize,
     deadline: Instant,
 ) -> Result<(Transfer, u32)> {
-    let mut failed: Option<&'static str> = None;
-    let fail = |error: Box<dyn std::error::Error>, failed: Option<&'static str>| -> Box<dyn std::error::Error> {
-        let transport = failed.unwrap_or(if Instant::now() < deadline { "" } else { "timeout" });
-        Box::new(LoadFailure { why: error.to_string(), status: 0, transport: transport.to_owned() })
+    let mut failed: Option<crate::wire_fact::WireFact> = None;
+    let fail = |error: Box<dyn std::error::Error>, failed: Option<crate::wire_fact::WireFact>| -> Box<dyn std::error::Error> {
+        let past = Instant::now() >= deadline;
+        let (transport, errno) = match failed {
+            Some(wire) => (wire.fact, wire.errno),
+            None => (if past { "timeout" } else { "" }, 0),
+        };
+        let failure = LoadFailure { why: error.to_string(), status: 0, transport: transport.to_owned(),
+            errno, os: crate::wire_fact::OS_FAMILY.to_owned() };
+        // Every failed transfer writes one line with the facts that go to the engine.
+        eprintln!("{}", json!({"bubblepopNetwork":"transferFailed","operation":operation,
+            "error":failure.why,"fact":failure.transport,"errno":errno,"os":failure.os,
+            "pastDeadline":past}));
+        Box::new(failure)
     };
     let mut job = TransferJob::start(net, GENERATION, operation, start, limit)?;
     let mut wires = 0u32;
@@ -174,7 +163,10 @@ fn transfer(
                         eprintln!(
                             "{}",
                             json!({"bubblepopNetwork":"wireFailed","operation":operation,
-                                "error":error.to_string(),"fact":fact})
+                                "error":error.to_string(),"debug":format!("{error:?}"),
+                                "fact":fact.fact,"errno":fact.errno,
+                                "os":crate::wire_fact::OS_FAMILY,
+                                "resolve":ticket.wire()["resolve"] == true})
                         );
                         failed = Some(fact);
                         ticket.failed()

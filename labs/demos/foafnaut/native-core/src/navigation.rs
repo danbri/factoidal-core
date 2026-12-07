@@ -961,10 +961,14 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
             let control = hit["control"].as_str();
             if event.kind == 2 && control == Some("address") && chrome.focused {
                 // A press in the focused field places the caret (issue 1473); the first
-                // press (not focused) still focuses and selects all, on release.
+                // press (not focused) still focuses and selects all, on release. The click
+                // count (bits 8 to 15: UIKit's tap count, a mouse's click count) goes to the
+                // engine: 2 selects a word, 3 selects all (`WebShell.Shell.placeClicks`).
+                let clicks = ((event.flags >> 8) & 255).max(1);
                 chrome.field = page.call(
                     "",
-                    &json!({"op":"shellPlace","shell":shell,"width":self.viewport[0],"x":event.a,"extend":false}),
+                    &json!({"op":"shellPlace","shell":shell,"width":self.viewport[0],"x":event.a,
+                        "extend":false,"clicks":clicks}),
                     [1, 1],
                 )?;
                 chrome.pressed = None;
@@ -1337,24 +1341,12 @@ fn route_destination<G>(answer: &Value) -> Option<Destination<G>> {
     let page = match answer["route"].as_str()? {
         "navigate" => None,
         "outside" => Some("outside".to_owned()),
-        "page" => {
-            let name = answer["name"].as_str()?;
-            if !matches!(
-                name,
-                "settings"
-                    | "bookmarks"
-                    | "history"
-                    | "about"
-                    | "search"
-                    | "start"
-                    | "newtab"
-                    | "sparql"
-                    | "wasm"
-            ) {
-                return None;
-            }
-            Some(name.to_owned())
-        }
+        // Every built-in page that the engine routes gives a destination; the host loads it or
+        // fails the navigation with a reason that the chrome shows. Until 2026-12-07 this was a
+        // list of nine names: `foafnaut://offline` and `foafnaut://app/NAME` were dropped here
+        // with no error, and a typed `foafnaut://offline` did nothing on the iPhone
+        // (https://github.com/danbri/factoidal-core/issues/1473).
+        "page" => Some(answer["name"].as_str()?.to_owned()),
         _ => return None,
     };
     Some(Destination {

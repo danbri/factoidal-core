@@ -115,6 +115,9 @@ pub(super) struct Input {
     pub copy: Option<String>,
     /// An address that the engine's touch menu shares; the host shows the system share sheet.
     pub share: Option<String>,
+    /// The pod's access token that Settings saved ("" removes it); the app keeps it in the
+    /// Keychain. Never logged.
+    pub pod_token: Option<String>,
 }
 
 /// The end of a navigation.
@@ -138,11 +141,21 @@ pub(super) enum Navigated<Q> {
 /// status of a response (0 for none) and the host's fact about the wire that failed
 /// (`dns`, `refused`, `reset`, `timeout`, `unreachable`, `tls`, `protocol`, `other`; "" when no
 /// wire failed). The engine decides what they mean.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// This host writes and reads bookmarks in the remote pod of Settings. Not yet: the bookmarks
+/// stay in the local profile and Settings says so
+/// (https://github.com/danbri/factoidal-core/issues/1500).
+pub(crate) const POD_TRANSPORT: bool = false;
+
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LoadFailure {
     pub why: String,
     pub status: u64,
     pub transport: String,
+    /// The raw error number of the operating system for the failed wire, 0 for none; the
+    /// engine classes a number whose kind the host could not name (`WebShell.errnoTransport`).
+    pub errno: i32,
+    /// The family of `errno` (`wire_fact::OS_FAMILY`: `darwin`, `linux`), "" for none.
+    pub os: String,
 }
 
 impl std::fmt::Display for LoadFailure {
@@ -158,7 +171,7 @@ impl LoadFailure {
     pub fn of(error: &(dyn std::error::Error + 'static)) -> Self {
         match error.downcast_ref::<Self>() {
             Some(failure) => failure.clone(),
-            None => Self { why: error.to_string(), status: 0, transport: String::new() },
+            None => Self { why: error.to_string(), ..Self::default() },
         }
     }
 }
@@ -410,6 +423,20 @@ impl BrowserView {
     /// shown now is made again with the new values (`refreshSettings`).
     fn apply_preference(&mut self, page: &mut impl EngineQuery, effect: Value, input: &mut Input) -> Result<()> {
         let refresh = effect["refreshSettings"] == true;
+        if effect["action"] == "podToken" {
+            // A secret: the app's Keychain keeps it, never the profile (`WebRoute.podTokenForm`).
+            let token = effect["argument"].as_str().unwrap_or("").to_owned();
+            crate::profile::set_pod_token(&token);
+            eprintln!("{}", json!({"bubblepopPod":{"token":if token.is_empty() {"removed"} else {"set"}}}));
+            input.pod_token = Some(token);
+            if refresh && self.page.as_deref() == Some("settings") {
+                let source = self.settings_source(page)?;
+                self.source.clone_from(&source);
+                input.reload = Some((self.committed.clone(), source));
+            }
+            input.redraw = true;
+            return Ok(());
+        }
         let answer = self.profile.borrow_mut().transact(page, effect)?;
         self.absorb(&answer);
         if let Some(roots) = answer["tlsRoots"].as_str() {
@@ -430,7 +457,12 @@ impl BrowserView {
         let mut request = json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":true,
             "theme":read["shell"]["theme"],"search":read["search"],"scripts":read["scripts"],
             "permitAudio":read["permitAudio"],"encoding":read["encoding"],"locale":"",
-            "storageRootForm":IosHost::STORAGE_ROOT_FORM,"tlsRoots":read["tlsRoots"]});
+            "storageRootForm":IosHost::STORAGE_ROOT_FORM,"tlsRoots":read["tlsRoots"],
+            "remotePod":read["remotePod"],"podToken":crate::profile::pod_token().is_some(),
+            // The saved boring mode: without it Settings showed "Boring mode: on" after a change.
+            "boringMode":read["boringMode"],
+            // No pod state yet: the host makes no request to the pod (issue 1500).
+            "podState":"","podInUse":POD_TRANSPORT});
         // The build's source commit, a fact from the app (`build_id.rs`); absent when none was given.
         if let Some(commit) = crate::build_id::get() {
             request["buildCommit"] = json!(commit);
@@ -804,11 +836,22 @@ impl BrowserView {
                 let failure = LoadFailure::of(error.as_ref());
                 let reason = failure.why.clone();
                 if self.offline.is_none() {
+                    eprintln!("{}", json!({"bubblepopBrowser":"loadFailure","url":destination.url,
+                        "status":failure.status,"transport":failure.transport,"errno":failure.errno,
+                        "os":failure.os,"why":failure.why,"offline":"no offline page"}));
                     return Ok(Navigated::Failed(reason));
                 }
-                // The engine decides whether the failure shows the offline page.
+                // The engine decides whether the failure shows the offline page, from the host's
+                // facts: the named fact and the raw error number.
                 let answer = old.call("", &json!({"op":"navigationFailure","status":failure.status,
-                    "transport":failure.transport,"why":failure.why,"url":destination.url}), [1, 1])?;
+                    "transport":failure.transport,"errno":failure.errno,"os":failure.os,
+                    "why":failure.why,"url":destination.url}), [1, 1])?;
+                // One console line for each failed navigation: the host's facts and the class
+                // that the engine chose (the next phone run shows why a failure was not offline).
+                eprintln!("{}", json!({"bubblepopBrowser":"loadFailure","url":destination.url,
+                    "status":failure.status,"transport":failure.transport,"errno":failure.errno,
+                    "os":failure.os,"why":failure.why,"class":answer["transport"],
+                    "offline":answer["offline"]}));
                 if answer["offline"] == true {
                     return Ok(Navigated::Offline { destination, reason });
                 }
@@ -996,6 +1039,12 @@ mod tests {
                     json!({"address":self.field})
                 }
                 "shellKey" => json!({"address":self.field,"key":request["key"]}),
+                // `Shell.placeClicks` in small: 2 taps select 0..4, 3 taps all, 1 a caret at 2.
+                "shellPlace" => match request["clicks"].as_u64() {
+                    Some(2) => json!({"address":self.field,"sel":[0,4]}),
+                    Some(n) if n >= 3 => json!({"address":self.field,"sel":[0,self.field.chars().count()]}),
+                    _ => json!({"address":self.field,"sel":[2,2]}),
+                },
                 // The touch menu in small (`WebShell.popupHit`): four rows of 44 pixels from row
                 // 1300, else outside; the actions of `shellHit` `popupAction`.
                 // The list of tabs in small: row 0 selects tab 0, row 1 opens a tab.
@@ -1341,6 +1390,52 @@ mod tests {
     }
 
     #[test]
+    fn a_double_and_a_triple_tap_in_the_focused_address_select_a_word_and_all() -> Result<()> {
+        // iOS Safari: a tap that focuses the field selects all; then a double tap selects a
+        // word and a triple tap all. The host gives the tap count; the engine decides.
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        view.frame_done(5, None, [1206, 2334], true);
+        view.input(&mut page, &event(TOUCH_DOWN, 300, 60))?;
+        view.input(&mut page, &event(TOUCH_UP, 300, 60))?;
+        assert!(view.address_focused());
+        for (taps, sel) in [(2, json!([0, 4])), (3, json!([0, 11]))] {
+            log.borrow_mut().clear();
+            let down = Event { flags: taps << 8, ..event(TOUCH_DOWN, 300, 60) };
+            assert!(view.input(&mut page, &down)?.consumed);
+            let place = log.borrow().iter().rev().find(|(_, r)| r["op"] == "shellPlace").map(|(_, r)| r.clone())
+                .ok_or("no shellPlace")?;
+            assert_eq!(place["clicks"], taps);
+            assert_eq!(view.browser.shell().ok_or("no shell")?["sel"], sel);
+            view.input(&mut page, &Event { flags: taps << 8, ..event(TOUCH_UP, 300, 60) })?;
+        }
+        Ok(())
+    }
+
+    /// Expected failure of https://github.com/danbri/factoidal-core/issues/1500: the host does not
+    /// keep bookmarks in the remote pod yet. When the transport lands, set `POD_TRANSPORT` and
+    /// this test fails: replace it with a test of the transport.
+    #[test]
+    fn xfail_1500_bookmarks_are_not_kept_in_the_remote_pod_yet() {
+        assert!(!POD_TRANSPORT, "the pod transport is on: replace this expected failure (issue 1500)");
+    }
+
+    #[test]
+    fn a_pod_token_from_settings_goes_to_the_app_and_not_to_the_profile() -> Result<()> {
+        let _lock = crate::profile::TOKEN_TEST_LOCK.lock();
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        let mut input = Input::default();
+        log.borrow_mut().clear();
+        view.apply_preference(&mut page, json!({"action":"podToken","argument":"s3cret"}), &mut input)?;
+        assert_eq!(input.pod_token.as_deref(), Some("s3cret"));
+        assert!(log.borrow().iter().all(|(_, r)| r["op"] != "stateProfile"), "the token reached the profile");
+        assert_eq!(crate::profile::pod_token().as_deref(), Some("s3cret"));
+        crate::profile::set_pod_token("");
+        Ok(())
+    }
+
+    #[test]
     fn the_chrome_takes_input_before_the_page() -> Result<()> {
         let log = Rc::new(RefCell::new(Vec::new()));
         let (mut view, mut page) = open(&log)?;
@@ -1500,7 +1595,7 @@ mod tests {
         // A connection error before any response: the engine chooses the offline page.
         log.borrow_mut().clear();
         let refused = |_: &mut Fake, _: &Destination| -> Result<(String, String)> {
-            Err(Box::new(LoadFailure { why: "network error".into(), status: 0, transport: "refused".into() }))
+            Err(Box::new(LoadFailure { why: "network error".into(), status: 0, transport: "refused".into(), ..LoadFailure::default() }))
         };
         let done = view.navigate(&mut page, || Ok(Fake::new(1, &log)), web_destination(failed), refused)?;
         let Navigated::Offline { destination, reason } = done else {
@@ -1527,13 +1622,13 @@ mod tests {
         assert!(!ops(&log).contains(&(2, "stateProfile:visit".to_owned())), "no history visit for an error page");
         // An HTTP 404 is not offline: the failure stays a failure with the old page.
         let not_found = |_: &mut Fake, _: &Destination| -> Result<(String, String)> {
-            Err(Box::new(LoadFailure { why: "not found".into(), status: 404, transport: String::new() }))
+            Err(Box::new(LoadFailure { why: "not found".into(), status: 404, transport: String::new(), ..LoadFailure::default() }))
         };
         let done = view.navigate(&mut page, || Ok(Fake::new(3, &log)), web_destination("https://example.org/missing"), not_found)?;
         assert!(matches!(done, Navigated::Failed(ref reason) if reason == "not found"));
         // A TLS refusal is not offline either.
         let tls = |_: &mut Fake, _: &Destination| -> Result<(String, String)> {
-            Err(Box::new(LoadFailure { why: "network error".into(), status: 0, transport: "tls".into() }))
+            Err(Box::new(LoadFailure { why: "network error".into(), status: 0, transport: "tls".into(), ..LoadFailure::default() }))
         };
         let done = view.navigate(&mut page, || Ok(Fake::new(4, &log)), web_destination("https://bad-cert.example/"), tls)?;
         assert!(matches!(done, Navigated::Failed(_)));
@@ -1551,7 +1646,7 @@ mod tests {
         let log = Rc::new(RefCell::new(Vec::new()));
         let (mut view, mut page) = open(&log)?;
         let refused = |_: &mut Fake, _: &Destination| -> Result<(String, String)> {
-            Err(Box::new(LoadFailure { why: "network error".into(), status: 0, transport: "refused".into() }))
+            Err(Box::new(LoadFailure { why: "network error".into(), status: 0, transport: "refused".into(), ..LoadFailure::default() }))
         };
         let done = view.navigate(&mut page, || Ok(Fake::new(1, &log)), web_destination("https://x.example/"), refused)?;
         assert!(matches!(done, Navigated::Failed(_)));
@@ -1705,6 +1800,11 @@ mod tests {
             .map(|(_, r)| r.clone()).collect();
         assert_eq!(asked[0]["storageRootForm"], true);
         assert_eq!(asked[0]["tlsRoots"], "webpki");
+        // The saved boring mode goes to the page (the fake profile answers true).
+        assert_eq!(asked[0]["boringMode"], true);
+        // The pod facts: whether a token is set, and the transport is not built (issue 1500).
+        assert!(asked[0]["podToken"].is_boolean());
+        assert_eq!(asked[0]["podInUse"], false);
         // The build commit is a fact from the app: absent until it is set, then passed as given.
         let _guard = crate::build_id::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         crate::build_id::set("");

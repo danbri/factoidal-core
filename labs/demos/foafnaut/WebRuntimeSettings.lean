@@ -122,4 +122,59 @@ def audioChoicesHTML (enabled : Bool) : String :=
 #guard command false false "permit-audio" "on" == none
 #guard audioDiagnostics false == .array []
 
+
+/-! ### One-of-N choices of Settings
+
+Owner, 2026-12-07, verbatim: "Also also the Settings: TLS root alternatives should be radio
+buttons and formatted consistently with other setting chocies." Every Settings choice with one
+value of several uses `radioHTML`: a heading with the state as `name: value` (owner,
+2026-12-03: a state label has a colon), then one row for each value with a round mark, filled
+for the value in use. Each row is a link to the browser command that chooses it; the browser
+decides (`WebRoute.settingsOnly`). The chosen row keeps `class="chosen"` (the older button
+rows had it; hosts and tests read it). -/
+
+/-- One value of a one-of-N setting: its id, its label (plain text) and the address that
+chooses it. -/
+structure Choice where
+  id : String
+  label : String
+  href : String
+  deriving Repr, BEq
+
+/-- Text for HTML content and attribute values. -/
+def htmlEscape (s : String) : String :=
+  s.foldl (fun acc c => acc ++ match c with
+    | '&' => "&amp;" | '<' => "&lt;" | '>' => "&gt;" | '"' => "&quot;" | c => c.toString) ""
+
+/-- The style rules of the radio rows; each Settings page puts them in its style sheet. -/
+def radioCSS : String :=
+  ".check{padding-top:6px;line-height:36px}.check a{text-decoration:none}" ++
+  ".size{padding-top:8px;font-weight:bold}" ++
+  ".radio{display:inline-block;width:22px;height:22px;border:3px solid #184078;border-radius:50%;" ++
+  "background:white;vertical-align:middle;margin-right:8px}" ++
+  ".radioon{background:#184078}"
+
+/-- The rows of a one-of-N setting `title`, with `current` the id in use. A `current` that is
+not a row's id fills no row; the heading then shows `other` (default: `current`). -/
+def radioHTML (title current : String) (rows : List Choice) (other : Option String := none) : String :=
+  let currentLabel := ((rows.find? (·.id == current)).map (·.label)).getD (other.getD current)
+  let row := fun (c : Choice) =>
+    let on := c.id == current
+    let cls := if on then " class=\"chosen\"" else ""
+    let mark := if on then "<span class=\"radio radioon\"></span>" else "<span class=\"radio\"></span>"
+    s!"<p class=\"check\"><a{cls} href=\"{htmlEscape c.href}\" role=\"radio\" aria-checked=\"{on}\">{mark}{htmlEscape c.label}</a></p>"
+  s!"<h2 class=\"size\">{htmlEscape title}: {htmlEscape currentLabel}</h2>" ++
+  s!"<div role=\"radiogroup\" aria-label=\"{htmlEscape title}\">" ++ String.join (rows.map row) ++ "</div>"
+
+#guard radioHTML "TLS trust anchors" "webpki"
+    [⟨"platform", "System", "foafnaut://tls-roots/platform"⟩, ⟨"webpki", "Mozilla", "foafnaut://tls-roots/webpki"⟩] ==
+  "<h2 class=\"size\">TLS trust anchors: Mozilla</h2><div role=\"radiogroup\" aria-label=\"TLS trust anchors\">" ++
+  "<p class=\"check\"><a href=\"foafnaut://tls-roots/platform\" role=\"radio\" aria-checked=\"false\"><span class=\"radio\"></span>System</a></p>" ++
+  "<p class=\"check\"><a class=\"chosen\" href=\"foafnaut://tls-roots/webpki\" role=\"radio\" aria-checked=\"true\"><span class=\"radio radioon\"></span>Mozilla</a></p></div>"
+#guard (radioHTML "A" "x" [⟨"y", "<b>", "foafnaut://a/y"⟩]).contains "&lt;b&gt;"
+
+-- Exactly one row is filled when `current` is the id of one row; none when it is no row's id.
+#guard ((radioHTML "T" "b" [⟨"a", "A", "u"⟩, ⟨"b", "B", "v"⟩]).splitOn "radioon").length == 2
+#guard ((radioHTML "T" "c" [⟨"a", "A", "u"⟩, ⟨"b", "B", "v"⟩]).splitOn "radioon").length == 1
+
 end WebRuntimeSettings

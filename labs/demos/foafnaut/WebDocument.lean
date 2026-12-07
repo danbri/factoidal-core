@@ -1590,15 +1590,16 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let form := request.field? "storageRootForm" == some (.bool true)
     let choices := WebShell.searchChoicesHTML (str request "search")
     let encoding := WebState.encodingChoicesHTML (str request "encoding") (str request "locale")
-    let runtime := "<h2>Page scripts</h2><p>Choose the author-script engine for pages started after this change. " ++
-      "Existing page sessions keep their previous choice.</p>" ++
-      WebRenderScript.choicesHTML (str request "scripts") "native" ++
+    let runtime := WebRenderScript.choicesHTML (str request "scripts") "native" ++
+      "<p>Pages started after a change use the engine chosen; existing page sessions keep their previous choice.</p>" ++
       WebRuntimeSettings.audioChoicesHTML (WebRuntimeSettings.permitAudioIn request "permitAudio")
     let html := Net.TorSetting.withIsolationNote
       (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices encoding runtime
         (match request.field? "tlsRoots" with | some (.string v) => some (WebState.tlsRootsUsed v) | _ => none)
         (request.field? "boringMode" != some (.bool false))
-        (match request.field? "buildCommit" with | some (.string v) => some v | _ => none))
+        (match request.field? "buildCommit" with | some (.string v) => some v | _ => none)
+        (str request "remotePod") (request.field? "podToken" == some (.bool true)) (str request "podState")
+        (request.field? "podInUse" == some (.bool true)))
     return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"
@@ -1856,6 +1857,11 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         if let some root := WebRoute.storageRootForm site document base url method target activated then
           let preference : JSON.Json := .object [("action",.string "storageRoot"),
             ("argument",.string root),("refreshSettings",.bool true)]
+          return some (JSON.Json.object [("route",.string "command"),("preference",preference)]).toString
+        -- The pod's access token: a command for the host (Keychain), never a profile value.
+        if let some token := WebRoute.podTokenForm site document base url method target activated then
+          let preference : JSON.Json := .object [("action",.string "podToken"),
+            ("argument",.string token.trimAscii.toString),("refreshSettings",.bool true)]
           return some (JSON.Json.object [("route",.string "command"),("preference",preference)]).toString
       let nat := fun (name : String) => match request.field? name with
         | some (.number n) => n.toNat?.getD 0
@@ -6214,8 +6220,9 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   if str request "op" == "shellPlace" then
     let shell := WebShell.Shell.ofJson ((request.field? "shell").getD .null)
     let font ← chromeAddressFont (some shell)
-    let next := shell.placeAt font (natField request "width") (natField request "x")
-      (request.field? "extend" == some (.bool true))
+    -- `clicks`: the count of taps or clicks (2 selects a word, 3 all; `Shell.placeClicks`).
+    let next := shell.placeClicks font (natField request "width") (natField request "x")
+      (max 1 (natField request "clicks")) (request.field? "extend" == some (.bool true))
     return (next.editJson.toString,#[])
   -- The chrome layer alone at the shell's fold, `width` wide: no layout, no page band.
   if str request "op" == "chromeLayer" then

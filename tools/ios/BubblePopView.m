@@ -11,6 +11,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <Metal/Metal.h>
 #import <AVFoundation/AVFoundation.h>
+#import <Security/Security.h>
 #import <math.h>
 #import <stdio.h>
 #import <stdlib.h>
@@ -114,6 +115,9 @@ extern uint32_t bpk_view_address_select(ViewHost *, uint32_t anchor, uint32_t cu
 // Answers 1 when set, 0 when the path is not a directory, -1 for a null or non-UTF-8 path.
 extern int32_t bpk_view_set_font_dir(ViewHost *, const char *);
 extern int32_t bpk_view_set_offline_page(ViewHost *, const char *);
+// The bookmarks pod's access token (Settings, issue 1473): read from the Keychain at start; the
+// engine's Settings form gives a new one as the host action {"podToken":TOKEN}. Never logged.
+extern int32_t bpk_view_set_pod_token(const char *);
 extern int32_t bpk_view_set_profile_dir(ViewHost *, const char *);
 static const uint32_t kBrowserConsumed = 1;
 static const uint32_t kBrowserAddressFocused = 2;
@@ -604,10 +608,48 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     uint64_t _statStepMax;
     double _statLateMax;
     double _tickIntervalMs;
+    // UITouch.tapCount of the touch that pointer:at: sends next (touchesBegan, touchesEnded).
+    NSUInteger _touchTapCount;
 }
 // The UITextInput protocol declares these two properties; the view stores them.
 @synthesize inputDelegate = _inputDelegate;
 @synthesize markedTextStyle = _markedTextStyle;
+
+/// The Keychain item of the bookmarks pod's access token (a generic password, this device only).
+static NSDictionary *podTokenQuery(void) {
+    return @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+             (__bridge id)kSecAttrService: @"org.foafnaut.bookmarks-pod",
+             (__bridge id)kSecAttrAccount: @"access-token"};
+}
+
+/// The saved token, or nil.
+static NSString *readPodToken(void) {
+    NSMutableDictionary *query = [podTokenQuery() mutableCopy];
+    query[(__bridge id)kSecReturnData] = @YES;
+    query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+    CFTypeRef found = NULL;
+    OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &found);
+    if (status != errSecSuccess || !found) {
+        if (status != errSecItemNotFound)
+            fprintf(stderr, "{\"bubblepopPod\":{\"keychainRead\":%d}}\n", (int)status);
+        return nil;
+    }
+    NSData *data = (__bridge_transfer NSData *)found;
+    return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+}
+
+/// Saves the token; an empty one deletes the item. Writes the status, never the token.
+static void savePodToken(NSString *token) {
+    OSStatus status = SecItemDelete((__bridge CFDictionaryRef)podTokenQuery());
+    if (status != errSecSuccess && status != errSecItemNotFound)
+        fprintf(stderr, "{\"bubblepopPod\":{\"keychainDelete\":%d}}\n", (int)status);
+    if (token.length == 0) return;
+    NSMutableDictionary *item = [podTokenQuery() mutableCopy];
+    item[(__bridge id)kSecValueData] = [token dataUsingEncoding:NSUTF8StringEncoding];
+    item[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
+    status = SecItemAdd((__bridge CFDictionaryRef)item, NULL);
+    fprintf(stderr, "{\"bubblepopPod\":{\"keychainSave\":%d}}\n", (int)status);
+}
 
 /// The page's audio goes to the engine's CoreAudio sink (formal/lean4/ffi/audio_sink.c, the
 /// RemoteIO unit on iOS). The playback category plays with the ring/silent switch on. iOS has no
@@ -658,7 +700,10 @@ static void prepareAudio(void) {
         // The offline page (issue 1473): Particle Rex, shown at foafnaut://offline and when a
         // server cannot be reached. The engine decides when; the host gives the folder's bytes.
         NSString *offline = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"particle-rex"];
-        if (offline) bpk_view_set_offline_page(_host, offline.fileSystemRepresentation);
+        if (offline && bpk_view_set_offline_page(_host, offline.fileSystemRepresentation) != 1)
+            fprintf(stderr, "{\"bubblepopOffline\":\"notSet\",\"path\":\"%s\"}\n", offline.UTF8String);
+        NSString *podToken = readPodToken();
+        if (podToken.length) bpk_view_set_pod_token(podToken.UTF8String);
         // Persistent cookies outlive the app session (issue 1473): <Application Support>/Foafnaut.
         NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
                                                               inDomains:NSUserDomainMask].firstObject;
@@ -1019,8 +1064,12 @@ static void logRuntimeError(NSString *problem) {
     CGFloat scale = [self renderScale];
     uint32_t width = (uint32_t)ceil(self.bounds.size.width * scale);
     uint32_t height = (uint32_t)ceil(self.bounds.size.height * scale);
-    // The browser chrome first (address_input, then the page's links): the engine decides.
-    if (self.browserChrome && [self browserInput:kind x:point.x y:point.y key:0 flags:0]) return;
+    // The browser chrome first (address_input, then the page's links): the engine decides. A
+    // down or up carries UIKit's tap count (a double tap selects a word in the address field, a
+    // triple tap all of it: WebShell.Shell.placeClicks). A scripted touch is one tap.
+    uint32_t taps = scripted ? 1 : (uint32_t)MIN(_touchTapCount, (NSUInteger)255);
+    _touchTapCount = 0;
+    if (self.browserChrome && [self browserInput:kind x:point.x y:point.y key:0 flags:taps]) return;
     NSDictionary *event = BubblePopTouchInput(kind, point.x, point.y, timestamp, scripted);
     if (event) [self submitTouch:event width:width height:height zoomUnit:(uint32_t)lround(scale * 100.0)];
 }
@@ -1767,6 +1816,7 @@ static void printLine(NSDictionary *fields) {
         return;
     }
     _pointerTouch = touch;
+    _touchTapCount = touch.tapCount;
     [self pointer:BubblePopTouchDown at:[touch locationInView:self] timestamp:touch.timestamp scripted:NO];
 }
 
@@ -1787,6 +1837,7 @@ static void printLine(NSDictionary *fields) {
     UITouch *touch = _pointerTouch;
     if (!touch || ![touches containsObject:touch]) return;
     _pointerTouch = nil;
+    _touchTapCount = touch.tapCount;
     [self pointer:BubblePopTouchUp at:[touch locationInView:self] timestamp:touch.timestamp scripted:NO];
 }
 
@@ -2827,6 +2878,10 @@ static double median(double *values, int count) {
 - (void)takeHostAction {
     NSDictionary *action = takeJSONReply(bpk_view_host_action(_host), bpk_view_runtime_free);
     if (![action isKindOfClass:NSDictionary.class]) return;
+    if ([action[@"podToken"] isKindOfClass:NSString.class]) {
+        savePodToken(action[@"podToken"]);
+        return;
+    }
     if ([action[@"copy"] isKindOfClass:NSString.class]) {
         UIPasteboard.generalPasteboard.string = action[@"copy"];
         return;

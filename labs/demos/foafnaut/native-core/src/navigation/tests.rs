@@ -348,7 +348,42 @@ fn second_press_in_the_focused_address_field_places_the_caret() -> Result<()> {
     assert_eq!(place["x"], 77);
     assert_eq!(place["width"], 320);
     assert_eq!(place["extend"], false);
+    assert_eq!(place["clicks"], 1);
     assert_eq!(browser.shell().unwrap()["sel"], json!([5, 5]));
+    replies.done();
+    Ok(())
+}
+
+#[test]
+fn a_double_and_a_triple_tap_in_the_focused_field_give_their_count_to_the_engine() -> Result<()> {
+    // iOS Safari and Firefox: a double tap or click selects a word, a triple one all the text.
+    // The host gives the count in bits 8 to 15; the engine decides (`Shell.placeClicks`).
+    const START: &str = "https://example.test/";
+    let mut replies = Replies::new([
+        history(START, &[START], 0),
+        json!({"focus":null}),
+        json!({"control":"address"}),
+        json!({"address":START,"sel":[8,15]}),
+        json!({"control":"address"}),
+        json!({"address":START,"sel":[0,21]}),
+    ]);
+    let mut browser = Browser::<Grant, TestHost>::open(&mut replies, START, Some(2))?;
+    browser.shown(1, [320, 480]);
+    browser.chrome.as_mut().unwrap().focused = true;
+    struct NoClipboard;
+    impl Clipboard for NoClipboard {
+        fn read(&self) -> String {
+            String::new()
+        }
+        fn write(&self, _: &str) {}
+    }
+    for (clicks, sel) in [(2, json!([8, 15])), (3, json!([0, 21]))] {
+        let press = Event { kind: 2, a: 90, b: 10, flags: clicks << 8, ..Event::default() };
+        browser.address_input(&mut replies, START, START, &press, &NoClipboard)?;
+        let place = replies.requests.last().unwrap();
+        assert_eq!((place["op"].as_str(), place["clicks"].as_u64()), (Some("shellPlace"), Some(u64::from(clicks))));
+        assert_eq!(browser.shell().unwrap()["sel"], sel);
+    }
     replies.done();
     Ok(())
 }
@@ -436,4 +471,23 @@ impl Clipboard for MemoryClip {
     fn write(&self, text: &str) {
         *self.0.borrow_mut() = text.to_owned();
     }
+}
+
+#[test]
+fn every_built_in_page_route_gives_a_destination() -> Result<()> {
+    // A typed `foafnaut://offline` did nothing on the iPhone (2026-12-07): the route was dropped
+    // here. Each page that the engine routes reaches the host, which loads it or fails visibly.
+    for (name, url) in [
+        ("offline", "foafnaut://offline"),
+        ("app", "foafnaut://app/first"),
+        ("settings", "foafnaut://settings"),
+        ("accessibility", "foafnaut://accessibility"),
+    ] {
+        let route = json!({"route":"page","name":name,"url":url});
+        let destination = route_destination::<Grant>(&route).ok_or("no destination")?;
+        assert_eq!(destination.page.as_deref(), Some(name));
+        assert_eq!(destination.url, url);
+    }
+    assert!(route_destination::<Grant>(&json!({"route":"page","url":"foafnaut://x"})).is_none());
+    Ok(())
 }

@@ -5,6 +5,7 @@ import WebSelection
 import L4Factoidal.Rendering.Smil
 import L4Factoidal.HTML.AccessibleTree
 import L4Factoidal.Net.TlsSetting
+import WebRuntimeSettings
 
 /-! The browser's own face: tabs, the address bar and its buttons, drawn into the
 same scene as the page, so one WebGPU pass draws the window. The default look is flat
@@ -1795,6 +1796,53 @@ def wordEnd (value : String) (i : Nat) : Nat :=
   let word := ((after.drop gap).takeWhile wordChar).length
   min value.length (i+gap+word)
 
+/-- The run of characters around index `i` that a double tap or a double click selects: the
+characters of the same class as the one at `i` (a word character, or a separator), or as the
+one before `i` when `i` is at the end. Answers (start, end); (i, i) for an empty address. -/
+def wordRunAt (value : String) (i : Nat) : Nat × Nat :=
+  let chars := value.toList
+  let i := min i chars.length
+  match chars[i]? <|> (if i > 0 then chars[i-1]? else none) with
+  | none => (i, i)
+  | some c =>
+    let k := wordChar c
+    let here := if i < chars.length then i else i-1
+    let before := ((chars.take here).reverse.takeWhile (fun d => wordChar d == k)).length
+    let after := ((chars.drop here).takeWhile (fun d => wordChar d == k)).length
+    (here-before, here+after)
+
+#guard wordRunAt "https://www.w3.org/" 10 == (8, 11)
+#guard wordRunAt "https://www.w3.org/" 5 == (5, 8)
+#guard wordRunAt "https://www.w3.org/" 19 == (18, 19)
+#guard wordRunAt "" 3 == (0, 0)
+
+/-- A press in the address field of a field that has the focus, with `clicks` the number of
+taps or clicks in the sequence (UIKit `UITouch.tapCount`; the click count of a mouse press).
+Boring mode follows the platform convention (CLAUDE.md, owner, 2026-12-07: "Boring mode: on"):
+- 1: the caret goes to the press (`placeAt`). The first tap or click on a field without the
+  focus selects all of its text; that is the focus step (`Shell.focus`), not this function.
+  Safari on iOS and Firefox on the desktop do both.
+- 2: the word at the press is selected (UIKit text interaction: a double tap selects a word;
+  Firefox: a double click selects a word, `layout.word_select`).
+- 3 or more: all the text is selected (UIKit: a triple tap selects the paragraph, which is the
+  whole one-line field; Firefox: a triple click selects the line).
+`extend` (Shift) applies to one click only. -/
+def Shell.placeClicks (s : Shell) (font : AddressFont) (width x clicks : Nat) (extend : Bool := false) : Shell :=
+  if clicks ≥ 3 then
+    {s with anchor := 0, cursor := s.address.length, typing := false, menu := false, context := ""}
+  else if clicks == 2 then
+    let (lo, hi) := wordRunAt s.address (addressIndexAt font s width x)
+    {s with anchor := lo, cursor := hi, typing := false, menu := false, context := ""}
+  else s.placeAt font width x extend
+
+/-- Says: a triple tap selects the whole address. Does not say: anything of the drawing. -/
+theorem Shell.placeClicks_three (s : Shell) (font : AddressFont) (width x : Nat) (extend : Bool) :
+    (s.placeClicks font width x 3 extend).anchor = 0 ∧
+      (s.placeClicks font width x 3 extend).cursor = s.address.length := by
+  simp [Shell.placeClicks]
+
+#print axioms Shell.placeClicks_three
+
 /-- Left and Right move, and Delete removes, one extended grapheme cluster (UAX #29): an
 emoji sequence (ZWJ, skin tone, flag, keycap) or a letter with its marks is one step. -/
 def graphemeBefore (value : String) (i : Nat) : Nat :=
@@ -2269,39 +2317,84 @@ def buildLabel (commit : Option String) : String :=
 #guard buildLabel (some "0123456789abcdef0123456789abcdef01234567-dirty") == "Build: 012345678-dirty"
 #guard buildLabel (some "<b>x</b>0123456789") == "Build: bxb0"
 
+/-- The host part of a pod address, for the state line; the whole text when it has none. -/
+def podHost (pod : String) : String :=
+  match pod.splitOn "://" with
+  | [_, rest] => ((rest.splitOn "/").headD rest)
+  | _ => pod
+
+#guard podHost "https://pod.example/bookmarks/" == "pod.example"
+#guard podHost "http://192.168.1.20:3000/me/" == "192.168.1.20:3000"
+
+/-- The bookmarks pod section of Settings (owner, 2026-12-07, verbatim: "The remote LWS pop -
+there is a vague and ugly formated text field, it does not say what goes there. Could be an
+endpoint for pods? url of a pod? But then username/passwd??? ... But remote bookmarks would be the
+first step, do not obsess on syncing or copying until that works."). The state lines use the
+`name: value` form. `pod`: the saved address ("" none); `token`: an access token is in the
+Keychain; `state`: the host's last fact about the pod ("" not tried, "reachable", else the
+reason it could not be reached). -/
+def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool := false) : String :=
+  let esc := WebRuntimeSettings.htmlEscape
+  -- `inUse`: the host writes and reads bookmarks in the pod. The iOS host does not yet
+  -- (https://github.com/danbri/factoidal-core/issues/1500); the line then says where they are.
+  let where_ := if pod.isEmpty then "Bookmarks: stored on this device"
+    else if inUse then "Bookmarks: stored at " ++ esc (podHost pod)
+    else "Bookmarks: stored on this device (pod " ++ esc (podHost pod) ++ " saved, not used by this build yet: " ++
+      "https://github.com/danbri/factoidal-core/issues/1500)"
+  let reach := if pod.isEmpty || state.isEmpty then ""
+    else if state == "reachable" then "<p><strong>Pod: reachable</strong></p>"
+    else "<p><strong>Pod: not reachable (" ++ esc state ++ ")</strong></p>"
+  "<h2>Bookmarks pod</h2><p><strong>" ++ where_ ++ "</strong></p>" ++ reach ++
+  "<form method=\"get\" action=\"foafnaut://settings\">" ++
+  "<label for=\"pod\">Bookmarks pod address</label>" ++
+  "<p class=\"dim\">URL of an LWS or Solid container where bookmarks are stored, for example " ++
+  "https://pod.example/bookmarks/. Leave it empty to keep bookmarks on this device. Bookmarks " ++
+  "saved before are not copied to the pod. http is allowed only for a pod on this network.</p>" ++
+  "<input id=\"pod\" name=\"pod\" type=\"url\" maxlength=\"4096\" placeholder=\"https://pod.example/bookmarks/\" value=\"" ++
+  esc pod ++ "\"> <button type=\"submit\">Save pod address</button></form>" ++
+  "<p><strong>" ++ (if token then "Access token: set" else "Access token: not set") ++ "</strong></p>" ++
+  "<form method=\"get\" action=\"foafnaut://settings\">" ++
+  "<label for=\"token\">Access token (optional)</label>" ++
+  "<p class=\"dim\">A bearer token for a pod that needs one. It is kept in the iOS Keychain and " ++
+  "sent only to the pod. A pod that lets in the app with no login needs none. Save an empty " ++
+  "field to remove the token.</p>" ++
+  "<input id=\"token\" name=\"token\" type=\"password\" maxlength=\"4096\" autocomplete=\"off\"> " ++
+  "<button type=\"submit\">Save token</button></form>"
+
+#guard (podSettingsHTML "" false "").contains "<strong>Bookmarks: stored on this device</strong>"
+#guard (podSettingsHTML "https://pod.example/b/" true "reachable" true).contains "<strong>Bookmarks: stored at pod.example</strong>"
+#guard (podSettingsHTML "https://pod.example/b/" true "").contains "<strong>Bookmarks: stored on this device (pod pod.example saved"
+#guard (podSettingsHTML "https://pod.example/b/" true "reachable").contains "<strong>Access token: set</strong>"
+#guard (podSettingsHTML "https://pod.example/b/" false "HTTP 401").contains "<strong>Pod: not reachable (HTTP 401)</strong>"
+#guard (podSettingsHTML "" false "").contains "placeholder=\"https://pod.example/bookmarks/\""
+#guard !(podSettingsHTML "\"><script>" false "").contains "<script>"
+
 /-- Settings for the native renderer. Lean supplies the selected TLS choice and
 the choices offered by the reported transport capabilities. -/
 def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Bool)
     (theme : String) (choices : List (String × String)) (storageRootForm : Bool := false)
     (searchChoices : String := "") (encodingChoices : String := "") (runtimeChoices : String := "")
     (tlsRoots : Option String := none) (boringMode : Bool := true)
-    (buildCommit : Option String := none) : String :=
+    (buildCommit : Option String := none) (pod : String := "") (podToken : Bool := false)
+    (podState : String := "") (podInUse : Bool := false) : String :=
   -- The first item (owner, 2026-12-07): the state with a colon, then the change as a link.
   let boring := "<p><strong>" ++ (if boringMode then "Boring mode: on" else "Boring mode: off") ++
     "</strong> · <a href=\"foafnaut://boring-mode/" ++ (if boringMode then "off" else "on") ++ "\">Turn boring mode " ++
     (if boringMode then "off" else "on") ++ "</a></p><p class=\"dim\">Boring mode follows the common browser " ++
     "conventions: WebKit and Safari on iOS, Firefox and Tor Browser on the desktop.</p>"
+  -- One-of-N choices are radio rows (`WebRuntimeSettings.radioHTML`; owner, 2026-12-07).
   let trust := match tlsRoots with
     | none => ""
     | some used =>
-      let choice := fun (id label : String) =>
-        if id == used then s!"<strong aria-current=\"true\">{label}</strong>"
-        else s!"<a href=\"foafnaut://tls-roots/{id}\">{label}</a>"
-      "<h2>TLS trust anchors</h2><p>" ++ choice "platform" "The system trust store (Apple SecTrust)" ++ " · " ++
-      choice "webpki" "The Mozilla root list in the app (webpki-roots)" ++
-      "</p><p class=\"dim\">A change applies when the app starts again.</p>"
+      WebRuntimeSettings.radioHTML "TLS trust anchors" used
+        [⟨"platform", "The system trust store (Apple SecTrust)", "foafnaut://tls-roots/platform"⟩,
+         ⟨"webpki", "The Mozilla root list in the app (webpki-roots)", "foafnaut://tls-roots/webpki"⟩] ++
+      "<p class=\"dim\">A change applies when the app starts again.</p>"
   let appearance := if profile then
-    let links := choices.map fun (id,label) =>
-      if id == theme then s!"<strong aria-current=\"true\">{label}</strong>"
-      else s!"<a href=\"foafnaut://theme/{id}\">{label}</a>"
-    "<h2>Appearance</h2><p>" ++ " · ".intercalate links ++ "</p>"
+    WebRuntimeSettings.radioHTML "Appearance" theme
+      (choices.map fun (id, label) => ⟨id, label, s!"foafnaut://theme/{id}"⟩)
     else ""
-  let storage := if profile && storageRootForm then
-    "<h2>Storage</h2><p>Built-in Guest</p>" ++
-    "<form method=\"get\" action=\"foafnaut://settings\">" ++
-    "<label for=\"pod\">LWS storage root</label><input id=\"pod\" name=\"pod\" type=\"url\" maxlength=\"4096\"> " ++
-    "<button type=\"submit\">Apply storage root</button></form>"
-    else ""
+  let storage := if profile && storageRootForm then podSettingsHTML pod podToken podState podInUse else ""
   let browsingData := if profile then
     "<h2>Browsing data</h2><p><a href=\"foafnaut://bookmarks\">Bookmarks</a> · " ++
     "<a href=\"foafnaut://history\">Saved history</a></p>"
@@ -2312,7 +2405,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   "fieldset{padding:16px;border:1px solid #8995a5}legend{font-weight:bold}" ++
   ".presets a{display:inline-block;padding:2px 5px}.presets .chosen{font-weight:bold}" ++
   ".box{display:inline-block;width:12px;height:12px;border:1px solid #39516b;margin-right:4px}" ++
-  ".boxon{background:#39516b}</style><main>" ++
+  ".boxon{background:#39516b}" ++ WebRuntimeSettings.radioCSS ++ "</style><main>" ++
   "<h1>Settings</h1>" ++ boring ++ appearance ++ "<h2>Connections</h2><fieldset><legend>HTTPS transport</legend>" ++
   desktopTlsChoices available ++
   "<p>The Lean TLS choices require entering <code>" ++ Net.TlsSetting.confirmText ++ "</code>.</p>" ++
@@ -2324,7 +2417,9 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
 #guard (desktopSettingsHTML {nativeRustls := true} true "next" []).contains "href=\"foafnaut://bookmarks\""
 -- The iOS host's TLS trust anchors: shown only when the host gives its choice; the other is a link.
 #guard let html := desktopSettingsHTML {nativeRustls := true} true "next" [] (tlsRoots := some "platform")
-  html.contains "href=\"foafnaut://tls-roots/webpki\"" && !html.contains "href=\"foafnaut://tls-roots/platform\""
+  html.contains "<h2 class=\"size\">TLS trust anchors: The system trust store (Apple SecTrust)</h2>" &&
+  html.contains "<a href=\"foafnaut://tls-roots/webpki\" role=\"radio\" aria-checked=\"false\">" &&
+  html.contains "<a class=\"chosen\" href=\"foafnaut://tls-roots/platform\" role=\"radio\" aria-checked=\"true\"><span class=\"radio radioon\">"
 #guard !(desktopSettingsHTML {nativeRustls := true} true "next" []).contains "tls-roots"
 -- Boring mode is the first item of Settings: on by default, with its state label.
 #guard let html := desktopSettingsHTML {nativeRustls := true} true "next" []
@@ -2339,7 +2434,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   html.endsWith "<strong>Build: 012345678</strong></p></main></html>" && !html.contains "href=\"foafnaut://build"
 
 #guard (desktopSettingsHTML {} true "dark" [("dark","Dark"),("light","Light")]).contains
-  "<strong aria-current=\"true\">Dark</strong>"
+  "<h2 class=\"size\">Appearance: Dark</h2>"
 #guard (desktopSettingsHTML {} true "dark" [("dark","Dark"),("light","Light")]).contains
   "href=\"foafnaut://theme/light\""
 
@@ -2520,15 +2615,14 @@ engine and for none, and how to give an engine of one's own. None is chosen by d
 the list is in alphabetical order. -/
 def searchChoicesHTML (setting : String) : String :=
   let chosen := WebRoute.searchSetting setting
-  let button := fun (id label : String) =>
-    let cls := if id == chosen || (id == "none" && chosen.isEmpty) then " class=\"chosen\"" else ""
-    s!"<a{cls} href=\"foafnaut://search-engine/{id}\">{htmlText label}</a>"
-  s!"<h2 class=\"size\">Search engine: {htmlText (WebRoute.searchName chosen)}</h2>" ++
+  let current := if chosen.isEmpty then "none" else chosen
+  let rows : List WebRuntimeSettings.Choice := ⟨"none", "None", "foafnaut://search-engine/none"⟩ ::
+    WebRoute.searchEngines.map fun e => ⟨e.id, e.name, s!"foafnaut://search-engine/{e.id}"⟩
+  -- A search engine of one's own is not a row: the heading names it, and no row is filled.
+  WebRuntimeSettings.radioHTML "Search engine" current rows (some (WebRoute.searchName chosen)) ++
   "<p>Words typed in the address bar that are not an address go to no one until you choose a search engine here. " ++
   "Until then they open a page of this browser that looks in your open tabs, bookmarks and history, and offers Wikipedia. " ++
   "Once you choose one, the words you type go to it and to no one else.</p>" ++
-  "<p class=\"presets\">" ++ button "none" "None" ++ " " ++
-  " ".intercalate (WebRoute.searchEngines.map fun e => button e.id e.name) ++ "</p>" ++
   "<p>Your own: type :search-engine and an address with %s where the words go, for example " ++
   "<span class=\"url\">:search-engine https://example.org/search?q=%s</span></p>"
 
@@ -2840,21 +2934,75 @@ theorem navigationOffline_no_status {status : Nat} (transport : String) (h : sta
 #guard !navigationOffline 0 "tls" && !navigationOffline 0 "protocol" && !navigationOffline 0 "other"
 #guard !navigationOffline 0 ""
 
+/-- The class of a raw socket error number of the operating system family `os` (`darwin`: iOS
+and macOS, `<sys/errno.h>`; `linux`: Linux and Android, `asm-generic/errno.h`), for a number
+whose error kind the host could not name. Rust's standard library gives `EHOSTDOWN` as
+`Uncategorized`, so the host gives `other` and the number. On 2026-12-07, on an iPhone with
+Wi-Fi and cellular off, a load of w3.org showed "Load failed", not the offline page
+(https://github.com/danbri/factoidal-core/issues/1473); the host's facts of that run are not
+known, so each number of these tables that means "no route or no network" is in it.
+Says: the class of the numbers in the tables. Does not say: that a number not in a table is not
+an offline error; it is `other`. -/
+def errnoTransport (os : String) (errno : Nat) : String :=
+  let table : List (Nat × String) :=
+    if os == "darwin" then
+      [(32, "reset"), (49, "unreachable"), (50, "unreachable"), (51, "unreachable"),
+       (52, "reset"), (53, "reset"), (54, "reset"), (57, "reset"), (60, "timeout"),
+       (61, "refused"), (64, "unreachable"), (65, "unreachable")]
+    else if os == "linux" then
+      [(32, "reset"), (99, "unreachable"), (100, "unreachable"), (101, "unreachable"),
+       (102, "reset"), (103, "reset"), (104, "reset"), (107, "reset"), (110, "timeout"),
+       (111, "refused"), (112, "unreachable"), (113, "unreachable")]
+    else []
+  (table.lookup errno).getD "other"
+
+/-- The class of a failed wire: the host's named fact when it names one of `offlineTransports`
+or `tls`/`protocol`, else the class of the raw number (`errnoTransport`). -/
+def navigationTransport (transport os : String) (errno : Nat) : String :=
+  if transport == "other" && errno != 0 then errnoTransport os errno else transport
+
+#guard navigationTransport "other" "darwin" 64 == "unreachable"   -- EHOSTDOWN
+#guard navigationTransport "other" "darwin" 51 == "unreachable"   -- ENETUNREACH
+#guard navigationTransport "other" "darwin" 50 == "unreachable"   -- ENETDOWN
+#guard navigationTransport "other" "darwin" 65 == "unreachable"   -- EHOSTUNREACH
+#guard navigationTransport "other" "darwin" 57 == "reset"         -- ENOTCONN
+#guard navigationTransport "other" "darwin" 61 == "refused"       -- ECONNREFUSED
+#guard navigationTransport "other" "darwin" 60 == "timeout"       -- ETIMEDOUT
+#guard navigationTransport "other" "linux" 112 == "unreachable"   -- EHOSTDOWN
+#guard navigationTransport "other" "linux" 101 == "unreachable"   -- ENETUNREACH
+#guard navigationTransport "other" "linux" 100 == "unreachable"   -- ENETDOWN
+#guard navigationTransport "other" "darwin" 2 == "other"          -- ENOENT
+#guard navigationTransport "other" "" 64 == "other"
+#guard navigationTransport "other" "darwin" 0 == "other"
+#guard navigationTransport "tls" "darwin" 64 == "tls"
+#guard navigationTransport "dns" "darwin" 0 == "dns"
+
 /-- Op `navigationFailure`: the host's facts about a navigation that failed (`status`: the HTTP
-status of a response, 0 for none; `transport`: the fact of `offlineTransports` or another; `why`:
-the reason, for the record only). Answers `offline` and, when true, the built-in page to show
-(`page` "offline", `url` `offlinePageURL`). The address field keeps the failed URL (`display` of
-`pendingNavigationAnswer`), and the history entry is the failed URL. -/
+status of a response, 0 for none; `transport`: the fact of `offlineTransports` or another;
+`errno` and `os`: the raw error number of the failed wire and its family, 0 and "" for none;
+`why`: the reason, for the record only). Answers `offline`, the class (`transport`) that decided
+it, and, when offline, the built-in page to show (`page` "offline", `url` `offlinePageURL`). The
+address field keeps the failed URL (`display` of `pendingNavigationAnswer`), and the history
+entry is the failed URL. -/
 def navigationFailureAnswer (request : JSON.Json) : JSON.Json :=
-  if navigationOffline (nat request "status") (str request "transport") then
-    .object [("offline", .bool true), ("page", .string "offline"), ("url", .string offlinePageURL)]
-  else .object [("offline", .bool false)]
+  let transport := navigationTransport (str request "transport") (str request "os") (nat request "errno")
+  if navigationOffline (nat request "status") transport then
+    .object [("offline", .bool true), ("transport", .string transport), ("page", .string "offline"),
+      ("url", .string offlinePageURL)]
+  else .object [("offline", .bool false), ("transport", .string transport)]
 
 #guard navigationFailureAnswer (.object [("status", .number "0"), ("transport", .string "dns")]) ==
-  .object [("offline", .bool true), ("page", .string "offline"), ("url", .string "foafnaut://offline")]
+  .object [("offline", .bool true), ("transport", .string "dns"), ("page", .string "offline"),
+    ("url", .string "foafnaut://offline")]
 #guard navigationFailureAnswer (.object [("status", .number "404"), ("transport", .string "")]) ==
-  .object [("offline", .bool false)]
-#guard navigationFailureAnswer (.object [("transport", .string "tls")]) == .object [("offline", .bool false)]
+  .object [("offline", .bool false), ("transport", .string "")]
+#guard navigationFailureAnswer (.object [("transport", .string "tls")]) ==
+  .object [("offline", .bool false), ("transport", .string "tls")]
+-- EHOSTDOWN on an iPhone: kind `other`, number 64: offline.
+#guard (navigationFailureAnswer (.object [("status", .number "0"), ("transport", .string "other"),
+  ("errno", .number "64"), ("os", .string "darwin")])) ==
+  .object [("offline", .bool true), ("transport", .string "unreachable"), ("page", .string "offline"),
+    ("url", .string "foafnaut://offline")]
 
 def FindState.ofJson (j : JSON.Json) : FindState :=
   let openBar := flag j "open"

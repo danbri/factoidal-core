@@ -104,8 +104,12 @@ control opens the engine's list of tabs, the same touch menu (`shellPopup` `tabs
 tab changes. No `UIAlertController` is left in `BubblePopView.m`. Bookmarks,
 history and Settings: the engine's profile in `<Application Support>/Foafnaut/profile.json`
 (`view-host/src/profile.rs`; record: section 10 of
-`docs/designissues/2026-11-08-browser-state-lws.md`). Tests: `tools/ios/test_start_request.py
---runtime`. The Objective-C is not compiled by any Linux gate: run the Mac syntax check (trap 16).
+`docs/designissues/2026-11-08-browser-state-lws.md`). Settings, "Bookmarks pod": the address is
+checked in Lean (`WebState.podAddress`); a bearer token goes from the Settings form to the app's
+Keychain (host action `podToken`, `bpk_view_set_pod_token` at start), never to the profile file
+or a console line. The host does not yet keep bookmarks in the pod
+(https://github.com/danbri/factoidal-core/issues/1500); Settings says so. Tests:
+`tools/ios/test_start_request.py --runtime`. The Objective-C is not compiled by any Linux gate: run the Mac syntax check (trap 16).
 
 Offline page (owner, 2026-12-07: "We will use it, as Chrome use theirs, for when the browser is
 offline."): Particle Rex, the owner's game, in `tools/ios/pages/particle-rex` (index, Silkscreen
@@ -127,6 +131,13 @@ a `TargetConditionals.h` (`TARGET_OS_IPHONE 1`, `TARGET_OS_OSX 0`, ...) and C li
 (`assert.h`, `string.h`: links to the Android NDK sysroot's `usr/include` work); an empty folder
 fails with "'TargetConditionals.h' file not found" (2026-12-07). The objects are only checked,
 never linked.
+
+Address field taps (owner, 2026-12-07: "allow a double or triple ... in url bar to select-All"):
+the view passes `UITouch.tapCount` as `flags` of a touch down or up (`bpk_view_input`), the host
+puts it in bits 8 to 15 of the event, and `native-core` sends it to `shellPlace` as `clicks`;
+Lean decides (`WebShell.Shell.placeClicks`): the tap that focuses the field selects all, then 1
+tap places the caret, 2 select a word, 3 select all (iOS Safari; Firefox does the same with
+clicks).
 
 Scroll and fling: the view measures the finger only. A pan sends its movement
 (`bpk_view_scroll_by`); the release sends the recognizer's speed (`bpk_view_fling_start`) and each
@@ -296,6 +307,25 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
     6 s, install 16 s), and the runs started before the time that the owner was given. Rule:
     read the step times with `status` of the last chain's script before you give a time, and
     tell the owner that the runs start when the install ends.
+20. **A failed network load on the phone must say why, and the engine must see the raw error.**
+    On 2026-12-07 (build 257debf84) the owner turned Wi-Fi and cellular off and opened w3.org:
+    the chrome showed "Load failed", not the offline page; the typed `foafnaut://offline` did
+    nothing at all. Causes: (a) `native-core` `route_destination` kept a list of nine built-in
+    page names and dropped `offline` and `app` with no error; (b) the host gave the engine only
+    a fact named from Rust's `std::io::ErrorKind`. Rust gives some Darwin socket errors as
+    `Uncategorized` (`EHOSTDOWN` 64; on Linux 112), and a `getaddrinfo` failure that is not on
+    the engine's DNS wire as `Uncategorized` with the text "failed to lookup address
+    information" (EAI_NONAME, EAI_AGAIN, EAI_NODATA have no error number). The device run gave
+    no console lines that named the class. Fix: the host gives the fact, the raw number and its
+    family (`wire_fact.rs`: `darwin`, `linux`); the engine classes the number
+    (`WebShell.errnoTransport`: Darwin ENETDOWN 50, ENETUNREACH 51, EHOSTDOWN 64, EHOSTUNREACH
+    65, ECONNREFUSED 61, ETIMEDOUT 60, ENOTCONN 57, ECONNRESET 54; the Linux numbers likewise);
+    each failed wire writes `bubblepopNetwork` `wireFailed` (error, debug form, fact, errno),
+    each failed transfer `transferFailed`, each failed navigation `bubblepopBrowser`
+    `loadFailure` with the engine's class and `offline`. Rule: a new host failure path writes
+    one console line with the class and the raw error, and a test gives each error form
+    (`wire_fact::tests`, `#guard`s of `navigationTransport`). Not measured on the phone yet: the
+    exact error that iOS gives with no network; read it from the next run's `wireFailed` line.
 
 ### A new view-host module is added to the runtime test crate
 
@@ -383,7 +413,7 @@ Tell the owner before a run: the phone is unlocked and lies on a table (trap 2, 
 3. **`build-web-render.sh --source-only` must build every Lean C file that `native-extra-c-files.txt` lists.** It listed `HTTP.ClientH1` and `ClientH1Wire` but built them only in `--native` mode, so `build-device.sh engine` stopped with "listed source file(s) do not exist" (fixed in `50dab43e`).
 4. **The iOS core library must hold every toolchain `Std` module that the engine imports.** The network build linked `L4Factoidal.HTTP.ClientH1`, which imports `Std.Http.Protocol.H1`; `core-c` compiled only Init, Std.Data, Std.Classes, Std.Do and Std.Time, so the app link failed with undefined `Std_Http_Protocol_H1` symbols (fixed in `a1eb9529`: a second closure root). Check before a phone build that imports a new `Std` module: `grep -rh "^import Std" formal/lean4/L4Factoidal labs/demos/foafnaut/*.lean | sort -u` against the roots in `build_device_lib.py`.
 5. **The `fetch` copies in `/private/tmp` can be incomplete.** `/private/tmp/foafnaut-ios-lean-src` and `foafnaut-ios-mimalloc` lacked `runtime/debug.cpp` and `src/static.c`. Let `build-device.sh fetch` clone the pinned versions (Lean `v4.33.1` sparse, mimalloc `v2.2.7`, libuv `v1.48.0`) into `BUBBLEPOP_WORK/src` instead of setting `BUBBLEPOP_*_SRC` to an old copy.
-6. **No signing team in the repository.** `xcodebuild -allowProvisioningUpdates` needs `DEVELOPMENT_TEAM`. Give it through `XCODE_XCCONFIG_FILE` pointing at a one-line file outside the repository (`DEVELOPMENT_TEAM = <team>`), not by editing the project.
+6. **No signing team in the repository.** `xcodebuild -allowProvisioningUpdates` needs `DEVELOPMENT_TEAM`. Give it through `XCODE_XCCONFIG_FILE` pointing at a one-line file outside the repository (`DEVELOPMENT_TEAM = <team>`), not by editing the project. The phone routine does this from the env file key `BUBBLEPOP_SIGNING_XCCONFIG` (`tools/ios/signing/README.md`). Cost of not having it: on 2026-12-07 the coordinator ran the build steps without the variable and the app step failed after a 15-minute Lean source and engine build.
 7. **A background load must start the display link that polls it.** The view polls the navigation thread only from display-link ticks, and the idle rule stops the link. A Go press that gave the loading bit but no redraw bit left the link off, so the loaded page was never taken and nothing showed (owner: "These are now accepted, and yet nothing loads"; fixed in `6205f6b4`). Rule: any bit that means "work in progress" (loading, fling, scroll) restarts the link.
 8. **Objective-C that no Linux check compiles fails on the Mac first.** A class extension redeclared `inputDelegate` and `markedTextStyle`, which `UITextInput` declares (`illegal redeclaration of property in class extension`; fixed in `09f5a0c8` with `@synthesize`). Run `phone.sh host` (the clang syntax check) for every commit that changes `BubblePopView.m`, before the long steps, as trap 16 says.
 9. **A framework that a new host source uses must be in both link lines.** The system font inventory (`system_fonts`, commit 302bb4b06) calls CoreText; the app link failed on the Mac with undefined `CTFont*` symbols. Fix 6a09b66ba: `-framework CoreText` in `OTHER_LDFLAGS` of `tools/ios/signing/BubblePopView.xcconfig` and in `tools/ios/build-probe.sh`. Cost: one app build cycle. Check: when a host source adds an Apple framework call, grep both files for the framework before the Mac build.
