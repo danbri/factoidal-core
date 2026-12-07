@@ -184,6 +184,9 @@ pub struct Browser<G, H> {
     /// menus follow the platform's common conventions while it is on.
     pub boring_mode: bool,
     press: Option<(i32, i32, u32, u32, Value, bool)>,
+    /// The host's facts about the load in flight (`WebShell.Shell.loadProgress`): elapsed time,
+    /// the document's bytes done, the subresources started and done. Null: none.
+    load_progress: Value,
     pub selection: selection::State,
     tabs: Value,
     active: usize,
@@ -214,6 +217,7 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
             bookmarked: None,
             boring_mode: true,
             press: None,
+            load_progress: Value::Null,
             selection: selection::State::default(),
             tabs: json!([{}]),
             active: 0,
@@ -273,12 +277,31 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
             data["bookmarks"] = json!(true);
             data["bookmarked"] = json!(bookmarked);
         }
+        if self.navigation["loading"] == true && !self.load_progress.is_null() {
+            data["loadProgress"] = self.load_progress.clone();
+        }
+        // The link under a finger that is down (Safari's tap highlight): its box in window pixels.
+        if let Some((_, _, _, _, target, _)) = &self.press
+            && target.get("box").is_some()
+        {
+            data["linkPress"] = target["box"].clone();
+        }
         if let Some(fields) = self.find_shell.as_object() {
             data.as_object_mut()
                 .expect("shell fields")
                 .extend(fields.clone());
         }
         Some(data)
+    }
+
+    /// The host's facts about the load in flight, for the engine's progress bar.
+    pub fn set_load_progress(&mut self, facts: Value) {
+        self.load_progress = facts;
+    }
+
+    /// A finger or button is down on a link (`linkPress` of the shell).
+    pub fn link_pressed(&self) -> bool {
+        self.press.as_ref().is_some_and(|press| press.4.get("box").is_some())
     }
 
     pub fn set_find_shell(&mut self, fields: &Value) {
@@ -298,7 +321,36 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
         committed: &str,
         target: &str,
     ) -> Result<u64> {
-        let reply = self.navigation_reply(page, "start", 0, committed, target)?;
+        self.begin_navigation_with(page, committed, target, false)?
+            .ok_or_else(|| "the engine could not start the navigation".into())
+    }
+
+    /// `begin_navigation`, but the engine may answer that `target` is the address that is
+    /// loading already in this tab (`WebShell.pendingNavigationAnswer`, `duplicate`): then None,
+    /// and the load in flight goes on (issue 1473).
+    pub fn begin_navigation_once(
+        &mut self,
+        page: &mut impl EngineQuery,
+        committed: &str,
+        target: &str,
+    ) -> Result<Option<u64>> {
+        self.begin_navigation_with(page, committed, target, true)
+    }
+
+    fn begin_navigation_with(
+        &mut self,
+        page: &mut impl EngineQuery,
+        committed: &str,
+        target: &str,
+        once: bool,
+    ) -> Result<Option<u64>> {
+        let mut reply = self.navigation_reply(page, "start", 0, committed, target, once)?;
+        if once && reply["duplicate"] == true {
+            return Ok(None);
+        }
+        if let Some(fields) = reply.as_object_mut() {
+            fields.remove("duplicate");
+        }
         if reply["applied"] != true {
             return Err("the engine could not start the navigation".into());
         }
@@ -309,7 +361,8 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
             chrome.reset(reply["display"].as_str().ok_or("missing pending address")?);
         }
         self.navigation = reply;
-        Ok(serial)
+        self.load_progress = Value::Null;
+        Ok(Some(serial))
     }
 
     pub fn finish_navigation(
@@ -324,7 +377,7 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
             NavigationEnd::Failed => ("failed", ""),
             NavigationEnd::Stopped => ("stop", ""),
         };
-        let reply = self.navigation_reply(page, action, serial, committed, target)?;
+        let reply = self.navigation_reply(page, action, serial, committed, target, false)?;
         if reply["applied"] != true {
             return Ok(false);
         }
@@ -349,12 +402,13 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
         serial: u64,
         committed: &str,
         target: &str,
+        once: bool,
     ) -> Result<Value> {
         page.call(
             "",
             &json!({
                 "op":"shellPendingNavigation", "action":action, "serial":serial,
-                "url":target, "state":self.navigation, "committed":committed,
+                "url":target, "state":self.navigation, "committed":committed, "ignoreDuplicate":once,
                 "typed":self.chrome.as_ref().is_some_and(|chrome| chrome.typed)
             }),
             [1, 1],

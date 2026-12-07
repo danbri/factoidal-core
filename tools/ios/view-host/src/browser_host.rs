@@ -229,26 +229,95 @@ struct Moved<T>(T);
 // SAFETY: see the type's comment: the value is used by one thread at a time.
 unsafe impl<T> Send for Moved<T> {}
 
+/// The facts of one load that its thread writes and the main thread reads (issue 1473): the
+/// load was cancelled (a newer navigation of the tab, Stop), the document's bytes are done, and
+/// the subresources started and done. The engine decides the progress bar from them
+/// (`WebShell.loadPermille`); the network code stops at the next wire after a cancel.
+#[derive(Default)]
+pub(super) struct LoadState {
+    cancelled: std::sync::atomic::AtomicBool,
+    document: std::sync::atomic::AtomicBool,
+    started: std::sync::atomic::AtomicU32,
+    done: std::sync::atomic::AtomicU32,
+}
+
+thread_local! {
+    /// The load of this navigation thread (`Background::spawn`); none on other threads.
+    static LOAD: RefCell<Option<std::sync::Arc<LoadState>>> = const { RefCell::new(None) };
+}
+
+/// The step of a load that its thread reports (`load_fact`).
+#[derive(Clone, Copy)]
+pub(super) enum LoadStep {
+    Document,
+    ResourceStarted,
+    ResourceDone,
+}
+
+/// True when the load of this thread was cancelled: start no new wire.
+pub(super) fn load_cancelled() -> bool {
+    LOAD.with(|load| load.borrow().as_ref().is_some_and(|state| state.cancelled.load(std::sync::atomic::Ordering::Relaxed)))
+}
+
+/// Notes a step of the load of this thread (no effect on other threads).
+pub(super) fn load_fact(step: LoadStep) {
+    use std::sync::atomic::Ordering::Relaxed;
+    LOAD.with(|load| {
+        if let Some(state) = load.borrow().as_ref() {
+            match step {
+                LoadStep::Document => state.document.store(true, Relaxed),
+                LoadStep::ResourceStarted => { state.started.fetch_add(1, Relaxed); }
+                LoadStep::ResourceDone => { state.done.fetch_add(1, Relaxed); }
+            }
+        }
+    });
+}
+
 /// A load on its own thread (`std::thread`), so that touches and frames go on while the network
 /// works. The main thread asks for the result with `poll`. Drop it to supersede the load: the
-/// thread's result is then dropped on that thread.
+/// load is cancelled (no new wire starts; `load_cancelled`) and the thread's result is dropped
+/// on that thread.
 pub(super) struct Background<T> {
     receiver: std::sync::mpsc::Receiver<Moved<T>>,
+    state: CancelOnDrop,
+    started: std::time::Instant,
     pub pending: Pending,
+}
+
+/// The load's facts; dropping the owner cancels the load.
+struct CancelOnDrop(std::sync::Arc<LoadState>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl<T: 'static> Background<T> {
     pub fn spawn(pending: Pending, job: impl FnOnce() -> T + 'static) -> Result<Self> {
         let (sender, receiver) = std::sync::mpsc::channel();
         let job = Moved(job);
+        let state = std::sync::Arc::new(LoadState::default());
+        let shared = std::sync::Arc::clone(&state);
         std::thread::Builder::new()
             .name("bubblepop-navigation".into())
             .spawn(move || {
                 let job = job;
+                LOAD.with(|load| *load.borrow_mut() = Some(shared));
                 // A superseded load has no receiver: its result is dropped here.
                 let _ = sender.send(Moved((job.0)()));
             })?;
-        Ok(Self { receiver, pending })
+        Ok(Self { receiver, state: CancelOnDrop(state), started: std::time::Instant::now(), pending })
+    }
+
+    /// The facts of the load for the engine's progress bar (`loadProgress` of the shell):
+    /// `elapsedMs` in steps of 50 ms, so that a poll redraws only when a fact changed.
+    pub fn progress(&self) -> Value {
+        use std::sync::atomic::Ordering::Relaxed;
+        let elapsed = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX) / 50 * 50;
+        let state = &self.state.0;
+        json!({"elapsedMs":elapsed,"document":state.document.load(Relaxed),
+            "started":state.started.load(Relaxed),"done":state.done.load(Relaxed)})
     }
 
     /// The result when the load has ended; Err when its thread ended with no result.
@@ -804,7 +873,13 @@ impl BrowserView {
                 return Ok(input);
             }
         }
-        match self.browser.input(page, &url, &url, event, false, None)? {
+        // Safari's tap highlight: a frame when a finger comes down on a link or leaves it.
+        let was_pressed = self.browser.link_pressed();
+        let action = self.browser.input(page, &url, &url, event, false, None)?;
+        if was_pressed != self.browser.link_pressed() {
+            input.redraw = true;
+        }
+        match action {
             Some(LinkAction::Navigate(destination)) => input.destination = Some(destination),
             Some(LinkAction::PageClick(_)) => input.unsupported = Some("page click"),
             Some(LinkAction::OpenExternal(_)) => input.unsupported = Some("open outside"),
@@ -849,6 +924,21 @@ impl BrowserView {
         let committed = self.committed.clone();
         let serial = self.browser.begin_navigation(old, &committed, &destination.url)?;
         Ok(Pending { serial, committed, destination })
+    }
+
+    /// `begin`, except when the engine answers that the address is loading already in this tab
+    /// (a second tap on the same link): None, and the load in flight goes on (issue 1473).
+    pub fn begin_once<Q: EngineQuery>(&mut self, old: &mut Q, destination: Destination) -> Result<Option<Pending>> {
+        let committed = self.committed.clone();
+        let Some(serial) = self.browser.begin_navigation_once(old, &committed, &destination.url)? else {
+            return Ok(None);
+        };
+        Ok(Some(Pending { serial, committed, destination }))
+    }
+
+    /// The facts of the load in flight, for the progress bar of the next frame.
+    pub fn set_load_progress(&mut self, facts: Value) {
+        self.browser.set_load_progress(facts);
     }
 
     /// The end of a navigation in the old session, then the commit in the new one.
@@ -1175,9 +1265,13 @@ mod tests {
                         json!({"route":"page","name":"start","url":"foafnaut://start"})
                     }
                 }
+                // `navigationDuplicate` in small: the host's rule, and the address in flight.
+                "shellPendingNavigation" if request["action"] == "start" && request["ignoreDuplicate"] == true
+                    && request["state"]["loading"] == true && request["state"]["url"] == request["url"] =>
+                    json!({"applied":false,"duplicate":true}),
                 "shellPendingNavigation" => match request["action"].as_str() {
                     Some("start") => json!({"applied":true,"serial":7,"loading":true,
-                        "display":request["url"]}),
+                        "url":request["url"],"display":request["url"]}),
                     Some("failed") => json!({"applied":true,"failed":true,"resetField":true,
                         "display":request["committed"]}),
                     _ => json!({"applied":true,"display":request["url"]}),
@@ -1897,6 +1991,54 @@ mod tests {
         )?;
         assert!(matches!(result, Navigated::Loaded { .. }));
         assert_eq!(view.committed(), "https://b.example/");
+        Ok(())
+    }
+
+    /// Owner's console, 2026-12-07: two loads of https://en.wikipedia.org/wiki/Map 1 s apart both
+    /// fetched everything (2 x 3.9 MB). The engine ignores the second activation of the address in
+    /// flight; a newer address cancels the old load, whose fetches stop (issue 1473).
+    #[test]
+    fn a_second_tap_is_ignored_and_a_new_address_cancels_the_fetches_of_the_old_load() -> Result<()> {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        let fetches = std::sync::Arc::new(AtomicU32::new(0));
+        let job = |fetches: std::sync::Arc<AtomicU32>, ended: std::sync::mpsc::Sender<()>| move || {
+            let _ended = ended;
+            // A page with 200 subresources, one fetch each 2 ms, as network.rs makes them.
+            for _ in 0..200 {
+                if load_cancelled() {
+                    break;
+                }
+                load_fact(LoadStep::ResourceStarted);
+                fetches.fetch_add(1, Ordering::Relaxed);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                load_fact(LoadStep::ResourceDone);
+            }
+            "<p>Map</p>".to_owned()
+        };
+        let map = "https://en.wikipedia.org/wiki/Map";
+        let first = view.begin_once(&mut page, web_destination(map))?.ok_or("the first tap started nothing")?;
+        let (ended, first_end) = std::sync::mpsc::channel::<()>();
+        let load = Background::spawn(first, job(std::sync::Arc::clone(&fetches), ended))?;
+        while fetches.load(Ordering::Relaxed) < 3 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // The progress facts of the load: subresources started.
+        assert!(load.progress()["started"].as_u64().is_some_and(|n| n >= 3));
+        // The second tap on the same link: no new navigation, the load goes on.
+        assert!(view.begin_once(&mut page, web_destination(map))?.is_none());
+        assert!(load.poll().is_none());
+        // Another address: a new navigation; dropping the old load cancels it.
+        let second = view.begin_once(&mut page, web_destination("https://example.test/b"))?;
+        assert!(second.is_some());
+        drop(load);
+        assert!(matches!(first_end.recv_timeout(std::time::Duration::from_secs(5)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)), "the old load did not end");
+        let counted = fetches.load(Ordering::Relaxed);
+        assert!(counted < 200, "the old load made all {counted} fetches");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(fetches.load(Ordering::Relaxed), counted, "fetches went on after the cancel");
         Ok(())
     }
 

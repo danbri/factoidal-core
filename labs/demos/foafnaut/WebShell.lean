@@ -107,6 +107,16 @@ structure Shell where
   (Paste and Go, Copy), "" for a link's menu or the list of tabs. Owner, 2026-12-07: "well I
   can't paste your giant url into the textarea, maybe we should fix that too?" -/
   popupField : String := ""
+  /-- The host's facts about the load in flight (issue 1473; `loadPermille`): the facts were
+  given, the time since the navigation started, the document's bytes are done, and the
+  subresources done. A host that gives none gets WebKit's initial value. -/
+  loadKnown : Bool := false
+  loadMs : Nat := 0
+  loadDocument : Bool := false
+  loadDone : Nat := 0
+  /-- The box (x, y, w, h, window pixels) of the link under a finger that is down: Safari's tap
+  highlight is drawn over it (`linkPressNodes`). -/
+  linkPress : Option (Nat × Nat × Nat × Nat) := none
   /-- Find in page (Command-F): the find field is shown in the navigation row. -/
   findOpen : Bool := false
   /-- The text looked for. -/
@@ -537,8 +547,8 @@ def fieldPopupAccepts (s : Shell) (control : Option String) : Bool :=
 else the address menu. It is placed under the chrome, centred across on the press. -/
 def Shell.openFieldPopup (s : Shell) (boring : Bool) (width x : Nat) : Shell :=
   let kind := if s.focused then "edit" else "address"
-  let opened : Shell := {s with menu := false, context := "", contextLink := "", contextSelection := false,
-    popup := true, popupTabs := false, popupField := kind, popupBoring := boring}
+  let closed : Shell := {s with menu := false, context := "", contextLink := "", contextSelection := false}
+  let opened : Shell := {closed with popup := true, popupTabs := false, popupField := kind, popupBoring := boring}
   let u := unit s
   let w := popupWidth opened width
   let margin := 16*u
@@ -1487,7 +1497,30 @@ private def flatControlNodes (s : Shell) (t : Theme) (width : Nat) (font : Addre
       out := out ++ text t.coin s.script (x-14*u-(s.script.length+1)*charWidth s) y (dot s)
   return out
 
-/-- The toolbar edge. Equal dashes across the rail indicate activity without a completion estimate. -/
+/-- The load progress in thousandths, as Safari's progress bar along the bottom of its address
+bar (owner, 2026-12-07: "It should be more conventional across behaviour of other browsers").
+WebKit's `ProgressTracker` starts a load at 0.1 (`initialProgressValue`) and only moves it
+forward; this follows it from the host's facts. Before the document's bytes are done the bar
+creeps from 100 toward 500 with time; after them, it goes from 500 toward 1000 with the
+subresources done and with time, and stays under 1000 until the commit. Both parts only grow
+with each fact. -/
+def loadPermille (s : Shell) : Nat :=
+  if !s.loadKnown then 100
+  else if !s.loadDocument then 100 + 400*s.loadMs/(s.loadMs+3000)
+  else
+    let work := s.loadDone + s.loadMs/500
+    500 + 450*work/(work+8)
+
+#guard loadPermille {loading := true} == 100
+#guard loadPermille {loadKnown := true} == 100 && loadPermille {loadKnown := true, loadMs := 3000} == 300
+#guard loadPermille {loadKnown := true, loadMs := 60000} < 500
+#guard loadPermille {loadKnown := true, loadDocument := true} == 500
+#guard loadPermille {loadKnown := true, loadDocument := true, loadDone := 8} == 725
+#guard loadPermille {loadKnown := true, loadDocument := true, loadDone := 10000} < 1000
+
+/-- The toolbar edge. While a page loads, a solid bar in the accent colour fills the rail from
+the left to `loadPermille` (Safari: a bar along the bottom edge of the address bar, shown at once
+when the load starts). -/
 private def edgeNodes (s : Shell) (t : Theme) (width : Nat) : List Rendering.Node := Id.run do
   let y := height s width-edge s
   let u := unit s
@@ -1496,12 +1529,8 @@ private def edgeNodes (s : Shell) (t : Theme) (width : Nat) : List Rendering.Nod
   else [paint t.dark 0 y width u, paint t.accent 0 (y+u) width (edge s-u)]
   if s.loadFailed then return [paint (hex 183 55 55) 0 y width u] ++ base.drop 1
   if !s.loading then return base
-  let block := 12*u
-  let mut dashes := []
-  for i in [:(width+block-1)/block] do
-    if i % 2 == 0 then
-      dashes := paint t.accent (i*block) (y+u) (min (block-2*u) (width-i*block)) u :: dashes
-  return paint t.dark 0 y width (edge s) :: dashes
+  let fill := width*loadPermille s/1000
+  return [paint t.dark 0 y width (edge s), paint t.accent 0 y fill (edge s)]
 
 /-- The hint of a back or forward swipe (WebGesture): a dark tile with the back or forward
 arrow, which comes in from its edge across the navigation row as the swipe goes on, and an
@@ -1648,6 +1677,20 @@ private def faded (o : Float) : Rendering.Node → Rendering.Node
   | .paint item => .paint {item with primitive := {item.primitive with style := {item.primitive.style with fillOpacity := o}}}
   | node => node
 
+/-- The chrome scene draws over the page: the touch menu, or the tap highlight of a link. The
+chrome layer of a layers frame is the chrome's rows only, so such a frame is a plain frame. -/
+def drawsOverPage (s : Shell) : Bool := popupShown s || s.linkPress.isSome
+
+/-- Safari's tap highlight: while a finger is down on a link, a rounded box over the link in black
+at 0.4 opacity (WebKit's default `-webkit-tap-highlight-color` on iOS, `RenderTheme::
+tapHighlightColor`: black with alpha 0.4), so that the person sees that the tap was taken. -/
+private def linkPressNodes (s : Shell) : List Rendering.Node :=
+  match s.linkPress with
+  | none => []
+  | some (x,y,w,h) =>
+    if w == 0 || h == 0 || popupShown s then [] else
+    (rounded (hex 0 0 0) x y w h (min (4*unit s) (min w h/2))).map (faded 0.4)
+
 /-- The splash at `ms` over the view of `rows` rows from page row `top`, `width` wide: the
 label in the lettering, centred, about seven tenths of the width at the start. -/
 def splashNodes (label : String) (ms width top rows : Nat) (reduce : Bool) : List Rendering.Node :=
@@ -1708,14 +1751,14 @@ def nodes (s : Shell) (width : Nat) (font : AddressFont := {}) : List Rendering.
   let t := themeOf s
   let controlNodes := fun (s : Shell) (t : Theme) (width : Nat) =>
     if t.flat then flatControlNodes s t width font else controlNodes s t width font
-  if s.collapse == 0 then controlNodes s t width ++ edgeNodes s t width ++ swipeNodes s t width ++ popupNodes s width font else
+  if s.collapse == 0 then linkPressNodes s ++ controlNodes s t width ++ edgeNodes s t width ++ swipeNodes s t width ++ popupNodes s width font else
   let p := min 100 s.collapse
   let lift := fullHeight s width-height s width
   let slide : Rendering.Transform := ⟨1,0,0,1,0,-(Float.ofNat lift)⟩
   -- From half way the controls have faded into the face (`fade` at 100%): not drawn.
   [paint t.base 0 0 width (height s width)] ++
     (if p < 50 then [.group none slide (controlNodes {s with collapse := 0} (fade t (2*p)) width)] else []) ++
-    domainNodes s t width p ++ edgeNodes s t width ++ swipeNodes s t width ++ popupNodes s width font
+    linkPressNodes s ++ domainNodes s t width p ++ edgeNodes s t width ++ swipeNodes s t width ++ popupNodes s width font
 
 /-- The page's part of the window: rows from the chrome's bottom to the window's. -/
 def pageClip (s : Shell) (width height' : Nat) : Rendering.ClipRect :=
@@ -1763,8 +1806,11 @@ theorem compose_links (s : Shell) (page : Rendering.Scene) (width height' : Nat)
 
 /-! ### Editing the address -/
 
-/-- The longest address the bar takes. -/
-def maxAddress : Nat := 2048
+/-- The longest address the bar takes. It was 2048 until 2026-12-07, when the owner could not
+paste a long address on the iPhone ("well I can't paste your giant url into the textarea");
+a paste that makes the field longer than this is refused. Browsers take longer URLs (WebKit
+and Chromium keep URLs of megabytes); 8192 covers the long addresses of search and map sites. -/
+def maxAddress : Nat := 8192
 
 /-- The character index of a press at `x` (backing pixels) in the address field of a window
 `width` wide (issue 1473): the cluster start nearest to it by the shaped advances
@@ -2790,6 +2836,14 @@ structure PendingNavigation where
 def PendingNavigation.start (pending : PendingNavigation) (url : String) : PendingNavigation :=
   {serial := pending.serial + 1, url}
 
+/-- A start of `url` while `url` is the navigation in flight of the tab (not settled). -/
+def navigationDuplicate (pending : PendingNavigation) (url : String) : Bool :=
+  !pending.url.isEmpty && pending.url == url
+
+#guard navigationDuplicate {serial := 3, url := "https://en.wikipedia.org/wiki/Map"} "https://en.wikipedia.org/wiki/Map"
+#guard !navigationDuplicate {serial := 3, url := "https://en.wikipedia.org/wiki/Map"} "https://example.test/"
+#guard !navigationDuplicate {serial := 3} "https://en.wikipedia.org/wiki/Map"
+
 def PendingNavigation.active (pending : PendingNavigation) (serial : Nat) : Bool :=
   pending.serial == serial && !pending.url.isEmpty
 
@@ -2966,7 +3020,12 @@ def pendingNavigationAnswer (request : JSON.Json) : JSON.Json :=
   let pending : PendingNavigation := {serial := nat raw "serial", url := str raw "url", failed := flag raw "failed"}
   let serial := nat request "serial"
   let action := str request "action"
-  let starting := action == "start" && !(str request "url").isEmpty
+  -- A second activation of the address that is loading in this tab is ignored, as browsers
+  -- do (issue 1473: two loads of one Wikipedia page 1 s apart both fetched everything); the
+  -- host asks for this rule with `ignoreDuplicate`. Any other start supersedes the load.
+  let duplicate := action == "start" && flag request "ignoreDuplicate" &&
+    navigationDuplicate pending (str request "url")
+  let starting := action == "start" && !(str request "url").isEmpty && !duplicate
   let settling := (["done","failed","stop"].contains action) && pending.active serial
   let next := if starting then pending.start (str request "url")
     else if settling then pending.settle serial (action == "failed") else pending
@@ -2977,7 +3036,20 @@ def pendingNavigationAnswer (request : JSON.Json) : JSON.Json :=
     else str request "committed"
   .object [("serial",.number (toString next.serial)),("url",.string next.url),("failed",.bool next.failed),
     ("loading",.bool loading),("applied",.bool (starting || settling)),("display",.string display),
-    ("resetField",.bool (starting || (settling && !flag request "typed")))]
+    ("resetField",.bool (starting || (settling && !flag request "typed"))),("duplicate",.bool duplicate)]
+
+private def loadingMap : JSON.Json :=
+  .object [("serial",.number "3"),("url",.string "https://en.wikipedia.org/wiki/Map"),("failed",.bool false)]
+private def startAgain (url : String) (once : Bool) : JSON.Json :=
+  pendingNavigationAnswer (.object [("action",.string "start"),("url",.string url),("state",loadingMap),
+    ("committed",.string "https://example.test/"),("ignoreDuplicate",.bool once)])
+-- The same address again, with the host's rule: ignored; the load in flight keeps its serial.
+#guard (startAgain "https://en.wikipedia.org/wiki/Map" true).field? "duplicate" == some (.bool true)
+#guard (startAgain "https://en.wikipedia.org/wiki/Map" true).field? "applied" == some (.bool false)
+#guard (startAgain "https://en.wikipedia.org/wiki/Map" true).field? "serial" == some (.number "3")
+-- Another address supersedes it; a host without the rule starts again.
+#guard (startAgain "https://example.test/b" true).field? "applied" == some (.bool true)
+#guard (startAgain "https://en.wikipedia.org/wiki/Map" false).field? "applied" == some (.bool true)
 
 /-! ### The offline page (https://github.com/danbri/factoidal-core/issues/1473)
 
@@ -3175,6 +3247,16 @@ def Shell.ofJson (j : JSON.Json) : Shell :=
     popup := flag j "popup", popupX := nat j "popupX", popupY := nat j "popupY",
     popupBoring := j.field? "popupBoring" != some (.bool false), popupTabs := flag j "popupTabs",
     popupField := (match str j "popupField" with | "edit" => "edit" | "address" => "address" | _ => ""),
+    loadKnown := (j.field? "loadProgress").isSome,
+    loadMs := ((j.field? "loadProgress").map (nat · "elapsedMs")).getD 0,
+    loadDocument := ((j.field? "loadProgress").map (flag · "document")).getD false,
+    loadDone := ((j.field? "loadProgress").map (nat · "done")).getD 0,
+    linkPress := (match j.field? "linkPress" with
+      | some (.array [.number x,.number y,.number w,.number h]) =>
+        match x.toNat?, y.toNat?, w.toNat?, h.toNat? with
+        | some x, some y, some w, some h => some (x,y,w,h)
+        | _, _, _, _ => none
+      | _ => none),
     findOpen := flag j "findOpen",find := String.ofList ((str j "find").toList.take maxFind),findFocused := flag j "findFocused",
     findCount := nat j "findCount",findCurrent := nat j "findCurrent" }
 
@@ -3448,6 +3530,13 @@ private def tabsPress : Shell :=
 #guard (popupRows (({scale := 3, tabs := Array.replicate 30 {}} : Shell).openTabsPopup true 1170 2532)).length == popupTabRows + 2
 -- The menu is drawn over the chrome's nodes.
 #guard (nodes touchPress 1170).length > (nodes touchPress.closePopup 1170).length
+
+-- The tap highlight: drawn over the page, and the frame is a plain frame.
+#guard (Shell.ofJson (.object [("linkPress",.array [.number "10",.number "300",.number "120",.number "40"])])).linkPress == some (10,300,120,40)
+#guard drawsOverPage {linkPress := some (10,300,120,40)} && !drawsOverPage {}
+#guard (nodes {linkPress := some (10,300,120,40)} 1170).length > (nodes {} 1170).length
+-- The progress bar: a solid bar to loadPermille of the width.
+#guard (Shell.ofJson (.object [("loadProgress",.object [("elapsedMs",.number "3000"),("document",.bool false)])])).loadMs == 3000
 
 /-! Address field menus (issue 1473): paste on a phone. -/
 private def longUrl : String := "https://example.test/" ++ String.ofList (List.replicate 2400 'q')

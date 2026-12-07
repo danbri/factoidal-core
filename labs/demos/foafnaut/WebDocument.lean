@@ -5629,8 +5629,16 @@ def nativeLinkHit (frames : NativeLinkFrames) (request : JSON.Json) : String :=
   let point := fun key => match request.field? key with
     | some (.number n) => (Rendering.CSS.number n).toOption
     | _ => none
+  -- `box`: the link's region in window pixels, for the tap highlight (`WebShell.linkPressNodes`).
   match point "x", point "y" with
-  | some x, some y => frames.hit (natField request "frame") x y
+  | some x, some y =>
+    let token := natField request "frame"
+    match (if token == 0 then none else frames.find token).bind (·.target x y) with
+    | some r =>
+      let n := fun (v : Float) => JSON.Json.number (toString (max 0 v.round).toUInt64.toNat)
+      (JSON.Json.object [("sourceNode",.number (toString r.sourceNode)),("href",.string r.href),
+        ("box",.array [n r.x,n r.y,n r.width,n r.height])]).toString
+    | none => "null"
   | _, _ => "null"
 
 /-- Only controls and links in the frame the window has presented choose a cursor. -/
@@ -6662,7 +6670,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   if let some value := shell then
     -- The touch menu is drawn over the page (`WebShell.popupShown`): the chrome layer is the
     -- chrome's rows only, so a frame with the menu is a plain frame.
-    if request.field? "layers" == some (.bool true) && !WebShell.popupShown value then
+    if request.field? "layers" == some (.bool true) && !WebShell.drawsOverPage value then
       -- The chrome layer from `chromeKept` when its inputs are those of the last frame.
       let chromeKey : ChromeKey := ⟨value,width,scene.width,mappingBits scene.mapping,holds.fontNames,faceHeader face,
         live,formCode form.next,checks,tree⟩
@@ -6727,7 +6735,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- A host that draws composite frames (`compositeLayers: 1`, contract section 9 of the layers
   -- record): the composite answer, or today's answer with the fallback reasons.
   let compositeAsked := natField request "compositeLayers" == 1 && op == "render" &&
-    (match form with | .sections _ => true | _ => false) && !shell.any WebShell.popupShown
+    (match form with | .sections _ => true | _ => false) && !shell.any WebShell.drawsOverPage
   -- A browser page with no paint target in a host that composites and scrolls (`nativeScroll`):
   -- the scroll tiles, the indicator and the chrome as fixed rasters (record section 14 of the
   -- layers record, `scrollFixedItems`). A scroll inside the held tiles makes no scene.

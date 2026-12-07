@@ -212,6 +212,8 @@ struct ViewHost {
     /// What a row of the engine's touch menu asks the app to do, until the app takes it
     /// (`bpk_view_host_action`): `{"copy":TEXT}` or `{"share":URL}`.
     host_action: Option<Value>,
+    /// The facts of the load in flight that the last frame had (`Background::progress`).
+    load_facts: Option<Value>,
 }
 
 /// The state of a tab that is not shown: its session, its document runtime and its browser.
@@ -342,6 +344,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         font_dir_missing_reported: false,
         tabs: tabs::Tabs::new(""),
         host_action: None,
+        load_facts: None,
     }))
 }
 
@@ -1377,14 +1380,20 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
 fn go(view: &mut ViewHost, mut destination: browser_host::Destination) -> Result<u32> {
     let bits = 0;
     let browser = view.browser.as_mut().ok_or("no browser")?;
-    // A newer navigation supersedes a load in progress: its result is dropped.
-    view.loading = None;
     if browser.is_web(&destination) {
         let url = destination.url.clone();
         let initiator = destination.initiator.clone();
         let post = destination.post.take();
         let mut jar = view.cookie_jar.clone();
-        let pending = browser.begin(&mut view.session, destination)?;
+        // The engine ignores a second activation of the address that is loading in this tab
+        // (WebShell.pendingNavigationAnswer, duplicate): the load in flight goes on.
+        let Some(pending) = browser.begin_once(&mut view.session, destination)? else {
+            eprintln!("{}", json!({"bubblepopNavigation":"duplicateIgnored","url":url}));
+            return Ok(bits | INPUT_LOADING);
+        };
+        // A newer navigation supersedes a load in progress: dropping it cancels its fetches
+        // (no new wire starts) and its result is dropped.
+        view.loading = None;
         view.loading = Some(Background::spawn(pending, move || {
             let loaded = SESSION_API.session().and_then(|mut session| {
                 let page = network::load_page(&mut session, &mut jar, &url, &initiator,
@@ -1544,8 +1553,16 @@ fn poll_navigation(view: &mut ViewHost) -> Result<u32> {
         return Ok(0);
     };
     let Some(result) = load.poll() else {
-        return Ok(INPUT_LOADING);
+        // The progress bar: a new frame when a fact of the load changed.
+        let facts = load.progress();
+        if view.load_facts.as_ref() == Some(&facts) {
+            return Ok(INPUT_LOADING);
+        }
+        view.load_facts = Some(facts.clone());
+        view.browser.as_mut().ok_or("no browser")?.set_load_progress(facts);
+        return Ok(INPUT_LOADING | INPUT_REDRAW);
     };
+    view.load_facts = None;
     let load = view.loading.take().ok_or("no navigation load")?;
     let target = load.pending.destination.url.clone();
     let (loaded, resources) = match result {
