@@ -18,7 +18,7 @@ mod browser_host;
 use browser_host::{Background, BrowserView, Navigated};
 mod fonts;
 mod cookies;
-use bubblepop_native_core::fonts::{FontPlan, FontRequest};
+use bubblepop_native_core::fonts::FontPlan;
 // The network of the browser (issue 1473, step 2): the desktop host's HTTP codec binding (HTTP/1.1,
 // and HTTP/2 after TLS ALPN, issue 1330),
 // socket worker and TLS stream, compiled here as they are. `engine::Library` gives them the
@@ -458,14 +458,22 @@ fn prepare_fonts(view: &mut ViewHost, html: &CStr, frame: &Value, size: [u32; 2]
     };
     let start = Instant::now();
     let runtime = &view.runtime;
-    let outcome = view.font_plan.prepare(
+    // The installed faces (CoreText); the engine chooses among them and names each face it
+    // wants (https://github.com/danbri/factoidal/issues/1233).
+    let system = bubblepop_native_core::system_fonts::installed();
+    let outcome = view.font_plan.prepare_with_system(
         &mut view.session,
         || Ok(runtime.inputs(html.to_str()?)),
         frame,
         size,
+        system,
         |session, font| {
             let bytes = files.read_checked(font)?;
-            load_font(session, &bytes, font)
+            load_font(session, &bytes, &font.family, &font.sha256, font.mode)
+        },
+        |session, face| {
+            let bytes = system.ok_or("no system font inventory")?.bytes(&face.id)?;
+            load_font(session, &bytes, &face.family, &face.name, face.mode)
         },
     );
     match outcome {
@@ -484,15 +492,17 @@ fn prepare_fonts(view: &mut ViewHost, html: &CStr, frame: &Value, size: [u32; 2]
 }
 
 /// The engine's load of one checked font file (`web_session_font_call_bin`); answers its JSON.
-fn load_font(session: &mut Session<'static>, bytes: &[u8], font: &FontRequest) -> Result<Value> {
-    let family = CString::new(font.family.as_str())?;
-    let sha256 = CString::new(font.sha256.as_str())?;
+/// `name` is the SHA-256 of a bundled file or the token of a system face.
+fn load_font(session: &mut Session<'static>, bytes: &[u8], family: &str, name: &str, mode: u32)
+    -> Result<Value> {
+    let family = CString::new(family)?;
+    let sha256 = CString::new(name)?;
     let length = u32::try_from(bytes.len())?;
     // SAFETY: the shim copies the bytes and both strings during the call; the session is live
     // and exclusively borrowed.
     let answer = unsafe {
         web_session_font_call_bin(session.handle().as_ptr(), bytes.as_ptr(), length,
-            family.as_ptr(), sha256.as_ptr(), font.mode)
+            family.as_ptr(), sha256.as_ptr(), mode)
     };
     // SAFETY: the export answers an owned text allocation of this engine (or null).
     unsafe { SESSION_API.read_answer(answer) }

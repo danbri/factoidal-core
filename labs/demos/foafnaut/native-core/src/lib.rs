@@ -23,6 +23,7 @@ pub mod runtime;
 pub mod script_network;
 pub mod selection;
 pub mod session;
+pub mod system_fonts;
 
 pub use session::{FrameAnswer, Session, SessionApi, SessionId, TextAnswer};
 
