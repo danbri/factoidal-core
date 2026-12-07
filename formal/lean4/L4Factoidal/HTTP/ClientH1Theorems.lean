@@ -1,4 +1,4 @@
-import L4Factoidal.HTTP.ClientH1
+import L4Factoidal.HTTP.ClientH1Wire
 
 /-!
 # Theorems of the HTTP/1.1 client exchange: field syntax and message body length
@@ -374,6 +374,27 @@ private def refused : ClientH1.Progress → Bool
 #guard bodyOf (run .get ["HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nabcd".toUTF8] true) == some (200, [97, 98, 99, 100])
 -- RFC 9112 §6.1: Transfer-Encoding in an HTTP/1.0 response: framing is faulty; refused.
 #guard bodyOf (run .get ["HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n0\r\n\r\n".toUTF8] true) == none
+
+/-! ## The native wire: Host and field values
+
+`ClientH1Wire.startJson` on policy wires: one `Host` field (the URL's host and port), a `Host`
+field of the wire refused, a value with CR LF refused. -/
+
+private def wireJson (headers : String) (url : String := "http://example.test:8080/a?b") : String :=
+  "{\"id\":1,\"method\":\"GET\",\"url\":\"" ++ url ++ "\",\"headers\":" ++ headers ++
+    ",\"address\":\"93.184.216.34\",\"port\":8080}"
+
+private def wireText (headers : String) : String :=
+  String.fromUTF8! (ClientH1Wire.startJson (wireJson headers) 1000).bytes
+
+#guard (wireText "[[\"Accept\",\"*/*\"]]").startsWith "GET /a?b HTTP/1.1\r\nHost: example.test:8080\r\n"
+#guard ((wireText "[[\"Accept\",\"*/*\"]]").splitOn "Host:").length == 2
+#guard (ClientH1Wire.startJson (wireJson "[[\"host\",\"other.test\"]]") 1000).metadata ==
+  "{\"error\":\"HTTP policy wire supplied a Host header\"}"
+#guard (ClientH1Wire.startJson (wireJson "[[\"X-A\",\"a\\r\\nX-B: b\"]]") 1000).metadata ==
+  "{\"error\":\"invalid HTTP header value\"}"
+#guard (ClientH1Wire.startJson (wireJson "[[\"X A\",\"a\"]]") 1000).metadata ==
+  "{\"error\":\"invalid HTTP header name\"}"
 
 /-! ## Expected failures
 
