@@ -51,6 +51,8 @@ check("bit 256 of bpk_view_input runs the engine's copy or share action",
       and "bpk_view_host_action(_host)" in host_action
       and "UIPasteboard.generalPasteboard.string = action[@\"copy\"];" in host_action
       and "UIActivityViewController alloc] initWithActivityItems:items" in host_action)
+check("the tabs control has no UIKit sheet: the engine draws the list of tabs",
+      "UIAlertController" not in view and "showTabList" not in view and "kBrowserTabList" not in view)
 host_lib = open(os.path.join(HERE, "view-host", "src", "lib.rs"), encoding="utf-8").read()
 check("the view host exports bpk_view_host_action and sets bit 256 for copy and share",
       "unsafe extern \"C\" fn bpk_view_host_action(view: &mut ViewHost) -> *mut c_char" in host_lib

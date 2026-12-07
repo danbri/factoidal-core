@@ -1000,7 +1000,22 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
                         Some("bookmark") => {
                             outcome.bookmark = hit["bookmarkAction"].as_str().map(str::to_owned);
                         }
-                        Some("tabs") if hit["tabList"] == true => outcome.tab_list = true,
+                        // On a touch screen the tabs control opens the engine's list of tabs, a
+                        // touch menu drawn over the page (`shellPopup` `tabs`; issue 1473).
+                        Some("tabs") if hit["tabList"] == true => {
+                            let mut reply = page.call(
+                                "",
+                                &json!({"op":"shellPopup","action":"tabs","shell":shell,
+                                    "width":self.viewport[0],"height":self.viewport[1],
+                                    "boringMode":self.boring_mode}),
+                                [1, 1],
+                            )?;
+                            if let Some(fields) = reply.as_object_mut() {
+                                fields.remove("handled");
+                            }
+                            chrome.field = reply;
+                            outcome.redraw = true;
+                        }
                         _ if console_route(&hit["destination"]) => {
                             outcome.console = Some("toggle");
                         }
@@ -1121,8 +1136,6 @@ pub struct ChromeOutcome<G> {
     /// A press on the bookmark star: the engine's profile action, "bookmark" or "unbookmark"
     /// (`shellHit` `bookmarkAction`; issue 1473).
     pub bookmark: Option<String>,
-    /// A press on the tabs control that opens the list of tabs (`shellHit` `tabList`, iOS).
-    pub tab_list: bool,
     /// Text that a row of the touch menu copies: the host puts it on its pasteboard.
     pub copy: Option<String>,
     /// An address that a row of the touch menu shares: the host shows its share sheet.
@@ -1148,7 +1161,6 @@ impl<G> Default for ChromeOutcome<G> {
             stop: false,
             redraw: false,
             bookmark: None,
-            tab_list: false,
             copy: None,
             share: None,
         }
@@ -1221,7 +1233,8 @@ fn popup_close(page: &mut impl EngineQuery, field: &Value) -> Result<Value> {
 }
 
 /// The effect of a row of the touch menu (`shellHit` `popupAction`): open the link here or in a
-/// new tab (the engine's destination and tab change), or give the host text to copy or share.
+/// new tab (the engine's destination and tab change), a row of the list of tabs (its tab change),
+/// or text for the host to copy or share.
 fn popup_item<G>(action: &Value, from: &str, outcome: &mut ChromeOutcome<G>) -> Result<()> {
     let text = action["text"].as_str().map(str::to_owned);
     match action["action"].as_str() {
@@ -1231,6 +1244,11 @@ fn popup_item<G>(action: &Value, from: &str, outcome: &mut ChromeOutcome<G>) -> 
         Some("openTab") if action.get("tabChange").is_some() => {
             let change: TabChange = serde_json::from_value(action["tabChange"].clone())?;
             outcome.tab = Some(popup_tab(change, &action["destination"], from)?);
+        }
+        Some("tab") => {
+            if let Some(change) = tab_change(action)? {
+                outcome.tab = Some(TabIntent { change, destination: None });
+            }
         }
         Some("copy") => outcome.copy = text,
         Some("share") => outcome.share = text,

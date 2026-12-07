@@ -1594,7 +1594,13 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     -- A row of the touch menu (issue 1473; `WebShell.popupItems`): what it asks for the menu's
     -- link, with the destination and the tab change that `shellNativeMenu` gives for the same
     -- actions (`document` and `base`: the committed page).
-    let popup : List (String × JSON.Json) := match control.bind WebShell.popupAction with
+    -- A row of the list of tabs: its tab change (`WebHistory.controlTabChange`).
+    let popupTab : List (String × JSON.Json) := match control.bind (WebShell.popupTabControl shell) with
+      | some name => [("popupAction",JSON.Json.object ([("action",.string "tab")] ++
+          tabChangeFields (WebHistory.controlTabChange name shell.active shell.tabs.size) true))]
+      | none => []
+    let popup : List (String × JSON.Json) := if !popupTab.isEmpty then popupTab else
+      match control.bind WebShell.popupAction with
       | some action =>
         let href := shell.contextLink
         let route := if action == "open" || action == "openTab" then
@@ -1609,11 +1615,15 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
       | some name => .string name | none => .null), ("menu",.bool menu)] ++ tab ++ navigation ++ destination ++ popup)).toString
   -- The touch menu of a long press (issue 1473; `WebShell.openPopup`): `action` "open" with the
   -- press (`x`, `y`), the window (`width`, `height`), the `link` under the press from the frame
-  -- on screen (null: none) and `boringMode`; "close" closes it. The answer is the edit state and
+  -- on screen (null: none) and `boringMode`; "tabs" opens the list of tabs (the tabs control on a
+  -- touch screen) for the window (`width`, `height`); "close" closes it. The answer is the edit state and
   -- `handled`: whether the menu opened.
   if op == "shellPopup" then
     let shell := WebShell.Shell.ofJson ((request.field? "shell").getD .null)
     let (next,handled) := if str request "action" == "close" then (shell.closePopup,true) else
+      if str request "action" == "tabs" then
+        (shell.openTabsPopup (request.field? "boringMode" != some (.bool false)) (natField request "width")
+          (natField request "height"),true) else
       let link := match request.field? "link" with
         | some (.string href) => if href.isEmpty then none else some href
         | _ => none

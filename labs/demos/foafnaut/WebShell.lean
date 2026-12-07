@@ -98,6 +98,9 @@ structure Shell where
   /-- Boring mode (`WebState.Settings.boringMode`) when the touch menu opened: its labels are
   Safari's (`popupLabel`). -/
   popupBoring : Bool := true
+  /-- The touch menu lists the tabs (the tabs control on a touch screen, `openTabsPopup`), not a
+  link's items. -/
+  popupTabs : Bool := false
   /-- Find in page (Command-F): the find field is shown in the navigation row. -/
   findOpen : Bool := false
   /-- The text looked for. -/
@@ -396,8 +399,41 @@ def popupLabel (boring : Bool) (name : String) : String :=
   | false, "popupShare" => "Share link"
   | _, _ => ""
 
-/-- The touch menu is shown: open on a link. -/
-def popupShown (s : Shell) : Bool := s.popup && s.context == "link" && !s.contextLink.isEmpty
+/-- The touch menu is shown: open on a link, or on the list of tabs. -/
+def popupShown (s : Shell) : Bool := s.popup && (s.popupTabs || (s.context == "link" && !s.contextLink.isEmpty))
+
+/-- The most tabs that the list of tabs shows, so that the menu stays on a phone's screen. -/
+def popupTabRows : Nat := 10
+
+/-- The rows of the shown menu, top to bottom: a link's items, or (the list of tabs) one row
+for each tab up to `popupTabRows`, then "New tab" and "Close this tab", as the UIKit sheet of
+the tabs control had them before (issue 1473). -/
+def popupRows (s : Shell) : List String :=
+  if s.popupTabs then
+    ((List.range (min s.tabs.size popupTabRows)).map fun i => s!"popupTab:{i}") ++ ["popupNewTab","popupCloseTab"]
+  else popupItems
+
+/-- The tab control of a row of the list of tabs (`WebHistory.controlTabChange`): select tab
+`i`, open a tab, or close the tab shown. -/
+def popupTabControl (s : Shell) (name : String) : Option String :=
+  match name.splitOn ":" with
+  | ["popupTab", i] => some s!"tab:{i}"
+  | ["popupNewTab"] => some "newTab"
+  | ["popupCloseTab"] => some s!"close:{s.active}"
+  | _ => none
+
+/-- The label of a row of the shown menu. A tab row is the tab's title ("New tab" with none),
+with "Shown: " before the tab on screen (a state label, rule of 2026-12-03). -/
+def popupRowLabel (s : Shell) (name : String) : String :=
+  match name.splitOn ":" with
+  | ["popupTab", i] =>
+    let n := i.toNat?.getD 0
+    let title := (s.tabs[n]?.map (·.title)).getD ""
+    let title := if title.isEmpty then (if s.popupBoring then "New Tab" else "New tab") else title
+    if n == s.active then "Shown: " ++ title else title
+  | ["popupNewTab"] => if s.popupBoring then "New Tab" else "New tab"
+  | ["popupCloseTab"] => if s.popupBoring then "Close This Tab" else "Close this tab"
+  | _ => popupLabel s.popupBoring name
 
 /-- What an item asks for the link: "open" (in this tab), "openTab", "copy" (the host's
 pasteboard), "share" (the host's share sheet). -/
@@ -412,7 +448,7 @@ private def popupWidth (s : Shell) (width : Nat) : Nat := min (270*unit s) (widt
 private def popupTitleHeight (s : Shell) : Nat := 36*unit s
 private def popupRowHeight (s : Shell) : Nat := 44*unit s
 /-- The touch menu's height: the title and the rows. -/
-def popupHeight (s : Shell) : Nat := popupTitleHeight s+popupItems.length*popupRowHeight s
+def popupHeight (s : Shell) : Nat := popupTitleHeight s+(popupRows s).length*popupRowHeight s
 
 /-- Where the menu's top left goes for a press at (`x`, `y`) in a window `width` × `rows`: centred
 across on the press and 16 logical pixels inside the window; below the press when it fits, else
@@ -437,9 +473,18 @@ def Shell.openPopup (s : Shell) (link : String) (boring : Bool) (width rows x y 
   let (px,py) := popupPlace opened width rows x y
   {opened with popupX := px, popupY := py}
 
+/-- Open the touch menu on the list of tabs: under the chrome, at the window's right, where the
+tabs control is. -/
+def Shell.openTabsPopup (s : Shell) (boring : Bool) (width rows : Nat) : Shell :=
+  let closed : Shell := {s with menu := false, context := "", contextLink := "", contextSelection := false}
+  let opened : Shell := {closed with popup := true, popupTabs := true, popupBoring := boring}
+  let top := height opened width
+  let (px,py) := popupPlace opened width rows width (top-min top (8*unit s))
+  {opened with popupX := px, popupY := py}
+
 /-- Close the touch menu. -/
 def Shell.closePopup (s : Shell) : Shell :=
-  {s with popup := false, context := "", contextLink := "", contextSelection := false}
+  {s with popup := false, popupTabs := false, context := "", contextLink := "", contextSelection := false}
 
 theorem closePopup_shown (s : Shell) : popupShown s.closePopup = false := by
   simp [Shell.closePopup, popupShown]
@@ -449,7 +494,7 @@ pixels. Drawing and hit testing both read this. -/
 def popupBoxes (s : Shell) (width : Nat) : List (String × Nat × Nat × Nat × Nat) :=
   let w := popupWidth s width
   ("popupTitle",s.popupX,s.popupY,w,popupTitleHeight s) ::
-    popupItems.zipIdx.map fun (name,i) =>
+    (popupRows s).zipIdx.map fun (name,i) =>
       (name,s.popupX,s.popupY+popupTitleHeight s+i*popupRowHeight s,w,popupRowHeight s)
 
 /-- The row under a point of the shown menu, else "popupOutside". -/
@@ -458,8 +503,10 @@ def popupHit (s : Shell) (width x y : Nat) : String :=
   | some (name,_) => name
   | none => "popupOutside"
 
-/-- The title: the link's address, cut at its end with ".." to the menu's width. -/
+/-- The title: the link's address, cut at its end with ".." to the menu's width; "Tabs" for
+the list of tabs. -/
 def popupTitle (s : Shell) (width : Nat) : String :=
+  if s.popupTabs then "Tabs" else
   let w := popupWidth s width
   let room := (w-min w (32*unit s))/(6*smallDot s)
   if s.contextLink.length ≤ room then s.contextLink
@@ -554,7 +601,8 @@ def pressable (s : Shell) (name : String) : Bool :=
   | ["reload"] | ["home"] | ["source"] | ["console"] | ["settings"] | ["newTab"] | ["tabs"] | ["close",_] => true
   | ["bookmark"] => s.bookmarks
   | ["copyAddress"] | ["pasteGo"] => s.menu && s.context == ""
-  | ["popupOpen"] | ["popupOpenTab"] | ["popupCopy"] | ["popupShare"] => popupShown s
+  | ["popupOpen"] | ["popupOpenTab"] | ["popupCopy"] | ["popupShare"] => popupShown s && !s.popupTabs
+  | ["popupTab",_] | ["popupNewTab"] | ["popupCloseTab"] => popupShown s && s.popupTabs
   | ["menuBack"] => (contextItems s).contains "menuBack" && s.canBack
   | ["menuForward"] => (contextItems s).contains "menuForward" && s.canForward
   | [name] => (contextItems s).contains name
@@ -1582,7 +1630,7 @@ private def popupNodes (s : Shell) (width : Nat) (font : AddressFont) : List Ren
   let rows := ((popupBoxes s width).drop 1).flatMap fun (name,x,y,bw,bh) =>
     (if s.pressed == name then [paint down x y bw bh] else []) ++
     [paint line x y bw (max 1 (u/2))] ++
-    addressText font ink (popupLabel s.popupBoring name) (x+16*u) (y+(bh-min bh (7*size))/2) size
+    addressText font ink (popupRowLabel s name) (x+16*u) (y+(bh-min bh (7*size))/2) size
   rounded shadow (s.popupX+2*u) (s.popupY+3*u) w h r ++ rounded body s.popupX s.popupY w h r ++ titleNodes ++ rows
 
 /-- The chrome as scene nodes. It is drawn over the page. With `collapse` above 0 it is
@@ -2842,7 +2890,7 @@ def Shell.ofJson (j : JSON.Json) : Shell :=
     context := (match str j "context" with | "link" => "link" | "page" => "page" | _ => ""),
     contextLink := str j "contextLink", contextSelection := flag j "contextSelection",
     popup := flag j "popup", popupX := nat j "popupX", popupY := nat j "popupY",
-    popupBoring := j.field? "popupBoring" != some (.bool false),
+    popupBoring := j.field? "popupBoring" != some (.bool false), popupTabs := flag j "popupTabs",
     findOpen := flag j "findOpen",find := String.ofList ((str j "find").toList.take maxFind),findFocused := flag j "findFocused",
     findCount := nat j "findCount",findCurrent := nat j "findCurrent" }
 
@@ -2855,7 +2903,8 @@ def Shell.editJson (s : Shell) : JSON.Json :=
     ("undo",(s.undo.map Snapshot.json).getD .null),("redo",(s.redo.map Snapshot.json).getD .null),("typing",.bool s.typing),
     ("menu",.bool s.menu),("context",.string s.context),("contextLink",.string s.contextLink),
     ("contextSelection",.bool s.contextSelection),("popup",.bool s.popup),
-    ("popupX",.number (toString s.popupX)),("popupY",.number (toString s.popupY)),("popupBoring",.bool s.popupBoring)]
+    ("popupX",.number (toString s.popupX)),("popupY",.number (toString s.popupY)),("popupBoring",.bool s.popupBoring),
+    ("popupTabs",.bool s.popupTabs)]
 
 #guard submit "http://example.org/" == .page "http://example.org/"
 #guard submit "example.org" == .page "https://example.org"
@@ -3100,6 +3149,19 @@ private def touchPress : Shell := ({scale := 3} : Shell).openPopup "https://exam
 -- The state goes to the host and back.
 #guard popupShown (Shell.ofJson touchPress.editJson) && (Shell.ofJson touchPress.editJson).popupY == touchPress.popupY
 #guard !popupShown (Shell.ofJson touchPress.closePopup.editJson)
+-- The list of tabs (the tabs control on iOS): a row for each tab, then New Tab and Close This Tab.
+private def tabsPress : Shell :=
+  ({scale := 3, tabs := #[{title := "A"},{}], active := 1} : Shell).openTabsPopup true 1170 2532
+#guard popupShown tabsPress && popupTitle tabsPress 1170 == "Tabs"
+#guard popupRows tabsPress == ["popupTab:0","popupTab:1","popupNewTab","popupCloseTab"]
+#guard (popupRows tabsPress).map (popupRowLabel tabsPress) == ["A","Shown: New Tab","New Tab","Close This Tab"]
+#guard (popupRows tabsPress).map (popupTabControl tabsPress) == [some "tab:0",some "tab:1",some "newTab",some "close:1"]
+#guard (popupBoxes tabsPress 1170).all fun (name,x,y,w,h) => hit tabsPress 1170 (x+w/2) (y+h/2) == some name
+#guard tabsPress.popupY ≥ height tabsPress 1170 && tabsPress.popupX + 810 ≤ 1170
+#guard popupShown (Shell.ofJson tabsPress.editJson) && !popupShown (Shell.ofJson tabsPress.closePopup.editJson)
+#guard !pressable tabsPress "popupCopy" && pressable tabsPress "popupNewTab" && !pressable touchPress "popupNewTab"
+-- Many tabs: the list stops at popupTabRows.
+#guard (popupRows (({scale := 3, tabs := Array.replicate 30 {}} : Shell).openTabsPopup true 1170 2532)).length == popupTabRows + 2
 -- The menu is drawn over the chrome's nodes.
 #guard (nodes touchPress 1170).length > (nodes touchPress.closePopup 1170).length
 

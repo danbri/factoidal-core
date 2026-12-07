@@ -1160,8 +1160,6 @@ const INPUT_NAVIGATION_FAILED: u32 = 16;
 const INPUT_ERROR: u32 = 32;
 /// A network load runs on its own thread: call `bpk_view_poll_navigation` from the display link.
 const INPUT_LOADING: u32 = 64;
-/// The engine asks for the list of tabs (the tabs control): show it (`bpk_view_tabs`).
-const INPUT_TAB_LIST: u32 = 128;
 /// A row of the engine's touch menu asks the app for a platform action (copy to the
 /// pasteboard, the share sheet): take it with `bpk_view_host_action`.
 const INPUT_HOST_ACTION: u32 = 256;
@@ -1233,9 +1231,6 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
     }
     if input.redraw {
         bits |= INPUT_REDRAW;
-    }
-    if input.tab_list {
-        bits |= INPUT_TAB_LIST;
     }
     if let Some(text) = input.copy {
         view.host_action = Some(json!({"copy":text}));

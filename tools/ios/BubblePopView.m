@@ -65,13 +65,11 @@ extern int32_t bpk_view_set_build_commit(const char *);
 // later."). bpk_view_context_menu opens the engine's touch menu for the link under the press and
 // answers {"href","handled"}; Lean draws the menu over the page and takes the taps on it through
 // bpk_view_input. A row that needs the platform (copy, share) sets kBrowserHostAction; then
-// bpk_view_host_action answers {"copy":TEXT} or {"share":URL} once. bpk_view_tabs answers
-// {"tabs":[title...],"active"}; bpk_view_tab_control takes "tab:N", "close:N" or "newTab" and
-// answers the kBrowser* bits. Lean decides every item.
+// bpk_view_host_action answers {"copy":TEXT} or {"share":URL} once. The tabs control opens the
+// engine's list of tabs, a touch menu of the same kind, through bpk_view_input. Lean decides every
+// item.
 extern char *bpk_view_context_menu(ViewHost *, double x, double y);
 extern char *bpk_view_host_action(ViewHost *);
-extern char *bpk_view_tabs(ViewHost *);
-extern uint32_t bpk_view_tab_control(ViewHost *, const char *control);
 extern uint8_t bpk_view_address_focused(const ViewHost *);
 // Pan and pinch on the page in browser mode (issue 1473): content movement in UIKit points (the
 // next frame sends wheelMotion), and the end of a pinch (the engine chooses the text zoom).
@@ -115,7 +113,6 @@ static const uint32_t kBrowserAddressFocused = 2;
 static const uint32_t kBrowserNavigated = 4;
 static const uint32_t kBrowserRedraw = 8;
 static const uint32_t kBrowserLoading = 64;
-static const uint32_t kBrowserTabList = 128;
 static const uint32_t kBrowserHostAction = 256;
 // UIKit's default press time for a long press (UILongPressGestureRecognizer).
 static const NSTimeInterval kLongPressSeconds = 0.5;
@@ -1044,7 +1041,6 @@ static void logRuntimeError(NSString *problem) {
         [self setNeedsLayout];
     }
     [self showKeyboard:(bits & kBrowserAddressFocused) != 0];
-    if (bits & kBrowserTabList) [self showTabList];
     if (bits & kBrowserHostAction) [self takeHostAction];
     return (bits & (kBrowserConsumed | kBrowserNavigated)) != 0;
 }
@@ -2853,40 +2849,5 @@ static double median(double *values, int count) {
         _needsRender = YES;
         [self setNeedsLayout];
     }
-}
-
-/// The tabs control: a sheet that lists the engine's tabs (select one), New tab and Close this
-/// tab. The engine answers each choice (bpk_view_tab_control). A tab strip drawn by the engine on
-/// the phone is an open item of issue 1473.
-- (void)showTabList {
-    if (!_host) return;
-    NSDictionary *list = takeJSONReply(bpk_view_tabs(_host), bpk_view_runtime_free);
-    if (![list isKindOfClass:NSDictionary.class]) return;
-    NSArray *titles = [list[@"tabs"] isKindOfClass:NSArray.class] ? list[@"tabs"] : @[];
-    NSUInteger active = [list[@"active"] unsignedIntegerValue];
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Tabs" message:nil
-        preferredStyle:UIAlertControllerStyleActionSheet];
-    __weak BubblePopView *weakSelf = self;
-    void (^add)(NSString *, NSString *) = ^(NSString *label, NSString *control) {
-        [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault
-            handler:^(UIAlertAction *action) { (void)action; [weakSelf tabControl:control]; }]];
-    };
-    [titles enumerateObjectsUsingBlock:^(id title, NSUInteger index, BOOL *stop) {
-        (void)stop;
-        NSString *text = [title isKindOfClass:NSString.class] && [title length] ? title : @"New tab";
-        add(index == active ? [@"Shown: " stringByAppendingString:text] : text,
-            [NSString stringWithFormat:@"tab:%lu", (unsigned long)index]);
-    }];
-    add(@"New tab", @"newTab");
-    add(@"Close this tab", [NSString stringWithFormat:@"close:%lu", (unsigned long)active]);
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.sourceView = self;
-    sheet.popoverPresentationController.sourceRect = CGRectMake(self.bounds.size.width - 40, 40, 1, 1);
-    [[self presenter] presentViewController:sheet animated:YES completion:nil];
-}
-
-- (void)tabControl:(NSString *)control {
-    if (!_host) return;
-    [self takeBrowserBits:bpk_view_tab_control(_host, control.UTF8String)];
 }
 @end
