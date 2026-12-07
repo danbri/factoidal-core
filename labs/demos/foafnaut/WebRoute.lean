@@ -789,7 +789,8 @@ private def native : Site := {pages := "file:///lab/pages/",files := true}
 -- The older form `foafnaut:NAME` is still read, and routes to the canonical `foafnaut://NAME`.
 #guard route native here "foafnaut:about" == .page "about" "foafnaut://about"
 #guard route native here "foafnaut:search/hello" == .page "search" "foafnaut://search/hello"
-#guard route native here "foafnaut:settings" == .page "settings" "foafnaut://settings"
+#guard route native here "foafnaut:settings" == .page "settings" (pageURL native "settings")
+#guard route {} "" "foafnaut:settings" == .page "settings" "foafnaut://settings"
 #guard route native here "Foafnaut://About" == .refuse "foafnaut://About" "this browser has no such page"
 #guard route native here "foafnaut:nothing" == .refuse "foafnaut://nothing" "this browser has no such page"
 #guard route native here "foafnaut:///about" == .refuse "foafnaut:///about" "this browser has no such page"
@@ -882,7 +883,7 @@ theorem analyze_canonical (base rest : String) :
     rw [← String.append_assoc]; rfl
   have hs : "//".toList = ['/','/'] := by decide
   rw [h, analyze_foafnaut, String.toList_append, hs,
-    trimEnd_append _ _ (by decide)]
+    trimEnd_append ['/','/'] rest.toList (by decide)]
   simp [pageRest, isTabOrNewline]
 
 /-- No `foafnaut:` href (the canonical `foafnaut://` form included) is ever handed to the system. -/
@@ -1131,7 +1132,7 @@ open WebHistory in
 returns to the built-in page. -/
 theorem history_roundtrip (site : Site) (base : String) (p : String × Bool) (hp : p ∈ builtinPages)
     (h : History) (prev : String) (hc : h.current = some prev) (hn : prev ≠ pageURL site p.1) :
-    ∃ u, (route site base ("foafnaut:" ++ p.1)).url? = some u ∧
+    ∃ u, (route site base (pageAddress p.1)).url? = some u ∧
       (apply backCommand (h.push u)).2 = some prev ∧
       (apply forwardCommand (apply backCommand (h.push u)).1).2 = some u := by
   refine ⟨pageURL site p.1, by rw [builtin_resolves site base p hp]; rfl, ?_⟩
