@@ -462,3 +462,32 @@ statement_sha256 = "bd5bb43b7bdb6fe46563e1dd014a43ef299f5ba3d92b86c85b90719a88e7
 spec_defs = [
   { name = "L4Factoidal.Unicode.keptPositions", file = "formal/lean4/L4Factoidal/Unicode/BidiTheorems.lean", sha256 = "6966acdae5164dba8f1b9c80c13979119be077c047da81990f8ba4602dd7225f" },
 ]
+
+[[claim]]
+id = "bidi-isolated-pieces-blocks"
+theorem = "L4Factoidal.Unicode.isolatedOrder_blocks"
+file = "formal/lean4/L4Factoidal/Unicode/BidiIsolate.lean"
+about = "Unicode.isolatedOrder, text cut into pieces each laid out as one isolate (URL components, page strings in chrome text)"
+says = """The display order of text cut into pieces is the display of the first piece, then of the second, and so on, in the order of the pieces. No character of one piece is shown among those of another, so right-to-left text in one piece (a host label, a page title) cannot move a character of another piece (a delimiter, another label, the chrome text)."""
+does_not_say = """It does not say that the pieces cover the text (urlDisplayOrder_perm adds that for URLs), that the order inside a piece is the UAX #9 order (measured by the Unicode conformance files), or that the browser draws this order: on 2026-12-07 the address field and the chrome do not call it (expected failures in tests/unicode/run.sh). Issue https://github.com/danbri/factoidal-core/issues/1481."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "f1da90cbfe82eb458e081935bf9cbb34a995b3976979a53f77830b71e418d335"
+spec_defs = [
+  { name = "L4Factoidal.Unicode.pieceOrder", file = "formal/lean4/L4Factoidal/Unicode/BidiIsolate.lean", sha256 = "03336e14d78129fe1284c31ca7169764d15e1c709f216063f96c712af3933418" },
+]
+
+[[claim]]
+id = "bidi-url-display-permutation"
+theorem = "L4Factoidal.Unicode.urlDisplayOrder_perm"
+file = "formal/lean4/L4Factoidal/Unicode/BidiIsolate.lean"
+about = "Unicode.urlDisplayOrder (WHATWG URL Standard, URL rendering: left to right, each component isolated), for any URL text"
+says = """The display order of a URL shows each of its characters exactly once, bidi control characters included; with bidi-isolated-pieces-blocks, each host label and path segment is shown in its own place, left to right in the URL's order."""
+does_not_say = """It does not say that the address field draws this order (it does not on 2026-12-07; expected failure in tests/unicode/run.sh), nor that urlDelimiter is the right set of delimiters for every scheme. Issue https://github.com/danbri/factoidal-core/issues/1481."""
+assumptions = []
+status = "proposed"
+statement_sha256 = "b00ada44c05ae1d8a0a0f5ee4e478b2e6f0e7e2f2dc9fda427c19d04227e3eb9"
+spec_defs = [
+  { name = "L4Factoidal.Unicode.urlPieces", file = "formal/lean4/L4Factoidal/Unicode/BidiIsolate.lean", sha256 = "e0e1f9620729d65593475fb508fa9f1eca2110f425d10df0b380047aa8916b2d" },
+  { name = "L4Factoidal.Unicode.urlDelimiter", file = "formal/lean4/L4Factoidal/Unicode/BidiIsolate.lean", sha256 = "a3f103345755b3946df29af84ea2c2c88f0374840c2fc8d2ca06f0f604f39fe2" },
+]

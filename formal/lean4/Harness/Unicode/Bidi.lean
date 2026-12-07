@@ -17,6 +17,8 @@ bidichar, the paragraph level).
 -/
 import L4Factoidal.Unicode.Bidi
 import L4Factoidal.Unicode.BidiTheorems
+import L4Factoidal.Unicode.BidiIsolate
+import L4Factoidal.Unicode.BidiIsolateTests
 
 namespace Harness.Unicode.Bidi
 

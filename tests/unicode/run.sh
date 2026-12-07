@@ -33,4 +33,21 @@ run sentence SentenceBreakTest.txt
 run bidi BidiTest.txt
 run bidichar BidiCharacterTest.txt
 run linebreak LineBreakTest.txt
+# Expected failures (https://github.com/danbri/factoidal-core/issues/1481): the
+# browser chrome does not yet draw a URL or a page string in the isolated order of
+# L4Factoidal.Unicode.BidiIsolate. A wiring check: when the lab code starts to call
+# the function, the case passes, the run fails (XPASS), and the case must become a
+# real check of the drawn order.
+XF=0; XP=0
+xfail() { # LABEL FUNCTION
+  if grep -rqw "$2" "$ROOT/labs/demos/foafnaut" --include='*.lean'; then
+    echo "XPASS $1: $2 is called from labs/demos/foafnaut; replace this case with a check (https://github.com/danbri/factoidal-core/issues/1481)"
+    XP=$((XP+1)); RC=1
+  else
+    echo "xfail $1 (https://github.com/danbri/factoidal-core/issues/1481)"; XF=$((XF+1))
+  fi
+}
+xfail address-field-isolated-url urlDisplayOrder
+xfail chrome-isolated-page-strings chromeDisplayOrder
+echo "bidi-chrome: 0 pass, $XP fail, $XF expected-fail (out of $((XF+XP)))"
 exit $RC
