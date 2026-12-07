@@ -36,6 +36,7 @@ mod network;
 mod script_network;
 mod subresources;
 mod tls_roots;
+mod build_id;
 mod profile;
 mod tabs;
 
@@ -181,6 +182,9 @@ struct ViewHost {
     webdriver: Option<WebDriverEndpoint>,
     /// The engine draws the browser chrome (`bpk_view_set_browser`; issue 1473).
     browser_enabled: bool,
+    /// The name of the page that the app bundles (`bpk_view_set_bundled_name`); its address is
+    /// the engine's `appPageURL` of it.
+    bundled_name: Option<String>,
     /// The shared browser controller, opened at the first document start in browser mode.
     browser: Option<BrowserView>,
     /// The document that a navigation committed, until the app takes it (`bpk_view_document`).
@@ -226,10 +230,16 @@ struct DeviceState {
 struct WebDriverEndpoint {
     listener: wd::Listener,
     session: u64,
+    /// The start parameters, given again to the engine session that a navigation makes
+    /// (`carry_webdriver`).
+    address: String,
+    port: u16,
+    client: Option<String>,
     /// "loopback" or "network".
     mode: &'static str,
     /// Requests answered from the engine, refused before the engine (a body that is not
-    /// UTF-8), and answers with `navigate` (not followed by this host yet).
+    /// UTF-8), and answers with `navigate` (a WebDriver Navigate To; not followed by this host
+    /// yet). A navigation by the person is followed (`carry_webdriver`).
     served: u64,
     refused: u64,
     navigations: u64,
@@ -312,6 +322,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         composite_errors: 0,
         webdriver: None,
         browser_enabled: false,
+        bundled_name: None,
         browser: None,
         next_document: None,
         cookie_jar: None,
@@ -839,13 +850,19 @@ fn runtime_viewport(width: u32, height: u32, zoom: u32) -> RuntimeViewport {
 /// In browser mode it carries the text zoom of the frames (`BrowserView::text_scale`), so that
 /// script layout, touches and frames agree.
 fn page_viewport(view: &mut ViewHost, width: u32, height: u32, zoom: u32) -> Result<RuntimeViewport> {
+    Ok(page_viewport_at(view, width, height, zoom)?.0)
+}
+
+/// `page_viewport` and the page viewport's origin in the view, in backing pixels (the engine's
+/// `pageViewport`; [0, 0] with no chrome).
+fn page_viewport_at(view: &mut ViewHost, width: u32, height: u32, zoom: u32) -> Result<(RuntimeViewport, [u32; 2])> {
     let Some(browser) = view.browser.as_mut() else {
-        return Ok(runtime_viewport(width, height, zoom));
+        return Ok((runtime_viewport(width, height, zoom), [0, 0]));
     };
-    let size = browser.page_size(&mut view.session, [width, height])?;
-    let mut viewport = runtime_viewport(size[0], size[1], zoom);
+    let page = browser.page_viewport(&mut view.session, [width, height])?;
+    let mut viewport = runtime_viewport(page.size[0], page.size[1], zoom);
     viewport.text_scale_percent = Some(browser.text_scale(&mut view.session, zoom)?);
-    Ok(viewport)
+    Ok((viewport, page.origin))
 }
 
 /// One step of a one-finger pan or fling on the page (browser mode): `dy` UIKit points of
@@ -992,6 +1009,13 @@ unsafe extern "C" fn bpk_view_document_start(
     runtime_answer(|| {
         let source = unsafe { required_text(html)? }.to_str()?;
         let url = if url.is_null() { "" } else { unsafe { required_text(url)? }.to_str()? };
+        // A page that the app declared as bundled, with no URL from the app: the engine gives its
+        // address (`appPageURL`, `foafnaut://app/NAME`).
+        let declared = match (url.is_empty(), view.bundled_name.clone()) {
+            (true, Some(name)) => Some(bundled_page_url(view, &name)?),
+            _ => None,
+        };
+        let url = declared.as_deref().unwrap_or(url);
         if view.browser_enabled && view.browser.is_none() {
             // The bundled document is the first one; its URL loads it again (history, reload).
             let bundled = if url.is_empty() { "about:blank" } else { url };
@@ -1001,12 +1025,39 @@ unsafe extern "C" fn bpk_view_document_start(
         if let Some(browser) = &view.browser {
             view.runtime.set_scripts(&browser.scripts);
         }
+        view.runtime.set_boring_mode(view.browser.as_ref().map(|browser| browser.browser.boring_mode));
         let viewport = page_viewport(view, width, height, zoom)?;
         // A new document: its fonts are chosen again before its first frame (desktop order).
         view.font_plan.forget();
         view.runtime.load(&mut view.session, source, url, permit_audio != 0,
             instructions_per_ms, viewport)
     })
+}
+
+/// The engine's address of the page that the app bundles under `name` (`appPageURL`).
+fn bundled_page_url(view: &mut ViewHost, name: &str) -> Result<String> {
+    let request = json!({"op":"appPageURL","name":name}).to_string();
+    let reply = engine_op(view, &request, 1, 1)?;
+    if let Some(error) = reply["error"].as_str() {
+        return Err(error.to_owned().into());
+    }
+    Ok(reply["url"].as_str().ok_or("appPageURL gave no url")?.to_owned())
+}
+
+/// Declares the page that the app gives with `bpk_view_document_start` as bundled, with the
+/// name `name` (1 to 64 characters a-z, 0-9 or -; the engine checks it). When the app then gives
+/// no URL, the document's address is the engine's `foafnaut://app/NAME`, not `about:blank`
+/// (https://github.com/danbri/factoidal-core/issues/1473). Call it before the first frame.
+/// Answers 1 when the name is set, -1 when `name` is null or not UTF-8.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_bundled_name(view: &mut ViewHost, name: *const c_char) -> i32 {
+    match c_text(name) {
+        Some(name) => {
+            view.bundled_name = Some(name);
+            1
+        }
+        None => -1,
+    }
 }
 
 /// Sets the directory of the bundled fonts (the app's `fonts` resource folder: the pinned OFL
@@ -1132,9 +1183,9 @@ unsafe extern "C" fn bpk_view_touch(
     permit_audio: u8,
 ) -> *mut c_char {
     runtime_answer(|| {
-        let viewport = page_viewport(view, width, height, zoom)?;
-        // Below the engine chrome, the page's viewport starts at the chrome height.
-        let chrome_points = f64::from(height.saturating_sub(viewport.size[1])) * 100.0 / f64::from(zoom.max(1));
+        let (viewport, origin) = page_viewport_at(view, width, height, zoom)?;
+        // The page's viewport starts where the engine says (`pageViewport`, below the chrome).
+        let chrome_points = f64::from(origin[1]) * 100.0 / f64::from(zoom.max(1));
         let touch = if event.is_null() { None } else {
             Some(serde_json::from_slice::<TouchInput>(unsafe { required_text(event)? }.to_bytes())?
                 .below_chrome(chrome_points))
@@ -1313,7 +1364,8 @@ fn commit(
 ) -> u32 {
     match navigated {
         Navigated::Loaded { session, url, source } => {
-            let old = std::mem::replace(&mut view.session, session);
+            let mut old = std::mem::replace(&mut view.session, session);
+            carry_webdriver(view, &mut old, &url);
             view.runtime = match resources {
                 // A network document offers script network (fetch, XMLHttpRequest).
                 Some(resources) => DocumentRuntime::with_resources(resources)
@@ -1337,6 +1389,45 @@ fn commit(
             INPUT_NAVIGATION_FAILED | INPUT_REDRAW
         }
         Navigated::Stale => INPUT_REDRAW,
+    }
+}
+
+/// The WebDriver endpoint follows the committed document: the Lean state of the endpoint
+/// (`webdriverCarry` of the old engine session) goes to the new engine session (`webdriverStart`
+/// with `carry` and `url`, where the gate runs its start checks again). The secret, the lock
+/// count and the WebDriver session stay. When a step fails the listener stops (no request
+/// reaches an engine session without the gate).
+/// https://github.com/danbri/factoidal-core/issues/1473
+fn carry_webdriver(view: &mut ViewHost, old: &mut Session<'static>, url: &str) {
+    let Some(endpoint) = view.webdriver.as_ref() else { return };
+    let (session, address, port, client) =
+        (endpoint.session, endpoint.address.clone(), endpoint.port, endpoint.client.clone());
+    let result = (|| -> std::result::Result<(), String> {
+        let request = std::ffi::CString::new(wd::carry_request(session)).map_err(|_| "the request has a 0 byte".to_owned())?;
+        let reply = old.call_cstr(c"", &request, [0, 0]).map_err(|e| e.to_string())?;
+        if let Some(message) = reply["error"].as_str() {
+            return Err(message.to_owned());
+        }
+        if !reply["carry"].is_object() {
+            return Err("the old engine session gave no carry".to_owned());
+        }
+        let carry = serde_json::to_string(&reply["carry"]).map_err(|e| e.to_string())?;
+        let start = wd::resume_request(session, &address, port, client.as_deref(), &carry, url);
+        let reply = engine_op(view, &start, 0, 0)?;
+        if let Some(message) = reply["error"].as_str() {
+            return Err(message.to_owned());
+        }
+        if reply["carried"] != Value::Bool(true) {
+            return Err("the new engine session did not take the carry".to_owned());
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => eprintln!("{}", json!({"bubblepopWebDriver":{"followed":url}})),
+        Err(error) => {
+            eprintln!("{}", json!({"bubblepopWebDriver":{"stopped":"the endpoint did not follow the navigation","error":error}}));
+            drop(view.webdriver.take());
+        }
     }
 }
 
@@ -1585,6 +1676,24 @@ unsafe extern "C" fn bpk_view_set_tls_roots(name: *const c_char) -> i32 {
             i32::from(set)
         }
         None => -1,
+    }
+}
+
+/// The source commit of the installed build (Info.plist key `FoafnautSourceCommit`), a fact for
+/// the engine's Settings page ("Build: " line, `build_id.rs`). Answers 1, or -1 for a null or
+/// non-UTF-8 value.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_build_commit(value: *const c_char) -> i32 {
+    if value.is_null() {
+        return -1;
+    }
+    // SAFETY: the app passes a NUL-terminated string that lives for the call.
+    match unsafe { CStr::from_ptr(value) }.to_str() {
+        Ok(text) => {
+            build_id::set(text);
+            1
+        }
+        Err(_) => -1,
     }
 }
 
@@ -1935,7 +2044,8 @@ unsafe extern "C" fn bpk_view_webdriver_start(
             local_network_probe(client);
         }
         let mode = if client.is_some() { "network" } else { "loopback" };
-        view.webdriver = Some(WebDriverEndpoint { listener, session, mode, served: 0, refused: 0, navigations: 0 });
+        view.webdriver = Some(WebDriverEndpoint { listener, session, address: address.clone(), port, client: client.clone(),
+            mode, served: 0, refused: 0, navigations: 0 });
         Ok(serde_json::json!({"ok": true, "mode": mode, "address": address, "port": port, "secret": secret}))
     })();
     let value = answer.unwrap_or_else(|e| serde_json::json!({"ok": false, "error": e}));
@@ -1948,7 +2058,13 @@ unsafe extern "C" fn bpk_view_webdriver_start(
 /// answered, or -1 when no endpoint runs.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_webdriver_poll(view: &mut ViewHost, width: u32, height: u32) -> i32 {
-    let Some(endpoint) = view.webdriver.as_ref() else { return -1 };
+    // The script session of the current document (a new one after each navigation).
+    let current = view.runtime.session();
+    let Some(endpoint) = view.webdriver.as_mut() else { return -1 };
+    if let Some(current) = current {
+        endpoint.session = current;
+    }
+    let endpoint = &*endpoint;
     let session = endpoint.session;
     let mut pending = Vec::new();
     while pending.len() < 8 {

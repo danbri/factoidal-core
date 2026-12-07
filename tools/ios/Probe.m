@@ -58,10 +58,10 @@
     // is our browser engine, so we can suspend the rule about needing a touch or click before
     // audio engages." A host that shows other web content leaves this NO.
     view.permitAudioWithoutActivation = YES;
-    // The bundled page is inline text with no URL of its own. The engine has no URL form for
-    // content bundled in an app, so the page keeps about:blank; with the browser chrome, that URL
-    // loads the bundled page again (history, reload).
-    view.documentURL = @"about:blank";
+    // The bundled page is declared by name; the engine gives its address, foafnaut://app/first
+    // (issue 1473). With the browser chrome, that address loads the bundled page again (history,
+    // reload), and the address field does not take the focus at start.
+    view.bundledPageName = @"first";
     // The engine-drawn browser chrome (issue 1473, step 1): on unless -BubblePopBrowser 0, which
     // keeps the plain ident page for comparison runs.
     NSNumber *browser = [NSUserDefaults.standardUserDefaults objectForKey:@"BubblePopBrowser"];

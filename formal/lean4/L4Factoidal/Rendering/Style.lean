@@ -219,6 +219,11 @@ structure Computed where
   fontFamily : String := "serif"
   lineHeight : Float := 19.2
   lineHeightFactor : Option Float := some 1.2
+  /-- `line-height: normal` (inherited; any other `line-height` value clears it). The cascade
+  keeps 1.2 times the font size in `lineHeight`; layout replaces it with the font's line
+  spacing when the font has real metrics (`Layout.FontProfile.normalLineHeight`, issue
+  https://github.com/danbri/factoidal-core/issues/1485). -/
+  lineHeightNormal : Bool := true
   visible : Bool := true
   clipOverflow : Bool := false
   /-- Unlike `overflow: hidden`, `clip` does not make the box a scroll container. -/
@@ -977,6 +982,16 @@ def borderImageInitial : List (String × String) :=
   [("border-image-source","none"),("border-image-slice","100%"),("border-image-width","1"),
    ("border-image-outset","0"),("border-image-repeat","stretch")]
 
+/-- The flow-relative border side shorthands (CSS Logical 1 §4.4) and the sides each sets:
+`border-block-start` sets one side, `border-block` both sides of its axis; [] for any other
+name. -/
+def logicalBorderSides (name : String) : List String :=
+  match name with
+  | "border-block-start" | "border-block-end" | "border-inline-start" | "border-inline-end" => [name]
+  | "border-block" => ["border-block-start", "border-block-end"]
+  | "border-inline" => ["border-inline-start", "border-inline-end"]
+  | _ => []
+
 /-- The declarations of this profile for declarations as written (`SheetReader.Decl`):
 side shorthands as their longhands (`expandSides`), `background` as the colour, the layout
 shorthands (`flex`, `flex-flow`, `gap`, `place-*`) as their longhands, so the cascade
@@ -1007,9 +1022,19 @@ def declarationsOf (ds : List SheetReader.Decl) : List Declaration :=
       (borderImageInitial.map fun (k,v) => (⟨k,v,d.important⟩ : Declaration)) ++ (whole :: acc) else
     if (key == "background-position" || key == "text-wrap" || key == "border-radius") && !CssVars.mentions d.value then
       expandSides key d.value d.important ++ acc else
-    -- a side's border shorthand as that side's width, style and colour (CSS Backgrounds 3 §4.4)
-    if ["border-top", "border-right", "border-bottom", "border-left"].contains key && !CssVars.mentions d.value then
-      match CssValues.expand key d.value with
+    -- a side's border shorthand as that side's width, style and colour (CSS Backgrounds 3 §4.4),
+    -- the flow-relative sides too (CSS Logical 1 §4.4: `border-inline-start` ... as their
+    -- flow-relative longhands, which the cascade maps to a physical side; `border-block` and
+    -- `border-inline` set both sides of the axis). Before 2026-12-07 a flow-relative border
+    -- shorthand was kept whole, mapped to `border-left` after the cascade and never expanded,
+    -- so `.toc > ul {border-inline-start: solid 3px}` (www.w3.org) drew no border.
+    if (["border-top", "border-right", "border-bottom", "border-left"].contains key ||
+        logicalBorderSides key != []) && !CssVars.mentions d.value then
+      let expanded : Option (List (String × String)) :=
+        if logicalBorderSides key == [] then CssValues.expand key d.value
+        else (CssValues.expand "border-top" d.value).map fun ls =>
+          (logicalBorderSides key).flatMap fun side => ls.map fun (n, v) => (side ++ (n.drop 10).toString, v)
+      match expanded with
       | some ls =>
         -- CSS Backgrounds 3 §4.3: with style `none` or `hidden` the side's computed width is 0,
         -- whatever width the shorthand gives (its initial `medium`, 3 px, since border widths
@@ -1045,6 +1070,18 @@ def declarationsOf (ds : List SheetReader.Decl) : List Declaration :=
         match (if CssVars.mentions d.value then none else gridShorthand key d.value) with
         | some longhands => longhands.map (fun (k,v) => (⟨k,v,d.important⟩ : Declaration)) ++ acc
         | none => whole :: acc) []
+
+-- Flow-relative border side shorthands become their flow-relative longhands (issue 1473:
+-- www.w3.org `.toc > ul {border-inline-start: solid 3px #005a9c}` drew no border).
+#guard (declarationsOf [{name := "border-inline-start", value := "solid 3px #005a9c"}]).map (fun d => (d.property, d.value)) ==
+  [("border-inline-start-width", "3px"), ("border-inline-start-style", "solid"), ("border-inline-start-color", "rgb(0, 90, 156)")]
+#guard (declarationsOf [{name := "border-block", value := "solid 2px red"}]).map (·.property) ==
+  ["border-block-start-width", "border-block-start-style", "border-block-start-color",
+   "border-block-end-width", "border-block-end-style", "border-block-end-color"]
+#guard (declarationsOf [{name := "border-block-end", value := "none"}]).map (fun d => (d.property, d.value)) ==
+  [("border-block-end-width", "0"), ("border-block-end-style", "none"), ("border-block-end-color", "currentcolor")]
+#guard (declarationsOf [{name := "border-left", value := "red solid"}]).map (·.property) ==
+  ["border-left-width", "border-left-style", "border-left-color"]
 
 /-- A declaration that is a custom property or mentions `var()`. -/
 def Declaration.usesVars (d : Declaration) : Bool :=
@@ -2244,12 +2281,12 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
     return {s with fontSize := v, lineHeight := s.lineHeightFactor.map (v*·) |>.getD s.lineHeight}
   | "line-height" =>
     if d.value == "0px" then
-      return {s with lineHeight := 0, lineHeightFactor := none}
+      return {s with lineHeight := 0, lineHeightFactor := none, lineHeightNormal := false}
     let factor ← if d.value.endsWith "px" then pure none
       else some <$> (if d.value == "normal" then pure 1.2 else number d.value)
     let v ← match factor with | none => pixels d.value | some n => pure (n*s.fontSize)
     if v < 0 then throw "line-height must be non-negative"
-    return {s with lineHeight := v, lineHeightFactor := factor}
+    return {s with lineHeight := v, lineHeightFactor := factor, lineHeightNormal := d.value == "normal"}
   | "text-wrap-style" =>
     match CssValues.specified d.property d.value with
     | some value => return {s with balanceText := value == "balance"}
@@ -2806,10 +2843,11 @@ def copyProperty (property : String) (source s : Computed) : Option Computed :=
   | "font-weight" => some {s with fontWeight := source.fontWeight}
   | "font-style" => some {s with oblique := source.oblique}
   | "line-height" =>
-    some {s with lineHeightFactor := source.lineHeightFactor,
+    some {s with lineHeightFactor := source.lineHeightFactor, lineHeightNormal := source.lineHeightNormal,
                  lineHeight := lineHeightOf s.fontSize source.lineHeightFactor source.lineHeight}
   | "font" =>
     some {s with fontSize := source.fontSize, fontFamily := source.fontFamily, lineHeightFactor := source.lineHeightFactor,
+                 lineHeightNormal := source.lineHeightNormal,
                  lineHeight := lineHeightOf source.fontSize source.lineHeightFactor source.lineHeight,
                  fontWeight := source.fontWeight, oblique := source.oblique}
   | "visibility" => some {s with visible := source.visible}
@@ -2904,16 +2942,16 @@ private theorem applyWinnerM_make_eq (parent start s : Computed) (d d0 : Declara
   | none => exact applyOrKeepM_make_eq s d d0 hp hv
 
 /-- The ordinary winning-declaration path sets a zero pixel line height and
-clears the inherited unitless factor, preserving the remaining style fields. -/
+clears the inherited unitless factor and `normal`, preserving the remaining style fields. -/
 theorem applyWinner_lineHeight_zeroPx (parent start s : Computed) :
     applyWinner parent start s ⟨"line-height", "0px", false⟩ =
-      {s with lineHeight := 0, lineHeightFactor := none} := by
+      {s with lineHeight := 0, lineHeightFactor := none, lineHeightNormal := false} := by
   have wide : wideSource parent start ⟨"line-height", "0px", false⟩ = none := by
     have spelling : (trim "0px").toLower = "0px" := by cbv
     simp [wideSource, spelling]
   have supported : appliedName "line-height" = true := by simp [appliedName, ownProperties]
   have value : apply s ⟨"line-height", "0px", false⟩ =
-      .ok {s with lineHeight := 0, lineHeightFactor := none} := rfl
+      .ok {s with lineHeight := 0, lineHeightFactor := none, lineHeightNormal := false} := rfl
   simp only [applyWinner, wide, applyOrKeep, supported, if_true, applyOrKeepSlow, value]
 
 #print axioms applyWinner_lineHeight_zeroPx
@@ -4571,7 +4609,7 @@ def computedFrom (dom : Dom) (id : Nat) (matched : List Match) (parent : Compute
     clipOverflow := svgViewport && svgOverflow != "visible", fontSize,
     fontFamily := if html && monospaceTags.contains n.lname then "monospace" else parent.fontFamily,
     lineHeight := parent.lineHeightFactor.map (fontSize*·) |>.getD parent.lineHeight,
-    lineHeightFactor := parent.lineHeightFactor, visible := parent.visible,
+    lineHeightFactor := parent.lineHeightFactor, lineHeightNormal := parent.lineHeightNormal, visible := parent.visible,
     rise := parent.rise, centerBlocks := parent.centerBlocks,
     -- HTML §15.3.6: `sub { vertical-align: sub }`, `sup { vertical-align: super }`
     shift := if html && n.lname == "sup" then 1 else if html && n.lname == "sub" then -1 else 0,

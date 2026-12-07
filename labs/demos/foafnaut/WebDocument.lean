@@ -1597,7 +1597,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let html := Net.TorSetting.withIsolationNote
       (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices encoding runtime
         (match request.field? "tlsRoots" with | some (.string v) => some (WebState.tlsRootsUsed v) | _ => none)
-        (request.field? "boringMode" != some (.bool false)))
+        (request.field? "boringMode" != some (.bool false))
+        (match request.field? "buildCommit" with | some (.string v) => some v | _ => none))
     return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"
@@ -1777,6 +1778,12 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let flag (k : String) : Bool := match request.field? k with | some (.bool b) => b | _ => false
     return some (JSON.Json.object [("focus",.string (WebShell.desktopCommitFocus (str request "url") (flag "newTab")
       (flag "focused") (flag "typed")))]).toString
+  -- The canonical address of a page that the app bundles (`WebRoute.appPageURL`): the host
+  -- declares the name; an error when the name is not allowed (issue 1473).
+  if op == "appPageURL" then
+    return some (match WebRoute.appPageURL (str request "name") with
+      | some url => JSON.Json.object [("url", .string url)]
+      | none => JSON.Json.object [("error", .string "appPageURL: a bundled page name is 1 to 64 characters a-z, 0-9 or -")]).toString
   if let some answer ← WebGraph.op op request then return some answer
   if let some answer ← WebEventLoop.op op request then return some answer
   -- Boundary traces of host shells checked against the host contract (WebHostContract).
@@ -3359,7 +3366,7 @@ render's layout never saw it: content that fades in from `opacity: 0` stayed inv
 page with no animation sends no such field and its key is as before. `partialNote` (`false`:
 no "Partial page" note, `layOutDOMIn`) is the WPT reftest runner's; it was missing from this
 list on 2026-11-22 and the note stayed in its pictures. -/
-def layoutFields : List String := ["commands","resources","images","heldImages","url","syntax","fontData","textScalePercent","graphModel",
+def layoutFields : List String := ["commands","resources","images","heldImages","url","syntax","fontData","textScalePercent","viewportMeta","boringMode","platform","graphModel",
   "visited","media","liberal","scripting","scriptDisposition","scriptNotice","resourceFailures","zoomUnit","imageViewport","webFonts","animated","imported","partialNote"]
 
 /-- The request with only `layoutFields`, in that order. -/
@@ -4253,6 +4260,45 @@ theorem toDevice_sources (l : Laid) (unit width rows : Nat) :
     (l.toDevice unit width rows).dom = l.dom ∧ (l.toDevice unit width rows).rules = l.rules := by
   simp [Laid.toDevice, sceneToDevice, boxToDevice, linkToDevice, Array.map_map, Function.comp_def]
 
+/-! ### The viewport `meta` element (issue 1473): the rules are in `WebScripts`
+(`viewportMetaOn`, `viewportLayoutWidth`), which the script session reads too. -/
+
+open WebScripts (viewportMetaOn viewportLayoutWidth viewportMetaContent)
+
+/-- The request with field `key` set to `value`. -/
+def withField (key : String) (value : JSON.Json) : JSON.Json → JSON.Json
+  | .object fields => .object ((fields.filter (·.1 != key)) ++ [(key, value)])
+  | j => j
+
+/-- The request a layout of `dom` in a window `width` device px wide uses: with
+`viewportMeta: true`, `zoomUnit` is the device px for each CSS px of the page's layout
+width (`viewportLayoutWidth`), and `textScalePercent` keeps its ratio to `zoomUnit`, so
+the reader's text size is unchanged; otherwise the request as it is. -/
+def viewportRequest (request : JSON.Json) (dom : DOM.Dom) (width : Nat) : JSON.Json :=
+  if !viewportMetaOn request || width == 0 then request else
+  let unit := zoomUnit request
+  let deviceCss := max 1 (width * 100 / unit)
+  let layoutWidth := viewportLayoutWidth (viewportMetaContent dom) deviceCss
+  if layoutWidth == deviceCss then request else
+  let unit' := max 1 (width * 100 / layoutWidth)
+  let percent := match request.field? "textScalePercent" with
+    | some (.number n) => n.toNat?.getD unit | _ => unit
+  let percent' := max WebSelection.minPercent (percent * unit' / unit)
+  withField "textScalePercent" (.number (toString percent')) (withField "zoomUnit" (.number (toString unit')) request)
+
+#guard zoomUnit (viewportRequest (.object [("viewportMeta",.bool true),("zoomUnit",.number "300"),("textScalePercent",.number "300")])
+  (DOM.parseHtmlDocument "<p>no meta</p>") 1170) == 119
+#guard zoomUnit (viewportRequest (.object [("viewportMeta",.bool true),("zoomUnit",.number "300")])
+  (DOM.parseHtmlDocument "<meta name=viewport content='width=device-width'><p>x</p>") 1170) == 300
+#guard zoomUnit (viewportRequest (.object [("zoomUnit",.number "300")]) (DOM.parseHtmlDocument "<p>no meta</p>") 1170) == 300
+-- an iOS host with Boring mode on: the same as viewportMeta; with it off, or on a desktop host, as before
+#guard zoomUnit (viewportRequest (.object [("platform",.string "ios"),("boringMode",.bool true),("zoomUnit",.number "300")])
+  (DOM.parseHtmlDocument "<p>no meta</p>") 1170) == 119
+#guard zoomUnit (viewportRequest (.object [("platform",.string "ios"),("boringMode",.bool false),("zoomUnit",.number "300")])
+  (DOM.parseHtmlDocument "<p>no meta</p>") 1170) == 300
+#guard zoomUnit (viewportRequest (.object [("platform",.string "mac"),("boringMode",.bool true),("zoomUnit",.number "300")])
+  (DOM.parseHtmlDocument "<p>no meta</p>") 1170) == 300
+
 private def Laid.withScrollRows (l : Laid) : Laid :=
   let boxes := l.boxes
   {l with scrollRows := Thunk.mk fun _ => WebPrint.contentHeight boxes}
@@ -4272,6 +4318,8 @@ def layOut (h : Holds) (key : LayoutKey) (kept : Kept := {}) : Except String Lai
   let (dom,madeParse) ← prepareDOMIn kept (match graph with | some m => WebGraph.skeleton m | none => key.html) request
   if key.width == 0 || key.height == 0 || key.width > 4096 || key.height > 4096 then throw "unsupported document viewport"
   let rows := max 1 (key.height-key.top)
+  -- The viewport `meta` element of a phone host (`viewportRequest`): the layout width it asks.
+  let request := if graph.isSome then request else viewportRequest request dom key.width
   -- Device pixels: a page is laid out in CSS pixels and drawn at the ratio. The graph page
   -- keeps device pixels: its model is drawn at the size of the window (`graphInput`).
   let unit := if graph.isSome then 100 else zoomUnit request
@@ -4311,10 +4359,27 @@ element inside an `svg`, which has no CSS box, CSSOM View §6); op 18 an SVG ele
 user space, "x y w h" (`WebHit.boundsOf`). -/
 def readAnswer (l : Laid) (node op : Nat) : Option String :=
   let line := fun (xs : List Float) => " ".intercalate (xs.map Rendering.FloatFormat.format)
-  let box := l.boxes.foldl (init := (none : Option WebHit.Bounds)) fun acc b =>
+  let own := l.boxes.foldl (init := (none : Option WebHit.Bounds)) fun acc b =>
     if b.source != node then acc else
     let r : WebHit.Bounds := (b.x,b.y,b.x+b.width,b.y+b.height)
     some ((acc.map (·.union r)).getD r)
+  -- A table row or row group has no box of its own in this layout (the table layout makes
+  -- boxes for the cells): its border box is the union of the boxes of its subtree, as a
+  -- browser's row box holds its cells (CSS 2.1 §17.5; issue 1473: Hacker News's `tr` and
+  -- `tbody` read 0x0 against Chromium's row boxes).
+  let box := match own with
+    | some b => some b
+    | none =>
+      let isRow := match l.styles.get with
+        | .ok styles => (styles[node]?.map fun c => [Rendering.CSS.Display.tableRow, .tableRowGroup,
+            .tableHeaderGroup, .tableFooterGroup].contains c.display).getD false
+        | .error _ => false
+      if !isRow then none else
+      let inside : Std.HashSet Nat := (l.dom.treeOrder node false).foldl (fun s n => s.insert n) {}
+      l.boxes.foldl (init := (none : Option WebHit.Bounds)) fun acc b =>
+        if !inside.contains b.source then acc else
+        let r : WebHit.Bounds := (b.x,b.y,b.x+b.width,b.y+b.height)
+        some ((acc.map (WebHit.Bounds.union · r)).getD r)
   match op with
   | 17 =>
     match box with
@@ -4792,6 +4857,9 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
   let sourceDOM := dom
   let dom := withScriptNotice dom request
   let held := heldNamed h ((namedImages request).toOption.getD [])
+  -- `width` and `height` are the page's viewport in CSS px as its scripts see it: with a viewport
+  -- `meta` (`viewportMetaOn`), the script session already made them the layout width
+  -- (`viewportLayoutSize`, `WebScripts.pageViewport`), so they are not mapped again here.
   let laid : Thunk (Except String Laid) := Thunk.mk fun _ => layOutDOM h request none sourceDOM width height held (none,none) kept
   -- what the cascade reads: the flat tree, the rules, the tree scopes, the element state
   let inputs : Thunk (Except String (DOM.Dom × List Rendering.CSS.Rule × Option Rendering.CSS.TreeScope × Rendering.CSS.ElementState × Float)) :=
@@ -5979,6 +6047,24 @@ def chromeAddressFont {M : Type → Type} [Monad M] (shell : Option WebShell.She
     return {h.addressFont with shaped := some (text,w)}
   | none => return h.addressFont
 
+/-- The page's viewport in a window `width` by `height` (backing pixels) whose chrome is `top`
+high, as (x, y, width, height): below the chrome, the whole width, at least one row high. -/
+def pageViewportIn (top width height : Nat) : Nat × Nat × Nat × Nat :=
+  (0, top, width, max 1 (height - top))
+
+/-- Says: when the chrome is lower than the window, the page's viewport starts where the chrome
+ends and reaches the bottom of the window. Does not say: where the chrome is drawn (that is
+`chromeScene`), or how a folded chrome moves. -/
+theorem pageViewportIn_below (top width height : Nat) (h : top < height) :
+    (pageViewportIn top width height).2.1 = top ∧
+      (pageViewportIn top width height).2.1 + (pageViewportIn top width height).2.2.2 = height := by
+  refine ⟨rfl, ?_⟩
+  show top + max 1 (height - top) = height
+  omega
+
+#guard pageViewportIn 120 1170 2400 == (0, 120, 1170, 2280)
+#guard pageViewportIn 300 800 200 == (0, 300, 800, 1)
+
 /-- A document request, with `laidOut` as the layout of a render. `run` passes the
 kept layout (`Engine.frame`); `runUncached` passes `layOut`, so that tests compare the two. With
 `bytes`, a render answer names its storage floats and tile words as sections
@@ -6066,12 +6152,21 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   if str request "op" == "cpuInfo" then
     return ((JSON.Json.object [("engine",.string "cpu"),("pixels",.string "rgba8"),
       ("ops",.array ([.string "render",.string "chromeLayer"]))]).toString,#[])
+  -- With the window `height`, also `pageViewport`: where the page's viewport is in the window
+  -- (`pageViewportIn`). A host places the page and maps a touch with it, not with its own
+  -- arithmetic on `full` (issue 1473).
   if str request "op" == "shellInfo" then
     let shell := WebShell.Shell.ofJson ((request.field? "shell").getD .null)
     let w := natField request "width"
     let number := fun (n : Nat) => JSON.Json.number (toString n)
-    return ((JSON.Json.object [("collapse",.bool true),("ops",.array [.string "chromeLayer"]),
-      ("full",number (WebShell.fullHeight shell w)),("strip",number (bandTop shell w))]).toString,#[])
+    let full := WebShell.fullHeight shell w
+    let viewport := match request.field? "height" with
+      | some (.number h) =>
+        let (x, y, vw, vh) := pageViewportIn full w (h.toNat?.getD 0)
+        [("pageViewport", JSON.Json.object [("x", number x), ("y", number y), ("width", number vw), ("height", number vh)])]
+      | _ => []
+    return ((JSON.Json.object ([("collapse",.bool true),("ops",.array [.string "chromeLayer"]),
+      ("full",number full),("strip",number (bandTop shell w))] ++ viewport)).toString,#[])
   -- A press in the address field at `x` (backing pixels, the window `width` wide; issue 1473):
   -- the caret goes to the character nearest to it, by the shaped advances when the address
   -- needs them (`WebShell.addressIndexAt`). `extend` (Shift) keeps the anchor.
@@ -6955,4 +7050,9 @@ def imageLoadBin (e : Engine) (bytes : ByteArray) (key sha256 : String) : Engine
 def pickKept (e : Engine) (regions : String) (width height : UInt32) (x y : Float) : Engine × String :=
   let (links,answer) := pickIn e.links regions width height x y
   ({e with links},answer)
+
+-- A bundled app page has its own address, so the page gets the focus when it commits (the
+-- address field took it while the page was `about:blank`; issue 1473).
+#guard (WebRoute.appPageURL "first").map (WebShell.desktopCommitFocus · false false false) == some "page"
+#guard WebShell.desktopCommitFocus "about:blank" false false false == "address"
 end WebDocument

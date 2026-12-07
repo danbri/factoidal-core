@@ -76,7 +76,9 @@ argument for `start`:
   endpoint (`WebDriver.Gate.start`: off unless `dangerouslyEnable`, which only the test
   runner's `--dangerously-enable-webdriver-endpoint` sends; loopback, or with
   `dangerouslyEnableNetwork` and `client` the network mode: a private IPv4 address and one
-  client); answers its `secret`. `webdriver` (`method`, `path`, `host`, `origin`, `body`,
+  client); answers its `secret`. With `carry` (what `webdriverCarry` answered in the engine
+  session that this one replaces at a navigation) and `url`, the same checks run and the
+  secret, lock count and WebDriver session stay (`WebDriver.Carry.resume`). `webdriver` (`method`, `path`, `host`, `origin`, `body`,
   `peer`): one request of its
   listener, answered `{status, body}` (`WebDriver.Protocol.handle`: the gate first).
 - `message` (`data`: JSON text, `origin`): a message of the embedder to the page, as a
@@ -389,7 +391,7 @@ def frameEntropyOf (id : Nat) (parent b : ByteArray) : Nat → ByteArray :=
   fun el => if parent.isEmpty || b.isEmpty then ByteArray.empty
     else b ++ ("frame:" ++ toString id ++ ":" ++ toString el).toUTF8
 
-def actions : List String := ["info", "load", "start", "click", "pointer", "key", "nativeKey", "actions", "message", "webdriverStart", "webdriver", "computed", "resize", "advance", "presentation", "settle", "turn", "close",
+def actions : List String := ["info", "load", "start", "click", "pointer", "key", "nativeKey", "actions", "message", "webdriverStart", "webdriverCarry", "webdriver", "computed", "resize", "advance", "presentation", "settle", "turn", "close",
   "aotModule", "resume", "host", "frame", "fetched", "net", "syncAnswer", "cookies", "gpuRead"]
 
 /-- The actions that name a session the engine holds (`session` in the request). -/
@@ -780,6 +782,105 @@ def pointerInit (request : JSON.Json) : String :=
 
 def boolField (request : JSON.Json) (k : String) : Bool := request.field? k == some (.bool true)
 
+/-! ### The viewport `meta` element (issue 1473)
+
+A mobile browser lays a page out at the width that the page's `<meta name="viewport">`
+asks for and scales the result to the screen: Mobile Safari (WebKit
+`Source/WebCore/page/ViewportConfiguration.cpp`, `webpageParameters`: width 980 when the page
+has no viewport `meta`) and Chrome on Android (the same 980 default). `width=device-width` is
+the screen width in CSS px; `width=N` is N; with no width, `initial-scale=s` gives the screen
+width divided by s. `viewportMetaOn` decides whether a request uses it: the request field
+`viewportMeta: true` (the layout differential's captures), or an iOS host (`platform: "ios"`)
+with Boring mode on (`boringMode: true`, the saved setting, which the host passes as a fact:
+Mobile Safari does this). Without it the page is laid out at the window width, as before;
+desktop hosts send no `platform: "ios"`. -/
+
+/-- Whether a layout request lays the page out at its viewport `meta` width. -/
+def viewportMetaOn (request : JSON.Json) : Bool :=
+  request.field? "viewportMeta" == some (.bool true) ||
+    (request.field? "platform" == some (.string "ios") && request.field? "boringMode" == some (.bool true))
+
+#guard viewportMetaOn (.object [("viewportMeta",.bool true)])
+#guard viewportMetaOn (.object [("platform",.string "ios"),("boringMode",.bool true)])
+#guard !viewportMetaOn (.object [("platform",.string "ios"),("boringMode",.bool false)])
+#guard !viewportMetaOn (.object [("platform",.string "ios")])
+#guard !viewportMetaOn (.object [("platform",.string "mac"),("boringMode",.bool true)])
+#guard !viewportMetaOn (.object [])
+
+/-- The `content` of the last `<meta name="viewport">` of the document (WebKit takes the
+last one); none when there is none. -/
+def viewportMetaContent (dom : DOM.Dom) : Option String := Id.run do
+  let mut found : Option String := none
+  for id in dom.treeOrder 0 do
+    let n := dom.get id
+    if DOM.Dom.isHtmlElement n "meta" && (Rendering.CSS.attrValue n "name").trimAscii.toString.toLower == "viewport" then
+      found := some (Rendering.CSS.attrValue n "content")
+  return found
+
+/-- The pairs of a viewport `content`: separated by `,` or `;`, `key=value`, keys and values
+ASCII-lowercased and trimmed. -/
+def viewportPairs (content : String) : List (String × String) :=
+  ((content.replace ";" ",").splitOn ",").filterMap fun part =>
+    match part.splitOn "=" with
+    | [k, v] => some (k.trimAscii.toString.toLower, v.trimAscii.toString.toLower)
+    | _ => none
+
+/-- A non-negative decimal in thousandths ("1.25" is 1250); none when it is not one. -/
+def thousandths (s : String) : Option Nat :=
+  match s.splitOn "." with
+  | [w] => w.toNat?.map (· * 1000)
+  | [w, f] =>
+    let w := if w.isEmpty then some 0 else w.toNat?
+    let f3 := (f.take 3).toString
+    let f := if f3.isEmpty then some 0 else f3.toNat?.map (· * 10 ^ (3 - f3.length))
+    match w, f with
+    | some a, some b => some (a * 1000 + b)
+    | _, _ => none
+  | _ => none
+
+/-- WebKit's layout width for a page with no viewport `meta` (`webpageParameters`). -/
+def defaultLayoutWidth : Nat := 980
+
+/-- The layout width in CSS px of a page whose viewport `content` is `content`, on a screen
+`deviceCss` CSS px wide. -/
+def viewportLayoutWidth (content : Option String) (deviceCss : Nat) : Nat :=
+  match content with
+  | none => defaultLayoutWidth
+  | some c =>
+    let ps := viewportPairs c
+    match ps.lookup "width" with
+    | some "device-width" => deviceCss
+    | some v =>
+      match (v.takeWhile Char.isDigit).toString.toNat? with
+      | some w => min 10000 (max 1 w)
+      | none => deviceCss
+    | none =>
+      match (ps.lookup "initial-scale").bind thousandths with
+      | some s => if s == 0 then deviceCss else min 10000 (max 1 (deviceCss * 1000 / s))
+      | none => deviceCss
+
+#guard viewportLayoutWidth none 390 == 980
+#guard viewportLayoutWidth (some "width=device-width, initial-scale=1") 390 == 390
+#guard viewportLayoutWidth (some "width=1120") 390 == 1120
+#guard viewportLayoutWidth (some "initial-scale=1.0") 390 == 390
+#guard viewportLayoutWidth (some "initial-scale=0.5") 390 == 780
+#guard viewportLayoutWidth (some " WIDTH = Device-Width ; user-scalable=no") 412 == 412
+#guard thousandths "1.25" == some 1250 && thousandths ".5" == some 500 && thousandths "x" == none
+
+/-- The page viewport in CSS px that page scripts see (`innerWidth`, `innerHeight`,
+`document.documentElement.clientWidth`, `matchMedia` widths), for a window `width` by `height`
+CSS px: with `viewportMetaOn`, the layout width of the page's viewport `meta`
+(`viewportLayoutWidth`) and the height in the same ratio, as Mobile Safari's layout viewport;
+else the window. -/
+def viewportLayoutSize (layout : JSON.Json) (content : Option String) (width height : Nat) : Nat × Nat :=
+  if !viewportMetaOn layout || width == 0 then (width, height) else
+  let w := viewportLayoutWidth content width
+  (w, height * w / width)
+
+#guard viewportLayoutSize (.object [("viewportMeta",.bool true)]) none 390 700 == (980, 1758)
+#guard viewportLayoutSize (.object [("viewportMeta",.bool true)]) (some "width=device-width") 390 700 == (390, 700)
+#guard viewportLayoutSize (.object []) none 390 700 == (390, 700)
+
 /-- The page's viewport in CSS pixels: the window's `width`, and its `height` less the
 full chrome of `shell` (the rows that a render lays the page out in,
 `WebDocument.layoutTop`), in device pixels, over the screen's device pixels for each CSS
@@ -793,6 +894,26 @@ def viewport (request : JSON.Json) : Option (Nat × Nat) := do
   let unit := match natField request "zoomUnit" with | some u => if u == 0 then 100 else u | none => 100
   if unit == 100 then return (w, max 1 (h - top))
   return (max 1 (w*100/unit), max 1 ((h - top)*100/unit))
+
+/-- The page's viewport as its scripts see it (`innerWidth`, `innerHeight`, the root's
+`clientWidth`, `matchMedia` widths): `viewport`, then, when the session's `layout` lays the
+page out at its viewport `meta` width (`viewportMetaOn`), that layout width
+(`viewportLayoutSize`), so that scripts and the frames agree (issue 1473). -/
+def pageViewport (layout request : JSON.Json) (dom : DOM.Dom) : Option (Nat × Nat) :=
+  (viewport request).map fun (w, h) => viewportLayoutSize layout (viewportMetaContent dom) w h
+
+#guard pageViewport (.object [("platform",.string "ios"),("boringMode",.bool true)])
+  (.object [("width",.number "1170"),("height",.number "2100"),("zoomUnit",.number "300")])
+  (DOM.parseHtmlDocument "<p>no meta</p>") == some (980, 1758)
+#guard pageViewport (.object [("platform",.string "ios"),("boringMode",.bool true)])
+  (.object [("width",.number "1170"),("height",.number "2100"),("zoomUnit",.number "300")])
+  (DOM.parseHtmlDocument "<meta name=viewport content='width=1120'><p>x</p>") == some (1120, 2010)
+#guard pageViewport (.object [("platform",.string "ios"),("boringMode",.bool true)])
+  (.object [("width",.number "1170"),("height",.number "2100"),("zoomUnit",.number "300")])
+  (DOM.parseHtmlDocument "<meta name=viewport content='width=device-width'><p>x</p>") == some (390, 700)
+#guard pageViewport (.object [("platform",.string "mac"),("boringMode",.bool true)])
+  (.object [("width",.number "1170"),("height",.number "2100"),("zoomUnit",.number "300")])
+  (DOM.parseHtmlDocument "<p>no meta</p>") == some (390, 700)
 
 def pointerKind : String → Option Page.PointerKind
   | "down" => some .down | "move" => some .move | "up" => some .up | "cancel" => some .cancel | _ => none
@@ -1710,7 +1831,7 @@ def startLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (h
         return ({ held with leanBase := some base, pendingSync := some ("start", html, request), startEntropy := some ent, moduleMemo := memo, startParsed := parsed }, netSyncAnswer id w)
       let mods := match loaded with | .ok m => m | .error _ => {}
       let lim := { lim with syncAnswers := held.syncCache.extract mods.used held.syncCache.size }
-      let (vw, vh) := (viewport request).getD (800, 600)
+      let (vw, vh) := (pageViewport (layoutOf request) request dom).getD (800, 600)
       let reads : Page.Reads := { measure := measure ((request.field? "layout").getD (.object [])), width := vw, height := vh, canvasEnv := canvas }
       -- BubblePopJS steps, not QuickJS instructions: its own rate (`LeanJS.stepsPerMs`)
       let rate := max 1 ((natField request "instructionsPerMs").getD LeanJS.stepsPerMs)
@@ -1955,7 +2076,9 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
       (e.advance a (e.loop a).clock).1
   | "resize" =>
     match viewport request with
-    | some (w, h) => run fun s => let s := e.resize s w h; (e.advance s (e.loop s).clock).1
+    | some (w, h) => run fun s =>
+      let (w, h) := viewportLayoutSize held.layoutRequest (viewportMetaContent s.page.host.dom.dom) w h
+      let s := e.resize s w h; (e.advance s (e.loop s).clock).1
     | none => keep "scriptSession: resize needs width and height"
   | "presentation" =>
     let ms := (natField request "ms").getD 0
@@ -2092,10 +2215,31 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
     match WebDriver.Gate.start launch, natField request "port" with
     | .ok secret, some port =>
       let browser : WebDriver.Protocol.Browser := { platform := (match str request "platform" with | "" => "linux" | p => p) }
-      return ({ held with webdriver := some (WebDriver.Gate.configOf launch secret port, {}, browser, {}, {}) },
-        .ok (JSON.Json.object [("secret", .string secret)]).toString)
+      -- `carry`: the state that `webdriverCarry` gave in the engine session that this one
+      -- replaces at a navigation (the iOS view host; `WebDriver.Carry`). The start checks above
+      -- ran as for a first start; the secret, the lock count and the WebDriver session stay, and
+      -- `url` (the committed document) is a new document.
+      match request.field? "carry" with
+      | none =>
+        return ({ held with webdriver := some (WebDriver.Gate.configOf launch secret port, {}, browser, {}, {}) },
+          .ok (JSON.Json.object [("secret", .string secret)]).toString)
+      | some c =>
+        match WebDriver.Carry.decode c with
+        | none => return (held, .error "scriptSession: webdriverStart: the carried state is not valid")
+        | some carry =>
+          let (cfg, srv, window, doc) := WebDriver.Carry.resume carry launch port (str request "url")
+          return ({ held with webdriver := some (cfg, srv, browser, window, doc) },
+            .ok (JSON.Json.object [("secret", .string cfg.secret), ("carried", .bool true)]).toString)
     | .ok _, none => return (held, .error "scriptSession: webdriverStart needs a port")
     | .error r, _ => return (held, .error s!"scriptSession: the WebDriver endpoint is refused ({repr r})")
+  | "webdriverCarry" =>
+    -- The endpoint's state, for the engine session that replaces this one at a navigation
+    -- (`WebDriver.Carry`); the host gives it back unchanged with the new session's
+    -- `webdriverStart`. It holds the secret, which the host already has from the first start.
+    match held.webdriver with
+    | none => return (held, .error "scriptSession: no WebDriver endpoint")
+    | some (cfg, srv, _, window, doc) =>
+      return (held, .ok (JSON.Json.object [("carry", WebDriver.Carry.toJson (WebDriver.Carry.ofState cfg srv window doc))]).toString)
   | "webdriver" =>
     -- one request of the endpoint's listener: the gate, then the protocol (`Protocol.handle`)
     match held.webdriver with
@@ -2171,7 +2315,7 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
       match made with
       | .error e => return (held, .error s!"scriptSession: {e}")
       | .ok (scripts, missing, dom) =>
-        let (vw, vh) := (viewport request).getD (800, 600)
+        let (vw, vh) := (pageViewport (layoutOf request) request dom).getD (800, 600)
         let reads : Page.Reads := { measure := measure ((request.field? "layout").getD (.object [])), width := vw, height := vh, canvasEnv := canvas }
         let rate := max 1 ((natField request "instructionsPerMs").getD 100000)
         let prog := PageAot.startProg aot dom url scripts (audioLimits held request { commands, logs, gpuPage := held.nextSession, gpuReplay := request.field? "gpuReplay" == some (.bool true), entropy := ← entropy held.nextSession, encoding := str request "encoding", network := request.field? "network" == some (.bool true), hostCors := request.field? "hostCors" == some (.bool true), tor := request.field? "tor" == some (.bool true), pageAddress := str request "pageAddress" }) #[] missing
@@ -2187,7 +2331,7 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
       let started ← WebWasm.timed fun _ => show Except String Page.Session from do
         let dom ← parse html url (str request "syntax")
         let (scripts, missing, _) ← scriptSources dom request
-        let (vw, vh) := (viewport request).getD (800, 600)
+        let (vw, vh) := (pageViewport (layoutOf request) request dom).getD (800, 600)
         let reads : Page.Reads := { measure := measure ((request.field? "layout").getD (.object [])), width := vw, height := vh, canvasEnv := canvas }
         let rate := max 1 ((natField request "instructionsPerMs").getD 100000)
         let hostLoads := request.field? "navigations" == some (.bool true)
@@ -2253,6 +2397,7 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
       | "resize" =>
         match viewport request with
         | some (w, h) => run fun s => do
+            let (w, h) := viewportLayoutSize held.layoutRequest (viewportMetaContent s.host.dom.dom) w h
             let s ← s.resizeP w h
             return (← s.advanceP s.loop.clock).1
         | none => return ({ held with session := some (id, s, marks) }, .error "scriptSession: resize needs width and height")

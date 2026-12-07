@@ -1360,3 +1360,38 @@ private def imageFills (nodes : List Rendering.Node) : Nat :=
   -- The same through the field of a window (WebShell.addressIndexAt, op shellPlace): a press
   -- far to the right puts the caret at the end.
   check ((s.placeAt font 1200 100000).cursor == n) "a press past the text goes to the end"
+
+/-! ### `line-height: normal` from the font's metrics (issue 1485)
+
+https://github.com/danbri/factoidal-core/issues/1485: Chromium and WebKit make `normal` the
+font's ascent, descent and line gap (`hhea`), each rounded to whole pixels
+(`Layout.FontProfile.normalLineHeight`): Noto Sans 1069, 293, 0 at 1000 units, so 13.333 px text
+has 14 + 4 + 0 = 18 px lines and 16 px text 17 + 5 + 0 = 22; Liberation Serif (1825, 443, 87 at
+2048) at 16 px 14 + 3 + 1 = 18. Until 2026-12-07 the engine gave 1.2 em (16 and 19.2 px). A
+number or a length is kept. -/
+
+private def lineBoxHeight (f : Rendering.SfntProfile.Font) (html : String) : IO Float := do
+  let noSVG : Rendering.Layout.Embedding := fun _ _ _ _ => throw "no SVG"
+  let profile ← IO.ofExcept (Rendering.SfntProfile.profile #[f] {})
+  let dom := DOM.parseHtmlDocument html
+  let some id := dom.getElementById 0 "t" | throw (IO.userError "issue 1485: no #t")
+  let (_, boxes) ← IO.ofExcept (Rendering.Layout.render dom (← IO.ofExcept (Rendering.CSS.parse "")) profile noSVG 400 300)
+  let some b := boxes.find? (·.source == id) | throw (IO.userError "issue 1485: no box")
+  return b.height
+
+#eval show IO Unit from do
+  let sans ← readFontFile "noto-sans/NotoSans-Regular.ttf"
+  let serif ← readFontFile "liberation-serif/LiberationSerif-Regular.ttf"
+  let expect := fun (got want : Float) (what : String) => do
+    unless (got-want).abs < 0.01 do
+      throw (IO.userError s!"issue 1485: {what} is {got} px, not {want}")
+  let p := fun (style : String) => s!"<p id=t style='margin:0;{style}'>x</p>"
+  expect (← lineBoxHeight sans (p "font-size:13.333px")) 18 "Noto Sans 13.333 px"
+  expect (← lineBoxHeight sans (p "font-size:16px")) 22 "Noto Sans 16 px"
+  expect (← lineBoxHeight sans "<p id=t style='margin:0;font-size:16px'>x<br>y</p>") 44 "two lines of Noto Sans 16 px"
+  expect (← lineBoxHeight serif (p "font-size:16px")) 18 "Liberation Serif 16 px"
+  -- `normal` set again under a number; a number and a length are kept.
+  expect (← lineBoxHeight sans ("<div style='line-height:2'>" ++ p "font-size:16px;line-height:normal" ++ "</div>")) 22 "normal under line-height 2"
+  expect (← lineBoxHeight sans ("<div style='line-height:2'>" ++ p "font-size:16px" ++ "</div>")) 32 "inherited line-height 2"
+  expect (← lineBoxHeight sans (p "font-size:16px;line-height:1.2")) 19.2 "line-height 1.2"
+  expect (← lineBoxHeight sans (p "font-size:16px;line-height:20px")) 20 "line-height 20px"

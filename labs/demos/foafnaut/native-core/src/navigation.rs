@@ -76,6 +76,23 @@ pub enum PreparedPage {
     Source(String),
 }
 
+/// The page's viewport in the window, in backing pixels (`shellInfo` `pageViewport`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageViewport {
+    pub origin: [u32; 2],
+    pub size: [u32; 2],
+}
+
+impl PageViewport {
+    pub fn of_answer(value: &Value) -> Option<Self> {
+        let field = |name: &str| value[name].as_u64().and_then(|n| u32::try_from(n).ok());
+        Some(Self {
+            origin: [field("x")?, field("y")?],
+            size: [field("width")?, field("height")?],
+        })
+    }
+}
+
 pub struct Destination<G> {
     pub url: String,
     pub page: Option<String>,
@@ -345,16 +362,21 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
     }
 
     pub fn page_size(&self, page: &mut impl EngineQuery, size: [u32; 2]) -> Result<[u32; 2]> {
+        Ok(self.page_viewport(page, size)?.size)
+    }
+
+    /// Where the page's viewport is in a window of `size` (`shellInfo` `pageViewport`: the
+    /// engine decides it, below the chrome). With no chrome, the whole window.
+    pub fn page_viewport(&self, page: &mut impl EngineQuery, size: [u32; 2]) -> Result<PageViewport> {
         let Some(shell) = self.shell() else {
-            return Ok(size);
+            return Ok(PageViewport { origin: [0, 0], size });
         };
         let answer = page.call(
             "",
-            &json!({"op":"shellInfo","shell":shell,"width":size[0]}),
+            &json!({"op":"shellInfo","shell":shell,"width":size[0],"height":size[1]}),
             [1, 1],
         )?;
-        let top = answer["full"].as_u64().ok_or("missing chrome height")?;
-        Ok([size[0], size[1].saturating_sub(u32::try_from(top)?).max(1)])
+        PageViewport::of_answer(&answer["pageViewport"]).ok_or_else(|| "missing pageViewport".into())
     }
 
     pub fn link_frame(&self) -> u64 {

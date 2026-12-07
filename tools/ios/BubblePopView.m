@@ -34,6 +34,7 @@ extern int32_t bpk_view_render(ViewHost *, void *, const char *, const char *, u
                                double, uint8_t *);
 extern char *bpk_view_query(ViewHost *, const char *, const char *, uint32_t, uint32_t);
 // Startup, resize and touch answers are Rust strings. Presentation and query answers belong to Lean.
+extern int32_t bpk_view_set_bundled_name(ViewHost *, const char *);
 extern char *bpk_view_document_start(ViewHost *, const char *, const char *, uint32_t, uint32_t,
                                      uint32_t, uint32_t, uint8_t);
 extern uint8_t bpk_view_needs_runtime_resize(ViewHost *, uint32_t, uint32_t, uint32_t);
@@ -59,6 +60,7 @@ extern uint32_t bpk_view_poll_navigation(ViewHost *);
 // "2A with B also implemented"): "platform" (Apple SecTrust, the default) or "webpki" (the
 // Mozilla roots in the app). Answers 1, 0 after the first TLS load (no change), -1 unknown name.
 extern int32_t bpk_view_set_tls_roots(const char *);
+extern int32_t bpk_view_set_build_commit(const char *);
 // Long press, tabs (issue 1473; owner, 2026-12-07). bpk_view_context_menu answers the link under
 // the press and the engine's menu {"href","handled","items":[label...]}; bpk_view_context_choose
 // answers {"bits","copy"}. bpk_view_tabs answers {"tabs":[title...],"active"}; bpk_view_tab_control
@@ -662,6 +664,7 @@ static void prepareAudio(void) {
             bpk_view_set_frame_latency(_host, (uint32_t)_frameLatencyRequested);
         [self readLayers];
         [self readTlsRoots];
+        [self readBuildCommit];
         [self readAnimationScale];
         [self readDisplayHz];
         [self readFrameTime];
@@ -720,6 +723,20 @@ static void prepareAudio(void) {
     NSString *line = jsonString(@{@"bubblepopShaderTest": _shaderTest, @"applied": @(state == 1),
         @"reason": [NSString stringWithUTF8String:note] ?: @""});
     fprintf(stderr, "%s\n", line ? line.UTF8String : "{\"bubblepopShaderTest\":\"unencodable\"}");
+}
+
+/// Gives the host the source commit of this build (Info.plist key FoafnautSourceCommit, written
+/// by tools/ios/build_device_lib.py step_app) for the "Build:" line of Settings. A missing key or
+/// an unexpanded "$(...)" value gives nothing, and Settings shows "Build: unknown".
+- (void)readBuildCommit {
+    NSString *commit = [NSBundle.mainBundle objectForInfoDictionaryKey:@"FoafnautSourceCommit"];
+    if (![commit isKindOfClass:NSString.class] || !commit.length || [commit hasPrefix:@"$("]) {
+        fprintf(stderr, "{\"bubblepopBuild\":{\"commit\":\"unknown\"}}\n");
+        return;
+    }
+    bpk_view_set_build_commit(commit.UTF8String);
+    fprintf(stderr, "{\"bubblepopBuild\":{\"commit\":\"%s\"}}\n", commit.UTF8String);
+    fflush(stderr);
 }
 
 /// Reads kTlsRootsKey and gives it to the view host before any network load.
@@ -1893,6 +1910,8 @@ static void printLine(NSDictionary *fields) {
 
 - (void)startDocumentWidth:(uint32_t)width height:(uint32_t)height zoomUnit:(uint32_t)zoomUnit {
     _started = YES;
+    if (self.bundledPageName && self.documentURL.length == 0)
+        bpk_view_set_bundled_name(_host, self.bundledPageName.UTF8String);
     NSDictionary *start = takeJSONReply(bpk_view_document_start(_host, _document.UTF8String,
         self.documentURL.UTF8String, width, height, zoomUnit, kBubblePopStepsPerMs,
         self.permitAudioWithoutActivation), bpk_view_runtime_free);

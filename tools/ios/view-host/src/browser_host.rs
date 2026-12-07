@@ -13,7 +13,8 @@ use std::cell::RefCell;
 use bubblepop_native_core::context_menu::{Action, Menu};
 use bubblepop_native_core::input::Event;
 use bubblepop_native_core::navigation::{
-    self as shared, Clipboard, CommandKey, FileGrant, Host, LinkAction, NavigationEnd, TabIntent,
+    self as shared, Clipboard, CommandKey, FileGrant, Host, LinkAction, NavigationEnd, PageViewport,
+    TabIntent,
 };
 use bubblepop_native_core::query::EngineQuery;
 use serde_json::{Value, json};
@@ -184,7 +185,7 @@ pub(super) struct BrowserView {
     bundled_url: String,
     bundled_source: String,
     clipboard: MemoryClipboard,
-    page_size: Option<([u32; 2], Value, [u32; 2])>,
+    page_size: Option<([u32; 2], Value, PageViewport)>,
     /// Content movement of one-finger pans and flings not yet sent (`wheelMotion`: device
     /// pixels, positive when the content moves down, as the desktop trackpad sends it).
     wheel: i64,
@@ -369,10 +370,14 @@ impl BrowserView {
     /// The engine's Settings page with the saved values (`desktopSettingsPage`).
     fn settings_source(&mut self, page: &mut impl EngineQuery) -> Result<String> {
         let read = self.profile.borrow_mut().transact(page, json!({"action":"desktopSettingsRead"}))?;
-        let request = json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":true,
+        let mut request = json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":true,
             "theme":read["shell"]["theme"],"search":read["search"],"scripts":read["scripts"],
             "permitAudio":read["permitAudio"],"encoding":read["encoding"],"locale":"",
             "storageRootForm":IosHost::STORAGE_ROOT_FORM,"tlsRoots":read["tlsRoots"]});
+        // The build's source commit, a fact from the app (`build_id.rs`); absent when none was given.
+        if let Some(commit) = crate::build_id::get() {
+            request["buildCommit"] = json!(commit);
+        }
         let reply = page.call("", &request, [1, 1])?;
         Ok(reply["source"].as_str().ok_or("missing Settings source")?.to_owned())
     }
@@ -425,8 +430,9 @@ impl BrowserView {
         self.browser.address_focused()
     }
 
-    /// The page viewport below the chrome (`shellInfo`), for the window size `size`.
-    pub fn page_size(&mut self, page: &mut impl EngineQuery, size: [u32; 2]) -> Result<[u32; 2]> {
+    /// The page viewport in the window of `size`: origin and size, as the engine gives them
+    /// (`shellInfo` `pageViewport`; issue 1473).
+    pub fn page_viewport(&mut self, page: &mut impl EngineQuery, size: [u32; 2]) -> Result<PageViewport> {
         let shell = self.browser.shell().unwrap_or(Value::Null);
         if let Some((known, known_shell, answer)) = &self.page_size
             && *known == size
@@ -434,7 +440,7 @@ impl BrowserView {
         {
             return Ok(*answer);
         }
-        let answer = self.browser.page_size(page, size)?;
+        let answer = self.browser.page_viewport(page, size)?;
         self.page_size = Some((size, shell, answer));
         Ok(answer)
     }
@@ -453,6 +459,9 @@ impl BrowserView {
         let zoom = request["zoomUnit"].as_u64().and_then(|unit| u32::try_from(unit).ok())
             .unwrap_or_else(|| (scale * 100.0).round().clamp(100.0, 1000.0) as u32);
         request["textScalePercent"] = json!(self.text_scale(page, zoom)?);
+        // Facts for the engine's layout decisions (the viewport `meta` width in Boring mode:
+        // `WebScripts.viewportMetaOn`); the host decides nothing from them.
+        crate::document_runtime::layout_facts(request, self.browser.boring_mode);
         if let Some(shell) = self.browser.shell() {
             request["shell"] = shell;
             request["nativeScroll"] = json!(true);
@@ -820,6 +829,8 @@ impl BrowserView {
                 let reply = session.call("", &request, [1, 1])?;
                 Ok((url, source(reply)?))
             }
+            // A page that the app bundles (`appPageURL`): only the one that the app declared.
+            Some("app") if url == self.bundled_url => Ok((url, self.bundled_source.clone())),
             Some("settings") => Ok((url, self.settings_source(session)?)),
             Some(page @ ("bookmarks" | "history")) => {
                 // The engine's profile page; an address-bar `:bookmark` edits the page shown now.
@@ -910,7 +921,11 @@ mod tests {
                     let ended = request["targetUs"].as_u64().unwrap_or(0) >= 2_000_000;
                     json!({"fling":request["fling"],"motion":-30,"ended":ended,"remaining":900})
                 }
-                "shellInfo" => json!({"full":CHROME}),
+                "shellInfo" => {
+                    let (width, height) = (request["width"].as_u64().unwrap_or(0), request["height"].as_u64().unwrap_or(0));
+                    json!({"full":CHROME,"pageViewport":{"x":0,"y":CHROME,"width":width,
+                        "height":height.saturating_sub(CHROME).max(1)}})
+                }
                 "shellEdit" => {
                     self.field = request["text"].as_str().unwrap_or("").to_owned();
                     json!({"address":self.field})
@@ -1089,16 +1104,21 @@ mod tests {
         assert_eq!(request["shell"]["scale"], 3);
         // The desktop host's text zoom: the zoom unit (device pixels of text per CSS pixel).
         assert_eq!(request["textScalePercent"], 300);
+        // The facts of the engine's viewport decision; no decision of the host.
+        assert_eq!(request["platform"], "ios");
+        assert_eq!(request["boringMode"], true);
+        assert!(request.get("viewportMeta").is_none());
         assert!(request.get("wheelMotion").is_none());
         // The animation scale rule draws some frames at scale 2: the chrome follows.
         let mut request = json!({"url":"about:blank","zoomUnit":200});
         view.frame_fields(&mut page, &mut request, 2.0)?;
         assert_eq!(request["shell"]["scale"], 2);
         assert_eq!(request["textScalePercent"], 200);
-        assert_eq!(view.page_size(&mut page, [1206, 2334])?, [1206, 2334 - 120]);
+        assert_eq!(view.page_viewport(&mut page, [1206, 2334])?.size, [1206, 2334 - 120]);
         // The second call at the same size and shell uses the known answer.
         let before = log.borrow().len();
-        assert_eq!(view.page_size(&mut page, [1206, 2334])?, [1206, 2214]);
+        assert_eq!(view.page_viewport(&mut page, [1206, 2334])?.size, [1206, 2214]);
+        assert_eq!(view.page_viewport(&mut page, [1206, 2334])?.origin, [0, 120]);
         assert_eq!(log.borrow().len(), before);
         view.frame_done(5, Some(40), [1206, 2334], true);
         assert_eq!(view.browser.link_frame(), 5);
@@ -1376,6 +1396,22 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn a_bundled_app_page_loads_only_under_its_declared_address() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let mut page = Fake::new(0, &log);
+        let mut view = BrowserView::open(&mut page, "foafnaut://app/first", "<p>Bundled</p>", 3)?;
+        let app = |url: &str| Destination { page: Some("app".to_owned()), ..web_destination(url) };
+        let never = |_: &mut Fake, _: &Destination| -> Result<(String, String)> { Err("no network".into()) };
+        let done = view.navigate(&mut page, || Ok(Fake::new(1, &log)), app("foafnaut://app/first"), never)?;
+        assert!(matches!(done, Navigated::Loaded { ref url, ref source, .. }
+            if url == "foafnaut://app/first" && source == "<p>Bundled</p>"));
+        let other = view.navigate(&mut page, || Ok(Fake::new(2, &log)), app("foafnaut://app/other"), never)?;
+        assert!(matches!(other, Navigated::Failed(_)));
+        assert_eq!(view.committed(), "foafnaut://app/first");
+        Ok(())
+    }
+
     fn web_destination(url: &str) -> Destination {
         Destination {
             url: url.to_owned(),
@@ -1503,6 +1539,18 @@ mod tests {
             .map(|(_, r)| r.clone()).collect();
         assert_eq!(asked[0]["storageRootForm"], true);
         assert_eq!(asked[0]["tlsRoots"], "webpki");
+        // The build commit is a fact from the app: absent until it is set, then passed as given.
+        let _guard = crate::build_id::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::build_id::set("");
+        let none = view.settings_source(&mut session)?;
+        assert_eq!(none, "<p>Settings webpki</p>");
+        crate::build_id::set("0123456789abcdef-dirty");
+        view.settings_source(&mut session)?;
+        let asked_now: Vec<Value> = log.borrow().iter().filter(|(_, r)| r["op"] == "desktopSettingsPage")
+            .map(|(_, r)| r.clone()).collect();
+        assert!(asked_now[1].get("buildCommit").is_none());
+        assert_eq!(asked_now[2]["buildCommit"], "0123456789abcdef-dirty");
+        crate::build_id::set("");
         let mut input = Input::default();
         view.apply_preference(&mut session, json!({"action":"search","argument":"duckduckgo","refreshSettings":true}), &mut input)?;
         assert_eq!(input.reload.map(|(url, _)| url).as_deref(), Some("foafnaut://settings"));

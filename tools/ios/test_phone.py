@@ -436,9 +436,9 @@ def test_print_modes(root):
            os.path.join(host, "tools/ios/view-host/Cargo.toml"), devwork, os.path.join(work, "cargo-target"), bd),
         "%s %s" % (os.path.join(REPO_ROOT, "tools/ios/signing/prepare-inputs.sh"), os.path.join(devwork, "inputs")),
         "xcodebuild -project %s -scheme BubblePopView -configuration Release -destination generic/platform=iOS "
-        "-derivedDataPath %s -allowProvisioningUpdates BUBBLEPOP_INPUTS=%s build"
+        "-derivedDataPath %s -allowProvisioningUpdates BUBBLEPOP_INPUTS=%s FOAFNAUT_SOURCE_COMMIT=%s build"
         % (os.path.join(REPO_ROOT, "tools/ios/signing/BubblePopView.xcodeproj"), os.path.join(devwork, "derived"),
-           os.path.join(devwork, "inputs")),
+           os.path.join(devwork, "inputs"), sha),
     ]
     missing = [w for w in exp if w not in lines]
     check("app --print-commands: build-device.sh inputs app, prepare-inputs.sh, xcodebuild",

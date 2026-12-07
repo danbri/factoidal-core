@@ -64,7 +64,26 @@ argument after a slash (`foafnaut://sparql/q=...`, `foafnaut://wasm/NAME.wasm#ex
 The graph page is `graphURL`: the graph app draws it. -/
 def builtinPages : List (String × Bool) :=
   [("bookmarks",false),("history",false),("settings",false),("wasm",true),("sparql",true),("console",true),("about",false),
-   ("search",true),("accessibility",false),("start",false),("newtab",false)]
+   ("search",true),("accessibility",false),("start",false),("newtab",false),("app",true)]
+
+/-- A page name that an app may declare for a page it bundles: 1 to 64 characters, each a
+lower-case ASCII letter, a digit or `-`. -/
+def appNameOk (name : String) : Bool :=
+  0 < name.length && name.length ≤ 64 && name.all fun c => ('a' ≤ c && c ≤ 'z') || c.isDigit || c == '-'
+
+/-- The canonical address of a page that an app bundles: the host declares the page's name and
+gives its bytes; the address is `foafnaut://app/NAME` (owner, 2026-12-06: "A, but lets use
+foafnaut://"). Before this the bundled page had `about:blank`, so the address field took the
+focus at start and history showed `about:blank`
+(https://github.com/danbri/factoidal-core/issues/1473). The host loads this address only for a
+page that it declared; any other `foafnaut://app/...` address is not loaded. -/
+def appPageURL (name : String) : Option String :=
+  if appNameOk name then some (pageAddress ("app/" ++ name)) else none
+
+#guard appPageURL "first" == some "foafnaut://app/first"
+#guard appPageURL "ident-2" == some "foafnaut://app/ident-2"
+#guard appPageURL "" == none && appPageURL "First" == none && appPageURL "a/b" == none &&
+  appPageURL "x y" == none && appPageURL (String.ofList (List.replicate 65 'a')) == none
 
 /-- The FOAF graph is a page of the browser, drawn by the graph app (issue 1268). -/
 def graphURL : String := "foafnaut://graph"
@@ -1051,7 +1070,7 @@ theorem builtin_resolves (site : Site) (base : String) :
     ∀ p ∈ builtinPages, route site base (pageAddress p.1) = .page p.1 (pageURL site p.1) := by
   intro p hp
   simp only [builtinPages, List.mem_cons, List.not_mem_nil, or_false] at hp
-  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
     simp only [route, analyze_canonical, decide, foafnautRoute]
   · rw [show builtin ((trimEnd "bookmarks".toList).filter (!isTabOrNewline ·)) = .page "bookmarks" none by decide]; rfl
   · rw [show builtin ((trimEnd "history".toList).filter (!isTabOrNewline ·)) = .page "history" none by decide]; rfl
@@ -1064,6 +1083,12 @@ theorem builtin_resolves (site : Site) (base : String) :
   · rw [show builtin ((trimEnd "accessibility".toList).filter (!isTabOrNewline ·)) = .page "accessibility" none by decide]; rfl
   · rw [show builtin ((trimEnd "start".toList).filter (!isTabOrNewline ·)) = .page "start" none by decide]; rfl
   · rw [show builtin ((trimEnd "newtab".toList).filter (!isTabOrNewline ·)) = .page "newtab" none by decide]; rfl
+  · rw [show builtin ((trimEnd "app".toList).filter (!isTabOrNewline ·)) = .page "app" none by decide]; rfl
+
+-- A bundled app page routes to the page `app` at its canonical address (reload, history), from
+-- any page; the host loads it only when it declared that name (`appPageURL`).
+#guard route {} "" "foafnaut://app/first" == .page "app" "foafnaut://app/first"
+#guard route {} "https://example.org/" "foafnaut://app/first" == .page "app" "foafnaut://app/first"
 
 /-- `foafnaut://graph` runs the graph app. -/
 theorem graph_resolves (site : Site) (base : String) : route site base graphURL = .graph := by
