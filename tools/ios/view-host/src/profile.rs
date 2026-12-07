@@ -58,20 +58,6 @@ pub(crate) fn pod_token() -> Option<String> {
     POD_TOKEN.lock().ok().and_then(|slot| slot.clone())
 }
 
-/// The host's last fact about the pod for the Settings state line: "" not tried, "reachable", or
-/// the reason a request to it failed.
-static POD_STATE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-
-pub(crate) fn set_pod_state(state: &str) {
-    if let Ok(mut slot) = POD_STATE.lock() {
-        state.clone_into(&mut slot);
-    }
-}
-
-pub(crate) fn pod_state() -> String {
-    POD_STATE.lock().map(|slot| slot.clone()).unwrap_or_default()
-}
-
 /// One profile for all tabs: the file, or a snapshot in memory when the app gave no directory.
 pub(crate) struct Profile {
     directory: Option<PathBuf>,

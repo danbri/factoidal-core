@@ -459,7 +459,8 @@ impl BrowserView {
             "permitAudio":read["permitAudio"],"encoding":read["encoding"],"locale":"",
             "storageRootForm":IosHost::STORAGE_ROOT_FORM,"tlsRoots":read["tlsRoots"],
             "remotePod":read["remotePod"],"podToken":crate::profile::pod_token().is_some(),
-            "podState":crate::profile::pod_state(),"podInUse":POD_TRANSPORT});
+            // No pod state yet: the host makes no request to the pod (issue 1500).
+            "podState":"","podInUse":POD_TRANSPORT});
         // The build's source commit, a fact from the app (`build_id.rs`); absent when none was given.
         if let Some(commit) = crate::build_id::get() {
             request["buildCommit"] = json!(commit);
