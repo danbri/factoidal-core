@@ -627,7 +627,10 @@ impl BrowserView {
         // Facts for the engine's layout decisions (the viewport `meta` width in Boring mode:
         // `WebScripts.viewportMetaOn`); the host decides nothing from them.
         crate::document_runtime::layout_facts(request, self.browser.boring_mode);
-        if let Some(shell) = self.browser.shell() {
+        if let Some(mut shell) = self.browser.shell() {
+            // The same facts for the chrome (the progress bar's colour: `WebShell.progressColor`).
+            shell["platform"] = request["platform"].clone();
+            shell["boringMode"] = request["boringMode"].clone();
             request["shell"] = shell;
             request["nativeScroll"] = json!(true);
             if self.wheel != 0 {
@@ -1418,6 +1421,9 @@ mod tests {
         assert_eq!(request["nativeScroll"], true);
         assert_eq!(request["shell"]["address"], "about:blank");
         assert_eq!(request["shell"]["scale"], 3);
+        // The chrome's progress bar follows the platform with Boring mode on.
+        assert_eq!(request["shell"]["platform"], "ios");
+        assert_eq!(request["shell"]["boringMode"], true);
         // The desktop host's text zoom: the zoom unit (device pixels of text per CSS pixel).
         assert_eq!(request["textScalePercent"], 300);
         // The facts of the engine's viewport decision; no decision of the host.
