@@ -1,7 +1,7 @@
 import L4Factoidal.JSON.Value
 import L4Factoidal.Rendering.FontPolicy
 
-/-! # System fonts (https://github.com/danbri/factoidal-core/issues/1233)
+/-! # System fonts (https://github.com/danbri/factoidal/issues/1233)
 
 Owner, 2026-12-07, verbatim: "Could we also find a way to use system fonts and not just those
 we bundle?"
@@ -34,7 +34,11 @@ from the system (Helvetica Neue, Times, Menlo).
 
 A system face goes through the same reader, table settings and limits as any other font
 (`FontPolicy.decide`); `FontPolicy.systemFormat` refuses the formats that the reader can not
-use (sbix-only, variable CFF2). Its source gives it no trust. -/
+use (sbix-only, variable CFF2). Its source gives it no trust.
+
+Open items, refused or approximated today, with expected failures in `WebSystemFontsTests`:
+https://github.com/danbri/factoidal-core/issues/1482 (sbix glyphs, variable font instances other
+than the default, a page that names an installed family, coverage from the host). -/
 namespace WebSystemFonts
 open L4Factoidal
 

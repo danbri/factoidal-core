@@ -359,7 +359,7 @@ def decide (p : Policy) (font : FontIdentity) (dir : Array TableRecord) : Decisi
 A system font set holds formats that the bundled set does not: Apple Color Emoji keeps its
 glyphs as `sbix` bitmaps, and SF Pro and other system faces are variable (`fvar`, `gvar`,
 `HVAR`). `systemFormat` decides which of these the reader can use safely, with a reason for
-each refusal (https://github.com/danbri/factoidal-core/issues/1233). -/
+each refusal (https://github.com/danbri/factoidal/issues/1233). -/
 
 /-- What the reader does with a font whose table directory is `dir`, when it comes from the
 system font set: `.ok note` (the font is used; `note` names what is not used, empty when
@@ -378,10 +378,10 @@ def systemFormat (dir : Array TableRecord) : Except String String := do
   let outlines := has "glyf" || has "CFF " || has "CFF2"
   if !outlines then
     if has "sbix" then
-      throw "font.format.sbix: the glyphs are sbix bitmaps, which have no implementation (https://github.com/danbri/factoidal-core/issues/1233); emoji use the bundled Noto Color Emoji"
+      throw "font.format.sbix: the glyphs are sbix bitmaps, which have no implementation (https://github.com/danbri/factoidal-core/issues/1482); emoji use the bundled Noto Color Emoji"
     throw "font.format.no-outlines: the font has no glyf or CFF outlines"
   if has "fvar" && has "CFF2" && !has "glyf" then
-    throw "font.format.variable-cff2: CFF2 blend operators of a variable font are not run (https://github.com/danbri/factoidal-core/issues/1233)"
+    throw "font.format.variable-cff2: CFF2 blend operators of a variable font are not run (https://github.com/danbri/factoidal-core/issues/1482)"
   let notes := (if has "fvar" then ["variable font: default instance only (gvar, HVAR, MVAR, avar not read)"] else []) ++
     (if has "sbix" then ["sbix bitmaps not read"] else [])
   return "; ".intercalate notes

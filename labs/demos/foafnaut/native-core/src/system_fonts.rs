@@ -1,4 +1,4 @@
-//! The fonts installed on the device (https://github.com/danbri/factoidal-core/issues/1233).
+//! The fonts installed on the device (https://github.com/danbri/factoidal/issues/1233).
 //!
 //! A host lists the installed faces (family, style, weight, an id) and gives the bytes of a face
 //! when the engine names it. The engine decides everything else in Lean

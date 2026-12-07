@@ -440,3 +440,80 @@ the commit messages of 7ef66d094, edddd1dec, b46581d33, 99c157334 and d452c675a
 keep the wrong number. `--features` support made 92 more tests applicable (4,785 to
 4,877; not applicable 1,433 to 1,341): most of the 293 tests that stopped counting under
 `--features` still have another option that the runner does not pass.
+
+## 10. System fonts (2026-12-07, branch `wip/1233-system-fonts`)
+
+Owner, 2026-12-07, verbatim: "Could we also find a way to use system fonts and not just those we
+bundle?"
+
+### 10.1 Decision
+
+The engine uses font faces that the device has installed, as well as the pinned OFL set. Every
+choice is made in Lean. A host lists the faces and gives the bytes of a face that the engine
+names. A host decides nothing.
+
+- Setting `font.system` in `FontPolicy.Policy` (`system : Setting`), with `Policy.setSystem`
+  and `Policy.systemFonts`. Default: on in `standard`, off in `safe`. A request can turn it
+  off with `systemFonts: false`; a host gives no inventory when `FOAFNAUT_SYSTEM_FONTS=0`.
+  These defaults are the coordinator's reading of the owner's question, not the owner's words.
+- No trust from the source. A system face goes through the same reader, table settings and
+  limits as any other font (`FontPolicy.decide`, `SfntProfile.Font.read`).
+  `FontPolicy.systemFormat` decides the formats that only system sets have.
+
+### 10.2 Resolution order
+
+For the text of an element:
+
+1. Page fonts (`@font-face`, CSS Fonts 4 section 4), as before (`WebDocument.familyFonts`).
+2. System faces: the generic face (sans-serif first font, serif, monospace) that the family
+   list resolves to (`FontFaceRule.genericOf`), then the held fallback list, in which a system
+   face for a script comes before the bundled fallbacks.
+3. The pinned OFL set: the generic faces that no system face gives, the scripts that no
+   installed family covers, and all emoji.
+
+`WebSystemFonts.plan` chooses. Generic candidates by platform (`genericCandidates`): on macOS
+and iOS Helvetica Neue, Times, Menlo (with their alternatives); on Linux none, so that Latin
+text on Linux stays on the pinned set that CI measures (coordinator's reading). Script
+candidates by platform (`scriptRules`): kana, Han, Hangul, Arabic, Hebrew, Thai, Devanagari,
+Bengali, Tamil; for example Hiragino Sans on Apple and Noto Sans CJK JP or WenQuanYi Zen Hei on
+Linux. A chosen script family replaces the bundled fallbacks of that script. Emoji have no
+rule. In a family, the face that is not italic and has the weight nearest to regular is chosen.
+
+### 10.3 Wire
+
+`bundledFonts` request: `platform` (`linux`, `macos`, `ios`), `weightScale` (`fontconfig`:
+80 is regular; `coretext`: 1000 times the weight trait, 0 is regular) and `systemFaces`
+(`{id, family, style, weight, form, face}`). Answer: `systemFonts`
+(`{id, family, name, mode, reason, after}`) beside `fonts`. The host loads a system face after
+`after` items of `fonts`, so a mode 0 load does not remove it. The host passes `name`, a token
+`system:<form>:<face>:<id>`, as the `sha256` argument of `web_session_font_call_bin`.
+`WebDocument.readHeldFont` reads the token: for `form` `tables` Lean makes the sfnt from the
+table records (`WebSystemFonts.sfntOfTables`: directory, offsets, padding, checksums); for
+`form` `file` it reads the face at its index in a collection.
+
+### 10.4 Hosts and the external code that each path uses
+
+| Platform | Inventory | Bytes | External code |
+|---|---|---|---|
+| Linux desktop | `fc-list` (child process) | the font file (`std::fs`) | fontconfig's `fc-list` program |
+| macOS desktop, iOS view host | CoreText `CTFontCollectionCreateFromAvailableFonts` | `CTFontCopyTable` for each tag, by PostScript name | Apple CoreText and CoreFoundation (system frameworks) |
+
+Code: `labs/demos/foafnaut/native-core/src/system_fonts.rs` (no new crate; the CoreText calls
+are declared in that file), `FontPlan::prepare_with_system` in `native-core/src/fonts.rs`, the
+desktop `prepare_fonts` and `Session::load_system_font`, and the iOS view host's
+`prepare_fonts`. `tools/ios/BubblePopView.m` is not changed: the Rust host calls CoreText.
+
+### 10.5 Formats
+
+- No `glyf`, `CFF ` or `CFF2` outlines (an `sbix`-only face, such as Apple Color Emoji):
+  refused, `font.format.sbix` or `font.format.no-outlines`.
+- `fvar` with `CFF2` and no `glyf`: refused, `font.format.variable-cff2`.
+- `fvar` with `glyf` (SF Pro and other variable system faces): used at the default instance.
+  `glyf` and `hmtx` hold that instance; `gvar`, `HVAR`, `MVAR`, `avar` are not read.
+- `sbix` beside outlines: the outlines are used.
+
+### 10.6 Open items
+
+https://github.com/danbri/factoidal-core/issues/1482 (sbix glyphs, variable font instances,
+named installed families, coverage from the host). Expected failures in
+`labs/demos/foafnaut/WebSystemFontsTests.lean` name it.

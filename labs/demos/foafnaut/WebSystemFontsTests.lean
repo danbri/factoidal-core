@@ -1,7 +1,7 @@
 import WebDocument
 
 /-! System fonts in `bundledFonts` and in the font load
-(https://github.com/danbri/factoidal-core/issues/1233). The `#guard` lines use a fake inventory.
+(https://github.com/danbri/factoidal/issues/1233). The `#guard` lines use a fake inventory.
 The `#eval` reads a CJK font that a Linux system installs, when one is present, loads it under its
 system token and lays Japanese text out with it; with none present it prints SKIP. -/
 
@@ -50,6 +50,19 @@ private def appleAnswer := ask [("platform",.string "ios"),
 -- Emoji stay on the pinned set even when the system has an emoji family.
 #guard families (ask [("platform",.string "ios"),
   ("systemFaces",.array [face "AppleColorEmoji" "Apple Color Emoji"])] "<p>😀</p>") "systemFonts" == []
+
+/-! Expected failures: https://github.com/danbri/factoidal-core/issues/1482 (sbix, variable
+instances, named installed families). Each line holds while the gap is open; when the feature
+lands the line fails and is turned into a real assertion. -/
+-- sbix-only faces (Apple Color Emoji) are refused.
+#guard ((Rendering.FontPolicy.readDirectory ⟨#[0,1,0,0, 0,2, 0,32, 0,1, 0,0,
+    115,98,105,120, 0,0,0,0, 0,0,0,44, 0,0,0,0,
+    104,101,97,100, 0,0,0,0, 0,0,0,44, 0,0,0,0]⟩).toOption.bind
+    (fun dir => (Rendering.FontPolicy.systemFormat dir).toOption)).isNone
+-- A page that names an installed family (`Georgia`) gets the serif face, not that family: no
+-- system choice names Georgia.
+#guard !(families (ask [("platform",.string "macos"), ("systemFaces",.array [face "Georgia" "Georgia",
+  face "Times-Roman" "Times"])] "<p style='font-family:Georgia'>Text</p>") "systemFonts").contains "Georgia"
 
 /-- Installed CJK fonts that Linux distributions place here, in order. -/
 private def cjkCandidates : List (String × String) := [
