@@ -1,0 +1,74 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: mathematical consequence. Says: over a prime modulus, two
+canonical square roots are equal or their sum is the modulus.
+Does not say: the group laws, point count or generator order injection. -/
+theorem g1_order_cert_square_roots (d u v : Nat)
+    (hd : 1 < d)
+    (hp : ∀ t : Nat, t ∣ d → t = 1 ∨ t = d)
+    (hu : u < d) (hv : v < d)
+    (he : (u*u)%d = (v*v)%d) : u = v ∨ u+v = d := by
+  have ordered : ∀ a b : Nat, a < d → b < a →
+      (a*a)%d = (b*b)%d → a+b = d := by
+    intro a b ha hb hm
+    have hle : b ≤ a := by omega
+    have h1 : a*a = (a-b)*a + b*a := by
+      rw [← Nat.add_mul, Nat.sub_add_cancel hle]
+    have h2 : b*a = b*(a-b) + b*b := by
+      rw [← Nat.mul_add, Nat.sub_add_cancel hle]
+    have hf : a*a = (a-b)*(a+b) + b*b := calc
+      _ = (a-b)*a + b*a := h1
+      _ = (a-b)*a + (b*(a-b) + b*b) := by rw [h2]
+      _ = (a-b)*(a+b) + b*b := by rw [Nat.mul_add]; ac_rfl
+    obtain ⟨i, j, hj⟩ := Nat.mod_eq_mod_iff.mp hm
+    rw [hf] at hj
+    have hh : j*d-i*d = (a-b)*(a+b) := by omega
+    have hi : d ∣ i*d := Nat.dvd_mul_left _ _
+    have hjd : d ∣ j*d := Nat.dvd_mul_left _ _
+    have hdiv : d ∣ (a-b)*(a+b) := by
+      simpa only [hh] using Nat.dvd_sub hjd hi
+    have hg : Nat.gcd d (a-b) = 1 := by
+      rcases hp (Nat.gcd d (a-b)) (Nat.gcd_dvd_left d (a-b)) with h | h
+      · exact h
+      · have hv' := Nat.gcd_dvd_right d (a-b)
+        rw [h] at hv'
+        have hh' := Nat.le_of_dvd (by omega : 0 < a-b) hv'
+        omega
+    have hdiv' : d ∣ (a+b)*(a-b) := by
+      simpa only [Nat.mul_comm (a+b) (a-b)] using hdiv
+    have hc := (Nat.dvd_mul_gcd_iff_dvd_mul (k := d) (n := a+b) (m := a-b)).mpr hdiv'
+    have hs : d ∣ a+b := by simpa [hg] using hc
+    obtain ⟨k, hk⟩ := hs
+    by_cases hz : k = 0
+    · simp [hz] at hk
+      omega
+    by_cases ho : k = 1
+    · simpa [ho] using hk
+    have hk2 : 2 ≤ k := by omega
+    have hbig := Nat.mul_le_mul_left d hk2
+    omega
+  by_cases h : u = v
+  · exact Or.inl h
+  rcases Nat.lt_or_gt_of_ne h with hlt | hgt
+  · exact Or.inr (by simpa only [Nat.add_comm v u] using ordered v u hv hlt he.symm)
+  · exact Or.inr (ordered u v hu hgt he)
+
+/-- Kind: mathematical consequence. Says: three pairwise distinct
+canonical y residues cannot share a square at a prime modulus.
+Does not say: the finite curve cardinality or group law. -/
+theorem g1_order_cert_square_three (d u v w : Nat)
+    (hd : 1 < d)
+    (hp : ∀ t : Nat, t ∣ d → t = 1 ∨ t = d)
+    (hu : u < d) (hv : v < d) (hw : w < d)
+    (h1 : (u*u)%d = (v*v)%d)
+    (h2 : (u*u)%d = (w*w)%d) :
+    u = v ∨ u = w ∨ v = w := by
+  rcases g1_order_cert_square_roots d u v hd hp hu hv h1 with h | h
+  · exact Or.inl h
+  rcases g1_order_cert_square_roots d u w hd hp hu hw h2 with h' | h'
+  · exact Or.inr (Or.inl h')
+  · exact Or.inr (Or.inr (by omega))
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_square_roots
+#print axioms EthereumConsensus.BLS.g1_order_cert_square_three
+end EthereumConsensus.BLS
