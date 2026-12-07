@@ -3,24 +3,35 @@ package org.factoidal.foafnaut.android;
 import android.view.Surface;
 
 /** The JNI functions of libfoafnaut.so (tools/android/jni-host/src/lib.rs). Each one calls the
- *  shared view host (tools/ios/view-host) with the arguments of the iOS host. */
+ *  shared view host (tools/ios/view-host): its frame loop (frame_loop.rs, bpk_loop_*) and its
+ *  view functions (bpk_view_*). This class and the activity pass facts and move bytes only. */
 final class BubblePopNative {
     static { System.loadLibrary("foafnaut"); }
 
     private BubblePopNative() {}
 
-    static native long create();
-    static native void destroy(long view);
-    static native int setFontDir(long view, String path);
-    static native int setProfileDir(long view, String path);
-    static native int setLayers(long view, int on);
-    static native int setBundledName(long view, String name);
-    static native String documentStart(long view, String html, String url, int width, int height,
-                                       int zoomUnit, int stepsPerMs, int permitAudio);
-    static native void invalidateSurface(long view);
-    /** 1 presented, 2 same frame, 0 no drawable, negative on an error; plus 16 when something
-     *  animates natively. */
-    static native int render(long view, Surface surface, String html, String request,
-                             int width, int height, double scale);
-    static native String timing(long view);
+    /** The answer bits of tick and of the input functions (frame_loop.rs). */
+    static final int TICK_AGAIN = 1, PRESENTED = 2, SKIPPED = 4, KEYBOARD = 8, HOST_ACTION = 16;
+    /** Touch kinds (BubblePopTouch.h). */
+    static final int TOUCH_DOWN = 2, TOUCH_MOVE = 3, TOUCH_UP = 4, TOUCH_CANCEL = 14;
+    /** Key kinds of bpk_view_input: one typed code point, or a key down with a USB HID usage. */
+    static final int KEY_TEXT = 9, KEY_DOWN = 16;
+    static final int HID_RETURN = 0x28, HID_BACKSPACE = 0x2A, HID_ESCAPE = 0x29,
+            HID_RIGHT = 0x4F, HID_LEFT = 0x50;
+
+    static native int setTlsRoots(String name);
+    static native long create(String html, String url, String bundledName, String fontDir,
+                              String profileDir, String buildCommit, int browser, int permitAudio,
+                              int layers);
+    static native void destroy(long host);
+    static native void setSurface(long host, Surface surface);
+    static native int tick(long host, double now, double target, double widthDp, double heightDp,
+                           double density);
+    static native int touch(long host, int kind, double xDp, double yDp, double seconds);
+    static native int pan(long host, int state, double dyDp, double velocityDpPerMs, double now);
+    static native int key(long host, int kind, int key, int flags);
+    static native int longPress(long host, double xDp, double yDp);
+    static native void device(long host, long memoryAvailable, int memoryWarning, int lowPower,
+                              int thermal, String thermalName, double displayHz);
+    static native String hostAction(long host);
 }

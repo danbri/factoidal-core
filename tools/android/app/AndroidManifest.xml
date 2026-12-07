@@ -1,17 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Foafnaut for Android, stage 2 (https://github.com/danbri/factoidal-core/issues/1495).
+<!-- Foafnaut for Android (https://github.com/danbri/factoidal-core/issues/1495).
      Minimum API 29 is decision D1 of docs/designissues/2026-12-07-foafnaut-android.md.
-     No INTERNET permission yet: the network is stage 3. -->
+     INTERNET: the browser loads pages over Wi-Fi (stage 3). Vulkan 1.1: the wgpu backend. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.factoidal.foafnaut.android"
-    android:versionCode="1"
-    android:versionName="0.1">
+    android:versionCode="2"
+    android:versionName="0.2">
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
-    <application android:label="Foafnaut" android:hasCode="true" android:extractNativeLibs="false">
+    <application android:label="Foafnaut" android:hasCode="true" android:extractNativeLibs="false"
+        android:allowBackup="false">
         <activity android:name=".FoafnautActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|density"
-            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|density|smallestScreenSize|uiMode"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@android:style/Theme.Material.NoActionBar">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

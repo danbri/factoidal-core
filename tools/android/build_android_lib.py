@@ -56,6 +56,17 @@ STEPS_ALL = STEPS_BUILD + ["check", "install", "logcat"]
 LINK_ARGS = ["-Wl,-z,max-page-size=16384", "-Wl,--no-undefined"]
 
 
+def ndk_host_tag(env, system=None):
+    """The NDK's prebuilt directory for this machine. The NDK has two for desktop hosts that
+    build for arm64: `linux-x86_64` and `darwin-x86_64`. The macOS one holds universal binaries
+    (x86_64 and arm64) since NDK r23b, so it runs on Apple Silicon with no Rosetta; its name
+    keeps `x86_64`. `BUBBLEPOP_NDK_HOST` overrides the choice."""
+    if env.get("BUBBLEPOP_NDK_HOST"):
+        return env["BUBBLEPOP_NDK_HOST"]
+    system = system or os.uname().sysname
+    return "darwin-x86_64" if system == "Darwin" else "linux-x86_64"
+
+
 class AndroidCtx(ios.Ctx):
     def __init__(self, args):
         args.sdk = "iphoneos"   # the base class reads it; every value it sets from it is replaced
@@ -84,11 +95,14 @@ class AndroidCtx(ios.Ctx):
             return "$ANDROID_NDK_HOME"
         raise ios.Fail("ANDROID_NDK_HOME is not set (the NDK directory, for example android-ndk-r27c)")
 
+    def ndk_host(self):
+        return ndk_host_tag(self.env)
+
     def ndk_bin(self, name):
-        return "%s/toolchains/llvm/prebuilt/linux-x86_64/bin/%s" % (self.ndk(), name)
+        return "%s/toolchains/llvm/prebuilt/%s/bin/%s" % (self.ndk(), self.ndk_host(), name)
 
     def sdkpath(self):
-        return "%s/toolchains/llvm/prebuilt/linux-x86_64/sysroot" % self.ndk()
+        return "%s/toolchains/llvm/prebuilt/%s/sysroot" % (self.ndk(), self.ndk_host())
 
     def cc(self, plus=False):
         if self.override:
@@ -224,12 +238,59 @@ def step_host(ctx):
                "BUBBLEPOP_ANDROID_LINK_ARGS": " ".join(LINK_ARGS)})
     built = os.path.join(target_dir(ctx), RUST_TARGET, "release", LIB_NAME)
     out = os.path.join(ctx.dirs["apk"], "lib", ABI, LIB_NAME)
+    # The APK gets a stripped library (the dynamic symbols stay: System.loadLibrary and JNI need
+    # them); the unstripped one stays beside the build for symbols of a crash report
+    # (ndk-stack, llvm-symbolizer). The low-end rule of the record: a smaller APK and mapping.
+    keep = os.path.join(ctx.work, "symbols", ABI, LIB_NAME)
+    strip_cmd = [ctx.ndk_bin("llvm-strip"), "--strip-all", "-o", out, keep]
     if ctx.print_only:
-        print(ios.fmt(["cp", built, out]))
+        print(ios.fmt(["cp", built, keep]))
+        print(ios.fmt(strip_cmd))
+        print(ios.fmt([ctx.ndk_bin("llvm-nm"), "-D", "--undefined-only", out]) +
+              "   # every name must be in the NDK system libraries")
         return
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    shutil.copy2(built, out)
-    print("host library: %s (%d bytes)" % (out, os.path.getsize(out)))
+    os.makedirs(os.path.dirname(keep), exist_ok=True)
+    shutil.copy2(built, keep)
+    ios.run_cmd(ctx, strip_cmd)
+    check_undefined(ctx, out)
+    print("host library: %s (%d bytes; unstripped copy for symbols off the device: %s, %d bytes)"
+          % (out, os.path.getsize(out), keep, os.path.getsize(keep)))
+
+
+# The system libraries that the library may take symbols from at load time (the NEEDED list of
+# the link): an undefined symbol must be defined in one of them.
+SYSTEM_LIBS = ("libandroid.so", "liblog.so", "libdl.so", "libm.so", "libc.so")
+
+
+def check_undefined(ctx, lib):
+    """The link has --no-undefined; this is a second check on the file itself: each undefined
+    dynamic symbol must be defined by a system library of the NDK sysroot for the API level."""
+    nm = ctx.ndk_bin("llvm-nm")
+    out = subprocess.run([nm, "-D", "--undefined-only", lib], capture_output=True, text=True)
+    if out.returncode:
+        raise ios.Fail("llvm-nm failed on %s: %s" % (lib, out.stderr.strip()))
+    # Strong undefined symbols only (type U); a weak one (w, v) may stay undefined.
+    wanted = set(line.split()[-1].split("@")[0] for line in out.stdout.splitlines()
+                 if len(line.split()) >= 2 and line.split()[-2] == "U")
+    sysroot_lib = "%s/usr/lib/aarch64-linux-android/%d" % (ctx.sdkpath(), ctx.api)
+    have = set()
+    for name in SYSTEM_LIBS:
+        path = os.path.join(sysroot_lib, name)
+        if not os.path.isfile(path):
+            continue
+        d = subprocess.run([nm, "-D", "--defined-only", path], capture_output=True, text=True)
+        have.update(line.split()[-1].split("@")[0] for line in d.stdout.splitlines() if line.strip())
+    missing = sorted(wanted - have)
+    if missing:
+        raise ios.Fail("%d undefined symbol(s) not in the system libraries, first: %s"
+                       % (len(missing), ", ".join(missing[:5])))
+    print("undefined symbols: %d, all in %s" % (len(wanted), ", ".join(SYSTEM_LIBS)))
+
+
+def build_commit():
+    r = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
 
 
 def step_apk(ctx):
@@ -259,7 +320,8 @@ def step_apk(ctx):
          "--out", final, aligned],
     ]
     if ctx.print_only:
-        print("# assets: %s as FirstPage.html (%s); third_party/fonts as fonts" % (first, chosen))
+        print("# assets: %s as FirstPage.html (%s); third_party/fonts as fonts; build-commit.txt"
+              % (first, chosen))
         for c in cmds:
             print(ios.fmt(c))
         return
@@ -272,6 +334,8 @@ def step_apk(ctx):
     shutil.rmtree(assets, ignore_errors=True)
     os.makedirs(assets)
     shutil.copy2(first, os.path.join(assets, "FirstPage.html"))
+    with open(os.path.join(assets, "build-commit.txt"), "w") as f:
+        f.write(build_commit() + "\n")
     shutil.copytree(os.path.join(REPO, "third_party", "fonts"), os.path.join(assets, "fonts"))
     shutil.rmtree(classes, ignore_errors=True)
     os.makedirs(classes)

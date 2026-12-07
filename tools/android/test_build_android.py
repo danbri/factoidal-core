@@ -107,6 +107,32 @@ def flag_parity():
     return gi, ga
 
 
+def extern_arity(text, pattern):
+    """Function name to parameter count, for each match of `pattern` (which ends at the '(')."""
+    out = {}
+    for m in re.finditer(pattern, text):
+        depth, i, params = 1, m.end(), ""
+        while depth and i < len(text):
+            c = text[i]
+            depth += c == "("
+            depth -= c == ")"
+            if depth:
+                params += c
+            i += 1
+        parts, d, cur = [], 0, ""
+        for c in params:
+            d += c in "(<["
+            d -= c in ")>]"
+            if c == "," and d == 0:
+                parts.append(cur)
+                cur = ""
+            else:
+                cur += c
+        parts.append(cur)
+        out[m.group(1)] = len([p for p in parts if p.strip()])
+    return out
+
+
 def main():
     with tempfile.TemporaryDirectory() as root:
         wr = T.make_tree(root)
@@ -184,6 +210,41 @@ def main():
         check("apk aligns with zipalign -P 16 and signs with apksigner",
               "zipalign -f -P 16 4" in out_h and "apksigner sign" in out_h and "-n .so" in out_h)
 
+        check("host strips the APK copy and keeps the unstripped library for symbols",
+              "llvm-strip --strip-all -o" in out_h and "/symbols/arm64-v8a/libfoafnaut.so" in out_h
+              and "llvm-nm -D --undefined-only" in out_h)
+        check("apk writes the build commit as an asset", "build-commit.txt" in out_h)
+
+        # The macOS NDK directory (darwin-x86_64, universal binaries).
+        A3 = load("android_lib3", os.path.join(HERE, "build_android_lib.py"))
+        check("NDK host directory: darwin-x86_64 on macOS, linux-x86_64 on Linux, override",
+              A3.ndk_host_tag({}, "Darwin") == "darwin-x86_64" and A3.ndk_host_tag({}, "Linux") == "linux-x86_64"
+              and A3.ndk_host_tag({"BUBBLEPOP_NDK_HOST": "x"}, "Darwin") == "x")
+        rc, out_d, err = run(SCRIPT, ["--print-commands", "--web-render-dir", wr, "core", "host"],
+                             dict(env, BUBBLEPOP_NDK_HOST="darwin-x86_64"))
+        check("BUBBLEPOP_NDK_HOST=darwin-x86_64: compiler, sysroot and linker from the macOS NDK directory",
+              rc == 0 and "/ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang " in out_d
+              and "--sysroot /ndk/toolchains/llvm/prebuilt/darwin-x86_64/sysroot" in out_d
+              and "prebuilt/darwin-x86_64/bin/aarch64-linux-android29-clang" in out_d
+              and "prebuilt/linux-x86_64" not in out_d, err)
+
+        # The Mac scripts in print mode (no download, no tool needed).
+        rc, out_s, err = run(os.path.join(HERE, "mac-setup.sh"), ["--print-commands"], {"HOME": "/home/x"})
+        check("mac-setup.sh prints the five installs: command-line tools, platform-tools, one "
+              "build-tools, one platform, NDK r27c", rc == 0 and "commandlinetools-mac-" in out_s
+              and "platform-tools build-tools;35.0.0 platforms;android-35 ndk;27.2.12479018" in out_s
+              and "/home/x/Library/Android/sdk" in out_s, err)
+        check("mac-setup.sh has no sudo, no emulator, no system image, no Android Studio",
+              not re.search(r"\bsudo\b|emulator|system-images|android-studio", out_s))
+        rc, out_s2, err = run(os.path.join(HERE, "mac-setup.sh"), ["--print-commands"],
+                              {"HOME": "/home/x", "ANDROID_HOME": "/opt/sdk"})
+        check("mac-setup.sh installs under ANDROID_HOME when it is set", rc == 0 and "--sdk_root=/opt/sdk" in out_s2)
+        rc, out_b, err = run(os.path.join(HERE, "mac-build.sh"), ["--print-commands", "--web-render-dir", wr],
+                             {"HOME": "/home/x", "BUBBLEPOP_LEAN_PREFIX": "/lean"})
+        check("mac-build.sh prints the build with the macOS NDK, the APK, and adb install -r",
+              rc == 0 and "/home/x/Library/Android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang" in out_b
+              and "apksigner sign" in out_b and "adb install -r" in out_b and "adb devices -l" in out_b, err)
+
         rc, _o, err = run(SCRIPT, ["check"], {k: v for k, v in env.items() if k != "ANDROID_NDK_HOME"})
         check("without ANDROID_NDK_HOME the check step stops with a message (exit 2)",
               rc == 2 and "ANDROID_NDK_HOME" in err, "rc=%d %s" % (rc, err))
@@ -204,6 +265,56 @@ def main():
           called and called <= defined, str(called - defined))
     check("mutation: a renamed view host function is found",
           not ({"bpk_view_render_x"} | called) <= defined)
+
+    # Every extern declaration of the JNI crate has the parameter count of the view host's
+    # definition. A wrong declaration links and fails only at run time: on 2026-12-07 the first
+    # draft declared bpk_view_set_build_commit(view, commit), and the view host takes (commit).
+    host_all = host + open(os.path.join(REPO, "tools", "ios", "view-host", "src", "frame_loop.rs")).read()
+    declared = extern_arity(jni, r"fn ((?:bpk_view|bpk_loop)_\w+)\(")
+    defined_arity = extern_arity(host_all, r"extern \"C\" fn ((?:bpk_view|bpk_loop)_\w+)\(")
+    wrong = sorted(n for n, k in declared.items() if defined_arity.get(n) != k)
+    check("every bpk_view_* and bpk_loop_* declaration of the JNI crate has the view host's "
+          "parameter count (%d)" % len(declared), declared and not wrong,
+          str([(n, declared[n], defined_arity.get(n)) for n in wrong]))
+    bad = jni.replace("fn bpk_view_set_build_commit(commit: *const c_char)",
+                      "fn bpk_view_set_build_commit(view: *mut c_void, commit: *const c_char)")
+    check("mutation: the draft's two-parameter bpk_view_set_build_commit is found",
+          extern_arity(bad, r"fn ((?:bpk_view|bpk_loop)_\w+)\(")["bpk_view_set_build_commit"]
+          != defined_arity["bpk_view_set_build_commit"])
+    check("the JNI crate drives frames through the shared loop (bpk_loop_tick), not bpk_view_render",
+          "bpk_loop_tick(" in jni and "bpk_view_render(" not in jni)
+
+    # The frame loop's request has the fixed fields of the iOS request (BubblePopView.m drawFrame).
+    loop_rs = open(os.path.join(REPO, "tools", "ios", "view-host", "src", "frame_loop.rs")).read()
+    fixed = '"cpu":false,"nativeAnimation":true,"layoutSections":true,'
+    check("the shared loop's render request starts with the iOS fixed fields", fixed in loop_rs.replace("\n", "")
+          .replace(" ", "").replace('json!({', ''))
+    view_m = open(os.path.join(REPO, "tools", "ios", "BubblePopView.m")).read()
+    check("the iOS request has the same fixed fields",
+          '@"cpu": @NO, @"nativeAnimation": @YES, @"layoutSections": @YES' in view_m)
+
+    # The pure policy module compiles alone and its tests pass (no engine, no GPU).
+    policy = os.path.join(REPO, "tools", "ios", "view-host", "src", "frame_policy.rs")
+    with tempfile.TemporaryDirectory() as td:
+        exe = os.path.join(td, "frame_policy_test")
+        r = subprocess.run(["rustc", "--edition", "2024", "--test", "-O", policy, "-o", exe],
+                           capture_output=True, text=True)
+        ok = r.returncode == 0
+        if ok:
+            r = subprocess.run([exe], capture_output=True, text=True)
+            ok = r.returncode == 0 and " 0 failed" in r.stdout
+        tests = re.search(r"(\d+) passed", r.stdout or "")
+        check("frame_policy.rs unit tests pass (%s)" % (tests.group(0) if tests else "?"), ok,
+              (r.stdout or "") + (r.stderr or ""))
+
+    # Expected failure, https://github.com/danbri/factoidal-core/issues/1495 (stage 3): the
+    # Android host still reports the platform fact "ios" to the engine (browser_host.rs
+    # PLATFORM), so Lean applies the iOS conventions. When an Android value decided in Lean
+    # lands, this check fails: turn it into a plain check and close the stage.
+    browser_rs = open(os.path.join(REPO, "tools", "ios", "view-host", "src", "browser_host.rs")).read()
+    android_platform = re.search(r'const PLATFORM: &\'static str = if cfg!\(target_os = "android"\)', browser_rs)
+    check("expected failure (issue 1495): the platform fact on Android is still \"ios\"",
+          android_platform is None)
 
     passed = sum(T.RESULTS)
     print("%d pass, %d fail (out of %d)" % (passed, len(T.RESULTS) - passed, len(T.RESULTS)))

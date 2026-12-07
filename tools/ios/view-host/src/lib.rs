@@ -41,6 +41,8 @@ mod build_id;
 mod profile;
 mod tabs;
 mod surface;
+mod frame_policy;
+mod frame_loop;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
