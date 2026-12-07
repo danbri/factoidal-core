@@ -638,6 +638,11 @@ pub struct Gpu<'window> {
     device: wgpu::Device,
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
+    /// The surface's composite alpha mode: `Opaque` where offered (Metal, desktop Vulkan);
+    /// otherwise `Inherit` or the first mode offered. Android's Vulkan surfaces on Mali offer only
+    /// `Inherit` (moto g06, 2026-12-07: "native surface cannot present opaque frames"); every frame
+    /// is drawn fully opaque, so the result on screen is the same.
+    alpha: wgpu::CompositeAlphaMode,
     config: Option<wgpu::SurfaceConfiguration>,
     pipeline: Option<CompiledPipeline>,
     /// The last plan from Lean and the inputs it was made for. `RenderPlan.request`
@@ -940,8 +945,9 @@ impl<'window> Gpu<'window> {
         .into_iter()
         .find(|format| caps.formats.contains(format))
         .ok_or("native surface has no compatible RGBA8 format")?;
-        if !caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
-            return Err("native surface cannot present opaque frames".into());
+        let alpha = surface_alpha(&caps.alpha_modes).ok_or("native surface offers no alpha mode")?;
+        if alpha != wgpu::CompositeAlphaMode::Opaque {
+            eprintln!("native GPU: surface has no opaque alpha mode; using {alpha:?}");
         }
         let want_timer =
             cfg!(target_os = "ios") || std::env::var_os("FOAFNAUT_NATIVE_GPU_PASS_TIME").is_some();
@@ -962,6 +968,7 @@ impl<'window> Gpu<'window> {
             device,
             queue,
             format,
+            alpha,
             config: None,
             pipeline: None,
             plan: None,
@@ -1232,7 +1239,7 @@ impl<'window> Gpu<'window> {
                 // 1 by default (desktop); the iOS view host sets 2 (`set_frame_latency`,
                 // which gives the cost and the measured gain).
                 desired_maximum_frame_latency: latency,
-                alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+                alpha_mode: self.alpha,
                 view_formats: vec![],
             };
             self.trace("configuring surface");
@@ -2206,5 +2213,29 @@ mod layer_plan_tests {
                 "edit {index} passed"
             );
         }
+    }
+}
+
+/// The composite alpha mode of a surface: `Opaque` first, then `Inherit`, then the first mode
+/// offered. Frames are always drawn fully opaque, so `Inherit` and the premultiplied modes show
+/// the same picture.
+fn surface_alpha(modes: &[wgpu::CompositeAlphaMode]) -> Option<wgpu::CompositeAlphaMode> {
+    [wgpu::CompositeAlphaMode::Opaque, wgpu::CompositeAlphaMode::Inherit]
+        .into_iter()
+        .find(|mode| modes.contains(mode))
+        .or_else(|| modes.first().copied())
+}
+
+#[cfg(test)]
+mod surface_alpha_tests {
+    use super::surface_alpha;
+    use wgpu::CompositeAlphaMode as M;
+
+    #[test]
+    fn opaque_first_then_inherit_then_any() {
+        assert_eq!(surface_alpha(&[M::PreMultiplied, M::Opaque]), Some(M::Opaque));
+        assert_eq!(surface_alpha(&[M::Inherit]), Some(M::Inherit));
+        assert_eq!(surface_alpha(&[M::PostMultiplied]), Some(M::PostMultiplied));
+        assert_eq!(surface_alpha(&[]), None);
     }
 }
