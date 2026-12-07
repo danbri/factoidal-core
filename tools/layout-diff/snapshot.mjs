@@ -47,6 +47,15 @@ await page.waitForTimeout(2000);
 await page.evaluate(() => window.scrollTo(0, 0));
 await page.waitForTimeout(500);
 await Promise.all(pending);
+// Where no public server address was seen (a proxy), the address the name resolves to now, so
+// that replay.ts resolves each name to a public address.
+const {lookup} = await import("node:dns/promises"), addrs = new Map();
+for (const e of entries) {
+  if (e.remote_ip) continue;
+  const host = new URL(e.url).hostname;
+  if (!addrs.has(host)) addrs.set(host, (await lookup(host, {family: 4}).catch(() => null))?.address);
+  if (addrs.get(host)) e.remote_ip = addrs.get(host);
+}
 // The document first, as replay.ts takes the first entry for a URL.
 entries.sort((a, b) => (a.url === url ? -1 : 0) - (b.url === url ? -1 : 0));
 writeFileSync(join(tmp, "manifest.json"), JSON.stringify({url, fetched: new Date().toISOString(), tool: "tools/layout-diff/snapshot.mjs",

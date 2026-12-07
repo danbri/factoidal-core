@@ -547,7 +547,7 @@
    "id": "w3c-home",
    "url": "https://www.w3.org/",
    "snapshot": "w3.org/w3c-home-20261207.zip",
-   "sha256": "3ae5a010daf15eceb2dd9d3bbb54ac8bfa90f4d00b4042f61fb85df7bf59752c",
+   "sha256": "285e6bcb56f7fb57fd6d39dd3b70abfd80f6af8fc820aa1a5f3cb64adc9714ee",
    "note": "snapshot made 2026-12-07 by tools/layout-diff/snapshot.mjs; on danbri/factoidal-builds branch wip/1473-layout-snapshots, not yet on its main",
    "variants": [
     "phone-t100",
@@ -561,7 +561,7 @@
    "id": "w3c-ja-a11y",
    "url": "https://www.w3.org/ja/mission/accessibility/",
    "snapshot": "w3.org/w3c-ja-a11y-20261207.zip",
-   "sha256": "1134364d30abbd2b7fa85dfa9a1f58b5a48eefc4b9790ebcfc05fed5ada348a5",
+   "sha256": "c7b8fff533094e15ef148c12aabd229c0a8060c9b64c4664359d434482d82020",
    "note": "snapshot made 2026-12-07 by tools/layout-diff/snapshot.mjs; on danbri/factoidal-builds branch wip/1473-layout-snapshots, not yet on its main",
    "variants": [
     "phone-t100",
