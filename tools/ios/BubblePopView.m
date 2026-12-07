@@ -885,9 +885,14 @@ static void logRuntimeError(NSString *problem) {
 - (BOOL)browserInput:(uint32_t)kind x:(double)x y:(double)y key:(int32_t)key flags:(uint32_t)flags {
     if (!_host || !self.browserChrome) return NO;
     uint32_t bits = bpk_view_input(_host, kind, x, y, key, flags);
-    if (bits & kBrowserLoading) _navigationLoading = YES;
+    if (bits & kBrowserLoading) {
+        _navigationLoading = YES;
+        fprintf(stderr, "{\"bubblepopNavigation\":\"loading\"}\n");
+    }
     if (bits & kBrowserNavigated) [self takeNavigatedDocument];
-    if (bits & (kBrowserRedraw | kBrowserNavigated)) {
+    // A load in progress must restart the display link: the link polls the navigation thread
+    // (pollNavigation). Without this, an idle view never took the loaded document (issue 1473).
+    if (bits & (kBrowserRedraw | kBrowserNavigated | kBrowserLoading)) {
         _needsRender = YES;
         [self setNeedsLayout];
     }
@@ -2198,6 +2203,8 @@ static double median(double *values, int count) {
 - (void)pollNavigation {
     uint32_t bits = bpk_view_poll_navigation(_host);
     _navigationLoading = (bits & kBrowserLoading) != 0;
+    if (!_navigationLoading)
+        fprintf(stderr, "{\"bubblepopNavigation\":\"end\",\"bits\":%u}\n", bits);
     if (bits & kBrowserNavigated) [self takeNavigatedDocument];
     if (bits & (kBrowserRedraw | kBrowserNavigated)) _needsRender = YES;
 }
