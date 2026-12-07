@@ -79,7 +79,11 @@ theorem g1_order_cert_reduce_double_output (a : Projective) (d : Nat)
     have h : a.z = 0 ∨ a.y = 0 := Or.inl hz
     have h' : a.z%d = 0 ∨ a.y%d = 0 := Or.inl hz'
     simp only [double, residueDouble, residuePoint]
-    simp only [if_pos h] <;> rw [if_pos h']
+    simp only [if_pos h]
+    split
+    · rfl
+    · rename_i hc
+      exact False.elim (hc h')
   · have hz' : a.z%d ≠ 0 := fun h => hz (hzEq.mpr h)
     have hyEq := g1_order_cert_reduce_y a d hd hd1 hz hg
     by_cases hy : a.y = 0
@@ -87,15 +91,21 @@ theorem g1_order_cert_reduce_double_output (a : Projective) (d : Nat)
       have h : a.z = 0 ∨ a.y = 0 := Or.inr hy
       have h' : a.z%d = 0 ∨ a.y%d = 0 := Or.inr hy'
       simp only [double, residueDouble, residuePoint]
-      simp only [if_pos h] <;> rw [if_pos h']
+      simp only [if_pos h]
+      split
+      · rfl
+      · rename_i hc
+        exact False.elim (hc h')
     · have hy' : a.y%d ≠ 0 := fun h => hy (hyEq.mpr h)
       have h : ¬ (a.z = 0 ∨ a.y = 0) := fun h => h.elim hz hy
       have h' : ¬ (a.z%d = 0 ∨ a.y%d = 0) := fun h => h.elim hz' hy'
       simp only [double, residueDouble, residuePoint]
       simp only [if_neg h]
-      rw [if_neg h']
-      simp only [sq, residueMul, residueSub,
-        g1_order_cert_reduce_mul _ _ d hd, g1_order_cert_reduce_sub_exact _ _ d hd hd1]
+      split
+      · rename_i hc
+        exact False.elim (h' hc)
+      · simp only [sq, residueMul, residueSub,
+          g1_order_cert_reduce_mul _ _ d hd, g1_order_cert_reduce_sub_exact _ _ d hd hd1]
 
 /-- Kind: executable refinement. Says: actual guarded mixed addition
 commutes with coordinate reduction, including lift, equal, opposite and
@@ -108,7 +118,11 @@ theorem g1_order_cert_reduce_mixed_output (a : Projective) (q : AffinePoint)
   by_cases hz : a.z = 0
   · have hz' := hzEq.mp hz
     simp only [addMixed, residueMixed, residuePoint]
-    simp only [if_pos hz] <;> rw [if_pos hz']
+    simp only [if_pos hz]
+    split
+    · rfl
+    · rename_i hc
+      exact False.elim (hc hz')
   · have hz' : a.z%d ≠ 0 := fun h => hz (hzEq.mpr h)
     let h := subF (mulF q.x (sq a.z)) a.x
     let t := subF (mulF q.y (mulF (sq a.z) a.z)) a.y
@@ -138,8 +152,16 @@ theorem g1_order_cert_reduce_mixed_output (a : Projective) (q : AffinePoint)
           simpa only [if_pos hh, if_pos ht] using hg
         simp only [addMixed, residueMixed, residuePoint]
         simp only [if_neg hz, if_pos hh, if_pos ht]
-        rw [if_neg hz', if_pos hh', if_pos ht'] <;>
-          exact g1_order_cert_reduce_double_output a d hd hd1 hp hg'
+        split
+        · rename_i hc
+          exact False.elim (hz' hc)
+        · split
+          · split
+            · exact g1_order_cert_reduce_double_output a d hd hd1 hp hg'
+            · rename_i hc
+              exact False.elim (hc ht')
+          · rename_i hc
+            exact False.elim (hc hh')
       · have ht' : ttR ≠ 0 := fun ht' => ht ((hb.2.1 hh).mpr (tEq.trans ht'))
         dsimp only [h] at hh
         dsimp only [t] at ht
@@ -147,15 +169,29 @@ theorem g1_order_cert_reduce_mixed_output (a : Projective) (q : AffinePoint)
         dsimp only [ttR] at ht'
         simp only [addMixed, residueMixed, residuePoint]
         simp only [if_neg hz, if_pos hh, if_neg ht]
-        rw [if_neg hz', if_pos hh', if_neg ht']
+        split
+        · rename_i hc
+          exact False.elim (hz' hc)
+        · split
+          · split
+            · rename_i hc
+              exact False.elim (ht' hc)
+            · rfl
+          · rename_i hc
+            exact False.elim (hc hh')
     · have hh' : hhR ≠ 0 := fun hh' => hh (hb.1.mpr (hEq.trans hh'))
       dsimp only [h] at hh
       dsimp only [hhR] at hh'
       simp only [addMixed, residueMixed, residuePoint]
       simp only [if_neg hz, if_neg hh]
-      rw [if_neg hz', if_neg hh']
-      simp only [sq, residueMul, residueSub,
-        g1_order_cert_reduce_mul _ _ d hd, g1_order_cert_reduce_sub_exact _ _ d hd hd1]
+      split
+      · rename_i hc
+        exact False.elim (hz' hc)
+      · split
+        · rename_i hc
+          exact False.elim (hh' hc)
+        · simp only [sq, residueMul, residueSub,
+            g1_order_cert_reduce_mul _ _ d hd, g1_order_cert_reduce_sub_exact _ _ d hd hd1]
 
 #print axioms EthereumConsensus.BLS.g1_order_cert_reduce_sub_exact
 #print axioms EthereumConsensus.BLS.g1_order_cert_reduce_double_output
