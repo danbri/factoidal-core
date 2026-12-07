@@ -1918,3 +1918,63 @@ isolation/clip/resource fallbacks retain the plain path. The
 source-matched 20-root build, 87 passing browser runtime tests, CPU picture
 comparisons, paired call measurements and platform compiler results. Those
 measurements do not establish a new frame rate or installed browser acceptance.
+
+## 14. Scroll as a composite of fixed rasters (2026-12-07)
+
+Owner, 2026-12-07, verbatim, on the iPhone: "Scrolling is juddery especially when left to ineria
+ie after a rapid touch event or series." Work: https://github.com/danbri/factoidal-core/issues/1473.
+
+Cause, measured (Linux, library of `d89cb3046`, `tools/ios/fixtures/long-text.html`, scale 3,
+402 x 874 points, 8 points a frame, `replay-frame-loop.py --scroll-step 8 --step 16`): every scroll
+frame of a page with no paint target is a plain frame. The layout is kept, but the scene of the
+view is made, culled, tiled and sent again: render median 104.9 ms, maximum 131.8 ms for each frame
+(`status.html`: 86.6 ms while it moves). With `compositeLayers: 1` the frame falls back with
+`no-layers`. So each step of a fling is about 100 ms of engine work on the main thread.
+
+Change (branch `wip/1473-scroll`): with `compositeLayers: 1`, a shell, `nativeScroll: true`, no
+paint target, no marks and no page canvas, the engine answers a composite frame of fixed rasters
+(`WebLayers.fixedFrameOf`, `WebDocument.scrollFixedItems`):
+
+1. The page as tiles of up to 1,024 rows (`WebLayers.tileRowsFor`: inside the layer cap), each the
+   `pageLayer` of its rows (the nodes of the band of a layers answer). Tile `k` is drawn at row
+   `top + k·rows − scroll` with the page area as its scissor. The tiles of the view are drawn; one
+   tile before and one after (only the one in the direction of `wheelMotion` while it moves) are
+   held, and a tile ahead is made only in a frame that makes no other raster.
+2. The thumb of the scroll indicator (`WebShell.scrollThumb`, `scrollThumbNodes`;
+   `scrollIndicator_thumb` states that the plain indicator is these nodes at that place).
+3. The chrome (`chromeLayer`), keyed by the shell without its scroll.
+
+A raster is named by a key of what its scene reads (tile: layout number, width, tile rows, tile;
+chrome: the shell without its scroll, width, mapping, fonts). A frame whose only change is the
+scroll names the same rasters: no scene is made, only the op rows change. Every held raster that no
+key names is released. The layout sections of such a frame (native links: no links in them) are
+kept by the layout number (`fixedLayoutKept`). The rubber band of the iOS conventions
+(`WebHistory.rubberBand`, section 3a of `2026-12-03-foafnaut-ios-browser-foundation.md`) moves
+the tiles by `overscrollShown` rows.
+
+Not changed: a page with a paint target (animations) keeps `frameOf` and the plain path, so it
+scrolls as before and shows no rubber band; selection, find and the splash fall back (`marks`).
+Tiles do not prefetch more than one tile; at 1,024 rows (341 points at scale 3) a fast fling at
+3,000 points a second needs a new tile about every 7 frames at 60 Hz.
+
+Measured (Linux, 4 vCPU shared with three other Lean builds, load about 25; same page and size,
+`replay-frame-loop.py --scroll-step 8 --step 16 --wheel --native-links --composite`, 40 frames;
+library of `d89cb3046` against the library of this branch, commit 5188c2b48):
+
+| | first frame | render p50 | p90 | max | frames above 16 ms (of 39) |
+|---|---|---|---|---|---|
+| before (plain, `no-layers`) | 626 ms | 176.1 ms | 223.2 ms | 313.7 ms | 39 |
+| after (fixed composite) | 809 ms | 1.5 ms | 5.8 ms | 65.2 ms | 2 (new tiles) |
+
+`status.html`: max render 280.6 ms before, 0.3 ms after. The first frame makes 3 tiles and the
+chrome (3,072 rows for a view of 2,557). Textures held: 20.1 MB (4 tiles of 4.9 MB, chrome, thumb).
+
+Picture check (`--composite-check 7`, scroll step 40, 5 frames): the CPU composite of the rasters
+against the CPU plain frame differs by more than 8 levels in 5.2% to 5.4% of pixels, by more than
+16 in 1.9%, by more than 64 in 110 to 135 pixels (0.004%). The differences are text and line edges
+in the chrome and the page alike, also at scroll 0: the CPU reference of a layer raster
+(`NativeSVG.Scene.rgbaLayer`) averages all sample offsets at each pixel, the plain CPU frame
+samples adaptively (doc of `rgbaLayer`). A wrong tile row would give large differences in whole
+rows. Not checked: the GPU picture (Metal) on the phone, and the gate rule of section 11.8 on this
+page (it needs the GPU compare).
+

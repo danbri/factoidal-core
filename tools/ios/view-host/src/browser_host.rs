@@ -180,7 +180,19 @@ pub(super) struct BrowserView {
     text_zoom: Option<(u64, u32)>,
     /// The last `restoreTextZoom` answer: (percent, its unit, the frame's unit) and the zoom.
     text_restored: Option<((u64, u32, u32), u64)>,
+    /// The rubber band (boring mode, UIScrollView): the pull past an edge that the engine gave
+    /// (`overscroll`, rows; positive past the top), whether a finger or a fling moves the page
+    /// (`overscrollElastic`), and the time the finger lifted with a pull (`overscrollMs`). The
+    /// engine decides the pull, the rows shown and the end of the return.
+    pull: i64,
+    elastic: bool,
+    released: Option<std::time::Instant>,
 }
+
+/// The phases of a scroll gesture (`bpk_view_scroll_phase`).
+pub const SCROLL_TOUCHING: u32 = 1;
+pub const SCROLL_FLINGING: u32 = 2;
+pub const SCROLL_ENDED: u32 = 3;
 
 impl BrowserView {
     /// Opens the browser on the bundled document (`url`, `source`) with chrome at `scale`
@@ -196,6 +208,9 @@ impl BrowserView {
             wheel: 0,
             text_zoom: None,
             text_restored: None,
+            pull: 0,
+            elastic: false,
+            released: None,
         })
     }
 
@@ -240,6 +255,14 @@ impl BrowserView {
             request["nativeScroll"] = json!(true);
             if self.wheel != 0 {
                 request["wheelMotion"] = json!(self.wheel.clamp(i64::from(i32::MIN), i64::from(i32::MAX)));
+            }
+            if self.pull != 0 {
+                request["overscroll"] = json!(self.pull);
+            }
+            if let Some(at) = self.released {
+                request["overscrollMs"] = json!(u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX));
+            } else if self.elastic {
+                request["overscrollElastic"] = json!(true);
             }
         }
         Ok(())
@@ -304,6 +327,38 @@ impl BrowserView {
         let target_scroll = (anchor - focus as f64).round().max(0.0) as i64;
         self.wheel = self.wheel.saturating_add(scroll - target_scroll);
         Ok(true)
+    }
+
+    /// A phase of the scroll gesture: a finger on the page or a fling (the pull follows the
+    /// motion), or the end (a pull returns to the edge from now).
+    pub fn scroll_phase(&mut self, phase: u32) {
+        // Any value other than the two moving phases ends the gesture, as SCROLL_ENDED does.
+        let moving = phase == SCROLL_TOUCHING || phase == SCROLL_FLINGING;
+        debug_assert!(moving || phase == SCROLL_ENDED);
+        if moving {
+            self.elastic = true;
+            self.released = None;
+        } else {
+            self.elastic = false;
+            if self.pull != 0 && self.released.is_none() {
+                self.released = Some(std::time::Instant::now());
+            }
+        }
+    }
+
+    /// True while the page is pulled past an edge (frames must go on until the return ends).
+    pub fn pulled(&self) -> bool {
+        self.pull != 0
+    }
+
+    /// After a frame: the engine's pull (`overscroll` of the frame header). 0 ends a return.
+    pub fn overscroll_done(&mut self, pull: Option<i64>) {
+        if let Some(pull) = pull {
+            self.pull = pull;
+            if pull == 0 {
+                self.released = None;
+            }
+        }
     }
 
     /// After a frame: the engine's scroll position (`scrollPosition` of the frame header), and
@@ -731,6 +786,38 @@ mod tests {
         view.frame_fields(&mut page, &mut next, 3.0)?;
         assert!(next.get("wheelMotion").is_none());
         assert_eq!(next["shell"]["scroll"], 120);
+        Ok(())
+    }
+
+    #[test]
+    fn a_pull_past_an_edge_follows_the_engine_and_returns_after_the_lift() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        view.scroll_phase(SCROLL_TOUCHING);
+        view.scroll_by(90);
+        let mut request = json!({"url":"about:blank","zoomUnit":300});
+        view.frame_fields(&mut page, &mut request, 3.0)?;
+        assert_eq!(request["overscrollElastic"], true);
+        assert!(request.get("overscroll").is_none());
+        // The engine kept the page at the top and gave a pull of 90 rows.
+        view.frame_done(6, Some(0), [1206, 2334], true);
+        view.overscroll_done(Some(90));
+        assert!(view.pulled());
+        let mut next = json!({"url":"about:blank","zoomUnit":300});
+        view.frame_fields(&mut page, &mut next, 3.0)?;
+        assert_eq!(next["overscroll"], 90);
+        // The finger lifts: the return is timed; no elastic motion.
+        view.scroll_phase(SCROLL_ENDED);
+        let mut back = json!({"url":"about:blank","zoomUnit":300});
+        view.frame_fields(&mut page, &mut back, 3.0)?;
+        assert!(back["overscrollMs"].is_u64());
+        assert!(back.get("overscrollElastic").is_none());
+        // The engine ends the return with a pull of 0.
+        view.overscroll_done(Some(0));
+        assert!(!view.pulled());
+        let mut last = json!({"url":"about:blank","zoomUnit":300});
+        view.frame_fields(&mut page, &mut last, 3.0)?;
+        assert!(last.get("overscroll").is_none() && last.get("overscrollMs").is_none());
         Ok(())
     }
 

@@ -1,3 +1,5 @@
+-- `rubberReturn` converts to `Float` in each frame of a return: no decimal parse per call.
+import L4Factoidal.Prim.FloatOfNat
 /-! Session history and the key table of the browser. The host keeps the value
 between calls and loads the URL that Lean returns. It makes no history decision. -/
 namespace WebHistory
@@ -322,6 +324,87 @@ theorem wheelScroll_same_direction (scroll limit : Nat) (a b : Int)
   rcases same with ⟨ha, hb⟩ | ⟨ha, hb⟩ <;> omega
 
 #print axioms wheelScroll_same_direction
+
+/-- The rubber band of UIScrollView (boring mode, record section 3a of the iOS foundation record):
+the rows shown for a pull of `pull` rows past an edge of a view of `extent` rows,
+`c · pull · extent / (c · pull + extent)` with `c = 0.55`, rounded down. Apple documents the
+behaviour, not the formula; this is the widely used reconstruction of it. -/
+def rubberBand (pull extent : Nat) : Nat := 55 * pull * extent / (55 * pull + 100 * extent)
+
+/-- Kind: bound. Says: the band shows at most the pull. -/
+theorem rubberBand_le_pull (pull extent : Nat) : rubberBand pull extent ≤ pull := by
+  unfold rubberBand
+  apply Nat.div_le_of_le_mul
+  have h := Nat.mul_le_mul_right (pull * extent) (show 55 ≤ 100 by omega)
+  rw [Nat.add_mul]
+  have e1 : 55 * pull * extent = 55 * (pull * extent) := Nat.mul_assoc _ _ _
+  have e2 : 100 * extent * pull = 100 * (pull * extent) := by
+    rw [Nat.mul_assoc, Nat.mul_comm extent]
+  rw [e1, e2]
+  omega
+
+/-- Kind: bound. Says: the band shows less than the view. -/
+theorem rubberBand_lt_extent (pull extent : Nat) (h : 0 < extent) : rubberBand pull extent < extent := by
+  unfold rubberBand
+  apply Nat.div_lt_of_lt_mul
+  have : 55 * pull * extent < (55 * pull + 100 * extent) * extent := by
+    rw [Nat.add_mul]
+    have : 0 < 100 * extent * extent := by
+      apply Nat.mul_pos <;> omega
+    omega
+  rw [Nat.mul_comm] at this
+  rw [Nat.mul_comm (55 * pull + 100 * extent)] at this
+  simpa [Nat.mul_comm] using this
+
+/-- One wheel or pan step with a pull past an edge (`pull`: rows past the top when positive,
+past the bottom when negative; `pull` is not 0 only at that edge). The page is a line on which
+the position less the pull is where the finger has put it: motion toward the content first takes
+back the pull, the rest scrolls, and with `elastic` (a finger or a fling moves the page) the
+motion past an edge becomes the new pull. Without `elastic` the position is clamped and the pull
+is 0. Answers the position and the new pull. -/
+def wheelScrollElastic (scroll limit : Nat) (pull motion : Int) (elastic : Bool) : Nat × Int :=
+  let v : Int := ((min scroll limit : Nat) : Int) - pull - motion
+  let s := min limit v.toNat
+  (s, if elastic then (s : Int) - v else 0)
+
+/-- Kind: equality. Says: with no pull the position is that of `wheelScroll`. -/
+theorem wheelScrollElastic_zero (scroll limit : Nat) (motion : Int) (elastic : Bool) :
+    (wheelScrollElastic scroll limit 0 motion elastic).1 = wheelScroll scroll limit motion := by
+  simp [wheelScrollElastic, wheelScroll]
+
+#guard wheelScrollElastic 0 1000 0 50 true == (0, 50)
+#guard wheelScrollElastic 0 1000 50 (-80) true == (30, 0)
+#guard wheelScrollElastic 1000 1000 0 (-40) true == (1000, -40)
+#guard wheelScrollElastic 500 1000 0 (-40) true == (540, 0)
+#guard wheelScrollElastic 0 1000 0 50 false == (0, 0)
+#guard rubberBand 0 2000 == 0
+#guard rubberBand 100 2000 == 53
+#guard rubberBand 10000 2000 == 1466
+
+/-- The rows of a pull shown `ms` after the finger lifts (`shown` at the lift): a critically
+damped return to the edge, `shown · (1 + t/τ) · e^(−t/τ)` with τ = 60 ms, and 0 below one row.
+UIScrollView bounces back with a spring; Apple documents no constant, so τ is ours (the band is
+under one row of 100 at 400 ms). -/
+def rubberReturn (shown ms : Nat) : Nat :=
+  let t := Float.ofNat ms / 60
+  let v := (Float.ofNat shown * (1 + t) * Float.exp (-t)).floor
+  if v < 1 then 0 else min shown v.toUInt64.toNat
+
+/-- Kind: bound. Says: the return never shows more than the band at the lift. -/
+theorem rubberReturn_le (shown ms : Nat) : rubberReturn shown ms ≤ shown := by
+  simp only [rubberReturn]
+  split
+  · exact Nat.zero_le _
+  · exact Nat.min_le_left _ _
+
+#guard rubberReturn 100 0 == 100
+#guard rubberReturn 100 400 == 0
+#guard rubberReturn 100 60 == 73
+
+#print axioms rubberBand_le_pull
+#print axioms rubberBand_lt_extent
+#print axioms wheelScrollElastic_zero
+#print axioms rubberReturn_le
 #print axioms wheelScroll_le_limit
 #print axioms wheelScroll_short_page
 

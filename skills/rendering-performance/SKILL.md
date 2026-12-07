@@ -537,6 +537,17 @@ older page file with no sound at load, and their frame rates were read as "with 
     same tick (`compositorValues` against the turn's `animated`); compare pictures only at frames where
     the values are equal, or where nothing moves.
 
+27. A scroll of a page with no animation was a plain frame: the layout was kept, but the scene of the
+    view was made, culled, tiled and sent again for each step of a pan or fling (long text, scale 3:
+    render median 104.9 ms on an idle Linux machine, 175.7 ms under load). Since 2026-12-07 such a page
+    with `compositeLayers: 1` and `nativeScroll` is a composite of fixed rasters (page tiles, the thumb,
+    the chrome) and a scroll step only moves ops: render median 1.5 ms under the same load, one frame
+    of about 60 ms when a new tile is made (section 14 of
+    `docs/designissues/2026-12-03-gpu-compositor-layers.md`). Measure a scroll as the phone sends it:
+    `tools/ios/replay-frame-loop.py --scroll-step 8 --wheel --native-links --composite`. A page with a
+    paint target still scrolls with plain frames (open, same record). A sentinel `Nat` of 2^32 or more
+    (first `fixedView` was 2^62) is parsed from decimal text at each use: the literal gate found it.
+
 ## Not measured or not built yet
 
 GPU time on the phone; heat and energy on the phone; the engine's own phase times in the render reply

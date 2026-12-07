@@ -5184,6 +5184,10 @@ structure Engine where
   /-- The layout sections of the last band (`WebRender.layoutSections`), by the layout's number
   and the band's top (issue 1124, stage B). -/
   layoutKept : Option ((Nat × Nat) × (ByteArray × ByteArray)) := none
+  /-- The layout sections of a scroll composite frame with native links (no links in the
+  sections), by the layout's number: they do not depend on the scroll (record section 14 of the
+  layers record). -/
+  fixedLayoutKept : Option (Nat × (ByteArray × ByteArray)) := none
   /-- The last page layer answers given, whole: `damage.id`, storage bytes, tile bytes
   (`pageForHost`, issue 1124 stage C); at most `pagesSentSlots`. -/
   pagesSent : List (Nat × ByteArray × ByteArray) := []
@@ -5292,6 +5296,15 @@ private def withScrollPosition (scroll : Option Nat) (answer : String × Array B
     let (text,sections) := answer
     if !text.endsWith "}" then answer else
     ((text.dropEnd 1).toString ++ ",\"scrollPosition\":" ++ toString position ++ "}",sections)
+
+/-- The pull past an edge and the rows shown (`overscroll`, `overscrollShown`) when the request
+had a rubber band field. -/
+private def withOverscroll (asked : Bool) (pull shown : Int) (answer : String × Array ByteArray) :
+    String × Array ByteArray :=
+  let (text,sections) := answer
+  if !asked || !text.endsWith "}" then answer else
+  ((text.dropEnd 1).toString ++ ",\"overscroll\":" ++ toString pull ++ ",\"overscrollShown\":" ++
+    toString shown ++ "}",sections)
 
 private def withNativeLinkFrame (token : Nat) (answer : String × Array ByteArray) :
     String × Array ByteArray :=
@@ -5741,10 +5754,10 @@ def compositorTransformMoving (held : WebScripts.Held) (request : JSON.Json) : O
 /-- A composite frame of the GPU compositor layers (stage 1 of
 `docs/designissues/2026-12-03-gpu-compositor-layers.md`, contract section 9): the request fields
 `compositeHave`, `compositeShaders` and `layerLimits`, then `WebLayers.frameOf`. -/
-def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Json)
+def compositeInput (laid : Laid) (request : JSON.Json)
     (values : Std.TreeMap Nat (Rendering.Transform × Option Float)) (marks : Bool) (width height : Nat)
     (transformMoving : List Nat := []) (scene : Option Rendering.Scene := none) (view : Nat := 0) :
-    WebLayers.Outcome × WebLayers.State :=
+    WebLayers.Input :=
   let hostHas := match request.field? "compositeHave" with
     | some (.array xs) => xs.filterMap fun x => match x with
       | .number n => n.toNat?
@@ -5779,7 +5792,62 @@ def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Js
     layerBytes := limit "layerBytes", pageBytes := limit "pageBytes", refusedIds := refusedIds,
     memoryAvailable := limit "memoryAvailableBytes", memoryWarning := flag "memoryWarning",
     lowPowerMode := flag "lowPowerMode", thermalState := (limit "thermalState").getD 0 }
-  WebLayers.frameOf st input
+  input
+
+/-- A composite frame of the GPU compositor layers (`compositeInput`, then `WebLayers.frameOf`). -/
+def compositeLayersFrame (st : WebLayers.State) (laid : Laid) (request : JSON.Json)
+    (values : Std.TreeMap Nat (Rendering.Transform × Option Float)) (marks : Bool) (width height : Nat)
+    (transformMoving : List Nat := []) (scene : Option Rendering.Scene := none) (view : Nat := 0) :
+    WebLayers.Outcome × WebLayers.State :=
+  WebLayers.frameOf st (compositeInput laid request values marks width height transformMoving scene view)
+
+/-- The fixed rasters of a browser page with no paint target that scrolls (record section 14 of
+`docs/designissues/2026-12-03-gpu-compositor-layers.md`, issue
+https://github.com/danbri/factoidal-core/issues/1473): the page as tiles of `tileRows` page rows
+(`pageLayer` of each tile, the same nodes as the band of a layers answer), drawn below the chrome
+at row `top + k * tileRows - scroll`; the tiles ahead of the view held (`WebLayers.scrollTiles`);
+the thumb of the scroll indicator (`WebShell.scrollThumb`) at its row; and the chrome
+(`chromeLayer`). Each key names what its scene reads: a tile the layout number, the width and the
+tile; the chrome the shell without its scroll, the width, the mapping and the fonts. So a frame
+whose only change is the scroll names the same rasters, and only the op rows change. `pullShown`
+moves the tiles by the rubber band at an edge (`WebHistory.rubberBand`).
+`content` is the page height in rows (`scrollRows`; 0 before the first motion, as for the
+indicator of the plain frame). -/
+def scrollFixedItems (page : Rendering.Scene) (shell : WebShell.Shell) (width height : Nat)
+    (addressFont : WebShell.AddressFont) (fonts : List (String × String)) (serial content : Nat)
+    (motion : Int) (tileRows : Nat) (pullShown : Int := 0) : List WebLayers.Fixed :=
+  let top := min height (WebShell.height shell width)
+  let view := height - top
+  let scroll := shell.scroll
+  let rows := max 1 tileRows
+  let lastTile := (max content (scroll + view)) / rows
+  let (drawn,ahead) := WebLayers.scrollTiles scroll view rows lastTile motion
+  let fontKey := toString fonts
+  let pageClip : Option (Nat × Nat × Nat × Nat × UInt32) := some (0,top,width,height,0)
+  let tile := fun (k : Nat) (draw : Bool) => ({
+    key := s!"tile|{serial}|{page.width}|{rows}|{k}", width := page.width, height := rows,
+    scene := fun _ => pageLayer page [] ⟨k*rows,rows⟩,
+    dy := (top : Int) + ((k*rows : Nat) : Int) - (scroll : Int) + pullShown, scissor := pageClip, draw } : WebLayers.Fixed)
+  let thumb : List WebLayers.Fixed := match WebShell.scrollThumb shell width view content with
+    | none => []
+    | some (offset,thumbRows) =>
+      let thumbWidth := WebShell.scrollThumbWidth shell
+      let thumbScene : Rendering.Scene := {
+        width := thumbWidth, height := thumbRows,
+        mapping := {viewportWidth := Float.ofNat thumbWidth, viewportHeight := Float.ofNat thumbRows},
+        tree := WebShell.scrollThumbNodes shell thumbRows }
+      [{
+        key := s!"thumb|{thumbWidth}|{thumbRows}|{shell.scale}", width := thumbWidth, height := thumbRows,
+        scene := fun _ => thumbScene,
+        dx := WebShell.scrollThumbLeft shell width, dy := ((top+offset : Nat) : Int), scissor := pageClip }]
+  let chromeRows := max 1 top
+  let shellKey := toString (repr {shell with scroll := 0})
+  let mappingKey := toString (repr page.mapping)
+  let chrome : WebLayers.Fixed := {
+    key := "chrome|" ++ toString width ++ "|" ++ shellKey ++ "|" ++ mappingKey ++ "|" ++ fontKey,
+    width := width, height := chromeRows, scene := fun _ => chromeLayer shell page width addressFont,
+    scissor := some (0,0,width,min height chromeRows,0) }
+  drawn.map (tile · true) ++ ahead.map (tile · false) ++ thumb ++ (if top == 0 then [] else [chrome])
 
 /-- A fallback frame of a host that asked for composite frames: today's packet with
 `compositeFallback` (contract 9.7). -/
@@ -6178,18 +6246,49 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   let compositorNext := composited.bind (·.nextMs)
   let boxes := laid.boxes
   let face := laid.face
-  let scroll := if request.field? "nativeScroll" == some (.bool true) then
+  -- The rubber band at an edge (boring mode, UIScrollView; record section 3a of the iOS
+  -- foundation record): `overscroll` is the pull of the last frame (rows past the top when
+  -- positive, past the bottom when negative), `overscrollElastic` true while a finger or a fling
+  -- moves the page (motion past an edge becomes pull), `overscrollMs` the ms since the finger
+  -- lifted (the band returns to the edge, `WebHistory.rubberReturn`). The answer gives the new
+  -- pull (`overscroll`) and the rows the page is shown moved by (`overscrollShown`).
+  let pullAsked : Int := match request.field? "overscroll" with
+    | some (.number n) => n.toInt?.getD 0
+    | _ => 0
+  let elastic := request.field? "overscrollElastic" == some (.bool true)
+  let returnMs : Option Nat := match request.field? "overscrollMs" with
+    | some (.number n) => n.toNat?
+    | _ => none
+  let scrollPull : Option (Nat × Int) := if request.field? "nativeScroll" == some (.bool true) then
     shell.bind fun value =>
       let motion := match request.field? "wheelMotion" with
         | some (.number n) => n.toInt?.getD 0
         | _ => 0
       let command := natField request "nativeScrollCommand"
-      if command == 0 && motion == 0 && value.scroll == 0 then none else
+      if command == 0 && motion == 0 && value.scroll == 0 && pullAsked == 0 && !elastic then none else
       let (view,_) := layersBand value width height
       let limit := scrollLimit laid.scrollRows.get view
-      (WebHistory.scrollTarget command value.scroll view limit (80 * max 1 value.scale)).orElse
-        fun _ => some (WebHistory.wheelScroll value.scroll limit motion)
+      match WebHistory.scrollTarget command value.scroll view limit (80 * max 1 value.scale) with
+      | some position => some (position,0)
+      | none =>
+        if returnMs.isSome then some (WebHistory.wheelScroll value.scroll limit 0,pullAsked)
+        else if elastic || pullAsked != 0 then
+          some (WebHistory.wheelScrollElastic value.scroll limit pullAsked motion true)
+        else some (WebHistory.wheelScroll value.scroll limit motion,0)
     else none
+  let scroll := scrollPull.map (·.1)
+  -- the rows shown: the band of the pull over the view under the chrome, returning after a lift
+  let (pull,pullShown) : Int × Int := match scrollPull, shell with
+    | some (_,p), some value =>
+      if p == 0 then (0,0) else
+      let extent := height - min height (WebShell.height value width)
+      let band := WebHistory.rubberBand p.natAbs extent
+      let shown := match returnMs with
+        | some ms => WebHistory.rubberReturn band ms
+        | none => band
+      -- a return that has reached the edge ends the pull
+      if returnMs.isSome && shown == 0 then (0,0) else (p, if p > 0 then shown else -(shown : Int))
+    | _, _ => (0,0)
   let shell := match scroll with
     | some position => shell.map fun value => {value with scroll := position}
     | none => shell
@@ -6363,7 +6462,27 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- record): the composite answer, or today's answer with the fallback reasons.
   let compositeAsked := natField request "compositeLayers" == 1 && op == "render" &&
     (match form with | .sections _ => true | _ => false)
-  let composite ← if compositeAsked then do
+  -- A browser page with no paint target in a host that composites and scrolls (`nativeScroll`):
+  -- the scroll tiles, the indicator and the chrome as fixed rasters (record section 14 of the
+  -- layers record, `scrollFixedItems`). A scroll inside the held tiles makes no scene.
+  let fixedAsked := compositeAsked && laid.paint.empty && laid.serial != 0 && marks.isEmpty &&
+    request.field? "nativeScroll" == some (.bool true) && (canvasBoxes laid.dom boxes).isEmpty
+  let fixed ← match shell, fixedAsked with
+    | some value, true => do
+      let input := compositeInput laid request {} false width height [] (some scene) WebLayers.fixedView
+      let capLayer := match input.layerBytes with
+        | some b => min b WebLayers.layerCap
+        | none => WebLayers.layerCap
+      let motion := match request.field? "wheelMotion" with
+        | some (.number n) => n.toInt?.getD 0
+        | _ => 0
+      let items := scrollFixedItems scene value width height addressFont holds.fontNames laid.serial
+        scrollContent motion (WebLayers.tileRowsFor scene.width capLayer) pullShown
+      let (outcome,st) := WebLayers.fixedFrameOf (← get).layers input items
+      modify fun e => {e with layers := st}
+      pure (some outcome)
+    | _, _ => pure none
+  let composite ← if let some outcome := fixed then pure (some outcome) else if compositeAsked then do
       -- the targets whose transform can change (record section 11.9 of the layers record)
       let moving := if laid.paint.empty then [] else
         WebPaint.transformMoving laid.paint laid.dom slotValues now clicks
@@ -6392,10 +6511,26 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       pure (some outcome)
     else pure none
   let answer ← if let some (.composite answer) := composite then
+      -- A scroll composite with native links: the layout sections hold no link, so they are
+      -- kept by the layout's number (`fixedLayoutKept`) and not made again for each scroll.
+      if fixed.isSome && nativeFrame.isSome && request.field? "layoutSections" == some (.bool true) then do
+        let layout ← match (← get).fixedLayoutKept with
+          | some (k,sections) =>
+            if k == laid.serial then pure sections else do
+              let sections := WebRender.layoutSections boxes scene.glyphRuns #[]
+              modify fun e => {e with fixedLayoutKept := some (laid.serial,sections)}
+              pure sections
+          | none => do
+            let sections := WebRender.layoutSections boxes scene.glyphRuns #[]
+            modify fun e => {e with fixedLayoutKept := some (laid.serial,sections)}
+            pure sections
+        let (text,old) := answer
+        pure (withLayoutSections ((text.dropEnd 1).toString ++ ",\"webRender\":" ++
+          WebRender.layoutHeadOnly face ++ "}",old) (some layout))
       -- Keep the raw phone packet lean when it asks for no browser/layout
       -- metadata. Browser fields come from the painted reference scene, never
       -- the unpatched layer base or a reconstruction from GPU textures.
-      if shell.isSome || nativeFrame.isSome || request.field? "layoutSections" == some (.bool true) then
+      else if shell.isSome || nativeFrame.isSome || request.field? "layoutSections" == some (.bool true) then
         pure (withCompositeLayout scene shell width boxes face nativeFrame.isSome
           (request.field? "layoutSections" == some (.bool true)) answer)
       else pure answer
@@ -6472,7 +6607,8 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     withNativeAnimation (request.field? "nativeAnimation" == some (.bool true))
       hasAnimations animating <| withCompositorNext compositorNext <|
     withNativeSplash (splashRequest.map (fun nodes => !nodes.isEmpty)) <|
-    withScrollPosition scroll <| withWants laid <| withDiagnostics request laid answer
+    withScrollPosition scroll <| withOverscroll (pullAsked != 0 || elastic || returnMs.isSome) pull pullShown <|
+    withWants laid <| withDiagnostics request laid answer
 
 /-- The layout source of the engine: `Engine.frame`, which keeps layouts in the state. -/
 def keptFrame {M : Type → Type} [Monad M] (key : LayoutKey) : DocM M Laid := stepState (·.frame key)

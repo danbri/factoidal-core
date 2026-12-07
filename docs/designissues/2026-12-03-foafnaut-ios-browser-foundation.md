@@ -278,6 +278,37 @@ that was fitted to the page with no comment. Hits (10):
 
 No element id, class name or page name is used in a decision of the engine.
 
+## 3a. Scroll conventions of UIScrollView (stage 3, boring mode, 2026-12-07)
+
+Owner, 2026-12-07, verbatim: "Scrolling is juddery especially when left to ineria ie after a rapid
+touch event or series. Please research platform conventions." and "Any offloading from main thread
+we can do in lean." Owner decision the same day, verbatim: "First option in Settings should be:
+Boring mode: on. This will try to replicate common/default browser experience especially webkit on
+ios, Tor/Firefox in deaktop." So the iOS host follows UIScrollView. Work:
+https://github.com/danbri/factoidal-core/issues/1473 (iOS browser, stage 4 and scroll).
+
+| Convention | Value | Source | Where |
+|---|---|---|---|
+| Deceleration after release | speed × 0.998 each ms (`.normal`); `.fast` is 0.99 | Apple, `UIScrollView.DecelerationRate` (https://developer.apple.com/documentation/uikit/uiscrollview/decelerationrate); the rate is per ms: WWDC 2018 session 803 "Designing Fluid Interfaces", projection `v/1000 · d/(1 − d)` | `kFlingRatePerMs`, BubblePopView.m |
+| Speed at release | the pan recognizer's velocity | Apple, `UIPanGestureRecognizer.velocity(in:)` | `pagePan:` |
+| Time base of a step | the display link's `targetTimestamp` (the time the frame is shown), not the callback time | Apple, `CADisplayLink.targetTimestamp` | `stepFlingTo:` |
+| End of a fling | below 20 points per second | Apple gives no value; ours | `kFlingStopPointsPerMs` |
+| A touch during a fling | stops it; the touch is not a tap | UIScrollView behaviour (a tap on decelerating content stops the scroll) | `touchesBegan:` |
+| Frame rate while scrolling | preferred 120 Hz, minimum 80 | Apple, "Optimizing ProMotion refresh rates for iPhone 13 Pro and iPad Pro" (`CAFrameRateRange`, `CADisableMinimumFrameDurationOnPhone`) | `setScrollRate:` |
+| Rubber band at an edge | shown = c·x·d/(c·x + d), c = 0.55, x the pull, d the view | Apple documents the behaviour (`UIScrollView.bounces`), not the formula; this is the reconstruction used by most clones | `WebHistory.rubberBand` (Lean) |
+| Return after the lift | critically damped, τ = 60 ms | Apple gives no constant; ours | `WebHistory.rubberReturn` (Lean) |
+
+The scroll position, the pull past an edge, the rows shown and the end of the return are Lean
+decisions (`WebHistory.wheelScroll`, `wheelScrollElastic`, `rubberBand`, `rubberReturn`); the
+host sends the finger motion (`wheelMotion`), the gesture phase (`overscrollElastic`) and the time
+since the lift (`overscrollMs`).
+
+Differences from UIScrollView, open: a fling that reaches an edge bounces by the pull of one step,
+not by a height that follows its speed; the plain frame path (a page with a paint target) does not
+show the band, only the fixed scroll composite does (record section 14 of
+`2026-12-03-gpu-compositor-layers.md`). When the `boringMode` setting lands, a choice of ours that
+is not the convention goes behind boring mode off; today every value above is the only behaviour.
+
 ## 4. Request contract: desktop host against iOS host
 
 Result: the two Rust hosts share only `gpu.rs` (and `layers.rs` on the branch). Each builds its
