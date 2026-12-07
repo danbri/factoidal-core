@@ -37,11 +37,11 @@ private def residueSub (d a b : Nat) : Nat := (a+d-b)%d
 private def residueDouble (d : Nat) (a : Projective) : Projective :=
   if (a.z%d) = 0 ∨ (a.y%d) = 0 then residuePoint d infinity
   else
-    let a := residueMul d (a.x%d) (a.x%d)
+    let aa := residueMul d (a.x%d) (a.x%d)
     let b := residueMul d (a.y%d) (a.y%d)
     let c := residueMul d b b
     let v := residueMul d (4%d) (residueMul d (a.x%d) b)
-    let e := residueMul d (3%d) a
+    let e := residueMul d (3%d) aa
     let x := residueSub d (residueMul d e e) (residueMul d (2%d) v)
     let y := residueSub d (residueMul d e (residueSub d v x)) (residueMul d (8%d) c)
     ⟨x, y, residueMul d (2%d) (residueMul d (a.y%d) (a.z%d))⟩
