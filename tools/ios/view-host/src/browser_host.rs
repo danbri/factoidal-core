@@ -459,6 +459,8 @@ impl BrowserView {
             "permitAudio":read["permitAudio"],"encoding":read["encoding"],"locale":"",
             "storageRootForm":IosHost::STORAGE_ROOT_FORM,"tlsRoots":read["tlsRoots"],
             "remotePod":read["remotePod"],"podToken":crate::profile::pod_token().is_some(),
+            // The saved boring mode: without it Settings showed "Boring mode: on" after a change.
+            "boringMode":read["boringMode"],
             // No pod state yet: the host makes no request to the pod (issue 1500).
             "podState":"","podInUse":POD_TRANSPORT});
         // The build's source commit, a fact from the app (`build_id.rs`); absent when none was given.
@@ -1798,6 +1800,11 @@ mod tests {
             .map(|(_, r)| r.clone()).collect();
         assert_eq!(asked[0]["storageRootForm"], true);
         assert_eq!(asked[0]["tlsRoots"], "webpki");
+        // The saved boring mode goes to the page (the fake profile answers true).
+        assert_eq!(asked[0]["boringMode"], true);
+        // The pod facts: whether a token is set, and the transport is not built (issue 1500).
+        assert!(asked[0]["podToken"].is_boolean());
+        assert_eq!(asked[0]["podInUse"], false);
         // The build commit is a fact from the app: absent until it is set, then passed as given.
         let _guard = crate::build_id::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         crate::build_id::set("");
