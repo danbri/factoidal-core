@@ -372,3 +372,44 @@ Cause: `native-core/src/system_fonts.rs` ran `fc-list` on every Unix that is not
 has no fontconfig. Change: on Android, no inventory and no line; text uses the bundled fonts.
 Reading `/system/etc/fonts.xml` and `/system/fonts` is not done: expected failure in
 `tools/android/test_build_android.py`, https://github.com/danbri/factoidal-core/issues/1495.
+
+### 13.6 Device profile, the pipeline cache, steady frames and memory
+
+Coordinator's simpleperf run on the phone (APK of `0d1c53a7c4`, `--app`, 20 s from the start,
+23,070 samples), by shared object: `/vendor/lib64/egl/libGLES_mali.so` 85.46%, libc 4.95%,
+kernel 4.39%, `libfoafnaut.so` 3.27%, libunwindstack 0.94%. So the 25 s is in the Mali driver,
+which agrees with 13.1 (pipelines compiled by the driver). The callers in `libfoafnaut.so` could
+not be named: the library had no GNU build id, and the unstripped copy on this VM is of another
+build (`c46bbf716`; its offsets name a WebAudioRun loop, which cannot call the GPU driver, so the
+names are wrong). Changes:
+
+- `libfoafnaut.so` is linked with `-Wl,--build-id=sha1` (jni-host `build.rs`).
+- `tools/android/symbolize.py UNSTRIPPED.so --apk APK OFFSET...`: checks the build id against the
+  APK, maps file offsets to addresses with the LOAD headers (text: address = offset + 0x4000 in
+  this layout) and runs llvm-symbolizer.
+- Pipeline cache: the device asks for `Features::PIPELINE_CACHE` where the adapter has it
+  (Vulkan). `Gpu::use_pipeline_cache_dir` reads `<code cache>/gpu-pipelines/<pipeline_cache_key>`
+  (`getCodeCacheDir()`, which Android clears when the app is updated), gives the cache to every
+  plain and layer pipeline, and writes it (new file, then rename) after a frame in which a
+  pipeline was made. Lines: `{"gpuPipelineCache":{"file","readBytes"}}` at start and
+  `{"gpuPipelineCache":{"savedBytes"}}` after a save. Expected: the first start still compiles;
+  later starts read the driver's binaries. Not measured on the phone yet.
+- Compile on another thread: all GPU work is on the render thread now (13.2), so the main thread
+  never waits for a compile. Compiling before the first frame is not possible without the WGSL
+  texts, which come in the first render answer; a request for the shader texts at session start
+  is the next step if the first start must be shorter.
+
+Steady state after the first frame (owner: "a slighty glitchy janky version of our familiar
+animation"): 17 to 20 frames each second, render call mean 17 to 21 ms, frame 33 ms. At 60 Hz the
+period is 16.7 ms. The render call alone is longer than the period, and the same tick also runs the
+script presentation turn (on Linux 3 to 80 ms each), so each tick misses one vsync and the frames
+come every second vsync (33 ms). The view host already uses a swap chain latency of 2
+(`IOS_FRAME_LATENCY`). Which stage of the 17 to 21 ms dominates is not measured: the split line
+prints only frames of 100 ms or more. Command for the split of steady frames: none yet; the next
+step is a `bubblepopFrameSplit` mean in the record of each second.
+
+Memory: RSS 624 MB at steady state. Not split. Command for the split on the phone:
+`adb shell dumpsys meminfo org.factoidal.foafnaut.android` (Native Heap = Lean heap and Rust;
+Graphics/GL mtrack = textures and driver buffers; Code = the 75 MB library; Other mmap). The
+driver's compiler memory during a compile counts too; the pipeline cache should lower the peak at
+later starts.

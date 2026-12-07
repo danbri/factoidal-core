@@ -173,7 +173,11 @@ python3 $NDK/simpleperf/report.py -i perf.data --symfs binary_cache \
 python3 $NDK/simpleperf/report_html.py -i perf.data --binary_cache binary_cache -o perf.html
 ```
 
-`-a` starts the activity and records from its start. Read first: the share of `libGLES_mali.so`
+`-a` starts the activity and records from its start. To name file offsets of `libfoafnaut.so` by
+hand: `python3 tools/android/symbolize.py $W/symbols/arm64-v8a/libfoafnaut.so --apk Foafnaut.apk
+0x4347028 ...` (it refuses an unstripped library of another build; use the copy from the machine
+that built the APK: on the Mac, `~/Library/Caches/foafnaut-android/arm64-v8a/symbols/arm64-v8a/`).
+Memory split: `adb shell dumpsys meminfo org.factoidal.foafnaut.android`. Read first: the share of `libGLES_mali.so`
 or `libvulkan` (driver shader compiler), of `libfoafnaut.so` (engine and host), and the thread
 names (`foafnaut-render`, driver threads). The records to read with it: `gpuPipeline` (ms of each
 pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
@@ -252,3 +256,9 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
    worktree recompiles them all ("objects were built with other flags"). And the engine C lists
    (`--web-render-dir`) must be of the same commit as the checkout (trap 5): a copied
    `.build/web-render` of an older commit links but carries an older engine.
+18. A library with no GNU build id cannot be matched with its unstripped copy; simpleperf and
+   llvm-symbolizer then name the wrong functions or none (first phone profile, 2026-12-07: offsets
+   named a WebAudioRun loop as the caller of the Mali driver, from a copy of another build). The
+   link has `--build-id=sha1`; `symbolize.py --apk` checks it.
+19. Android drivers keep no pipeline cache of their own. The view host keeps one in the code cache
+   directory (`gpuPipelineCache` lines); the first start after an install or update still compiles.
