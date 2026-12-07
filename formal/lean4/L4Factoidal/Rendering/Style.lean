@@ -977,6 +977,16 @@ def borderImageInitial : List (String × String) :=
   [("border-image-source","none"),("border-image-slice","100%"),("border-image-width","1"),
    ("border-image-outset","0"),("border-image-repeat","stretch")]
 
+/-- The flow-relative border side shorthands (CSS Logical 1 §4.4) and the sides each sets:
+`border-block-start` sets one side, `border-block` both sides of its axis; [] for any other
+name. -/
+def logicalBorderSides (name : String) : List String :=
+  match name with
+  | "border-block-start" | "border-block-end" | "border-inline-start" | "border-inline-end" => [name]
+  | "border-block" => ["border-block-start", "border-block-end"]
+  | "border-inline" => ["border-inline-start", "border-inline-end"]
+  | _ => []
+
 /-- The declarations of this profile for declarations as written (`SheetReader.Decl`):
 side shorthands as their longhands (`expandSides`), `background` as the colour, the layout
 shorthands (`flex`, `flex-flow`, `gap`, `place-*`) as their longhands, so the cascade
@@ -1007,9 +1017,19 @@ def declarationsOf (ds : List SheetReader.Decl) : List Declaration :=
       (borderImageInitial.map fun (k,v) => (⟨k,v,d.important⟩ : Declaration)) ++ (whole :: acc) else
     if (key == "background-position" || key == "text-wrap" || key == "border-radius") && !CssVars.mentions d.value then
       expandSides key d.value d.important ++ acc else
-    -- a side's border shorthand as that side's width, style and colour (CSS Backgrounds 3 §4.4)
-    if ["border-top", "border-right", "border-bottom", "border-left"].contains key && !CssVars.mentions d.value then
-      match CssValues.expand key d.value with
+    -- a side's border shorthand as that side's width, style and colour (CSS Backgrounds 3 §4.4),
+    -- the flow-relative sides too (CSS Logical 1 §4.4: `border-inline-start` ... as their
+    -- flow-relative longhands, which the cascade maps to a physical side; `border-block` and
+    -- `border-inline` set both sides of the axis). Before 2026-12-07 a flow-relative border
+    -- shorthand was kept whole, mapped to `border-left` after the cascade and never expanded,
+    -- so `.toc > ul {border-inline-start: solid 3px}` (www.w3.org) drew no border.
+    if (["border-top", "border-right", "border-bottom", "border-left"].contains key ||
+        logicalBorderSides key != []) && !CssVars.mentions d.value then
+      let expanded : Option (List (String × String)) :=
+        if logicalBorderSides key == [] then CssValues.expand key d.value
+        else (CssValues.expand "border-top" d.value).map fun ls =>
+          (logicalBorderSides key).flatMap fun side => ls.map fun (n, v) => (side ++ (n.drop 10).toString, v)
+      match expanded with
       | some ls =>
         -- CSS Backgrounds 3 §4.3: with style `none` or `hidden` the side's computed width is 0,
         -- whatever width the shorthand gives (its initial `medium`, 3 px, since border widths
@@ -1045,6 +1065,18 @@ def declarationsOf (ds : List SheetReader.Decl) : List Declaration :=
         match (if CssVars.mentions d.value then none else gridShorthand key d.value) with
         | some longhands => longhands.map (fun (k,v) => (⟨k,v,d.important⟩ : Declaration)) ++ acc
         | none => whole :: acc) []
+
+-- Flow-relative border side shorthands become their flow-relative longhands (issue 1473:
+-- www.w3.org `.toc > ul {border-inline-start: solid 3px #005a9c}` drew no border).
+#guard (declarationsOf [{name := "border-inline-start", value := "solid 3px #005a9c"}]).map (fun d => (d.property, d.value)) ==
+  [("border-inline-start-width", "3px"), ("border-inline-start-style", "solid"), ("border-inline-start-color", "rgb(0, 90, 156)")]
+#guard (declarationsOf [{name := "border-block", value := "solid 2px red"}]).map (·.property) ==
+  ["border-block-start-width", "border-block-start-style", "border-block-start-color",
+   "border-block-end-width", "border-block-end-style", "border-block-end-color"]
+#guard (declarationsOf [{name := "border-block-end", value := "none"}]).map (fun d => (d.property, d.value)) ==
+  [("border-block-end-width", "0"), ("border-block-end-style", "none"), ("border-block-end-color", "currentcolor")]
+#guard (declarationsOf [{name := "border-left", value := "red solid"}]).map (·.property) ==
+  ["border-left-width", "border-left-style", "border-left-color"]
 
 /-- A declaration that is a custom property or mentions `var()`. -/
 def Declaration.usesVars (d : Declaration) : Bool :=

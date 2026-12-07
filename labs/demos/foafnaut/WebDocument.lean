@@ -3310,7 +3310,7 @@ render's layout never saw it: content that fades in from `opacity: 0` stayed inv
 page with no animation sends no such field and its key is as before. `partialNote` (`false`:
 no "Partial page" note, `layOutDOMIn`) is the WPT reftest runner's; it was missing from this
 list on 2026-11-22 and the note stayed in its pictures. -/
-def layoutFields : List String := ["commands","resources","images","heldImages","url","syntax","fontData","textScalePercent","graphModel",
+def layoutFields : List String := ["commands","resources","images","heldImages","url","syntax","fontData","textScalePercent","viewportMeta","graphModel",
   "visited","media","liberal","scripting","scriptDisposition","scriptNotice","resourceFailures","zoomUnit","imageViewport","webFonts","animated","imported","partialNote"]
 
 /-- The request with only `layoutFields`, in that order. -/
@@ -4204,6 +4204,104 @@ theorem toDevice_sources (l : Laid) (unit width rows : Nat) :
     (l.toDevice unit width rows).dom = l.dom ∧ (l.toDevice unit width rows).rules = l.rules := by
   simp [Laid.toDevice, sceneToDevice, boxToDevice, linkToDevice, Array.map_map, Function.comp_def]
 
+/-! ### The viewport `meta` element (issue 1473)
+
+A mobile browser lays a page out at the width that the page's `<meta name="viewport">`
+asks for and scales the result to the screen: Mobile Safari (WebKit
+`Source/WebCore/page/ViewportConfiguration.cpp`, `webpageParameters`: width 980 when the page
+has no viewport `meta`) and Chrome on Android (the same 980 default). `width=device-width` is
+the screen width in CSS px; `width=N` is N; with no width, `initial-scale=s` gives the screen
+width divided by s. The request field `viewportMeta: true` turns this on (a phone host; the
+"Boring mode" setting of 2026-12-07 is the place to decide it for a host). Without it the page
+is laid out at the window width, as before. -/
+
+/-- The `content` of the last `<meta name="viewport">` of the document (WebKit takes the
+last one); none when there is none. -/
+def viewportMetaContent (dom : DOM.Dom) : Option String := Id.run do
+  let mut found : Option String := none
+  for id in dom.treeOrder 0 do
+    let n := dom.get id
+    if DOM.Dom.isHtmlElement n "meta" && (attr n "name").trimAscii.toString.toLower == "viewport" then
+      found := some (attr n "content")
+  return found
+
+/-- The pairs of a viewport `content`: separated by `,` or `;`, `key=value`, keys and values
+ASCII-lowercased and trimmed. -/
+def viewportPairs (content : String) : List (String × String) :=
+  ((content.replace ";" ",").splitOn ",").filterMap fun part =>
+    match part.splitOn "=" with
+    | [k, v] => some (k.trimAscii.toString.toLower, v.trimAscii.toString.toLower)
+    | _ => none
+
+/-- A non-negative decimal in thousandths ("1.25" is 1250); none when it is not one. -/
+def thousandths (s : String) : Option Nat :=
+  match s.splitOn "." with
+  | [w] => w.toNat?.map (· * 1000)
+  | [w, f] =>
+    let w := if w.isEmpty then some 0 else w.toNat?
+    let f3 := (f.take 3).toString
+    let f := if f3.isEmpty then some 0 else f3.toNat?.map (· * 10 ^ (3 - f3.length))
+    match w, f with
+    | some a, some b => some (a * 1000 + b)
+    | _, _ => none
+  | _ => none
+
+/-- WebKit's layout width for a page with no viewport `meta` (`webpageParameters`). -/
+def defaultLayoutWidth : Nat := 980
+
+/-- The layout width in CSS px of a page whose viewport `content` is `content`, on a screen
+`deviceCss` CSS px wide. -/
+def viewportLayoutWidth (content : Option String) (deviceCss : Nat) : Nat :=
+  match content with
+  | none => defaultLayoutWidth
+  | some c =>
+    let ps := viewportPairs c
+    match ps.lookup "width" with
+    | some "device-width" => deviceCss
+    | some v =>
+      match (v.takeWhile Char.isDigit).toString.toNat? with
+      | some w => min 10000 (max 1 w)
+      | none => deviceCss
+    | none =>
+      match (ps.lookup "initial-scale").bind thousandths with
+      | some s => if s == 0 then deviceCss else min 10000 (max 1 (deviceCss * 1000 / s))
+      | none => deviceCss
+
+#guard viewportLayoutWidth none 390 == 980
+#guard viewportLayoutWidth (some "width=device-width, initial-scale=1") 390 == 390
+#guard viewportLayoutWidth (some "width=1120") 390 == 1120
+#guard viewportLayoutWidth (some "initial-scale=1.0") 390 == 390
+#guard viewportLayoutWidth (some "initial-scale=0.5") 390 == 780
+#guard viewportLayoutWidth (some " WIDTH = Device-Width ; user-scalable=no") 412 == 412
+#guard thousandths "1.25" == some 1250 && thousandths ".5" == some 500 && thousandths "x" == none
+
+/-- The request with field `key` set to `value`. -/
+def withField (key : String) (value : JSON.Json) : JSON.Json → JSON.Json
+  | .object fields => .object ((fields.filter (·.1 != key)) ++ [(key, value)])
+  | j => j
+
+/-- The request a layout of `dom` in a window `width` device px wide uses: with
+`viewportMeta: true`, `zoomUnit` is the device px for each CSS px of the page's layout
+width (`viewportLayoutWidth`), and `textScalePercent` keeps its ratio to `zoomUnit`, so
+the reader's text size is unchanged; otherwise the request as it is. -/
+def viewportRequest (request : JSON.Json) (dom : DOM.Dom) (width : Nat) : JSON.Json :=
+  if request.field? "viewportMeta" != some (.bool true) || width == 0 then request else
+  let unit := zoomUnit request
+  let deviceCss := max 1 (width * 100 / unit)
+  let layoutWidth := viewportLayoutWidth (viewportMetaContent dom) deviceCss
+  if layoutWidth == deviceCss then request else
+  let unit' := max 1 (width * 100 / layoutWidth)
+  let percent := match request.field? "textScalePercent" with
+    | some (.number n) => n.toNat?.getD unit | _ => unit
+  let percent' := max WebSelection.minPercent (percent * unit' / unit)
+  withField "textScalePercent" (.number (toString percent')) (withField "zoomUnit" (.number (toString unit')) request)
+
+#guard zoomUnit (viewportRequest (.object [("viewportMeta",.bool true),("zoomUnit",.number "300"),("textScalePercent",.number "300")])
+  (DOM.parseHtmlDocument "<p>no meta</p>") 1170) == 119
+#guard zoomUnit (viewportRequest (.object [("viewportMeta",.bool true),("zoomUnit",.number "300")])
+  (DOM.parseHtmlDocument "<meta name=viewport content='width=device-width'><p>x</p>") 1170) == 300
+#guard zoomUnit (viewportRequest (.object [("zoomUnit",.number "300")]) (DOM.parseHtmlDocument "<p>no meta</p>") 1170) == 300
+
 private def Laid.withScrollRows (l : Laid) : Laid :=
   let boxes := l.boxes
   {l with scrollRows := Thunk.mk fun _ => WebPrint.contentHeight boxes}
@@ -4223,6 +4321,8 @@ def layOut (h : Holds) (key : LayoutKey) (kept : Kept := {}) : Except String Lai
   let (dom,madeParse) ← prepareDOMIn kept (match graph with | some m => WebGraph.skeleton m | none => key.html) request
   if key.width == 0 || key.height == 0 || key.width > 4096 || key.height > 4096 then throw "unsupported document viewport"
   let rows := max 1 (key.height-key.top)
+  -- The viewport `meta` element of a phone host (`viewportRequest`): the layout width it asks.
+  let request := if graph.isSome then request else viewportRequest request dom key.width
   -- Device pixels: a page is laid out in CSS pixels and drawn at the ratio. The graph page
   -- keeps device pixels: its model is drawn at the size of the window (`graphInput`).
   let unit := if graph.isSome then 100 else zoomUnit request
@@ -4262,10 +4362,27 @@ element inside an `svg`, which has no CSS box, CSSOM View §6); op 18 an SVG ele
 user space, "x y w h" (`WebHit.boundsOf`). -/
 def readAnswer (l : Laid) (node op : Nat) : Option String :=
   let line := fun (xs : List Float) => " ".intercalate (xs.map Rendering.FloatFormat.format)
-  let box := l.boxes.foldl (init := (none : Option WebHit.Bounds)) fun acc b =>
+  let own := l.boxes.foldl (init := (none : Option WebHit.Bounds)) fun acc b =>
     if b.source != node then acc else
     let r : WebHit.Bounds := (b.x,b.y,b.x+b.width,b.y+b.height)
     some ((acc.map (·.union r)).getD r)
+  -- A table row or row group has no box of its own in this layout (the table layout makes
+  -- boxes for the cells): its border box is the union of the boxes of its subtree, as a
+  -- browser's row box holds its cells (CSS 2.1 §17.5; issue 1473: Hacker News's `tr` and
+  -- `tbody` read 0x0 against Chromium's row boxes).
+  let box := match own with
+    | some b => some b
+    | none =>
+      let isRow := match l.styles.get with
+        | .ok styles => (styles[node]?.map fun c => [Rendering.CSS.Display.tableRow, .tableRowGroup,
+            .tableHeaderGroup, .tableFooterGroup].contains c.display).getD false
+        | .error _ => false
+      if !isRow then none else
+      let inside : Std.HashSet Nat := (l.dom.treeOrder node false).foldl (fun s n => s.insert n) {}
+      l.boxes.foldl (init := (none : Option WebHit.Bounds)) fun acc b =>
+        if !inside.contains b.source then acc else
+        let r : WebHit.Bounds := (b.x,b.y,b.x+b.width,b.y+b.height)
+        some ((acc.map (WebHit.Bounds.union · r)).getD r)
   match op with
   | 17 =>
     match box with
@@ -4743,6 +4860,11 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
   let sourceDOM := dom
   let dom := withScriptNotice dom request
   let held := heldNamed h ((namedImages request).toOption.getD [])
+  -- the layout width of the page's viewport `meta` (`viewportRequest`), when the request asks
+  let (width, height) := if request.field? "viewportMeta" == some (.bool true) then
+      let w := viewportLayoutWidth (viewportMetaContent sourceDOM) width
+      (w, if width == 0 then height else height * w / width)
+    else (width, height)
   let laid : Thunk (Except String Laid) := Thunk.mk fun _ => layOutDOM h request none sourceDOM width height held (none,none) kept
   -- what the cascade reads: the flat tree, the rules, the tree scopes, the element state
   let inputs : Thunk (Except String (DOM.Dom × List Rendering.CSS.Rule × Option Rendering.CSS.TreeScope × Rendering.CSS.ElementState × Float)) :=
