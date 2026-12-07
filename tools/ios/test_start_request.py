@@ -401,6 +401,8 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
         # Script network (fetch, XMLHttpRequest; issue 1473): the queue, the threads and the
         # net turns, with a fake byte transport in place of network.rs.
         script_network = json.dumps(str(host / "src" / "script_network.rs"))
+        profile = json.dumps(str(host / "src" / "profile.rs"))
+        tabs = json.dumps(str(host / "src" / "tabs.rs"))
         # The browser adapter (issue 1473) has no GPU or C ABI part either: the same
         # transport crate compiles and tests it. So do the bundled font files: bundledFonts is
         # asked with the chrome, files load from the directory with the SHA-256 check, a wrong
@@ -411,12 +413,14 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
                                     f"#[path = {fonts}]\nmod fonts;\n"
                                     f"#[path = {subresources}]\nmod subresources;\n"
                                     f"#[path = {cookies}]\nmod cookies;\n"
-                                    f"#[path = {script_network}]\nmod script_network;\n",
+                                    f"#[path = {script_network}]\nmod script_network;\n"
+                                    f"#[path = {profile}]\nmod profile;\n"
+                                    f"#[path = {tabs}]\nmod tabs;\n",
                                     encoding="utf-8")
         run = subprocess.run(["cargo", "test", "--lib", "--offline", "-j2", "--manifest-path",
                               str(root / "Cargo.toml")])
-        check("UIKit runtime, browser adapter, bundled font, persistent cookie and script network "
-              "tests pass", run.returncode == 0)
+        check("UIKit runtime, browser adapter, profile, tabs, bundled font, persistent cookie and "
+              "script network tests pass", run.returncode == 0)
 
 print(f"{sum(results)} pass, {len(results) - sum(results)} fail (out of {len(results)})")
 sys.exit(0 if all(results) else 1)

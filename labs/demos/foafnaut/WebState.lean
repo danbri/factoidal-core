@@ -383,6 +383,15 @@ structure Settings where
   fonts : List String := []
   fallback : List String := []
   remotePod : String := ""
+  /-- The source of TLS trust anchors of the iOS host (owner, 2026-12-06: "2A with B also
+  implemented and selectable in Settings"): "" or "platform" (Apple SecTrust and the system
+  trust store, the default), "webpki" (the Mozilla root list in the app). -/
+  tlsRoots : String := ""
+  /-- Boring mode (owner, 2026-12-07: "First option in Settings should be: Boring mode: on. This
+  will try to replicate common/default browser experience especially webkit on ios, Tor/Firefox in
+  deaktop."): on unless a settings document says false. Decisions that have a common convention
+  read it (`desktopRuntimeFields`, the touch link menu `WebShell.touchPopupItems`). -/
+  boringMode : Bool := true
   modified : Nat := 0
   deriving BEq, Repr
 
@@ -413,6 +422,15 @@ reads it again with `WebRoute.searchSetting` before any use. -/
 def searchStored (v : String) : String :=
   if v.length ≤ 512 && v.toList.all (fun c => c.toNat > 32 && c.toNat < 127) then v else ""
 
+/-- A TLS trust anchor setting as stored: "platform", "webpki", else "" (the default). -/
+def tlsRootsSetting (v : String) : String :=
+  if v == "platform" || v == "webpki" then v else ""
+
+/-- The trust anchor source that a host uses for a stored setting: "platform" unless "webpki". -/
+def tlsRootsUsed (v : String) : String := if tlsRootsSetting v == "webpki" then "webpki" else "platform"
+
+#guard tlsRootsSetting "webpki" == "webpki" && tlsRootsSetting "other" == "" && tlsRootsUsed "" == "platform"
+
 def Settings.doc (s : Settings) : Json :=
   document "foafnaut:Settings" ([("foafnaut:theme", .string s.theme), ("foafnaut:textZoom", num s.textZoom),
     ("foafnaut:classicUI", .bool s.classicUI), ("foafnaut:liberal", .bool s.liberal)] ++
@@ -423,6 +441,8 @@ def Settings.doc (s : Settings) : Json :=
     (if s.search.isEmpty then [] else [("foafnaut:searchEngine", .string s.search)]) ++
     [("foafnaut:font", .array (s.fonts.map .string)), ("foafnaut:fontFallback", .array (s.fallback.map .string))] ++
     (if s.remotePod.isEmpty then [] else [("foafnaut:remotePod", .string s.remotePod)]) ++
+    (if s.tlsRoots.isEmpty then [] else [("foafnaut:tlsRoots", .string s.tlsRoots)]) ++
+    [("foafnaut:boringMode", .bool s.boringMode)] ++
     [("dateModified", .string (isoOf s.modified))])
 
 def Settings.ofDoc (j : Json) : Settings :=
@@ -434,7 +454,8 @@ def Settings.ofDoc (j : Json) : Settings :=
     permitAudio := WebRuntimeSettings.permitAudioIn j "foafnaut:permitAudio",
     search := searchStored (str j "foafnaut:searchEngine"),
     fonts := strings j "foafnaut:font", fallback := strings j "foafnaut:fontFallback",
-    remotePod := str j "foafnaut:remotePod", modified := (millisOf (str j "dateModified")).getD 0 }
+    remotePod := str j "foafnaut:remotePod", tlsRoots := tlsRootsSetting (str j "foafnaut:tlsRoots"),
+    boringMode := j.field? "foafnaut:boringMode" != some (.bool false), modified := (millisOf (str j "dateModified")).getD 0 }
 
 -- The classic UI is on unless a settings document says false; it survives a round trip.
 #guard (Settings.ofDoc (Json.object [])).classicUI
@@ -447,6 +468,12 @@ def Settings.ofDoc (j : Json) : Settings :=
 -- Sound before a page is used: off unless a settings document says true; on survives a round trip.
 #guard !(Settings.ofDoc (Json.object [])).permitAudio && (Settings.ofDoc ({permitAudio := true} : Settings).doc).permitAudio
 #guard !(Settings.ofDoc (Json.object [("foafnaut:permitAudio", .string "true")])).permitAudio
+-- Boring mode: on unless a settings document says false; off survives a round trip.
+#guard (Settings.ofDoc (Json.object [])).boringMode && ({} : Settings).boringMode
+#guard !(Settings.ofDoc ({boringMode := false} : Settings).doc).boringMode
+-- The TLS trust anchors: the platform until a choice; "webpki" survives a round trip.
+#guard (Settings.ofDoc (Json.object [])).tlsRoots == "" &&
+  (Settings.ofDoc ({tlsRoots := "webpki"} : Settings).doc).tlsRoots == "webpki"
 -- The default encoding: detect until a choice; a choice survives a round trip.
 #guard (Settings.ofDoc (Json.object [])).encoding == ""
 -- No search engine until a choice; a choice survives a round trip.
@@ -745,7 +772,11 @@ def op (name : String) (request : Json) : Except String (Option String) := do
       search := (match request.field? "search" with
         | some (.string v) => searchStored v
         | _ => old.search),
-      fonts := fonts, fallback := fallback, remotePod := str request "remotePod" old.remotePod, modified := now }
+      fonts := fonts, fallback := fallback, remotePod := str request "remotePod" old.remotePod,
+      boringMode := (match request.field? "boringMode" with | some (.bool b) => b | _ => old.boringMode),
+      tlsRoots := (match request.field? "tlsRoots" with
+        | some (.string v) => tlsRootsSetting v
+        | _ => old.tlsRoots), modified := now }
     let scripts := match request.field? "scripts" with
       | some (.string value) => if value.isEmpty then some "" else WebRuntimeSettings.setting? value
       | _ => none
@@ -850,6 +881,12 @@ theorem untouched_profile_resource (resources : List (String × String))
   apply List.mem_cons_of_mem
   exact List.mem_filter.mpr ⟨known, by simp [other]⟩
 
+/-- The page `url` has a live bookmark in the profile's resources (the bookmark star). -/
+def bookmarkedIn (resources : List (String × String)) (url : String) : Bool :=
+  match (resources.lookup (bookmarkPath url)) >>= parse >>= Bookmark.ofDoc with
+  | some b => b.url == url && !b.deleted
+  | none => false
+
 /-- Profile edits only come from an address-bar command the person submitted.
 Links may open a read-only internal page. -/
 def profileEdit (typed : Bool) (name : String) : Option String :=
@@ -896,6 +933,54 @@ def encodingCommand (typed onSettings : Bool) (name argument : String) : Option 
       ("refreshSettings", .bool onSettings)])
   else none
 
+/-- The label of the boring mode state, the first item of Settings: a state label with a colon
+(owner, 2026-12-03: "when a state write \"sound: on\" (or off)"). -/
+def boringModeLabel (on : Bool) : String := if on then "Boring mode: on" else "Boring mode: off"
+
+#guard boringModeLabel true == "Boring mode: on" && boringModeLabel false == "Boring mode: off"
+
+/-- Boring mode is changed from Settings or the address bar (`foafnaut://boring-mode/off`,
+`:boring-mode toggle`): "on", "off" or "toggle". -/
+def boringModeCommand (typed onSettings : Bool) (name argument : String) : Option Json :=
+  if name == "boring-mode" && (typed || onSettings) && ["on", "off", "toggle", ""].contains argument then
+    some (.object [("action", .string "boringMode"), ("argument", .string (if argument.isEmpty then "toggle" else argument)),
+      ("refreshSettings", .bool onSettings)])
+  else none
+
+/-- Authority invariant.
+Says: A page outside Settings cannot change boring mode by link.
+Does not say: That the host correctly reports committed page identity or typed input. -/
+theorem boringModeCommand_untrusted (name argument : String) :
+    boringModeCommand false false name argument = none := by
+  simp [boringModeCommand]
+
+#print axioms boringModeCommand_untrusted
+
+/-- The new boring mode value for an argument: "on", "off" or "toggle". -/
+def chooseBoring (current : Bool) (argument : String) : Option Bool :=
+  if argument == "on" then some true else if argument == "off" then some false
+  else if argument == "toggle" || argument.isEmpty then some !current else none
+
+#guard chooseBoring true "toggle" == some false && chooseBoring false "on" == some true && chooseBoring true "x" == none
+
+/-- The TLS trust anchors of the iOS host can be changed from Settings or the address bar
+(`foafnaut://tls-roots/webpki`, `:tls-roots platform`). -/
+def tlsRootsCommand (typed onSettings : Bool) (name argument : String) : Option Json :=
+  if name == "tls-roots" && (typed || onSettings) && !(tlsRootsSetting argument).isEmpty then
+    some (.object [("action", .string "tlsRoots"), ("argument", .string (tlsRootsSetting argument)),
+      ("refreshSettings", .bool onSettings)])
+  else none
+
+/-- Authority invariant.
+Says: A page outside Settings cannot choose the TLS trust anchors by link.
+Does not say: That the host correctly reports committed page identity or typed input. -/
+theorem tlsRootsCommand_untrusted (name argument : String) :
+    tlsRootsCommand false false name argument = none := by
+  simp [tlsRootsCommand]
+
+#print axioms tlsRootsCommand_untrusted
+#guard (tlsRootsCommand false true "tls-roots" "webpki").isSome && (tlsRootsCommand true false "tls-roots" "x").isNone
+
 /-- Authority invariant.
 Says: A page outside Settings cannot choose the default encoding by link.
 Does not say: That the host correctly reports committed page identity or typed input. -/
@@ -920,7 +1005,7 @@ private def runProfileOp (name : String) (request : Json) : Except String Json :
 need no independent default, alias or permission parser. -/
 def desktopRuntimeFields (settings : Settings) : List (String × Json) :=
   [("scripts",.string (WebRuntimeSettings.storedScriptSetting settings.scripts)),
-    ("permitAudio",.bool settings.permitAudio)]
+    ("permitAudio",.bool settings.permitAudio),("boringMode",.bool settings.boringMode)]
 
 /-- A whole profile transaction, using the existing WebState operations and
 the original JSON-LD bodies. Reads and skipped visits give no new snapshot. -/
@@ -938,9 +1023,12 @@ def profileTransaction (request : Json) : Except String String := do
     let search := if settings.search.isEmpty then [] else [("search", .string settings.search)]
     let encoding := if settings.encoding.isEmpty then [] else [("encoding", .string (encodingSetting settings.encoding))]
     return (Json.object (themeShell ((themeChoice settings.theme).getD "next") ::
-      (zoom ++ search ++ encoding ++ desktopRuntimeFields settings ++
+      (zoom ++ search ++ encoding ++ [("tlsRoots", .string (tlsRootsUsed settings.tlsRoots)),
+        ("remotePod", .string settings.remotePod)] ++ desktopRuntimeFields settings ++
         [("diagnostics",WebRuntimeSettings.audioDiagnostics settings.permitAudio true)]))).toString
   if action == "show" then return (← pageAnswer resources).toString
+  if action == "bookmarked" then
+    return (Json.object [("bookmarked", .bool (bookmarkedIn resources (str request "url")))]).toString
   if action == "read" then
     return (← runProfileOp "stateRead" (.object [("resources", profileResources resources)])).toString
   let theme ← if action == "theme" then
@@ -963,9 +1051,18 @@ def profileTransaction (request : Json) : Except String String := do
       throw "sound permission must be on, off or toggle"
     pure [("permitAudio", Json.bool choice)]
     else pure []
+  let tlsRoots := if action == "tlsRoots" then
+    [("tlsRoots", .string (tlsRootsSetting (str request "argument")))] else []
+  let pod := if action == "storageRoot" then [("remotePod", .string (str request "argument"))] else []
+  let boring ← if action == "boringMode" then
+    match chooseBoring (storedSettings resources).boringMode (str request "argument") with
+    | some choice => pure [("boringMode", Json.bool choice)]
+    | none => throw "boring mode must be on, off or toggle"
+    else pure []
   let stateAction ←
     if theme.isSome || action == "textZoom" || action == "search" || action == "encoding" ||
-        action == "scripts" || action == "permitAudio" then pure "stateSettings"
+        action == "scripts" || action == "permitAudio" || action == "tlsRoots" ||
+        action == "storageRoot" || action == "boringMode" then pure "stateSettings"
     else if action == "visit" then pure "stateVisit"
     else if action == "bookmark" then pure "stateBookmark"
     else if action == "unbookmark" then pure "stateUnbookmark"
@@ -975,7 +1072,7 @@ def profileTransaction (request : Json) : Except String String := do
     ("from", .string (str request "from")), ("now", num (natField request "now"))] ++
     (if tags.isEmpty then [] else [("tags", .array (tags.map .string))]) ++
     (theme.toList.map fun choice => ("theme", .string choice)) ++
-    search ++ encoding ++ scripts ++ audio ++
+    search ++ encoding ++ scripts ++ audio ++ tlsRoots ++ pod ++ boring ++
     (if action == "textZoom" then
       [("textZoom", num (natField request "textZoom")), ("textZoomUnit", num (natField request "textZoomUnit"))] else [])
   let plan ← runProfileOp stateAction (.object fields)
@@ -995,7 +1092,8 @@ def profileTransaction (request : Json) : Except String String := do
   let runtime := if stateAction == "stateSettings" then
     let before := storedSettings resources
     let after := storedSettings next
-    desktopRuntimeFields after ++ [("diagnostics",
+    desktopRuntimeFields after ++ [("tlsRoots", .string (tlsRootsUsed after.tlsRoots)),
+      ("remotePod", .string after.remotePod), ("diagnostics",
       WebRuntimeSettings.audioDiagnostics (!before.permitAudio && after.permitAudio))]
     else []
   return (Json.object (("snapshot", .string snapshot) ::
@@ -1009,6 +1107,36 @@ def profileTransaction (request : Json) : Except String String := do
       some [("History", "https://example.test/steel", "Steel Archive")] &&
     (profileSearch "other" snapshot).toOption.map Prod.fst == some []
   | _ => false
+
+-- The bookmark star (issue 1473): a bookmark makes the page bookmarked, an unbookmark removes it;
+-- the store keeps the bookmark as an LWS resource (`bookmarkPath`), a schema.org BookmarkAction.
+private def snapshotOf (r : Except String String) : String :=
+  match r.toOption >>= parse >>= (·.field? "snapshot") with | some (.string v) => v | _ => ""
+private def starredAnswer (snapshot url : String) : Option String :=
+  (profileTransaction (.object [("action",.string "bookmarked"),("url",.string url),("snapshot",.string snapshot)])).toOption
+#guard starredAnswer "" "https://example.test/a" == some "{\"bookmarked\":false}"
+#guard let marked := snapshotOf (profileTransaction (.object [("action",.string "bookmark"),
+    ("url",.string "https://example.test/a"),("title",.string "A"),("now",num 5000)]))
+  starredAnswer marked "https://example.test/a" == some "{\"bookmarked\":true}" &&
+  starredAnswer marked "https://example.test/b" == some "{\"bookmarked\":false}" &&
+  ((readProfile marked).toOption.map (·.map Prod.fst)) == some [bookmarkPath "https://example.test/a"] &&
+  (let unmarked := snapshotOf (profileTransaction (.object [("action",.string "unbookmark"),
+      ("url",.string "https://example.test/a"),("now",num 6000),("snapshot",.string marked)]));
+    starredAnswer unmarked "https://example.test/a" == some "{\"bookmarked\":false}")
+-- The TLS trust anchors and the remote pod are settings of the profile.
+#guard let chosen := snapshotOf (profileTransaction (.object [("action",.string "tlsRoots"),("argument",.string "webpki")]))
+  ((profileTransaction (.object [("action",.string "desktopSettingsRead"),("snapshot",.string chosen)])).toOption >>= parse >>=
+    (·.field? "tlsRoots")) == some (.string "webpki")
+#guard (profileTransaction (.object [("action",.string "desktopSettingsRead")])).toOption.any (·.contains "\"tlsRoots\":\"platform\"")
+#guard let pod := snapshotOf (profileTransaction (.object [("action",.string "storageRoot"),("argument",.string "https://pod.example/me/")]))
+  ((profileTransaction (.object [("action",.string "desktopSettingsRead"),("snapshot",.string pod)])).toOption >>= parse >>=
+    (·.field? "remotePod")) == some (.string "https://pod.example/me/")
+#guard (profileTransaction (.object [("action",.string "storageRoot"),("argument",.string "http://pod.example/")])).isOk == false
+-- Boring mode: on by default in a settings read; a toggle turns it off and the read says so.
+#guard (profileTransaction (.object [("action",.string "desktopSettingsRead")])).toOption.any (·.contains "\"boringMode\":true")
+#guard let off := snapshotOf (profileTransaction (.object [("action",.string "boringMode"),("argument",.string "toggle")]))
+  (profileTransaction (.object [("action",.string "desktopSettingsRead"),("snapshot",.string off)])).toOption.any
+    (·.contains "\"boringMode\":false")
 
 #guard profileEdit false "bookmark" == none && profileEdit true "bookmark" == some "bookmark"
 #guard (profileTransaction (.object [("action", .string "visit"), ("url", .string "foafnaut:history")])).toOption == some "{}"
@@ -1045,7 +1173,8 @@ def profileTransaction (request : Json) : Except String String := do
   | some (.string saved) =>
     (profileTransaction (.object [("action", .string "desktopSettingsRead"), ("snapshot", .string saved)])).toOption ==
       some (Json.object [themeShell "arcade", ("textZoom", num 265), ("textZoomUnit", num 200),
-        ("scripts",.string "quickjs"),("permitAudio",.bool false),("diagnostics",.array [])]).toString &&
+        ("tlsRoots",.string "platform"),("remotePod",.string ""),
+        ("scripts",.string "quickjs"),("permitAudio",.bool false),("boringMode",.bool true),("diagnostics",.array [])]).toString &&
     ((readProfile saved).toOption.bind (·.lookup settingsPath) >>= parse).map
       (fun json => let next := Settings.ofDoc json; (next.theme, next.scripts)) == some ("arcade", "quickjs")
   | _ => false

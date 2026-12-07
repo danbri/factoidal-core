@@ -149,6 +149,12 @@ impl DocumentRuntime {
         &self.url
     }
 
+    /// The page script engine chosen in Settings ("" for the engine's default); it applies to
+    /// the next document start (`scriptPlan` `setting`).
+    pub fn set_scripts(&mut self, scripts: &str) {
+        scripts.clone_into(&mut self.preferences.scripts);
+    }
+
     pub fn session(&self) -> Option<u64> {
         self.script_session
     }

@@ -24,6 +24,10 @@ pub enum Action {
     },
     CopySelection,
     ViewSource,
+    /// Open the link in this tab (the touch menu's first item, `WebShell.touchPopupItems`).
+    Open {
+        destination: Value,
+    },
     OpenTab {
         destination: Value,
         #[serde(rename = "tabChange")]
@@ -75,6 +79,18 @@ mod tests {
         );
         Ok(())
     }
+    #[test]
+    fn the_touch_open_item_is_a_destination_in_this_tab() -> Result<(), Box<dyn std::error::Error>> {
+        let menu = Menu::from_reply(json!({"handled":true,"items":[{"label":"Open link","action":"open",
+            "destination":{"route":"navigate","url":"https://example.test/next"}}]}))?;
+        let Some(Action::Open { destination }) = menu.choose(Some(0)) else {
+            return Err("missing open action".into());
+        };
+        let to = crate::navigation::popup_open::<()>(&destination, "https://example.test/")?;
+        assert_eq!((to.url.as_str(), to.initiator.as_str()), ("https://example.test/next", "https://example.test/"));
+        Ok(())
+    }
+
     #[test]
     fn popup_chosen_tab_uses_the_engine_effect() -> Result<(), Box<dyn std::error::Error>> {
         let menu = Menu::from_reply(json!({

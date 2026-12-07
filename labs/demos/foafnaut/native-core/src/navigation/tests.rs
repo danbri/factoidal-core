@@ -380,3 +380,49 @@ fn the_text_input_system_sets_the_selection_only_in_a_focused_field() -> Result<
     replies.done();
     Ok(())
 }
+
+#[test]
+fn the_bookmark_star_and_the_tab_list_carry_the_engines_answers() -> Result<()> {
+    const START: &str = "https://example.test/";
+    let mut replies = Replies::new([history(START, &[START], 0), json!({"focus":"page"})]);
+    let mut browser = Browser::<Grant, TestHost>::open(&mut replies, START, Some(1))?;
+    let shell = browser.shell().ok_or("no shell")?;
+    assert!(shell.get("bookmarks").is_none(), "no store: no star");
+    browser.bookmarked = Some(true);
+    let shell = browser.shell().ok_or("no shell")?;
+    assert_eq!((shell["bookmarks"].clone(), shell["bookmarked"].clone()), (json!(true), json!(true)));
+    let press = |kind| Event { kind, a: 40, b: 10, flags: 1 << 8, ..Event::default() };
+    let clipboard = MemoryClip::default();
+    for (answer, check) in [
+        (json!({"control":"bookmark","bookmarkAction":"unbookmark"}), 0),
+        (json!({"control":"tabs","tabList":true}), 1),
+    ] {
+        replies = Replies::new([answer.clone(), answer]);
+        assert!(browser.address_input(&mut replies, START, START, &press(2), &clipboard)?.is_some());
+        let outcome = browser
+            .address_input(&mut replies, START, START, &press(4), &clipboard)?
+            .ok_or("no outcome")?;
+        assert_eq!(replies.requests[0]["platform"], "other");
+        if check == 0 {
+            assert_eq!(outcome.bookmark.as_deref(), Some("unbookmark"));
+            assert!(!outcome.tab_list);
+        } else {
+            assert!(outcome.tab_list && outcome.tab.is_none() && outcome.bookmark.is_none());
+        }
+        replies.done();
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct MemoryClip(std::cell::RefCell<String>);
+
+impl Clipboard for MemoryClip {
+    fn read(&self) -> String {
+        self.0.borrow().clone()
+    }
+
+    fn write(&self, text: &str) {
+        *self.0.borrow_mut() = text.to_owned();
+    }
+}
