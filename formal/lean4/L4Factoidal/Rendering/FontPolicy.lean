@@ -163,6 +163,14 @@ structure Limits where
 structure Policy where
   base : Mode
   settings : Capability → Setting
+  /-- `font.system`: the engine may use font files installed on the device (the system font
+  set that the host lists, section 9 of the design record), as well as the pinned OFL set.
+  It decides only where font files may come from: a system font goes through the same reader,
+  the same table settings and the same limits as any other font file (`decide`), and its
+  source gives it no trust. The defaults (on in `standard`, off in `safe`) are the
+  coordinator's reading of the owner's question of 2026-12-07 ("Could we also find a way to use
+  system fonts and not just those we bundle?"), not the owner's words. -/
+  system : Setting := { allowed := true }
   limits : Limits := {}
 
 def Policy.standard : Policy :=
@@ -171,13 +179,25 @@ def Policy.standard : Policy :=
 /-- Only the baked-in ASCII bitmap font: no font file is read and no font
 program is run. -/
 def Policy.safe : Policy :=
-  { base := .safe, settings := fun _ => { allowed := false } }
+  { base := .safe, settings := fun _ => { allowed := false }, system := { allowed := false } }
 
 /-- The mode shown to the user: `custom` once any setting differs from its mode. -/
 def Policy.mode (p : Policy) : Mode :=
   let reference := if p.base == .safe then Policy.safe else Policy.standard
-  if Capability.all.all (fun c => (p.settings c).allowed == (reference.settings c).allowed)
+  if Capability.all.all (fun c => (p.settings c).allowed == (reference.settings c).allowed) &&
+      p.system.allowed == reference.system.allowed
   then p.base else .custom
+
+/-- Change `font.system`. Turning it off is always permitted. Turning it on in a policy that
+reads no font file (`safe`, `font.files` refused) is refused: a system font is a font file. -/
+def Policy.setSystem (p : Policy) (allow : Bool) (src : Source) : Except String Policy := do
+  if allow && !(p.settings .fontFiles).allowed then
+    throw "font.system: this policy reads no font file; allow font files first."
+  return { p with system := { allowed := allow, source := src } }
+
+/-- Whether the engine may ask the host for system fonts: `font.system` and `font.files` both
+allow it. -/
+def Policy.systemFonts (p : Policy) : Bool := p.system.allowed && (p.settings .fontFiles).allowed
 
 /-- Change one setting. Reducing risk is always permitted. Allowing a
 capability needs an implementation; allowing one that `standard` refuses needs
@@ -207,10 +227,11 @@ def Policy.describe (p : Policy) : String :=
     let eng := if s.allowed then s!"; runs in {c.engine.describe}" else ""
     s!"font.{c.name} = {state} ({s.source.describe}{eng})"
   let header := s!"font policy mode: {p.mode.name}"
+  let system := s!"font.system = {if p.system.allowed then "allow" else "refuse"} ({p.system.source.describe})"
   let limits := s!"limits: font bytes {p.limits.fontBytes}, tables {p.limits.tables}, glyphs {p.limits.glyphs}, " ++
     s!"charstring fuel {p.limits.charstringFuel}, lookup operations per run {p.limits.lookupOperationsPerRun}, " ++
     s!"COLR depth {p.limits.colrDepth}, outline commands {p.limits.outlineCommands}"
-  "\n".intercalate (header :: Capability.all.map line ++ [limits])
+  "\n".intercalate (header :: Capability.all.map line ++ [system, limits])
 
 /-! ## Table directory -/
 
@@ -332,5 +353,59 @@ def decide (p : Policy) (font : FontIdentity) (dir : Array TableRecord) : Decisi
       fontUsed := true, hasDsig,
       refusals := refused.map fun (c, ts) =>
         { capability := c, font, tags := ts, setting := p.settings c, action := .withoutTable } }
+
+/-! ## Formats of system fonts
+
+A system font set holds formats that the bundled set does not: Apple Color Emoji keeps its
+glyphs as `sbix` bitmaps, and SF Pro and other system faces are variable (`fvar`, `gvar`,
+`HVAR`). `systemFormat` decides which of these the reader can use safely, with a reason for
+each refusal (https://github.com/danbri/factoidal-core/issues/1233). -/
+
+/-- What the reader does with a font whose table directory is `dir`, when it comes from the
+system font set: `.ok note` (the font is used; `note` names what is not used, empty when
+nothing is left out) or `.error reason`.
+
+* No `glyf`, `CFF ` or `CFF2` table (an `sbix`-only or bitmap-only font, such as Apple Color
+  Emoji): refused. The reader draws outlines only; `sbix` has no implementation. Emoji come
+  from the bundled Noto Color Emoji set.
+* `fvar` with `CFF2`: refused. CFF2 outlines of a variable font hold blend operators that the
+  reader does not run.
+* `fvar` with `glyf`: used at its default instance. `glyf` holds the default outlines and
+  `hmtx` the default advances; `gvar`, `HVAR`, `MVAR` and `avar` are not read.
+* `sbix` beside `glyf` or `CFF `: the outlines are used and `sbix` is not read. -/
+def systemFormat (dir : Array TableRecord) : Except String String := do
+  let has := fun (t : String) => dir.any (·.tag == t)
+  let outlines := has "glyf" || has "CFF " || has "CFF2"
+  if !outlines then
+    if has "sbix" then
+      throw "font.format.sbix: the glyphs are sbix bitmaps, which have no implementation (https://github.com/danbri/factoidal-core/issues/1233); emoji use the bundled Noto Color Emoji"
+    throw "font.format.no-outlines: the font has no glyf or CFF outlines"
+  if has "fvar" && has "CFF2" && !has "glyf" then
+    throw "font.format.variable-cff2: CFF2 blend operators of a variable font are not run (https://github.com/danbri/factoidal-core/issues/1233)"
+  let notes := (if has "fvar" then ["variable font: default instance only (gvar, HVAR, MVAR, avar not read)"] else []) ++
+    (if has "sbix" then ["sbix bitmaps not read"] else [])
+  return "; ".intercalate notes
+
+private def recordsOf (tags : List String) : Array TableRecord :=
+  (tags.map fun t => ({ tag := t, checksum := 0, offset := 0, length := 0 } : TableRecord)).toArray
+
+#guard (systemFormat (recordsOf ["head", "sbix", "cmap"])).toOption.isNone
+#guard match systemFormat (recordsOf ["head", "sbix"]) with
+  | .error e => e.startsWith "font.format.sbix" | .ok _ => false
+#guard match systemFormat (recordsOf ["head", "CFF2", "fvar"]) with
+  | .error e => e.startsWith "font.format.variable-cff2" | .ok _ => false
+#guard (systemFormat (recordsOf ["head", "glyf", "fvar", "gvar"])).toOption ==
+  some "variable font: default instance only (gvar, HVAR, MVAR, avar not read)"
+#guard (systemFormat (recordsOf ["head", "glyf"])).toOption == some ""
+#guard (systemFormat (recordsOf ["CFF ", "sbix"])).toOption == some "sbix bitmaps not read"
+
+-- `font.system`: on in `standard`, off in `safe`; turning it on in `safe` is refused until font
+-- files are allowed; turning it off makes the mode `custom`.
+#guard Policy.standard.systemFonts
+#guard !Policy.safe.systemFonts
+#guard (Policy.safe.setSystem true .page).toOption.isNone
+#guard match Policy.standard.setSystem false .page with
+  | .ok p => !p.systemFonts && p.mode == .custom | .error _ => false
+#guard Policy.standard.mode == .standard && Policy.safe.mode == .safe
 
 end L4Factoidal.Rendering.FontPolicy
