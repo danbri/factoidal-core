@@ -2740,6 +2740,9 @@ structure Holds where
   mono : Array Rendering.SfntProfile.Font := #[]
   /-- Outlines of the held monospace face for the default address field. -/
   addressFont : WebShell.AddressFont := {}
+  /-- The last address shaped for the chrome (`chromeAddressFont`), by its text and the held
+  font names (`fontNames`), so that a frame with the same address shapes nothing. -/
+  addressWord : Option ((String × List (String × String)) × Rendering.FontProvider.Word) := none
 
 instance : Inhabited Holds := ⟨{}⟩
 
@@ -2780,7 +2783,7 @@ private def loadSerifFont (h : Holds) (bytes : ByteArray) (family sha256 : Strin
     ({h with serif := #[font]}, .ok (JSON.Json.object [("serif",.string font.family),
       ("glyphs",.number (toString font.face.numGlyphs))]).toString)
 
-private def addressFontOf (font : Rendering.SfntProfile.Font) : WebShell.AddressFont := Id.run do
+def addressFontOf (font : Rendering.SfntProfile.Font) : WebShell.AddressFont := Id.run do
   let cell := (font.face.glyph font.bytes 'M').toOption
   let advance := (cell.bind fun g => font.face.advances[g]?).getD 0
   if advance == 0 then return {}
@@ -5776,6 +5779,31 @@ def withCompositeFallback (reasons : List String) (answer : String × Array Byte
   else ((text.dropEnd 1).toString ++ ",\"compositeFallback\":" ++
     (JSON.Json.array (reasons.map JSON.Json.string)).toString ++ "}",sections)
 
+/-- The address shaped with the held faces (issue 1473): the monospace face first, then the
+page font list with its fallback faces (emoji included), as page text is shaped
+(`SfntProfile.wordIn`); none with no face held or when shaping fails. -/
+def addressWordOf (h : Holds) (text : String) : Option Rendering.FontProvider.Word :=
+  let fonts := h.mono ++ (h.font.map (·.fonts)).getD #[]
+  if fonts.isEmpty || text.isEmpty then none else (Rendering.SfntProfile.wordIn fonts text 16).toOption
+
+/-- The address font of a chrome frame of `shell`: the held monospace outlines, with the
+address shaped (`addressWordOf`) when it has a character that they do not draw
+(`WebShell.AddressFont.needsShaping`). The word is kept by text and font names
+(`Holds.addressWord`). -/
+def chromeAddressFont {M : Type → Type} [Monad M] (shell : Option WebShell.Shell) : DocM M WebShell.AddressFont := do
+  let h := (← get).holds
+  let some value := shell | return h.addressFont
+  let text := value.address
+  if !h.addressFont.needsShaping text then return h.addressFont
+  let key := (text,h.fontNames)
+  if let some (k,w) := h.addressWord then
+    if k == key then return {h.addressFont with shaped := some (text,w)}
+  match addressWordOf h text with
+  | some w =>
+    modify fun e => {e with holds := {e.holds with addressWord := some (key,w)}}
+    return {h.addressFont with shaped := some (text,w)}
+  | none => return h.addressFont
+
 /-- A document request, with `laidOut` as the layout of a render. `run` passes the
 kept layout (`Engine.frame`); `runUncached` passes `layOut`, so that tests compare the two. With
 `bytes`, a render answer names its storage floats and tile words as sections
@@ -5869,6 +5897,15 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     let number := fun (n : Nat) => JSON.Json.number (toString n)
     return ((JSON.Json.object [("collapse",.bool true),("ops",.array [.string "chromeLayer"]),
       ("full",number (WebShell.fullHeight shell w)),("strip",number (bandTop shell w))]).toString,#[])
+  -- A press in the address field at `x` (backing pixels, the window `width` wide; issue 1473):
+  -- the caret goes to the character nearest to it, by the shaped advances when the address
+  -- needs them (`WebShell.addressIndexAt`). `extend` (Shift) keeps the anchor.
+  if str request "op" == "shellPlace" then
+    let shell := WebShell.Shell.ofJson ((request.field? "shell").getD .null)
+    let font ← chromeAddressFont (some shell)
+    let next := shell.placeAt font (natField request "width") (natField request "x")
+      (request.field? "extend" == some (.bool true))
+    return (next.editJson.toString,#[])
   -- The chrome layer alone at the shell's fold, `width` wide: no layout, no page band.
   if str request "op" == "chromeLayer" then
     let shell := WebShell.Shell.ofJson ((request.field? "shell").getD .null)
@@ -5876,7 +5913,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     let form : NativeSVG.DataForm := if bytes then (if cpuPixels request then .sectionsCpu 0 else .sections 0)
       else if request.field? "binary" == some (.bool true) then .base64 else .decimal
     let checks := request.field? "checks" != some (.bool false)
-    let scene := chromeScene shell width (← get).holds.addressFont
+    let scene := chromeScene shell width (← chromeAddressFont (some shell))
     let (text,sections) ← WebRender.artifactWith scene #[] none live form checks false
     return ("{\"top\":" ++ toString scene.height ++ ",\"chrome\":" ++ text ++ "}",sections)
   if str request "op" == "imageDrop" then
@@ -6059,6 +6096,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- folding chrome lays nothing out again.
   let top := (shell.map (fun value => WebShell.height value width)).getD 0
   let holds := (← get).holds
+  let addressFont ← chromeAddressFont shell
   let fonts := holds.fontNames
   -- A script's `transform` values are not in the key (`WebPaint.slotKey`): the frame
   -- paints them on the kept layout. When a slot's element can not be painted alone,
@@ -6259,11 +6297,11 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
             modify fun e => {e with keptWhole := (e.keptWhole.1+1,e.keptWhole.2)}
             pure answer
           else
-            let answer ← chromeArtifact value scene width holds.addressFont face live form.next checks tree
+            let answer ← chromeArtifact value scene width addressFont face live form.next checks tree
             modify fun e => {e with chromeKept := some (chromeKey,answer)}
             pure answer
         | none =>
-          let answer ← chromeArtifact value scene width holds.addressFont face live form.next checks tree
+          let answer ← chromeArtifact value scene width addressFont face live form.next checks tree
           modify fun e => {e with chromeKept := some (chromeKey,answer)}
           pure answer
       -- `layoutSections:true` (a host with section answers): the boxes, glyph runs and links of
@@ -6296,7 +6334,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       let held := haveId.bind fun h => sentPages.find? (·.1 == h)
       let (kp,result) := layersJSON (← get).pages value scene marks boxes face width height live form checks tree laid.hoverRules
         (canvasBoxes laid.dom boxes) animating hasAnimations
-        (request.field? "retained" != some (.bool false)) (!splash.isEmpty) holds.addressFont (some chrome) layout held
+        (request.field? "retained" != some (.bool false)) (!splash.isEmpty) addressFont (some chrome) layout held
       modify fun e => {e with pages := kp}
       let (answer,sent) ← result
       if let some page := sent then
@@ -6333,7 +6371,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
             let key : BrowserLayersKey := ⟨laid.serial,value,width,height,scrollContent,holds.fontNames⟩
             modifyGet fun e =>
               let (base,state) := e.browserLayers.resolve key fun _ =>
-                browserScene laid.scene [] (some value) width height holds.addressFont scrollContent
+                browserScene laid.scene [] (some value) width height addressFont scrollContent
               (some base,{e with browserLayers := state})
         | none => do
           modify fun e => {e with browserLayers := {e.browserLayers with kept := none}}
@@ -6400,17 +6438,17 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
             pure answer
           else
             let answer := withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
-              holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
+              addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
             modify fun e => {e with plainKept := some (key,answer)}
             pure answer
         | some key,none =>
           let answer := withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
-            holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
+            addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
           modify fun e => {e with plainKept := some (key,answer)}
           pure answer
         | none,_ =>
           pure <| withCompositeFallback fallbackReasons (← plainArtifact scene marks shell width height
-            holds.addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
+            addressFont boxes face live form checks tree scrollContent nativeFrame.isSome plainLayout)
       pure answer
   let answer ← match nativeFrame with
     | none => pure answer

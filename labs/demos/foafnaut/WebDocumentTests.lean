@@ -1304,3 +1304,59 @@ private def statsRequest := "{\"op\":\"render\",\"url\":\"https://e.test/p/\",\"
   match wireOfAnswer out with
   | some w => w.field? "resolve" == some (.bool true) && w.field? "tor" == none
   | none => false
+
+/-! ### The address text with an emoji (issue 1473)
+
+The vendored OFL fonts (`third_party/fonts`) are read from the file system when this file is
+checked: Liberation Mono is the monospace face, Noto Color Emoji Animals the page font list.
+A missing font file fails the check. -/
+
+private def fontRoots : List String := ["../../third_party/fonts","third_party/fonts","../../../third_party/fonts"]
+
+private def readFontFile (rel : String) : IO Rendering.SfntProfile.Font := do
+  for root in fontRoots do
+    let p := System.FilePath.mk root / rel
+    if ← p.pathExists then
+      match Rendering.SfntProfile.Font.read (← IO.FS.readBinFile p) rel "" with
+      | .ok f => return f
+      | .error e => throw (IO.userError s!"{rel}: {e}")
+  throw (IO.userError s!"font {rel} not found under {fontRoots}")
+
+private def imageFills (nodes : List Rendering.Node) : Nat :=
+  ((nodes.flatMap (Rendering.Node.lowerTR Rendering.identity [])).filter fun i =>
+    match i.primitive.style.fill with | .image _ => true | _ => false).length
+
+#eval show IO Unit from do
+  let mono ← readFontFile "liberation-mono/LiberationMono-Regular.ttf"
+  let emoji ← readFontFile "noto-color-emoji/NotoColorEmoji-Animals.ttf"
+  let held : WebDocument.HeldFont := ⟨#[emoji],{}⟩
+  let h0 : WebDocument.Holds := default
+  let h : WebDocument.Holds := {h0 with mono := #[mono], addressFont := WebDocument.addressFontOf mono, font := some held}
+  let check := fun (ok : Bool) (what : String) => unless ok do throw (IO.userError s!"issue 1473: {what}")
+  let text := "https://example.org/" ++ String.singleton (Char.ofNat 0x1F995)
+  let n := text.length
+  -- ASCII needs no shaping: the monospace cells draw it, as before.
+  check (!h.addressFont.needsShaping "https://example.org/a") "ASCII keeps the monospace cells"
+  check (h.addressFont.needsShaping text) "an emoji address is shaped"
+  let some w := WebDocument.addressWordOf h text | throw (IO.userError "issue 1473: no shaped word")
+  check ((w.glyphs.back?.bind (·.colour)).isSome) "the emoji glyph comes from the colour face"
+  let font := {h.addressFont with shaped := some (text,w)}
+  let s : WebShell.Shell := {address := text, cursor := n, anchor := n, focused := true}
+  -- With the shaped word, the emoji is one image fill (its COLR paint); without it, none (a
+  -- bitmap "?").
+  check (imageFills (WebShell.nodes s 1200 font) == 1) "one colour image for the emoji"
+  check (imageFills (WebShell.nodes s 1200 h.addressFont) == 0) "no colour image on the cell path"
+  -- A printable ASCII address draws the same nodes with or without a shaped word.
+  let ascii : WebShell.Shell := {s with address := "https://example.org/a"}
+  check (reprStr (WebShell.nodes ascii 1200 font) == reprStr (WebShell.nodes ascii 1200 h.addressFont))
+    "ASCII nodes unchanged"
+  -- Caret places: the ASCII cells are 12 px at lettering size 2; the emoji is wider.
+  let some v := WebShell.addressView font text 2000 2 false | throw (IO.userError "issue 1473: no view")
+  check (v.caretX 0 (n-1)-v.caretX 0 (n-2) == 12) "an ASCII cell is 12 px"
+  check (v.caretX 0 n-v.caretX 0 (n-1) > 12) "the emoji is wider than a cell"
+  -- A press just before the end goes after the emoji; one just after the slash before it.
+  check (v.indexAt 0 (v.caretX 0 n-1) == n) "a press at the end goes after the emoji"
+  check (v.indexAt 0 (v.caretX 0 (n-1)+2) == n-1) "a press at the emoji's start goes before it"
+  -- The same through the field of a window (WebShell.addressIndexAt, op shellPlace): a press
+  -- far to the right puts the caret at the end.
+  check ((s.placeAt font 1200 100000).cursor == n) "a press past the text goes to the end"
