@@ -1,3 +1,5 @@
+-- `rubberReturn` converts to `Float` in each frame of a return: no decimal parse per call.
+import L4Factoidal.Prim.FloatOfNat
 /-! Session history and the key table of the browser. The host keeps the value
 between calls and loads the URL that Lean returns. It makes no history decision. -/
 namespace WebHistory

@@ -656,9 +656,11 @@ raster by a key of its content and gives its scene; a raster that the host holds
 key is used again, so a scroll inside the held tiles makes no raster and no scene: only the op
 translations change. -/
 
-/-- The `view` of a fixed raster: no browser view of `frameOf` has this number, so `frameOf`
-never takes a fixed raster for one of its slices (`Raster.sameScene`). -/
-def fixedView : Nat := 2^62
+/-- The `view` of a fixed raster: no browser view of `frameOf` has this number (browser views
+count up from 1, one for each new browser composition), so `frameOf` never takes a fixed raster
+for one of its slices (`Raster.sameScene`). Below 2^32: a larger `Nat` literal is parsed from
+decimal text at each use in the generated C (`tools/lean-literal-parse-audit.py`). -/
+def fixedView : Nat := 2^31 - 1
 
 /-- One raster of a fixed frame. `key` names its content: two items with the same key must have
 the same scene. `dx`, `dy`: the op translation in whole target pixels (texture pixel `(u, v)` to
@@ -1018,6 +1020,6 @@ private def fixedItem (key : String) (dy : Int) (draw : Bool) (sc : Scene) : Fix
     [fixedItem "a" 5 true]] ==
   some [(1, false, [], 1), (1, false, [], 2), (0, true, [], 2), (0, false, [], 2), (0, false, [2], 1)]
 -- a fixed raster is never taken by `frameOf` for a slice: its view is `fixedView`
-#guard fixedView > 2^61
+#guard fixedView == 2147483647
 
 end WebLayers
