@@ -5625,6 +5625,16 @@ private def zoomRequest (fields : List (String × JSON.Json)) : JSON.Json :=
 #guard (withNextZoomUnit (zoomRequest [("animationZoomUnit", .number "200")])
   false none ("{\"a\":1}", #[])).1 == "{\"a\":1,\"nextZoomUnit\":200}"
 
+/-- The answer of `nativeLinkHit` for a link: `Links.targetJSON` (`sourceNode`, `href`) and
+`box`, the region in window pixels for the tap highlight (issue 1473). -/
+def linkHitJSON (r : Rendering.LinkRegion) : String :=
+  let n := fun (v : Float) => toString (max 0 v.round).toUInt64.toNat
+  (Rendering.Links.targetJSON (some r)).dropEnd 1 |>.toString |>
+    (· ++ s!",\"box\":[{n r.x},{n r.y},{n r.width},{n r.height}]}")
+
+#guard linkHitJSON ⟨7,"https://e.test/",2,3,12,14⟩ ==
+  "{\"sourceNode\":7,\"href\":\"https://e.test/\",\"box\":[2,3,12,14]}"
+
 def nativeLinkHit (frames : NativeLinkFrames) (request : JSON.Json) : String :=
   let point := fun key => match request.field? key with
     | some (.number n) => (Rendering.CSS.number n).toOption
@@ -5634,10 +5644,7 @@ def nativeLinkHit (frames : NativeLinkFrames) (request : JSON.Json) : String :=
   | some x, some y =>
     let token := natField request "frame"
     match (if token == 0 then none else frames.find token).bind (·.target x y) with
-    | some r =>
-      let n := fun (v : Float) => JSON.Json.number (toString (max 0 v.round).toUInt64.toNat)
-      (JSON.Json.object [("sourceNode",.number (toString r.sourceNode)),("href",.string r.href),
-        ("box",.array [n r.x,n r.y,n r.width,n r.height])]).toString
+    | some r => linkHitJSON r
     | none => "null"
   | _, _ => "null"
 

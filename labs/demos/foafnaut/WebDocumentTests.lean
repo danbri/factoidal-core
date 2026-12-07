@@ -888,7 +888,9 @@ private def nativePlainRender : Option Bool := do
       ("y",.number (toString y))]) 1 1)
   return native.field? "nativeLinkFrame" == some (.number "1") &&
     (legacy.field? "nativeLinkFrame").isNone && nativeLinks == .array [] &&
-    (picked.toOption.map (·.1)) == some (Rendering.Links.targetJSON (some region))
+    -- The answer is `targetJSON` with the region's `box` (in window pixels) after it.
+    (picked.toOption.map (·.1.startsWith ((Rendering.Links.targetJSON (some region)).dropEnd 1).toString)) == some true &&
+    (picked.toOption.map (·.1.contains '[')) == some true
 
 #guard nativePlainRender == some true
 
