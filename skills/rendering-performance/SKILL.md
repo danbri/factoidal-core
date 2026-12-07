@@ -552,9 +552,10 @@ older page file with no sound at load, and their frame rates were read as "with 
    on the Linux VM, and the cost follows the rows the tile scene keeps (the tile and 512 rows of
    `bandMargin` on each side), so smaller tiles do not fit one frame either. Fix (2026-12-07): the
    sections of a tile ahead are made by a Lean worker task (`Task.spawn` in `WebLayers.fixedFrameOf`);
-   the frame that draws the tile takes the result. A task must get only the data it reads: the runtime
-   marks all that a task can reach as shared between threads, and a task over the whole page scene cost
-   61 to 66 ms in the frame that started it. Measure task work with `replay-frame-loop.py --pace`:
+   the frame that draws the tile takes the result. The runtime marks all that a task can reach as shared
+   between threads: the first task over the page scene cost 61 to 66 ms in its frame, once per page; giving
+   each task a new tile scene made on the main thread cost 36 to 83 ms in every frame that started one.
+   Measure task work with `replay-frame-loop.py --pace`:
    without it the frames run back to back and a task has no time to end. Record section 14.1 of
    `docs/designissues/2026-12-03-gpu-compositor-layers.md`.
 

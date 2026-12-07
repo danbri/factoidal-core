@@ -2001,9 +2001,9 @@ Change:
    textures at 1,206 pixels wide). Theorem `scrollTiles_ahead_le`.
 2. `fixedFrameOf` makes the sections of a tile ahead on a worker thread (`Task.spawn` of
    `fixedSections`), at most one started in each frame and only in a frame that makes no drawn
-   raster. A frame that draws the tile takes the result (`Task.get`). The task gets only the
-   tile's scene (`taskScene`): the runtime marks every object that a task can reach as shared
-   between threads. With no worker threads (wasm32) the task runs at its start, as the rule
+   raster. A frame that draws the tile takes the result (`Task.get`). The task's closure holds the page
+   scene; the runtime marks all objects that a task can reach as shared between threads, once for
+   each page (see the costs below). With no worker threads (wasm32) the task runs at its start, as the rule
    before did. With `cpu` (tests) the rule before is kept.
 
 Measured with the fling of the iOS host (`replay-frame-loop.py --wheel --native-links --composite
@@ -2015,12 +2015,22 @@ Measured with the fling of the iOS host (`replay-frame-loop.py --wheel --native-
 |---|---|---|---|---|
 | before (`abff4bf09`), run 1 | 3.0 ms | 3.6 ms | 106.2 ms | 6 (frames 1, 3, 13, 26, 50, 157: one tile each) |
 | before, run 2 | 3.0 ms | 5.5 ms | 125.6 ms | 6 |
-| tasks, task over the page scene, run 1 | 4.8 ms | 9.1 ms | 149.3 ms | 3 (frames 1, 3, 92) |
-| tasks, task over the page scene, run 2 | 4.6 ms | 5.6 ms | 67.1 ms | 2 (frames 1, 3) |
+| tasks (landed), run 1 | 4.8 ms | 9.1 ms | 149.3 ms | 3 (frames 1, 3, 92) |
+| tasks (landed), run 2 | 4.6 ms | 5.6 ms | 67.1 ms | 2 (frames 1, 3) |
 
 The frames that draw a new tile (13, 26, 50) went from 66 to 113 ms to 3 to 8 ms. Two costs
 remain in that build: frame 1 (61 to 66 ms), where the first task started and the runtime marked
 the whole page scene as shared; and frame 3, where the fling reaches the first tile ahead 2 frames
 after its task started (the fling starts at the page's first frame in this replay; after a pan
 the tiles ahead are started during the pan). The median went up by about 1.5 ms (atomic reference
-counts on the shared objects). The task over the tile scene only (`taskScene`) is measured below.
+counts on the shared objects).
+
+Variant not landed: the tile scene made on the main thread and only it given to the task
+(`{scene with glyphRuns := #[], links := #[]}`). Measured the same way (load 4.3, two runs): each
+frame that started a task cost 36 to 83 ms (frames 1 to 5), because each start then makes the
+tile's node list on the main thread and marks a new part of the page as shared; 8 frames above
+16 ms against 6 before. The landed form pays the walk of the page once.
+
+Open: the first task of a page (61 to 66 ms on this VM), and the median cost of the shared
+objects; a fling that reaches a tile less than about 3 frames after its task started still waits
+for it. Not measured on the phone.

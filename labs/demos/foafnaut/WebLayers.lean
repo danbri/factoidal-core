@@ -683,18 +683,11 @@ structure Fixed where
 /-- The raster name of a fixed key. -/
 def fixedName (key : String) : String := "fixed:" ++ key
 
-/-- The raster sections of a scene: culled, compiled and tiled. -/
-def fixedSections (scene : Scene) : Except String (ByteArray × ByteArray × Nat) :=
-  match WebRenderSVG.toScene (WebPaint.cull scene) with
+/-- The raster sections of a fixed item: its scene culled, compiled and tiled. -/
+def fixedSections (item : Fixed) : Except String (ByteArray × ByteArray × Nat) :=
+  match WebRenderSVG.toScene (WebPaint.cull (item.scene ())) with
   | .error x => .error x
   | .ok n => n.layerSections
-
-/-- The part of a scene that `fixedSections` reads (size, mapping, tree), for a worker task: the
-runtime marks every object that a task can reach as shared between threads (one walk, and atomic
-reference counts after it), so the task gets the tile's nodes, not the page's glyph runs and
-links. Measured (record section 14.1): a task over the whole page scene cost 61 to 66 ms in the
-frame that started it. -/
-def taskScene (scene : Scene) : Scene := {scene with glyphRuns := #[], links := #[]}
 
 /-- A composite frame of fixed rasters (see the section doc). The policy, cap and refusal rules
 are those of `frameOf`; every held raster that no item names is released. An item that is not
@@ -740,10 +733,7 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
       if tooBig && item.draw then return (.fallback ["raster-above-cap"], st)
       if !tooBig && !item.draw && !input.cpu && pend.isNone && !madeDrawn && !madeAhead then
         -- a tile ahead: its sections on a worker thread; a later frame that draws it takes them
-        -- the tile's scene is made here (it keeps the page nodes near the tile); the task gets
-        -- only what it reads
-        let scene := taskScene (item.scene ())
-        started := started.push (item.key, Task.spawn fun _ => fixedSections scene)
+        started := started.push (item.key, Task.spawn fun _ => fixedSections item)
         madeAhead := true
       if !tooBig && (item.draw || (input.cpu && !madeDrawn && !madeAhead)) then
         -- the sections: a task started for this tile, else made now (with CPU pixels for tests)
