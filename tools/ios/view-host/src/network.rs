@@ -29,6 +29,7 @@ use bubblepop_native_core::{Session, SessionId};
 use serde_json::{Value, json};
 
 use crate::Result;
+use crate::browser_host::LoadFailure;
 use crate::engine::LIBRARY;
 use crate::http1::Http1;
 use crate::socket_http1::{self, SocketWorker};
@@ -100,9 +101,40 @@ pub(crate) struct Loaded {
     pub resources: Resources,
 }
 
+/// The host's fact about a wire that failed before a response, for the engine's
+/// `navigationFailure` (`WebShell.offlineTransports`): the operating system's error kind, named.
+/// The engine decides which facts show the offline page.
+pub(crate) fn wire_fact(wire: &Value, error: &(dyn std::error::Error + 'static)) -> &'static str {
+    use std::io::ErrorKind;
+    if wire["resolve"] == true {
+        return "dns";
+    }
+    let Some(io) = error.downcast_ref::<std::io::Error>() else { return "other" };
+    if io.get_ref().is_some_and(|inner| inner.downcast_ref::<rustls::Error>().is_some()) {
+        return "tls";
+    }
+    match io.kind() {
+        ErrorKind::ConnectionRefused => "refused",
+        ErrorKind::ConnectionReset
+        | ErrorKind::ConnectionAborted
+        | ErrorKind::BrokenPipe
+        | ErrorKind::NotConnected
+        | ErrorKind::UnexpectedEof => "reset",
+        ErrorKind::TimedOut | ErrorKind::WouldBlock => "timeout",
+        ErrorKind::NetworkUnreachable
+        | ErrorKind::HostUnreachable
+        | ErrorKind::NetworkDown
+        | ErrorKind::AddrNotAvailable => "unreachable",
+        ErrorKind::InvalidData | ErrorKind::InvalidInput => "protocol",
+        _ => "other",
+    }
+}
+
 /// One transfer through the engine's controller (`TransferJob`): the engine decides each
 /// request, redirect and cookie; this function moves the bytes. It blocks until the transfer
-/// ends or `deadline` passes: call it on the navigation thread, not the main thread.
+/// ends or `deadline` passes: call it on the navigation thread, not the main thread. A failure
+/// is a `LoadFailure` with the fact of the last wire that failed (`wire_fact`; `timeout` when
+/// the deadline passed).
 fn transfer(
     net: &mut Net<'_, '_>,
     codec: &Http1<'_>,
@@ -111,10 +143,19 @@ fn transfer(
     limit: usize,
     deadline: Instant,
 ) -> Result<(Transfer, u32)> {
+    let mut failed: Option<&'static str> = None;
+    let fail = |error: Box<dyn std::error::Error>, failed: Option<&'static str>| -> Box<dyn std::error::Error> {
+        let transport = failed.unwrap_or(if Instant::now() < deadline { "" } else { "timeout" });
+        Box::new(LoadFailure { why: error.to_string(), status: 0, transport: transport.to_owned() })
+    };
     let mut job = TransferJob::start(net, GENERATION, operation, start, limit)?;
     let mut wires = 0u32;
     loop {
-        match job.next(net, GENERATION, Instant::now() < deadline)? {
+        let step = match job.next(net, GENERATION, Instant::now() < deadline) {
+            Ok(step) => step,
+            Err(error) => return Err(fail(error, failed)),
+        };
+        match step {
             TransferStep::Done(done) => return Ok((done.into_buffered()?, wires)),
             TransferStep::Wire(ticket) => {
                 wires += 1;
@@ -129,15 +170,19 @@ fn transfer(
                 let reply = match result {
                     Ok((head, bytes)) => ticket.reply(head, bytes),
                     Err(error) => {
+                        let fact = wire_fact(ticket.wire(), error.as_ref());
                         eprintln!(
                             "{}",
                             json!({"bubblepopNetwork":"wireFailed","operation":operation,
-                                "error":error.to_string()})
+                                "error":error.to_string(),"fact":fact})
                         );
+                        failed = Some(fact);
                         ticket.failed()
                     }
                 };
-                job.answer(net, GENERATION, reply)?;
+                if let Err(error) = job.answer(net, GENERATION, reply) {
+                    return Err(fail(error, failed));
+                }
             }
         }
     }
@@ -265,6 +310,38 @@ pub(crate) fn script_answer() -> crate::script_network::Answer {
     })
 }
 
+/// The subresources of the offline page (`offline_page.rs`): the files of its folder, with the
+/// engine's decode, image and font calls. `url` is the document URL (`foafnaut://offline`).
+pub(crate) fn load_offline(session: &mut Session<'_>, page: &crate::offline_page::OfflinePage,
+    url: &str) -> Result<Resources> {
+    let mut transport = crate::offline_page::Bundled { page, inner: EngineCalls };
+    subresources::load(session, &mut transport, page.source(), url, "utf-8")
+}
+
+/// The engine's decode, image and font calls with no network transfer.
+struct EngineCalls;
+
+impl<'api> Transport<Session<'api>> for EngineCalls {
+    fn fetch(&mut self, _: &mut Session<'api>, _: &str, url: &str, _: &str, _: usize, _: Instant)
+    -> Result<Fetched> {
+        Err(format!("no network transfer for {url}").into())
+    }
+
+    fn decode(&mut self, bytes: &[u8], content_type: &str, encoding: &str, kind: &str)
+    -> Result<String> {
+        decode_resource(bytes, content_type, encoding, kind)
+    }
+
+    fn image(&mut self, page: &mut Session<'api>, bytes: &[u8], key: &str, sha256: &str)
+    -> Result<()> {
+        install_image(page, bytes, key, sha256)
+    }
+
+    fn font(&mut self, page: &mut Session<'api>, bytes: &[u8], sha256: &str) -> Result<()> {
+        install_font(page, bytes, sha256)
+    }
+}
+
 /// The iOS transfers of `subresources::load`: the engine's `subresource` transfer through the
 /// same socket worker and TLS stream as the document, and the engine's decode, image and font
 /// exports of the static library.
@@ -295,67 +372,82 @@ impl<'api> Transport<Session<'api>> for IosTransport<'_, '_> {
 
     fn decode(&mut self, bytes: &[u8], content_type: &str, encoding: &str, kind: &str)
     -> Result<String> {
-        let content_type = CString::new(content_type)?;
-        let encoding = CString::new(encoding)?;
-        let kind = CString::new(kind)?;
-        let length = u32::try_from(bytes.len())?;
-        // SAFETY: the engine copies the byte slice and the strings before it returns.
-        let result = unsafe {
-            web_resource_decode_call_bin(
-                bytes.as_ptr(),
-                length,
-                content_type.as_ptr(),
-                encoding.as_ptr(),
-                kind.as_ptr(),
-            )
-        };
-        // SAFETY: an owned engine answer of this library.
-        let answer = unsafe { crate::SESSION_API.read_answer(result) }?;
-        Ok(answer["source"]
-            .as_str()
-            .ok_or("the engine returned no decoded resource")?
-            .to_owned())
+        decode_resource(bytes, content_type, encoding, kind)
     }
 
     fn image(&mut self, page: &mut Session<'api>, bytes: &[u8], key: &str, sha256: &str)
     -> Result<()> {
-        let key = CString::new(key)?;
-        let sha256 = CString::new(sha256)?;
-        let length = u32::try_from(bytes.len())?;
-        // SAFETY: the session is live and exclusively borrowed; the shim copies the inputs.
-        let result = unsafe {
-            web_session_image_call_bin(
-                page.handle().as_ptr(),
-                bytes.as_ptr(),
-                length,
-                key.as_ptr(),
-                sha256.as_ptr(),
-            )
-        };
-        // SAFETY: an owned engine answer of this library.
-        unsafe { crate::SESSION_API.read_answer(result) }?;
-        Ok(())
+        install_image(page, bytes, key, sha256)
     }
 
     fn font(&mut self, page: &mut Session<'api>, bytes: &[u8], sha256: &str) -> Result<()> {
-        let sha256 = CString::new(sha256)?;
-        let length = u32::try_from(bytes.len())?;
-        // SAFETY: as `image`. The family's URL binding comes from the document layout
-        // (fallback mode 2, as the desktop's `load_web_font`).
-        let result = unsafe {
-            crate::web_session_font_call_bin(
-                page.handle().as_ptr(),
-                bytes.as_ptr(),
-                length,
-                c"".as_ptr(),
-                sha256.as_ptr(),
-                2,
-            )
-        };
-        // SAFETY: an owned engine answer of this library.
-        unsafe { crate::SESSION_API.read_answer(result) }?;
-        Ok(())
+        install_font(page, bytes, sha256)
     }
+}
+
+/// `web_resource_decode_call_bin`: the text of a style or script resource.
+fn decode_resource(bytes: &[u8], content_type: &str, encoding: &str, kind: &str) -> Result<String> {
+    let content_type = CString::new(content_type)?;
+    let encoding = CString::new(encoding)?;
+    let kind = CString::new(kind)?;
+    let length = u32::try_from(bytes.len())?;
+    // SAFETY: the engine copies the byte slice and the strings before it returns.
+    let result = unsafe {
+        web_resource_decode_call_bin(
+            bytes.as_ptr(),
+            length,
+            content_type.as_ptr(),
+            encoding.as_ptr(),
+            kind.as_ptr(),
+        )
+    };
+    // SAFETY: an owned engine answer of this library.
+    let answer = unsafe { crate::SESSION_API.read_answer(result) }?;
+    Ok(answer["source"]
+        .as_str()
+        .ok_or("the engine returned no decoded resource")?
+        .to_owned())
+}
+
+/// Installs image bytes in the session (`web_session_image_call_bin`).
+fn install_image(page: &mut Session<'_>, bytes: &[u8], key: &str, sha256: &str) -> Result<()> {
+    let key = CString::new(key)?;
+    let sha256 = CString::new(sha256)?;
+    let length = u32::try_from(bytes.len())?;
+    // SAFETY: the session is live and exclusively borrowed; the shim copies the inputs.
+    let result = unsafe {
+        web_session_image_call_bin(
+            page.handle().as_ptr(),
+            bytes.as_ptr(),
+            length,
+            key.as_ptr(),
+            sha256.as_ptr(),
+        )
+    };
+    // SAFETY: an owned engine answer of this library.
+    unsafe { crate::SESSION_API.read_answer(result) }?;
+    Ok(())
+}
+
+/// Installs web font bytes in the session (`web_session_font_call_bin`).
+fn install_font(page: &mut Session<'_>, bytes: &[u8], sha256: &str) -> Result<()> {
+    let sha256 = CString::new(sha256)?;
+    let length = u32::try_from(bytes.len())?;
+    // SAFETY: as `image`. The family's URL binding comes from the document layout
+    // (fallback mode 2, as the desktop's `load_web_font`).
+    let result = unsafe {
+        crate::web_session_font_call_bin(
+            page.handle().as_ptr(),
+            bytes.as_ptr(),
+            length,
+            c"".as_ptr(),
+            sha256.as_ptr(),
+            2,
+        )
+    };
+    // SAFETY: an owned engine answer of this library.
+    unsafe { crate::SESSION_API.read_answer(result) }?;
+    Ok(())
 }
 
 unsafe extern "C" {

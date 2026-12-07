@@ -33,6 +33,7 @@ mod socket_http1;
 #[path = "../../../../labs/demos/foafnaut/native-desktop/src/tls.rs"]
 mod tls;
 mod network;
+mod offline_page;
 mod script_network;
 mod subresources;
 mod tls_roots;
@@ -187,6 +188,8 @@ struct ViewHost {
     bundled_name: Option<String>,
     /// The shared browser controller, opened at the first document start in browser mode.
     browser: Option<BrowserView>,
+    /// The offline page that the app bundles (`bpk_view_set_offline_page`; issue 1473).
+    offline_page: Option<std::rc::Rc<offline_page::OfflinePage>>,
     /// The document that a navigation committed, until the app takes it (`bpk_view_document`).
     next_document: Option<(String, String)>,
     /// The engine's cookie jar of the browser (opaque text; in memory only, issue 1473).
@@ -327,6 +330,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         browser_enabled: false,
         bundled_name: None,
         browser: None,
+        offline_page: None,
         next_document: None,
         cookie_jar: None,
         cookie_store: None,
@@ -1024,7 +1028,9 @@ unsafe extern "C" fn bpk_view_document_start(
             // The bundled document is the first one; its URL loads it again (history, reload).
             let bundled = if url.is_empty() { "about:blank" } else { url };
             let scale = zoom.saturating_add(50) / 100;
-            view.browser = Some(BrowserView::open(&mut view.session, bundled, source, scale)?);
+            let mut browser = BrowserView::open(&mut view.session, bundled, source, scale)?;
+            browser.set_offline_page(view.offline_page.clone());
+            view.browser = Some(browser);
         }
         if let Some(browser) = &view.browser {
             view.runtime.set_scripts(&browser.scripts);
@@ -1061,6 +1067,31 @@ unsafe extern "C" fn bpk_view_set_bundled_name(view: &mut ViewHost, name: *const
             1
         }
         None => -1,
+    }
+}
+
+/// Sets the folder of the offline page (the app's `particle-rex` resource folder: `index.html`
+/// and `fonts/`). The engine shows that page at `foafnaut://offline`, and in place of a document
+/// whose server could not be reached (`navigationFailure`); the address field and the history
+/// keep the failed address (https://github.com/danbri/factoidal-core/issues/1473). Answers 1
+/// when the folder has an `index.html`, 0 when it does not (nothing is set), -1 when `path` is
+/// null or not UTF-8.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_offline_page(view: &mut ViewHost, path: *const c_char) -> i32 {
+    let Some(path) = c_text(path) else { return -1 };
+    match offline_page::OfflinePage::open(std::path::Path::new(&path)) {
+        Ok(page) => {
+            let page = std::rc::Rc::new(page);
+            if let Some(browser) = view.browser.as_mut() {
+                browser.set_offline_page(Some(page.clone()));
+            }
+            view.offline_page = Some(page);
+            1
+        }
+        Err(error) => {
+            eprintln!("{}", json!({"bubblepopOffline":"noPage","path":path,"error":error.to_string()}));
+            0
+        }
     }
 }
 
@@ -1348,7 +1379,7 @@ fn go(view: &mut ViewHost, mut destination: browser_host::Destination) -> Result
                     post.as_deref())?;
                 Ok((session, page))
             });
-            (jar, loaded.map_err(|error| error.to_string()))
+            (jar, loaded.map_err(|error| browser_host::LoadFailure::of(error.as_ref())))
         })?);
         return Ok(bits | INPUT_LOADING | INPUT_REDRAW);
     }
@@ -1361,7 +1392,7 @@ fn go(view: &mut ViewHost, mut destination: browser_host::Destination) -> Result
 }
 
 /// The result of a network load: the cookie jar after it, and the new session with the page.
-type WebLoad = (Option<String>, std::result::Result<(Session<'static>, network::Loaded), String>);
+type WebLoad = (Option<String>, std::result::Result<(Session<'static>, network::Loaded), browser_host::LoadFailure>);
 
 /// Applies the end of a navigation: the new session and document, or the failure. Answers the
 /// input bits.
@@ -1372,10 +1403,30 @@ fn commit(
     resources: Option<subresources::Resources>,
 ) -> u32 {
     match navigated {
-        Navigated::Loaded { session, url, source } => {
+        Navigated::Loaded { mut session, url, source } => {
+            // The offline page: the files of its folder (stylesheet, fonts), as the network gives
+            // a web page's subresources.
+            let resources = match (resources, view.browser.as_ref().and_then(BrowserView::offline_page)) {
+                (None, Some(page))
+                    if view.browser.as_ref().and_then(BrowserView::page_kind) == Some("offline") =>
+                {
+                    let page = page.clone();
+                    match network::load_offline(&mut session, &page, offline_page::OFFLINE_URL) {
+                        Ok(loaded) => Some(loaded),
+                        Err(error) => {
+                            eprintln!("{}", json!({"bubblepopOffline":"filesNotLoaded","error":error.to_string()}));
+                            None
+                        }
+                    }
+                }
+                (resources, _) => resources,
+            };
             let mut old = std::mem::replace(&mut view.session, session);
             carry_webdriver(view, &mut old, &url);
+            let offline = view.browser.as_ref().and_then(BrowserView::page_kind) == Some("offline");
             view.runtime = match resources {
+                // The offline page has its files and no network.
+                Some(resources) if offline => DocumentRuntime::with_resources(resources),
                 // A network document offers script network (fetch, XMLHttpRequest).
                 Some(resources) => DocumentRuntime::with_resources(resources)
                     .with_network(script_network::ScriptNetwork::new(network::script_answer())),
@@ -1396,6 +1447,22 @@ fn commit(
             eprintln!("{}", json!({"bubblepopBrowser":"failed","url":target,
                 "committed":committed,"reason":reason}));
             INPUT_NAVIGATION_FAILED | INPUT_REDRAW
+        }
+        Navigated::Offline { destination, reason } => {
+            let committed = view.browser.as_ref().map(|browser| browser.committed().to_owned());
+            eprintln!("{}", json!({"bubblepopBrowser":"failed","url":target,
+                "committed":committed,"reason":reason,"shows":offline_page::OFFLINE_URL}));
+            let shown = (|| -> Result<Navigated<Session<'static>>> {
+                let session = SESSION_API.session()?;
+                view.browser.as_mut().ok_or("no browser")?.show_offline(session, destination)
+            })();
+            match shown {
+                Ok(navigated) => INPUT_NAVIGATION_FAILED | commit(view, navigated, target, None),
+                Err(error) => {
+                    eprintln!("{}", json!({"bubblepopOffline":"notShown","error":error.to_string()}));
+                    INPUT_NAVIGATION_FAILED | INPUT_REDRAW
+                }
+            }
         }
         Navigated::Stale => INPUT_REDRAW,
     }

@@ -113,6 +113,7 @@ extern uint32_t bpk_view_address_select(ViewHost *, uint32_t anchor, uint32_t cu
 // OFL set of third_party/fonts. The engine chooses fonts from it before frames (bundledFonts).
 // Answers 1 when set, 0 when the path is not a directory, -1 for a null or non-UTF-8 path.
 extern int32_t bpk_view_set_font_dir(ViewHost *, const char *);
+extern int32_t bpk_view_set_offline_page(ViewHost *, const char *);
 extern int32_t bpk_view_set_profile_dir(ViewHost *, const char *);
 static const uint32_t kBrowserConsumed = 1;
 static const uint32_t kBrowserAddressFocused = 2;
@@ -654,6 +655,10 @@ static void prepareAudio(void) {
         // all text with its built-in font. The host writes a JSON line when the folder is missing.
         NSString *fonts = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"fonts"];
         if (fonts) bpk_view_set_font_dir(_host, fonts.fileSystemRepresentation);
+        // The offline page (issue 1473): Particle Rex, shown at foafnaut://offline and when a
+        // server cannot be reached. The engine decides when; the host gives the folder's bytes.
+        NSString *offline = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"particle-rex"];
+        if (offline) bpk_view_set_offline_page(_host, offline.fileSystemRepresentation);
         // Persistent cookies outlive the app session (issue 1473): <Application Support>/Foafnaut.
         NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
                                                               inDomains:NSUserDomainMask].firstObject;

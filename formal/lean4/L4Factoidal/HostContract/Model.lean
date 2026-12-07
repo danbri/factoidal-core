@@ -132,7 +132,7 @@ def ops : List OpSpec :=
     ⟨"shellHit", .query, [.pointer]⟩, ⟨"shellActions", .query, []⟩, ⟨"shellSubmit", .query, []⟩,
     ⟨"shellLink", .query, []⟩, ⟨"shellRoute", .query, []⟩, ⟨"shellCommitFocus", .query, []⟩, ⟨"shellInfo", .query, []⟩,
     ⟨"appPageURL", .query, []⟩,
-    ⟨"shellPendingNavigation", .query, []⟩, ⟨"stateProfile", .query, []⟩,
+    ⟨"shellPendingNavigation", .query, []⟩, ⟨"navigationFailure", .query, []⟩, ⟨"stateProfile", .query, []⟩,
     ⟨"findWindow", .query, [.keyboard]⟩, ⟨"desktopSettingsPage", .query, []⟩,
     ⟨"keyTable", .query, [.keyboard]⟩, ⟨"findEdit", .query, [.keyboard]⟩,
     -- counters and host facts
@@ -151,7 +151,7 @@ def namesDistinct : List String → Bool
   | n :: ns => !ns.contains n && namesDistinct ns
 
 #guard namesDistinct opNames
-#guard opNames.length == 85
+#guard opNames.length == 86
 
 /-- The kind of an operation; an unknown one is treated as `state` (compared least). -/
 def kindOf (name : String) : Kind := ((opSpec? name).map (·.kind)).getD .state

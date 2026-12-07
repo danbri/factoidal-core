@@ -679,6 +679,8 @@ def check_stamps(ctx):
 # 2026-12-03 the page came from a file in a temporary folder of one Mac; an old copy there had no
 # play(false) call, so sound did not start at load on the phone.
 DEFAULT_PAGE = os.path.join(HERE, "pages", "foafnaut-ident-sound-noconv.html")
+# The offline page folder that the app bundles as `particle-rex` (issue 1473).
+OFFLINE_PAGE = os.path.join(HERE, "pages", "particle-rex")
 
 
 def first_page(ctx):
@@ -745,6 +747,15 @@ def step_inputs(ctx):
     # draws all text with its built-in font (issue 1473).
     if not os.path.isfile(os.path.join(out, "fonts", "README.md")):
         raise Fail("prepare-inputs.sh made no fonts folder in %s" % out)
+    # The offline page (issue 1473): Particle Rex with its fonts. The app bundles this folder as
+    # `particle-rex` (Xcode phase "Bundle offline page"); BubblePopView gives it to the view host
+    # (bpk_view_set_offline_page), which shows it at foafnaut://offline and when a server cannot
+    # be reached.
+    offline = os.path.join(out, "particle-rex")
+    shutil.rmtree(offline, ignore_errors=True)
+    shutil.copytree(OFFLINE_PAGE, offline)
+    if not os.path.isfile(os.path.join(offline, "index.html")):
+        raise Fail("the offline page folder %s has no index.html" % offline)
     info = build_info(ctx)
     info["firstPage"] = page
     with open(os.path.join(out, "build-info.json"), "w") as f:

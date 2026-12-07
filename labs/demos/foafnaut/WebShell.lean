@@ -2803,6 +2803,59 @@ def pendingNavigationAnswer (request : JSON.Json) : JSON.Json :=
     ("loading",.bool loading),("applied",.bool (starting || settling)),("display",.string display),
     ("resetField",.bool (starting || (settling && !flag request "typed")))]
 
+/-! ### The offline page (https://github.com/danbri/factoidal-core/issues/1473)
+
+Owner, 2026-12-07, verbatim: "Save this rex game alongside our svg animation. We will use it, as
+Chrome use theirs, for when the browser is offline." The game (Particle Rex,
+`tools/ios/pages/particle-rex`) is the built-in page `foafnaut://offline`. The host gives its
+bytes; this section decides when a failed navigation shows it. -/
+
+/-- The canonical address of the offline page. -/
+def offlinePageURL : String := WebRoute.pageURL {} "offline"
+
+/-- The facts that a host gives about the wire whose failure ended a navigation, before any
+response: `dns` (the name did not resolve), `refused` (the connection was refused), `reset` (the
+connection was closed or reset before a response), `timeout` (no response before the deadline),
+`unreachable` (no route, network down), `offline` (the host knows there is no network). Other
+facts (`tls`: a TLS handshake or certificate refusal; `protocol`; `other`; `""`: no wire failed,
+for example a refusal by policy) are not in this list. -/
+def offlineTransports : List String := ["dns", "refused", "reset", "timeout", "unreachable", "offline"]
+
+/-- A failed navigation shows the offline page when the server could not be reached: no HTTP
+response (`status` 0) and a transport fact of `offlineTransports`.
+Says: an HTTP status, a TLS refusal or a refusal by policy keeps the failed-load state of before.
+Does not say: that the device has no network; one server that cannot be reached is enough. -/
+def navigationOffline (status : Nat) (transport : String) : Bool :=
+  status == 0 && offlineTransports.contains transport
+
+theorem navigationOffline_no_status {status : Nat} (transport : String) (h : status ≠ 0) :
+    navigationOffline status transport = false := by
+  simp [navigationOffline, h]
+
+#print axioms navigationOffline_no_status
+
+#guard offlinePageURL == "foafnaut://offline"
+#guard ["dns", "refused", "reset", "timeout", "unreachable", "offline"].all (navigationOffline 0 ·)
+#guard !navigationOffline 404 "" && !navigationOffline 500 "" && !navigationOffline 404 "reset"
+#guard !navigationOffline 0 "tls" && !navigationOffline 0 "protocol" && !navigationOffline 0 "other"
+#guard !navigationOffline 0 ""
+
+/-- Op `navigationFailure`: the host's facts about a navigation that failed (`status`: the HTTP
+status of a response, 0 for none; `transport`: the fact of `offlineTransports` or another; `why`:
+the reason, for the record only). Answers `offline` and, when true, the built-in page to show
+(`page` "offline", `url` `offlinePageURL`). The address field keeps the failed URL (`display` of
+`pendingNavigationAnswer`), and the history entry is the failed URL. -/
+def navigationFailureAnswer (request : JSON.Json) : JSON.Json :=
+  if navigationOffline (nat request "status") (str request "transport") then
+    .object [("offline", .bool true), ("page", .string "offline"), ("url", .string offlinePageURL)]
+  else .object [("offline", .bool false)]
+
+#guard navigationFailureAnswer (.object [("status", .number "0"), ("transport", .string "dns")]) ==
+  .object [("offline", .bool true), ("page", .string "offline"), ("url", .string "foafnaut://offline")]
+#guard navigationFailureAnswer (.object [("status", .number "404"), ("transport", .string "")]) ==
+  .object [("offline", .bool false)]
+#guard navigationFailureAnswer (.object [("transport", .string "tls")]) == .object [("offline", .bool false)]
+
 def FindState.ofJson (j : JSON.Json) : FindState :=
   let openBar := flag j "open"
   let count := if openBar then nat j "count" else 0

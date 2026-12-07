@@ -20,7 +20,7 @@
   A10000000000000000000002 = {
    isa = PBXNativeTarget;
    buildConfigurationList = A10000000000000000000011;
-   buildPhases = (A10000000000000000000007, A10000000000000000000018, A10000000000000000000008, A10000000000000000000019);
+   buildPhases = (A10000000000000000000007, A10000000000000000000018, A10000000000000000000008, A10000000000000000000019, A1000000000000000000001A);
    buildRules = ();
    dependencies = ();
    name = BubblePopView;
@@ -58,6 +58,17 @@
    runOnlyForDeploymentPostprocessing = 0;
    shellPath = /bin/bash;
    shellScript = "set -euo pipefail\ntest -d \"$SCRIPT_INPUT_FILE_0\"\nrm -rf \"$SCRIPT_OUTPUT_FILE_0\"\nmkdir -p \"$(dirname \"$SCRIPT_OUTPUT_FILE_0\")\"\ncp -R \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+  };
+  A1000000000000000000001A = {
+   isa = PBXShellScriptBuildPhase;
+   buildActionMask = 2147483647;
+   name = "Bundle offline page";
+   files = ();
+   inputPaths = ("$(BUBBLEPOP_INPUTS)/particle-rex");
+   outputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/particle-rex");
+   runOnlyForDeploymentPostprocessing = 0;
+   shellPath = /bin/bash;
+   shellScript = "set -euo pipefail\ntest -f \"$SCRIPT_INPUT_FILE_0/index.html\"\nrm -rf \"$SCRIPT_OUTPUT_FILE_0\"\nmkdir -p \"$(dirname \"$SCRIPT_OUTPUT_FILE_0\")\"\ncp -R \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
   };
   A10000000000000000000009 = { isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BubblePopView.app; sourceTree = BUILT_PRODUCTS_DIR; };
   A1000000000000000000000A = { isa = PBXBuildFile; fileRef = A10000000000000000000005; };

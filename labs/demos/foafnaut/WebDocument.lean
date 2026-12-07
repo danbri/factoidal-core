@@ -1622,6 +1622,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     return some (JSON.Json.object [("command",match answer with
       | some value => .number (toString value) | none => .null)]).toString
   if op == "shellPendingNavigation" then return some (WebShell.pendingNavigationAnswer request).toString
+  if op == "navigationFailure" then return some (WebShell.navigationFailureAnswer request).toString
   -- A choice in a host's list of tabs (the iOS tab list): `control` is a tab control name
   -- (`tab:N`, `close:N`, `newTab`); Lean answers the tab change as for the tab strip.
   if op == "tabControl" then

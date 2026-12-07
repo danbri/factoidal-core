@@ -19,6 +19,7 @@ use bubblepop_native_core::query::EngineQuery;
 use serde_json::{Value, json};
 
 use crate::Result;
+use crate::offline_page::{OFFLINE_URL, OfflinePage};
 use crate::profile::{Profile, SharedProfile};
 
 /// Event kinds of the native event ABI (`native-core` `input::Event`) that UIKit sends.
@@ -126,8 +127,40 @@ pub(super) enum Navigated<Q> {
     },
     /// The load failed; the engine's navigation state says so (`loadFailed` of the shell).
     Failed(String),
+    /// The load failed and the engine chose the offline page (`navigationFailure`): show it in a
+    /// new session with `show_offline`. The navigation state stays failed.
+    Offline { destination: Destination, reason: String },
     /// The engine did not apply the end (a later navigation replaced this one).
     Stale,
+}
+
+/// The facts of a network load that failed, for the engine's `navigationFailure`: the HTTP
+/// status of a response (0 for none) and the host's fact about the wire that failed
+/// (`dns`, `refused`, `reset`, `timeout`, `unreachable`, `tls`, `protocol`, `other`; "" when no
+/// wire failed). The engine decides what they mean.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LoadFailure {
+    pub why: String,
+    pub status: u64,
+    pub transport: String,
+}
+
+impl std::fmt::Display for LoadFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.why)
+    }
+}
+
+impl std::error::Error for LoadFailure {}
+
+impl LoadFailure {
+    /// The facts of `error`: those of a `LoadFailure`, else no status and no transport fact.
+    pub fn of(error: &(dyn std::error::Error + 'static)) -> Self {
+        match error.downcast_ref::<Self>() {
+            Some(failure) => failure.clone(),
+            None => Self { why: error.to_string(), status: 0, transport: String::new() },
+        }
+    }
 }
 
 /// A navigation that the engine started and that has not ended.
@@ -213,6 +246,9 @@ pub(super) struct BrowserView {
     page: Option<String>,
     /// The page script engine chosen in Settings ("" for the engine's default).
     pub scripts: String,
+    /// The offline page that the app bundles (`bpk_view_set_offline_page`); None: a failed load
+    /// keeps the old page on the screen.
+    offline: Option<std::rc::Rc<OfflinePage>>,
 }
 
 /// The phases of a scroll gesture (`bpk_view_scroll_phase`).
@@ -258,6 +294,7 @@ impl BrowserView {
             source: source.to_owned(),
             page: None,
             scripts: String::new(),
+            offline: None,
         };
         view.read_settings(page);
         view.refresh_bookmarked(page);
@@ -274,13 +311,37 @@ impl BrowserView {
         let mut tab = Self::open_with(page, url, source, u32::try_from(scale)?, self.profile.clone())?;
         tab.bundled_url.clone_from(&self.bundled_url);
         tab.bundled_source.clone_from(&self.bundled_source);
+        tab.offline.clone_from(&self.offline);
         tab.page = Some("newtab".to_owned());
         Ok(tab)
     }
 
-    /// The committed document, as `bpk_view_document` gives it: its URL and source.
+    /// The committed document, as `bpk_view_document` gives it: its URL and source. The offline
+    /// page shown for a failed address has the address of the offline page as its document URL
+    /// (its relative URLs resolve there); the address field and the history keep the failed
+    /// address (`committed`).
     pub fn document(&self) -> (String, String) {
-        (self.committed.clone(), self.source.clone())
+        (self.document_url().to_owned(), self.source.clone())
+    }
+
+    /// The URL of the committed document (see `document`).
+    pub fn document_url(&self) -> &str {
+        if self.page.as_deref() == Some("offline") { OFFLINE_URL } else { &self.committed }
+    }
+
+    /// The built-in page kind of the committed document (`settings`, `offline`, ...).
+    pub fn page_kind(&self) -> Option<&str> {
+        self.page.as_deref()
+    }
+
+    /// Sets the offline page that the app bundles.
+    pub fn set_offline_page(&mut self, page: Option<std::rc::Rc<OfflinePage>>) {
+        self.offline = page;
+    }
+
+    /// The offline page, when the app gave one.
+    pub fn offline_page(&self) -> Option<&std::rc::Rc<OfflinePage>> {
+        self.offline.as_ref()
     }
 
     /// The tab list of the shell (`tabs`, `active`): all tabs of the view share it.
@@ -737,11 +798,42 @@ impl BrowserView {
                 })
             }
             Err(error) => {
-                self.browser
-                    .finish_navigation(old, serial, &committed, NavigationEnd::Failed)?;
-                Ok(Navigated::Failed(error.to_string()))
+                if !self.browser.finish_navigation(old, serial, &committed, NavigationEnd::Failed)? {
+                    return Ok(Navigated::Stale);
+                }
+                let failure = LoadFailure::of(error.as_ref());
+                let reason = failure.why.clone();
+                if self.offline.is_none() {
+                    return Ok(Navigated::Failed(reason));
+                }
+                // The engine decides whether the failure shows the offline page.
+                let answer = old.call("", &json!({"op":"navigationFailure","status":failure.status,
+                    "transport":failure.transport,"why":failure.why,"url":destination.url}), [1, 1])?;
+                if answer["offline"] == true {
+                    return Ok(Navigated::Offline { destination, reason });
+                }
+                Ok(Navigated::Failed(reason))
             }
         }
+    }
+
+    /// Shows the offline page in the new session `session` for the failed navigation
+    /// `destination` (`Navigated::Offline`). The history entry and the address field are the
+    /// failed address, and the engine's navigation state stays failed (`loadFailed`): reload
+    /// loads the failed address again.
+    pub fn show_offline<Q: EngineQuery>(&mut self, mut session: Q, destination: Destination)
+    -> Result<Navigated<Q>> {
+        let source = self.offline.as_ref().ok_or("no offline page")?.source().to_owned();
+        let url = destination.url.clone();
+        self.browser.committed(&mut session, &url, destination)?;
+        self.committed.clone_from(&url);
+        self.source.clone_from(&source);
+        self.page = Some("offline".to_owned());
+        self.page_size = None;
+        // A failed address is not a visit of the profile's history (Chrome keeps no visit of an
+        // error page); the bookmark star shows the failed address.
+        self.refresh_bookmarked(&mut session);
+        Ok(Navigated::Loaded { session, url: OFFLINE_URL.to_owned(), source })
     }
 
     /// Stop: the engine ends the pending navigation (`shellPendingNavigation` stop).
@@ -797,6 +889,10 @@ impl BrowserView {
             // A page that the app bundles (`appPageURL`): only the one that the app declared.
             Some("app") if url == self.bundled_url => Ok((url, self.bundled_source.clone())),
             Some("settings") => Ok((url, self.settings_source(session)?)),
+            Some("offline") => match &self.offline {
+                Some(page) => Ok((url, page.source().to_owned())),
+                None => Err("the app gives no offline page".into()),
+            },
             Some(page @ ("bookmarks" | "history")) => {
                 // The engine's profile page; an address-bar `:bookmark` edits the page shown now.
                 let mut request = destination.profile_edit.clone().unwrap_or_else(|| json!({"action":"show"}));
@@ -959,6 +1055,10 @@ mod tests {
                         "display":request["committed"]}),
                     _ => json!({"applied":true,"display":request["url"]}),
                 },
+                // `WebShell.navigationOffline` in small: no response and a fact of
+                // `offlineTransports`.
+                "navigationFailure" => json!({"offline": request["status"] == 0 && ["dns", "refused",
+                    "reset", "timeout", "unreachable", "offline"].contains(&request["transport"].as_str().unwrap_or(""))}),
                 "nativeStartPage" => json!({"url":"foafnaut://start","source":"<p>Start</p>"}),
                 "nativeNewTabPage" => json!({"url":"foafnaut://newtab","source":"<p>New tab</p>"}),
                 "nativeLinkHit" => if request["y"].as_i64().is_some_and(|y| y >= 1000) {
@@ -1388,6 +1488,77 @@ mod tests {
         };
         let done = view.navigate(&mut page, || Ok(Fake::new(2, &log)), bundled, no_web)?;
         assert!(matches!(done, Navigated::Loaded { ref source, .. } if source == "<p>Bundled</p>"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_server_that_cannot_be_reached_shows_the_offline_page_under_the_failed_address() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        view.set_offline_page(Some(Rc::new(OfflinePage::from_source("<p>Rex</p>"))));
+        let failed = "https://unreachable.example/";
+        // A connection error before any response: the engine chooses the offline page.
+        log.borrow_mut().clear();
+        let refused = |_: &mut Fake, _: &Destination| -> Result<(String, String)> {
+            Err(Box::new(LoadFailure { why: "network error".into(), status: 0, transport: "refused".into() }))
+        };
+        let done = view.navigate(&mut page, || Ok(Fake::new(1, &log)), web_destination(failed), refused)?;
+        let Navigated::Offline { destination, reason } = done else {
+            return Err("a refused connection did not show the offline page".into());
+        };
+        assert_eq!(reason, "network error");
+        let asked = log.borrow().iter().find(|(_, request)| request["op"] == "navigationFailure")
+            .map(|(id, request)| (*id, request["status"].clone(), request["transport"].clone()));
+        assert_eq!(asked, Some((0, json!(0), json!("refused"))));
+        let shown = view.show_offline(Fake::new(2, &log), destination)?;
+        let Navigated::Loaded { url, source, .. } = shown else {
+            return Err("the offline page was not committed".into());
+        };
+        // The document is the offline page at its own address; the address field, the history
+        // entry and a reload keep the failed address; the navigation state stays failed.
+        assert_eq!((url.as_str(), source.as_str()), (OFFLINE_URL, "<p>Rex</p>"));
+        assert_eq!(view.document(), (OFFLINE_URL.to_owned(), "<p>Rex</p>".to_owned()));
+        assert_eq!(view.committed(), failed);
+        assert_eq!(view.page_kind(), Some("offline"));
+        assert_eq!(view.browser.shell().ok_or("no shell")?["loadFailed"], true);
+        assert_eq!(view.browser.history.url.as_deref(), Some(failed));
+        assert!(log.borrow().iter().any(|(id, request)| *id == 2 && request["op"] == "historyPush"
+            && request["url"] == failed));
+        assert!(!ops(&log).contains(&(2, "stateProfile:visit".to_owned())), "no history visit for an error page");
+        // An HTTP 404 is not offline: the failure stays a failure with the old page.
+        let not_found = |_: &mut Fake, _: &Destination| -> Result<(String, String)> {
+            Err(Box::new(LoadFailure { why: "not found".into(), status: 404, transport: String::new() }))
+        };
+        let done = view.navigate(&mut page, || Ok(Fake::new(3, &log)), web_destination("https://example.org/missing"), not_found)?;
+        assert!(matches!(done, Navigated::Failed(ref reason) if reason == "not found"));
+        // A TLS refusal is not offline either.
+        let tls = |_: &mut Fake, _: &Destination| -> Result<(String, String)> {
+            Err(Box::new(LoadFailure { why: "network error".into(), status: 0, transport: "tls".into() }))
+        };
+        let done = view.navigate(&mut page, || Ok(Fake::new(4, &log)), web_destination("https://bad-cert.example/"), tls)?;
+        assert!(matches!(done, Navigated::Failed(_)));
+        assert_eq!(view.committed(), failed);
+        // The address typed: foafnaut://offline loads the page with no network.
+        let typed = Destination { page: Some("offline".to_owned()), ..web_destination(OFFLINE_URL) };
+        let done = view.navigate(&mut page, || Ok(Fake::new(5, &log)), typed, no_web)?;
+        assert!(matches!(done, Navigated::Loaded { ref source, .. } if source == "<p>Rex</p>"));
+        assert_eq!(view.committed(), OFFLINE_URL);
+        Ok(())
+    }
+
+    #[test]
+    fn with_no_offline_page_a_failed_load_keeps_the_old_page() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        let refused = |_: &mut Fake, _: &Destination| -> Result<(String, String)> {
+            Err(Box::new(LoadFailure { why: "network error".into(), status: 0, transport: "refused".into() }))
+        };
+        let done = view.navigate(&mut page, || Ok(Fake::new(1, &log)), web_destination("https://x.example/"), refused)?;
+        assert!(matches!(done, Navigated::Failed(_)));
+        let typed = Destination { page: Some("offline".to_owned()), ..web_destination(OFFLINE_URL) };
+        let done = view.navigate(&mut page, || Ok(Fake::new(2, &log)), typed, no_web)?;
+        assert!(matches!(done, Navigated::Failed(_)));
+        assert_eq!(view.committed(), "about:blank");
         Ok(())
     }
 
