@@ -442,6 +442,9 @@ impl BrowserView {
         let zoom = request["zoomUnit"].as_u64().and_then(|unit| u32::try_from(unit).ok())
             .unwrap_or_else(|| (scale * 100.0).round().clamp(100.0, 1000.0) as u32);
         request["textScalePercent"] = json!(self.text_scale(page, zoom)?);
+        // Facts for the engine's layout decisions (the viewport `meta` width in Boring mode:
+        // `WebScripts.viewportMetaOn`); the host decides nothing from them.
+        crate::document_runtime::layout_facts(request, self.browser.boring_mode);
         if let Some(shell) = self.browser.shell() {
             request["shell"] = shell;
             request["nativeScroll"] = json!(true);
@@ -991,6 +994,10 @@ mod tests {
         assert_eq!(request["shell"]["scale"], 3);
         // The desktop host's text zoom: the zoom unit (device pixels of text per CSS pixel).
         assert_eq!(request["textScalePercent"], 300);
+        // The facts of the engine's viewport decision; no decision of the host.
+        assert_eq!(request["platform"], "ios");
+        assert_eq!(request["boringMode"], true);
+        assert!(request.get("viewportMeta").is_none());
         assert!(request.get("wheelMotion").is_none());
         // The animation scale rule draws some frames at scale 2: the chrome follows.
         let mut request = json!({"url":"about:blank","zoomUnit":200});

@@ -122,6 +122,18 @@ pub(super) struct DocumentRuntime {
     /// Script network of a network document (`script_network.rs`); None for the bundled
     /// document and the engine's built-in pages, whose start requests have no `network`.
     network: Option<crate::script_network::ScriptNetwork>,
+    /// The saved Boring mode of the browser (`BrowserView`), None outside browser mode. A
+    /// session start passes it, with `platform: "ios"`, as facts in its `layout`; the engine
+    /// decides from them whether the page's viewport `meta` sets the layout width
+    /// (`WebScripts.viewportMetaOn`), for its scripts as for its frames.
+    boring_mode: Option<bool>,
+}
+
+/// The layout facts of this host: the platform and the saved Boring mode. The engine decides
+/// what they change (`WebScripts.viewportMetaOn`); the host only reports them.
+pub(super) fn layout_facts(request: &mut Value, boring_mode: bool) {
+    request["platform"] = json!(<crate::browser_host::IosHost as bubblepop_native_core::navigation::Host>::PLATFORM);
+    request["boringMode"] = json!(boring_mode);
 }
 
 #[derive(Serialize)]
@@ -153,6 +165,11 @@ impl DocumentRuntime {
     /// the next document start (`scriptPlan` `setting`).
     pub fn set_scripts(&mut self, scripts: &str) {
         scripts.clone_into(&mut self.preferences.scripts);
+    }
+
+    /// The browser's saved Boring mode; it applies to the next document start.
+    pub fn set_boring_mode(&mut self, boring_mode: Option<bool>) {
+        self.boring_mode = boring_mode;
     }
 
     pub fn session(&self) -> Option<u64> {
@@ -315,6 +332,12 @@ impl DocumentRuntime {
         let inputs = self.inputs(source);
         let mut request = session_start_request(inputs, plan, &self.preferences, viewport)?;
         request["instructionsPerMs"] = json!(self.instructions_per_ms);
+        if let Some(boring) = self.boring_mode {
+            if !request["layout"].is_object() {
+                request["layout"] = json!({});
+            }
+            layout_facts(&mut request["layout"], boring);
+        }
         if let Some(resources) = &self.resources {
             // The classic scripts of a network document, as the desktop start request has them.
             request["resources"] = json!(resources.scripts);
@@ -792,6 +815,8 @@ mod tests {
             assert_eq!(start["height"], 600);
             assert_eq!(start["zoomUnit"], 300);
             assert_eq!(start["instructionsPerMs"], 7000);
+            // Outside browser mode no layout facts are sent.
+            assert!(start["layout"].get("boringMode").is_none());
             assert_eq!(
                 start.get("inputOnly"),
                 (!author).then_some(&Value::Bool(true))
@@ -1225,6 +1250,32 @@ mod tests {
             calls.load(std::sync::atomic::Ordering::SeqCst),
             crate::script_network::MAX_LIVE_TRANSFERS
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_start_in_browser_mode_carries_the_boring_mode_facts_in_its_layout() -> Result<()> {
+        for boring in [true, false] {
+            let source = "<script>document.title = 'Example';</script>";
+            let mut runtime = DocumentRuntime::default();
+            runtime.set_boring_mode(Some(boring));
+            let mut page = Page::default();
+            page.answers.extend([
+                json!({"startupScripts":1}),
+                script_plan(true),
+                json!({"engines":["bubblepop"]}),
+                script_plan(true),
+                turn(7),
+            ]);
+            runtime.load(&mut page, source, URL, false, 7000, VIEWPORT)?;
+            let (_, start, _) = page.calls.last().unwrap();
+            assert_eq!(start["action"], "start");
+            assert_eq!(start["layout"]["platform"], "ios");
+            assert_eq!(start["layout"]["boringMode"], boring);
+            // The host decides nothing from them: the viewport it sends is the view's.
+            assert_eq!(start["width"], 900);
+            assert!(start["layout"].get("viewportMeta").is_none());
+        }
         Ok(())
     }
 }

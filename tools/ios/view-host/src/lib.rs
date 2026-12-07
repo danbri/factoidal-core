@@ -939,6 +939,7 @@ unsafe extern "C" fn bpk_view_document_start(
         if let Some(browser) = &view.browser {
             view.runtime.set_scripts(&browser.scripts);
         }
+        view.runtime.set_boring_mode(view.browser.as_ref().map(|browser| browser.browser.boring_mode));
         let viewport = page_viewport(view, width, height, zoom)?;
         // A new document: its fonts are chosen again before its first frame (desktop order).
         view.font_plan.forget();
