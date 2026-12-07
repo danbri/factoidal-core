@@ -20,7 +20,7 @@ import {createRequire} from "node:module";
 const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE ?? "/opt/node-tools/node_modules/playwright");
 import {mkdirSync, readFileSync, writeFileSync} from "node:fs";
 import {dirname, join, resolve} from "node:path";
-import {fileURLToPath} from "node:url";
+import {fileURLToPath, pathToFileURL} from "node:url";
 import {readSnapshot} from "./zipread.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = resolve(HERE, "../..");
@@ -47,8 +47,10 @@ const browser = await chromium.launch({env: {...process.env, FONTCONFIG_FILE: fo
 let failures = 0;
 for (const page of manifest.pages) {
   if (only && !only.includes(page.id)) continue;
+  // A snapshot page is answered from its ZIP; a file page (in this tree) is loaded from disk.
   let snap;
-  try { snap = readSnapshot(join(snapDir, page.snapshot)); } catch (e) { console.error(`${page.id}: ${e.message}`); failures++; continue; }
+  if (page.snapshot) try { snap = readSnapshot(join(snapDir, page.snapshot)); } catch (e) { console.error(`${page.id}: ${e.message}`); failures++; continue; }
+  const target = page.snapshot ? page.url : pathToFileURL(join(ROOT, page.file)).href;
   for (const v of manifest.variants) {
     if (wanted && !wanted.includes(v.name)) continue;
     if (page.variants && !page.variants.includes(v.name)) continue;
@@ -58,7 +60,7 @@ for (const page of manifest.pages) {
     const ctx = await browser.newContext({viewport: {width: v.width, height: v.height}, deviceScaleFactor: v.scale,
       isMobile: !!v.mobile, hasTouch: !!v.mobile, ...(v.mobile ? {userAgent: IPHONE_UA} : {}), serviceWorkers: "block"});
     let hits = 0, misses = 0;
-    await ctx.route("**/*", async route => {
+    if (snap) await ctx.route("**/*", async route => {
       const url = route.request().url();
       if (url.startsWith("data:") || url.startsWith("blob:")) return route.continue();
       const e = snap.lookup(url);
@@ -75,7 +77,7 @@ for (const page of manifest.pages) {
     const p = await ctx.newPage();
     let error;
     try {
-      await p.goto(page.url, {waitUntil: "load", timeout: 30000});
+      await p.goto(target, {waitUntil: "load", timeout: 30000});
       await p.waitForLoadState("networkidle", {timeout: 20000}).catch(() => {});
       await p.waitForTimeout(1500);
       const boxes = JSON.parse(await p.evaluate(BOXES));
