@@ -289,6 +289,47 @@ with tempfile.TemporaryDirectory() as tmp:
         check("start line: a small buffer gets the full length and no overflow",
               n > 300 and written == 31, out)
 
+# UITextInput in the address field (BubblePopTextIndex.h, issue 1473): UIKit counts UTF-16 code
+# units, the engine counts Unicode scalar values; the view converts with the two functions.
+check("the view adopts UITextInput", "@interface BubblePopView () <UITextInput>" in view)
+check("the view asks for the web search keyboard (space bar and Go)",
+      "return UIKeyboardTypeWebSearch;" in view and "return UIReturnKeyGo;" in view)
+check("the view sets the selection and replaces a range through the engine",
+      "bpk_view_address_select(_host" in view and "bpk_view_address_field(_host)" in view)
+check("the view tells inputDelegate about a change that the text input system did not make",
+      "[self.inputDelegate textDidChange:self];" in view and "[self.inputDelegate selectionDidChange:self];" in view)
+TEXT_INDEX_TEST = r"""
+#include <stdio.h>
+#include "BubblePopTextIndex.h"
+int main(void) {
+    /* "a", U+1F600 (a surrogate pair), "b", U+00E9 */
+    const uint16_t t[] = {0x61, 0xD83D, 0xDE00, 0x62, 0xE9};
+    size_t n = 5;
+    int bad = 0;
+    size_t want16[] = {0, 1, 3, 4, 5, 5};
+    for (size_t k = 0; k < 6; k++) bad |= BubblePopUTF16Offset(t, n, k) != want16[k];
+    size_t wantScalar[] = {0, 1, 1, 2, 3, 4, 4};
+    for (size_t k = 0; k < 7; k++) bad |= BubblePopScalarIndex(t, n, k) != wantScalar[k];
+    /* a lone high surrogate at the end counts as one scalar */
+    const uint16_t lone[] = {0x61, 0xD83D};
+    bad |= BubblePopUTF16Offset(lone, 2, 2) != 2 || BubblePopScalarIndex(lone, 2, 2) != 2;
+    for (size_t k = 0; k <= 4; k++) bad |= BubblePopScalarIndex(t, n, BubblePopUTF16Offset(t, n, k)) != k;
+    printf("%d\n", bad);
+    return bad;
+}
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    src = os.path.join(tmp, "text_index_test.c")
+    with open(src, "w", encoding="utf-8") as handle:
+        handle.write(TEXT_INDEX_TEST)
+    exe = os.path.join(tmp, "text_index_test")
+    built = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-I", HERE, src, "-o", exe])
+    check("BubblePopTextIndex.h compiles as plain C (-Wall -Wextra)", built.returncode == 0)
+    if built.returncode == 0:
+        run = subprocess.run([exe], capture_output=True, text=True)
+        check("UTF-16 offsets and scalar indexes convert both ways (emoji, a lone surrogate)",
+              run.returncode == 0, run.stdout.strip())
+
 if platform.system() == "Darwin":
     with tempfile.TemporaryDirectory() as tmp:
         exe = os.path.join(tmp, "test_touch_input")

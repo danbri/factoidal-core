@@ -6,6 +6,7 @@
 #import "BubblePopDisplay.h"
 #import "BubblePopFrameTime.h"
 #import "BubblePopStartup.h"
+#import "BubblePopTextIndex.h"
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/QuartzCore.h>
 #import <Metal/Metal.h>
@@ -64,6 +65,11 @@ extern int32_t bpk_view_pinch(ViewHost *, double factor, double focusY, uint32_t
 // stops below 0.02 points per ms (20 points per second).
 static const double kFlingRatePerMs = 0.998;
 static const double kFlingStopPointsPerMs = 0.02;
+// The address field for UITextInput (issue 1473): its edit state as JSON {"address","cursor",
+// "anchor","focused",...} (indexes in Unicode scalar values; release with bpk_view_runtime_free),
+// and the selection set by index or, with text not NULL, that range replaced (answers kBrowser* bits).
+extern char *bpk_view_address_field(const ViewHost *);
+extern uint32_t bpk_view_address_select(ViewHost *, uint32_t anchor, uint32_t cursor, const char *text);
 // The bundled font directory (view-host/src/lib.rs): the app's `fonts` resource folder, the pinned
 // OFL set of third_party/fonts. The engine chooses fonts from it before frames (bundledFonts).
 // Answers 1 when set, 0 when the path is not a directory, -1 for a null or non-UTF-8 path.
@@ -80,6 +86,11 @@ static const uint32_t kBrowserKey = 16;
 static const int32_t kHIDReturn = 0x28;
 static const int32_t kHIDBackspace = 0x2A;
 static const int32_t kHIDEscape = 0x29;
+static const int32_t kHIDRightArrow = 0x4F;
+static const int32_t kHIDLeftArrow = 0x50;
+// The horizontal move of the space-bar cursor (floating cursor) for one Left or Right key, in
+// points. An approximation: the engine does not give the caret geometry to UIKit yet.
+static const CGFloat kFloatingCursorStepPoints = 9.0;
 // The time split of the last bpk_view_render call (view-host/src/lib.rs): engine, decode, plan,
 // upload, acquire, encode, submit, present (ms), dataBytes, tileBytes, gpuPass (ms, or -1), then
 // the seven counts of the GPU pass timer. Returns the count written.
@@ -335,8 +346,45 @@ static NSString *const kThreadCpuKey = @"BubblePopThreadCpu";
 // and poolMb, so that one run with the option and one without compare raster time and footprint.
 static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
 
-// The software keyboard types into the engine's address field (UIKeyInput).
-@interface BubblePopView () <UIKeyInput>
+// A place in the address field for UITextInput: a UTF-16 offset into the copy of the field.
+@interface BubblePopTextPosition : UITextPosition
+@property (nonatomic, readonly) NSUInteger offset;
++ (instancetype)at:(NSUInteger)offset;
+@end
+
+@implementation BubblePopTextPosition
++ (instancetype)at:(NSUInteger)offset {
+    BubblePopTextPosition *p = [[self alloc] init];
+    p->_offset = offset;
+    return p;
+}
+@end
+
+// A range in the address field for UITextInput: UTF-16 offsets lo <= hi.
+@interface BubblePopTextRange : UITextRange
+@property (nonatomic, readonly) NSUInteger lo;
+@property (nonatomic, readonly) NSUInteger hi;
++ (instancetype)from:(NSUInteger)a to:(NSUInteger)b;
+@end
+
+@implementation BubblePopTextRange
++ (instancetype)from:(NSUInteger)a to:(NSUInteger)b {
+    BubblePopTextRange *r = [[self alloc] init];
+    r->_lo = MIN(a, b);
+    r->_hi = MAX(a, b);
+    return r;
+}
+- (UITextPosition *)start { return [BubblePopTextPosition at:_lo]; }
+- (UITextPosition *)end { return [BubblePopTextPosition at:_hi]; }
+- (BOOL)isEmpty { return _lo == _hi; }
+@end
+
+// The software keyboard types into the engine's address field (UITextInput, issue 1473): the
+// space bar, the space-bar cursor and the trackpad mode need UITextInput, not UIKeyInput alone.
+// The view keeps a copy of the field from the engine's answers; every change goes to the engine.
+@interface BubblePopView () <UITextInput>
+@property (nonatomic, weak) id<UITextInputDelegate> inputDelegate;
+@property (nonatomic, copy) NSDictionary<NSAttributedStringKey, id> *markedTextStyle;
 @end
 
 @implementation BubblePopView {
@@ -345,6 +393,17 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     // The engine says the address field has the focus: the view is first responder and UIKit
     // shows the software keyboard.
     BOOL _addressFocused;
+    // The copy of the address field (bpk_view_address_field) in UTF-16 offsets, for UITextInput.
+    NSString *_fieldText;
+    NSUInteger _fieldCursor;
+    NSUInteger _fieldAnchor;
+    // Marked text (an input method): the engine has it in the field already; this is its range.
+    NSRange _marked;
+    // YES while the text input system itself makes the change: inputDelegate is not told.
+    BOOL _inputSystemEdit;
+    UITextInputStringTokenizer *_tokenizer;
+    CGPoint _floatingStart;
+    NSInteger _floatingSteps;
     // The bar above the software keyboard (inputAccessoryView), made once.
     UIToolbar *_keyboardBar;
     CADisplayLink *_displayLink;
@@ -531,6 +590,8 @@ static void prepareAudio(void) {
     self = [super initWithFrame:CGRectZero];
     if (self) {
         BubblePopStartupMark(kStartupViewCreate);
+        _marked = NSMakeRange(NSNotFound, 0);
+        _fieldText = @"";
         static dispatch_once_t audioOnce;
         dispatch_once(&audioOnce, ^{
             lean_internal_set_thread_stack_size((size_t)64 << 20);
@@ -900,11 +961,14 @@ static void logRuntimeError(NSString *problem) {
 /// not get it: the chrome took it, or a navigation replaced the document.
 - (BOOL)browserInput:(uint32_t)kind x:(double)x y:(double)y key:(int32_t)key flags:(uint32_t)flags {
     if (!_host || !self.browserChrome) return NO;
+    BOOL wasFocused = _addressFocused;
+    [self fieldWillChange:wasFocused];
     uint32_t bits = bpk_view_input(_host, kind, x, y, key, flags);
     if (bits & kBrowserLoading) {
         _navigationLoading = YES;
         fprintf(stderr, "{\"bubblepopNavigation\":\"loading\"}\n");
     }
+    [self fieldDidChange:wasFocused || (bits & kBrowserAddressFocused)];
     if (bits & kBrowserNavigated) [self takeNavigatedDocument];
     // A load in progress must restart the display link: the link polls the navigation thread
     // (pollNavigation). Without this, an idle view never took the loaded document (issue 1473).
@@ -944,6 +1008,7 @@ static void logRuntimeError(NSString *problem) {
 /// UIKit shows the software keyboard while the engine's address field has the focus.
 - (void)showKeyboard:(BOOL)focused {
     _addressFocused = focused;
+    if (!focused) _marked = NSMakeRange(NSNotFound, 0);
     if (focused && !self.isFirstResponder) [self becomeFirstResponder];
     else if (!focused && self.isFirstResponder) [self resignFirstResponder];
 }
@@ -952,13 +1017,74 @@ static void logRuntimeError(NSString *problem) {
     return _addressFocused;
 }
 
-// UIKeyInput: each code point goes as one text event (shellText); a new line is the Return key;
-// deleteBackward is the Backspace key. The engine edits the field.
+// The copy of the address field that UITextInput reads. The engine's indexes count Unicode
+// scalar values; UIKit's count UTF-16 code units (BubblePopTextIndex.h converts).
+- (void)refreshField {
+    NSDictionary *field = _host ? takeJSONReply(bpk_view_address_field(_host), bpk_view_runtime_free) : nil;
+    NSString *text = [field isKindOfClass:NSDictionary.class] && [field[@"address"] isKindOfClass:NSString.class]
+        ? field[@"address"] : @"";
+    NSUInteger cursor = [field[@"cursor"] isKindOfClass:NSNumber.class] ? [field[@"cursor"] unsignedIntegerValue] : 0;
+    NSUInteger anchor = [field[@"anchor"] isKindOfClass:NSNumber.class] ? [field[@"anchor"] unsignedIntegerValue] : cursor;
+    NSUInteger count = text.length;
+    unichar *units = malloc(MAX(count, 1) * sizeof(unichar));
+    [text getCharacters:units range:NSMakeRange(0, count)];
+    _fieldText = [text copy];
+    _fieldCursor = BubblePopUTF16Offset(units, count, cursor);
+    _fieldAnchor = BubblePopUTF16Offset(units, count, anchor);
+    free(units);
+    if (NSMaxRange(_marked) > count) _marked = NSMakeRange(NSNotFound, 0);
+}
+
+/// The engine's index (Unicode scalar values) of a UTF-16 offset into the copy of the field.
+- (uint32_t)scalarIndex:(NSUInteger)offset {
+    NSUInteger count = _fieldText.length;
+    unichar *units = malloc(MAX(count, 1) * sizeof(unichar));
+    [_fieldText getCharacters:units range:NSMakeRange(0, count)];
+    size_t index = BubblePopScalarIndex(units, count, offset);
+    free(units);
+    return (uint32_t)MIN(index, (size_t)UINT32_MAX);
+}
+
+/// A change of the address field that the text input system did not ask for (a touch, a
+/// hardware key, the space-bar cursor, a navigation) is told to inputDelegate before and after,
+/// so that UIKit reads the field again. A change it asked for is not told (UITextInput).
+- (void)fieldWillChange:(BOOL)focused {
+    if (!focused || _inputSystemEdit) return;
+    [self.inputDelegate selectionWillChange:self];
+    [self.inputDelegate textWillChange:self];
+}
+
+- (void)fieldDidChange:(BOOL)focused {
+    if (!focused) return;
+    [self refreshField];
+    if (_inputSystemEdit) return;
+    [self.inputDelegate textDidChange:self];
+    [self.inputDelegate selectionDidChange:self];
+}
+
+/// The text input system sets the selection, or replaces a range (text not nil), by UTF-16
+/// offsets. The engine decides the new field (bpk_view_address_select, op shellSelect).
+- (void)selectFieldFrom:(NSUInteger)lo to:(NSUInteger)hi text:(NSString *)text {
+    if (!_host || !_addressFocused) return;
+    uint32_t a = [self scalarIndex:lo];
+    uint32_t b = [self scalarIndex:hi];
+    uint32_t bits = bpk_view_address_select(_host, a, b, text ? text.UTF8String : NULL);
+    [self refreshField];
+    if (bits & kBrowserRedraw) {
+        _needsRender = YES;
+        [self setNeedsLayout];
+    }
+}
+
+// UIKeyInput: each code point goes as one text event (shellText), the space included; a new line
+// is the Return key; deleteBackward is the Backspace key. The engine edits the field.
 - (BOOL)hasText {
     return YES;
 }
 
 - (void)insertText:(NSString *)text {
+    _inputSystemEdit = YES;
+    _marked = NSMakeRange(NSNotFound, 0);
     NSData *utf32 = [text dataUsingEncoding:NSUTF32LittleEndianStringEncoding];
     const uint8_t *bytes = utf32.bytes;
     for (NSUInteger i = 0; i + 4 <= utf32.length; i += 4) {
@@ -968,14 +1094,200 @@ static void logRuntimeError(NSString *problem) {
         if (point == '\n' || point == '\r') [self browserInput:kBrowserKey x:0 y:0 key:kHIDReturn flags:0];
         else [self browserInput:kBrowserText x:0 y:0 key:(int32_t)point flags:0];
     }
+    _inputSystemEdit = NO;
 }
 
 - (void)deleteBackward {
+    _inputSystemEdit = YES;
+    _marked = NSMakeRange(NSNotFound, 0);
     [self browserInput:kBrowserKey x:0 y:0 key:kHIDBackspace flags:0];
+    _inputSystemEdit = NO;
 }
 
+// UITextInput over the copy of the field.
+- (NSString *)textInRange:(UITextRange *)range {
+    if (![range isKindOfClass:BubblePopTextRange.class]) return nil;
+    BubblePopTextRange *r = (BubblePopTextRange *)range;
+    NSUInteger count = _fieldText.length;
+    NSUInteger lo = MIN(r.lo, count), hi = MIN(r.hi, count);
+    return [_fieldText substringWithRange:NSMakeRange(lo, hi - lo)];
+}
+
+- (void)replaceRange:(UITextRange *)range withText:(NSString *)text {
+    if (![range isKindOfClass:BubblePopTextRange.class]) return;
+    BubblePopTextRange *r = (BubblePopTextRange *)range;
+    _inputSystemEdit = YES;
+    [self selectFieldFrom:r.lo to:r.hi text:text ?: @""];
+    _inputSystemEdit = NO;
+}
+
+- (UITextRange *)selectedTextRange {
+    return [BubblePopTextRange from:_fieldAnchor to:_fieldCursor];
+}
+
+- (void)setSelectedTextRange:(UITextRange *)range {
+    if (![range isKindOfClass:BubblePopTextRange.class]) return;
+    BubblePopTextRange *r = (BubblePopTextRange *)range;
+    _inputSystemEdit = YES;
+    [self selectFieldFrom:r.lo to:r.hi text:nil];
+    _inputSystemEdit = NO;
+}
+
+// Marked text (an input method): the engine puts it in the field at once; the view keeps its range
+// so that the next marked text replaces it. unmarkText leaves the text in the field.
+- (UITextRange *)markedTextRange {
+    if (_marked.location == NSNotFound) return nil;
+    return [BubblePopTextRange from:_marked.location to:NSMaxRange(_marked)];
+}
+
+- (void)setMarkedText:(NSString *)markedText selectedRange:(NSRange)selectedRange {
+    NSString *text = markedText ?: @"";
+    NSUInteger lo = _marked.location == NSNotFound ? MIN(_fieldAnchor, _fieldCursor) : _marked.location;
+    NSUInteger hi = _marked.location == NSNotFound ? MAX(_fieldAnchor, _fieldCursor) : NSMaxRange(_marked);
+    _inputSystemEdit = YES;
+    [self selectFieldFrom:lo to:hi text:text];
+    // The engine drops line breaks and controls: the marked range is what the field now holds.
+    NSUInteger end = MAX(_fieldCursor, lo);
+    _marked = text.length ? NSMakeRange(lo, end - lo) : NSMakeRange(NSNotFound, 0);
+    if (text.length && NSMaxRange(selectedRange) <= _marked.length) {
+        [self selectFieldFrom:lo + selectedRange.location to:NSMaxRange(selectedRange) + lo text:nil];
+    }
+    _inputSystemEdit = NO;
+}
+
+- (void)unmarkText {
+    _marked = NSMakeRange(NSNotFound, 0);
+}
+
+- (UITextPosition *)beginningOfDocument {
+    return [BubblePopTextPosition at:0];
+}
+
+- (UITextPosition *)endOfDocument {
+    return [BubblePopTextPosition at:_fieldText.length];
+}
+
+- (UITextRange *)textRangeFromPosition:(UITextPosition *)fromPosition toPosition:(UITextPosition *)toPosition {
+    if (![fromPosition isKindOfClass:BubblePopTextPosition.class] ||
+        ![toPosition isKindOfClass:BubblePopTextPosition.class]) return nil;
+    return [BubblePopTextRange from:((BubblePopTextPosition *)fromPosition).offset
+                                 to:((BubblePopTextPosition *)toPosition).offset];
+}
+
+- (UITextPosition *)positionFromPosition:(UITextPosition *)position offset:(NSInteger)offset {
+    if (![position isKindOfClass:BubblePopTextPosition.class]) return nil;
+    NSInteger at = (NSInteger)((BubblePopTextPosition *)position).offset + offset;
+    if (at < 0 || at > (NSInteger)_fieldText.length) return nil;
+    return [BubblePopTextPosition at:(NSUInteger)at];
+}
+
+- (UITextPosition *)positionFromPosition:(UITextPosition *)position
+                             inDirection:(UITextLayoutDirection)direction
+                                  offset:(NSInteger)offset {
+    BOOL back = direction == UITextLayoutDirectionLeft || direction == UITextLayoutDirectionUp;
+    return [self positionFromPosition:position offset:back ? -offset : offset];
+}
+
+- (NSComparisonResult)comparePosition:(UITextPosition *)position toPosition:(UITextPosition *)other {
+    NSUInteger a = [position isKindOfClass:BubblePopTextPosition.class] ? ((BubblePopTextPosition *)position).offset : 0;
+    NSUInteger b = [other isKindOfClass:BubblePopTextPosition.class] ? ((BubblePopTextPosition *)other).offset : 0;
+    return a < b ? NSOrderedAscending : a > b ? NSOrderedDescending : NSOrderedSame;
+}
+
+- (NSInteger)offsetFromPosition:(UITextPosition *)from toPosition:(UITextPosition *)toPosition {
+    NSUInteger a = [from isKindOfClass:BubblePopTextPosition.class] ? ((BubblePopTextPosition *)from).offset : 0;
+    NSUInteger b = [toPosition isKindOfClass:BubblePopTextPosition.class] ? ((BubblePopTextPosition *)toPosition).offset : 0;
+    return (NSInteger)b - (NSInteger)a;
+}
+
+- (id<UITextInputTokenizer>)tokenizer {
+    if (!_tokenizer) _tokenizer = [[UITextInputStringTokenizer alloc] initWithTextInput:self];
+    return _tokenizer;
+}
+
+- (UITextPosition *)positionWithinRange:(UITextRange *)range farthestInDirection:(UITextLayoutDirection)direction {
+    BOOL back = direction == UITextLayoutDirectionLeft || direction == UITextLayoutDirectionUp;
+    return back ? range.start : range.end;
+}
+
+- (UITextRange *)characterRangeByExtendingPosition:(UITextPosition *)position
+                                       inDirection:(UITextLayoutDirection)direction {
+    BOOL back = direction == UITextLayoutDirectionLeft || direction == UITextLayoutDirectionUp;
+    return [self textRangeFromPosition:position toPosition:back ? self.beginningOfDocument : self.endOfDocument];
+}
+
+- (NSWritingDirection)baseWritingDirectionForPosition:(UITextPosition *)position
+                                          inDirection:(UITextStorageDirection)direction {
+    return NSWritingDirectionLeftToRight;
+}
+
+- (void)setBaseWritingDirection:(NSWritingDirection)writingDirection forRange:(UITextRange *)range {
+}
+
+// Geometry: an approximation from the top of the view (the engine draws the field and its caret,
+// and does not give their geometry to UIKit yet: https://github.com/danbri/factoidal-core/issues/1473).
+// UIKit uses it for the space-bar cursor and the input method's candidate bar.
+- (CGRect)caretRectForPosition:(UITextPosition *)position {
+    NSUInteger offset = [position isKindOfClass:BubblePopTextPosition.class] ? ((BubblePopTextPosition *)position).offset : 0;
+    CGFloat x = MIN(12.0 + kFloatingCursorStepPoints * (CGFloat)offset, MAX(self.bounds.size.width - 2.0, 0.0));
+    return CGRectMake(x, 8.0, 2.0, 28.0);
+}
+
+- (CGRect)firstRectForRange:(UITextRange *)range {
+    CGRect a = [self caretRectForPosition:range.start];
+    CGRect b = [self caretRectForPosition:range.end];
+    return CGRectMake(a.origin.x, a.origin.y, MAX(b.origin.x - a.origin.x, 2.0), a.size.height);
+}
+
+- (NSArray<UITextSelectionRect *> *)selectionRectsForRange:(UITextRange *)range {
+    return @[];
+}
+
+- (UITextPosition *)closestPositionToPoint:(CGPoint)point {
+    CGFloat steps = round((point.x - 12.0) / kFloatingCursorStepPoints);
+    NSUInteger offset = steps <= 0 ? 0 : MIN((NSUInteger)steps, _fieldText.length);
+    return [BubblePopTextPosition at:offset];
+}
+
+- (UITextPosition *)closestPositionToPoint:(CGPoint)point withinRange:(UITextRange *)range {
+    BubblePopTextPosition *p = (BubblePopTextPosition *)[self closestPositionToPoint:point];
+    if (![range isKindOfClass:BubblePopTextRange.class]) return p;
+    BubblePopTextRange *r = (BubblePopTextRange *)range;
+    return [BubblePopTextPosition at:MIN(MAX(p.offset, r.lo), r.hi)];
+}
+
+- (UITextRange *)characterRangeAtPoint:(CGPoint)point {
+    NSUInteger at = ((BubblePopTextPosition *)[self closestPositionToPoint:point]).offset;
+    return [BubblePopTextRange from:at to:MIN(at + 1, _fieldText.length)];
+}
+
+// The space-bar cursor (and the trackpad mode): each step of kFloatingCursorStepPoints is one
+// Left or Right key, so the engine moves the caret by one grapheme cluster, as the arrow keys do.
+- (void)beginFloatingCursorAtPoint:(CGPoint)point {
+    _floatingStart = point;
+    _floatingSteps = 0;
+}
+
+- (void)updateFloatingCursorAtPoint:(CGPoint)point {
+    NSInteger wanted = (NSInteger)lround((point.x - _floatingStart.x) / kFloatingCursorStepPoints);
+    while (_floatingSteps < wanted) {
+        [self browserInput:kBrowserKey x:0 y:0 key:kHIDRightArrow flags:0];
+        _floatingSteps++;
+    }
+    while (_floatingSteps > wanted) {
+        [self browserInput:kBrowserKey x:0 y:0 key:kHIDLeftArrow flags:0];
+        _floatingSteps--;
+    }
+}
+
+- (void)endFloatingCursor {
+    _floatingSteps = 0;
+}
+
+// Safari's address bar keyboard: the space bar (and so the space-bar cursor) and Go. No
+// capitals, correction, spell checking or smart punctuation: an address is typed as it is.
 - (UIKeyboardType)keyboardType {
-    return UIKeyboardTypeURL;
+    return UIKeyboardTypeWebSearch;
 }
 
 - (UITextAutocapitalizationType)autocapitalizationType {
@@ -984,6 +1296,22 @@ static void logRuntimeError(NSString *problem) {
 
 - (UITextAutocorrectionType)autocorrectionType {
     return UITextAutocorrectionTypeNo;
+}
+
+- (UITextSpellCheckingType)spellCheckingType {
+    return UITextSpellCheckingTypeNo;
+}
+
+- (UITextSmartQuotesType)smartQuotesType {
+    return UITextSmartQuotesTypeNo;
+}
+
+- (UITextSmartDashesType)smartDashesType {
+    return UITextSmartDashesTypeNo;
+}
+
+- (UITextSmartInsertDeleteType)smartInsertDeleteType {
+    return UITextSmartInsertDeleteTypeNo;
 }
 
 - (UIReturnKeyType)returnKeyType {

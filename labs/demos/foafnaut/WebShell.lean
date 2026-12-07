@@ -1496,6 +1496,27 @@ def Shell.typed (s : Shell) (value : String) : Shell :=
   let text := clean value
   if text.isEmpty then s else {replaceRange s s.lo s.hi text true with menu := false, context := ""}
 
+/-- The selection set by index, as a text input system sets it (UIKit `setSelectedTextRange:`,
+issue 1473): `anchor` and `cursor` count Unicode scalar values, as `cursor` does everywhere in
+this field, and are clamped to the address. The next typed text is a new undo step. -/
+def Shell.select (s : Shell) (anchor cursor : Nat) : Shell :=
+  let size := s.address.length
+  {s with anchor := min anchor size,cursor := min cursor size,typing := false,menu := false,context := ""}
+
+/-- The text between indexes `a` and `b` (either order, clamped) becomes `value`, cleaned as
+typed text is (UIKit `replaceRange:withText:`, issue 1473). An empty `value` deletes the range. -/
+def Shell.replaceAt (s : Shell) (a b : Nat) (value : String) : Shell :=
+  let size := s.address.length
+  {replaceRange s (min (min a b) size) (min (max a b) size) (clean value) true with menu := false,context := ""}
+
+/-- Says: the selection that `select` sets is inside the address. Does not say: that it is on
+a grapheme cluster boundary (a text input system may put it inside one, as UIKit can). -/
+theorem Shell.select_inside (s : Shell) (anchor cursor : Nat) :
+    (s.select anchor cursor).cursor ≤ s.address.length ∧ (s.select anchor cursor).anchor ≤ s.address.length := by
+  simp [Shell.select, Nat.min_le_right]
+
+#print axioms Shell.select_inside
+
 private def wordChar (c : Char) : Bool := c.isAlphanum || c.toNat > 127
 /-- Option-Left: past the separators before `i`, then past the word. -/
 def wordStart (value : String) (i : Nat) : Nat :=
@@ -2580,6 +2601,21 @@ private def hubSite : WebRoute.Site := {origin := "https://x.org",pages := "http
 -- A struct literal sets the anchor too: `anchor := 0` would select from the start.
 #guard (({address := "ac",cursor := 1,anchor := 1} : Shell).typed "b").address == "abc"
 #guard (({address := "abc",cursor := 3,anchor := 3} : Shell).key 51).address == "ab"
+-- The space bar (issue 1473): a typed space goes into the address.
+#guard (({address := "ab",cursor := 1,anchor := 1} : Shell).typed " ").address == "a b"
+-- UITextInput (issue 1473): the selection by index, clamped; a replacement of a range.
+#guard (({address := "abc",cursor := 3,anchor := 3} : Shell).select 1 2).selected == "b"
+#guard (({address := "abc",cursor := 3,anchor := 3} : Shell).select 9 0).anchor == 3
+#guard (({address := "a😀b",cursor := 0,anchor := 0} : Shell).select 1 2).selected == "😀"
+#guard (({address := "abc",cursor := 0,anchor := 0} : Shell).replaceAt 2 1 "x y").address == "ax yc"
+#guard (({address := "abc",cursor := 0,anchor := 0} : Shell).replaceAt 1 2 "").address == "ac"
+#guard (({address := "abc",cursor := 0,anchor := 0} : Shell).replaceAt 1 2 "x").cursor == 2
+-- A typed address with a scheme and spaces (issue 1473): the WHATWG URL parser encodes a space
+-- in the path and in the query as %20. Words with no scheme go to the search page.
+#guard routeAddress {} "file:///p/index.html" "https://example.org/a b?q=c d" == .navigate "https://example.org/a%20b?q=c%20d"
+#guard routeAddress {} "file:///p/index.html" "  https://example.org/a b  " == .navigate "https://example.org/a%20b"
+#guard routeAddress {} "file:///p/index.html" "lean browser engine" == .page "search" "foafnaut://search/lean+browser+engine"
+#guard routeAddress {} "file:///p/index.html" "example.org/a b" == .page "search" "foafnaut://search/example.org%2Fa+b"
 #guard (({address := "abc",cursor := 0} : Shell).key 123).cursor == 0
 #guard pointer {} none true == .hand && pointer {} none false == .arrow
 #guard pointer {} (hit {} 1000 10 40) false == .arrow && pointer {canBack := true} (hit {} 1000 10 40) false == .hand

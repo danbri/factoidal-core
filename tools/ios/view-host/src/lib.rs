@@ -1258,6 +1258,51 @@ extern "C" fn bpk_view_address_focused(view: &ViewHost) -> u8 {
     u8::from(view.browser.as_ref().is_some_and(BrowserView::address_focused))
 }
 
+/// The edit state of the address field, for the app's copy behind UITextInput (issue 1473):
+/// `{"address","cursor","anchor","focused",...}` (`Shell.editJson`; `cursor` and `anchor`
+/// count Unicode scalar values). Null when the browser is not open. Release the answer with
+/// `bpk_view_runtime_free`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_address_field(view: &ViewHost) -> *mut c_char {
+    runtime_answer(|| Ok(view.browser.as_ref().and_then(|browser| browser.browser.address_field())))
+}
+
+/// UITextInput sets the selection of the focused address field (`anchor`, `cursor`, Unicode
+/// scalar values; the engine clamps them), or, when `text` is not null, replaces that range
+/// with `text` (UTF-8, NUL-terminated). The engine decides the new state (`shellSelect`).
+/// Answers the bits of `bpk_view_input`: 8 draw again, 2 the field has the focus, 32 an error;
+/// 0 when the field does not have the focus.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_address_select(
+    view: &mut ViewHost,
+    anchor: u32,
+    cursor: u32,
+    text: *const c_char,
+) -> u32 {
+    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<bool> {
+        // SAFETY: a non-null `text` is a NUL-terminated string that lives for the call.
+        let text = if text.is_null() { None } else { Some(unsafe { CStr::from_ptr(text) }.to_str()?) };
+        let Some(browser) = view.browser.as_mut() else {
+            return Ok(false);
+        };
+        browser.browser.address_select(&mut view.session, u64::from(anchor), u64::from(cursor), text)
+    }));
+    let focused = view.browser.as_ref().is_some_and(BrowserView::address_focused);
+    let focus = if focused { INPUT_ADDRESS_FOCUSED } else { 0 };
+    match outcome {
+        Ok(Ok(true)) => INPUT_REDRAW | focus,
+        Ok(Ok(false)) => focus,
+        Ok(Err(error)) => {
+            eprintln!("{}", json!({"bubblepopBrowser":"error","error":error.to_string()}));
+            INPUT_ERROR | INPUT_REDRAW | focus
+        }
+        Err(_) => {
+            eprintln!("{}", json!({"bubblepopBrowser":"error","error":"address select panicked"}));
+            INPUT_ERROR | focus
+        }
+    }
+}
+
 /// Releases a JSON string made by Rust. Engine answers use web_render_free.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_runtime_free(reply: *mut c_void) {
