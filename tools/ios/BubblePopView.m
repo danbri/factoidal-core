@@ -383,8 +383,6 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
 // space bar, the space-bar cursor and the trackpad mode need UITextInput, not UIKeyInput alone.
 // The view keeps a copy of the field from the engine's answers; every change goes to the engine.
 @interface BubblePopView () <UITextInput>
-@property (nonatomic, weak) id<UITextInputDelegate> inputDelegate;
-@property (nonatomic, copy) NSDictionary<NSAttributedStringKey, id> *markedTextStyle;
 @end
 
 @implementation BubblePopView {
@@ -558,6 +556,9 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     double _statLateMax;
     double _tickIntervalMs;
 }
+// The UITextInput protocol declares these two properties; the view stores them.
+@synthesize inputDelegate = _inputDelegate;
+@synthesize markedTextStyle = _markedTextStyle;
 
 /// The page's audio goes to the engine's CoreAudio sink (formal/lean4/ffi/audio_sink.c, the
 /// RemoteIO unit on iOS). The playback category plays with the ring/silent switch on. iOS has no
