@@ -47,6 +47,9 @@ extern char *bpk_view_script_presentation(ViewHost *, uint64_t, uint8_t, uint32_
 extern int32_t bpk_view_set_browser(ViewHost *, uint32_t);
 extern uint32_t bpk_view_input(ViewHost *, uint32_t kind, double x, double y, int32_t key, uint32_t flags);
 extern char *bpk_view_document(ViewHost *);
+// A network page loads on a navigation thread (bit kBrowserLoading of bpk_view_input). The display
+// link polls it; the answer has the kBrowser* bits (4: take the document; 64: still loading).
+extern uint32_t bpk_view_poll_navigation(ViewHost *);
 // The source of TLS trust anchors for network pages (issue 1473, step 2; owner, 2026-12-06:
 // "2A with B also implemented"): "platform" (Apple SecTrust, the default) or "webpki" (the
 // Mozilla roots in the app). Answers 1, 0 after the first TLS load (no change), -1 unknown name.
@@ -60,6 +63,7 @@ static const uint32_t kBrowserConsumed = 1;
 static const uint32_t kBrowserAddressFocused = 2;
 static const uint32_t kBrowserNavigated = 4;
 static const uint32_t kBrowserRedraw = 8;
+static const uint32_t kBrowserLoading = 64;
 static const uint32_t kBrowserText = 9;
 static const uint32_t kBrowserKey = 16;
 // USB HID keyboard usages (UIKeyboardHIDUsage) that the view sends as key facts.
@@ -377,6 +381,8 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     double _idleCpuStartMs;
     // Inputs of the last render call, for the rule "no work when nothing changes" (drawFrame).
     BOOL _needsRender;
+    // A network navigation loads on its thread: the display link runs and polls it.
+    BOOL _navigationLoading;
     BOOL _turnThisTick;
     BOOL _lastRenderOK;
     uint8_t _lastNativeAnimation;
@@ -874,6 +880,7 @@ static void logRuntimeError(NSString *problem) {
 - (BOOL)browserInput:(uint32_t)kind x:(double)x y:(double)y key:(int32_t)key flags:(uint32_t)flags {
     if (!_host || !self.browserChrome) return NO;
     uint32_t bits = bpk_view_input(_host, kind, x, y, key, flags);
+    if (bits & kBrowserLoading) _navigationLoading = YES;
     if (bits & kBrowserNavigated) [self takeNavigatedDocument];
     if (bits & (kBrowserRedraw | kBrowserNavigated)) {
         _needsRender = YES;
@@ -1667,7 +1674,8 @@ static void printLine(NSDictionary *fields) {
         _shownPageClockMs = _scriptSession ? pageClock : 0;
     }
     if (firstShown) [self submitTouch:nil width:width height:height zoomUnit:zoomUnit];
-    BOOL animating = _needsRender || (rendered && (nativeAnimation || _scriptWake != nil || rescale));
+    BOOL animating = _needsRender || _navigationLoading ||
+        (rendered && (nativeAnimation || _scriptWake != nil || rescale));
     if (animating && !_displayLink) {
         [self endIdle];
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayFrame:)];
@@ -2176,6 +2184,16 @@ static double median(double *values, int count) {
     if (_lastTickTimestamp > 0 && _statTickCount < 512)
         _statTickMs[_statTickCount++] = (link.timestamp - _lastTickTimestamp) * 1000.0;
     _lastTickTimestamp = link.timestamp;
+    if (_navigationLoading && _host) [self pollNavigation];
     [self drawFrame];
+}
+
+/// The end of a network navigation (bpk_view_poll_navigation): the new document, or the failure
+/// that the chrome shows. Until then the old page stays and the chrome shows the loading state.
+- (void)pollNavigation {
+    uint32_t bits = bpk_view_poll_navigation(_host);
+    _navigationLoading = (bits & kBrowserLoading) != 0;
+    if (bits & kBrowserNavigated) [self takeNavigatedDocument];
+    if (bits & (kBrowserRedraw | kBrowserNavigated)) _needsRender = YES;
 }
 @end

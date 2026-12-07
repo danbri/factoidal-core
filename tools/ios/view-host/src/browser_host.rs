@@ -117,6 +117,54 @@ pub(super) enum Navigated<Q> {
     Stale,
 }
 
+/// A navigation that the engine started and that has not ended.
+pub(super) struct Pending {
+    serial: u64,
+    committed: String,
+    pub destination: Destination,
+}
+
+/// A value that one thread makes and gives to another, and that no two threads use at the same
+/// time. The engine sessions in it are safe to move: the engine runs calls on two sessions on
+/// two threads, and each session's calls one at a time (`web_render_shim.c`, `lock`).
+struct Moved<T>(T);
+// SAFETY: see the type's comment: the value is used by one thread at a time.
+unsafe impl<T> Send for Moved<T> {}
+
+/// A load on its own thread (`std::thread`), so that touches and frames go on while the network
+/// works. The main thread asks for the result with `poll`. Drop it to supersede the load: the
+/// thread's result is then dropped on that thread.
+pub(super) struct Background<T> {
+    receiver: std::sync::mpsc::Receiver<Moved<T>>,
+    pub pending: Pending,
+}
+
+impl<T: 'static> Background<T> {
+    pub fn spawn(pending: Pending, job: impl FnOnce() -> T + 'static) -> Result<Self> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let job = Moved(job);
+        std::thread::Builder::new()
+            .name("bubblepop-navigation".into())
+            .spawn(move || {
+                let job = job;
+                // A superseded load has no receiver: its result is dropped here.
+                let _ = sender.send(Moved((job.0)()));
+            })?;
+        Ok(Self { receiver, pending })
+    }
+
+    /// The result when the load has ended; Err when its thread ended with no result.
+    pub fn poll(&self) -> Option<std::result::Result<T, String>> {
+        match self.receiver.try_recv() {
+            Ok(Moved(value)) => Some(Ok(value)),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Some(Err("the navigation thread ended with no result".to_owned()))
+            }
+        }
+    }
+}
+
 pub(super) struct BrowserView {
     pub browser: Browser,
     committed: String,
@@ -220,10 +268,11 @@ impl BrowserView {
         Ok(input)
     }
 
-    /// The whole navigation: the pending state in the old session, the load in a new session,
-    /// the end in the old session and the commit in the new one (desktop order). `web` loads an
-    /// address that is not a built-in page and not the bundled document through the network, in
-    /// the new session, and answers the final URL and the HTML source (`network::load_document`).
+    /// The whole navigation in this call: the pending state in the old session, the load in a
+    /// new session, the end in the old session and the commit in the new one (desktop order).
+    /// `web` loads an address that is not a built-in page and not the bundled document through
+    /// the network, in the new session, and answers the final URL and the HTML source. The iOS
+    /// host loads network documents with `begin`, a `Background` load and `finish` instead.
     pub fn navigate<Q: EngineQuery>(
         &mut self,
         old: &mut Q,
@@ -231,14 +280,37 @@ impl BrowserView {
         destination: Destination,
         web: impl FnOnce(&mut Q, &Destination) -> Result<(String, String)>,
     ) -> Result<Navigated<Q>> {
-        let committed = self.committed.clone();
-        let serial = self
-            .browser
-            .begin_navigation(old, &committed, &destination.url)?;
+        let pending = self.begin(old, destination)?;
         let loaded = new_session().and_then(|mut session| {
-            let (url, source) = self.load(&mut session, &destination, web)?;
+            let (url, source) = self.load(&mut session, &pending.destination, web)?;
             Ok((session, url, source))
         });
+        self.finish(old, pending, loaded)
+    }
+
+    /// True when `destination` loads from the network (not a built-in page, not the bundled
+    /// document).
+    pub fn is_web(&self, destination: &Destination) -> bool {
+        destination.page.is_none() && destination.url != self.bundled_url
+    }
+
+    /// The start of a navigation: the engine's pending state (`shellPendingNavigation` start;
+    /// the chrome shows the loading state). A later `begin` replaces it: the engine then does not
+    /// apply the end of this one.
+    pub fn begin<Q: EngineQuery>(&mut self, old: &mut Q, destination: Destination) -> Result<Pending> {
+        let committed = self.committed.clone();
+        let serial = self.browser.begin_navigation(old, &committed, &destination.url)?;
+        Ok(Pending { serial, committed, destination })
+    }
+
+    /// The end of a navigation in the old session, then the commit in the new one.
+    pub fn finish<Q: EngineQuery>(
+        &mut self,
+        old: &mut Q,
+        pending: Pending,
+        loaded: Result<(Q, String, String)>,
+    ) -> Result<Navigated<Q>> {
+        let Pending { serial, committed, destination } = pending;
         match loaded {
             Ok((mut session, url, source)) => {
                 if !self.browser.finish_navigation(
@@ -264,6 +336,12 @@ impl BrowserView {
                 Ok(Navigated::Failed(error.to_string()))
             }
         }
+    }
+
+    /// Stop: the engine ends the pending navigation (`shellPendingNavigation` stop).
+    pub fn stop<Q: EngineQuery>(&mut self, old: &mut Q, pending: Pending) -> Result<bool> {
+        self.browser
+            .finish_navigation(old, pending.serial, &pending.committed, NavigationEnd::Stopped)
     }
 
     /// The document of `destination`, from the new session: a built-in page that an engine op
@@ -674,6 +752,92 @@ mod tests {
         };
         let done = view.navigate(&mut page, || Ok(Fake::new(2, &log)), bundled, no_web)?;
         assert!(matches!(done, Navigated::Loaded { ref source, .. } if source == "<p>Bundled</p>"));
+        Ok(())
+    }
+
+    fn web_destination(url: &str) -> Destination {
+        Destination {
+            url: url.to_owned(),
+            page: None,
+            profile_edit: None,
+            history: None,
+            initiator: String::new(),
+            post: None,
+            local_file: None,
+            prepared_page: None,
+        }
+    }
+
+    fn wait<T: 'static>(load: &Background<T>) -> std::result::Result<T, String> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if let Some(result) = load.poll() {
+                return result;
+            }
+            assert!(std::time::Instant::now() < deadline, "the load did not end");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_network_load_runs_off_the_calling_thread_and_commits_on_it() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        let to = web_destination("https://example.org/");
+        assert!(view.is_web(&to));
+        let pending = view.begin(&mut page, to)?;
+        let caller = std::thread::current().id();
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let load = Background::spawn(pending, move || {
+            gate.recv().ok();
+            (std::thread::current().id(), "<p>Web</p>".to_owned())
+        })?;
+        // While the load waits, the calling thread is free: no result yet.
+        assert!(load.poll().is_none());
+        release.send(()).ok();
+        let (worker, source) = wait(&load)?;
+        assert_ne!(worker, caller);
+        let Background { pending, .. } = load;
+        let done = view.finish(
+            &mut page,
+            pending,
+            Ok((Fake::new(4, &log), "https://example.org/".to_owned(), source)),
+        )?;
+        assert!(matches!(done, Navigated::Loaded { ref source, .. } if source == "<p>Web</p>"));
+        assert_eq!(view.committed(), "https://example.org/");
+        Ok(())
+    }
+
+    #[test]
+    fn a_superseded_load_is_dropped() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        let first = view.begin(&mut page, web_destination("https://a.example/"))?;
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let (ended, done) = std::sync::mpsc::channel::<()>();
+        let slow = Background::spawn(first, move || {
+            gate.recv().ok();
+            "<p>A</p>".to_owned()
+        })?;
+        let second = view.begin(&mut page, web_destination("https://b.example/"))?;
+        let fast = Background::spawn(second, move || {
+            let _ended = ended;
+            "<p>B</p>".to_owned()
+        })?;
+        // The host keeps only the newest load: the first is dropped before it ends.
+        drop(slow);
+        release.send(()).ok();
+        assert_eq!(wait(&fast)?, "<p>B</p>");
+        assert!(done.recv().is_err(), "the second job ended");
+        let Background { pending, .. } = fast;
+        assert_eq!(pending.destination.url, "https://b.example/");
+        let result = view.finish(
+            &mut page,
+            pending,
+            Ok((Fake::new(5, &log), "https://b.example/".to_owned(), "<p>B</p>".to_owned())),
+        )?;
+        assert!(matches!(result, Navigated::Loaded { .. }));
+        assert_eq!(view.committed(), "https://b.example/");
         Ok(())
     }
 }

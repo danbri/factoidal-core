@@ -307,6 +307,7 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
         source = json.dumps(str(host / "src" / "document_runtime.rs"))
         browser = json.dumps(str(host / "src" / "browser_host.rs"))
         fonts = json.dumps(str(host / "src" / "fonts.rs"))
+        subresources = json.dumps(str(host / "src" / "subresources.rs"))
         # The browser adapter (issue 1473) has no GPU or C ABI part either: the same
         # transport crate compiles and tests it. So do the bundled font files: bundledFonts is
         # asked with the chrome, files load from the directory with the SHA-256 check, a wrong
@@ -314,7 +315,9 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
         (root / "lib.rs").write_text(f"use bubblepop_native_core::Result;\n"
                                     f"#[path = {source}]\nmod document_runtime;\n"
                                     f"#[path = {browser}]\nmod browser_host;\n"
-                                    f"#[path = {fonts}]\nmod fonts;\n", encoding="utf-8")
+                                    f"#[path = {fonts}]\nmod fonts;\n"
+                                    f"#[path = {subresources}]\nmod subresources;\n",
+                                    encoding="utf-8")
         run = subprocess.run(["cargo", "test", "--lib", "--offline", "-j2", "--manifest-path",
                               str(root / "Cargo.toml")])
         check("UIKit runtime, browser adapter and bundled font tests pass", run.returncode == 0)
