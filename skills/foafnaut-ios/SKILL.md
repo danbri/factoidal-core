@@ -262,6 +262,15 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
     read the step times with `status` of the last chain's script before you give a time, and
     tell the owner that the runs start when the install ends.
 
+### A new view-host module is added to the runtime test crate
+
+The view-host crate as a whole does not build on Linux, but `python3 tools/ios/test_start_request.py
+--runtime` builds its Rust modules on Linux in a test crate, one `#[path]` line for each module.
+A new module under `tools/ios/view-host/src/` needs its own line there, and the gate is the
+`--runtime` run, not the plain run. Cost: on 2026-12-07 commit c7c78a43e added `build_id.rs`; its
+agent ran the plain test (45 pass), reported the crate as "not compilable on Linux", and `main`
+failed the runtime test (45 pass, 1 fail) until the line was added.
+
 ## Speed work
 
 Checklist for any change to the frame path, the host frame loop or the device build: [`rendering-performance`](../rendering-performance/SKILL.md) (its "Checklist 3: on a device" is for this host). Tracking: [core issue 1381](https://github.com/danbri/factoidal-core/issues/1381) (frame path, 60 to 90 Hz, frame budget gate).
