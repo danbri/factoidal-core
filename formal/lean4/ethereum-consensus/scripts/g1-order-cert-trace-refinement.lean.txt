@@ -58,12 +58,12 @@ theorem g1_order_cert_trace_refines (q : AffinePoint) (fuel : Nat) (a : Projecti
     simp only [traceAudit, Bool.and_eq_true] at h
     simpa only [orderLoop, traceStep] using ih (traceStep q n a) h.2
 
+set_option maxRecDepth 8192 in
+set_option maxHeartbeats 12000000 in
 /-- Kind: closed arithmetic. Says: the concrete generator is canonical,
 non-infinity and satisfies the curve equation, 2 and 3 are units, and the
 actual order loop passes the development trace checks at each step.
 Does not say: these checks prove the field or group laws. -/
-set_option maxRecDepth 8192 in
-set_option maxHeartbeats 12000000 in
 theorem g1_order_cert_trace_generator :
     tracePointOK (lift traceGenerator) = true ∧
     Nat.gcd 6 modulus = 1 ∧
@@ -76,7 +76,7 @@ theorem g1_order_cert_trace_subgroup :
     subgroupCheck traceGenerator = true := by
   have h := g1_order_cert_trace_refines traceGenerator 255 infinity
     g1_order_cert_trace_generator.2.2
-  simp only [subgroupCheck, h, beq_self_eq_true]
+  simp [subgroupCheck, h]
 
 #print axioms EthereumConsensus.BLS.g1_order_cert_trace_refines
 #print axioms EthereumConsensus.BLS.g1_order_cert_trace_generator
