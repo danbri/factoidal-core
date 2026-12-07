@@ -548,6 +548,20 @@ def test_env_file(root):
         f.write("PATH=/x\n")
     rc, out, err = run(["--print-commands", "engine"], {"BUBBLEPOP_PHONE_ENV": envf})
     check("the environment file sets only BUBBLEPOP_* and CARGO_TARGET_DIR", rc != 0 and "only BUBBLEPOP_" in err, err)
+    # BUBBLEPOP_SIGNING_XCCONFIG reaches xcodebuild as XCODE_XCCONFIG_FILE (2026-12-07: an app
+    # step without it failed with "requires a development team").
+    lib = load_lib()
+    cfg = lib.Config({"BUBBLEPOP_PHONE_WORK": os.path.join(root, "e"),
+                      "BUBBLEPOP_SIGNING_XCCONFIG": "/x/signing.xcconfig"})
+    check("the signing file is given to xcodebuild",
+          cfg.child_env().get("XCODE_XCCONFIG_FILE") == "/x/signing.xcconfig")
+    cfg = lib.Config({"BUBBLEPOP_PHONE_WORK": os.path.join(root, "e"), "XCODE_XCCONFIG_FILE": "/y",
+                      "BUBBLEPOP_SIGNING_XCCONFIG": "/x/signing.xcconfig"})
+    os.environ["XCODE_XCCONFIG_FILE"] = "/y"
+    try:
+        check("XCODE_XCCONFIG_FILE of the environment wins", cfg.child_env()["XCODE_XCCONFIG_FILE"] == "/y")
+    finally:
+        del os.environ["XCODE_XCCONFIG_FILE"]
 
 
 FAKE_BWR = '''#!/usr/bin/env bash

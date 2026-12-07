@@ -197,6 +197,12 @@ class Config:
                 e[k] = v
         e["BUBBLEPOP_WORK"] = self.dev_work
         e["CARGO_TARGET_DIR"] = self.cargo_target
+        # The signing team file (one line `DEVELOPMENT_TEAM = <team>`, outside the repository):
+        # xcodebuild reads it through XCODE_XCCONFIG_FILE. Without it the app step fails with
+        # "Signing ... requires a development team" (2026-12-07; trap 6 of skills/foafnaut-ios).
+        signing = self.env.get("BUBBLEPOP_SIGNING_XCCONFIG")
+        if signing and "XCODE_XCCONFIG_FILE" not in e:
+            e["XCODE_XCCONFIG_FILE"] = signing
         e.update(extra or {})
         return e
 
